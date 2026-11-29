@@ -443,7 +443,8 @@ pub struct HistoryFilter {
     /// Only runs of these connections (and, where `databases` is not empty, of those databases);
     /// empty: every connection.
     pub scopes: Vec<Scope>,
-    /// Only runs of this kind (one of the `KIND_*` names).
+    /// Only runs of this kind (one of the `KIND_*` names; `KIND_QUERY` also takes the rows of an
+    /// earlier release that have no kind of a read).
     pub kind: Option<String>,
     /// Only runs at or after this time (epoch seconds).
     pub since: Option<f64>,
@@ -502,8 +503,15 @@ impl HistoryFilter {
             parts.push(format!("({})", any.join(" OR ")));
         }
         if let Some(kind) = &self.kind {
-            let n = bind(Value::Text(kind.clone()));
-            parts.push(format!("kind = ?{n}"));
+            if kind == KIND_QUERY {
+                // A read is also a row of an earlier release: a Redis run was filed as
+                // `redis_command` (new ones are a read or a data change) and a row from before the
+                // column has none. Both read as reads.
+                parts.push(format!("(kind = '{KIND_QUERY}' OR kind = '{KIND_REDIS_COMMAND}' OR kind IS NULL)"));
+            } else {
+                let n = bind(Value::Text(kind.clone()));
+                parts.push(format!("kind = ?{n}"));
+            }
         }
         if let Some(since) = self.since {
             let n = bind(Value::Real(since));
@@ -790,6 +798,31 @@ mod tests {
         assert_eq!(order, ["SELECT 1", "SELECT 2"], "one row per statement, the latest run first");
         assert!(!rows[0].failed() && rows[0].error.is_none(), "the new outcome replaced the failure");
         assert_eq!(rows[0].timestamp, 300.0);
+    }
+
+    #[test]
+    fn a_read_also_finds_the_rows_of_earlier_releases_that_have_no_kind_or_a_redis_one() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        use_temp_home("legacy-kinds");
+        ensure_db().unwrap();
+        let guard = HISTORY_DB.lock().unwrap();
+        let conn = guard.as_ref().unwrap();
+        record_in(conn, &run("SELECT 1"), 100.0).unwrap();
+        record_in(conn, &run("UPDATE t SET a = 1"), 200.0).unwrap();
+        for (at, command, kind) in [(300.0, "GET legacy-a", Some("redis_command")), (400.0, "SELECT legacy-b", None)] {
+            conn.execute(
+                "INSERT INTO query_history (conn_uuid, database, collection, filter, timestamp, result_count, kind)
+                 VALUES ('c1', 'app', '', ?1, ?2, 0, ?3)",
+                rusqlite::params![command, at, kind],
+            )
+            .unwrap();
+        }
+        let find = |kind: &str| -> Vec<String> {
+            let filter = HistoryFilter { kind: Some(kind.into()), ..Default::default() };
+            search_in(conn, &filter, None, 50).unwrap().into_iter().map(|r| r.filter).collect()
+        };
+        assert_eq!(find(KIND_QUERY), ["SELECT legacy-b", "GET legacy-a", "SELECT 1"]);
+        assert_eq!(find(KIND_DATA_CHANGE), ["UPDATE t SET a = 1"]);
     }
 
     #[test]

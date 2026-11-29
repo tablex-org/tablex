@@ -7,6 +7,7 @@ pub mod history;
 pub mod legacy;
 pub mod paths;
 pub mod pinned_nodes;
+pub mod private_fs;
 pub mod view_state;
 
 #[cfg(test)]

@@ -10,5 +10,9 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 
+[target.'cfg(unix)'.dependencies]
+# The owner check of the data dir (already in the lock file).
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3.14"

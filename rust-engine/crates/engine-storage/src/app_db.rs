@@ -344,12 +344,10 @@ pub fn write_transaction(conn: &mut Connection) -> rusqlite::Result<Transaction<
 /// file is left as it is). An empty file is an empty SQLite database.
 fn create_private(path: &Path) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        crate::private_fs::ensure_private_dir(dir)?;
     }
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = crate::private_fs::private_file_options();
     options.create(true).truncate(false).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path).map(drop)
 }
 
