@@ -12,17 +12,8 @@ use std::path::Path;
 pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        let meta = std::fs::symlink_metadata(dir)?;
-        if meta.is_dir() && owned_by_current_user(dir)? && meta.permissions().mode() & 0o077 != 0 {
-            // Best effort: a filesystem without Unix modes (vfat, exFAT, CIFS) refuses the chmod.
-            match std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
-                Err(error) if !chmod_unsupported(&error) => return Err(error),
-                _ => {}
-            }
-        }
-        Ok(())
+        use std::os::unix::fs::PermissionsExt;
+        ensure_private_dir_with(dir, |dir| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)))
     }
     #[cfg(not(unix))]
     {
@@ -30,13 +21,23 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Whether a failed chmod only says the filesystem or mount has no permission bits to set
-/// (EPERM, ENOTSUP/EOPNOTSUPP, EROFS), as opposed to a real fault.
+/// [`ensure_private_dir`] with the chmod of a loose folder given (a test makes it fail).
 #[cfg(unix)]
-fn chmod_unsupported(error: &io::Error) -> bool {
-    error.raw_os_error().is_some_and(|code| {
-        code == libc::EPERM || code == libc::EROFS || code == libc::ENOTSUP || code == libc::EOPNOTSUPP
-    })
+fn ensure_private_dir_with(dir: &Path, chmod: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        let meta = std::fs::symlink_metadata(dir)?;
+        if meta.is_dir() && owned_by_current_user(dir)? && meta.permissions().mode() & 0o077 != 0 {
+            // Best effort, whatever the error: a filesystem without Unix modes (vfat, exFAT, CIFS, FUSE,
+            // SMB) refuses the chmod with EPERM, EROFS, ENOTSUP, EACCES, ENOSYS or EINVAL, and a folder
+            // that cannot be tightened must not keep the app from writing to it. A folder made here
+            // is already 0700 (above). Whoever needs the folder to be private checks it
+            // (`single_instance` takes the owner check, [`owned_by_current_user`]).
+            let _ = chmod(dir);
+        }
+        Ok(())
+    }
 }
 
 /// Whether the current user owns `path` (always true off Unix, where there is no owner check).
@@ -109,14 +110,25 @@ mod tests {
     }
 
     #[test]
-    fn only_a_filesystem_without_modes_may_refuse_the_chmod() {
-        for code in [libc::EPERM, libc::EROFS, libc::ENOTSUP, libc::EOPNOTSUPP] {
-            assert!(chmod_unsupported(&io::Error::from_raw_os_error(code)), "errno {code}");
+    fn a_loose_dir_that_refuses_the_chmod_is_still_usable_whatever_the_error() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("tablex");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // FUSE and SMB mounts say EACCES, ENOSYS or EINVAL as well as EPERM, EROFS and ENOTSUP.
+        for code in [libc::EPERM, libc::EROFS, libc::ENOTSUP, libc::EOPNOTSUPP, libc::EACCES, libc::ENOSYS, libc::EINVAL, libc::EIO] {
+            let mut asked = 0;
+            ensure_private_dir_with(&dir, |_| {
+                asked += 1;
+                Err(io::Error::from_raw_os_error(code))
+            })
+            .unwrap_or_else(|error| panic!("errno {code}: {error}"));
+            assert_eq!(asked, 1, "errno {code}: the chmod was tried");
         }
-        for code in [libc::EACCES, libc::EIO, libc::ENOENT] {
-            assert!(!chmod_unsupported(&io::Error::from_raw_os_error(code)), "errno {code}");
-        }
-        assert!(!chmod_unsupported(&io::Error::other("no errno")));
+        // A folder that cannot be made at all is still an error.
+        let file = root.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(ensure_private_dir(&file.join("sub")).is_err());
     }
 
     #[test]
