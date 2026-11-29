@@ -10,6 +10,6 @@ tablex-mcp 0.1.9. Update it in **Driver Manager → Tools**, then restart your M
 
 ## Fixes
 
-- **tablex-mcp 0.1.9** refuses SQL that reads or writes files on the server or runs a program (SQLite `ATTACH` and `VACUUM INTO`, PostgreSQL `COPY` to or from a file or a program), also inside a function body.
+- **tablex-mcp 0.1.9** refuses SQL that reads or writes files on the server or runs a program (SQLite `ATTACH` and `VACUUM INTO`, PostgreSQL `COPY` to or from a file or a program, and `file_fdw`: `CREATE EXTENSION file_fdw`, a server on it, a foreign table with a `filename` or `program` option), also inside a function body.
 - A new connection added through MCP to an address that is already saved gets the production type and the lower agent access of the saved one.
 - tablex-mcp keeps its data folder private to your user (macOS, Linux).
