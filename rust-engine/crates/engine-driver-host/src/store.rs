@@ -24,11 +24,14 @@ pub enum InstallSource {
     /// Installed under the strict trust policy: the manifest was signed, every artifact pinned.
     Catalog,
     /// Installed under the developer policy (an unsigned or local manifest, an ad-hoc signed
-    /// library, an imported file).
+    /// library) or a file the user picked ("Import local driver"), never a catalog entry: it is never
+    /// listed as an official driver, whatever id it reports.
+    ///
+    /// An import has no value of its own: tablex 0.1.12 and tablex-mcp 0.1.8 read the whole store in
+    /// one step, so a value they do not know ("local") would lose them every driver. `local` is
+    /// still read, in case a development build wrote it.
+    #[serde(alias = "local")]
     Developer,
-    /// A file the user picked ("Import local driver"), never a catalog entry: it is never listed as
-    /// an official driver, whatever id it reports.
-    Local,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

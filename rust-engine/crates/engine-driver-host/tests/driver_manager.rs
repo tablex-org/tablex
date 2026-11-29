@@ -269,19 +269,21 @@ fn versioned_install_rollback_and_gc_keep_generations_with_owners() {
 }
 
 #[test]
-fn an_imported_file_is_recorded_as_local_never_as_a_catalog_install() {
+fn an_imported_file_is_recorded_as_a_developer_install_never_as_a_catalog_one() {
     let temp = TempDir::new().expect("temp");
     let store = InstalledDriverStore::new(temp.path());
     let dylib = mock_dylib();
     for policy in [TrustPolicy::Strict, TrustPolicy::Developer] {
         let local = installer(&store)
             .with_trust_policy(policy)
-            .with_source(InstallSource::Local);
+            .as_import();
         let record = local.install_from_file(&mock_entry("local-1a2b3c4d", ""), dylib).expect("import");
-        assert_eq!(record.source, Some(InstallSource::Local), "{policy:?}");
+        assert_eq!(record.source, Some(InstallSource::Developer), "{policy:?}");
+        let text = std::fs::read_to_string(store.store_path()).expect("store");
+        assert!(text.contains("\"source\": \"developer\"") && !text.contains("\"source\": \"local\""), "{policy:?}: older readers know only catalog and developer: {text}");
     }
     let catalog = installer(&store).install_from_file(&mock_entry("1.0.0", ""), dylib).expect("catalog");
-    assert_eq!((catalog.source, catalog.previous_source), (Some(InstallSource::Catalog), Some(InstallSource::Local)));
+    assert_eq!((catalog.source, catalog.previous_source), (Some(InstallSource::Catalog), Some(InstallSource::Developer)));
 }
 
 #[test]

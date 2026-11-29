@@ -29,8 +29,8 @@ pub struct DriverInstaller<'a> {
     verify_signature: bool,
     policy: TrustPolicy,
     windows_publisher: String,
-    /// What the record says about how the driver came: the policy's own unless set.
-    source: Option<InstallSource>,
+    /// A file the user picked, not a catalog or manifest entry.
+    imported: bool,
 }
 
 /// Result of [`DriverInstaller::try_uninstall`].
@@ -62,14 +62,14 @@ impl<'a> DriverInstaller<'a> {
             verify_signature: true,
             policy: TrustPolicy::Strict,
             windows_publisher: String::new(),
-            source: None,
+            imported: false,
         }
     }
 
-    /// Record installs as `source` instead of what the trust policy implies. A file the user
-    /// picked is [`InstallSource::Local`], never [`InstallSource::Catalog`].
-    pub fn with_source(mut self, source: InstallSource) -> Self {
-        self.source = Some(source);
+    /// Install a file the user picked: it has no signed manifest behind it, and is recorded as
+    /// [`InstallSource::Developer`], never [`InstallSource::Catalog`], under any trust policy.
+    pub fn as_import(mut self) -> Self {
+        self.imported = true;
         self
     }
 
@@ -388,7 +388,7 @@ impl<'a> DriverInstaller<'a> {
                 macos_team_id: entry.team_id.clone(),
                 windows_publisher: self.windows_publisher.clone(),
                 // A file the user picked has no signed manifest behind it.
-                manifest_attested: self.source != Some(InstallSource::Local),
+                manifest_attested: !self.imported,
             };
             self.verifier
                 .verify_native_signature(artifact, &signers, self.policy)?;
@@ -415,10 +415,10 @@ impl<'a> DriverInstaller<'a> {
             uri_schemes: entry.uri_schemes.clone(),
             license: entry.license.clone(),
             source_repo: entry.source_repo.clone(),
-            source: Some(self.source.unwrap_or(match self.policy {
-                TrustPolicy::Strict => InstallSource::Catalog,
-                TrustPolicy::Developer => InstallSource::Developer,
-            })),
+            source: Some(match self.policy {
+                TrustPolicy::Strict if !self.imported => InstallSource::Catalog,
+                _ => InstallSource::Developer,
+            }),
             ..Default::default()
         };
         self.store.save_installed(record.clone())?;

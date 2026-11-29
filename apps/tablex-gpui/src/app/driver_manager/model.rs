@@ -520,7 +520,7 @@ pub(in crate::app) fn category_for(
 /// the install is accepted because the manifest is signed), and a record that predates `source` was
 /// installed from the catalog, the only way before developer installs were recorded.
 fn is_developer_build(record: &InstalledDriverRecord) -> bool {
-    matches!(record.source, Some(InstallSource::Developer | InstallSource::Local))
+    matches!(record.source, Some(InstallSource::Developer))
 }
 
 impl DriverRow {
@@ -1231,7 +1231,6 @@ mod tests {
         for listed in [None, Some(("0.1.4", "")), Some(("0.1.4", "TEAM"))] {
             assert_eq!(badge_of(with(Some(InstallSource::Catalog), ""), listed), Some(Badge::Installed), "{listed:?}");
             assert_eq!(badge_of(with(Some(InstallSource::Developer), "TEAM"), listed), Some(Badge::Developer), "{listed:?}");
-            assert_eq!(badge_of(with(Some(InstallSource::Local), ""), listed), Some(Badge::Developer), "an imported file: {listed:?}");
         }
         // An old record without a source (every install before it was recorded) came from the catalog:
         // no developer badge, whatever the catalog lists now.

@@ -224,3 +224,46 @@ fn the_install_source_is_new_to_old_records_and_written_in_the_stores_own_style(
         assert_eq!(store.rollback("mongodb").unwrap().source, Some(InstallSource::Developer), "{version}");
     }
 }
+
+/// What tablex 0.1.12 and tablex-mcp 0.1.8 know of the install source: they read the whole record
+/// list in one step, so a value outside these two fails the store and loses them every driver.
+#[derive(serde::Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum SourceOf0112 {
+    Catalog,
+    Developer,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordOf0112 {
+    id: String,
+    #[serde(default)]
+    source: Option<SourceOf0112>,
+    #[serde(default)]
+    previous_source: Option<SourceOf0112>,
+}
+
+/// A store this build writes, an imported file included, is read by the 0.1.12 reader. An import
+/// is a developer install to it; a store a development build wrote with `local` still reads here.
+#[test]
+fn a_store_written_now_is_read_by_the_0112_reader_and_a_local_source_still_reads() {
+    let (_temp, base, _old) = rig("v0.1.12", |temp| temp.join("tablex"));
+    let store = InstalledDriverStore::new(&base);
+    let mut records = store.load_all().unwrap();
+    let mut imported = records.remove("sqlite").unwrap();
+    imported.source = Some(InstallSource::Developer);
+    imported.previous_source = Some(InstallSource::Catalog);
+    store.save(imported).unwrap();
+
+    let text = fs::read_to_string(store.store_path()).unwrap();
+    assert!(!text.contains("\"source\": \"local\""), "{text}");
+    let read: Vec<RecordOf0112> = serde_json::from_str(&text).unwrap();
+    let sqlite = read.iter().find(|record| record.id == "sqlite").unwrap();
+    assert_eq!((&sqlite.source, &sqlite.previous_source), (&Some(SourceOf0112::Developer), &Some(SourceOf0112::Catalog)));
+
+    let written = text.replace("\"source\": \"developer\"", "\"source\": \"local\"");
+    assert_ne!(written, text);
+    fs::write(store.store_path(), written).unwrap();
+    assert_eq!(store.record("sqlite").unwrap().unwrap().source, Some(InstallSource::Developer));
+}

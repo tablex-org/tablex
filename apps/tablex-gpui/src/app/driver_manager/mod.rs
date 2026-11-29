@@ -521,7 +521,7 @@ fn run_install_job(
             JobError::Failed(InstallFailure::from(&error))
         }
     })?;
-    let result = install_downloaded(store, policy, entry, &downloaded, None, cancel, sink);
+    let result = install_downloaded(store, policy, entry, &downloaded, false, cancel, sink);
     let _ = std::fs::remove_file(&downloaded.path);
     result
 }
@@ -532,7 +532,7 @@ fn install_downloaded(
     policy: TrustPolicy,
     entry: &DriverManifestEntry,
     downloaded: &engine_driver_host::DownloadedArtifact,
-    source: Option<engine_driver_host::InstallSource>,
+    imported: bool,
     cancel: &AtomicBool,
     sink: &dyn ProgressSink,
 ) -> Result<InstalledOutcome, JobError> {
@@ -541,10 +541,7 @@ fn install_downloaded(
     }
     let installer =
         DriverInstaller::new(crate::drivers::current_target(), store).with_trust_policy(policy);
-    let installer = match source {
-        Some(source) => installer.with_source(source),
-        None => installer,
-    };
+    let installer = if imported { installer.as_import() } else { installer };
     let failed = |error: HostInstallError| JobError::Failed(InstallFailure::from(&error));
     let record = installer
         .install_downloaded(entry, downloaded, sink)
@@ -580,10 +577,7 @@ fn import_refusal(
 /// build is replaced as usual. The user uninstalls the official driver first to use their own build.
 fn replacement_refusal(existing: Option<&InstalledDriverRecord>, id: &str) -> Option<InstallFailure> {
     let official = existing.is_some_and(|record| {
-        !matches!(
-            record.source,
-            Some(engine_driver_host::InstallSource::Developer | engine_driver_host::InstallSource::Local)
-        )
+        !matches!(record.source, Some(engine_driver_host::InstallSource::Developer))
     });
     official.then(|| {
         InstallFailure::new(
@@ -670,7 +664,7 @@ fn run_import(
             policy,
             &entry,
             &downloaded,
-            Some(engine_driver_host::InstallSource::Local),
+            true,
             cancel,
             &NoProgress,
         )
@@ -2436,7 +2430,6 @@ mod import_tests {
         // Installed before the source was recorded: it came from the catalog.
         assert!(replacement_refusal(Some(&record(None)), "postgresql").is_some());
         assert!(replacement_refusal(Some(&record(Some(InstallSource::Developer))), "postgresql").is_none());
-        assert!(replacement_refusal(Some(&record(Some(InstallSource::Local))), "postgresql").is_none());
         assert!(replacement_refusal(None, "postgresql").is_none());
     }
 }
