@@ -541,7 +541,9 @@ pub fn blocked_function(
 /// A statement that reads or writes a file of the database server's machine (or runs a program)
 /// by its own syntax, not by a function: SQLite `ATTACH [DATABASE]` (opens, or creates, any file as a
 /// database) and `VACUUM [schema] INTO 'file'` (writes a copy of the database to a file), PostgreSQL
-/// `COPY ... TO|FROM '<file>'` and `COPY ... TO|FROM PROGRAM '<command>'`. `COPY ... TO STDOUT` and
+/// `COPY ... TO|FROM '<file>'` and `COPY ... TO|FROM PROGRAM '<command>'`, and the `file_fdw` way to
+/// the same two (`CREATE EXTENSION file_fdw`, a `CREATE SERVER` on it, a foreign table with a
+/// `filename` or `program` option). `COPY ... TO STDOUT` and
 /// `FROM STDIN` use the connection and are not files. Found in the token stream, so a string, a
 /// comment or a quoted name never counts; every statement of the text is looked at.
 fn file_statement(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> Option<String> {
@@ -581,10 +583,72 @@ fn file_statement(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> O
                     }
                 }
             }
+            (ConnectionKind::PostgreSql, Some("CREATE" | "ALTER")) => {
+                if let Some(found) = file_fdw_statement(sql, statement, &words) {
+                    return Some(found);
+                }
+            }
             _ => {}
         }
     }
     None
+}
+
+/// PostgreSQL `file_fdw` reads a file or the output of a program through a foreign table, as `COPY
+/// FROM` does: `CREATE EXTENSION file_fdw`, `CREATE SERVER ... FOREIGN DATA WRAPPER file_fdw` (or
+/// a wrapper made on its handler), and `CREATE|ALTER FOREIGN TABLE ... OPTIONS (filename '...' |
+/// program '...')`. An option name may be a quoted identifier; a value is a string, never read as one.
+/// `words` is the upper-cased text of each word of `statement` (`None` for any other token).
+fn file_fdw_statement(
+    sql: &str,
+    statement: &[engine_driver_kit::sql::SqlToken],
+    words: &[Option<String>],
+) -> Option<String> {
+    use engine_driver_kit::sql::SqlTokenKind;
+    let verb = words.first()?.as_deref()?;
+    let name = |at: usize| -> Option<String> {
+        let token = statement.get(at)?;
+        let text = &sql[token.range.clone()];
+        match token.kind {
+            SqlTokenKind::Word => Some(text.to_ascii_uppercase()),
+            SqlTokenKind::Quoted if text.starts_with('"') => Some(text.trim_matches('"').to_ascii_uppercase()),
+            _ => None,
+        }
+    };
+    let word = |at: usize| words.get(at).and_then(|word| word.as_deref());
+    let on_file_fdw = || (2..statement.len()).any(|at| matches!(name(at).as_deref(), Some("FILE_FDW" | "FILE_FDW_HANDLER")));
+    match (verb, word(1), word(2)) {
+        ("CREATE", Some("EXTENSION"), _) if on_file_fdw() => Some("CREATE EXTENSION file_fdw".to_owned()),
+        ("CREATE", Some("SERVER"), _) if on_file_fdw() => Some("CREATE SERVER on file_fdw".to_owned()),
+        ("CREATE", Some("FOREIGN"), Some("DATA")) if on_file_fdw() => {
+            Some("CREATE FOREIGN DATA WRAPPER on file_fdw".to_owned())
+        }
+        (_, Some("FOREIGN"), Some("TABLE")) => {
+            for at in 0..statement.len() {
+                if name(at).as_deref() != Some("OPTIONS") || statement.get(at + 1).map(|next| next.kind) != Some(SqlTokenKind::Open) {
+                    continue;
+                }
+                let mut depth = 0usize;
+                for (inner, token) in statement.iter().enumerate().skip(at + 1) {
+                    match token.kind {
+                        SqlTokenKind::Open => depth += 1,
+                        SqlTokenKind::Close => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ if matches!(name(inner).as_deref(), Some("FILENAME" | "PROGRAM")) => {
+                            return Some(format!("{verb} FOREIGN TABLE with a file or program option"));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 /// PostgreSQL `CREATE [OR REPLACE] FUNCTION|PROCEDURE`: the body is a string, so the scans of the
@@ -846,6 +910,59 @@ mod tests {
         }
         // The same words mean nothing on the other engines (MySQL has no COPY or ATTACH).
         assert_eq!(hit(MySql, "ATTACH DATABASE x"), None);
+    }
+
+    #[test]
+    fn postgres_file_fdw_is_blocked_like_copy_to_a_file_or_program() {
+        for (sql, name) in [
+            ("CREATE EXTENSION file_fdw", "CREATE EXTENSION file_fdw"),
+            ("create extension if not exists \"FILE_FDW\" schema public", "CREATE EXTENSION file_fdw"),
+            ("CREATE SERVER s FOREIGN DATA WRAPPER file_fdw", "CREATE SERVER on file_fdw"),
+            ("SELECT 1; CREATE SERVER IF NOT EXISTS s FOREIGN DATA WRAPPER public.file_fdw OPTIONS (a 'b')", "CREATE SERVER on file_fdw"),
+            ("CREATE FOREIGN DATA WRAPPER w HANDLER file_fdw_handler", "CREATE FOREIGN DATA WRAPPER on file_fdw"),
+            (
+                "CREATE FOREIGN TABLE t (a text) SERVER s OPTIONS (filename '/etc/passwd', format 'text')",
+                "CREATE FOREIGN TABLE with a file or program option",
+            ),
+            (
+                "CREATE FOREIGN TABLE t (a text) SERVER s OPTIONS (program 'id')",
+                "CREATE FOREIGN TABLE with a file or program option",
+            ),
+            (
+                "create foreign table if not exists t (a text) server s options (format 'csv', \"Program\" 'curl x')",
+                "CREATE FOREIGN TABLE with a file or program option",
+            ),
+            (
+                "ALTER FOREIGN TABLE t OPTIONS (ADD filename '/etc/passwd')",
+                "ALTER FOREIGN TABLE with a file or program option",
+            ),
+        ] {
+            assert_eq!(hit(PostgreSql, sql).as_deref(), Some(name), "{sql}");
+        }
+        // Foreign tables of other wrappers, a column or a string that says filename, other statements.
+        for sql in [
+            "CREATE FOREIGN TABLE t (filename text, program text) SERVER s OPTIONS (schema_name 'public', table_name 'x')",
+            "CREATE FOREIGN TABLE t (a text) SERVER s OPTIONS (table_name 'filename', k 'program')",
+            "ALTER FOREIGN TABLE t OPTIONS (SET table_name 'y')",
+            "CREATE SERVER s FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'db.example.test')",
+            "CREATE EXTENSION postgres_fdw",
+            "SELECT 'CREATE EXTENSION file_fdw'",
+            "SELECT * FROM file_fdw_log",
+            "CREATE TABLE t (filename text, program text)",
+        ] {
+            assert_eq!(hit(PostgreSql, sql), None, "{sql}");
+        }
+        // Another engine has no file_fdw.
+        assert_eq!(hit(MySql, "CREATE EXTENSION file_fdw"), None);
+        // Inside a function body, as for COPY.
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void AS $$ CREATE EXTENSION file_fdw $$ LANGUAGE sql",
+            "CREATE FUNCTION f() RETURNS void AS 'CREATE FOREIGN TABLE t (a text) SERVER s OPTIONS (program ''id'')' LANGUAGE sql",
+            "CREATE FUNCTION f() RETURNS void AS $$ SELECT 1; CREATE SERVER s FOREIGN DATA WRAPPER file_fdw $$ LANGUAGE sql",
+        ] {
+            let found = hit(PostgreSql, sql).unwrap_or_default();
+            assert!(found.contains("file_fdw") || found.contains("file or program"), "{sql}: {found}");
+        }
     }
 
     #[test]

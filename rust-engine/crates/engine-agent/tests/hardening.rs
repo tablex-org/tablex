@@ -120,6 +120,12 @@ fn blocked_functions_are_refused_at_every_access_level_for_every_dialect() {
                 "SELECT pg_catalog.pg_ls_dir('/')",
                 "SELECT \"pg_read_file\"('/etc/passwd')",
                 "SELECT x FROM (SELECT PG_READ_FILE('/etc/passwd') AS x) s",
+                "COPY t TO PROGRAM 'id'",
+                "CREATE EXTENSION file_fdw",
+                "CREATE SERVER s FOREIGN DATA WRAPPER file_fdw",
+                "CREATE FOREIGN TABLE t (a text) SERVER s OPTIONS (program 'id')",
+                "CREATE FOREIGN TABLE t (a text) SERVER s OPTIONS (filename '/etc/passwd')",
+                "CREATE FUNCTION f() RETURNS void AS $$ CREATE FOREIGN TABLE t (a text) SERVER s OPTIONS (filename '/x') $$ LANGUAGE sql",
             ],
         ),
         (
