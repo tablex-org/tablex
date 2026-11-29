@@ -1,6 +1,6 @@
 //! The local channel between the tablex app and `tablex-mcp`: a Unix domain socket in a folder of its
 //! own in the app data dir (`<app data dir>/channel/app.sock`, mode 0600, in a 0700 folder, so only
-//! this user) over which the MCP server asks the
+//! this user), or on Windows a named pipe (see below), over which the MCP server asks the
 //! running app to show something (open a table, put a query in an editor tab) or to reload the
 //! saved connections.
 //!
@@ -14,7 +14,8 @@
 //! {"request":"approval","nonce":"...","mac":"...","ask":{"id":"...","title":"Run this statement",...}}
 //! ```
 //!
-//! and `{"ok":true}` (a ping also says `"protocol"` and the `"launch"` it is talking to) or
+//! and `{"ok":true}` (a ping also says `"protocol"` and the `"launch"` it is talking to; a
+//! `show_query` with `run` that the app only put in the editor says `"not_run":"<why>"`) or
 //! `{"ok":false,"error":"..."}` back. A connection may carry several requests; [`AppClient`] sends a
 //! ping first and checks the version.
 //!
@@ -46,10 +47,31 @@
 //! - A launch id (a hash of the token) is in the ping's answer, so a client that read the token of
 //!   one launch and met the socket of another finds out and stops.
 //!
+//! **Signed requests.** `open_object` and `show_query` act on the app's window (and `show_query` may
+//! run a query), so they carry the same proof as a question: a fresh `nonce` and `mac = HMAC(token,
+//! kind | nonce | every field)` ([`Request::sign`]). The channel refuses one that is unsigned, signed
+//! with another token or already seen, and gives the handler the request without them. A program
+//! that cannot read the token file cannot make the app open or run anything.
+//!
 //! [`Listener`] runs on threads of its own: accepting, reading and writing never touch the app's
 //! UI thread. The app's [`Handler`] is called on a connection thread and is where the request is
-//! handed to the UI. Only Unix has the socket: elsewhere [`Listener::bind`] and [`AppClient::send`]
-//! say that the platform is not supported.
+//! handed to the UI.
+//!
+//! **Windows.** The same protocol runs over a named pipe, `\\.\pipe\tablex-<16 hex digits of a hash of
+//! the folder of the socket path and its name>` (so a build with another `TABLEX_DATA_DIR` has a pipe
+//! of its own; the socket path itself is only where the token file `app.token` goes). The pipe is
+//! made with `FILE_FLAG_FIRST_PIPE_INSTANCE` (a second tablex finds the first one: [`BindError::InUse`]),
+//! `PIPE_REJECT_REMOTE_CLIENTS`, and a security descriptor that makes this user the owner, gives it
+//! alone full access (the default one also lets everybody read) and carries a mandatory label that
+//! keeps programs of this user at the low integrity level (a sandbox) out. A client connects only to a
+//! pipe whose server process is of its own user, at least at the medium integrity level, and whose
+//! pipe object is owned by its user (a program of another user, or a low-integrity one, that made the
+//! pipe first is not talked to); it opens the pipe with `SECURITY_IDENTIFICATION` (the server cannot
+//! act as the client), and the listener serves only a client of its own user (found at the first
+//! read). The token file is made with the same descriptor. The data folder is the user's own (in the
+//! profile) as it is by default; unlike on Unix, whether a data folder moved elsewhere with
+//! `TABLEX_DATA_DIR` is closed to others is not checked. A name taken by another user's program is
+//! reported as such, and not as another tablex.
 
 use crate::platform;
 use serde::{Deserialize, Serialize};
@@ -184,7 +206,8 @@ const MAX_SOCKET_PATH: usize = 80;
 /// MCP server still meet.
 fn socket_path_in(dir: &std::path::Path) -> PathBuf {
     let path = dir.join(CHANNEL_DIR).join(SOCKET_FILE);
-    if path.as_os_str().len() <= MAX_SOCKET_PATH {
+    // A pipe name does not hold the path: only a Unix socket address is that short.
+    if cfg!(windows) || path.as_os_str().len() <= MAX_SOCKET_PATH {
         return path;
     }
     let digest = Sha256::digest(dir.as_os_str().as_encoded_bytes());
@@ -236,6 +259,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema: Option<String>,
         object: String,
+        /// The signature (see [`Request::sign`]): the channel checks it itself, and a handler gets
+        /// the request with both empty.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        nonce: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        mac: String,
     },
     /// Open a query tab with `text` in the editor; with `run` it goes through the Run button's path.
     ShowQuery {
@@ -244,6 +273,12 @@ pub enum Request {
         database: Option<String>,
         text: String,
         run: bool,
+        /// The signature (see [`Request::sign`]): the channel checks it itself, and a handler gets
+        /// the request with both empty.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        nonce: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        mac: String,
     },
     /// The saved connections changed in the store: reload them.
     ConnectionsChanged {},
@@ -255,6 +290,70 @@ pub enum Request {
     /// asked the question ends before it was answered, so the question is taken off the screen.
     #[serde(skip)]
     Withdraw { id: String },
+}
+
+impl Request {
+    /// What a request that acts on the app's window (`open_object`, `show_query`) is signed over:
+    /// the kind, the nonce and every field, so a signature is for exactly this request.
+    fn signed_message(&self, nonce: &str) -> Option<Vec<u8>> {
+        // An absent optional field is told from an empty one.
+        fn optional(value: &Option<String>) -> Vec<u8> {
+            value.as_deref().map_or_else(|| vec![0], |text| [&[1][..], text.as_bytes()].concat())
+        }
+        let (kind, fields): (&[u8], Vec<Vec<u8>>) = match self {
+            Self::OpenObject { connection_id, database, schema, object, .. } => (
+                b"open_object",
+                vec![connection_id.as_bytes().to_vec(), optional(database), optional(schema), object.as_bytes().to_vec()],
+            ),
+            Self::ShowQuery { connection_id, database, text, run, .. } => (
+                b"show_query",
+                vec![connection_id.as_bytes().to_vec(), optional(database), text.as_bytes().to_vec(), vec![u8::from(*run)]],
+            ),
+            _ => return None,
+        };
+        let mut parts: Vec<&[u8]> = vec![b"tablex-request-v1", kind, nonce.as_bytes()];
+        parts.extend(fields.iter().map(Vec::as_slice));
+        Some(frame(&parts))
+    }
+
+    /// Signs the request with the launch's token (a fresh nonce, and `HMAC(token, kind | nonce |
+    /// fields)`), as the app requires of a request that acts on its window. Any other request is
+    /// left as it is.
+    pub fn sign(&mut self, token: &str) {
+        let nonce = random_hex(16);
+        let Some(message) = self.signed_message(&nonce) else {
+            return;
+        };
+        let signature = hex(&hmac_sha256(token.as_bytes(), &message));
+        if let Self::OpenObject { nonce: n, mac, .. } | Self::ShowQuery { nonce: n, mac, .. } = self {
+            (*n, *mac) = (nonce, signature);
+        }
+    }
+
+    /// Whether the app requires a signature on this request.
+    fn needs_signature(&self) -> bool {
+        matches!(self, Self::OpenObject { .. } | Self::ShowQuery { .. })
+    }
+
+    /// The request, with its signature taken off, if it is signed with `token` and the nonce has
+    /// not been seen (`fresh`).
+    fn verified(mut self, token: &str, fresh: impl FnOnce(&str) -> bool) -> Result<Self, &'static str> {
+        let (Self::OpenObject { nonce, mac, .. } | Self::ShowQuery { nonce, mac, .. }) = &mut self else {
+            return Ok(self);
+        };
+        let (nonce, mac) = (std::mem::take(nonce), std::mem::take(mac));
+        let signed = nonce_ok(&nonce)
+            && self
+                .signed_message(&nonce)
+                .is_some_and(|message| same_secret(&mac, &hex(&hmac_sha256(token.as_bytes(), &message))));
+        if !signed {
+            Err("not authorised: the request is not signed with this launch's token")
+        } else if !fresh(&nonce) {
+            Err("this request was already sent")
+        } else {
+            Ok(self)
+        }
+    }
 }
 
 /// What the user is asked: the same facts the MCP client would put to them through elicitation.
@@ -375,6 +474,10 @@ pub struct Reply {
     /// Only in the answer to a ping: which launch of the app this is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<String>,
+    /// Only in the answer to a `show_query` with `run` that the app put in the editor instead of
+    /// running: why (its own rules), for the agent that asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_run: Option<String>,
 }
 
 impl Reply {
@@ -385,6 +488,7 @@ impl Reply {
             protocol: None,
             answer: None,
             launch: None,
+            not_run: None,
         }
     }
 
@@ -395,6 +499,7 @@ impl Reply {
             protocol: None,
             answer: None,
             launch: None,
+            not_run: None,
         }
     }
 
@@ -441,6 +546,10 @@ fn handle_request(request: Request, handler: &dyn Fn(Request) -> Reply) -> Reply
         Request::Approval { .. } | Request::Withdraw { .. } => {
             Reply::error("a question is only taken on an authenticated connection")
         }
+        // Only the connection that checked the signature may hand one to the handler.
+        request if request.needs_signature() => {
+            Reply::error("not authorised: the request is only taken on an authenticated connection")
+        }
         request => handler(request),
     }
 }
@@ -452,16 +561,12 @@ pub enum BindError {
     InUse(PathBuf),
     #[error("{0}")]
     Io(#[from] std::io::Error),
-    #[error("the app channel is not supported on this platform")]
-    Unsupported,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     #[error("tablex is not running. Open tablex and try again.")]
     NotRunning,
-    #[error("tablex cannot be reached from a program on this platform yet: the app connection exists on macOS and Linux only, not on Windows")]
-    Unsupported,
     /// The channel broke (an I/O error, a reply that is not one, another protocol version).
     #[error("could not talk to tablex: {0}")]
     Failed(String),
@@ -473,831 +578,36 @@ pub enum ClientError {
     Refused(String),
 }
 
-pub use imp::{AppClient, Listener};
+mod wire;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
 
 #[cfg(unix)]
-mod imp {
-    use super::*;
-    use std::io::{self, Read, Write};
-    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::path::Path;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::thread::JoinHandle;
-    use std::time::{Duration, Instant};
+use unix as imp;
+#[cfg(windows)]
+use windows as imp;
 
-    /// The user id of the process at the other end of `stream`, where the platform tells
-    /// (`None`: it does not, and the socket's own permissions are all there is).
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
-    fn peer_uid(stream: &UnixStream) -> Option<u32> {
-        use std::os::fd::AsRawFd;
-        let (mut uid, mut gid) = (0 as libc::uid_t, 0 as libc::gid_t);
-        // SAFETY: the descriptor is open for the call, and both pointers are to live variables.
-        let status = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
-        (status == 0).then_some(uid)
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn peer_uid(stream: &UnixStream) -> Option<u32> {
-        use std::os::fd::AsRawFd;
-        let mut credentials = libc::ucred { pid: 0, uid: 0, gid: 0 };
-        let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-        // SAFETY: the descriptor is open for the call; `credentials` and `length` are live and
-        // `length` is the size of `credentials`.
-        let status = unsafe {
-            libc::getsockopt(
-                stream.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&mut credentials as *mut libc::ucred).cast(),
-                &mut length,
-            )
-        };
-        (status == 0).then_some(credentials.uid)
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly", target_os = "linux", target_os = "android")))]
-    fn peer_uid(_stream: &UnixStream) -> Option<u32> {
-        None
-    }
-
-    /// Whether the process at the other end is not known to be of this user: another user's, or
-    /// one whose user the platform does not tell.
-    fn peer_is_stranger(stream: &UnixStream) -> bool {
-        peer_uid(stream).is_none_or(|uid| uid != euid())
-    }
-
-    /// Why the folder of the socket at `path` cannot be trusted, if it cannot: it has to be this
-    /// user's and closed to writing by group and others (anyone who can write there can replace the
-    /// socket and the token file, whatever their modes).
-    fn folder_untrusted(path: &Path) -> Option<&'static str> {
-        let parent = path.parent()?;
-        // Not through a link: a link to a folder is another folder that may be anyone's.
-        let Ok(meta) = std::fs::symlink_metadata(parent) else {
-            return Some("cannot be looked at");
-        };
-        if !meta.file_type().is_dir() {
-            Some("is not a folder")
-        } else if meta.uid() != euid() {
-            Some("belongs to another user")
-        } else if meta.mode() & 0o077 != 0 {
-            Some("is open to other users")
-        } else {
-            None
-        }
-    }
-
-    /// See [`super::remove_legacy_files`].
-    pub(super) fn remove_legacy(dir: &Path) {
-        let (socket, token) = (dir.join(SOCKET_FILE), token_path_for(&dir.join(SOCKET_FILE)));
-        match std::fs::symlink_metadata(&socket) {
-            Ok(meta) if meta.file_type().is_socket() && meta.uid() == euid() => {
-                // Somebody answers: an older tablex that is still running keeps its files.
-                if UnixStream::connect(&socket).is_ok() {
-                    return;
-                }
-                let _ = std::fs::remove_file(&socket);
-            }
-            Ok(_) => return,
-            Err(_) => {}
-        }
-        // Only a token file: exactly 64 hex digits (and a newline), and ours.
-        let ours = std::fs::symlink_metadata(&token)
-            .is_ok_and(|meta| meta.file_type().is_file() && meta.uid() == euid() && meta.len() <= 65);
-        let looks_like_one = ours
-            && std::fs::read_to_string(&token).is_ok_and(|text| {
-                let text = text.strip_suffix('\n').unwrap_or(&text);
-                text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-            });
-        if looks_like_one {
-            let _ = std::fs::remove_file(&token);
-        }
-    }
-
-    /// The longest a socket address (and so the path of a socket) may be: `sun_path` holds 104
-    /// bytes on macOS (108 on Linux), the last for the end of the string.
-    const MAX_SUN_PATH: usize = 103;
-
-    /// Why the socket at `path` cannot be bound or reached for its length, if it cannot.
-    fn path_too_long(path: &Path) -> Option<String> {
-        // Binding goes through a staging folder beside it: `<folder>/.<name>.<pid>.tmp/s`.
-        let name = path.file_name().map_or(0, |name| name.len());
-        let folder = path.parent().map_or(0, |folder| folder.as_os_str().len());
-        let staged = folder + name + 24;
-        (staged > MAX_SUN_PATH).then(|| {
-            format!(
-                "the socket path {} is too long for a Unix socket ({staged} of {MAX_SUN_PATH} bytes): \
-                 set XDG_RUNTIME_DIR or TMPDIR to a shorter folder",
-                path.display()
-            )
-        })
-    }
-
-    /// Why `path` is not a file this user can trust to be theirs and private, if it is not: it must
-    /// be (a `socket` or a regular file) owned by this user and closed to group and others, and
-    /// never reached through a link.
-    fn untrusted(meta: &std::fs::Metadata, socket: bool) -> Option<&'static str> {
-        let kind_ok = if socket { meta.file_type().is_socket() } else { meta.file_type().is_file() };
-        if !kind_ok {
-            return Some("is not the kind of file it should be");
-        }
-        if meta.uid() != euid() {
-            return Some("belongs to another user");
-        }
-        if meta.mode() & 0o077 != 0 {
-            return Some("is open to other users");
-        }
-        None
-    }
-
-    /// The token of the app listening at `socket`, if the token file is the app's own and private.
-    fn read_token(socket: &Path) -> Result<String, ClientError> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let path = token_path_for(socket);
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&path)
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => ClientError::Failed(
-                    "this tablex has no approval token: update tablex, then try again".into(),
-                ),
-                _ => ClientError::Failed(format!("the approval token cannot be read: {error}")),
-            })?;
-        let meta = file
-            .metadata()
-            .map_err(|error| ClientError::Failed(error.to_string()))?;
-        if let Some(why) = untrusted(&meta, false) {
-            return Err(ClientError::Failed(format!("the approval token {why}")));
-        }
-        let mut token = String::new();
-        (&mut file)
-            .take(256)
-            .read_to_string(&mut token)
-            .map_err(|error| ClientError::Failed(format!("the approval token cannot be read: {error}")))?;
-        let token = token.trim().to_owned();
-        if token.len() < 32 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(ClientError::Failed("the approval token is not one".into()));
-        }
-        Ok(token)
-    }
-
-    /// How long a question's reader waits at most between two looks at whether the caller gave up.
-    const ASK_TICK: Duration = Duration::from_millis(100);
-    /// Lines that are not the answer, in a row, after which the question is given up.
-    const MAX_STRAY_LINES: usize = 8;
-    /// "No limit" for a line deadline.
-    const NEVER: Duration = Duration::from_secs(u32::MAX as u64);
-
-    /// Connections served at once; one more is told it is busy and closed.
-    const MAX_CONNECTIONS: usize = 8;
-    /// A request line has to arrive within this long of the start of the wait for it (a client that
-    /// trickles bytes, or says nothing, loses its connection).
-    const LINE_DEADLINE: Duration = Duration::from_secs(10);
-    /// How often a blocked read wakes to look at the deadline.
-    const READ_TICK: Duration = Duration::from_secs(1);
-    const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-    /// How long a client waits for the answers (the app answers when the UI has taken the request).
-    const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
-
-    /// The longest a connection that has not asked a question stays (a program that pings
-    /// forever does not hold one of the few places for ever).
-    const CONNECTION_LIFETIME: Duration = if cfg!(test) { Duration::from_secs(3) } else { Duration::from_secs(30) };
-
-    #[derive(Debug, PartialEq, Eq)]
-    pub(super) enum LineError {
-        TooLong,
-        Timeout,
-        Io(String),
-    }
-
-    impl std::fmt::Display for LineError {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match self {
-                Self::TooLong => write!(f, "a line is longer than {MAX_REQUEST_BYTES} bytes"),
-                Self::Timeout => write!(f, "no answer in time"),
-                Self::Io(error) => write!(f, "{error}"),
-            }
-        }
-    }
-
-    /// What a connection is checked against: the launch's token, the launch id that goes in a ping's
-    /// answer, and the nonces already seen (a question that is sent twice is shown once).
-    struct Auth {
-        token: String,
-        launch: String,
-        seen: std::sync::Mutex<std::collections::VecDeque<String>>,
-    }
-
-    impl Auth {
-        fn new(token: &str) -> Self {
-            Self { token: token.to_owned(), launch: launch_id(token), seen: Default::default() }
-        }
-
-        /// Records `nonce`; `false` if it was seen (the newest 1024 are remembered).
-        fn fresh(&self, nonce: &str) -> bool {
-            let mut seen = self.seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if seen.iter().any(|old| old == nonce) {
-                return false;
-            }
-            seen.push_back(nonce.to_owned());
-            if seen.len() > 1024 {
-                seen.pop_front();
-            }
-            true
-        }
-    }
-
-    /// Lines out of a byte stream, with a cap on their length and a deadline for each.
-    pub(super) struct Lines<R> {
-        source: R,
-        buffer: Vec<u8>,
-    }
-
-    impl<R: Read> Lines<R> {
-        pub(super) fn new(source: R) -> Self {
-            Self {
-                source,
-                buffer: Vec::new(),
-            }
-        }
-
-        /// The next line without its newline (`None`: the stream ended between lines).
-        pub(super) fn next(&mut self, deadline: Duration) -> Result<Option<Vec<u8>>, LineError> {
-            let started = Instant::now();
-            loop {
-                if let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {
-                    if end > MAX_REQUEST_BYTES {
-                        return Err(LineError::TooLong);
-                    }
-                    let mut line: Vec<u8> = self.buffer.drain(..=end).collect();
-                    line.pop();
-                    if line.last() == Some(&b'\r') {
-                        line.pop();
-                    }
-                    return Ok(Some(line));
-                }
-                if self.buffer.len() > MAX_REQUEST_BYTES {
-                    return Err(LineError::TooLong);
-                }
-                if started.elapsed() > deadline {
-                    return Err(LineError::Timeout);
-                }
-                let mut chunk = [0u8; 8192];
-                match self.source.read(&mut chunk) {
-                    Ok(0) => return Ok(None),
-                    Ok(read) => self.buffer.extend_from_slice(&chunk[..read]),
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::WouldBlock
-                                | io::ErrorKind::TimedOut
-                                | io::ErrorKind::Interrupted
-                        ) => {}
-                    Err(error) => return Err(LineError::Io(error.to_string())),
-                }
-            }
-        }
-    }
-
-    fn write_reply(stream: &mut UnixStream, reply: &Reply) -> io::Result<()> {
-        let mut line = serde_json::to_vec(reply).map_err(io::Error::other)?;
-        line.push(b'\n');
-        stream.write_all(&line)
-    }
-
-    fn serve_connection(mut stream: UnixStream, handler: &Handler, auth: &Auth) {
-        // The socket is private to the user, but a peer of another user is never served.
-        if peer_is_stranger(&stream) {
-            return;
-        }
-        if stream.set_read_timeout(Some(READ_TICK)).is_err()
-            || stream.set_write_timeout(Some(WRITE_TIMEOUT)).is_err()
-        {
-            return;
-        }
-        let Ok(reader) = stream.try_clone() else {
-            return;
-        };
-        let started = Instant::now();
-        let mut lines = Lines::new(reader);
-        loop {
-            // Whoever has not asked a question has only so long.
-            let left = CONNECTION_LIFETIME.saturating_sub(started.elapsed());
-            if left.is_zero() {
-                return;
-            }
-            let reply = match lines.next(LINE_DEADLINE.min(left)) {
-                Ok(Some(line)) => match serde_json::from_slice::<Request>(&line) {
-                    Ok(Request::Approval { nonce, mac, ask }) => {
-                        // A question is one connection long: whatever happens, it ends it.
-                        let reply = if !nonce_ok(&nonce) || !same_secret(&mac, &ask_mac(&auth.token, &ask, &nonce)) {
-                            Reply::error("not authorised: the question is not signed with this launch's token")
-                        } else if !auth.fresh(&nonce) {
-                            Reply::error("this question was already sent")
-                        } else if let Err(why) = ask.check() {
-                            Reply::error(why)
-                        } else {
-                            ask_user(&stream, &mut lines, ask, &nonce, handler, auth)
-                        };
-                        let _ = write_reply(&mut stream, &reply);
-                        return;
-                    }
-                    Ok(request) => {
-                        let ping = matches!(request, Request::Ping { .. });
-                        let mut reply = handle_request(request, handler.as_ref());
-                        if ping && reply.ok {
-                            reply.launch = Some(auth.launch.clone());
-                        }
-                        reply
-                    }
-                    Err(error) => Reply::error(format!("not a request: {error}")),
-                },
-                Ok(None) | Err(LineError::Io(_)) | Err(LineError::Timeout) => return,
-                Err(LineError::TooLong) => {
-                    // The rest of the line cannot be told from the next request: close.
-                    let _ = write_reply(
-                        &mut stream,
-                        &Reply::error(format!("request is longer than {MAX_REQUEST_BYTES} bytes")),
-                    );
-                    return;
-                }
-            };
-            if write_reply(&mut stream, &reply).is_err() {
-                return;
-            }
-        }
-    }
-
-    /// Hands `ask` to the app and waits for the user's answer, which may take minutes. Meanwhile
-    /// this thread watches the connection: when the client closes it (a cancelled call, a client
-    /// that died) the question is withdrawn. The answer is stamped with `ask`'s id and signed over
-    /// the question, the nonce and the choice.
-    fn ask_user(
-        stream: &UnixStream,
-        lines: &mut Lines<UnixStream>,
-        ask: ApprovalAsk,
-        nonce: &str,
-        handler: &Handler,
-        auth: &Auth,
-    ) -> Reply {
-        let signed = ask.clone();
-        let id = ask.id.clone();
-        let Ok(wake) = stream.try_clone() else {
-            return Reply::error("tablex could not take the question");
-        };
-        let (done, answered) = std::sync::mpsc::channel();
-        let handed = Request::Approval {
-            nonce: String::new(),
-            mac: String::new(),
-            ask,
-        };
-        let reply = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                let _ = done.send(handler(handed));
-                // Wakes the watching read below; the answer is already in the channel.
-                let _ = wake.shutdown(std::net::Shutdown::Read);
-            });
-            // Anything the client sends meanwhile is not a request this connection answers.
-            while let Ok(Some(_)) = lines.next(NEVER) {}
-            match answered.try_recv() {
-                Ok(reply) => reply,
-                Err(_) => {
-                    // The client went first: take the question down and let the handler finish.
-                    let _ = handler(Request::Withdraw { id: id.clone() });
-                    Reply::error("the question was withdrawn")
-                }
-            }
-        });
-        match reply.answer {
-            Some(answer) if reply.ok => {
-                let proof = answer_proof(&auth.token, &signed, nonce, answer.approve);
-                Reply {
-                    answer: Some(ApprovalAnswer { id, approve: answer.approve, proof }),
-                    ..Reply::ok()
-                }
-            }
-            _ if reply.ok => Reply::error("tablex gave no answer"),
-            _ => reply,
-        }
-    }
-
-    /// The app's end: removes its socket file when dropped.
-    pub struct Listener {
-        path: PathBuf,
-        stop: Arc<AtomicBool>,
-        accepting: Option<JoinHandle<()>>,
-        /// Device and inode of the socket file this listener made.
-        identity: (u64, u64),
-        /// The token file this listener wrote, and what is in it.
-        token_file: (PathBuf, Arc<str>),
-    }
-
-    impl std::fmt::Debug for Listener {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("Listener").field("path", &self.path).finish()
-        }
-    }
-
-    impl Listener {
-        /// Starts listening on `path` and returns at once; the accepting runs on its own thread.
-        ///
-        /// A socket another tablex answers on is left alone ([`BindError::InUse`]); a file nobody
-        /// answers on (a crashed run) is replaced; a file that is not a socket is never touched.
-        /// The socket is made in a private (0700) folder, set to 0600 and then moved into place, so
-        /// no other user can connect at any moment. The launch's token is written (0600) to
-        /// `app.token` beside it before the socket appears.
-        pub fn bind(path: &Path, handler: Handler) -> Result<Self, BindError> {
-            let parent = path
-                .parent()
-                .ok_or_else(|| io::Error::other("the socket path has no folder"))?;
-            if let Some(why) = path_too_long(path) {
-                return Err(io::Error::other(why).into());
-            }
-            // The folder of the channel is made 0700 (the umask only takes bits away); a folder that
-            // is there already must be as private, or nothing is listened on in it.
-            if let Some(ancestor) = parent.parent() {
-                std::fs::create_dir_all(ancestor)?;
-            }
-            match std::fs::DirBuilder::new().mode(0o700).create(parent) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error.into()),
-            }
-            if let Some(why) = folder_untrusted(path) {
-                return Err(io::Error::other(format!(
-                    "the folder of the socket {why}; not listening in it (it has to be yours, mode 0700)"
-                ))
-                .into());
-            }
-            match std::fs::symlink_metadata(path) {
-                Ok(meta) if !meta.file_type().is_socket() => {
-                    return Err(io::Error::other(format!(
-                        "{} exists and is not a socket; not replacing it",
-                        path.display()
-                    ))
-                    .into());
-                }
-                Ok(_) => {
-                    // A connection that fails means nobody is behind the file: left over from a
-                    // run that did not clean up.
-                    if UnixStream::connect(path).is_ok() {
-                        return Err(BindError::InUse(path.to_path_buf()));
-                    }
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-            let staging = parent.join(format!(
-                ".{}.{}.tmp",
-                path.file_name().map_or_else(|| "sock".into(), |n| n.to_string_lossy()),
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&staging);
-            std::fs::DirBuilder::new().mode(0o700).create(&staging)?;
-            let token: Arc<str> = random_hex(32).into();
-            let auth = Arc::new(Auth::new(&token));
-            let token_path = token_path_for(path);
-            let made = (|| {
-                use std::os::unix::fs::OpenOptionsExt;
-                let socket = staging.join("s");
-                let listener = UnixListener::bind(&socket)?;
-                std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-                // Made private from the first byte, in the private folder, then moved into place
-                // (the file of a crashed run is replaced).
-                let file = staging.join("t");
-                let mut out = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(&file)?;
-                out.write_all(token.as_bytes())?;
-                drop(out);
-                std::fs::rename(&file, &token_path)?;
-                if let Err(error) = std::fs::rename(&socket, path) {
-                    let _ = std::fs::remove_file(&token_path);
-                    return Err(error);
-                }
-                Ok::<_, io::Error>(listener)
-            })();
-            let _ = std::fs::remove_dir_all(&staging);
-            let listener = made?;
-            let meta = std::fs::symlink_metadata(path)?;
-            let stop = Arc::new(AtomicBool::new(false));
-            let accepting = {
-                let stop = Arc::clone(&stop);
-                std::thread::Builder::new()
-                    .name("tablex-app-channel".into())
-                    .spawn(move || accept_loop(&listener, &stop, &handler, &auth))?
-            };
-            Ok(Self {
-                path: path.to_path_buf(),
-                stop,
-                accepting: Some(accepting),
-                identity: (meta.dev(), meta.ino()),
-                token_file: (token_path, token),
-            })
-        }
-
-        pub fn path(&self) -> &Path {
-            &self.path
-        }
-    }
-
-    fn accept_loop(listener: &UnixListener, stop: &AtomicBool, handler: &Handler, auth: &Arc<Auth>) {
-        let active = Arc::new(AtomicUsize::new(0));
-        for stream in listener.incoming() {
-            if stop.load(Ordering::SeqCst) {
-                return;
-            }
-            let Ok(mut stream) = stream else {
-                continue;
-            };
-            if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-                active.fetch_sub(1, Ordering::SeqCst);
-                let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-                let _ = write_reply(&mut stream, &Reply::error("tablex is busy: try again"));
-                continue;
-            }
-            let (handler, active, auth) = (Arc::clone(handler), Arc::clone(&active), Arc::clone(auth));
-            let spawned = std::thread::Builder::new()
-                .name("tablex-app-channel-conn".into())
-                .spawn({
-                    let active = Arc::clone(&active);
-                    move || {
-                        serve_connection(stream, &handler, &auth);
-                        active.fetch_sub(1, Ordering::SeqCst);
-                    }
-                });
-            if spawned.is_err() {
-                active.fetch_sub(1, Ordering::SeqCst);
-            }
-        }
-    }
-
-    impl Drop for Listener {
-        fn drop(&mut self) {
-            self.stop.store(true, Ordering::SeqCst);
-            // Only the file this listener made is its to remove or to knock on (another tablex may
-            // have replaced it since: then it is not touched, and this listener's thread, which
-            // nothing can reach any more, ends with the process).
-            let ours = std::fs::symlink_metadata(&self.path)
-                .is_ok_and(|meta| (meta.dev(), meta.ino()) == self.identity);
-            if !ours {
-                return;
-            }
-            // `accept` only returns for a connection: make one, so the thread sees the flag.
-            let _ = UnixStream::connect(&self.path);
-            if let Some(thread) = self.accepting.take() {
-                let _ = thread.join();
-            }
-            let _ = std::fs::remove_file(&self.path);
-            // The token goes too, unless another launch has already written its own.
-            let (token_path, token) = &self.token_file;
-            if std::fs::read_to_string(token_path).is_ok_and(|text| text == **token) {
-                let _ = std::fs::remove_file(token_path);
-            }
-        }
-    }
-
-    /// The MCP server's end.
-    #[derive(Debug, Clone)]
-    pub struct AppClient {
-        path: PathBuf,
-    }
-
-    impl AppClient {
-        pub fn new(path: PathBuf) -> Self {
-            Self { path }
-        }
-
-        /// The client for the socket in the app data dir.
-        pub fn at_default_location() -> Option<Self> {
-            socket_path().map(Self::new)
-        }
-
-        /// The connection to the app: a socket that is a socket, owned by this user and closed to
-        /// others (a program of another user that made one where this one looks cannot be talked
-        /// to), whose peer is a process of this user.
-        fn open(&self) -> Result<UnixStream, ClientError> {
-            if let Some(why) = path_too_long(&self.path) {
-                return Err(ClientError::Failed(why));
-            }
-            let meta = std::fs::symlink_metadata(&self.path).map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => ClientError::NotRunning,
-                _ => ClientError::Failed(error.to_string()),
-            })?;
-            if let Some(why) = untrusted(&meta, true) {
-                return Err(ClientError::Failed(format!("the tablex socket {why}")));
-            }
-            if let Some(why) = folder_untrusted(&self.path) {
-                return Err(ClientError::Failed(format!("the folder of the tablex socket {why}")));
-            }
-            let stream = UnixStream::connect(&self.path).map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
-                    ClientError::NotRunning
-                }
-                _ => ClientError::Failed(error.to_string()),
-            })?;
-            if peer_is_stranger(&stream) {
-                return Err(ClientError::Failed(
-                    "the program behind the tablex socket is not run by this user".into(),
-                ));
-            }
-            Ok(stream)
-        }
-
-        /// Writes the ping (and `request` right behind it, when there is one) and reads the ping's
-        /// answer. With `launch`, the app has to be that launch of it (the one whose token was read).
-        fn start<'a>(
-            stream: &'a UnixStream,
-            request: Option<&Request>,
-            tick: Duration,
-            launch: Option<&str>,
-        ) -> Result<Lines<&'a UnixStream>, ClientError> {
-            let failed = |error: io::Error| ClientError::Failed(error.to_string());
-            stream.set_read_timeout(Some(tick)).map_err(failed)?;
-            stream
-                .set_write_timeout(Some(WRITE_TIMEOUT))
-                .map_err(failed)?;
-            let mut out = serde_json::to_vec(&Request::Ping { protocol: PROTOCOL })
-                .map_err(|error| ClientError::Failed(error.to_string()))?;
-            out.push(b'\n');
-            if let Some(request) = request {
-                out.extend(
-                    serde_json::to_vec(request).map_err(|error| ClientError::Failed(error.to_string()))?,
-                );
-                out.push(b'\n');
-            }
-            (&*stream).write_all(&out).map_err(failed)?;
-            let mut lines = Lines::new(stream);
-            let hello = Self::read(&mut lines, CLIENT_TIMEOUT)?;
-            if !hello.ok || hello.protocol != Some(PROTOCOL) {
-                return Err(ClientError::Failed(hello.error.unwrap_or_else(|| {
-                    format!(
-                        "tablex speaks protocol {}, this program protocol {PROTOCOL}: update the older one",
-                        hello.protocol.map_or_else(|| "none".to_owned(), |protocol| protocol.to_string())
-                    )
-                })));
-            }
-            if launch.is_some_and(|launch| hello.launch.as_deref() != Some(launch)) {
-                return Err(ClientError::Failed(
-                    "tablex was restarted while this program was connecting: try again".into(),
-                ));
-            }
-            Ok(lines)
-        }
-
-        fn read(lines: &mut Lines<&UnixStream>, deadline: Duration) -> Result<Reply, ClientError> {
-            let line = lines
-                .next(deadline)
-                .map_err(|error| ClientError::Failed(error.to_string()))?
-                .ok_or_else(|| ClientError::Failed("tablex closed the connection".into()))?;
-            serde_json::from_slice(&line)
-                .map_err(|error| ClientError::Failed(format!("unreadable reply: {error}")))
-        }
-
-        /// Sends `request` (after a ping that checks the protocol) and returns tablex's answer.
-        pub fn send(&self, request: &Request) -> Result<Reply, ClientError> {
-            let stream = self.open()?;
-            let mut lines = Self::start(&stream, Some(request), READ_TICK, None)?;
-            let reply = Self::read(&mut lines, CLIENT_TIMEOUT)?;
-            if reply.ok {
-                Ok(reply)
-            } else {
-                Err(ClientError::Refused(
-                    reply.error.unwrap_or_else(|| "no reason given".into()),
-                ))
-            }
-        }
-
-        /// Whether a tablex that can take a question answers here: the socket and the peer are
-        /// trusted ([`open`](Self::open)), the token file is the app's own, and a ping is answered.
-        pub fn reachable(&self) -> Result<(), ClientError> {
-            let stream = self.open()?;
-            let token = read_token(&self.path)?;
-            Self::start(&stream, None, ASK_TICK, Some(&launch_id(&token))).map(drop)
-        }
-
-        /// Puts `ask` to the user in the app and returns whether they approved. Waits for as long
-        /// as the user takes; `cancelled` is looked at about every [`ASK_TICK`], and when it says
-        /// so the connection is closed, which takes the question off the app's screen
-        /// ([`ClientError::Cancelled`]). An app that closes, or a connection that drops, is an
-        /// error: never an approval.
-        ///
-        /// The token is never sent: the request carries a fresh nonce and a MAC over the question
-        /// ([`ask_mac`]), and an answer counts only if it is for `ask.id` and carries the proof
-        /// ([`answer_proof`]) over the same question, this nonce and its choice. One that is not is
-        /// ignored, and [`MAX_STRAY_LINES`] of them end the question. The question is sent only once
-        /// the app has said it is the launch whose token was read.
-        pub fn ask_approval(
-            &self,
-            ask: &ApprovalAsk,
-            cancelled: &dyn Fn() -> bool,
-        ) -> Result<bool, ClientError> {
-            let stream = self.open()?;
-            let token = read_token(&self.path)?;
-            let mut lines = Self::start(&stream, None, ASK_TICK, Some(&launch_id(&token)))?;
-            let nonce = random_hex(16);
-            let request = Request::Approval {
-                mac: ask_mac(&token, ask, &nonce),
-                nonce: nonce.clone(),
-                ask: ask.clone(),
-            };
-            let mut line = serde_json::to_vec(&request).map_err(|error| ClientError::Failed(error.to_string()))?;
-            line.push(b'\n');
-            (&stream).write_all(&line).map_err(|error| ClientError::Failed(error.to_string()))?;
-            let mut stray = 0;
-            loop {
-                if cancelled() {
-                    return Err(ClientError::Cancelled);
-                }
-                let reply = match lines.next(ASK_TICK) {
-                    Ok(Some(line)) => serde_json::from_slice::<Reply>(&line).ok(),
-                    Ok(None) => {
-                        return Err(ClientError::Failed("tablex closed the connection".into()))
-                    }
-                    Err(LineError::Timeout) => continue,
-                    Err(error) => return Err(ClientError::Failed(error.to_string())),
-                };
-                match reply {
-                    Some(Reply { ok: false, error, .. }) => {
-                        return Err(ClientError::Refused(
-                            error.unwrap_or_else(|| "no reason given".into()),
-                        ))
-                    }
-                    Some(Reply { answer: Some(answer), .. })
-                        if answer.id == ask.id
-                            && same_secret(&answer.proof, &answer_proof(&token, ask, &nonce, answer.approve)) =>
-                    {
-                        return Ok(answer.approve);
-                    }
-                    _ => {
-                        stray += 1;
-                        if stray >= MAX_STRAY_LINES {
-                            return Err(ClientError::Failed(
-                                "tablex sent answers that are not for this question".into(),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[cfg(not(unix))]
-mod imp {
-    use super::*;
-    use std::path::Path;
-
-    #[derive(Debug)]
-    pub struct Listener;
-
-    impl Listener {
-        pub fn bind(_path: &Path, _handler: Handler) -> Result<Self, BindError> {
-            Err(BindError::Unsupported)
-        }
-
-        pub fn path(&self) -> &Path {
-            Path::new("")
-        }
-    }
-
-    #[derive(Debug, Clone)]
-    pub struct AppClient;
-
-    impl AppClient {
-        pub fn new(_path: PathBuf) -> Self {
-            Self
-        }
-
-        pub fn at_default_location() -> Option<Self> {
-            socket_path().map(Self::new)
-        }
-
-        pub fn send(&self, _request: &Request) -> Result<Reply, ClientError> {
-            Err(ClientError::Unsupported)
-        }
-
-        pub fn reachable(&self) -> Result<(), ClientError> {
-            Err(ClientError::Unsupported)
-        }
-
-        pub fn ask_approval(
-            &self,
-            _ask: &ApprovalAsk,
-            _cancelled: &dyn Fn() -> bool,
-        ) -> Result<bool, ClientError> {
-            Err(ClientError::Unsupported)
-        }
-    }
-}
+pub use imp::Listener;
+/// Whether an open file can be read by an account other than this user's (see `tablex-mcp`'s HTTP
+/// token file, which checks it the way the Unix side checks `0o077`).
+#[cfg(windows)]
+pub use imp::file_open_to_others;
+/// A new file only this user can open, for a secret `tablex-mcp` keeps (Windows; Unix uses a mode).
+#[cfg(windows)]
+pub use imp::create_new_private_file;
+pub use wire::AppClient;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::Read;
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::time::Duration;
+    use super::wire::{LineError, Lines};
 
     fn parse(text: &str) -> Request {
         serde_json::from_str(text).unwrap()
@@ -1316,6 +626,8 @@ mod tests {
                     database: Some("shop".into()),
                     schema: Some("public".into()),
                     object: "orders".into(),
+                    nonce: String::new(),
+                    mac: String::new(),
                 },
                 json!({"request": "open_object", "connection_id": "c1", "database": "shop", "schema": "public", "object": "orders"}),
             ),
@@ -1325,6 +637,8 @@ mod tests {
                     database: None,
                     schema: None,
                     object: "items".into(),
+                    nonce: String::new(),
+                    mac: String::new(),
                 },
                 json!({"request": "open_object", "connection_id": "c1", "object": "items"}),
             ),
@@ -1334,6 +648,8 @@ mod tests {
                     database: None,
                     text: "SELECT 1".into(),
                     run: true,
+                    nonce: String::new(),
+                    mac: String::new(),
                 },
                 json!({"request": "show_query", "connection_id": "c1", "text": "SELECT 1", "run": true}),
             ),
@@ -1387,6 +703,66 @@ mod tests {
         assert!(reply.ok);
         assert_eq!(*seen.lock().unwrap(), [Request::ConnectionsChanged {}]);
         let _ = parse(r#"{"request":"connections_changed"}"#);
+        // A request that acts on the app's window is taken only on a connection that checked its
+        // signature: the plain line path refuses it.
+        for line in [
+            &br#"{"request":"show_query","connection_id":"c","text":"UPDATE t SET a = 1","run":true}"#[..],
+            br#"{"request":"open_object","connection_id":"c","object":"orders"}"#,
+        ] {
+            let reply = handle_line(line, &handler);
+            assert!(!reply.ok && reply.error.unwrap().contains("not authorised"));
+        }
+        assert_eq!(seen.lock().unwrap().len(), 1, "nothing but the one connections_changed");
+    }
+
+    #[test]
+    fn a_request_for_the_window_is_taken_only_signed_with_the_token_and_only_once() {
+        let show = |text: &str, run: bool| Request::ShowQuery {
+            connection_id: "c1".into(),
+            database: None,
+            text: text.into(),
+            run,
+            nonce: String::new(),
+            mac: String::new(),
+        };
+        let open = Request::OpenObject {
+            connection_id: "c1".into(),
+            database: Some("shop".into()),
+            schema: None,
+            object: "orders".into(),
+            nonce: String::new(),
+            mac: String::new(),
+        };
+        let always = |_: &str| true;
+        for plain in [show("SELECT 1", false), open.clone()] {
+            assert_eq!(plain.clone().verified("tok", always), Err("not authorised: the request is not signed with this launch's token"), "unsigned");
+            let mut signed = plain.clone();
+            signed.sign("tok");
+            assert_ne!(signed, plain);
+            // The signature goes off when it is accepted: the handler sees the request as it was.
+            assert_eq!(signed.clone().verified("tok", always), Ok(plain.clone()));
+            assert!(signed.clone().verified("other", always).is_err(), "another token");
+            assert!(signed.clone().verified("tok", |_| false).is_err(), "a nonce seen before");
+        }
+        // A signature is for exactly its request: the same nonce and mac on another text, or on
+        // another `run`, is refused.
+        let mut signed = show("SELECT 1", false);
+        signed.sign("tok");
+        let Request::ShowQuery { nonce, mac, .. } = &signed else { unreachable!() };
+        for mut other in [show("DELETE FROM t", false), show("SELECT 1", true)] {
+            if let Request::ShowQuery { nonce: n, mac: m, .. } = &mut other {
+                (*n, *m) = (nonce.clone(), mac.clone());
+            }
+            assert!(other.verified("tok", always).is_err());
+        }
+        // A malformed nonce is refused.
+        let mut short = signed.clone();
+        if let Request::ShowQuery { nonce, .. } = &mut short {
+            *nonce = "xyz".into();
+        }
+        assert!(short.verified("tok", always).is_err());
+        // Other requests need no signature.
+        assert_eq!(Request::ConnectionsChanged {}.verified("tok", always), Ok(Request::ConnectionsChanged {}));
     }
 
     #[test]
@@ -1503,6 +879,245 @@ mod tests {
             .ends_with("tablex/channel/app.sock"));
     }
 
+    /// A handler that records what it was asked and answers `reply`.
+    fn recording(reply: Reply) -> (Handler, Arc<Mutex<Vec<Request>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        (
+            Arc::new(move |request| {
+                log.lock().unwrap().push(request);
+                reply.clone()
+            }),
+            seen,
+        )
+    }
+
+    fn dir() -> tempfile::TempDir {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("tx");
+        #[cfg(unix)]
+        builder.permissions(<std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700));
+        builder.tempdir().unwrap()
+    }
+
+    fn open(path: &Path) -> Request {
+        let _ = path;
+        Request::OpenObject {
+            connection_id: "c1".into(),
+            database: Some("shop".into()),
+            schema: None,
+            object: "orders".into(),
+            nonce: String::new(),
+            mac: String::new(),
+        }
+    }
+
+    /// A listener whose handler answers every question with `approve`.
+    fn approving(path: &Path, approve: bool) -> (Listener, Arc<Mutex<Vec<Request>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let listener = Listener::bind(
+            path,
+            Arc::new(move |request| {
+                log.lock().unwrap().push(request.clone());
+                match request {
+                    Request::Approval { .. } => Reply::approval(approve),
+                    _ => Reply::ok(),
+                }
+            }),
+        )
+        .unwrap();
+        (listener, seen)
+    }
+
+    fn ask(id: &str) -> ApprovalAsk {
+        ApprovalAsk { id: id.into(), title: "Run this statement".into(), statements: vec!["DELETE FROM t WHERE a = 1".into()], ..ApprovalAsk::default() }
+    }
+
+    /// A reader that never has anything: a client that connected and said nothing.
+    struct Silent;
+    impl Read for Silent {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(5));
+            Err(std::io::ErrorKind::WouldBlock.into())
+        }
+    }
+
+    #[test]
+    fn a_request_goes_through_the_socket_and_the_reply_comes_back() {
+        let dir = dir();
+        let path = dir.path().join("app.sock");
+        let (handler, seen) = recording(Reply::ok());
+        let listener = Listener::bind(&path, handler).unwrap();
+        assert_eq!(listener.path(), path);
+        let client = AppClient::new(path.clone());
+        assert_eq!(client.send(&open(&path)).unwrap(), Reply::ok());
+        client.send(&Request::ConnectionsChanged {}).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [open(&path), Request::ConnectionsChanged {}]
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_an_error_with_the_apps_words() {
+        let dir = dir();
+        let path = dir.path().join("app.sock");
+        let (handler, _) = recording(Reply::error("no such connection"));
+        let _listener = Listener::bind(&path, handler).unwrap();
+        match AppClient::new(path.clone()).send(&open(&path)) {
+            Err(ClientError::Refused(message)) => assert_eq!(message, "no such connection"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn no_listener_means_not_running() {
+        let dir = dir();
+        let path = dir.path().join("app.sock");
+        assert!(matches!(
+            AppClient::new(path.clone()).send(&Request::ConnectionsChanged {}),
+            Err(ClientError::NotRunning)
+        ));
+        let message = ClientError::NotRunning.to_string();
+        assert!(message.contains("Open tablex and try again"), "{message}");
+    }
+
+    #[test]
+    fn a_client_that_sends_nothing_times_out() {
+        let mut lines = Lines::new(Silent);
+        assert_eq!(
+            lines.next(Duration::from_millis(50)),
+            Err(LineError::Timeout)
+        );
+    }
+
+    #[test]
+    fn a_question_is_answered_with_the_choice_and_the_apps_proof() {
+        let dir = dir();
+        let path = dir.path().join("app.sock");
+        for approve in [true, false] {
+            let (_listener, seen) = approving(&path, approve);
+            let client = AppClient::new(path.clone());
+            assert_eq!(client.reachable().ok(), Some(()));
+            assert_eq!(client.ask_approval(&ask("q1"), &|| false).unwrap(), approve);
+            let seen = seen.lock().unwrap();
+            // The handler got the question without the token.
+            assert!(matches!(&seen[..], [Request::Approval { nonce, mac, ask }] if nonce.is_empty() && mac.is_empty() && ask.id == "q1"), "{seen:?}");
+            drop(seen);
+            drop(_listener);
+        }
+    }
+
+    #[test]
+    fn lines_split_on_newlines_and_drop_carriage_returns() {
+        let mut lines = Lines::new(&b"a\r\nbb\n\nlast"[..]);
+        let second = Duration::from_secs(1);
+        assert_eq!(lines.next(second).unwrap(), Some(b"a".to_vec()));
+        assert_eq!(lines.next(second).unwrap(), Some(b"bb".to_vec()));
+        assert_eq!(lines.next(second).unwrap(), Some(Vec::new()));
+        // The stream ends in the middle of a line: no request.
+        assert_eq!(lines.next(second).unwrap(), None);
+    }
+
+    #[test]
+    fn a_second_instance_does_not_steal_the_channel() {
+        let dir = dir();
+        let path = dir.path().join("app.sock");
+        let (first, first_seen) = recording(Reply::ok());
+        let first_listener = Listener::bind(&path, first).unwrap();
+        let (second, second_seen) = recording(Reply::ok());
+        assert!(matches!(
+            Listener::bind(&path, second),
+            Err(BindError::InUse(_))
+        ));
+        // The first still answers, and the refused second leaves the file alone when it goes.
+        AppClient::new(path.clone())
+            .send(&Request::ConnectionsChanged {})
+            .unwrap();
+        assert_eq!(first_seen.lock().unwrap().len(), 1);
+        assert!(second_seen.lock().unwrap().is_empty());
+        drop(first_listener);
+    }
+    #[test]
+    fn the_token_is_new_per_launch_and_goes_with_the_listener() {
+        let dir = dir();
+        let path = dir.path().join("app.sock");
+        let token_file = token_path_for(&path);
+        assert_eq!(token_file, dir.path().join("app.token"));
+        let (listener, _) = approving(&path, true);
+        let first = std::fs::read_to_string(&token_file).unwrap();
+        assert_eq!(first.len(), 64);
+        assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
+        drop(listener);
+        assert!(!token_file.exists(), "removed with the listener");
+        assert!(matches!(
+            AppClient::new(path.clone()).send(&Request::ConnectionsChanged {}),
+            Err(ClientError::NotRunning)
+        ));
+        // The next launch has a token of its own, and answers on the same channel.
+        let (_next, _) = approving(&path, true);
+        assert_ne!(std::fs::read_to_string(&token_file).unwrap(), first);
+        AppClient::new(path).send(&Request::ConnectionsChanged {}).unwrap();
+    }
+
+    #[test]
+    fn a_question_the_client_gives_up_on_is_withdrawn_from_the_app() {
+        let dir = dir();
+        let path = dir.path().join("app.sock");
+        let (asked, was_asked) = std::sync::mpsc::channel();
+        let (withdrawn, was_withdrawn) = std::sync::mpsc::channel();
+        let (asked, withdrawn) = (Mutex::new(asked), Mutex::new(withdrawn));
+        let _listener = Listener::bind(
+            &path,
+            Arc::new(move |request| match request {
+                Request::Approval { .. } => {
+                    asked.lock().unwrap().send(()).unwrap();
+                    // The user has not answered: this waits until the question is taken down.
+                    std::thread::sleep(Duration::from_secs(30));
+                    Reply::error("never answered")
+                }
+                Request::Withdraw { id } => {
+                    withdrawn.lock().unwrap().send(id).unwrap();
+                    Reply::ok()
+                }
+                _ => Reply::ok(),
+            }),
+        )
+        .unwrap();
+        let gave_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let client = AppClient::new(path);
+        let asking = {
+            let (gave_up, client) = (Arc::clone(&gave_up), client.clone());
+            std::thread::spawn(move || {
+                client.ask_approval(&ask("q1"), &|| gave_up.load(std::sync::atomic::Ordering::SeqCst))
+            })
+        };
+        was_asked.recv_timeout(Duration::from_secs(10)).expect("the app was asked");
+        gave_up.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(asking.join().unwrap(), Err(ClientError::Cancelled)));
+        assert_eq!(was_withdrawn.recv_timeout(Duration::from_secs(10)).expect("withdrawn"), "q1");
+    }
+
+    #[test]
+    fn a_request_of_almost_the_longest_size_goes_through_whole() {
+        let dir = dir();
+        let path = dir.path().join("app.sock");
+        let (handler, seen) = recording(Reply::ok());
+        let _listener = Listener::bind(&path, handler).unwrap();
+        let request = Request::ShowQuery {
+            connection_id: "c".into(),
+            database: None,
+            text: "x".repeat(MAX_REQUEST_BYTES - 400),
+            run: false,
+            nonce: String::new(),
+            mac: String::new(),
+        };
+        AppClient::new(path).send(&request).unwrap();
+        assert_eq!(*seen.lock().unwrap(), [request]);
+    }
+
+
     #[cfg(unix)]
     mod socket {
         use super::*;
@@ -1510,36 +1125,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::os::unix::net::{UnixListener, UnixStream};
         use std::path::Path;
-        use std::sync::Mutex;
         use std::time::Duration;
-        use super::super::imp::{LineError, Lines};
+        
 
-        /// A handler that records what it was asked and answers `reply`.
-        fn recording(reply: Reply) -> (Handler, Arc<Mutex<Vec<Request>>>) {
-            let seen = Arc::new(Mutex::new(Vec::new()));
-            let log = Arc::clone(&seen);
-            (
-                Arc::new(move |request| {
-                    log.lock().unwrap().push(request);
-                    reply.clone()
-                }),
-                seen,
-            )
-        }
 
-        fn dir() -> tempfile::TempDir {
-            tempfile::Builder::new().prefix("tx").permissions(<std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700)).tempdir().unwrap()
-        }
-
-        fn open(path: &Path) -> Request {
-            let _ = path;
-            Request::OpenObject {
-                connection_id: "c1".into(),
-                database: Some("shop".into()),
-                schema: None,
-                object: "orders".into(),
-            }
-        }
 
         /// Lines from a raw connection to the socket.
         fn exchange(path: &Path, send: &[u8]) -> Vec<String> {
@@ -1553,45 +1142,8 @@ mod tests {
             text.lines().map(str::to_owned).collect()
         }
 
-        #[test]
-        fn a_request_goes_through_the_socket_and_the_reply_comes_back() {
-            let dir = dir();
-            let path = dir.path().join("app.sock");
-            let (handler, seen) = recording(Reply::ok());
-            let listener = Listener::bind(&path, handler).unwrap();
-            assert_eq!(listener.path(), path);
-            let client = AppClient::new(path.clone());
-            assert_eq!(client.send(&open(&path)).unwrap(), Reply::ok());
-            client.send(&Request::ConnectionsChanged {}).unwrap();
-            assert_eq!(
-                *seen.lock().unwrap(),
-                [open(&path), Request::ConnectionsChanged {}]
-            );
-        }
 
-        #[test]
-        fn a_refusal_is_an_error_with_the_apps_words() {
-            let dir = dir();
-            let path = dir.path().join("app.sock");
-            let (handler, _) = recording(Reply::error("no such connection"));
-            let _listener = Listener::bind(&path, handler).unwrap();
-            match AppClient::new(path.clone()).send(&open(&path)) {
-                Err(ClientError::Refused(message)) => assert_eq!(message, "no such connection"),
-                other => panic!("{other:?}"),
-            }
-        }
 
-        #[test]
-        fn no_listener_means_not_running() {
-            let dir = dir();
-            let path = dir.path().join("app.sock");
-            assert!(matches!(
-                AppClient::new(path.clone()).send(&Request::ConnectionsChanged {}),
-                Err(ClientError::NotRunning)
-            ));
-            let message = ClientError::NotRunning.to_string();
-            assert!(message.contains("Open tablex and try again"), "{message}");
-        }
 
         #[test]
         fn the_socket_is_private_to_the_user_and_nothing_is_left_beside_it() {
@@ -1633,26 +1185,6 @@ mod tests {
                 Err(BindError::Io(_))
             ));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
-        }
-
-        #[test]
-        fn a_second_instance_does_not_steal_the_socket() {
-            let dir = dir();
-            let path = dir.path().join("app.sock");
-            let (first, first_seen) = recording(Reply::ok());
-            let first_listener = Listener::bind(&path, first).unwrap();
-            let (second, second_seen) = recording(Reply::ok());
-            assert!(matches!(
-                Listener::bind(&path, second),
-                Err(BindError::InUse(_))
-            ));
-            // The first still answers, and the refused second leaves the file alone when it goes.
-            AppClient::new(path.clone())
-                .send(&Request::ConnectionsChanged {})
-                .unwrap();
-            assert_eq!(first_seen.lock().unwrap().len(), 1);
-            assert!(second_seen.lock().unwrap().is_empty());
-            drop(first_listener);
         }
 
         #[test]
@@ -1716,69 +1248,18 @@ mod tests {
             assert_eq!(replies.len(), 1, "{replies:?}");
             assert!(replies[0].contains("longer than"), "{replies:?}");
             assert!(seen.lock().unwrap().is_empty());
-            // A request just under the cap is fine.
+            // A request just under the cap is read whole (it is refused as unsigned, not as too long).
             let mut fits = br#"{"request":"show_query","connection_id":"c","run":false,"text":""#.to_vec();
             fits.extend(std::iter::repeat_n(b'x', MAX_REQUEST_BYTES - 200));
             fits.extend_from_slice(b"\"}\n");
-            assert_eq!(exchange(&path, &fits), [r#"{"ok":true}"#]);
+            let replies = exchange(&path, &fits);
+            assert!(replies.len() == 1 && replies[0].contains("not authorised"), "{replies:?}");
         }
 
-        /// A reader that never has anything: a client that connected and said nothing.
-        struct Silent;
-        impl Read for Silent {
-            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                std::thread::sleep(Duration::from_millis(5));
-                Err(std::io::ErrorKind::WouldBlock.into())
-            }
-        }
 
-        #[test]
-        fn a_client_that_sends_nothing_times_out() {
-            let mut lines = Lines::new(Silent);
-            assert_eq!(
-                lines.next(Duration::from_millis(50)),
-                Err(LineError::Timeout)
-            );
-        }
 
-        /// A listener whose handler answers every question with `approve`.
-        fn approving(path: &Path, approve: bool) -> (Listener, Arc<Mutex<Vec<Request>>>) {
-            let seen = Arc::new(Mutex::new(Vec::new()));
-            let log = Arc::clone(&seen);
-            let listener = Listener::bind(
-                path,
-                Arc::new(move |request| {
-                    log.lock().unwrap().push(request.clone());
-                    match request {
-                        Request::Approval { .. } => Reply::approval(approve),
-                        _ => Reply::ok(),
-                    }
-                }),
-            )
-            .unwrap();
-            (listener, seen)
-        }
 
-        fn ask(id: &str) -> ApprovalAsk {
-            ApprovalAsk { id: id.into(), title: "Run this statement".into(), statements: vec!["DELETE FROM t WHERE a = 1".into()], ..ApprovalAsk::default() }
-        }
 
-        #[test]
-        fn a_question_is_answered_with_the_choice_and_the_apps_proof() {
-            let dir = dir();
-            let path = dir.path().join("app.sock");
-            for approve in [true, false] {
-                let (_listener, seen) = approving(&path, approve);
-                let client = AppClient::new(path.clone());
-                assert_eq!(client.reachable().ok(), Some(()));
-                assert_eq!(client.ask_approval(&ask("q1"), &|| false).unwrap(), approve);
-                let seen = seen.lock().unwrap();
-                // The handler got the question without the token.
-                assert!(matches!(&seen[..], [Request::Approval { nonce, mac, ask }] if nonce.is_empty() && mac.is_empty() && ask.id == "q1"), "{seen:?}");
-                drop(seen);
-                drop(_listener);
-            }
-        }
 
         #[test]
         fn the_token_file_is_private_per_launch_and_goes_with_the_listener() {
@@ -1859,6 +1340,43 @@ mod tests {
         }
 
         #[test]
+        fn a_request_for_the_window_that_is_not_signed_is_refused_and_a_signed_one_goes_through() {
+            let dir = dir();
+            let path = dir.path().join("app.sock");
+            let (handler, seen) = recording(Reply::ok());
+            let _listener = Listener::bind(&path, handler).unwrap();
+            let token = std::fs::read_to_string(token_path_for(&path)).unwrap();
+            let show = |nonce: &str, mac: &str| Request::ShowQuery {
+                connection_id: "c1".into(),
+                database: None,
+                text: "UPDATE t SET a = 1".into(),
+                run: true,
+                nonce: nonce.into(),
+                mac: mac.into(),
+            };
+            let line = |request: &Request| {
+                let mut bytes = serde_json::to_vec(request).unwrap();
+                bytes.push(b'\n');
+                bytes
+            };
+            // No signature, a made-up one: refused, and the handler never hears of it.
+            for request in [show("", ""), show(&"ab".repeat(16), &"cd".repeat(32))] {
+                let replies = exchange(&path, &line(&request));
+                let reply: Reply = serde_json::from_str(&replies[0]).unwrap();
+                assert!(!reply.ok && reply.error.unwrap().contains("not authorised"), "{replies:?}");
+            }
+            assert!(seen.lock().unwrap().is_empty());
+            // The client signs, and the handler gets the request as it was, signature off.
+            AppClient::new(path.clone()).send(&show("", "")).unwrap();
+            assert_eq!(*seen.lock().unwrap(), [show("", "")]);
+            // A signed line sent twice is taken once.
+            let mut signed = show("", "");
+            signed.sign(&token);
+            assert!(exchange(&path, &line(&signed))[0].contains(r#""ok":true"#));
+            assert!(exchange(&path, &line(&signed))[0].contains("already sent"));
+        }
+
+        #[test]
         fn the_client_never_sends_the_token() {
             let dir = dir();
             let path = dir.path().join("app.sock");
@@ -1900,6 +1418,43 @@ mod tests {
             assert!(received.contains("\"request\":\"approval\""), "{received}");
             assert!(!received.contains(&"ab".repeat(32)), "the token never travels: {received}");
             assert!(!received.contains("\"token\""), "{received}");
+        }
+
+        #[test]
+        fn a_request_for_the_window_is_not_written_until_the_launch_is_confirmed() {
+            let dir = dir();
+            let path = dir.path().join("app.sock");
+            let token = "ab".repeat(32);
+            std::fs::write(token_path_for(&path), &token).unwrap();
+            std::fs::set_permissions(token_path_for(&path), std::fs::Permissions::from_mode(0o600)).unwrap();
+            let listener = UnixListener::bind(&path).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let seen = Arc::new(Mutex::new(String::new()));
+            let log = Arc::clone(&seen);
+            // An app of another launch: it answers the ping with a launch id that is not the token's,
+            // then records whatever else arrives.
+            let other = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_millis(600))).unwrap();
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut greeted = false;
+                while let Ok(read) = stream.read(&mut chunk) {
+                    if read == 0 { break }
+                    buffer.extend_from_slice(&chunk[..read]);
+                    if !greeted && buffer.contains(&b'\n') {
+                        stream.write_all(b"{\"ok\":true,\"protocol\":1,\"launch\":\"0000000000000000\"}\n").unwrap();
+                        greeted = true;
+                    }
+                }
+                *log.lock().unwrap() = String::from_utf8_lossy(&buffer).into_owned();
+            });
+            let error = AppClient::new(path.clone()).send(&open(&path)).unwrap_err();
+            assert!(error.to_string().contains("restarted"), "{error}");
+            other.join().unwrap();
+            let received = seen.lock().unwrap().clone();
+            assert!(received.contains("\"request\":\"ping\""), "{received}");
+            assert!(!received.contains("open_object"), "the signed request was not sent: {received}");
         }
 
         #[test]
@@ -2043,20 +1598,10 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&old).unwrap(), "mine");
         }
 
-        #[test]
-        fn lines_split_on_newlines_and_drop_carriage_returns() {
-            let mut lines = Lines::new(&b"a\r\nbb\n\nlast"[..]);
-            let second = Duration::from_secs(1);
-            assert_eq!(lines.next(second).unwrap(), Some(b"a".to_vec()));
-            assert_eq!(lines.next(second).unwrap(), Some(b"bb".to_vec()));
-            assert_eq!(lines.next(second).unwrap(), Some(Vec::new()));
-            // The stream ends in the middle of a line: no request.
-            assert_eq!(lines.next(second).unwrap(), None);
-        }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod path_tests {
     use super::*;
 

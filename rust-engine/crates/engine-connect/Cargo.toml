@@ -49,3 +49,16 @@ libc = "0.2"
 # backend, the Swift app) stay readable through `keyring`.
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
+
+# The app channel is a named pipe on Windows: its security descriptor, the user of a peer, overlapped
+# reads and writes.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }

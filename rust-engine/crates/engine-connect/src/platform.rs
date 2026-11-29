@@ -19,6 +19,20 @@ pub fn app_data_dir() -> Option<PathBuf> {
         .map(|dir| dir.join(APP_DIR))
 }
 
+/// Creates the app data dir and the config dir as 0700, and tightens one that group or others can
+/// enter (Unix; only a directory the current user owns is changed). The front ends call it once at
+/// start; a failure is returned for the caller to log, and never keeps the app from starting.
+pub fn ensure_private_dirs() -> std::io::Result<()> {
+    let mut first = Ok(());
+    for dir in [app_data_dir(), config_dir()].into_iter().flatten() {
+        let result = engine_storage::private_fs::ensure_private_dir(&dir);
+        if first.is_ok() {
+            first = result;
+        }
+    }
+    first
+}
+
 /// The agent audit log shared by every front end (`tablex-mcp`, later the in-app assistant):
 /// `<app data dir>/audit.jsonl` (rotated to `audit.jsonl.1` ...).
 pub fn audit_log_path() -> Option<PathBuf> {

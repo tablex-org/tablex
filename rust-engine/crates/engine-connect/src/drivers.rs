@@ -47,7 +47,7 @@ const DEV_MANIFEST_PUBLIC_KEY: Option<&str> = Some("PcjR2auT+V+YvquR+phRcdjpAX33
 const DEV_MANIFEST_PUBLIC_KEY: Option<&str> = None;
 
 /// Why a build cannot verify a remote catalog; shown in the Driver Manager.
-pub const NO_SIGNING_KEY_MESSAGE: &str = "This build has no driver signing key, so the remote driver catalog cannot be verified and was not fetched. This build was made with an empty TABLEX_MANIFEST_PUBLIC_KEYS; rebuild without it to use the official keys, or turn on Developer mode (\u{22EF} menu): it reads dist/drivers/drivers-manifest.json next to the app or the working directory, or the manifest named by TABLEX_DRIVER_MANIFEST_URL.";
+pub const NO_SIGNING_KEY_MESSAGE: &str = "This build has no driver signing key, so the remote driver catalog cannot be verified and was not fetched. This build was made with an empty TABLEX_MANIFEST_PUBLIC_KEYS; rebuild without it to use the official keys, or turn on Developer mode (\u{22EF} menu): it reads dist/drivers/drivers-manifest.json next to the app (a debug build also the working directory), or the manifest named by TABLEX_DRIVER_MANIFEST_URL.";
 
 /// The keys a build trusts: the build-time list plus the development key when
 /// the build has one. Both are injected so the selection is testable.
@@ -96,19 +96,64 @@ pub fn manifest_source(policy: TrustPolicy) -> String {
 
 const LOCAL_MANIFEST: &str = "dist/drivers/drivers-manifest.json";
 
-/// The working directory, then the folders above the executable (a build in
+/// The working directory (debug builds only: a release build must not let whatever folder it was
+/// started from replace the catalog), then the folders above the executable (a build in
 /// `target/<profile>/` sits two levels below the repository root).
 fn local_manifest_candidates() -> Vec<PathBuf> {
-    let exe = std::env::current_exe().ok();
-    std::env::current_dir()
-        .ok()
+    manifest_candidate_dirs(
+        std::env::current_dir().ok(),
+        std::env::current_exe().ok(),
+        cfg!(debug_assertions),
+    )
+    .into_iter()
+    .map(|directory| directory.join(LOCAL_MANIFEST))
+    .collect()
+}
+
+fn manifest_candidate_dirs(
+    working_directory: Option<PathBuf>,
+    exe: Option<PathBuf>,
+    use_working_directory: bool,
+) -> Vec<PathBuf> {
+    working_directory
+        .filter(|_| use_working_directory)
         .into_iter()
         .chain(
             exe.iter()
                 .flat_map(|exe| exe.ancestors().skip(1).take(4).map(Path::to_path_buf)),
         )
-        .map(|directory| directory.join(LOCAL_MANIFEST))
         .collect()
+}
+
+/// Where the catalog in use comes from, for the Driver Manager to show when it is not the official
+/// one: a manifest from anywhere else is something the user (or the environment) chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogSource {
+    Official,
+    /// A custom URL, without credentials or query.
+    Url(String),
+    /// A local file (its path).
+    LocalFile(String),
+}
+
+pub fn catalog_source(source: &str) -> CatalogSource {
+    if source == DEFAULT_MANIFEST_SOURCE {
+        return CatalogSource::Official;
+    }
+    match url::Url::parse(source) {
+        Ok(url) if url.scheme() == "file" => CatalogSource::LocalFile(
+            url.to_file_path()
+                .map_or_else(|_| url.path().to_string(), |path| path.display().to_string()),
+        ),
+        Ok(mut url) => {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            CatalogSource::Url(url.to_string())
+        }
+        Err(_) => CatalogSource::LocalFile(source.to_string()),
+    }
 }
 
 /// `explicit` wins; else the first existing local candidate; else the
@@ -185,8 +230,26 @@ fn resolve_with(
         warning: None,
     };
     if let Some(path) = driver_override {
-        resolved.path = path;
-        return resolved;
+        // The same folder rule as the tools' store: a real folder of this user that nobody else
+        // can write to. Otherwise the variable is ignored and the default store is used.
+        match engine_driver_host::check_private_folder(&path) {
+            Ok(()) => {
+                resolved.path = path;
+                return resolved;
+            }
+            Err(error) => {
+                resolved.warning = Some(format!(
+                    "Ignoring {DRIVER_DATA_DIR_ENV} ({}): {error}. Using the default driver store.",
+                    path.display()
+                ));
+                // No legacy move either: this run was meant to be isolated.
+                resolved.path = data_override
+                    .or(platform_data_dir)
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join(crate::platform::APP_DIR);
+                return resolved;
+            }
+        }
     }
     let new_base = data_override
         .clone()
@@ -588,6 +651,60 @@ mod tests {
             "https://example.com/m.json"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_release_build_never_reads_the_catalog_from_the_working_directory() {
+        let (cwd, exe) = (PathBuf::from("/work"), PathBuf::from("/app/Contents/MacOS/tablex"));
+        let release = manifest_candidate_dirs(Some(cwd.clone()), Some(exe.clone()), false);
+        assert!(!release.contains(&cwd), "{release:?}");
+        assert_eq!(release.first(), Some(&PathBuf::from("/app/Contents/MacOS")));
+        let debug = manifest_candidate_dirs(Some(cwd.clone()), Some(exe), true);
+        assert_eq!(debug.first(), Some(&cwd));
+    }
+
+    #[test]
+    fn the_catalog_source_is_named_unless_it_is_the_official_one() {
+        assert_eq!(catalog_source(DEFAULT_MANIFEST_SOURCE), CatalogSource::Official);
+        assert_eq!(
+            catalog_source("https://user:secret@example.com/m.json?token=abc#x"),
+            CatalogSource::Url("https://example.com/m.json".into())
+        );
+        assert_eq!(
+            catalog_source("file:///tmp/dist/drivers/drivers-manifest.json"),
+            CatalogSource::LocalFile("/tmp/dist/drivers/drivers-manifest.json".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_driver_data_dir_that_others_can_write_or_that_is_a_link_is_ignored() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let temp = tempfile::tempdir().expect("temp dir");
+        let platform = temp.path().join("platform");
+        let default_store = platform.join("tablex");
+        let resolve = |dir: &Path| resolve_with(Some(dir.to_path_buf()), None, Some(platform.clone()));
+
+        let private = temp.path().join("private");
+        std::fs::create_dir(&private).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ok = resolve(&private);
+        assert_eq!((ok.path.as_path(), ok.warning), (private.as_path(), None));
+
+        for mode in [0o777, 0o775, 0o757] {
+            let shared = temp.path().join(format!("shared-{mode:o}"));
+            std::fs::create_dir(&shared).unwrap();
+            std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(mode)).unwrap();
+            let refused = resolve(&shared);
+            assert_eq!(refused.path, default_store, "{mode:o}");
+            assert!(refused.warning.is_some_and(|text| text.contains(DRIVER_DATA_DIR_ENV)), "{mode:o}");
+        }
+
+        let link = temp.path().join("link");
+        symlink(&private, &link).unwrap();
+        let refused = resolve(&link);
+        assert_eq!(refused.path, default_store);
+        assert!(refused.warning.is_some());
     }
 
     #[test]

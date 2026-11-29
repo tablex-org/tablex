@@ -169,6 +169,32 @@ pub fn read_mcp_tools(path: Option<&Path>) -> Option<Vec<String>> {
     }
 }
 
+/// "Approve agent changes only in the tablex app": `{"ai": {"approve_in_app_only": true}}`. When on,
+/// `tablex-mcp` never asks the MCP client (a client may answer for the user without showing the
+/// question); every change is put to the user in the app, or refused when the app is not running.
+pub const APPROVE_IN_APP_ONLY_KEY: &str = "ai.approve_in_app_only";
+
+/// [`APPROVE_IN_APP_ONLY_KEY`], read from the file at the time of each question. Off (the default)
+/// when there is no file, no `ai` section or no key, so a file of an older app loads as before.
+/// **Fails closed** for what is there but unusable: a file that cannot be read or parsed, or a value
+/// that is not a boolean, reads as on (the writes are refused anyway while the file is unusable).
+pub fn read_approve_in_app_only(path: Option<&Path>) -> bool {
+    let Some(path) = path else { return false };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    let Ok(serde_json::Value::Object(root)) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return true;
+    };
+    match root.get("ai").and_then(|ai| ai.as_object()).and_then(|ai| ai.get("approve_in_app_only")) {
+        None => false,
+        Some(serde_json::Value::Bool(on)) => *on,
+        Some(_) => true,
+    }
+}
+
 /// Rows per page when nothing says otherwise (the app's `DEFAULT_OUTPUT_LIMIT`).
 pub const DEFAULT_PAGE_SIZE: u32 = 200;
 
@@ -812,6 +838,29 @@ impl ConnectionProfile {
 pub fn without_agent_access(overrides_json: &str) -> String {
     let mut overrides = Overrides::from_json(overrides_json);
     overrides.clear(AGENT_ACCESS);
+    overrides.to_json()
+}
+
+/// `overrides_json` for a copy of a connection: the copy gets what a new connection of the source's
+/// type gets (`AgentAccess::effective(None, ..)`: the type's preset or the global default), **unless
+/// the source's own level is lower**; then that lower level stays on the copy. So a copy is never
+/// given more agent access than its source had. Every other override stays.
+pub fn duplicate_overrides(
+    source_overrides_json: &str,
+    types: &[ConnectionType],
+    global: AgentLevel,
+    type_id: &str,
+) -> String {
+    let profile = ConnectionProfile {
+        type_id: type_id.to_owned(),
+        overrides: Overrides::from_json(source_overrides_json),
+    };
+    let info = ConnectionType::agent_info_in(types, type_id, global);
+    let preset = AgentAccess::effective(None, &info);
+    let mut overrides = profile.overrides.clone();
+    if profile.agent_level().is_none_or(|own| own.access() >= preset) {
+        overrides.clear(AGENT_ACCESS);
+    }
     overrides.to_json()
 }
 
@@ -1688,6 +1737,32 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_never_gets_more_agent_access_than_its_source_had() {
+        // Development preset: read.
+        let types = dev_read_types();
+        let level = |json: &str, global: AgentLevel| {
+            let copy = duplicate_overrides(json, &types, global, DEVELOPMENT);
+            let profile = from_text(&copy);
+            (profile.agent_level(), Effective::resolve(Globals { agent_access: global, ..Globals::default() }, &types, &profile).agent_access)
+        };
+        // A source limited to off or schema keeps that: the preset would raise it.
+        assert_eq!(level(r#"{"agent.access":"off"}"#, AgentLevel::Off), (Some(AgentLevel::Off), AgentAccess::Off));
+        assert_eq!(level(r#"{"agent.access":"schema"}"#, AgentLevel::Off), (Some(AgentLevel::Schema), AgentAccess::SchemaOnly));
+        // The global default raises the preset; a lower own level still wins.
+        assert_eq!(level(r#"{"agent.access":"read"}"#, AgentLevel::ReadWrite), (Some(AgentLevel::Read), AgentAccess::Read));
+        // An own level at or above the preset, or none, gives the copy the preset (no explicit level).
+        assert_eq!(level(r#"{"agent.access":"read_write"}"#, AgentLevel::Off), (None, AgentAccess::Read));
+        assert_eq!(level(r#"{"agent.access":"read"}"#, AgentLevel::Off), (None, AgentAccess::Read));
+        assert_eq!(level("{}", AgentLevel::Off), (None, AgentAccess::Read));
+        // Other overrides stay.
+        let kept = duplicate_overrides(r#"{"agent.access":"off","results.page_size":50}"#, &types, AgentLevel::Off, DEVELOPMENT);
+        assert_eq!(from_text(&kept).overrides.get(PAGE_SIZE), Some(&OverrideValue::Number(50.0)));
+        // Production never has a preset: nothing to lower.
+        let copy = duplicate_overrides(r#"{"agent.access":"read_write"}"#, &types, AgentLevel::ReadWrite, PRODUCTION);
+        assert_eq!(Overrides::from_json(&copy).get(AGENT_ACCESS), None);
+    }
+
+    #[test]
     fn a_type_id_nobody_defines_is_restrictive_for_the_agent_only() {
         let types = dev_read_types();
         let gone = |level: Option<&str>| {
@@ -2006,6 +2081,25 @@ mod tests {
         ));
         let error = ProfileSettings::load(dir.path()).unwrap_err();
         assert!(matches!(error, ProfileError::Unreadable { .. }), "{error}");
+    }
+
+    #[test]
+    fn approve_in_app_only_is_off_unless_the_file_says_so_and_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert!(!read_approve_in_app_only(None));
+        assert!(!read_approve_in_app_only(Some(&path)), "no file");
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            read_approve_in_app_only(Some(&path))
+        };
+        // A file of an older app has no such key.
+        assert!(!read(r#"{"schema_version": 7, "ai": {"agent_access": "read"}}"#));
+        assert!(!read(r#"{"schema_version": 7}"#));
+        assert!(!read(r#"{"ai": {"approve_in_app_only": false}}"#));
+        assert!(read(r#"{"ai": {"approve_in_app_only": true}}"#));
+        assert!(read(r#"{"ai": {"approve_in_app_only": "yes"}}"#), "not a boolean");
+        assert!(read("{ not json"));
     }
 
     #[test]

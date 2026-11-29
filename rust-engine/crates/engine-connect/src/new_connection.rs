@@ -42,6 +42,116 @@ impl Tls {
     }
 }
 
+/// Whether `host` is this machine: no host at all (the drivers' own local default), `localhost`, a
+/// `127.0.0.0/8` or `::1` address, or a Unix-socket directory (an absolute path, as PostgreSQL
+/// takes it). Nothing leaves the machine to reach one.
+pub fn is_local_host(host: &str) -> bool {
+    let host = host.trim().trim_start_matches('[').trim_end_matches(']');
+    let host = host.trim_end_matches('.');
+    host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || host.starts_with('/')
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The TLS choice a **new** connection gets when nobody made one: `require` for PostgreSQL, MySQL and
+/// MariaDB on a host that is not this machine (their own default, `prefer`, sends the password in
+/// clear text to a server that does not offer TLS), and for ClickHouse on the TLS port
+/// convention (8443 or 443). Redis keeps its scheme (`rediss://` is a choice of port as much as of
+/// the client), MongoDB, SQL Server and every connection to this machine keep the driver's default.
+/// A saved connection is never changed by this: it only fills the choice of a connection being made.
+pub fn default_tls(kind: ConnectionKind, host: &str, port: Option<u16>) -> Option<Tls> {
+    if is_local_host(host) {
+        return None;
+    }
+    match kind {
+        ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb => Some(Tls::Require),
+        ConnectionKind::Clickhouse if matches!(port, Some(8443 | 443)) => Some(Tls::Require),
+        _ => None,
+    }
+}
+
+/// Directories that hold tablex's own files: the data and config folders (the connection store,
+/// `settings.json`, the audit log, the app channel's token and socket) and the driver store.
+fn tablex_dirs() -> Vec<std::path::PathBuf> {
+    [
+        crate::platform::app_data_dir(),
+        crate::platform::config_dir(),
+        crate::drivers::driver_data_dir_override(),
+        dirs::data_dir().map(|dir| dir.join("Drivers")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The canonical path of the database file an agent asks to add, or why it cannot be added: it
+/// must **exist** (opening a missing file creates it, and an agent must not create files) and be a
+/// regular file, and it must not be inside one of tablex's own folders (a copy of the connection
+/// store or the settings would let an agent read or edit tablex itself).
+pub fn check_database_file(path: &str) -> Result<std::path::PathBuf, String> {
+    check_database_file_outside(path, &tablex_dirs())
+}
+
+fn check_database_file_outside(path: &str, owned: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+    // Existence is asked of the path as given (`metadata`), never of its canonical form: on Windows
+    // `canonicalize` gives a `\\?\` verbatim path and can fail where the file is there.
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "the database file does not exist; tablex does not create database files for an agent (create it first, or ask the user to add the connection in the tablex app)".to_owned()
+        } else {
+            format!("the database file cannot be read: {error}")
+        }
+    })?;
+    if !metadata.is_file() {
+        return Err("the path is not a database file".into());
+    }
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| std::path::PathBuf::from(path));
+    for dir in owned {
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+        if canonical.starts_with(&dir) {
+            return Err("the database file is inside tablex's own data folder, which an agent may not open as a connection; ask the user to add it in the tablex app".into());
+        }
+    }
+    Ok(canonical)
+}
+
+/// Where a saved URI goes, as one comparable text: the canonical file for SQLite and DuckDB, else
+/// `host:port` (a name of this machine is `localhost`, a missing port is the scheme's own). The host is
+/// compared **by name** (lowercase, without a trailing dot): two names that resolve to one server are
+/// not recognised as the same. The
+/// database is **not** part of it: the credentials that reach one database of a server reach the
+/// others, so a new connection to the same server is the same address as an old one.
+pub fn address_key(uri: &str) -> String {
+    let lower = uri.to_ascii_lowercase();
+    for scheme in ["sqlite://", "duckdb://"] {
+        if lower.starts_with(scheme) {
+            let rest = &uri[scheme.len()..];
+            let path = if scheme == "duckdb://" { rest.strip_suffix("?mode=ro").unwrap_or(rest) } else { rest };
+            let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+            return format!("file:{}", canonical.to_string_lossy());
+        }
+    }
+    let Ok(url) = url::Url::parse(uri) else {
+        return format!("raw:{}", lower.split(['?', '#']).next().unwrap_or_default());
+    };
+    // A name is the same with or without its root dot and in any case (`DB.example.com.`).
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let host = host.trim_end_matches('.').to_owned();
+    let host = if is_local_host(&host) { "localhost".to_owned() } else { host };
+    let port = url.port().unwrap_or(match url.scheme() {
+        "postgresql" | "postgres" => 5432,
+        "mysql" | "mariadb" => 3306,
+        "mongodb" | "mongodb+srv" => 27017,
+        "redis" | "rediss" => 6379,
+        "clickhouse" | "http" => 8123,
+        "https" => 8443,
+        "sqlserver" | "mssql" => 1433,
+        _ => 0,
+    });
+    format!("{host}:{port}")
+}
+
 /// What the caller gives. Exactly one of `uri` and the fields; the password is not here.
 #[derive(Debug, Clone)]
 pub struct NewConnection {
@@ -181,7 +291,8 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
     {
         return Err("`host` is not a host name or address (no port, path or user in it)".into());
     }
-    let tls = new.tls;
+    let port = new.port.and_then(|port| u16::try_from(port).ok());
+    let tls = new.tls.or_else(|| default_tls(new.kind, &host, port));
     let scheme = match new.kind {
         ConnectionKind::Postgres => "postgresql",
         ConnectionKind::Redis if matches!(tls, Some(Tls::Require | Tls::VerifyFull)) => "rediss",
@@ -281,7 +392,33 @@ fn from_uri(kind: ConnectionKind, uri: &str) -> Result<String, String> {
             }
         }
     }
-    records::sanitized_uri(&uri)
+    records::sanitized_uri(&uri).map(|uri| with_default_tls(kind, uri))
+}
+
+/// `uri` with the TLS option a new connection gets ([`default_tls`]) when the URI makes no TLS
+/// choice of its own (any `sslmode`, `ssl-mode`, `ssl` or `secure` option, a socket or a `host=`
+/// option counts as one).
+fn with_default_tls(kind: ConnectionKind, uri: String) -> String {
+    let Ok(mut url) = url::Url::parse(&uri) else {
+        return uri;
+    };
+    let Some(host) = url.host_str() else {
+        return uri;
+    };
+    let chosen = url.query_pairs().any(|(key, _)| {
+        matches!(key.to_ascii_lowercase().as_str(), "sslmode" | "ssl-mode" | "ssl" | "secure" | "socket" | "host" | "require_ssl")
+    }) || url.scheme() == "https";
+    let pair = match (default_tls(kind, host, url.port()), kind) {
+        (Some(_), ConnectionKind::Postgres) => ("sslmode", "require"),
+        (Some(_), ConnectionKind::Mysql | ConnectionKind::Mariadb) => ("ssl-mode", "REQUIRED"),
+        (Some(_), ConnectionKind::Clickhouse) => ("secure", "true"),
+        _ => return uri,
+    };
+    if chosen {
+        return uri;
+    }
+    url.query_pairs_mut().append_pair(pair.0, pair.1);
+    url.to_string()
 }
 
 #[cfg(test)]
@@ -319,7 +456,7 @@ mod tests {
     fn fields_build_the_record_the_dialog_builds() {
         let record = build_record(&fields(ConnectionKind::Postgres), ID, 10.0).unwrap();
         assert_eq!(record.id, "7B1D3F0E-3A55-4D8E-9A54-0C6F2F4E9A11");
-        assert_eq!(record.uri, "postgresql://app@db.local:5432/shop");
+        assert_eq!(record.uri, "postgresql://app@db.local:5432/shop?sslmode=require", "a remote host defaults to TLS");
         assert_eq!(record.db_type, "postgresql");
         assert_eq!(record.connection_type, "development");
         assert_eq!((record.network_settings_json.as_str(), record.overrides_json.as_str()), ("{}", ""));
@@ -465,6 +602,94 @@ mod tests {
         assert!(bad(&|i| i.path = Some("/tmp/x.db".into())).contains("SQLite"));
         assert!(bad(&|i| i.uri = Some("postgresql://h/db".into())).contains("not both"));
         assert!(bad(&|i| *i = new(ConnectionKind::Postgres)).contains("`uri`"));
+    }
+
+    #[test]
+    fn a_new_connection_to_a_remote_host_defaults_to_tls_and_one_to_this_machine_does_not() {
+        let uri = |kind, host: &str, port, tls| {
+            let input = NewConnection { host: Some(host.into()), port, tls, ..new(kind) };
+            build_record(&input, ID, 0.0).unwrap().uri
+        };
+        assert!(uri(ConnectionKind::Postgres, "db.example.com", None, None).ends_with("?sslmode=require"));
+        assert!(uri(ConnectionKind::Mysql, "db.example.com", None, None).ends_with("?ssl-mode=REQUIRED"));
+        assert!(uri(ConnectionKind::Mariadb, "10.1.2.3", Some(3306), None).ends_with("?ssl-mode=REQUIRED"));
+        assert!(uri(ConnectionKind::Clickhouse, "ch.example.com", Some(8443), None).ends_with("?secure=true"));
+        // No TLS convention fits these: the driver's default stays.
+        assert!(!uri(ConnectionKind::Clickhouse, "ch.example.com", Some(8123), None).contains("secure"));
+        assert!(uri(ConnectionKind::Redis, "cache.example.com", None, None).starts_with("redis://"));
+        assert!(!uri(ConnectionKind::Mongodb, "db.example.com", None, None).contains("tls"));
+        for local in ["localhost", "LOCALHOST", "127.0.0.1", "127.9.9.9", "[::1]"] {
+            let text = uri(ConnectionKind::Postgres, local, None, None);
+            assert!(!text.contains("sslmode"), "{local}: {text}");
+        }
+        // A socket directory (an absolute path as a host) is this machine too.
+        assert!(is_local_host("/var/run/postgresql") && !is_local_host("db.example.com"));
+        // No host is the drivers' local default, so no remote-host TLS default either.
+        assert!(is_local_host("") && is_local_host("  ") && default_tls(ConnectionKind::Postgres, "", None).is_none());
+        // An explicit choice, even `disable`, is the caller's.
+        assert!(uri(ConnectionKind::Postgres, "db.example.com", None, Some(Tls::Disable)).ends_with("?sslmode=disable"));
+        assert!(uri(ConnectionKind::Postgres, "db.example.com", None, Some(Tls::VerifyFull)).ends_with("?sslmode=verify-full"));
+    }
+
+    #[test]
+    fn a_uri_without_a_tls_choice_gets_the_default_and_one_with_a_choice_keeps_it() {
+        let uri = |kind, text: &str| {
+            let input = NewConnection { uri: Some(text.into()), ..new(kind) };
+            build_record(&input, ID, 0.0).unwrap().uri
+        };
+        assert!(uri(ConnectionKind::Postgres, "postgresql://app@db.example.com/shop").ends_with("/shop?sslmode=require"));
+        assert!(uri(ConnectionKind::Mysql, "mysql://app@db.example.com/shop").ends_with("?ssl-mode=REQUIRED"));
+        assert_eq!(uri(ConnectionKind::Postgres, "postgresql://app@db.example.com/shop?sslmode=prefer"), "postgresql://app@db.example.com/shop?sslmode=prefer");
+        assert_eq!(uri(ConnectionKind::Mysql, "mysql://app@db.example.com/shop?ssl-mode=DISABLED"), "mysql://app@db.example.com/shop?ssl-mode=DISABLED");
+        assert!(!uri(ConnectionKind::Postgres, "postgresql://app@localhost/shop").contains("sslmode"));
+    }
+
+    #[test]
+    fn an_agent_may_only_add_an_existing_database_file_outside_the_tablex_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("shop.db");
+        let missing = dir.path().join("missing.db");
+        std::fs::write(&file, b"").unwrap();
+        let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        assert!(check_database_file_outside(&path(&file), &[]).is_ok());
+        let error = check_database_file_outside(&path(&missing), &[]).unwrap_err();
+        assert!(error.contains("does not exist"), "{error}");
+        assert!(!missing.exists(), "checking creates nothing");
+        assert!(check_database_file_outside(&path(dir.path()), &[]).unwrap_err().contains("not a database file"));
+        // Inside a tablex folder, also through a symlink.
+        let owned = [dir.path().to_path_buf()];
+        let error = check_database_file_outside(&path(&file), &owned).unwrap_err();
+        assert!(error.contains("tablex's own data folder"), "{error}");
+        let outside = tempfile::tempdir().unwrap();
+        assert!(check_database_file_outside(&path(&file), &[outside.path().to_path_buf()]).is_ok());
+        #[cfg(unix)]
+        {
+            let link = outside.path().join("link.db");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(check_database_file_outside(&path(&link), &owned).is_err(), "a symlink is followed");
+        }
+    }
+
+    #[test]
+    fn two_uris_of_one_server_have_one_address_whatever_the_database_user_or_spelling() {
+        let key = address_key("postgresql://app@db.example.com:5432/shop?sslmode=require");
+        assert_eq!(key, "db.example.com:5432");
+        assert_eq!(key, address_key("postgresql://other@DB.example.com/reports"));
+        assert_ne!(key, address_key("postgresql://app@db.example.com:5433/shop"));
+        assert_ne!(key, address_key("mysql://app@db.example.com/shop"), "another default port");
+        assert_eq!(address_key("postgresql://u@localhost/x"), address_key("postgresql://u@127.0.0.1:5432/y"));
+        // A trailing root dot and the letter case are the same name.
+        assert_eq!(key, address_key("postgresql://app@db.example.com.:5432/shop"));
+        assert_eq!(key, address_key("postgresql://app@DB.Example.COM./other"));
+        assert_ne!(key, address_key("postgresql://app@db2.example.com./shop"));
+        assert_eq!(address_key("postgresql://u@[::1]/x"), address_key("postgresql://u@localhost/y"));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.db");
+        std::fs::write(&file, b"").unwrap();
+        let direct = address_key(&format!("sqlite://{}", file.display()));
+        let around = address_key(&format!("sqlite://{}/../{}/a.db", file.parent().unwrap().display(), file.parent().unwrap().file_name().unwrap().to_string_lossy()));
+        assert_eq!(direct, around, "`..` does not make another file");
+        assert!(direct.starts_with("file:"));
     }
 
     #[test]

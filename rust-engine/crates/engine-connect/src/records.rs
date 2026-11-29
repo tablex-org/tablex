@@ -240,18 +240,78 @@ pub fn normalize_uri_scheme(uri: &str) -> String {
     }
 }
 
-/// A sanitized copy of the URI with the password component removed, matching
-/// Swift `ConnectionCredentialResolver.sanitizedURIForStorage`.
+/// The query options that carry a password (`?password=...`): the form moves their value into the
+/// credential store like the userinfo password, and a saved URI never keeps them.
+const PASSWORD_OPTIONS: [&str; 3] = ["password", "passwd", "pwd"];
+
+/// `query` (the raw text after `?`) without its password options, and the value of the first one
+/// (percent-decoded). The other options keep their exact text.
+fn split_password_option(query: &str) -> (String, Option<String>) {
+    let mut password = None;
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            if !PASSWORD_OPTIONS.iter().any(|option| key.eq_ignore_ascii_case(option)) {
+                return true;
+            }
+            if password.is_none() && !value.is_empty() {
+                password = Some(percent_encoding::percent_decode_str(value).decode_utf8_lossy().into_owned());
+            }
+            false
+        })
+        .collect();
+    (kept.join("&"), password)
+}
+
+/// The password a URI carries as a query option (`postgres://u@h/db?password=x`), if any.
+pub fn password_option_of_uri(uri: &str) -> Option<String> {
+    let query = uri.split('#').next()?.split_once('?')?.1;
+    split_password_option(query).1
+}
+
+/// `uri` without a password query option (the text is otherwise kept as it is).
+fn without_password_option(uri: &str) -> String {
+    let (before_fragment, fragment) = uri.split_once('#').map_or((uri, None), |(a, b)| (a, Some(b)));
+    let Some((base, query)) = before_fragment.split_once('?') else {
+        return uri.to_owned();
+    };
+    let (kept, password) = split_password_option(query);
+    let any_option = query.split('&').any(|pair| {
+        let key = pair.split_once('=').map_or(pair, |(key, _)| key);
+        PASSWORD_OPTIONS.iter().any(|option| key.eq_ignore_ascii_case(option))
+    });
+    if password.is_none() && !any_option {
+        return uri.to_owned();
+    }
+    let mut out = base.to_owned();
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept);
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
+}
+
+/// A sanitized copy of the URI with the password component removed (the userinfo password and a
+/// `password=` query option), matching Swift
+/// `ConnectionCredentialResolver.sanitizedURIForStorage`.
 pub fn sanitized_uri(uri: &str) -> Result<String, String> {
     let uri = normalize_uri_scheme(uri);
     if let Some(scheme) = file_database_scheme(&uri) {
         return Ok(format!("{scheme}{}", &uri[scheme.len()..]));
     }
     if is_mongodb_uri(&uri) {
+        if has_unencoded_mongodb_password(&uri) {
+            return Err(MONGODB_PASSWORD_ENCODING.to_string());
+        }
         let (authority_start, authority_end) = mongodb_authority_bounds(&uri)?;
         let authority = &uri[authority_start..authority_end];
         let Some(at) = authority.rfind('@') else {
-            return Ok(uri.to_string());
+            return Ok(without_password_option(&uri));
         };
         let username = authority[..at].split(':').next().unwrap_or_default();
         let mut sanitized = String::with_capacity(uri.len());
@@ -260,14 +320,14 @@ pub fn sanitized_uri(uri: &str) -> Result<String, String> {
         sanitized.push('@');
         sanitized.push_str(&authority[at + 1..]);
         sanitized.push_str(&uri[authority_end..]);
-        return Ok(sanitized);
+        return Ok(without_password_option(&sanitized));
     }
     let mut url = url::Url::parse(&uri).map_err(|_| "Invalid connection URI".to_string())?;
     if url.password().is_some() {
         url.set_password(None)
             .map_err(|_| "Invalid connection URI".to_string())?;
     }
-    Ok(url.to_string())
+    Ok(without_password_option(url.as_str()))
 }
 
 /// The URI options (lowercase) that [`public_connection_uri`] keeps: routing and TLS choices, never
@@ -694,6 +754,9 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
         return Ok(());
     }
     if kind == ConnectionKind::Mongodb && is_mongodb_uri(uri) {
+        if has_unencoded_mongodb_password(uri) {
+            return Err(MONGODB_PASSWORD_ENCODING.to_string());
+        }
         mongodb_authority_bounds(uri).map(|_| ())?;
         return Ok(());
     }
@@ -755,6 +818,31 @@ fn mongodb_authority_bounds(uri: &str) -> Result<(usize, usize), String> {
         return Err("Invalid connection URI".to_string());
     }
     Ok((authority_start, authority_end))
+}
+
+/// What a MongoDB URI with an unencoded `/` or `#` in its password is refused with (the app shows
+/// its own translated text where it checks first).
+pub const MONGODB_PASSWORD_ENCODING: &str =
+    "The password has a / or # that must be percent-encoded (%2F, %23) in a MongoDB URI";
+
+/// A MongoDB URI whose password holds a `/` or `#` that ended the authority early: the authority
+/// has no `@`, and one follows before the query (`mongodb://admin:pa/ss@db/app`), so the rest of
+/// the password would be saved, shown and exported as part of the path.
+pub fn has_unencoded_mongodb_password(uri: &str) -> bool {
+    if !is_mongodb_uri(uri) {
+        return false;
+    }
+    let Some(authority_start) = uri.find("://").map(|index| index + 3) else {
+        return false;
+    };
+    let Some(end) = uri[authority_start..].find(['/', '?', '#']) else {
+        return false;
+    };
+    let authority = &uri[authority_start..authority_start + end];
+    let rest = &uri[authority_start + end..];
+    !authority.contains('@')
+        && rest.starts_with(['/', '#'])
+        && rest.split('?').next().is_some_and(|path| path.contains('@'))
 }
 
 fn encode_mongodb_password(password: &str) -> Result<String, String> {
@@ -933,38 +1021,163 @@ pub fn with_default_postgres_database(uri: String) -> String {
     url.to_string()
 }
 
-/// Removes userinfo credentials from driver error text before it reaches the
-/// UI: drivers echo connection strings in some failure modes.
+/// The URI schemes [`redact_secrets`] treats as the start of a connection string (lowercase).
+const URI_MARKERS: [&str; 15] = [
+    "postgres://",
+    "postgresql://",
+    "sqlite://",
+    "duckdb://",
+    "mongodb://",
+    "mongodb+srv://",
+    "mysql://",
+    "mariadb://",
+    "redis://",
+    "rediss://",
+    "clickhouse://",
+    "sqlserver://",
+    "mssql://",
+    "http://",
+    "https://",
+];
+
+/// Key names whose value is a password in a connection string (`password=...`, `Pwd=...`).
+const PASSWORD_KEYS: [&str; 3] = ["password", "passwd", "pwd"];
+
+/// Removes credentials from driver error text before it reaches the UI: drivers echo connection
+/// strings in some failure modes. A URI (any letter case) is replaced whole: it ends at whitespace
+/// or a quote, except that a userinfo reaches to the last `@` before the next `/`, so a password
+/// holding a quote or a space does not end it early. `password=` / `pwd=` pairs (`;`, `&` or
+/// space separated, quoted or not) keep their key and lose their value.
 pub fn redact_secrets(message: &str) -> String {
-    let mut redacted = message.to_string();
-    for marker in [
-        "postgres://",
-        "postgresql://",
-        "sqlite://",
-        "duckdb://",
-        "mongodb://",
-        "mongodb+srv://",
-        "mysql://",
-        "mariadb://",
-        "redis://",
-        "rediss://",
-        "clickhouse://",
-        "sqlserver://",
-        "mssql://",
-        "http://",
-        "https://",
-    ] {
-        while let Some(start) = redacted.find(marker) {
-            let after = &redacted[start + marker.len()..];
-            // The URL ends at whitespace or a quote, or at the end of the text.
-            let token = after
-                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
-                .unwrap_or(after.len());
-            let end = start + marker.len() + token;
-            redacted.replace_range(start..end, "<redacted-uri>");
-        }
+    redact_password_pairs(&redact_uris(message))
+}
+
+/// [`redact_secrets`] that also masks every exact value of `secrets` (and the forms a password
+/// takes inside a URI) wherever it appears: for a caller that has the saved secrets of the
+/// connection the text is about.
+pub fn redact_secrets_with(message: &str, secrets: &[&str]) -> String {
+    let mut forms: Vec<String> = Vec::new();
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        forms.push((*secret).to_owned());
+        forms.extend(encoded_password_forms(secret));
     }
-    redacted
+    // The longest first: a secret that holds another is masked whole.
+    forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
+    let mut redacted = message.to_owned();
+    for form in &forms {
+        redacted = redacted.replace(form.as_str(), "***");
+    }
+    redact_secrets(&redacted)
+}
+
+fn redact_uris(message: &str) -> String {
+    let mut redacted = message.to_string();
+    let mut from = 0;
+    loop {
+        // ASCII lowercase keeps every byte offset of `redacted`.
+        let lower = redacted[from..].to_ascii_lowercase();
+        let Some((offset, marker)) = URI_MARKERS
+            .iter()
+            .filter_map(|marker| lower.find(marker).map(|at| (at, *marker)))
+            .min_by_key(|(at, marker)| (*at, std::cmp::Reverse(marker.len())))
+        else {
+            return redacted;
+        };
+        let start = from + offset;
+        let after = &redacted[start + marker.len()..];
+        let region_end = after.find(['/', '\n']).unwrap_or(after.len());
+        let token = match after[..region_end].rfind('@') {
+            Some(at) => {
+                at + 1
+                    + after[at + 1..]
+                        .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
+                        .unwrap_or(after.len() - at - 1)
+            }
+            None => after
+                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
+                .unwrap_or(after.len()),
+        };
+        let end = start + marker.len() + token;
+        redacted.replace_range(start..end, "<redacted-uri>");
+        from = start + "<redacted-uri>".len();
+    }
+}
+
+fn redact_password_pairs(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    let bytes = message.as_bytes();
+    let mut out = String::with_capacity(message.len());
+    let mut at = 0;
+    while at < message.len() {
+        let key = PASSWORD_KEYS
+            .iter()
+            .find(|key| lower[at..].starts_with(**key));
+        let Some(key) = key else {
+            let next = message[at..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&message[at..at + next]);
+            at += next;
+            continue;
+        };
+        let mut cursor = at + key.len();
+        while bytes.get(cursor).is_some_and(|b| *b == b' ' || *b == b'\t') {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'=') {
+            out.push_str(&message[at..at + key.len()]);
+            at += key.len();
+            continue;
+        }
+        cursor += 1;
+        while bytes.get(cursor).is_some_and(|b| *b == b' ' || *b == b'\t') {
+            cursor += 1;
+        }
+        let value_end = match bytes.get(cursor) {
+            Some(&quote @ (b'\'' | b'"')) => {
+                // Up to the closing quote; a backslash or a doubled quote keeps the value going.
+                let mut end = cursor + 1;
+                while end < bytes.len() {
+                    if bytes[end] == b'\\' {
+                        end += 2;
+                    } else if bytes[end] == quote {
+                        if bytes.get(end + 1) == Some(&quote) {
+                            end += 2;
+                        } else {
+                            end += 1;
+                            break;
+                        }
+                    } else {
+                        end += 1;
+                    }
+                }
+                end.min(bytes.len())
+            }
+            Some(b'{') => message[cursor..].find('}').map_or(bytes.len(), |close| cursor + close + 1),
+            _ => message[cursor..]
+                .find(|c: char| c.is_whitespace() || c == ';' || c == '&')
+                .map_or(bytes.len(), |end| cursor + end),
+        };
+        let value_end = value_end.max(cursor);
+        let value = &message[cursor..value_end];
+        // What stands before the value stays as written (`password = `).
+        out.push_str(&message[at..cursor]);
+        let (open, close) = match value.as_bytes().first() {
+            Some(b'\'') => ("'", "'"),
+            Some(b'"') => ("\"", "\""),
+            Some(b'{') => ("{", "}"),
+            _ => ("", ""),
+        };
+        let inner = value.trim_matches(['\'', '"', '{', '}']);
+        // Nothing to hide in an empty value or one that is already masked (`'********'`).
+        if inner.chars().all(|c| c == '*') {
+            out.push_str(value);
+        } else {
+            out.push_str(open);
+            out.push_str("***");
+            out.push_str(close);
+        }
+        at = value_end;
+    }
+    out
 }
 
 /// Adds the global connect timeout (Settings › Query & Connections) to a
@@ -1921,5 +2134,83 @@ mod tests {
             ("10.0.0.9", "5432")
         );
         assert!(!ssh.enabled);
+    }
+
+    #[test]
+    fn a_password_query_option_is_not_saved_and_is_found_for_the_store() {
+        for (uri, kept) in [
+            ("postgres://u@h/db?password=hunter2", "postgres://u@h/db"),
+            ("postgres://u@h/db?sslmode=require&Password=hunter2&x=1", "postgres://u@h/db?sslmode=require&x=1"),
+            ("mysql://u@h/db?pwd=hunter2", "mysql://u@h/db"),
+            ("mongodb://u@h/db?authSource=admin&password=hunter2", "mongodb://u@h/db?authSource=admin"),
+        ] {
+            let sanitized = sanitized_uri(uri).unwrap();
+            assert_eq!(sanitized, kept, "{uri}");
+            assert_eq!(password_option_of_uri(uri).as_deref(), Some("hunter2"), "{uri}");
+            assert_eq!(password_option_of_uri(&sanitized), None);
+        }
+        assert_eq!(password_option_of_uri("postgres://u@h/db?password=p%40ss").as_deref(), Some("p@ss"));
+        // The userinfo password goes too, and a URI without the option is unchanged.
+        assert_eq!(
+            sanitized_uri("postgres://u:a@h/db?password=b").unwrap(),
+            "postgres://u@h/db"
+        );
+        assert_eq!(sanitized_uri("postgres://u@h/db?sslmode=require").unwrap(), "postgres://u@h/db?sslmode=require");
+    }
+
+    #[test]
+    fn a_mongodb_password_with_an_unencoded_slash_is_refused() {
+        let uri = "mongodb://admin:pa/ss@db:27017/app";
+        assert!(has_unencoded_mongodb_password(uri));
+        assert_eq!(sanitized_uri(uri), Err(MONGODB_PASSWORD_ENCODING.to_string()));
+        assert_eq!(validate_uri(ConnectionKind::Mongodb, uri), Err(MONGODB_PASSWORD_ENCODING.to_string()));
+        assert!(sanitized_uri("mongodb://admin:pa%2Fss@db:27017/app").is_ok());
+        for fine in [
+            "mongodb://db:27017/app?appname=a@b",
+            "mongodb://u@db/app?appname=a@b",
+            "mongodb://db",
+            "mongodb+srv://u:p@cluster.example.com/app",
+        ] {
+            assert!(!has_unencoded_mongodb_password(fine), "{fine}");
+            assert!(validate_uri(ConnectionKind::Mongodb, fine).is_ok(), "{fine}");
+        }
+    }
+
+    #[test]
+    fn redaction_is_case_insensitive_and_does_not_end_at_a_quote_in_a_password() {
+        for (message, secret) in [
+            ("failed POSTGRES://u:hunter2@h/d now", "hunter2"),
+            ("failed Mongodb+Srv://u:hunter2@h/d now", "hunter2"),
+            ("failed postgres://u:hun'ter2@h/d now", "ter2"),
+            ("failed postgres://u:hun\"ter2@h:5432/d now", "ter2"),
+            ("failed postgres://u:hun ter2@h/d now", "ter2"),
+        ] {
+            let redacted = redact_secrets(message);
+            assert!(!redacted.contains(secret), "{message} -> {redacted}");
+            assert!(redacted.starts_with("failed <redacted-uri>") && redacted.ends_with("now"), "{redacted}");
+        }
+        // A quoted URI keeps its closing quote.
+        assert_eq!(redact_secrets("dsn 'postgres://h/d' bad"), "dsn '<redacted-uri>' bad");
+    }
+
+    #[test]
+    fn redaction_masks_password_pairs_and_saved_secret_values() {
+        for (message, secret) in [
+            ("host=h user=u password=hunter2 dbname=d", "hunter2"),
+            ("Server=h;Database=d;Password=hunter2;User Id=sa", "hunter2"),
+            ("Server=h;Pwd='hun;ter2';User=sa", "hun;ter2"),
+            ("host=h password = \"hun ter2\" port=1", "hun ter2"),
+            ("Password={hun;ter2};x=1", "hun;ter2"),
+            ("http://h/?a=1&password=hunter2&b=2", "hunter2"),
+        ] {
+            let redacted = redact_secrets(message);
+            assert!(!redacted.contains(secret), "{message} -> {redacted}");
+        }
+        assert_eq!(redact_secrets("host=h password=x user=u"), "host=h password=*** user=u");
+        assert_eq!(redact_secrets("SET password = '********' WHERE"), "SET password = '********' WHERE");
+        assert_eq!(redact_secrets("MASTER_PASSWORD='hunter2'"), "MASTER_PASSWORD='***'");
+        assert_eq!(redact_secrets("password authentication failed"), "password authentication failed");
+        let masked = redact_secrets_with("auth failed with s3cret and s3%20cret", &["s3 cret", "s3cret"]);
+        assert_eq!(masked, "auth failed with *** and ***");
     }
 }
