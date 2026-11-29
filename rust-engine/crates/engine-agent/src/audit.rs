@@ -498,7 +498,15 @@ impl Writer {
         }
         let keep_rotated = self.config.max_files.saturating_sub(1);
         if keep_rotated == 0 {
-            let _ = File::create(&self.path).map(|file| self.file = Some(file));
+            // Truncated in place, as private as the log always is.
+            let mut options = OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            }
+            let _ = options.open(&self.path).map(|file| self.file = Some(file));
         } else {
             let _ = fs::remove_file(rotated(&self.path, keep_rotated));
             for index in (1..keep_rotated).rev() {

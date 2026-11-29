@@ -494,14 +494,16 @@ pub trait AppShow: Send + Sync {
     ) -> Result<(), AgentError>;
 
     /// Open a query tab with `text` in its editor. With `run` the app runs it through its own Run
-    /// path, so its confirmations, connection types and read-only rules apply.
+    /// path, so its confirmations, connection types and read-only rules apply. `Ok(Some(why))`:
+    /// `run` was asked for, but the app only put the text in the editor (its own rules, which
+    /// are applied again there); the agent is told why.
     fn show_query(
         &self,
         connection_id: &str,
         database: Option<&str>,
         text: &str,
         run: bool,
-    ) -> Result<(), AgentError>;
+    ) -> Result<Option<String>, AgentError>;
 }
 
 /// A change to the user's saved connections that an agent asks for.
@@ -509,7 +511,9 @@ pub trait AppShow: Send + Sync {
 pub enum ConnectionChange<'a> {
     /// A new connection (the request carries the password: `Debug` leaves it out).
     Add(&'a AddConnectionRequest),
-    /// A copy of `source` named `name`.
+    /// A copy of `source` named `name`. **The admin gives the copy no more agent access than
+    /// `source` has**: its type's default when the source's own level is not lower, else the
+    /// source's lower level as the copy's own (the layer does not look at it).
     Duplicate {
         source: &'a ConnectionInfo,
         name: &'a str,

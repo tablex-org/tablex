@@ -381,7 +381,6 @@ fn read_access_refuses_writes_and_leaves_the_data_alone() {
         "WITH d AS (SELECT 1) DELETE FROM users WHERE id = 2",
         "CREATE TABLE t(a)",
         "DROP TABLE users",
-        "ATTACH DATABASE ':memory:' AS other",
         "REPLACE INTO users(id, email) VALUES (1, 'z')",
     ] {
         let outcome = rig.call(
@@ -756,8 +755,9 @@ fn reads_report_read_only_enforcement_and_blocked_calls_never_reach_sqlite() {
         ("SELECT writefile('/tmp/x', 'y')", "agent.blocked_function"),
         (
             "ATTACH DATABASE '/tmp/tablex-agent-attach.db' AS x",
-            "agent.write_refused",
+            "agent.blocked_function",
         ),
+        ("VACUUM INTO '/tmp/tablex-agent-vacuum.db'", "agent.blocked_function"),
         ("DETACH DATABASE x", "agent.write_refused"),
         ("PRAGMA writable_schema = ON", "agent.unsupported"),
         ("PRAGMA query_only = OFF", "agent.unsupported"),
@@ -770,6 +770,7 @@ fn reads_report_read_only_enforcement_and_blocked_calls_never_reach_sqlite() {
         assert_eq!(code(&outcome), want, "{statement}: {outcome:?}");
     }
     assert!(!std::path::Path::new("/tmp/tablex-agent-attach.db").exists());
+    assert!(!std::path::Path::new("/tmp/tablex-agent-vacuum.db").exists());
 }
 
 #[test]

@@ -372,3 +372,22 @@ fn quoting_and_odd_input_follow_the_drivers_parser() {
     assert_eq!(classify_redis("").class, StatementClass::Read);
     assert_eq!(driver_class(""), RedisCommandSafety::Allowed);
 }
+
+#[test]
+fn the_agents_allowlists_never_name_a_command_the_driver_blocks_and_never_widen_the_drivers_reads() {
+    use engine_agent::classify::{classify_redis_agent, REDIS_AGENT_READS, REDIS_AGENT_WRITES};
+    for name in REDIS_AGENT_READS.iter().chain(REDIS_AGENT_WRITES) {
+        let first = name.split(' ').next().unwrap();
+        assert_ne!(driver_class(first), RedisCommandSafety::Blocked, "{name}");
+        let got = classify_redis_agent(&format!("{name} key"));
+        assert_ne!(got.class, StatementClass::Blocked, "{name}");
+    }
+    // A command the driver blocks or asks about is never a read for an agent unless it is on the
+    // read list, which holds only commands the Redis command table flags `readonly`.
+    for command in REDIS_COMMANDS {
+        let agent = classify_redis_agent(&format!("{command} key value")).class;
+        if driver_class(command) == RedisCommandSafety::Blocked {
+            assert_eq!(agent, StatementClass::Blocked, "{command}");
+        }
+    }
+}

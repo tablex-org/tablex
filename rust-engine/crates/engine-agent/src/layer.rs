@@ -3,7 +3,7 @@
 use crate::access::AgentAccess;
 use crate::audit::{AuditEntry, AuditLog, CallOrigin};
 use crate::cancel::{CancelToken, Watchdog};
-use crate::classify::{classify_redis, classify_sql, first_keyword, Classified, StatementClass};
+use crate::classify::{classify_redis_agent, classify_sql, first_keyword, Classified, StatementClass};
 use crate::context::{
     build_schema_context, CharsPerThree, ContextInput, TokenEstimator, DEFAULT_BUDGET,
 };
@@ -2793,7 +2793,7 @@ impl ToolLayer {
         if command.contains(['\n', '\r']) {
             return Err(AgentError::MultiStatement);
         }
-        let classified = classify_redis(command);
+        let classified = classify_redis_agent(command);
         self.run_policy_checked(
             ToolName::ExecuteRedisCommand,
             &info,
@@ -3557,7 +3557,8 @@ impl ToolLayer {
                     row_limit: limits.rows_for(row_limit),
                     // Additive DDL the driver still asks to confirm: the approval of the write is
                     // the confirmation.
-                    confirmed: confirmed || (is_write && classified.driver_confirms),
+                    confirmed: confirmed
+                        || ((is_write || language == Language::Redis) && classified.driver_confirms),
                     read_only,
                 },
                 cancel,
@@ -3986,13 +3987,19 @@ impl ToolLayer {
             note = Some(DUCKDB_NOT_RUN.to_owned());
         }
         if run {
-            Self::check_runs_as_read(&info, access, &request.query)?;
+            Self::check_runs_as_read(info.kind, access, &request.query)?;
         }
         let app = self
             .app
             .as_ref()
             .ok_or_else(|| AgentError::UnknownTool("execute_and_show".into()))?;
-        app.show_query(&info.id, request.database.as_deref(), &request.query, run)?;
+        if let Some(why) = app.show_query(&info.id, request.database.as_deref(), &request.query, run)? {
+            // The app's own rules put it in the editor only: say so, as the DuckDB case does.
+            run = false;
+            note = Some(format!(
+                "The query is in an editor tab but was not run: {why}. Tell the user to run it in tablex (the Run button), or use execute_query."
+            ));
+        }
         trace.approval = Some(if run {
             "shown and run in the app".into()
         } else {
@@ -4007,18 +4014,29 @@ impl ToolLayer {
     }
 
     /// The policy for a query the app is asked to run: one read, at the connection's access.
-    /// Anything else is not run from here.
-    fn check_runs_as_read(
-        info: &ConnectionInfo,
+    /// Anything else is not run from here. The app applies it again to what it receives (the
+    /// second check), and runs what passes in the driver's read-only execution, which is what stops
+    /// a stored function that writes.
+    pub fn check_runs_as_read(
+        kind: ConnectionKind,
         access: AgentAccess,
         query: &str,
     ) -> Result<(), AgentError> {
-        let classified = match info.kind.language() {
-            Language::Sql => info
-                .kind
-                .lex_options()
-                .map(|lex| classify_sql(query, info.kind, &lex)),
-            Language::Redis => Some(classify_redis(query)),
+        let classified = match kind.language() {
+            Language::Sql => {
+                let lex = kind.lex_options();
+                // MySQL and MariaDB: a function that is not a known built-in may be a stored one
+                // that writes. (The read-only execution stops that too; this is the first layer.)
+                if matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb) {
+                    if let Some(function) = lex.and_then(|lex| crate::functions::calls_unknown_function(query, &lex)) {
+                        return Err(AgentError::WriteRefused(format!(
+                            "this query calls `{function}`, which is not a known built-in function and may change data, so it is not run from here; call with run false to put it in the editor and let the user run it"
+                        )));
+                    }
+                }
+                lex.map(|lex| classify_sql(query, kind, &lex))
+            }
+            Language::Redis => Some(classify_redis_agent(query)),
             // One shell command that reads (the parser accepts nothing else in the text).
             Language::Mongo => {
                 return match crate::mongo_shell::parse(query) {
@@ -4062,16 +4080,8 @@ impl ToolLayer {
         trace: &mut Trace,
     ) -> Result<ConnectionChangeResult, AgentError> {
         let source = self.known_connection(&request.connection_id)?;
-        // The copy has no access setting of its own, so it gets what its type gives: never more
-        // than the original has now (the user may have lowered or switched off the original).
-        let copy_access = AgentAccess::effective(None, &source.connection_type);
-        if copy_access > source.effective_access() {
-            return Err(AgentError::AccessDenied(format!(
-                "connection `{}` was not copied: the copy would get agent access `{copy_access}`, more than the `{}` the original has. The user can copy it in the tablex app",
-                source.name,
-                source.effective_access()
-            )));
-        }
+        // What the copy gets (its type's default, or the original's own lower level) is the
+        // admin's to decide and the question says it: never more than the original has now.
         let change = ConnectionChange::Duplicate {
             source: &source,
             name: &request.name,

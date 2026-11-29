@@ -468,6 +468,14 @@ pub fn blocked_function(
     if kind == ConnectionKind::DuckDb {
         return crate::duckdb::blocked(sql, options);
     }
+    if let Some(statement) = file_statement(sql, kind, options) {
+        return Some(statement);
+    }
+    if kind == ConnectionKind::PostgreSql {
+        if let Some(routine) = routine_issue(sql, options) {
+            return Some(routine);
+        }
+    }
     let patterns = table(kind);
     if patterns.is_empty() {
         return None;
@@ -528,6 +536,133 @@ pub fn blocked_function(
         }
     }
     None
+}
+
+/// A statement that reads or writes a file of the database server's machine (or runs a program)
+/// by its own syntax, not by a function: SQLite `ATTACH [DATABASE]` (opens, or creates, any file as a
+/// database) and `VACUUM [schema] INTO 'file'` (writes a copy of the database to a file), PostgreSQL
+/// `COPY ... TO|FROM '<file>'` and `COPY ... TO|FROM PROGRAM '<command>'`. `COPY ... TO STDOUT` and
+/// `FROM STDIN` use the connection and are not files. Found in the token stream, so a string, a
+/// comment or a quoted name never counts; every statement of the text is looked at.
+fn file_statement(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> Option<String> {
+    use engine_driver_kit::sql::{tokens, SqlTokenKind};
+    if !matches!(kind, ConnectionKind::Sqlite | ConnectionKind::PostgreSql) {
+        return None;
+    }
+    let scan = tokens(sql, options);
+    for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
+        let words: Vec<Option<String>> = statement
+            .iter()
+            .map(|token| (token.kind == SqlTokenKind::Word).then(|| sql[token.range.clone()].to_ascii_uppercase()))
+            .collect();
+        match (kind, words.first().and_then(|word| word.as_deref())) {
+            (ConnectionKind::Sqlite, Some("ATTACH")) => return Some("ATTACH DATABASE".to_owned()),
+            (ConnectionKind::Sqlite, Some("VACUUM")) if words.iter().any(|word| word.as_deref() == Some("INTO")) => {
+                return Some("VACUUM INTO".to_owned());
+            }
+            (ConnectionKind::PostgreSql, Some("COPY")) => {
+                // The first TO or FROM outside parentheses (`COPY (SELECT ... FROM t)` has its own).
+                let mut depth = 0usize;
+                for (at, token) in statement.iter().enumerate() {
+                    match token.kind {
+                        SqlTokenKind::Open => depth += 1,
+                        SqlTokenKind::Close => depth = depth.saturating_sub(1),
+                        _ if depth == 0 => {
+                            let Some(direction) = words[at].as_deref().filter(|word| matches!(*word, "TO" | "FROM")) else {
+                                continue;
+                            };
+                            let target = words.get(at + 1).and_then(|word| word.as_deref());
+                            if !matches!(target, Some("STDIN" | "STDOUT")) {
+                                return Some(format!("COPY {direction} a file or program"));
+                            }
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// PostgreSQL `CREATE [OR REPLACE] FUNCTION|PROCEDURE`: the body is a string, so the scans of the
+/// token stream never see inside it (`... AS $$ COPY t TO PROGRAM 'id' $$ LANGUAGE plpgsql`).
+/// A routine in a language other than plain `sql` is refused (its body is code we do not read); the
+/// body of an `sql` one is scanned with [`blocked_function`] itself, so what is refused outside a
+/// function is refused inside one. (MySQL and MariaDB bodies are tokens, not a string: the scans of
+/// `blocked_function` already see them. SQLite has no stored routines.)
+fn routine_issue(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    use engine_driver_kit::sql::{tokens, SqlTokenKind};
+    let scan = tokens(sql, options);
+    for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
+        let text = |at: usize| statement.get(at).map(|token| &sql[token.range.clone()]);
+        let word = |at: usize| {
+            statement
+                .get(at)
+                .filter(|token| token.kind == SqlTokenKind::Word)
+                .map(|token| sql[token.range.clone()].to_ascii_uppercase())
+        };
+        if word(0).as_deref() != Some("CREATE") {
+            continue;
+        }
+        let at = if word(1).as_deref() == Some("OR") && word(2).as_deref() == Some("REPLACE") { 3 } else { 1 };
+        let routine = match word(at).as_deref() {
+            Some("FUNCTION") => "FUNCTION",
+            Some("PROCEDURE") => "PROCEDURE",
+            _ => continue,
+        };
+        let mut depth = 0usize;
+        let mut bodies = Vec::new();
+        for (index, token) in statement.iter().enumerate() {
+            match token.kind {
+                SqlTokenKind::Open => depth += 1,
+                SqlTokenKind::Close => depth = depth.saturating_sub(1),
+                // Outside the parameter list: `LANGUAGE x` and `AS 'body'`.
+                SqlTokenKind::Word if depth == 0 => match word(index).as_deref() {
+                    Some("LANGUAGE") => {
+                        let language = text(index + 1).unwrap_or_default();
+                        if !language.trim_matches(['\'', '"']).eq_ignore_ascii_case("sql")
+                            || language.starts_with(['e', 'E'])
+                        {
+                            return Some(format!(
+                                "CREATE {routine} in a language other than sql ({})",
+                                crate::sanitize::clean_name(language, crate::sanitize::MAX_NAME_CHARS)
+                            ));
+                        }
+                    }
+                    Some("AS") => {
+                        if let Some(quoted) = statement.get(index + 1).filter(|next| next.kind == SqlTokenKind::Quoted) {
+                            let Some(body) = string_body(&sql[quoted.range.clone()]) else {
+                                return Some(format!("CREATE {routine} with a body this check cannot read"));
+                            };
+                            bodies.push(body);
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        for body in bodies {
+            if let Some(found) = blocked_function(&body, ConnectionKind::PostgreSql, options) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The text inside a plain `'...'` or `$tag$...$tag$` literal (`''` undoubled); `None` for any other
+/// form (an `E'...'` string with backslash escapes) or a literal that is not closed.
+fn string_body(literal: &str) -> Option<String> {
+    if let Some(rest) = literal.strip_prefix('\'') {
+        return Some(rest.strip_suffix('\'')?.replace("''", "'"));
+    }
+    let tag_end = literal.strip_prefix('$')?.find('$')? + 2;
+    let tag = &literal[..tag_end];
+    literal.get(tag_end..)?.strip_suffix(tag).map(str::to_owned)
 }
 
 /// MySQL / MariaDB: words that are followed by `(` in a read without calling anything.
@@ -674,6 +809,98 @@ mod tests {
 
     fn hit(kind: ConnectionKind, sql: &str) -> Option<String> {
         blocked_function(sql, kind, &options(kind))
+    }
+
+    #[test]
+    fn sqlite_attach_and_vacuum_into_and_postgres_copy_to_a_file_are_blocked_at_every_level() {
+        for (kind, sql, name) in [
+            (Sqlite, "ATTACH DATABASE '/tmp/x.db' AS x", "ATTACH DATABASE"),
+            (Sqlite, "attach '/tmp/x.db' as x", "ATTACH DATABASE"),
+            (Sqlite, "SELECT 1; /* c */ ATTACH DATABASE ':memory:' AS m", "ATTACH DATABASE"),
+            (Sqlite, "VACUUM INTO '/tmp/copy.db'", "VACUUM INTO"),
+            (Sqlite, "VACUUM main INTO '/tmp/copy.db'", "VACUUM INTO"),
+            (PostgreSql, "COPY t TO '/tmp/out.csv'", "COPY TO a file or program"),
+            (PostgreSql, "COPY t (a, b) FROM '/tmp/in.csv' CSV", "COPY FROM a file or program"),
+            (PostgreSql, "COPY (SELECT * FROM t) TO '/tmp/out.csv'", "COPY TO a file or program"),
+            (PostgreSql, "COPY t TO PROGRAM 'curl http://example.test'", "COPY TO a file or program"),
+            (PostgreSql, "copy t from program 'id'", "COPY FROM a file or program"),
+            (PostgreSql, "COPY t (stdout) TO '/tmp/x'", "COPY TO a file or program"),
+            (PostgreSql, "SELECT 1; COPY t TO '/tmp/x'", "COPY TO a file or program"),
+        ] {
+            assert_eq!(hit(kind, sql).as_deref(), Some(name), "{sql}");
+        }
+        // Not files: the connection's own streams, plain VACUUM, a string or a name that says COPY.
+        for (kind, sql) in [
+            (PostgreSql, "COPY t TO STDOUT"),
+            (PostgreSql, "COPY (SELECT * FROM t) TO STDOUT WITH (FORMAT csv)"),
+            (PostgreSql, "COPY t (a, b) FROM STDIN"),
+            (PostgreSql, "SELECT 'COPY t TO ''/tmp/x'''"),
+            (PostgreSql, "SELECT 1 /* COPY t TO '/tmp/x' */"),
+            (PostgreSql, "SELECT * FROM \"copy\""),
+            (Sqlite, "VACUUM"),
+            (Sqlite, "SELECT 'ATTACH DATABASE x' AS a"),
+            (Sqlite, "SELECT * FROM attach_log"),
+            (Sqlite, "DETACH DATABASE x"),
+        ] {
+            assert_eq!(hit(kind, sql), None, "{sql}");
+        }
+        // The same words mean nothing on the other engines (MySQL has no COPY or ATTACH).
+        assert_eq!(hit(MySql, "ATTACH DATABASE x"), None);
+    }
+
+    #[test]
+    fn a_routine_body_cannot_hide_a_file_or_program_statement_or_a_blocked_function() {
+        // A language that is not plain sql: its body is code that is not read here.
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void AS $$ BEGIN COPY t TO PROGRAM 'id'; END $$ LANGUAGE plpgsql",
+            "create or replace function f() returns void as 'begin copy t to program ''id''; end;' language plpgsql",
+            "CREATE PROCEDURE p() LANGUAGE plpgsql AS $body$ BEGIN COPY t FROM PROGRAM 'id'; END $body$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE 'plpython3u' AS $$ import os $$",
+            "CREATE FUNCTION f() RETURNS void AS 'x', 'y' LANGUAGE C",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE E'sql' AS $$ SELECT 1 $$",
+            "SELECT 1; CREATE FUNCTION f() RETURNS void AS $$ SELECT 1 $$ LANGUAGE plperl",
+        ] {
+            let found = hit(PostgreSql, sql).unwrap_or_default();
+            assert!(found.contains("language other than sql"), "{sql}: {found}");
+        }
+        // An sql body is scanned like the text outside a function: a file or program statement, a blocked call.
+        for (sql, name) in [
+            ("CREATE FUNCTION f() RETURNS void AS $$ COPY t TO PROGRAM 'id' $$ LANGUAGE sql", "COPY TO a file or program"),
+            ("CREATE FUNCTION f() RETURNS void AS 'SELECT 1; COPY t FROM ''/etc/passwd''' LANGUAGE SQL", "COPY FROM a file or program"),
+            ("CREATE FUNCTION f() RETURNS text AS $$ SELECT pg_read_file('/etc/passwd') $$ LANGUAGE sql", "pg_read_file"),
+            (
+                "CREATE FUNCTION f() RETURNS void AS $a$ CREATE FUNCTION g() RETURNS void AS $b$ COPY t TO PROGRAM 'id' $b$ LANGUAGE sql $a$ LANGUAGE sql",
+                "COPY TO a file or program",
+            ),
+        ] {
+            assert_eq!(hit(PostgreSql, sql).as_deref(), Some(name), "{sql}");
+        }
+        // Plain sql functions, and the same words as names, strings or comments, are fine.
+        for sql in [
+            "CREATE FUNCTION f(a int) RETURNS int AS $$ SELECT a + 1 $$ LANGUAGE sql",
+            "CREATE OR REPLACE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT a + 1'",
+            "CREATE FUNCTION f(language text) RETURNS text AS $$ SELECT language $$ LANGUAGE 'sql' IMMUTABLE",
+            "CREATE FUNCTION f() RETURNS text AS $$ SELECT 'COPY t TO PROGRAM ''id''' $$ LANGUAGE sql",
+            "CREATE TABLE language (a int)",
+            "SELECT 'CREATE FUNCTION f() LANGUAGE plpgsql'",
+        ] {
+            assert_eq!(hit(PostgreSql, sql), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_mysql_routine_body_is_scanned_like_any_statement() {
+        for kind in [MySql, MariaDb] {
+            for (sql, name) in [
+                ("CREATE PROCEDURE p() BEGIN SELECT * FROM t INTO OUTFILE '/tmp/x'; END", "INTO OUTFILE"),
+                ("CREATE PROCEDURE p() BEGIN SELECT 1 INTO DUMPFILE '/tmp/x'; END", "INTO DUMPFILE"),
+                ("CREATE PROCEDURE p() BEGIN SELECT 1; LOAD DATA INFILE '/etc/passwd' INTO TABLE t; END", "LOAD DATA"),
+                ("CREATE FUNCTION f() RETURNS int BEGIN RETURN load_file('/etc/passwd'); END", "load_file"),
+            ] {
+                assert_eq!(hit(kind, sql).as_deref(), Some(name), "{kind:?} {sql}");
+            }
+            assert_eq!(hit(kind, "CREATE PROCEDURE p() BEGIN SELECT 'INTO OUTFILE x'; END"), None);
+        }
     }
 
     #[test]

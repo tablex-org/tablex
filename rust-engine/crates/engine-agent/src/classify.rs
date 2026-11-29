@@ -589,6 +589,120 @@ pub fn classify_redis(command: &str) -> Classified {
     }
 }
 
+/// The Redis commands an agent may run **to read**, by name (`GET`) or, for a command that has
+/// subcommands, by `FIRST SECOND` (`OBJECT ENCODING`). Every one has the `readonly` flag in the
+/// Redis command table and changes nothing (no `*STORE`, no `SORT` / `GEORADIUS` without `_RO`, no
+/// `RESET` / `DOCTOR` of a log, nothing blocking). A bare name allows every subcommand of it, which
+/// is only done for a command whose subcommands all read (`XINFO`).
+pub const REDIS_AGENT_READS: &[&str] = &[
+    // Strings and keys.
+    "GET", "MGET", "STRLEN", "GETRANGE", "SUBSTR", "GETBIT", "BITCOUNT", "BITPOS", "BITFIELD_RO", "LCS",
+    "EXISTS", "TYPE", "TTL", "PTTL", "EXPIRETIME", "PEXPIRETIME", "SCAN", "RANDOMKEY", "DBSIZE", "SORT_RO",
+    // Hashes.
+    "HGET", "HMGET", "HGETALL", "HKEYS", "HVALS", "HLEN", "HSTRLEN", "HEXISTS", "HSCAN", "HRANDFIELD",
+    // Lists.
+    "LRANGE", "LLEN", "LINDEX", "LPOS",
+    // Sets.
+    "SMEMBERS", "SISMEMBER", "SMISMEMBER", "SCARD", "SSCAN", "SRANDMEMBER", "SINTER", "SINTERCARD", "SUNION",
+    "SDIFF",
+    // Sorted sets.
+    "ZRANGE", "ZRANGEBYSCORE", "ZRANGEBYLEX", "ZREVRANGE", "ZREVRANGEBYSCORE", "ZREVRANGEBYLEX", "ZSCORE",
+    "ZMSCORE", "ZCARD", "ZCOUNT", "ZLEXCOUNT", "ZRANK", "ZREVRANK", "ZSCAN", "ZRANDMEMBER", "ZDIFF", "ZINTER",
+    "ZINTERCARD", "ZUNION",
+    // Streams (`XREAD` without `BLOCK`; a blocked read ends at the statement timeout).
+    "XRANGE", "XREVRANGE", "XLEN", "XREAD", "XINFO",
+    // Geo.
+    "GEOPOS", "GEODIST", "GEOHASH", "GEOSEARCH", "GEORADIUS_RO", "GEORADIUSBYMEMBER_RO",
+    // RedisJSON.
+    "JSON.GET", "JSON.MGET", "JSON.TYPE", "JSON.STRLEN", "JSON.ARRLEN", "JSON.OBJKEYS", "JSON.OBJLEN",
+    "JSON.RESP",
+    // The server, read only.
+    "INFO", "PING", "ECHO", "TIME", "LOLWUT", "MEMORY USAGE", "MEMORY STATS", "OBJECT ENCODING",
+    "OBJECT IDLETIME", "OBJECT FREQ", "OBJECT REFCOUNT", "SLOWLOG GET", "SLOWLOG LEN", "COMMAND COUNT",
+    "COMMAND INFO", "COMMAND DOCS", "COMMAND LIST", "COMMAND GETKEYS", "LATENCY LATEST", "LATENCY HISTORY",
+    "PUBSUB CHANNELS", "PUBSUB NUMSUB", "PUBSUB NUMPAT",
+];
+
+/// The Redis commands an agent may run **to change data**, with `read_write` access and the user's
+/// approval of each: the write commands of strings, keys, hashes, lists, sets, sorted sets, streams,
+/// hyperloglogs, geo and RedisJSON, and `PUBLISH`. `FLUSHDB` and `SWAPDB` are in the list and are
+/// dangerous ([`REDIS_DANGEROUS_VERBS`], `FLUSH*`): they need `dangerous` and say so on the question.
+/// `FLUSHALL` is on no list.
+pub const REDIS_AGENT_WRITES: &[&str] = &[
+    // Strings and keys.
+    "SET", "SETNX", "SETEX", "PSETEX", "MSET", "MSETNX", "GETSET", "GETDEL", "GETEX", "APPEND", "SETRANGE",
+    "INCR", "INCRBY", "INCRBYFLOAT", "DECR", "DECRBY", "SETBIT", "BITOP", "BITFIELD", "DEL", "UNLINK", "EXPIRE",
+    "EXPIREAT", "PEXPIRE", "PEXPIREAT", "PERSIST", "RENAME", "RENAMENX", "COPY", "MOVE", "TOUCH", "SORT",
+    // Hashes.
+    "HSET", "HSETNX", "HMSET", "HDEL", "HINCRBY", "HINCRBYFLOAT",
+    // Lists.
+    "LPUSH", "RPUSH", "LPUSHX", "RPUSHX", "LPOP", "RPOP", "LSET", "LREM", "LTRIM", "LINSERT", "LMOVE",
+    "RPOPLPUSH", "LMPOP",
+    // Sets.
+    "SADD", "SREM", "SPOP", "SMOVE", "SINTERSTORE", "SUNIONSTORE", "SDIFFSTORE",
+    // Sorted sets.
+    "ZADD", "ZREM", "ZINCRBY", "ZPOPMIN", "ZPOPMAX", "ZMPOP", "ZREMRANGEBYRANK", "ZREMRANGEBYSCORE",
+    "ZREMRANGEBYLEX", "ZRANGESTORE", "ZUNIONSTORE", "ZINTERSTORE", "ZDIFFSTORE",
+    // Streams.
+    "XADD", "XDEL", "XTRIM", "XGROUP", "XACK", "XCLAIM", "XAUTOCLAIM", "XREADGROUP",
+    // Hyperloglogs and geo.
+    "PFADD", "PFMERGE", "PFCOUNT", "GEOADD", "GEOSEARCHSTORE", "GEORADIUS", "GEORADIUSBYMEMBER",
+    // RedisJSON.
+    "JSON.SET", "JSON.MSET", "JSON.MERGE", "JSON.DEL", "JSON.FORGET", "JSON.NUMINCRBY", "JSON.NUMMULTBY",
+    "JSON.STRAPPEND", "JSON.ARRAPPEND", "JSON.ARRINSERT", "JSON.ARRPOP", "JSON.ARRTRIM", "JSON.CLEAR",
+    "JSON.TOGGLE",
+    // Messages to subscribers, and the two commands that destroy more than the keys they name.
+    "PUBLISH", "FLUSHDB", "SWAPDB",
+];
+
+/// Commands that have subcommands, so a refusal names the pair (`CLIENT LIST`, not `CLIENT`).
+const REDIS_SUBCOMMAND_HEADS: &[&str] = &[
+    "ACL", "CLIENT", "CLUSTER", "COMMAND", "CONFIG", "DEBUG", "FUNCTION", "LATENCY", "MEMORY", "MODULE",
+    "OBJECT", "PUBSUB", "SCRIPT", "SLOWLOG", "XGROUP", "XINFO",
+];
+
+/// [`classify_redis`] for an **agent**: an allowlist, not a denylist. Only the commands of
+/// [`REDIS_AGENT_READS`] are reads and only those of [`REDIS_AGENT_WRITES`] are writes; every other
+/// command (a new one, a module's, `EVAL`, `SCRIPT`, `FUNCTION`, `CONFIG`, `MODULE`, `DEBUG`,
+/// `MIGRATE`, `REPLICAOF`, `KEYS`, `FLUSHALL`, ...) is [`StatementClass::Blocked`] at every access
+/// level, and its `verb` names it (`CLIENT LIST`) for the refusal. Case does not matter, and a
+/// command with subcommands is looked up by its first two words. A read that the driver itself
+/// would ask to confirm (`PTTL`, `JSON.GET`, ...) is sent confirmed: this list is the gate.
+/// The app's own Redis console uses [`classify_redis`] and is not affected.
+pub fn classify_redis_agent(command: &str) -> Classified {
+    let mut classified = classify_redis(command);
+    let Some(args) = parse_redis_args(command) else {
+        return classified;
+    };
+    let Some(first) = args.first().map(|word| word.to_ascii_uppercase()) else {
+        return classified;
+    };
+    let second = args.get(1).map(|word| word.to_ascii_uppercase());
+    let pair = second.as_ref().map(|second| format!("{first} {second}"));
+    let listed = |list: &[&str]| {
+        list.contains(&first.as_str()) || pair.as_deref().is_some_and(|pair| list.contains(&pair))
+    };
+    if REDIS_SUBCOMMAND_HEADS.contains(&first.as_str()) {
+        if let Some(pair) = &pair {
+            classified.verb = pair.clone();
+        }
+    }
+    classified.class = if listed(REDIS_AGENT_READS) {
+        StatementClass::Read
+    } else if listed(REDIS_AGENT_WRITES) {
+        StatementClass::Write
+    } else {
+        StatementClass::Blocked
+    };
+    let dangerous = first.starts_with("FLUSH") || REDIS_DANGEROUS_VERBS.contains(&first.as_str());
+    classified.danger = (classified.class == StatementClass::Write && dangerous)
+        .then(|| format!("{first} destroys keys beyond the ones it names"));
+    // The driver's own reads need no confirmation; the others of the list are sent confirmed.
+    classified.driver_confirms = classified.class == StatementClass::Read
+        && !REDIS_READ_VERBS.contains(&first.as_str());
+    classified
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1018,6 +1132,63 @@ mod tests {
         assert!(classify_redis("DEL a").danger.is_none());
         assert!(classify_redis("SET k v").danger.is_none());
         assert_eq!(classify_redis("GET k").verb, "GET");
+    }
+
+    #[test]
+    fn an_agent_may_run_only_the_redis_commands_on_the_lists() {
+        let class = |command: &str| classify_redis_agent(command).class;
+        for read in [
+            "GET k", "get k", "mget a b", "PTTL k", "SDIFF a b", "SRANDMEMBER s 2", "XINFO STREAM s", "JSON.GET d $",
+            "json.get d $", "INFO", "PING", "DBSIZE", "MEMORY USAGE k", "memory usage k", "OBJECT ENCODING k",
+            "object idletime k", "SLOWLOG GET 10", "COMMAND COUNT", "\"get\" k", "  HGETALL h", "SCAN 0 MATCH a*",
+        ] {
+            assert_eq!(class(read), StatementClass::Read, "{read}");
+        }
+        for write in [
+            "SET k v", "DEL k", "UNLINK k", "EXPIRE k 1", "HSET h f v", "LPUSH l a", "SADD s a", "ZADD z 1 a",
+            "XADD s * f v", "JSON.SET d $ 1", "JSON.DEL d $", "GETDEL k", "SORT k STORE d", "PUBLISH c m", "FLUSHDB",
+            "SWAPDB 0 1",
+        ] {
+            assert_eq!(class(write), StatementClass::Write, "{write}");
+        }
+        // Everything else is blocked, whatever its case, and the refusal names it.
+        for (blocked, name) in [
+            ("EVAL \"return 1\" 0", "EVAL"), ("SCRIPT FLUSH", "SCRIPT FLUSH"), ("FUNCTION LOAD x", "FUNCTION LOAD"),
+            ("CONFIG GET *", "CONFIG GET"), ("config set x y", "CONFIG SET"), ("MODULE LOAD x", "MODULE LOAD"),
+            ("DEBUG SLEEP 0", "DEBUG SLEEP"), ("MIGRATE h 1 k 0 5", "MIGRATE"), ("REPLICAOF h 1", "REPLICAOF"),
+            ("KEYS *", "KEYS"), ("FLUSHALL", "FLUSHALL"), ("CLIENT LIST", "CLIENT LIST"), ("MEMORY PURGE", "MEMORY PURGE"),
+            ("OBJECT HELP", "OBJECT HELP"), ("SLOWLOG RESET", "SLOWLOG RESET"), ("LATENCY RESET", "LATENCY RESET"),
+            ("ACL LIST", "ACL LIST"), ("MADEUP k", "MADEUP"), ("FT.SEARCH idx *", "FT.SEARCH"), ("TS.ADD k 1 1", "TS.ADD"),
+            ("BF.ADD f x", "BF.ADD"), ("PSYNC x 1", "PSYNC"), ("WAIT 1 0", "WAIT"),
+        ] {
+            let got = classify_redis_agent(blocked);
+            assert_eq!(got.class, StatementClass::Blocked, "{blocked}");
+            assert_eq!(got.verb, name, "{blocked}");
+        }
+        // Only the dangerous writes are dangerous; a read the driver would confirm is sent confirmed.
+        assert!(classify_redis_agent("FLUSHDB ASYNC").danger.is_some() && classify_redis_agent("SWAPDB 0 1").danger.is_some());
+        assert!(classify_redis_agent("SET k v").danger.is_none());
+        assert!(classify_redis_agent("PTTL k").driver_confirms && !classify_redis_agent("GET k").driver_confirms);
+        // Blank is harmless; broken quoting stays a write (asked about, not run as a read).
+        assert_eq!(class(""), StatementClass::Read);
+        assert_eq!(class("GET \"unterminated"), StatementClass::Write);
+        // The console's own classifier is unchanged.
+        assert_eq!(classify_redis("MADEUP k").class, StatementClass::Write);
+    }
+
+    #[test]
+    fn every_listed_redis_command_is_unique_and_never_on_both_lists() {
+        for list in [REDIS_AGENT_READS, REDIS_AGENT_WRITES] {
+            let mut seen = std::collections::HashSet::new();
+            assert!(list.iter().all(|name| name.to_ascii_uppercase() == *name && seen.insert(*name)));
+        }
+        assert!(REDIS_AGENT_READS.iter().all(|name| !REDIS_AGENT_WRITES.contains(name)));
+        // Nothing the session or the blocked lists name is runnable.
+        for name in REDIS_AGENT_READS.iter().chain(REDIS_AGENT_WRITES) {
+            let first = name.split(' ').next().unwrap();
+            assert!(!REDIS_SESSION_VERBS.contains(&first), "{name}");
+            assert!(!REDIS_BLOCKED_VERBS.contains(&first) && !REDIS_AGENT_BLOCKED_EXTRA.contains(&first), "{name}");
+        }
     }
 
     #[test]

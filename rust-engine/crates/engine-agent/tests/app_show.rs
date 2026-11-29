@@ -21,6 +21,8 @@ struct FakeApp {
     shown: Mutex<Vec<Shown>>,
     /// What the app answers (`None`: yes).
     answer: Mutex<Option<AgentError>>,
+    /// Why the app put a query in the editor without running it (`None`: it ran it).
+    not_run: Mutex<Option<String>>,
 }
 
 impl FakeApp {
@@ -28,6 +30,7 @@ impl FakeApp {
         Arc::new(Self {
             shown: Mutex::new(Vec::new()),
             answer: Mutex::new(None),
+            not_run: Mutex::new(None),
         })
     }
 
@@ -62,14 +65,15 @@ impl AppShow for FakeApp {
         database: Option<&str>,
         text: &str,
         run: bool,
-    ) -> Result<(), AgentError> {
+    ) -> Result<Option<String>, AgentError> {
         self.shown.lock().unwrap().push(Shown::Query(
             connection_id.into(),
             database.map(str::to_owned),
             text.into(),
             run,
         ));
-        self.reply()
+        self.reply()?;
+        Ok(run.then(|| self.not_run.lock().unwrap().clone()).flatten())
     }
 }
 
@@ -181,6 +185,22 @@ fn execute_and_show_needs_read_and_runs_one_read() {
     );
 }
 
+/// The app applies its own rules again (a driver that cannot run read-only, unknown capabilities):
+/// when it only put the query in the editor, the agent is told so instead of getting a plain ok.
+#[test]
+fn a_query_the_app_did_not_run_says_so_with_the_reason() {
+    let app = FakeApp::new();
+    *app.not_run.lock().unwrap() = Some("this driver cannot run a query read-only".into());
+    let layer = layer(AgentAccess::Read, Some(&app));
+    let result = ok(layer.call("execute_and_show", json!({"connection_id": PG, "query": "SELECT 1"})));
+    assert_eq!((result["shown"].clone(), result["run"].clone()), (json!(true), json!(false)), "{result}");
+    let note = result["note"].as_str().expect("a note");
+    assert!(note.contains("not run") && note.contains("cannot run a query read-only") && note.contains("user"), "{note}");
+    // With run false nothing was asked of the app, so there is nothing to say.
+    let result = ok(layer.call("execute_and_show", json!({"connection_id": PG, "query": "SELECT 1", "run": false})));
+    assert!(result.get("note").is_none(), "{result}");
+}
+
 /// DuckDB SQL reaches files and the network, and the app runs it on the instance of the user's own
 /// connection: execute_and_show only opens the editor there, whatever `run` says, and says so.
 #[test]
@@ -283,4 +303,23 @@ fn what_the_app_says_is_passed_on_with_its_own_code() {
     *app.answer.lock().unwrap() = Some(AgentError::AppRefused("no saved connection".into()));
     let outcome = layer.call("execute_and_show", json!({"connection_id": PG, "query": "SELECT 1"}));
     assert_eq!(code(&outcome), "agent.app_refused");
+}
+
+/// The policy the app applies again to a `show_query` that asks to run: one read, at the access.
+#[test]
+fn the_policy_for_a_run_judges_one_read_and_a_function_that_may_write() {
+    let run = |kind, access, query| ToolLayer::check_runs_as_read(kind, access, query);
+    assert!(run(ConnectionKind::Sqlite, AgentAccess::Read, "SELECT 1").is_ok());
+    assert!(run(ConnectionKind::PostgreSql, AgentAccess::ReadWrite, "SELECT count(*) FROM t").is_ok());
+    // A write, several statements and too little access are refused.
+    assert!(run(ConnectionKind::Sqlite, AgentAccess::ReadWrite, "DELETE FROM t WHERE a = 1").is_err());
+    assert!(run(ConnectionKind::Sqlite, AgentAccess::Read, "SELECT 1; SELECT 2").is_err());
+    assert!(run(ConnectionKind::Sqlite, AgentAccess::SchemaOnly, "SELECT 1").is_err());
+    assert!(run(ConnectionKind::Sqlite, AgentAccess::Off, "SELECT 1").is_err());
+    // MySQL and MariaDB: a call to a function that is not a known built-in may be a stored one that writes.
+    for kind in [ConnectionKind::MySql, ConnectionKind::MariaDb] {
+        assert!(run(kind, AgentAccess::Read, "SELECT count(*), now() FROM t").is_ok());
+        assert!(run(kind, AgentAccess::Read, "SELECT archive_and_delete_orders()").is_err());
+        assert!(run(kind, AgentAccess::Read, "SELECT shop.archive(1)").is_err());
+    }
 }

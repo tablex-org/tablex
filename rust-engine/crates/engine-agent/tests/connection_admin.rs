@@ -236,25 +236,17 @@ fn an_unknown_connection_is_refused_before_the_question() {
 }
 
 #[test]
-fn a_copy_is_refused_when_it_would_get_more_access_than_the_original() {
+fn a_copy_of_a_connection_with_less_access_than_its_type_gives_is_put_to_the_admin() {
     let rig = rig(Some(AgentAccess::Off), ApprovalDecision::Approve, true);
-    // The type gives `read`; the original was set to `off` by the user.
+    // The type gives `read`; the original was set to `off` by the user. The layer asks the admin,
+    // which gives the copy the original's lower level (and says so in its question); it does not
+    // refuse the copy any more.
     rig.catalog.update(PG, |info| info.connection_type.default_agent_access = Some(AgentAccess::Read));
-    let result = rig.layer.call("duplicate_connection", json!({"connection_id": PG, "name": "copy"}));
-    assert_eq!(code(&result), "agent.access_denied");
-    assert!(rig.admin.calls().is_empty());
-    // Lowered below the type's default: refused too. At the default, or above it, it is not.
+    ok(rig.layer.call("duplicate_connection", json!({"connection_id": PG, "name": "copy"})));
+    assert_eq!(rig.admin.calls().len(), 3, "check, approve, apply");
     rig.catalog.update(PG, |info| info.agent_access = Some(AgentAccess::SchemaOnly));
-    assert_eq!(code(&rig.layer.call("duplicate_connection", json!({"connection_id": PG, "name": "copy"}))), "agent.access_denied");
-    rig.catalog.update(PG, |info| info.agent_access = Some(AgentAccess::Read));
     ok(rig.layer.call("duplicate_connection", json!({"connection_id": PG, "name": "copy"})));
     rig.catalog.update(PG, |info| info.agent_access = Some(AgentAccess::ReadWrite));
-    ok(rig.layer.call("duplicate_connection", json!({"connection_id": PG, "name": "copy"})));
-    // A copy of a connection that is off, whose type gives nothing, is fine: it is off too.
-    rig.catalog.update(PG, |info| {
-        info.agent_access = Some(AgentAccess::Off);
-        info.connection_type.default_agent_access = None;
-    });
     ok(rig.layer.call("duplicate_connection", json!({"connection_id": PG, "name": "copy"})));
 }
 

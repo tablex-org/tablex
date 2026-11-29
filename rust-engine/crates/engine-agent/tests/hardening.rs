@@ -356,9 +356,10 @@ fn mysql_load_data_and_handler_and_sqlite_attach_pragma_are_refused_explicitly()
         );
     }
     let sqlite = make(ConnectionKind::Sqlite, AgentAccess::Read);
+    // ATTACH opens (or creates) any file as a database: blocked at every level.
     assert_eq!(
         code(&sqlite.sql("ATTACH DATABASE '/etc/important.db' AS x")),
-        "agent.write_refused"
+        "agent.blocked_function"
     );
     assert_eq!(
         code(&sqlite.sql("PRAGMA writable_schema = ON")),
@@ -369,11 +370,58 @@ fn mysql_load_data_and_handler_and_sqlite_attach_pragma_are_refused_explicitly()
         code(&writer.sql("PRAGMA writable_schema = ON")),
         "agent.unsupported"
     );
-    // ATTACH is a write that needs the approver, and is dangerous? It is not
-    // dangerous for the lexer, so it is asked about like any write.
+    // Also with read and write, and before the approver is asked.
     let attach = writer.sql("ATTACH DATABASE '/etc/important.db' AS x");
-    assert_eq!(code(&attach), "ok");
-    assert_eq!(writer.approver.asked.lock().unwrap().len(), 1);
+    assert_eq!(code(&attach), "agent.blocked_function");
+    assert_eq!(code(&writer.sql("VACUUM INTO '/tmp/copy.db'")), "agent.blocked_function");
+    assert!(writer.approver.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_agent_runs_only_listed_redis_commands_and_everything_else_is_refused_at_every_level() {
+    let unlisted = [
+        "EVAL \"return 1\" 0",
+        "SCRIPT FLUSH",
+        "FUNCTION LOAD x",
+        "CONFIG GET *",
+        "MODULE LOAD /x.so",
+        "DEBUG SLEEP 0",
+        "MIGRATE h 1 k 0 5",
+        "REPLICAOF h 1",
+        "KEYS *",
+        "FLUSHALL",
+        "CLIENT LIST",
+        "FT.SEARCH idx *",
+        "A.NEW.COMMAND k",
+    ];
+    for access in [AgentAccess::Read, AgentAccess::ReadWrite] {
+        let rig = make(ConnectionKind::Redis, access);
+        for command in unlisted {
+            let outcome = rig.redis(command);
+            let name = command.split(' ').next().unwrap();
+            assert!(
+                matches!(code(&outcome), "agent.dangerous_refused" | "agent.unsupported"),
+                "{access}: {command}: {outcome:?}"
+            );
+            if code(&outcome) == "agent.dangerous_refused" {
+                assert!(format!("{outcome:?}").contains(name), "{command} is named: {outcome:?}");
+            }
+        }
+        assert_eq!(rig.session.run_count(), 0);
+        assert!(rig.approver.asked.lock().unwrap().is_empty(), "nobody was asked about them");
+    }
+    // A listed read runs at `read`, also one the driver itself would ask to confirm.
+    let reader = make(ConnectionKind::Redis, AgentAccess::Read);
+    for command in ["GET k", "PTTL k", "JSON.GET d $", "memory usage k"] {
+        assert_eq!(code(&reader.redis(command)), "ok", "{command}");
+    }
+    // A listed write is refused at `read`, and needs the user's approval at `read_write`.
+    assert_eq!(code(&reader.redis("SET k v")), "agent.write_refused");
+    let writer = make(ConnectionKind::Redis, AgentAccess::ReadWrite);
+    assert_eq!(code(&writer.redis("SET k v")), "ok");
+    assert_eq!(writer.approver.asked.lock().unwrap().len(), 1, "asked once");
+    assert_eq!(code(&writer.redis("JSON.SET d $ 1")), "ok");
+    assert_eq!(writer.approver.asked.lock().unwrap().len(), 2);
 }
 
 // ------------------------------------------------------------- B1 layer 2

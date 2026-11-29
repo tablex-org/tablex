@@ -60,6 +60,10 @@ pub fn check_statement(
         return Err(AgentError::BlockedFunction(function.clone()));
     }
     match classified.class {
+        StatementClass::Blocked if what == "Redis command" => Err(AgentError::DangerousRefused(format!(
+            "`{}` is not a Redis command agents may run: only a fixed list of read commands (and, with read_write access, of data-changing ones, each approved by the user) is allowed, whatever the access level. Server, script, module, configuration and replication commands, and commands that are not on the list, never are. The user can run it in the tablex app",
+            classified.verb
+        ))),
         StatementClass::Blocked => Err(AgentError::DangerousRefused(format!(
             "`{}` is blocked for agents (it can change server configuration, run scripts or scan the whole keyspace)",
             classified.verb
