@@ -292,6 +292,24 @@ pub enum Request {
     Withdraw { id: String },
 }
 
+/// What an unsigned `open_object` or `show_query` is refused with: that is what a `tablex-mcp`
+/// older than 0.1.9 sends, and it is refused whoever sent it.
+const UNSIGNED_REQUEST: &str = "not authorised: the request is not signed with this launch's token; open_table and execute_and_show need tablex 0.1.13 with tablex-mcp 0.1.9: update both";
+
+/// What a tablex older than 0.1.13 says to the signature fields it does not know, as the answer
+/// of a client that sends them (`tablex-mcp` 0.1.9).
+const SIGNATURE_UNKNOWN: &str = "this tablex is older than tablex-mcp: open_table and execute_and_show need tablex 0.1.13 with tablex-mcp 0.1.9: update both";
+
+/// The reason a request was refused, in words the user can act on when the cause is two versions
+/// that do not match.
+fn refusal_text(reason: String) -> String {
+    if reason.starts_with("not a request") && (reason.contains("unknown field `nonce`") || reason.contains("unknown field `mac`")) {
+        SIGNATURE_UNKNOWN.to_owned()
+    } else {
+        reason
+    }
+}
+
 impl Request {
     /// What a request that acts on the app's window (`open_object`, `show_query`) is signed over:
     /// the kind, the nonce and every field, so a signature is for exactly this request.
@@ -346,7 +364,10 @@ impl Request {
             && self
                 .signed_message(&nonce)
                 .is_some_and(|message| same_secret(&mac, &hex(&hmac_sha256(token.as_bytes(), &message))));
-        if !signed {
+        if !signed && nonce.is_empty() && mac.is_empty() {
+            // Not a forgery to tell apart: the tablex-mcp before 0.1.9 sent these two without one.
+            Err(UNSIGNED_REQUEST)
+        } else if !signed {
             Err("not authorised: the request is not signed with this launch's token")
         } else if !fresh(&nonce) {
             Err("this request was already sent")
@@ -735,7 +756,7 @@ mod tests {
         };
         let always = |_: &str| true;
         for plain in [show("SELECT 1", false), open.clone()] {
-            assert_eq!(plain.clone().verified("tok", always), Err("not authorised: the request is not signed with this launch's token"), "unsigned");
+            assert_eq!(plain.clone().verified("tok", always), Err(UNSIGNED_REQUEST), "unsigned");
             let mut signed = plain.clone();
             signed.sign("tok");
             assert_ne!(signed, plain);
@@ -755,6 +776,17 @@ mod tests {
             }
             assert!(other.verified("tok", always).is_err());
         }
+        // The refusals say which versions to update.
+        assert!(UNSIGNED_REQUEST.contains("tablex 0.1.13") && UNSIGNED_REQUEST.contains("tablex-mcp 0.1.9"));
+        let mut forged = show("SELECT 1", false);
+        if let Request::ShowQuery { nonce, mac, .. } = &mut forged {
+            (*nonce, *mac) = ("ab".repeat(16), "cd".repeat(32));
+        }
+        assert_eq!(forged.verified("tok", always), Err("not authorised: the request is not signed with this launch's token"));
+        assert_eq!(refusal_text("not a request: unknown field `nonce`, expected one of `connection_id`".into()), SIGNATURE_UNKNOWN);
+        assert_eq!(refusal_text("not a request: unknown field `mac`, expected".into()), SIGNATURE_UNKNOWN);
+        assert_eq!(refusal_text("not a request: unknown field `other`".into()), "not a request: unknown field `other`");
+        assert_eq!(refusal_text("unsupported protocol 3".into()), "unsupported protocol 3");
         // A malformed nonce is refused.
         let mut short = signed.clone();
         if let Request::ShowQuery { nonce, .. } = &mut short {

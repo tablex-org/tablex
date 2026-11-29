@@ -409,9 +409,9 @@ impl AppClient {
         if reply.ok {
             Ok(reply)
         } else {
-            Err(ClientError::Refused(
+            Err(ClientError::Refused(refusal_text(
                 reply.error.unwrap_or_else(|| "no reason given".into()),
-            ))
+            )))
         }
     }
 
