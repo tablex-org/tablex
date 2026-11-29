@@ -52,8 +52,16 @@ use super::structure_edit::apply::sqlite_is_in_memory;
 use super::*;
 use gpui_component::ElementExt as _;
 use super::smart_commit::{commits_by_itself, smart_verdict, Smart};
+/// `1 statement`, `3 statements`, in the interface language.
+pub(super) fn statements_text(count: u32) -> String {
+    match count {
+        1 => t!("editor.statement_one").into_owned(),
+        count => t!("editor.statements_many", count = count).into_owned(),
+    }
+}
+
 use crate::transaction::{
-    begin_statement, elapsed_label, manual_unavailable, mentions_autocommit, same_database, session_setup, statements_label,
+    begin_statement, elapsed_label, manual_unavailable, mentions_autocommit, same_database, session_setup,
     CommitMode, LogResult, Outcome, TabTx, Typed,
 };
 use engine_connect::connect::LiveTunnel;
@@ -331,16 +339,16 @@ impl TxEnd {
 
     fn verb(self) -> &'static str {
         match self {
-            Self::Commit => "Commit",
-            Self::Rollback => "Rollback",
+            Self::Commit => tstatic!("app_dialogs.commit"),
+            Self::Rollback => tstatic!("app_dialogs.rollback"),
         }
     }
 
     /// Said when this end is on its way and the user asked for the other one.
     fn already_running(self) -> &'static str {
         match self {
-            Self::Commit => "Commit is already running in this tab. Wait for it to finish.",
-            Self::Rollback => "Roll Back is already running in this tab. Wait for it to finish.",
+            Self::Commit => tstatic!("app_dialogs.commit_is_already_running_in_this_tab"),
+            Self::Rollback => tstatic!("app_dialogs.roll_back_is_already_running_in_this"),
         }
     }
 }
@@ -366,8 +374,8 @@ pub(super) enum EndBlocked {
 impl EndBlocked {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::Busy => "Wait for the running statement to finish, or cancel it.",
-            Self::Stopping => "The statement that was cancelled is still stopping on this tab's session. Try again in a moment.",
+            Self::Busy => tstatic!("app_dialogs.wait_for_the_running_statement_to"),
+            Self::Stopping => tstatic!("app_dialogs.the_statement_that_was_cancelled_is"),
         }
     }
 }
@@ -536,7 +544,7 @@ const NO_CONNECTION: &str = "This tab has no connection.";
 
 /// Said when an auto-commit tab's run left a transaction open and the app ended it.
 const AUTO_TAB_NOTICE: &str =
-    "Auto-commit tab: the open transaction was rolled back \u{2014} use Manual mode to keep a transaction";
+    "Auto-commit tab: the open transaction was rolled back — use Manual mode to keep a transaction";
 
 /// Said when COMMIT ran in a PostgreSQL or DuckDB transaction a failed statement had aborted: both roll it
 /// back and report a success, so without this the user would believe the changes were saved.
@@ -759,7 +767,7 @@ impl AppRoot {
             return Ok(TabRoute::Shared);
         }
         if let Some(reason) = facts.unavailable.filter(|_| self.commit_mode(tab_id) == CommitMode::Manual) {
-            return Err(format!("Manual commit is not available here: {reason} Switch the tab to Auto-commit."));
+            return Err(t!("app_dialogs.manual_commit_is_not_available_here", reason = reason).into_owned());
         }
         // The session of a manual tab runs with autocommit off, and the app relies on it.
         if matches!(facts.kind, Some(ConnectionKind::Mysql | ConnectionKind::Mariadb))
@@ -779,15 +787,12 @@ impl AppRoot {
         match self.own_session(tab_id, &request.connection) {
             Some(own) => {
                 if own.is_running() {
-                    return Err("The statement that was cancelled is still stopping on this tab's session. Try again in a moment.".into());
+                    return Err(t!("app_dialogs.the_statement_that_was_cancelled_is").into());
                 }
                 let open = self.tab_tx(tab_id).is_some_and(TabTx::is_open);
                 let uri = self.saved_of(&request.connection).map_or("", |saved| saved.uri.as_str());
                 if open && !same_database(facts.kind.unwrap_or(ConnectionKind::Postgres), uri, &own.database, &request.database) {
-                    return Err(format!(
-                        "This tab's transaction is open on database \"{}\". Commit or roll back before using \"{}\".",
-                        own.database, request.database
-                    ));
+                    return Err(t!("app_dialogs.this_tab_s_transaction_is_open_on", p1 = own.database, p2 = request.database).into_owned());
                 }
                 Ok(TabRoute::Own)
             }
@@ -799,7 +804,7 @@ impl AppRoot {
     /// is on its way.
     fn tab_ready_for_statement(&self, tab_id: u64) -> Result<(), String> {
         if self.transactions.ending.contains_key(&tab_id) {
-            return Err("Commit or Roll Back is still running in this tab. Wait for it to finish.".into());
+            return Err(t!("app_dialogs.commit_or_roll_back_is_still_running").into());
         }
         Ok(())
     }
@@ -867,7 +872,7 @@ impl AppRoot {
         let spec = self
             .saved_of(connection)
             .cloned()
-            .ok_or_else(|| "Saved connection not found".to_owned())
+            .ok_or_else(|| t!("app_dialogs.saved_connection_not_found").into_owned())
             .and_then(|saved| self.secondary_session_spec(&saved, connection).map(|spec| (saved.kind, spec)));
         let (database, connection) = (database.to_owned(), connection.to_owned());
         let (kind, spec) = match spec {
@@ -1160,7 +1165,7 @@ impl AppRoot {
                 self.report_warning(
                     Area::Query,
                     connection.as_deref(),
-                    format!("{}: a procedure that commits or rolls back by itself cannot run inside this tab's transaction. Run it in a tab in auto-commit, or turn smart commit off for this connection type.", self.tab_title(tab_id)),
+                    t!("app_dialogs.a_procedure_that_commits_or_rolls", p1 = self.tab_title(tab_id)).into_owned(),
                 );
             }
         }
@@ -1480,7 +1485,7 @@ impl AppRoot {
             CommitMode::Auto => {
                 let asked = self.guard_transactions(
                     vec![tab_id],
-                    "Switching to auto-commit ends the tab's session.",
+                    t!("editor.consequence_auto_commit"),
                     window,
                     cx,
                     move |this, _, cx| this.switch_to_auto(tab_id, cx),
@@ -1741,8 +1746,12 @@ impl AppRoot {
                 }
                 let notice = notice.or_else(|| {
                     done.map(|(statements, elapsed)| {
-                        let verb = if end == TxEnd::Commit { "Committed" } else { "Rolled back" };
-                        format!("{verb} {} ({elapsed})", statements_label(statements))
+                        let statements = statements_text(statements);
+                        if end == TxEnd::Commit {
+                            t!("editor.tx_committed", statements = statements, elapsed = elapsed).into_owned()
+                        } else {
+                            t!("editor.tx_rolled_back", statements = statements, elapsed = elapsed).into_owned()
+                        }
                     })
                 });
                 if let Some(notice) = notice {
@@ -1759,11 +1768,11 @@ impl AppRoot {
                     // server rolls back what it left open.
                     (TxEnd::Rollback, _) => self.lose_tab_transaction(
                         tab_id,
-                        &format!("Rollback failed: {message}. The session was closed, which rolls the transaction back."),
+                        &t!("app_dialogs.rollback_failed_the_session_was", message = message).into_owned(),
                     ),
                     (TxEnd::Commit, true) => self.lose_tab_transaction(
                         tab_id,
-                        "Session lost during Commit: whether the server applied it is unknown. Check the data before running it again.",
+                        tstatic!("app_dialogs.session_lost_during_commit_whether"),
                     ),
                     // Either way the server ended it.
                     (TxEnd::Commit, false) => {
@@ -1895,11 +1904,12 @@ impl AppRoot {
     pub(super) fn guard_transactions(
         &mut self,
         tabs: Vec<u64>,
-        consequence: &'static str,
+        consequence: impl Into<gpui::SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
+        let consequence: gpui::SharedString = consequence.into();
         let tabs = self.open_transaction_tabs(tabs);
         if tabs.is_empty() {
             return false;
@@ -1909,19 +1919,22 @@ impl AppRoot {
             .iter()
             .filter_map(|id| {
                 let tx = self.tab_tx(*id)?;
-                Some(format!(
-                    "{}: {}, {} modifying, open for {}",
-                    self.tab_title(*id),
-                    statements_label(tx.statements),
-                    tx.modifying,
-                    elapsed_label(tx.since.map_or(Duration::ZERO, |since| now.saturating_duration_since(since)))
-                ))
+                Some(
+                    t!(
+                        "editor.guard_line",
+                        tab = self.tab_title(*id),
+                        statements = statements_text(tx.statements),
+                        modifying = tx.modifying,
+                        open_for = elapsed_label(tx.since.map_or(Duration::ZERO, |since| now.saturating_duration_since(since)))
+                    )
+                    .into_owned(),
+                )
             })
             .collect();
         let title = if tabs.len() == 1 {
-            "Commit or roll back the open transaction?"
+            t!("editor.guard_title_one")
         } else {
-            "Commit or roll back the open transactions?"
+            t!("editor.guard_title_many")
         };
         let then: std::rc::Rc<RefCell<Option<Then>>> = std::rc::Rc::new(RefCell::new(Some(Box::new(then))));
         let root = cx.entity().downgrade();
@@ -1937,7 +1950,7 @@ impl AppRoot {
             let (click_roll_back, enter_roll_back) = (roll_back.clone(), roll_back);
             dialog
                 .width(px(460.0))
-                .title(title)
+                .title(title.clone())
                 .child(
                     div()
                         .flex()
@@ -1950,7 +1963,7 @@ impl AppRoot {
                             div()
                                 .debug_selector(|| "tx-guard-body".into())
                                 .text_color(theme::text_muted())
-                                .child(consequence),
+                                .child(consequence.clone()),
                         )
                         .child(
                             div().flex().child(
@@ -2007,10 +2020,11 @@ impl AppRoot {
     pub(super) fn guard_tabs_deferred(
         &mut self,
         tabs: Vec<u64>,
-        consequence: &'static str,
+        consequence: impl Into<gpui::SharedString>,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
+        let consequence: gpui::SharedString = consequence.into();
         if self.open_transaction_tabs(tabs.clone()).is_empty() {
             return false;
         }
@@ -2022,7 +2036,7 @@ impl AppRoot {
                 // Nothing is open any more: just go on.
                 let go_on = std::rc::Rc::new(RefCell::new(Some(then)));
                 let later = go_on.clone();
-                if !this.guard_transactions(tabs, consequence, window, cx, move |this, window, cx| {
+                if !this.guard_transactions(tabs, consequence.clone(), window, cx, move |this, window, cx| {
                     if let Some(then) = later.borrow_mut().take() {
                         then(this, window, cx);
                     }
@@ -2049,7 +2063,7 @@ impl AppRoot {
     pub(super) fn guard_connections_deferred(
         &mut self,
         connections: &[String],
-        consequence: &'static str,
+        consequence: impl Into<gpui::SharedString>,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
@@ -2063,7 +2077,7 @@ impl AppRoot {
         let connection = connection.to_owned();
         let asked = self.guard_transactions(
             tabs,
-            "Disconnecting ends their sessions.",
+            t!("editor.consequence_disconnect"),
             window,
             cx,
             {
@@ -2079,7 +2093,7 @@ impl AppRoot {
     /// Closing the window or quitting: asks first when any tab has a transaction open. `true`: asked.
     pub(super) fn guard_app_exit(
         &mut self,
-        consequence: &'static str,
+        consequence: impl Into<gpui::SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
@@ -2106,7 +2120,7 @@ impl AppRoot {
             return;
         }
         let later = tabs.clone();
-        let asked = self.guard_tabs_deferred(tabs.clone(), "Saving the new connection settings reopens their sessions.", cx, move |this, _, cx| {
+        let asked = self.guard_tabs_deferred(tabs.clone(), t!("editor.consequence_settings_saved"), cx, move |this, _, cx| {
             this.reopen_tab_sessions(later, cx)
         });
         if !asked {
@@ -2218,9 +2232,9 @@ impl AppRoot {
         for (tab_id, secs) in idle {
             let minutes = secs.div_ceil(60);
             let notice = if secs >= 60 {
-                format!("Transaction rolled back after being idle {minutes} min")
+                t!("app_dialogs.transaction_rolled_back_after_being_2", minutes = minutes).into_owned()
             } else {
-                format!("Transaction rolled back after being idle {secs} s")
+                t!("app_dialogs.transaction_rolled_back_after_being", secs = secs).into_owned()
             };
             self.end_transactions_noting(vec![tab_id], TxEnd::Rollback, None, Some(notice), false, cx);
         }
@@ -2325,8 +2339,8 @@ impl AppRoot {
             self.transactions.tooltip_builds.set(self.transactions.tooltip_builds.get() + 1);
             *cached = Some((
                 Arc::clone(&self.settings),
-                shortcuts::with_label("Commit the transaction", &self.settings.shortcuts, "editor.commit").into(),
-                shortcuts::with_label("Roll back the transaction", &self.settings.shortcuts, "editor.rollback").into(),
+                shortcuts::with_label(tstatic!("app_dialogs.commit_the_transaction"), &self.settings.shortcuts, "editor.commit").into(),
+                shortcuts::with_label(tstatic!("app_dialogs.roll_back_the_transaction"), &self.settings.shortcuts, "editor.rollback").into(),
             ));
         }
         cached.as_ref().map(|(_, commit, rollback)| (commit.clone(), rollback.clone())).expect("just filled")
@@ -2339,12 +2353,13 @@ impl AppRoot {
         let (text, color, tooltip): (String, gpui::Rgba, Option<&str>) = match tx {
             Some(TabTx { lost: Some(lost), .. }) => (lost.clone(), theme::danger(), None),
             Some(tx) if open => (
-                format!(
-                    "{} \u{00B7} {} modifying \u{00B7} {}",
-                    statements_label(tx.statements),
-                    tx.modifying,
-                    elapsed_label(tx.since.map_or(Duration::ZERO, |since| Instant::now().saturating_duration_since(since)))
-                ),
+                t!(
+                    "editor.tx_state",
+                    statements = statements_text(tx.statements),
+                    modifying = tx.modifying,
+                    elapsed = elapsed_label(tx.since.map_or(Duration::ZERO, |since| Instant::now().saturating_duration_since(since)))
+                )
+                .into_owned(),
                 // The more it has changed, the louder it gets.
                 match tx.modifying {
                     0 => theme::text_muted(),
@@ -2353,7 +2368,7 @@ impl AppRoot {
                 },
                 Some(PRIVATE_TO_TAB),
             ),
-            _ => ("No open transaction".into(), theme::text_faint(), None),
+            _ => (t!("app_dialogs.no_open_transaction").into(), theme::text_faint(), None),
         };
         // The header gives the state text what its fixed controls leave; what is left of that, its hint.
         let (room, status_width) = self.query_editors.header_fit.borrow().get(&tab_id).map_or((None, 0.0), |fit| (fit.room(), fit.status_width()));
@@ -2396,11 +2411,11 @@ impl AppRoot {
         let button = |id: &'static str, label: &'static str, tip: gpui::SharedString| {
             Button::new((id, tab_id)).small().debug_selector(move || id.into()).label(label).compact().flex_shrink_0().tooltip(tip)
         };
-        let commit = button("tx-commit", "Commit", commit_tip)
+        let commit = button("tx-commit", tstatic!("app_dialogs.commit"), commit_tip)
         .primary()
         .disabled(!open || !idle)
         .on_click(cx.listener(move |this, _, window, cx| this.end_tab_transaction(tab_id, TxEnd::Commit, window, cx)));
-        let rollback = button("tx-rollback", "Roll Back", rollback_tip)
+        let rollback = button("tx-rollback", tstatic!("app_dialogs.roll_back"), rollback_tip)
         .ghost()
         .disabled(!open || !idle)
         .on_click(cx.listener(move |this, _, window, cx| this.end_tab_transaction(tab_id, TxEnd::Rollback, window, cx)));

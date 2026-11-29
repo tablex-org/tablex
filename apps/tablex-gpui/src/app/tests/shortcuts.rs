@@ -588,11 +588,11 @@ fn the_menus_and_palette_show_the_chord_in_force(cx: &mut TestAppContext) {
     });
     let after = chord_of_quit(visual).expect("quit stays bound");
     assert!(after.contains("shift") && after.ends_with('q'), "{after}");
-    // The command palette's description of Quit names the new chord.
+    // The command palette's row for Quit shows the new chord in its shortcut slot.
     let detail = app.read_with(visual, |this, _| {
         command_palette::StaticAction::Quit
-            .detail(&this.settings.shortcuts)
-            .to_string()
+            .hint(&this.settings.shortcuts)
+            .expect("Quit has a shortcut")
     });
     assert!(
         detail.ends_with(&shortcuts::display(

@@ -253,7 +253,7 @@ impl AppRoot {
                             div()
                                 .text_size(px(10.0))
                                 .text_color(theme::text_muted())
-                                .child(t!("history.rows_n", count = entry.result_count).into_owned()),
+                                .child(super::history::rows_text(entry.result_count)),
                         ),
                 )
             },
@@ -466,6 +466,8 @@ impl AppRoot {
         self.backups.remove(&tab_id);
         self.accounts.remove(&tab_id);
         self.process_lists.remove(&tab_id);
+        self.schema_compares.remove(&tab_id);
+        self.find_datas.remove(&tab_id);
         self.cancel_backup_of_tab(tab_id);
         self.transfer_create.remove(&tab_id);
         self.mongo_ui.expanded_find_editors.remove(&tab_id);
@@ -488,7 +490,7 @@ impl AppRoot {
         // (the questions about files and staged changes follow).
         if self.guard_transactions(
             vec![tab_id],
-            "Closing the tab ends its session.",
+            t!("editor.consequence_close_tab"),
             window,
             cx,
             move |this, window, cx| this.confirm_close_tab(tab_id, window, cx),
@@ -516,8 +518,8 @@ impl AppRoot {
         }
         if self.transfer_running(tab_id, cx) {
             self.open_discard_dialog(
-                "Cancel the transfer?".to_owned(),
-                "The transfer is still running. Closing the tab cancels it; rows already committed stay in their tables.".to_owned(),
+                t!("app_dialogs.cancel_the_transfer").into_owned(),
+                t!("app_dialogs.the_transfer_is_still_running_closing").into_owned(),
                 move |this, _, cx| {
                     this.close_tab(tab_id, cx);
                     cx.notify();
@@ -529,8 +531,8 @@ impl AppRoot {
         }
         if self.file_run_running(tab_id, cx) {
             self.open_discard_dialog(
-                "Cancel the run?".to_owned(),
-                "The SQL file is still running. Closing the tab cancels it: a statement that is running is interrupted, an open transaction is rolled back, and statements already committed stay.".to_owned(),
+                t!("app_dialogs.cancel_the_run").into_owned(),
+                t!("app_dialogs.the_sql_file_is_still_running_closing").into_owned(),
                 move |this, _, cx| {
                     this.close_tab(tab_id, cx);
                     cx.notify();
@@ -543,13 +545,13 @@ impl AppRoot {
         if self.backup_running(tab_id, cx) {
             let restore = self.workspace.tab(tab_id).is_some_and(|tab| tab.kind == TabKind::Restore);
             let (title, body) = if restore {
-                ("Cancel the restore?", "The restore is still running. Closing the tab cancels it: the tool is stopped, and what it had restored stays in the database.")
+                (t!("app_dialogs.cancel_the_restore"), t!("app_dialogs.the_restore_is_still_running_closing"))
             } else {
-                ("Cancel the backup?", "The backup is still running. Closing the tab cancels it: the tool is stopped and the unfinished file is removed.")
+                (t!("app_dialogs.cancel_the_backup"), t!("app_dialogs.the_backup_is_still_running_closing"))
             };
             self.open_discard_dialog(
-                title.to_owned(),
-                body.to_owned(),
+                title.into_owned(),
+                body.into_owned(),
                 move |this, _, cx| {
                     this.close_tab(tab_id, cx);
                     cx.notify();
@@ -561,8 +563,8 @@ impl AppRoot {
         }
         if self.import_running(tab_id, cx) {
             self.open_discard_dialog(
-                "Cancel the import?".to_owned(),
-                "The import is still loading. Closing the tab cancels it; rows already committed stay in the table.".to_owned(),
+                t!("app_dialogs.cancel_the_import").into_owned(),
+                t!("app_dialogs.the_import_is_still_loading_closing").into_owned(),
                 move |this, _, cx| {
                     this.close_tab(tab_id, cx);
                     cx.notify();
@@ -582,14 +584,14 @@ impl AppRoot {
             return;
         }
         let (title, body) = match (staged, drafts) {
-            (true, 0) => ("Discard pending changes?".to_owned(), "This tab has staged changes that have not been committed.".to_owned()),
+            (true, 0) => (t!("app_dialogs.discard_pending_changes").into_owned(), t!("app_dialogs.this_tab_has_staged_changes_that_have_2").into_owned()),
             (false, drafts) => (
-                format!("Discard {}?", structure_changes(drafts)),
-                "The structure changes of this table have not been applied. Closing the tab drops them.".to_owned(),
+                t!("app_dialogs.discard", p1 = structure_changes(drafts)).into_owned(),
+                t!("app_dialogs.the_structure_changes_of_this_table").into_owned(),
             ),
             (true, drafts) => (
-                "Discard pending changes?".to_owned(),
-                format!("This tab has staged changes that have not been committed and {} that have not been applied.", structure_changes(drafts)),
+                t!("app_dialogs.discard_pending_changes").into_owned(),
+                t!("app_dialogs.this_tab_has_staged_changes_that_have", p1 = structure_changes(drafts)).into_owned(),
             ),
         };
         self.open_discard_dialog(title, body, move |this, _, cx| {
@@ -625,18 +627,18 @@ impl AppRoot {
                 .width(px(440.0))
                 .title(title.clone())
                 .child(div().debug_selector(|| "discard-pending-body".into()).child(body.clone()))
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Discard"))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("tab_bar.discard")))
                 .confirm()
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
                         .child(
                             div()
                                 .debug_selector(|| "discard-pending-cancel".into())
-                                .child(gpui_component::dialog::DialogClose::new().trigger(|button| button.label("Cancel"))),
+                                .child(gpui_component::dialog::DialogClose::new().trigger(|button| button.label(t!("common.cancel")))),
                         )
                         .child(
                             div().debug_selector(|| "discard-pending-confirm".into()).child(
-                                gpui_component::dialog::DialogAction::new().child(Button::new("discard-pending").label("Discard").danger()),
+                                gpui_component::dialog::DialogAction::new().child(Button::new("discard-pending").label(t!("tab_bar.discard")).danger()),
                             ),
                         ),
                 )
@@ -666,7 +668,7 @@ impl AppRoot {
     /// the answer is `false`, and whatever it leads to runs this whole check again, so that the
     /// next question is not skipped.
     pub(super) fn window_may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.guard_app_exit("Closing the window ends their sessions.", window, cx, |this, window, cx| {
+        if self.guard_app_exit(t!("editor.consequence_close_window"), window, cx, |this, window, cx| {
             if this.window_may_close(window, cx) {
                 window.remove_window();
             }
@@ -674,7 +676,7 @@ impl AppRoot {
             return false;
         }
         // A backup or a restore that runs: asked, then stopped, and its private files and unfinished backup are gone before the window is.
-        if self.guard_backups("Closing the window cancels it.", window, cx, |this, window, cx| {
+        if self.guard_backups(tstatic!("app_dialogs.closing_the_window_cancels_it"), window, cx, |this, window, cx| {
             if this.window_may_close(window, cx) {
                 window.remove_window();
             }
@@ -685,12 +687,12 @@ impl AppRoot {
         let (title, body) = match (drafts, self.document_edits_open()) {
             (0, 0) => return true,
             (0, _) => (
-                "Discard the document edit?".to_owned(),
-                "The edited document has not been saved. Closing the window drops it.".to_owned(),
+                t!("app_dialogs.discard_the_document_edit").into_owned(),
+                t!("app_dialogs.the_edited_document_has_not_been_2").into_owned(),
             ),
             (drafts, _) => (
-                format!("Discard {}?", structure_changes(drafts)),
-                "They have not been applied. Closing the window drops them.".to_owned(),
+                t!("app_dialogs.discard", p1 = structure_changes(drafts)).into_owned(),
+                t!("app_dialogs.they_have_not_been_applied_closing").into_owned(),
             ),
         };
         self.open_discard_dialog(title, body, |_, window, _| window.remove_window(), window, cx);
@@ -709,14 +711,14 @@ impl AppRoot {
     /// `false`: nothing to ask, the caller quits.
     pub(super) fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // Open transactions first; quitting is asked for again once they ended.
-        if self.guard_app_exit("Quitting ends their sessions.", window, cx, |this, window, cx| {
+        if self.guard_app_exit(t!("editor.consequence_quit"), window, cx, |this, window, cx| {
             if !this.request_quit(window, cx) {
                 cx.quit();
             }
         }) {
             return true;
         }
-        if self.guard_backups("Quitting cancels it.", window, cx, |this, window, cx| {
+        if self.guard_backups(tstatic!("app_dialogs.quitting_cancels_it"), window, cx, |this, window, cx| {
             if !this.request_quit(window, cx) {
                 cx.quit();
             }
@@ -727,12 +729,12 @@ impl AppRoot {
         let (title, body) = match (drafts, self.document_edits_open()) {
             (0, 0) => return false,
             (0, _) => (
-                "Discard the document edit?".to_owned(),
-                "The edited document has not been saved. Quitting drops it.".to_owned(),
+                t!("app_dialogs.discard_the_document_edit").into_owned(),
+                t!("app_dialogs.the_edited_document_has_not_been").into_owned(),
             ),
             (drafts, _) => (
-                format!("Discard {}?", structure_changes(drafts)),
-                "They have not been applied. Quitting drops them.".to_owned(),
+                t!("app_dialogs.discard", p1 = structure_changes(drafts)).into_owned(),
+                t!("app_dialogs.they_have_not_been_applied_quitting").into_owned(),
             ),
         };
         self.open_discard_dialog(title, body, |_, _, cx| cx.quit(), window, cx);
@@ -758,7 +760,7 @@ impl AppRoot {
         // A Results tab gives the results back; a query tab takes its Results tab or window along.
         self.results_tab_closing(tab_id, cx);
         self.error_log_tab_closing(tab_id, cx);
-        self.history_tab_closing(tab_id);
+        self.history_tab_closing(tab_id, cx);
         self.auto_refresh.tasks.remove(&tab_id);
         self.query_tasks.started_at.remove(&tab_id);
         if self
@@ -862,7 +864,7 @@ impl AppRoot {
                 self.fail_pending_run(
                     tab_id,
                     &pending,
-                    "Connection changed while connecting; run again",
+                    tstatic!("app_dialogs.connection_changed_while_connecting"),
                     cx,
                 );
                 continue;
@@ -940,7 +942,8 @@ impl AppRoot {
 
     fn record_sql_run(&mut self, run: &SqlRun, rows: i64, duration_ms: Option<i64>, error: Option<String>, cx: &mut Context<Self>) {
         let kind = if matches!(run.kind, RunKind::RedisCommand) {
-            engine_storage::history::KIND_REDIS_COMMAND
+            // A read or a change of data, like any other run (Redis is told apart by connection).
+            super::history::redis_kind(&run.sql)
         } else {
             engine_storage::history::classify_sql(&run.sql)
         };
@@ -1177,7 +1180,7 @@ impl AppRoot {
         });
         if staged {
             self.view_mut(tab_id).detail_ui.error =
-                Some("Apply or discard staged SQL changes before running another query.".into());
+                Some(t!("app_dialogs.apply_or_discard_staged_sql_changes").into());
             cx.notify();
         }
         staged
@@ -1469,6 +1472,25 @@ impl AppRoot {
         self.start_sql_run(tab_id, sql, page, None, cx);
     }
 
+    /// Whether a run of `tab_id` is sent with `payload.read_only`, so the driver refuses a write
+    /// (capability `query.read_only`), behind the app's own checks: on a read-only connection,
+    /// and for a query an AI agent asked the app to run (see `channel_show_query`) while the tab
+    /// still holds exactly that text, on any connection.
+    pub(super) fn run_is_read_only(&self, tab_id: u64, kind: RunKind, connection: &str) -> bool {
+        if !matches!(kind, RunKind::Sql | RunKind::Explain(_)) {
+            return false;
+        }
+        let from_agent = kind == RunKind::Sql
+            && self
+                .workspace
+                .runtime(tab_id)
+                .zip(self.workspace.tab(tab_id))
+                .is_some_and(|(runtime, tab)| runtime.agent_read_only_text.as_deref() == Some(tab.sql.as_str()));
+        // A read-only connection also has the driver refuse writes (its server-side read-only run),
+        // for a driver that advertises it.
+        from_agent || (self.effective_for(connection).read_only && !self.explain_driver_lacks_read_only(tab_id))
+    }
+
     /// `run_sql`, or an Explain run (`explain`) of an EXPLAIN statement: the same driver route,
     /// session, cancel and failure handling, but one unpaged read that never touches the tab's
     /// result rows, pagination or last executed statement.
@@ -1564,26 +1586,22 @@ impl AppRoot {
             (run, if explain.is_some() || script.is_some() { 0 } else { runtime.pagination.offset_of(page) })
         };
         let reason = if tab_connection.is_empty() {
-            Some("This tab has no connection; open a query from a connection in the sidebar")
+            Some(t!("app_dialogs.this_tab_has_no_connection_open_a").into_owned())
         } else if !self
             .saved_connections
             .iter()
             .any(|saved| saved.matches_id(&tab_connection))
         {
-            Some("Saved connection not found")
+            Some(t!("app_dialogs.saved_connection_not_found").into_owned())
         } else {
             None
         };
         if let Some(reason) = reason {
-            self.fail_pending_sql(tab_id, run, reason, cx);
+            self.fail_pending_sql(tab_id, run, &reason, cx);
             self.drop_preview_handoff();
             return;
         }
-        // A read-only connection also has the driver refuse writes (its server-side read-only run),
-        // behind the app's own check, for a driver that advertises it.
-        let read_only = matches!(run_kind, RunKind::Sql | RunKind::Explain(_))
-            && self.effective_for(&tab_connection).read_only
-            && !self.explain_driver_lacks_read_only(tab_id);
+        let read_only = self.run_is_read_only(tab_id, run_kind, &tab_connection);
         let request = SqlRun {
             tab_id,
             kind: run_kind,
@@ -1752,7 +1770,7 @@ impl AppRoot {
     ) {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Seconds")
+                .placeholder(t!("editor.auto_refresh_seconds"))
                 .default_value(
                     self.workspace
                         .auto_refresh_seconds(tab_id)
@@ -1766,7 +1784,7 @@ impl AppRoot {
             let root = root.clone();
             dialog
                 .width(px(360.0))
-                .title("Customize auto refresh")
+                .title(t!("editor.auto_refresh_title"))
                 .child(
                     div()
                         .flex()
@@ -1777,11 +1795,11 @@ impl AppRoot {
                             div()
                                 .text_size(px(10.0))
                                 .text_color(theme::text_muted())
-                                .child("Enter seconds from 1 to 86400. Frequent refresh increases server load."),
+                                .child(t!("editor.auto_refresh_hint")),
                         ),
                 )
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Apply"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("editor.apply")),
                 )
                 .confirm()
                 .footer(
@@ -1789,13 +1807,13 @@ impl AppRoot {
                         .child(
                             div().debug_selector(|| "auto-refresh-custom-cancel".into()).child(
                                 gpui_component::dialog::DialogClose::new()
-                                    .trigger(|button| button.label("Cancel")),
+                                    .trigger(|button| button.label(t!("common.cancel"))),
                             ),
                         )
                         .child(
                             div().debug_selector(|| "auto-refresh-custom-apply".into()).child(
                                 gpui_component::dialog::DialogAction::new().child(
-                                    Button::new("apply").label("Apply").primary(),
+                                    Button::new("apply").label(t!("editor.apply")).primary(),
                                 ),
                             ),
                         ),
@@ -1812,8 +1830,8 @@ impl AppRoot {
                         Err(error) => {
                             window.open_alert_dialog(cx, move |dialog, _, _| {
                                 dialog
-                                    .title("Invalid refresh interval")
-                                    .child(error.to_string())
+                                    .title(t!("editor.auto_refresh_invalid"))
+                                    .child(auto_refresh_error_text(&error))
                             });
                             false
                         }
@@ -1823,9 +1841,21 @@ impl AppRoot {
     }
 }
 
+/// Why a custom auto-refresh interval is refused, in the interface language.
+fn auto_refresh_error_text(error: &crate::auto_refresh::IntervalError) -> String {
+    use crate::auto_refresh::IntervalError;
+    match error {
+        IntervalError::Empty => t!("editor.interval_empty"),
+        IntervalError::NotAnInteger => t!("editor.interval_not_integer"),
+        IntervalError::Zero => t!("editor.interval_zero"),
+        IntervalError::TooLarge => t!("editor.interval_too_large"),
+    }
+    .into_owned()
+}
+
 /// "1 pending structure change", "3 pending structure changes".
 fn structure_changes(count: usize) -> String {
-    format!("{count} pending structure change{}", if count == 1 { "" } else { "s" })
+    t!("app_dialogs.pending_structure_change", p1 = crate::i18n::inflect(count, "", "s"), count = count).into_owned()
 }
 
 /// The first line of a statement, for the strip.

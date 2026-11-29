@@ -25,9 +25,9 @@ impl AppRoot {
         let ui = &self.driver_ui;
         let Some(item) = ui.tools.shell_item() else {
             return PluginState::Unavailable(if ui.installed_loaded {
-                "the driver catalog does not list it (check the connection and \"Check for updates\" in the Driver Manager)".into()
+                t!("mongo_shell.the_driver_catalog_does_not_list_it").into()
             } else {
-                "the driver catalog is still loading".into()
+                t!("mongo_shell.the_driver_catalog_is_still_loading").into()
             });
         };
         let installing = ui.tools.job_of(MONGO_SHELL_TOOL_ID).is_some_and(|job| job.state.is_active())
@@ -53,7 +53,7 @@ impl AppRoot {
         let Some(plugin_bytes) = plugin_bytes else {
             return PluginState::Unavailable(match &item.state {
                 ToolCatalogState::Unavailable { reason } => reason.to_lowercase(),
-                _ => "the catalog offers no build of it for this system".into(),
+                _ => t!("mongo_shell.the_catalog_offers_no_build_of_it_for").into(),
             });
         };
         match need {
@@ -85,28 +85,17 @@ impl AppRoot {
     ) {
         let (title, body, confirm, action) = match &state {
             PluginState::Install { bytes } => (
-                "Install the MongoDB Shell plugin?".to_string(),
-                format!(
-                    "This is a MongoDB shell script. Install the MongoDB Shell plugin ({})?",
-                    driver_manager::format_size(*bytes)
-                ),
-                "Install",
+                t!("mongo_shell.install_the_mongodb_shell_plugin").into_owned(),
+                t!("mongo_shell.this_is_a_mongodb_shell_script", p1 = driver_manager::format_size(*bytes)).into_owned(),
+                t!("mongo_shell.install"),
                 Some(ToolAction::Install),
             ),
             PluginState::DriverFirst { need, bytes } => {
                 let update = matches!(need.status, RequirementStatus::TooOld { .. });
                 (
-                    format!(
-                        "{} the {} driver first?",
-                        if update { "Update" } else { "Install" },
-                        need.driver_name
-                    ),
-                    format!(
-                        "This is a MongoDB shell script. The MongoDB Shell plugin {} ({}).",
-                        lower_first(&need.reason()),
-                        driver_manager::format_size(*bytes)
-                    ),
-                    if update { "Update driver and run" } else { "Install driver and run" },
+                    t!("mongo_shell.the_driver_first", p1 = if update { t!("mongo_shell.update") } else { t!("mongo_shell.install") }, p2 = need.driver_name).into_owned(),
+                    t!("mongo_shell.this_is_a_mongodb_shell_script_the", p1 = lower_first(&need.reason()), p2 = driver_manager::format_size(*bytes)).into_owned(),
+                    if update { t!("mongo_shell.update_driver_and_run") } else { t!("mongo_shell.install_driver_and_run") },
                     Some(if update {
                         ToolAction::UpdateDriverFirst
                     } else {
@@ -115,9 +104,9 @@ impl AppRoot {
                 )
             }
             PluginState::Unavailable(reason) => (
-                "MongoDB Shell plugin is not available".to_string(),
-                format!("This is a MongoDB shell script, but the MongoDB Shell plugin is not available: {reason}."),
-                "Open Driver Manager",
+                t!("mongo_shell.mongodb_shell_plugin_is_not_available").into_owned(),
+                t!("mongo_shell.this_is_a_mongodb_shell_script_but", reason = reason).into_owned(),
+                t!("mongo_shell.open_driver_manager"),
                 None,
             ),
             PluginState::Ready | PluginState::Installing => return,
@@ -140,7 +129,7 @@ impl AppRoot {
                             .child(body.clone())
                             .child(
                                 div().text_color(theme::text_muted()).child(
-                                    "The plugin runs scripts in a separate process and is downloaded from the driver catalog, verified, then installed from the Driver Manager.",
+                                    t!("mongo_shell.the_plugin_runs_scripts_in_a_separate"),
                                 ),
                             ),
                     )
@@ -149,14 +138,14 @@ impl AppRoot {
                             .child(
                                 div().debug_selector(|| "shell-prompt-cancel".into()).child(
                                     gpui_component::dialog::DialogClose::new()
-                                        .trigger(|button| button.label("Cancel")),
+                                        .trigger(|button| button.label(t!("mongo_shell.cancel"))),
                                 ),
                             )
                             .child(
                                 div().debug_selector(|| "shell-prompt-install".into()).child(
                                     gpui_component::dialog::DialogAction::new().child(
                                         Button::new("shell-prompt-install")
-                                            .label(confirm)
+                                            .label(confirm.clone())
                                             .primary(),
                                     ),
                                 ),

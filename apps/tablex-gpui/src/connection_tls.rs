@@ -112,38 +112,36 @@ impl TlsFamily {
     /// One line of what the mode does, shown under the dropdown.
     pub fn describe(self, mode: TlsMode) -> &'static str {
         match (self, mode) {
-            (Self::Postgres, TlsMode::Default) | (Self::Postgres, TlsMode::Prefer) => {
-                "Encrypts when the server offers TLS, otherwise connects in clear text. Protects against passive eavesdropping only."
-            }
-            (Self::MySql, TlsMode::Default) | (Self::MySql, TlsMode::Prefer) => {
-                "Encrypts when the server offers TLS, otherwise connects in clear text. Protects against passive eavesdropping only."
-            }
+            // A new connection to a remote host defaults to `require` in the form (see
+            // `ConnectionFormState::tls_secure_default`); a saved one with no mode still prefers.
+            (Self::Postgres | Self::MySql, TlsMode::Default) => tstatic!("connection_tls.default_remote"),
+            (Self::Postgres | Self::MySql, TlsMode::Prefer) => tstatic!("connection_tls.prefer"),
             (Self::SqlServer, TlsMode::Default | TlsMode::VerifyFull) => {
-                "Encrypts everything; the server certificate is checked against the system trust store (or the CA file) and the host name."
+                tstatic!("connection_tls.sql_verified")
             }
             (Self::SqlServer, TlsMode::Disable) => {
-                "Encrypts the login only; queries and results travel in clear text (a server that forces encryption still gets it)."
+                tstatic!("connection_tls.sql_login_only")
             }
             (Self::SqlServer, TlsMode::Require) => {
-                "Encrypts everything but accepts any server certificate (a self-signed one): no protection against an active attacker."
+                tstatic!("connection_tls.sql_require")
             }
-            (_, TlsMode::Disable) => "Never uses TLS.",
+            (_, TlsMode::Disable) => tstatic!("connection_tls.never"),
             (Self::Mongo, TlsMode::Default) => {
-                "No TLS unless a CA or client certificate file is set below."
+                tstatic!("connection_tls.mongo_default")
             }
-            (_, TlsMode::Allow) => "Clear text first; TLS only when the server refuses it.",
+            (_, TlsMode::Allow) => tstatic!("connection_tls.allow"),
             (Self::Mongo, TlsMode::Require) => {
-                "Encrypts but accepts any server certificate: no protection against an active attacker."
+                tstatic!("connection_tls.mongo_require")
             }
             (_, TlsMode::Require) => {
-                "TLS or an error. The certificate is verified against the CA file only when one is set."
+                tstatic!("connection_tls.require")
             }
             (_, TlsMode::VerifyCa) => {
-                "TLS with the certificate chain verified against the CA file (required); the host name is not checked."
+                tstatic!("connection_tls.verify_ca")
             }
             (Self::Mongo | Self::SqlServer, TlsMode::Prefer) => "",
             (_, TlsMode::VerifyFull) => {
-                "TLS with the certificate chain and host name verified (the CA file or the system trust store)."
+                tstatic!("connection_tls.verify_full")
             }
         }
     }
@@ -221,39 +219,31 @@ pub enum FileProblem {
 impl fmt::Display for TlsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::CaRequired(family) => write!(
-                f,
-                "{} needs a CA certificate file; use {} to verify against the system trust store",
-                family.label(TlsMode::VerifyCa),
-                family.label(TlsMode::VerifyFull),
-            ),
+            Self::CaRequired(family) => f.write_str(&t!(
+                "connection_tls.ca_required",
+                label = family.label(TlsMode::VerifyCa),
+                full = family.label(TlsMode::VerifyFull),
+            )),
             Self::SystemRootsNeedVerifyFull => {
-                f.write_str("A CA certificate of \"system\" works only with verify-full")
+                f.write_str(&t!("connection_tls.system_needs_verify_full"))
             }
             Self::IncompleteClientIdentity(family) => {
                 if family.has_key_file() {
-                    f.write_str("The client certificate and the client key must be given together")
+                    f.write_str(&t!("connection_tls.incomplete_key"))
                 } else {
-                    f.write_str("The client certificate file must hold both the certificate and its key")
+                    f.write_str(&t!("connection_tls.incomplete_pem"))
                 }
             }
-            Self::FilesWithTlsOff => f.write_str(
-                "TLS is off, but a CA or client certificate file is set; clear the files or turn TLS on",
-            ),
+            Self::FilesWithTlsOff => f.write_str(&t!("connection_tls.files_tls_off")),
             Self::File { what, path, problem } => match problem {
-                FileProblem::Missing => write!(f, "The {what} file '{path}' does not exist"),
-                FileProblem::NotAFile => write!(f, "The {what} path '{path}' is not a file"),
+                FileProblem::Missing => f.write_str(&t!("connection_tls.file_missing", what = what, path = path)),
+                FileProblem::NotAFile => f.write_str(&t!("connection_tls.not_a_file", what = what, path = path)),
                 FileProblem::Unreadable(kind) => {
-                    write!(f, "Cannot read the {what} file '{path}' ({kind})")
+                    f.write_str(&t!("connection_tls.unreadable", what = what, path = path, kind = kind))
                 }
             },
-            Self::TrustWithCa => f.write_str(
-                "On (skip verification) accepts any certificate, so a CA file has no use: clear the CA file or choose On (verify certificate)",
-            ),
-            Self::PassphraseOption(name) => write!(
-                f,
-                "'{name}' would store a key passphrase in the connection URI, and no driver supports encrypted keys; decrypt the key (for example `openssl pkcs8 -in key.pem -out key-plain.pem`) and keep the file private"
-            ),
+            Self::TrustWithCa => f.write_str(&t!("connection_tls.trust_with_ca")),
+            Self::PassphraseOption(name) => f.write_str(&t!("connection_tls.passphrase", name = name)),
         }
     }
 }
@@ -458,13 +448,13 @@ impl TlsSettings {
         if self.mode == TlsMode::Disable {
             return Ok(());
         }
-        let cert_what = if family.has_key_file() { "client certificate" } else { "client certificate and key" };
+        let cert_what = if family.has_key_file() { tstatic!("connection_tls.what_cert") } else { tstatic!("connection_tls.what_cert_key") };
         let ca = self.ca_file.trim();
         let key = if family.has_key_file() { self.client_key.trim() } else { "" };
         for (what, path) in [
-            ("CA certificate", if family == TlsFamily::Postgres && ca == SYSTEM_ROOTS { "" } else { ca }),
+            (tstatic!("connection_tls.what_ca"), if family == TlsFamily::Postgres && ca == SYSTEM_ROOTS { "" } else { ca }),
             (cert_what, self.client_cert.trim()),
-            ("client key", key),
+            (tstatic!("connection_tls.what_key"), key),
         ] {
             if path.is_empty() {
                 continue;
@@ -656,5 +646,29 @@ mod tests {
         ] {
             assert!(matches!(TlsSettings::reject_passphrase(uri), Err(TlsError::PassphraseOption(_))), "{uri}");
         }
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+    use crate::i18n::{current, set, Locale};
+
+    #[test]
+    fn the_descriptions_and_the_refusals_follow_the_language() {
+        let before = current();
+        let read = |locale: Locale| {
+            set(locale);
+            let settings = TlsSettings { mode: TlsMode::VerifyCa, ..TlsSettings::default() };
+            let refusal = settings.check(TlsFamily::MySql).expect_err("verify-ca needs a CA file").to_string();
+            (TlsFamily::Postgres.describe(TlsMode::Disable), TlsFamily::Postgres.describe(TlsMode::VerifyFull), refusal)
+        };
+        let (english, vietnamese) = (read(Locale::En), read(Locale::Vi));
+        set(before);
+        assert_eq!(english.0, "Never uses TLS.");
+        assert_eq!(vietnamese.0, "Không bao giờ dùng TLS.");
+        assert!(vietnamese.1.starts_with("TLS với chuỗi chứng chỉ và tên máy chủ"), "{}", vietnamese.1);
+        assert!(english.2.starts_with("VERIFY_CA needs a CA certificate file"), "{}", english.2);
+        assert!(vietnamese.2.starts_with("VERIFY_CA cần có tệp chứng chỉ CA"), "{}", vietnamese.2);
     }
 }

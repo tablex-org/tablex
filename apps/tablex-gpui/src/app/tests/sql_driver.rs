@@ -137,13 +137,42 @@ const LONG_QUERY: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 
 /// as the process lives. A handle of its own makes the count this rig's alone.
 struct DriverCopy(std::path::PathBuf);
 
+const DRIVER_COPY_PREFIX: &str = "tablex-rig-driver-";
+const DRIVER_STORE_PREFIX: &str = "tablex-dm-";
+
+/// Removes a rig's file or folder of the temp folder when the rig ends. Windows refuses while the
+/// library is loaded, and it stays loaded for the rest of the process: the app of a finished test is
+/// not dropped, and its session holds the driver. [`remove_earlier_rigs`] removes what is left.
+fn remove_rig_path(path: &std::path::Path) {
+    let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+}
+
+/// Windows only, once per process: removes what the rigs of earlier runs left in the temp folder (about
+/// 5 MB per SQLite or other driver copy, 50 MB per DuckDB one). One that a run in progress has loaded
+/// cannot be deleted; ten minutes spare a rig that run is still setting up (by creation time: a copy keeps
+/// the modification time of the file it copies).
+fn remove_earlier_rigs() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if !cfg!(windows) {
+        return;
+    }
+    ONCE.call_once(|| {
+        let old = std::time::Duration::from_secs(600);
+        for entry in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let ours = name.starts_with(DRIVER_COPY_PREFIX) || name.starts_with(DRIVER_STORE_PREFIX);
+            if ours && entry.metadata().and_then(|meta| meta.created()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > old) {
+                remove_rig_path(&entry.path());
+            }
+        }
+    });
+}
+
 impl DriverCopy {
     fn of(dylib: &std::path::Path) -> Self {
-        let copy = std::env::temp_dir().join(format!(
-            "tablex-rig-driver-{}{}",
-            uuid::Uuid::new_v4(),
-            std::env::consts::DLL_SUFFIX
-        ));
+        remove_earlier_rigs();
+        let copy = std::env::temp_dir().join(format!("{DRIVER_COPY_PREFIX}{}{}", uuid::Uuid::new_v4(), std::env::consts::DLL_SUFFIX));
         std::fs::copy(dylib, &copy).expect("the rig's own copy of the driver");
         Self(copy)
     }
@@ -151,8 +180,7 @@ impl DriverCopy {
 
 impl Drop for DriverCopy {
     fn drop(&mut self) {
-        // Unlinking a loaded library is fine on unix; Windows refuses and the copy stays in temp.
-        let _ = std::fs::remove_file(&self.0);
+        remove_rig_path(&self.0);
     }
 }
 

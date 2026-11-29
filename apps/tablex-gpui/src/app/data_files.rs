@@ -84,10 +84,47 @@ fn literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
+/// `path` for DuckDB's file readers, which read `*`, `?` and `[` in a path as a glob (a file named
+/// `[a-z]*.csv` would read its sibling files). DuckDB has no usable escape (it takes `\` as a path
+/// separator before it reads the glob, on every platform), but its glob reads a bracket class of one
+/// character literally (`Glob` in `like.cpp` of the pinned source): `*` becomes `[*]`, `?` becomes
+/// `[?]` and `[` becomes `[[]`. A path without them is unchanged.
+fn glob_safe_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '*' => out.push_str("[*]"),
+            '?' => out.push_str("[?]"),
+            '[' => out.push_str("[[]"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The real path of `path` (links and relative parts resolved), or `path` itself when it cannot be. On
+/// Windows `canonicalize` gives a `\\?\` verbatim path, whose `?` DuckDB reads as a glob (and a file name
+/// cannot hold one): the prefix goes (`\\?\C:\a` is `C:\a`, `\\?\UNC\host\share` is `\\host\share`).
+fn real_path(path: PathBuf) -> PathBuf {
+    match std::fs::canonicalize(&path) {
+        Ok(real) => without_verbatim_prefix(&real.to_string_lossy()).map_or(real, PathBuf::from),
+        Err(_) => path,
+    }
+}
+
+/// `path` without its `\\?\` prefix when that leaves a drive or share path; `None` for any other path.
+fn without_verbatim_prefix(path: &str) -> Option<String> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    path.strip_prefix(r"\\?\").filter(|plain| plain.as_bytes().get(1) == Some(&b':')).map(str::to_owned)
+}
+
 /// `CREATE OR REPLACE VIEW "view" AS SELECT * FROM <reader>('path')`: the path is a string literal
-/// (quotes doubled; DuckDB reads no escapes in one), the name a quoted identifier.
+/// (quotes doubled; DuckDB reads no escapes in one) that matches only the file (see [`glob_safe_path`]), the
+/// name a quoted identifier.
 fn view_sql(view: &str, path: &Path, format: Format) -> String {
-    let file = literal(&path.to_string_lossy());
+    let file = literal(&glob_safe_path(&path.to_string_lossy()));
     format!("CREATE OR REPLACE VIEW {} AS SELECT * FROM {}", crate::navigator::quote_identifier(view), format.reader(&file))
 }
 
@@ -170,14 +207,14 @@ pub(in crate::app) fn forget_stale_record(records: &mut Vec<SavedConnectionRecor
 /// Why `path` cannot be read as a file, in a sentence.
 fn unreadable(path: &Path) -> Option<String> {
     let reason = |error: std::io::Error| match error.kind() {
-        std::io::ErrorKind::NotFound => "the file does not exist".to_owned(),
-        std::io::ErrorKind::PermissionDenied => "permission denied".to_owned(),
+        std::io::ErrorKind::NotFound => t!("app_text.the_file_does_not_exist").into_owned(),
+        std::io::ErrorKind::PermissionDenied => t!("app_text.permission_denied").into_owned(),
         _ => error.to_string(),
     };
     // Metadata first: opening a named pipe would wait for a writer.
     match std::fs::metadata(path) {
         Err(error) => Some(reason(error)),
-        Ok(metadata) if !metadata.is_file() => Some("it is not a file".to_owned()),
+        Ok(metadata) if !metadata.is_file() => Some(t!("app_text.it_is_not_a_file").into_owned()),
         Ok(_) => std::fs::File::open(path).err().map(reason),
     }
 }
@@ -213,7 +250,7 @@ impl AppRoot {
     /// File > Open Data File: asks for the files and opens them as tables.
     pub(super) fn open_data_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // gpui's path prompt takes no extension filter: what is picked is checked below.
-        let prompt = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Open data file".into()) });
+        let prompt = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t!("app_text.open_data_file").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let paths = match prompt.await {
                 Ok(Ok(Some(paths))) => paths,
@@ -237,7 +274,7 @@ impl AppRoot {
             return;
         }
         if !skipped.is_empty() {
-            window.push_notification(format!("{} skipped: {}", skipped.iter().map(|path| file_name(path)).collect::<Vec<_>>().join(", "), NOT_DATA), cx);
+            window.push_notification(t!("app_text.skipped", p1 = skipped.iter().map(|path| file_name(path)).collect::<Vec<_>>().join(", "), p2 = NOT_DATA).into_owned(), cx);
         }
         // A file reached by a symlink or a relative path is the file it points to: one view, one tab.
         // Resolved off the UI thread (a network volume can be slow); a path that cannot be keeps its name
@@ -246,7 +283,7 @@ impl AppRoot {
             let files = cx
                 .background_executor()
                 .spawn(async move {
-                    smol::unblock(move || files.into_iter().map(|path| std::fs::canonicalize(&path).unwrap_or(path)).collect::<Vec<_>>()).await
+                    smol::unblock(move || files.into_iter().map(real_path).collect::<Vec<_>>()).await
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| this.open_resolved_data_files(files, window, cx));
@@ -284,7 +321,8 @@ impl AppRoot {
             name: FILES_NAME.to_owned(),
             uri: FILES_URI.to_owned(),
             db_type: crate::connections::DB_TYPE_DUCKDB.to_owned(),
-            color_hex: "#34C759".to_owned(),
+            // No colour: the default green of a new connection tints the whole Files subtree of the sidebar.
+            color_hex: String::new(),
             save_password: false,
             save_proxy_password: false,
             network_settings_json: "{}".to_owned(),
@@ -296,11 +334,11 @@ impl AppRoot {
             // The user's own files are not for an AI agent unless the connection's Overrides say so.
             overrides_json: format!("{{\"{}\":\"{}\"}}", engine_connect::profile::AGENT_ACCESS, engine_connect::profile::AgentLevel::Off.id()),
         };
-        engine_storage::connection::upsert_connection(&record).map_err(|error| format!("Could not add the Files connection: {error}"))?;
+        engine_storage::connection::upsert_connection(&record).map_err(|error| t!("app_text.could_not_add_the_files_connection_2", error = error).into_owned())?;
         if self.refresh_saved_connections(cx) {
             Ok(key)
         } else {
-            Err("Could not add the Files connection: the saved connections could not be read".to_owned())
+            Err(t!("app_text.could_not_add_the_files_connection").into_owned())
         }
     }
 
@@ -319,7 +357,7 @@ impl AppRoot {
             return;
         }
         let count = std::mem::take(&mut self.data_files.waiting).len();
-        let text = format!("Could not open {} data file{}: {message}", count, if count == 1 { "" } else { "s" });
+        let text = t!("app_text.could_not_open_data_file", p1 = count, p2 = crate::i18n::inflect(count, "", "s"), message = message).into_owned();
         self.with_ui_window(cx, move |window, app| window.push_notification(text, app));
     }
 
@@ -359,7 +397,7 @@ impl AppRoot {
                 Err(error) => {
                     // Not a view that exists: a reconnect has nothing to create again for it.
                     self.data_files.views.remove(&path);
-                    let text = format!("Could not open {}: {error}", file_name(&path));
+                    let text = t!("app_text.could_not_open", p1 = file_name(&path), error = error).into_owned();
                     self.report_error(Area::Query, Some(connection), format!("{text} ({})", path.display()));
                     self.with_ui_window(cx, move |window, app| window.push_notification(text, app));
                 }
@@ -396,11 +434,38 @@ mod tests {
 
     #[test]
     fn the_path_is_a_string_literal_and_the_view_a_quoted_name() {
-        let sql = view_sql("my \"view\"", Path::new("/tmp/it's here/dữ liệu.csv"), Format::Csv);
+        let sql = view_sql("my \"view\"", Path::new("/tmp/it's here/dữ liệu.csv"), Format::Csv).to_owned();
         assert_eq!(sql, "CREATE OR REPLACE VIEW \"my \"\"view\"\"\" AS SELECT * FROM read_csv_auto('/tmp/it''s here/dữ liệu.csv')");
         assert_eq!(view_sql("t", Path::new("/a.tsv"), Format::Tsv), "CREATE OR REPLACE VIEW \"t\" AS SELECT * FROM read_csv_auto('/a.tsv', delim = '\\t')");
         assert!(view_sql("t", Path::new("/a.json"), Format::Json).ends_with("read_json_auto('/a.json')"));
         assert!(view_sql("t", Path::new("/a.parquet"), Format::Parquet).ends_with("read_parquet('/a.parquet')"));
+    }
+
+    #[test]
+    fn glob_characters_in_a_path_become_one_character_classes_so_one_file_is_read() {
+        let sql = view_sql("t", Path::new("/data/[a-z]*.csv"), Format::Csv);
+        assert!(sql.ends_with("read_csv_auto('/data/[[]a-z][*].csv')"), "{sql}");
+        assert_eq!(glob_safe_path("/a/b?c/[d]*.parquet"), "/a/b[?]c/[[]d][*].parquet");
+        assert_eq!(glob_safe_path("/plain/it's (1).csv"), "/plain/it's (1).csv");
+    }
+
+    #[test]
+    fn a_windows_verbatim_prefix_goes_so_the_question_mark_is_not_a_glob() {
+        assert_eq!(without_verbatim_prefix(r"\\?\C:\Users\a b\x.csv").as_deref(), Some(r"C:\Users\a b\x.csv"));
+        assert_eq!(without_verbatim_prefix(r"\\?\UNC\host\share\x.csv").as_deref(), Some(r"\\host\share\x.csv"));
+        for kept in [r"C:\x.csv", "/tmp/x.csv", r"\\?\Volume{1}\x.csv", r"\\host\share\x.csv"] {
+            assert_eq!(without_verbatim_prefix(kept), None, "{kept}");
+        }
+        // A real file resolves to its own path, and a missing one stays as given.
+        let dir = std::env::temp_dir().join(format!("tablex-real-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.csv");
+        std::fs::write(&file, "x\n1\n").unwrap();
+        let real = real_path(file.clone());
+        assert!(real.is_file() && !real.to_string_lossy().contains('?'), "{real:?}");
+        let missing = dir.join("missing.csv");
+        assert_eq!(real_path(missing.clone()), missing);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

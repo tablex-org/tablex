@@ -152,6 +152,8 @@ pub struct ConnectionDialogInputs {
     /// `None` = untouched (keep the stored / default color).
     pub color: Rc<RefCell<Option<String>>>,
     pub tab: Rc<Cell<ConfigTab>>,
+    /// Where the body of the open tab is scrolled to.
+    body_scroll: gpui::ScrollHandle,
     pub test_status: Rc<RefCell<TestStatus>>,
     /// Inline message under the URL row when applying it fails.
     pub url_error: Rc<RefCell<Option<String>>>,
@@ -349,6 +351,7 @@ impl ConnectionDialogInputs {
             custom_color,
             color,
             tab: Rc::new(Cell::new(ConfigTab::Connection)),
+            body_scroll: gpui::ScrollHandle::new(),
             test_status: Rc::new(RefCell::new(TestStatus::Idle)),
             url_error: Rc::new(RefCell::new(None)),
             saved: Rc::new(Cell::new(form.id.is_some())),
@@ -464,7 +467,12 @@ impl ConnectionDialogInputs {
         self.ssh.fill(&settings, &secrets, window, cx);
         if run_test {
             let ssh = self.ssh.clone();
-            window.defer(cx, move |window, cx| ssh.trigger_test(window, cx));
+            let scroll = self.body_scroll.clone();
+            window.defer(cx, move |window, cx| {
+                ssh.trigger_test(window, cx);
+                // The row is under the hops: show it once the result is in.
+                ssh.reveal_test_result(scroll, window);
+            });
         }
     }
 
@@ -743,17 +751,27 @@ impl ConnectionDialogInputs {
         cx.refresh_windows();
     }
 
+    /// The footer of the picker: the chosen database while its tile is on screen (or matches the
+    /// search), else a hint to choose one, so "Selected" never names a kind the user cannot see
+    /// (Next is disabled then, see `picker_selection_is_visible`).
     pub fn picker_footer(&self) -> AnyElement {
-        let kind = self.kind.get();
-        let status = (!kind.is_supported()).then_some(" · Not supported");
-        div()
-            .debug_selector(|| "connection-picker-selected".into())
+        let footer = div()
             .flex()
             .items_center()
             .gap(px(8.0))
             .min_w(px(0.0))
             .text_size(px(13.0))
-            .text_color(theme::text_muted())
+            .text_color(theme::text_muted());
+        if !self.picker_selection_is_visible() {
+            return footer
+                .debug_selector(|| "connection-picker-hint".into())
+                .child(div().truncate().child(t!("connection_dialog.choose_a_database").into_owned()))
+                .into_any_element();
+        }
+        let kind = self.kind.get();
+        let status = (!kind.is_supported()).then_some(" · Not supported");
+        footer
+            .debug_selector(|| "connection-picker-selected".into())
             .child(database_logo(kind, 18.0))
             .child(div().truncate().child(
                 t!(
@@ -780,9 +798,11 @@ impl ConnectionDialogInputs {
             .on_click({
                 let tab = self.tab.clone();
                 let tabs = tabs.clone();
+                let scroll = self.body_scroll.clone();
                 move |index, _, cx| {
                     if let Some(next) = tabs.get(*index) {
                         tab.set(*next);
+                        scroll.set_offset(gpui::point(px(0.0), px(0.0)));
                         cx.refresh_windows();
                     }
                 }
@@ -800,18 +820,20 @@ impl ConnectionDialogInputs {
             ConfigTab::Advanced => self.advanced_tab(kind),
             ConfigTab::Overrides => self.overrides_tab(),
         };
-        let body = div()
-            .debug_selector(|| "connection-config-body".into())
-            .flex_1()
-            .min_h(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .pt(px(14.0))
-            .pb(px(6.0))
-            .pr(px(6.0))
-            .overflow_y_scrollbar()
-            .child(content);
+        let body = crate::ui::scroll_area(
+            "connection-config-scroll",
+            &self.body_scroll,
+            div()
+                .debug_selector(|| "connection-config-content".into())
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .pt(px(14.0))
+                .pb(px(12.0))
+                .pr(px(12.0))
+                .child(content),
+        )
+        .debug_selector(|| "connection-config-body".into());
         div()
             .debug_selector(|| "connection-config".into())
             .h(height)
@@ -1150,6 +1172,8 @@ impl ConnectionDialogInputs {
 
     fn sqlite_file_row(&self) -> AnyElement {
         let file = self.file_path.clone();
+        let new_file = self.file_path.clone();
+        let kind = self.kind.get();
         config_row(
             t!("connection_dialog.file_path"),
             "connection-config-file",
@@ -1188,6 +1212,33 @@ impl ConnectionDialogInputs {
                                                 replace_input(&file, &text, window, cx)
                                             });
                                         }
+                                    }
+                                })
+                                .detach();
+                        }),
+                )
+                .child(
+                    // The open dialog cannot name a file that does not exist yet (Windows answers
+                    // "file not found"); the drivers create the file on connect.
+                    Button::new("connection-new-file")
+                        .debug_selector(|| "connection-new-file".into())
+                        .label(t!("connection_dialog.new_database_file"))
+                        .outline()
+                        .h(px(32.0))
+                        .tooltip(t!("connection_dialog.create_a_new_database_file"))
+                        .on_click(move |_, window, cx| {
+                            let new_file = new_file.clone();
+                            let picked = cx.prompt_for_new_path(
+                                &crate::platform::save_dialog_dir(),
+                                Some(new_file_name(kind)),
+                            );
+                            window
+                                .spawn(cx, async move |cx| {
+                                    if let Ok(Ok(Some(path))) = picked.await {
+                                        let text = path.display().to_string();
+                                        let _ = cx.update(|window, cx| {
+                                            replace_input(&new_file, &text, window, cx)
+                                        });
                                     }
                                 })
                                 .detach();
@@ -1705,6 +1756,15 @@ fn input(window: &mut Window, cx: &mut App, value: &str, masked: bool) -> Entity
     })
 }
 
+/// The name the "new file" dialog suggests for a file database.
+fn new_file_name(kind: ConnectionKind) -> &'static str {
+    if kind == ConnectionKind::Duckdb {
+        "database.duckdb"
+    } else {
+        "database.sqlite"
+    }
+}
+
 fn replace_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App) {
     let value = value.to_string();
     input.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -1849,9 +1909,12 @@ fn database_picker(
                 .compact()
                 .ghost()
                 .selected(selected_category)
+                .tooltip(category_label(candidate))
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
                         .text_left()
                         .text_size(px(14.0))
                         .text_color(if selected_category {
@@ -2098,7 +2161,7 @@ fn picker_tile(
                         .items_center()
                         .justify_center()
                         .rounded(px(6.0))
-                        .bg(theme::surface())
+                        .bg(theme::hover())
                         .child(picker_logo(entry, 24.0)),
                 )
                 .child(
@@ -2162,7 +2225,7 @@ fn picker_row(
                         .items_center()
                         .justify_center()
                         .rounded(px(6.0))
-                        .bg(theme::surface())
+                        .bg(theme::hover())
                         .child(picker_logo(entry, 18.0)),
                 )
                 .child(
@@ -2331,26 +2394,61 @@ pub(crate) fn kind_label(kind: ConnectionKind) -> &'static str {
     }
 }
 
-const LABEL_WIDTH: f32 = 110.0;
+pub(crate) const LABEL_WIDTH: f32 = 144.0;
 
 fn config_row(
     label: std::borrow::Cow<'static, str>,
     selector: &'static str,
     control: impl IntoElement,
 ) -> AnyElement {
+    config_row_aligned(label, selector, control, false)
+}
+
+/// A row whose control may take more than one line (an input and a hint under it): the label stays on the
+/// first line, level with the input, instead of centring on the whole control.
+fn config_row_top(
+    label: std::borrow::Cow<'static, str>,
+    selector: &'static str,
+    control: impl IntoElement,
+) -> AnyElement {
+    config_row_aligned(label, selector, control, true)
+}
+
+/// The height of the single-line controls (an input, a select) the label of a [`config_row_top`] is centred on.
+const CONFIG_CONTROL_HEIGHT: f32 = 32.0;
+
+fn config_row_aligned(
+    label: std::borrow::Cow<'static, str>,
+    selector: &'static str,
+    control: impl IntoElement,
+    top: bool,
+) -> AnyElement {
+    let label_selector = format!("{selector}-label");
+    let text_selector = format!("{selector}-label-text");
     div()
         .debug_selector(move || selector.into())
         .flex()
-        .items_center()
+        .when(top, |this| this.items_start())
+        .when(!top, |this| this.items_center())
         .gap(px(12.0))
         .child(
             div()
+                .debug_selector(move || label_selector.clone())
                 .w(px(LABEL_WIDTH))
                 .flex_shrink_0()
+                .when(top, |this| this.min_h(px(CONFIG_CONTROL_HEIGHT)).flex().items_center())
                 .text_size(px(14.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme::text())
-                .child(label),
+                // A label wider than the column wraps inside it instead of running under the control.
+                .child(
+                    div()
+                        .debug_selector(move || text_selector.clone())
+                        .w_full()
+                        .min_w(px(0.0))
+                        .whitespace_normal()
+                        .child(label),
+                ),
         )
         .child(div().flex_1().min_w(px(0.0)).child(control))
         .into_any_element()
@@ -3079,6 +3177,36 @@ mod tests {
         assert_eq!(form.persisted_uri().unwrap(), "duckdb://:memory:");
     }
 
+    /// The real button: a save dialog opens (not the open dialog) and its answer fills the path.
+    fn new_file_fills_the_path(cx: &mut TestAppContext, kind: ConnectionKind, suggested: &str) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_config(cx, kind);
+        let dir = tempfile::tempdir().unwrap();
+        let chosen = dir.path().join("fresh.db");
+        assert!(!chosen.exists());
+        assert!(cx.debug_bounds("connection-browse-file").is_some());
+        let button = cx.debug_bounds("connection-new-file").expect("a New file button next to Browse");
+        cx.simulate_click(button.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_new_path(), "a save dialog opens");
+        assert!(!cx.did_prompt_for_paths(), "not the open dialog");
+        cx.simulate_new_path_selection(|_| Some(chosen.clone()));
+        cx.run_until_parked();
+        let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(kind)));
+        assert_eq!(form.file_path, chosen.display().to_string());
+        assert_eq!(new_file_name(kind), suggested);
+    }
+
+    #[gpui::test]
+    fn sqlite_new_file_names_a_file_that_does_not_exist_yet(cx: &mut TestAppContext) {
+        new_file_fills_the_path(cx, ConnectionKind::Sqlite, "database.sqlite");
+    }
+
+    #[gpui::test]
+    fn duckdb_new_file_names_a_file_that_does_not_exist_yet(cx: &mut TestAppContext) {
+        new_file_fills_the_path(cx, ConnectionKind::Duckdb, "database.duckdb");
+    }
+
     #[gpui::test]
     fn clickhouse_config_offers_secure_ca_cert_and_settings_and_secure_moves_the_default_port(
         cx: &mut TestAppContext,
@@ -3172,14 +3300,14 @@ mod tests {
         let tls = cx.read(|app| inputs.tls.read(app));
         assert_eq!((tls.mode, tls.ca_file.as_str()), (TlsMode::VerifyCa, "/etc/ca.pem"));
         assert_eq!(cx.read(|app| inputs.uri_options.read(app).value().to_string()), "application_name=x");
-        assert_eq!(cx.read(|app| inputs.tls.shown_for_test(app)), (Some("verify-ca".into()), None));
+        assert_eq!(cx.read(|app| inputs.tls.shown_for_test(app)), (Some("Verify the certificate".into()), None));
         // A URL without TLS parameters resets the tab.
         cx.update(|window, app| {
             replace_input(&inputs.uri, "postgresql://u@h/db", window, app);
             inputs.apply_uri_to_fields(window, app).unwrap();
         });
         assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, TlsMode::Default);
-        assert_eq!(cx.read(|app| inputs.tls.shown_for_test(app)).0.as_deref(), Some("Default (prefer)"));
+        assert_eq!(cx.read(|app| inputs.tls.shown_for_test(app)).0.as_deref(), Some("Default (required on a new remote host, else TLS if offered)"));
     }
 
     #[gpui::test]
@@ -3442,5 +3570,61 @@ mod tests {
             .as_ref()
             .unwrap()
             .picker_selection_is_visible());
+    }
+
+    #[gpui::test]
+    fn the_footer_stops_naming_a_database_whose_tile_is_not_on_screen(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        cx.update(|app| {
+            gpui_component::init(app);
+            app.set_reduce_motion(true);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(crate::app::AppRoot::new_for_test);
+            gpui_component::Root::new(view, window, cx)
+        });
+        let _ = root;
+        let holder = Rc::new(RefCell::new(None));
+        let holder_for_test = holder.clone();
+        cx.update(|window, app| {
+            let form = ConnectionFormState::new(ConnectionKind::Postgres);
+            let inputs = ConnectionDialogInputs::new(window, app, &form, &Arc::new(Settings::default()));
+            holder_for_test.borrow_mut().replace(inputs.clone());
+            window.open_dialog(app, move |dialog, _, _| {
+                dialog
+                    .w(px(880.0))
+                    .title("New Connection")
+                    .child(inputs.render())
+                    .child(inputs.picker_footer())
+            });
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let inputs = holder.borrow().clone().expect("inputs");
+        assert_eq!(inputs.kind.get(), ConnectionKind::Postgres);
+        assert!(inputs.picker_selection_is_visible());
+        assert!(cx.debug_bounds("connection-picker-selected").is_some(), "PostgreSQL is named");
+        assert!(cx.debug_bounds("connection-picker-hint").is_none());
+
+        // Another category: PostgreSQL is no longer on screen, Next is off, and the footer says so.
+        let category = cx
+            .debug_bounds(picker_category_selector(PickerCategory::DocsCacheSearch))
+            .expect("Docs / cache category");
+        cx.simulate_click(category.center(), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("connection-picker-postgres").is_none());
+        assert!(!inputs.picker_selection_is_visible(), "Next is disabled");
+        assert!(cx.debug_bounds("connection-picker-selected").is_none(), "no stale Selected: text");
+        assert!(cx.debug_bounds("connection-picker-hint").is_some(), "a hint to choose instead");
+
+        // Back to the category of the selection: it is named again.
+        let category = cx
+            .debug_bounds(picker_category_selector(PickerCategory::Relational))
+            .expect("Relational category");
+        cx.simulate_click(category.center(), Default::default());
+        cx.run_until_parked();
+        assert!(inputs.picker_selection_is_visible());
+        assert!(cx.debug_bounds("connection-picker-selected").is_some());
+        assert!(cx.debug_bounds("connection-picker-hint").is_none());
     }
 }

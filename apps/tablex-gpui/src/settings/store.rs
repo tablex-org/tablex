@@ -1,5 +1,5 @@
 //! Reading, migrating and encoding `settings.json`. Writing goes through
-//! `gpui_session::write_atomic` (temp file + rename) off the UI thread; the
+//! `gpui_session::write_private_atomic` (temp file + rename) off the UI thread; the
 //! debounce lives with `AppRoot` (`app/settings_ui`).
 
 use super::{Settings, SCHEMA_VERSION};
@@ -260,7 +260,7 @@ pub fn encode(settings: &Settings) -> Result<Vec<u8>, String> {
 /// Atomic synchronous save (tests and the quit-time flush).
 pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
     let bytes = encode(settings).map_err(std::io::Error::other)?;
-    gpui_session::write_atomic(path, &bytes)
+    gpui_session::write_private_atomic(path, &bytes)
 }
 
 #[cfg(test)]
@@ -508,6 +508,30 @@ mod tests {
         std::fs::write(&path, format!(r#"{{"schema_version": {SCHEMA_VERSION}, "ai": {{}}}}"#)).unwrap();
         let loaded = load(&path, &Legacy::default());
         assert!(!loaded.settings.ai.access_notice_pending && !loaded.needs_save);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn approve_in_app_only_is_off_in_an_older_file_and_survives_a_save_for_tablex_mcp() {
+        let dir = temp_dir();
+        let path = dir.join(FILE_NAME);
+        for old in [
+            r#"{"schema_version": 3}"#,
+            r#"{"schema_version": 6, "ai": {"mcp_writes": true, "agent_access": "read"}}"#,
+            r#"{"schema_version": 7, "ai": {"agent_access": "read"}}"#,
+        ] {
+            std::fs::write(&path, old).unwrap();
+            let loaded = load(&path, &Legacy::default());
+            assert!(!loaded.settings.ai.approve_in_app_only, "{old}");
+            // Saved by this version, the file still reads off, for the app and for `tablex-mcp`.
+            save(&path, &loaded.settings).unwrap();
+            assert!(!engine_connect::profile::read_approve_in_app_only(Some(&path)), "{old}");
+        }
+        let mut settings = Settings::default();
+        settings.ai.approve_in_app_only = true;
+        save(&path, &settings).unwrap();
+        assert!(load(&path, &Legacy::default()).settings.ai.approve_in_app_only);
+        assert!(engine_connect::profile::read_approve_in_app_only(Some(&path)), "the MCP reader sees it");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

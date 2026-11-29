@@ -1,5 +1,52 @@
 use super::super::super::*;
 
+/// How much of the Filter / Sort lane a narrow pane keeps, from the lane's measured width: the
+/// inputs always keep a usable width, so what gives way first is the expand and clear buttons,
+/// then the labels and the splitter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::app) enum MongoBarFit {
+    Full,
+    /// No expand or clear buttons.
+    Compact,
+    /// No labels, no divider and no splitter either.
+    Tight,
+}
+
+impl MongoBarFit {
+    /// Widths of the lane that hold both fields with all they show in that tier.
+    const FULL_LANE: f32 = 380.0;
+    const COMPACT_LANE: f32 = 280.0;
+    /// The least an input shrinks to in any tier: a few characters of `{}` or `{"_id":1}`.
+    const INPUT_MIN: f32 = 44.0;
+
+    /// 0 (not measured yet) is the full bar.
+    pub(in crate::app) fn for_lane(width: f32) -> Self {
+        if width <= 0.0 || width >= Self::FULL_LANE {
+            Self::Full
+        } else if width >= Self::COMPACT_LANE {
+            Self::Compact
+        } else {
+            Self::Tight
+        }
+    }
+
+    fn filter_min(self) -> f32 {
+        match self {
+            Self::Full => 200.0,
+            Self::Compact => 150.0,
+            Self::Tight => 80.0,
+        }
+    }
+
+    fn sort_min(self) -> f32 {
+        match self {
+            Self::Full => 150.0,
+            Self::Compact => 100.0,
+            Self::Tight => 60.0,
+        }
+    }
+}
+
 impl AppRoot {
     pub(in crate::app) fn render_mongo_result_toolbar(
         &mut self,
@@ -114,6 +161,8 @@ impl AppRoot {
                 .runtime(tab_id)
                 .map(|runtime| runtime.query.can_run())
                 .unwrap_or(false);
+        let lane_width = self.view(tab_id).mongo_lane_width.clone();
+        let fit = MongoBarFit::for_lane(lane_width.get());
         // The funnel opens the filter builder, as in a SQL table's bar.
         let filter_label_button = Button::new(("mongo-filter-options", tab_id))
             .icon(
@@ -299,34 +348,24 @@ impl AppRoot {
             .child(sort_popover);
         // View switch: a bordered, rounded segmented group of two
         // 20x20 buttons with 12px icons, Document (Braces) first, Table
-        // (Table2) second; the active one has the accent background.
+        // (Table2) second; the active one is `selected` (accent background and icon).
         let view_button = |id: &'static str,
                            icon: &'static str,
                            selected: bool,
                            view: crate::mongo_result::MongoResultView| {
-            let (bg, fg, hover) = if selected {
-                (theme::accent_surface(), theme::text(), theme::accent_surface())
-            } else {
-                (gpui::rgba(0x00000000), theme::text_muted(), theme::hover())
-            };
             Button::new((id, tab_id))
                 .debug_selector(move || id.into())
                 .icon(Icon::empty().path(icon).size(px(12.0)))
                 .xsmall()
                 .compact()
-                .custom(
-                    gpui_component::button::ButtonCustomVariant::new(cx)
-                        .color(bg.into())
-                        .foreground(fg.into())
-                        .hover(hover.into())
-                        .active(theme::accent_surface().into()),
-                )
+                .custom(super::super::detail_view::chrome_button_variant(selected, cx))
                 .rounded(px(0.0))
                 .w(px(20.0))
                 .h(px(20.0))
+                .selected(selected)
                 .tooltip(match view {
-                    crate::mongo_result::MongoResultView::Table => "Table view",
-                    crate::mongo_result::MongoResultView::Document => "Document view",
+                    crate::mongo_result::MongoResultView::Table => t!("mongo_view.table_view"),
+                    crate::mongo_result::MongoResultView::Document => t!("mongo_view.document_view"),
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_mongo_view(tab_id, view, cx);
@@ -361,34 +400,44 @@ impl AppRoot {
             .flex()
             .flex_grow(1.0)
             .flex_basis(gpui::relative(filter_ratio))
-            .min_w(px(super::super::sql_table::FIELD_MIN_WIDTH))
+            .min_w(px(fit.filter_min()))
+            // What does not fit is clipped here, never drawn over the sort field.
+            .overflow_hidden()
             .h(px(24.0))
             .items_center()
             .gap(px(4.0))
             .child(filter_trigger)
             // Sets the buttons apart from the filter text they act on.
-            .child(
-                div()
-                    .debug_selector(|| "mongo-filter-divider".into())
-                    .flex_shrink_0()
-                    .w(px(1.0))
-                    .h(px(16.0))
-                    .mx(px(2.0))
-                    .bg(theme::border()),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "mongo-filter-toolbar-text".into())
-                    .flex_shrink_0()
-                    .px(px(4.0))
-                    .text_size(px(11.0))
-                    .line_height(px(14.0))
-                    .text_color(theme::accent())
-                    .child(t!("editor.filter")),
-            )
+            .when(fit != MongoBarFit::Tight, |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "mongo-filter-divider".into())
+                        .flex_shrink_0()
+                        .w(px(1.0))
+                        .h(px(16.0))
+                        .mx(px(2.0))
+                        .bg(theme::border()),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "mongo-filter-toolbar-text".into())
+                        .flex_shrink_0()
+                        .px(px(4.0))
+                        .text_size(px(11.0))
+                        .line_height(px(14.0))
+                        .text_color(theme::accent())
+                        .child(t!("editor.filter")),
+                )
+            })
             .child(
                 super::editors::single_line_keys(
-                    div().relative().flex_1().min_w(px(0.0)).h(px(24.0)).overflow_hidden(),
+                    div()
+                        .debug_selector(|| "mongo-filter-input".into())
+                        .relative()
+                        .flex_1()
+                        .min_w(px(MongoBarFit::INPUT_MIN))
+                        .h(px(24.0))
+                        .overflow_hidden(),
                     &filter_input,
                     tab_id,
                     AppRoot::run_tab_query,
@@ -399,27 +448,37 @@ impl AppRoot {
                 )
                 .children(super::editors::empty_hint(&filter_input, super::editors::FILTER_HINT, "mongo-filter-hint", cx)),
             )
-            .child(find_control);
+            .when(fit == MongoBarFit::Full || find_expanded, |this| this.child(find_control));
         let sort_field = div()
             .debug_selector(|| "mongo-sort-field".into())
             .flex()
             .flex_grow(1.0)
             .flex_basis(gpui::relative(1.0 - filter_ratio))
-            .min_w(px(super::super::sql_table::FIELD_MIN_WIDTH))
+            .min_w(px(fit.sort_min()))
+            .overflow_hidden()
             .h(px(24.0))
             .items_center()
             .gap(px(4.0))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(4.0))
-                    .text_size(px(11.0))
-                    .text_color(theme::warning())
-                    .child(t!("editor.sort")),
-            )
+            .when(fit != MongoBarFit::Tight, |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "mongo-sort-toolbar-text".into())
+                        .flex_shrink_0()
+                        .px(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(theme::warning())
+                        .child(t!("editor.sort")),
+                )
+            })
             .child(
                 super::editors::single_line_keys(
-                    div().relative().flex_1().min_w(px(0.0)).h(px(24.0)).overflow_hidden(),
+                    div()
+                        .debug_selector(|| "mongo-sort-input".into())
+                        .relative()
+                        .flex_1()
+                        .min_w(px(MongoBarFit::INPUT_MIN))
+                        .h(px(24.0))
+                        .overflow_hidden(),
                     &sort_input,
                     tab_id,
                     AppRoot::run_tab_query,
@@ -430,7 +489,7 @@ impl AppRoot {
                 )
                 .children(super::editors::empty_hint(&sort_input, super::editors::SORT_HINT, "mongo-sort-hint", cx)),
             )
-            .child(sort_control);
+            .when(fit == MongoBarFit::Full || sort_expanded, |this| this.child(sort_control));
         let filter_sort_handle = div()
             .id(("mongo-filter-sort-handle-drag", tab_id))
             .debug_selector(|| "mongo-filter-sort-handle".into())
@@ -500,6 +559,7 @@ impl AppRoot {
             .child(
                 div()
                     .debug_selector(|| "mongo-query-fields".into())
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_w(px(0.0))
@@ -507,8 +567,23 @@ impl AppRoot {
                     .items_center()
                     .gap(px(8.0))
                     .child(filter_field)
-                    .child(filter_sort_handle)
-                    .child(sort_field),
+                    .when(fit != MongoBarFit::Tight, |this| this.child(filter_sort_handle))
+                    .child(sort_field)
+                    // Measures the lane; a refresh is requested only when that changes the tier.
+                    .child(
+                        gpui::canvas(
+                            move |bounds, window, _| {
+                                let width = f32::from(bounds.size.width);
+                                let previous = lane_width.replace(width);
+                                if MongoBarFit::for_lane(previous) != MongoBarFit::for_lane(width) {
+                                    window.refresh();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    ),
             )
             .child(query_divider().flex_shrink_0())
             .child(run_control);

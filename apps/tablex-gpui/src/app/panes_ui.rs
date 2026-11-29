@@ -289,6 +289,8 @@ impl AppRoot {
         let backup = matches!(tab.kind, TabKind::Backup | TabKind::Restore).then(|| self.backups.get(&tab_id).cloned()).flatten();
         let accounts = (tab.kind == TabKind::Accounts).then(|| self.accounts.get(&tab_id).cloned()).flatten();
         let process_list = (tab.kind == TabKind::ProcessList).then(|| self.process_lists.get(&tab_id).cloned()).flatten();
+        let schema_compare = (tab.kind == TabKind::SchemaCompare).then(|| self.schema_compares.get(&tab_id).cloned()).flatten();
+        let find_data = (tab.kind == TabKind::FindData).then(|| self.find_datas.get(&tab_id).cloned()).flatten();
         let connection_tab = (tab.kind == TabKind::Connection).then(|| tab.clone());
         let layout = self.results_layout(tab_id);
         // An aggregate tab has no output before its first run; any tab can hide its results.
@@ -441,6 +443,8 @@ impl AppRoot {
         let backup = backup.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let accounts = accounts.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let process_list = process_list.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let schema_compare = schema_compare.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let find_data = find_data.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let error_log = is_error_log.then(|| self.render_error_log_tab(window, cx));
         let history = history.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let driver_manager = if is_driver_manager {
@@ -535,6 +539,8 @@ impl AppRoot {
             .children(backup)
             .children(accounts)
             .children(process_list)
+            .children(schema_compare)
+            .children(find_data)
             .children(error_log)
             .children(history)
             .children(result_content)

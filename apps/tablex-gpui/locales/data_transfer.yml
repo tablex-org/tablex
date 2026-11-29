@@ -1,0 +1,494 @@
+_version: 2
+data_transfer:
+  no_file:
+    en: "no file"
+    vi: "không có tệp"
+  the_query_returned_no_columns:
+    en: "The query returned no columns."
+    vi: "Truy vấn không trả về cột nào."
+  there_is_no_session_to_write_to:
+    en: "There is no session to write to."
+    vi: "Không có phiên nào để ghi."
+  append_to_the_table:
+    en: "Append to the table"
+    vi: "Thêm vào bảng"
+  create_the_table:
+    en: "Create the table"
+    vi: "Tạo bảng"
+  leave_out:
+    en: "Leave out"
+    vi: "Bỏ qua"
+  no_column_of_the_source_goes_to_a:
+    en: "No column of the source goes to a column of the table"
+    vi: "Không có cột nào của nguồn được đưa vào cột của bảng"
+  the_statement_has_a_versioned_comment:
+    en: "the statement has a versioned comment or an unfinished string"
+    vi: "câu lệnh có chú thích theo phiên bản hoặc một chuỗi chưa kết thúc"
+  the_statement_cannot_be_ordered_from:
+    en: "the statement cannot be ordered from outside"
+    vi: "không thể sắp xếp câu lệnh từ bên ngoài"
+  two_columns_have_the_same_name:
+    en: "two columns have the same name"
+    vi: "có hai cột trùng tên"
+  a_column_name_cannot_be_quoted:
+    en: "a column name cannot be quoted"
+    vi: "không thể đặt tên cột trong dấu nháy"
+  it_has_a_limit_and_no_order_by_so_which:
+    en: "it has a LIMIT and no ORDER BY, so which rows it returns is not defined"
+    vi: "có LIMIT mà không có ORDER BY nên không xác định được những dòng nào được trả về"
+  distinct_on_has_no_order_by_so_the_row:
+    en: "DISTINCT ON has no ORDER BY, so the row it keeps of each group is not defined"
+    vi: "DISTINCT ON không có ORDER BY nên không xác định được dòng nào được giữ lại của mỗi nhóm"
+  no_column_can_be_ordered:
+    en: "no column can be ordered"
+    vi: "không có cột nào để sắp xếp"
+  a_query:
+    en: "a query"
+    vi: "một truy vấn"
+  1_table:
+    en: "1 table"
+    vi: "1 bảng"
+  source:
+    en: "Source"
+    vi: "Nguồn"
+  target:
+    en: "Target"
+    vi: "Đích"
+  mapping:
+    en: "Mapping"
+    vi: "Ánh xạ"
+  run:
+    en: "Run"
+    vi: "Chạy"
+  one_select_its_rows_are_read_in_pages:
+    en: "One SELECT. Its rows are read in pages on a session of their own, in read-only mode. Add an ORDER BY for a stable result."
+    vi: "Một câu SELECT. Các dòng của nó được đọc theo trang trên một phiên riêng, ở chế độ chỉ đọc. Hãy thêm ORDER BY để kết quả ổn định."
+  reading_the_tables:
+    en: "Reading the tables…"
+    vi: "Đang đọc các bảng…"
+  only_the_databases_and_schemas_the:
+    en: "Only the databases and schemas the navigator has loaded are listed: expand a database in the navigator to see its schemas. A table that exists is appended to; one that does not is created, after you review its CREATE TABLE."
+    vi: "Chỉ liệt kê các cơ sở dữ liệu và schema mà trình duyệt đã tải: hãy mở rộng một cơ sở dữ liệu trong trình duyệt để thấy các schema của nó. Bảng đã có sẽ được thêm dòng vào; bảng chưa có sẽ được tạo, sau khi bạn xem lại CREATE TABLE của nó."
+  replace_existing_files:
+    en: "Replace existing files"
+    vi: "Ghi đè các tệp đã có"
+  rows_are_written_as_they_are_read_in:
+    en: "Rows are written as they are read, in pages: a table of any size costs a buffer of memory. CSV follows the Export settings (delimiter, header, NULL text). A file is complete when it appears; a stopped export leaves nothing."
+    vi: "Các dòng được ghi ngay khi được đọc, theo trang: bảng lớn đến đâu cũng chỉ tốn một bộ đệm bộ nhớ. CSV theo cài đặt Xuất (dấu phân cách, dòng tiêu đề, văn bản NULL). Tệp chỉ hoàn chỉnh khi nó xuất hiện; xuất bị dừng sẽ không để lại gì."
+  these_files_are_written_leave_a_table:
+    en: "These files are written. Leave a table out by clearing its box."
+    vi: "Các tệp này sẽ được ghi. Bỏ một bảng bằng cách xoá dấu chọn của nó."
+  each_table_goes_to_a_table_of_the:
+    en: "Each table goes to a table of the target: one that exists gets the rows of the columns with the same name, one that does not is created. Select a table to see and change its columns."
+    vi: "Mỗi bảng đi vào một bảng của đích: bảng đã có nhận các dòng của những cột cùng tên, bảng chưa có sẽ được tạo. Chọn một bảng để xem và đổi các cột của nó."
+  reading_the_columns:
+    en: "reading the columns…"
+    vi: "đang đọc các cột…"
+  left_out:
+    en: "left out"
+    vi: "bỏ qua"
+  reading_the_table:
+    en: "reading the table…"
+    vi: "đang đọc bảng…"
+  reading_the_columns_2:
+    en: "Reading the columns…"
+    vi: "Đang đọc các cột…"
+  this_table_is_left_out_of_the_transfer:
+    en: "This table is left out of the transfer."
+    vi: "Bảng này được bỏ qua khỏi lần chuyển."
+  reading_the_table_2:
+    en: "Reading the table…"
+    vi: "Đang đọc bảng…"
+  table:
+    en: "Table"
+    vi: "Bảng"
+  common_types:
+    en: "Common types"
+    vi: "Kiểu chung"
+  the_tables_to_create_are_shown_as_sql:
+    en: "The tables to create are shown as SQL for review, and nothing runs until you apply it."
+    vi: "Các bảng sẽ tạo được hiển thị dưới dạng SQL để xem lại, và không có gì chạy cho đến khi bạn áp dụng."
+  each_table_is_read_as_one_snapshot:
+    en: "Each table is read as one snapshot where the database can (PostgreSQL, MySQL and MariaDB; SQLite in WAL mode), so it does not change between one page and the next. The snapshot holds a read lock on the table and keeps the server's old row versions while the table is copied, and is released as soon as the table is done."
+    vi: "Mỗi bảng được đọc như một ảnh chụp duy nhất khi cơ sở dữ liệu làm được (PostgreSQL, MySQL và MariaDB; SQLite ở chế độ WAL), nên nó không đổi giữa trang này và trang kế. Ảnh chụp giữ khoá đọc trên bảng và giữ các phiên bản dòng cũ của máy chủ trong lúc bảng được sao chép, và được thả ngay khi bảng xong."
+  commit_every_batch_keeps_the_batches:
+    en: "Commit every batch keeps the batches already loaded if the transfer stops. One transaction per table keeps nothing of a table unless all of it loads."
+    vi: "Commit mỗi lô giữ lại các lô đã nạp nếu lần chuyển dừng. Một giao dịch cho mỗi bảng không giữ gì của một bảng trừ khi nạp xong toàn bộ."
+  a_table_that_cannot_be_written_is:
+    en: "A table that cannot be written is listed in the summary; with \"stop\" the tables after it are not written."
+    vi: "Bảng không ghi được sẽ được liệt kê trong phần tóm tắt; với \"dừng\" thì các bảng sau nó không được ghi."
+  the_source_is_read_on_a_session_of_its:
+    en: "The source is read on a session of its own and written on another, in pages and batches: memory stays at one of each, whatever the size of the tables."
+    vi: "Nguồn được đọc trên một phiên riêng và ghi trên phiên khác, theo trang và theo lô: bộ nhớ chỉ ở mức một của mỗi loại, dù bảng lớn đến đâu."
+  cancelling:
+    en: "Cancelling…"
+    vi: "Đang huỷ…"
+  cancelled:
+    en: "Cancelled"
+    vi: "Đã huỷ"
+  each_table_was_read_as_one_snapshot_as:
+    en: "Each table was read as one snapshot: as it was when its copy began."
+    vi: "Mỗi bảng được đọc như một ảnh chụp duy nhất: như lúc nó bắt đầu được sao chép."
+  this_table_was_read_as_one_snapshot:
+    en: "This table was read as one snapshot."
+    vi: "Bảng này được đọc như một ảnh chụp duy nhất."
+  not_started:
+    en: "not started"
+    vi: "chưa bắt đầu"
+  cancel_transfer:
+    en: "Cancel transfer"
+    vi: "Huỷ lần chuyển"
+  new_transfer:
+    en: "New transfer"
+    vi: "Chuyển mới"
+  close:
+    en: "Close"
+    vi: "Đóng"
+  back:
+    en: "Back"
+    vi: "Quay lại"
+  next:
+    en: "Next"
+    vi: "Tiếp"
+  export:
+    en: "Export"
+    vi: "Xuất"
+  transfer:
+    en: "Transfer"
+    vi: "Chuyển"
+  create_tables:
+    en: "Create tables…"
+    vi: "Tạo bảng…"
+  rows_left_out:
+    en: "Rows left out"
+    vi: "Các dòng bị bỏ qua"
+  this_connection_no_longer_exists:
+    en: "This connection no longer exists."
+    vi: "Kết nối này không còn tồn tại."
+  data_can_be_transferred_out_of_the:
+    en: "Data can be transferred out of the tables of SQL connections."
+    vi: "Có thể chuyển dữ liệu ra khỏi các bảng của kết nối SQL."
+  transferring_is_off_for_an_in_memory:
+    en: "Transferring is off for an in-memory database: the transfer would read on a second connection that sees a different, empty database."
+    vi: "Chuyển dữ liệu bị tắt với cơ sở dữ liệu trong bộ nhớ: lần chuyển sẽ đọc trên kết nối thứ hai, nơi thấy một cơ sở dữ liệu khác, trống."
+  the_connection_is_not_open:
+    en: "The connection is not open."
+    vi: "Kết nối chưa mở."
+  this_driver_cannot_page_the_result_of_a:
+    en: "This driver cannot page the result of a query."
+    vi: "Driver này không phân trang được kết quả của một truy vấn."
+  choose_a_sql_connection_to_write_to:
+    en: "Choose a SQL connection to write to."
+    vi: "Hãy chọn một kết nối SQL để ghi vào."
+  choose_the_database_or_schema_the:
+    en: "Choose the database or schema the tables go to."
+    vi: "Hãy chọn cơ sở dữ liệu hoặc schema mà các bảng sẽ đi vào."
+  choose_the_folder_the_files_are_written:
+    en: "Choose the folder the files are written to."
+    vi: "Hãy chọn thư mục để ghi các tệp."
+  name_the_file:
+    en: "Name the file."
+    vi: "Hãy đặt tên tệp."
+  the_batch_size_must_be_a_number:
+    en: "The batch size must be a number"
+    vi: "Cỡ lô phải là một số"
+  a_sql_file_needs_the_dialect_it_is:
+    en: "A SQL file needs the dialect it is written for."
+    vi: "Tệp SQL cần biết dialect mà nó được viết cho."
+  transfer_a_query:
+    en: "Transfer a query"
+    vi: "Chuyển một truy vấn"
+  select_a_connection_a_schema_or_a_table:
+    en: "Select a connection, a schema or a table in the navigator first."
+    vi: "Hãy chọn một kết nối, schema hoặc bảng trong trình duyệt trước."
+  there_is_no_query_to_transfer:
+    en: "There is no query to transfer."
+    vi: "Không có truy vấn nào để chuyển."
+  transferring:
+    en: "Transferring"
+    vi: "Đang chuyển"
+  transfer_this_data:
+    en: "Transfer this data?"
+    vi: "Chuyển dữ liệu này?"
+  the_transfer_stopped_unexpectedly_rows:
+    en: "The transfer stopped unexpectedly. Rows may have been added: check the target before trying again."
+    vi: "Lần chuyển đã dừng bất ngờ. Có thể đã có dòng được thêm vào: hãy kiểm tra đích trước khi thử lại."
+  this_connection_s:
+    en: "This connection's"
+    vi: "Của kết nối này"
+  filter_tables:
+    en: "Filter tables"
+    vi: "Lọc bảng"
+  folder:
+    en: "Folder"
+    vi: "Thư mục"
+  file_name:
+    en: "File name"
+    vi: "Tên tệp"
+  choose_folder:
+    en: "Choose folder"
+    vi: "Chọn thư mục"
+  could_not_open_the_folder_picker:
+    en: "Could not open the folder picker."
+    vi: "Không mở được hộp chọn thư mục."
+  every_table_is_left_out_there_is:
+    en: "Every table is left out: there is nothing to transfer."
+    vi: "Mọi bảng đều bị bỏ qua: không có gì để chuyển."
+  the_columns_of_the_tables_are_still:
+    en: "The columns of the tables are still being read."
+    vi: "Các cột của bảng vẫn đang được đọc."
+  query:
+    en: "Query"
+    vi: "Truy vấn"
+  the_table_does_not_exist_any_more:
+    en: "The table does not exist (any more)."
+    vi: "Bảng không tồn tại (nữa)."
+  table_name:
+    en: "Table name"
+    vi: "Tên bảng"
+  skip:
+    en: "(skip)"
+    vi: "(bỏ qua)"
+  this_database_has_no_transactions_every:
+    en: "This database has no transactions: every batch is loaded on its own and stays when the transfer stops."
+    vi: "Cơ sở dữ liệu này không có giao dịch: mỗi lô được nạp riêng và vẫn ở lại khi lần chuyển dừng."
+  a_table_of_this_transfer_uses_a_storage:
+    en: "A table of this transfer uses a storage engine without transactions (or one that is not known yet): every batch is loaded on its own and stays when the transfer stops."
+    vi: "Một bảng của lần chuyển này dùng storage engine không có giao dịch (hoặc chưa biết): mỗi lô được nạp riêng và vẫn ở lại khi lần chuyển dừng."
+  failed:
+    en: "failed: %{reason}"
+    vi: "thất bại: %{reason}"
+  cancelled_after_rows_written:
+    en: "cancelled after %{p1} rows written"
+    vi: "đã huỷ sau khi ghi %{p1} dòng"
+  stopped:
+    en: "stopped: %{reason}"
+    vi: "đã dừng: %{reason}"
+  rows_read_written_skipped:
+    en: "%{p1} rows read, %{p2} written, %{p3} skipped"
+    vi: "Đã đọc %{p1} dòng, đã ghi %{p2}, đã bỏ qua %{p3}"
+  rows_read_written:
+    en: "%{p1} rows read, %{p2} written"
+    vi: "Đã đọc %{p1} dòng, đã ghi %{p2}"
+  the_first_are_listed:
+    en: "the first %{ERROR_LOG_CAP} are listed"
+    vi: "%{ERROR_LOG_CAP} dòng đầu được liệt kê"
+  the_first_of_each_table_are_listed:
+    en: "the first %{ERROR_LOG_CAP} of each table are listed"
+    vi: "%{ERROR_LOG_CAP} dòng đầu của mỗi bảng được liệt kê"
+  and_more:
+    en: " and %{more} more"
+    vi: "và %{more} bảng nữa"
+  this_table_was_not_read_as_one:
+    en: "This table was not read as one snapshot: %{reason}."
+    vi: "Bảng này không được đọc như một ảnh chụp duy nhất: %{reason}."
+  not_read_as_one_snapshot_rows_changed:
+    en: "Not read as one snapshot (%{p1}): rows changed while a table was copied may be missed or read twice."
+    vi: "Không được đọc như một ảnh chụp duy nhất (%{p1}): các dòng thay đổi trong lúc một bảng được sao chép có thể bị bỏ sót hoặc đọc hai lần."
+  failed_2:
+    en: "Failed: %{message}"
+    vi: "Thất bại: %{message}"
+  stopped_2:
+    en: "Stopped: %{reason}"
+    vi: "Đã dừng: %{reason}"
+  transferred_failed_rows_skipped:
+    en: "Transferred %{p1}, %{failed} failed, %{p2} rows skipped"
+    vi: "Đã chuyển %{p1}, %{failed} lỗi, bỏ qua %{p2} dòng"
+  written_to_files:
+    en: "written to files"
+    vi: "đã ghi ra tệp"
+  transferring_table_of:
+    en: "Transferring table %{p1} of %{total}: %{p2}"
+    vi: "Đang chuyển bảng %{p1} trên %{total}: %{p2}"
+  possible_problem_found_in_the_mapping:
+    en: "%{problems} possible problem%{p1} found in the mapping. Rows the server refuses follow the error policy below."
+    vi: "Có %{problems} vấn đề có thể có%{p1} trong ánh xạ. Các dòng máy chủ từ chối sẽ theo chính sách lỗi bên dưới."
+  to_create_first:
+    en: " (%{creating} to create first)"
+    vi: "(%{creating} bảng cần tạo trước)"
+  will_be_written_as_files_to:
+    en: "%{p1} will be written as %{p2} files to %{p3}."
+    vi: "%{p1} sẽ được ghi thành %{p2} tệp vào %{p3}."
+  and_more_2:
+    en: "…and %{more} more."
+    vi: "…và %{more} bảng nữa."
+  engine:
+    en: "engine %{engine}"
+    vi: "engine %{engine}"
+  to_check:
+    en: " · %{notes} to check"
+    vi: "· %{notes} cần kiểm tra"
+  create_columns:
+    en: "create · %{p1} columns"
+    vi: "tạo · %{p1} cột"
+  columns:
+    en: "%{p1} columns"
+    vi: "%{p1} cột"
+  two_tables_go_to:
+    en: "Two tables go to \"%{name}\"."
+    vi: "Hai bảng cùng đi vào \"%{name}\"."
+  from_to:
+    en: "From %{p1} to %{target}"
+    vi: "Từ %{p1} đến %{target}"
+  from:
+    en: "From %{p1}"
+    vi: "Từ %{p1}"
+  files:
+    en: "%{p1} files"
+    vi: "%{p1} tệp"
+  tables_of:
+    en: "tables of %{p1}"
+    vi: "các bảng của %{p1}"
+  tables:
+    en: "%{count} tables"
+    vi: "%{count} bảng"
+  in_all:
+    en: " — %{p1}, %{p2} in all"
+    vi: "— %{p1}, tổng cộng %{p2}"
+  transferred_rows:
+    en: "Transferred %{p1}: %{p2} rows %{p3}"
+    vi: "Đã chuyển %{p1}: %{p2} dòng %{p3}"
+  will_be_copied_into:
+    en: "%{p1} will be copied into %{p2}%{p3}."
+    vi: "%{p1} sẽ được sao chép vào %{p2}%{p3}."
+  append_of_columns:
+    en: "append · %{p1} of %{p2} columns%{p3}"
+    vi: "thêm · %{p1} trên %{p2} cột%{p3}"
+  could_not_create_the_folder:
+    en: "Could not create the folder %{p1}: %{error}"
+    vi: "Không tạo được thư mục %{p1}: %{error}"
+  now_asks_for_a_confirmation_before_it:
+    en: "%{p1} now asks for a confirmation before it changes anything. Start the transfer again to confirm it."
+    vi: "%{p1} giờ yêu cầu xác nhận trước khi thay đổi bất cứ thứ gì. Hãy bắt đầu lại lần chuyển để xác nhận."
+  transfer_from:
+    en: "Transfer from %{place}"
+    vi: "Chuyển từ %{place}"
+  transfer_2:
+    en: "Transfer %{only}"
+    vi: "Chuyển %{only}"
+  will_be_written_to:
+    en: "%{p1} will be written to %{p2}"
+    vi: "%{p1} sẽ được ghi vào %{p2}"
+  map_at_least_one_column_of_to_a:
+    en: "Map at least one column of \"%{p1}\" to a column of its table."
+    vi: "Hãy ánh xạ ít nhất một cột của \"%{p1}\" vào một cột của bảng của nó."
+  cannot_be_read:
+    en: "\"%{p1}\" cannot be read."
+    vi: "Không đọc được \"%{p1}\"."
+  two_tables_go_to_give_one_another:
+    en: "Two tables go to \"%{name}\": give one another name, or leave it out."
+    vi: "Hai bảng cùng đi vào \"%{name}\": hãy đặt một tên khác cho một bảng, hoặc bỏ nó ra."
+  would_be_copied_onto_itself_give_the:
+    en: "\"%{p1}\" would be copied onto itself: give the target another name or namespace."
+    vi: "\"%{p1}\" sẽ bị sao chép lên chính nó: hãy đặt cho đích một tên hoặc namespace khác."
+  the_query_reads_from_the_table_it:
+    en: "The query reads from \"%{p1}\", the table it would write to: give the target another name."
+    vi: "Truy vấn đọc từ \"%{p1}\", bảng mà nó sẽ ghi vào: hãy đặt cho đích một tên khác."
+  copied:
+    en: "copied"
+    vi: "đã sao chép"
+  of_place:
+    en: "%{p1} of %{place}"
+    vi: "%{p1} của %{place}"
+  the_column_is_not_in_the_result_any:
+    en: "The column \"%{p1}\" is not in the result any more: go back and map the table again."
+    vi: "Cột \"%{p1}\" không còn trong kết quả: hãy quay lại và ánh xạ lại bảng."
+  cut_to_the_32_767_characters_an_xlsx:
+    en: "%{p1} cut to the 32,767 characters an XLSX cell holds."
+    vi: "%{p1} bị cắt còn 32.767 ký tự mà một ô XLSX chứa được."
+  1_cell_was:
+    en: "1 cell was"
+    vi: "1 ô đã"
+  cells_were:
+    en: "%{truncated} cells were"
+    vi: "%{truncated} ô đã"
+  does_not_accept_null_and_has_no:
+    en: "\"%{p1}\" does not accept NULL and has no default, and no column goes to it: every row will be refused"
+    vi: "\"%{p1}\" không nhận NULL và không có giá trị mặc định, mà không có cột nào đi vào nó: mọi dòng sẽ bị từ chối"
+  is_a_generated_column_the_server:
+    en: "\"%{p1}\" is a generated column: the server computes it and refuses a value"
+    vi: "\"%{p1}\" là cột được sinh ra: máy chủ tự tính và từ chối giá trị"
+  can_hold_null_but_does_not_accept_it:
+    en: "\"%{p1}\" can hold NULL but \"%{p2}\" does not accept it: those rows are refused"
+    vi: "\"%{p1}\" có thể chứa NULL nhưng \"%{p2}\" không nhận: các dòng đó bị từ chối"
+  when_something_is_refused:
+    en: "When something is refused"
+    vi: "Khi có gì bị từ chối"
+  transactions:
+    en: "Transactions"
+    vi: "Giao dịch"
+  rows_per_batch:
+    en: "Rows per batch"
+    vi: "Số dòng mỗi lô"
+  choose_folder_2:
+    en: "Choose folder…"
+    vi: "Chọn thư mục…"
+  sql_dialect:
+    en: "SQL dialect"
+    vi: "Dialect SQL"
+  format:
+    en: "Format"
+    vi: "Định dạng"
+  database_or_schema:
+    en: "Database or schema"
+    vi: "Cơ sở dữ liệu hoặc schema"
+  connection:
+    en: "Connection"
+    vi: "Kết nối"
+  write_to:
+    en: "Write to"
+    vi: "Ghi vào"
+  what_to_transfer:
+    en: "What to transfer"
+    vi: "Chuyển gì"
+  of_selected:
+    en: "%{p1} of %{p2} selected"
+    vi: "Đã chọn %{p1} trên %{p2}"
+  clear:
+    en: "Clear"
+    vi: "Bỏ chọn"
+  select_all:
+    en: "Select all"
+    vi: "Chọn tất cả"
+  this_schema_has_no_tables:
+    en: "This schema has no tables."
+    vi: "Schema này không có bảng nào."
+  data_transfer:
+    en: "Data transfer"
+    vi: "Chuyển dữ liệu"
+  a_sheet_holds_rows_at_most_export_to:
+    en: "a sheet holds %{p1} rows at most; export to CSV instead"
+    vi: "một sheet chứa tối đa %{p1} dòng; hãy xuất ra CSV"
+  an_xlsx_sheet_holds_at_most_columns:
+    en: "An XLSX sheet holds at most %{XLSX_MAX_COLUMNS} columns."
+    vi: "Một sheet XLSX chứa tối đa %{XLSX_MAX_COLUMNS} cột."
+  could_not_open_a_session_to_write_the:
+    en: "Could not open a session to write the target: %{message}"
+    vi: "Không mở được phiên để ghi vào đích: %{message}"
+  could_not_open_a_session_to_read_the:
+    en: "Could not open a session to read the source: %{error}"
+    vi: "Không mở được phiên để đọc nguồn: %{error}"
+  could_not_open_a_session_to_read_the_2:
+    en: "Could not open a session to read the query: %{message}"
+    vi: "Không mở được phiên để đọc truy vấn: %{message}"
+  bytes_read_rate:
+    en: "%{p1} read · %{p2} rows/s · %{p3} s"
+    vi: "%{p1} đã đọc · %{p2} dòng/giây · %{p3} giây"
+  heading_of:
+    en: " of %{p1} (%{p2}%{p3})"
+    vi: " của %{p1} (%{p2}%{p3})"
+  stats_line:
+    en: "%{p1} rows read · %{p2} written · %{p3} skipped · %{p4} not started · %{p5} s"
+    vi: "Đã đọc %{p1} dòng · đã ghi %{p2} · đã bỏ qua %{p3} · chưa bắt đầu %{p4} · %{p5} giây"
+  only_a_read_can_be_transferred:
+    en: "Only a read can be transferred: %{refusal}."
+    vi: "Chỉ chuyển được một thao tác đọc: %{refusal}."
+  only_a_single_select_can_be:
+    en: "Only a single SELECT can be transferred (%{p1})"
+    vi: "Chỉ chuyển được một câu SELECT duy nhất (%{p1})"
+  the_session_could_not_be_set_to_utc:
+    en: "The session could not be set to UTC to read timestamps: %{error}"
+    vi: "Không đặt được phiên sang UTC để đọc timestamp: %{error}"
+  on:
+    en: "%{summary} on %{p1}."
+    vi: "%{summary} trên %{p1}."

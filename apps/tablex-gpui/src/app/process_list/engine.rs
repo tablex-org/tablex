@@ -126,7 +126,7 @@ impl Parts<'_> {
         let query = crate::script_run::one_line(self.query, QUERY_LIMIT);
         let mut cells = self.cells;
         if self.own {
-            cells[id_column].push_str(" (this app)");
+            cells[id_column].push_str(tstatic!("process_list.this_app"));
         }
         cells[query_column] = query.clone();
         let haystack = format!("{}\u{1}{}\u{1}{}", self.user, self.database, query).to_lowercase();
@@ -148,12 +148,12 @@ struct Fields<'a>(&'a [Option<String>]);
 
 impl<'a> Fields<'a> {
     fn text(&self, at: usize) -> Result<&'a str, String> {
-        self.0.get(at).map(|cell| cell.as_deref().unwrap_or("")).ok_or_else(|| format!("The server's answer has no column {}.", at + 1))
+        self.0.get(at).map(|cell| cell.as_deref().unwrap_or("")).ok_or_else(|| t!("process_list.the_server_s_answer_has_no_column", p1 = at + 1).into_owned())
     }
 
     fn id(&self, at: usize) -> Result<u64, String> {
         let text = self.text(at)?;
-        text.trim().parse().map_err(|_| format!("\"{text}\" is not a session id."))
+        text.trim().parse().map_err(|_| t!("process_list.is_not_a_session_id", text = text).into_owned())
     }
 
     fn flag(&self, at: usize) -> Result<bool, String> {
@@ -165,7 +165,7 @@ impl<'a> Fields<'a> {
         if text.is_empty() {
             return Ok(0.0);
         }
-        text.parse::<f64>().map(|seconds| if seconds.is_finite() { seconds.max(0.0) } else { 0.0 }).map_err(|_| format!("\"{text}\" is not a duration."))
+        text.parse::<f64>().map(|seconds| if seconds.is_finite() { seconds.max(0.0) } else { 0.0 }).map_err(|_| t!("process_list.is_not_a_duration", text = text).into_owned())
     }
 }
 
@@ -273,7 +273,7 @@ fn postgres_row(row: &Fields) -> Result<ProcessRow, String> {
     Ok(Parts {
         target: Target::Number(pid),
         cells,
-        summary: format!("PID {pid} \u{00B7} {}", if user.is_empty() { "no user" } else { user }),
+        summary: t!("process_list.pid", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, pid = pid).into_owned(),
         user,
         database,
         query: row.text(13)?,
@@ -342,7 +342,7 @@ fn mysql_row(row: &Fields) -> Result<ProcessRow, String> {
     Ok(Parts {
         target: Target::Number(id),
         cells,
-        summary: format!("Connection {id} \u{00B7} {}", if user.is_empty() { "no user" } else { user }),
+        summary: t!("process_list.connection", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, id = id).into_owned(),
         user,
         database,
         query: row.text(7)?,
@@ -404,7 +404,7 @@ static CLICKHOUSE_COLUMNS: [Column; 7] = [
 fn clickhouse_row(row: &Fields) -> Result<ProcessRow, String> {
     let id = row.text(0)?;
     if id.is_empty() {
-        return Err("A query has no id.".to_owned());
+        return Err(t!("process_list.a_query_has_no_id").into_owned());
     }
     let user = row.text(1)?;
     let seconds = row.seconds(3)?;
@@ -423,7 +423,7 @@ fn clickhouse_row(row: &Fields) -> Result<ProcessRow, String> {
     Ok(Parts {
         target: Target::Text(id.to_owned()),
         cells,
-        summary: format!("Query {id} \u{00B7} {}", if user.is_empty() { "no user" } else { user }),
+        summary: t!("process_list.query", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, id = id).into_owned(),
         user,
         database: "",
         query: row.text(6)?,
@@ -491,7 +491,7 @@ fn mssql_row(row: &Fields) -> Result<ProcessRow, String> {
     Ok(Parts {
         target: Target::Number(id),
         cells,
-        summary: format!("Session {id} \u{00B7} {}", if user.is_empty() { "no user" } else { user }),
+        summary: t!("process_list.session", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, id = id).into_owned(),
         user,
         database,
         query: row.text(10)?,

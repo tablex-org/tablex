@@ -59,7 +59,7 @@ connection_dialog:
     vi: "Đã ngắt kết nối — %{detail}"
   testing:
     en: Testing...
-    vi: Đang thử...
+    vi: Đang kiểm tra...
   delete_confirm:
     en: "Delete %{name}?"
     vi: "Xoá %{name}?"
@@ -102,6 +102,9 @@ connection_dialog:
   selected:
     en: "Selected: %{kind}%{status}"
     vi: "Đã chọn: %{kind}%{status}"
+  choose_a_database:
+    en: Choose a database
+    vi: Chọn một cơ sở dữ liệu
   no_type:
     en: None (global settings)
     vi: Không (theo cài đặt chung)
@@ -240,6 +243,12 @@ connection_dialog:
   choose_a_database_file:
     en: Choose a database file
     vi: Chọn tệp cơ sở dữ liệu
+  new_database_file:
+    en: New file…
+    vi: Tệp mới…
+  create_a_new_database_file:
+    en: Name a new database file; it is created when you connect
+    vi: Đặt tên cho tệp cơ sở dữ liệu mới; tệp được tạo khi bạn kết nối
   open_read_only:
     en: Open read-only
     vi: Mở ở chế độ chỉ đọc
@@ -389,7 +398,43 @@ connection_dialog:
     vi: Mật khẩu proxy
   test:
     en: Test
-    vi: Thử
+    vi: Kiểm tra
+  tls_mode_default_prefer:
+    en: Default (required on a new remote host, else TLS if offered)
+    vi: Mặc định (bắt buộc với máy chủ từ xa mới, còn lại dùng TLS nếu có)
+  tls_mode_off:
+    en: "Off"
+    vi: "Tắt"
+  tls_mode_allow:
+    en: Allow (clear text first)
+    vi: Cho phép (ưu tiên không mã hoá)
+  tls_mode_prefer:
+    en: Prefer TLS
+    vi: Ưu tiên TLS
+  tls_mode_require:
+    en: Require TLS
+    vi: Bắt buộc TLS
+  tls_mode_verify_ca:
+    en: Verify the certificate
+    vi: Xác minh chứng chỉ
+  tls_mode_verify_full:
+    en: Verify the certificate and host name
+    vi: Xác minh chứng chỉ và tên máy chủ
+  tls_mode_mongo_default:
+    en: Default (off)
+    vi: Mặc định (tắt)
+  tls_mode_mssql_default:
+    en: Default (on, verified)
+    vi: Mặc định (bật, có xác minh)
+  tls_mode_mssql_login_only:
+    en: Off (login only)
+    vi: Tắt (chỉ khi đăng nhập)
+  tls_mode_on_verify:
+    en: On (verify certificate)
+    vi: Bật (xác minh chứng chỉ)
+  tls_mode_on_skip:
+    en: On (skip verification)
+    vi: Bật (bỏ qua xác minh)
   ssl_mode:
     en: SSL Mode
     vi: Chế độ SSL
@@ -438,6 +483,9 @@ connection_dialog:
   select_visible_databases:
     en: Select Visible Databases
     vi: Chọn cơ sở dữ liệu hiển thị
+  visible_databases:
+    en: Visible databases
+    vi: CSDL hiển thị
   save_the_connection_first_to_choose_visible_data:
     en: Save the connection first to choose visible databases
     vi: Hãy lưu kết nối trước để chọn cơ sở dữ liệu hiển thị

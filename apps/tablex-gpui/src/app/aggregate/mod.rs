@@ -151,6 +151,8 @@ pub(super) struct TabUi {
     running: HashMap<u64, RunningJob>,
     next_job: u64,
     pub(super) options_open: bool,
+    /// The painted width of the header, from which it decides what to show (`view::AggHeaderFit`).
+    pub(super) header_width: std::rc::Rc<std::cell::Cell<f32>>,
     pub(super) option_inputs: Option<OptionInputs>,
     /// Validation message of the Options popover.
     pub(super) options_error: Option<String>,
@@ -339,7 +341,8 @@ impl AppRoot {
             EditorState::new(window, cx)
                 .language("javascript")
                 .line_number(true)
-                .soft_wrap(false)
+                // A pipeline typed on one line wraps at the pane's edge instead of running past it.
+                .soft_wrap(true)
                 .default_value(text)
                 .completion(completion, window, cx)
         });

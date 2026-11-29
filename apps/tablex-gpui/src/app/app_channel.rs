@@ -4,9 +4,6 @@
 //! rule of the app (confirmations, production and read-only connection types, smart commit)
 //! applies. Nothing here runs a statement on its own.
 
-// Windows has no app channel: only the (unix) tests reach most of this when testing.
-#![cfg_attr(all(test, not(unix)), allow(dead_code))]
-
 use super::*;
 use engine_connect::app_channel::{BindError, Handler, Listener, Reply, Request};
 use std::path::Path;
@@ -33,8 +30,8 @@ impl ChannelUi {
 }
 
 impl AppRoot {
-    /// Starts listening on the socket in the app data dir. A second tablex leaves the first one's
-    /// socket alone (and says so in the Error Log); a platform without the channel says nothing.
+    /// Starts listening on the channel of the app data dir (a socket, on Windows a named pipe). A
+    /// second tablex leaves the first one's alone (and says so in the Error Log).
     #[cfg(not(test))]
     pub(super) fn start_app_channel(&mut self, cx: &mut Context<Self>) {
         let Some(path) = engine_connect::app_channel::socket_path() else {
@@ -42,13 +39,12 @@ impl AppRoot {
         };
         // The socket and token of older versions sat in the data folder: they moved into `channel/`.
         engine_connect::app_channel::remove_legacy_files();
-        match self.listen_on_app_channel(&path, cx) {
-            Ok(()) | Err(BindError::Unsupported) => {}
-            Err(error) => self.report_warning(
+        if let Err(error) = self.listen_on_app_channel(&path, cx) {
+            self.report_warning(
                 Area::App,
                 None,
                 format!("The channel for AI agents is off: {error}"),
-            ),
+            );
         }
     }
 
@@ -120,6 +116,8 @@ impl AppRoot {
     /// One request, on the UI thread. The reply says whether it was taken up: a table that is
     /// still loading in the sidebar, or a query that is running, is not waited for.
     pub(super) fn handle_channel_request(&mut self, request: Request, cx: &mut Context<Self>) -> Reply {
+        // Only a `show_query` with `run` that the app put in the editor instead says why.
+        let mut not_run = None;
         let result = match request {
             // The channel answers pings itself.
             Request::Ping { .. } => Ok(()),
@@ -136,16 +134,20 @@ impl AppRoot {
                 database,
                 schema,
                 object,
+                ..
             } => self.channel_open_object(&connection_id, database, schema, object, cx),
             Request::ShowQuery {
                 connection_id,
                 database,
                 text,
                 run,
-            } => self.channel_show_query(&connection_id, database, text, run, cx),
+                ..
+            } => self
+                .channel_show_query(&connection_id, database, text, run, cx)
+                .map(|why| not_run = why),
         };
         match result {
-            Ok(()) => Reply::ok(),
+            Ok(()) => Reply { not_run, ..Reply::ok() },
             Err(message) => Reply::error(message),
         }
     }
@@ -242,14 +244,35 @@ impl AppRoot {
         text: String,
         run: bool,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let saved = self.channel_connection(connection_id)?;
         let id = saved.id.to_string();
         let database = database.unwrap_or_default();
-        // DuckDB SQL reads and writes files and URLs, and this tab runs on the instance of the user's
-        // own connection, with file access on: a query from an MCP client is only put in the editor,
-        // whatever the client asked (the tool layer says the same; this is the second check).
-        let run = run && saved.kind != ConnectionKind::Duckdb;
+        // The tool layer's rules, applied again here: the channel is also reachable by a program
+        // that is not the MCP server, so the app does not rely on what the sender checked. A
+        // connection the user has not opened to agents is not touched at all.
+        let access = self.effective_for(&id).agent_access;
+        if access < engine_agent::AgentAccess::Read {
+            return Err(format!(
+                "agent access to `{}` is `{access}`: the user can allow it in tablex (Settings > AI, or the connection's Overrides)",
+                saved.name
+            ));
+        }
+        // With `run`, only one read goes through the Run button's path. DuckDB SQL reads and writes
+        // files and URLs, and this tab runs on the instance of the user's own connection, with file
+        // access on: a query from an MCP client is only put in the editor, whatever the client asked.
+        let mut not_run = if !run {
+            None
+        } else if saved.kind == ConnectionKind::Duckdb {
+            Some("DuckDB SQL can read and write files and the network".to_owned())
+        } else {
+            match engine_agent::ConnectionKind::from_driver_id(saved.kind.driver_id()) {
+                Some(kind) => engine_agent::ToolLayer::check_runs_as_read(kind, access, &text)
+                    .err()
+                    .map(|error| error.to_string()),
+                None => Some("this kind of connection is not run from an agent".to_owned()),
+            }
+        };
         let tab_id = match saved.kind {
             ConnectionKind::Mongodb => {
                 self.open_mongo_script_tab(&id, &database, "");
@@ -277,8 +300,25 @@ impl AppRoot {
         let Some(tab_id) = tab_id else {
             return Err("could not open a query tab for this connection".into());
         };
+        // A SQL run goes to the server read-only (`payload.read_only`), which refuses a write the
+        // checks missed (a stored function that writes): a driver that cannot do that does not run it.
+        let sql_run = !matches!(saved.kind, ConnectionKind::Mongodb | ConnectionKind::Redis);
+        // Fail closed: a driver whose capabilities are not known yet (nothing connected on a fresh
+        // launch) may ignore `payload.read_only`, so the query is only put in the editor.
+        if run && sql_run && not_run.is_none() && !self.driver_confirms_read_only(tab_id) {
+            not_run = Some(
+                "tablex has not confirmed that this connection's driver can run a query read-only (it is known once the connection is open)"
+                    .to_owned(),
+            );
+        }
+        let run = run && not_run.is_none();
         if let Some(tab) = self.workspace.tab_mut(tab_id) {
-            tab.sql = text;
+            tab.sql = text.clone();
+        }
+        if run && sql_run {
+            if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+                runtime.agent_read_only_text = Some(text);
+            }
         }
         self.notify_chrome(cx);
         self.bring_window_to_front(cx);
@@ -286,7 +326,7 @@ impl AppRoot {
             // The Run button's own path: the app's rules decide whether it asks first or refuses.
             self.run_tab_query_explicit(tab_id, cx);
         }
-        Ok(())
+        Ok(not_run)
     }
 
     /// The app and its window to the front (once the current update has finished: the window

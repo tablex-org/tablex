@@ -2,7 +2,7 @@
 //!
 //! Every searchable string is folded (lower-cased, one char in -> one char
 //! out) once when the segment is built, together with two cheap pre-filters:
-//! a word-start bitmask for word-prefix / initials matching and a character
+//! a word-start bitset for word-prefix / initials matching and a character
 //! bloom mask that lets the ranker reject most entries with one AND. Nothing
 //! here touches gpui, so the whole module is unit-testable and benchmarkable.
 
@@ -31,6 +31,7 @@ pub(super) enum Kind {
 
 impl Kind {
     /// Short badge shown at the right end of a row.
+    #[cfg(test)]
     pub(super) fn badge(self) -> &'static str {
         match self {
             Self::Tab => "Tab",
@@ -44,6 +45,23 @@ impl Kind {
             Self::View => "View",
             Self::Collection => "Collection",
             Self::Routine => "Routine",
+        }
+    }
+
+    /// `badge` in the interface language (what a row shows; `badge` is the stable name).
+    pub(super) fn badge_text(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Tab => t!("command_palette.badge_tab"),
+            Self::Action => t!("command_palette.badge_action"),
+            Self::Connection => t!("command_palette.badge_connection"),
+            Self::Script => t!("command_palette.badge_script"),
+            Self::Pipeline => t!("command_palette.badge_pipeline"),
+            Self::Database => t!("command_palette.badge_database"),
+            Self::Schema => t!("command_palette.badge_schema"),
+            Self::Table => t!("command_palette.badge_table"),
+            Self::View => t!("command_palette.badge_view"),
+            Self::Collection => t!("command_palette.badge_collection"),
+            Self::Routine => t!("command_palette.badge_routine"),
         }
     }
 
@@ -103,8 +121,10 @@ pub(super) enum Command {
 pub(super) struct Scope {
     /// Secondary row text ("connection · database.schema").
     pub(super) detail: Box<str>,
+    /// The action's shortcut, shown in a slot of its own at the right of the row (empty: none).
+    pub(super) shortcut: Box<str>,
     folded: Box<str>,
-    word_starts: u64,
+    word_starts: WordStarts,
     mask: u64,
     connection: Box<str>,
     database: Box<str>,
@@ -116,8 +136,8 @@ impl Scope {
         &self.folded
     }
 
-    pub(super) fn word_starts(&self) -> u64 {
-        self.word_starts
+    pub(super) fn word_starts(&self) -> &WordStarts {
+        &self.word_starts
     }
 }
 
@@ -129,7 +149,7 @@ pub(super) struct Entry {
     /// Empty when `title` is already its own folded form (the common case:
     /// lower-case ASCII identifiers), which halves the catalog's allocations.
     folded: Box<str>,
-    word_starts: u64,
+    word_starts: WordStarts,
     /// Characters of the folded title and of its scope's search text.
     mask: u64,
     /// `None` for SQL catalog entries, whose command is derived from
@@ -146,8 +166,8 @@ impl Entry {
         }
     }
 
-    pub(super) fn word_starts(&self) -> u64 {
-        self.word_starts
+    pub(super) fn word_starts(&self) -> &WordStarts {
+        &self.word_starts
     }
 
     pub(super) fn scope_ix(&self) -> usize {
@@ -182,6 +202,10 @@ impl Segment {
 
     pub(super) fn detail(&self, entry: &Entry) -> &str {
         &self.scope(entry).detail
+    }
+
+    pub(super) fn shortcut(&self, entry: &Entry) -> &str {
+        &self.scope(entry).shortcut
     }
 
     /// What activating `entry` does.
@@ -289,6 +313,7 @@ impl SegmentBuilder {
         let id = self.segment.scopes.len() as u32;
         self.segment.scopes.push(Scope {
             detail: detail.into(),
+            shortcut: Box::default(),
             folded: folded.text(&text).into(),
             word_starts: folded.word_starts,
             mask: folded.mask,
@@ -297,6 +322,11 @@ impl SegmentBuilder {
             schema: schema.into(),
         });
         id
+    }
+
+    /// The shortcut of the entries that use `scope` (an action's own scope).
+    pub(super) fn set_shortcut(&mut self, scope: u32, shortcut: &str) {
+        self.segment.scopes[scope as usize].shortcut = shortcut.into();
     }
 
     pub(super) fn push(
@@ -331,14 +361,77 @@ impl SegmentBuilder {
 pub(super) struct Folded {
     /// `None` when the text is already its own folded form (no allocation).
     text: Option<String>,
-    /// Bit `i` = a word starts at folded byte offset `i` (first 64 bytes).
-    pub(super) word_starts: u64,
+    pub(super) word_starts: WordStarts,
     pub(super) mask: u64,
+}
+
+/// Where the words of a folded text start: bit `i % 64` of word `i / 64` is set when a word starts
+/// at folded byte offset `i`. The first 64 bytes live inline; a longer text (a scope's keywords
+/// follow its long detail) keeps the rest in `tail`, which short texts never allocate.
+#[derive(Default)]
+pub(super) struct WordStarts {
+    head: u64,
+    #[allow(clippy::box_collection)] // one thin pointer in each of the 50k entries
+    tail: Option<Box<Vec<u64>>>,
+}
+
+impl WordStarts {
+    fn insert(&mut self, offset: usize) {
+        if offset < 64 {
+            self.head |= 1 << offset;
+            return;
+        }
+        let tail = self.tail.get_or_insert_with(Default::default);
+        let word = offset / 64 - 1;
+        if tail.len() <= word {
+            tail.resize(word + 1, 0);
+        }
+        tail[word] |= 1 << (offset % 64);
+    }
+
+    pub(super) fn contains(&self, offset: usize) -> bool {
+        let word = match offset / 64 {
+            0 => self.head,
+            n => self.tail.as_ref().and_then(|tail| tail.get(n - 1)).copied().unwrap_or(0),
+        };
+        word & (1 << (offset % 64)) != 0
+    }
+
+    /// How many words start (a popcount for a short text: this runs per entry per keystroke).
+    pub(super) fn count(&self) -> usize {
+        self.head.count_ones() as usize
+            + self.tail.as_ref().map_or(0, |tail| tail.iter().map(|word| word.count_ones() as usize).sum())
+    }
+
+    /// The offsets, ascending.
+    pub(super) fn offsets(&self) -> impl Iterator<Item = usize> + '_ {
+        self.words().flat_map(|(base, mut word)| {
+            std::iter::from_fn(move || {
+                (word != 0).then(|| {
+                    let offset = base + word.trailing_zeros() as usize;
+                    word &= word - 1;
+                    offset
+                })
+            })
+        })
+    }
+
+    fn words(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
+        std::iter::once(self.head)
+            .chain(self.tail.iter().flat_map(|tail| tail.iter().copied()))
+            .enumerate()
+            .map(|(n, word)| (n * 64, word))
+    }
+
+    #[cfg(test)]
+    pub(super) fn head(&self) -> u64 {
+        self.head
+    }
 }
 
 impl Folded {
     pub(super) fn new(text: &str) -> Self {
-        let mut word_starts = 0u64;
+        let mut word_starts = WordStarts::default();
         let mut mask = 0u64;
         let mut offset = 0usize;
         let mut changed = false;
@@ -348,8 +441,8 @@ impl Folded {
                 && previous.is_none_or(|prev| {
                     !prev.is_alphanumeric() || (prev.is_lowercase() && original.is_uppercase())
                 });
-            if starts_word && offset < 64 {
-                word_starts |= 1 << offset;
+            if starts_word {
+                word_starts.insert(offset);
             }
             let c = fold_char(original);
             changed |= c != original;
@@ -370,17 +463,32 @@ impl Folded {
     }
 }
 
-/// Lower-case a char without ever changing the char count (multi-char
-/// lowercase expansions keep the original), so folded char `i` is original
-/// char `i`.
+/// Lower-case a char and drop its diacritics ("Cài" -> "cai", "Đóng" -> "dong"), without ever
+/// changing the char count (multi-char lowercase expansions keep the original), so folded char
+/// `i` is original char `i`.
 pub(super) fn fold_char(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
     }
     let mut lower = c.to_lowercase();
-    match (lower.next(), lower.next()) {
+    let single = match (lower.next(), lower.next()) {
         (Some(single), None) => single,
-        _ => c,
+        _ => return c,
+    };
+    match single {
+        // Strokes and bars are not marks: NFD leaves these letters whole.
+        'đ' => return 'd',
+        'ø' => return 'o',
+        'ł' => return 'l',
+        'ħ' => return 'h',
+        _ => {}
+    }
+    // NFD splits a letter into its base and combining marks; the base alone is the folded char.
+    // (Decomposing one char is allocation-free: a table lookup.)
+    let mut parts = icu_normalizer::DecomposingNormalizer::new_nfd().normalize_iter(std::iter::once(single));
+    match parts.next() {
+        Some(base) if parts.all(|mark| ('\u{300}'..='\u{36f}').contains(&mark)) => base,
+        _ => single,
     }
 }
 
@@ -414,6 +522,7 @@ pub(super) fn actions_segment(
     connections: ConnectedOffers,
 ) -> Segment {
     let mut builder = SegmentBuilder::new();
+    let english = crate::i18n::code() == "en";
     for action in StaticAction::ALL {
         // The assistant's editor actions are listed where the active tab offers them.
         let offered = match action {
@@ -433,21 +542,67 @@ pub(super) fn actions_segment(
         if !offered {
             continue;
         }
-        let scope = builder.scope(&action.detail(shortcuts), action.keywords(), "", "", "");
+        // Outside English the English title stays searchable too (built here, once per open, not per keystroke).
+        let keywords = if english {
+            std::borrow::Cow::Borrowed(action.keywords())
+        } else {
+            format!("{} {}", action.title_in("en"), action.keywords()).into()
+        };
+        let scope = builder.scope(&action.detail(), &keywords, "", "", "");
+        if let Some(hint) = action.hint(shortcuts) {
+            builder.set_shortcut(scope, &hint);
+        }
         builder.push(
             Kind::Action,
             action.icon(),
             scope,
-            action.title(),
+            &action.title(),
             Some(Command::Run(action)),
         );
     }
     builder.finish()
 }
 
+/// A section heading (`Kind::section` or "Recent") in the interface language.
+pub(super) fn section_text(title: &str) -> std::borrow::Cow<'_, str> {
+    match title {
+        "Recent" => t!("command_palette.section_recent"),
+        "Open Tabs" => t!("command_palette.section_tabs"),
+        "Actions" => t!("command_palette.section_actions"),
+        "Connections" => t!("command_palette.section_connections"),
+        "Saved Scripts" => t!("command_palette.section_scripts"),
+        "Saved Pipelines" => t!("command_palette.section_pipelines"),
+        "Databases" => t!("command_palette.section_databases"),
+        "Schemas" => t!("command_palette.section_schemas"),
+        "Tables" => t!("command_palette.section_tables"),
+        "Views" => t!("command_palette.section_views"),
+        "Collections" => t!("command_palette.section_collections"),
+        "Routines" => t!("command_palette.section_routines"),
+        other => std::borrow::Cow::Borrowed(other),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_headings_and_badges_follow_the_interface_language() {
+        for kind in [Kind::Tab, Kind::Action, Kind::Connection, Kind::Script, Kind::Pipeline, Kind::Database, Kind::Schema, Kind::Table, Kind::View, Kind::Collection, Kind::Routine] {
+            assert_eq!(kind.badge_text(), kind.badge(), "English reads as the stable name");
+            assert_eq!(section_text(kind.section()), kind.section());
+        }
+        assert_eq!(section_text("Recent"), "Recent");
+        crate::i18n::set(crate::i18n::Locale::Vi);
+        let (actions, action, recent) = (section_text("Actions").into_owned(), Kind::Action.badge_text().into_owned(), section_text("Recent").into_owned());
+        let placeholder = t!("command_palette.search_placeholder").into_owned();
+        let goto = t!("command_palette.goto_placeholder").into_owned();
+        crate::i18n::set(crate::i18n::Locale::En);
+        assert_eq!((actions.as_str(), action.as_str(), recent.as_str()), ("Thao tác", "Thao tác", "Gần đây"));
+        assert!(placeholder != "Search tabs, tables, connections, actions…" && goto != "Go to table, view, function, collection…");
+        // A heading no build knows keeps its text.
+        assert_eq!(section_text("Something else"), "Something else");
+    }
 
     #[test]
     fn folded_text_keeps_char_count_and_marks_word_starts() {
@@ -457,7 +612,39 @@ mod tests {
         assert_eq!(folded.text(original), "useraccounts_v2 İx");
         // u(0) A(4) v(13)? "userAccounts_v2" -> offsets 0, 4, 13
         let expected = (1u64 << 0) | (1 << 4) | (1 << 13) | (1 << 16);
-        assert_eq!(folded.word_starts, expected);
+        assert_eq!(folded.word_starts.head(), expected);
+    }
+
+    #[test]
+    fn folding_drops_diacritics_one_char_for_one_char() {
+        for (original, folded) in [
+            ("Cài đặt", "cai dat"),
+            ("Đóng", "dong"),
+            ("ĐÓNG TẤT CẢ", "dong tat ca"),
+            ("Mở tệp dữ liệu", "mo tep du lieu"),
+            ("Café Müller", "cafe muller"),
+            ("Łódź Øresund", "lodz oresund"),
+            ("İx", "İx"),
+            ("日本語", "日本語"),
+            ("naïve ß", "naive ß"),
+        ] {
+            let result = Folded::new(original);
+            assert_eq!(result.text(original), folded);
+            assert_eq!(result.text(original).chars().count(), original.chars().count(), "{original}");
+        }
+    }
+
+    #[test]
+    fn word_starts_past_the_first_64_bytes_are_kept() {
+        let text = format!("{} keyword erd", "x".repeat(70));
+        let starts = Folded::new(&text).word_starts;
+        let at = |needle: &str| text.find(needle).unwrap();
+        assert!(starts.contains(0) && starts.contains(at("keyword")) && starts.contains(at("erd")));
+        assert!(!starts.contains(at("eyword")) && !starts.contains(1));
+        assert_eq!(starts.count(), 3);
+        assert_eq!(starts.offsets().collect::<Vec<_>>(), [0, at("keyword"), at("erd")]);
+        // A short text allocates no tail.
+        assert!(Folded::new("short title").word_starts.tail.is_none());
     }
 
     #[test]

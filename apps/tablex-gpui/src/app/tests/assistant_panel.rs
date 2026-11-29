@@ -3426,6 +3426,11 @@ mod assistant_panel_tests {
             .is_some_and(|reason| !reason.is_empty()));
         assert_eq!(armed.session.run_count(), 0);
         arm_card(visual);
+        // On a production connection "Run anyway" also needs the connection's name typed.
+        assert!(question.needs_name() && shown(visual, "assistant-approval-name"));
+        click(visual, "assistant-approval-run-anyway".into());
+        assert_eq!(armed.session.run_count(), 0, "no name typed: nothing ran");
+        type_card_name(visual, &question.connection);
         click(visual, "assistant-approval-run-anyway".into());
         wait_chat(visual, "the end of the run", |visual| {
             !is_running(&app, visual)
@@ -3435,6 +3440,84 @@ mod assistant_panel_tests {
             vec![("DELETE FROM orders".to_owned(), true)],
             "once"
         );
+    }
+
+    /// Puts `text` in the card's name field, replacing what it holds.
+    fn type_card_name(visual: &mut gpui::VisualTestContext, text: &str) {
+        click(visual, "assistant-approval-name".into());
+        visual.simulate_keystrokes("secondary-a backspace");
+        visual.simulate_input(text);
+        settle(visual);
+    }
+
+    #[gpui::test]
+    fn run_anyway_on_production_stays_off_until_the_exact_connection_name_is_typed(
+        cx: &mut TestAppContext,
+    ) {
+        cx.dispatcher.allow_parking();
+        let (app, visual) = assistant_app(cx);
+        let armed = arm(
+            &app,
+            visual,
+            vec![write_call_with("DROP TABLE orders", true), say("Dropped.")],
+            Some("read_write"),
+            true,
+        );
+        armed.production.store(true, std::sync::atomic::Ordering::SeqCst);
+        app.update(visual, |this, cx| {
+            let profile = ConnectionProfile {
+                type_id: crate::settings::connection::PRODUCTION.into(),
+                ..read_profile("read_write")
+            };
+            this.connection_policy.set_profile(WAREHOUSE, profile);
+            this.assistant_sync(cx);
+        });
+        open_dock(&app, visual);
+        visual.simulate_input("drop it");
+        visual.simulate_keystrokes("enter");
+        wait_chat(visual, "the card", |visual| shown(visual, "assistant-approval"));
+        let name = question_of(&app, visual).connection.to_string();
+        assert!(shown(visual, "assistant-approval-name"), "the card asks for the name");
+        arm_card(visual);
+        // The delay is over and the statement is on screen, but no name is typed.
+        click(visual, "assistant-approval-run-anyway".into());
+        assert_eq!(armed.session.run_count(), 0);
+        for wrong in [name.to_uppercase(), format!("{name}x"), name[..name.len() - 1].to_owned()] {
+            type_card_name(visual, &wrong);
+            click(visual, "assistant-approval-run-anyway".into());
+            assert_eq!(armed.session.run_count(), 0, "{wrong:?} is not the name");
+            assert!(is_asking(&app, visual), "the card still waits");
+        }
+        type_card_name(visual, &name);
+        click(visual, "assistant-approval-run-anyway".into());
+        wait_chat(visual, "the end of the run", |visual| !is_running(&app, visual));
+        assert_eq!(*armed.session.runs.lock().unwrap(), vec![("DROP TABLE orders".to_owned(), true)]);
+    }
+
+    #[gpui::test]
+    fn a_plain_write_on_production_has_no_name_field(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (app, visual) = assistant_app(cx);
+        let armed = arm(&app, visual, vec![write_call(UPDATE), say("Done.")], Some("read_write"), true);
+        armed.production.store(true, std::sync::atomic::Ordering::SeqCst);
+        app.update(visual, |this, cx| {
+            let profile = ConnectionProfile {
+                type_id: crate::settings::connection::PRODUCTION.into(),
+                ..read_profile("read_write")
+            };
+            this.connection_policy.set_profile(WAREHOUSE, profile);
+            this.assistant_sync(cx);
+        });
+        open_dock(&app, visual);
+        visual.simulate_input("fix it");
+        visual.simulate_keystrokes("enter");
+        wait_chat(visual, "the card", |visual| shown(visual, "assistant-approval"));
+        assert!(!shown(visual, "assistant-approval-name"));
+        assert!(shown(visual, "assistant-approval-run"));
+        arm_card(visual);
+        click(visual, "assistant-approval-run".into());
+        wait_chat(visual, "the end of the run", |visual| !is_running(&app, visual));
+        assert_eq!(armed.session.run_count(), 1);
     }
 
     #[gpui::test]
@@ -3495,10 +3578,13 @@ mod assistant_panel_tests {
     #[gpui::test]
     fn the_write_chooser_scenario_offers_the_fourth_level(cx: &mut TestAppContext) {
         cx.dispatcher.allow_parking();
-        let (_app, visual) = scenario_app(cx, "assistant-access-write");
+        let (app, visual) = scenario_app(cx, "assistant-access-write");
         assert!(shown(visual, "assistant-disclosure"));
         assert!(shown(visual, "assistant-grant-read_write"));
         assert!(shown(visual, "assistant-write-text"));
+        // Not the first-use card of the off scenario: the connection already reads and writes, and "Change" opened this.
+        let chat = chat_of(&app, visual);
+        assert_eq!(chat.read_with(visual, |chat, _| chat.status().access), AgentAccess::ReadWrite);
     }
 
     // ---- the correction round: what the user is shown, and when a click counts --------------------
@@ -7584,5 +7670,111 @@ mod assistant_panel_tests {
             .read_with(visual, |this, _| this.ai_conversations_place())
             .contains(&broken.display().to_string()));
         assert_eq!(std::fs::read(&broken).unwrap(), vec![0xA5u8; 4096], "the file is left as it is");
+    }
+
+    #[gpui::test]
+    fn the_new_chat_button_keeps_its_label_while_a_statement_waits(cx: &mut TestAppContext) {
+        let (app, visual, _armed) = ask_for_a_write(cx, vec![write_call(UPDATE), say("Done.")]);
+        assert!(shown(visual, "assistant-header-waiting"));
+        let header = visual.debug_bounds("assistant-header").unwrap();
+        let parts: Vec<_> = ["assistant-header-waiting", "assistant-new-chat", "assistant-history", "assistant-close"]
+            .iter()
+            .map(|id| (*id, visual.debug_bounds(id).unwrap_or_else(|| panic!("{id} is drawn"))))
+            .collect();
+        let new_chat = parts[1].1;
+        assert!(new_chat.size.width > gpui::px(60.0), "the label is there, not a bare +: {new_chat:?}");
+        for (id, bounds) in &parts {
+            assert!(bounds.left() >= header.left() && bounds.right() <= header.right(), "{id} {bounds:?} leaves {header:?}");
+        }
+        for pair in parts.windows(2) {
+            assert!(pair[0].1.right() <= pair[1].1.left(), "{} overlaps {}", pair[0].0, pair[1].0);
+        }
+        // The same button, as wide as when nothing waits.
+        click(visual, "assistant-approval-decline".into());
+        wait_chat(visual, "the end of the run", |visual| !is_running(&app, visual));
+        assert!(!shown(visual, "assistant-header-waiting"));
+        let idle = visual.debug_bounds("assistant-new-chat").unwrap();
+        assert_eq!(idle.size.width, new_chat.size.width, "New chat looks the same in every state");
+    }
+
+    #[gpui::test]
+    fn a_failed_access_change_is_shown_whole_above_the_choices(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (app, visual) = scenario_app(cx, "assistant-access-write");
+        let message = "Could not change the agent access: the connection is no longer saved, so nothing \
+                       was written and the level stays as it was. Save the connection again, then retry.";
+        app.update(visual, |this, cx| {
+            this.assistant.access_error = Some(message.to_owned());
+            this.assistant_sync(cx);
+            cx.notify();
+        });
+        settle(visual);
+        let error = visual.debug_bounds("assistant-access-error").expect("the error is drawn");
+        let card = visual.debug_bounds("assistant-disclosure").unwrap();
+        let choices = visual.debug_bounds("assistant-grant-read").unwrap();
+        assert!(error.size.height >= gpui::px(30.0), "the message wraps onto several lines: {error:?}");
+        assert!(error.bottom() <= choices.top(), "the choices do not cover it: {error:?} vs {choices:?}");
+        assert!(error.top() >= card.top() && error.bottom() <= card.bottom(), "inside the card");
+    }
+
+    #[gpui::test]
+    fn the_access_card_in_a_short_window_scrolls_its_text_above_the_choices_with_a_visible_scrollbar(
+        cx: &mut TestAppContext,
+    ) {
+        cx.dispatcher.allow_parking();
+        for scenario in ["assistant-access-off", "assistant-access-write"] {
+            let (_app, visual) = scenario_app(cx, scenario);
+            visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+            settle(visual);
+            let card = visual.debug_bounds("assistant-disclosure").expect("the card");
+            let text = visual.debug_bounds("assistant-disclosure-scroll").expect("its text area");
+            let bar = visual.debug_bounds("assistant-disclosure-scrollbar").expect("the scrollbar of the text, drawn at rest");
+            let choice = visual.debug_bounds("assistant-grant-read").expect("the choices");
+            assert!(text.bottom() <= choice.top(), "{scenario}: the text {text:?} runs under the choices {choice:?}");
+            assert!(text.top() >= card.top() && choice.bottom() <= card.bottom(), "{scenario}: inside the card");
+            assert!(bar.bottom() <= text.bottom() + gpui::px(1.0) && bar.top() >= text.top() - gpui::px(1.0), "{scenario}: the scrollbar is on the text: {bar:?} {text:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_history_menu_opens_under_its_button_with_its_right_edge_on_the_buttons(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (_app, visual) = scenario_app(cx, "assistant-history");
+        // The scenario opens the menu with a real click on the button once its rows are read.
+        if !shown(visual, "assistant-history-row-0") {
+            open_history_menu(visual);
+        }
+        let button = visual.debug_bounds("assistant-history").expect("the button");
+        let row = visual.debug_bounds("assistant-history-row-0").expect("the first conversation");
+        // (That the menu is narrower than a narrow dock is `history_menu_width`'s test: the scenario's menu is built
+        // while the window is still settling to its size.)
+        assert!(row.top() >= button.bottom() - gpui::px(1.0), "the menu is not under its button {button:?}: {row:?}");
+        assert!(row.right() <= button.right() + gpui::px(1.0), "its right edge is the button's {button:?}: {row:?}");
+    }
+
+    #[gpui::test]
+    fn the_panel_renders_in_vietnamese_and_a_language_switch_reaches_an_open_panel(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (app, visual) = scenario_app(cx, "assistant");
+        crate::i18n::set(crate::i18n::Locale::Vi);
+        // What the Appearance > Language setting does to the open window.
+        visual.update(|window, cx| app.update(cx, |this, cx| this.settings_language_changed(window, cx)));
+        settle(visual);
+        for selector in ["assistant-header", "assistant-new-chat", "assistant-history", "assistant-close"] {
+            assert!(visual.debug_bounds(selector).is_some(), "{selector} is rendered");
+        }
+        for selector in ["assistant-status", "assistant-access", "assistant-composer", "assistant-send"] {
+            let bounds = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is rendered"));
+            assert!(bounds.right() <= gpui::px(1300.0) && bounds.bottom() <= gpui::px(900.0), "{selector} {bounds:?}");
+        }
+        // The labels the panel builds are words of the Vietnamese interface.
+        assert_eq!(t!("assistant.new_chat"), "Chat mới");
+        assert_eq!(t!("assistant.send"), "Gửi");
+        assert_eq!(t!("assistant.title"), "Trợ lý");
+        assert_eq!(super::assistant::panel::access_sentence(AgentAccess::Read), "Đọc: schema và kết quả truy vấn");
+        crate::i18n::set(crate::i18n::Locale::En);
+        visual.update(|window, cx| app.update(cx, |this, cx| this.settings_language_changed(window, cx)));
+        settle(visual);
+        assert_eq!(t!("assistant.send"), "Send");
     }
 }

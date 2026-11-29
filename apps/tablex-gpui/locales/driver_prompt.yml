@@ -47,10 +47,10 @@ driver_prompt:
     vi: Đang kết nối
   open_manager:
     en: Open Driver Manager
-    vi: Mở Driver Manager
+    vi: Mở Quản lý driver
   cancel:
     en: Cancel
-    vi: Hủy
+    vi: Huỷ
   retry:
     en: Retry
     vi: Thử lại
@@ -62,7 +62,16 @@ driver_prompt:
     vi: Tải về
   error_stale:
     en: The driver catalog changed. Open the Driver Manager and check for updates, then try again
-    vi: Danh sách driver đã thay đổi. Mở Driver Manager, kiểm tra cập nhật rồi thử lại
+    vi: Danh sách driver đã thay đổi. Mở Quản lý driver, kiểm tra cập nhật rồi thử lại
   error_gone:
     en: The catalog no longer offers this driver for this system
     vi: Danh sách driver không còn cung cấp driver này cho hệ thống này
+  step_verified:
+    en: "Signature verified"
+    vi: "Đã xác minh chữ ký"
+  step_loaded:
+    en: "Driver loaded"
+    vi: "Đã nạp driver"
+  step_connected:
+    en: "Connected"
+    vi: "Đã kết nối"

@@ -32,7 +32,7 @@ welcome:
     vi: Chưa cài driver cơ sở dữ liệu nào
   no_drivers_body:
     en: Install the drivers for the databases you use from Driver Manager, then connect.
-    vi: Cài driver cho các cơ sở dữ liệu bạn dùng trong Driver Manager, rồi kết nối.
+    vi: Cài driver cho các cơ sở dữ liệu bạn dùng trong Quản lý driver, rồi kết nối.
   install_drivers:
     en: Install Drivers
     vi: Cài driver

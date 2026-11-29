@@ -21,6 +21,43 @@ use gpui::{Context, Entity, Window};
 
 use super::*;
 use engine::ProcessEngine;
+
+/// The text of a word of the engine tables (column titles, the action labels and questions, kept in English in their statics)
+/// in the interface language.
+pub(super) fn pl(english: &str) -> std::borrow::Cow<'static, str> {
+    match english {
+        "User" => t!("process_list.col_user"),
+        "Database" => t!("process_list.col_database"),
+        "State" => t!("process_list.col_state"),
+        "Duration" => t!("process_list.col_duration"),
+        "Query" => t!("process_list.col_query"),
+        "Application" => t!("process_list.col_application"),
+        "Client" => t!("process_list.col_client"),
+        "Wait" => t!("process_list.col_wait"),
+        "Backend start" => t!("process_list.col_backend_start"),
+        "Transaction start" => t!("process_list.col_transaction_start"),
+        "Query start" => t!("process_list.col_query_start"),
+        "Command" => t!("process_list.col_command"),
+        "Time" => t!("process_list.col_time"),
+        "Host" => t!("process_list.col_host"),
+        "Query ID" => t!("process_list.col_query_id"),
+        "Elapsed" => t!("process_list.col_elapsed"),
+        "Address" => t!("process_list.col_address"),
+        "Read rows" => t!("process_list.col_read_rows"),
+        "Memory" => t!("process_list.col_memory"),
+        "Session" => t!("process_list.col_session"),
+        "Login" => t!("process_list.col_login"),
+        "Status" => t!("process_list.col_status"),
+        "Program" => t!("process_list.col_program"),
+        "Cancel Query" => t!("process_list.cancel_query"),
+        "Kill Session" => t!("process_list.kill_session"),
+        "Cancel this query?" => t!("process_list.q_cancel_query"),
+        "Kill this session?" => t!("process_list.q_kill_session"),
+        "Kill this connection?" => t!("process_list.q_kill_connection"),
+        "Kill this session? Its open transaction is rolled back." => t!("process_list.q_kill_session_rollback"),
+        other => other.to_owned().into(),
+    }
+}
 #[cfg(test)]
 pub(in crate::app) use session::{InjectedSession, ProcessSession};
 use session::SessionSource;
@@ -73,7 +110,7 @@ impl AppRoot {
         let effective = self.effective_for(connection);
         let production = effective.connection_type.as_ref().is_some_and(|ty| ty.is_production());
         ActionGate {
-            read_only: self.read_only_connection_message(connection, "Cancelling queries and killing sessions are"),
+            read_only: self.read_only_connection_message(connection, tstatic!("process_list.cancelling_queries_and_killing")),
             needs_ack: effective.confirm_execute || production,
             subject: self.connection_subject(connection, &effective),
         }
@@ -118,7 +155,7 @@ impl AppRoot {
         if let Some(make) = &self.process_list_injected {
             return Ok(SessionSource::Injected(std::sync::Arc::clone(make)));
         }
-        let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).cloned().ok_or("This connection no longer exists.")?;
+        let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).cloned().ok_or(t!("process_list.this_connection_no_longer_exists"))?;
         self.secondary_session_spec(&saved, connection).map(|spec| SessionSource::Driver(Box::new(spec)))
     }
 
@@ -126,18 +163,18 @@ impl AppRoot {
     pub(in crate::app) fn open_process_list(&mut self, connection: &str, window: &mut Window, cx: &mut Context<Self>) {
         let engine = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| ProcessEngine::of(saved.kind));
         let engine = match engine {
-            None => return self.process_list_notice("This connection no longer exists.", cx),
-            Some(None) => return self.process_list_notice("Process List covers PostgreSQL, MySQL, MariaDB and ClickHouse.", cx),
+            None => return self.process_list_notice(tstatic!("process_list.this_connection_no_longer_exists"), cx),
+            Some(None) => return self.process_list_notice(tstatic!("process_list.process_list_covers_postgresql_mysql"), cx),
             Some(Some(engine)) => engine,
         };
         if !self.process_list_connected(connection) {
-            return self.process_list_notice("Open the connection first: its sessions are read from the server.", cx);
+            return self.process_list_notice(tstatic!("process_list.open_the_connection_first_its"), cx);
         }
         let existing = self.workspace.tabs().iter().find(|tab| tab.kind == TabKind::ProcessList && tab.connection_id == connection).map(|tab| tab.id);
         if let Some(tab_id) = existing {
             return self.activate_tab_ui(tab_id, cx);
         }
-        let tab_id = self.workspace.open_process_list_tab(connection, "Process List");
+        let tab_id = self.workspace.open_process_list_tab(connection, tstatic!("process_list.process_list"));
         let root = cx.entity().downgrade();
         let connection_id = connection.to_owned();
         let view = cx.new(|cx| ProcessListView::new(root, tab_id, connection_id.clone(), engine, window, cx));
@@ -183,7 +220,7 @@ impl AppRoot {
     pub(in crate::app) fn open_process_list_from_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.accounts_connection_from_context() {
             Some(connection) => self.open_process_list(&connection, window, cx),
-            None => self.process_list_notice("Select a connection in the navigator first.", cx),
+            None => self.process_list_notice(tstatic!("process_list.select_a_connection_in_the_navigator"), cx),
         }
     }
 }

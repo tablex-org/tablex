@@ -27,18 +27,24 @@ pub(super) fn report_and_exit(error: &dyn std::fmt::Display) -> ! {
         // Best effort: a log that cannot be written must not hide the message.
         let _ = LogStore::new(dir).append(&entry.to_line());
     }
-    show_native_box(&message);
+    show_native_box(&message, true);
     std::process::exit(1)
 }
 
+/// A plain notice (no failure) in a native box, for the launch that finds tablex already running.
+pub(crate) fn show_native_notice(message: &str) {
+    show_native_box(message, false);
+}
+
 #[cfg(target_os = "windows")]
-fn show_native_box(message: &str) {
+fn show_native_box(message: &str, error: bool) {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "user32")]
     extern "system" {
         fn MessageBoxW(window: isize, text: *const u16, caption: *const u16, kind: u32) -> i32;
     }
     const MB_OK_ICONERROR: u32 = 0x10;
+    const MB_OK_ICONINFORMATION: u32 = 0x40;
     let wide = |text: &str| -> Vec<u16> {
         std::ffi::OsStr::new(text)
             .encode_wide()
@@ -47,17 +53,24 @@ fn show_native_box(message: &str) {
     };
     let (text, caption) = (wide(message), wide("tablex"));
     // SAFETY: both buffers are NUL-terminated and outlive the call; no owner window.
-    unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), MB_OK_ICONERROR) };
+    unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), if error { MB_OK_ICONERROR } else { MB_OK_ICONINFORMATION }) };
 }
 
 /// zenity (GNOME) or kdialog (KDE) when installed; the message is on stderr either way.
 #[cfg(target_os = "linux")]
-fn show_native_box(message: &str) {
+fn show_native_box(message: &str, error: bool) {
     use std::process::{Command, Stdio};
-    let boxes: [(&str, &[&str]); 2] = [
-        ("zenity", &["--error", "--no-markup", "--title", "tablex", "--text"]),
-        ("kdialog", &["--error"]),
-    ];
+    let boxes: [(&str, &[&str]); 2] = if error {
+        [
+            ("zenity", &["--error", "--no-markup", "--title", "tablex", "--text"]),
+            ("kdialog", &["--error"]),
+        ]
+    } else {
+        [
+            ("zenity", &["--info", "--no-markup", "--title", "tablex", "--text"]),
+            ("kdialog", &["--msgbox"]),
+        ]
+    };
     for (program, args) in boxes {
         let shown = Command::new(program)
             .args(args)
@@ -73,9 +86,28 @@ fn show_native_box(message: &str) {
     }
 }
 
-// macOS always has Metal: stderr and the log are enough.
+/// macOS always has Metal, so a failed window needs no box (stderr and the log are enough); the
+/// "already running" notice does, and `osascript` is always there.
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-fn show_native_box(_message: &str) {}
+fn show_native_box(message: &str, error: bool) {
+    if error {
+        return;
+    }
+    // The text goes in as an argument of the script, never inside its source.
+    let _ = std::process::Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "display alert \"tablex\" message (item 1 of argv)",
+            "-e",
+            "end run",
+            message,
+        ])
+        .stdin(std::process::Stdio::null())
+        .status();
+}
+
 
 #[cfg(test)]
 mod tests {

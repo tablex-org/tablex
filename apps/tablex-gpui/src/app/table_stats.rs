@@ -40,6 +40,12 @@ pub(super) struct TableStats {
 impl TableStats {
     fn new(rows: Option<u64>, bytes: Option<u64>, comment: Option<String>) -> Self {
         let comment = comment.map(|comment| comment.trim().chars().take(COMMENT_LIMIT).collect::<String>()).filter(|comment| !comment.is_empty());
+        let (label, short_label) = Self::labels(rows, bytes);
+        Self { rows, bytes, comment, label, short_label }
+    }
+
+    /// The label and the short label of `rows` and `bytes`, in the language of the app now.
+    fn labels(rows: Option<u64>, bytes: Option<u64>) -> (Option<SharedString>, Option<SharedString>) {
         let label = match (rows, bytes) {
             (None, None) => None,
             (rows, bytes) => Some(
@@ -47,10 +53,11 @@ impl TableStats {
             ),
         };
         let short_label = rows.zip(bytes).map(|(rows, _)| SharedString::from(format_rows(rows)));
-        Self { rows, bytes, comment, label, short_label }
+        (label, short_label)
     }
 
     /// Nothing worth a tooltip.
+    #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
         self.rows.is_none() && self.bytes.is_none() && self.comment.is_none()
     }
@@ -83,7 +90,9 @@ pub(super) struct StatsLabel {
 
 impl StatsLabel {
     pub(super) fn new(stats: &TableStats) -> Option<Self> {
-        Some(Self { label: stats.label.clone()?, short: stats.short_label.clone() })
+        // Made again from the numbers: a label kept from before a change of language would stay in the old one.
+        let (label, short) = TableStats::labels(stats.rows, stats.bytes);
+        Some(Self { label: label?, short })
     }
 }
 
@@ -170,7 +179,7 @@ const COMMENT_LIMIT: usize = 400;
 /// `950 rows`, `12K rows`, `1.2M rows`.
 pub(super) fn format_rows(rows: u64) -> String {
     if rows == 1 {
-        return "1 row".to_owned();
+        return t!("grid.rows_one").into_owned();
     }
     const UNITS: [&str; 4] = ["", "K", "M", "B"];
     let (mut value, mut unit) = (rows as f64, 0);
@@ -188,7 +197,7 @@ pub(super) fn format_rows(rows: u64) -> String {
         text = "1".to_owned();
         unit += 1;
     }
-    format!("{}{} rows", text.strip_suffix(".0").unwrap_or(&text), UNITS[unit])
+    t!("grid.rows_other", count = format!("{}{}", text.strip_suffix(".0").unwrap_or(&text), UNITS[unit])).into_owned()
 }
 
 /// `512 B`, `45 MB`, `1.2 GB` (binary units).

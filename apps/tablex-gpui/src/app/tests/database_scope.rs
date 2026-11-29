@@ -154,7 +154,7 @@ fn scope_only(inputs: &ConnectionDialogInputs, visual: &mut gpui::VisualTestCont
 /// A click on the "Show only the connection's database" checkbox (the box is the first thing of its row).
 fn scope_click_checkbox(visual: &mut gpui::VisualTestContext) {
     let row = visual.debug_bounds("connection-config-only-database").expect("the checkbox row is rendered");
-    visual.simulate_click(gpui::point(row.origin.x + gpui::px(110.0 + 12.0 + 8.0), row.origin.y + gpui::px(10.0)), Default::default());
+    visual.simulate_click(gpui::point(row.origin.x + gpui::px(crate::connection_dialog::LABEL_WIDTH + 12.0 + 8.0), row.origin.y + gpui::px(10.0)), Default::default());
     settle(visual);
 }
 

@@ -65,11 +65,11 @@ pub(super) enum Action {
 impl Action {
     pub(super) const ALL: [Self; 3] = [Self::Append, Self::Create, Self::Leave];
 
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Append => "Append to the table",
-            Self::Create => "Create the table",
-            Self::Leave => "Leave out",
+            Self::Append => t!("data_transfer.append_to_the_table"),
+            Self::Create => t!("data_transfer.create_the_table"),
+            Self::Leave => t!("data_transfer.leave_out"),
         }
     }
 }
@@ -194,21 +194,21 @@ impl Job {
             Action::Append => {
                 let (Some(target), Some(columns)) = (self.target.ready(), self.columns.ready()) else { return notes };
                 if !self.assignments.iter().any(Option::is_some) {
-                    notes.push("No column of the source goes to a column of the table".to_owned());
+                    notes.push(t!("data_transfer.no_column_of_the_source_goes_to_a").into_owned());
                 }
                 for (index, target) in target.columns.iter().enumerate() {
                     if !self.assignments.contains(&Some(index)) && !target.nullable && !target.filled_by_server {
-                        notes.push(format!("\"{}\" does not accept NULL and has no default, and no column goes to it: every row will be refused", target.name));
+                        notes.push(t!("data_transfer.does_not_accept_null_and_has_no", p1 = target.name).into_owned());
                     }
                 }
                 for (source, assignment) in self.assignments.iter().enumerate() {
                     let Some(target) = assignment.and_then(|index| target.columns.get(index)) else { continue };
                     if target.generated {
-                        notes.push(format!("\"{}\" is a generated column: the server computes it and refuses a value", target.name));
+                        notes.push(t!("data_transfer.is_a_generated_column_the_server", p1 = target.name).into_owned());
                     }
                     if let (Some(column), false) = (columns.get(source), target.nullable) {
                         if column.nullable && !target.filled_by_server {
-                            notes.push(format!("\"{}\" can hold NULL but \"{}\" does not accept it: those rows are refused", column.name, target.name));
+                            notes.push(t!("data_transfer.can_hold_null_but_does_not_accept_it", p1 = column.name, p2 = target.name).into_owned());
                         }
                     }
                 }

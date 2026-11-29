@@ -599,13 +599,13 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
             dialog
-                .title("Close this script?")
+                .title(t!("app_dialogs.close_this_script"))
                 .child(
                     div()
                         .debug_selector(|| "unsaved-script-body".into())
-                        .child("The script was not saved. Closing the tab discards it."),
+                        .child(t!("app_dialogs.the_script_was_not_saved_closing_the")),
                 )
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Close"))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("app_dialogs.close")))
                 .confirm()
                 .on_ok(move |_, window, cx| {
                     let _ = root.update(cx, |this, cx| {
@@ -652,7 +652,7 @@ impl AppRoot {
                 self.report_error(
                     Area::App,
                     None,
-                    format!("Could not save the settings: {error}"),
+                    t!("app_dialogs.could_not_save_the_settings", error = error).into_owned(),
                 );
                 return;
             }
@@ -677,7 +677,7 @@ impl AppRoot {
 
     /// A save failed: logged and shown.
     fn settings_save_failed(&mut self, error: &std::io::Error, cx: &mut Context<Self>) {
-        let message = format!("Could not save the settings: {error}");
+        let message = t!("app_dialogs.could_not_save_the_settings", error = error).into_owned();
         self.report_error(Area::App, None, message.clone());
         self.sidebar.notice = Some(message);
         cx.notify();

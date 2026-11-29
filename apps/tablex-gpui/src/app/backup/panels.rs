@@ -19,8 +19,8 @@ const ROW_HEIGHT: f32 = 24.0;
 const LOG_ROW_HEIGHT: f32 = 18.0;
 
 /// A labelled field of the option panels.
-fn field(label: &'static str, width: f32, control: impl IntoElement) -> Div {
-    div().flex().flex_col().gap(px(3.0)).w(px(width)).child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(label)).child(control)
+fn field(label: impl Into<gpui::SharedString>, width: f32, control: impl IntoElement) -> Div {
+    div().flex().flex_col().gap(px(3.0)).w(px(width)).child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(label.into())).child(control)
 }
 
 fn note(selector: &'static str, text: impl Into<SharedString>, color: gpui::Rgba) -> Div {
@@ -31,24 +31,24 @@ const SCRIPT_REASON: &str = "A SQL script is restored with Run SQL File, not wit
 
 impl BackupView {
     fn archive_label(&self) -> String {
-        self.archive.as_ref().and_then(|archive| archive.path.file_name()).map_or_else(|| "no backup chosen".to_owned(), |name| name.to_string_lossy().into_owned())
+        self.archive.as_ref().and_then(|archive| archive.path.file_name()).map_or_else(|| t!("backup.no_backup_chosen").into_owned(), |name| name.to_string_lossy().into_owned())
     }
 
     fn place_label(&self) -> String {
         format!("{} \u{00B7} {}", self.connection_name(), self.target.label())
     }
 
-    fn operation(&self) -> &'static str {
+    fn operation(&self) -> std::borrow::Cow<'static, str> {
         match self.mode {
-            Mode::Backup => "Backup",
-            Mode::Restore => "Restore",
+            Mode::Backup => t!("backup.backup"),
+            Mode::Restore => t!("backup.restore"),
         }
     }
 
     fn render_header(&self) -> impl IntoElement {
         let (icon, title) = match self.mode {
-            Mode::Backup => ("icons/download.svg", format!("Backup of {}", self.database())),
-            Mode::Restore => ("icons/upload.svg", format!("Restore into {}", self.database())),
+            Mode::Backup => ("icons/download.svg", t!("backup.backup_of", p1 = self.database()).into_owned()),
+            Mode::Restore => ("icons/upload.svg", t!("backup.restore_into", p1 = self.database()).into_owned()),
         };
         let detail = match self.mode {
             Mode::Backup => self.place_label(),
@@ -77,10 +77,10 @@ impl BackupView {
     }
 
     fn render_steps(&self) -> impl IntoElement {
-        let step = |number: &'static str, label: &'static str, this: Step| {
+        let step = |number: &'static str, label: std::borrow::Cow<'static, str>, this: Step| {
             let current = self.step == this;
             div()
-                .debug_selector(move || format!("backup-step-{}", label.to_lowercase()))
+                .debug_selector(move || format!("backup-step-{}", match this { Step::Source => "source", Step::Settings => "settings", Step::Run => "run" }))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -97,17 +97,17 @@ impl BackupView {
             .gap(px(18.0))
             .border_b_1()
             .border_color(theme::divider())
-            .child(step("1", "Source", Step::Source))
-            .child(step("2", "Settings", Step::Settings))
-            .child(step("3", "Run", Step::Run))
+            .child(step("1", t!("backup.source"), Step::Source))
+            .child(step("2", t!("backup.settings"), Step::Settings))
+            .child(step("3", t!("backup.run"), Step::Run))
     }
 
     // ---- 1. Source -----------------------------------------------------------------------------------------
 
     fn render_source(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let place_label = match self.mode {
-            Mode::Backup => "Database or schema to back up",
-            Mode::Restore => "Restore into database",
+            Mode::Backup => t!("backup.database_or_schema_to_back_up"),
+            Mode::Restore => t!("backup.restore_into_database"),
         };
         let panel = div()
             .debug_selector(|| "backup-source-panel".into())
@@ -123,12 +123,12 @@ impl BackupView {
                     .flex()
                     .flex_wrap()
                     .gap(px(10.0))
-                    .child(field("Connection", 280.0, div().debug_selector(|| "backup-connection".into()).child(Select::new(&self.connection_select).small().w_full().menu_max_h(px(260.0)))))
+                    .child(field(t!("backup.connection"), 280.0, div().debug_selector(|| "backup-connection".into()).child(Select::new(&self.connection_select).small().w_full().menu_max_h(px(260.0)))))
                     .child(field(place_label, 280.0, div().debug_selector(|| "backup-namespace".into()).child(Select::new(&self.namespace_select).small().w_full().menu_max_h(px(260.0)))))
-                    .when(self.mode == Mode::Backup, |this| this.child(field("What to back up", 220.0, div().debug_selector(|| "backup-scope".into()).child(Select::new(&self.scope_select).small().w_full())))),
+                    .when(self.mode == Mode::Backup, |this| this.child(field(t!("backup.what_to_back_up"), 220.0, div().debug_selector(|| "backup-scope".into()).child(Select::new(&self.scope_select).small().w_full())))),
             );
         let panel = panel.when(self.database().is_empty(), |this| {
-            this.child(note("backup-no-database", "No database is chosen: expand the connection in the navigator so its databases are listed, then choose one above.", theme::warning()))
+            this.child(note("backup-no-database", t!("backup.no_database_is_chosen_expand_the"), theme::warning()))
         });
         match self.mode {
             Mode::Backup => panel.child(self.render_scope_list(cx)),
@@ -139,16 +139,16 @@ impl BackupView {
     fn render_scope_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let scope = self.scope(cx);
         if scope == Scope::Whole {
-            return note("backup-scope-note", "Every table, view and routine of the database is included.", theme::text_muted()).into_any_element();
+            return note("backup-scope-note", t!("backup.every_table_view_and_routine_of_the"), theme::text_muted()).into_any_element();
         }
         let hint = match scope {
-            Scope::Schemas => "Only the schemas the navigator has loaded are listed: expand the database in the navigator to see them all.",
-            _ => "The tables of the schema chosen above, as the navigator lists them.",
+            Scope::Schemas => t!("backup.only_the_schemas_the_navigator_has"),
+            _ => t!("backup.the_tables_of_the_schema_chosen_above"),
         };
         let body = match &self.listing {
-            Loading::Idle | Loading::Pending => div().p(px(4.0)).text_color(theme::text_muted()).child("Reading the list\u{2026}").into_any_element(),
+            Loading::Idle | Loading::Pending => div().p(px(4.0)).text_color(theme::text_muted()).child(t!("backup.reading_the_list")).into_any_element(),
             Loading::Failed(message) => div().debug_selector(|| "backup-list-error".into()).p(px(4.0)).text_color(theme::danger()).child(message.clone()).into_any_element(),
-            Loading::Ready if self.list.items.is_empty() => div().debug_selector(|| "backup-list-empty".into()).p(px(4.0)).text_color(theme::text_muted()).child("Nothing to choose from here.").into_any_element(),
+            Loading::Ready if self.list.items.is_empty() => div().debug_selector(|| "backup-list-empty".into()).p(px(4.0)).text_color(theme::text_muted()).child(t!("backup.nothing_to_choose_from_here")).into_any_element(),
             Loading::Ready => self.render_checklist(cx).into_any_element(),
         };
         div().flex_1().min_h_0().flex().flex_col().gap(px(6.0)).child(note("backup-list-hint", hint, theme::text_muted())).child(div().flex_1().min_h_0().flex().flex_col().child(body)).into_any_element()
@@ -169,9 +169,9 @@ impl BackupView {
                     .items_center()
                     .gap(px(8.0))
                     .child(div().debug_selector(|| "backup-filter".into()).w(px(260.0)).child(Input::new(&self.filter).small()))
-                    .child(Button::new(("backup-all", tab_id)).debug_selector(|| "backup-select-all".into()).label("Select all").compact().ghost().on_click(cx.listener(|this, _, _, cx| this.select_shown(true, cx))))
-                    .child(Button::new(("backup-none", tab_id)).debug_selector(|| "backup-select-none".into()).label("Clear").compact().ghost().on_click(cx.listener(|this, _, _, cx| this.select_shown(false, cx))))
-                    .child(div().debug_selector(|| "backup-count".into()).text_size(px(11.5)).text_color(theme::text_muted()).child(format!("{} of {} selected", grouped(self.list.selected() as u64), grouped(self.list.items.len() as u64)))),
+                    .child(Button::new(("backup-all", tab_id)).debug_selector(|| "backup-select-all".into()).label(t!("backup.select_all")).compact().ghost().on_click(cx.listener(|this, _, _, cx| this.select_shown(true, cx))))
+                    .child(Button::new(("backup-none", tab_id)).debug_selector(|| "backup-select-none".into()).label(t!("backup.clear")).compact().ghost().on_click(cx.listener(|this, _, _, cx| this.select_shown(false, cx))))
+                    .child(div().debug_selector(|| "backup-count".into()).text_size(px(11.5)).text_color(theme::text_muted()).child(t!("backup.of_selected", p1 = grouped(self.list.selected() as u64), p2 = grouped(self.list.items.len() as u64)).into_owned())),
             )
             .child(
                 div().debug_selector(|| "backup-list".into()).flex_1().min_h_0().border_1().border_color(theme::border()).rounded(px(4.0)).child(
@@ -213,9 +213,9 @@ impl BackupView {
     fn render_archive(&self, cx: &mut Context<Self>) -> AnyElement {
         let tab_id = self.tab_id;
         let status = match &self.archive {
-            None => Some(("Choose the backup to restore: a custom, tar or directory archive of pg_dump, or an SQL script.".to_owned(), theme::text_muted())),
+            None => Some((t!("backup.choose_the_backup_to_restore_a_custom").into_owned(), theme::text_muted())),
             Some(archive) => match &archive.state {
-                ArchiveState::Detecting => Some(("Looking at the file\u{2026}".to_owned(), theme::text_muted())),
+                ArchiveState::Detecting => Some((t!("backup.looking_at_the_file").into_owned(), theme::text_muted())),
                 ArchiveState::Failed(message) => Some((message.clone(), theme::danger())),
                 ArchiveState::Ready(kind) => Some((format!("{} \u{00B7} {}", archive.path.display(), kind.label()), theme::text())),
             },
@@ -229,9 +229,9 @@ impl BackupView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(Button::new(("backup-file", tab_id)).debug_selector(|| "backup-choose-file".into()).label("Choose backup file\u{2026}").compact().on_click(cx.listener(|this, _, window, cx| this.browse_archive(false, window, cx))))
+                    .child(Button::new(("backup-file", tab_id)).debug_selector(|| "backup-choose-file".into()).label(t!("backup.choose_backup_file")).compact().on_click(cx.listener(|this, _, window, cx| this.browse_archive(false, window, cx))))
                     .when(self.postgres(), |this| {
-                        this.child(Button::new(("backup-folder", tab_id)).debug_selector(|| "backup-choose-folder".into()).label("Choose directory backup\u{2026}").compact().ghost().on_click(cx.listener(|this, _, window, cx| this.browse_archive(true, window, cx))))
+                        this.child(Button::new(("backup-folder", tab_id)).debug_selector(|| "backup-choose-folder".into()).label(t!("backup.choose_directory_backup")).compact().ghost().on_click(cx.listener(|this, _, window, cx| this.browse_archive(true, window, cx))))
                     }),
             )
             .children(status.map(|(text, color)| note("backup-archive", text, color)));
@@ -247,18 +247,18 @@ impl BackupView {
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
-                    .child(div().text_size(px(12.0)).child(if self.postgres() { "This is an SQL script." } else { "MySQL and MariaDB backups are SQL scripts." }))
+                    .child(div().text_size(px(12.0)).child(if self.postgres() { t!("backup.this_is_an_sql_script") } else { t!("backup.mysql_and_mariadb_backups_are_sql") }))
                     .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(SCRIPT_REASON))
                     .when(script, |this| {
-                        this.child(div().flex().child(Button::new(("backup-script", tab_id)).debug_selector(|| "backup-open-script".into()).label("Open in Run SQL File").primary().compact().on_click(cx.listener(|this, _, window, cx| this.open_script(window, cx)))))
+                        this.child(div().flex().child(Button::new(("backup-script", tab_id)).debug_selector(|| "backup-open-script".into()).label(t!("backup.open_in_run_sql_file")).primary().compact().on_click(cx.listener(|this, _, window, cx| this.open_script(window, cx)))))
                     }),
             );
         }
         if self.archive_for_other_server() {
-            panel = panel.child(note("backup-wrong-server", "This is a pg_dump archive: it restores into PostgreSQL only. Choose a PostgreSQL connection, or an SQL script for this one.", theme::danger()));
+            panel = panel.child(note("backup-wrong-server", t!("backup.this_is_a_pg_dump_archive_it_restores"), theme::danger()));
         }
         if self.postgres() && self.restorable().is_some() {
-            panel = panel.child(note("backup-archive-note", "pg_restore restores this archive. Next lists what is in it.", theme::text_muted()));
+            panel = panel.child(note("backup-archive-note", t!("backup.pg_restore_restores_this_archive_next"), theme::text_muted()));
         }
         panel.into_any_element()
     }
@@ -272,7 +272,7 @@ impl BackupView {
         let on = self.flag(flag) && enabled;
         div()
             .debug_selector(move || selector.into())
-            .child(Checkbox::new((selector, tab_id)).label(flag.label()).checked(on).disabled(!enabled).on_click(cx.listener(move |this, checked: &bool, _, cx| this.toggle(flag, *checked, cx))))
+            .child(Checkbox::new((selector, tab_id)).label(flag.label().into_owned()).checked(on).disabled(!enabled).on_click(cx.listener(move |this, checked: &bool, _, cx| this.toggle(flag, *checked, cx))))
     }
 
     fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -287,21 +287,21 @@ impl BackupView {
                     .flex()
                     .flex_wrap()
                     .gap(px(12.0))
-                    .child(field("Format", 300.0, div().debug_selector(|| "backup-format".into()).child(Select::new(&self.format_select).small().w_full())))
-                    .child(field("Content", 220.0, div().debug_selector(|| "backup-content".into()).child(Select::new(&self.content_select).small().w_full())))
-                    .when(self.shows_compression(cx), |this| this.child(field("Compression (0 to 9)", 150.0, div().debug_selector(|| "backup-compression".into()).child(Input::new(&self.compression).small()))))
-                    .when(self.shows_jobs(cx), |this| this.child(field("Parallel jobs", 120.0, div().debug_selector(|| "backup-jobs".into()).child(Input::new(&self.jobs).small())))),
+                    .child(field(t!("backup.format"), 300.0, div().debug_selector(|| "backup-format".into()).child(Select::new(&self.format_select).small().w_full())))
+                    .child(field(t!("backup.content"), 220.0, div().debug_selector(|| "backup-content".into()).child(Select::new(&self.content_select).small().w_full())))
+                    .when(self.shows_compression(cx), |this| this.child(field(t!("backup.compression_0_to_9"), 150.0, div().debug_selector(|| "backup-compression".into()).child(Input::new(&self.compression).small()))))
+                    .when(self.shows_jobs(cx), |this| this.child(field(t!("backup.parallel_jobs"), 120.0, div().debug_selector(|| "backup-jobs".into()).child(Input::new(&self.jobs).small())))),
             );
         } else if !backup && self.shows_jobs(cx) {
-            panel = panel.child(div().flex().child(field("Parallel jobs", 120.0, div().debug_selector(|| "backup-jobs".into()).child(Input::new(&self.jobs).small()))));
+            panel = panel.child(div().flex().child(field(t!("backup.parallel_jobs"), 120.0, div().debug_selector(|| "backup-jobs".into()).child(Input::new(&self.jobs).small()))));
         }
         panel = panel.child(div().debug_selector(|| "backup-flags".into()).flex().flex_col().gap(px(6.0)).children(flags));
         if backup && self.postgres() && format != PgFormat::Plain {
-            panel = panel.child(note("backup-archive-flags-note", "Dropping objects first and CREATE DATABASE belong to the restore of an archive: choose them there.", theme::text_muted()));
+            panel = panel.child(note("backup-archive-flags-note", t!("backup.dropping_objects_first_and_create"), theme::text_muted()));
         }
         if backup {
             let output = self.output.as_ref().map(|path| path.display().to_string());
-            let output_label = if self.postgres() && format == PgFormat::Directory { "Output folder" } else { "Output file" };
+            let output_label = if self.postgres() && format == PgFormat::Directory { t!("backup.output_folder") } else { t!("backup.output_file") };
             panel = panel
                 .child(
                     div()
@@ -314,7 +314,7 @@ impl BackupView {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .child(Button::new(("backup-output", tab_id)).debug_selector(|| "backup-choose-output".into()).label("Choose\u{2026}").compact().on_click(cx.listener(|this, _, window, cx| this.choose_output(window, cx))))
+                                .child(Button::new(("backup-output", tab_id)).debug_selector(|| "backup-choose-output".into()).label(t!("backup.choose")).compact().on_click(cx.listener(|this, _, window, cx| this.choose_output(window, cx))))
                                 .child(
                                     div()
                                         .debug_selector(|| "backup-output".into())
@@ -327,7 +327,7 @@ impl BackupView {
                                 ),
                         ),
                 )
-                .child(note("backup-output-note", "The backup is written next to the chosen name and moved into place when it is complete, so a failed or cancelled run never leaves a half file there, and never replaces an older backup.", theme::text_muted()));
+                .child(note("backup-output-note", t!("backup.the_backup_is_written_next_to_the"), theme::text_muted()));
         } else {
             panel = panel.child(self.render_toc(cx));
         }
@@ -336,7 +336,7 @@ impl BackupView {
 
     fn render_toc(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.toc_loading {
-            Loading::Idle | Loading::Pending => note("backup-toc", "Reading what is in the backup\u{2026}", theme::text_muted()).into_any_element(),
+            Loading::Idle | Loading::Pending => note("backup-toc", t!("backup.reading_what_is_in_the_backup"), theme::text_muted()).into_any_element(),
             Loading::Failed(message) => note("backup-toc-error", message.clone(), theme::danger()).into_any_element(),
             Loading::Ready => div()
                 .debug_selector(|| "backup-toc".into())
@@ -345,7 +345,7 @@ impl BackupView {
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(note("backup-toc-hint", "What to restore. Every object is selected; clear the ones to leave out. Leaving out a table's definition but not its data makes the restore fail.", theme::text_muted()))
+                .child(note("backup-toc-hint", t!("backup.what_to_restore_every_object_is"), theme::text_muted()))
                 .child(self.render_checklist(cx))
                 .into_any_element(),
         }
@@ -366,13 +366,13 @@ impl BackupView {
 
     fn render_ready(&self) -> impl IntoElement {
         let (tool, color) = match &self.tool {
-            ToolState::Unknown | ToolState::Checking => ("Looking for the tool\u{2026}".to_owned(), theme::text_muted()),
-            ToolState::Found(found) => (format!("Runs {}", found.describe()), theme::text_muted()),
+            ToolState::Unknown | ToolState::Checking => (t!("backup.looking_for_the_tool").into_owned(), theme::text_muted()),
+            ToolState::Found(found) => (t!("backup.runs", p1 = found.describe()).into_owned(), theme::text_muted()),
             ToolState::Failed(message) => (message.clone(), theme::danger()),
         };
         let line = match self.mode {
-            Mode::Backup => format!("A backup of {} on {} will be written to {}.", self.database(), self.connection_name(), self.output.as_ref().map_or_else(String::new, |path| path.display().to_string())),
-            Mode::Restore => format!("{} will be restored into {} on {}.", self.archive_label(), self.database(), self.connection_name()),
+            Mode::Backup => t!("backup.a_backup_of_on_will_be_written_to", p1 = self.database(), p2 = self.connection_name(), p3 = self.output.as_ref().map_or_else(String::new, |path| path.display().to_string())).into_owned(),
+            Mode::Restore => t!("backup.will_be_restored_into_on", p1 = self.archive_label(), p2 = self.database(), p3 = self.connection_name()).into_owned(),
         };
         div()
             .p(px(12.0))
@@ -381,11 +381,11 @@ impl BackupView {
             .gap(px(8.0))
             .child(div().debug_selector(|| "backup-ready".into()).text_size(px(12.5)).child(line))
             .child(note("backup-tool", tool, color))
-            .child(note("backup-secret-note", "The password is given to the tool through a private file that is deleted afterwards, never on the command line.", theme::text_muted()))
+            .child(note("backup-secret-note", t!("backup.the_password_is_given_to_the_tool"), theme::text_muted()))
             .when(self.mode == Mode::Restore, |this| {
                 this.child(note(
                     "backup-restore-note",
-                    "Objects the backup holds are created in the database, and with the drop option they replace the ones that exist. A restore is not undone by cancelling it.",
+                    t!("backup.objects_the_backup_holds_are_created"),
                     theme::text_muted(),
                 ))
             })
@@ -395,14 +395,14 @@ impl BackupView {
         let snapshot = &run.last;
         let seconds = run.started.elapsed().as_secs_f64();
         let headline = match (run.cancelling, self.mode) {
-            (true, _) => "Cancelling\u{2026}",
-            (false, Mode::Backup) => "Backing up\u{2026}",
-            (false, Mode::Restore) => "Restoring\u{2026}",
+            (true, _) => t!("backup.cancelling"),
+            (false, Mode::Backup) => t!("backup.backing_up"),
+            (false, Mode::Restore) => t!("backup.restoring"),
         };
         let elapsed = format_duration(std::time::Duration::from_secs_f64(seconds));
         let counters = match self.mode {
-            Mode::Backup => format!("{} written \u{00B7} {}/s \u{00B7} {elapsed}", human_bytes(snapshot.bytes), human_bytes(if seconds > 0.0 { (snapshot.bytes as f64 / seconds) as u64 } else { 0 })),
-            Mode::Restore => format!("{} lines from the tool \u{00B7} {elapsed}", grouped(snapshot.lines_seen)),
+            Mode::Backup => t!("backup.written_s", p1 = human_bytes(snapshot.bytes), p2 = human_bytes(if seconds > 0.0 { (snapshot.bytes as f64 / seconds) as u64 } else { 0 }), elapsed = elapsed).into_owned(),
+            Mode::Restore => t!("backup.lines_from_the_tool", p1 = grouped(snapshot.lines_seen), elapsed = elapsed).into_owned(),
         };
         div()
             .flex_1()
@@ -429,16 +429,16 @@ impl BackupView {
 
     fn render_summary(&self, report: &Report, cx: &mut Context<Self>) -> impl IntoElement {
         let (headline, color) = match (&report.outcome, report.operation) {
-            (Outcome::Completed, Operation::Backup) => (format!("Backup complete \u{00B7} {}", human_bytes(report.bytes)), theme::success()),
-            (Outcome::Completed, Operation::Restore) => ("Restore finished".to_owned(), theme::success()),
-            (Outcome::Cancelled, _) => ("Cancelled".to_owned(), theme::warning()),
-            (Outcome::Failed(message), _) => (format!("Failed: {message}"), theme::danger()),
+            (Outcome::Completed, Operation::Backup) => (t!("backup.backup_complete", p1 = human_bytes(report.bytes)).into_owned(), theme::success()),
+            (Outcome::Completed, Operation::Restore) => (t!("backup.restore_finished").into_owned(), theme::success()),
+            (Outcome::Cancelled, _) => (t!("backup.cancelled").into_owned(), theme::warning()),
+            (Outcome::Failed(message), _) => (t!("backup.failed", message = message).into_owned(), theme::danger()),
         };
         let kept = match (&report.outcome, report.operation) {
-            (Outcome::Completed, Operation::Backup) => report.output.as_ref().map(|path| format!("Written to {}", path.display())),
-            (Outcome::Completed, Operation::Restore) => Some("Warnings the tool printed are in the log. The navigator is refreshed.".to_owned()),
-            (_, Operation::Backup) => Some("The unfinished file was removed; an older backup of the same name is untouched.".to_owned()),
-            (_, Operation::Restore) => Some("What the tool had restored stays: check the database before restoring again.".to_owned()),
+            (Outcome::Completed, Operation::Backup) => report.output.as_ref().map(|path| t!("backup.written_to", p1 = path.display()).into_owned()),
+            (Outcome::Completed, Operation::Restore) => Some(t!("backup.warnings_the_tool_printed_are_in_the").into_owned()),
+            (_, Operation::Backup) => Some(t!("backup.the_unfinished_file_was_removed_an").into_owned()),
+            (_, Operation::Restore) => Some(t!("backup.what_the_tool_had_restored_stays").into_owned()),
         };
         div()
             .debug_selector(|| "backup-summary".into())
@@ -462,7 +462,7 @@ impl BackupView {
     fn stats_line(report: &Report) -> String {
         let mut parts = Vec::new();
         parts.extend(report.tool.clone());
-        parts.extend(report.via.as_ref().map(|via| format!("through {via}")));
+        parts.extend(report.via.as_ref().map(|via| t!("backup.through", via = via).into_owned()));
         parts.push(format_duration(report.elapsed));
         parts.join(" \u{00B7} ")
     }
@@ -478,9 +478,9 @@ impl BackupView {
             .flex_col()
             .gap(px(4.0))
             .child(div().debug_selector(|| "backup-log-title".into()).text_size(px(11.5)).text_color(theme::text_muted()).child(if dropped > 0 {
-                format!("Output of the tool (the last {} lines; {} earlier ones are not kept)", grouped(rows as u64), grouped(dropped))
+                t!("backup.output_of_the_tool_the_last_lines", p1 = grouped(rows as u64), p2 = grouped(dropped)).into_owned()
             } else {
-                "Output of the tool".to_owned()
+                t!("backup.output_of_the_tool").into_owned()
             }))
             .child(
                 div().debug_selector(|| "backup-log".into()).flex_1().min_h_0().border_1().border_color(theme::border()).rounded(px(4.0)).child(
@@ -508,21 +508,21 @@ impl BackupView {
         let button = |id: &'static str, label: String| Button::new((id, tab_id)).debug_selector(move || id.into()).label(label).compact();
         let mut buttons: Vec<AnyElement> = Vec::new();
         if let Some(run) = &self.run {
-            buttons.push(button("backup-cancel", "Cancel".to_owned()).danger().disabled(run.cancelling).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element());
+            buttons.push(button("backup-cancel", t!("backup.cancel").into_owned()).danger().disabled(run.cancelling).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element());
         } else if self.report.is_some() {
-            let again = if self.mode == Mode::Backup { "Back up again" } else { "Restore another" };
-            buttons.push(button("backup-again", again.to_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.again(window, cx))).into_any_element());
-            buttons.push(button("backup-close", "Close".to_owned()).on_click(cx.listener(|this, _, window, cx| this.close_tab(window, cx))).into_any_element());
+            let again = if self.mode == Mode::Backup { t!("backup.back_up_again") } else { t!("backup.restore_another") };
+            buttons.push(button("backup-again", again.into_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.again(window, cx))).into_any_element());
+            buttons.push(button("backup-close", t!("backup.close").into_owned()).on_click(cx.listener(|this, _, window, cx| this.close_tab(window, cx))).into_any_element());
         } else {
             if self.step != Step::Source {
-                buttons.push(button("backup-back", "Back".to_owned()).ghost().on_click(cx.listener(|this, _, _, cx| this.back(cx))).into_any_element());
+                buttons.push(button("backup-back", t!("backup.back").into_owned()).ghost().on_click(cx.listener(|this, _, _, cx| this.back(cx))).into_any_element());
             }
             match self.step {
-                Step::Source => buttons.push(button("backup-next", "Next".to_owned()).primary().disabled(!self.can_leave_source()).on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
-                Step::Settings => buttons.push(button("backup-next", "Next".to_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
+                Step::Source => buttons.push(button("backup-next", t!("backup.next").into_owned()).primary().disabled(!self.can_leave_source()).on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
+                Step::Settings => buttons.push(button("backup-next", t!("backup.next").into_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
                 Step::Run => {
                     let ready = matches!(self.tool, ToolState::Found(_)) && self.work(cx).is_ok();
-                    buttons.push(button("backup-start", self.operation().to_owned()).primary().disabled(!ready).on_click(cx.listener(|this, _, window, cx| this.begin_run(window, cx))).into_any_element());
+                    buttons.push(button("backup-start", self.operation().into_owned()).primary().disabled(!ready).on_click(cx.listener(|this, _, window, cx| this.begin_run(window, cx))).into_any_element());
                 }
             }
         }

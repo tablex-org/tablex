@@ -2313,7 +2313,7 @@ fn a_versioned_comment_of_a_query_is_code_or_a_comment_by_the_version_of_the_sou
         assert_eq!(job.columns_error, None, "{version:?}");
         if runs {
             // Code that cannot be cut around: read as it is, and said to be unsure.
-            assert!(matches!(job.order, RowOrder::Unordered(reason) if reason.contains("versioned comment")), "{version:?}: {:?}", job.order);
+            assert!(matches!(job.order, RowOrder::Unordered(ref reason) if reason.contains("versioned comment")), "{version:?}: {:?}", job.order);
             assert_eq!(job.sql, sql, "{version:?}");
         } else {
             assert!(matches!(job.order, RowOrder::Total | RowOrder::Partial(_)), "{version:?}: a comment to this server is paged in an order of its own: {:?}", job.order);

@@ -22,9 +22,9 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
             dialog
-                .title("Reset saved passwords?")
+                .title(t!("app_text.reset_saved_passwords"))
                 .child(RESET_WARNING)
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Reset"))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("app_text.reset")))
                 .confirm()
                 .on_ok(move |_, window, cx| {
                     let _ = root.update(cx, |this, cx| this.reset_saved_passwords(window, cx));
@@ -62,24 +62,18 @@ impl AppRoot {
         self.connection_ui.key_home.changing = false;
         match result {
             Ok(leftovers) if leftovers.is_empty() => {
-                self.sidebar.notice = Some("Saved passwords were reset. Enter the passwords again.".into());
-                window.push_notification("Saved passwords were reset. Enter the passwords again.", cx);
+                self.sidebar.notice = Some(t!("app_text.saved_passwords_were_reset_enter_the").into());
+                window.push_notification(t!("app_text.saved_passwords_were_reset_enter_the"), cx);
             }
             // The table is reset; items of an earlier version that the OS would not let go are said.
             Ok(leftovers) => {
-                let message = format!(
-                    "Saved passwords were reset, but {} older item(s) in the {} could not be removed ({}). \
-                     Enter the passwords again.",
-                    leftovers.len(),
-                    crate::platform::CREDENTIAL_STORE_LABEL,
-                    leftovers.join("; ")
-                );
+                let message = t!("app_text.saved_passwords_were_reset_but_older", p1 = leftovers.len(), p2 = crate::platform::CREDENTIAL_STORE_LABEL, p3 = leftovers.join("; ")).into_owned();
                 self.report_warning(Area::App, None, &message);
                 self.sidebar.notice = Some(message.clone());
                 window.push_notification(message, cx);
             }
             Err(error) => {
-                let message = format!("Could not reset the saved passwords: {error}");
+                let message = t!("app_text.could_not_reset_the_saved_passwords", error = error).into_owned();
                 self.report_error(Area::App, None, message.clone());
                 self.sidebar.notice = Some(message.clone());
                 window.push_notification(message, cx);

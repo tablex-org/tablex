@@ -218,7 +218,7 @@ fn a_password_typed_in_the_new_connection_dialog_and_not_saved_is_used_to_connec
     // "Save password" is on for a new connection: untick it with a real click.
     assert!(inputs.save_password.get());
     let row = rig.visual.debug_bounds("connection-config-save-password").unwrap();
-    rig.visual.simulate_click(gpui::point(row.left() + gpui::px(110.0 + 12.0 + 8.0), row.center().y), Default::default());
+    rig.visual.simulate_click(gpui::point(row.left() + gpui::px(crate::connection_dialog::LABEL_WIDTH + 12.0 + 8.0), row.center().y), Default::default());
     settle(rig.visual);
     assert!(!inputs.save_password.get(), "the box is unticked");
     rig.click("connection-save");

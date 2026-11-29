@@ -148,7 +148,7 @@ pub(in crate::app) struct Entry {
 impl Entry {
     /// `#12 line 40: INSERT INTO t … -- the server's words`.
     pub(in crate::app) fn text(&self) -> String {
-        format!("#{} line {}: {} \u{2014} {}", self.number, self.line, self.excerpt, self.message)
+        t!("file_run.line", p1 = self.number, p2 = self.line, p3 = self.excerpt, p4 = self.message).into_owned()
     }
 }
 
@@ -354,7 +354,7 @@ impl State<'_> {
                 SessionStatement::Repeat => true,
                 SessionStatement::NotRepeated(reason) => {
                     self.report.not_repeated += 1;
-                    self.log(EntryKind::NotRepeated, item.text, item.line, format!("not repeated: {reason}"));
+                    self.log(EntryKind::NotRepeated, item.text, item.line, t!("file_run.not_repeated", reason = reason).into_owned());
                     false
                 }
                 SessionStatement::Other => false,
@@ -372,27 +372,27 @@ impl State<'_> {
                 CommandResult::Done(_) | CommandResult::Skipped(_) => Ok(()),
                 CommandResult::Failed(failure) => Err(failure),
             },
-            (Err(_), _) => Err(Failure::Rejected("it is not valid UTF-8".to_owned())),
+            (Err(_), _) => Err(Failure::Rejected(t!("file_run.it_is_not_valid_utf_8").into_owned())),
         };
         match restored {
             Ok(()) => {
                 self.report.replayed += 1;
-                self.log(EntryKind::Replayed, item.text, item.line, "run again: it sets the session the start runs in".to_owned());
+                self.log(EntryKind::Replayed, item.text, item.line, t!("file_run.run_again_it_sets_the_session_the").into_owned());
                 None
             }
             Err(Failure::Cancelled) => Some(Ending::Cancelled(self.job.settings.start_at)),
-            Err(failure) => Some(Ending::Failed(format!("The session the start runs in could not be set up: statement {} ({}) failed: {failure}", self.number, excerpt(item.text)), self.job.settings.start_at)),
+            Err(failure) => Some(Ending::Failed(t!("file_run.the_session_the_start_runs_in_could", p1 = self.number, p2 = excerpt(item.text), failure = failure).into_owned(), self.job.settings.start_at)),
         }
     }
 
     fn statement<E: Executor>(&mut self, text: &[u8], line: u64, executor: &mut E) -> Option<Ending> {
         let Ok(sql) = std::str::from_utf8(text) else {
-            return self.refuse(text, line, "the statement is not valid UTF-8: choose the encoding of the file".to_owned());
+            return self.refuse(text, line, t!("file_run.the_statement_is_not_valid_utf_8").into_owned());
         };
         let transaction = transaction_of(text, self.job.settings.mysql);
         let managed = self.job.settings.managed();
         if managed && transaction.is_some() {
-            self.skip(text, line, "left out: the run keeps its own transaction (choose autocommit to run the file's BEGIN and COMMIT as written)");
+            self.skip(text, line, tstatic!("file_run.left_out_the_run_keeps_its_own"));
             return None;
         }
         let commits = self.job.settings.mysql.is_some_and(|comments| commits_implicitly(text, comments));
@@ -478,7 +478,7 @@ impl State<'_> {
 
     fn command<E: Executor>(&mut self, text: &[u8], line: u64, executor: &mut E) -> Option<Ending> {
         let Ok(command) = std::str::from_utf8(text) else {
-            return self.refuse(text, line, "the line is not valid UTF-8: choose the encoding of the file".to_owned());
+            return self.refuse(text, line, t!("file_run.the_line_is_not_valid_utf_8_choose").into_owned());
         };
         match executor.command(command, self.open) {
             CommandResult::Done(_) => {
@@ -506,7 +506,7 @@ impl State<'_> {
                 None
             }
             Err(Failure::Cancelled) => Some(Ending::Cancelled(self.number)),
-            Err(Failure::Rejected(message)) => Some(Ending::Failed(format!("The transaction could not be opened: {message}"), self.number)),
+            Err(Failure::Rejected(message)) => Some(Ending::Failed(t!("file_run.the_transaction_could_not_be_opened", message = message).into_owned(), self.number)),
             Err(Failure::Lost(message)) => Some(Ending::Failed(message, self.number)),
         }
     }
@@ -526,18 +526,18 @@ impl State<'_> {
                     CommitAt::After => "after",
                     CommitAt::Before => "before",
                 };
-                Some(Ending::Stopped(format!("the commit {at} statement {} was refused: {message}", self.number), self.tx_first))
+                Some(Ending::Stopped(t!("file_run.the_commit_statement_was_refused", p1 = self.number, at = at, message = message).into_owned(), self.tx_first))
             }
             Err(Failure::Cancelled) => {
                 // Not reached: a COMMIT is not cancellable. Treated as unconfirmed.
                 self.report.uncertain = true;
                 self.open = false;
-                Some(Ending::Failed("The commit was interrupted: the statements of the transaction may or may not be kept.".to_owned(), self.tx_first))
+                Some(Ending::Failed(t!("file_run.the_commit_was_interrupted_the").into_owned(), self.tx_first))
             }
             Err(Failure::Lost(message)) => {
                 self.report.uncertain = true;
                 self.open = false;
-                Some(Ending::Failed(format!("{message} The commit was not confirmed: the statements of the transaction may or may not be kept."), self.tx_first))
+                Some(Ending::Failed(t!("file_run.the_commit_was_not_confirmed_the", message = message).into_owned(), self.tx_first))
             }
         }
     }
@@ -550,7 +550,7 @@ impl State<'_> {
         if self.job.settings.on_error == OnError::Continue && !self.job.settings.managed() {
             return None;
         }
-        Some(Ending::Stopped(format!("statement {} was refused: {message}", self.number), self.number))
+        Some(Ending::Stopped(t!("file_run.statement_was_refused", p1 = self.number, message = message).into_owned(), self.number))
     }
 
     fn skip(&mut self, text: &[u8], line: u64, note: &str) {
@@ -582,7 +582,7 @@ impl State<'_> {
                 }
             } else if self.in_tx > 0 {
                 // The file ended inside a transaction of its own: the server rolls it back when the session closes.
-                let note = format!("the file ends inside the transaction begun at statement {}, which was never committed: it is rolled back", self.tx_first);
+                let note = t!("file_run.the_file_ends_inside_the_transaction", p1 = self.tx_first).into_owned();
                 self.log(EntryKind::Skipped, b"(end of the file)", 0, note);
             }
         }

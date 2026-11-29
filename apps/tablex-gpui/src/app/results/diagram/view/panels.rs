@@ -104,12 +104,12 @@ impl DiagramView {
                     .gap(px(4.0))
                     .child(separator())
                     .child(
-                        icon_button("diagram-undo", "icons/undo-2.svg", "Undo")
+                        icon_button("diagram-undo", "icons/undo-2.svg", tstatic!("diagram.undo"))
                             .disabled(!self.session.history.can_undo())
                             .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
                     )
                     .child(
-                        icon_button("diagram-redo", "icons/redo-2.svg", "Redo")
+                        icon_button("diagram-redo", "icons/redo-2.svg", tstatic!("diagram.redo"))
                             .disabled(!self.session.history.can_redo())
                             .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
                     )
@@ -125,16 +125,16 @@ impl DiagramView {
                         "icons/list-checks.svg",
                         if suggestions > 0 { suggestions.to_string() } else { String::new() },
                         Panel::Suggestions,
-                        "Suggested relationships (inferred from column names)",
+                        tstatic!("diagram.suggestions_tip"),
                         cx,
                     ))
-                    .child(toggle("diagram-layers", "icons/frame.svg", String::new(), Panel::Layers, "Layers: groups of tables", cx))
+                    .child(toggle("diagram-layers", "icons/frame.svg", String::new(), Panel::Layers, tstatic!("diagram.layers_tip"), cx))
                     .child(toggle(
                         "diagram-inspector",
                         "icons/panel-right.svg",
                         String::new(),
                         Panel::Inspector,
-                        "Inspector: columns and indexes of the selected table",
+                        tstatic!("diagram.inspector_tip"),
                         cx,
                     ))
             }))
@@ -153,7 +153,7 @@ impl DiagramView {
             .with_size(Size::Small)
             .compact()
             .ghost()
-            .tooltip("More: controls that did not fit")
+            .tooltip(t!("diagram.more_tip"))
             .debug_selector(|| "diagram-overflow".into())
             .dropdown_menu(move |menu, _, _| {
                 // A menu entry with the selector of the toolbar button it stands for.
@@ -166,7 +166,7 @@ impl DiagramView {
                 let mut menu = menu;
                 if level >= 1 {
                     let view = view.clone();
-                    menu = menu.item(entry("diagram-notation".into(), "Crow's foot".into()).checked(notation == RelationNotation::CrowsFoot).on_click(
+                    menu = menu.item(entry("diagram-notation".into(), t!("diagram.crows_foot").into_owned()).checked(notation == RelationNotation::CrowsFoot).on_click(
                         move |_, _, app| {
                             let _ = view.update(app, |this, cx| this.toggle_notation(cx));
                         },
@@ -187,10 +187,10 @@ impl DiagramView {
                     let (undo, redo) = (view.clone(), view.clone());
                     menu = menu
                         .separator()
-                        .item(entry("diagram-undo".into(), "Undo".into()).disabled(!can_undo).on_click(move |_, _, app| {
+                        .item(entry("diagram-undo".into(), t!("diagram.undo").into_owned()).disabled(!can_undo).on_click(move |_, _, app| {
                             let _ = undo.update(app, |this, cx| this.undo(cx));
                         }))
-                        .item(entry("diagram-redo".into(), "Redo".into()).disabled(!can_redo).on_click(move |_, _, app| {
+                        .item(entry("diagram-redo".into(), t!("diagram.redo").into_owned()).disabled(!can_redo).on_click(move |_, _, app| {
                             let _ = redo.update(app, |this, cx| this.redo(cx));
                         }));
                 }
@@ -206,9 +206,9 @@ impl DiagramView {
                 if level >= 4 {
                     menu = menu.separator();
                     let panels = [
-                        ("diagram-suggestions", if suggestions > 0 { format!("Suggestions ({suggestions})") } else { "Suggestions".to_string() }, Panel::Suggestions),
-                        ("diagram-layers", "Layers".to_string(), Panel::Layers),
-                        ("diagram-inspector", "Inspector".to_string(), Panel::Inspector),
+                        ("diagram-suggestions", if suggestions > 0 { t!("diagram.suggestions_count", count = suggestions).into_owned() } else { t!("diagram.suggestions").into_owned() }, Panel::Suggestions),
+                        ("diagram-layers", t!("diagram.layers").into_owned(), Panel::Layers),
+                        ("diagram-inspector", t!("diagram.inspector").into_owned(), Panel::Inspector),
                     ];
                     for (id, label, target) in panels {
                         let view = view.clone();
@@ -225,9 +225,9 @@ impl DiagramView {
     pub(super) fn dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.panel?;
         let (title, body) = match panel {
-            Panel::Suggestions => ("Suggested relationships", self.suggestions_panel(cx)),
-            Panel::Layers => ("Layers", self.layers_panel(cx)),
-            Panel::Inspector => ("Inspector", self.inspector_panel(window, cx)),
+            Panel::Suggestions => (tstatic!("diagram.suggested"), self.suggestions_panel(cx)),
+            Panel::Layers => (tstatic!("diagram.layers"), self.layers_panel(cx)),
+            Panel::Inspector => (tstatic!("diagram.inspector"), self.inspector_panel(window, cx)),
         };
         Some(
             div()
@@ -278,7 +278,7 @@ impl DiagramView {
 
     fn suggestions_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(graph) = self.snapshot.as_ref().map(|snapshot| snapshot.graph.clone()) else {
-            return Self::panel_note("Loading...", "suggestions-empty").into_any_element();
+            return Self::panel_note(tstatic!("diagram.loading_short"), "suggestions-empty").into_any_element();
         };
         let ignored = self.annotations.ignored.len();
         let suggestions = self.suggestions.clone();
@@ -290,20 +290,20 @@ impl DiagramView {
             .px(px(8.0))
             .py(px(6.0))
             .child(
-                Self::panel_button("suggestions-confirm-all", "Confirm all")
+                Self::panel_button("suggestions-confirm-all", tstatic!("diagram.confirm_all"))
                     .disabled(suggestions.is_empty())
-                    .tooltip("Add every suggestion as a logical relationship")
+                    .tooltip(t!("diagram.confirm_all_tip"))
                     .on_click(cx.listener(|this, _, _, cx| this.confirm_all_suggestions(cx))),
             )
             .child(
-                Self::panel_button("suggestions-ignore-all", "Ignore all")
+                Self::panel_button("suggestions-ignore-all", tstatic!("diagram.ignore_all"))
                     .disabled(suggestions.is_empty())
-                    .tooltip("Dismiss every suggestion")
+                    .tooltip(t!("diagram.ignore_all_tip"))
                     .on_click(cx.listener(|this, _, _, cx| this.ignore_all_suggestions(cx))),
             )
             .children((ignored > 0).then(|| {
-                Self::panel_button("suggestions-restore", "Restore ignored")
-                    .tooltip("Bring the dismissed suggestions back")
+                Self::panel_button("suggestions-restore", tstatic!("diagram.restore_ignored"))
+                    .tooltip(t!("diagram.restore_ignored_tip"))
                     .on_click(cx.listener(|this, _, _, cx| this.restore_ignored_suggestions(cx)))
             }));
         let rows = suggestions.iter().take(MAX_ROWS).enumerate().map(|(index, s)| {
@@ -405,9 +405,9 @@ impl DiagramView {
         let groups = self.annotations.groups.clone();
         let selection = self.selection.len();
         let new_group = div().px(px(8.0)).py(px(6.0)).child(
-            Self::panel_button("layers-new", "Group selection")
+            Self::panel_button("layers-new", tstatic!("diagram.group_selection"))
                 .disabled(selection == 0)
-                .tooltip("Make a group of the selected tables (Shift-click or Shift-drag selects several)")
+                .tooltip(t!("diagram.group_tip"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let selection = this.selection.clone();
                     this.group_entities(&selection, cx);
@@ -485,12 +485,12 @@ impl DiagramView {
                     icon_button(
                         "layer-collapse",
                         if group.collapsed { "icons/chevron-right.svg" } else { "icons/chevron-down.svg" },
-                        "Collapse the group to one chip, or expand it",
+                        tstatic!("diagram.collapse_tip"),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_group_collapsed(id, cx))),
                 )
                 .child(
-                    icon_button("layer-delete", "icons/trash.svg", "Ungroup (the tables stay)")
+                    icon_button("layer-delete", "icons/trash.svg", tstatic!("diagram.ungroup_tip"))
                         .on_click(cx.listener(move |this, _, _, cx| this.ungroup(id, cx))),
                 )
         });
@@ -500,7 +500,7 @@ impl DiagramView {
             .child(new_group)
             .children(groups.is_empty().then(|| {
                 Self::panel_note(
-                    "No groups yet. Select tables (Shift-click, or Shift-drag on empty canvas) and press Group selection.",
+                    tstatic!("diagram.no_groups"),
                     "layers-empty",
                 )
             }))
@@ -513,7 +513,7 @@ impl DiagramView {
     pub(super) fn inspector_read_only(&self) -> AnyElement {
         let entity = self.selected.and_then(|id| self.graph()?.entities.get(id.0));
         let Some(entity) = entity else {
-            return Self::panel_note("Select a table to see its columns and indexes.", "inspector-empty").into_any_element();
+            return Self::panel_note(tstatic!("diagram.select_table"), "inspector-empty").into_any_element();
         };
         let columns = inspector_columns(entity);
         let header = div()
@@ -632,11 +632,11 @@ impl DiagramView {
             .flex()
             .flex_col()
             .child(header)
-            .child(section("COLUMNS"))
+            .child(section(tstatic!("diagram.sec_columns")))
             .children(column_rows)
-            .child(section("INDEXES"))
+            .child(section(tstatic!("diagram.sec_indexes")))
             .children(entity.indexes.is_empty().then(|| {
-                div().px(px(10.0)).py(px(4.0)).text_size(px(11.0)).text_color(theme::text_faint()).child("No indexes reported")
+                div().px(px(10.0)).py(px(4.0)).text_size(px(11.0)).text_color(theme::text_faint()).child(t!("diagram.no_indexes"))
             }))
             .children(index_rows)
             .into_any_element()

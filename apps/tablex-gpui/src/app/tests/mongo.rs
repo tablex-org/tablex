@@ -1671,6 +1671,54 @@ fn mongo_view_switch_is_a_segmented_document_then_table_group(cx: &mut TestAppCo
     assert_eq!(mode(&app, visual), crate::mongo_result::MongoResultView::Table);
 }
 
+/// Whether a quad in the accent surface color is painted behind the middle of `selector`'s button.
+fn marks_active(visual: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
+    let center = visual.debug_bounds(selector).expect("the view button").center();
+    let accent: gpui::Hsla = theme::accent_surface().into();
+    visual.update(|window, _| {
+        let scale = window.scale_factor();
+        let at = gpui::point(gpui::ScaledPixels(f32::from(center.x) * scale), gpui::ScaledPixels(f32::from(center.y) * scale));
+        window.painted_quads().iter().any(|quad| {
+            quad.bounds.contains(&at)
+                && quad.background.as_solid().is_some_and(|color| {
+                    (color.h - accent.h).abs() < 0.01 && (color.s - accent.s).abs() < 0.02 && (color.l - accent.l).abs() < 0.02 && color.a > 0.99
+                })
+        })
+    })
+}
+
+#[gpui::test]
+fn the_mongo_view_switch_marks_the_active_view_in_both_themes(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "mongo-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    for mode in [gpui_component::ThemeMode::Light, gpui_component::ThemeMode::Dark] {
+        visual.update(|_, cx| theme::apply(mode, cx));
+        settle(visual);
+        for (click, active, idle) in [
+            ("mongo-view-document", "mongo-view-document", "mongo-view-table"),
+            ("mongo-view-table", "mongo-view-table", "mongo-view-document"),
+        ] {
+            let at = visual.debug_bounds(click).expect("the view button").center();
+            visual.simulate_click(at, Default::default());
+            settle(visual);
+            // Move the pointer off the button: the mark must be the selected state, not the hover color.
+            visual.simulate_event(gpui::MouseMoveEvent {
+                position: gpui::point(gpui::px(2.0), gpui::px(2.0)),
+                pressed_button: None,
+                modifiers: Default::default(),
+            });
+            settle(visual);
+            assert!(marks_active(visual, active), "{mode:?}: the {active} half shows it is active");
+            assert!(!marks_active(visual, idle), "{mode:?}: the {idle} half is not marked");
+        }
+    }
+    let view = app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap();
+        this.workspace.runtime(tab.id).unwrap().mongo.view
+    });
+    assert_eq!(view, crate::mongo_result::MongoResultView::Table);
+}
+
 #[gpui::test]
 fn the_mongo_run_button_stays_pinned_in_a_narrow_pane(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
@@ -1712,6 +1760,63 @@ fn the_mongo_run_button_stays_pinned_in_a_narrow_pane(cx: &mut TestAppContext) {
         let fields = cx.debug_bounds("mongo-query-fields").expect("fields lane");
         assert!(fields.right() <= run.left(), "{width}: fields stay left of Run");
     }
+}
+
+/// A narrow pane degrades the Filter / Sort lane in steps: the inputs keep a usable width and
+/// nothing is drawn over a neighbour (the filter's expand button used to land on the SORT label).
+#[gpui::test]
+fn the_mongo_filter_and_sort_inputs_keep_their_width_and_nothing_overlaps_in_a_narrow_pane(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let (root, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(AppRoot::new_for_test);
+        gpui_component::Root::new(view, window, cx)
+    });
+    let app = cx.cx.read(|app| {
+        root.read(app).view().clone().downcast::<AppRoot>().expect("root should contain AppRoot")
+    });
+    app.update(cx, |this, cx| {
+        let tab_id = this.workspace.open_query_tab("Mongo");
+        this.workspace.active_tab_mut().expect("active tab").query_mode = Some(QueryMode::MongoFind);
+        let runtime = this.workspace.runtime_mut(tab_id).expect("query runtime");
+        runtime.query.begin();
+        runtime.mongo.known_columns = vec!["_id".into(), "name".into()];
+        runtime.mongo.visible_columns = HashSet::from(["_id".into(), "name".into()]);
+        runtime.mongo.projection_columns = HashSet::from(["_id".into(), "name".into()]);
+        runtime.mongo.projection_draft_columns = runtime.mongo.projection_columns.clone();
+        cx.notify();
+    });
+    let mut seen = std::collections::HashSet::new();
+    for width in [1400.0, 900.0, 800.0, 700.0, 620.0, 540.0, 480.0, 440.0] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(600.0)));
+        for _ in 0..3 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        let fit = app.read_with(cx, |this, _| {
+            crate::app::results::mongo::toolbar::MongoBarFit::for_lane(this.av().mongo_lane_width.get())
+        });
+        seen.insert(format!("{fit:?}"));
+        let lane = cx.debug_bounds("mongo-query-fields").expect("lane");
+        let (filter, sort) = (cx.debug_bounds("mongo-filter-field").expect("filter"), cx.debug_bounds("mongo-sort-field").expect("sort"));
+        assert!(filter.left() >= lane.left() && filter.right() <= sort.left(), "{width}: the filter field ends before the sort field: {filter:?} {sort:?}");
+        // The inputs are drawn and wide enough for `{}` and a short key.
+        for (field, input) in [(filter, "mongo-filter-input"), (sort, "mongo-sort-input")] {
+            let input = cx.debug_bounds(input).unwrap_or_else(|| panic!("{width}: {input}"));
+            assert!(input.size.width >= gpui::px(40.0), "{width}: {input:?} keeps a usable width");
+            assert!(input.left() >= field.left() && input.right() <= field.right() + gpui::px(0.5), "{width} {fit:?}: the input is inside its field: {input:?} in {field:?}, lane {lane:?}");
+        }
+        // Whatever is drawn in the sort field is inside it, and the label never meets a button.
+        if let (Some(label), Some(control)) = (cx.debug_bounds("mongo-sort-toolbar-text"), cx.debug_bounds("mongo-sort-expand")) {
+            assert!(label.right() <= control.left(), "{width}: the SORT label is clear of the buttons: {label:?} {control:?}");
+        }
+        if let Some(control) = cx.debug_bounds("mongo-find-expand") {
+            assert!(control.right() <= filter.right() + gpui::px(0.5), "{width}: the filter's buttons stay in the filter field: {control:?} {filter:?}");
+        }
+        if let Some(label) = cx.debug_bounds("mongo-sort-toolbar-text") {
+            assert!(label.left() >= sort.left(), "{width}: the label is in the sort field");
+        }
+    }
+    assert_eq!(seen.len(), 3, "the run covered every tier: {seen:?}");
 }
 
 /// Hiding grid columns is a client-side view change: the document view must

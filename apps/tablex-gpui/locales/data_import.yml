@@ -1,0 +1,395 @@
+_version: 2
+data_import:
+  is_not_a_timestamp_in_the_format_of:
+    en: "is not a timestamp in the format of the file"
+    vi: "không phải timestamp theo định dạng của tệp"
+  is_not_a_date_in_the_format_of_the:
+    en: "is not a date in the format of the file"
+    vi: "không phải ngày theo định dạng của tệp"
+  is_not_binary_0x_followed_by_an_even:
+    en: "is not binary (0x followed by an even number of hex digits)"
+    vi: "không phải dữ liệu nhị phân (0x theo sau là một số chẵn chữ số hex)"
+  is_not_a_boolean_true_false_t_f_yes:
+    en: "is not a boolean (true, false, t, f, yes, no, on, off, 1 or 0)"
+    vi: "không phải boolean (true, false, t, f, yes, no, on, off, 1 hoặc 0)"
+  is_not_a_number:
+    en: "is not a number"
+    vi: "không phải số"
+  is_not_a_whole_number:
+    en: "is not a whole number"
+    vi: "không phải số nguyên"
+  the_primary_key_column_is_left_out:
+    en: "The primary key column \"%{missing}\" is left out: include it, or the table has no primary key."
+    vi: "Cột khoá chính \"%{missing}\" bị bỏ qua: hãy đưa nó vào, nếu không bảng sẽ không có khoá chính."
+  a_table_needs_at_least_one_column:
+    en: "A table needs at least one column: include one of the file's."
+    vi: "Một bảng cần ít nhất một cột: hãy đưa vào một cột của tệp."
+  there_is_a_column_with_this_name:
+    en: "there is a column with this name already."
+    vi: "đã có một cột trùng tên này."
+  needs_a_type:
+    en: "needs a type."
+    vi: "cần một kiểu."
+  column:
+    en: "Column \"%{p1}\": %{problem}"
+    vi: "Cột \"%{p1}\": %{problem}"
+  a_table_or_view_named_exists_already:
+    en: "A table or view named \"%{p1}\" exists already."
+    vi: "Đã có bảng hoặc view tên \"%{p1}\"."
+  no_column_of_the_file_is_mapped_to_a:
+    en: "No column of the file is mapped to a column of the table"
+    vi: "Không có cột nào của tệp được ánh xạ vào cột của bảng"
+  does_not_accept_null_and_has_no:
+    en: "\"%{p1}\" does not accept NULL and has no default, and no column of the file goes to it: every row will be refused"
+    vi: "\"%{p1}\" không nhận NULL và không có giá trị mặc định, mà không có cột nào của tệp đi vào nó: mọi dòng sẽ bị từ chối"
+  of_values_of_are_empty_and_does_not:
+    en: "%{empty} of %{p1} values of \"%{p2}\" are empty, and \"%{p3}\" does not accept NULL"
+    vi: "%{empty} trên %{p1} giá trị của \"%{p2}\" bị trống, mà \"%{p3}\" không nhận NULL"
+  of_values_for_row:
+    en: "%{failing} of %{p1} values %{problem} for %{p2} \"%{p3}\" (row %{row}: \"%{text}\")"
+    vi: "%{failing} trên %{p1} giá trị %{problem} cho %{p2} \"%{p3}\" (dòng %{row}: \"%{text}\")"
+  is_a_generated_column_the_server:
+    en: "\"%{p1}\" is a generated column: the server computes it and refuses a value"
+    vi: "\"%{p1}\" là cột được sinh ra: máy chủ tự tính và từ chối giá trị"
+  preview:
+    en: "Preview"
+    vi: "Xem trước"
+  rolled_back:
+    en: "%{p1} rolled back · "
+    vi: "%{p1} đã roll back ·"
+  import:
+    en: "Import"
+    vi: "Nhập"
+  create_table:
+    en: "Create table…"
+    vi: "Tạo bảng…"
+  next:
+    en: "Next"
+    vi: "Tiếp"
+  back:
+    en: "Back"
+    vi: "Quay lại"
+  close:
+    en: "Close"
+    vi: "Đóng"
+  import_another_file:
+    en: "Import another file"
+    vi: "Nhập tệp khác"
+  cancel_import:
+    en: "Cancel import"
+    vi: "Huỷ nhập"
+  the_first_of:
+    en: " (the first %{ERROR_LOG_CAP} of %{p1})"
+    vi: "(%{ERROR_LOG_CAP} dòng đầu trên %{p1})"
+  rows_may_or_may_not_have_been_saved:
+    en: "%{p1} rows may or may not have been saved: check the table before importing again."
+    vi: "%{p1} dòng có thể đã hoặc chưa được lưu: hãy kiểm tra bảng trước khi nhập lại."
+  no_rows_were_added:
+    en: "No rows were added."
+    vi: "Không có dòng nào được thêm."
+  rows_were_already_committed_and_stay:
+    en: "%{p1} rows were already committed and stay in the table."
+    vi: "%{p1} dòng đã được commit và vẫn ở trong bảng."
+  the_transaction_was_rolled_back_none:
+    en: "The transaction was rolled back: none of the %{p1} rows loaded before the stop were kept."
+    vi: "Giao dịch đã được roll back: không giữ lại dòng nào trong %{p1} dòng đã nạp trước khi dừng."
+  failed:
+    en: "Failed: %{message}"
+    vi: "Thất bại: %{message}"
+  cancelled:
+    en: "Cancelled"
+    vi: "Đã huỷ"
+  stopped:
+    en: "Stopped: %{reason}"
+    vi: "Đã dừng: %{reason}"
+  imported_rows_into_skipped:
+    en: "Imported %{p1} rows into %{p2}, skipped %{p3}"
+    vi: "Đã nhập %{p1} dòng vào %{p2}, bỏ qua %{p3}"
+  imported_rows_into:
+    en: "Imported %{p1} rows into %{p2}"
+    vi: "Đã nhập %{p1} dòng vào %{p2}"
+  rows_read_inserted_skipped:
+    en: "%{p1} rows read, %{p2} inserted, %{p3} skipped"
+    vi: "Đã đọc %{p1} dòng, đã chèn %{p2}, đã bỏ qua %{p3}"
+  importing:
+    en: "Importing…"
+    vi: "Đang nhập…"
+  cancelling:
+    en: "Cancelling…"
+    vi: "Đang huỷ…"
+  rows_are_inserted_in_batches_of_up_to:
+    en: "Rows are inserted in batches of up to %{p1} through the connection's driver, on a session of their own."
+    vi: "Các dòng được chèn theo lô tối đa %{p1} qua driver của kết nối, trên một phiên riêng."
+  commit_every_batch_keeps_the_batches:
+    en: "Commit every batch keeps the batches already loaded if the import stops. One transaction keeps nothing unless the whole file loads."
+    vi: "Commit mỗi lô giữ lại các lô đã nạp nếu việc nhập dừng. Một giao dịch không giữ gì trừ khi nạp xong toàn bộ tệp."
+  when_a_row_is_refused:
+    en: "When a row is refused"
+    vi: "Khi một dòng bị từ chối"
+  transactions:
+    en: "Transactions"
+    vi: "Giao dịch"
+  rows_per_batch:
+    en: "Rows per batch"
+    vi: "Số dòng mỗi lô"
+  the_table_does_not_exist_yet_its_sql:
+    en: "The table does not exist yet: its SQL is shown for review, and nothing runs until you apply it."
+    vi: "Bảng chưa tồn tại: SQL của nó được hiển thị để xem lại, và không có gì chạy cho đến khi bạn áp dụng."
+  possible_problem_found_in_the_preview:
+    en: "%{problems} possible problem%{p1} found in the preview: see the Mapping step. Rows the server refuses follow the error policy below."
+    vi: "Có %{problems} vấn đề có thể có%{p1} trong bản xem trước: xem bước Ánh xạ. Các dòng máy chủ từ chối theo chính sách lỗi bên dưới."
+  the_table_is_created_first:
+    en: " (the table is created first)"
+    vi: "(bảng được tạo trước)"
+  common_types:
+    en: "Common types"
+    vi: "Kiểu chung"
+  table_name:
+    en: "Table name"
+    vi: "Tên bảng"
+  choose_a_file_first:
+    en: "Choose a file first."
+    vi: "Hãy chọn tệp trước."
+  reading_the_columns_of_the_table:
+    en: "Reading the columns of the table…"
+    vi: "Đang đọc các cột của bảng…"
+  each_column_of_the_file_goes_to_a:
+    en: "Each column of the file goes to a column of the table, or is skipped. Columns with the same name are matched already."
+    vi: "Mỗi cột của tệp đi vào một cột của bảng, hoặc bị bỏ qua. Các cột cùng tên đã được ghép sẵn."
+  a_new_table_is_created_from_the:
+    en: "A new table is created from the columns of the file. Name them, change their types, leave out what you do not need."
+    vi: "Một bảng mới được tạo từ các cột của tệp. Hãy đặt tên cho chúng, đổi kiểu, bỏ những gì bạn không cần."
+  timestamp_format:
+    en: "Timestamp format"
+    vi: "Định dạng timestamp"
+  date_format:
+    en: "Date format"
+    vi: "Định dạng ngày"
+  numbers:
+    en: "Numbers"
+    vi: "Số"
+  trim_spaces:
+    en: "Trim spaces"
+    vi: "Cắt khoảng trắng"
+  empty_is_null:
+    en: "Empty is NULL"
+    vi: "Rỗng là NULL"
+  null_text:
+    en: "NULL text"
+    vi: "Văn bản NULL"
+  first_row_is_the_header:
+    en: "First row is the header"
+    vi: "Dòng đầu là tiêu đề"
+  skip_lines:
+    en: "Skip lines"
+    vi: "Bỏ qua dòng"
+  escape:
+    en: "Escape"
+    vi: "Ký tự thoát"
+  quote:
+    en: "Quote"
+    vi: "Dấu nháy"
+  delimiter:
+    en: "Delimiter"
+    vi: "Dấu phân cách"
+  encoding:
+    en: "Encoding"
+    vi: "Mã hoá"
+  format:
+    en: "Format"
+    vi: "Định dạng"
+  of_the_first_rows_cannot_be_read_for:
+    en: "%{p1} of the first rows cannot be read (for example row %{p2} %{p3}). The load applies the error policy you choose to rows like that."
+    vi: "%{p1} dòng trong số các dòng đầu không đọc được (ví dụ dòng %{p2} %{p3}). Lần nạp sẽ áp dụng chính sách lỗi bạn chọn cho những dòng như vậy."
+  reading_the_file:
+    en: "Reading the file…"
+    vi: "Đang đọc tệp…"
+  choose_the_file_to_import:
+    en: "Choose the file to import."
+    vi: "Hãy chọn tệp cần nhập."
+  load:
+    en: "Load"
+    vi: "Nạp"
+  mapping:
+    en: "Mapping"
+    vi: "Ánh xạ"
+  source:
+    en: "Source"
+    vi: "Nguồn"
+  choose_file:
+    en: "Choose file…"
+    vi: "Chọn tệp…"
+  import_data_into:
+    en: "Import data into %{p1}"
+    vi: "Nhập dữ liệu vào %{p1}"
+  rows:
+    en: "%{p1} rows"
+    vi: "%{p1} dòng"
+  preview_of_the_first:
+    en: "preview of the first %{p1}"
+    vi: "xem trước %{p1} dòng đầu"
+  no_file_chosen:
+    en: "no file chosen"
+    vi: "chưa chọn tệp"
+  a_new_table_in:
+    en: "a new table in %{place}"
+    vi: "một bảng mới trong %{place}"
+  rows_left_out:
+    en: "Rows left out%{p1}:"
+    vi: "Các dòng bị bỏ qua%{p1}:"
+  will_be_loaded_into_of_columns:
+    en: "%{p1} will be loaded into %{p2}: %{mapped} of %{columns} columns%{p3}."
+    vi: "%{p1} sẽ được nạp vào %{p2}: %{mapped} trên %{columns} cột%{p3}."
+  columns:
+    en: "%{p1} · %{p2} · %{p3} columns · %{p4}"
+    vi: "%{p1} · %{p2} · %{p3} cột · %{p4}"
+  a_batch_was_only_partly_applied_and:
+    en: "A batch was only partly applied and the table cannot undo it: %{message}"
+    vi: "Một lô chỉ được áp dụng một phần và bảng không hoàn tác được: %{message}"
+  the_commit_did_not_answer_the_rows_of:
+    en: "The COMMIT did not answer (%{failure}): the %{p1} rows of the transaction may or may not have been saved. Check the table before importing again."
+    vi: "COMMIT không có phản hồi (%{failure}): %{p1} dòng của giao dịch có thể đã hoặc chưa được lưu. Hãy kiểm tra bảng trước khi nhập lại."
+  the_transaction_was_not_committed_and:
+    en: "The transaction was not committed and was rolled back: %{message}"
+    vi: "Giao dịch không được commit và đã roll back: %{message}"
+  the_server_refused_every_row_of_the:
+    en: "The server refused every row of the last %{REFUSED_BATCHES_LIMIT} batches: %{message}"
+    vi: "Máy chủ từ chối mọi dòng của %{REFUSED_BATCHES_LIMIT} lô cuối: %{message}"
+  the_server_refused_rows:
+    en: "The server refused rows %{first}–%{last}: %{message}"
+    vi: "Máy chủ từ chối các dòng %{first}–%{last}: %{message}"
+  has_the_key_which_is_no_column_of_the:
+    en: "has the key \"%{key}\", which is no column of the preview or of the table"
+    vi: "có khoá \"%{key}\", không phải cột của bản xem trước hay của bảng"
+  import_into_was_cancelled_rows_were:
+    en: "Import into %{table} was cancelled: %{p1} rows were already added and stay in the table."
+    vi: "Việc nhập vào %{table} đã bị huỷ: %{p1} dòng đã được thêm và vẫn ở trong bảng."
+  import_into_rows_were_added_and:
+    en: "Import into %{table}: %{p1} rows were added and %{p2} skipped."
+    vi: "Nhập vào %{table}: đã thêm %{p1} dòng và bỏ qua %{p2}."
+  the_import_stopped_unexpectedly_rows:
+    en: "The import stopped unexpectedly. Rows may have been added: check the table before trying again."
+    vi: "Việc nhập đã dừng bất ngờ. Có thể đã có dòng được thêm: hãy kiểm tra bảng trước khi thử lại."
+  the_file_has_changed_since_it_was:
+    en: "The file has changed since it was previewed: its columns are now %{p1} and the mapping was made for %{p2}. Go back, and map it again."
+    vi: "Tệp đã thay đổi kể từ khi xem trước: các cột của nó giờ là %{p1} còn ánh xạ được làm cho %{p2}. Hãy quay lại và ánh xạ lại."
+  could_not_open_a_session_for_the:
+    en: "Could not open a session for the import: %{message}"
+    vi: "Không mở được phiên cho việc nhập: %{message}"
+  this_connection_no_longer_exists:
+    en: "This connection no longer exists."
+    vi: "Kết nối này không còn tồn tại."
+  now_asks_for_a_confirmation_before_it:
+    en: "%{p1} now asks for a confirmation before it changes anything. Start the import again to confirm it."
+    vi: "%{p1} giờ yêu cầu xác nhận trước khi thay đổi bất cứ thứ gì. Hãy bắt đầu lại việc nhập để xác nhận."
+  will_be_added_on:
+    en: "%{summary} will be added on %{subject}."
+    vi: "%{summary} sẽ được thêm vào %{subject}."
+  import_this_data:
+    en: "Import this data?"
+    vi: "Nhập dữ liệu này?"
+  import_into:
+    en: "Import into %{p1}"
+    vi: "Nhập vào %{p1}"
+  import_into_2:
+    en: "Import into %{namespace}"
+    vi: "Nhập vào %{namespace}"
+  the_connection_is_not_open:
+    en: "The connection is not open."
+    vi: "Kết nối chưa mở."
+  is_off_for_an_in_memory_database_the:
+    en: "%{activity} is off for an in-memory %{p1} database: the load would run on a second connection that sees a different, empty database."
+    vi: "%{activity} bị tắt với cơ sở dữ liệu %{p1} trong bộ nhớ: lần nạp sẽ chạy trên kết nối thứ hai, nơi thấy một cơ sở dữ liệu khác, trống."
+  data_is:
+    en: "%{activity} data is"
+    vi: "%{activity} dữ liệu bị"
+  data_can_be_written_to_the_tables_of:
+    en: "Data can be written to the tables of SQL connections."
+    vi: "Có thể ghi dữ liệu vào các bảng của kết nối SQL."
+  importing_2:
+    en: "Importing"
+    vi: "Đang nhập"
+  the_rows_of_into:
+    en: "The rows of %{p1} (%{size}) into %{table}"
+    vi: "Các dòng của %{p1} (%{size}) vào %{table}"
+  map_at_least_one_column_of_the_file:
+    en: "Map at least one column of the file to a column of the table."
+    vi: "Hãy ánh xạ ít nhất một cột của tệp vào một cột của bảng."
+  the_storage_engine_of_this_table_is:
+    en: "The storage engine of this table is not known to have transactions: every batch is loaded on its own and stays when the import stops."
+    vi: "Chưa biết storage engine của bảng này có giao dịch: mỗi lô được nạp riêng và vẫn ở lại khi việc nhập dừng."
+  this_table_uses_the_engine_which_has:
+    en: "This table uses the %{engine} engine, which has no transactions: every batch is loaded on its own and stays when the import stops."
+    vi: "Bảng này dùng engine %{engine}, không có giao dịch: mỗi lô được nạp riêng và vẫn ở lại khi việc nhập dừng."
+  this_database_has_no_transactions:
+    en: "This database has no transactions: every batch is loaded on its own and stays when the import stops."
+    vi: "Cơ sở dữ liệu này không có giao dịch: mỗi lô được nạp riêng và vẫn ở lại khi việc nhập dừng."
+  the_batch_size_must_be_between_1_and:
+    en: "The batch size must be between 1 and %{p1}"
+    vi: "Cỡ lô phải từ 1 đến %{p1}"
+  the_batch_size_must_be_a_number:
+    en: "The batch size must be a number"
+    vi: "Cỡ lô phải là một số"
+  skip:
+    en: "(skip)"
+    vi: "(bỏ qua)"
+  could_not_read_the_table_again:
+    en: "Could not read the table again: %{message}"
+    vi: "Không đọc lại được bảng: %{message}"
+  the_file_has_columns_at_most_can_be:
+    en: "The file has %{p1} columns; at most %{MAX_COLUMNS} can be mapped."
+    vi: "Tệp có %{p1} cột; chỉ ánh xạ được tối đa %{MAX_COLUMNS} cột."
+  lines_to_skip_must_be_a_number:
+    en: "Lines to skip must be a number"
+    vi: "Số dòng cần bỏ qua phải là một số"
+  enter_the_delimiter:
+    en: "Enter the delimiter"
+    vi: "Hãy nhập dấu phân cách"
+  the_must_be_a_single_ascii_character:
+    en: "The %{name} must be a single ASCII character"
+    vi: "%{name} phải là một ký tự ASCII duy nhất"
+  could_not_open_the_file_picker:
+    en: "Could not open the file picker."
+    vi: "Không mở được hộp chọn tệp."
+  import_file:
+    en: "Import file"
+    vi: "Nhập tệp"
+  e_g_null_or_n:
+    en: "e.g. NULL or \\N"
+    vi: "ví dụ NULL hoặc \\N"
+  quote_2:
+    en: "= quote"
+    vi: "= dấu nháy"
+  json_array_or_one_object_per_line:
+    en: "JSON (array or one object per line)"
+    vi: "JSON (một mảng hoặc mỗi dòng một object)"
+  delimited_custom_character:
+    en: "Delimited (custom character)"
+    vi: "Phân cách tuỳ chỉnh (ký tự tuỳ chọn)"
+  tsv_tab:
+    en: "TSV (tab)"
+    vi: "TSV (tab)"
+  csv_comma:
+    en: "CSV (comma)"
+    vi: "CSV (dấu phẩy)"
+  this_driver_cannot_insert_rows:
+    en: "This driver cannot insert rows."
+    vi: "Driver này không chèn được dòng."
+  this_driver_cannot_apply_batched_row:
+    en: "This driver cannot apply batched row changes."
+    vi: "Driver này không áp dụng được thay đổi dòng theo lô."
+  the_target_server_does_not_take_a:
+    en: "The target server does not take a session time zone (ClickHouse needs 23.6 or later): its timestamps would be shifted."
+    vi: "Máy chủ đích không nhận múi giờ phiên (ClickHouse cần 23.6 trở lên): timestamp của nó sẽ bị lệch."
+  the_target_session_could_not_be_set:
+    en: "The target session could not be set to UTC: %{error}"
+    vi: "Không đặt được phiên đích sang UTC: %{error}"
+  bytes_of_read_rate:
+    en: "%{p1} of %{p2} read · %{p3} rows/s · %{p4} s"
+    vi: "Đã đọc %{p1} trên %{p2} · %{p3} dòng/giây · %{p4} giây"
+  row_error:
+    en: "Row %{p1}: %{p2}"
+    vi: "Dòng %{p1}: %{p2}"
+  row_line_error:
+    en: "Row %{p1} (line %{p2}): %{p3}"
+    vi: "Dòng %{p1} (dòng tệp %{p2}): %{p3}"

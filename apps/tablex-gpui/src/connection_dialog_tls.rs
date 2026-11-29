@@ -12,19 +12,19 @@ use std::rc::Rc;
 
 use gpui::{
     div, px, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement, ParentElement,
-    Styled, Window,
+    SharedString, Styled, Window,
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::{Disableable, Icon, IndexPath};
 
-use super::{config_row, replace_input};
+use super::{config_row_top, replace_input};
 use crate::connection_tls::{TlsFamily, TlsMode, TlsSettings};
 use crate::connections::ConnectionKind;
 use crate::theme;
 
-type ModeSelect = Entity<SelectState<Vec<&'static str>>>;
+type ModeSelect = Entity<SelectState<Vec<SharedString>>>;
 
 const FAMILIES: [TlsFamily; 4] = [TlsFamily::Postgres, TlsFamily::MySql, TlsFamily::Mongo, TlsFamily::SqlServer];
 
@@ -81,17 +81,17 @@ impl TlsInputs {
         let parts = Rc::new(Parts {
             kind,
             mode: Cell::new(settings.mode),
-            ca: field(window, cx, &settings.ca_file, "PEM file, e.g. /path/to/ca.pem"),
-            cert: field(window, cx, &settings.client_cert, "Optional PEM file"),
-            key: field(window, cx, &settings.client_key, "Optional unencrypted PEM file"),
-            server_name: field(window, cx, &settings.server_name, "Optional, the name in the server certificate"),
+            ca: field(window, cx, &settings.ca_file, tstatic!("connection_tls.ph_ca")),
+            cert: field(window, cx, &settings.client_cert, tstatic!("connection_tls.ph_cert")),
+            key: field(window, cx, &settings.client_key, tstatic!("connection_tls.ph_key")),
+            server_name: field(window, cx, &settings.server_name, tstatic!("connection_tls.ph_server_name")),
             problem: RefCell::new(None),
         });
         let selects: Vec<(TlsFamily, ModeSelect)> = FAMILIES
             .iter()
             .map(|family| {
-                let labels: Vec<&'static str> =
-                    family.modes().iter().map(|mode| family.label(*mode)).collect();
+                let labels: Vec<SharedString> =
+                    family.modes().iter().map(|mode| mode_label(*family, *mode).into()).collect();
                 let row = mode_row(*family, settings.mode);
                 let select = cx.new(|cx| {
                     SelectState::new(labels, Some(IndexPath::default().row(row)), window, cx)
@@ -113,7 +113,7 @@ impl TlsInputs {
             let (parts, family) = (parts.clone(), *family);
             subscriptions.push(cx.subscribe(
                 select,
-                move |select, event: &SelectEvent<Vec<&'static str>>, cx| {
+                move |select, event: &SelectEvent<Vec<SharedString>>, cx| {
                     if !matches!(event, SelectEvent::Confirm(Some(_))) {
                         return;
                     }
@@ -162,10 +162,10 @@ impl TlsInputs {
             }
             // A row the driver does not read says so instead of inviting input.
             for (input, used, text) in [
-                (&self.parts.key, family.has_key_file(), "Optional unencrypted PEM file"),
-                (&self.parts.server_name, family.has_server_name(), "Optional, the name in the server certificate"),
+                (&self.parts.key, family.has_key_file(), tstatic!("connection_tls.ph_key")),
+                (&self.parts.server_name, family.has_server_name(), tstatic!("connection_tls.ph_server_name")),
             ] {
-                let text = if used { text } else { "Not used" };
+                let text = if used { text } else { tstatic!("connection_tls.ph_unused") };
                 input.update(cx, |state, cx| state.set_placeholder(text, window, cx));
             }
             let row = mode_row(family, self.parts.mode.get());
@@ -197,10 +197,7 @@ impl TlsInputs {
                 .debug_selector(|| "connection-config-tls-url-note".into())
                 .text_size(px(12.0))
                 .text_color(theme::text_muted())
-                .child(
-                    "This URL is used as entered: put the TLS options in the URL itself \
-                     (tls=true, tlsCAFile=..., tlsCertificateKeyFile=...).",
-                )
+                .child(t!("connection_tls.url_note"))
                 .into_any_element();
         }
         let select = self
@@ -211,7 +208,7 @@ impl TlsInputs {
         let mode = self.parts.mode.get();
         let mut body = div().flex().flex_col().gap(px(14.0));
         if let Some(select) = select {
-            body = body.child(config_row(
+            body = body.child(config_row_top(
                 t!("connection_dialog.ssl_mode"),
                 "connection-config-ssl-mode",
                 div()
@@ -226,12 +223,12 @@ impl TlsInputs {
                     .child(hint(None, family.describe(mode).into())),
             ));
         }
-        body = body.child(config_row(
+        body = body.child(config_row_top(
             t!("connection_dialog.ca_certificate"),
             "connection-config-ssl-ca",
             file_control("tls-browse-ca", t!("connection_dialog.choose_the_ca_certificate"), &self.parts.ca, false),
         ));
-        body = body.child(config_row(
+        body = body.child(config_row_top(
             t!("connection_dialog.client_cert"),
             "connection-config-ssl-cert",
             if family == TlsFamily::SqlServer {
@@ -257,7 +254,7 @@ impl TlsInputs {
                     .into_any_element()
             },
         ));
-        body = body.child(config_row(
+        body = body.child(config_row_top(
             t!("connection_dialog.client_key"),
             "connection-config-ssl-key",
             if family.has_key_file() {
@@ -274,7 +271,7 @@ impl TlsInputs {
                 )
             },
         ));
-        body = body.child(config_row(
+        body = body.child(config_row_top(
             t!("connection_dialog.server_name"),
             "connection-config-ssl-server-name",
             if family.has_server_name() {
@@ -318,6 +315,28 @@ impl TlsInputs {
             );
         }
         body.into_any_element()
+    }
+}
+
+/// The mode as the dropdown shows it, in the language of the app. What is stored (the URI value, `TlsFamily::label`)
+/// stays the driver's own token.
+fn mode_label(family: TlsFamily, mode: TlsMode) -> std::borrow::Cow<'static, str> {
+    match (family, mode) {
+        (TlsFamily::Postgres | TlsFamily::MySql, TlsMode::Default) => t!("connection_dialog.tls_mode_default_prefer"),
+        (TlsFamily::Postgres | TlsFamily::MySql, TlsMode::Disable) => t!("connection_dialog.tls_mode_off"),
+        (TlsFamily::Postgres | TlsFamily::MySql, TlsMode::Allow) => t!("connection_dialog.tls_mode_allow"),
+        (TlsFamily::Postgres | TlsFamily::MySql, TlsMode::Prefer) => t!("connection_dialog.tls_mode_prefer"),
+        (TlsFamily::Postgres | TlsFamily::MySql, TlsMode::Require) => t!("connection_dialog.tls_mode_require"),
+        (TlsFamily::Postgres | TlsFamily::MySql, TlsMode::VerifyCa) => t!("connection_dialog.tls_mode_verify_ca"),
+        (TlsFamily::Postgres | TlsFamily::MySql, TlsMode::VerifyFull) => t!("connection_dialog.tls_mode_verify_full"),
+        (TlsFamily::Mongo, TlsMode::Default) => t!("connection_dialog.tls_mode_mongo_default"),
+        (TlsFamily::SqlServer, TlsMode::Default) => t!("connection_dialog.tls_mode_mssql_default"),
+        (TlsFamily::SqlServer, TlsMode::Disable) => t!("connection_dialog.tls_mode_mssql_login_only"),
+        (TlsFamily::Mongo, TlsMode::Disable) => t!("connection_dialog.tls_mode_off"),
+        (TlsFamily::Mongo | TlsFamily::SqlServer, TlsMode::VerifyFull) => t!("connection_dialog.tls_mode_on_verify"),
+        (TlsFamily::Mongo | TlsFamily::SqlServer, TlsMode::Require) => t!("connection_dialog.tls_mode_on_skip"),
+        // Not offered by MongoDB or SQL Server; never selected.
+        (TlsFamily::Mongo | TlsFamily::SqlServer, _) => "".into(),
     }
 }
 
@@ -401,4 +420,33 @@ fn unsupported(
         .child(Input::new(target).appearance(true).disabled(true))
         .child(hint(None, reason))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tls_mode_has_a_label_in_both_languages_that_is_not_the_stored_token() {
+        let before = crate::i18n::current();
+        for family in [TlsFamily::Postgres, TlsFamily::MySql, TlsFamily::Mongo, TlsFamily::SqlServer] {
+            for mode in family.modes() {
+                crate::i18n::set(crate::i18n::Locale::En);
+                let english = mode_label(family, *mode).into_owned();
+                crate::i18n::set(crate::i18n::Locale::Vi);
+                let vietnamese = mode_label(family, *mode).into_owned();
+                assert!(!english.is_empty() && !vietnamese.is_empty(), "{family:?} {mode:?}");
+                assert!(!english.contains("connection_dialog."), "{family:?} {mode:?}: the key is missing: {english}");
+                assert_ne!(english, vietnamese, "{family:?} {mode:?} is translated");
+                if matches!(family, TlsFamily::Postgres | TlsFamily::MySql) {
+                    assert!(
+                        !english.eq_ignore_ascii_case(family.label(*mode)) && !english.contains('_'),
+                        "{family:?} {mode:?}: the dropdown shows a plain label, not the driver token {}: {english}",
+                        family.label(*mode)
+                    );
+                }
+            }
+        }
+        crate::i18n::set(before);
+    }
 }

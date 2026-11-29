@@ -11,7 +11,7 @@ impl AppRoot {
     ) -> Result<usize, String> {
         let current = self.selected_sidebar_connection_ids()?;
         if current != snapshot {
-            return Err("Selection changed; retry copying connection configurations".into());
+            return Err(t!("app_text.selection_changed_retry_copying").into());
         }
         let records = snapshot
             .iter()
@@ -19,12 +19,9 @@ impl AppRoot {
             .collect::<Result<Vec<_>, _>>()?;
         let data = crate::connections::export_connection_configs(&records)?;
         let json =
-            String::from_utf8(data).map_err(|_| "Could not encode connection configuration")?;
+            String::from_utf8(data).map_err(|_| t!("app_text.could_not_encode_connection"))?;
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(json));
-        self.sidebar.notice = Some(format!(
-            "Copied {} redacted connection configurations",
-            snapshot.len()
-        ));
+        self.sidebar.notice = Some(t!("app_text.copied_redacted_connection_2", p1 = snapshot.len()).into_owned());
         cx.notify();
         Ok(snapshot.len())
     }
@@ -35,7 +32,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
         if self.scenario_ui.service.is_some() {
-            return Err("Config export unavailable in a UI scenario".into());
+            return Err(t!("app_text.config_export_unavailable_in_a_ui").into());
         }
         let result = self.copy_selected_sidebar_configs_with(
             snapshot,
@@ -43,8 +40,8 @@ impl AppRoot {
                 engine_storage::connection::get_connection(
                     &crate::connections::storage_connection_id(id),
                 )
-                .map_err(|error| format!("Could not read saved connection: {error}"))?
-                .ok_or_else(|| "Saved connection not found".into())
+                .map_err(|error| t!("app_text.could_not_read_saved_connection", error = error).into_owned())?
+                .ok_or_else(|| t!("app_text.saved_connection_not_found").into())
             },
             cx,
         );
@@ -75,28 +72,28 @@ impl AppRoot {
     ) {
         let result = (|| -> Result<String, String> {
             if self.scenario_ui.service.is_some() {
-                return Err("Config export unavailable in a UI scenario".into());
+                return Err(t!("app_text.config_export_unavailable_in_a_ui").into());
             }
             if !self
                 .saved_connections
                 .iter()
                 .any(|saved| saved.matches_id(connection))
             {
-                return Err("Saved connection not found".into());
+                return Err(t!("app_text.saved_connection_not_found").into());
             }
             let record = engine_storage::connection::get_connection(
                 &crate::connections::storage_connection_id(connection),
             )
-            .map_err(|error| format!("Could not read saved connection: {error}"))?
-            .ok_or("Saved connection not found")?;
+            .map_err(|error| t!("app_text.could_not_read_saved_connection", error = error).into_owned())?
+            .ok_or(t!("app_text.saved_connection_not_found"))?;
             let bytes = crate::connections::export_connection_configs(&[record])?;
-            String::from_utf8(bytes).map_err(|_| "Could not encode connection configuration".into())
+            String::from_utf8(bytes).map_err(|_| t!("app_text.could_not_encode_connection").into())
         })();
         match result {
             Ok(json) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(json));
                 self.sidebar.notice = Some(
-                    "Copied redacted connection configuration; passwords were excluded".into(),
+                    t!("app_text.copied_redacted_connection").into(),
                 );
             }
             Err(error) => {
@@ -114,7 +111,7 @@ impl AppRoot {
     ) {
         let data = cx.read_from_clipboard().and_then(|item| item.text());
         let Some(data) = data else {
-            self.sidebar.notice = Some("Clipboard has no connection configuration".into());
+            self.sidebar.notice = Some(t!("app_text.clipboard_has_no_connection").into());
             cx.notify();
             return;
         };
@@ -146,16 +143,16 @@ impl AppRoot {
             .collect::<Vec<_>>()
             .join(", ");
         if records.len() > 5 {
-            summary.push_str(&format!(", and {} more", records.len() - 5));
+            summary.push_str(&t!("app_text.and_more", p1 = records.len() - 5).into_owned());
         }
         let root = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
             let records = records.clone();
             let summary = summary.clone();
-            dialog.title("Import Connection Configurations")
-                .child(format!("Import {} saved connections: {summary}. Credentials are omitted; SSH/proxy are disabled until reconfigured.", records.len()))
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Import"))
+            dialog.title(t!("app_text.import_connection_configurations_2"))
+                .child(t!("app_text.import_saved_connections_credentials", p1 = records.len(), summary = summary).into_owned())
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("app_text.import_2")))
                 .confirm()
                 .on_ok(move |_, _, cx| {
                     let _ = root.update(cx, |this, cx| this.commit_sidebar_config_import(records.clone(), cx));
@@ -183,12 +180,12 @@ impl AppRoot {
                         this.sidebar.notice = None;
                         this.refresh_saved_connections(cx);
                         if this.sidebar.notice.is_none() {
-                            this.sidebar.notice = Some(format!("Imported {count} connections; re-enter passwords before connecting"));
+                            this.sidebar.notice = Some(t!("app_text.imported_connections_re_enter", count = count).into_owned());
                         }
                     }
                     Err(error) => {
                         this.report_error(Area::Connect, None, format!("Connection import failed; no connections were changed: {error}"));
-                        this.sidebar.notice = Some(format!("Connection import failed; no connections were changed: {error}"));
+                        this.sidebar.notice = Some(t!("app_text.connection_import_failed_no", error = error).into_owned());
                     }
                 }
                 cx.notify();
@@ -208,7 +205,7 @@ impl AppRoot {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import connection configurations".into()),
+            prompt: Some(t!("app_text.import_connection_configurations").into()),
         });
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
@@ -219,7 +216,7 @@ impl AppRoot {
                 _ => {
                     let _ = this.update(cx, |this, cx| {
                         this.sidebar.notice =
-                            Some("Could not open connection configuration picker".into());
+                            Some(t!("app_text.could_not_open_connection").into());
                         cx.notify();
                     });
                     return;
@@ -233,12 +230,12 @@ impl AppRoot {
                 .spawn(async move {
                     smol::unblock(move || -> Result<Vec<u8>, String> {
                         let mut file = std::fs::File::open(path)
-                            .map_err(|error| format!("Could not read configuration: {error}"))?;
+                            .map_err(|error| t!("app_text.could_not_read_configuration", error = error).into_owned())?;
                         let mut data = Vec::new();
                         Read::by_ref(&mut file)
                             .take(1_048_577)
                             .read_to_end(&mut data)
-                            .map_err(|error| format!("Could not read configuration: {error}"))?;
+                            .map_err(|error| t!("app_text.could_not_read_configuration", error = error).into_owned())?;
                         Ok(data)
                     })
                     .await
@@ -286,13 +283,13 @@ impl AppRoot {
         };
         if !live {
             self.sidebar.notice =
-                Some("Selection changed; retry exporting connection configurations".into());
+                Some(t!("app_text.selection_changed_retry_exporting").into());
             cx.notify();
             return;
         }
         let result = (|| -> Result<Vec<SavedConnectionRecord>, String> {
             if ids.is_empty() {
-                return Err("Select connections before exporting configuration".into());
+                return Err(t!("app_text.select_connections_before_exporting").into());
             }
             ids.iter()
                 .map(|id| {
@@ -301,13 +298,13 @@ impl AppRoot {
                         .iter()
                         .any(|saved| saved.matches_id(id))
                     {
-                        return Err("Saved connection not found".into());
+                        return Err(t!("app_text.saved_connection_not_found").into());
                     }
                     engine_storage::connection::get_connection(
                         &crate::connections::storage_connection_id(id),
                     )
-                    .map_err(|error| format!("Could not read saved connection: {error}"))?
-                    .ok_or_else(|| "Saved connection not found".into())
+                    .map_err(|error| t!("app_text.could_not_read_saved_connection", error = error).into_owned())?
+                    .ok_or_else(|| t!("app_text.saved_connection_not_found").into())
                 })
                 .collect()
         })();
@@ -334,9 +331,9 @@ impl AppRoot {
             let root = root.clone();
             let json = json.clone();
             let count = records.len();
-            dialog.title("Export Connection Configurations")
-                .child(format!("Export {count} connections without credentials? Existing files will not be replaced."))
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Choose File"))
+            dialog.title(t!("app_text.export_connection_configurations"))
+                .child(t!("app_text.export_connections_without", count = count).into_owned())
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("app_text.choose_file")))
                 .confirm()
                 .on_ok(move |_, _, cx| {
                     let _ = root.update(cx, |this, cx| this.choose_sidebar_config_export(json.clone(), cx));
@@ -356,7 +353,7 @@ impl AppRoot {
                 _ => {
                     let _ = this.update(cx, |this, cx| {
                         this.sidebar.notice =
-                            Some("Could not open connection export picker".into());
+                            Some(t!("app_text.could_not_open_connection_export").into());
                         cx.notify();
                     });
                     return;
@@ -392,8 +389,8 @@ impl AppRoot {
                     this.report_error(Area::Export, None, format!("Could not export connection configuration: {error}"));
                 }
                 this.sidebar.notice = Some(match result {
-                    Ok(()) => "Exported redacted connection configuration".into(),
-                    Err(error) => format!("Could not export connection configuration: {error}"),
+                    Ok(()) => t!("app_text.exported_redacted_connection").into(),
+                    Err(error) => t!("app_text.could_not_export_connection", error = error).into_owned(),
                 });
                 cx.notify();
             });

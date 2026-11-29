@@ -61,7 +61,7 @@ impl AccountsView {
             "{} \u{00B7} {}{}",
             self.connection_name(cx),
             self.engine.label(),
-            login.map(|login| format!(" \u{00B7} logged in as {login}")).unwrap_or_default()
+            login.map(|login| t!("accounts.logged_in_as", login = login).into_owned()).unwrap_or_default()
         );
         let noun = self.engine.noun();
         let selected = self.model.selected_row().is_some();
@@ -82,20 +82,20 @@ impl AccountsView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().debug_selector(|| "accounts-title".into()).truncate().text_size(px(13.0)).child("Users & Privileges"))
+                    .child(div().debug_selector(|| "accounts-title".into()).truncate().text_size(px(13.0)).child(t!("accounts.users_privileges")))
                     .child(div().debug_selector(|| "accounts-subtitle".into()).truncate().text_size(px(11.0)).text_color(theme::text_muted()).child(subtitle)),
             )
             .child(
                 Button::new(("accounts-new", tab_id))
                     .debug_selector(|| "accounts-new".into())
-                    .label(format!("New {noun}\u{2026}"))
+                    .label(t!("accounts.new_3", noun = noun).into_owned())
                     .compact()
                     .on_click(cx.listener(|this, _, window, cx| this.open_new_dialog(window, cx))),
             )
             .child(
                 Button::new(("accounts-drop", tab_id))
                     .debug_selector(|| "accounts-drop".into())
-                    .label(format!("Drop {noun}\u{2026}"))
+                    .label(t!("accounts.drop_3", noun = noun).into_owned())
                     .compact()
                     .ghost()
                     .disabled(!selected)
@@ -136,14 +136,14 @@ impl AccountsView {
                     .text_color(if message.as_ref().is_some_and(|(_, failed)| *failed) { theme::danger() } else { theme::text_muted() })
                     .child(match message {
                         Some((text, _)) => text,
-                        None if edits => format!("{pending} pending {}. Nothing runs until you review and apply them.", if pending == 1 { "change" } else { "changes" }),
-                        None => "Select a role to edit it. Changes are reviewed as SQL before anything runs.".to_owned(),
+                        None if edits => if pending == 1 { t!("accounts.pending_one_nothing_runs").into_owned() } else { t!("accounts.pending_nothing_runs_until_you_review", pending = pending).into_owned() },
+                        None => t!("accounts.select_a_role_to_edit_it_changes_are").into_owned(),
                     }),
             )
             .child(
                 Button::new(("accounts-discard", tab_id))
                     .debug_selector(|| "accounts-discard".into())
-                    .label("Discard")
+                    .label(t!("accounts.discard"))
                     .compact()
                     .ghost()
                     .disabled(!edits)
@@ -152,7 +152,7 @@ impl AccountsView {
             .child(
                 Button::new(("accounts-review", tab_id))
                     .debug_selector(|| "accounts-review".into())
-                    .label("Review changes")
+                    .label(t!("accounts.review_changes"))
                     .compact()
                     .primary()
                     .disabled(!edits)
@@ -181,7 +181,7 @@ impl AccountsView {
                     .items_center()
                     .gap(px(8.0))
                     .child(div().debug_selector(|| "accounts-filter".into()).flex_1().child(Input::new(&self.filter).small()))
-                    .child(div().debug_selector(|| "accounts-count".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(format!("{} of {total}", self.model.shown.len()))),
+                    .child(div().debug_selector(|| "accounts-count".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("accounts.of", p1 = self.model.shown.len(), total = total).into_owned())),
             )
             .child(
                 div().debug_selector(|| "accounts-list".into()).flex_1().min_h_0().border_1().border_color(theme::border()).rounded(px(4.0)).child(
@@ -246,7 +246,7 @@ impl AccountsView {
                     flags.push(("superuser", theme::warning()));
                 }
                 if !attributes.login {
-                    flags.push(("no login", theme::text_faint()));
+                    flags.push((tstatic!("accounts.no_login"), theme::text_faint()));
                 }
             }
             Attributes::Mysql(attributes) => {
@@ -271,7 +271,7 @@ impl AccountsView {
                 .items_center()
                 .justify_center()
                 .text_color(theme::text_muted())
-                .child("Select a role on the left to see and edit it.")
+                .child(t!("accounts.select_a_role_on_the_left_to_see_and"))
                 .into_any_element();
         };
         let (title, kind) = (row.id.to_string(), row.kind);
@@ -321,7 +321,7 @@ impl AccountsView {
         let own = self.model.selected.as_ref().is_some_and(|id| self.is_login(id));
         let panel = div().debug_selector(|| "accounts-attributes".into()).flex_1().min_h_0().overflow_y_scrollbar().flex().flex_col().gap(px(12.0)).pr(px(6.0));
         let panel = panel.children(own.then(|| {
-            note("accounts-own-warning", "This is the account this connection logs in as: changing its login, lock or password can lock you out of the server.", theme::warning())
+            note("accounts-own-warning", t!("accounts.this_is_the_account_this_connection"), theme::warning())
         }));
         match &detail.working.attributes {
             Attributes::Postgres(attributes) => {
@@ -332,21 +332,21 @@ impl AccountsView {
                             .flex()
                             .flex_wrap()
                             .gap(px(18.0))
-                            .child(self.flag("accounts-attr-login", "Can log in (LOGIN)", a.login, cx, |this, on, _, cx| this.set_pg_flag(|a| a.login = on, cx)))
-                            .child(self.flag("accounts-attr-superuser", "Superuser", a.superuser, cx, |this, on, _, cx| this.set_pg_flag(|a| a.superuser = on, cx)))
-                            .child(self.flag("accounts-attr-createdb", "Create databases", a.create_db, cx, |this, on, _, cx| this.set_pg_flag(|a| a.create_db = on, cx)))
-                            .child(self.flag("accounts-attr-createrole", "Create roles", a.create_role, cx, |this, on, _, cx| this.set_pg_flag(|a| a.create_role = on, cx)))
-                            .child(self.flag("accounts-attr-inherit", "Inherit the privileges of its roles", a.inherit, cx, |this, on, _, cx| this.set_pg_flag(|a| a.inherit = on, cx)))
-                            .child(self.flag("accounts-attr-replication", "Replication", a.replication, cx, |this, on, _, cx| this.set_pg_flag(|a| a.replication = on, cx)))
-                            .child(self.flag("accounts-attr-bypassrls", "Bypass row-level security", a.bypass_rls, cx, |this, on, _, cx| this.set_pg_flag(|a| a.bypass_rls = on, cx))),
+                            .child(self.flag("accounts-attr-login", tstatic!("accounts.can_log_in_login"), a.login, cx, |this, on, _, cx| this.set_pg_flag(|a| a.login = on, cx)))
+                            .child(self.flag("accounts-attr-superuser", tstatic!("accounts.superuser"), a.superuser, cx, |this, on, _, cx| this.set_pg_flag(|a| a.superuser = on, cx)))
+                            .child(self.flag("accounts-attr-createdb", tstatic!("accounts.create_databases"), a.create_db, cx, |this, on, _, cx| this.set_pg_flag(|a| a.create_db = on, cx)))
+                            .child(self.flag("accounts-attr-createrole", tstatic!("accounts.create_roles"), a.create_role, cx, |this, on, _, cx| this.set_pg_flag(|a| a.create_role = on, cx)))
+                            .child(self.flag("accounts-attr-inherit", tstatic!("accounts.inherit_the_privileges_of_its_roles"), a.inherit, cx, |this, on, _, cx| this.set_pg_flag(|a| a.inherit = on, cx)))
+                            .child(self.flag("accounts-attr-replication", tstatic!("accounts.replication"), a.replication, cx, |this, on, _, cx| this.set_pg_flag(|a| a.replication = on, cx)))
+                            .child(self.flag("accounts-attr-bypassrls", tstatic!("accounts.bypass_row_level_security"), a.bypass_rls, cx, |this, on, _, cx| this.set_pg_flag(|a| a.bypass_rls = on, cx))),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap(px(12.0))
-                            .child(field("Connection limit", 160.0, div().debug_selector(|| "accounts-attr-limit".into()).child(Input::new(&self.connection_limit).small())))
-                            .child(field("Valid until", 260.0, div().debug_selector(|| "accounts-attr-valid-until".into()).child(Input::new(&self.valid_until).small()))),
+                            .child(field(tstatic!("accounts.connection_limit"), 160.0, div().debug_selector(|| "accounts-attr-limit".into()).child(Input::new(&self.connection_limit).small())))
+                            .child(field(tstatic!("accounts.valid_until"), 260.0, div().debug_selector(|| "accounts-attr-valid-until".into()).child(Input::new(&self.valid_until).small()))),
                     )
                     .child(self.render_password(kind, cx))
                     .into_any_element()
@@ -362,11 +362,11 @@ impl AccountsView {
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
-                        .child(note("accounts-plugin", format!("Authentication plugin: {plugin} (shown, not edited here)"), theme::text_muted()))
-                        .child(note("accounts-expired", if expired { "Its password has expired: it must choose a new one at its next login." } else { "Its password has not expired." }, theme::text_muted())),
+                        .child(note("accounts-plugin", t!("accounts.authentication_plugin_shown_not", plugin = plugin).into_owned(), theme::text_muted()))
+                        .child(note("accounts-expired", if expired { t!("accounts.its_password_has_expired_it_must") } else { t!("accounts.its_password_has_not_expired") }, theme::text_muted())),
                 );
                 if role {
-                    return panel.child(note("accounts-role-note", "A role has no password or limits: grant it privileges in the Privileges tab, and add accounts to it from their Membership tab.", theme::text_muted())).into_any_element();
+                    return panel.child(note("accounts-role-note", t!("accounts.a_role_has_no_password_or_limits"), theme::text_muted())).into_any_element();
                 }
                 panel
                     .child(
@@ -374,18 +374,18 @@ impl AccountsView {
                             .flex()
                             .flex_wrap()
                             .gap(px(18.0))
-                            .child(self.flag("accounts-attr-locked", "Account locked", a.locked, cx, |this, on, _, cx| this.set_my_flag(|a| a.locked = on, cx)))
-                            .child(self.flag("accounts-attr-expire", "Require a new password at the next login", a.expire_password, cx, |this, on, _, cx| this.set_my_flag(|a| a.expire_password = on, cx))),
+                            .child(self.flag("accounts-attr-locked", tstatic!("accounts.account_locked"), a.locked, cx, |this, on, _, cx| this.set_my_flag(|a| a.locked = on, cx)))
+                            .child(self.flag("accounts-attr-expire", tstatic!("accounts.require_a_new_password_at_the_next"), a.expire_password, cx, |this, on, _, cx| this.set_my_flag(|a| a.expire_password = on, cx))),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap(px(12.0))
-                            .child(field("Max queries per hour", 170.0, div().debug_selector(|| "accounts-attr-max-queries".into()).child(Input::new(&self.max_queries).small())))
-                            .child(field("Max updates per hour", 170.0, div().debug_selector(|| "accounts-attr-max-updates".into()).child(Input::new(&self.max_updates).small())))
-                            .child(field("Max connections per hour", 170.0, div().debug_selector(|| "accounts-attr-max-connections".into()).child(Input::new(&self.max_connections).small())))
-                            .child(field("Max simultaneous connections", 190.0, div().debug_selector(|| "accounts-attr-max-user".into()).child(Input::new(&self.max_user_connections).small()))),
+                            .child(field(tstatic!("accounts.max_queries_per_hour"), 170.0, div().debug_selector(|| "accounts-attr-max-queries".into()).child(Input::new(&self.max_queries).small())))
+                            .child(field(tstatic!("accounts.max_updates_per_hour"), 170.0, div().debug_selector(|| "accounts-attr-max-updates".into()).child(Input::new(&self.max_updates).small())))
+                            .child(field(tstatic!("accounts.max_connections_per_hour"), 170.0, div().debug_selector(|| "accounts-attr-max-connections".into()).child(Input::new(&self.max_connections).small())))
+                            .child(field(tstatic!("accounts.max_simultaneous_connections"), 190.0, div().debug_selector(|| "accounts-attr-max-user".into()).child(Input::new(&self.max_user_connections).small()))),
                     )
                     .child(self.render_password(kind, cx))
                     .into_any_element()
@@ -403,18 +403,18 @@ impl AccountsView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(field("New password", 340.0, div().debug_selector(|| "accounts-password".into()).child(Input::new(&self.password).small().mask_toggle().disabled(clearing))))
+            .child(field(tstatic!("accounts.new_password"), 340.0, div().debug_selector(|| "accounts-password".into()).child(Input::new(&self.password).small().mask_toggle().disabled(clearing))))
             .children(postgres.then(|| {
-                self.flag("accounts-password-clear", "Remove the password (the role can no longer log in with one)", clearing, cx, |this, on, window, cx| {
+                self.flag("accounts-password-clear", tstatic!("accounts.remove_the_password_the_role_can_no"), clearing, cx, |this, on, window, cx| {
                     this.set_clear_password(on, window, cx)
                 })
             }))
             .child(note(
                 "accounts-password-note",
                 if postgres {
-                    "The password is hashed here (SCRAM-SHA-256): the server receives only the verifier, never the password. The review hides it."
+                    t!("accounts.the_password_is_hashed_here_scram_sha")
                 } else {
-                    "MySQL and MariaDB take the password as text in the statement: use a TLS connection. The review and the logs hide it."
+                    t!("accounts.mysql_and_mariadb_take_the_password")
                 },
                 theme::text_muted(),
             ))
@@ -433,7 +433,7 @@ impl AccountsView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(note("accounts-membership-hint", format!("{id} belongs to the roles ticked below."), theme::text_muted()))
+            .child(note("accounts-membership-hint", t!("accounts.belongs_to_the_roles_ticked_below", id = id).into_owned(), theme::text_muted()))
             .child(div().debug_selector(|| "accounts-detail-filter".into()).w(px(260.0)).child(Input::new(&self.detail_filter).small()))
             .child(
                 div().debug_selector(|| "accounts-roles".into()).flex_1().min_h_0().border_1().border_color(theme::border()).rounded(px(4.0)).child(
@@ -452,7 +452,7 @@ impl AccountsView {
             )
             .child(note(
                 "accounts-members",
-                if members.is_empty() { format!("Nobody belongs to {id}.") } else { format!("Members of {id}: {}", members.join(", ")) },
+                if members.is_empty() { t!("accounts.nobody_belongs_to", id = id).into_owned() } else { t!("accounts.members_of", p1 = members.join(", "), id = id).into_owned() },
                 theme::text_muted(),
             ))
     }
@@ -482,7 +482,7 @@ impl AccountsView {
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_role(position, cx)))
                 .child(drawn_box(member))
                 .child(div().flex_1().min_w_0().truncate().text_size(px(12.0)).child(row.id.to_string()))
-                .children(foreign.map(|grantor| div().text_size(px(10.5)).text_color(theme::text_muted()).child(format!("granted by {grantor}"))))
+                .children(foreign.map(|grantor| div().text_size(px(10.5)).text_color(theme::text_muted()).child(t!("accounts.granted_by", grantor = grantor).into_owned())))
                 .into_any_element(),
         )
     }
@@ -494,19 +494,19 @@ impl AccountsView {
         let Some(detail) = self.model.detail() else { return div() };
         let postgres = self.engine == AccountEngine::Postgres;
         let body = match &detail.privileges {
-            Load::Idle | Load::Loading => div().debug_selector(|| "accounts-privileges-loading".into()).p(px(4.0)).text_color(theme::text_muted()).child("Reading privileges\u{2026}").into_any_element(),
+            Load::Idle | Load::Loading => div().debug_selector(|| "accounts-privileges-loading".into()).p(px(4.0)).text_color(theme::text_muted()).child(t!("accounts.reading_privileges")).into_any_element(),
             Load::Failed(error) => self.render_error("accounts-privileges-error", error, cx).into_any_element(),
             Load::Ready(privileges) => {
                 let mut footer = Vec::new();
                 if privileges.tables_truncated {
-                    footer.push(format!("Only the first {} tables are listed; the ones that hold a privilege always are.", crate::sql_account::catalog::TABLE_LIMIT));
+                    footer.push(t!("accounts.only_the_first_tables_are_listed_the", p1 = crate::sql_account::catalog::TABLE_LIMIT).into_owned());
                 }
                 if !privileges.other.is_empty() {
-                    let list: Vec<String> = privileges.other.iter().map(|(target, name)| format!("{name} on {}", target.label(!postgres))).collect();
-                    footer.push(format!("Also held, shown and never changed here: {}.", list.join(", ")));
+                    let list: Vec<String> = privileges.other.iter().map(|(target, name)| t!("accounts.on", p1 = target.label(!postgres), name = name).into_owned()).collect();
+                    footer.push(t!("accounts.also_held_shown_and_never_changed", p1 = list.join(", ")).into_owned());
                 }
                 if !privileges.columns.is_empty() {
-                    footer.push(format!("Column privileges (read-only): {}.", privileges.columns.join(", ")));
+                    footer.push(t!("accounts.column_privileges_read_only", p1 = privileges.columns.join(", ")).into_owned());
                 }
                 div()
                     .flex_1()
@@ -545,7 +545,7 @@ impl AccountsView {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child("Database"))
+                            .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(t!("accounts.database")))
                             .child(div().debug_selector(|| "accounts-database".into()).w(px(200.0)).child(Select::new(&self.database_select).small().w_full().menu_max_h(px(240.0))))
                     })),
             )
@@ -608,12 +608,12 @@ impl AccountsView {
     /// The checkboxes of the object selected in the list: the only ones that exist.
     fn render_object_editor(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(target) = self.selected_object.clone() else {
-            return div().debug_selector(|| "accounts-object-hint".into()).flex_1().text_color(theme::text_muted()).child("Select an object to see and change what this role may do with it.").into_any_element();
+            return div().debug_selector(|| "accounts-object-hint".into()).flex_1().text_color(theme::text_muted()).child(t!("accounts.select_an_object_to_see_and_change")).into_any_element();
         };
         let Some(detail) = self.model.detail() else { return div().into_any_element() };
         let mysql = self.engine.is_mysql();
         let wanted = detail.wanted(&target);
-        let foreign: Vec<String> = detail.foreign(&target).iter().map(|grant| format!("{} by {}", grant.privilege, grant.grantor)).collect();
+        let foreign: Vec<String> = detail.foreign(&target).iter().map(|grant| t!("accounts.by", p1 = grant.privilege, p2 = grant.grantor).into_owned()).collect();
         let tab_id = self.tab_id;
         let rows: Vec<AnyElement> = target
             .offered(mysql)
@@ -637,11 +637,11 @@ impl AccountsView {
                     .child(div().debug_selector(|| "accounts-object-title".into()).flex_1().min_w_0().truncate().text_size(px(12.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{} {}", target.noun(mysql), target.label(mysql))))
                     .child({
                         let target = target.clone();
-                        Button::new(("accounts-priv-all", tab_id)).debug_selector(|| "accounts-priv-all".into()).label("All").compact().ghost().on_click(cx.listener(move |this, _, _, cx| this.set_all_privileges(&target, true, cx)))
+                        Button::new(("accounts-priv-all", tab_id)).debug_selector(|| "accounts-priv-all".into()).label(t!("accounts.all")).compact().ghost().on_click(cx.listener(move |this, _, _, cx| this.set_all_privileges(&target, true, cx)))
                     })
                     .child({
                         let target = target.clone();
-                        Button::new(("accounts-priv-none", tab_id)).debug_selector(|| "accounts-priv-none".into()).label("None").compact().ghost().on_click(cx.listener(move |this, _, _, cx| this.set_all_privileges(&target, false, cx)))
+                        Button::new(("accounts-priv-none", tab_id)).debug_selector(|| "accounts-priv-none".into()).label(t!("accounts.none")).compact().ghost().on_click(cx.listener(move |this, _, _, cx| this.set_all_privileges(&target, false, cx)))
                     }),
             )
             .children((!mysql).then(|| {
@@ -650,14 +650,14 @@ impl AccountsView {
                     .gap(px(8.0))
                     .text_size(px(10.5))
                     .text_color(theme::text_faint())
-                    .child(div().w(px(140.0)).child("Privilege"))
-                    .child(div().w(px(110.0)).child("With grant option"))
+                    .child(div().w(px(140.0)).child(t!("accounts.privilege")))
+                    .child(div().w(px(110.0)).child(t!("accounts.with_grant_option")))
             }))
             .child(div().flex_1().min_h_0().overflow_y_scrollbar().flex().flex_col().gap(px(2.0)).children(rows))
             .children((!foreign.is_empty()).then(|| {
                 note(
                     "accounts-priv-foreign",
-                    format!("Also granted by other roles, which this connection cannot take back: {}.", foreign.join(", ")),
+                    t!("accounts.also_granted_by_other_roles_which", p1 = foreign.join(", ")).into_owned(),
                     theme::text_muted(),
                 )
             }))
@@ -702,9 +702,9 @@ impl AccountsView {
     fn render_error(&self, selector: &'static str, error: &ReadError, cx: &mut Context<Self>) -> impl IntoElement {
         let hint = match error {
             ReadError::Denied(_) => Some(if self.engine.is_mysql() {
-                "The account this connection logs in as may not read the users: it needs SELECT on the mysql schema (and CREATE USER or GRANT OPTION to change them). Connect with an administrator account."
+                t!("accounts.the_account_this_connection_logs_in_2")
             } else {
-                "The account this connection logs in as may not read the roles. Connect with an account that can."
+                t!("accounts.the_account_this_connection_logs_in")
             }),
             _ => None,
         };
@@ -718,7 +718,7 @@ impl AccountsView {
             .children(hint.map(|hint| div().text_size(px(11.5)).text_color(theme::text_muted()).child(hint)))
             .child(
                 div().flex().child(
-                    Button::new((selector, self.tab_id)).debug_selector(move || format!("{selector}-retry")).label("Try again").compact().on_click(cx.listener(|this, _, _, cx| {
+                    Button::new((selector, self.tab_id)).debug_selector(move || format!("{selector}-retry")).label(t!("accounts.try_again")).compact().on_click(cx.listener(|this, _, _, cx| {
                         this.reload(cx);
                     })),
                 ),
@@ -738,7 +738,7 @@ impl Render for AccountsView {
                 .items_center()
                 .justify_center()
                 .text_color(theme::text_muted())
-                .child("Reading the roles\u{2026}")
+                .child(t!("accounts.reading_the_roles"))
                 .into_any_element(),
             Load::Failed(error) => div().flex_1().child(self.render_error("accounts-error", error, cx)).into_any_element(),
             Load::Ready(_) => div().flex_1().min_h_0().flex().child(self.render_list(cx)).child(self.render_detail(window, cx)).into_any_element(),

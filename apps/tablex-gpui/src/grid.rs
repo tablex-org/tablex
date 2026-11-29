@@ -430,13 +430,31 @@ impl ColumnLayout {
         self.widths.iter().take(count).sum()
     }
 
+    /// The scrolling column whose left part is under the sticky block when the grid is scrolled
+    /// `scroll` px (the real offset), and how many px of it are hidden. The column keeps at least
+    /// 24 px of its width past the hidden part. `None` when a column edge is at the block's edge.
+    pub fn hidden_left(&self, scroll: f32, frozen: usize) -> Option<(usize, f32)> {
+        let frozen = frozen.min(self.widths.len());
+        let mut left = self.gutter_width + self.leading_width(frozen);
+        let edge = left + scroll;
+        for (column, width) in self.widths.iter().enumerate().skip(frozen) {
+            let right = left + width;
+            if right > edge {
+                let hidden = (edge - left).clamp(0.0, (width - 24.0).max(0.0));
+                return (hidden > 0.0).then_some((column, hidden));
+            }
+            left = right;
+        }
+        None
+    }
+
     /// Columns to materialise for the horizontal viewport
     /// `[scroll_left, scroll_left + viewport_width)` (content space).
     /// One pass over the widths, no allocation. `editing` (the inline-edit
     /// column) is always included so its editor keeps its element state.
     ///
-    /// The first `frozen` columns are pinned: they are drawn in the sticky
-    /// block (gutter and pinned columns stay at the viewport's left edge), so
+    /// The gutter and the first `frozen` columns are pinned: they are drawn in the sticky
+    /// block (they stay at the viewport's left edge), so
     /// they are never part of a segment, and the scrolling columns are those
     /// visible right of that block. A segment's spacer starts after the block.
     pub fn column_window(
@@ -452,7 +470,7 @@ impl ColumnLayout {
         let mut total = self.gutter_width;
         let (mut first, mut last) = (usize::MAX, 0);
         // The sticky block covers the left of the viewport.
-        let view_left = scroll_left + if frozen > 0 { self.gutter_width + self.leading_width(frozen) } else { 0.0 };
+        let view_left = scroll_left + self.gutter_width + self.leading_width(frozen);
         let view_right = scroll_left + viewport_width;
         for (column, width) in self.widths.iter().enumerate() {
             let right = left + width;
@@ -511,6 +529,7 @@ impl ColumnLayout {
         ColumnWindow {
             segments,
             total_width: total,
+            hidden_left: None,
         }
     }
 }
@@ -532,6 +551,9 @@ pub struct ColumnWindow {
     /// Full content width, gutter included, so culling never moves the
     /// scrollbar or header alignment.
     pub total_width: f32,
+    /// The column partly under the sticky block and the px of it hidden there
+    /// ([`ColumnLayout::hidden_left`]); its header name and cell text start at the visible edge.
+    pub hidden_left: Option<(usize, f32)>,
 }
 
 impl ColumnWindow {

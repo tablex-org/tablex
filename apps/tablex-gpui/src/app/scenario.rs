@@ -1667,3 +1667,181 @@ impl AppRoot {
         }
     }
 }
+
+#[cfg(any(test, feature = "ui-scenarios"))]
+impl AppRoot {
+    /// `data-files`: File > Open Data File as it looks after opening a few files. The Files
+    /// connection (`ui_fixture_files`) is connected next to the showcase's own, its tree is open
+    /// down to the views (each file is one), and the files opened are data tabs, the last one
+    /// active; what the real feature does after it has created the views.
+    pub(super) fn seed_data_files_scenario(&mut self) {
+        use crate::ui_fixture::POSTGRES_ID;
+        use crate::ui_fixture_files as files;
+        Arc::make_mut(&mut self.settings).appearance.show_fps = false;
+        for id in [files::ID, POSTGRES_ID] {
+            if let Some(attempt) = self.sessions.begin_connect(id) {
+                self.sessions.finish_connect(id, attempt, Ok(()));
+            }
+        }
+        self.sync_connected_ids();
+        // The colour the real connection is saved with.
+        self.sidebar.color_overrides.entry(files::ID.into()).or_insert_with(|| "#34C759".into());
+        let root = NavigatorNodeId::Connection { connection: files::ID.into() };
+        self.apply_scenario_expansion(&root);
+        let database = NavigatorNodeId::Database { connection: files::ID.into(), database: files::DATABASE.into() };
+        self.apply_scenario_expansion(&database);
+        let schema = NavigatorNodeId::Schema {
+            connection: files::ID.into(),
+            database: files::DATABASE.into(),
+            schema: files::SCHEMA.into(),
+        };
+        // Expanding a schema lists its groups without a load.
+        self.navigator.toggle_expansion(&schema);
+        let views = navigator::object_group_id(files::ID, files::DATABASE, files::SCHEMA, ObjectGroup::Views);
+        self.apply_scenario_expansion(&views);
+        let orders = NavigatorNodeId::Object {
+            connection: files::ID.into(),
+            database: files::DATABASE.into(),
+            schema: files::SCHEMA.into(),
+            object: "orders".into(),
+        };
+        self.navigator.select_visible(&orders, false, false);
+        self.navigator_ui.generation = self.navigator.generation();
+
+        let welcome: Vec<u64> =
+            self.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::Welcome).map(|tab| tab.id).collect();
+        for id in welcome {
+            self.workspace.close_tab(id);
+        }
+        for view in ["events", "customers", "orders"] {
+            let (tab, _) = self.open_sql_table_tab(view, files::ID, files::DATABASE, files::SCHEMA, view);
+            if let Some(tab) = self.workspace.tab_mut(tab) {
+                tab.output_limit = 50;
+            }
+            if let Some(runtime) = self.workspace.runtime_mut(tab) {
+                runtime.pagination = crate::query::PaginationState::new(50);
+            }
+            self.install_scenario_structure(tab);
+            let result = self.scenario_ui.service.as_ref().map(|service| {
+                service.query_sql_table_page((files::ID, files::DATABASE, files::SCHEMA, view), 0, 50, ("", ""))
+            });
+            let run = self.workspace.runtime_mut(tab).and_then(|runtime| runtime.query.begin());
+            if let (Some(run), Some(result)) = (run, result) {
+                self.apply_query_result(tab, run, result);
+            }
+        }
+    }
+
+    /// `query-history`: the Query History tab over the showcase workspace, opened on the first
+    /// frame (it needs the window) over a history that holds a few days of runs.
+    #[cfg(feature = "ui-scenarios")]
+    pub(super) fn open_scenario_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = seed_scenario_history() {
+            self.report_error(Area::Query, None, format!("Could not seed the history: {error}"));
+        }
+        self.open_query_history(None, window, cx);
+        // The failed run is picked, so the statement panel is filled too.
+        let view = self.history.view.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+            if let Some(view) = view {
+                let _ = view.update_in(cx, |view, window, cx| view.select_failed_run_for_scenario(window, cx));
+            }
+        })
+        .detach();
+    }
+}
+
+/// Stores the runs of the `query-history` scenario through `engine_storage::history`, the way the
+/// app records them, at times counted back from now. Only into a data dir the scenario made for
+/// itself (`main` points `TABLEX_DATA_DIR` at one): the user's own history is never written.
+#[cfg(feature = "ui-scenarios")]
+fn seed_scenario_history() -> Result<(), String> {
+    use crate::ui_fixture::{CLICKHOUSE_ID, MONGO_ID, POSTGRES_ID, REDIS_ID, SQLITE_ID};
+    use engine_storage::history::{Record, KIND_DATA_CHANGE, KIND_QUERY, KIND_REDIS_COMMAND, KIND_SCHEMA_CHANGE};
+    let dir = engine_storage::paths::data_dir_override().filter(|dir| dir.starts_with(std::env::temp_dir()));
+    if dir.is_none() {
+        return Err("TABLEX_DATA_DIR is not a scenario data dir".into());
+    }
+    let conn = engine_storage::app_db::open(&engine_storage::app_db::default_path()).map_err(|error| error.to_string())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|error| error.to_string())?.as_secs_f64();
+    let shop = "shop";
+    // `(minutes ago, connection, database, collection, statement, rows, milliseconds, error, kind)`.
+    #[allow(clippy::type_complexity)]
+    let runs: [(f64, &str, &str, &str, &str, i64, i64, Option<&str>, &str); 20] = [
+        (2.0, POSTGRES_ID, shop, "", "SELECT c.name AS customer, c.email, c.country, COUNT(DISTINCT o.id) AS orders, SUM(oi.quantity * oi.unit_price) AS revenue FROM public.customers c JOIN public.orders o ON o.customer_id = c.id JOIN public.order_items oi ON oi.order_id = o.id GROUP BY c.id ORDER BY revenue DESC LIMIT 100", 100, 182, None, KIND_QUERY),
+        (7.0, MONGO_ID, shop, "orders", "db.orders.find({ status: \"shipped\", total: { $gt: 100 } }).sort({ placed_at: -1 }).limit(20)", 20, 31, None, KIND_QUERY),
+        (11.0, POSTGRES_ID, shop, "", "SELECT * FROM public.orders WHERE status = 'pending' ORDER BY placed_at DESC", 37, 24, None, KIND_QUERY),
+        (16.0, POSTGRES_ID, shop, "", "UPDATE public.orders SET status = 'shipped' WHERE id IN (10482, 10483, 10487)", 3, 8, None, KIND_DATA_CHANGE),
+        (24.0, SQLITE_ID, "main", "", "SELECT * FROM notes ORDER BY updated_at DESC LIMIT 50", 23, 2, None, KIND_QUERY),
+        (33.0, POSTGRES_ID, shop, "", "SELECT customer_name, total FROM public.orders WHERE placed_on > '2026-11-01'", 0, 6, Some("column \"placed_on\" does not exist"), KIND_QUERY),
+        (41.0, CLICKHOUSE_ID, "analytics", "", "SELECT toStartOfHour(ts) AS hour, count() AS views FROM page_views WHERE ts > now() - INTERVAL 1 DAY GROUP BY hour ORDER BY hour", 24, 63, None, KIND_QUERY),
+        (58.0, POSTGRES_ID, shop, "", "SELECT product_id, warehouse, on_hand FROM public.inventory WHERE on_hand < reorder_level ORDER BY on_hand", 9, 41, None, KIND_QUERY),
+        (75.0, MONGO_ID, shop, "customers", "db.customers.find({ country: \"Germany\" }).limit(10)", 10, 9, None, KIND_QUERY),
+        (96.0, POSTGRES_ID, shop, "", "CREATE INDEX idx_orders_customer_placed ON public.orders (customer_id, placed_at DESC)", 0, 1243, None, KIND_SCHEMA_CHANGE),
+        (104.0, POSTGRES_ID, shop, "", "SELECT p.name, SUM(oi.quantity) AS units FROM public.order_items oi JOIN public.products p ON p.id = oi.product_id GROUP BY p.name ORDER BY units DESC LIMIT 10", 10, 96, None, KIND_QUERY),
+        (131.0, REDIS_ID, "0", "", "HGETALL cart:3f9a1c", 6, 1, None, KIND_REDIS_COMMAND),
+        (178.0, SQLITE_ID, "main", "", "INSERT INTO bookmarks (title, url) VALUES ('Quarterly report', 'https://example.com/reports/q3'), ('Roadmap', 'https://example.com/roadmap')", 2, 1, None, KIND_DATA_CHANGE),
+        (255.0, MONGO_ID, shop, "orders", "db.orders.updateMany({ status: \"pending\", placed_at: { $lt: ISODate(\"2026-10-01\") } }, { $set: { status: \"expired\" } })", 12, 47, None, KIND_DATA_CHANGE),
+        (1_100.0, POSTGRES_ID, shop, "", "SELECT * FROM public.monthly_revenue", 11, 12, None, KIND_QUERY),
+        (1_125.0, POSTGRES_ID, shop, "", "SELECT o.id, o.placed_at, c.name FROM public.orders o JOIN public.customers c ON c.id = o.customer_id WHERE o.total > 500 ORDER BY o.placed_at DESC LIMIT 25", 25, 58, None, KIND_QUERY),
+        (1_190.0, POSTGRES_ID, shop, "", "DELETE FROM public.coupons WHERE expires_at < now() - interval '90 days'", 17, 14, None, KIND_DATA_CHANGE),
+        (1_260.0, MONGO_ID, shop, "carts", "db.carts.find({ abandoned: true }).limit(50)", 50, 22, None, KIND_QUERY),
+        (1_480.0, POSTGRES_ID, shop, "", "SELECT status, count(*) FROM public.orders GROUP BY status", 4, 37, None, KIND_QUERY),
+        (2_900.0, CLICKHOUSE_ID, "analytics", "", "SELECT page, count() AS views FROM page_views GROUP BY page ORDER BY views DESC LIMIT 20", 20, 118, None, KIND_QUERY),
+    ];
+    for (minutes, connection, database, collection, statement, rows, milliseconds, error, kind) in runs {
+        engine_storage::history::record_in(
+            &conn,
+            &Record {
+                conn_uuid: connection,
+                database,
+                collection,
+                filter: statement,
+                project: "",
+                sort: "",
+                skip: 0,
+                limit: 100,
+                max_time_ms: 0,
+                result_count: rows,
+                error,
+                duration_ms: Some(milliseconds),
+                kind,
+            },
+            now - minutes * 60.0,
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    // A few calls of an MCP client, in the audit log the tab also reads.
+    let audit = engine_connect::platform::audit_log_path().ok_or("no audit log path")?;
+    let calls = [
+        (4.0, "add_connection", None, Some("add_connection name=demo-reports"), "ok", Some(1_u64), 22_u64),
+        (9.0, "mongo_aggregate", Some(MONGO_ID), Some("shop {\"aggregate\":\"orders\",\"pipeline\":[{\"$match\":{\"status\":\"shipped\"}}]}"), "ok", Some(1), 64),
+        (14.0, "execute_query", Some(POSTGRES_ID), Some("DELETE FROM public.coupons"), "agent.write_refused", None, 3),
+        (19.0, "execute_query", Some(CLICKHOUSE_ID), Some("SELECT count() FROM page_views"), "connect.failed", None, 1_040),
+        (27.0, "list_tables", Some(POSTGRES_ID), None, "ok", Some(14), 12),
+        (31.0, "list_connections", None, None, "ok", Some(3), 6),
+        (36.0, "open_session", Some(POSTGRES_ID), None, "ok", None, 48),
+        (37.0, "close_session", Some(POSTGRES_ID), None, "ok", None, 2),
+        (39.0, "open_session", None, None, "connect.failed", None, 1_020),
+    ];
+    let mut lines = String::new();
+    // The log is written oldest first, as the MCP server does.
+    for (minutes, tool, connection, statement, outcome, rows, milliseconds) in calls.into_iter().rev() {
+        let at = chrono::DateTime::from_timestamp_millis(((now - minutes * 60.0) * 1000.0) as i64).ok_or("bad time")?;
+        let line = serde_json::json!({
+            "time": at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "front_end": "mcp",
+            "connection_id": connection,
+            "tool": tool,
+            "statement": statement,
+            "outcome": outcome,
+            "rows": rows,
+            "duration_ms": milliseconds,
+        });
+        lines.push_str(&line.to_string());
+        lines.push('\n');
+    }
+    std::fs::write(audit, lines).map_err(|error| error.to_string())?;
+    Ok(())
+}

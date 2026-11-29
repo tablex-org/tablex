@@ -15,6 +15,8 @@ pub(super) const ROW_HEIGHT: f32 = 56.0;
 pub(super) const ROW_PAD: f32 = 12.0;
 pub(super) const ACTION_WIDTH: f32 = 84.0;
 pub(super) const ADDON_DRIVER_ACTION_WIDTH: f32 = 136.0;
+/// The Vietnamese driver-first labels are longer.
+const ADDON_DRIVER_ACTION_WIDTH_VI: f32 = 168.0;
 pub(super) const MORE_WIDTH: f32 = 32.0;
 pub(super) const ACTION_GAP: f32 = 6.0;
 const BUTTON_HEIGHT: f32 = 28.0;
@@ -36,8 +38,13 @@ enum ListEntry {
 }
 
 /// Width of the add-on row's primary button: the driver-first labels are long.
-fn addon_action_width(action: ToolAction) -> f32 {
+pub(super) fn addon_action_width(action: ToolAction) -> f32 {
     match action {
+        ToolAction::InstallDriverFirst | ToolAction::UpdateDriverFirst
+            if crate::i18n::current() == crate::i18n::Locale::Vi =>
+        {
+            ADDON_DRIVER_ACTION_WIDTH_VI
+        }
         ToolAction::InstallDriverFirst | ToolAction::UpdateDriverFirst => ADDON_DRIVER_ACTION_WIDTH,
         _ => ACTION_WIDTH,
     }
@@ -92,20 +99,11 @@ fn visible_chip_count(chips: &[&str], available: f32) -> usize {
         .count()
 }
 
-/// Brand art for a driver id (the same assets the tree / picker use).
+/// Brand art for a driver id: the assets the sidebar tree and the New Connection picker use for the kind that
+/// driver serves.
 fn driver_icon(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "postgresql" => "icons/postgres.svg",
-        "sqlite" => "icons/sqlite.svg",
-        "mongodb" => "icons/mongodb.svg",
-        "mysql" => "icons/mysql.svg",
-        "mariadb" => "icons/mariadb.svg",
-        "clickhouse" => "icons/clickhouse.svg",
-        "duckdb" => "icons/duckdb.svg",
-        "mssql" => "icons/sql-server.svg",
-        "redis" => "icons/redis.svg",
-        _ => return None,
-    })
+    crate::connections::ConnectionKind::from_persisted(id)
+        .and_then(crate::app::navigator_ui::connection_brand_asset)
 }
 
 fn driver_logo(row: &DriverRow) -> AnyElement {
@@ -129,6 +127,15 @@ fn driver_logo(row: &DriverRow) -> AnyElement {
         .into_any_element()
 }
 
+/// An RFC 3339 time from the driver store (`2026-10-08T15:42:00Z`) in the local zone, as the Error Log writes
+/// times; text that is not a time is shown as it is.
+pub(super) fn local_time(stored: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(stored).map_or_else(
+        |_| stored.to_owned(),
+        |time| time.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string(),
+    )
+}
+
 pub(super) fn chip(text: impl Into<gpui::SharedString>) -> Div {
     div()
         .px(px(6.0))
@@ -143,11 +150,11 @@ pub(super) fn chip(text: impl Into<gpui::SharedString>) -> Div {
 
 pub(super) fn badge_element(badge: &Badge) -> Div {
     let (text, color) = match badge {
-        Badge::Queued => ("Queued".to_string(), theme::text_muted()),
-        Badge::Disabled => ("Disabled".to_string(), theme::warning()),
-        Badge::Developer => ("Developer driver".to_string(), theme::danger()),
-        Badge::Installed => ("Installed \u{2713}".to_string(), theme::success()),
-        Badge::Update => ("Update".to_string(), theme::accent()),
+        Badge::Queued => (t!("driver_manager.badge_queued").into_owned(), theme::text_muted()),
+        Badge::Disabled => (t!("driver_manager.badge_disabled").into_owned(), theme::warning()),
+        Badge::Developer => (t!("driver_manager.badge_developer").into_owned(), theme::danger()),
+        Badge::Installed => (t!("driver_manager.badge_installed").into_owned(), theme::success()),
+        Badge::Update => (t!("driver_manager.badge_update").into_owned(), theme::accent()),
         Badge::Unavailable(reason) => (reason.clone(), theme::warning()),
     };
     div()
@@ -165,10 +172,11 @@ fn tools_chip_label<'a>(tools: impl Iterator<Item = &'a engine_driver_host::Tool
     let (total, updates) = tools.fold((0, 0), |(total, updates), item| {
         (total + 1, updates + usize::from(matches!(item.state, engine_driver_host::ToolCatalogState::UpdateAvailable { .. })))
     });
+    let label = DriverFilter::Tools.label();
     match updates {
-        0 => format!("{} {total}", DriverFilter::Tools.label()),
-        1 => format!("{} {total} \u{00B7} 1 update", DriverFilter::Tools.label()),
-        _ => format!("{} {total} \u{00B7} {updates} updates", DriverFilter::Tools.label()),
+        0 => format!("{label} {total}"),
+        1 => t!("driver_manager.tools_chip_one_update", label = label, total = total).into_owned(),
+        _ => t!("driver_manager.tools_chip_updates", label = label, total = total, updates = updates).into_owned(),
     }
 }
 
@@ -179,7 +187,7 @@ impl AppRoot {
             return;
         }
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search drivers, schemes, capabilities\u{2026}")
+            InputState::new(window, cx).placeholder(t!("driver_manager.search_placeholder"))
         });
         cx.subscribe(
             &input,
@@ -351,7 +359,7 @@ impl AppRoot {
             .child(
                 Button::new("driver-check-updates")
                     .debug_selector(|| "driver-check-updates".into())
-                    .label("Check for updates")
+                    .label(t!("driver_manager.check_updates"))
                     .compact()
                     .loading(ui.catalog_task.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.refresh_driver_catalog(cx))),
@@ -367,14 +375,14 @@ impl AppRoot {
                     .dropdown_menu(move |menu, _, _| {
                         let root = root.clone();
                         let import_root = root.clone();
-                        menu.item(PopupMenuItem::new("Import local driver\u{2026}").on_click(
+                        menu.item(PopupMenuItem::new(t!("driver_manager.menu_import")).on_click(
                             move |_, _, app| {
                                 let _ =
                                     import_root.update(app, |this, cx| this.import_local_driver(cx));
                             },
                         ))
                         .item(
-                            PopupMenuItem::new("Developer mode")
+                            PopupMenuItem::new(t!("driver_manager.menu_developer"))
                                 .checked(developer_mode)
                                 .on_click(move |_, window, app| {
                                     let _ = root.update(app, |this, cx| {
@@ -388,6 +396,7 @@ impl AppRoot {
         // The banner is about drivers (Update all, Cancel all): not on the Tools tab.
         let banner = (!tools_tab).then(|| self.render_driver_banner(cx)).flatten();
         let developer_banner = self.render_developer_banner();
+        let source_banner = self.render_catalog_source_banner();
         let chips = div().flex().flex_wrap().gap(px(6.0)).children(DriverFilter::CHIPS.map(|filter| {
             let active = ui.model.filter() == filter;
             let label = if filter == DriverFilter::Tools {
@@ -421,11 +430,11 @@ impl AppRoot {
                 .debug_selector(|| "driver-empty".into())
                 .text_color(theme::text_muted())
                 .child(if !ui.installed_loaded || ui.catalog_task.is_some() {
-                    "Loading drivers\u{2026}"
+                    t!("driver_manager.loading")
                 } else if ui.model.rows().is_empty() {
-                    "No drivers available"
+                    t!("driver_manager.none_available")
                 } else {
-                    "No drivers match"
+                    t!("driver_manager.none_match")
                 })
                 .into_any_element()
         } else {
@@ -443,6 +452,7 @@ impl AppRoot {
             .gap(px(10.0))
             .child(toolbar)
             .children(developer_banner)
+            .children(source_banner)
             .children(banner)
             .child(chips)
             .children(error_line)
@@ -469,6 +479,33 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// Names the catalog in use when it is not the official one (a custom URL, or a local file).
+    fn render_catalog_source_banner(&self) -> Option<AnyElement> {
+        let text = match &self.driver_ui.catalog_source {
+            crate::drivers::CatalogSource::Official => return None,
+            crate::drivers::CatalogSource::Url(url) => {
+                t!("driver_manager.catalog_source_url", source = url).into_owned()
+            }
+            crate::drivers::CatalogSource::LocalFile(path) => {
+                t!("driver_manager.catalog_source_file", source = path).into_owned()
+            }
+        };
+        Some(
+            div()
+                .debug_selector(|| "driver-catalog-source".into())
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::warning())
+                .bg(theme::surface())
+                .text_size(px(13.0))
+                .truncate()
+                .child(text)
+                .into_any_element(),
+        )
+    }
+
     /// The persistent warning while the trust checks are lowered.
     fn render_developer_banner(&self) -> Option<AnyElement> {
         let ui = &self.driver_ui;
@@ -476,9 +513,9 @@ impl AppRoot {
             return None;
         }
         let how = if ui.developer_mode {
-            "Turn it off in the \u{22EF} menu."
+            t!("driver_manager.developer_off_hint")
         } else {
-            "It is on because TABLEX_DRIVER_DEV=1 is set."
+            t!("driver_manager.developer_env_hint")
         };
         Some(
             div()
@@ -493,10 +530,10 @@ impl AppRoot {
                 .border_color(theme::warning())
                 .bg(theme::surface())
                 .text_size(px(13.0))
-                .child(div().text_color(theme::warning()).child("Developer mode"))
-                .child(div().flex_1().min_w_0().truncate().child(format!(
-                    "Unsigned local manifests and ad-hoc signed drivers are accepted. {how}"
-                )))
+                .child(div().text_color(theme::warning()).child(t!("driver_manager.menu_developer")))
+                .child(div().flex_1().min_w_0().truncate().child(
+                    t!("driver_manager.developer_banner", how = how).into_owned(),
+                ))
                 .into_any_element(),
         )
     }
@@ -505,10 +542,10 @@ impl AppRoot {
         let ui = &self.driver_ui;
         let (text, button) = if let Some((finished, total)) = ui.queue.batch_counter() {
             (
-                format!("Updating drivers {finished}/{total}"),
+                t!("driver_manager.updating_drivers", finished = finished, total = total).into_owned(),
                 Button::new("driver-cancel-all")
                     .debug_selector(|| "driver-cancel-all".into())
-                    .label("Cancel all")
+                    .label(t!("driver_manager.cancel_all"))
                     .compact()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_all_driver_installs(cx))),
             )
@@ -519,15 +556,19 @@ impl AppRoot {
                 .map(|row| format!("{} {}", row.name, row.latest_version.as_deref().unwrap_or("")))
                 .collect();
             (
-                format!(
-                    "{} update{} available \u{00B7} {}",
-                    ui.updates_available,
-                    if ui.updates_available == 1 { "" } else { "s" },
-                    names.join(", ")
-                ),
+                if ui.updates_available == 1 {
+                    t!("driver_manager.updates_available_one", names = names.join(", ")).into_owned()
+                } else {
+                    t!(
+                        "driver_manager.updates_available_other",
+                        count = ui.updates_available,
+                        names = names.join(", ")
+                    )
+                    .into_owned()
+                },
                 Button::new("driver-update-all")
                     .debug_selector(|| "driver-update-all".into())
-                    .label("Update all")
+                    .label(t!("driver_manager.update_all"))
                     .compact()
                     .primary()
                     .on_click(cx.listener(|this, _, _, cx| this.update_all_drivers(cx))),
@@ -575,6 +616,9 @@ impl AppRoot {
         div()
             .id("driver-list")
             .debug_selector(|| "driver-list".into())
+            // A line closes the list under its last (maybe cut) row, as the rows' own lines separate them.
+            .border_b_1()
+            .border_color(theme::border())
             .relative()
             .flex()
             .flex_col()
@@ -654,16 +698,19 @@ impl AppRoot {
                 let stale = sessions.iter().filter(|session| session.stale).count();
                 let mut text = row.id.clone();
                 if stale > 0 {
-                    text.push_str(&format!(
-                        " \u{00B7} {stale} still on {}",
-                        self.stale_session_version(&row.id).unwrap_or_else(|| "an older version".into())
-                    ));
+                    text = t!(
+                        "driver_manager.row_stale",
+                        id = row.id,
+                        count = stale,
+                        version = self
+                            .stale_session_version(&row.id)
+                            .unwrap_or_else(|| t!("driver_manager.older_version").into_owned())
+                    )
+                    .into_owned();
+                } else if sessions.len() == 1 {
+                    text = t!("driver_manager.row_sessions_one", id = row.id).into_owned();
                 } else if !sessions.is_empty() {
-                    text.push_str(&format!(
-                        " \u{00B7} {} session{} open",
-                        sessions.len(),
-                        if sessions.len() == 1 { "" } else { "s" }
-                    ));
+                    text = t!("driver_manager.row_sessions_other", id = row.id, count = sessions.len()).into_owned();
                 }
                 match (&badge, state_column) {
                     (Some(badge), false) if stale == 0 => div().flex().child(
@@ -688,7 +735,7 @@ impl AppRoot {
                 };
                 let percent = (state.fraction() * 100.0).round() as u32;
                 let step = if job.is_some_and(InstallJob::cancelling) {
-                    "Cancelling\u{2026}"
+                    t!("driver_manager.step_cancelling")
                 } else {
                     state.step_label()
                 };
@@ -784,11 +831,11 @@ impl AppRoot {
             Some(action) => {
                 let button = Button::new(("driver-action", position)).compact();
                 let button = match action {
-                    PrimaryAction::Install => button.label("Install").primary(),
-                    PrimaryAction::Update => button.label("Update").primary(),
-                    PrimaryAction::Retry => button.label("Retry").primary(),
-                    PrimaryAction::Enable => button.label("Enable"),
-                    PrimaryAction::Reconnect => button.label("Reconnect"),
+                    PrimaryAction::Install => button.label(t!("driver_manager.action_install")).primary(),
+                    PrimaryAction::Update => button.label(t!("driver_manager.action_update")).primary(),
+                    PrimaryAction::Retry => button.label(t!("driver_manager.action_retry")).primary(),
+                    PrimaryAction::Enable => button.label(t!("driver_manager.action_enable")),
+                    PrimaryAction::Reconnect => button.label(t!("driver_manager.action_reconnect")),
                     PrimaryAction::Cancel => button
                         .icon(Icon::default().path("icons/close.svg").size(px(12.0)))
                         .ghost(),
@@ -890,7 +937,7 @@ impl AppRoot {
         let id = row.id.clone();
         let sessions = self.driver_sessions(&row.id);
         let stale = sessions.iter().filter(|session| session.stale).count();
-        let kv = |label: &'static str, value: String| {
+        let kv = |label: std::borrow::Cow<'static, str>, value: String| {
             div()
                 .flex()
                 .gap(px(8.0))
@@ -900,13 +947,19 @@ impl AppRoot {
         };
         let record = row.record.as_ref();
         let active_line = match (&row.installed_version, stale) {
-            (Some(version), 0) => format!("{version} active"),
-            (Some(version), n) => format!(
-                "{version} active for new connections \u{00B7} {n} session{} still on {}",
-                if n == 1 { "" } else { "s" },
-                self.stale_session_version(&row.id).unwrap_or_else(|| "an older version".into())
-            ),
-            (None, _) => "Not installed".to_string(),
+            (Some(version), 0) => t!("driver_manager.detail_active", version = version).into_owned(),
+            (Some(version), n) => {
+                let old = self
+                    .stale_session_version(&row.id)
+                    .unwrap_or_else(|| t!("driver_manager.older_version").into_owned());
+                if n == 1 {
+                    t!("driver_manager.detail_active_stale_one", version = version, old = old).into_owned()
+                } else {
+                    t!("driver_manager.detail_active_stale_other", version = version, count = n, old = old)
+                        .into_owned()
+                }
+            }
+            (None, _) => t!("driver_manager.not_installed").into_owned(),
         };
         div()
             .debug_selector(|| "driver-detail".into())
@@ -935,7 +988,7 @@ impl AppRoot {
                 this.child(
                     Button::new("driver-reconnect-stale")
                         .debug_selector(|| "driver-reconnect-stale".into())
-                        .label("Reconnect them")
+                        .label(t!("driver_manager.reconnect_them"))
                         .compact()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.reconnect_stale_sessions(&id, cx);
@@ -945,71 +998,98 @@ impl AppRoot {
             .children(row.entry.as_ref().and_then(|entry| entry.description.clone()).map(|text| {
                 div().text_size(px(12.0)).text_color(theme::text_muted()).child(text)
             }))
-            .child(kv("Size", row.size_bytes.map_or("\u{2014}".into(), format_size)))
+            .child(kv(t!("driver_manager.detail_size"), row.size_bytes.map_or("\u{2014}".into(), format_size)))
             .child(kv(
-                "Category",
+                t!("driver_manager.detail_category"),
                 row.category.map_or("\u{2014}".into(), |category| {
-                    DriverFilter::Category(category).label().to_string()
+                    DriverFilter::Category(category).label().into_owned()
                 }),
             ))
             .child(kv(
-                "ABI",
+                "ABI".into(),
                 record
                     .map(|record| record.app_abi_version)
                     .or(row.entry.as_ref().map(|entry| entry.app_abi_version))
                     .map_or("\u{2014}".into(), |abi| abi.to_string()),
             ))
+            // Before the long rows (source, path): a short window scrolls those, not this.
+            // The label over the chips, so a long name ("metadata.table_properties") has the pane's width, and each
+            // chip is whole (it wraps to the next line as one; one wider than the pane is cut with an ellipsis).
+            .child(
+                div()
+                    .debug_selector(|| "driver-detail-capabilities".into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .text_size(px(12.0))
+                    .child(div().text_color(theme::text_muted()).child(t!("driver_manager.detail_capabilities")))
+                    .child(div().flex().flex_wrap().gap(px(4.0)).children(if row.features.is_empty() {
+                        vec![div().text_color(theme::text()).child("\u{2014}")]
+                    } else {
+                        row.features
+                            .iter()
+                            .enumerate()
+                            .map(|(index, feature)| {
+                                chip(feature.clone())
+                                    .debug_selector(move || format!("driver-detail-capability-{index}"))
+                                    .max_w_full()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                            })
+                            .collect()
+                    })),
+            )
             .child(kv(
-                "Signed by",
+                t!("driver_manager.detail_signed_by"),
                 match record.map(|record| record.team_id.as_str()).or(row.entry.as_ref().map(|e| e.team_id.as_str())) {
-                    Some("") if row.developer => "none (developer build)".into(),
-                    Some("") => "none (signed catalog)".into(),
-                    Some(team) => format!("Team {team}"),
+                    Some("") if row.developer => t!("driver_manager.signed_none_developer").into_owned(),
+                    Some("") => t!("driver_manager.signed_none_catalog").into_owned(),
+                    Some(team) => t!("driver_prompt.signer_team", team = team).into_owned(),
                     None => "\u{2014}".into(),
                 },
             ))
             .child(kv(
-                "License",
+                t!("driver_manager.detail_license"),
                 record
                     .map(|record| record.license.clone())
                     .or(row.entry.as_ref().map(|entry| entry.license.clone()))
                     .unwrap_or_else(|| "\u{2014}".into()),
             ))
             .child(kv(
-                "Source",
+                t!("driver_manager.detail_source"),
                 record
                     .map(|record| record.source_repo.clone())
                     .or(row.entry.as_ref().map(|entry| entry.source_repo.clone()))
                     .unwrap_or_else(|| "\u{2014}".into()),
             ))
-            .children(record.map(|record| kv("Installed", record.installed_at.clone())))
-            .children(record.map(|record| kv("Path", record.path.display().to_string())))
+            .children(record.map(|record| kv(t!("driver_manager.detail_installed"), local_time(&record.installed_at))))
+            .children(record.map(|record| kv(t!("driver_manager.detail_path"), record.path.display().to_string())))
             .children(
                 record
                     .and_then(|record| record.previous_version.clone())
-                    .map(|previous| kv("Previous", previous)),
+                    .map(|previous| kv(t!("driver_manager.detail_previous"), previous)),
             )
-            .child(kv(
-                "Capabilities",
-                if row.features.is_empty() { "\u{2014}".into() } else { row.features.join(", ") },
-            ))
             .children(
                 row.entry
                     .as_ref()
                     .and_then(|entry| entry.release_notes_url.clone())
                     .map(|url| {
                         Button::new("driver-release-notes")
-                            .label("Release notes \u{2197}")
+                            .label(t!("driver_manager.release_notes"))
                             .compact()
                             .link()
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     }),
             )
+            // Scrolled to its end, the last row has room under it (the padding of a scrolling box is not scrolled).
+            .child(div().flex_shrink_0().h(px(12.0)))
             .into_any_element()
     }
 
     fn render_driver_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let ui = &self.driver_ui;
+        let busy = ui.queue.active_count() > 0 || ui.op_task.is_some();
         div()
             .debug_selector(|| "driver-footer".into())
             .flex()
@@ -1020,24 +1100,23 @@ impl AppRoot {
             .child(
                 div().flex_1().truncate().child(match &ui.op_status {
                     Some(status) => status.clone(),
-                    None => format!(
-                        "Installed: {} \u{00B7} Download cache: {}",
-                        format_size(ui.storage.installed_bytes),
-                        format_size(ui.storage.cache_bytes)
-                    ),
+                    None => t!(
+                        "driver_manager.footer_sizes",
+                        installed = format_size(ui.storage.installed_bytes),
+                        cache = format_size(ui.storage.cache_bytes)
+                    )
+                    .into_owned(),
                 }),
             )
             .child(
                 Button::new("driver-clear-cache")
                     .debug_selector(|| "driver-clear-cache".into())
-                    .label(format!("Clear download cache ({})", format_size(ui.storage.cache_bytes)))
+                    .label(t!("driver_manager.clear_cache", size = format_size(ui.storage.cache_bytes)).into_owned())
                     .compact()
                     .ghost()
-                    .disabled(
-                        ui.storage.cache_bytes == 0
-                            || ui.queue.active_count() > 0
-                            || ui.op_task.is_some(),
-                    )
+                    .disabled(ui.storage.cache_bytes == 0 || busy)
+                    // Disabled only for a reason the user can see: nothing to clear, or an operation is running.
+                    .when(busy && ui.storage.cache_bytes > 0, |button| button.tooltip(t!("driver_manager.clear_cache_busy")))
                     .on_click(cx.listener(|this, _, _, cx| this.clear_driver_download_cache(cx))),
             )
             .into_any_element()
@@ -1054,7 +1133,7 @@ fn driver_menu(
     can_reinstall: bool,
 ) -> PopupMenu {
     type MenuAction = Rc<dyn Fn(&mut AppRoot, &mut Window, &mut Context<AppRoot>)>;
-    let item = |label: &'static str, run: MenuAction| {
+    let item = |label: std::borrow::Cow<'static, str>, run: MenuAction| {
         let root = root.clone();
         PopupMenuItem::new(label).on_click(move |_, window, app| {
             let _ = root.update(app, |this, cx| run(this, window, cx));
@@ -1062,13 +1141,13 @@ fn driver_menu(
     };
     let (toggle, remove, reinstall, rollback, reveal, copy) = (id.to_string(), id.to_string(), id.to_string(), id.to_string(), id.to_string(), id.to_string());
     menu.item(if disabled {
-        item("Enable", Rc::new(move |this, _, cx| this.set_driver_disabled(toggle.clone(), false, cx)))
+        item(t!("driver_manager.action_enable"), Rc::new(move |this, _, cx| this.set_driver_disabled(toggle.clone(), false, cx)))
     } else {
-        item("Disable", Rc::new(move |this, window, cx| this.request_driver_removal(toggle.clone(), false, window, cx)))
+        item(t!("driver_manager.menu_disable"), Rc::new(move |this, window, cx| this.request_driver_removal(toggle.clone(), false, window, cx)))
     })
-    .item(item("Uninstall", Rc::new(move |this, window, cx| this.request_driver_removal(remove.clone(), true, window, cx))))
+    .item(item(t!("driver_manager.action_uninstall"), Rc::new(move |this, window, cx| this.request_driver_removal(remove.clone(), true, window, cx))))
     .item(
-        item("Reinstall", Rc::new(move |this, _, cx| {
+        item(t!("driver_manager.menu_reinstall"), Rc::new(move |this, _, cx| {
             let entry = this.driver_ui.model.row(&reinstall).and_then(|row| row.entry.clone());
             if let Some(entry) = entry {
                 this.enqueue_driver_install(entry, JobKind::Reinstall, cx);
@@ -1077,17 +1156,26 @@ fn driver_menu(
         .disabled(!can_reinstall),
     )
     .item(
-        item("Roll back to previous version", Rc::new(move |this, window, cx| this.request_driver_rollback(rollback.clone(), window, cx)))
+        item(t!("driver_manager.menu_rollback"), Rc::new(move |this, window, cx| this.request_driver_rollback(rollback.clone(), window, cx)))
             .disabled(!has_previous),
     )
     .separator()
-    .item(item("Show in Finder", Rc::new(move |this, _, cx| this.reveal_driver(&reveal, cx))))
-    .item(item("Copy details", Rc::new(move |this, _, cx| this.copy_driver_details(&copy, cx))))
+    .item(item(t!("driver_manager.menu_show_in_finder"), Rc::new(move |this, _, cx| this.reveal_driver(&reveal, cx))))
+    .item(item(t!("driver_manager.menu_copy_details"), Rc::new(move |this, _, cx| this.copy_driver_details(&copy, cx))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_time_shows_as_local_date_and_time_and_other_text_as_it_is() {
+        let shown = local_time("2026-10-08T15:42:00Z");
+        assert!(!shown.contains('T') && !shown.contains('Z'), "{shown}");
+        assert_eq!(shown.len(), "2026-10-08 15:42".len(), "{shown}");
+        assert!(shown.starts_with("2026-10-0"), "{shown}");
+        assert_eq!(local_time("a while ago"), "a while ago");
+    }
 
     #[test]
     fn row_hits_map_the_fixed_action_slots_from_the_right_edge() {
@@ -1147,6 +1235,9 @@ mod tests {
             let asset = driver_icon(id).unwrap_or_else(|| panic!("{id} has art"));
             assert!(crate::assets::asset(asset).is_some(), "{asset} is registered");
         }
+        // The art of the sidebar and the picker (SQL Server once showed a monogram: its id is `mssql`).
+        assert_eq!(driver_icon("mssql"), Some("icons/sql-server.svg"));
+        assert_eq!(driver_icon("mysql"), Some("icons/mysql-mark.svg"));
         assert_eq!(driver_icon("unknown-db"), None);
     }
 }

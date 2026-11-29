@@ -51,12 +51,12 @@ pub(in crate::app) enum AddonInstallError {
 impl std::fmt::Display for AddonInstallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::DriverNotInstalled => f.write_str("its driver was not installed"),
-            Self::NotOffered => f.write_str("the catalog does not offer it"),
-            Self::Busy => f.write_str("another install is running; try again"),
-            Self::Cancelled => f.write_str("the install was cancelled"),
-            Self::CatalogNotTrusted => f.write_str("the catalog is no longer trusted"),
-            Self::NotStarted => f.write_str("the install could not start; open the Driver Manager"),
+            Self::DriverNotInstalled => f.write_str(&t!("mongo_shell.its_driver_was_not_installed")),
+            Self::NotOffered => f.write_str(&t!("mongo_shell.the_catalog_does_not_offer_it")),
+            Self::Busy => f.write_str(&t!("mongo_shell.another_install_is_running_try_again")),
+            Self::Cancelled => f.write_str(&t!("mongo_shell.the_install_was_cancelled")),
+            Self::CatalogNotTrusted => f.write_str(&t!("mongo_shell.the_catalog_is_no_longer_trusted")),
+            Self::NotStarted => f.write_str(&t!("mongo_shell.the_install_could_not_start_open_the")),
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -215,7 +215,7 @@ impl AppRoot {
                     );
                 }
                 Err(reason) => {
-                    let message = format!("Could not install the MongoDB Shell plugin: {reason}");
+                    let message = t!("mongo_shell.could_not_install_the_mongodb_shell", reason = reason).into_owned();
                     self.fail_mongo_script(tab_id, &message, cx);
                 }
             }
@@ -292,13 +292,13 @@ impl AppRoot {
                 .find(|saved| saved.matches_id(&connection) && !saved.disabled)
                 .cloned()
             else {
-                self.fail_mongo_script(tab_id, "MongoDB connection is unavailable", cx);
+                self.fail_mongo_script(tab_id, tstatic!("mongo_shell.mongodb_connection_is_unavailable"), cx);
                 return;
             };
             if self.scenario_ui.service.is_some() {
                 self.fail_mongo_script(
                     tab_id,
-                    "MongoDB shell scripts are unavailable in a UI scenario",
+                    tstatic!("mongo_shell.mongodb_shell_scripts_are_unavailable"),
                     cx,
                 );
                 return;
@@ -324,7 +324,7 @@ impl AppRoot {
                 }
                 _ => self.fail_mongo_script(
                     tab_id,
-                    "Could not connect MongoDB driver; check connection status",
+                    tstatic!("mongo_shell.could_not_connect_mongodb_driver"),
                     cx,
                 ),
             }
@@ -369,7 +369,7 @@ impl AppRoot {
         if !same_session {
             self.fail_mongo_script(
                 tab_id,
-                "The connection was reopened, so the cursor is gone. Run the script again",
+                tstatic!("mongo_shell.the_connection_was_reopened_so_the"),
                 cx,
             );
             return;
@@ -408,7 +408,7 @@ impl AppRoot {
             if let Some(capabilities) = self.driver_capabilities(&connection, &scheme) {
                 if !capabilities.has(Capability::MongoCommand) {
                     let message =
-                        self.outdated_driver_message("mongodb", "MongoDB", "cannot run shell scripts");
+                        self.outdated_driver_message("mongodb", "MongoDB", tstatic!("mongo_shell.cannot_run_shell_scripts"));
                     self.fail_mongo_script(tab_id, &message, cx);
                     return;
                 }

@@ -362,7 +362,7 @@ impl UpdateRig<'_> {
             this.update_ui.target = INSTALL_TARGET;
             // Never LaunchServices: the bundles of a test are temporary ones.
             this.update_ui.refresh = std::sync::Arc::new(move |bundle| refreshed.lock().unwrap().push(bundle.to_owned()));
-            this.update_ui.restart = Box::new(move |_, bundle| seen.borrow_mut().push(bundle.to_owned()));
+            this.update_ui.restart = Box::new(move |_, bundle, _| seen.borrow_mut().push(bundle.to_owned()));
             this.update_ui.quit = Box::new(move |_| quits.set(quits.get() + 1));
         });
         (fake, restarts)

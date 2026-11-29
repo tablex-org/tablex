@@ -60,7 +60,13 @@ pub(in crate::app) enum ObjectMenuItem {
     CompareDdl,
     /// The DDL of the table or view against another one picked in the Go to Object dialog.
     CompareDdlWith,
+    /// The two schemas selected, compared (Schema Compare).
+    CompareSchemas,
+    /// The schema or database against another one picked in the Go to Object dialog.
+    CompareSchemaWith,
     /// Keep the row in the Bookmarks section of the tree.
+    /// Search the tables of the schema (or database) for a value.
+    FindData,
     AddBookmark,
     NewTable,
     /// Load a file into the table (on a table row) or into a new one (on a namespace).
@@ -96,6 +102,9 @@ impl ObjectMenuItem {
             Self::PasteObjects => t!("menu.paste"),
             Self::CompareDdl => t!("menu.compare_ddl"),
             Self::CompareDdlWith => t!("menu.compare_ddl_with"),
+            Self::CompareSchemas => t!("schema_compare.menu_pair"),
+            Self::CompareSchemaWith => t!("schema_compare.menu_with"),
+            Self::FindData => t!("find_data.menu"),
             Self::AddBookmark => t!("menu.add_bookmark"),
             Self::NewTable => t!("menu.new_table"),
             Self::ImportData => t!("menu.import_data"),
@@ -122,6 +131,9 @@ impl ObjectMenuItem {
             Self::PasteObjects => "object-menu-paste",
             Self::CompareDdl => "object-menu-compare",
             Self::CompareDdlWith => "object-menu-compare-with",
+            Self::CompareSchemas => "object-menu-compare-schemas",
+            Self::CompareSchemaWith => "object-menu-compare-schema-with",
+            Self::FindData => "object-menu-find-data",
             Self::AddBookmark => "object-menu-add-bookmark",
             Self::NewTable => "object-menu-new-table",
             Self::ImportData => "object-menu-import",
@@ -142,7 +154,8 @@ impl ObjectMenuItem {
         match self {
             Self::CopyObjects => glyph(SidebarGlyph::Copy),
             Self::PasteObjects => Icon::empty().path("icons/clipboard-paste.svg").size(px(12.0)),
-            Self::CompareDdl | Self::CompareDdlWith => Icon::empty().path("icons/git-compare.svg").size(px(12.0)),
+            Self::CompareDdl | Self::CompareDdlWith | Self::CompareSchemas | Self::CompareSchemaWith => Icon::empty().path("icons/git-compare.svg").size(px(12.0)),
+            Self::FindData => Icon::empty().path("icons/search.svg").size(px(12.0)),
             Self::AddBookmark => Icon::empty().path("icons/bookmark.svg").size(px(12.0)),
             Self::NewTable => glyph(SidebarGlyph::Table),
             Self::ImportData => Icon::empty().path("icons/folder-input.svg").size(px(12.0)),
@@ -252,6 +265,9 @@ impl AppRoot {
         let backup = self.backup_supported(connection);
         // Two selected tables or views compare as they are; one is compared with another picked in a dialog.
         let compare = if self.compare_pair(id).is_some() { ObjectMenuItem::CompareDdl } else { ObjectMenuItem::CompareDdlWith };
+        // A schema (or a database, where the engine has no schemas) compares with another one.
+        let find_data = self.find_data_namespace_of(id).map(|_| ObjectMenuItem::FindData);
+        let compare_schema = self.schema_compare_namespace_of(id).map(|_| if self.schema_compare_pair(id).is_some() { ObjectMenuItem::CompareSchemas } else { ObjectMenuItem::CompareSchemaWith });
         match id {
             NavigatorNodeId::Object { .. } => match ObjectKind::of(self.navigator.object_kind(id)) {
                 Some(ObjectKind::Table) => [ObjectMenuItem::CopyObjects, compare, ObjectMenuItem::AddBookmark, ObjectMenuItem::ExportData, ObjectMenuItem::TransferData, ObjectMenuItem::ImportData]
@@ -273,6 +289,8 @@ impl AppRoot {
             NavigatorNodeId::ObjectGroup { .. } => Vec::new(),
             _ => [ObjectMenuItem::AddBookmark, ObjectMenuItem::NewTable, ObjectMenuItem::ExportData, ObjectMenuItem::TransferData, ObjectMenuItem::ImportData, ObjectMenuItem::PasteObjects, ObjectMenuItem::RunSqlFile]
                 .into_iter()
+                .chain(compare_schema)
+                .chain(find_data)
                 .chain(backup.then_some([ObjectMenuItem::Backup, ObjectMenuItem::Restore]).into_iter().flatten())
                 .chain(namespaces)
                 .collect(),

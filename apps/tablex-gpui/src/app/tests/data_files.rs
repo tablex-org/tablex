@@ -148,9 +148,32 @@ fn df_ready(this: &AppRoot, view: &str, rows: usize) -> bool {
     })
 }
 
-/// Waits until the table tab of `view` shows `rows` rows.
+/// Why the table tab of `view` will not show: its query failed, or the open of a file logged an error
+/// that is not in `known` and no tab came of it (a file of the same open that did open has its tab by
+/// then: the tabs and the errors of one open are made in one step).
+fn df_failure(this: &AppRoot, view: &str, known: &[String]) -> Option<String> {
+    let tab = df_tab_of(this, view);
+    if let Some(crate::query::QueryStatus::Failed(error)) = tab.and_then(|tab| this.workspace.runtime(tab)).map(|runtime| runtime.query.status()) {
+        return Some(error.clone());
+    }
+    if tab.is_some() {
+        return None;
+    }
+    (0..this.error_log.log.len())
+        .filter_map(|index| this.error_log.log.get(index))
+        .map(|entry| entry.message.to_string())
+        .find(|message| message.starts_with("Could not open") && !known.contains(message))
+}
+
+/// Waits until the table tab of `view` shows `rows` rows; fails at once with the real error when the
+/// file's open or its query fails, not after the wait's timeout.
 fn df_wait(rig: &mut DmRig<'_>, view: &'static str, rows: usize) {
-    rig.wait("the data file's table tab", move |this| df_ready(this, view, rows));
+    let known = df_log(rig);
+    let seen = known.clone();
+    rig.wait("the data file's table tab", move |this| df_ready(this, view, rows) || df_failure(this, view, &seen).is_some());
+    if let Some(error) = rig.read(|this| df_failure(this, view, &known)) {
+        assert!(rig.read(|this| df_ready(this, view, rows)), "the table tab of {view} did not open: {error}");
+    }
 }
 
 /// The cells of the table tab of `view`.
@@ -282,6 +305,8 @@ fn the_palette_opens_files_with_spaces_quotes_and_unicode_in_their_names(cx: &mu
     let quoted = df_write(&rig, if cfg!(windows) { "it's mine.csv" } else { "it's \"mine\".csv" }, "id,name,price\n1,ann,10.5\n2,bob,3.25\n3,cy,7.75\n");
     let unicode = df_write(&rig, "dữ liệu 😀.csv", "id,name,price\n1,ann,10.5\n2,bob,3.25\n3,cy,7.75\n");
     let globby = df_write(&rig, if cfg!(windows) { "data[1].csv" } else { "data[1]*.csv" }, "id,name,price\n1,ann,10.5\n2,bob,3.25\n3,cy,7.75\n");
+    // A sibling the glob in the name would match: it must not be read in place of the file.
+    df_write(&rig, "data1.csv", "id,name,price\n9,zed,1\n");
     let upper = df_write(&rig, "UPPER.CSV", "id,name,price\n1,ann,10.5\n2,bob,3.25\n3,cy,7.75\n");
 
     df_palette_open(&mut rig, &[spaced, quoted, unicode, globby, upper]);

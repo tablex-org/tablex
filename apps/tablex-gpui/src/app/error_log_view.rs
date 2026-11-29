@@ -4,15 +4,18 @@
 //!
 //! Where the pane shows is the `appearance.error_log_place` setting (the position button in its
 //! toolbar and the Settings page change the same value, so it survives a restart): the bottom or
-//! the right side of the main area, or a tab of its own (`TabKind::ErrorLog`). It is one view
+//! the right side of the main area, a tab of its own (`TabKind::ErrorLog`), a floating panel over
+//! the main area (Popup, the cell detail panel's: `results::placement::floating_popup`) or a
+//! window of its own (`ResultsWindow` with `WindowContent::ErrorLog`). It is one view
 //! (`ErrorLogUi` holds its filter, search, selection, sort and scroll) embedded where the place
 //! says, so moving it keeps all of that. Closing it, from its button, Escape, the status-bar icon
 //! or by closing its tab, closes the Error Log whatever the place; the place stays, and opening it
 //! again shows it there. A toggle (icon, Cmd/Ctrl+Shift+L) from another tab brings the Error Log
-//! tab forward; from the tab itself it closes it. There is no place of its own window: that would
-//! need a second window drawing through `AppRoot` (the results window's machinery, with its
-//! window-bound inputs and callback caveats), and the search input and dialogs belong to the app's
-//! window.
+//! tab forward; from the tab itself it closes it. In a window of its own the pane renders through
+//! `AppRoot` like the results do (see the module docs of `results::placement`) and the search input
+//! is made again in the window that shows it. Closing that window (the close box, Cmd/Ctrl+W) puts
+//! the Error Log back where it was and keeps it open; closing the Error Log closes the window and
+//! the place stays.
 //!
 //! Costs. With the pane closed the only per-frame work is `unseen_*` reads
 //! for the icon and one `Vec::is_empty` check for queued file writes. With it
@@ -35,6 +38,10 @@ use std::time::SystemTime;
 
 const DEFAULT_PANE_HEIGHT: f32 = 200.0;
 const MIN_PANE_HEIGHT: f32 = 96.0;
+/// The bottom pane opens at this share of the window height, between `MIN_DEFAULT_PANE_HEIGHT` and
+/// `DEFAULT_PANE_HEIGHT`.
+const DEFAULT_PANE_HEIGHT_SHARE: f32 = 0.22;
+const MIN_DEFAULT_PANE_HEIGHT: f32 = 150.0;
 /// The right-hand pane opens at this share of the content area (the window beside the sidebar),
 /// but never narrower than `MIN_DEFAULT_PANE_WIDTH`; the divider still moves it down to
 /// `MIN_PANE_WIDTH`.
@@ -43,8 +50,13 @@ const MIN_DEFAULT_PANE_WIDTH: f32 = 360.0;
 const MIN_PANE_WIDTH: f32 = 320.0;
 /// What the main area keeps beside a right-hand pane.
 const MIN_UPPER_WIDTH: f32 = 320.0;
+/// The popup opens wide enough for all three columns (`ColumnLayout::for_width`: 554pt).
+const POPUP_DEFAULT_SIZE: (f32, f32) = (640.0, 420.0);
 const SOURCE_COL_WIDTH: f32 = 200.0;
-const DATE_COL_WIDTH: f32 = 170.0;
+/// The widest date (`2026-11-28 19:05:41.647`) and the gap after it.
+const DATE_COL_WIDTH: f32 = 152.0;
+/// The search field is at least this wide, or it wraps under the severity pills.
+const SEARCH_MIN_WIDTH: f32 = 250.0;
 /// The Message column never gets narrower than this, gutter and gap included (it clips its text;
 /// it is never one letter per line).
 const MESSAGE_COL_MIN_WIDTH: f32 = 160.0;
@@ -66,7 +78,6 @@ pub(super) enum ErrorLogGlyph {
     OpenFile,
     Clear,
     Delete,
-    Close,
     SortUp,
     SortDown,
 }
@@ -82,7 +93,6 @@ impl gpui_component::IconNamed for ErrorLogGlyph {
             Self::OpenFile => "icons/folder-open.svg",
             Self::Clear => "icons/eraser.svg",
             Self::Delete => "icons/trash.svg",
-            Self::Close => "icons/close.svg",
             Self::SortUp => "icons/arrow-up.svg",
             Self::SortDown => "icons/arrow-down.svg",
         }
@@ -91,23 +101,31 @@ impl gpui_component::IconNamed for ErrorLogGlyph {
 }
 
 impl ErrorLogPlace {
-    const ALL: [Self; 3] = [Self::Bottom, Self::Right, Self::Tab];
+    /// The places the menu offers, in the order the three side panels share.
+    const MENU: [results::placement::PanelPlace; 5] = {
+        use results::placement::PanelPlace;
+        [PanelPlace::Right, PanelPlace::Bottom, PanelPlace::Popup, PanelPlace::Window, PanelPlace::Tab]
+    };
 
-    /// The Results place with the same icon and slug (the shared placement control).
-    fn results_place(self) -> results::placement::ResultsPlace {
-        use results::placement::ResultsPlace;
+    fn panel_place(self) -> results::placement::PanelPlace {
+        use results::placement::PanelPlace;
         match self {
-            Self::Bottom => ResultsPlace::Below,
-            Self::Right => ResultsPlace::Right,
-            Self::Tab => ResultsPlace::Tab,
+            Self::Bottom => PanelPlace::Bottom,
+            Self::Right => PanelPlace::Right,
+            Self::Tab => PanelPlace::Tab,
+            Self::Popup => PanelPlace::Popup,
+            Self::Window => PanelPlace::Window,
         }
     }
 
-    fn label(self) -> String {
-        match self {
-            Self::Bottom => t!("error_log.place_bottom").into_owned(),
-            Self::Right => t!("error_log.place_right").into_owned(),
-            Self::Tab => t!("error_log.place_tab").into_owned(),
+    fn from_panel_place(place: results::placement::PanelPlace) -> Self {
+        use results::placement::PanelPlace;
+        match place {
+            PanelPlace::Bottom => Self::Bottom,
+            PanelPlace::Right => Self::Right,
+            PanelPlace::Tab => Self::Tab,
+            PanelPlace::Popup => Self::Popup,
+            PanelPlace::Window => Self::Window,
         }
     }
 }
@@ -146,7 +164,8 @@ enum Column {
 /// Right place at its default width is about 360pt) drops Source first (the Details dialog and the
 /// export still have it; sorting by it needs a wider pane), then Date: the columns are hidden
 /// rather than squeezed, so what stays is readable and header and rows never drift apart. The
-/// Bottom and Tab places are as wide as the window and always show all three.
+/// Bottom and Tab places are as wide as the window and always show all three; the popup opens at
+/// `POPUP_DEFAULT_SIZE`, wide enough for all three too.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct ColumnLayout {
     pub(super) source: bool,
@@ -230,6 +249,12 @@ pub(super) struct ErrorLogUi {
     split_right: Entity<ResizableState>,
     /// The tab that shows the pane while the place is a tab.
     pub(super) tab: Option<u64>,
+    /// Size, position and drag of the pane while the place is Popup.
+    popup: crate::cell_detail::PopupState,
+    /// The place the pane was in last (`sync_error_log_place`) and the one before it: closing the
+    /// window of its own goes back to the latter.
+    placed: Option<ErrorLogPlace>,
+    previous: Option<ErrorLogPlace>,
     pub(super) search: Option<Entity<InputState>>,
     focus: FocusHandle,
     pub(super) notice: Option<SharedString>,
@@ -255,6 +280,12 @@ impl ErrorLogUi {
             split: cx.new(|_| ResizableState::default()),
             split_right: cx.new(|_| ResizableState::default()),
             tab: None,
+            popup: crate::cell_detail::PopupState {
+                geometry: crate::cell_detail::PopupGeometry { size: POPUP_DEFAULT_SIZE, ..Default::default() },
+                drag: None,
+            },
+            placed: None,
+            previous: None,
             search: None,
             focus: cx.focus_handle(),
             notice: None,
@@ -559,7 +590,10 @@ impl AppRoot {
             }
         }
         self.sync_error_log_place(cx);
-        self.error_log.focus.focus(window, cx);
+        // In a window of its own the window takes the focus (the app's window has no pane to focus).
+        if self.error_log_place() != ErrorLogPlace::Window {
+            self.error_log.focus.focus(window, cx);
+        }
         self.notify_chrome(cx);
     }
 
@@ -569,13 +603,25 @@ impl AppRoot {
             self.close_tab_unremembered(tab, cx);
         }
         self.error_log.open = false;
+        self.close_error_log_window(cx);
         self.notify_chrome(cx);
     }
 
-    /// Makes the tab match the place: an open Error Log has its tab while the place is a tab
-    /// (opened, or brought forward), and none otherwise. The pane itself follows the place when it
-    /// renders.
+    /// Makes the tab and the window match the place: an open Error Log has its tab while the place
+    /// is a tab (opened, or brought forward) and its window while the place is a window, and neither
+    /// otherwise. The pane itself follows the place when it renders.
     pub(super) fn sync_error_log_place(&mut self, cx: &mut Context<Self>) {
+        let place = self.error_log_place();
+        let ui = &mut self.error_log;
+        if ui.placed != Some(place) {
+            ui.previous = ui.placed;
+            ui.placed = Some(place);
+        }
+        if ui.open && place == ErrorLogPlace::Window {
+            self.open_error_log_window(cx);
+        } else {
+            self.close_error_log_window(cx);
+        }
         let in_tab = self.error_log.open && self.error_log_place() == ErrorLogPlace::Tab;
         match (in_tab, self.error_log.tab) {
             (true, _) => {
@@ -602,14 +648,37 @@ impl AppRoot {
     }
 
     pub(super) fn error_log_place(&self) -> ErrorLogPlace {
-        self.settings.appearance.error_log_place
+        self.settings.appearance.error_log()
+    }
+
+    /// The window of its own was closed (or is being): the Error Log goes back to the place it was
+    /// in before, the docked one when it was not anywhere else this session.
+    pub(super) fn leave_error_log_window(&mut self, cx: &mut Context<Self>) {
+        let back = self
+            .error_log
+            .previous
+            .filter(|place| *place != ErrorLogPlace::Window)
+            .unwrap_or_else(|| self.settings.appearance.error_log_docked());
+        self.set_error_log_place(back, cx);
+    }
+
+    /// Gives the pane the keyboard focus (its keys: arrows, Enter, Escape, Copy).
+    pub(super) fn focus_error_log(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.error_log.focus.focus(window, cx);
+    }
+
+    /// Drops the search field: the next render makes it in the window that shows the pane (an input
+    /// belongs to the window that made it). What was typed stays in the filter and in the new field.
+    pub(super) fn forget_error_log_inputs(&mut self) {
+        self.error_log.search = None;
+        self.error_log._search = None;
     }
 
     /// The position button's pick: the same change as the Settings page's (applied at once, saved
     /// after the debounce); `sync_error_log_place` follows from it.
     fn set_error_log_place(&mut self, place: ErrorLogPlace, cx: &mut Context<Self>) {
         let mut next = (**self.settings).clone();
-        next.appearance.error_log_place = place;
+        next.appearance.set_error_log(place);
         self.apply_settings(next, None, cx);
     }
 
@@ -617,8 +686,12 @@ impl AppRoot {
         if self.error_log.search.is_some() {
             return;
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search messages, sources, codes"));
+        let query = self.error_log.spec.query.clone();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("error_log.search"))
+                .default_value(query)
+        });
         let subscription = cx.subscribe(
             &input,
             |this: &mut Self, input: Entity<InputState>, event: &InputEvent, cx| {
@@ -702,14 +775,14 @@ impl AppRoot {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.error_log.notice = Some("Copied the selected entry".into());
+        self.error_log.notice = Some(t!("error_log.copied").into_owned().into());
         self.notify_chrome(cx);
     }
 
     fn clear_error_viewer(&mut self, cx: &mut Context<Self>) {
         self.error_log.log.clear();
         self.error_log.selected = None;
-        self.error_log.notice = Some("Viewer cleared (the log file is kept)".into());
+        self.error_log.notice = Some(t!("error_log.cleared").into_owned().into());
         self.notify_chrome(cx);
     }
 
@@ -718,10 +791,10 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
             dialog
-                .title("Delete the error log?")
-                .child("Clears the viewer and deletes the saved log files. This cannot be undone.")
+                .title(t!("error_log.delete_title"))
+                .child(t!("error_log.delete_body"))
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Delete"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("error_log.delete")),
                 )
                 .confirm()
                 .on_ok(move |_, _, cx| {
@@ -731,7 +804,7 @@ impl AppRoot {
                         if this.error_log.store.is_some() {
                             this.error_log.queue.push(WriteOp::DeleteAll);
                         }
-                        this.error_log.notice = Some("Log deleted".into());
+                        this.error_log.notice = Some(t!("error_log.deleted").into_owned().into());
                         this.notify_chrome(cx);
                     });
                     true
@@ -741,7 +814,7 @@ impl AppRoot {
 
     fn open_error_log_file(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.error_log.store.clone() else {
-            self.error_log.notice = Some("Saving the log to disk is disabled in this run".into());
+            self.error_log.notice = Some(t!("error_log.no_disk").into_owned().into());
             self.notify_chrome(cx);
             return;
         };
@@ -751,7 +824,7 @@ impl AppRoot {
         } else if store.dir().exists() {
             cx.reveal_path(store.dir());
         } else {
-            self.error_log.notice = Some("No log file has been written yet".into());
+            self.error_log.notice = Some(t!("error_log.no_file").into_owned().into());
         }
         self.notify_chrome(cx);
     }
@@ -765,7 +838,7 @@ impl AppRoot {
                 Ok(Ok(None)) => return,
                 _ => {
                     let _ = this.update(cx, |this, cx| {
-                        this.error_log.notice = Some("Could not open the save dialog".into());
+                        this.error_log.notice = Some(t!("error_log.save_dialog").into_owned().into());
                         this.notify_chrome(cx);
                     });
                     return;
@@ -786,10 +859,10 @@ impl AppRoot {
                 match result {
                     Ok(()) => {
                         this.error_log.notice =
-                            Some(format!("Exported {count} entries to {shown}").into());
+                            Some(t!("error_log.exported", count = count, path = shown).into_owned().into());
                     }
                     Err(error) => {
-                        let message = format!("Could not export the log to {shown}: {error}");
+                        let message = t!("error_log.export_failed", path = shown, error = error).into_owned();
                         this.error_log.notice = Some(message.clone().into());
                         this.report_error(Area::Export, None, message);
                     }
@@ -836,14 +909,14 @@ impl AppRoot {
         window.open_dialog(cx, move |dialog, _, _| {
             let copy_text = copy_text.clone();
             dialog
-                .title("Event details")
+                .title(t!("error_log.details_title"))
                 .w(px(640.0))
                 .child(entry.details_body(&text))
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
                         .child(
                             Button::new("error-details-copy")
-                                .label("Copy")
+                                .label(t!("error_log.copy"))
                                 .compact()
                                 .ghost()
                                 .debug_selector(|| "error-details-copy".into())
@@ -856,7 +929,7 @@ impl AppRoot {
                         .child(
                             div().debug_selector(|| "error-details-close".into()).child(
                                 gpui_component::dialog::DialogClose::new()
-                                    .trigger(|button| button.label("Close")),
+                                    .trigger(|button| button.label(t!("error_log.close"))),
                             ),
                         ),
                 )
@@ -959,6 +1032,13 @@ impl AppRoot {
             .max(MIN_DEFAULT_PANE_WIDTH)
     }
 
+    /// Where the bottom pane opens: `DEFAULT_PANE_HEIGHT` in a tall window, less in a short one, so the
+    /// results above it keep their rows.
+    fn default_bottom_pane_height(&self, window: &Window) -> f32 {
+        (f32::from(window.viewport_size().height) * DEFAULT_PANE_HEIGHT_SHARE)
+            .clamp(MIN_DEFAULT_PANE_HEIGHT, DEFAULT_PANE_HEIGHT)
+    }
+
     /// The pane in a resizable split with `upper`: under it, or (place Right) beside it. In a tab
     /// of its own the pane is not part of the main area (`render_error_log_tab`).
     pub(super) fn with_error_log_pane(
@@ -968,8 +1048,20 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let place = self.error_log_place();
-        if !self.error_log.open || place == ErrorLogPlace::Tab {
+        // A window of its own and a tab show the pane elsewhere; the popup floats over this area.
+        if !self.error_log.open || matches!(place, ErrorLogPlace::Tab | ErrorLogPlace::Window) {
             return upper.into_any_element();
+        }
+        if place == ErrorLogPlace::Popup {
+            let popup = self.render_error_log_popup(window, cx);
+            return div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(upper)
+                .child(popup)
+                .into_any_element();
         }
         let pane = self.render_error_log_pane(place, window, cx);
         let default_width = self.default_right_pane_width(window);
@@ -990,7 +1082,7 @@ impl AppRoot {
                 .child(upper.size_range(px(120.0)..gpui::Pixels::MAX))
                 .child(
                     pane_panel
-                        .size(px(DEFAULT_PANE_HEIGHT))
+                        .size(px(self.default_bottom_pane_height(window)))
                         .size_range(px(MIN_PANE_HEIGHT)..gpui::Pixels::MAX),
                 )
         };
@@ -1013,31 +1105,87 @@ impl AppRoot {
         div().flex_1().min_h_0().min_w_0().child(pane).into_any_element()
     }
 
-    /// The control that picks where the pane goes: the Results header's, with the same icons.
+    /// The pane in a window of its own: the whole window.
+    pub(super) fn render_error_log_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let pane = self.render_error_log_pane(ErrorLogPlace::Window, window, cx);
+        div().size_full().child(pane).into_any_element()
+    }
+
+    /// The rectangle the popup stays inside: the focused pane's content, under its tab strip (the
+    /// editor and results may be covered, the tabs, the toolbar row and the status bar not). The
+    /// whole window until a pane has been drawn.
+    fn error_log_popup_area(&self, viewport: gpui::Size<gpui::Pixels>) -> crate::cell_detail::PopupArea {
+        let pane = self.workspace.focused_pane();
+        let painted = self.shell.pane_bounds.borrow().iter().find(|(id, _)| *id == pane).map(|(_, bounds)| *bounds);
+        match painted {
+            Some(bounds) => (
+                f32::from(bounds.left()),
+                f32::from(bounds.top()) + self.tab_strip_height(pane),
+                f32::from(bounds.right()),
+                f32::from(bounds.bottom()),
+            ),
+            None => (0.0, 0.0, f32::from(viewport.width), f32::from(viewport.height)),
+        }
+    }
+
+    /// The pane as a floating, non-modal panel over the main area (`results::placement::floating_popup`,
+    /// the cell detail panel's popup): dragged by its header, resized by its corner.
+    fn render_error_log_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let viewport = window.viewport_size();
+        let area = self.error_log_popup_area(viewport);
+        let geometry = self.error_log.popup.geometry.clamped(area);
+        let position = geometry.resolved_position(area);
+        let dragging = self.error_log.popup.drag.is_some();
+        let pane = self.render_error_log_pane(ErrorLogPlace::Popup, window, cx);
+        results::placement::floating_popup(
+            results::placement::FloatingPopup { selector: "error-log-popup", geometry, position, viewport, dragging },
+            pane,
+            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                this.begin_error_log_popup_drag(crate::cell_detail::PopupDragKind::Resize, event.position, window, cx);
+            }),
+            cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                let area = this.error_log_popup_area(window.viewport_size());
+                let mouse = (f32::from(event.position.x), f32::from(event.position.y));
+                if this.error_log.popup.update_drag(mouse, area) {
+                    this.notify_chrome(cx);
+                }
+            }),
+            cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
+                this.error_log.popup.end_drag();
+                this.notify_chrome(cx);
+            }),
+        )
+    }
+
+    fn begin_error_log_popup_drag(
+        &mut self,
+        kind: crate::cell_detail::PopupDragKind,
+        mouse: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let area = self.error_log_popup_area(window.viewport_size());
+        let popup = &mut self.error_log.popup;
+        let shown_at = popup.geometry.clamped(area).resolved_position(area);
+        popup.begin_drag(kind, (f32::from(mouse.x), f32::from(mouse.y)), area, shown_at);
+        self.notify_chrome(cx);
+    }
+
+    /// The control that picks where the pane goes: the one the Value panel and the Query History's
+    /// pane have (`results::placement::panel_place_button`).
     fn render_error_log_place_menu(&self, place: ErrorLogPlace, cx: &mut Context<Self>) -> AnyElement {
         let root = cx.entity().downgrade();
-        Button::new("error-log-place")
-            .debug_selector(|| "error-log-place".into())
-            .icon(Icon::empty().path(place.results_place().icon()).size(px(12.0)))
-            .compact()
-            .ghost()
-            .tooltip(t!("error_log.position"))
-            .dropdown_menu(move |menu, _, _| {
-                ErrorLogPlace::ALL.iter().fold(menu, |menu, choice| {
-                    let choice = *choice;
-                    let root = root.clone();
-                    menu.item(results::placement::place_menu_item(
-                        "error-log-place",
-                        choice.results_place(),
-                        choice.label(),
-                        choice == place,
-                        move |app| {
-                            let _ = root.update(app, |this, cx| this.set_error_log_place(choice, cx));
-                        },
-                    ))
-                })
-            })
-            .into_any_element()
+        results::placement::panel_place_button(
+            "error-log-place",
+            "error-log-place",
+            &ErrorLogPlace::MENU,
+            place.panel_place(),
+            t!("error_log.position").into_owned(),
+            cx,
+            move |choice, app| {
+                let _ = root.update(app, |this, cx| this.set_error_log_place(ErrorLogPlace::from_panel_place(choice), cx));
+            },
+        )
     }
 
     fn render_error_log_pane(
@@ -1058,51 +1206,27 @@ impl AppRoot {
         let search = ui.search.clone();
         let notice = ui.notice.clone();
 
-        let toolbar_button =
-            |id: &'static str, glyph: ErrorLogGlyph, tip: &'static str, disabled: bool| {
-                Button::new(id)
-                    .icon(Icon::new(glyph).size(px(14.0)))
-                    .compact()
-                    .ghost()
-                    .disabled(disabled)
-                    .tooltip(tip)
-                    .debug_selector(move || id.to_string())
-            };
-        let header = div()
-            .debug_selector(|| "error-log-header".into())
-            .h(px(theme::HEADER_HEIGHT))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .pl(px(12.0))
-            .pr(px(6.0))
-            .bg(theme::chrome())
-            .border_b_1()
-            .border_color(theme::border())
-            .text_size(px(11.0))
+        let chrome = results::detail_view::chrome_button_variant(false, cx);
+        let toolbar_button = move |id: &'static str, glyph: ErrorLogGlyph, tip: &'static str, disabled: bool| {
+            results::placement::panel_icon_button(id, Icon::new(glyph), chrome)
+                .disabled(disabled)
+                .tooltip(tip)
+                .debug_selector(move || id.to_string())
+        };
+        let header = results::placement::panel_header("error-log-header", place.panel_place())
             .child(
-                div()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .border_b_2()
-                    .border_color(theme::accent())
-                    .text_color(theme::text())
-                    .child("Error Log")
-                    .child(
-                        div()
-                            .debug_selector(|| "error-log-count".into())
-                            .text_color(theme::text_muted())
-                            .child(if shown == total {
-                                format!("{total}")
-                            } else {
-                                format!("{shown} of {total}")
-                            }),
-                    ),
+                results::placement::panel_title(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(t!("menu.error_log"))
+                        .child(div().debug_selector(|| "error-log-count".into()).child(if shown == total {
+                            format!("{total}")
+                        } else {
+                            t!("error_log.count_of", shown = shown, total = total).into_owned()
+                        })),
+                ),
             )
             .child(
                 div()
@@ -1112,13 +1236,27 @@ impl AppRoot {
                     .px(px(12.0))
                     .debug_selector(|| "error-log-notice".into())
                     .text_color(theme::text_muted())
+                    // In the popup the empty part of the header is its drag handle.
+                    .when(place == ErrorLogPlace::Popup, |this| {
+                        this.h_full().flex().items_center().cursor_grab().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                this.begin_error_log_popup_drag(
+                                    crate::cell_detail::PopupDragKind::Move,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                    })
                     .children(notice),
             )
             .child(
                 toolbar_button(
                     "error-log-copy",
                     ErrorLogGlyph::Copy,
-                    "Copy selected",
+                    tstatic!("error_log.tip_copy"),
                     !has_selection,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.copy_selected_error(cx))),
@@ -1127,7 +1265,7 @@ impl AppRoot {
                 toolbar_button(
                     "error-log-export",
                     ErrorLogGlyph::Export,
-                    "Export log…",
+                    tstatic!("error_log.tip_export"),
                     total == 0,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.export_error_log(cx))),
@@ -1136,7 +1274,7 @@ impl AppRoot {
                 toolbar_button(
                     "error-log-open-file",
                     ErrorLogGlyph::OpenFile,
-                    "Open log file",
+                    tstatic!("error_log.tip_open"),
                     false,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_error_log_file(cx))),
@@ -1145,7 +1283,7 @@ impl AppRoot {
                 toolbar_button(
                     "error-log-clear",
                     ErrorLogGlyph::Clear,
-                    "Clear viewer",
+                    tstatic!("error_log.tip_clear"),
                     total == 0,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.clear_error_viewer(cx))),
@@ -1154,7 +1292,7 @@ impl AppRoot {
                 toolbar_button(
                     "error-log-delete",
                     ErrorLogGlyph::Delete,
-                    "Delete log…",
+                    tstatic!("error_log.tip_delete"),
                     false,
                 )
                 .on_click(
@@ -1164,7 +1302,9 @@ impl AppRoot {
             .child(ui::separator())
             .child(self.render_error_log_place_menu(place, cx))
             .child(
-                toolbar_button("error-log-close", ErrorLogGlyph::Close, "Close", false)
+                results::placement::panel_icon_button("error-log-close", Icon::new(IconName::Close), chrome)
+                    .tooltip(t!("grid.close_panel"))
+                    .debug_selector(|| "error-log-close".to_string())
                     .on_click(cx.listener(|this, _, _, cx| this.close_error_log(cx))),
             );
 
@@ -1190,17 +1330,19 @@ impl AppRoot {
                 )
             },
         );
-        // The search field takes what the pills leave (up to 260pt) and shrinks with the pane, so
-        // the row stays one line and never reaches into the header above it.
+        // The search field takes what the pills leave (up to 320pt), beside them or, when that is under
+        // `SEARCH_MIN_WIDTH`, on a line of its own, so it is never a stub with a clipped placeholder.
         let filter_row = div()
             .debug_selector(|| "error-log-filters".into())
-            .h(px(32.0))
-            .overflow_hidden()
+            .min_h(px(32.0))
             .flex_shrink_0()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(12.0))
+            .gap_x(px(12.0))
+            .gap_y(px(4.0))
             .px(px(8.0))
+            .py(px(4.0))
             .border_b_1()
             .border_color(theme::border())
             .child(pills)
@@ -1208,8 +1350,9 @@ impl AppRoot {
                 div()
                     .debug_selector(|| "error-log-search".into())
                     .flex_1()
-                    .min_w(px(72.0))
-                    .max_w(px(260.0))
+                    // Too little room beside the pills for a readable field: it takes a line of its own.
+                    .min_w(px(SEARCH_MIN_WIDTH))
+                    .max_w(px(320.0))
                     .child(
                         Input::new(&input)
                             .small()
@@ -1230,6 +1373,11 @@ impl AppRoot {
                     .get(1)
                     .map_or_else(|| self.default_right_pane_width(window), |width| f32::from(*width)),
             ),
+            ErrorLogPlace::Popup => {
+                let area = self.error_log_popup_area(window.viewport_size());
+                ColumnLayout::for_width(self.error_log.popup.geometry.clamped(area).size.0)
+            }
+            ErrorLogPlace::Window => ColumnLayout::for_width(f32::from(window.viewport_size().width)),
             ErrorLogPlace::Bottom | ErrorLogPlace::Tab => ColumnLayout::ALL,
         };
         let sort_cell = |label: &'static str, key: SortKey, id: &'static str| {
@@ -1272,14 +1420,14 @@ impl AppRoot {
                     .cell()
                     .pl(px(ICON_GUTTER))
                     .debug_selector(|| Column::Message.header_selector().into())
-                    .child("Message"),
+                    .child(t!("error_log.col_message")),
             )
             .when(layout.source, |this| {
                 this.child(
                     Column::Source
                         .cell()
                         .debug_selector(|| Column::Source.header_selector().into())
-                        .child(sort_cell("Source", SortKey::Source, "error-sort-source")),
+                        .child(sort_cell(tstatic!("error_log.col_source"), SortKey::Source, "error-sort-source")),
                 )
             })
             .when(layout.date, |this| {
@@ -1287,7 +1435,7 @@ impl AppRoot {
                     Column::Date
                         .cell()
                         .debug_selector(|| Column::Date.header_selector().into())
-                        .child(sort_cell("Date", SortKey::Date, "error-sort-date")),
+                        .child(sort_cell(tstatic!("error_log.col_date"), SortKey::Date, "error-sort-date")),
                 )
             });
 
@@ -1301,9 +1449,9 @@ impl AppRoot {
                 .text_size(px(12.0))
                 .text_color(theme::text_muted())
                 .child(if total == 0 {
-                    "No errors logged"
+                    t!("error_log.empty")
                 } else {
-                    "No entries match the filter"
+                    t!("error_log.empty_filter")
                 })
                 .into_any_element()
         } else {
@@ -1388,7 +1536,7 @@ impl AppRoot {
             .map(|pane| match place {
                 ErrorLogPlace::Bottom => pane.border_t_1(),
                 ErrorLogPlace::Right => pane.border_l_1(),
-                ErrorLogPlace::Tab => pane,
+                ErrorLogPlace::Tab | ErrorLogPlace::Popup | ErrorLogPlace::Window => pane,
             })
             .child(header)
             .child(filter_row)
@@ -1481,7 +1629,7 @@ impl LogEntry {
             .gap(px(6.0))
             .debug_selector(|| "error-details".into())
             .child(detail_row(
-                "Severity",
+                tstatic!("error_log.d_severity"),
                 "error-details-severity",
                 div()
                     .flex()
@@ -1492,34 +1640,34 @@ impl LogEntry {
                     .child(entry.severity.label()),
             ))
             .child(detail_row(
-                "Time",
+                tstatic!("error_log.d_time"),
                 "error-details-time",
                 entry.time_text.clone(),
             ))
             .child(detail_row(
-                "Source",
+                tstatic!("error_log.d_source"),
                 "error-details-source",
                 entry.source.clone(),
             ))
             .children(
                 connection.map(|connection| {
-                    detail_row("Connection", "error-details-connection", connection)
+                    detail_row(tstatic!("error_log.d_connection"), "error-details-connection", connection)
                 }),
             )
             .children(
                 entry
                     .code
                     .clone()
-                    .map(|code| detail_row("Code", "error-details-code", code)),
+                    .map(|code| detail_row(tstatic!("error_log.d_code"), "error-details-code", code)),
             )
             .child(detail_row(
-                "Retryable",
+                tstatic!("error_log.d_retryable"),
                 "error-details-retryable",
-                if entry.retryable { "Yes" } else { "No" },
+                if entry.retryable { tstatic!("error_log.d_yes") } else { tstatic!("error_log.d_no") },
             ))
             .when(entry.repeat > 1, |this| {
                 this.child(detail_row(
-                    "Occurrences",
+                    tstatic!("error_log.d_occurrences"),
                     "error-details-repeat",
                     entry.repeat.to_string(),
                 ))

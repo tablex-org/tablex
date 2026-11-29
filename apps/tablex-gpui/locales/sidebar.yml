@@ -390,3 +390,36 @@ sidebar:
   no_bookmarks_match:
     en: No matching bookmarks
     vi: Không có dấu trang phù hợp
+  no_active_connections:
+    en: No active connections
+    vi: Không có kết nối đang hoạt động
+  show_all_connections:
+    en: Show all connections
+    vi: Hiện mọi kết nối
+  group_tables:
+    en: Tables
+    vi: Bảng
+  group_views:
+    en: Views
+    vi: Khung nhìn
+  group_materialized_views:
+    en: Materialized Views
+    vi: Khung nhìn vật chất hoá
+  group_functions:
+    en: Functions
+    vi: Hàm
+  group_procedures:
+    en: Procedures
+    vi: Thủ tục
+  group_sequences:
+    en: Sequences
+    vi: Sequence
+  group_triggers:
+    en: Triggers
+    vi: Trigger
+  group_types:
+    en: Types
+    vi: Kiểu
+  group_events:
+    en: Events
+    vi: Sự kiện

@@ -1,0 +1,134 @@
+_version: 2
+overview:
+  not_found:
+    en: "Connection not found"
+    vi: "Không tìm thấy kết nối"
+  not_found_detail:
+    en: "This tab belongs to a deleted saved connection."
+    vi: "Tab này thuộc về một kết nối đã lưu nhưng đã bị xoá."
+  unsupported:
+    en: "Unsupported connection"
+    vi: "Kết nối không được hỗ trợ"
+  unsupported_detail:
+    en: "This GPUI shell currently supports PostgreSQL, MySQL, MariaDB, SQLite, and MongoDB."
+    vi: "Hiện hỗ trợ PostgreSQL, MySQL, MariaDB, SQLite và MongoDB."
+  connected:
+    en: "Connected"
+    vi: "Đã kết nối"
+  connecting:
+    en: "Connecting…"
+    vi: "Đang kết nối…"
+  failed:
+    en: "Connection failed"
+    vi: "Kết nối thất bại"
+  password_required:
+    en: "Password required"
+    vi: "Cần mật khẩu"
+  disconnected:
+    en: "Disconnected"
+    vi: "Đã ngắt kết nối"
+  read_only:
+    en: "READ-ONLY"
+    vi: "CHỈ ĐỌC"
+  read_only_tip:
+    en: "Writes are blocked on this connection"
+    vi: "Kết nối này chặn thao tác ghi"
+  new_query:
+    en: "New Query"
+    vi: "Truy vấn mới"
+  edit:
+    en: "Edit"
+    vi: "Sửa"
+  refresh:
+    en: "Refresh"
+    vi: "Làm mới"
+  disconnect:
+    en: "Disconnect"
+    vi: "Ngắt kết nối"
+  connect:
+    en: "Connect"
+    vi: "Kết nối"
+  route:
+    en: "Route"
+    vi: "Tuyến kết nối"
+  databases:
+    en: "DATABASES"
+    vi: "CƠ SỞ DỮ LIỆU"
+  databases_count:
+    en: "DATABASES (%{count})"
+    vi: "CƠ SỞ DỮ LIỆU (%{count})"
+  databases_filtered:
+    en: "DATABASES (%{shown} of %{total})"
+    vi: "CƠ SỞ DỮ LIỆU (%{shown}/%{total})"
+  filter:
+    en: "Filter databases"
+    vi: "Lọc cơ sở dữ liệu"
+  sorted_asc:
+    en: "Sorted A to Z. Click for Z to A"
+    vi: "Đang xếp A đến Z. Bấm để xếp Z đến A"
+  sorted_desc:
+    en: "Sorted Z to A. Click for A to Z"
+    vi: "Đang xếp Z đến A. Bấm để xếp A đến Z"
+  reload:
+    en: "Reload the databases"
+    vi: "Tải lại danh sách cơ sở dữ liệu"
+  load_failed:
+    en: "Could not load databases"
+    vi: "Không tải được danh sách cơ sở dữ liệu"
+  retry:
+    en: "Retry"
+    vi: "Thử lại"
+  none:
+    en: "No databases."
+    vi: "Không có cơ sở dữ liệu."
+  none_match:
+    en: "No databases match the filter."
+    vi: "Không có cơ sở dữ liệu nào khớp bộ lọc."
+  loading:
+    en: "Loading databases…"
+    vi: "Đang tải cơ sở dữ liệu…"
+  enter_password:
+    en: "Enter Password"
+    vi: "Nhập mật khẩu"
+  edit_connection:
+    en: "Edit Connection"
+    vi: "Sửa kết nối"
+  reenter:
+    en: "Re-enter the password and save the connection."
+    vi: "Hãy nhập lại mật khẩu và lưu kết nối."
+  copy:
+    en: "Copy"
+    vi: "Sao chép"
+  reset_passwords:
+    en: "Reset Saved Passwords…"
+    vi: "Đặt lại mật khẩu đã lưu…"
+  not_connected:
+    en: "Not connected"
+    vi: "Chưa kết nối"
+  connect_to_list:
+    en: "Connect to list this connection's databases."
+    vi: "Hãy kết nối để liệt kê các cơ sở dữ liệu của kết nối này."
+  route_pending:
+    en: "SSH tunnel or proxy, opened when connecting"
+    vi: "Đường hầm SSH hoặc proxy, mở khi kết nối"
+  info_type:
+    en: "Type"
+    vi: "Loại"
+  info_file:
+    en: "File"
+    vi: "Tệp"
+  info_hosts:
+    en: "Hosts"
+    vi: "Hosts"
+  info_host:
+    en: "Host"
+    vi: "Host"
+  info_user:
+    en: "User"
+    vi: "Người dùng"
+  info_database:
+    en: "Database"
+    vi: "Cơ sở dữ liệu"
+  connection:
+    en: "CONNECTION"
+    vi: "KẾT NỐI"

@@ -15,6 +15,9 @@ fn metrics() -> Metrics {
         min_width: 160.0,
         max_width: 320.0,
         char_width: 7.0,
+        type_char_width: 6.0,
+        row_chrome: 60.0,
+        header_chrome: 40.0,
         column_gap: 80.0,
         row_gap: 24.0,
     }
@@ -580,8 +583,24 @@ fn width_follows_text_and_clamps() {
     let wide = entity_graph(&[("x".repeat(100).as_str(), "text")]);
     let w = |g: &DiagramGraph| DiagramLayout::auto(g, AttributeMode::All, &m).rects[0].width;
     assert_eq!(w(&short), 160.0);
-    assert_eq!(w(&long), (18 + 2 + 11) as f32 * 7.0);
+    // The name, the type and what a row spends on its glyph, marker and gaps all fit.
+    assert_eq!(w(&long), 60.0 + 18.0 * 7.0 + 11.0 * 6.0);
     assert_eq!(w(&wide), 320.0);
+    // A long table label sizes the box from the header's own allowance.
+    let label = entity_graph(&[("a", "int")]);
+    let mut label = label;
+    label.entities[0].label = "a_rather_long_table_name_x".into();
+    assert_eq!(w(&label), 40.0 + 26.0 * 7.0);
+}
+
+#[test]
+fn a_wider_row_than_the_old_estimate_is_sized_whole() {
+    // `MediaTypeId INTEGER` was cut to "INTEG…" when the box was sized from `chars * 9` with no
+    // allowance for the type glyph and the key marker.
+    let m = super::view::METRICS;
+    let g = entity_graph(&[("MediaTypeId", "INTEGER")]);
+    let width = DiagramLayout::auto(&g, AttributeMode::All, &m).rects[0].width;
+    assert!(width >= m.row_chrome + 11.0 * m.char_width + 7.0 * m.type_char_width, "{width}");
 }
 
 /// Deterministic xorshift for generated graphs.
@@ -2334,3 +2353,18 @@ Ref: public.orders.customer_id > public.customers.id
 }
 
 mod d2;
+
+#[test]
+fn the_initial_fit_centres_the_content_in_the_area() {
+    // A wide, short diagram in a tall area: the content's centre is the area's centre, so the
+    // empty space is split evenly above and below.
+    let bounds = DiagramRect { x: 40.0, y: 300.0, width: 1600.0, height: 640.0 };
+    let (width, height) = (1100.0, 900.0);
+    let v = Viewport::fit(bounds, width, height, 40.0, 0.1);
+    let top = (bounds.y - v.origin.y) * v.zoom;
+    let bottom = height - (bounds.y + bounds.height - v.origin.y) * v.zoom;
+    let left = (bounds.x - v.origin.x) * v.zoom;
+    let right = width - (bounds.x + bounds.width - v.origin.x) * v.zoom;
+    assert!((top - bottom).abs() < 0.01 && (left - right).abs() < 0.01, "{top} {bottom} {left} {right}");
+    assert!(left >= 39.0, "the padding is kept: {left}");
+}

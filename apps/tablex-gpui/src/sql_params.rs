@@ -37,15 +37,6 @@ pub enum ValueKind {
 
 impl ValueKind {
     pub const ALL: [Self; 4] = [Self::Text, Self::Number, Self::Null, Self::Raw];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Text => "Text",
-            Self::Number => "Number",
-            Self::Null => "NULL",
-            Self::Raw => "Raw SQL",
-        }
-    }
 }
 
 /// What the user typed for one parameter.

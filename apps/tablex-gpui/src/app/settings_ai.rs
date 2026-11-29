@@ -65,7 +65,7 @@ impl AppRoot {
                     cx.new(|cx| {
                         InputState::new(window, cx)
                             .masked(true)
-                            .placeholder("Paste your API key")
+                            .placeholder(t!("settings.ai.key_placeholder"))
                     })
                 })
                 .clone()
@@ -84,32 +84,27 @@ impl AppRoot {
                 _ => None,
             });
         let detail = if optional {
-            format!(
-                "{} works without a key; add one only if your server asks for it. Kept in the \
-                 system credential store, never in the settings file. Saving does not wait for \
-                 Apply, and a saved key is never shown again.",
-                provider.label()
-            )
+            t!("settings_ai.detail_optional", provider = provider.label()).into_owned()
         } else {
-            format!(
-                "The {} key. Kept in the system credential store, never in the settings file. \
-                 Saving does not wait for Apply, and a saved key is never shown again.",
-                provider.label()
-            )
+            t!("settings_ai.detail_required", provider = provider.label()).into_owned()
         };
         div()
             .id("ai-key-row")
             .debug_selector(|| "ai-key-row".into())
             .flex()
+            // As every setting row: the key's field goes under the text when the two do not fit side by side.
+            .flex_wrap()
             .items_start()
             .justify_between()
-            .gap(px(16.0))
+            .gap_x(px(16.0))
+            .gap_y(px(8.0))
             .px(px(12.0))
             .py(px(10.0))
             .child(
                 div()
+                    .debug_selector(|| "ai-key-text".into())
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(super::settings_view::SETTING_TEXT_MIN))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -118,9 +113,9 @@ impl AppRoot {
                             .text_size(px(13.0))
                             .text_color(theme::text())
                             .child(if optional {
-                                "API key (optional)"
+                                tstatic!("settings_ai.api_key_optional")
                             } else {
-                                "API key"
+                                tstatic!("settings_ai.api_key")
                             }),
                     )
                     .child(
@@ -165,7 +160,7 @@ impl AppRoot {
                     .child(
                         Button::new("ai-key-save")
                             .debug_selector(|| "ai-key-save".into())
-                            .label("Save")
+                            .label(t!("settings.ai.save"))
                             .compact()
                             .primary()
                             .disabled(busy)
@@ -176,7 +171,7 @@ impl AppRoot {
                     .child(
                         Button::new("ai-key-remove")
                             .debug_selector(|| "ai-key-remove".into())
-                            .label("Remove")
+                            .label(t!("settings.ai.remove"))
                             .compact()
                             .disabled(busy || !saved)
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -281,8 +276,8 @@ impl AppRoot {
     /// Where conversations are kept, or why they are not.
     pub(super) fn ai_conversations_place(&self) -> String {
         match self.assistant_store() {
-            Some(store) => format!("Kept in the app database, {}.", store.db().display()),
-            None => "Nothing is kept in this window.".to_owned(),
+            Some(store) => t!("settings.ai.kept_in", path = store.db().display()).into_owned(),
+            None => t!("settings.ai.nothing_kept").into_owned(),
         }
     }
 
@@ -303,7 +298,7 @@ impl AppRoot {
             .child(
                 Button::new("ai-conversations-delete")
                     .debug_selector(|| "ai-conversations-delete".into())
-                    .label("Delete all conversations")
+                    .label(t!("settings.ai.delete_all"))
                     .compact()
                     .disabled(busy || !can_delete)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -327,18 +322,18 @@ impl AppRoot {
                         let (text, color) = match result {
                             Ok(report) => {
                                 let count = match report.deleted {
-                                    1 => "1 conversation deleted".to_owned(),
-                                    count => format!("{count} conversations deleted"),
+                                    1 => t!("settings.ai.deleted_one").into_owned(),
+                                    count => t!("settings.ai.deleted_many", count = count).into_owned(),
                                 };
                                 match &report.error {
                                     None => (count, theme::text()),
                                     Some(why) => (
-                                        format!("{count}; could not delete the rest: {why}"),
+                                        t!("settings.ai.delete_rest_failed", count = count, why = why).into_owned(),
                                         theme::danger(),
                                     ),
                                 }
                             }
-                            Err(why) => (format!("Could not delete: {why}"), theme::danger()),
+                            Err(why) => (t!("settings.ai.delete_failed", why = why).into_owned(), theme::danger()),
                         };
                         div()
                             .debug_selector(|| "ai-conversations-result".into())
@@ -355,13 +350,10 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
             dialog
-                .title("Delete all conversations?")
-                .child(
-                    "Every conversation the assistant kept on this computer, for every \
-                     connection, is deleted. This cannot be undone.",
-                )
+                .title(t!("settings.ai.delete_all_title"))
+                .child(t!("settings.ai.delete_all_body"))
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Delete all"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("settings.ai.delete_all_ok")),
                 )
                 .confirm()
                 .on_ok(move |_, _, cx| {
@@ -375,19 +367,14 @@ impl AppRoot {
 /// The help under Refresh: which address is asked, and with what.
 pub(super) fn models_note(provider: AiProvider, draft_base_url: &str, count: usize) -> String {
     let key = if provider.requires_key() {
-        "the saved API key"
+        t!("settings.ai.key_saved")
     } else {
-        "the saved API key, if there is one"
+        t!("settings.ai.key_saved_if_any")
     };
-    let asked = format!(
-        "Refresh asks {} with {key} (the Base URL below, applied or not).",
-        draft_base_url.trim()
-    );
+    let asked = t!("settings.ai.refresh_asks", url = draft_base_url.trim(), key = key).into_owned();
     match (count, provider) {
-        (0, AiProvider::Anthropic) => format!("No models listed yet. {asked}"),
-        (0, _) => {
-            format!("No models listed yet: type the model id above, or ask the server. {asked}")
-        }
-        (count, _) => format!("{count} models in the list. {asked}"),
+        (0, AiProvider::Anthropic) => t!("settings.ai.models_none", asked = asked).into_owned(),
+        (0, _) => t!("settings.ai.models_none_type", asked = asked).into_owned(),
+        (count, _) => t!("settings.ai.models_count", count = count, asked = asked).into_owned(),
     }
 }

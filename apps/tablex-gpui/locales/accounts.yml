@@ -1,0 +1,335 @@
+_version: 2
+accounts:
+  drop:
+    en: "Drop %{p1}"
+    vi: "Xoá %{p1}"
+  review_sql:
+    en: "Review SQL"
+    vi: "Xem lại SQL"
+  the_sql_is_shown_next_and_nothing:
+    en: "The SQL is shown next, and nothing runs until you apply it."
+    vi: "SQL được hiển thị tiếp theo, và không có gì chạy cho đến khi bạn áp dụng."
+  sessions_this_account_has_open_stay:
+    en: "Sessions this account has open stay connected until they end; only new logins are refused. Kill them from the server's process list if they must stop now."
+    vi: "Các phiên mà tài khoản này đang mở vẫn giữ kết nối cho đến khi kết thúc; chỉ các lần đăng nhập mới bị từ chối. Hãy kill chúng từ danh sách tiến trình của máy chủ nếu cần dừng ngay."
+  drop_what_it_still_owns_and_revoke:
+    en: "Drop what it still owns and revoke its privileges (DROP OWNED BY)"
+    vi: "Xoá những gì nó còn sở hữu và thu hồi quyền của nó (DROP OWNED BY)"
+  new_owner:
+    en: "New owner"
+    vi: "Chủ sở hữu mới"
+  give_what_it_owns_to_another_role:
+    en: "Give what it owns to another role first (REASSIGN OWNED BY)"
+    vi: "Giao những gì nó sở hữu cho một role khác trước (REASSIGN OWNED BY)"
+  postgresql_refuses_to_drop_a_role:
+    en: "PostgreSQL refuses to drop a role that still owns objects or holds privileges. Choose what happens to them in %{p1} (the other databases of the server need the same, one by one)."
+    vi: "PostgreSQL từ chối xoá một role còn sở hữu đối tượng hoặc giữ quyền. Hãy chọn việc xảy ra với chúng trong %{p1} (các cơ sở dữ liệu khác của máy chủ cần làm tương tự, từng cái một)."
+  drop_2:
+    en: "Drop %{p1} %{id}?"
+    vi: "Xoá %{p1} %{id}?"
+  is_the_account_this_connection_logs:
+    en: "%{id} is the account this connection logs in as. Dropping it ends your access to the server once this session closes."
+    vi: "%{id} là tài khoản mà kết nối này dùng để đăng nhập. Xoá nó sẽ chấm dứt quyền truy cập của bạn vào máy chủ khi phiên này đóng."
+  choose_the_role_that_takes_over_what:
+    en: "Choose the role that takes over what it owns."
+    vi: "Chọn role sẽ tiếp quản những gì nó sở hữu."
+  new:
+    en: "New %{noun}"
+    vi: "%{noun} mới"
+  role:
+    en: "Role"
+    vi: "Role"
+  user:
+    en: "User"
+    vi: "User"
+  password_again:
+    en: "Password again"
+    vi: "Nhập lại mật khẩu"
+  password:
+    en: "Password"
+    vi: "Mật khẩu"
+  user_name:
+    en: "User name"
+    vi: "Tên user"
+  role_name:
+    en: "Role name"
+    vi: "Tên role"
+  the_is_created_by_the_sql_shown_next:
+    en: "The %{noun} is created by the SQL shown next; nothing runs until you apply it. The password is sent as text: use a TLS connection."
+    vi: "%{noun} được tạo bằng SQL hiển thị tiếp theo; không có gì chạy cho đến khi bạn áp dụng. Mật khẩu được gửi dưới dạng văn bản: hãy dùng kết nối TLS."
+  the_is_created_by_the_sql_shown_next_2:
+    en: "The %{noun} is created by the SQL shown next; nothing runs until you apply it. Its password is hashed here: only a verifier is sent."
+    vi: "%{noun} được tạo bằng SQL hiển thị tiếp theo; không có gì chạy cho đến khi bạn áp dụng. Mật khẩu của nó được băm tại đây: chỉ gửi đi một verifier."
+  create_it_locked:
+    en: "Create it locked"
+    vi: "Tạo ở trạng thái khoá"
+  bypass_row_level_security:
+    en: "Bypass row-level security"
+    vi: "Bỏ qua bảo mật cấp dòng"
+  replication:
+    en: "Replication"
+    vi: "Replication"
+  inherit_privileges:
+    en: "Inherit privileges"
+    vi: "Kế thừa quyền"
+  create_roles:
+    en: "Create roles"
+    vi: "Tạo role"
+  create_databases:
+    en: "Create databases"
+    vi: "Tạo cơ sở dữ liệu"
+  superuser:
+    en: "Superuser"
+    vi: "Superuser"
+  can_log_in:
+    en: "Can log in"
+    vi: "Được đăng nhập"
+  host_for_any:
+    en: "Host (% for any)"
+    vi: "Host (% cho mọi host)"
+  type:
+    en: "Type"
+    vi: "Loại"
+  name:
+    en: "Name"
+    vi: "Tên"
+  new_2:
+    en: "New %{p1}"
+    vi: "%{p1} mới"
+  this_connection_has_no_sql_dialect:
+    en: "This connection has no SQL dialect."
+    vi: "Kết nối này không có dialect SQL."
+  the_two_passwords_differ:
+    en: "The two passwords differ."
+    vi: "Hai mật khẩu không khớp."
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  reading_the_roles:
+    en: "Reading the roles…"
+    vi: "Đang đọc các role…"
+  try_again:
+    en: "Try again"
+    vi: "Thử lại"
+  the_account_this_connection_logs_in:
+    en: "The account this connection logs in as may not read the roles. Connect with an account that can."
+    vi: "Tài khoản mà kết nối này dùng để đăng nhập không được đọc danh sách role. Hãy kết nối bằng tài khoản có quyền đó."
+  the_account_this_connection_logs_in_2:
+    en: "The account this connection logs in as may not read the users: it needs SELECT on the mysql schema (and CREATE USER or GRANT OPTION to change them). Connect with an administrator account."
+    vi: "Tài khoản mà kết nối này dùng để đăng nhập không được đọc danh sách user: nó cần SELECT trên schema mysql (và CREATE USER hoặc GRANT OPTION để đổi chúng). Hãy kết nối bằng tài khoản quản trị."
+  also_granted_by_other_roles_which:
+    en: "Also granted by other roles, which this connection cannot take back: %{p1}."
+    vi: "Cũng được cấp bởi các role khác, mà kết nối này không thu hồi được: %{p1}."
+  with_grant_option:
+    en: "With grant option"
+    vi: "Kèm quyền cấp lại"
+  privilege:
+    en: "Privilege"
+    vi: "Quyền"
+  none:
+    en: "None"
+    vi: "Không"
+  all:
+    en: "All"
+    vi: "Tất cả"
+  select_an_object_to_see_and_change:
+    en: "Select an object to see and change what this role may do with it."
+    vi: "Hãy chọn một đối tượng để xem và đổi việc role này được làm với nó."
+  database:
+    en: "Database"
+    vi: "Cơ sở dữ liệu"
+  column_privileges_read_only:
+    en: "Column privileges (read-only): %{p1}."
+    vi: "Quyền theo cột (chỉ đọc): %{p1}."
+  also_held_shown_and_never_changed:
+    en: "Also held, shown and never changed here: %{p1}."
+    vi: "Cũng đang giữ, chỉ hiển thị và không bao giờ đổi ở đây: %{p1}."
+  only_the_first_tables_are_listed_the:
+    en: "Only the first %{p1} tables are listed; the ones that hold a privilege always are."
+    vi: "Chỉ liệt kê %{p1} bảng đầu; những bảng có giữ quyền thì luôn được liệt kê."
+  reading_privileges:
+    en: "Reading privileges…"
+    vi: "Đang đọc quyền…"
+  granted_by:
+    en: "granted by %{grantor}"
+    vi: "được cấp bởi %{grantor}"
+  members_of:
+    en: "Members of %{id}: %{p1}"
+    vi: "Thành viên của %{id}: %{p1}"
+  nobody_belongs_to:
+    en: "Nobody belongs to %{id}."
+    vi: "Không ai thuộc về %{id}."
+  belongs_to_the_roles_ticked_below:
+    en: "%{id} belongs to the roles ticked below."
+    vi: "%{id} thuộc về các role được đánh dấu bên dưới."
+  mysql_and_mariadb_take_the_password:
+    en: "MySQL and MariaDB take the password as text in the statement: use a TLS connection. The review and the logs hide it."
+    vi: "MySQL và MariaDB nhận mật khẩu dưới dạng văn bản trong câu lệnh: hãy dùng kết nối TLS. Phần xem lại và nhật ký ẩn nó."
+  the_password_is_hashed_here_scram_sha:
+    en: "The password is hashed here (SCRAM-SHA-256): the server receives only the verifier, never the password. The review hides it."
+    vi: "Mật khẩu được băm tại đây (SCRAM-SHA-256): máy chủ chỉ nhận verifier, không bao giờ nhận mật khẩu. Phần xem lại ẩn nó."
+  remove_the_password_the_role_can_no:
+    en: "Remove the password (the role can no longer log in with one)"
+    vi: "Gỡ mật khẩu (role không thể đăng nhập bằng mật khẩu nữa)"
+  new_password:
+    en: "New password"
+    vi: "Mật khẩu mới"
+  max_simultaneous_connections:
+    en: "Max simultaneous connections"
+    vi: "Số kết nối đồng thời tối đa"
+  max_connections_per_hour:
+    en: "Max connections per hour"
+    vi: "Số kết nối tối đa mỗi giờ"
+  max_updates_per_hour:
+    en: "Max updates per hour"
+    vi: "Số lần cập nhật tối đa mỗi giờ"
+  max_queries_per_hour:
+    en: "Max queries per hour"
+    vi: "Số truy vấn tối đa mỗi giờ"
+  require_a_new_password_at_the_next:
+    en: "Require a new password at the next login"
+    vi: "Yêu cầu mật khẩu mới ở lần đăng nhập kế tiếp"
+  account_locked:
+    en: "Account locked"
+    vi: "Khoá tài khoản"
+  a_role_has_no_password_or_limits:
+    en: "A role has no password or limits: grant it privileges in the Privileges tab, and add accounts to it from their Membership tab."
+    vi: "Một role không có mật khẩu hay giới hạn: hãy cấp quyền cho nó ở tab Quyền, và thêm tài khoản vào nó từ tab Thành viên của chúng."
+  its_password_has_not_expired:
+    en: "Its password has not expired."
+    vi: "Mật khẩu của nó chưa hết hạn."
+  its_password_has_expired_it_must:
+    en: "Its password has expired: it must choose a new one at its next login."
+    vi: "Mật khẩu của nó đã hết hạn: nó phải chọn mật khẩu mới ở lần đăng nhập kế tiếp."
+  authentication_plugin_shown_not:
+    en: "Authentication plugin: %{plugin} (shown, not edited here)"
+    vi: "Plugin xác thực: %{plugin} (chỉ hiển thị, không sửa ở đây)"
+  valid_until:
+    en: "Valid until"
+    vi: "Có hiệu lực đến"
+  connection_limit:
+    en: "Connection limit"
+    vi: "Giới hạn kết nối"
+  inherit_the_privileges_of_its_roles:
+    en: "Inherit the privileges of its roles"
+    vi: "Kế thừa quyền của các role của nó"
+  can_log_in_login:
+    en: "Can log in (LOGIN)"
+    vi: "Được đăng nhập (LOGIN)"
+  this_is_the_account_this_connection:
+    en: "This is the account this connection logs in as: changing its login, lock or password can lock you out of the server."
+    vi: "Đây là tài khoản mà kết nối này dùng để đăng nhập: đổi quyền đăng nhập, khoá hoặc mật khẩu của nó có thể khoá bạn khỏi máy chủ."
+  select_a_role_on_the_left_to_see_and:
+    en: "Select a role on the left to see and edit it."
+    vi: "Hãy chọn một role ở bên trái để xem và sửa."
+  no_login:
+    en: "no login"
+    vi: "không đăng nhập"
+  review_changes:
+    en: "Review changes"
+    vi: "Xem lại thay đổi"
+  discard:
+    en: "Discard"
+    vi: "Bỏ"
+  select_a_role_to_edit_it_changes_are:
+    en: "Select a role to edit it. Changes are reviewed as SQL before anything runs."
+    vi: "Hãy chọn một role để sửa. Các thay đổi được xem lại dưới dạng SQL trước khi có gì chạy."
+  drop_3:
+    en: "Drop %{noun}…"
+    vi: "Xoá %{noun}…"
+  new_3:
+    en: "New %{noun}…"
+    vi: "%{noun} mới…"
+  users_privileges:
+    en: "Users & Privileges"
+    vi: "Người dùng và quyền"
+  logged_in_as:
+    en: " · logged in as %{login}"
+    vi: "· đăng nhập bằng %{login}"
+  the_connection:
+    en: "the connection"
+    vi: "kết nối"
+  the_changes_could_not_be_reviewed_see:
+    en: "The changes could not be reviewed: see the message in the navigator, or close the dialog that is open."
+    vi: "Không xem lại được các thay đổi: hãy xem thông báo trong trình duyệt, hoặc đóng hộp thoại đang mở."
+  there_is_nothing_to_review_no_change:
+    en: "There is nothing to review: no change has been made."
+    vi: "Không có gì để xem lại: chưa có thay đổi nào."
+  the_privileges_are_being_read_again:
+    en: "The privileges are being read again: review in a moment."
+    vi: "Các quyền đang được đọc lại: hãy xem lại sau giây lát."
+  is_a_whole_number_0_for_no_limit:
+    en: "%{name} is a whole number (0 for no limit)."
+    vi: "%{name} là một số nguyên (0 nếu không giới hạn)."
+  the_connection_limit_is_1_none_or_a:
+    en: "The connection limit is -1 (none) or a whole number from 0."
+    vi: "Giới hạn kết nối là -1 (không giới hạn) hoặc một số nguyên từ 0."
+  apply_or_discard_the_privilege:
+    en: "Apply or discard the privilege changes before choosing another database."
+    vi: "Hãy áp dụng hoặc bỏ các thay đổi quyền trước khi chọn cơ sở dữ liệu khác."
+  an_unexpected_answer:
+    en: "an unexpected answer"
+    vi: "một phản hồi bất ngờ"
+  leave_empty_to_keep_the_password:
+    en: "Leave empty to keep the password"
+    vi: "Để trống để giữ mật khẩu"
+  0_for_no_limit:
+    en: "0 for no limit"
+    vi: "0 nếu không giới hạn"
+  1_for_no_limit:
+    en: "-1 for no limit"
+    vi: "-1 nếu không giới hạn"
+  filter:
+    en: "Filter"
+    vi: "Lọc"
+  privileges:
+    en: "Privileges"
+    vi: "Quyền"
+  membership:
+    en: "Membership"
+    vi: "Thành viên"
+  attributes:
+    en: "Attributes"
+    vi: "Thuộc tính"
+  pending_nothing_runs_until_you_review:
+    en: "%{pending} pending changes. Nothing runs until you review and apply them."
+    vi: "%{pending} thay đổi đang chờ. Không có gì chạy cho đến khi bạn xem lại và áp dụng chúng."
+  pending_one_nothing_runs:
+    en: "1 pending change. Nothing runs until you review and apply them."
+    vi: "1 thay đổi đang chờ. Không có gì chạy cho đến khi bạn xem lại và áp dụng chúng."
+  the_server_has_more_than_rows_here:
+    en: "The server has more than %{ROW_LIMIT} rows here."
+    vi: "Máy chủ có hơn %{ROW_LIMIT} dòng ở đây."
+  this_connection_has_no_users_and:
+    en: "This connection has no users and privileges to read."
+    vi: "Kết nối này không có user và quyền để đọc."
+  select_a_connection_in_the_navigator:
+    en: "Select a connection in the navigator first."
+    vi: "Hãy chọn một kết nối trong trình duyệt trước."
+  the_window_is_closing:
+    en: "The window is closing."
+    vi: "Cửa sổ đang đóng."
+  open_the_connection_first_its_users:
+    en: "Open the connection first: its users are read from the server."
+    vi: "Hãy mở kết nối trước: các user của nó được đọc từ máy chủ."
+  users_privileges_covers_postgresql:
+    en: "Users & Privileges covers PostgreSQL, MySQL and MariaDB."
+    vi: "Người dùng và quyền hỗ trợ PostgreSQL, MySQL và MariaDB."
+  duckdb_has_no_users_or_privileges:
+    en: "DuckDB has no users or privileges: access is the permission of the database file."
+    vi: "DuckDB không có user hay quyền: quyền truy cập là quyền của tệp cơ sở dữ liệu."
+  sqlite_has_no_users_or_privileges:
+    en: "SQLite has no users or privileges: access is the permission of the database file."
+    vi: "SQLite không có user hay quyền: quyền truy cập là quyền của tệp cơ sở dữ liệu."
+  this_connection_no_longer_exists:
+    en: "This connection no longer exists."
+    vi: "Kết nối này không còn tồn tại."
+  by:
+    en: "%{p1} by %{p2}"
+    vi: "%{p1} bởi %{p2}"
+  on:
+    en: "%{name} on %{p1}"
+    vi: "%{name} trên %{p1}"
+  of:
+    en: "%{p1} of %{total}"
+    vi: "%{p1} trên %{total}"

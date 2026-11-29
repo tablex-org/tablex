@@ -23,7 +23,7 @@ fn binary_fixture_app(
     let app = visual
         .cx
         .read(|cx| root.read(cx).view().clone().downcast::<AppRoot>().unwrap());
-    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(700.0)));
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(900.0)));
     let big = vec![0xab_u8; crate::binary_value::PREVIEW_CAP_BYTES + 1];
     let megabyte: Vec<u8> = (0..1_048_576u32).map(|n| (n % 251) as u8).collect();
     let values: Vec<Option<&[u8]>> = vec![

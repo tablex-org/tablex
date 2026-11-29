@@ -40,7 +40,7 @@ fn error_line(selector: &'static str, error: Option<String>) -> Option<Div> {
 fn footer(cancel: &'static str, submit: &'static str, label: &'static str, destructive: bool, on_submit: impl Fn(&mut Window, &mut gpui::App) + 'static) -> DialogFooter {
     let button = Button::new(submit).label(label).compact().debug_selector(move || submit.into());
     DialogFooter::new()
-        .child(Button::new(cancel).label("Cancel").compact().ghost().debug_selector(move || cancel.into()).on_click(|_, window, cx| window.close_dialog(cx)))
+        .child(Button::new(cancel).label(t!("accounts.cancel")).compact().ghost().debug_selector(move || cancel.into()).on_click(|_, window, cx| window.close_dialog(cx)))
         .child((if destructive { button.danger() } else { button.primary() }).on_click(move |_, window, cx| on_submit(window, cx)))
 }
 
@@ -60,8 +60,8 @@ impl std::fmt::Display for FormError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Exists(id) => write!(f, "{id} exists already."),
-            Self::PasswordsDiffer => f.write_str("The two passwords differ."),
-            Self::NoDialect => f.write_str("This connection has no SQL dialect."),
+            Self::PasswordsDiffer => f.write_str(&t!("accounts.the_two_passwords_differ")),
+            Self::NoDialect => f.write_str(&t!("accounts.this_connection_has_no_sql_dialect")),
             Self::Statement(error) => error.fmt(f),
         }
     }
@@ -150,7 +150,7 @@ impl NewAccountDialog {
             }
         } else {
             self.error = Some(REVIEW_NOT_OPENED.to_owned());
-            present_new(cx.entity(), format!("New {}", self.engine.noun()), window, cx);
+            present_new(cx.entity(), t!("accounts.new_2", p1 = self.engine.noun()).into_owned(), window, cx);
         }
     }
 
@@ -172,30 +172,30 @@ impl Render for NewAccountDialog {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(field("Name", "accounts-new-name", Input::new(&self.name)))
-            .children((!postgres).then(|| field("Type", "accounts-new-kind", Select::new(&self.kind_select).small().w_full())))
-            .children((!postgres && (!role || self.engine != AccountEngine::Mariadb)).then(|| field("Host (% for any)", "accounts-new-host", Input::new(&self.host))))
-            .children((!role).then(|| field("Password", "accounts-new-password", Input::new(&self.password).mask_toggle())))
-            .children((!role).then(|| field("Password again", "accounts-new-confirm", Input::new(&self.confirm).mask_toggle())))
+            .child(field(tstatic!("accounts.name"), "accounts-new-name", Input::new(&self.name)))
+            .children((!postgres).then(|| field(tstatic!("accounts.type"), "accounts-new-kind", Select::new(&self.kind_select).small().w_full())))
+            .children((!postgres && (!role || self.engine != AccountEngine::Mariadb)).then(|| field(tstatic!("accounts.host_for_any"), "accounts-new-host", Input::new(&self.host))))
+            .children((!role).then(|| field(tstatic!("accounts.password"), "accounts-new-password", Input::new(&self.password).mask_toggle())))
+            .children((!role).then(|| field(tstatic!("accounts.password_again"), "accounts-new-confirm", Input::new(&self.confirm).mask_toggle())))
             .children(postgres.then(|| {
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(14.0))
-                    .child(self.flag("accounts-new-login", "Can log in", a.login, cx, |this, on| this.pg.login = on))
-                    .child(self.flag("accounts-new-superuser", "Superuser", a.superuser, cx, |this, on| this.pg.superuser = on))
-                    .child(self.flag("accounts-new-createdb", "Create databases", a.create_db, cx, |this, on| this.pg.create_db = on))
-                    .child(self.flag("accounts-new-createrole", "Create roles", a.create_role, cx, |this, on| this.pg.create_role = on))
-                    .child(self.flag("accounts-new-inherit", "Inherit privileges", a.inherit, cx, |this, on| this.pg.inherit = on))
-                    .child(self.flag("accounts-new-replication", "Replication", a.replication, cx, |this, on| this.pg.replication = on))
-                    .child(self.flag("accounts-new-bypassrls", "Bypass row-level security", a.bypass_rls, cx, |this, on| this.pg.bypass_rls = on))
+                    .child(self.flag("accounts-new-login", tstatic!("accounts.can_log_in"), a.login, cx, |this, on| this.pg.login = on))
+                    .child(self.flag("accounts-new-superuser", tstatic!("accounts.superuser"), a.superuser, cx, |this, on| this.pg.superuser = on))
+                    .child(self.flag("accounts-new-createdb", tstatic!("accounts.create_databases"), a.create_db, cx, |this, on| this.pg.create_db = on))
+                    .child(self.flag("accounts-new-createrole", tstatic!("accounts.create_roles"), a.create_role, cx, |this, on| this.pg.create_role = on))
+                    .child(self.flag("accounts-new-inherit", tstatic!("accounts.inherit_privileges"), a.inherit, cx, |this, on| this.pg.inherit = on))
+                    .child(self.flag("accounts-new-replication", tstatic!("accounts.replication"), a.replication, cx, |this, on| this.pg.replication = on))
+                    .child(self.flag("accounts-new-bypassrls", tstatic!("accounts.bypass_row_level_security"), a.bypass_rls, cx, |this, on| this.pg.bypass_rls = on))
             }))
-            .children((!postgres && !role).then(|| self.flag("accounts-new-locked", "Create it locked", self.locked, cx, |this, on| this.locked = on)))
+            .children((!postgres && !role).then(|| self.flag("accounts-new-locked", tstatic!("accounts.create_it_locked"), self.locked, cx, |this, on| this.locked = on)))
             .children(error_line("accounts-new-error", self.error.clone()))
             .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(if postgres {
-                format!("The {noun} is created by the SQL shown next; nothing runs until you apply it. Its password is hashed here: only a verifier is sent.")
+                t!("accounts.the_is_created_by_the_sql_shown_next_2", noun = noun).into_owned()
             } else {
-                format!("The {noun} is created by the SQL shown next; nothing runs until you apply it. The password is sent as text: use a TLS connection.")
+                t!("accounts.the_is_created_by_the_sql_shown_next", noun = noun).into_owned()
             }))
     }
 }
@@ -212,7 +212,7 @@ fn present_new(dialog: gpui::Entity<NewAccountDialog>, title: String, window: &m
                 enter.update(cx, |this, cx| this.submit(window, cx));
                 false
             })
-            .footer(footer("accounts-new-cancel", "accounts-new-submit", "Review SQL", false, move |window, cx| {
+            .footer(footer("accounts-new-cancel", "accounts-new-submit", tstatic!("accounts.review_sql"), false, move |window, cx| {
                 submit.update(cx, |this, cx| this.submit(window, cx));
             }))
     });
@@ -230,7 +230,7 @@ impl AccountsView {
         let dialog = cx.new(|cx| {
             let host = text_input("%", false, window, cx);
             host.update(cx, |state, cx| state.set_value("%", window, cx));
-            let name = text_input(if engine == AccountEngine::Postgres { "Role name" } else { "User name" }, false, window, cx);
+            let name = text_input(if engine == AccountEngine::Postgres { tstatic!("accounts.role_name") } else { tstatic!("accounts.user_name") }, false, window, cx);
             let subscription = cx.subscribe(&name, |this: &mut NewAccountDialog, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.error = None;
@@ -246,9 +246,9 @@ impl AccountsView {
                 existing,
                 name,
                 host,
-                password: text_input("Password", true, window, cx),
-                confirm: text_input("Password again", true, window, cx),
-                kind_select: cx.new(|cx| SelectState::new(vec![SharedString::from("User"), SharedString::from("Role")], Some(IndexPath::default()), window, cx)),
+                password: text_input(tstatic!("accounts.password"), true, window, cx),
+                confirm: text_input(tstatic!("accounts.password_again"), true, window, cx),
+                kind_select: cx.new(|cx| SelectState::new(vec![SharedString::from(t!("accounts.user")), SharedString::from(t!("accounts.role"))], Some(IndexPath::default()), window, cx)),
                 pg: PgAttributes { login: true, ..PgAttributes::default() },
                 locked: false,
                 error: None,
@@ -256,7 +256,7 @@ impl AccountsView {
             }
         });
         let focus = dialog.read(cx).name.clone();
-        present_new(dialog, format!("New {noun}"), window, cx);
+        present_new(dialog, t!("accounts.new", noun = noun).into_owned(), window, cx);
         focus.update(cx, |state, cx| state.focus(window, cx));
     }
 }
@@ -283,7 +283,7 @@ impl DropAccountDialog {
         let mut changes = Vec::new();
         if self.reassign {
             let Some(to) = self.target_select.read(cx).selected_index(cx).and_then(|index| self.others.get(index.row)).cloned() else {
-                self.error = Some("Choose the role that takes over what it owns.".to_owned());
+                self.error = Some(t!("accounts.choose_the_role_that_takes_over_what").into_owned());
                 return cx.notify();
             };
             changes.push(Change::Account(AccountChange::ReassignOwned { from: self.id.clone(), to, database: self.database.clone() }));
@@ -295,7 +295,7 @@ impl DropAccountDialog {
         window.close_dialog(cx);
         if !self.view.update(cx, |view, cx| view.open_review(changes, window, cx)).unwrap_or(false) {
             self.error = Some(REVIEW_NOT_OPENED.to_owned());
-            present_drop(cx.entity(), format!("Drop {}", self.kind.noun()), window, cx);
+            present_drop(cx.entity(), t!("accounts.drop", p1 = self.kind.noun()).into_owned(), window, cx);
         }
     }
 }
@@ -315,28 +315,25 @@ impl Render for DropAccountDialog {
                     .rounded(px(4.0))
                     .bg(theme::pending_cell())
                     .text_size(px(11.5))
-                    .child(format!("{id} is the account this connection logs in as. Dropping it ends your access to the server once this session closes."))
+                    .child(t!("accounts.is_the_account_this_connection_logs", id = id).into_owned())
             }))
-            .child(div().text_size(px(12.0)).child(format!("Drop {} {id}?", self.kind.noun())))
+            .child(div().text_size(px(12.0)).child(t!("accounts.drop_2", p1 = self.kind.noun(), id = id).into_owned()))
             .children(postgres.then(|| {
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(format!(
-                        "PostgreSQL refuses to drop a role that still owns objects or holds privileges. Choose what happens to them in {} (the other databases of the server need the same, one by one).",
-                        self.database
-                    )))
+                    .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(t!("accounts.postgresql_refuses_to_drop_a_role", p1 = self.database).into_owned()))
                     .child(div().self_start().debug_selector(|| "accounts-drop-reassign".into()).child(
-                        Checkbox::new("accounts-drop-reassign-box").label("Give what it owns to another role first (REASSIGN OWNED BY)").checked(self.reassign).on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        Checkbox::new("accounts-drop-reassign-box").label(ts!("accounts.give_what_it_owns_to_another_role")).checked(self.reassign).on_click(cx.listener(|this, checked: &bool, _, cx| {
                             this.reassign = *checked;
                             this.error = None;
                             cx.notify();
                         })),
                     ))
-                    .children(self.reassign.then(|| field("New owner", "accounts-drop-target", Select::new(&self.target_select).small().w_full().menu_max_h(px(220.0)))))
+                    .children(self.reassign.then(|| field(tstatic!("accounts.new_owner"), "accounts-drop-target", Select::new(&self.target_select).small().w_full().menu_max_h(px(220.0)))))
                     .child(div().self_start().debug_selector(|| "accounts-drop-owned".into()).child(
-                        Checkbox::new("accounts-drop-owned-box").label("Drop what it still owns and revoke its privileges (DROP OWNED BY)").checked(self.drop_owned).on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        Checkbox::new("accounts-drop-owned-box").label(ts!("accounts.drop_what_it_still_owns_and_revoke")).checked(self.drop_owned).on_click(cx.listener(|this, checked: &bool, _, cx| {
                             this.drop_owned = *checked;
                             cx.notify();
                         })),
@@ -345,11 +342,11 @@ impl Render for DropAccountDialog {
             }))
             .children((!postgres).then(|| {
                 div().debug_selector(|| "accounts-drop-sessions".into()).text_size(px(11.5)).text_color(theme::text_muted()).child(
-                    "Sessions this account has open stay connected until they end; only new logins are refused. Kill them from the server's process list if they must stop now.",
+                    t!("accounts.sessions_this_account_has_open_stay"),
                 )
             }))
             .children(error_line("accounts-drop-error", self.error.clone()))
-            .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child("The SQL is shown next, and nothing runs until you apply it."))
+            .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(t!("accounts.the_sql_is_shown_next_and_nothing")))
     }
 }
 
@@ -365,7 +362,7 @@ fn present_drop(dialog: gpui::Entity<DropAccountDialog>, title: String, window: 
                 enter.update(cx, |this, cx| this.submit(window, cx));
                 false
             })
-            .footer(footer("accounts-drop-cancel", "accounts-drop-submit", "Review SQL", true, move |window, cx| {
+            .footer(footer("accounts-drop-cancel", "accounts-drop-submit", tstatic!("accounts.review_sql"), true, move |window, cx| {
                 submit.update(cx, |this, cx| this.submit(window, cx));
             }))
     });
@@ -393,6 +390,6 @@ impl AccountsView {
             target_select: cx.new(|cx| SelectState::new(labels, Some(IndexPath::default()), window, cx)),
             error: None,
         });
-        present_drop(dialog, format!("Drop {}", row.kind.noun()), window, cx);
+        present_drop(dialog, t!("accounts.drop", p1 = row.kind.noun()).into_owned(), window, cx);
     }
 }

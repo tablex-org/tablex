@@ -7,11 +7,11 @@
 //! selectors of a row end in `:<tool id>`.
 
 use super::tools::{
-    addon_actions, code_span, tool_actions, tool_description, tool_note, tool_version_lines,
-    ToolAction, ToolJob, KEYCHAIN_NOTE,
+    addon_actions, tool_actions, tool_description, tool_note, tool_version_lines,
+    ToolAction, ToolJob, keychain_note,
 };
 use super::view::{
-    badge_element, ACTION_GAP, ACTION_WIDTH, ADDON_DRIVER_ACTION_WIDTH,
+    addon_action_width, badge_element, ACTION_GAP, ACTION_WIDTH,
     LIST_MIN_WIDTH_FOR_STATE_COLUMN, MORE_WIDTH, ROW_HEIGHT, ROW_PAD,
 };
 use engine_driver_host::MONGO_SHELL_TOOL_ID;
@@ -19,7 +19,6 @@ use super::*;
 use engine_driver_host::{ToolCatalogItem, ToolCatalogState, ToolKind};
 use gpui_component::progress::Progress;
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::text::TextView;
 
 /// Whether the search text (trimmed, lower-cased) is in the tool's name or description.
 fn tool_matches(item: &ToolCatalogItem, query: &str) -> bool {
@@ -46,11 +45,11 @@ impl AppRoot {
                 .pt(px(10.0))
                 .text_color(theme::text_muted())
                 .child(if !ui.installed_loaded || ui.catalog_task.is_some() {
-                    "Loading tools\u{2026}"
+                    t!("driver_manager.tools_loading")
                 } else if ui.tools.standalone().next().is_none() {
-                    "No tools available"
+                    t!("driver_manager.tools_none")
                 } else {
-                    "No tools match"
+                    t!("driver_manager.tools_none_match")
                 })
                 .into_any_element();
         }
@@ -64,6 +63,8 @@ impl AppRoot {
             .pt(px(10.0))
             .overflow_y_scrollbar()
             .children(rows)
+            // Room under the last card when scrolled to the end.
+            .child(div().flex_shrink_0().h(px(10.0)))
             .into_any_element()
     }
 
@@ -106,7 +107,7 @@ impl AppRoot {
                     }
                 };
                 let step = if job.is_some_and(ToolJob::cancelling) {
-                    "Cancelling\u{2026}"
+                    t!("driver_manager.step_cancelling")
                 } else {
                     state.step_label()
                 };
@@ -153,13 +154,13 @@ impl AppRoot {
 
         let buttons = tool_actions(item, job).into_iter().map(|action| {
             let (base, button) = match action {
-                ToolAction::Install => ("tool-action-install", Button::new(("tool-action-install", position)).label("Install").primary()),
-                ToolAction::Update => ("tool-action-update", Button::new(("tool-action-update", position)).label("Update").primary()),
-                ToolAction::Retry => ("tool-action-retry", Button::new(("tool-action-retry", position)).label("Retry").primary()),
-                ToolAction::Uninstall => ("tool-action-uninstall", Button::new(("tool-action-uninstall", position)).label("Uninstall")),
+                ToolAction::Install => ("tool-action-install", Button::new(("tool-action-install", position)).label(t!("driver_manager.action_install")).primary()),
+                ToolAction::Update => ("tool-action-update", Button::new(("tool-action-update", position)).label(t!("driver_manager.action_update")).primary()),
+                ToolAction::Retry => ("tool-action-retry", Button::new(("tool-action-retry", position)).label(t!("driver_manager.action_retry")).primary()),
+                ToolAction::Uninstall => ("tool-action-uninstall", Button::new(("tool-action-uninstall", position)).label(t!("driver_manager.action_uninstall"))),
                 // A free-standing tool never offers these (they belong to add-ons).
                 ToolAction::InstallDriverFirst | ToolAction::UpdateDriverFirst => {
-                    ("tool-action-install", Button::new(("tool-action-install", position)).label("Install").primary())
+                    ("tool-action-install", Button::new(("tool-action-install", position)).label(t!("driver_manager.action_install")).primary())
                 }
                 ToolAction::Cancel => (
                     "tool-action-cancel",
@@ -184,14 +185,18 @@ impl AppRoot {
         let origin = item.entry.as_ref().and_then(|entry| {
             match (entry.license.as_deref(), entry.source_repo.as_deref()) {
                 (None, None) => None,
-                (Some(license), None) => Some(format!("Licence {license}")),
-                (None, Some(source)) => Some(format!("Source {source}")),
-                (Some(license), Some(source)) => Some(format!("Licence {license} \u{00B7} Source {source}")),
+                (Some(license), None) => Some(t!("driver_manager.origin_license", license = license).into_owned()),
+                (None, Some(source)) => Some(t!("driver_manager.origin_source", source = source).into_owned()),
+                (Some(license), Some(source)) => {
+                    Some(t!("driver_manager.origin_both", license = license, source = source).into_owned())
+                }
             }
         });
 
         div()
             .debug_selector(selector_of("tool-row"))
+            // In a scrolling column a card keeps its height (it would shrink and clip its own content otherwise).
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -237,7 +242,20 @@ impl AppRoot {
                                 badge_element(badge).debug_selector(selector_of("tool-badge"))
                             })),
                     )
-                    .child(div().flex().flex_shrink_0().gap(px(6.0)).children(buttons)),
+                    // A slot of the width of a button, right-aligned, the second button (Update and Uninstall) under the
+                    // first: every card has the same room left of it, so the name and version columns line up from
+                    // card to card without the name giving up room for a second button on every card.
+                    .child(
+                        div()
+                            .debug_selector(selector_of("tool-actions"))
+                            .w(px(ACTION_WIDTH))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap(px(6.0))
+                            .children(buttons),
+                    ),
             )
             .children(failure.map(|failure| {
                 div()
@@ -271,7 +289,7 @@ impl AppRoot {
                             .debug_selector(selector_of("tool-keychain-note"))
                             .text_size(px(11.0))
                             .text_color(theme::text_muted())
-                            .child(KEYCHAIN_NOTE)
+                            .child(keychain_note())
                     }),
             )
             .child(
@@ -292,69 +310,90 @@ impl AppRoot {
         tool_id: &gpui::SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let path = gpui::SharedString::from(item.path.display().to_string());
+        let (copy_path, tip_path) = (path.clone(), path.clone());
         div()
             .flex()
-            .items_center()
-            .gap(px(8.0))
+            .flex_col()
+            .gap(px(6.0))
             .child(
                 div()
-                    .flex_shrink_0()
-                    .text_size(px(12.0))
-                    .text_color(theme::text_muted())
-                    .child("Path"),
-            )
-            .child(
-                div()
-                    .debug_selector({
-                        let id = tool_id.clone();
-                        move || format!("tool-path:{id}")
-                    })
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
                     .child(
-                        TextView::markdown(
-                            "tool-path-text",
-                            code_span(&item.path.display().to_string()),
-                        )
-                        .selectable(true),
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.0))
+                            .text_color(theme::text_muted())
+                            .child(t!("driver_manager.path_label")),
+                    )
+                    // One line, cut in the middle (the file name at the end stays): the whole path is in the
+                    // tooltip and a click copies it.
+                    .child(
+                        div()
+                            .id(gpui::SharedString::from(format!("tool-path-text:{tool_id}")))
+                            .debug_selector({
+                                let id = tool_id.clone();
+                                move || format!("tool-path:{id}")
+                            })
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .font_family(gpui_component::theme::Theme::global(cx).mono_font_family.clone())
+                            .text_size(px(12.0))
+                            .text_color(theme::text())
+                            .cursor_pointer()
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(t!("driver_manager.path_tooltip", path = tip_path).into_owned()).build(window, cx)
+                            })
+                            .on_click(move |_, window, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_path.to_string()));
+                                window.push_notification(t!("driver_manager.path_copied"), cx);
+                            })
+                            .child(path),
                     ),
             )
             .child(
-                Button::new("tool-copy-config")
-                    .debug_selector({
-                        let id = tool_id.clone();
-                        move || format!("tool-copy-config:{id}")
-                    })
-                    .label("Copy client configuration")
-                    .compact()
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.copy_tool_client_config(window, cx)),
-                    ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        Button::new("tool-copy-config")
+                            .debug_selector({
+                                let id = tool_id.clone();
+                                move || format!("tool-copy-config:{id}")
+                            })
+                            .label(t!("driver_manager.copy_config"))
+                            .compact()
+                            .on_click(cx.listener(|this, _, window, cx| this.copy_tool_client_config(window, cx))),
+                    )
+                    .child(
+                        Button::new("tool-copy-command")
+                            .debug_selector({
+                                let id = tool_id.clone();
+                                move || format!("tool-copy-command:{id}")
+                            })
+                            .label(t!("driver_manager.copy_command"))
+                            .compact()
+                            .on_click(cx.listener(|this, _, window, cx| this.copy_tool_claude_command(window, cx))),
+                    )
+                    .children(cfg!(target_os = "macos").then(|| {
+                        Button::new("tool-allow-keychain")
+                            .debug_selector({
+                                let id = tool_id.clone();
+                                move || format!("tool-allow-keychain:{id}")
+                            })
+                            .label(t!("driver_manager.allow_keychain"))
+                            .compact()
+                            .loading(self.driver_ui.tools.keychain_running())
+                            .on_click(cx.listener(|this, _, _, cx| this.start_keychain_authorization(cx)))
+                    })),
             )
-            .child(
-                Button::new("tool-copy-command")
-                    .debug_selector({
-                        let id = tool_id.clone();
-                        move || format!("tool-copy-command:{id}")
-                    })
-                    .label("Copy Claude Code command")
-                    .compact()
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.copy_tool_claude_command(window, cx)),
-                    ),
-            )
-            .children(cfg!(target_os = "macos").then(|| {
-                Button::new("tool-allow-keychain")
-                    .debug_selector({
-                        let id = tool_id.clone();
-                        move || format!("tool-allow-keychain:{id}")
-                    })
-                    .label("Allow Keychain access")
-                    .compact()
-                    .loading(self.driver_ui.tools.keychain_running())
-                    .on_click(cx.listener(|this, _, _, cx| this.start_keychain_authorization(cx)))
-            }))
             .into_any_element()
     }
 }
@@ -383,10 +422,7 @@ impl AppRoot {
             .or_else(|| item.installed.as_ref().map(|record| record.size_bytes));
 
         let badge = match (&need, &item.state) {
-            (Some(need), _) if installed => Some(Badge::Unavailable(format!(
-                "Needs {} \u{2265} {}",
-                need.driver_name, need.requirement.min_version
-            ))),
+            (Some(need), _) if installed => Some(Badge::Unavailable(need.short_reason())),
             (_, ToolCatalogState::Installed { .. }) => Some(Badge::Installed),
             (_, ToolCatalogState::UpdateAvailable { .. }) => Some(Badge::Update),
             (_, ToolCatalogState::Unavailable { reason }) => Some(Badge::Unavailable(reason.clone())),
@@ -404,7 +440,7 @@ impl AppRoot {
                 .truncate()
                 .text_size(px(11.0))
                 .text_color(theme::text_muted())
-                .child("Add-on of the MongoDB driver".to_string()),
+                .child(t!("driver_manager.addon_of_driver")),
         };
 
         let middle = match job.map(|job| &job.state) {
@@ -415,7 +451,7 @@ impl AppRoot {
                     _ => (total, total),
                 };
                 let step = if job.is_some_and(ToolJob::cancelling) {
-                    "Cancelling\u{2026}"
+                    t!("driver_manager.step_cancelling")
                 } else {
                     state.step_label()
                 };
@@ -516,26 +552,21 @@ impl AppRoot {
 
         let actions = addon_actions(item, job, need.as_ref());
         let primary = actions.iter().copied().find(|action| *action != ToolAction::Uninstall);
-        let action_width = match primary {
-            Some(ToolAction::InstallDriverFirst | ToolAction::UpdateDriverFirst) => {
-                ADDON_DRIVER_ACTION_WIDTH
-            }
-            _ => ACTION_WIDTH,
-        };
+        let action_width = primary.map_or(ACTION_WIDTH, addon_action_width);
         let action = match primary {
             Some(action) => {
                 let button = Button::new(("addon-action", position)).compact();
                 let button = match action {
-                    ToolAction::Install => button.label("Install").primary(),
-                    ToolAction::Update => button.label("Update").primary(),
-                    ToolAction::Retry => button.label("Retry").primary(),
+                    ToolAction::Install => button.label(t!("driver_manager.action_install")).primary(),
+                    ToolAction::Update => button.label(t!("driver_manager.action_update")).primary(),
+                    ToolAction::Retry => button.label(t!("driver_manager.action_retry")).primary(),
                     // Short, so the reason beside it fits; the driver is named in the reason.
-                    ToolAction::InstallDriverFirst => button.label("Install driver first").primary(),
-                    ToolAction::UpdateDriverFirst => button.label("Update driver first").primary(),
+                    ToolAction::InstallDriverFirst => button.label(t!("driver_manager.action_install_driver_first")).primary(),
+                    ToolAction::UpdateDriverFirst => button.label(t!("driver_manager.action_update_driver_first")).primary(),
                     ToolAction::Cancel => button
                         .icon(Icon::default().path("icons/close.svg").size(px(12.0)))
                         .ghost(),
-                    ToolAction::Uninstall => button.label("Remove"),
+                    ToolAction::Uninstall => button.label(t!("driver_manager.action_remove")),
                 };
                 div()
                     .debug_selector(|| "addon-action".into())
@@ -564,7 +595,7 @@ impl AppRoot {
                         .dropdown_menu(move |menu, _, _| {
                             let root = root.clone();
                             menu.item(
-                                PopupMenuItem::new("Remove")
+                                PopupMenuItem::new(t!("driver_manager.action_remove"))
                                     .disabled(!can_remove)
                                     .on_click(move |_, _, app| {
                                         let _ = root.update(app, |this, cx| {

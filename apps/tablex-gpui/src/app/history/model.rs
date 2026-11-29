@@ -25,74 +25,59 @@ const MCP_FRONT_END: &str = "mcp";
 /// The most audit lines read (the log keeps at most five files of 2 MiB).
 const MCP_READ_MAX: usize = 100_000;
 
+/// Who ran it: the user in tablex (its editors and grids, any kind of connection) or an agent
+/// through the MCP server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::app) enum Source {
     #[default]
     All,
-    Sql,
+    App,
     Mcp,
 }
 
 impl Source {
-    pub(in crate::app) const ALL: [Self; 3] = [Self::All, Self::Sql, Self::Mcp];
+    pub(in crate::app) const ALL: [Self; 3] = [Self::All, Self::App, Self::Mcp];
 
     pub(in crate::app) fn key(self) -> &'static str {
         match self {
             Self::All => "all",
-            Self::Sql => "sql",
+            Self::App => "app",
             Self::Mcp => "mcp",
         }
     }
 }
 
+/// What a statement did: it read, changed data or changed the schema. Applies to both sources;
+/// an MCP call that carried no statement (open_session, list_connections...) is of no kind and
+/// shows under `All` only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::app) enum KindFilter {
     #[default]
     All,
-    Query,
+    Read,
     DataChange,
     SchemaChange,
-    RedisCommand,
-    Failed,
-    /// MCP calls that worked.
-    Succeeded,
 }
 
 impl KindFilter {
+    pub(in crate::app) const ALL: [Self; 4] = [Self::All, Self::Read, Self::DataChange, Self::SchemaChange];
+
     pub(in crate::app) fn key(self) -> &'static str {
         match self {
             Self::All => "all",
-            Self::Query => "query",
+            Self::Read => "read",
             Self::DataChange => "data",
             Self::SchemaChange => "schema",
-            Self::RedisCommand => "redis",
-            Self::Failed => "failed",
-            Self::Succeeded => "succeeded",
         }
     }
 
-    /// The kinds the filter bar offers for `source`.
-    pub(in crate::app) fn offered(source: Source) -> &'static [Self] {
-        match source {
-            Source::Mcp => &[Self::All, Self::Failed, Self::Succeeded],
-            Source::All | Source::Sql => &[
-                Self::All,
-                Self::Query,
-                Self::DataChange,
-                Self::SchemaChange,
-                Self::RedisCommand,
-                Self::Failed,
-            ],
-        }
-    }
-
+    /// The stored kind this filter asks for (storage reads a legacy Redis or kind-less row as a read).
     fn storage_kind(self) -> Option<&'static str> {
         match self {
-            Self::Query => Some(KIND_QUERY),
+            Self::Read => Some(KIND_QUERY),
             Self::DataChange => Some(KIND_DATA_CHANGE),
             Self::SchemaChange => Some(KIND_SCHEMA_CHANGE),
-            Self::RedisCommand => Some(KIND_REDIS_COMMAND),
-            Self::All | Self::Failed | Self::Succeeded => None,
+            Self::All => None,
         }
     }
 }
@@ -118,6 +103,21 @@ impl McpCall {
         self.outcome == "ok"
     }
 
+    /// What the call ran, for the Kind filter: read for the reads of the tools that run statements,
+    /// a change of data or schema by what it ran; `None` for a call that ran no statement
+    /// (open_session, list_connections, add_connection...).
+    pub(in crate::app) fn kind(&self) -> Option<&'static str> {
+        match self.tool.as_str() {
+            "mongo_find" | "mongo_aggregate" | "mongo_count" => Some(KIND_QUERY),
+            "mongo_insert" | "mongo_update" | "mongo_delete" => Some(KIND_DATA_CHANGE),
+            "execute_redis_command" => self.statement.as_deref().filter(|text| !text.trim().is_empty()).map(redis_kind),
+            "execute_query" | "execute_batch" | "execute_and_show" => {
+                self.statement.as_deref().filter(|text| !text.trim().is_empty()).map(history::classify_sql)
+            }
+            _ => None,
+        }
+    }
+
     fn from_entry(entry: engine_agent::audit::AuditEntry) -> Self {
         let time = chrono::DateTime::parse_from_rfc3339(&entry.time)
             .map(|time| time.timestamp_millis() as f64 / 1000.0)
@@ -132,6 +132,16 @@ impl McpCall {
             duration_ms: entry.duration_ms,
             approval: entry.approval,
         }
+    }
+}
+
+/// A Redis command is a read or a change of data (the agent's own classifier, so what the history
+/// calls a read is what a read-only connection allows).
+pub(in crate::app) fn redis_kind(command: &str) -> &'static str {
+    if engine_agent::classify::classify_redis(command).class == engine_agent::classify::StatementClass::Read {
+        KIND_QUERY
+    } else {
+        KIND_DATA_CHANGE
     }
 }
 
@@ -179,11 +189,12 @@ impl Row {
             Self::Sql(entry) => match entry.kind.as_deref() {
                 Some(KIND_DATA_CHANGE) => KIND_DATA_CHANGE,
                 Some(KIND_SCHEMA_CHANGE) => KIND_SCHEMA_CHANGE,
-                Some(KIND_REDIS_COMMAND) => KIND_REDIS_COMMAND,
+                // A Redis run of an earlier release: read from its command.
+                Some(KIND_REDIS_COMMAND) => redis_kind(&entry.filter),
                 Some(_) => KIND_QUERY,
                 None => history::classify_sql(&entry.filter),
             },
-            Self::Mcp(call) => call.statement.as_deref().map_or(KIND_QUERY, history::classify_sql),
+            Self::Mcp(call) => call.kind().unwrap_or_else(|| call.statement.as_deref().map_or(KIND_QUERY, history::classify_sql)),
         }
     }
 
@@ -199,6 +210,8 @@ pub(in crate::app) struct Query {
     pub(in crate::app) text: String,
     pub(in crate::app) scopes: Vec<Scope>,
     pub(in crate::app) kind: KindFilter,
+    /// Only the runs and calls that failed (both sources).
+    pub(in crate::app) failed_only: bool,
     /// Epoch seconds: from (inclusive) and until (exclusive).
     pub(in crate::app) since: Option<f64>,
     pub(in crate::app) until: Option<f64>,
@@ -208,7 +221,7 @@ pub(in crate::app) struct Query {
 impl Query {
     /// The filter of the SQL queries; `None` when this query shows none of them.
     pub(in crate::app) fn sql_filter(&self) -> Option<HistoryFilter> {
-        if self.source == Source::Mcp || self.kind == KindFilter::Succeeded {
+        if self.source == Source::Mcp {
             return None;
         }
         Some(HistoryFilter {
@@ -217,23 +230,24 @@ impl Query {
             kind: self.kind.storage_kind().map(str::to_owned),
             since: self.since,
             until: self.until,
-            status: if self.kind == KindFilter::Failed { StatusFilter::Failed } else { StatusFilter::Any },
+            status: if self.failed_only { StatusFilter::Failed } else { StatusFilter::Any },
         })
     }
 
-    /// This query shows MCP calls: its source takes them, and no kind of SQL statement is asked for.
+    /// This query shows MCP calls.
     pub(in crate::app) fn takes_mcp(&self) -> bool {
-        self.source != Source::Sql && self.kind.storage_kind().is_none()
+        self.source != Source::App
     }
 
     fn mcp_matches(&self, call: &McpCall) -> bool {
         if self.since.is_some_and(|since| call.time < since) || self.until.is_some_and(|until| call.time >= until) {
             return false;
         }
-        match self.kind {
-            KindFilter::Failed if call.ok() => return false,
-            KindFilter::Succeeded if !call.ok() => return false,
-            _ => {}
+        if self.failed_only && call.ok() {
+            return false;
+        }
+        if self.kind.storage_kind().is_some_and(|wanted| call.kind() != Some(wanted)) {
+            return false;
         }
         if !self.scopes.is_empty()
             && !call.connection_id.as_deref().is_some_and(|id| {
@@ -462,6 +476,72 @@ pub(in crate::app) fn first_line(text: &str, max: usize) -> String {
     }
 }
 
+/// `1 row`, `3 rows`: the locale has no plural forms, so a count of one has a text of its own.
+pub(in crate::app) fn counted(count: impl TryInto<u64>, one: &str, many: &str) -> String {
+    let count = count.try_into().unwrap_or(0);
+    if count == 1 { t!(one).into_owned() } else { t!(many, count = count).into_owned() }
+}
+
+pub(in crate::app) fn rows_text(count: impl TryInto<u64>) -> String {
+    counted(count, "history.rows_one", "history.rows_n")
+}
+
+/// The stable codes an MCP call ends with, and the locale key of the short label each one shows.
+pub(in crate::app) const OUTCOMES: [(&str, &str); 22] = [
+    ("agent.access_denied", "history.outcome_access_denied"),
+    ("agent.write_refused", "history.outcome_write_refused"),
+    ("agent.dangerous_refused", "history.outcome_dangerous_refused"),
+    ("agent.multi_statement", "history.outcome_multi_statement"),
+    ("agent.limit", "history.outcome_limit"),
+    ("agent.unknown_tool", "history.outcome_unknown_tool"),
+    ("agent.invalid_arguments", "history.outcome_invalid_arguments"),
+    ("agent.not_connected", "history.outcome_not_connected"),
+    ("agent.cancelled", "history.outcome_cancelled"),
+    ("agent.blocked_function", "history.outcome_blocked_function"),
+    ("agent.audit_unavailable", "history.outcome_audit_unavailable"),
+    ("agent.unsupported", "history.outcome_unsupported"),
+    ("agent.transaction_gone", "history.outcome_transaction_gone"),
+    ("agent.transaction_aborted", "history.outcome_transaction_aborted"),
+    ("agent.app_unavailable", "history.outcome_app_unavailable"),
+    ("agent.app_refused", "history.outcome_app_refused"),
+    ("agent.internal", "history.outcome_internal"),
+    ("connect.failed", "history.outcome_connect_failed"),
+    ("query.failed", "history.outcome_query_failed"),
+    ("query.cancelled", "history.outcome_cancelled"),
+    ("query.not_connected", "history.outcome_not_connected"),
+    ("query.read_only_violation", "history.outcome_write_refused"),
+];
+
+/// A short readable label for a known outcome code; `None` for one that is not (it shows as it is).
+pub(in crate::app) fn outcome_label(code: &str) -> Option<String> {
+    OUTCOMES.iter().find(|(known, _)| *known == code).map(|(_, key)| t!(*key).into_owned())
+}
+
+/// What an empty cell shows.
+pub(in crate::app) const NONE: &str = "\u{2014}";
+
+/// The Result of a call that worked: its count when it has one (named for the tools that list
+/// something), else "Done".
+pub(in crate::app) fn mcp_done_text(tool: &str, rows: Option<u64>) -> String {
+    match (tool, rows) {
+        (_, None) => t!("history.result_done").into_owned(),
+        ("list_connections", Some(count)) => counted(count, "history.scope_count_connection_one", "history.scope_count_connections"),
+        ("list_tables", Some(count)) => counted(count, "history.count_table_one", "history.count_tables"),
+        (_, Some(count)) => rows_text(count),
+    }
+}
+
+/// The Statement column of an MCP call: the tool once, then what the call carried. Some tools
+/// record a summary that already begins with their own name (`add_connection name=...`).
+pub(in crate::app) fn mcp_line(tool: &str, statement: &str) -> String {
+    let carried = statement.strip_prefix(tool).is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
+    match statement {
+        "" => tool.to_owned(),
+        _ if carried => statement.to_owned(),
+        _ => format!("{tool}  {statement}"),
+    }
+}
+
 /// What a row of the list shows, made once when the row is loaded so that drawing it allocates
 /// nothing.
 #[derive(Debug, Clone)]
@@ -490,7 +570,7 @@ impl RowView {
                 let result = match (&entry.error, failed) {
                     (Some(error), true) => first_line(error, 120),
                     _ if entry.status.is_none() && entry.result_count == 0 => String::new(),
-                    _ => t!("history.rows_n", count = entry.result_count).into_owned(),
+                    _ => rows_text(entry.result_count),
                 };
                 let place = if entry.database.is_empty() {
                     connection_name(names, &entry.conn_uuid)
@@ -506,13 +586,14 @@ impl RowView {
             }
             Row::Mcp(call) => {
                 let result = if call.ok() {
-                    call.rows.map(|rows| t!("history.rows_n", count = rows).into_owned()).unwrap_or_default()
+                    mcp_done_text(&call.tool, call.rows)
                 } else {
-                    call.outcome.clone()
+                    outcome_label(&call.outcome).unwrap_or_else(|| call.outcome.clone())
                 };
-                let place = call.connection_id.as_deref().map(|id| connection_name(names, id)).unwrap_or_default();
+                // A call with no connection (list_connections, add_connection) shows a dash, not a gap.
+                let place = call.connection_id.as_deref().map_or_else(|| NONE.to_owned(), |id| connection_name(names, id));
                 let statement = call.statement.as_deref().map(|text| first_line(text, 200)).unwrap_or_default();
-                (format_duration(call.duration_ms), result, place, format!("{}  {statement}", call.tool))
+                (format_duration(call.duration_ms), result, place, mcp_line(&call.tool, &statement))
             }
         };
         Self {
@@ -598,6 +679,7 @@ mod tests {
             Ok(rows
                 .iter()
                 .filter(|row| filter.status != StatusFilter::Failed || row.failed())
+                .filter(|row| filter.kind.as_deref().is_none_or(|kind| row.kind.as_deref() == Some(kind)))
                 .filter(|row| after.is_none_or(|a| row.timestamp < a.timestamp || (row.timestamp == a.timestamp && row.id < a.id)))
                 .take(limit as usize)
                 .cloned()
@@ -628,14 +710,34 @@ mod tests {
             pager.next(10).unwrap()
         };
         assert_eq!(rows(Query::default()).len(), 3);
-        assert_eq!(rows(Query { source: Source::Sql, ..Default::default() }).len(), 1);
+        assert_eq!(rows(Query { source: Source::App, ..Default::default() }).len(), 1);
         assert_eq!(rows(Query { source: Source::Mcp, ..Default::default() }).len(), 2);
-        assert_eq!(rows(Query { source: Source::Mcp, kind: KindFilter::Failed, ..Default::default() }).len(), 1);
-        assert_eq!(rows(Query { source: Source::Mcp, kind: KindFilter::Succeeded, ..Default::default() }).len(), 1);
-        // A kind of SQL statement is not asked of an MCP call.
-        assert_eq!(rows(Query { kind: KindFilter::DataChange, ..Default::default() }).len(), 1);
-        // Failed is the one kind that both sources have.
-        assert_eq!(rows(Query { kind: KindFilter::Failed, ..Default::default() }).len(), 1);
+        // Failed only is one control for both sources.
+        assert_eq!(rows(Query { source: Source::Mcp, failed_only: true, ..Default::default() }).len(), 1);
+        assert_eq!(rows(Query { source: Source::App, failed_only: true, ..Default::default() }).len(), 0);
+        assert_eq!(rows(Query { failed_only: true, ..Default::default() }).len(), 1);
+        // A kind is asked of both: the MCP calls here ran `SELECT 1`, a read.
+        assert_eq!(rows(Query { kind: KindFilter::Read, ..Default::default() }).len(), 3);
+        assert_eq!(rows(Query { kind: KindFilter::DataChange, ..Default::default() }).len(), 0);
+        assert_eq!(rows(Query { source: Source::Mcp, kind: KindFilter::Read, failed_only: true, ..Default::default() }).len(), 1);
+    }
+
+    #[test]
+    fn an_mcp_call_has_the_kind_of_what_it_ran_and_none_when_it_ran_nothing() {
+        let kind = |tool: &str, statement: Option<&str>| {
+            McpCall { statement: statement.map(str::to_owned), ..call(1.0, tool, None, "ok") }.kind()
+        };
+        assert_eq!(kind("execute_query", Some("SELECT 1")), Some(KIND_QUERY));
+        assert_eq!(kind("execute_query", Some("UPDATE t SET a = 1")), Some(KIND_DATA_CHANGE));
+        assert_eq!(kind("execute_batch", Some("DROP TABLE t")), Some(KIND_SCHEMA_CHANGE));
+        assert_eq!(kind("mongo_find", Some("shop {}")), Some(KIND_QUERY));
+        assert_eq!(kind("mongo_delete", Some("shop {}")), Some(KIND_DATA_CHANGE));
+        assert_eq!(kind("execute_redis_command", Some("GET k")), Some(KIND_QUERY));
+        assert_eq!(kind("execute_redis_command", Some("SET k v")), Some(KIND_DATA_CHANGE));
+        assert_eq!(kind("execute_query", None), None);
+        assert_eq!(kind("open_session", None), None);
+        assert_eq!(kind("add_connection", Some("add_connection name=x")), None);
+        assert_eq!((redis_kind("HGETALL cart"), redis_kind("DEL cart"), redis_kind("flushdb")), (KIND_QUERY, KIND_DATA_CHANGE, KIND_DATA_CHANGE));
     }
 
     #[test]

@@ -32,11 +32,11 @@ fn tls_dialog(
     inputs
 }
 
-/// Clicks into the path input of `row` (right of the 110px label, in its first line) and types `text` over what is there.
+/// Clicks into the path input of `row` (right of the label column, in its first line) and types `text` over what is there.
 fn tls_type(visual: &mut gpui::VisualTestContext, row: &'static str, text: &str) {
     let bounds = visual.debug_bounds(row).unwrap_or_else(|| panic!("{row} is rendered"));
     visual.simulate_click(
-        gpui::point(bounds.origin.x + gpui::px(160.0), bounds.origin.y + gpui::px(16.0)),
+        gpui::point(bounds.origin.x + gpui::px(200.0), bounds.origin.y + gpui::px(16.0)),
         Default::default(),
     );
     visual.simulate_keystrokes("secondary-a");
@@ -102,12 +102,12 @@ fn postgres_tls_tab_edits_validates_saves_and_reopens(cx: &mut TestAppContext) {
         assert!(rendered(visual, row.into()), "{row}");
     }
     assert!(rendered(visual, "connection-config-ssl-server-name-unsupported".into()), "PostgreSQL has no server-name override and says so");
-    assert_eq!(tls_shown(&inputs, visual), (Some("Default (prefer)".into()), None));
+    assert_eq!(tls_shown(&inputs, visual), (Some("Default (required on a new remote host, else TLS if offered)".into()), None));
 
     // verify-ca (Default, disable, allow, prefer, require, verify-ca): refused without a CA, inline.
     tls_pick_mode(visual, "down down down down down enter");
     let (label, problem) = tls_shown(&inputs, visual);
-    assert_eq!(label.as_deref(), Some("verify-ca"));
+    assert_eq!(label.as_deref(), Some("Verify the certificate"));
     assert!(problem.unwrap().contains("verify-ca needs a CA certificate file"));
     assert!(rendered(visual, "connection-config-tls-error".into()));
     // Save is blocked and nothing is stored.
@@ -163,7 +163,7 @@ fn postgres_tls_tab_edits_validates_saves_and_reopens(cx: &mut TestAppContext) {
 
     // Reopening shows the saved values, the mode and no leftover in the URL params.
     let again = tls_dialog(&app, visual, pg);
-    assert_eq!(tls_shown(&again, visual), (Some("verify-ca".into()), None));
+    assert_eq!(tls_shown(&again, visual), (Some("Verify the certificate".into()), None));
     let tls = visual.update(|_, cx| again.tls.read(cx));
     assert_eq!((tls.ca_file, tls.client_cert, tls.client_key), (ca.text(), cert.text(), key.text()));
     assert_eq!(visual.update(|_, cx| again.uri_options.read(cx).value().to_string()), "");
@@ -174,7 +174,7 @@ fn postgres_tls_tab_edits_validates_saves_and_reopens(cx: &mut TestAppContext) {
     // Switching to a mode that needs nothing clears the error and updates the URI.
     let third = tls_dialog(&app, visual, pg);
     tls_pick_mode(visual, "up enter");
-    assert_eq!(tls_shown(&third, visual).0.as_deref(), Some("require"));
+    assert_eq!(tls_shown(&third, visual).0.as_deref(), Some("Require TLS"));
     click(visual, "connection-save".into());
     let uri = tls_saved_uri(&app, visual, pg);
     assert!(uri.contains("sslmode=require") && !uri.contains("verify-ca"), "{uri}");
@@ -188,13 +188,13 @@ fn mysql_and_mariadb_tls_tab_uses_the_mysql_modes_and_server_name(cx: &mut TestA
     for (kind, scheme) in [(ConnectionKind::Mysql, "mysql"), (ConnectionKind::Mariadb, "mariadb")] {
         let id = tls_add_connection(&app, visual, kind, &format!("{scheme}://app@db.example.invalid/shop"));
         let inputs = tls_dialog(&app, visual, &id);
-        assert_eq!(tls_shown(&inputs, visual).0.as_deref(), Some("Default (PREFERRED)"));
+        assert_eq!(tls_shown(&inputs, visual).0.as_deref(), Some("Default (required on a new remote host, else TLS if offered)"));
         assert!(!rendered(visual, "connection-config-ssl-server-name-unsupported".into()), "the server name is editable");
         assert!(rendered(visual, "connection-config-tls-key-note".into()));
 
         // VERIFY_IDENTITY (Default, DISABLED, allow, PREFERRED, REQUIRED, VERIFY_CA, VERIFY_IDENTITY).
         tls_pick_mode(visual, "down down down down down down enter");
-        assert_eq!(tls_shown(&inputs, visual).0.as_deref(), Some("VERIFY_IDENTITY"));
+        assert_eq!(tls_shown(&inputs, visual).0.as_deref(), Some("Verify the certificate and host name"));
         tls_type(visual, "connection-config-ssl-ca", &ca.text());
         tls_type(visual, "connection-config-ssl-server-name", "db.internal");
         click(visual, "connection-save".into());
@@ -203,7 +203,7 @@ fn mysql_and_mariadb_tls_tab_uses_the_mysql_modes_and_server_name(cx: &mut TestA
         assert!(uri.ends_with("&tls-server-name=db.internal"), "{uri}");
 
         let again = tls_dialog(&app, visual, &id);
-        assert_eq!(tls_shown(&again, visual), (Some("VERIFY_IDENTITY".into()), None));
+        assert_eq!(tls_shown(&again, visual), (Some("Verify the certificate and host name".into()), None));
         assert_eq!(visual.update(|_, cx| again.tls.read(cx)).server_name, "db.internal");
     }
 }
@@ -245,7 +245,7 @@ fn mongodb_tls_tab_offers_its_own_modes_and_one_certificate_file(cx: &mut TestAp
     // A kind change keeps only modes the driver offers.
     again.kind.set(ConnectionKind::Postgres);
     visual.update(|window, cx| again.tls.sync_kind(window, cx));
-    assert_eq!(tls_shown(&again, visual).0.as_deref(), Some("disable"));
+    assert_eq!(tls_shown(&again, visual).0.as_deref(), Some("Off"));
     again.kind.set(ConnectionKind::Mongodb);
 }
 
@@ -414,4 +414,59 @@ fn live_tls_mysql_modes_server_name_and_client_certificate_reach_the_driver(cx: 
 #[ignore = "needs tablex-test-mariadb-tls (test-tls-servers.sh)"]
 fn live_tls_mariadb_modes_server_name_and_client_certificate_reach_the_driver(cx: &mut TestAppContext) {
     live_tls_mysql_family(cx, &MARIADB, ConnectionKind::Mariadb, "MARIADB");
+}
+
+#[gpui::test]
+fn the_tls_labels_sit_level_with_the_first_line_of_their_input(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = dialog_app(cx);
+    let mysql = tls_add_connection(&app, visual, ConnectionKind::Mysql, "mysql://app@db.example.invalid/shop");
+    let mongo = tls_add_connection(&app, visual, ConnectionKind::Mongodb, "mongodb://app@db.example.invalid/shop");
+    for (id, rows) in [
+        (crate::ui_fixture::POSTGRES_ID.to_string(), vec!["ssl-mode", "ssl-ca", "ssl-cert", "ssl-key", "ssl-server-name"]),
+        (mysql, vec!["ssl-mode", "ssl-ca", "ssl-cert", "ssl-key", "ssl-server-name"]),
+        (mongo, vec!["ssl-mode", "ssl-ca", "ssl-cert", "ssl-key", "ssl-server-name"]),
+    ] {
+        tls_dialog(&app, visual, &id);
+        // A one-line row shows how tall the controls are.
+        let ca = visual.debug_bounds("connection-config-ssl-ca").expect("the CA row");
+        let control = ca.size.height;
+        for row in rows {
+            let row_selector: &'static str = Box::leak(format!("connection-config-{row}").into_boxed_str());
+            let label_selector: &'static str = Box::leak(format!("connection-config-{row}-label").into_boxed_str());
+            let (row_bounds, label) = (dialog_bounds(visual, row_selector), dialog_bounds(visual, label_selector));
+            let first_line_center = row_bounds.origin.y + control / 2.0;
+            assert!(
+                (label.center().y - first_line_center).abs() <= gpui::px(1.0),
+                "{row}: the label is centred on the first line of the row ({:?}), not on the whole row: {label:?} in {row_bounds:?}",
+                first_line_center
+            );
+        }
+        // The mode select itself is that first line.
+        let select = dialog_bounds(visual, "connection-config-ssl-mode-select");
+        let label = dialog_bounds(visual, "connection-config-ssl-mode-label");
+        assert!((label.center().y - select.center().y).abs() <= gpui::px(1.0), "SSL Mode is level with its select: {label:?} / {select:?}");
+        visual.update(|window, cx| window.close_dialog(cx));
+        settle(visual);
+    }
+}
+
+#[gpui::test]
+fn a_vietnamese_label_wider_than_its_column_wraps_inside_it(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = dialog_app(cx);
+    crate::i18n::set(crate::i18n::Locale::Vi);
+    tls_dialog(&app, visual, crate::ui_fixture::POSTGRES_ID);
+    for row in ["ssl-mode", "ssl-ca", "ssl-cert", "ssl-key", "ssl-server-name"] {
+        let label_selector: &'static str = Box::leak(format!("connection-config-{row}-label").into_boxed_str());
+        let text_selector: &'static str = Box::leak(format!("connection-config-{row}-label-text").into_boxed_str());
+        let (label, text) = (dialog_bounds(visual, label_selector), dialog_bounds(visual, text_selector));
+        // The text box is the column's width (a longer label breaks into lines inside it, never past it) and the
+        // column grows with the lines, so the control beside it is never run into.
+        assert!(text.left() >= label.left() && text.right() <= label.right(), "{row}: the text is inside its column: {text:?} / {label:?}");
+        assert!(text.bottom() <= label.bottom() + gpui::px(1.0), "{row}: the column holds every line: {text:?} / {label:?}");
+    }
+    crate::i18n::set(crate::i18n::Locale::En);
+    visual.update(|window, cx| window.close_dialog(cx));
+    settle(visual);
 }

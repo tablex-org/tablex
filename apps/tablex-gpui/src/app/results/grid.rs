@@ -275,7 +275,7 @@ impl AppRoot {
         // Culled rows keep the full content width so scrollbar and header
         // alignment do not move.
         let mut result = div()
-            .when(frozen > 0, |this| this.relative())
+            .relative()
             .w(px(columns.total_width))
             .h(px(theme::ROW_HEIGHT))
             .flex()
@@ -328,6 +328,7 @@ impl AppRoot {
             .flex_shrink_0()
             .items_center()
             .bg(theme::grid_gutter())
+            .debug_selector(move || format!("grid-body-gutter-{row}"))
             .child(
                 div()
                     .debug_selector(move || format!("pending-delete-row-{row}"))
@@ -347,24 +348,12 @@ impl AppRoot {
             .when(display.show_row_numbers, |this| {
                 this.child((row + 1).to_string())
             });
-        // With pinned columns the gutter and those columns form the sticky
-        // block, drawn last (on top of what scrolls under it); the row holds an
-        // empty placeholder of the block's width so the scrolling cells keep
-        // their places.
+        // The gutter and the pinned columns (if any) form the sticky block, drawn last (on top of
+        // what scrolls under it); the row holds an empty placeholder of the block's width so the
+        // scrolling cells keep their places.
         let sticky_width = layout.gutter_width + layout.leading_width(frozen);
-        let mut sticky_cells = None;
-        if frozen > 0 {
-            result = result.child(div().w(px(sticky_width)).h_full().flex_shrink_0());
-            sticky_cells = Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .size_full()
-                    .child(gutter),
-            );
-        } else {
-            result = result.child(gutter);
-        }
+        result = result.child(div().w(px(sticky_width)).h_full().flex_shrink_0());
+        let mut sticky_cells = Some(div().flex().items_center().size_full().child(gutter));
 
         let active_range = selection.range.map(|range| range.normalized());
         let display_column_count = view.display_column_count(source_columns);
@@ -428,6 +417,20 @@ impl AppRoot {
                     .border_color(theme::border())
                     .text_color(theme::text())
                     .debug_selector(move || format!("grid-body-cell-{row}-{column}"));
+                // The column partly under the sticky block starts its text at the visible edge,
+                // where its header puts the name.
+                if let Some((_, hidden)) = columns.hidden_left.filter(|(hidden, _)| *hidden == column) {
+                    if !editing {
+                        cell = cell.pl(px(8.0 + hidden));
+                        // Marks where the text starts (padding does not show in the bounds).
+                        #[cfg(test)]
+                        {
+                            cell = cell.child(div().absolute().size_0().debug_selector(move || {
+                                format!("grid-body-text-{row}-{column}")
+                            }));
+                        }
+                    }
+                }
                 if editing {
                     cell = self.inline_editor_cell(
                         cell,
@@ -547,7 +550,8 @@ impl AppRoot {
                     .w(px(sticky_width))
                     .bg(theme::background())
                     .child(cells.when_some(tint, |this, tint| this.bg(tint)))
-                    .child(sticky_divider()),
+                    // The gutter's own fill ends the block when nothing is pinned.
+                    .when(frozen > 0, |this| this.child(sticky_divider())),
             ));
         }
         result
@@ -737,6 +741,7 @@ impl AppRoot {
                             .selection
                             .borrow_mut()
                             .extend_to(position);
+                        this.refresh_cell_detail_target(tab_id, position);
                     } else {
                         this.select_grid_cell(tab_id, position);
                     }
@@ -1254,6 +1259,25 @@ impl AppRoot {
                 .tooltip(shortcuts::with_label(&tooltip, &self.settings.shortcuts, "editor.run"))
                 .on_click(cx.listener(move |this, _, window, cx| this.run_tab_as_its_run_button(tab_id, window, cx)))
         });
+        // A failed run reads as an error: the danger icon and colour, the whole message selectable.
+        let failed = !shell_failed && matches!(status, Some(QueryStatus::Failed(_)));
+        let message = if failed {
+            div()
+                .id(("result-error-scroll", tab_id))
+                .debug_selector(|| "result-error-text".into())
+                .max_w(px(640.0))
+                .max_h(px(160.0))
+                .overflow_y_scroll()
+                .text_center()
+                .text_color(theme::danger())
+                .child(
+                    gpui_component::text::TextView::markdown(("result-error-message", tab_id), super::super::navigator_status::problem_markdown(&message))
+                        .selectable(true),
+                )
+                .into_any_element()
+        } else {
+            div().w_full().text_center().whitespace_normal().child(message).into_any_element()
+        };
         div()
             .debug_selector(|| "result-empty-state".into())
             .flex_1()
@@ -1273,7 +1297,14 @@ impl AppRoot {
                     .flex_col()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().w_full().text_center().whitespace_normal().child(message))
+                    .when(failed, |this| {
+                        this.child(
+                            div().debug_selector(|| "result-error-icon".into()).child(
+                                Icon::empty().path("icons/circle-x.svg").size(px(20.0)).text_color(theme::danger()),
+                            ),
+                        )
+                    })
+                    .child(message)
                     .children(run_button),
             )
             .into_any_element()
@@ -1359,7 +1390,11 @@ impl AppRoot {
             .inline_edit
             .as_ref()
             .map(|edit| edit.position.column);
-        let columns = layout.column_window(scroll_left, viewport_width, editing_column, frozen);
+        // The real scroll offset (`scroll_left` is clamped to the window-wide culling viewport).
+        let rendered_offset = view.grid_horizontal_scroll.offset().x;
+        let live_scroll = (-f32::from(rendered_offset)).max(0.0);
+        let mut columns = layout.column_window(scroll_left, viewport_width, editing_column, frozen);
+        columns.hidden_left = layout.hidden_left(live_scroll, frozen);
         // Table-data tabs sort by clicking a header (ASC -> DESC -> default),
         // mirrored in ORDER BY; every header's sort button shows the active sort.
         let table_data = self
@@ -1387,6 +1422,7 @@ impl AppRoot {
             .items_center()
             .justify_center()
             .text_color(theme::text_faint())
+            .debug_selector(|| "grid-header-gutter".into())
             .child("#");
         let sticky_width = layout.gutter_width + layout.leading_width(frozen);
         let mut header_row = div()
@@ -1400,15 +1436,10 @@ impl AppRoot {
             .text_size(px(11.0))
             .text_color(theme::text_muted());
         // Same split as the rows: gutter and pinned columns in the sticky block.
-        let sticky_header = if frozen > 0 {
-            header_row = header_row
-                .relative()
-                .child(div().w(px(sticky_width)).h_full().flex_shrink_0());
-            Some(div().flex().size_full().child(gutter_header))
-        } else {
-            header_row = header_row.child(gutter_header);
-            None
-        };
+        header_row = header_row
+            .relative()
+            .child(div().w(px(sticky_width)).h_full().flex_shrink_0());
+        let sticky_header = Some(div().flex().size_full().child(gutter_header));
         let (header, sticky_header) = std::iter::once(&pinned_segment)
             .filter(|segment| !segment.columns.is_empty())
             .chain(columns.iter())
@@ -1431,6 +1462,10 @@ impl AppRoot {
                         .get(column)
                         .copied()
                         .unwrap_or(crate::grid::ColumnLayout::DEFAULT_WIDTH);
+                    let hidden_left = columns
+                        .hidden_left
+                        .filter(|(hidden, _)| *hidden == column)
+                        .map_or(0.0, |(_, hidden)| hidden);
                     let column_type = view.header_column_type(source_column);
                     let type_color = grid_column_type_color(&column_type);
                     let resize_handle = div()
@@ -1502,6 +1537,9 @@ impl AppRoot {
                         .w(px(width))
                         .flex_shrink_0()
                         .px(px(8.0))
+                        // A column partly under the sticky block keeps its name (clipped) at the
+                        // visible edge, so the sort button is never left there without it.
+                        .when(hidden_left > 0.0, |this| this.pl(px(8.0 + hidden_left)))
                         .flex()
                         .flex_col()
                         .justify_center()
@@ -1516,6 +1554,7 @@ impl AppRoot {
                                 .flex()
                                 .items_center()
                                 .gap(px(4.0))
+                                .debug_selector(move || format!("grid-header-text-{column}"))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1599,18 +1638,21 @@ impl AppRoot {
                 }
             });
         let header = match sticky_header {
-            Some(cells) => header.child(super::sticky::StickyLeft::new(
-                &view.grid_horizontal_scroll,
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .h_full()
-                    .w(px(sticky_width))
-                    .bg(theme::grid_header())
-                    .child(cells)
-                    .child(sticky_divider()),
-            )),
+            Some(cells) => header.child(
+                super::sticky::StickyLeft::new(
+                    &view.grid_horizontal_scroll,
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .w(px(sticky_width))
+                        .bg(theme::grid_header())
+                        .child(cells)
+                        .when(frozen > 0, |this| this.child(sticky_divider())),
+                )
+                .rendered_at(rendered_offset),
+            ),
             None => header,
         };
         let mut rows = uniform_list(
@@ -1757,6 +1799,11 @@ impl AppRoot {
                         view.grid_scroll
                             .scroll_to_item(next.row, gpui::ScrollStrategy::Nearest);
                         view.scroll_to_column(next.column);
+                        // The panel follows the cursor cell, as it does for a click. A move that
+                        // stays on the cell (PageDown on the last row) leaves it as it is.
+                        if next != current {
+                            this.refresh_cell_detail_target(tab_id, next);
+                        }
                         cx.stop_propagation();
                         this.notify_tab(tab_id, cx);
                     }))
@@ -2044,13 +2091,13 @@ impl AppRoot {
                     })
                     .child(
                         gpui_component::resizable::resizable_panel()
-                            .size_range(px(180.0)..gpui::Pixels::MAX)
+                            .size_range(px(140.0)..gpui::Pixels::MAX)
                             .child(grid_pane),
                     )
                     .child(
                         gpui_component::resizable::resizable_panel()
                             .size(px(state.panel_size()))
-                            .size_range(px(140.0)..px(420.0))
+                            .size_range(px(150.0)..px(420.0))
                             .child(detail_panel),
                     )
             }

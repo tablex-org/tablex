@@ -55,7 +55,9 @@ fn cell_details_panel_shows_metadata_layout(cx: &mut TestAppContext) {
         this.select_grid_cell(this.active_id(), CellPosition { row: 0, column: 1 });
         tab_id
     });
-    cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(600.0)));
+    // 600pt leaves the panel a 66pt body, so the edit control is scrolled out of reach (it used to be drawn
+    // under "Set NULL"): the layout test needs a window the whole body fits in.
+    cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(700.0)));
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
 
@@ -76,7 +78,9 @@ fn cell_details_panel_shows_metadata_layout(cx: &mut TestAppContext) {
 
     assert!(cx.debug_bounds("cell-detail-tab-strip").is_some());
     assert!(cx.debug_bounds("cell-detail-details-tab").is_some());
-    assert!(cx.debug_bounds("cell-detail-details-tab-close").is_some());
+    // The only open tab is the panel's title: no tab close button next to the panel's own.
+    assert!(cx.debug_bounds("cell-detail-details-tab-close").is_none());
+    assert!(cx.debug_bounds("cell-detail-close").is_some());
     assert!(cx.debug_bounds("cell-detail-row-tab").is_none());
     let panel_bounds = cx
         .debug_bounds("cell-detail-panel")
@@ -140,7 +144,7 @@ fn cell_details_panel_shows_metadata_layout(cx: &mut TestAppContext) {
             .expect("cell detail header should render")
             .size
             .height,
-        gpui::px(crate::theme::RESULT_GRID_HEADER_HEIGHT)
+        gpui::px(crate::app::results::placement::panel_header_height(crate::app::results::placement::PanelPlace::Right))
     );
     // Plain text: no JSON mode toggle, no applicable conversion.
     assert!(cx.debug_bounds("cell-detail-value-mode").is_none());
@@ -260,10 +264,11 @@ fn cell_details_panel_shows_metadata_layout(cx: &mut TestAppContext) {
         tab_state(cx),
         (true, CellDetailTab::Details, vec![CellDetailTab::Details])
     );
-    // Closing the last tab closes the panel.
+    // The last tab is the title: one close button, the panel's, and it closes the panel.
+    assert!(cx.debug_bounds("cell-detail-details-tab-close").is_none());
     let details_close = cx
-        .debug_bounds("cell-detail-details-tab-close")
-        .expect("active tab close button should render");
+        .debug_bounds("cell-detail-close")
+        .expect("the panel's close button should render");
     cx.simulate_click(details_close.center(), Default::default());
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
@@ -597,6 +602,8 @@ fn value_section_highlights_json_offers_conversions_and_copies_conditions(
         tab_id
     });
     cx.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(800.0)));
+    // The narrowest side panel (the resizable layout reads the width when it first renders).
+    app.update(cx, |this, _| this.workspace.runtime_mut(tab_id).unwrap().cell_detail.right_width = 240.0);
     app.update(cx, |this, cx| this.open_cell_detail_tab(this.active_id(), CellDetailTab::Details, cx));
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
@@ -658,6 +665,33 @@ fn value_section_highlights_json_offers_conversions_and_copies_conditions(
     assert!(cx.debug_bounds("cell-detail-value-mode").is_none());
     assert!(cx.debug_bounds("cell-detail-convert").is_some());
 
+    // In the narrow panel (in Vietnamese, the longer labels) the controls wrap onto
+    // another line; the "Value" label keeps its one-line width and every control
+    // stays inside the panel: with the convert menu and with the JSON mode toggle.
+    let header_fits = |cx: &mut gpui::VisualTestContext, case: &str| {
+        let panel = cx.debug_bounds("cell-detail-panel").expect("detail panel");
+        assert!(panel.size.width < gpui::px(260.0), "{case}: narrow panel {panel:?}");
+        let label = cx.debug_bounds("cell-detail-value-label").expect("value label");
+        let header = cx.debug_bounds("cell-detail-value-header").expect("value header");
+        let copy = cx.debug_bounds("cell-detail-copy-value").expect("copy value button");
+        assert!(label.size.height < gpui::px(24.0), "{case}: label stays on one line {label:?}");
+        assert!(label.size.width > gpui::px(30.0), "{case}: label keeps its width {label:?}");
+        assert!(copy.right() <= header.right() + gpui::px(0.5), "{case}: copy {copy:?} inside header {header:?}");
+    };
+    crate::i18n::set(crate::i18n::Locale::Vi);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    header_fits(cx, "convert menu");
+    app.update(cx, |this, _| this.select_grid_cell(this.active_id(), CellPosition { row: 0, column: 0 }));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cell-detail-value-mode").is_some());
+    header_fits(cx, "json mode toggle");
+    crate::i18n::set(crate::i18n::Locale::En);
+    app.update(cx, |this, _| this.select_grid_cell(this.active_id(), CellPosition { row: 0, column: 1 }));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+
     // Footer stats: numeric cells of a multi-cell selection, computed once per selection.
     app.update(cx, |this, _| {
         let mut selection = this.av().grid_ui.selection.borrow_mut();
@@ -667,6 +701,10 @@ fn value_section_highlights_json_offers_conversions_and_copies_conditions(
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert!(cx.debug_bounds("result-status-selection-stats").is_some());
+    // The aggregates and the counts are told apart by the same " · " that joins cells and rows.
+    let stats_bounds = cx.debug_bounds("result-status-selection-stats").unwrap();
+    let separator = cx.debug_bounds("result-status-selection-separator").expect("a separator after the aggregates");
+    assert!(separator.left() > stats_bounds.left() && separator.right() < stats_bounds.right(), "{separator:?} in {stats_bounds:?}");
     app.read_with(cx, |this, _| {
         let (_, stats) = this.av().grid_ui.selection_stats.expect("stats are cached");
         assert_eq!(stats.sums_label().as_deref(), Some("SUM: 35  AVG: ≈11.666667  MIN: 5  MAX: 20"));
@@ -1135,7 +1173,7 @@ fn popup_placement_floats_over_a_full_size_grid_and_follows_the_selection(
     app.read_with(visual, |this, _| {
         let state = &this.workspace.runtime(tab_id).unwrap().cell_detail;
         assert_eq!(state.placement, CellDetailPlacement::Popup);
-        assert!(state.popup.position.is_some());
+        assert!(state.popup.geometry.position.is_some());
     });
     let close = visual.debug_bounds("cell-detail-close").expect("close");
     visual.simulate_click(close.center(), Default::default());
@@ -2056,14 +2094,14 @@ fn the_cell_detail_window_is_picked_from_the_placement_menu_and_closes_with_the_
     // The menu of the panel lists the four places, Window with the icon of the Results place menu.
     click_debug_button(visual, "cell-detail-placement");
     settle(visual);
-    for item in [
-        "cell-detail-placement-right",
-        "cell-detail-placement-bottom",
-        "cell-detail-placement-popup",
-        "cell-detail-placement-window",
-    ] {
-        assert!(visual.debug_bounds(item).is_some(), "{item} is in the menu");
-    }
+    // In the order the Error Log and the Query History share: Right, Bottom, Popup, Window (no tab: it is a panel).
+    let items = ["right", "bottom", "popup", "window"].map(|slug| {
+        visual
+            .debug_bounds(Box::leak(format!("cell-detail-placement-{slug}").into_boxed_str()))
+            .unwrap_or_else(|| panic!("{slug} is in the menu"))
+    });
+    assert!(items.windows(2).all(|pair| pair[0].top() < pair[1].top()), "in that order: {items:?}");
+    assert!(visual.debug_bounds("cell-detail-placement-tab").is_none());
     click_debug_button(visual, "cell-detail-placement-window");
     settle(visual);
     assert_eq!(window_count(visual), 2);
@@ -2159,4 +2197,330 @@ fn the_row_tab_in_the_cell_detail_window_builds_its_viewer_in_that_window_and_ke
     app.read_with(visual, |this, _| {
         assert!(!this.tab_cell_detail(tab_id).unwrap().row_tree.is_empty(), "the tree is built");
     });
+}
+
+/// Opens `tab` of the populated result with the panel at `placement` on `cell`, and puts the keyboard focus on
+/// the grid as a click on it would leave it.
+fn keyboard_detail_app<'a>(
+    cx: &'a mut TestAppContext,
+    placement: CellDetailPlacement,
+    tab_kind: CellDetailTab,
+    cell: CellPosition,
+) -> (gpui::Entity<AppRoot>, &'a mut gpui::VisualTestContext, u64) {
+    let (app, visual) = context_test_app(cx, "result-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    let tab_id = app.update(visual, |this, cx| {
+        let tab_id = this.active_id();
+        this.select_grid_cell(tab_id, cell);
+        this.open_cell_detail_tab(tab_id, tab_kind, cx);
+        this.set_cell_detail_placement(tab_id, placement, cx);
+        tab_id
+    });
+    settle(visual);
+    let focus = app.update(visual, |this, cx| this.view_mut(tab_id).grid_focus(cx));
+    visual.update(|window, cx| window.focus(&focus, cx));
+    settle(visual);
+    (app, visual, tab_id)
+}
+
+/// The row and the column the panel shows (Value tab), and the row of its Row tab.
+fn shown_in_panel(
+    app: &gpui::Entity<AppRoot>,
+    visual: &mut gpui::VisualTestContext,
+    tab_id: u64,
+) -> (Option<(usize, String)>, Option<usize>) {
+    app.read_with(visual, |this, _| {
+        let state = this.tab_cell_detail(tab_id).unwrap();
+        (
+            state.detail.as_ref().map(|detail| (detail.row_number, detail.column_name.clone())),
+            state.row.as_ref().map(|row| row.row_number),
+        )
+    })
+}
+
+#[gpui::test]
+fn arrow_keys_move_the_right_panel_to_the_new_cell(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = keyboard_detail_app(
+        cx,
+        CellDetailPlacement::Right,
+        CellDetailTab::Details,
+        CellPosition { row: 0, column: 0 },
+    );
+    app.update(visual, |this, cx| this.open_cell_detail_tab(tab_id, CellDetailTab::Row, cx));
+    settle(visual);
+    let (value, row) = shown_in_panel(&app, visual, tab_id);
+    assert_eq!(value.as_ref().map(|shown| shown.0), Some(1));
+    assert_eq!(row, Some(1));
+    let first_column = value.unwrap().1;
+
+    for _ in 0..3 {
+        visual.simulate_keystrokes("down");
+    }
+    settle(visual);
+    let (value, row) = shown_in_panel(&app, visual, tab_id);
+    assert_eq!(value.as_ref().map(|shown| shown.0), Some(4), "the Value tab follows the keys");
+    assert_eq!(row, Some(4), "the Row tab follows the keys");
+
+    // Left / right change the column the Value tab shows.
+    visual.simulate_keystrokes("right");
+    settle(visual);
+    let (value, _) = shown_in_panel(&app, visual, tab_id);
+    let (row_number, column) = value.unwrap();
+    assert_eq!(row_number, 4);
+    assert_ne!(column, first_column, "the next column");
+    visual.simulate_keystrokes("left");
+    settle(visual);
+    assert_eq!(shown_in_panel(&app, visual, tab_id).0.unwrap().1, first_column);
+
+    // Home / End, Cmd+Up / Cmd+Down.
+    visual.simulate_keystrokes("end");
+    settle(visual);
+    let last_column = shown_in_panel(&app, visual, tab_id).0.unwrap().1;
+    assert_ne!(last_column, first_column);
+    visual.simulate_keystrokes("home");
+    settle(visual);
+    assert_eq!(shown_in_panel(&app, visual, tab_id).0.unwrap().1, first_column);
+    visual.simulate_keystrokes("secondary-home");
+    settle(visual);
+    assert_eq!(shown_in_panel(&app, visual, tab_id).0.map(|shown| shown.0), Some(1));
+    visual.simulate_keystrokes("pagedown");
+    settle(visual);
+    let paged = shown_in_panel(&app, visual, tab_id).0.map(|shown| shown.0).unwrap();
+    let selected = app.read_with(visual, |this, _| {
+        this.view(tab_id).grid_ui.selection.borrow().range.unwrap().end.row + 1
+    });
+    assert_eq!(paged, selected, "the panel is on the cursor row after PageDown");
+}
+
+#[gpui::test]
+fn shift_arrows_make_the_panel_follow_the_cursor_cell(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = keyboard_detail_app(
+        cx,
+        CellDetailPlacement::Bottom,
+        CellDetailTab::Details,
+        CellPosition { row: 1, column: 1 },
+    );
+    visual.simulate_keystrokes("shift-down");
+    visual.simulate_keystrokes("shift-down");
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        let range = this.view(tab_id).grid_ui.selection.borrow().range.unwrap();
+        assert_eq!((range.start.row, range.end.row), (1, 3), "the range is extended");
+    });
+    // The panel shows the cell the range ends on (the cursor), as a click on it would.
+    assert_eq!(shown_in_panel(&app, visual, tab_id).0.map(|shown| shown.0), Some(4));
+    visual.simulate_keystrokes("shift-up");
+    settle(visual);
+    assert_eq!(shown_in_panel(&app, visual, tab_id).0.map(|shown| shown.0), Some(3));
+}
+
+#[gpui::test]
+fn arrow_keys_move_the_popup_panel_to_the_new_cell(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = keyboard_detail_app(
+        cx,
+        CellDetailPlacement::Popup,
+        CellDetailTab::Details,
+        CellPosition { row: 0, column: 1 },
+    );
+    assert!(visual.debug_bounds("cell-detail-popup").is_some());
+    assert_eq!(shown_in_panel(&app, visual, tab_id).0.map(|shown| shown.0), Some(1));
+    for _ in 0..3 {
+        visual.simulate_keystrokes("down");
+    }
+    settle(visual);
+    assert_eq!(shown_in_panel(&app, visual, tab_id).0.map(|shown| shown.0), Some(4));
+    assert!(visual.debug_bounds("cell-detail-popup").is_some(), "still open");
+}
+
+#[gpui::test]
+fn arrow_keys_move_the_window_panel_to_the_new_cell(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = keyboard_detail_app(
+        cx,
+        CellDetailPlacement::Window,
+        CellDetailTab::Details,
+        CellPosition { row: 0, column: 1 },
+    );
+    let mut other = cell_detail_window_context(&app, visual, tab_id);
+    let tab_title = app.read_with(visual, |this, _| this.workspace.tab(tab_id).unwrap().title.clone());
+    assert_eq!(detail_window_title(&app, visual, tab_id), Some(format!("Row 1 · {tab_title}")));
+    // The keyboard focus is on the grid of the app's window.
+    for _ in 0..3 {
+        visual.simulate_keystrokes("down");
+    }
+    settle(visual);
+    settle(&mut other);
+    assert_eq!(shown_in_panel(&app, visual, tab_id).0.map(|shown| shown.0), Some(4));
+    assert_eq!(detail_window_title(&app, visual, tab_id), Some(format!("Row 4 · {tab_title}")));
+    assert!(other.debug_bounds("cell-detail-row-value").is_some());
+}
+
+#[gpui::test]
+fn arrow_keys_do_not_open_a_closed_panel(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = keyboard_detail_app(
+        cx,
+        CellDetailPlacement::Right,
+        CellDetailTab::Details,
+        CellPosition { row: 0, column: 0 },
+    );
+    app.update(visual, |this, cx| this.close_cell_detail_panel(tab_id, cx));
+    settle(visual);
+    for _ in 0..3 {
+        visual.simulate_keystrokes("down");
+    }
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        let state = this.tab_cell_detail(tab_id).unwrap();
+        assert!(!state.open && state.target.is_none() && state.detail.is_none());
+        assert_eq!(this.view(tab_id).grid_ui.selection.borrow().range.unwrap().end.row, 3);
+    });
+    assert!(visual.debug_bounds("cell-detail-panel").is_none());
+}
+
+#[gpui::test]
+fn windows_of_their_own_open_floating_so_a_click_in_the_main_window_does_not_bury_them(
+    cx: &mut TestAppContext,
+) {
+    // The test platform has no stacking; the kind is what makes macOS keep the window above the
+    // main window (an NSPanel at the floating level that hides with the app).
+    let options = cx.update(|cx| {
+        super::results::placement::tab_window_options("Value".into(), (520.0, 600.0), (360.0, 320.0), cx)
+    });
+    assert_eq!(options.kind, gpui::WindowKind::Floating);
+    assert!(options.is_resizable);
+    assert_eq!(options.window_min_size, Some(gpui::size(gpui::px(360.0), gpui::px(320.0))));
+    assert_eq!(options.titlebar.and_then(|titlebar| titlebar.title), Some("Value".into()));
+}
+
+#[test]
+fn the_side_panels_share_short_place_names_in_both_languages() {
+    use crate::app::results::placement::PanelPlace;
+    for (place, en, vi) in [
+        (PanelPlace::Right, "Right", "Bên phải"),
+        (PanelPlace::Bottom, "Bottom", "Dưới"),
+        (PanelPlace::Popup, "Popup", "Cửa sổ nổi"),
+        (PanelPlace::Window, "Window", "Cửa sổ riêng"),
+        (PanelPlace::Tab, "Tab", "Tab riêng"),
+    ] {
+        let key = format!("grid.place_{}", place.slug());
+        assert_eq!(rust_i18n::t!(&key, locale = "en"), en);
+        assert_eq!(rust_i18n::t!(&key, locale = "vi"), vi);
+        assert_eq!(place.label(), en, "the suite runs in English");
+    }
+}
+
+#[gpui::test]
+fn the_value_panel_has_one_header_one_title_and_one_close(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "result-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    let tab_id = app.update(visual, |this, cx| {
+        let tab_id = this.active_id();
+        this.select_grid_cell(tab_id, CellPosition { row: 1, column: 1 });
+        this.open_cell_detail_tab(tab_id, CellDetailTab::Row, cx);
+        tab_id
+    });
+    settle(visual);
+    // The Row view alone: its label is the title, with no tab chrome and no second close button.
+    let header = visual.debug_bounds("cell-detail-header").expect("header");
+    assert_eq!(f32::from(header.size.height), crate::app::results::placement::panel_header_height(crate::app::results::placement::PanelPlace::Right));
+    let title = visual.debug_bounds("cell-detail-row-tab").expect("the title");
+    assert!(title.left() >= header.left() && title.right() < header.right());
+    assert!(visual.debug_bounds("cell-detail-row-tab-close").is_none(), "one x only");
+    let (place, close) = (visual.debug_bounds("cell-detail-placement").unwrap(), visual.debug_bounds("cell-detail-close").unwrap());
+    assert!(title.right() <= place.left() && place.right() <= close.left() && close.right() <= header.right(), "title, position, close");
+    // A second view brings the tabs back, each with its own x.
+    app.update(visual, |this, cx| this.open_cell_detail_tab(tab_id, CellDetailTab::Details, cx));
+    settle(visual);
+    assert!(visual.debug_bounds("cell-detail-row-tab-close").is_some() && visual.debug_bounds("cell-detail-details-tab-close").is_some());
+}
+
+#[gpui::test]
+fn a_failed_run_shows_a_danger_icon_and_a_selectable_message_in_the_results_area(cx: &mut TestAppContext) {
+    let (_app, visual) = context_test_app(cx, "result-grid", "error");
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    settle(visual);
+    let area = visual.debug_bounds("result-empty-state").expect("the results area");
+    let icon = visual.debug_bounds("result-error-icon").expect("the error icon");
+    let text = visual.debug_bounds("result-error-text").expect("the error text");
+    assert!(icon.size.width > gpui::px(0.0) && icon.bottom() <= text.top() + gpui::px(1.0), "the icon is above the message: {icon:?} {text:?}");
+    assert!(area.contains(&icon.center()) && area.contains(&text.center()), "both inside the results area");
+    assert!(text.size.height > gpui::px(0.0) && text.size.width > gpui::px(40.0), "the message is laid out: {text:?}");
+}
+
+#[gpui::test]
+fn an_empty_result_is_not_styled_as_an_error(cx: &mut TestAppContext) {
+    let (_app, visual) = context_test_app(cx, "result-grid", "empty");
+    settle(visual);
+    assert!(visual.debug_bounds("result-error-icon").is_none());
+}
+
+/// The Value panel's body at the sizes of real windows and in a squeezed Right panel: the column title, the
+/// metadata, the value box and the actions never overlap, the value box keeps room for about three lines
+/// and its border, and a panel too short for all of it scrolls its body instead of covering the box.
+/// Docked at the bottom the title, metadata and actions are in a column beside the value.
+#[gpui::test]
+fn the_value_panels_body_never_runs_under_its_actions_at_any_window_or_panel_size(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "result-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    app.update(visual, |this, cx| {
+        let tab = this.active_id();
+        this.select_grid_cell(tab, CellPosition { row: 1, column: 1 });
+        this.open_cell_detail_tab(tab, CellDetailTab::Details, cx);
+    });
+    settle(visual);
+    let mut scrolled = false;
+    for placement in [CellDetailPlacement::Right, CellDetailPlacement::Bottom] {
+        app.update(visual, |this, cx| {
+            let tab = this.active_id();
+            this.set_cell_detail_placement(tab, placement, cx);
+        });
+        for (width, height) in [(1100.0, 850.0), (1000.0, 700.0), (800.0, 600.0), (640.0, 500.0)] {
+            visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+            settle(visual);
+            settle(visual);
+            let at = format!("{placement:?} at {width}x{height}");
+            let panel = visual.debug_bounds("cell-detail-panel").unwrap_or_else(|| panic!("the panel at {at}"));
+            let body = visual.debug_bounds("cell-detail-body-content").unwrap_or_else(|| panic!("the body at {at}"));
+            let actions = visual.debug_bounds("cell-detail-actions").unwrap_or_else(|| panic!("the actions at {at}"));
+            assert!(body.bottom() <= panel.bottom() + gpui::px(0.5), "the body is inside the panel at {at}");
+            let column = visual.debug_bounds("cell-detail-column").unwrap();
+            let metadata = visual.debug_bounds("cell-detail-metadata").unwrap();
+            let value = visual.debug_bounds("cell-detail-value").unwrap();
+            let header = visual.debug_bounds("cell-detail-value-header").unwrap();
+            let value_box = visual.debug_bounds("cell-detail-value-box").unwrap();
+            assert!(column.bottom() <= metadata.top() + gpui::px(0.5), "title above metadata at {at}");
+            assert!(header.bottom() <= value_box.top() + gpui::px(0.5), "value header above its box at {at}");
+            assert!(value_box.bottom() <= value.bottom() + gpui::px(0.5), "the box is inside its value section at {at}: {value_box:?} {value:?}");
+            assert!(value_box.size.height >= gpui::px(64.0), "the box keeps room for three lines at {at}: {value_box:?}");
+            for selector in ["cell-detail-column", "cell-detail-metadata", "cell-detail-value"] {
+                let bounds = visual.debug_bounds(selector).unwrap();
+                assert!(bounds.left() >= panel.left() - gpui::px(0.5) && bounds.right() <= panel.right() + gpui::px(0.5), "{selector} is inside the panel at {at}");
+            }
+            let last = if placement == CellDetailPlacement::Right {
+                // One column: each part below the one before it, the actions last.
+                assert!(metadata.bottom() <= value.top() + gpui::px(0.5), "metadata above the value at {at}");
+                assert!(value.bottom() <= actions.top() + gpui::px(0.5), "the value above the actions at {at}");
+                actions
+            } else {
+                // Two columns: the title, metadata and actions beside the value, none over it.
+                assert!(metadata.bottom() <= actions.top() + gpui::px(0.5), "metadata above the actions at {at}");
+                assert!(metadata.right() <= value.left() && actions.right() <= value.left(), "the side column is left of the value at {at}");
+                value
+            };
+            // When everything fits, all of it is inside the body; when not, the body scrolls (the last part
+            // runs past its bottom and is clipped there).
+            if last.bottom() > body.bottom() + gpui::px(0.5) {
+                scrolled = true;
+            } else {
+                assert!(value_box.bottom() <= body.bottom() + gpui::px(0.5), "the box is in the body at {at}");
+            }
+            // At the size of a small window the value box is whole on screen, border included.
+            if (width, height) == (1000.0, 700.0) || (width, height) == (1100.0, 850.0) {
+                assert!(
+                    value_box.bottom() <= body.bottom() + gpui::px(0.5) && value_box.top() >= body.top(),
+                    "the value box is whole on screen at {at}: {value_box:?} {body:?}"
+                );
+            }
+        }
+    }
+    assert!(scrolled, "the smallest windows are too short for the whole body, so it scrolls");
 }

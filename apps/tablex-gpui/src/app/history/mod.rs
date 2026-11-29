@@ -3,12 +3,13 @@
 //!
 //! * `model`: rows, filters, paging, time ranges (no window);
 //! * `view`: the tab;
-//! * here: what the tab's actions do to the app (open, insert, run, ask the assistant), how a run is
+//! * here: what the tab's actions do to the app (open, run, ask the assistant), how a run is
 //!   recorded (off the UI thread; failures and durations too; gated by Settings) and the start-up
 //!   retention.
 //!
 //! The per-tab strip under a table's results (`workspace.rs`) reads the same table.
 
+mod mask;
 mod model;
 mod view;
 
@@ -17,7 +18,11 @@ use std::path::PathBuf;
 use gpui::{Context, Entity, Window};
 
 use super::*;
+use crate::settings::HistoryDetailPlace;
 use model::{Names, Row};
+pub(in crate::app) use model::{redis_kind, rows_text};
+#[cfg(test)]
+pub(in crate::app) use model::{counted, outcome_label, McpCall, OUTCOMES};
 pub(in crate::app) use view::HistoryView;
 
 /// The rows a delete of old runs takes at a time (the lock is let go between batches).
@@ -40,8 +45,6 @@ pub(in crate::app) struct Recorded {
 /// The app's part of the Query History tab.
 pub(in crate::app) struct HistoryUi {
     pub(in crate::app) view: Option<Entity<HistoryView>>,
-    /// The editor tab the user came from: where "Insert into editor" goes.
-    pub(in crate::app) return_tab: Option<u64>,
     /// The connection of the tab the user came from.
     pub(in crate::app) current_connection: Option<String>,
     /// The audit log the MCP calls are read from.
@@ -52,7 +55,6 @@ impl Default for HistoryUi {
     fn default() -> Self {
         Self {
             view: None,
-            return_tab: None,
             current_connection: None,
             // A test never reads the user's own log.
             audit_path: if cfg!(test) { None } else { engine_connect::platform::audit_log_path() },
@@ -64,9 +66,6 @@ impl AppRoot {
     /// The Query History tab: opened, or shown when it is open. `connection`: narrowed to its runs.
     pub(in crate::app) fn open_query_history(&mut self, connection: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.workspace.active_tab().filter(|tab| tab.kind != TabKind::History) {
-            if is_editor_tab(tab) {
-                self.history.return_tab = Some(tab.id);
-            }
             if !tab.connection_id.is_empty() {
                 self.history.current_connection = Some(tab.connection_id.clone());
             }
@@ -79,22 +78,55 @@ impl AppRoot {
         if let Some(view) = self.history.view.clone() {
             let current = self.history.current_connection.clone();
             let (names, audit) = self.history_read_context();
+            let place = self.settings.appearance.history_detail();
             view.update(cx, |view, cx| {
                 view.set_context(current, names, audit);
+                view.set_place(place);
                 match connection {
                     Some(id) => view.show_connection(Some(id), cx),
                     None => view.refresh(cx),
                 }
             });
         }
+        // A pane saved as "in a window of its own" opens its window with the tab.
+        self.sync_history_window(cx);
         self.notify_chrome(cx);
         cx.notify();
     }
 
     /// The tab closed: its rows go with it.
-    pub(super) fn history_tab_closing(&mut self, tab_id: u64) {
+    pub(super) fn history_tab_closing(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         if self.workspace.tab(tab_id).is_some_and(|tab| tab.kind == TabKind::History) {
             self.history.view = None;
+            self.sync_history_window(cx);
+        }
+    }
+
+    /// The pane's place from its position menu: kept in the settings (applied at once, saved after
+    /// the debounce) and shown by the view; a window opens or closes to match.
+    pub(in crate::app) fn set_history_place(&mut self, place: HistoryDetailPlace, cx: &mut Context<Self>) {
+        let mut next = (**self.settings).clone();
+        next.appearance.history_detail_place = (place != HistoryDetailPlace::Right).then_some(place);
+        self.apply_settings(next, None, cx);
+        if let Some(view) = self.history.view.clone() {
+            view.update(cx, |view, cx| {
+                view.set_place(place);
+                cx.notify();
+            });
+        }
+        self.sync_history_window(cx);
+    }
+
+    /// The pane's window closed (the close box, Cmd/Ctrl+W): the pane goes back to its last other place.
+    pub(in crate::app) fn leave_history_window(&mut self, cx: &mut Context<Self>) {
+        let back = self.history.view.as_ref().map_or(HistoryDetailPlace::Right, |view| view.read(cx).place_before_window());
+        self.set_history_place(back, cx);
+    }
+
+    /// The pane's window is gone: the editor made for it goes too.
+    pub(in crate::app) fn history_forget_window_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.history.view.clone() {
+            view.update(cx, |view, _| view.forget_window_preview());
         }
     }
 
@@ -146,24 +178,6 @@ impl AppRoot {
     pub(in crate::app) fn history_open_in_tab(&mut self, row: &Row, _window: &mut Window, cx: &mut Context<Self>) {
         if let Row::Sql(entry) = row {
             self.history_new_tab(entry, cx);
-        }
-    }
-
-    /// Insert into the editor the user came from (the tab shown before the History tab), at its cursor;
-    /// a new tab on the run's connection when there is none.
-    pub(in crate::app) fn history_insert(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
-        let Row::Sql(entry) = row else {
-            return;
-        };
-        let target = self.history.return_tab.filter(|id| self.workspace.tab(*id).is_some_and(is_editor_tab));
-        match target {
-            Some(tab_id) => {
-                self.history_insert_into_tab(tab_id, &entry.filter, window, cx);
-                self.activate_tab_ui(tab_id, cx);
-            }
-            None => {
-                self.history_new_tab(entry, cx);
-            }
         }
     }
 
@@ -280,6 +294,7 @@ impl AppRoot {
         #[cfg(test)]
         {
             let _ = &cx;
+            let run = Recorded { statement: mask::mask_statement(&run.statement).into_owned(), ..run };
             self.recorded_history.push(super::workspace::RecordedHistory {
                 connection: run.connection,
                 database: run.database,
@@ -318,18 +333,15 @@ impl AppRoot {
     }
 }
 
-/// An editor a statement can be put in: a SQL editor, or a Mongo script or Redis console.
-fn is_editor_tab(tab: &Tab) -> bool {
-    assistant::is_sql_editor(tab) || tab.query_mode.is_mongo_script() || tab.query_mode.is_redis_command()
-}
-
 /// The history row of a recorded run.
 pub(super) fn write_history(run: &Recorded) -> engine_storage::history::Result<()> {
+    // The history keeps plain text: a password literal of the statement never reaches it.
+    let statement = mask::mask_statement(&run.statement);
     engine_storage::history::record(&engine_storage::history::Record {
         conn_uuid: &run.connection,
         database: &run.database,
         collection: &run.collection,
-        filter: &run.statement,
+        filter: &statement,
         project: "",
         sort: "",
         skip: 0,
@@ -357,4 +369,16 @@ pub(in crate::app) fn row_view_for_test(entry: engine_storage::history::HistoryE
 #[cfg(test)]
 pub(in crate::app) fn needs_confirmation_for_test(statement: &str) -> bool {
     model::needs_confirmation(statement, engine_storage::history::classify_sql(statement))
+}
+
+/// An MCP call as its row reads.
+#[cfg(test)]
+pub(in crate::app) fn mcp_row_view_for_test(call: McpCall, names: &Names) -> model::RowView {
+    model::RowView::new(Row::Mcp(call), names)
+}
+
+/// The fields of an MCP call's detail pane.
+#[cfg(test)]
+pub(in crate::app) fn mcp_details_for_test(call: McpCall, names: &Names) -> Vec<view::Field> {
+    view::detail_fields(&Row::Mcp(call), names)
 }

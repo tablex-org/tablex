@@ -8,8 +8,12 @@ fn connection_dialog_width_is_capped_by_viewport() {
 #[test]
 fn connection_dialog_height_reserves_viewport_for_title_and_footer() {
     assert_eq!(connection_dialog_height(px(1200.0)), px(600.0));
-    assert_eq!(connection_dialog_height(px(800.0)), px(600.0));
-    assert_eq!(connection_dialog_height(px(600.0)), px(420.0));
+    assert_eq!(connection_dialog_height(px(860.0)), px(600.0));
+    // The top is 80 (under the toolbar); 16 stay free at the bottom.
+    assert_eq!(connection_dialog_height(px(800.0)), px(572.0));
+    assert_eq!(connection_dialog_height(px(700.0)), px(472.0));
+    assert_eq!(connection_dialog_height(px(600.0)), px(372.0));
+    assert_eq!(connection_dialog_height(px(300.0)), px(160.0));
 }
 
 #[test]
@@ -667,7 +671,7 @@ fn config_tabs_switch_and_sqlite_hides_network_tabs(cx: &mut TestAppContext) {
     let row = cx.debug_bounds("connection-config-options").unwrap();
     assert!(!inputs.is_pinned.get());
     cx.simulate_click(
-        gpui::point(row.left() + px(110.0 + 12.0 + 8.0), row.center().y),
+        gpui::point(row.left() + px(crate::connection_dialog::LABEL_WIDTH + 12.0 + 8.0), row.center().y),
         Default::default(),
     );
     cx.update(|window, _| window.refresh());
@@ -746,7 +750,7 @@ fn url_link_fills_fields_password_eye_and_save_checkbox_work(cx: &mut TestAppCon
     assert!(inputs.save_password.get());
     let row = cx.debug_bounds("connection-config-save-password").unwrap();
     cx.simulate_click(
-        gpui::point(row.left() + px(110.0 + 12.0 + 8.0), row.center().y),
+        gpui::point(row.left() + px(crate::connection_dialog::LABEL_WIDTH + 12.0 + 8.0), row.center().y),
         Default::default(),
     );
     cx.update(|window, _| window.refresh());

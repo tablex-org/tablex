@@ -1,0 +1,131 @@
+_version: 2
+ddl:
+  view:
+    en: "view"
+    vi: "khung nhìn"
+  materialized_view:
+    en: "materialized view"
+    vi: "khung nhìn vật chất hoá"
+  schema:
+    en: "schema"
+    vi: "schema"
+  database:
+    en: "database"
+    vi: "cơ sở dữ liệu"
+  title_create_table:
+    en: "Create table %{table}"
+    vi: "Tạo bảng %{table}"
+  title_drop_table:
+    en: "Drop table %{table}"
+    vi: "Xoá bảng %{table}"
+  title_rename_table:
+    en: "Rename table %{table} to %{to}"
+    vi: "Đổi tên bảng %{table} thành %{to}"
+  title_drop_view:
+    en: "Drop %{what} %{table}"
+    vi: "Xoá %{what} %{table}"
+  title_rename_view:
+    en: "Rename %{what} %{table} to %{to}"
+    vi: "Đổi tên %{what} %{table} thành %{to}"
+  title_truncate_table:
+    en: "Truncate table %{table}"
+    vi: "Làm rỗng bảng %{table}"
+  title_create_namespace:
+    en: "Create %{kind} %{name}"
+    vi: "Tạo %{kind} %{name}"
+  title_add_column:
+    en: "Add column %{table}.%{column}"
+    vi: "Thêm cột %{table}.%{column}"
+  title_drop_column:
+    en: "Drop column %{table}.%{column}"
+    vi: "Xoá cột %{table}.%{column}"
+  title_rename_column:
+    en: "Rename column %{table}.%{from} to %{to}"
+    vi: "Đổi tên cột %{table}.%{from} thành %{to}"
+  title_alter_column:
+    en: "Alter column %{table}.%{column}"
+    vi: "Sửa cột %{table}.%{column}"
+  title_drop_primary_key:
+    en: "Drop the primary key of %{table}"
+    vi: "Xoá khoá chính của %{table}"
+  title_set_primary_key:
+    en: "Set the primary key of %{table} to (%{columns})"
+    vi: "Đặt khoá chính của %{table} thành (%{columns})"
+  title_create_index:
+    en: "Create index %{name} on %{table}"
+    vi: "Tạo chỉ mục %{name} trên %{table}"
+  title_drop_index:
+    en: "Drop index %{name} on %{table}"
+    vi: "Xoá chỉ mục %{name} trên %{table}"
+  title_add_foreign_key:
+    en: "Add foreign key %{name} on %{table}"
+    vi: "Thêm khoá ngoại %{name} trên %{table}"
+  title_drop_foreign_key:
+    en: "Drop foreign key %{name} on %{table}"
+    vi: "Xoá khoá ngoại %{name} trên %{table}"
+  warn_drop_table:
+    en: "Drops table %{table} and every row in it."
+    vi: "Xoá bảng %{table} và mọi dòng trong đó."
+  warn_cascade_table:
+    en: "CASCADE also drops everything that depends on %{table}: views, foreign keys of other tables and the like."
+    vi: "CASCADE xoá luôn mọi thứ phụ thuộc vào %{table}: khung nhìn, khoá ngoại của các bảng khác và những thứ tương tự."
+  warn_drop_view:
+    en: "Drops the %{what} %{table}; queries, views and code that use it break."
+    vi: "Xoá %{what} %{table}; các truy vấn, khung nhìn và mã đang dùng nó sẽ hỏng."
+  warn_drop_materialized_view:
+    en: "Drops the %{what} %{table} and the rows it stores; queries, views and code that use it break."
+    vi: "Xoá %{what} %{table} cùng các dòng nó lưu; các truy vấn, khung nhìn và mã đang dùng nó sẽ hỏng."
+  warn_cascade_view:
+    en: "CASCADE also drops everything that depends on %{table}."
+    vi: "CASCADE xoá luôn mọi thứ phụ thuộc vào %{table}."
+  warn_rename_view:
+    en: "Queries, views and code that use the name %{table} break; the %{what} is called %{to} afterwards."
+    vi: "Các truy vấn, khung nhìn và mã dùng tên %{table} sẽ hỏng; sau đó %{what} có tên %{to}."
+  warn_truncate:
+    en: "Deletes every row of %{table}; this cannot be undone."
+    vi: "Xoá mọi dòng của %{table}; không thể hoàn tác."
+  warn_no_truncate:
+    en: "%{label} has no TRUNCATE: the rows are deleted with DELETE FROM. That is slower on a big table, fires the DELETE triggers of %{table}, and deletes the child rows of ON DELETE CASCADE foreign keys when foreign keys are enforced."
+    vi: "%{label} không có TRUNCATE: các dòng được xoá bằng DELETE FROM. Cách này chậm hơn trên bảng lớn, kích hoạt các trigger DELETE của %{table} và xoá cả các dòng con của khoá ngoại ON DELETE CASCADE khi khoá ngoại được áp dụng."
+  warn_truncate_no_rollback:
+    en: "%{label} cannot roll TRUNCATE back."
+    vi: "%{label} không thể roll back TRUNCATE."
+  warn_restart_identity:
+    en: "RESTART IDENTITY resets the sequences owned by the columns of %{table}."
+    vi: "RESTART IDENTITY đặt lại các sequence thuộc các cột của %{table}."
+  warn_cascade_truncate:
+    en: "CASCADE also deletes every row of the tables that have a foreign key to %{table}, and of the tables that reference those."
+    vi: "CASCADE xoá luôn mọi dòng của các bảng có khoá ngoại tới %{table} và của các bảng tham chiếu đến chúng."
+  warn_drop_column:
+    en: "Drops column %{column} of %{table}; the data in it is lost."
+    vi: "Xoá cột %{column} của %{table}; dữ liệu trong cột sẽ mất."
+  warn_convert:
+    en: "Converts the values of %{table}.%{column} from %{from} to %{to}."
+    vi: "Chuyển đổi giá trị của %{table}.%{column} từ %{from} sang %{to}."
+  warn_narrowing:
+    en: "Changes %{table}.%{column} from %{from} to %{to}, which is not a pure widening: values may be truncated, rounded, converted or rejected."
+    vi: "Đổi %{table}.%{column} từ %{from} sang %{to}, đây không phải mở rộng thuần tuý: giá trị có thể bị cắt, làm tròn, chuyển đổi hoặc bị từ chối."
+  warn_null_rewrites:
+    en: "%{label} turns the NULL values of %{table}.%{column} into a default value instead of failing."
+    vi: "%{label} biến các giá trị NULL của %{table}.%{column} thành giá trị mặc định thay vì báo lỗi."
+  warn_null_fails:
+    en: "Fails if %{table}.%{column} holds NULL values."
+    vi: "Báo lỗi nếu %{table}.%{column} có giá trị NULL."
+  warn_not_null_no_default:
+    en: "%{table}.%{column} is NOT NULL without a default: this fails when %{table} has rows."
+    vi: "%{table}.%{column} là NOT NULL không có giá trị mặc định: sẽ báo lỗi khi %{table} đã có dòng."
+  warn_rename_table:
+    en: "Queries, views and code that use the name %{table} break; the new name is %{to}."
+    vi: "Các truy vấn, khung nhìn và mã dùng tên %{table} sẽ hỏng; tên mới là %{to}."
+  warn_rename_column:
+    en: "Queries and code that use %{table}.%{from} break; the new name is %{to}."
+    vi: "Các truy vấn và mã dùng %{table}.%{from} sẽ hỏng; tên mới là %{to}."
+  warn_set_primary_key:
+    en: "Replaces the primary key of %{table}; rows that repeat the new key make it fail."
+    vi: "Thay khoá chính của %{table}; các dòng trùng khoá mới sẽ làm thao tác thất bại."
+  warn_drop_index:
+    en: "Drops index %{name} of %{table}; queries that relied on it get slower."
+    vi: "Xoá chỉ mục %{name} của %{table}; các truy vấn dựa vào nó sẽ chậm hơn."
+  warn_drop_foreign_key:
+    en: "Drops foreign key %{name} of %{table}; the database stops checking it."
+    vi: "Xoá khoá ngoại %{name} của %{table}; cơ sở dữ liệu sẽ không kiểm tra nó nữa."

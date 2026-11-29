@@ -57,11 +57,11 @@ impl DriverWriter {
             ConnectionKind::Clickhouse => ("SET session_timezone = 'UTC'", Some("SELECT timezone()")),
             _ => return Ok(()),
         };
-        self.statement(sql, false).map_err(|error| format!("The target session could not be set to UTC: {error}"))?;
+        self.statement(sql, false).map_err(|error| t!("data_import.the_target_session_could_not_be_set", error = error).into_owned())?;
         if let Some(check) = check {
             let database = Some(self.table.database.clone()).filter(|database| !database.is_empty());
             if first_cell(&mut self.session, database, check).as_deref() != Some("UTC") {
-                return Err("The target server does not take a session time zone (ClickHouse needs 23.6 or later): its timestamps would be shifted.".to_owned());
+                return Err(t!("data_import.the_target_server_does_not_take_a").into_owned());
             }
         }
         Ok(())
@@ -255,10 +255,10 @@ impl Drop for DriverWriter {
 pub(in crate::app) fn insert_supported(capabilities: &engine_driver_api::DriverCapabilities) -> Result<(), &'static str> {
     use engine_driver_api::Capability;
     if !capabilities.has(Capability::MutationBatch) {
-        return Err("This driver cannot apply batched row changes.");
+        return Err(tstatic!("data_import.this_driver_cannot_apply_batched_row"));
     }
     if !capabilities.supports_mutation_kind(SqlRowOp::Insert.kind()) {
-        return Err("This driver cannot insert rows.");
+        return Err(tstatic!("data_import.this_driver_cannot_insert_rows"));
     }
     Ok(())
 }

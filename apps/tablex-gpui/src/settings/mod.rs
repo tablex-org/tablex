@@ -84,12 +84,44 @@ choice_enum!(
 );
 
 choice_enum!(
-    /// Where the Error Log opens: the bottom or the right side of the main area, or a tab of its
-    /// own. The Error Log header's position button changes it as well.
+    /// Where the Error Log opens: the bottom or the right side of the main area, a tab of its own,
+    /// a floating panel or a window of its own. The Error Log header's position button changes it as
+    /// well. In the file it is two keys (see [`Appearance::error_log`]).
     ErrorLogPlace {
         Bottom => ("bottom", "Bottom"),
         Right => ("right", "Right"),
         Tab => ("tab", "In a tab of its own"),
+        Popup => ("popup", "Popup"),
+        Window => ("window", "In a window of its own"),
+    }
+);
+
+choice_enum!(
+    /// The places of the Error Log that are part of the main window: the value of
+    /// `appearance.error_log_place`, the only ones releases before the floating places read.
+    ErrorLogDock {
+        Bottom => ("bottom", "Bottom"),
+        Right => ("right", "Right"),
+        Tab => ("tab", "In a tab of its own"),
+    }
+);
+
+choice_enum!(
+    /// Where the Query History tab shows the selected entry: beside the list (right), under it
+    /// (bottom), as a floating panel or in a window of its own. The pane's position button changes it.
+    HistoryDetailPlace {
+        Right => ("right", "Right"),
+        Bottom => ("bottom", "Bottom"),
+        Popup => ("popup", "Popup"),
+        Window => ("window", "In a window of its own"),
+    }
+);
+
+choice_enum!(
+    /// The places of the Error Log that float: the value of `appearance.error_log_float`.
+    ErrorLogFloat {
+        Popup => ("popup", "Popup"),
+        Window => ("window", "In a window of its own"),
     }
 );
 
@@ -348,8 +380,58 @@ pub struct Appearance {
     pub compact_tab_titles: bool,
     /// Debug metric in the status bar; on by default only in debug builds.
     pub show_fps: bool,
-    /// Where the Error Log opens (the status bar icon and its shortcut).
-    pub error_log_place: ErrorLogPlace,
+    /// Where the docked Error Log opens (the status bar icon and its shortcut); with a floating
+    /// place picked (`error_log_float`), where it goes back to.
+    pub error_log_place: ErrorLogDock,
+    /// A floating place picked for the Error Log (popup, window). A separate key, so a release
+    /// that only knows the docked places still reads `error_log_place` (a value it does not know
+    /// would make it set the whole file aside); it shows the docked place then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_log_float: Option<ErrorLogFloat>,
+    /// Where the Query History tab shows the selected entry; absent for the default (right). A key
+    /// of its own that no earlier release has: they skip it, and never read a value they lack.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_detail_place: Option<HistoryDetailPlace>,
+}
+
+impl Appearance {
+    /// Where the Query History tab shows the selected entry.
+    pub fn history_detail(&self) -> HistoryDetailPlace {
+        self.history_detail_place.unwrap_or(HistoryDetailPlace::Right)
+    }
+
+    /// Where the Error Log opens.
+    pub fn error_log(&self) -> ErrorLogPlace {
+        match self.error_log_float {
+            Some(ErrorLogFloat::Popup) => ErrorLogPlace::Popup,
+            Some(ErrorLogFloat::Window) => ErrorLogPlace::Window,
+            None => self.error_log_docked(),
+        }
+    }
+
+    /// The docked place: where the Error Log opens, or goes back to from a floating place.
+    pub fn error_log_docked(&self) -> ErrorLogPlace {
+        match self.error_log_place {
+            ErrorLogDock::Bottom => ErrorLogPlace::Bottom,
+            ErrorLogDock::Right => ErrorLogPlace::Right,
+            ErrorLogDock::Tab => ErrorLogPlace::Tab,
+        }
+    }
+
+    /// A floating place leaves the docked one as it is.
+    pub fn set_error_log(&mut self, place: ErrorLogPlace) {
+        self.error_log_float = match place {
+            ErrorLogPlace::Popup => Some(ErrorLogFloat::Popup),
+            ErrorLogPlace::Window => Some(ErrorLogFloat::Window),
+            ErrorLogPlace::Bottom | ErrorLogPlace::Right | ErrorLogPlace::Tab => None,
+        };
+        match place {
+            ErrorLogPlace::Bottom => self.error_log_place = ErrorLogDock::Bottom,
+            ErrorLogPlace::Right => self.error_log_place = ErrorLogDock::Right,
+            ErrorLogPlace::Tab => self.error_log_place = ErrorLogDock::Tab,
+            ErrorLogPlace::Popup | ErrorLogPlace::Window => {}
+        }
+    }
 }
 
 impl Default for Appearance {
@@ -367,7 +449,9 @@ impl Default for Appearance {
             tab_rows: false,
             compact_tab_titles: false,
             show_fps: cfg!(any(debug_assertions, feature = "perf-diagnostics")),
-            error_log_place: ErrorLogPlace::Bottom,
+            error_log_place: ErrorLogDock::Bottom,
+            error_log_float: None,
+            history_detail_place: None,
         }
     }
 }
@@ -768,6 +852,11 @@ pub struct AiSettings {
     /// "Default agent access": the level of every connection that sets none itself and is not of a
     /// production type, up to `read_write`. Off by default; `tablex-mcp` reads it from this file.
     pub agent_access: AgentLevel,
+    /// "Approve agent changes only in the tablex app": `tablex-mcp` never asks the MCP client to
+    /// approve a change (a client can answer without showing the question); every change is put to
+    /// the user in this app, and refused when the app is not running. Off by default; a file
+    /// without the key reads off. `tablex-mcp` reads it from this file.
+    pub approve_in_app_only: bool,
     /// Set by the 6 -> 7 migration when the old switch was off: the next start tells the user, once,
     /// which connections MCP clients may now ask to change (`app/access_notice`), and clears it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -799,6 +888,7 @@ impl Default for AiSettings {
             keep_conversations: true,
             mcp_writes: true,
             agent_access: AgentLevel::Off,
+            approve_in_app_only: false,
             access_notice_pending: false,
             mcp_tools: None,
             mcp_databases: None,
@@ -970,6 +1060,9 @@ mod tests {
         assert_serde_names_match::<OnScriptError>();
         assert_serde_names_match::<ResultsPosition>();
         assert_serde_names_match::<ErrorLogPlace>();
+        assert_serde_names_match::<ErrorLogDock>();
+        assert_serde_names_match::<ErrorLogFloat>();
+        assert_serde_names_match::<HistoryDetailPlace>();
         assert_serde_names_match::<KeywordCase>();
         assert_serde_names_match::<FormatterChoice>();
         assert_serde_names_match::<VimDefaultMode>();

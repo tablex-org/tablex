@@ -10,7 +10,7 @@
 
 use super::transaction::TxEnd;
 use super::*;
-use crate::transaction::{elapsed_label, statements_label, LogResult, TabTx};
+use crate::transaction::{elapsed_label, LogResult, TabTx};
 use gpui::{Entity, SharedString, Subscription, WeakEntity};
 use gpui_component::dialog::{DialogClose, DialogFooter};
 use std::rc::Rc;
@@ -58,16 +58,16 @@ impl AppRoot {
                 failed: entry.result != LogResult::Ok,
                 result: match (entry.result, &entry.error) {
                     (LogResult::Ok, _) => "OK".into(),
-                    (LogResult::Failed, Some(error)) => format!("Failed: {error}"),
-                    (LogResult::Failed, None) => "Failed".into(),
-                    (LogResult::Cancelled, _) => "Cancelled".into(),
+                    (LogResult::Failed, Some(error)) => t!("app_dialogs.failed_2", error = error).into_owned(),
+                    (LogResult::Failed, None) => t!("app_dialogs.failed").into(),
+                    (LogResult::Cancelled, _) => t!("app_dialogs.cancelled").into(),
                 }
                 .into(),
             })
             .collect();
         let summary = log_summary(tx);
         let older = tx.log.dropped();
-        let title = format!("Transaction log \u{2014} {}", self.tab_title(tab_id));
+        let title = t!("app_dialogs.transaction_log", p1 = self.tab_title(tab_id)).into_owned();
         let rows = Rc::new(rows);
         let scroll = UniformListScrollHandle::new();
         window.open_dialog(cx, move |dialog, _, _| {
@@ -95,7 +95,7 @@ impl AppRoot {
                                 .debug_selector(|| "tx-log-empty".into())
                                 .text_size(px(12.0))
                                 .text_color(theme::text_faint())
-                                .child("No statement has run in this transaction yet.")
+                                .child(t!("editor.tx_log_empty"))
                                 .into_any_element()
                         } else {
                             div()
@@ -109,12 +109,12 @@ impl AppRoot {
                                 .debug_selector(|| "tx-log-older".into())
                                 .text_size(px(12.0))
                                 .text_color(theme::text_muted())
-                                .child(format!("{older} older statements are not kept."))
+                                .child(t!("app_dialogs.older_statements_are_not_kept", older = older).into_owned())
                         })),
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(div().debug_selector(|| "tx-log-close".into()).child(DialogClose::new().trigger(|button| button.label("Close")))),
+                        .child(div().debug_selector(|| "tx-log-close".into()).child(DialogClose::new().trigger(|button| button.label(t!("common.close"))))),
                 )
         });
     }
@@ -127,10 +127,10 @@ impl AppRoot {
         self.transactions.pending_view = Some(view.downgrade());
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
-                .title("Pending transactions")
+                .title(t!("editor.pending_transactions_title"))
                 .width(px(900.0))
                 .child(view.clone())
-                .footer(DialogFooter::new().child(div().debug_selector(|| "tx-pending-close".into()).child(DialogClose::new().trigger(|button| button.label("Close")))))
+                .footer(DialogFooter::new().child(div().debug_selector(|| "tx-pending-close".into()).child(DialogClose::new().trigger(|button| button.label(t!("common.close"))))))
         });
     }
 
@@ -141,7 +141,7 @@ impl AppRoot {
             .into_iter()
             .filter_map(|tab_id| {
                 let (tab, tx) = (self.workspace.tab(tab_id)?, self.tab_tx(tab_id)?);
-                let connection = self.saved_of(&tab.connection_id).map_or_else(|| "(unknown)".to_owned(), |saved| saved.name.clone());
+                let connection = self.saved_of(&tab.connection_id).map_or_else(|| t!("app_dialogs.unknown").into_owned(), |saved| saved.name.clone());
                 // The database the transaction lives on, else the tab's own choice.
                 let database = self.own_session(tab_id, &tab.connection_id).map(|own| own.database.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| tab.database.clone());
                 // A tab that names none is on the connection's own database.
@@ -166,7 +166,13 @@ impl AppRoot {
 
 fn log_summary(tx: &TabTx) -> String {
     let elapsed = tx.since.map_or(Duration::ZERO, |since| Instant::now().saturating_duration_since(since));
-    format!("{} \u{00B7} {} modifying \u{00B7} open for {}", statements_label(tx.statements), tx.modifying, elapsed_label(elapsed))
+    t!(
+        "editor.tx_log_summary",
+        statements = super::transaction::statements_text(tx.statements),
+        modifying = tx.modifying,
+        elapsed = elapsed_label(elapsed)
+    )
+    .into_owned()
 }
 
 const TIME_W: f32 = 64.0;
@@ -190,12 +196,12 @@ fn log_header() -> impl IntoElement {
         .pb(px(4.0))
         .border_b_1()
         .border_color(theme::border())
-        .child(cell("Time", Some(TIME_W)))
-        .child(cell("Kind", Some(KIND_W)))
-        .child(cell("Statement", None))
-        .child(cell("Rows", Some(ROWS_W)))
-        .child(cell("Took", Some(DURATION_W)))
-        .child(cell("Result", Some(RESULT_W)))
+        .child(cell(tstatic!("app_dialogs.time"), Some(TIME_W)))
+        .child(cell(tstatic!("app_dialogs.kind"), Some(KIND_W)))
+        .child(cell(tstatic!("app_dialogs.statement"), None))
+        .child(cell(tstatic!("app_dialogs.rows"), Some(ROWS_W)))
+        .child(cell(tstatic!("app_dialogs.took"), Some(DURATION_W)))
+        .child(cell(tstatic!("app_dialogs.result"), Some(RESULT_W)))
 }
 
 /// A cut-off cell that shows its whole text in a tooltip.
@@ -215,11 +221,11 @@ fn text_cell(id: (&'static str, usize), text: &SharedString, color: gpui::Rgba) 
 /// `Reads`, `Modifies`, or `Commits` for a statement the server committed by itself.
 fn log_kind(row: &LogRow) -> &'static str {
     if row.commits {
-        "Commits"
+        tstatic!("app_dialogs.commits")
     } else if row.modifying {
-        "Modifies"
+        tstatic!("app_dialogs.modifies")
     } else {
-        "Reads"
+        tstatic!("app_dialogs.reads")
     }
 }
 
@@ -328,7 +334,7 @@ impl Render for PendingTransactions {
                 .debug_selector(|| "tx-pending-empty".into())
                 .text_size(px(13.0))
                 .text_color(theme::text_muted())
-                .child("No transaction is open.")
+                .child(t!("editor.no_transaction_open"))
                 .into_any_element();
         }
         let count = rows.len();
@@ -367,12 +373,12 @@ impl Render for PendingTransactions {
             .border_b_1()
             .border_color(theme::border())
             .child(select_all)
-            .child(header_cell("Connection", Some(150.0)))
-            .child(header_cell("Database", Some(110.0)))
-            .child(header_cell("Tab", None))
-            .child(header_cell("Statements", Some(84.0)))
-            .child(header_cell("Modifying", Some(76.0)))
-            .child(header_cell("Open for", Some(72.0)))
+            .child(header_cell(tstatic!("app_dialogs.connection"), Some(150.0)))
+            .child(header_cell(tstatic!("app_dialogs.database"), Some(110.0)))
+            .child(header_cell(tstatic!("app_dialogs.tab"), None))
+            .child(header_cell(tstatic!("app_dialogs.statements"), Some(84.0)))
+            .child(header_cell(tstatic!("app_dialogs.modifying"), Some(76.0)))
+            .child(header_cell(tstatic!("app_dialogs.open_for"), Some(72.0)))
             .child(div().w(px(150.0)).flex_shrink_0());
         let list_rows = Rc::clone(&rows);
         let deselected = self.deselected.clone();
@@ -406,19 +412,19 @@ impl Render for PendingTransactions {
                     .gap(px(8.0))
                     .child(div().debug_selector(|| "tx-pending-count".into()).flex_1().text_size(px(12.0)).text_color(theme::text_muted()).child(
                         if ticked > selected.len() {
-                            format!("{ticked} of {count} selected, {} busy and skipped", ticked - selected.len())
+                            t!("app_dialogs.of_selected_busy_and_skipped", p1 = ticked - selected.len(), ticked = ticked, count = count).into_owned()
                         } else {
-                            format!("{ticked} of {count} selected")
+                            t!("app_dialogs.of_selected", ticked = ticked, count = count).into_owned()
                         },
                     ))
                     .child(
-                        button("tx-pending-rollback-selected", "Roll Back selected".into()).ghost().disabled(selected.is_empty()).on_click(move |_, _, cx| {
+                        button("tx-pending-rollback-selected", t!("app_dialogs.roll_back_selected").into()).ghost().disabled(selected.is_empty()).on_click(move |_, _, cx| {
                             let tabs = roll_back_tabs.clone();
                             let _ = roll_back_view.update(cx, |this, cx| this.end(tabs, TxEnd::Rollback, cx));
                         }),
                     )
                     .child(
-                        button("tx-pending-commit-selected", "Commit selected".into()).primary().disabled(selected.is_empty()).on_click(move |_, _, cx| {
+                        button("tx-pending-commit-selected", t!("app_dialogs.commit_selected").into()).primary().disabled(selected.is_empty()).on_click(move |_, _, cx| {
                             let tabs = commit_tabs.clone();
                             let _ = commit_view.update(cx, |this, cx| this.end(tabs, TxEnd::Commit, cx));
                         }),
@@ -463,7 +469,7 @@ impl PendingTransactions {
             .child(fixed(150.0, row.connection.clone()))
             .child(fixed(110.0, row.database.clone()))
             .child(fixed(0.0, row.tab.clone()).w_auto().flex_1().min_w_0())
-            .child(fixed(84.0, statements_label(row.statements)))
+            .child(fixed(84.0, super::transaction::statements_text(row.statements)))
             .child(fixed(76.0, row.modifying.to_string()))
             .child(fixed(72.0, elapsed_label(row.open_for)))
             .child(
@@ -473,10 +479,10 @@ impl PendingTransactions {
                     .flex()
                     .justify_end()
                     .gap(px(4.0))
-                    .child(button("tx-pending-commit", "Commit").primary().on_click(move |_, _, cx| {
+                    .child(button("tx-pending-commit", tstatic!("app_dialogs.commit")).primary().on_click(move |_, _, cx| {
                         let _ = commit_root.update(cx, |root, cx| root.end_transactions_skipping_running(vec![tab_id], TxEnd::Commit, cx));
                     }))
-                    .child(button("tx-pending-rollback", "Roll Back").ghost().on_click(move |_, _, cx| {
+                    .child(button("tx-pending-rollback", tstatic!("app_dialogs.roll_back")).ghost().on_click(move |_, _, cx| {
                         let _ = roll_back_root.update(cx, |root, cx| root.end_transactions_skipping_running(vec![tab_id], TxEnd::Rollback, cx));
                     })),
             )

@@ -163,11 +163,20 @@ pub enum ScenarioKind {
     /// The Driver Manager tab over a sample catalog (downloading, queued,
     /// update, disabled and developer rows).
     DriverManager,
+    /// The Driver Manager as this release ships it, for the README: a realistic catalog (versions of
+    /// the crates, AGPL-3.0-only, most installed, one update, one driver on offer).
+    DriverManagerReadme,
     /// The same tab with the Tools section's `tablex-mcp` installed: its stable path as selectable
     /// text and the two copy buttons.
     DriverManagerTools,
     /// The "driver is not installed" dialog, mid-install, over the tab.
     MissingDriver,
+    /// The Query History tab over the showcase workspace, filled with a few days of runs on its
+    /// connections (stored through `engine_storage::history`, in a data dir of the scenario's own).
+    QueryHistory,
+    /// File > Open Data File: the "Files" connection with a few files open as views, and a data tab
+    /// on one of them (`ui_fixture_files`).
+    DataFiles,
     /// Two editor panes side by side: the orders grid (focused, left) and a
     /// SQL editor (right), 55/45.
     SplitPanes,
@@ -235,6 +244,20 @@ pub enum ScenarioKind {
 }
 
 impl ScenarioKind {
+    /// Every scenario, for the offscreen sweep (`tests/ui_sweep_capture.rs`); a test keeps it in step with `parse`.
+    #[cfg(test)]
+    pub const ALL: &'static [Self] = &[
+        Self::NewConnection, Self::ConnectionTree, Self::ConnectionOverview, Self::ResultGrid, Self::ResultFooter,
+        Self::MongoGrid, Self::TableDiagram, Self::DatabaseDiagram, Self::Showcase, Self::TablePropertiesEdit,
+        Self::DriverManager, Self::DriverManagerReadme, Self::DriverManagerTools, Self::MissingDriver,
+        Self::QueryHistory, Self::DataFiles, Self::SplitPanes, Self::SplitPanesDrop, Self::GroupedTabs,
+        Self::GroupedTabsLone, Self::Settings, Self::SettingsShortcuts, Self::ConnectionOverrides,
+        Self::ImportSelection, Self::Redis, Self::Assistant, Self::AssistantStreaming, Self::AssistantNoKey,
+        Self::AssistantAccessOff, Self::AssistantError, Self::AssistantApproval, Self::AssistantApprovalDangerous,
+        Self::AssistantApprovalLong, Self::AssistantAccessWrite, Self::AssistantHistory, Self::AssistantReadonly,
+        Self::AssistantEditorAction, Self::SettingsAi, Self::SettingsAiOllama, Self::Updates, Self::UpdatesChangelog,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::NewConnection => "new-connection",
@@ -249,6 +272,9 @@ impl ScenarioKind {
             Self::TablePropertiesEdit => "table-properties-edit",
             Self::DriverManager => "driver-manager",
             Self::DriverManagerTools => "driver-manager-tools",
+            Self::DriverManagerReadme => "driver-manager-readme",
+            Self::QueryHistory => "query-history",
+            Self::DataFiles => "data-files",
             Self::MissingDriver => "missing-driver",
             Self::SplitPanes => "split-panes",
             Self::SplitPanesDrop => "split-panes-drop",
@@ -278,6 +304,11 @@ impl ScenarioKind {
         }
     }
 
+    /// Scenarios that run on the showcase's workspace whatever fixture was named.
+    pub fn uses_showcase_data(self) -> bool {
+        matches!(self, Self::Showcase | Self::QueryHistory | Self::DataFiles | Self::DriverManagerReadme)
+    }
+
     /// Scenarios backed by the Chinook-like diagram catalog.
     pub fn is_diagram(self) -> bool {
         matches!(self, Self::TableDiagram | Self::DatabaseDiagram)
@@ -297,6 +328,9 @@ impl ScenarioKind {
             "table-properties-edit" => Self::TablePropertiesEdit,
             "driver-manager" => Self::DriverManager,
             "driver-manager-tools" => Self::DriverManagerTools,
+            "driver-manager-readme" => Self::DriverManagerReadme,
+            "query-history" => Self::QueryHistory,
+            "data-files" => Self::DataFiles,
             "missing-driver" => Self::MissingDriver,
             "split-panes" => Self::SplitPanes,
             "split-panes-drop" => Self::SplitPanesDrop,
@@ -415,7 +449,7 @@ impl UiScenario {
                     }
                     let Some(kind) = ScenarioKind::parse(value) else {
                         return Err(format!(
-                            "unsupported UI scenario '{value}'; expected new-connection, connection-tree, connection-overview, result-grid, result-footer, mongo-grid, table-diagram, database-diagram, showcase, table-properties-edit, driver-manager, driver-manager-tools, missing-driver, split-panes, split-panes-drop, grouped-tabs, grouped-tabs-lone, settings, settings-shortcuts, connection-overrides, import-selection, redis, assistant, assistant-streaming, assistant-no-key, assistant-access-off, assistant-error, assistant-approval, assistant-approval-dangerous, assistant-approval-long, assistant-access-write, assistant-history, assistant-readonly, assistant-editor-action, settings-ai, settings-ai-ollama, updates, or updates-changelog"
+                            "unsupported UI scenario '{value}'; expected new-connection, connection-tree, connection-overview, result-grid, result-footer, mongo-grid, table-diagram, database-diagram, showcase, table-properties-edit, driver-manager, driver-manager-tools, driver-manager-readme, query-history, data-files, missing-driver, split-panes, split-panes-drop, grouped-tabs, grouped-tabs-lone, settings, settings-shortcuts, connection-overrides, import-selection, redis, assistant, assistant-streaming, assistant-no-key, assistant-access-off, assistant-error, assistant-approval, assistant-approval-dangerous, assistant-approval-long, assistant-access-write, assistant-history, assistant-readonly, assistant-editor-action, settings-ai, settings-ai-ollama, updates, or updates-changelog"
                         ));
                     };
                     scenario = Some(kind);
@@ -440,7 +474,7 @@ impl UiScenario {
         let kind = scenario.ok_or_else(|| "missing --ui-scenario".to_string())?;
         let fixture = fixture.ok_or_else(|| "missing --ui-fixture".to_string())?;
         // The showcase is one workspace: it has its own data, whichever fixture was named.
-        let fixture = if kind == ScenarioKind::Showcase { FixtureKind::Showcase } else { fixture };
+        let fixture = if kind.uses_showcase_data() { FixtureKind::Showcase } else { fixture };
         Ok(Some(Self {
             kind,
             fixture,
@@ -468,7 +502,7 @@ impl UiScenario {
     pub fn window_size(&self) -> (u32, u32) {
         match (self.fixture, self.kind) {
             (FixtureKind::Narrow, _) => (720, 650),
-            (_, ScenarioKind::Showcase) => (1360, 860),
+            (_, kind) if kind.uses_showcase_data() => (1360, 860),
             _ => (1100, 850),
         }
     }
@@ -541,6 +575,9 @@ impl FixtureService {
         let mut fixture = crate::ui_fixture::UiFixture::new(scenario.fixture);
         if scenario.kind == ScenarioKind::Redis {
             fixture.add_redis();
+        }
+        if scenario.kind == ScenarioKind::DataFiles {
+            fixture.add_files();
         }
         Self {
             fixture,
@@ -765,12 +802,14 @@ mod tests {
 
     #[test]
     fn the_showcase_scenario_always_runs_on_its_own_data() {
-        for fixture in ["sample", "populated", "empty", "showcase"] {
-            let scenario = UiScenario::from_args(["tablex-gpui", "--ui-scenario", "showcase", "--ui-fixture", fixture])
-                .unwrap()
-                .unwrap();
-            assert_eq!((scenario.name(), scenario.fixture_name()), ("showcase", "showcase"), "{fixture}");
-            assert_eq!(scenario.window_size(), (1360, 860));
+        for name in ["showcase", "query-history", "data-files", "driver-manager-readme"] {
+            for fixture in ["sample", "populated", "empty", "showcase"] {
+                let scenario = UiScenario::from_args(["tablex-gpui", "--ui-scenario", name, "--ui-fixture", fixture])
+                    .unwrap()
+                    .unwrap();
+                assert_eq!((scenario.name(), scenario.fixture_name()), (name, "showcase"), "{fixture}");
+                assert_eq!(scenario.window_size(), (1360, 860));
+            }
         }
         let narrow = UiScenario::from_args(["tablex-gpui", "--ui-scenario", "result-grid", "--ui-fixture", "narrow"])
             .unwrap()
@@ -839,6 +878,21 @@ mod tests {
             assert_eq!(scenario.name(), name);
             assert_eq!(scenario.fixture_name(), "populated");
         }
+    }
+
+    /// `ALL` lists every scenario `parse` knows: the names its error message lists are the same set.
+    #[test]
+    fn all_lists_every_scenario_the_parser_knows() {
+        let error = UiScenario::from_args(["tablex-gpui", "--ui-scenario", "nope", "--ui-fixture", "sample"]).unwrap_err();
+        let listed = error.split("expected ").nth(1).unwrap().replace(", or ", ", ");
+        let mut listed: Vec<&str> = listed.split(", ").collect();
+        let mut all: Vec<&str> = ScenarioKind::ALL.iter().map(|kind| kind.name()).collect();
+        for kind in ScenarioKind::ALL {
+            assert_eq!(ScenarioKind::parse(kind.name()), Some(*kind));
+        }
+        listed.sort_unstable();
+        all.sort_unstable();
+        assert_eq!(all, listed);
     }
 
     #[test]

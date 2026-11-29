@@ -14,7 +14,7 @@ impl AppRoot {
                 .items_center()
                 .justify_center()
                 .text_color(theme::text_muted())
-                .child("Select a document to inspect")
+                .child(t!("mongo_view.select_doc"))
                 .into_any_element();
         };
         div()
@@ -86,7 +86,7 @@ impl AppRoot {
                     .border_color(theme::border())
                     .text_size(px(11.0))
                     .text_color(theme::text_muted())
-                    .child("New fields are added at the end; the order of top-level fields is not changed."),
+                    .child(t!("mongo_view.fields_note")),
             )
             .into_any_element()
     }
@@ -104,7 +104,7 @@ impl AppRoot {
                 .items_center()
                 .justify_center()
                 .text_color(theme::text_muted())
-                .child("Select a document to inspect")
+                .child(t!("mongo_view.select_doc"))
                 .into_any_element();
         };
         let rows = crate::mongo_result::flatten_tree(&snapshot.document, expanded_paths);
@@ -116,24 +116,10 @@ impl AppRoot {
         // right-click below the last row opens no menu.
         let context_hit = std::rc::Rc::new(std::cell::Cell::new(false));
         let row_hit = context_hit.clone();
-        // The list measures one item for its scrollable width: the one with the most text.
-        let widest = rows
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, row)| row.depth * 3 + row.key.len() + row.value.len())
-            .map(|(index, _)| index);
-        let scroll = self.view(tab_id).mongo_detail_scroll.clone();
         let list = uniform_list(
             "mongo-tree-lines",
             rows.len(),
             cx.processor(move |this, range: Range<usize>, _window, cx| {
-                // A row spans the visible width, and the scrolled-in content to its
-                // right (the list lays items out at viewport + scroll distance), so a
-                // click anywhere on it, and its highlight, reach the edge.
-                let row_width = {
-                    let state = scroll.0.borrow();
-                    state.base_handle.bounds().size.width + state.base_handle.offset().x.abs()
-                };
                 range
                     .map(|index| {
                         let row = rows[index].clone();
@@ -150,7 +136,10 @@ impl AppRoot {
                         let mut element = div()
                             .id(gpui::ElementId::Name(path.clone().into()))
                             .h(px(24.0))
-                            .min_w(row_width)
+                            // A row spans the list's width, so a click anywhere on it, and its
+                            // highlight, reach the edge; a long value ends in an ellipsis there.
+                            .w_full()
+                            .overflow_hidden()
                             .flex_none()
                             .cursor_text()
                             .whitespace_nowrap()
@@ -217,6 +206,8 @@ impl AppRoot {
                                 };
                                 div()
                                     .debug_selector(|| format!("mongo-tree-value-{index}"))
+                                    .min_w_0()
+                                    .truncate()
                                     .text_color(mongo_tree_value_color(&row.type_name, row.container))
                                     .child(super::tree_text::TreeRowText::new(
                                         "mongo-tree-text",
@@ -231,8 +222,6 @@ impl AppRoot {
                     .collect()
             }),
         )
-        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-        .with_width_from_item(widest)
         .flex_1()
         .h_full()
         .min_h_0()
@@ -364,7 +353,7 @@ impl AppRoot {
                             item = item.bg(theme::surface());
                         }
                         if is_deleted {
-                            item = item.child("Deleted");
+                            item = item.child(t!("mongo_view.deleted"));
                         }
                         item.on_click(cx.listener(move |this, _, _, cx| {
                             if !this.refuse_while_editing_mongo_document(tab_id, cx) {
@@ -399,7 +388,7 @@ impl AppRoot {
                     .items_center()
                     .text_size(px(11.0))
                     .text_color(theme::text_muted())
-                    .child(format!("{} documents", grid.row_count())),
+                    .child(t!("mongo_view.documents", count = grid.row_count(), s = crate::i18n::inflect(grid.row_count(), "", "s")).into_owned()),
             )
             .child(document_list);
         let can_edit = editability == super::document_edit::DocumentEditability::Editable;
@@ -415,7 +404,7 @@ impl AppRoot {
                 Some(id) => crate::mongo_result::ejson_scalar(id)
                     .map(|(display, _)| display)
                     .unwrap_or_else(|| serde_json::to_string(id).unwrap_or_default()),
-                None => "no _id in this page".to_string(),
+                None => t!("mongo_view.no_id").into_owned(),
             })
             .unwrap_or_default();
         let tree_keys = document_view == crate::mongo_result::MongoDocumentView::Tree && !editing;
@@ -433,7 +422,7 @@ impl AppRoot {
                 .flex_1()
                 .p(px(16.0))
                 .text_color(theme::text_muted())
-                .child("Loading document...")
+                .child(t!("mongo_view.loading"))
                 .into_any_element()
         } else if document_view == crate::mongo_result::MongoDocumentView::Json {
             self.render_mongo_json_panel(tab_id, snapshot.as_deref())
@@ -519,7 +508,7 @@ impl AppRoot {
                                                     .build(window, cx)
                                             })
                                         })
-                                        .child("Read only"),
+                                        .child(t!("mongo_view.read_only")),
                                 )
                             }),
                     )
@@ -533,7 +522,7 @@ impl AppRoot {
                                 .gap(px(6.0))
                                 .child(
                                     Button::new(("mongo-document-cancel", tab_id))
-                                        .label("Cancel")
+                                        .label(t!("mongo_view.cancel"))
                                         .compact()
                                         .ghost()
                                         .with_size(Size::XSmall)
@@ -544,7 +533,7 @@ impl AppRoot {
                                 )
                                 .child(
                                     Button::new(("mongo-document-save", tab_id))
-                                        .label("Save")
+                                        .label(t!("mongo_view.save"))
                                         .compact()
                                         .primary()
                                         .with_size(Size::XSmall)
@@ -559,11 +548,11 @@ impl AppRoot {
                         this.child(
                             Button::new(("mongo-document-edit", tab_id))
                                 .icon(Icon::empty().path("icons/pencil.svg").size(px(12.0)))
-                                .label("Edit")
+                                .label(t!("mongo_view.edit"))
                                 .compact()
                                 .ghost()
                                 .with_size(Size::XSmall)
-                                .tooltip("Edit document")
+                                .tooltip(t!("mongo_view.edit_tip"))
                                 .flex_shrink_0()
                                 .debug_selector(|| "mongo-document-edit".into())
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -582,8 +571,8 @@ impl AppRoot {
                                             .text_size(px(12.0))
                                             .text_color(theme::text_muted())
                                             .child(match document_json_mode {
-                                                crate::cell_value::EjsonMode::Shell => "Shell",
-                                                crate::cell_value::EjsonMode::Canonical => "Canonical",
+                                                crate::cell_value::EjsonMode::Shell => t!("mongo_view.shell"),
+                                                crate::cell_value::EjsonMode::Canonical => t!("mongo_view.canonical"),
                                             })
                                             .into_any_element()
                                     } else {
@@ -615,8 +604,8 @@ impl AppRoot {
                             .ghost()
                             .disabled(editing)
                             .tooltip(match document_view {
-                                crate::mongo_result::MongoDocumentView::Json => "Tree view",
-                                crate::mongo_result::MongoDocumentView::Tree => "JSON view",
+                                crate::mongo_result::MongoDocumentView::Json => t!("mongo_view.tree_view"),
+                                crate::mongo_result::MongoDocumentView::Tree => t!("mongo_view.json_view"),
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.toggle_mongo_document_view(tab_id, cx);

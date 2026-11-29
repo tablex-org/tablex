@@ -1,0 +1,452 @@
+_version: 2
+driver_manager:
+  badge_queued:
+    en: "Queued"
+    vi: "Đang chờ"
+  badge_disabled:
+    en: "Disabled"
+    vi: "Đã tắt"
+  badge_developer:
+    en: "Developer driver"
+    vi: "Driver nhà phát triển"
+  badge_installed:
+    en: "Installed ✓"
+    vi: "Đã cài ✓"
+  badge_update:
+    en: "Update"
+    vi: "Cập nhật"
+  step_checking_abi:
+    en: "Checking driver ABI"
+    vi: "Đang kiểm tra ABI của driver"
+  step_verifying_checksum:
+    en: "Verifying checksum"
+    vi: "Đang xác minh checksum"
+  step_failed:
+    en: "Failed"
+    vi: "Thất bại"
+  step_cancelling:
+    en: "Cancelling…"
+    vi: "Đang huỷ…"
+  filter_all:
+    en: "All"
+    vi: "Tất cả"
+  filter_installed:
+    en: "Installed"
+    vi: "Đã cài"
+  filter_updates:
+    en: "Updates"
+    vi: "Cập nhật"
+  filter_analytics:
+    en: "Analytics"
+    vi: "Phân tích"
+  filter_other:
+    en: "Other"
+    vi: "Khác"
+  filter_tools:
+    en: "Tools"
+    vi: "Công cụ"
+  tools_chip_one_update:
+    en: "%{label} %{total} · 1 update"
+    vi: "%{label} %{total} · 1 bản cập nhật"
+  tools_chip_updates:
+    en: "%{label} %{total} · %{updates} updates"
+    vi: "%{label} %{total} · %{updates} bản cập nhật"
+  search_placeholder:
+    en: "Search drivers, schemes, capabilities…"
+    vi: "Tìm driver, scheme, tính năng…"
+  check_updates:
+    en: "Check for updates"
+    vi: "Kiểm tra cập nhật"
+  menu_import:
+    en: "Import local driver…"
+    vi: "Nhập driver cục bộ…"
+  menu_developer:
+    en: "Developer mode"
+    vi: "Chế độ nhà phát triển"
+  loading:
+    en: "Loading drivers…"
+    vi: "Đang tải danh sách driver…"
+  none_available:
+    en: "No drivers available"
+    vi: "Không có driver nào"
+  none_match:
+    en: "No drivers match"
+    vi: "Không có driver nào khớp"
+  tools_loading:
+    en: "Loading tools…"
+    vi: "Đang tải danh sách công cụ…"
+  tools_none:
+    en: "No tools available"
+    vi: "Không có công cụ nào"
+  tools_none_match:
+    en: "No tools match"
+    vi: "Không có công cụ nào khớp"
+  developer_off_hint:
+    en: "Turn it off in the ⋯ menu."
+    vi: "Tắt ở menu ⋯."
+  developer_env_hint:
+    en: "It is on because TABLEX_DRIVER_DEV=1 is set."
+    vi: "Đang bật vì đã đặt TABLEX_DRIVER_DEV=1."
+  developer_banner:
+    en: "Unsigned local manifests and ad-hoc signed drivers are accepted. %{how}"
+    vi: "Chấp nhận manifest cục bộ chưa ký và driver ký ad-hoc. %{how}"
+  cancel_all:
+    en: "Cancel all"
+    vi: "Huỷ tất cả"
+  update_all:
+    en: "Update all"
+    vi: "Cập nhật tất cả"
+  updating_drivers:
+    en: "Updating drivers %{finished}/%{total}"
+    vi: "Đang cập nhật driver %{finished}/%{total}"
+  updates_available_one:
+    en: "1 update available · %{names}"
+    vi: "Có 1 bản cập nhật · %{names}"
+  updates_available_other:
+    en: "%{count} updates available · %{names}"
+    vi: "Có %{count} bản cập nhật · %{names}"
+  older_version:
+    en: "an older version"
+    vi: "phiên bản cũ hơn"
+  row_stale:
+    en: "%{id} · %{count} still on %{version}"
+    vi: "%{id} · %{count} phiên vẫn dùng %{version}"
+  row_sessions_one:
+    en: "%{id} · 1 session open"
+    vi: "%{id} · 1 phiên đang mở"
+  row_sessions_other:
+    en: "%{id} · %{count} sessions open"
+    vi: "%{id} · %{count} phiên đang mở"
+  action_install:
+    en: "Install"
+    vi: "Cài đặt"
+  action_update:
+    en: "Update"
+    vi: "Cập nhật"
+  action_retry:
+    en: "Retry"
+    vi: "Thử lại"
+  action_enable:
+    en: "Enable"
+    vi: "Bật"
+  action_reconnect:
+    en: "Reconnect"
+    vi: "Kết nối lại"
+  action_uninstall:
+    en: "Uninstall"
+    vi: "Gỡ cài đặt"
+  action_remove:
+    en: "Remove"
+    vi: "Gỡ"
+  action_install_driver_first:
+    en: "Install driver first"
+    vi: "Cài driver trước"
+  action_update_driver_first:
+    en: "Update driver first"
+    vi: "Cập nhật driver trước"
+  menu_disable:
+    en: "Disable"
+    vi: "Tắt"
+  menu_reinstall:
+    en: "Reinstall"
+    vi: "Cài đặt lại"
+  menu_rollback:
+    en: "Roll back to previous version"
+    vi: "Quay về phiên bản trước"
+  menu_show_in_finder:
+    en: "Show in Finder"
+    vi: "Hiện trong Finder"
+  menu_copy_details:
+    en: "Copy details"
+    vi: "Sao chép chi tiết"
+  detail_active:
+    en: "%{version} active"
+    vi: "%{version} đang dùng"
+  detail_active_stale_one:
+    en: "%{version} active for new connections · 1 session still on %{old}"
+    vi: "%{version} đang dùng cho kết nối mới · 1 phiên vẫn dùng %{old}"
+  detail_active_stale_other:
+    en: "%{version} active for new connections · %{count} sessions still on %{old}"
+    vi: "%{version} đang dùng cho kết nối mới · %{count} phiên vẫn dùng %{old}"
+  not_installed:
+    en: "Not installed"
+    vi: "Chưa cài"
+  reconnect_them:
+    en: "Reconnect them"
+    vi: "Kết nối lại các phiên"
+  detail_size:
+    en: "Size"
+    vi: "Kích thước"
+  detail_category:
+    en: "Category"
+    vi: "Phân loại"
+  detail_capabilities:
+    en: "Capabilities"
+    vi: "Tính năng"
+  detail_signed_by:
+    en: "Signed by"
+    vi: "Ký bởi"
+  detail_license:
+    en: "License"
+    vi: "Giấy phép"
+  detail_source:
+    en: "Source"
+    vi: "Nguồn"
+  detail_installed:
+    en: "Installed"
+    vi: "Đã cài"
+  detail_path:
+    en: "Path"
+    vi: "Đường dẫn"
+  detail_previous:
+    en: "Previous"
+    vi: "Bản trước"
+  signed_none_developer:
+    en: "none (developer build)"
+    vi: "không có (bản dựng nhà phát triển)"
+  signed_none_catalog:
+    en: "none (signed catalog)"
+    vi: "không có (danh sách đã ký)"
+  release_notes:
+    en: "Release notes ↗"
+    vi: "Ghi chú phát hành ↗"
+  footer_sizes:
+    en: "Installed: %{installed} · Download cache: %{cache}"
+    vi: "Đã cài: %{installed} · Bộ nhớ đệm tải về: %{cache}"
+  clear_cache:
+    en: "Clear download cache (%{size})"
+    vi: "Xoá bộ nhớ đệm tải về (%{size})"
+  clear_cache_busy:
+    en: "Not while a download or another operation is running"
+    vi: "Không dùng được khi đang tải hoặc đang chạy thao tác khác"
+  tool_installed:
+    en: "Installed %{version}"
+    vi: "Đã cài %{version}"
+  tool_available:
+    en: "Available %{version}"
+    vi: "Có bản %{version}"
+  origin_license:
+    en: "Licence %{license}"
+    vi: "Giấy phép %{license}"
+  origin_source:
+    en: "Source %{source}"
+    vi: "Nguồn %{source}"
+  origin_both:
+    en: "Licence %{license} · Source %{source}"
+    vi: "Giấy phép %{license} · Nguồn %{source}"
+  path_label:
+    en: "Path"
+    vi: "Đường dẫn"
+  path_tooltip:
+    en: "%{path}\nClick to copy"
+    vi: "%{path}\nBấm để sao chép"
+  path_copied:
+    en: "Path copied"
+    vi: "Đã sao chép đường dẫn"
+  copy_config:
+    en: "Copy client configuration"
+    vi: "Sao chép cấu hình cho ứng dụng MCP"
+  copy_command:
+    en: "Copy Claude Code command"
+    vi: "Sao chép lệnh Claude Code"
+  allow_keychain:
+    en: "Allow Keychain access"
+    vi: "Cho phép truy cập Keychain"
+  config_copied:
+    en: "Client configuration copied"
+    vi: "Đã sao chép cấu hình cho ứng dụng MCP"
+  command_copied:
+    en: "Claude Code command copied"
+    vi: "Đã sao chép lệnh Claude Code"
+  addon_of_driver:
+    en: "Add-on of the MongoDB driver"
+    vi: "Tiện ích của driver MongoDB"
+  needs_short:
+    en: "Needs %{driver} ≥ %{min}"
+    vi: "Cần %{driver} ≥ %{min}"
+  needs_met:
+    en: "Needs %{driver} driver ≥ %{min}"
+    vi: "Cần driver %{driver} ≥ %{min}"
+  needs_missing:
+    en: "Needs %{driver} driver ≥ %{min} (not installed)"
+    vi: "Cần driver %{driver} ≥ %{min} (chưa cài)"
+  needs_too_old:
+    en: "Needs %{driver} driver ≥ %{min} (%{installed} installed)"
+    vi: "Cần driver %{driver} ≥ %{min} (đã cài %{installed})"
+  mcp_capability_note:
+    en: "It reads according to each connection's assistant access (the names of your connections are listed to the client even where access is off), and changes data only when the connection has \"Read and write\" access (Settings → AI, or the connection's own setting) and is not of a production type; each change is put to you first."
+    vi: "Máy chủ đọc dữ liệu theo quyền truy cập của trợ lý trên từng kết nối (tên các kết nối vẫn được liệt kê cho ứng dụng dù quyền truy cập đang tắt), và chỉ thay đổi dữ liệu khi kết nối có quyền \"Đọc và ghi\" (Cài đặt → AI, hoặc cài đặt riêng của kết nối) và không thuộc loại production; mỗi thay đổi đều được hỏi bạn trước."
+  keychain_note:
+    en: "tablex moves passwords saved by earlier versions into its own store, then lets the MCP server read it. macOS asks once per password; choose Always Allow. Runs by itself after an install or update."
+    vi: "tablex chuyển các mật khẩu do phiên bản cũ lưu vào kho riêng của mình, rồi cho máy chủ MCP đọc kho đó. macOS hỏi một lần cho mỗi mật khẩu; hãy chọn Always Allow. Tự chạy sau khi cài đặt hoặc cập nhật."
+  mcp_description:
+    en: "Lets MCP clients (Claude Code, Claude Desktop, Cursor) use your saved connections."
+    vi: "Cho phép các ứng dụng MCP (Claude Code, Claude Desktop, Cursor) dùng các kết nối đã lưu của bạn."
+  formatter_description:
+    en: "Formats SQL with sqruff, in a separate process."
+    vi: "Định dạng SQL bằng sqruff, trong một tiến trình riêng."
+  formatter_note:
+    en: "Choose it in Settings › Editor › Format SQL. It runs in its own process, changes only layout and the case of keywords, and every result is checked against your text before it replaces it. The built-in formatter stays the default."
+    vi: "Chọn nó trong Cài đặt › Trình soạn thảo › Định dạng SQL. Nó chạy trong tiến trình riêng, chỉ đổi bố cục và kiểu chữ hoa/thường của từ khoá, và mọi kết quả đều được đối chiếu với văn bản của bạn trước khi thay thế. Trình định dạng tích hợp sẵn vẫn là mặc định."
+  path_not_utf8:
+    en: "The install path is not valid UTF-8, so it cannot be written into a configuration"
+    vi: "Đường dẫn cài đặt không phải UTF-8 hợp lệ nên không thể ghi vào cấu hình"
+  path_unsafe:
+    en: "The install path contains %{char}, which the command line would interpret. Use \"Copy client configuration\" instead"
+    vi: "Đường dẫn cài đặt chứa %{char}, ký tự mà dòng lệnh sẽ diễn giải. Hãy dùng \"Sao chép cấu hình cho ứng dụng MCP\""
+  path_unc:
+    en: "The install path is a network path, which some shells rewrite. Use \"Copy client configuration\" instead"
+    vi: "Đường dẫn cài đặt là đường dẫn mạng, một số shell sẽ viết lại. Hãy dùng \"Sao chép cấu hình cho ứng dụng MCP\""
+  keychain_moved_one:
+    en: "Moved 1 saved password into tablex's store"
+    vi: "Đã chuyển 1 mật khẩu đã lưu vào kho của tablex"
+  keychain_moved_other:
+    en: "Moved %{count} saved passwords into tablex's store"
+    vi: "Đã chuyển %{count} mật khẩu đã lưu vào kho của tablex"
+  keychain_stopped:
+    en: "; stopped because access was refused (run it again to continue)"
+    vi: "; đã dừng vì quyền truy cập bị từ chối (chạy lại để tiếp tục)"
+  keychain_failed:
+    en: "; %{count} could not be moved"
+    vi: "; không chuyển được %{count} mật khẩu"
+  keychain_move_error:
+    en: "Saved passwords could not be moved: %{error}"
+    vi: "Không chuyển được các mật khẩu đã lưu: %{error}"
+  keychain_cannot_run:
+    en: "Could not run the MCP server: %{error}"
+    vi: "Không chạy được máy chủ MCP: %{error}"
+  keychain_exit_code:
+    en: "The MCP server exited with code %{code}"
+    vi: "Máy chủ MCP đã thoát với mã %{code}"
+  keychain_done:
+    en: "Done"
+    vi: "Xong"
+  no_data_dir:
+    en: "tablex has no data directory on this system, so tools cannot be installed"
+    vi: "tablex không có thư mục dữ liệu trên hệ thống này nên không cài được công cụ"
+  status_uninstalling:
+    en: "Uninstalling %{id}..."
+    vi: "Đang gỡ cài đặt %{id}..."
+  status_disabling:
+    en: "Disabling %{id}..."
+    vi: "Đang tắt %{id}..."
+  status_enabling:
+    en: "Enabling %{id}..."
+    vi: "Đang bật %{id}..."
+  status_rolling_back:
+    en: "Rolling back %{id}..."
+    vi: "Đang quay về phiên bản trước của %{id}..."
+  status_clearing_cache:
+    en: "Clearing the download cache..."
+    vi: "Đang xoá bộ nhớ đệm tải về..."
+  status_importing:
+    en: "Importing %{path}..."
+    vi: "Đang nhập %{path}..."
+  cache_clear_failed:
+    en: "Could not clear the download cache: %{error}"
+    vi: "Không xoá được bộ nhớ đệm tải về: %{error}"
+  import_cancelled:
+    en: "Import cancelled"
+    vi: "Đã huỷ nhập"
+  import_failed:
+    en: "Import failed (%{code}): %{message}"
+    vi: "Nhập thất bại (%{code}): %{message}"
+  import_prompt:
+    en: "Import driver"
+    vi: "Nhập driver"
+  import_needs_developer_mode:
+    en: "Importing a local driver needs Developer mode: no signer is pinned for this system, so a local file cannot be verified. Turn on Developer mode (⋯ menu) to import unsigned drivers."
+    vi: "Nhập driver cục bộ cần bật chế độ nhà phát triển: hệ thống này chưa ghim người ký nào nên không xác minh được tệp cục bộ. Bật chế độ nhà phát triển (menu ⋯) để nhập driver chưa ký."
+  import_replaces_official:
+    en: "This file is the driver '%{id}', which is installed from the catalog, and importing it would replace that driver. Uninstall '%{id}' first if you mean to use your own build."
+    vi: "Tệp này là driver '%{id}', đang được cài từ danh mục, và nhập sẽ thay thế driver đó. Hãy gỡ '%{id}' trước nếu bạn muốn dùng bản tự build."
+  import_confirm_title:
+    en: "Import and run this driver?"
+    vi: "Nhập và chạy driver này?"
+  import_confirm_body:
+    en: "This file will be loaded into tablex and run with full access to your files and connections. Nothing verifies it. Only import a driver you built or trust."
+    vi: "Tệp này sẽ được nạp vào tablex và chạy với toàn quyền truy cập tệp và kết nối của bạn. Không có gì xác minh nó. Chỉ nhập driver do bạn tự build hoặc tin cậy."
+  import_confirm_ok:
+    en: "Import and run"
+    vi: "Nhập và chạy"
+  catalog_source_url:
+    en: "Catalog: %{source} (not the official catalog)"
+    vi: "Danh mục: %{source} (không phải danh mục chính thức)"
+  catalog_source_file:
+    en: "Catalog: local file %{source} (not the official catalog)"
+    vi: "Danh mục: tệp cục bộ %{source} (không phải danh mục chính thức)"
+  catalog_unreachable:
+    en: "Could not reach %{url}: %{error}"
+    vi: "Không kết nối được tới %{url}: %{error}"
+  in_use:
+    en: "Driver '%{id}' is still in use (%{sessions} sessions, %{others} open results or operations); close them and try again"
+    vi: "Driver '%{id}' vẫn đang được dùng (%{sessions} phiên, %{others} kết quả hoặc thao tác đang mở); hãy đóng chúng rồi thử lại"
+  updates_notice_one:
+    en: "1 update is available in Driver Manager"
+    vi: "Có 1 bản cập nhật trong Quản lý driver"
+  updates_notice_other:
+    en: "%{count} updates are available in Driver Manager"
+    vi: "Có %{count} bản cập nhật trong Quản lý driver"
+  removal_sessions_removed:
+    en: "These connections use the %{name} driver and will be disconnected before it is removed:"
+    vi: "Các kết nối này dùng driver %{name} và sẽ bị ngắt trước khi driver được gỡ:"
+  removal_sessions_disabled:
+    en: "These connections use the %{name} driver and will be disconnected before it is disabled:"
+    vi: "Các kết nối này dùng driver %{name} và sẽ bị ngắt trước khi driver được tắt:"
+  connecting_suffix:
+    en: "(connecting)"
+    vi: "(đang kết nối)"
+  removal_needs_driver:
+    en: "%{names} needs the %{name} driver and will stop working without it."
+    vi: "%{names} cần driver %{name} và sẽ ngừng hoạt động nếu thiếu nó."
+  uninstall_and_remove:
+    en: "Uninstall and remove %{names}"
+    vi: "Gỡ cài đặt và gỡ %{names}"
+  disable_and_remove:
+    en: "Disable and remove %{names}"
+    vi: "Tắt và gỡ %{names}"
+  title_uninstall:
+    en: "Uninstall %{name}?"
+    vi: "Gỡ cài đặt %{name}?"
+  title_disable:
+    en: "Disable %{name}?"
+    vi: "Tắt %{name}?"
+  disconnect_and_uninstall:
+    en: "Disconnect and uninstall"
+    vi: "Ngắt kết nối và gỡ cài đặt"
+  disconnect_and_disable:
+    en: "Disconnect and disable"
+    vi: "Ngắt kết nối và tắt"
+  rollback_needs_newer:
+    en: "%{names} needs a newer %{name} driver than %{version} and will stop working after the rollback."
+    vi: "%{names} cần driver %{name} mới hơn %{version} và sẽ ngừng hoạt động sau khi quay về."
+  previous_version:
+    en: "the previous version"
+    vi: "phiên bản trước"
+  title_rollback:
+    en: "Roll back %{name}?"
+    vi: "Quay về phiên bản trước của %{name}?"
+  rollback:
+    en: "Roll back"
+    vi: "Quay về"
+  rollback_and_remove:
+    en: "Roll back and remove %{names}"
+    vi: "Quay về và gỡ %{names}"
+  developer_dialog_title:
+    en: "Turn on Developer mode?"
+    vi: "Bật chế độ nhà phát triển?"
+  developer_dialog_intro:
+    en: "Developer mode turns off the checks that keep untrusted code out of tablex:"
+    vi: "Chế độ nhà phát triển tắt các bước kiểm tra giữ mã không tin cậy ra khỏi tablex:"
+  developer_dialog_manifests:
+    en: "• driver manifests from local files are accepted without a signature"
+    vi: "• manifest driver từ tệp cục bộ được chấp nhận mà không cần chữ ký"
+  developer_dialog_drivers:
+    en: "• drivers from local files and ad-hoc signed drivers can be installed"
+    vi: "• có thể cài driver từ tệp cục bộ và driver ký ad-hoc"
+  developer_dialog_warning:
+    en: "A driver runs inside tablex with full access to your files and connections. Only turn this on if you build drivers yourself."
+    vi: "Driver chạy bên trong tablex với toàn quyền truy cập tệp và kết nối của bạn. Chỉ bật khi bạn tự xây dựng driver."
+  developer_dialog_ok:
+    en: "Turn on Developer mode"
+    vi: "Bật chế độ nhà phát triển"

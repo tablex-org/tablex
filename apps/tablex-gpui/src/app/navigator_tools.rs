@@ -50,7 +50,7 @@ impl AppRoot {
         let count = ids.len();
         let tabs = self.tabs_of_connections(&ids);
         let later = ids.clone();
-        let asked = self.guard_transactions(tabs, "Disconnecting ends their sessions.", window, cx, move |this, _, cx| {
+        let asked = self.guard_transactions(tabs, t!("editor.consequence_disconnect"), window, cx, move |this, _, cx| {
             for id in &later {
                 this.disconnect_connection(id, cx);
             }
@@ -80,7 +80,7 @@ impl AppRoot {
         }
         let tabs = self.tabs_of_connections(&[connection.to_owned()]);
         let id = connection.to_owned();
-        let asked = self.guard_transactions(tabs, "Reconnecting ends their sessions.", window, cx, move |this, _, cx| {
+        let asked = self.guard_transactions(tabs, t!("editor.consequence_reconnect"), window, cx, move |this, _, cx| {
             this.reconnect_connection(&id, cx)
         });
         if !asked {

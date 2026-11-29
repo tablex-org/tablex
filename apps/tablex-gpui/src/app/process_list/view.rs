@@ -9,6 +9,7 @@
 //! and (on a Production connection or one that confirms executions) wants the connection's explicit confirmation. A read-only
 //! connection cannot act at all; the gate is read again when the dialog's button is pressed.
 
+use super::pl;
 use std::sync::Arc;
 
 use gpui::{ClipboardItem, Entity, SharedString, Subscription, Task, WeakEntity};
@@ -27,11 +28,16 @@ use crate::sql_account::catalog::ReadError;
 /// The auto refresh choices: label and seconds.
 const INTERVALS: [(&str, Option<u64>); 4] = [("Off", None), ("2 s", Some(2)), ("5 s", Some(5)), ("10 s", Some(10))];
 
+/// The text of an auto-refresh choice in the interface language.
+fn interval_text(label: &str) -> std::borrow::Cow<'static, str> {
+    if label == "Off" { t!("process_list.interval_off") } else { label.to_owned().into() }
+}
+
 /// An action waiting for the user's answer in the dialog.
 #[derive(Clone)]
 struct Pending {
-    label: &'static str,
-    question: &'static str,
+    label: String,
+    question: String,
     statement: String,
     summary: String,
     query: SharedString,
@@ -60,7 +66,7 @@ impl TableDelegate for ProcessDelegate {
 
     fn column(&self, ix: usize, _: &gpui::App) -> Column {
         let column = &self.engine.columns[ix];
-        let built = Column::new(column.title, column.title).width(px(column.width)).movable(false);
+        let built = Column::new(column.title, pl(column.title).into_owned()).width(px(column.width)).movable(false);
         if column.right {
             built.text_right()
         } else {
@@ -137,10 +143,10 @@ pub(in crate::app) struct ProcessListView {
 
 impl ProcessListView {
     pub(super) fn new(root: WeakEntity<AppRoot>, tab_id: u64, connection: String, engine: &'static ProcessEngine, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let delegate = ProcessDelegate { engine, rows: Arc::new(Vec::new()), shown: Vec::new(), empty: "Reading the sessions\u{2026}".into() };
+        let delegate = ProcessDelegate { engine, rows: Arc::new(Vec::new()), shown: Vec::new(), empty: t!("process_list.reading_the_sessions").into() };
         let table = cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true).col_movable(false).sortable(false).row_header(false));
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by user, database or query"));
-        let labels: Vec<SharedString> = INTERVALS.iter().map(|(label, _)| SharedString::from(*label)).collect();
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(t!("process_list.filter_by_user_database_or_query")));
+        let labels: Vec<SharedString> = INTERVALS.iter().map(|(label, _)| SharedString::from(interval_text(label).into_owned())).collect();
         let interval_select = cx.new(|cx| SelectState::new(labels, Some(IndexPath::default().row(0)), window, cx));
         let subscriptions = vec![
             cx.subscribe(&filter, |this: &mut Self, _, event: &InputEvent, cx| {
@@ -156,7 +162,7 @@ impl ProcessListView {
             }),
             cx.subscribe(&interval_select, |this: &mut Self, _, event: &SelectEvent<Vec<SharedString>>, cx| {
                 if let SelectEvent::Confirm(Some(label)) = event {
-                    let seconds = INTERVALS.iter().find(|(text, _)| *text == label.as_ref()).and_then(|(_, seconds)| *seconds);
+                    let seconds = INTERVALS.iter().find(|(text, _)| interval_text(text) == label.as_ref()).and_then(|(_, seconds)| *seconds);
                     this.set_interval(seconds, cx);
                 }
             }),
@@ -192,7 +198,7 @@ impl ProcessListView {
 
     /// Where the tab's session comes from, asked of the app (not while the app is being updated: `start` is handed it instead).
     fn source(&self, cx: &gpui::App) -> Result<SessionSource, String> {
-        self.root.read_with(cx, |root, _| root.process_list_source(&self.connection)).unwrap_or_else(|_| Err("The window is closing.".to_owned()))
+        self.root.read_with(cx, |root, _| root.process_list_source(&self.connection)).unwrap_or_else(|_| Err(t!("process_list.the_window_is_closing").into_owned()))
     }
 
     // ---- reading ---------------------------------------------------------------------------------------------
@@ -268,10 +274,10 @@ impl ProcessListView {
             self.selected = None;
         }
         let empty = match (self.loaded, self.error.is_some(), self.rows.is_empty()) {
-            (false, ..) => "Reading the sessions\u{2026}",
-            (true, true, true) => "The sessions could not be read.",
-            (true, _, true) => "No sessions.",
-            _ => "No session matches. Idle sessions are hidden, and the filter applies.",
+            (false, ..) => t!("process_list.reading_the_sessions"),
+            (true, true, true) => t!("process_list.the_sessions_could_not_be_read"),
+            (true, _, true) => t!("process_list.no_sessions"),
+            _ => t!("process_list.no_session_matches_idle_sessions_are"),
         };
         let rows = Arc::clone(&self.rows);
         self.table.update(cx, |table, cx| {
@@ -374,7 +380,7 @@ impl ProcessListView {
     /// Why `kind` cannot be asked for on the selected row; `None`: it can.
     fn refusal(&self, kind: ActionKind, read_only: &Option<String>) -> Option<String> {
         let Some(action) = self.engine.action(kind) else {
-            return Some(format!("{} has no way to {}.", self.engine.label, if kind == ActionKind::Kill { "end a session" } else { "cancel a query" }));
+            return Some(t!("process_list.has_no_way_to", p1 = self.engine.label, p2 = if kind == ActionKind::Kill { t!("process_list.end_a_session") } else { t!("process_list.cancel_a_query") }).into_owned());
         };
         if self.disconnected {
             return Some(CLOSED.to_owned());
@@ -383,13 +389,13 @@ impl ProcessListView {
             return Some(message.clone());
         }
         let Some(row) = self.selected_row() else {
-            return Some(format!("Select a session to use {}.", action.label));
+            return Some(t!("process_list.select_a_session_to_use", p1 = pl(action.label)).into_owned());
         };
         if row.own {
-            return Some("This is the session this list is read through.".to_owned());
+            return Some(t!("process_list.this_is_the_session_this_list_is_read").into_owned());
         }
         if self.acting {
-            return Some("An action is running.".to_owned());
+            return Some(t!("process_list.an_action_is_running").into_owned());
         }
         None
     }
@@ -405,8 +411,8 @@ impl ProcessListView {
         let (Some(action), Some(row)) = (self.engine.action(kind), self.selected_row()) else { return };
         let Some(statement) = action.statement(&row.target) else { return };
         self.pending = Some(Pending {
-            label: action.label,
-            question: action.question,
+            label: pl(action.label).into_owned(),
+            question: pl(action.question).into_owned(),
             statement,
             summary: row.summary.clone(),
             query: row.query.clone(),
@@ -425,11 +431,11 @@ impl ProcessListView {
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(div().debug_selector(|| "process-confirm-summary".into()).text_size(px(12.5)).child(format!("{} on {}", pending.summary, pending.subject)))
+                .child(div().debug_selector(|| "process-confirm-summary".into()).text_size(px(12.5)).child(t!("process_list.on", p1 = pending.summary, p2 = pending.subject).into_owned()))
                 .children((!pending.query.is_empty()).then(|| {
                     div().debug_selector(|| "process-confirm-query".into()).max_h(px(60.0)).overflow_hidden().text_size(px(11.5)).text_color(theme::text_muted()).child(pending.query.clone())
                 }))
-                .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child("This statement will be sent:"))
+                .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(t!("process_list.this_statement_will_be_sent")))
                 .child(
                     div()
                         .debug_selector(|| "process-confirm-sql".into())
@@ -446,7 +452,7 @@ impl ProcessListView {
                     div().debug_selector(|| "process-confirm-ack".into()).child(
                         Checkbox::new("process-confirm-ack-box")
                             .checked(pending.acked)
-                            .label(format!("Run it on {}", pending.subject))
+                            .label(t!("process_list.run_it_on", p1 = pending.subject).into_owned())
                             .on_click(move |checked: &bool, _, cx| {
                                 let checked = *checked;
                                 ack_view.update(cx, |this, cx| {
@@ -469,7 +475,7 @@ impl ProcessListView {
                     DialogFooter::new()
                         .child(
                             Button::new("process-confirm-copy")
-                                .label("Copy SQL")
+                                .label(t!("process_list.copy_sql"))
                                 .compact()
                                 .ghost()
                                 .debug_selector(|| "process-confirm-copy".into())
@@ -480,7 +486,7 @@ impl ProcessListView {
                         )
                         .child(
                             Button::new("process-confirm-cancel")
-                                .label("Cancel")
+                                .label(t!("process_list.cancel"))
                                 .compact()
                                 .ghost()
                                 .debug_selector(|| "process-confirm-cancel".into())
@@ -514,9 +520,9 @@ impl ProcessListView {
         let gate = self.root.read_with(cx, |root, _| root.process_list_action_gate(&self.connection)).ok();
         let blocked = match gate {
             _ if self.disconnected => Some(CLOSED.to_owned()),
-            None => Some("The window is closing.".to_owned()),
+            None => Some(t!("process_list.the_window_is_closing").into_owned()),
             Some(gate) if gate.read_only.is_some() => gate.read_only,
-            Some(gate) if gate.needs_ack && !pending.acked => Some("Confirm the connection first.".to_owned()),
+            Some(gate) if gate.needs_ack && !pending.acked => Some(t!("process_list.confirm_the_connection_first").into_owned()),
             Some(_) => None,
         };
         if let Some(message) = blocked {
@@ -539,8 +545,8 @@ impl ProcessListView {
     fn acted(&mut self, what: String, result: Result<(), ReadError>, cx: &mut Context<Self>) {
         self.acting = false;
         self.notice = Some(match result {
-            Ok(()) => (format!("{what}: sent. The server stops it on its own time."), false),
-            Err(error) => (format!("{what} failed: {error}"), true),
+            Ok(()) => (t!("process_list.sent_the_server_stops_it_on_its_own", what = what).into_owned(), false),
+            Err(error) => (t!("process_list.failed", what = what, error = error).into_owned(), true),
         });
         if self.disconnected {
             release(&self.session);
@@ -557,7 +563,7 @@ impl ProcessListView {
             _ => Some(root.process_list_gate_cache(connection)),
         });
         if let Ok(Some(cache)) = cache {
-            self.subtitle = format!("{} \u{00B7} {}", cache.name().unwrap_or("the connection"), self.engine.label).into();
+            self.subtitle = format!("{} \u{00B7} {}", cache.name().unwrap_or(tstatic!("process_list.the_connection")), self.engine.label).into();
             self.gate = Some(cache);
         }
     }
@@ -621,7 +627,7 @@ impl Render for ProcessListView {
             let refusal = self.refusal(kind, &gate_read_only);
             Button::new((id, tab_id))
                 .debug_selector(move || id.to_owned())
-                .label(action.map_or(if kind == ActionKind::Kill { "Kill Session" } else { "Cancel Query" }, |action| action.label))
+                .label(action.map_or(if kind == ActionKind::Kill { t!("process_list.kill_session") } else { t!("process_list.cancel_query") }, |action| pl(action.label)))
                 .icon(Icon::empty().path(icon).size(px(12.0)))
                 .compact()
                 .disabled(refusal.is_some())
@@ -630,10 +636,10 @@ impl Render for ProcessListView {
         };
         let subtitle = self.subtitle.clone();
         let count = if self.loading && !self.loaded {
-            "Reading\u{2026}".to_owned()
+            t!("process_list.reading").into_owned()
         } else {
             let showing = self.table.read(cx).delegate().shown.len();
-            format!("{showing} of {}", self.rows.len())
+            t!("process_list.showing_of", p1 = showing, p2 = self.rows.len()).into_owned()
         };
         let cancel = button(ActionKind::Cancel, "process-list-cancel", "icons/circle-x.svg", cx);
         let kill = button(ActionKind::Kill, "process-list-kill", "icons/trash.svg", cx);
@@ -667,7 +673,7 @@ impl Render for ProcessListView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().debug_selector(|| "process-list-title".into()).truncate().text_size(px(13.0)).child("Process List"))
+                            .child(div().debug_selector(|| "process-list-title".into()).truncate().text_size(px(13.0)).child(t!("process_list.process_list")))
                             .child(div().debug_selector(|| "process-list-subtitle".into()).truncate().text_size(px(11.0)).text_color(theme::text_muted()).child(subtitle)),
                     )
                     .child(cancel)
@@ -687,15 +693,15 @@ impl Render for ProcessListView {
                         Button::new(("process-list-refresh", tab_id))
                             .debug_selector(|| "process-list-refresh".into())
                             .icon(Icon::empty().path("icons/refresh-cw.svg").size(px(12.0)))
-                            .tooltip("Refresh")
+                            .tooltip(t!("process_list.refresh"))
                             .compact()
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
-                    .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child("Auto refresh"))
+                    .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(t!("process_list.auto_refresh")))
                     .child(div().debug_selector(|| "process-list-interval".into()).w(px(90.0)).child(Select::new(&self.interval_select).small().w_full()))
                     .child(div().debug_selector(|| "process-list-hide-idle".into()).child(
-                        Checkbox::new(("process-list-hide-idle-box", tab_id)).label("Hide idle").checked(self.hide_idle).on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        Checkbox::new(("process-list-hide-idle-box", tab_id)).label(ts!("process_list.hide_idle")).checked(self.hide_idle).on_click(cx.listener(|this, checked: &bool, _, cx| {
                             this.hide_idle = *checked;
                             this.apply_view(cx);
                         })),

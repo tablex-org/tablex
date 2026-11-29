@@ -1408,12 +1408,35 @@ fn the_table_properties_edit_scenario_stages_a_rename_a_type_change_an_added_and
     let rows = pe_rows(&app, visual, tab_id, PropertiesTab::Indexes);
     assert_eq!(rows.last().map(|row| (row.name.as_str(), row.kind)), Some(("idx_orders_order_status", RowKind::New)), "{rows:?}");
     assert!(visual.debug_bounds(d3_sel(format!("properties-edit-row-{}", rows.len() - 1))).is_some(), "the pending index is drawn");
+    // In a small window nothing of the toolbar is clipped and the actions column stays on screen.
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    settle(visual);
+    settle(visual);
+    pe_assert_list_fits(visual, "properties-edit-add-index", format!("properties-edit-remove-{}", rows.len() - 1), "indexes");
     let (app, visual, tab_id) = pe_scenario(cx_foreign_keys, Some("foreign-keys"));
     settle(visual);
     assert_eq!(properties_snapshot(&app, visual).0, PropertiesTab::ForeignKeys);
     let rows = pe_rows(&app, visual, tab_id, PropertiesTab::ForeignKeys);
     assert_eq!(rows.last().map(|row| (row.name.as_str(), row.kind)), Some(("fk_orders_region", RowKind::New)), "{rows:?}");
     assert!(visual.debug_bounds(d3_sel(format!("properties-edit-row-{}", rows.len() - 1))).is_some(), "the pending foreign key is drawn");
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    settle(visual);
+    settle(visual);
+    pe_assert_list_fits(visual, "properties-edit-add-foreign-key", format!("properties-edit-remove-{}", rows.len() - 1), "foreign keys");
+}
+
+/// The add button of the toolbar and the Remove button of the last row are whole inside the content of the
+/// Indexes / Foreign keys sub-tab, whatever the window.
+fn pe_assert_list_fits(visual: &mut gpui::VisualTestContext, add: &'static str, action: String, what: &str) {
+    let content = visual.debug_bounds("properties-content").expect("the sub-tab");
+    let toolbar = visual.debug_bounds("properties-toolbar").expect("its toolbar");
+    for selector in [add, "properties-edit-toggle", "properties-edit-changes"] {
+        let bounds = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} in {what}"));
+        assert!(bounds.left() >= content.left() - gpui::px(0.5) && bounds.right() <= content.right() + gpui::px(0.5), "{selector} is not clipped in {what}: {bounds:?} in {content:?}");
+        assert!(bounds.bottom() <= toolbar.bottom() + gpui::px(0.5), "{selector} is inside the toolbar of {what}: {bounds:?} in {toolbar:?}");
+    }
+    let action = visual.debug_bounds(d3_sel(action.clone())).unwrap_or_else(|| panic!("{action} in {what}"));
+    assert!(action.right() <= content.right() + gpui::px(0.5), "the actions column is on screen in {what}: {action:?} in {content:?}");
 }
 
 // ---- indexes, foreign keys and the primary key marker (R3-3) -----------------------------------
@@ -2305,6 +2328,10 @@ fn a_long_warning_wraps_inside_the_review_dialog(cx: &mut TestAppContext) {
     let warning = visual.debug_bounds("changes-warning-0").expect("its warning");
     assert!(warning.right() <= item.right() + gpui::px(0.5), "the warning stays inside the dialog: {warning:?} in {item:?}");
     assert!(warning.size.height > gpui::px(20.0), "and wraps onto more than one line: {warning:?}");
+    // The acknowledgement is apart from the list, whose last card may be cut at its edge.
+    let list = visual.debug_bounds("changes-list").expect("the change list");
+    let understood = visual.debug_bounds("changes-understood").expect("the acknowledgement of the lost data");
+    assert!(understood.top() - list.bottom() >= gpui::px(12.0), "a gap between the list and the acknowledgement: {list:?} {understood:?}");
     diagram_click(visual, "changes-close");
 }
 
@@ -2955,4 +2982,32 @@ fn a_drawn_click_acts_on_its_own_column_in_a_filtered_list_and_while_another_row
     assert!(changes.iter().any(|change| matches!(change, Change::RenameColumn { from, to, .. } if from == "name" && to == "name2")), "{changes:?}");
     assert!(changes.iter().any(|change| matches!(change, Change::AlterColumn { to, .. } if to.name == "legacy" && !to.nullable)), "{changes:?}");
     assert!(pe_editing(&app, visual, tab_id).is_none());
+}
+
+#[gpui::test]
+fn the_last_card_of_a_long_change_list_scrolls_whole_into_the_list(cx: &mut TestAppContext) {
+    // A short window and wrapping cards: the list has its 360px limit, so the cards past it are scrolled to.
+    let changes = pe_wrapping_changes(3);
+    assert!(changes.len() < crate::app::structure_edit::VIRTUAL_FROM, "the plain path");
+    let last_ix = changes.len() - 1;
+    let (app, visual, tab_id) = pe_app(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    settle(visual);
+    pe_start(&app, visual, tab_id);
+    let edit = pe_edit(&app, visual, tab_id).unwrap();
+    edit.update(visual, |edit, cx| assert!(edit.push_all_for_test(changes, cx)));
+    settle(visual);
+    open_review(visual, "properties-edit-changes");
+
+    let last = d3_sel(format!("changes-item-{last_ix}"));
+    let list = visual.debug_bounds("changes-list").expect("the change list");
+    let dialog = visual.debug_bounds("dialog-0").expect("the dialog");
+    assert!(dialog.bottom() <= gpui::px(700.0 - 16.0 + 0.5), "the dialog is inside the window: {dialog:?}");
+    let before = visual.debug_bounds(last.clone()).expect("the last card is built");
+    assert!(before.bottom() > list.bottom(), "the last card is past the list's end: {before:?} in {list:?}");
+
+    co_wheel(visual, list.center(), -10_000.0);
+    let (list, last_card) = (visual.debug_bounds("changes-list").unwrap(), visual.debug_bounds(last).unwrap());
+    assert!(last_card.bottom() <= list.bottom() + gpui::px(0.5), "scrolled to the end the last card is whole: {last_card:?} in {list:?}");
+    diagram_click(visual, "changes-close");
 }

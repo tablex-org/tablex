@@ -94,6 +94,122 @@ fn an_inspect_row_failure_is_logged_not_swallowed_and_does_not_repeat_per_frame(
     assert!(entries[0].1 <= 2, "{entries:?}");
 }
 
+/// Eight rows of `_id` and `items` (`items` text starts with `items_prefix`) as the grid of find
+/// tab `tab`, on the page the driver holds.
+fn use_two_column_grid(
+    app: &gpui::Entity<AppRoot>,
+    visual: &mut gpui::VisualTestContext,
+    tab: u64,
+    items_prefix: &'static str,
+) {
+    app.update(visual, |this, cx| {
+        let schema = std::sync::Arc::new(arrow_schema::Schema::new(vec![
+            arrow_schema::Field::new("_id", arrow_schema::DataType::Utf8, false),
+            arrow_schema::Field::new("items", arrow_schema::DataType::Utf8, true),
+        ]));
+        let text = |prefix: &str| {
+            std::sync::Arc::new(arrow_array::StringArray::from(
+                (0..8).map(|row| format!("{prefix}{row}")).collect::<Vec<_>>(),
+            )) as arrow_array::ArrayRef
+        };
+        let batch = arrow_array::RecordBatch::try_new(schema, vec![text("id-"), text(items_prefix)]).expect("valid batch");
+        let runtime = this.workspace.runtime_mut(tab).unwrap();
+        runtime.grid = GridState::new(GridContentSource::Arrow(crate::grid_arrow::ArrowGridSource::new(vec![
+            std::sync::Arc::new(batch),
+        ])));
+        runtime.mongo.known_columns = vec!["_id".into(), "items".into()];
+        runtime.mongo.visible_columns = runtime.mongo.known_columns.iter().cloned().collect();
+        this.reset_active_view();
+        cx.notify();
+    });
+}
+
+/// The read of a row fails and its one retry fails too: nothing will land, so the panel must not
+/// wait for it (and keep the previous cell) when the user moves to another column of the row.
+#[gpui::test]
+fn the_value_panel_follows_the_cell_after_a_row_read_failed_twice(cx: &mut TestAppContext) {
+    let (app, visual, tab, _session) = find_tab_on_real_session(cx);
+    // The mock cannot inspect the pages of the object `inspect_fails`.
+    let page = app.update(visual, |this, cx| {
+        this.workspace.tab_mut(tab).unwrap().collection = "inspect_fails".into();
+        let page = this.workspace.runtime(tab).unwrap().driver_page_id;
+        this.run_tab_query(tab, cx);
+        page
+    });
+    wait_until(visual, "the re-run to finish", |visual| {
+        settle(visual);
+        app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().driver_page_id != page)
+    });
+    use_two_column_grid(&app, visual, tab, "x");
+    app.update(visual, |this, _| this.av().grid_ui.selection.borrow_mut().clear());
+    open_details_and_click_cell(&app, visual, tab, 0, 0);
+    // The read and its retry, both failing: the second report collapses into the first.
+    wait_until(visual, "the read and its retry to fail", |visual| {
+        settle(visual);
+        app.read_with(visual, |this, _| {
+            (0..this.error_log.log.len())
+                .filter_map(|index| this.error_log.log.get(index))
+                .any(|entry| entry.message.contains("mock inspect failure") && entry.repeat >= 2)
+        })
+    });
+    assert!(app.read_with(visual, |this, _| !this.mongo_row_loading(tab, 0)), "a failed read is not loading");
+    click_debug_button(visual, "grid-body-cell-0-1");
+    settle(visual);
+    let detail = panel_detail(&app, visual, tab);
+    assert_eq!(detail.position, CellPosition { row: 0, column: 1 }, "the panel follows the new cell");
+}
+
+/// Moving the selection down a Mongo find result with the Value panel open: the row's fields come
+/// from a background read, so for a moment the new cell is known only by the grid's text. No drawn
+/// frame may show that placeholder (plain text, no type, no JSON viewer) or jump the value box: the
+/// panel keeps the previous cell until the new one is complete, then swaps in one frame.
+#[gpui::test]
+fn the_value_panel_never_draws_a_placeholder_while_the_selection_moves_down(cx: &mut TestAppContext) {
+    let (app, visual, tab, _session) = find_tab_on_real_session(cx);
+    let page = app.update(visual, |this, cx| {
+        this.workspace.tab_mut(tab).unwrap().collection = "array_rows".into();
+        let page = this.workspace.runtime(tab).unwrap().driver_page_id;
+        this.run_tab_query(tab, cx);
+        page
+    });
+    wait_until(visual, "the re-run to finish", |visual| {
+        settle(visual);
+        app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().driver_page_id != page)
+    });
+    // Eight rows on the page the driver holds (the mock answers any row of it).
+    use_two_column_grid(&app, visual, tab, "[array ");
+    app.update(visual, |this, _| this.av().grid_ui.selection.borrow_mut().clear());
+    open_details_and_click_cell(&app, visual, tab, 0, 1);
+    let loaded = |visual: &mut gpui::VisualTestContext, row: usize| {
+        wait_until(visual, "the row's fields", |visual| {
+            settle(visual);
+            app.read_with(visual, |this, _| this.mongo_row_fields(tab, row).is_ok())
+        });
+        settle(visual);
+        let detail = panel_detail(&app, visual, tab);
+        assert_eq!(detail.position, CellPosition { row, column: 1 }, "the panel follows the selection");
+        assert_eq!(detail.type_name, "array");
+        assert!(detail.formatted_json.as_deref().is_some_and(|json| json.contains(&format!("\"n\": {row}"))));
+    };
+    loaded(visual, 0);
+    let value_box = visual.debug_bounds("cell-detail-value-box").expect("the value box");
+    super::results::detail_view::DETAIL_FRAMES.with(|frames| frames.borrow_mut().clear());
+
+    for row in 1..8 {
+        visual.simulate_keystrokes("down");
+        loaded(visual, row);
+        assert_eq!(visual.debug_bounds("cell-detail-value-box"), Some(value_box), "the value box did not move at row {row}");
+    }
+    let frames = super::results::detail_view::DETAIL_FRAMES.with(|frames| frames.borrow().clone());
+    assert!(!frames.is_empty());
+    for (position, type_name, json_viewer) in &frames {
+        assert!(
+            type_name == "array" && *json_viewer,
+            "a frame drew {position:?} as `{type_name}` (JSON viewer: {json_viewer}): the grid's placeholder, not the value"
+        );
+    }
+}
+
 /// A document of the shape of a logged request: nested documents, an array of
 /// documents, nulls, an empty document.
 fn log_document(n: i32) -> serde_json::Value {

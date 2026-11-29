@@ -134,6 +134,33 @@ pub struct ChatError {
     pub request_id: Option<String>,
 }
 
+/// Whether a provider's error text is only its error code ("Overloaded", "rate_limit_error", "api_error"): such
+/// a word says nothing the sentence for the error kind does not.
+fn is_error_code(text: &str) -> bool {
+    let word: String = text
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    matches!(
+        word.as_str(),
+        "overloaded"
+            | "overloadederror"
+            | "ratelimiterror"
+            | "ratelimitexceeded"
+            | "apierror"
+            | "servererror"
+            | "internalservererror"
+            | "invalidrequesterror"
+            | "authenticationerror"
+            | "permissionerror"
+            | "notfounderror"
+            | "requesttoolarge"
+            | "serviceunavailable"
+            | "error"
+    )
+}
+
 impl ChatError {
     pub fn internal(message: impl Into<String>) -> Self {
         Self {
@@ -160,93 +187,93 @@ impl ChatError {
     pub fn from_provider(error: &ProviderError) -> Self {
         use ErrorAction::{OpenSettings, Retry};
         use ErrorKind as K;
-        let detail = |sentence: &str| match error.api_failure() {
-            Some(failure) if !failure.message.is_empty() => {
+        // The provider's own words follow the sentence, unless they are only its error code ("Overloaded",
+        // "rate_limit_error"): the sentence says that already, in the interface language.
+        let detail = |sentence: std::borrow::Cow<'static, str>| match error.api_failure() {
+            Some(failure) if !failure.message.is_empty() && !is_error_code(&failure.message) => {
                 format!("{sentence} ({})", failure.message)
             }
-            _ => sentence.to_owned(),
+            _ => sentence.into_owned(),
         };
         let (kind, message, action) = match error {
             ProviderError::Key(engine_ai::KeyError::NotSet | engine_ai::KeyError::Empty) => (
                 K::NoKey,
-                "No API key is set. Add one in Settings \u{2192} AI.".to_owned(),
+                t!("assistant.error_no_key").into_owned(),
                 Some(OpenSettings),
             ),
             ProviderError::Key(engine_ai::KeyError::Unavailable(why)) => (
                 K::KeyUnavailable,
-                format!("The API key could not be read from the system credential store ({why})."),
+                t!("assistant.error_key_unavailable", why = why).into_owned(),
                 Some(OpenSettings),
             ),
             ProviderError::Authentication(_) => (
                 K::Authentication,
-                detail("The provider rejected the API key. Check it in Settings \u{2192} AI."),
+                detail(t!("assistant.error_authentication")),
                 Some(OpenSettings),
             ),
             ProviderError::Permission(_) => (
                 K::Permission,
-                detail("The API key is not allowed to do this."),
+                detail(t!("assistant.error_permission")),
                 Some(OpenSettings),
             ),
             ProviderError::NotFound(_) => (
                 K::NotFound,
-                detail(
-                    "The provider does not know this model or address. Check Settings \u{2192} AI.",
-                ),
+                detail(t!("assistant.error_not_found")),
                 Some(OpenSettings),
             ),
             ProviderError::BadRequest(_) => (
                 K::BadRequest,
-                detail("The provider refused the request."),
+                detail(t!("assistant.error_bad_request")),
                 None,
             ),
             ProviderError::TooLarge(_) => (
                 K::TooLarge,
-                detail("The conversation is too large for the provider. Start a new chat."),
+                detail(t!("assistant.error_too_large")),
                 None,
             ),
             ProviderError::RateLimited(_) => (
                 K::RateLimited,
-                detail("The provider is limiting requests. Try again in a moment."),
+                detail(t!("assistant.error_rate_limited")),
                 Some(Retry),
             ),
             ProviderError::Overloaded(_) => (
                 K::Overloaded,
-                detail("The provider is overloaded right now. Try again in a moment."),
+                detail(t!("assistant.error_overloaded")),
                 Some(Retry),
             ),
             ProviderError::Server(_) => (
                 K::Server,
-                detail("The provider had an error. Try again in a moment."),
+                detail(t!("assistant.error_server")),
                 Some(Retry),
             ),
             ProviderError::Rejected(_) => (
                 K::Rejected,
-                detail("The provider rejected the request."),
+                detail(t!("assistant.error_rejected")),
                 None,
             ),
             ProviderError::Transport { source, .. } => (
                 K::Network,
-                format!("Could not get an answer from the provider: {source}."),
+                t!("assistant.error_network", source = source).into_owned(),
                 Some(Retry),
             ),
             ProviderError::Protocol { .. } => (
                 K::Protocol,
-                "The provider's answer could not be understood. Try again.".to_owned(),
+                t!("assistant.error_protocol").into_owned(),
                 Some(Retry),
             ),
             ProviderError::ForeignRunSession => (
                 K::Internal,
-                "The assistant lost track of its request. Try again.".to_owned(),
+                t!("assistant.error_lost_track").into_owned(),
                 Some(Retry),
             ),
             ProviderError::Serialize(why) => (
                 K::Internal,
-                format!("The request could not be put together ({why})."),
+                t!("assistant.error_serialize", why = why).into_owned(),
                 None,
             ),
             ProviderError::Cancelled => (
                 K::Internal,
-                "The request was cancelled.".to_owned(),
+                t!("assistant.error_cancelled").into_owned(),
                 Some(Retry),
             ),
         };
@@ -312,22 +339,21 @@ impl Update {
             Notice::CutOff { tool_calls } => ChatNotice::CutOff { tool_calls },
             Notice::Refused { category } => ChatNotice::Declined { category },
             Notice::RoundLimit { rounds } => ChatNotice::RoundLimit { rounds },
-            Notice::ThinkingDropped => ChatNotice::Other(
-                "Earlier reasoning no longer matches the conversation and was left out of it.".to_owned(),
+            Notice::ThinkingDropped => ChatNotice::Other(t!("assistant.notice_thinking_dropped").into_owned()),
+            Notice::ThinkingBlocksDropped { count } => ChatNotice::Other(
+                t!("assistant.notice_thinking_blocks_dropped", count = count).into_owned(),
             ),
-            Notice::ThinkingBlocksDropped { count } => ChatNotice::Other(format!(
-                "The provider dropped {count} earlier reasoning block(s) that no longer matched the conversation; the model went on without them."
-            )),
-            Notice::FeatureDropped(feature) => ChatNotice::Other(format!(
-                "The provider did not accept {}; continuing without it.",
-                match feature {
-                    engine_ai::ApiFeature::ThinkingBinding => "the reasoning-binding option",
-                    engine_ai::ApiFeature::ServerFallback => "the fallback-model option",
-                }
-            )),
-            Notice::NotesInUserTurn => ChatNotice::Other(
-                "This model takes notes inside the user message; they are sent that way from now on.".to_owned(),
+            Notice::FeatureDropped(feature) => ChatNotice::Other(
+                t!(
+                    "assistant.notice_feature_dropped",
+                    feature = match feature {
+                        engine_ai::ApiFeature::ThinkingBinding => t!("assistant.feature_thinking_binding"),
+                        engine_ai::ApiFeature::ServerFallback => t!("assistant.feature_server_fallback"),
+                    }
+                )
+                .into_owned(),
             ),
+            Notice::NotesInUserTurn => ChatNotice::Other(t!("assistant.notice_notes_in_user_turn").into_owned()),
         }
     }
 }
@@ -784,12 +810,10 @@ impl Transcript {
                     } => Some(ChatNotice::EmptyAnswer {
                         user_message_taken_back,
                     }),
-                    DoneReason::PauseTurn => Some(ChatNotice::Other(
-                        "The provider paused the answer before it was complete.".to_owned(),
+                    DoneReason::PauseTurn => Some(ChatNotice::Other(t!("assistant.notice_pause_turn").into_owned())),
+                    DoneReason::Other(reason) => Some(ChatNotice::Other(
+                        t!("assistant.notice_unknown_reason", reason = reason).into_owned(),
                     )),
-                    DoneReason::Other(reason) => Some(ChatNotice::Other(format!(
-                        "The answer ended with a reason this version does not know ({reason})."
-                    ))),
                     // These were announced by their own notice, or are the normal end.
                     DoneReason::EndTurn
                     | DoneReason::StopSequence
@@ -1272,5 +1296,28 @@ mod tests {
         let bad =
             ChatError::from_provider(&ProviderError::BadRequest(failure("max_tokens too big")));
         assert_eq!(bad.action, None);
+    }
+
+    #[test]
+    fn a_provider_error_code_is_not_repeated_after_its_sentence() {
+        let failure = |message: &str| engine_ai::ApiFailure {
+            status: Some(529),
+            message: message.into(),
+            request_id: None,
+            retry_after: None,
+        };
+        // "Overloaded" is the provider's code for what the sentence says: shown once.
+        let busy = ChatError::from_provider(&ProviderError::Overloaded(failure("Overloaded")));
+        assert_eq!(busy.message, "The provider is overloaded right now. Try again in a moment.");
+        let coded = ChatError::from_provider(&ProviderError::RateLimited(failure("rate_limit_error")));
+        assert!(!coded.message.contains('('), "{}", coded.message);
+        // An explanation of its own still follows the sentence.
+        let said = ChatError::from_provider(&ProviderError::RateLimited(failure("Rate limit reached for model x")));
+        assert!(said.message.ends_with("(Rate limit reached for model x)"), "{}", said.message);
+        // In the interface language.
+        crate::i18n::set(crate::i18n::Locale::Vi);
+        let vi = ChatError::from_provider(&ProviderError::Overloaded(failure("Overloaded")));
+        crate::i18n::set(crate::i18n::Locale::En);
+        assert_eq!(vi.message, "Nhà cung cấp đang quá tải. Hãy thử lại sau giây lát.");
     }
 }

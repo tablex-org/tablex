@@ -13,19 +13,14 @@ use engine_driver_host::{
 use std::fmt;
 
 /// One line under the tool: what the server may do. The label is the switch in Settings → AI.
-pub(in crate::app) const MCP_CAPABILITY_NOTE: &str = "It reads according to each connection's assistant access (the names of your connections are listed to the client even where access is off), and changes data only when the connection has \"Read and write\" access (Settings \u{2192} AI, or the connection's own setting) and is not of a production type; each change is put to you first.";
+pub(in crate::app) fn mcp_capability_note() -> std::borrow::Cow<'static, str> {
+    t!("driver_manager.mcp_capability_note")
+}
 
 /// Under the "Allow Keychain access" button (macOS).
-pub(in crate::app) const KEYCHAIN_NOTE: &str =
-    "tablex moves passwords saved by earlier versions into its own store, then lets the MCP server read it. macOS asks once per password; choose Always Allow. Runs by itself after an install or update.";
-
-/// Shown when the manifest does not describe the tool.
-const MCP_FALLBACK_DESCRIPTION: &str =
-    "Lets MCP clients (Claude Code, Claude Desktop, Cursor) use your saved connections.";
-const FORMATTER_FALLBACK_DESCRIPTION: &str = "Formats SQL with sqruff, in a separate process.";
-
-/// One line under a free-standing tool: what it is for.
-const FORMATTER_NOTE: &str = "Choose it in Settings \u{203A} Editor \u{203A} Format SQL. It runs in its own process, changes only layout and the case of keywords, and every result is checked against your text before it replaces it. The built-in formatter stays the default.";
+pub(in crate::app) fn keychain_note() -> std::borrow::Cow<'static, str> {
+    t!("driver_manager.keychain_note")
+}
 
 // --- state ----------------------------------------------------------------------------------
 
@@ -200,23 +195,22 @@ pub(in crate::app) struct AddonNeed {
 impl AddonNeed {
     /// "Needs MongoDB driver ≥ 0.2.0 (not installed)" / "... (0.1.0 installed)".
     pub(in crate::app) fn reason(&self) -> String {
-        let minimum = &self.requirement.min_version;
+        let (driver, min) = (&self.driver_name, &self.requirement.min_version);
         match &self.status {
-            RequirementStatus::Met => format!("Needs {} driver \u{2265} {minimum}", self.driver_name),
-            RequirementStatus::Missing => {
-                format!("Needs {} driver \u{2265} {minimum} (not installed)", self.driver_name)
+            RequirementStatus::Met => t!("driver_manager.needs_met", driver = driver, min = min),
+            RequirementStatus::Missing => t!("driver_manager.needs_missing", driver = driver, min = min),
+            RequirementStatus::TooOld { installed } => {
+                t!("driver_manager.needs_too_old", driver = driver, min = min, installed = installed)
             }
-            RequirementStatus::TooOld { installed } => format!(
-                "Needs {} driver \u{2265} {minimum} ({installed} installed)",
-                self.driver_name
-            ),
         }
+        .into_owned()
     }
 
     /// The row's text: what it needs, short enough for the room beside the button (the whole
     /// [`Self::reason`] is its tooltip).
     pub(in crate::app) fn short_reason(&self) -> String {
-        format!("Needs {} \u{2265} {}", self.driver_name, self.requirement.min_version)
+        t!("driver_manager.needs_short", driver = self.driver_name, min = self.requirement.min_version)
+            .into_owned()
     }
 
     /// The button that fixes it, when the catalog can.
@@ -294,28 +288,34 @@ pub(in crate::app) fn tool_actions(
 /// `(installed line, available line)`: "Installed 1.0.0" / "Not installed", "Available 1.1.0".
 pub(in crate::app) fn tool_version_lines(item: &ToolCatalogItem) -> (String, Option<String>) {
     let installed = match &item.installed {
-        Some(record) => format!("Installed {}", record.version),
-        None => "Not installed".to_string(),
+        Some(record) => t!("driver_manager.tool_installed", version = record.version).into_owned(),
+        None => t!("driver_manager.not_installed").into_owned(),
     };
     let available = item
         .entry
         .as_ref()
-        .map(|entry| format!("Available {}", entry.version));
+        .map(|entry| t!("driver_manager.tool_available", version = entry.version).into_owned());
     (installed, available)
 }
 
-pub(in crate::app) fn tool_description(item: &ToolCatalogItem) -> &str {
-    item.description.as_deref().unwrap_or(match item.kind {
-        ToolKind::SqlFormatter => FORMATTER_FALLBACK_DESCRIPTION,
-        _ => MCP_FALLBACK_DESCRIPTION,
-    })
+/// The catalog's description (English only), or the app's own text when the catalog has none or
+/// the interface is not English.
+pub(in crate::app) fn tool_description(item: &ToolCatalogItem) -> std::borrow::Cow<'_, str> {
+    let own = || match item.kind {
+        ToolKind::SqlFormatter => t!("driver_manager.formatter_description"),
+        _ => t!("driver_manager.mcp_description"),
+    };
+    match item.description.as_deref() {
+        Some(text) if crate::i18n::current() == crate::i18n::Locale::En => text.into(),
+        _ => own(),
+    }
 }
 
 /// What a free-standing tool is for, in a line under its row.
-pub(in crate::app) fn tool_note(kind: ToolKind) -> &'static str {
+pub(in crate::app) fn tool_note(kind: ToolKind) -> std::borrow::Cow<'static, str> {
     match kind {
-        ToolKind::SqlFormatter => FORMATTER_NOTE,
-        ToolKind::McpServer | ToolKind::MongoShell => MCP_CAPABILITY_NOTE,
+        ToolKind::SqlFormatter => t!("driver_manager.formatter_note"),
+        ToolKind::McpServer | ToolKind::MongoShell => mcp_capability_note(),
     }
 }
 
@@ -366,18 +366,11 @@ pub(in crate::app) enum ClientTextError {
 impl fmt::Display for ClientTextError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotUtf8 => write!(
-                f,
-                "The install path is not valid UTF-8, so it cannot be written into a configuration"
-            ),
-            Self::UnsafeForShell(c) => write!(
-                f,
-                "The install path contains {c:?}, which the command line would interpret. Use \"Copy client configuration\" instead"
-            ),
-            Self::UncPath => write!(
-                f,
-                "The install path is a network path, which some shells rewrite. Use \"Copy client configuration\" instead"
-            ),
+            Self::NotUtf8 => write!(f, "{}", t!("driver_manager.path_not_utf8")),
+            Self::UnsafeForShell(c) => {
+                write!(f, "{}", t!("driver_manager.path_unsafe", char = format!("{c:?}")))
+            }
+            Self::UncPath => write!(f, "{}", t!("driver_manager.path_unc")),
         }
     }
 }
@@ -484,19 +477,6 @@ pub(in crate::app) fn client_config_json(path: &Path) -> Result<String, ClientTe
     Ok(serde_json::to_string_pretty(&config).expect("plain strings always serialize"))
 }
 
-/// `text` as a Markdown code span that renders exactly this text (no escapes apply inside one):
-/// the fence is longer than any run of backticks in the text, and a space on each side keeps a
-/// leading or trailing backtick from merging into it (CommonMark strips one space each side).
-pub(in crate::app) fn code_span(text: &str) -> String {
-    let longest = text
-        .split(|c| c != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or_default();
-    let fence = "`".repeat(longest + 1);
-    format!("{fence} {text} {fence}")
-}
-
 /// "Allow Keychain access", off the UI thread: first the passwords that earlier versions kept as
 /// Keychain items of their own move into tablex's encrypted store (macOS asks for each one, here in
 /// the app, which is when the user expects it), then `tablex-mcp --authorize-keychain` reads the
@@ -513,19 +493,22 @@ fn authorize_keychain(tool: &Path) -> String {
 /// One line about the move, or `None` when there was nothing to say (all in the store already).
 /// No text of any secret is in it.
 fn move_legacy_passwords() -> Option<String> {
-    let plural = |n: usize| if n == 1 { "password" } else { "passwords" };
     match crate::credentials::default_store().copy_legacy_items() {
         Ok(done) if done.copied == 0 && done.failed == 0 => None,
         Ok(done) => {
-            let mut line = format!("Moved {} saved {} into tablex's store", done.copied, plural(done.copied));
+            let mut line = if done.copied == 1 {
+                t!("driver_manager.keychain_moved_one").into_owned()
+            } else {
+                t!("driver_manager.keychain_moved_other", count = done.copied).into_owned()
+            };
             if done.stopped {
-                line.push_str("; stopped because access was refused (run it again to continue)");
+                line.push_str(&t!("driver_manager.keychain_stopped"));
             } else if done.failed > 0 {
-                line.push_str(&format!("; {} could not be moved", done.failed));
+                line.push_str(&t!("driver_manager.keychain_failed", count = done.failed));
             }
             Some(line)
         }
-        Err(error) => Some(format!("Saved passwords could not be moved: {error}")),
+        Err(error) => Some(t!("driver_manager.keychain_move_error", error = error).into_owned()),
     }
 }
 
@@ -538,7 +521,7 @@ pub(in crate::app) fn run_keychain_authorization(tool: &Path) -> String {
         .output()
     {
         Ok(output) => output,
-        Err(error) => return format!("Could not run the MCP server: {error}"),
+        Err(error) => return t!("driver_manager.keychain_cannot_run", error = error).into_owned(),
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -550,8 +533,10 @@ pub(in crate::app) fn run_keychain_authorization(tool: &Path) -> String {
     let text = brief(text.trim());
     if text.is_empty() {
         match output.status.code() {
-            Some(code) if !output.status.success() => format!("The MCP server exited with code {code}"),
-            _ => "Done".to_string(),
+            Some(code) if !output.status.success() => {
+                t!("driver_manager.keychain_exit_code", code = code).into_owned()
+            }
+            _ => t!("driver_manager.keychain_done").into_owned(),
         }
     } else {
         text
@@ -813,7 +798,7 @@ impl AppRoot {
         }
         let Some(store) = tools.store.clone() else {
             self.driver_ui.catalog_error = Some(
-                "tablex has no data directory on this system, so tools cannot be installed".into(),
+                t!("driver_manager.no_data_dir").into_owned(),
             );
             return;
         };
@@ -963,7 +948,7 @@ impl AppRoot {
         let id = id.to_string();
         let work_id = id.clone();
         let started = self.run_driver_operation(
-            format!("Uninstalling {id}..."),
+            t!("driver_manager.status_uninstalling", id = id).into_owned(),
             move || {
                 Ok(
                     match ToolInstaller::new(crate::drivers::current_target(), &store)
@@ -987,7 +972,7 @@ impl AppRoot {
 
     pub(super) fn copy_tool_client_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.copy_tool_text(
-            "Client configuration copied",
+            t!("driver_manager.config_copied"),
             client_config_json,
             window,
             cx,
@@ -996,7 +981,7 @@ impl AppRoot {
 
     pub(super) fn copy_tool_claude_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.copy_tool_text(
-            "Claude Code command copied",
+            t!("driver_manager.command_copied"),
             |path| ShellQuoting::native().command(path),
             window,
             cx,
@@ -1041,7 +1026,7 @@ impl AppRoot {
 
     fn copy_tool_text(
         &mut self,
-        notice: &'static str,
+        notice: std::borrow::Cow<'static, str>,
         text: impl FnOnce(&Path) -> Result<String, ClientTextError>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1076,7 +1061,7 @@ impl AppRoot {
             kind: engine_driver_host::ToolKind::McpServer,
             display_name: "tablex MCP server".into(),
             version: version.into(),
-            description: Some(MCP_FALLBACK_DESCRIPTION.into()),
+            description: Some(t!("driver_manager.mcp_description").into_owned()),
             min_app_version: None,
             license: Some("AGPL-3.0-only".into()),
             source_repo: Some("https://github.com/tablex-org/tablex".into()),

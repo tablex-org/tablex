@@ -49,6 +49,8 @@ pub(super) struct ConnectionOverview {
     scroll: UniformListScrollHandle,
     /// Where a long failure text is scrolled to.
     error_scroll: gpui::ScrollHandle,
+    /// Where the page is scrolled to.
+    page_scroll: gpui::ScrollHandle,
     /// The URI and kind `info` was parsed from.
     info_of: Option<(String, ConnectionKind)>,
     info: Vec<InfoRow>,
@@ -80,7 +82,7 @@ impl AppRoot {
         if let std::collections::hash_map::Entry::Vacant(slot) =
             self.connection_overviews.entry(tab_id)
         {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter databases"));
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("overview.filter")));
             cx.subscribe(
                 &search,
                 move |this: &mut Self, _: Entity<InputState>, event: &InputEvent, cx| {
@@ -96,6 +98,7 @@ impl AppRoot {
                 databases: DatabaseList::default(),
                 scroll: UniformListScrollHandle::new(),
                 error_scroll: gpui::ScrollHandle::new(),
+                page_scroll: gpui::ScrollHandle::new(),
                 info_of: None,
                 info: Vec::new(),
             });
@@ -156,18 +159,24 @@ impl AppRoot {
             .iter()
             .find(|saved| saved.matches_id(connection));
         let (Some(saved), Some(overview)) = (saved, self.connection_overviews.get(&tab_id)) else {
-            return page(connection_ui::connection_state_card(
-                "Connection not found",
-                "This tab belongs to a deleted saved connection.",
-                None,
-            ));
+            return page(
+                &gpui::ScrollHandle::new(),
+                connection_ui::connection_state_card(
+                    t!("overview.not_found"),
+                    t!("overview.not_found_detail"),
+                    None,
+                ),
+            );
         };
         if state == ConnectionTabState::Unsupported {
-            return page(connection_ui::connection_state_card(
-                "Unsupported connection",
-                "This GPUI shell currently supports PostgreSQL, MySQL, MariaDB, SQLite, and MongoDB.",
-                None,
-            ));
+            return page(
+                &gpui::ScrollHandle::new(),
+                connection_ui::connection_state_card(
+                    t!("overview.unsupported"),
+                    t!("overview.unsupported_detail"),
+                    None,
+                ),
+            );
         }
         let content = div()
             .debug_selector(|| "connection-overview".into())
@@ -177,7 +186,7 @@ impl AppRoot {
             .child(self.render_overview_header(saved, &state, tab_id, cx))
             .child(self.render_overview_grid(saved, overview))
             .child(self.render_overview_databases(saved, &state, overview, tab_id, cx));
-        page(content)
+        page(&overview.page_scroll, content)
     }
 
     fn render_overview_header(
@@ -202,11 +211,11 @@ impl AppRoot {
             ICON_SIZE,
         );
         let (status_text, status_color) = match state {
-            ConnectionTabState::Connected => ("Connected", theme::success()),
-            ConnectionTabState::Connecting => ("Connecting\u{2026}", theme::warning()),
-            ConnectionTabState::Failed(_) => ("Connection failed", theme::danger()),
-            ConnectionTabState::PasswordRequired => ("Password required", theme::warning()),
-            _ => ("Disconnected", theme::text_muted()),
+            ConnectionTabState::Connected => (tstatic!("overview.connected"), theme::success()),
+            ConnectionTabState::Connecting => (tstatic!("overview.connecting"), theme::warning()),
+            ConnectionTabState::Failed(_) => (tstatic!("overview.failed"), theme::danger()),
+            ConnectionTabState::PasswordRequired => (tstatic!("overview.password_required"), theme::warning()),
+            _ => (tstatic!("overview.disconnected"), theme::text_muted()),
         };
         let server_version = self.driver_runtime.server_versions.get(&connection).copied();
         let driver_version = self
@@ -228,14 +237,14 @@ impl AppRoot {
             .children((via.is_some() || saved.ssh_tunnel).then(|| {
                 connection_policy::info_badge(
                     self.route_badge(&connection),
-                    via.clone().unwrap_or_else(|| ROUTE_PENDING.to_string()),
+                    via.clone().unwrap_or_else(|| tstatic!("overview.route_pending").to_string()),
                     "connection-route-badge".into(),
                 )
             }))
             .children(effective.read_only.then(|| {
                 connection_policy::info_badge(
-                    "READ-ONLY",
-                    "Writes are blocked on this connection",
+                    tstatic!("overview.read_only"),
+                    tstatic!("overview.read_only_tip"),
                     "connection-read-only-badge".into(),
                 )
             }));
@@ -318,7 +327,7 @@ impl AppRoot {
         let node = NavigatorNodeId::Connection {
             connection: connection.clone(),
         };
-        let new_query = button("connection-new-query", "New Query")
+        let new_query = button("connection-new-query", tstatic!("overview.new_query"))
             .icon(Icon::empty().path("icons/square-terminal.svg"))
             .when(live, |this| this.primary())
             .disabled(!live)
@@ -326,13 +335,13 @@ impl AppRoot {
                 this.open_new_query_for_node(&node, cx);
             }));
         let saved_for_edit = saved.clone();
-        let edit = button("connection-edit", "Edit")
+        let edit = button("connection-edit", tstatic!("overview.edit"))
             .icon(Icon::new(SidebarGlyph::Edit))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_connection_dialog(Some(saved_for_edit.clone()), window, cx);
             }));
         let for_refresh = connection.clone();
-        let refresh = button("connection-refresh", "Refresh")
+        let refresh = button("connection-refresh", tstatic!("overview.refresh"))
             .icon(Icon::new(SidebarGlyph::Refresh))
             .disabled(!live)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -340,13 +349,13 @@ impl AppRoot {
             }));
         let last = if live {
             let for_disconnect = connection.clone();
-            button("connection-disconnect", "Disconnect").on_click(cx.listener(
+            button("connection-disconnect", tstatic!("overview.disconnect")).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.request_disconnect(&for_disconnect, window, cx);
                 },
             ))
         } else {
-            button("connection-connect", "Connect")
+            button("connection-connect", tstatic!("overview.connect"))
                 .icon(Icon::new(SidebarGlyph::Connected))
                 .loading(*state == ConnectionTabState::Connecting)
                 .disabled(matches!(
@@ -370,12 +379,12 @@ impl AppRoot {
     fn render_overview_grid(&self, saved: &SavedConnection, overview: &ConnectionOverview) -> Div {
         let route = self
             .via_ssh(&saved.id.to_string())
-            .or_else(|| saved.ssh_tunnel.then(|| ROUTE_PENDING.to_string()));
+            .or_else(|| saved.ssh_tunnel.then(|| tstatic!("overview.route_pending").to_string()));
         let rows = overview
             .info
             .iter()
             .map(|row| (row.label, row.value.clone()))
-            .chain(route.map(|route| ("Route", route)))
+            .chain(route.map(|route| (tstatic!("overview.route"), route)))
             .collect::<Vec<_>>();
         let count = rows.len();
         let grid = div()
@@ -425,7 +434,7 @@ impl AppRoot {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(section_title("CONNECTION"))
+            .child(section_title(t!("overview.connection").into_owned()))
             .child(grid)
     }
 
@@ -441,7 +450,7 @@ impl AppRoot {
         let section = div().flex().flex_col().gap(px(8.0));
         if *state != ConnectionTabState::Connected {
             return section
-                .child(section_title("DATABASES"))
+                .child(section_title(t!("overview.databases").into_owned()))
                 .child(self.render_overview_unavailable(saved, state, tab_id, &overview.error_scroll, cx));
         }
         let databases = &overview.databases;
@@ -449,9 +458,9 @@ impl AppRoot {
             connection: connection.clone(),
         };
         let count: SharedString = if databases.is_filtered() {
-            format!("DATABASES ({} of {})", databases.len(), databases.total())
+            t!("overview.databases_filtered", shown = databases.len(), total = databases.total()).into_owned()
         } else {
-            format!("DATABASES ({})", databases.total())
+            t!("overview.databases_count", count = databases.total()).into_owned()
         }
         .into();
         let sort = overview.sort;
@@ -481,8 +490,8 @@ impl AppRoot {
                     .ghost()
                     .small()
                     .tooltip(match sort {
-                        SortOrder::Asc => "Sorted A to Z. Click for Z to A",
-                        SortOrder::Desc => "Sorted Z to A. Click for A to Z",
+                        SortOrder::Asc => tstatic!("overview.sorted_asc"),
+                        SortOrder::Desc => tstatic!("overview.sorted_desc"),
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(overview) = this.connection_overviews.get_mut(&tab_id) {
@@ -497,7 +506,7 @@ impl AppRoot {
                     .icon(Icon::new(SidebarGlyph::Refresh))
                     .ghost()
                     .small()
-                    .tooltip("Reload the databases")
+                    .tooltip(t!("overview.reload"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.refresh_connection_id(&for_refresh, cx);
                     })),
@@ -519,11 +528,11 @@ impl AppRoot {
         let body = match self.navigator.load_state(&root) {
             Some(NodeLoadState::Failed(error)) => state_panel(
                 Icon::new(IconName::TriangleAlert).text_color(theme::danger()),
-                "Could not load databases",
+                tstatic!("overview.load_failed"),
                 Some(selectable_error(error, tab_id, &overview.error_scroll)),
                 vec![Button::new(("connection-databases-retry", tab_id))
                     .debug_selector(|| "connection-databases-retry".into())
-                    .label("Retry")
+                    .label(t!("overview.retry"))
                     .small()
                     .primary()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -538,12 +547,12 @@ impl AppRoot {
                     }))
                     .into_any_element()],
             ),
-            Some(NodeLoadState::Loaded) if databases.total() == 0 => message_panel("No databases."),
+            Some(NodeLoadState::Loaded) if databases.total() == 0 => message_panel(tstatic!("overview.none")),
             Some(NodeLoadState::Loaded) if databases.len() == 0 => {
-                message_panel("No databases match the filter.")
+                message_panel(tstatic!("overview.none_match"))
             }
             Some(NodeLoadState::Loaded) => self.render_database_list(overview, tab_id, cx),
-            _ => message_panel("Loading databases\u{2026}"),
+            _ => message_panel(tstatic!("overview.loading")),
         };
         section.child(heading).child(body)
     }
@@ -629,7 +638,7 @@ impl AppRoot {
             let connection = connection.clone();
             Button::new(("connection-enter-password", tab_id))
                 .debug_selector(|| "connection-enter-password".into())
-                .label("Enter Password")
+                .label(t!("overview.enter_password"))
                 .small()
                 .primary()
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -638,18 +647,18 @@ impl AppRoot {
                 .into_any_element()
         };
         match state {
-            ConnectionTabState::Connecting => message_panel("Connecting\u{2026}"),
+            ConnectionTabState::Connecting => message_panel(tstatic!("overview.connecting")),
             ConnectionTabState::PasswordRequired => {
                 let mut actions = Vec::new();
                 if !saved.save_password {
                     actions.push(enter_password_button());
                 }
                 let primary = actions.is_empty();
-                actions.push(edit("connection-edit-password", "Edit Connection", primary, true));
+                actions.push(edit("connection-edit-password", tstatic!("overview.edit_connection"), primary, true));
                 state_panel(
                     Icon::new(IconName::TriangleAlert).text_color(theme::warning()),
-                    "Password required",
-                    Some(text_line("Re-enter the password and save the connection.")),
+                    tstatic!("overview.password_required"),
+                    Some(text_line(tstatic!("overview.reenter"))),
                     actions,
                 )
             }
@@ -658,14 +667,14 @@ impl AppRoot {
                 let message_for_reset = error.clone();
                 state_panel(
                     Icon::new(IconName::TriangleAlert).text_color(theme::danger()),
-                    "Connection failed",
+                    tstatic!("overview.failed"),
                     Some(selectable_error(error, tab_id, error_scroll)),
                     std::iter::empty()
                         .chain((!saved.save_password).then(enter_password_button))
                         .chain([
                         Button::new(("connection-failed-retry", tab_id))
                             .debug_selector(|| "connection-failed-retry".into())
-                            .label("Retry")
+                            .label(t!("overview.retry"))
                             .small()
                             .primary()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -674,20 +683,20 @@ impl AppRoot {
                             .into_any_element(),
                         Button::new(("connection-failed-copy", tab_id))
                             .debug_selector(|| "connection-failed-copy".into())
-                            .label("Copy")
+                            .label(t!("overview.copy"))
                             .small()
                             .on_click(move |_, _, app| {
                                 app.write_to_clipboard(ClipboardItem::new_string(message.clone()));
                             })
                             .into_any_element(),
-                        edit("connection-failed-edit", "Edit", false, false),
+                        edit("connection-failed-edit", tstatic!("overview.edit"), false, false),
                     ])
                         // The saved passwords cannot be read at all (their master key is gone):
                         // the way out is the same action as in the command palette.
                         .chain(crate::credentials::suggests_reset(&message_for_reset).then(|| {
                             Button::new(("connection-failed-reset-passwords", tab_id))
                                 .debug_selector(|| "connection-failed-reset-passwords".into())
-                                .label("Reset Saved Passwords\u{2026}")
+                                .label(t!("overview.reset_passwords"))
                                 .small()
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.confirm_reset_saved_passwords(window, cx);
@@ -699,11 +708,11 @@ impl AppRoot {
             }
             _ => state_panel(
                 Icon::empty().path("icons/plug.svg").text_color(theme::text_muted()),
-                "Not connected",
-                Some(text_line("Connect to list this connection's databases.")),
+                tstatic!("overview.not_connected"),
+                Some(text_line(tstatic!("overview.connect_to_list"))),
                 vec![Button::new(("connection-panel-connect", tab_id))
                     .debug_selector(|| "connection-panel-connect".into())
-                    .label("Connect")
+                    .label(t!("overview.connect"))
                     .small()
                     .primary()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -715,26 +724,17 @@ impl AppRoot {
     }
 }
 
-/// Shown for a connection that is flagged as routed but not live: the route
-/// is only known once its tunnel is open.
-const ROUTE_PENDING: &str = "SSH tunnel or proxy, opened when connecting";
-
-fn page(content: impl IntoElement) -> AnyElement {
-    div()
-        .size_full()
-        .overflow_y_scrollbar()
-        .text_color(theme::text())
-        .child(
-            div().w_full().flex().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(MAX_WIDTH))
-                    .p(px(24.0))
-                    .text_size(px(13.0))
-                    .child(content),
-            ),
-        )
-        .into_any_element()
+fn page(scroll: &gpui::ScrollHandle, content: impl IntoElement) -> AnyElement {
+    crate::ui::scroll_area(
+        "connection-overview-scroll",
+        scroll,
+        div().w_full().text_color(theme::text()).flex().justify_center().child(
+            div().w_full().max_w(px(MAX_WIDTH)).p(px(24.0)).text_size(px(13.0)).child(content),
+        ),
+    )
+    .debug_selector(|| "connection-overview-page".into())
+    .size_full()
+    .into_any_element()
 }
 
 fn section_title(title: impl Into<SharedString>) -> Div {
@@ -875,7 +875,7 @@ fn database_row(
         .child(
             Button::new(("connection-database-new-query", position))
                 .debug_selector(move || format!("connection-database-new-query-{position}"))
-                .label("New Query")
+                .label(t!("overview.new_query"))
                 .ghost()
                 .xsmall()
                 .invisible()

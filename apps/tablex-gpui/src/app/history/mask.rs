@@ -1,0 +1,308 @@
+//! Password literals of a statement, hidden before the statement is kept in the query history
+//! (the history is plain text in the app database and is shown, searched and copied): Redis `AUTH`
+//! and `CONFIG SET requirepass`, `ACL SETUSER` password rules, MongoDB `createUser` / `updateUser` `pwd`, and the SQL account
+//! statements (`CREATE|ALTER USER|ROLE|LOGIN ... PASSWORD '..'`, `IDENTIFIED BY '..'`, `SET PASSWORD`).
+//! The statement stays readable and runnable-looking: the literal becomes `'***'`.
+
+use engine_driver_kit::sql::{tokens, SqlLexOptions, SqlToken, SqlTokenKind};
+use std::borrow::Cow;
+
+/// What stands where a password was.
+const MASK: &str = "***";
+
+/// Words that make a statement worth scanning (lowercase): the others cannot carry a password.
+const HINTS: [&str; 9] = ["password", "identified", "auth", "requirepass", "masterauth", "pwd", "createuser", "updateuser", "setuser"];
+
+/// `statement` with every password literal it carries hidden; the text itself when it has none.
+pub(in crate::app) fn mask_statement(statement: &str) -> Cow<'_, str> {
+    let lower = statement.to_ascii_lowercase();
+    if !HINTS.iter().any(|hint| lower.contains(hint)) {
+        return Cow::Borrowed(statement);
+    }
+    let mut text = mask_redis(statement);
+    if let Some(masked) = mask_mongo(&text) {
+        text = masked;
+    }
+    if let Some(masked) = mask_sql(&text) {
+        text = masked;
+    }
+    if text == statement {
+        Cow::Borrowed(statement)
+    } else {
+        Cow::Owned(text)
+    }
+}
+
+/// Replaces the byte ranges (ascending, disjoint) of `text` with `with`.
+fn replace_ranges(text: &str, ranges: &[std::ops::Range<usize>], with: impl Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for range in ranges {
+        out.push_str(&text[copied..range.start]);
+        out.push_str(&with(&text[range.clone()]));
+        copied = range.end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+// ---- Redis ---------------------------------------------------------------------------------------
+
+/// The ranges of the whitespace-separated arguments of a Redis line (a quoted argument is one).
+fn arguments(line: &str) -> Vec<std::ops::Range<usize>> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at].is_ascii_whitespace() {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        if matches!(bytes[at], b'"' | b'\'') {
+            let quote = bytes[at];
+            at += 1;
+            while at < bytes.len() && bytes[at] != quote {
+                at += if bytes[at] == b'\\' { 2 } else { 1 };
+            }
+            at = (at + 1).min(bytes.len());
+        } else {
+            while at < bytes.len() && !bytes[at].is_ascii_whitespace() {
+                at += 1;
+            }
+        }
+        out.push(start..at);
+    }
+    out
+}
+
+fn mask_redis(statement: &str) -> String {
+    let mut out = String::with_capacity(statement.len());
+    for line in statement.split_inclusive('\n') {
+        let args = arguments(line);
+        let word = |index: usize| args.get(index).map(|range| line[range.clone()].to_ascii_lowercase());
+        let mut hide: Vec<usize> = Vec::new();
+        match word(0).as_deref() {
+            // `AUTH password` / `AUTH user password`: the last argument.
+            Some("auth") if args.len() >= 2 => hide.push(args.len() - 1),
+            // `HELLO 3 AUTH user password`.
+            Some("hello") => hide.extend((1..args.len()).filter(|&index| word(index).as_deref() == Some("auth")).map(|index| index + 2)),
+            // `MIGRATE host port key db timeout AUTH password` / `AUTH2 user password`.
+            Some("migrate") => {
+                for index in 1..args.len() {
+                    match word(index).as_deref() {
+                        Some("auth") => hide.push(index + 1),
+                        Some("auth2") => hide.push(index + 2),
+                        _ => {}
+                    }
+                }
+            }
+            // `CONFIG SET requirepass x [masterauth y ...]`: the value after a password key.
+            Some("config") if word(1).as_deref() == Some("set") => {
+                for index in 2..args.len() {
+                    if matches!(word(index).as_deref(), Some("requirepass" | "masterauth")) && (index - 2) % 2 == 0 {
+                        hide.push(index + 1);
+                    }
+                }
+            }
+            // `ACL SETUSER user ... >password <password #sha256hex !sha256hex`: every password rule
+            // (a rule that adds or removes a password or its hash) after the user name.
+            Some("acl") if word(1).as_deref() == Some("setuser") => hide.extend((3..args.len()).filter(|&index| {
+                let rule = line[args[index].clone()].trim_start_matches(['"', '\'']);
+                rule.starts_with(['>', '<', '#', '!'])
+            })),
+            _ => {}
+        }
+        let ranges: Vec<_> = hide.into_iter().filter_map(|index| args.get(index).cloned()).collect();
+        out.push_str(&replace_ranges(line, &ranges, |_| format!("'{MASK}'")));
+    }
+    out
+}
+
+// ---- MongoDB -------------------------------------------------------------------------------------
+
+/// The content ranges (inside the quotes) of the string that follows `pwd:` / `"pwd":` in a
+/// `createUser` / `updateUser` call, and the second argument of `changeUserPassword(user, pwd)`.
+fn mask_mongo(statement: &str) -> Option<String> {
+    let lower = statement.to_ascii_lowercase();
+    if !["createuser", "updateuser", "changeuserpassword"].iter().any(|word| lower.contains(word)) {
+        return None;
+    }
+    let bytes = statement.as_bytes();
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    let skip_space = |mut at: usize| {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        at
+    };
+    // The string literal starting at `at`: its content range.
+    let literal = |at: usize| -> Option<std::ops::Range<usize>> {
+        let quote = *bytes.get(at).filter(|byte| matches!(byte, b'"' | b'\''))?;
+        let mut end = at + 1;
+        while end < bytes.len() && bytes[end] != quote {
+            end += if bytes[end] == b'\\' { 2 } else { 1 };
+        }
+        (end < bytes.len()).then_some(at + 1..end)
+    };
+    let mut from = 0;
+    while let Some(found) = lower[from..].find("pwd") {
+        let start = from + found;
+        from = start + 3;
+        let boundary = start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+        let mut after = start + 3;
+        if !boundary || bytes.get(after).is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_') {
+            continue;
+        }
+        if matches!(bytes.get(after), Some(b'"' | b'\'')) {
+            after += 1;
+        }
+        after = skip_space(after);
+        if bytes.get(after) != Some(&b':') {
+            continue;
+        }
+        if let Some(range) = literal(skip_space(after + 1)) {
+            ranges.push(range);
+        }
+    }
+    let mut from = 0;
+    while let Some(found) = lower[from..].find("changeuserpassword") {
+        let open = skip_space(from + found + "changeuserpassword".len());
+        from = open.max(from + 1);
+        if bytes.get(open) != Some(&b'(') {
+            continue;
+        }
+        let Some(user) = literal(skip_space(open + 1)) else { continue };
+        let comma = skip_space(user.end + 1);
+        if bytes.get(comma) != Some(&b',') {
+            continue;
+        }
+        if let Some(range) = literal(skip_space(comma + 1)) {
+            ranges.push(range);
+        }
+    }
+    if ranges.is_empty() {
+        return None;
+    }
+    ranges.sort_by_key(|range| range.start);
+    ranges.dedup();
+    Some(replace_ranges(statement, &ranges, |_| MASK.to_owned()))
+}
+
+// ---- SQL -----------------------------------------------------------------------------------------
+
+fn mask_sql(statement: &str) -> Option<String> {
+    let scan = tokens(statement, &SqlLexOptions::mysql());
+    let toks = &scan.tokens;
+    let word = |token: &SqlToken| statement[token.range.clone()].to_ascii_lowercase();
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for part in toks.split(|token| token.kind == SqlTokenKind::Semicolon) {
+        let words: Vec<String> = part.iter().take(2).map(|token| if token.kind == SqlTokenKind::Word { word(token) } else { String::new() }).collect();
+        let [first, second] = words.as_slice() else { continue };
+        let account = matches!(first.as_str(), "create" | "alter" | "grant")
+            && (first == "grant" || matches!(second.as_str(), "user" | "role" | "login" | "group"));
+        let set_password = first == "set" && second == "password";
+        if !account && !set_password {
+            continue;
+        }
+        let mut after_equals = false;
+        for (index, token) in part.iter().enumerate() {
+            let text = &statement[token.range.clone()];
+            if token.kind == SqlTokenKind::Other && text == "=" {
+                after_equals = true;
+            }
+            if token.kind != SqlTokenKind::Quoted || !text.starts_with(['\'', '"']) {
+                continue;
+            }
+            let masked = if set_password {
+                after_equals
+            } else {
+                // The word that introduces the literal, past `=`, `(` and a literal's introducer (`N'x'`).
+                let mut before = index;
+                let mut name = None;
+                while before > 0 {
+                    before -= 1;
+                    let prior = &part[before];
+                    let prior_text = &statement[prior.range.clone()];
+                    match prior.kind {
+                        SqlTokenKind::Open => {}
+                        SqlTokenKind::Other if prior_text == "=" => {}
+                        SqlTokenKind::Word if matches!(prior_text.to_ascii_lowercase().as_str(), "n" | "x" | "b" | "e") || prior_text.starts_with('_') => {}
+                        SqlTokenKind::Word => {
+                            name = Some(prior_text.to_ascii_lowercase());
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+                name.is_some_and(|name| matches!(name.as_str(), "password" | "old_password" | "passwd" | "by" | "as" | "replace"))
+            };
+            if masked {
+                ranges.push(token.range.clone());
+            }
+        }
+    }
+    (!ranges.is_empty()).then(|| replace_ranges(statement, &ranges, |_| format!("'{MASK}'")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn masked(statement: &str) -> String {
+        mask_statement(statement).into_owned()
+    }
+
+    #[test]
+    fn redis_password_commands_keep_their_shape() {
+        assert_eq!(masked("AUTH hunter2"), "AUTH '***'");
+        assert_eq!(masked("auth default \"hun ter2\""), "auth default '***'");
+        assert_eq!(masked("CONFIG SET requirepass hunter2"), "CONFIG SET requirepass '***'");
+        assert_eq!(masked("config set maxmemory 1gb masterauth hunter2"), "config set maxmemory 1gb masterauth '***'");
+        assert_eq!(masked("HELLO 3 AUTH default hunter2 SETNAME x"), "HELLO 3 AUTH default '***' SETNAME x");
+        assert_eq!(masked("GET auth\nAUTH hunter2\nGET a"), "GET auth\nAUTH '***'\nGET a");
+        assert_eq!(masked("CONFIG GET requirepass"), "CONFIG GET requirepass");
+    }
+
+    #[test]
+    fn redis_acl_setuser_password_rules_are_hidden() {
+        assert_eq!(
+            masked("ACL SETUSER bob on >hunter2 <old #5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8 !0a1b ~keys:* +@read"),
+            "ACL SETUSER bob on '***' '***' '***' '***' ~keys:* +@read"
+        );
+        assert_eq!(masked("acl setuser bob reset \">hun ter2\" on"), "acl setuser bob reset '***' on");
+        // The user name and the other rules stay, and so do the other ACL commands.
+        assert_eq!(masked("ACL SETUSER #weird on ~k +get"), "ACL SETUSER #weird on ~k +get");
+        assert_eq!(masked("ACL GETUSER bob"), "ACL GETUSER bob");
+    }
+
+    #[test]
+    fn mongodb_user_passwords_are_hidden() {
+        assert_eq!(
+            masked("db.createUser({user: \"a\", pwd: \"hunter2\", roles: []})"),
+            "db.createUser({user: \"a\", pwd: \"***\", roles: []})"
+        );
+        assert_eq!(masked("db.getSiblingDB('x').updateUser('a', { 'pwd' : 'hun\\'ter2' })"), "db.getSiblingDB('x').updateUser('a', { 'pwd' : '***' })");
+        assert_eq!(masked("db.changeUserPassword(\"a\", \"hunter2\")"), "db.changeUserPassword(\"a\", \"***\")");
+        // Other text with the word `pwd` is data and stays.
+        assert_eq!(masked("db.t.insertOne({pwd: \"x\"})"), "db.t.insertOne({pwd: \"x\"})");
+    }
+
+    #[test]
+    fn sql_account_passwords_are_hidden_and_ordinary_literals_stay() {
+        for (statement, expected) in [
+            ("ALTER USER 'bob'@'%' IDENTIFIED BY 'hunter2'", "ALTER USER 'bob'@'%' IDENTIFIED BY '***'"),
+            ("CREATE USER bob WITH PASSWORD 'hunter2' VALID UNTIL '2030-01-01'", "CREATE USER bob WITH PASSWORD '***' VALID UNTIL '2030-01-01'"),
+            ("alter role bob password 'hunter2'; select 'password'", "alter role bob password '***'; select 'password'"),
+            ("ALTER USER u IDENTIFIED BY 'new' REPLACE 'old'", "ALTER USER u IDENTIFIED BY '***' REPLACE '***'"),
+            ("CREATE USER u IDENTIFIED WITH caching_sha2_password BY 'hunter2'", "CREATE USER u IDENTIFIED WITH caching_sha2_password BY '***'"),
+            ("CREATE USER u IDENTIFIED WITH mysql_native_password AS '*HASH'", "CREATE USER u IDENTIFIED WITH mysql_native_password AS '***'"),
+            ("SET PASSWORD FOR 'u'@'h' = PASSWORD('hunter2')", "SET PASSWORD FOR 'u'@'h' = PASSWORD('***')"),
+            ("SET PASSWORD = 'hunter2'", "SET PASSWORD = '***'"),
+            ("ALTER LOGIN u WITH PASSWORD = 'hunter2' OLD_PASSWORD = 'old'", "ALTER LOGIN u WITH PASSWORD = '***' OLD_PASSWORD = '***'"),
+            ("SELECT * FROM users WHERE password = 'x' ORDER BY 'a'", "SELECT * FROM users WHERE password = 'x' ORDER BY 'a'"),
+        ] {
+            assert_eq!(masked(statement), expected);
+        }
+    }
+}

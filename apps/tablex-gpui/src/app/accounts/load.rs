@@ -29,6 +29,9 @@ pub(in crate::app) enum Loaded {
     Privileges(Box<PrivilegeCatalog>),
 }
 
+/// Cancels the statement that is running (the driver call).
+pub(in crate::app) type CancelOperation = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// Where the queries go.
 pub(in crate::app) enum CatalogSource {
     Driver(Box<SessionSpec>),
@@ -49,8 +52,9 @@ impl CatalogSource {
         };
         let mut session: Box<dyn CatalogSession> = match self {
             Self::Driver(spec) => {
+                let handle = Some(std::sync::Arc::clone(&spec.handle));
                 let (session, tunnel) = spec.open().map_err(ReadError::Failed)?;
-                Box::new(DriverCatalog { session, database, _tunnel: tunnel })
+                Box::new(DriverCatalog { session, database, handle, _tunnel: tunnel })
             }
             #[cfg(test)]
             Self::Injected(make) => {
@@ -62,8 +66,8 @@ impl CatalogSource {
         match job {
             LoadJob::Accounts { engine } => catalog::load_accounts(&mut *session, engine).map(|catalog| Loaded::Accounts(Box::new(catalog))),
             LoadJob::Privileges { kind, sql_mode, id, .. } => {
-                let engine = AccountEngine::of(kind).ok_or_else(|| ReadError::Failed("This connection has no users and privileges to read.".to_owned()))?;
-                let dialect = dialect_in_mode(kind, &sql_mode).ok_or_else(|| ReadError::Failed("This connection has no SQL dialect.".to_owned()))?;
+                let engine = AccountEngine::of(kind).ok_or_else(|| ReadError::Failed(t!("accounts.this_connection_has_no_users_and").into_owned()))?;
+                let dialect = dialect_in_mode(kind, &sql_mode).ok_or_else(|| ReadError::Failed(t!("accounts.this_connection_has_no_sql_dialect").into_owned()))?;
                 catalog::load_privileges(&mut *session, &*dialect, engine, &id).map(|catalog| Loaded::Privileges(Box::new(catalog)))
             }
         }
@@ -74,6 +78,8 @@ impl CatalogSource {
 pub(in crate::app) struct DriverCatalog {
     session: DriverSession,
     database: Option<String>,
+    /// The driver the session belongs to: what cancels one of its operations from another thread.
+    handle: Option<std::sync::Arc<engine_driver_host::DriverHandle>>,
     /// Declared last: the tunnel goes after the session has disconnected through it.
     _tunnel: Option<engine_connect::connect::LiveTunnel>,
 }
@@ -82,7 +88,12 @@ pub(in crate::app) struct DriverCatalog {
 impl DriverCatalog {
     /// A session of the tests' own (another user of a live server) as a catalog session.
     pub(in crate::app) fn of_session(session: DriverSession) -> Self {
-        Self { session, database: None, _tunnel: None }
+        Self { session, database: None, handle: None, _tunnel: None }
+    }
+
+    /// [`Self::of_session`] that can cancel a statement of the session (through the driver `handle` it was opened on).
+    pub(in crate::app) fn of_session_on(session: DriverSession, handle: std::sync::Arc<engine_driver_host::DriverHandle>) -> Self {
+        Self { session, database: None, handle: Some(handle), _tunnel: None }
     }
 }
 
@@ -99,12 +110,29 @@ impl DriverCatalog {
 
     /// Like [`Self::open`], with every query sent to `database` (the catalog of a PostgreSQL database is its own).
     pub(in crate::app) fn open_in(spec: SessionSpec, database: Option<String>) -> Result<Self, ReadError> {
+        let handle = Some(std::sync::Arc::clone(&spec.handle));
         let (session, tunnel) = spec.open().map_err(ReadError::Failed)?;
-        Ok(Self { session, database, _tunnel: tunnel })
+        Ok(Self { session, database, handle, _tunnel: tunnel })
+    }
+
+    /// The session itself (its metadata calls).
+    pub(in crate::app) fn driver_session(&mut self) -> &mut DriverSession {
+        &mut self.session
     }
 
     fn send(&mut self, sql: &str) -> Result<engine_driver_api::QueryPage, ReadError> {
+        self.send_with(sql, None)
+    }
+
+    /// Sends `sql`; `started` is handed a function that cancels it (callable from any thread) before it is sent, and may refuse.
+    fn send_with(&mut self, sql: &str, started: Option<&dyn Fn(CancelOperation) -> Result<(), ReadError>>) -> Result<engine_driver_api::QueryPage, ReadError> {
         let operation = self.session.begin_operation().map_err(|error| failure(&error))?;
+        if let (Some(started), Some(handle)) = (started, &self.handle) {
+            let (handle, connection_id, operation_id) = (std::sync::Arc::clone(handle), self.session.connection_id(), operation.id());
+            started(std::sync::Arc::new(move || {
+                let _ = handle.cancel_operation(connection_id, &engine_driver_api::CancelRequest { operation_id });
+            }))?;
+        }
         let request = QueryRequest {
             kind: "sql".into(),
             operation_id: operation.id(),
@@ -128,10 +156,17 @@ impl DriverCatalog {
 
 impl CatalogSession for DriverCatalog {
     fn rows(&mut self, sql: &str) -> Result<TextRows, ReadError> {
-        let page = self.send(sql)?;
+        self.rows_with(sql, None)
+    }
+}
+
+impl DriverCatalog {
+    /// [`CatalogSession::rows`] that tells `started` how to cancel the statement (see `send_with`).
+    pub(in crate::app) fn rows_with(&mut self, sql: &str, started: Option<&dyn Fn(CancelOperation) -> Result<(), ReadError>>) -> Result<TextRows, ReadError> {
+        let page = self.send_with(sql, started)?;
         let read = (|| {
             if page.flags.truncated {
-                return Err(ReadError::Failed(format!("The server has more than {ROW_LIMIT} rows here.")));
+                return Err(ReadError::Failed(t!("accounts.the_server_has_more_than_rows_here", ROW_LIMIT = ROW_LIMIT).into_owned()));
             }
             let lease = self
                 .session

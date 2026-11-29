@@ -35,7 +35,7 @@ titlebar:
     vi: Sao chép bảng hoặc truy vấn vào bảng hoặc tệp
   driver_manager:
     en: Driver Manager
-    vi: Driver Manager
+    vi: Quản lý driver
   driver_manager_tooltip:
     en: "Install, update and remove database drivers"
     vi: "Cài đặt, cập nhật và gỡ driver cơ sở dữ liệu"
@@ -51,6 +51,12 @@ titlebar:
   assistant_tooltip_asking:
     en: A statement waits for your answer. Show or hide the AI assistant
     vi: Có câu lệnh đang chờ bạn trả lời. Hiện hoặc ẩn trợ lý AI
+  commands:
+    en: Commands
+    vi: Lệnh
+  commands_tooltip:
+    en: Open the command palette
+    vi: Mở bảng lệnh
   read_only:
     en: "%{name} · read-only"
     vi: "%{name} · chỉ đọc"
@@ -60,3 +66,15 @@ titlebar:
   language:
     en: Language
     vi: Ngôn ngữ
+  status_ready:
+    en: Ready
+    vi: Sẵn sàng
+  status_running:
+    en: Running query…
+    vi: Đang chạy truy vấn…
+  status_cancelled:
+    en: Cancelled
+    vi: Đã huỷ
+  status_no_tab:
+    en: No tab
+    vi: Không có tab

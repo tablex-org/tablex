@@ -29,7 +29,7 @@ type SelectEntity = gpui::Entity<SelectState<Vec<SharedString>>>;
 /// What is wrong with the options the widgets hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SettingsError {
-    NotANumber(&'static str),
+    NotANumber(std::borrow::Cow<'static, str>),
     Options(OptionsError),
     NoOutput,
     NoArchive,
@@ -43,10 +43,10 @@ impl std::fmt::Display for SettingsError {
         match self {
             Self::NotANumber(name) => write!(f, "{name} must be a whole number"),
             Self::Options(error) => error.fmt(f),
-            Self::NoOutput => f.write_str("Choose the file to write the backup to."),
-            Self::NoArchive => f.write_str("Choose the backup to restore."),
-            Self::ArchiveNotReady => f.write_str("The backup is still being read."),
-            Self::NothingToRestore => f.write_str("Nothing is selected to restore: select at least one entry of the backup."),
+            Self::NoOutput => f.write_str(&t!("backup.choose_the_file_to_write_the_backup")),
+            Self::NoArchive => f.write_str(&t!("backup.choose_the_backup_to_restore")),
+            Self::ArchiveNotReady => f.write_str(&t!("backup.the_backup_is_still_being_read")),
+            Self::NothingToRestore => f.write_str(&t!("backup.nothing_is_selected_to_restore_select")),
         }
     }
 }
@@ -63,13 +63,13 @@ fn select_of(labels: Vec<SharedString>, selected: usize, window: &mut Window, cx
     cx.new(|cx| SelectState::new(labels, Some(IndexPath::default().row(selected)), window, cx))
 }
 
-fn input(placeholder: &'static str, value: &str, window: &mut Window, cx: &mut Context<BackupView>) -> gpui::Entity<InputState> {
+fn input(placeholder: impl Into<gpui::SharedString>, value: &str, window: &mut Window, cx: &mut Context<BackupView>) -> gpui::Entity<InputState> {
     let value = value.to_owned();
     cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value))
 }
 
-fn labels<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<SharedString> {
-    texts.into_iter().map(|text| SharedString::from(text.to_owned())).collect()
+fn labels<S: Into<SharedString>>(texts: impl IntoIterator<Item = S>) -> Vec<SharedString> {
+    texts.into_iter().map(Into::into).collect()
 }
 
 /// Where the wizard starts.
@@ -178,7 +178,7 @@ impl BackupView {
             preselect: tables,
             listing: Loading::Idle,
             list: Checklist::default(),
-            filter: input("Filter", "", window, cx),
+            filter: input(t!("backup.filter"), "", window, cx),
             list_scroll: gpui::UniformListScrollHandle::new(),
             archive: archive.map(|path| Archive { path, state: ArchiveState::Detecting }),
             archive_generation: 0,
@@ -447,14 +447,14 @@ impl BackupView {
 
     /// The platform's own picker: a file, or (a directory archive) a folder.
     pub(super) fn browse_archive(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: Some("Restore".into()) });
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: Some(t!("backup.restore").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let path = match prompt.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Ok(None)) => None,
                 _ => {
                     let _ = this.update(cx, |this, cx| {
-                        this.message = Some("Could not open the file picker.".to_owned());
+                        this.message = Some(t!("backup.could_not_open_the_file_picker").into_owned());
                         cx.notify();
                     });
                     None
@@ -535,7 +535,7 @@ impl BackupView {
     }
 
     pub(super) fn connection_name(&self) -> SharedString {
-        self.connections.iter().find(|connection| connection.id == self.target.connection).map_or_else(|| "the connection".into(), |connection| connection.name.clone())
+        self.connections.iter().find(|connection| connection.id == self.target.connection).map_or_else(|| t!("backup.the_connection").into(), |connection| connection.name.clone())
     }
 
     /// The database the run works on.
@@ -628,7 +628,7 @@ impl BackupView {
             Ok(Ok(None)) => {}
             _ => {
                 let _ = this.update(cx, |this, cx| {
-                    this.message = Some("Could not open the save dialog.".to_owned());
+                    this.message = Some(t!("backup.could_not_open_the_save_dialog").into_owned());
                     cx.notify();
                 });
             }
@@ -646,8 +646,8 @@ impl BackupView {
 
     fn pg_dump_options(&self, cx: &gpui::App) -> Result<PgDumpOptions, SettingsError> {
         let format = self.format(cx);
-        let compression = if self.shows_compression(cx) { Self::number(&self.compression, cx).map_err(|()| SettingsError::NotANumber("The compression level"))? } else { None };
-        let jobs = if self.shows_jobs(cx) { Self::number(&self.jobs, cx).map_err(|()| SettingsError::NotANumber("The number of jobs"))? } else { None };
+        let compression = if self.shows_compression(cx) { Self::number(&self.compression, cx).map_err(|()| SettingsError::NotANumber(t!("backup.the_compression_level")))? } else { None };
+        let jobs = if self.shows_jobs(cx) { Self::number(&self.jobs, cx).map_err(|()| SettingsError::NotANumber(t!("backup.the_number_of_jobs")))? } else { None };
         let plain_structure = self.flag_enabled(Flag::Clean, cx);
         let options = PgDumpOptions {
             format,
@@ -683,7 +683,7 @@ impl BackupView {
     }
 
     fn restore_options(&self, cx: &gpui::App) -> Result<PgRestoreOptions, SettingsError> {
-        let jobs = if self.shows_jobs(cx) { Self::number(&self.jobs, cx).map_err(|()| SettingsError::NotANumber("The number of jobs"))? } else { None };
+        let jobs = if self.shows_jobs(cx) { Self::number(&self.jobs, cx).map_err(|()| SettingsError::NotANumber(t!("backup.the_number_of_jobs")))? } else { None };
         let options = PgRestoreOptions { clean: self.flag(Flag::RestoreClean), no_owner: self.flag(Flag::RestoreNoOwner), single_transaction: self.flag(Flag::RestoreSingleTransaction), jobs, list_file: None };
         options.validate()?;
         Ok(options)
@@ -783,8 +783,8 @@ impl BackupView {
     /// What the user will see run: for the confirmation of a Production connection, and the summary line.
     pub(super) fn summary_text(&self, work: &Work) -> String {
         match work {
-            Work::Backup { output, .. } => format!("A backup of {} on {} to {}", self.target.database, self.connection_name(), output.display()),
-            Work::Restore { archive, .. } => format!("The backup {} restored into {} on {}", archive.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()), self.target.database, self.connection_name()),
+            Work::Backup { output, .. } => t!("backup.a_backup_of_on_to", p1 = self.target.database, p2 = self.connection_name(), p3 = output.display()).into_owned(),
+            Work::Restore { archive, .. } => t!("backup.the_backup_restored_into_on", p1 = archive.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()), p2 = self.target.database, p3 = self.connection_name()).into_owned(),
         }
     }
 
@@ -803,7 +803,7 @@ impl BackupView {
         if matches!(self.tool, ToolState::Failed(_) | ToolState::Checking) {
             self.message = Some(match &self.tool {
                 ToolState::Failed(message) => message.clone(),
-                _ => "Looking for the tool\u{2026}".to_owned(),
+                _ => t!("backup.looking_for_the_tool").into_owned(),
             });
             return cx.notify();
         }
@@ -957,7 +957,7 @@ impl BackupView {
                     match &archive.state {
                         ArchiveState::Detecting => "detecting".to_owned(),
                         ArchiveState::Ready(kind) => kind.label().to_owned(),
-                        ArchiveState::Failed(message) => format!("failed: {message}"),
+                        ArchiveState::Failed(message) => t!("backup.failed_2", message = message).into_owned(),
                     },
                 )
             }),
@@ -967,7 +967,7 @@ impl BackupView {
                 ToolState::Unknown => "unknown".to_owned(),
                 ToolState::Checking => "checking".to_owned(),
                 ToolState::Found(found) => found.describe(),
-                ToolState::Failed(message) => format!("failed: {message}"),
+                ToolState::Failed(message) => t!("backup.failed_2", message = message).into_owned(),
             },
             running: self.run.is_some(),
             progress: self.run.as_ref().map(|run| run.state.snapshot()),

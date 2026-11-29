@@ -229,7 +229,7 @@ fn transfer_table<F: PageFeed, W: TableWriter>(
     let mut plans = Vec::with_capacity(mapped.len());
     for column in mapped {
         let Some(source) = column_index(&columns, &column.source) else {
-            return failed_report(format!("The column \"{}\" is not in the result any more: go back and map the table again.", column.source), started);
+            return failed_report(t!("data_transfer.the_column_is_not_in_the_result_any", p1 = column.source).into_owned(), started);
         };
         plans.push(ColumnPlan { source, target: column.target.clone(), converter: Converter::new(&column.data_type) });
     }
@@ -287,7 +287,7 @@ fn export_table<F: PageFeed>(run: &TransferRun<'_>, index: usize, feed: &mut F, 
             buffers = vec![String::new(); columns.len()];
             binary = columns.iter().map(|column| declared_binary(&column.data_type)).collect();
         }
-        let Some(open) = sink.as_mut() else { return failed("no file".to_owned()) };
+        let Some(open) = sink.as_mut() else { return failed(t!("data_transfer.no_file").into_owned()) };
         match write_page(open, &page.batch, &mut buffers, &binary, run.cancelled, progress) {
             Ok(page_bytes) => bytes += page_bytes,
             Err(WriteStop::Cancelled) => {
@@ -306,7 +306,7 @@ fn export_table<F: PageFeed>(run: &TransferRun<'_>, index: usize, feed: &mut F, 
         rows_written += page.batch.num_rows() as u64;
         (run.notify)();
     }
-    let Some(sink) = sink else { return failed("The query returned no columns.".to_owned()) };
+    let Some(sink) = sink else { return failed(t!("data_transfer.the_query_returned_no_columns").into_owned()) };
     match sink.finish() {
         Ok(FileSummary { rows, size, truncated }) => JobResult {
             report: Report {
@@ -323,7 +323,7 @@ fn export_table<F: PageFeed>(run: &TransferRun<'_>, index: usize, feed: &mut F, 
             },
             file: Some((path.to_owned(), size)),
             snapshot: NOT_READ,
-            note: (truncated > 0).then(|| format!("{} cut to the 32,767 characters an XLSX cell holds.", if truncated == 1 { "1 cell was".to_owned() } else { format!("{truncated} cells were") })),
+            note: (truncated > 0).then(|| t!("data_transfer.cut_to_the_32_767_characters_an_xlsx", p1 = if truncated == 1 { t!("data_transfer.1_cell_was").into_owned() } else { t!("data_transfer.cells_were", truncated = truncated).into_owned() }).into_owned()),
         },
         Err(error) => failed(error.to_string()),
     }
@@ -384,7 +384,7 @@ pub(in crate::app) fn run_jobs<F: PageFeed, W: TableWriter>(run: &TransferRun<'_
         let mut result = match (&job.sink, writer.as_deref_mut()) {
             (JobSink::Table { table, columns }, Some(writer)) => JobResult { report: transfer_table(run, index, feed, writer, table, columns), file: None, note: None, snapshot: NOT_READ },
             (JobSink::File { path, sql_table }, _) => export_table(run, index, feed, path, sql_table),
-            (JobSink::Table { .. }, None) => JobResult { report: failed_report("There is no session to write to.".to_owned(), started), file: None, note: None, snapshot: NOT_READ },
+            (JobSink::Table { .. }, None) => JobResult { report: failed_report(t!("data_transfer.there_is_no_session_to_write_to").into_owned(), started), file: None, note: None, snapshot: NOT_READ },
         };
         feed.end_table();
         result.snapshot = snapshot;

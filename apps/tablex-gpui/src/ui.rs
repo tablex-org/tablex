@@ -1,5 +1,6 @@
-use gpui::{div, px, Div, ParentElement, Rgba, Styled};
+use gpui::{div, px, Div, InteractiveElement, ParentElement, Rgba, StatefulInteractiveElement, Styled};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::scroll::{ScrollableMask, Scrollbar, ScrollbarMode};
 use gpui_component::{Icon, IconName};
 
 use crate::theme;
@@ -28,6 +29,31 @@ pub fn primary_action_button(id_prefix: &'static str, tab_id: u64, label: impl I
         .label(label)
         .compact()
         .primary()
+}
+
+/// A vertical scroll area of `content` on `scroll`, filling its parent: the scrollbar stays visible while the
+/// content overflows (the default one shows only while scrolling, so a row cut at the edge has no sign that there
+/// is more), and the wheel scrolls it first and goes on to a scrollable parent (a dialog's body) at its end.
+/// `id` names the area's scroll state; the caller keeps `scroll` between frames.
+pub fn scroll_area(id: impl Into<gpui::ElementId>, scroll: &gpui::ScrollHandle, content: impl gpui::IntoElement) -> Div {
+    let id: gpui::ElementId = id.into();
+    div()
+        .relative()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            div()
+                .id(id.clone())
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                // Not shrunk to the area: it overflows and scrolls.
+                .child(div().w_full().flex_none().child(content)),
+        )
+        .child(ScrollableMask::new(gpui::Axis::Vertical, scroll).id(id.clone()))
+        .child(Scrollbar::vertical(scroll).id(id).mode(ScrollbarMode::Always))
 }
 
 pub fn separator() -> Div {

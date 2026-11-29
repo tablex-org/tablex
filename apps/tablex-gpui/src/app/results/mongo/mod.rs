@@ -300,8 +300,8 @@ pub(in crate::app) fn mongo_json_display_value(value: &serde_json::Value) -> Str
     match value {
         serde_json::Value::Null => "NULL".into(),
         serde_json::Value::String(value) => value.clone(),
-        serde_json::Value::Object(fields) => format!("{{{} fields}}", fields.len()),
-        serde_json::Value::Array(values) => format!("[{} items]", values.len()),
+        serde_json::Value::Object(fields) => t!("mongo_view.n_fields", count = fields.len()).into_owned(),
+        serde_json::Value::Array(values) => t!("mongo_view.n_items", count = values.len()).into_owned(),
         value => serde_json::to_string(value).unwrap_or_default(),
     }
 }

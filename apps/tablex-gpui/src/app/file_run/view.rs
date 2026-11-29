@@ -223,14 +223,14 @@ impl FileRunView {
     }
 
     pub(super) fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Run SQL file".into()) });
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t!("file_run.run_sql_file").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let path = match prompt.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Ok(None)) => None,
                 _ => {
                     let _ = this.update(cx, |this, cx| {
-                        this.message = Some("Could not open the file picker.".to_owned());
+                        this.message = Some(t!("file_run.could_not_open_the_file_picker").into_owned());
                         cx.notify();
                     });
                     None
@@ -325,7 +325,7 @@ impl FileRunView {
     }
 
     pub(super) fn connection_name(&self) -> SharedString {
-        self.connections.iter().find(|connection| connection.id == self.target.connection).map_or_else(|| "the connection".into(), |connection| connection.name.clone())
+        self.connections.iter().find(|connection| connection.id == self.target.connection).map_or_else(|| t!("file_run.the_connection").into(), |connection| connection.name.clone())
     }
 
     /// Whether this connection has transactions to make one of.
@@ -336,7 +336,7 @@ impl FileRunView {
     /// A transaction mode on a server that commits by itself at DDL cannot be rolled back whole.
     pub(super) fn implicit_commit_note(&self) -> Option<&'static str> {
         matches!(self.kind, ConnectionKind::Mysql | ConnectionKind::Mariadb).then_some(
-            "MySQL and MariaDB commit by themselves before CREATE, DROP, ALTER, TRUNCATE and similar statements. The file runs as one transaction between two of them: a rollback undoes only the data changes since the last, so a file with DDL cannot be rolled back whole.",
+            tstatic!("file_run.mysql_and_mariadb_commit_by"),
         )
     }
 
@@ -355,12 +355,12 @@ impl FileRunView {
                 digits => digits.parse::<u64>().ok().filter(|value| *value >= 1).ok_or(SettingsError::NotANumber(name)),
             }
         };
-        let start_at = number(&self.start_at, "The first statement")?;
+        let start_at = number(&self.start_at, tstatic!("file_run.the_first_statement"))?;
         let row = |select: &SelectEntity| select.read(cx).selected_index(cx).map_or(0, |index| index.row);
         let transactions = match row(&self.transactions_select) {
             1 if self.transactions_available() => Transactions::Whole,
             2 if self.transactions_available() => {
-                let every = number(&self.every, "The number of statements per commit")?;
+                let every = number(&self.every, tstatic!("file_run.the_number_of_statements_per_commit"))?;
                 if every > MAX_EVERY {
                     return Err(SettingsError::TooManyPerCommit);
                 }
@@ -434,7 +434,7 @@ impl FileRunView {
             path,
             encoding: self.encoding(cx),
             settings,
-            summary: format!("The statements of {name} ({})", human_bytes(sample.size)),
+            summary: t!("file_run.the_statements_of", p1 = human_bytes(sample.size), name = name).into_owned(),
         };
         let root = self.root.clone();
         let _ = root.update(cx, |root, cx| root.start_file_run(request, window, cx));

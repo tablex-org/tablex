@@ -7,7 +7,7 @@ use std::sync::Arc;
 pub const MAX_VALUE_PREVIEW_LENGTH: usize = 12_000;
 pub const MAX_JSON_FORMAT_LENGTH: usize = 50_000;
 pub const DEFAULT_RIGHT_WIDTH: f32 = 320.0;
-pub const DEFAULT_BOTTOM_HEIGHT: f32 = 180.0;
+pub const DEFAULT_BOTTOM_HEIGHT: f32 = 200.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CellDetailPlacement {
@@ -122,6 +122,57 @@ pub struct PopupDrag {
     pub start_mouse: (f32, f32),
     pub start: PopupGeometry,
     pub start_position: (f32, f32),
+}
+
+/// A floating panel's geometry and the drag in progress (the cell detail popup, the Error Log popup).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PopupState {
+    pub geometry: PopupGeometry,
+    pub drag: Option<PopupDrag>,
+}
+
+impl PopupState {
+    /// Starts a drag of the popup shown at `shown_at`, with the mouse at `mouse`.
+    pub fn begin_drag(
+        &mut self,
+        kind: PopupDragKind,
+        mouse: (f32, f32),
+        area: PopupArea,
+        shown_at: (f32, f32),
+    ) {
+        let start = self.geometry.clamped(area);
+        self.drag = Some(PopupDrag {
+            kind,
+            start_mouse: mouse,
+            start,
+            start_position: shown_at,
+        });
+    }
+
+    /// Applies a mouse move to the active drag, clamped to the window.
+    /// Returns whether a drag was active.
+    pub fn update_drag(&mut self, mouse: (f32, f32), area: PopupArea) -> bool {
+        let Some(drag) = self.drag else {
+            return false;
+        };
+        let (dx, dy) = (mouse.0 - drag.start_mouse.0, mouse.1 - drag.start_mouse.1);
+        let mut geometry = drag.start;
+        match drag.kind {
+            PopupDragKind::Move => {
+                geometry.position = Some((drag.start_position.0 + dx, drag.start_position.1 + dy));
+            }
+            PopupDragKind::Resize => {
+                geometry.position = Some(drag.start_position);
+                geometry.size = (drag.start.size.0 + dx, drag.start.size.1 + dy);
+            }
+        }
+        self.geometry = geometry.clamped(area);
+        true
+    }
+
+    pub fn end_drag(&mut self) {
+        self.drag = None;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,8 +373,7 @@ pub struct CellDetailState {
     pub row_view: RowView,
     /// Shell-syntax / canonical Extended JSON in the Row tab's JSON view (Mongo).
     pub row_json_mode: crate::cell_value::EjsonMode,
-    pub popup: PopupGeometry,
-    pub popup_drag: Option<PopupDrag>,
+    pub popup: PopupState,
     /// Where the panel goes back to when its window closes: the placement it had before `Window`.
     pub before_window: CellDetailPlacement,
 }
@@ -345,8 +395,7 @@ impl Default for CellDetailState {
             row_tree: Arc::default(),
             row_view: RowView::default(),
             row_json_mode: Default::default(),
-            popup: PopupGeometry::default(),
-            popup_drag: None,
+            popup: PopupState::default(),
             before_window: CellDetailPlacement::Right,
         }
     }
@@ -467,7 +516,7 @@ impl CellDetailState {
             CellDetailPlacement::Bottom => CellDetailPlacement::Popup,
             CellDetailPlacement::Popup | CellDetailPlacement::Window => CellDetailPlacement::Right,
         };
-        self.popup_drag = None;
+        self.popup.drag = None;
     }
 
     pub fn set_placement(&mut self, placement: CellDetailPlacement) {
@@ -475,7 +524,7 @@ impl CellDetailState {
             self.before_window = self.placement;
         }
         self.placement = placement;
-        self.popup_drag = None;
+        self.popup.drag = None;
     }
 
     /// The window of the panel closed: back to the placement it had before (Right when it had none).
@@ -483,47 +532,6 @@ impl CellDetailState {
         if self.placement == CellDetailPlacement::Window {
             self.set_placement(self.before_window);
         }
-    }
-
-    pub fn begin_popup_drag(
-        &mut self,
-        kind: PopupDragKind,
-        mouse: (f32, f32),
-        area: PopupArea,
-        shown_at: (f32, f32),
-    ) {
-        let start = self.popup.clamped(area);
-        self.popup_drag = Some(PopupDrag {
-            kind,
-            start_mouse: mouse,
-            start,
-            start_position: shown_at,
-        });
-    }
-
-    /// Applies a mouse move to the active drag, clamped to the window.
-    /// Returns whether a drag was active.
-    pub fn update_popup_drag(&mut self, mouse: (f32, f32), area: PopupArea) -> bool {
-        let Some(drag) = self.popup_drag else {
-            return false;
-        };
-        let (dx, dy) = (mouse.0 - drag.start_mouse.0, mouse.1 - drag.start_mouse.1);
-        let mut geometry = drag.start;
-        match drag.kind {
-            PopupDragKind::Move => {
-                geometry.position = Some((drag.start_position.0 + dx, drag.start_position.1 + dy));
-            }
-            PopupDragKind::Resize => {
-                geometry.position = Some(drag.start_position);
-                geometry.size = (drag.start.size.0 + dx, drag.start.size.1 + dy);
-            }
-        }
-        self.popup = geometry.clamped(area);
-        true
-    }
-
-    pub fn end_popup_drag(&mut self) {
-        self.popup_drag = None;
     }
 
     pub fn panel_size(&self) -> f32 {
@@ -863,30 +871,30 @@ mod tests {
         let area = (100.0, 150.0, 1000.0, 700.0);
         let mut state = CellDetailState::default();
         state.set_placement(CellDetailPlacement::Popup);
-        let (x, y) = state.popup.resolved_position(area);
+        let (x, y) = state.popup.geometry.resolved_position(area);
 
-        state.begin_popup_drag(PopupDragKind::Move, (600.0, 200.0), area, (x, y));
-        assert!(state.update_popup_drag((580.0, 230.0), area));
-        assert_eq!(state.popup.position, Some((x - 20.0, y + 30.0)));
+        state.popup.begin_drag(PopupDragKind::Move, (600.0, 200.0), area, (x, y));
+        assert!(state.popup.update_drag((580.0, 230.0), area));
+        assert_eq!(state.popup.geometry.position, Some((x - 20.0, y + 30.0)));
         // Dragging far outside pins the popup to the area edges, not the window.
-        state.update_popup_drag((-5000.0, 9000.0), area);
-        let (w, h) = state.popup.size;
-        assert_eq!(state.popup.position, Some((area.0, area.3 - h)));
-        state.end_popup_drag();
-        assert!(!state.update_popup_drag((0.0, 0.0), area));
+        state.popup.update_drag((-5000.0, 9000.0), area);
+        let (w, h) = state.popup.geometry.size;
+        assert_eq!(state.popup.geometry.position, Some((area.0, area.3 - h)));
+        state.popup.end_drag();
+        assert!(!state.popup.update_drag((0.0, 0.0), area));
 
-        state.begin_popup_drag(PopupDragKind::Resize, (500.0, 500.0), area, (x, y));
-        state.update_popup_drag((400.0, 300.0), area);
+        state.popup.begin_drag(PopupDragKind::Resize, (500.0, 500.0), area, (x, y));
+        state.popup.update_drag((400.0, 300.0), area);
         assert_eq!(
-            state.popup.size,
+            state.popup.geometry.size,
             (
                 (w - 100.0).max(POPUP_MIN_SIZE.0),
                 (h - 200.0).max(POPUP_MIN_SIZE.1)
             )
         );
-        state.update_popup_drag((9000.0, 9000.0), area);
-        let (x, y) = state.popup.position.unwrap();
-        assert!(x + state.popup.size.0 <= area.2 && y + state.popup.size.1 <= area.3);
+        state.popup.update_drag((9000.0, 9000.0), area);
+        let (x, y) = state.popup.geometry.position.unwrap();
+        assert!(x + state.popup.geometry.size.0 <= area.2 && y + state.popup.geometry.size.1 <= area.3);
     }
 
     #[test]

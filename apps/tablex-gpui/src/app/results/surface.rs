@@ -141,6 +141,7 @@ impl AppRoot {
         {
             Some(root) => {
                 root.update(cx, |_, cx| cx.notify());
+                self.notify_error_log_window(cx);
                 // The left pane is cached too: told if what it draws changed (not for the fps counter).
                 self.sync_sidebar(cx);
             }
@@ -200,6 +201,7 @@ impl AppRoot {
         self.assistant_push_context(cx);
         self.notify_pane_views(cx);
         self.sync_cell_detail_windows(cx);
+        self.notify_error_log_window(cx);
         self.sync_sidebar(cx);
         let app: &mut gpui::App = cx;
         for view in self.tab_views.values() {

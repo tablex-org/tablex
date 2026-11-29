@@ -96,6 +96,8 @@ mod recovery;
 mod redis;
 mod remote_search;
 mod reset_passwords;
+mod schema_compare;
+mod find_data;
 mod results;
 mod scenario;
 mod schema_columns;
@@ -136,6 +138,7 @@ mod vim;
 mod vim_caret;
 mod welcome;
 mod window_failure;
+pub(crate) use window_failure::show_native_notice;
 mod workspace;
 
 use actions::*;
@@ -241,6 +244,17 @@ pub struct AppRoot {
     compare_tabs: HashMap<u64, ddl_compare::DdlCompareState>,
     /// The tab of each connection's Process List.
     process_lists: process_list::ProcessListViews,
+    /// The view of each Schema Compare tab, and the options of the last compare (kept for the next one).
+    schema_compares: schema_compare::SchemaCompareViews,
+    schema_compare_options: crate::sql_ddl::compare::CompareOptions,
+    /// The view of each Find Data tab.
+    find_datas: find_data::FindDataViews,
+    /// Test double: where Find Data tabs get their sessions from.
+    #[cfg(test)]
+    find_data_injected: Option<Arc<find_data::InjectedFind>>,
+    /// Test double: where Schema Compare tabs read a schema from.
+    #[cfg(test)]
+    schema_compare_injected: Option<Arc<schema_compare::InjectedReader>>,
     /// Test double: where the Process List tabs get their session from.
     #[cfg(test)]
     process_list_injected: Option<Arc<process_list::InjectedSession>>,
@@ -365,7 +379,6 @@ pub struct AppRoot {
     /// The update check and its notice (see `updates`).
     update_ui: updates::UpdateUi,
     /// The local socket `tablex-mcp` shows things through (see `app_channel`).
-    #[cfg_attr(all(test, not(unix)), allow(dead_code))]
     app_channel: app_channel::ChannelUi,
     /// The questions of MCP clients that cannot ask through MCP, put to the user in a dialog
     /// (see `approval_dialog`).
@@ -540,6 +553,13 @@ impl AppRoot {
             #[cfg(test)]
             table_stats_injected: None,
             process_lists: HashMap::new(),
+            schema_compares: HashMap::new(),
+            schema_compare_options: Default::default(),
+            find_datas: HashMap::new(),
+            #[cfg(test)]
+            find_data_injected: None,
+            #[cfg(test)]
+            schema_compare_injected: None,
             #[cfg(test)]
             process_list_injected: None,
             #[cfg(test)]
@@ -656,6 +676,12 @@ impl AppRoot {
         #[cfg(test)]
         {
             app.driver_ui.installed_loaded = true;
+            // The headless sweep (`TABLEX_CAPTURE_DIR`) runs fixture scenarios under test: their connections'
+            // drivers count as installed there, as in the app, so the Welcome page does not offer to install
+            // them. Tests of the driver store start it themselves and must not find it started.
+            if app.scenario_ui.service.is_some() && std::env::var_os("TABLEX_CAPTURE_DIR").is_some() {
+                app.start_driver_startup(cx);
+            }
         }
         app.init_error_log(
             crate::error_log::LogStore::resolve(scenario_root.as_deref()),
@@ -725,9 +751,17 @@ impl AppRoot {
                 app.driver_ui.selected = None;
                 app.driver_ui.model.set_filter(driver_manager::DriverFilter::Tools);
             }
+            Some(crate::ui_scenario::ScenarioKind::DriverManagerReadme) => {
+                app.seed_driver_manager_readme_scenario();
+            }
             Some(crate::ui_scenario::ScenarioKind::MissingDriver) => {
                 app.seed_driver_manager_scenario(true);
             }
+            // The history tab itself opens on the first frame (`shell::open_with_scenario`).
+            #[cfg(any(test, feature = "ui-scenarios"))]
+            Some(crate::ui_scenario::ScenarioKind::QueryHistory) => app.seed_showcase_scenario(),
+            #[cfg(any(test, feature = "ui-scenarios"))]
+            Some(crate::ui_scenario::ScenarioKind::DataFiles) => app.seed_data_files_scenario(),
             Some(crate::ui_scenario::ScenarioKind::Redis) => app.seed_redis_scenario(cx),
             #[cfg(any(test, feature = "ui-scenarios"))]
             Some(crate::ui_scenario::ScenarioKind::Showcase) => app.seed_showcase_scenario(),
@@ -791,6 +825,22 @@ impl AppRoot {
             // collapsed tree for async locate/disclosure coverage.
             app.seed_connection_tree_scenario();
         }
+        // Capture-only `TABLEX_SEED_FIND_DATA=1`: a Find Data tab with a finished search, opened once the window has drawn.
+        #[cfg(feature = "ui-scenarios")]
+        if matches!(scenario.as_ref().map(|scenario| scenario.kind), Some(crate::ui_scenario::ScenarioKind::ConnectionTree))
+            && std::env::var("TABLEX_SEED_FIND_DATA").as_deref() == Ok("1")
+        {
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                let Ok(window) = this.update(cx, |this, _| this.driver_runtime.window) else { return };
+                if let Some(window) = window {
+                    let this = this.clone();
+                    let _ = window.update(cx, |_, window, cx| this.update(cx, |this, cx| this.open_scenario_find_data(window, cx)));
+                    return;
+                }
+            })
+            .detach();
+        }
         if !scenario_enabled {
             cx.spawn(async move |this, cx| {
                 let mut last = FRAME_COUNT.load(Ordering::Relaxed);
@@ -831,6 +881,7 @@ mod tests {
     use gpui_component::WindowExt;
 
     include!("tests/aggregate.rs");
+    include!("tests/capture_env.rs");
     include!("tests/completion.rs");
     include!("tests/auto_refresh.rs");
     include!("tests/connection_menu_view.rs");
@@ -895,6 +946,14 @@ mod tests {
     mod process_list_ui {
         use super::*;
         include!("tests/process_list.rs");
+    }
+    mod schema_compare_ui {
+        use super::*;
+        include!("tests/schema_compare.rs");
+    }
+    mod find_data_ui {
+        use super::*;
+        include!("tests/find_data.rs");
     }
     include!("tests/properties_perf.rs");
     include!("tests/diagram.rs");
@@ -973,13 +1032,16 @@ mod tests {
         include!("tests/f2_capture.rs");
         include!("tests/r6_capture.rs");
         include!("tests/r7_capture.rs");
+        include!("tests/process_list_capture.rs");
         include!("tests/r8_capture.rs");
         include!("tests/mongo_document_edit_capture.rs");
         include!("tests/cell_detail_capture.rs");
+        include!("tests/find_data_capture.rs");
         include!("tests/query_history_capture.rs");
         include!("tests/affected_preview_capture.rs");
         include!("tests/approval_dialog_capture.rs");
         include!("tests/agent_access_capture.rs");
         include!("tests/transaction_capture.rs");
+        include!("tests/ui_sweep_capture.rs");
     }
 }

@@ -1,0 +1,575 @@
+_version: 2
+app_dialogs:
+  tunnel_test_failed:
+    en: "Tunnel test failed: %{message}"
+    vi: "Kiểm tra đường hầm thất bại: %{message}"
+  the_ssh_host_key_of_is_not_trusted:
+    en: "The SSH host key of %{p1} is not trusted yet"
+    vi: "Khoá máy chủ SSH của %{p1} chưa được tin cậy"
+  turn_the_ssh_tunnel_or_the_proxy_on:
+    en: "Turn the SSH tunnel or the proxy on first"
+    vi: "Hãy bật đường hầm SSH hoặc proxy trước"
+  connection_changed_while_connecting:
+    en: "Connection changed while connecting; run again"
+    vi: "Kết nối đã đổi trong lúc đang kết nối; hãy chạy lại"
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  continue:
+    en: "Continue"
+    vi: "Tiếp tục"
+  what_follows_is_text_the_server_sent:
+    en: "What follows is text the server sent. It is not from tablex."
+    vi: "Phần sau đây là văn bản do máy chủ gửi. Nó không phải của tablex."
+  connection_cancelled_no_password:
+    en: "Connection cancelled: no password entered"
+    vi: "Kết nối đã bị huỷ: chưa nhập mật khẩu"
+  could_not_save_connection_password:
+    en: "Could not save connection password: %{error}"
+    vi: "Không lưu được mật khẩu kết nối: %{error}"
+  could_not_save_connection:
+    en: "Could not save connection: %{error}"
+    vi: "Không lưu được kết nối: %{error}"
+  connect:
+    en: "Connect"
+    vi: "Kết nối"
+  password_required:
+    en: "Password required"
+    vi: "Cần mật khẩu"
+  password_for:
+    en: "Password for %{p1}"
+    vi: "Mật khẩu của %{p1}"
+  connection_cancelled_no_ssh_secret:
+    en: "Connection cancelled: no SSH secret entered"
+    vi: "Kết nối đã bị huỷ: chưa nhập bí mật SSH"
+  it_is_kept_in_memory_only_while_this:
+    en: "It is kept in memory only while this connection is open."
+    vi: "Nó chỉ được giữ trong bộ nhớ khi kết nối này còn mở."
+  passphrase:
+    en: "Passphrase"
+    vi: "Cụm mật khẩu"
+  wrong_passphrase_try_again:
+    en: "Wrong passphrase, try again"
+    vi: "Sai cụm mật khẩu, hãy thử lại"
+  ssh_key_passphrase:
+    en: "SSH key passphrase"
+    vi: "Cụm mật khẩu khoá SSH"
+  ssh_password:
+    en: "SSH password"
+    vi: "Mật khẩu SSH"
+  proxy_password:
+    en: "Proxy password"
+    vi: "Mật khẩu proxy"
+  close:
+    en: "Close"
+    vi: "Đóng"
+  if_the_change_is_expected_ask_the:
+    en: "If the change is expected, ask the server's administrator, then remove the old entry for this host from the known_hosts file named above (tablex's own file is %{known_hosts}) and connect again."
+    vi: "Nếu thay đổi này là chủ ý, hãy hỏi quản trị viên của máy chủ, rồi gỡ mục cũ của máy chủ này khỏi tệp known_hosts nêu ở trên (tệp riêng của tablex là %{known_hosts}) và kết nối lại."
+  this_could_be_a_man_in_the_middle:
+    en: "This could be a man-in-the-middle attack, or the server was reinstalled. tablex never accepts a changed key by itself and offers no button to do so."
+    vi: "Đây có thể là một cuộc tấn công man-in-the-middle, hoặc máy chủ đã được cài lại. tablex không bao giờ tự chấp nhận một khoá đã đổi và không có nút nào để làm vậy."
+  the_connection_to_was_stopped:
+    en: "The connection to %{host} was stopped. %{explanation}"
+    vi: "Kết nối tới %{host} đã bị dừng. %{explanation}"
+  this_key_is_marked_revoked_in_a_known:
+    en: "This key is marked @revoked in a known_hosts file."
+    vi: "Khoá này được đánh dấu @revoked trong một tệp known_hosts."
+  key_type:
+    en: "Key type"
+    vi: "Loại khoá"
+  ssh_host_key_revoked:
+    en: "SSH host key revoked"
+    vi: "Khoá máy chủ SSH đã bị thu hồi"
+  this_server_is_recorded_with_keys_of:
+    en: "This server is recorded with keys of another type, which is also what a downgrade attack looks like."
+    vi: "Máy chủ này được ghi với các khoá thuộc loại khác, và đó cũng là dấu hiệu của một cuộc tấn công hạ cấp."
+  recorded_at:
+    en: "Recorded at"
+    vi: "Ghi lúc"
+  recorded:
+    en: "Recorded"
+    vi: "Đã ghi"
+  presented:
+    en: "Presented"
+    vi: "Được đưa ra"
+  ssh_host_key_type_changed:
+    en: "SSH host key type changed"
+    vi: "Loại khoá máy chủ SSH đã đổi"
+  the_server_presented_a_different_key:
+    en: "The server presented a different key than the one recorded for it."
+    vi: "Máy chủ đưa ra một khoá khác với khoá đã được ghi cho nó."
+  ssh_host_key_changed:
+    en: "SSH host key changed"
+    vi: "Khoá máy chủ SSH đã đổi"
+  trust_and_continue:
+    en: "Trust and continue"
+    vi: "Tin cậy và tiếp tục"
+  trust_this_host:
+    en: "Trust this host?"
+    vi: "Tin cậy máy chủ này?"
+  an_ssh_secret_is_needed_and_there_is:
+    en: "An SSH secret is needed and there is no window to ask in"
+    vi: "Cần một bí mật SSH và không có cửa sổ để hỏi"
+  the_ssh_host_key_is_not_trusted_yet:
+    en: "The SSH host key is not trusted yet and there is no window to ask in"
+    vi: "Khoá máy chủ SSH chưa được tin cậy và không có cửa sổ để hỏi"
+  the_ssh_host_key_of_was_not_trusted:
+    en: "The SSH host key of %{p1} was not trusted"
+    vi: "Khoá máy chủ SSH của %{p1} không được tin cậy"
+  no_app_data_directory:
+    en: "(no app data directory)"
+    vi: "(không có thư mục dữ liệu ứng dụng)"
+  the_ssh_tunnel_is_down:
+    en: "%{p1} (the SSH tunnel is down: %{message} [%{code}])"
+    vi: "%{p1} (đường hầm SSH bị ngắt: %{message} [%{code}])"
+  proxy:
+    en: "Proxy"
+    vi: "Proxy"
+  asks:
+    en: "%{p1}@%{p2} asks:"
+    vi: "%{p1}@%{p2} hỏi:"
+  compare_the_fingerprint_with_the_one:
+    en: "Compare the fingerprint with the one your administrator gave you. If you trust it, the key is recorded in %{known_hosts} and checked on every connection; your ~/.ssh/known_hosts is never changed."
+    vi: "Hãy so sánh dấu vân tay với cái mà quản trị viên đã đưa cho bạn. Nếu bạn tin nó, khoá được ghi vào %{known_hosts} và được kiểm tra ở mỗi lần kết nối; ~/.ssh/known_hosts của bạn không bao giờ bị đổi."
+  login:
+    en: "Login"
+    vi: "Đăng nhập"
+  port:
+    en: "Port"
+    vi: "Port"
+  host:
+    en: "Host"
+    vi: "Host"
+  tablex_has_not_connected_to_this_ssh:
+    en: "tablex has not connected to this SSH server before, so it cannot tell whether %{p1} really is the server you expect."
+    vi: "tablex chưa từng kết nối tới máy chủ SSH này, nên không thể biết %{p1} có đúng là máy chủ bạn mong đợi không."
+  for_the_key:
+    en: "%{p1} for the key %{p2} (%{p3})"
+    vi: "%{p1} cho khoá %{p2} (%{p3})"
+  roll_back:
+    en: "Roll Back"
+    vi: "Roll back"
+  commit:
+    en: "Commit"
+    vi: "Commit"
+  commit_selected:
+    en: "Commit selected"
+    vi: "Commit mục đã chọn"
+  roll_back_selected:
+    en: "Roll Back selected"
+    vi: "Roll back mục đã chọn"
+  of_selected:
+    en: "%{ticked} of %{count} selected"
+    vi: "Đã chọn %{ticked} trên %{count}"
+  of_selected_busy_and_skipped:
+    en: "%{ticked} of %{count} selected, %{p1} busy and skipped"
+    vi: "Đã chọn %{ticked} trên %{count}, %{p1} đang bận và bị bỏ qua"
+  open_for:
+    en: "Open for"
+    vi: "Đã mở"
+  modifying:
+    en: "Modifying"
+    vi: "Thay đổi"
+  statements:
+    en: "Statements"
+    vi: "Câu lệnh"
+  tab:
+    en: "Tab"
+    vi: "Tab"
+  database:
+    en: "Database"
+    vi: "Cơ sở dữ liệu"
+  connection:
+    en: "Connection"
+    vi: "Kết nối"
+  reads:
+    en: "Reads"
+    vi: "Đọc"
+  modifies:
+    en: "Modifies"
+    vi: "Thay đổi"
+  commits:
+    en: "Commits"
+    vi: "Commit"
+  result:
+    en: "Result"
+    vi: "Kết quả"
+  took:
+    en: "Took"
+    vi: "Mất"
+  rows:
+    en: "Rows"
+    vi: "Dòng"
+  statement:
+    en: "Statement"
+    vi: "Câu lệnh"
+  kind:
+    en: "Kind"
+    vi: "Loại"
+  time:
+    en: "Time"
+    vi: "Thời gian"
+  unknown:
+    en: "(unknown)"
+    vi: "(không rõ)"
+  older_statements_are_not_kept:
+    en: "%{older} older statements are not kept."
+    vi: "%{older} câu lệnh cũ hơn không được giữ."
+  transaction_log:
+    en: "Transaction log — %{p1}"
+    vi: "Nhật ký giao dịch — %{p1}"
+  cancelled:
+    en: "Cancelled"
+    vi: "Đã huỷ"
+  failed:
+    en: "Failed"
+    vi: "Thất bại"
+  failed_2:
+    en: "Failed: %{error}"
+    vi: "Thất bại: %{error}"
+  indexes:
+    en: "Indexes: \"%{p1}\""
+    vi: "Index: \"%{p1}\""
+  selected:
+    en: "Selected: %{name}"
+    vi: "Đã chọn: %{name}"
+  loading_indexes:
+    en: "Loading indexes…"
+    vi: "Đang tải các index…"
+  drop_index_from_queries_that_rely_on:
+    en: "Drop index \"%{name}\" from \"%{collection}\"? Queries that rely on it may become slower."
+    vi: "Xoá index \"%{name}\" khỏi \"%{collection}\"? Các truy vấn dựa vào nó có thể chậm đi."
+  yes:
+    en: "Yes"
+    vi: "Có"
+  ttl_s:
+    en: "TTL (s)"
+    vi: "TTL (giây)"
+  sparse:
+    en: "Sparse"
+    vi: "Thưa"
+  unique:
+    en: "Unique"
+    vi: "Duy nhất"
+  keys:
+    en: "Keys"
+    vi: "Khoá"
+  name:
+    en: "Name"
+    vi: "Tên"
+  drop_database:
+    en: "Drop Database"
+    vi: "Xoá cơ sở dữ liệu"
+  drop_collection:
+    en: "Drop Collection"
+    vi: "Xoá collection"
+  type_the_name_to_confirm:
+    en: "Type the %{noun} name to confirm."
+    vi: "Hãy gõ tên %{noun} để xác nhận."
+  are_you_sure_you_want_to_drop_this:
+    en: "Are you sure you want to drop %{noun} \"%{p1}\"? This will permanently delete %{consequence}."
+    vi: "Bạn có chắc muốn xoá %{noun} \"%{p1}\"? Việc này sẽ xoá vĩnh viễn %{consequence}."
+  the_database_and_all_its_data:
+    en: "the database and all its data"
+    vi: "cơ sở dữ liệu và mọi dữ liệu của nó"
+  the_collection_and_all_its_documents:
+    en: "the collection and all its documents"
+    vi: "collection và mọi document của nó"
+  clone:
+    en: "Clone"
+    vi: "Nhân bản"
+  clone_as_new_collection:
+    en: "Clone as New Collection"
+    vi: "Nhân bản thành collection mới"
+  rename:
+    en: "Rename"
+    vi: "Đổi tên"
+  rename_collection:
+    en: "Rename Collection"
+    vi: "Đổi tên collection"
+  copy_the_documents_of_into_a_new:
+    en: "Copy the documents of \"%{p1}\" into a new collection in \"%{p2}\". Collection options such as validators are not copied."
+    vi: "Sao chép các document của \"%{p1}\" vào một collection mới trong \"%{p2}\". Các tuỳ chọn của collection như validator không được sao chép."
+  rename_in_database_an_existing:
+    en: "Rename \"%{p1}\" in database \"%{p2}\". An existing collection is never overwritten."
+    vi: "Đổi tên \"%{p1}\" trong cơ sở dữ liệu \"%{p2}\". Một collection đã có không bao giờ bị ghi đè."
+  the_new_name_must_differ_from_the:
+    en: "The new name must differ from the current name."
+    vi: "Tên mới phải khác tên hiện tại."
+  could_not_save_default_database:
+    en: "Could not save default database: %{error}"
+    vi: "Không lưu được cơ sở dữ liệu mặc định: %{error}"
+  script_tabs_were_kept:
+    en: "%{base}; %{count} script tabs were kept"
+    vi: "%{base}; %{count} tab script được giữ lại"
+  1_script_tab_was_kept:
+    en: "%{base}; 1 script tab was kept"
+    vi: "%{base}; 1 tab script được giữ lại"
+  could_not_create_database:
+    en: "Could not create database"
+    vi: "Không tạo được cơ sở dữ liệu"
+  could_not_drop_database:
+    en: "Could not drop database"
+    vi: "Không xoá được cơ sở dữ liệu"
+  could_not_drop_index:
+    en: "Could not drop index"
+    vi: "Không xoá được index"
+  could_not_create_index:
+    en: "Could not create index"
+    vi: "Không tạo được index"
+  could_not_clone_collection:
+    en: "Could not clone collection"
+    vi: "Không nhân bản được collection"
+  could_not_rename_collection:
+    en: "Could not rename collection"
+    vi: "Không đổi tên được collection"
+  could_not_drop_collection:
+    en: "Could not drop collection"
+    vi: "Không xoá được collection"
+  database_dropped:
+    en: "Database \"%{database}\" dropped"
+    vi: "Đã xoá cơ sở dữ liệu \"%{database}\""
+  database_created:
+    en: "Database \"%{database}\" created"
+    vi: "Đã tạo cơ sở dữ liệu \"%{database}\""
+  index_dropped_from:
+    en: "Index \"%{name}\" dropped from \"%{collection}\""
+    vi: "Đã xoá index \"%{name}\" khỏi \"%{collection}\""
+  index_created_on:
+    en: "Index \"%{p1}\" created on \"%{collection}\""
+    vi: "Đã tạo index \"%{p1}\" trên \"%{collection}\""
+  collection_cloned_to_documents:
+    en: "Collection \"%{from}\" cloned to \"%{to}\" (%{affected} documents)"
+    vi: "Đã nhân bản collection \"%{from}\" thành \"%{to}\" (%{affected} document)"
+  collection_renamed_to:
+    en: "Collection \"%{from}\" renamed to \"%{to}\""
+    vi: "Đã đổi tên collection \"%{from}\" thành \"%{to}\""
+  collection_dropped:
+    en: "Collection \"%{collection}\" dropped"
+    vi: "Đã xoá collection \"%{collection}\""
+  the_mongodb_connection_is_not:
+    en: "The MongoDB connection is not available"
+    vi: "Kết nối MongoDB không khả dụng"
+  administration_is:
+    en: "Administration is"
+    vi: "Quản trị bị"
+  default_database_cleared:
+    en: "Default database cleared"
+    vi: "Đã bỏ cơ sở dữ liệu mặc định"
+  default_database_set_to:
+    en: "Default database set to \"%{name}\""
+    vi: "Đã đặt cơ sở dữ liệu mặc định là \"%{name}\""
+  not_supported_by_this_mongodb_driver:
+    en: "Not supported by this MongoDB driver version."
+    vi: "Phiên bản driver MongoDB này không hỗ trợ."
+  pending_structure_change:
+    en: "%{count} pending structure change%{p1}"
+    vi: "%{count} thay đổi cấu trúc đang chờ%{p1}"
+  saved_connection_not_found:
+    en: "Saved connection not found"
+    vi: "Không tìm thấy kết nối đã lưu"
+  this_tab_has_no_connection_open_a:
+    en: "This tab has no connection; open a query from a connection in the sidebar"
+    vi: "Tab này không có kết nối; hãy mở một truy vấn từ một kết nối trên thanh bên"
+  apply_or_discard_staged_sql_changes:
+    en: "Apply or discard staged SQL changes before running another query."
+    vi: "Hãy áp dụng hoặc bỏ các thay đổi SQL đang chờ trước khi chạy truy vấn khác."
+  they_have_not_been_applied_quitting:
+    en: "They have not been applied. Quitting drops them."
+    vi: "Chúng chưa được áp dụng. Thoát sẽ bỏ chúng."
+  discard:
+    en: "Discard %{p1}?"
+    vi: "Bỏ %{p1}?"
+  the_edited_document_has_not_been:
+    en: "The edited document has not been saved. Quitting drops it."
+    vi: "Document đã sửa chưa được lưu. Thoát sẽ bỏ nó."
+  discard_the_document_edit:
+    en: "Discard the document edit?"
+    vi: "Bỏ phần sửa document?"
+  quitting_cancels_it:
+    en: "Quitting cancels it."
+    vi: "Thoát sẽ huỷ nó."
+  they_have_not_been_applied_closing:
+    en: "They have not been applied. Closing the window drops them."
+    vi: "Chúng chưa được áp dụng. Đóng cửa sổ sẽ bỏ chúng."
+  the_edited_document_has_not_been_2:
+    en: "The edited document has not been saved. Closing the window drops it."
+    vi: "Document đã sửa chưa được lưu. Đóng cửa sổ sẽ bỏ nó."
+  closing_the_window_cancels_it:
+    en: "Closing the window cancels it."
+    vi: "Đóng cửa sổ sẽ huỷ nó."
+  this_tab_has_staged_changes_that_have:
+    en: "This tab has staged changes that have not been committed and %{p1} that have not been applied."
+    vi: "Tab này có các thay đổi đang chờ chưa được commit và %{p1} chưa được áp dụng."
+  discard_pending_changes:
+    en: "Discard pending changes?"
+    vi: "Bỏ các thay đổi đang chờ?"
+  the_structure_changes_of_this_table:
+    en: "The structure changes of this table have not been applied. Closing the tab drops them."
+    vi: "Các thay đổi cấu trúc của bảng này chưa được áp dụng. Đóng tab sẽ bỏ chúng."
+  this_tab_has_staged_changes_that_have_2:
+    en: "This tab has staged changes that have not been committed."
+    vi: "Tab này có các thay đổi đang chờ chưa được commit."
+  the_import_is_still_loading_closing:
+    en: "The import is still loading. Closing the tab cancels it; rows already committed stay in the table."
+    vi: "Việc nhập vẫn đang nạp. Đóng tab sẽ huỷ nó; các dòng đã commit vẫn ở trong bảng."
+  cancel_the_import:
+    en: "Cancel the import?"
+    vi: "Huỷ việc nhập?"
+  the_backup_is_still_running_closing:
+    en: "The backup is still running. Closing the tab cancels it: the tool is stopped and the unfinished file is removed."
+    vi: "Việc sao lưu vẫn đang chạy. Đóng tab sẽ huỷ nó: công cụ bị dừng và tệp dở dang bị xoá."
+  cancel_the_backup:
+    en: "Cancel the backup?"
+    vi: "Huỷ việc sao lưu?"
+  the_restore_is_still_running_closing:
+    en: "The restore is still running. Closing the tab cancels it: the tool is stopped, and what it had restored stays in the database."
+    vi: "Việc khôi phục vẫn đang chạy. Đóng tab sẽ huỷ nó: công cụ bị dừng, và những gì nó đã khôi phục vẫn ở trong cơ sở dữ liệu."
+  cancel_the_restore:
+    en: "Cancel the restore?"
+    vi: "Huỷ việc khôi phục?"
+  the_sql_file_is_still_running_closing:
+    en: "The SQL file is still running. Closing the tab cancels it: a statement that is running is interrupted, an open transaction is rolled back, and statements already committed stay."
+    vi: "Tệp SQL vẫn đang chạy. Đóng tab sẽ huỷ nó: câu lệnh đang chạy bị ngắt, giao dịch đang mở bị roll back, và các câu lệnh đã commit vẫn ở lại."
+  cancel_the_run:
+    en: "Cancel the run?"
+    vi: "Huỷ lần chạy?"
+  the_transfer_is_still_running_closing:
+    en: "The transfer is still running. Closing the tab cancels it; rows already committed stay in their tables."
+    vi: "Lần chuyển vẫn đang chạy. Đóng tab sẽ huỷ nó; các dòng đã commit vẫn ở trong bảng của chúng."
+  cancel_the_transfer:
+    en: "Cancel the transfer?"
+    vi: "Huỷ lần chuyển?"
+  no_open_transaction:
+    en: "No open transaction"
+    vi: "Không có giao dịch đang mở"
+  roll_back_the_transaction:
+    en: "Roll back the transaction"
+    vi: "Roll back giao dịch"
+  commit_the_transaction:
+    en: "Commit the transaction"
+    vi: "Commit giao dịch"
+  transaction_rolled_back_after_being:
+    en: "Transaction rolled back after being idle %{secs} s"
+    vi: "Giao dịch đã roll back sau khi nhàn rỗi %{secs} giây"
+  transaction_rolled_back_after_being_2:
+    en: "Transaction rolled back after being idle %{minutes} min"
+    vi: "Giao dịch đã roll back sau khi nhàn rỗi %{minutes} phút"
+  session_lost_during_commit_whether:
+    en: "Session lost during Commit: whether the server applied it is unknown. Check the data before running it again."
+    vi: "Mất phiên trong lúc Commit: không biết máy chủ đã áp dụng hay chưa. Hãy kiểm tra dữ liệu trước khi chạy lại."
+  rollback_failed_the_session_was:
+    en: "Rollback failed: %{message}. The session was closed, which rolls the transaction back."
+    vi: "Roll back thất bại: %{message}. Phiên đã bị đóng, điều đó roll back giao dịch."
+  a_procedure_that_commits_or_rolls:
+    en: "%{p1}: a procedure that commits or rolls back by itself cannot run inside this tab's transaction. Run it in a tab in auto-commit, or turn smart commit off for this connection type."
+    vi: "%{p1}: một procedure tự commit hoặc roll back không chạy được bên trong giao dịch của tab này. Hãy chạy nó trong tab auto-commit, hoặc tắt smart commit cho loại kết nối này"
+  commit_or_roll_back_is_still_running:
+    en: "Commit or Roll Back is still running in this tab. Wait for it to finish."
+    vi: "Commit hoặc Roll back vẫn đang chạy trong tab này. Hãy chờ nó xong."
+  this_tab_s_transaction_is_open_on:
+    en: "This tab's transaction is open on database \"%{p1}\". Commit or roll back before using \"%{p2}\"."
+    vi: "Giao dịch của tab này đang mở trên cơ sở dữ liệu \"%{p1}\". Hãy commit hoặc roll back trước khi dùng \"%{p2}\"."
+  the_statement_that_was_cancelled_is:
+    en: "The statement that was cancelled is still stopping on this tab's session. Try again in a moment."
+    vi: "Câu lệnh đã bị huỷ vẫn đang dừng trên phiên của tab này. Hãy thử lại sau giây lát."
+  manual_commit_is_not_available_here:
+    en: "Manual commit is not available here: %{reason} Switch the tab to Auto-commit."
+    vi: "Commit thủ công không khả dụng ở đây: %{reason} Hãy chuyển tab sang Auto-commit."
+  wait_for_the_running_statement_to:
+    en: "Wait for the running statement to finish, or cancel it."
+    vi: "Hãy chờ câu lệnh đang chạy kết thúc, hoặc huỷ nó."
+  roll_back_is_already_running_in_this:
+    en: "Roll Back is already running in this tab. Wait for it to finish."
+    vi: "Roll back đang chạy trong tab này. Hãy chờ nó xong."
+  commit_is_already_running_in_this_tab:
+    en: "Commit is already running in this tab. Wait for it to finish."
+    vi: "Commit đang chạy trong tab này. Hãy chờ nó xong."
+  rollback:
+    en: "Rollback"
+    vi: "Rollback"
+  query_timed_out_after_s_change_the:
+    en: "Query timed out after %{p1} s (change the limit in Settings › Query & Connections)"
+    vi: "Truy vấn hết thời gian sau %{p1} giây (hãy đổi giới hạn trong Cài đặt › Truy vấn & kết nối)"
+  run_anyway:
+    en: "Run anyway"
+    vi: "Vẫn chạy"
+  run_this_statement:
+    en: "Run this statement?"
+    vi: "Chạy câu lệnh này?"
+  run_this_command:
+    en: "Run this command?"
+    vi: "Chạy lệnh này?"
+  redis_key_values:
+    en: "Redis key values"
+    vi: "giá trị key Redis"
+  redis_commands:
+    en: "Redis commands"
+    vi: "lệnh Redis"
+  sql_queries:
+    en: "SQL queries"
+    vi: "truy vấn SQL"
+  read_only_execution_needed_by_explain:
+    en: "read-only execution (needed by Explain Analyze)"
+    vi: "thực thi chỉ đọc (cần cho Explain Analyze)"
+  could_not_save_when_the_connection:
+    en: "Could not save when the connection was last used: %{error}"
+    vi: "Không lưu được lần dùng kết nối gần nhất: %{error}"
+  explain:
+    en: "Explain"
+    vi: "Explain"
+  found_on_your_path:
+    en: "Found on your PATH:"
+    vi: "Tìm thấy trong PATH của bạn:"
+  none_of_sqruff_sqlfluff_sql_formatter:
+    en: "None of sqruff, sqlfluff, sql-formatter or pg_format was found on your PATH."
+    vi: "Không tìm thấy sqruff, sqlfluff, sql-formatter hay pg_format trong PATH của bạn."
+  sql_formatter_sqruff_cannot_be_used:
+    en: "SQL Formatter (sqruff) cannot be used: %{message}"
+    vi: "Không dùng được SQL Formatter (sqruff): %{message}"
+  open_driver_manager:
+    en: "Open Driver Manager"
+    vi: "Mở Quản lý driver"
+  sql_formatter_sqruff_is_not_installed:
+    en: "SQL Formatter (sqruff) is not installed."
+    vi: "SQL Formatter (sqruff) chưa được cài."
+  sql_formatter_sqruff_is_installed:
+    en: "SQL Formatter (sqruff) %{version} is installed."
+    vi: "SQL Formatter (sqruff) %{version} đã được cài."
+  looking_for_sql_formatter_sqruff_and:
+    en: "Looking for SQL Formatter (sqruff) and the formatters on your PATH…"
+    vi: "Đang tìm SQL Formatter (sqruff) và các trình định dạng trong PATH của bạn…"
+  could_not_save_the_settings:
+    en: "Could not save the settings: %{error}"
+    vi: "Không lưu được cài đặt: %{error}"
+  the_script_was_not_saved_closing_the:
+    en: "The script was not saved. Closing the tab discards it."
+    vi: "Script chưa được lưu. Đóng tab sẽ bỏ nó."
+  close_this_script:
+    en: "Close this script?"
+    vi: "Đóng script này?"
+  installed:
+    en: "(installed)"
+    vi: "(đã cài)"
+  tablex:
+    en: "tablex %{version}"
+    vi: "tablex %{version}"
+  older_versions:
+    en: "Older versions (%{p1})"
+    vi: "Các phiên bản cũ hơn (%{p1})"
+  type_the_name_of_a_table_view:
+    en: "Type the name of a table, view, function or collection"
+    vi: "Gõ tên một bảng, view, function hoặc collection"
+  actions:
+    en: "Actions"
+    vi: "Hành động"
+  connections:
+    en: "Connections"
+    vi: "Kết nối"
+  open_tabs:
+    en: "Open Tabs"
+    vi: "Tab đang mở"
+  recent:
+    en: "Recent"
+    vi: "Gần đây"

@@ -24,6 +24,10 @@ pub(super) struct RedisUi {
     pub(super) string_editors: HashMap<u64, gpui::Entity<EditorState>>,
     /// `(string revision, view)` each editor was last filled for.
     string_synced: HashMap<u64, (u64, StringView)>,
+    /// The text each editor was filled with: Save and Revert are on once the editor differs from it.
+    string_baseline: HashMap<u64, String>,
+    /// Re-draws a key tab as its editor changes (what Save and Revert show depends on it).
+    string_subscriptions: HashMap<u64, gpui::Subscription>,
     /// The TTL label last painted per tab (a repaint only when it changes).
     pub(super) ttl_labels: HashMap<u64, String>,
     /// Counts the TTL of the visible key tabs down; absent while none counts.
@@ -34,6 +38,8 @@ impl RedisUi {
     pub(super) fn tab_removed(&mut self, tab_id: u64) {
         self.string_editors.remove(&tab_id);
         self.string_synced.remove(&tab_id);
+        self.string_baseline.remove(&tab_id);
+        self.string_subscriptions.remove(&tab_id);
         self.ttl_labels.remove(&tab_id);
     }
 }
@@ -348,12 +354,12 @@ impl AppRoot {
                 runtime.redis.info_read_at = Some(Instant::now());
                 runtime.redis.info_error = None;
             }
-            Ok(None) => runtime.redis.info_error = Some("The server returned no key information".into()),
+            Ok(None) => runtime.redis.info_error = Some(t!("redis.the_server_returned_no_key").into()),
             Err(error) => {
                 let gone = matches!(&error, DriverQueryError::Driver(engine_driver_host::LoaderError::DriverRejected { code, .. }) if code == "query.key_not_found");
                 runtime.redis.info = None;
                 runtime.redis.info_error = Some(if gone {
-                    "This key no longer exists".to_owned()
+                    t!("redis.this_key_no_longer_exists").into_owned()
                 } else {
                     crate::sessions::redact_secrets(&error.to_string())
                 });
@@ -493,8 +499,17 @@ impl AppRoot {
             }
             StringView::Hex => redis::hex_dump(&value.bytes),
         };
+        self.redis_ui.string_baseline.insert(tab_id, text.clone());
         editor.update(cx, |state, cx| state.set_value(text, window, cx));
         self.redis_ui.string_synced.insert(tab_id, want);
+    }
+
+    /// Whether the text of the tab's string editor differs from what it was filled with.
+    pub(super) fn redis_string_edited(&self, tab_id: u64, cx: &gpui::App) -> bool {
+        let (Some(editor), Some(baseline)) = (self.redis_ui.string_editors.get(&tab_id), self.redis_ui.string_baseline.get(&tab_id)) else {
+            return false;
+        };
+        editor.read(cx).value().as_ref() != baseline.as_str()
     }
 
     fn redis_string_editor(
@@ -514,6 +529,12 @@ impl AppRoot {
                 .soft_wrap(true)
         });
         self.redis_ui.string_editors.insert(tab_id, editor.clone());
+        let subscription = cx.subscribe(&editor, move |this, _, event: &gpui_component::input::InputEvent, cx| {
+            if matches!(event, gpui_component::input::InputEvent::Change) {
+                this.notify_tab(tab_id, cx);
+            }
+        });
+        self.redis_ui.string_subscriptions.insert(tab_id, subscription);
         editor
     }
 
@@ -556,17 +577,17 @@ impl AppRoot {
             .unwrap_or_else(|| "key".to_owned());
         let ttl_text = match (&info, ttl_left) {
             (None, _) => String::new(),
-            (Some(_), None) => "No expiry".to_owned(),
-            (Some(_), Some(left)) => format!("TTL {}", redis::format_ttl(left)),
+            (Some(_), None) => t!("redis.no_expiry").into_owned(),
+            (Some(_), Some(left)) => t!("redis.ttl", p1 = redis::format_ttl(left)).into_owned(),
         };
         let facts: Vec<String> = info
             .iter()
             .flat_map(|info| {
                 [
                     info.length.map(|length| match key_type {
-                        Some(KeyType::String) => format!("{length} bytes"),
+                        Some(KeyType::String) => t!("redis.bytes", length = length, s = crate::i18n::inflect(length, "", "s")).into_owned(),
                         Some(kind) => redis::count_label(length, kind),
-                        None => format!("{length} items"),
+                        None => t!("redis.items", length = length).into_owned(),
                     }),
                     info.encoding.clone(),
                     info.memory.map(|memory| format_bytes(memory as u64)),
@@ -589,21 +610,21 @@ impl AppRoot {
             .compact()
             .ghost()
             .label(ttl_text)
-            .tooltip("Set or remove the expiry")
+            .tooltip(t!("redis.set_or_remove_the_expiry"))
             .disabled(info.is_none())
             .on_click(cx.listener(move |this, _, window, cx| this.open_redis_ttl_dialog(tab_id, window, cx)));
         let rename = Button::new(("redis-rename", tab_id))
             .debug_selector(|| "redis-key-rename".into())
             .compact()
             .ghost()
-            .label("Rename")
+            .label(t!("redis.rename_2"))
             .disabled(info.is_none())
             .on_click(cx.listener(move |this, _, window, cx| this.open_redis_rename_dialog(tab_id, window, cx)));
         let delete = Button::new(("redis-delete", tab_id))
             .debug_selector(|| "redis-key-delete".into())
             .compact()
             .ghost()
-            .label("Delete")
+            .label(t!("redis.delete_2"))
             .disabled(info.is_none())
             .on_click(cx.listener(move |this, _, window, cx| this.confirm_delete_redis_key(tab_id, window, cx)));
         div()
@@ -669,6 +690,8 @@ impl AppRoot {
             .as_ref()
             .is_some_and(|value| std::str::from_utf8(&value.bytes).is_err());
         let editable = view != StringView::Hex && !truncated && !binary;
+        // Nothing to save or revert until the text differs from what the editor was filled with.
+        let edited = editable && self.redis_string_edited(tab_id, cx);
         let mode_button = |mode: StringView, label: &'static str, selector: &'static str| {
             Button::new((selector, tab_id))
                 .debug_selector(move || selector.into())
@@ -682,23 +705,23 @@ impl AppRoot {
             .debug_selector(|| "redis-string-save".into())
             .compact()
             .primary()
-            .label("Save")
-            .disabled(!editable)
+            .label(t!("redis.save"))
+            .disabled(!edited)
             .on_click(cx.listener(move |this, _, window, cx| this.save_redis_string(tab_id, window, cx)));
         let revert = Button::new(("redis-string-revert", tab_id))
             .debug_selector(|| "redis-string-revert".into())
             .compact()
             .ghost()
-            .label("Revert")
-            .disabled(!editable)
+            .label(t!("redis.revert"))
+            .disabled(!edited)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.redis_ui.string_synced.remove(&tab_id);
                 this.notify_tab(tab_id, cx);
             }));
         let note = if truncated {
-            Some("Showing the first part of a long value: editing is disabled")
+            Some(t!("redis.showing_the_first_part_of_a_long"))
         } else if binary {
-            Some("Not valid UTF-8: shown as hex, editing is disabled")
+            Some(t!("redis.not_valid_utf_8_shown_as_hex_editing"))
         } else {
             None
         };
@@ -718,9 +741,9 @@ impl AppRoot {
                     .gap(px(4.0))
                     .border_b_1()
                     .border_color(theme::divider())
-                    .child(mode_button(StringView::Text, "Text", "redis-view-text"))
+                    .child(mode_button(StringView::Text, tstatic!("redis.text"), "redis-view-text"))
                     .child(mode_button(StringView::Json, "JSON", "redis-view-json"))
-                    .child(mode_button(StringView::Hex, "Hex", "redis-view-hex"))
+                    .child(mode_button(StringView::Hex, tstatic!("redis.hex"), "redis-view-hex"))
                     .children(note.map(|note| {
                         div().ml(px(8.0)).text_size(px(11.0)).text_color(theme::text_muted()).child(note)
                     }))
@@ -749,13 +772,13 @@ impl AppRoot {
 
     /// Why a Redis edit on `connection` cannot start, if it cannot.
     fn redis_edit_refusal(&self, connection: &str, edit: &Edit) -> Option<String> {
-        if let Some(message) = self.read_only_connection_message(connection, "Editing is") {
+        if let Some(message) = self.read_only_connection_message(connection, tstatic!("redis.editing_is")) {
             return Some(message);
         }
         let supported = self
             .driver_capabilities(connection, ConnectionKind::Redis.driver_id())
             .is_none_or(|capabilities| capabilities.has(edit.capability()));
-        (!supported).then(|| format!("The installed Redis driver cannot {} (update it in the Driver Manager)", edit.kind()))
+        (!supported).then(|| t!("redis.the_installed_redis_driver_cannot", p1 = edit.kind()).into_owned())
     }
 
     /// Tells the user something about a Redis action (a toast, and the Error
@@ -791,12 +814,12 @@ impl AppRoot {
         let effective = self.effective_for(connection);
         if effective.confirm_data_change && !edit.destructive() {
             let Some(window) = self.driver_runtime.window else {
-                self.redis_notice(connection, "Could not ask for confirmation: no window to ask in".into(), true, cx);
+                self.redis_notice(connection, t!("redis.could_not_ask_for_confirmation_no").into(), true, cx);
                 return;
             };
             let subject = self.connection_subject(connection, &effective);
             let (connection, db, key_raw) = (connection.to_owned(), db.to_owned(), key_raw.to_owned());
-            let what = format!("{} on `{}`", edit.kind(), redis::decode_key(&key_raw).map(|k| redis::display_key(&k)).unwrap_or_default());
+            let what = t!("redis.on", p1 = edit.kind(), p2 = redis::decode_key(&key_raw).map(|k| redis::display_key(&k)).unwrap_or_default()).into_owned();
             let slot = std::rc::Rc::new(std::cell::RefCell::new(Some((edit, done))));
             let root = cx.entity().downgrade();
             // The window cannot be updated while this entity is: ask once the
@@ -833,11 +856,11 @@ impl AppRoot {
             let on_ok = on_ok.clone();
             dialog
                 .width(px(460.0))
-                .title("Apply this change?")
+                .title(t!("redis.apply_this_change"))
                 .child(
                     div()
                         .debug_selector(|| "redis-data-change".into())
-                        .child(format!("{what} will run on {subject}.")),
+                        .child(t!("redis.will_run_on", what = what, subject = subject).into_owned()),
                 )
                 .confirm()
                 .footer(dialog_footer("Apply", false))
@@ -881,7 +904,7 @@ impl AppRoot {
             return;
         }
         let Some(session) = self.driver_runtime.sessions.get(connection).cloned() else {
-            self.redis_notice(connection, "The Redis connection is not open".into(), true, cx);
+            self.redis_notice(connection, t!("redis.the_redis_connection_is_not_open").into(), true, cx);
             return;
         };
         let operation = match session.begin_operation() {
@@ -1149,7 +1172,7 @@ impl AppRoot {
                 edit,
                 Box::new(move |this, affected, cx| {
                     if affected == 0 {
-                        this.redis_notice(&c, "The key no longer exists".into(), true, cx);
+                        this.redis_notice(&c, t!("redis.the_key_no_longer_exists").into(), true, cx);
                     }
                     this.refresh_redis_key_tabs(&c, &d, &k, cx);
                 }),
@@ -1158,11 +1181,11 @@ impl AppRoot {
             Ok(())
         });
         self.open_redis_form(
-            "Expiry".into(),
-            Some("Seconds, or 5m, 2h, 1d. Empty removes the expiry.".into()),
-            "Set",
+            t!("redis.expiry").into(),
+            Some(t!("redis.seconds_or_5m_2h_1d_empty_removes_the").into()),
+            tstatic!("redis.set"),
             false,
-            vec![FormField::line("Time to live", current, "e.g. 300 or 1h; empty = no expiry")],
+            vec![FormField::line(tstatic!("redis.time_to_live"), current, tstatic!("redis.e_g_300_or_1h_empty_no_expiry"))],
             on_ok,
             window,
             cx,
@@ -1191,7 +1214,7 @@ impl AppRoot {
         let on_ok: FormOk = std::rc::Rc::new(move |this, values, cx| {
             let new_key = values.first().cloned().unwrap_or_default();
             if new_key.is_empty() {
-                return Err("Enter the new key name".into());
+                return Err(t!("redis.enter_the_new_key_name").into());
             }
             let edit = Edit::Rename { new_key: new_key.clone(), overwrite: false };
             if let Some(message) = this.redis_edit_refusal(&connection, &edit) {
@@ -1205,7 +1228,7 @@ impl AppRoot {
                 edit,
                 Box::new(move |this, affected, cx| {
                     if affected == 0 {
-                        this.redis_notice(&c, format!("A key named `{new_key}` already exists"), true, cx);
+                        this.redis_notice(&c, t!("redis.a_key_named_already_exists", new_key = new_key).into_owned(), true, cx);
                         return;
                     }
                     this.close_redis_key_tabs(&c, &d, &k, cx);
@@ -1217,11 +1240,11 @@ impl AppRoot {
             Ok(())
         });
         self.open_redis_form(
-            "Rename key".into(),
-            Some("An existing key with the new name is left alone.".into()),
-            "Rename",
+            t!("redis.rename_key").into(),
+            Some(t!("redis.an_existing_key_with_the_new_name_is").into()),
+            tstatic!("redis.rename_2"),
             false,
-            vec![FormField::line("New name", display, "key name")],
+            vec![FormField::line(tstatic!("redis.new_name"), display, tstatic!("redis.key_name"))],
             on_ok,
             window,
             cx,
@@ -1245,11 +1268,11 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(message) = self.read_only_connection_message(connection, "Deleting is") {
+        if let Some(message) = self.read_only_connection_message(connection, tstatic!("redis.deleting_is")) {
             self.redis_notice(connection, message, true, cx);
             return;
         }
-        let message = format!("`{display}` in db{db} will be deleted. This cannot be undone.");
+        let message = t!("redis.in_db_will_be_deleted_this_cannot_be", display = display, db = db).into_owned();
         let (connection, db, key_raw) = (connection.to_owned(), db.to_owned(), key_raw.to_owned());
         let on_ok: FormOk = std::rc::Rc::new(move |this, _, cx| {
             let (c, d, k) = (connection.clone(), db.clone(), key_raw.clone());
@@ -1263,7 +1286,7 @@ impl AppRoot {
                     this.navigator.remove_redis_key(&node);
                     this.navigator_ui.generation = this.navigator.generation();
                     if affected == 0 {
-                        this.redis_notice(&c, "The key was already gone".into(), false, cx);
+                        this.redis_notice(&c, t!("redis.the_key_was_already_gone").into(), false, cx);
                     }
                     this.close_redis_key_tabs(&c, &d, &k, cx);
                     cx.notify();
@@ -1273,9 +1296,9 @@ impl AppRoot {
             Ok(())
         });
         self.confirm_redis(
-            "Delete key?".into(),
+            t!("redis.delete_key").into(),
             message,
-            "Delete",
+            tstatic!("redis.delete_2"),
             on_ok,
             window,
             cx,
@@ -1318,33 +1341,33 @@ impl AppRoot {
             return;
         };
         let connection = self.redis_tab_key(tab_id).map(|(connection, ..)| connection).unwrap_or_default();
-        if let Some(message) = self.read_only_connection_message(&connection, "Editing is") {
+        if let Some(message) = self.read_only_connection_message(&connection, tstatic!("redis.editing_is")) {
             self.redis_notice(&connection, message, true, cx);
             return;
         }
         let (title, fields): (&str, Vec<FormField>) = match key_type {
             KeyType::String => {
-                self.redis_notice(&connection, "A string has a single value: edit it in the editor".into(), false, cx);
+                self.redis_notice(&connection, t!("redis.a_string_has_a_single_value_edit_it").into(), false, cx);
                 return;
             }
             KeyType::Hash => (
-                "Add field",
-                vec![FormField::line("Field", "", "field name"), FormField::text("Value", "", "value")],
+                tstatic!("redis.add_field"),
+                vec![FormField::line(tstatic!("redis.field_3"), "", tstatic!("redis.field_name")), FormField::text(tstatic!("redis.value"), "", "value")],
             ),
             KeyType::List => (
-                "Push item",
-                vec![FormField::choice("Position", &["Tail (RPUSH)", "Head (LPUSH)"]), FormField::text("Value", "", "value")],
+                tstatic!("redis.push_item"),
+                vec![FormField::choice(tstatic!("redis.position"), &[tstatic!("redis.tail_rpush"), tstatic!("redis.head_lpush")]), FormField::text(tstatic!("redis.value"), "", "value")],
             ),
-            KeyType::Set => ("Add member", vec![FormField::text("Member", "", "member")]),
+            KeyType::Set => (tstatic!("redis.add_member"), vec![FormField::text(tstatic!("redis.member_3"), "", "member")]),
             KeyType::ZSet => (
-                "Add member",
-                vec![FormField::line("Member", "", "member"), FormField::line("Score", "0", "number")],
+                tstatic!("redis.add_member"),
+                vec![FormField::line(tstatic!("redis.member_3"), "", "member"), FormField::line(tstatic!("redis.score"), "0", "number")],
             ),
             KeyType::Stream => (
-                "Add entry",
+                tstatic!("redis.add_entry"),
                 vec![
-                    FormField::line("Entry ID", "*", "* = generate"),
-                    FormField::text("Fields", "", "one field=value per line"),
+                    FormField::line(tstatic!("redis.entry_id"), "*", tstatic!("redis.generate")),
+                    FormField::text(tstatic!("redis.fields"), "", tstatic!("redis.one_field_value_per_line")),
                 ],
             ),
         };
@@ -1353,21 +1376,21 @@ impl AppRoot {
                 KeyType::String => return Ok(()),
                 KeyType::Hash => {
                     if values[0].is_empty() {
-                        return Err("Enter the field name".into());
+                        return Err(t!("redis.enter_the_field_name").into());
                     }
                     Edit::HashSet { field: values[0].clone(), value: values[1].clone() }
                 }
-                KeyType::List => Edit::ListPush { value: values[1].clone(), left: values[0].starts_with("Head") },
+                KeyType::List => Edit::ListPush { value: values[1].clone(), left: values[0] == tstatic!("redis.head_lpush") },
                 KeyType::Set => {
                     if values[0].is_empty() {
-                        return Err("Enter a member".into());
+                        return Err(t!("redis.enter_a_member").into());
                     }
                     Edit::SetAdd { member: values[0].clone() }
                 }
                 KeyType::ZSet => {
-                    let score: f64 = values[1].trim().parse().map_err(|_| "The score must be a number".to_owned())?;
+                    let score: f64 = values[1].trim().parse().map_err(|_| t!("redis.the_score_must_be_a_number").into_owned())?;
                     if values[0].is_empty() || score.is_nan() {
-                        return Err("Enter a member and a numeric score".into());
+                        return Err(t!("redis.enter_a_member_and_a_numeric_score").into());
                     }
                     Edit::ZAdd { member: values[0].clone(), score }
                 }
@@ -1382,7 +1405,7 @@ impl AppRoot {
             this.edit_redis_element(tab_id, edit, cx);
             Ok(())
         });
-        self.open_redis_form(title.into(), None, "Add", false, fields, on_ok, window, cx);
+        self.open_redis_form(title.into(), None, tstatic!("redis.add"), false, fields, on_ok, window, cx);
     }
 
     /// The footer's Edit button / a double click on a cell.
@@ -1391,7 +1414,7 @@ impl AppRoot {
             return;
         };
         let connection = this_connection(self, tab_id);
-        if let Some(message) = self.read_only_connection_message(&connection, "Editing is") {
+        if let Some(message) = self.read_only_connection_message(&connection, tstatic!("redis.editing_is")) {
             self.redis_notice(&connection, message, true, cx);
             return;
         }
@@ -1399,11 +1422,11 @@ impl AppRoot {
             return;
         }
         let Some(row) = self.redis_selected_row(tab_id) else {
-            self.redis_notice(&connection, "Select a row to edit".into(), false, cx);
+            self.redis_notice(&connection, t!("redis.select_a_row_to_edit").into(), false, cx);
             return;
         };
         let not_text = |this: &mut Self, cx: &mut Context<Self>| {
-            this.redis_notice(&connection, "This value is not valid UTF-8: it cannot be edited as text".into(), true, cx);
+            this.redis_notice(&connection, t!("redis.this_value_is_not_valid_utf_8_it").into(), true, cx);
         };
         match key_type {
             KeyType::Hash => {
@@ -1414,9 +1437,9 @@ impl AppRoot {
                     this.edit_redis_element(tab_id, Edit::HashSet { field: field.clone(), value: values[0].clone() }, cx);
                     Ok(())
                 });
-                let title = "Edit field".to_string();
-                let intro = Some(format!("Field: {}", self.redis_cell_text(tab_id, row, 0).unwrap_or_default()));
-                self.open_redis_form(title, intro, "Save", false, vec![FormField::text("Value", value, "value")], on_ok, window, cx);
+                let title = t!("redis.edit_field").into_owned();
+                let intro = Some(t!("redis.field_2", p1 = self.redis_cell_text(tab_id, row, 0).unwrap_or_default()).into_owned());
+                self.open_redis_form(title, intro, tstatic!("redis.save"), false, vec![FormField::text(tstatic!("redis.value"), value, "value")], on_ok, window, cx);
             }
             KeyType::List => {
                 let Some(value) = self.redis_cell_text(tab_id, row, 1) else {
@@ -1432,11 +1455,11 @@ impl AppRoot {
                     Ok(())
                 });
                 self.open_redis_form(
-                    "Edit item".into(),
-                    Some(format!("Index: {index}")),
-                    "Save",
+                    t!("redis.edit_item").into(),
+                    Some(t!("redis.index", index = index).into_owned()),
+                    tstatic!("redis.save"),
                     false,
-                    vec![FormField::text("Value", value, "value")],
+                    vec![FormField::text(tstatic!("redis.value"), value, "value")],
                     on_ok,
                     window,
                     cx,
@@ -1448,19 +1471,19 @@ impl AppRoot {
                 };
                 let shown = member.clone();
                 let on_ok: FormOk = std::rc::Rc::new(move |this, values, cx| {
-                    let score: f64 = values[0].trim().parse().map_err(|_| "The score must be a number".to_owned())?;
+                    let score: f64 = values[0].trim().parse().map_err(|_| t!("redis.the_score_must_be_a_number").into_owned())?;
                     if score.is_nan() {
-                        return Err("The score must be a number".into());
+                        return Err(t!("redis.the_score_must_be_a_number").into());
                     }
                     this.edit_redis_element(tab_id, Edit::ZAdd { member: member.clone(), score }, cx);
                     Ok(())
                 });
                 self.open_redis_form(
-                    "Edit score".into(),
-                    Some(format!("Member: {shown}")),
-                    "Save",
+                    t!("redis.edit_score").into(),
+                    Some(t!("redis.member_2", shown = shown).into_owned()),
+                    tstatic!("redis.save"),
                     false,
-                    vec![FormField::line("Score", score.to_string(), "number")],
+                    vec![FormField::line(tstatic!("redis.score"), score.to_string(), "number")],
                     on_ok,
                     window,
                     cx,
@@ -1469,7 +1492,7 @@ impl AppRoot {
             KeyType::Set | KeyType::Stream | KeyType::String => {
                 self.redis_notice(
                     &connection,
-                    format!("A {} {} is replaced by removing it and adding another", key_type.as_str(), key_type.element()),
+                    t!("redis.a_is_replaced_by_removing_it_and", p1 = key_type.as_str(), p2 = key_type.element()).into_owned(),
                     false,
                     cx,
                 );
@@ -1483,12 +1506,12 @@ impl AppRoot {
             return;
         };
         let connection = this_connection(self, tab_id);
-        if let Some(message) = self.read_only_connection_message(&connection, "Deleting is") {
+        if let Some(message) = self.read_only_connection_message(&connection, tstatic!("redis.deleting_is")) {
             self.redis_notice(&connection, message, true, cx);
             return;
         }
         let Some(row) = self.redis_selected_row(tab_id) else {
-            self.redis_notice(&connection, "Select a row to remove".into(), false, cx);
+            self.redis_notice(&connection, t!("redis.select_a_row_to_remove").into(), false, cx);
             return;
         };
         let (edit, what) = match key_type {
@@ -1499,33 +1522,33 @@ impl AppRoot {
             KeyType::Hash => match self.redis_cell_bytes(tab_id, row, 0) {
                 Some(field) => (
                     Edit::HashDelete { field_raw: redis::encode_key(&field) },
-                    format!("field `{}`", redis::display_key(&field)),
+                    t!("redis.field", p1 = redis::display_key(&field)).into_owned(),
                 ),
                 None => return,
             },
             KeyType::List => match self.redis_cell_bytes(tab_id, row, 1) {
                 Some(value) => (
                     Edit::ListRemove { value_raw: redis::encode_key(&value) },
-                    format!("the first item equal to `{}`", redis::display_key(&value)),
+                    t!("redis.the_first_item_equal_to", p1 = redis::display_key(&value)).into_owned(),
                 ),
                 None => return,
             },
             KeyType::Set => match self.redis_cell_bytes(tab_id, row, 0) {
                 Some(member) => (
                     Edit::SetRemove { member_raw: redis::encode_key(&member) },
-                    format!("member `{}`", redis::display_key(&member)),
+                    t!("redis.member", p1 = redis::display_key(&member)).into_owned(),
                 ),
                 None => return,
             },
             KeyType::ZSet => match self.redis_cell_bytes(tab_id, row, 0) {
                 Some(member) => (
                     Edit::ZRemove { member_raw: redis::encode_key(&member) },
-                    format!("member `{}`", redis::display_key(&member)),
+                    t!("redis.member", p1 = redis::display_key(&member)).into_owned(),
                 ),
                 None => return,
             },
             KeyType::Stream => match self.redis_cell_text(tab_id, row, 0) {
-                Some(id) => (Edit::StreamDelete { entry_id: id.clone() }, format!("entry {id}")),
+                Some(id) => (Edit::StreamDelete { entry_id: id.clone() }, t!("redis.entry", id = id).into_owned()),
                 None => return,
             },
         };
@@ -1534,9 +1557,9 @@ impl AppRoot {
             Ok(())
         });
         self.confirm_redis(
-            format!("Remove {}?", key_type.element()),
-            format!("This removes {what} from the key."),
-            "Remove",
+            t!("redis.remove_2", p1 = key_type.element()).into_owned(),
+            t!("redis.this_removes_from_the_key", what = what).into_owned(),
+            tstatic!("redis.remove"),
             on_ok,
             window,
             cx,
@@ -1553,7 +1576,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(message) = self.read_only_connection_message(connection, "Creating a key is") {
+        if let Some(message) = self.read_only_connection_message(connection, tstatic!("redis.creating_a_key_is")) {
             self.redis_notice(connection, message, true, cx);
             return;
         }
@@ -1595,16 +1618,16 @@ impl AppRoot {
             Ok(())
         });
         self.open_redis_form(
-            "New key".into(),
-            Some("string: Value. hash: Name = field. list: Value = first item. set: Name = member. sorted set: Name = member, Value = score. stream: Value = field=value lines.".into()),
-            "Create",
+            t!("redis.new_key_2").into(),
+            Some(t!("redis.string_value_hash_name_field_list").into()),
+            tstatic!("redis.create"),
             false,
             vec![
-                FormField::line("Key", "", "key name, e.g. user:42"),
-                FormField::choice("Type", &["string", "hash", "list", "set", "zset", "stream"]),
-                FormField::line("Name (field / member)", "", "hash, set and sorted set"),
-                FormField::text("Value", "", "value"),
-                FormField::line("Expiry (optional)", "", "e.g. 1h"),
+                FormField::line(tstatic!("redis.key"), "", tstatic!("redis.key_name_e_g_user_42")),
+                FormField::choice(tstatic!("redis.type"), &["string", "hash", "list", "set", "zset", "stream"]),
+                FormField::line(tstatic!("redis.name_field_member"), "", tstatic!("redis.hash_set_and_sorted_set")),
+                FormField::text(tstatic!("redis.value"), "", "value"),
+                FormField::line(tstatic!("redis.expiry_optional"), "", "e.g. 1h"),
             ],
             on_ok,
             window,
@@ -1628,25 +1651,25 @@ impl AppRoot {
             let filter = KeyFilter {
                 pattern: values[0].trim().to_owned(),
                 key_type: KeyType::parse(&values[1]),
-                group: values[2] == "Group by ':'",
+                group: values[2] == t!("redis.group_by"),
             };
             this.apply_redis_filter(&target, filter, cx);
             Ok(())
         });
         // Each select reopens on the current choice.
-        let mut kind = FormField::choice("Type", &types);
+        let mut kind = FormField::choice(tstatic!("redis.type"), &types);
         kind.initial = current.key_type.map_or("any", KeyType::as_str).to_owned();
-        let mut show = FormField::choice("Show keys", &["Group by ':'", "Flat list"]);
-        show.initial = if current.group { "Group by ':'" } else { "Flat list" }.to_owned();
+        let mut show = FormField::choice(tstatic!("redis.show_keys"), &[tstatic!("redis.group_by"), tstatic!("redis.flat_list")]);
+        show.initial = if current.group { t!("redis.group_by") } else { t!("redis.flat_list") }.into_owned();
         let fields = vec![
-            FormField::line("Pattern (glob)", current.pattern.clone(), "e.g. user:*  (empty = all keys)"),
+            FormField::line(tstatic!("redis.pattern_glob"), current.pattern.clone(), tstatic!("redis.e_g_user_empty_all_keys")),
             kind,
             show,
         ];
         self.open_redis_form(
-            "Filter keys".into(),
-            Some("The server matches the pattern while scanning; the type is checked by the server too.".into()),
-            "Apply",
+            t!("redis.filter_keys_2").into(),
+            Some(t!("redis.the_server_matches_the_pattern_while").into()),
+            tstatic!("redis.apply"),
             false,
             fields,
             on_ok,
@@ -1692,7 +1715,7 @@ fn dialog_footer(ok_text: &'static str, danger: bool) -> gpui_component::dialog:
         .child(
             div()
                 .debug_selector(|| "redis-form-cancel".into())
-                .child(gpui_component::dialog::DialogClose::new().trigger(|button| button.label("Cancel"))),
+                .child(gpui_component::dialog::DialogClose::new().trigger(|button| button.label(t!("redis.cancel")))),
         )
         .child(
             div()
@@ -1715,7 +1738,7 @@ fn this_connection(root: &AppRoot, tab_id: u64) -> String {
 pub(super) fn new_key_edit(values: &[String]) -> Result<(String, Edit, Option<Ttl>), String> {
     let key = values[0].clone();
     if key.is_empty() {
-        return Err("Enter a key name".into());
+        return Err(t!("redis.enter_a_key_name").into());
     }
     let key_type = KeyType::parse(&values[1]).unwrap_or(KeyType::String);
     let (name, value) = (values[2].clone(), values[3].clone());
@@ -1723,22 +1746,22 @@ pub(super) fn new_key_edit(values: &[String]) -> Result<(String, Edit, Option<Tt
         KeyType::String => Edit::SetString { value },
         KeyType::Hash => {
             if name.is_empty() {
-                return Err("A hash needs a field name".into());
+                return Err(t!("redis.a_hash_needs_a_field_name").into());
             }
             Edit::HashSet { field: name, value }
         }
         KeyType::List => Edit::ListPush { value, left: false },
         KeyType::Set => {
             if name.is_empty() {
-                return Err("A set needs a first member".into());
+                return Err(t!("redis.a_set_needs_a_first_member").into());
             }
             Edit::SetAdd { member: name }
         }
         KeyType::ZSet => {
             let score: f64 =
-                value.trim().parse().map_err(|_| "A sorted set needs a numeric score".to_owned())?;
+                value.trim().parse().map_err(|_| t!("redis.a_sorted_set_needs_a_numeric_score").into_owned())?;
             if name.is_empty() || score.is_nan() {
-                return Err("A sorted set needs a member and a numeric score".into());
+                return Err(t!("redis.a_sorted_set_needs_a_member_and_a").into());
             }
             Edit::ZAdd { member: name, score }
         }
@@ -1761,11 +1784,11 @@ fn parse_stream_fields(text: &str) -> Result<Vec<(String, String)>, String> {
             line.split_once('=')
                 .map(|(field, value)| (field.trim().to_owned(), value.trim().to_owned()))
                 .filter(|(field, _)| !field.is_empty())
-                .ok_or_else(|| format!("`{line}` is not field=value"))
+                .ok_or_else(|| t!("redis.is_not_field_value", line = line).into_owned())
         })
         .collect::<Result<_, _>>()?;
     if fields.is_empty() {
-        return Err("Enter at least one field=value line".into());
+        return Err(t!("redis.enter_at_least_one_field_value_line").into());
     }
     Ok(fields)
 }
@@ -1803,30 +1826,30 @@ pub(super) fn build_redis_node_menu(
         RedisTarget::Key { connection, db, key_raw, display, node } => {
             let open = {
                 let node = node.clone();
-                item("Open", &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.open"), &root, Box::new(move |this, _, cx| {
                     this.open_redis_key_node(&node, cx);
                 }))
             };
             let copy = {
                 let display = display.clone();
-                item("Copy Key Name", &root, Box::new(move |_, _, cx| {
+                item(tstatic!("redis.copy_key_name"), &root, Box::new(move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(display.clone()));
                 }))
             };
             let rename = {
                 let (connection, db, key_raw, display) = (connection.clone(), db.clone(), key_raw.clone(), display.clone());
-                item("Rename...", &root, Box::new(move |this, window, cx| {
+                item(tstatic!("redis.rename"), &root, Box::new(move |this, window, cx| {
                     this.open_redis_rename_form(&connection, &db, &key_raw, &display, window, cx);
                 }))
             };
             let ttl = {
                 let (connection, db, key_raw, display) = (connection.clone(), db.clone(), key_raw.clone(), display.clone());
-                item("Set Expiry...", &root, Box::new(move |this, window, cx| {
+                item(tstatic!("redis.set_expiry"), &root, Box::new(move |this, window, cx| {
                     let tab_id = this.open_redis_key_tab(&connection, &db, &key_raw, &display, cx);
                     this.open_redis_ttl_dialog(tab_id, window, cx);
                 }))
             };
-            let delete = item("Delete...", &root, Box::new(move |this, window, cx| {
+            let delete = item(tstatic!("redis.delete"), &root, Box::new(move |this, window, cx| {
                 this.confirm_delete_redis_key_named(&connection, &db, &key_raw, &display, window, cx);
             }));
             menu.item(open).item(copy).separator().item(rename).item(ttl).separator().item(delete)
@@ -1834,11 +1857,11 @@ pub(super) fn build_redis_node_menu(
         RedisTarget::Namespace { connection, db, prefix } => {
             let copy = {
                 let prefix = prefix.clone();
-                item("Copy Prefix", &root, Box::new(move |_, _, cx| {
+                item(tstatic!("redis.copy_prefix"), &root, Box::new(move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(prefix.clone()));
                 }))
             };
-            let only = item("Show Only This Namespace", &root, Box::new(move |this, _, cx| {
+            let only = item(tstatic!("redis.show_only_this_namespace"), &root, Box::new(move |this, _, cx| {
                 let node = NavigatorNodeId::Provider { connection: connection.clone(), node: format!("database:{db}") };
                 let mut filter = this.navigator.redis_filter(&node);
                 filter.pattern = redis::subtree_pattern(&prefix);
@@ -1849,32 +1872,32 @@ pub(super) fn build_redis_node_menu(
         RedisTarget::Database { connection, db, node } => {
             let new_key = {
                 let (connection, db) = (connection.clone(), db.clone());
-                item("New Key...", &root, Box::new(move |this, window, cx| {
+                item(tstatic!("redis.new_key"), &root, Box::new(move |this, window, cx| {
                     this.open_redis_new_key_dialog(&connection, &db, window, cx);
                 }))
             };
             let filter = {
                 let node = node.clone();
-                item("Filter Keys...", &root, Box::new(move |this, window, cx| {
+                item(tstatic!("redis.filter_keys"), &root, Box::new(move |this, window, cx| {
                     this.open_redis_filter_dialog(node.clone(), window, cx);
                 }))
             };
             let clear = {
                 let node = node.clone();
-                item("Clear Filter", &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.clear_filter"), &root, Box::new(move |this, _, cx| {
                     this.apply_redis_filter(&node, KeyFilter::default(), cx);
                 }))
             };
             let console = {
                 let node = node.clone();
-                item("New Query", &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.new_query"), &root, Box::new(move |this, _, cx| {
                     this.open_redis_console_for_node(&node);
                     this.notify_chrome(cx);
                 }))
             };
             let info = {
                 let (connection, db) = (connection.clone(), db.clone());
-                item("Server Info", &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.server_info"), &root, Box::new(move |this, _, cx| {
                     let tab = this.open_redis_console_tab(&connection, &db);
                     if let Some(tab_state) = this.workspace.tab_mut(tab) {
                         tab_state.sql = "INFO".into();
@@ -1885,7 +1908,7 @@ pub(super) fn build_redis_node_menu(
             };
             let refresh = {
                 let (connection, db) = (connection.clone(), db.clone());
-                item("Refresh", &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.refresh"), &root, Box::new(move |this, _, cx| {
                     this.reload_redis_database(&connection, &db, cx);
                 }))
             };

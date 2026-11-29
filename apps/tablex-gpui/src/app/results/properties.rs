@@ -6,6 +6,9 @@
 
 use super::super::*;
 use super::columns_view::{COLUMNS_TOOLBAR_HEIGHT, HEADER_ROW_HEIGHT, ROW_HEIGHT};
+
+/// A column at least this wide may shrink when the table is wider than its panel.
+pub(super) const WIDE_COLUMN: f32 = 150.0;
 use crate::app::actions::{PropertiesRedo, PropertiesUndo};
 use crate::columns_panel::{PropertiesTab, CELL_PADDING};
 use crate::properties_model::{
@@ -34,12 +37,12 @@ fn text_measurer(window: &Window) -> impl Fn(&str, bool) -> f32 {
 
 fn filter_placeholder(tab: PropertiesTab) -> &'static str {
     match tab {
-        PropertiesTab::Columns => "Filter fields",
-        PropertiesTab::Keys => "Filter keys",
-        PropertiesTab::ForeignKeys => "Filter foreign keys",
-        PropertiesTab::Indexes => "Filter indexes",
-        PropertiesTab::References => "Filter references",
-        PropertiesTab::Triggers => "Filter triggers",
+        PropertiesTab::Columns => tstatic!("properties.filter_fields"),
+        PropertiesTab::Keys => tstatic!("properties.filter_keys"),
+        PropertiesTab::ForeignKeys => tstatic!("properties.filter_foreign_keys"),
+        PropertiesTab::Indexes => tstatic!("properties.filter_indexes"),
+        PropertiesTab::References => tstatic!("properties.filter_references"),
+        PropertiesTab::Triggers => tstatic!("properties.filter_triggers"),
         PropertiesTab::Ddl => "",
     }
 }
@@ -396,7 +399,7 @@ impl AppRoot {
                         .compact()
                         .ghost()
                         .disabled(loading)
-                        .tooltip("Refresh table properties")
+                        .tooltip(t!("properties.refresh"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.refresh_table_properties(tab_id, cx);
                         })),
@@ -499,7 +502,7 @@ impl AppRoot {
             LoadStatus::Loading if props.data.is_none() => Some(
                 row()
                     .debug_selector(|| "properties-loading".into())
-                    .child("Loading keys, indexes and DDL\u{2026}")
+                    .child(t!("properties.loading"))
                     .into_any_element(),
             ),
             LoadStatus::Failed(error) => {
@@ -515,7 +518,7 @@ impl AppRoot {
                                 .tooltip(move |window, cx| {
                                     gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)
                                 })
-                                .child(format!("Couldn't load table properties: {error}")),
+                                .child(t!("properties.load_failed", error = error)),
                         )
                         .child(
                             div()
@@ -528,7 +531,7 @@ impl AppRoot {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.retry_table_properties(tab_id, cx);
                                 }))
-                                .child("Retry"),
+                                .child(t!("properties.retry")),
                         )
                         .into_any_element(),
                 )
@@ -539,14 +542,18 @@ impl AppRoot {
 
     /// Toolbar row shared by the list tabs and DDL: `<Tab> (N)` + `right`.
     pub(in crate::app) fn properties_toolbar(title: String, right: impl IntoElement) -> Div {
+        // A toolbar too narrow for the title and every control wraps them onto further lines instead of clipping.
         div()
             .debug_selector(|| "properties-toolbar".into())
-            .h(px(COLUMNS_TOOLBAR_HEIGHT))
+            .min_h(px(COLUMNS_TOOLBAR_HEIGHT))
             .flex_shrink_0()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(12.0))
+            .gap_x(px(12.0))
+            .gap_y(px(4.0))
             .px(px(12.0))
+            .py(px(4.0))
             .border_b_1()
             .border_color(theme::border())
             .bg(theme::grid_header())
@@ -596,16 +603,29 @@ impl AppRoot {
         let selected = table.selected;
         let table_width = table.total_width();
         let title = table.title();
-        let empty_text = if rows.is_empty() {
-            format!("No {}", tab.label().to_lowercase())
-        } else {
-            format!("No matching {}", tab.label().to_lowercase())
+        let empty_text = match (rows.is_empty(), tab) {
+            (true, PropertiesTab::Keys) => tstatic!("properties.none_keys"),
+            (true, PropertiesTab::ForeignKeys) => tstatic!("properties.none_foreign_keys"),
+            (true, PropertiesTab::Indexes) => tstatic!("properties.none_indexes"),
+            (true, PropertiesTab::References) => tstatic!("properties.none_references"),
+            (true, PropertiesTab::Triggers) => tstatic!("properties.none_triggers"),
+            (true, PropertiesTab::Columns) => tstatic!("properties.none_fields"),
+            (true, PropertiesTab::Ddl) => tstatic!("properties.none_ddl"),
+            (false, PropertiesTab::Keys) => tstatic!("properties.no_match_keys"),
+            (false, PropertiesTab::ForeignKeys) => tstatic!("properties.no_match_foreign_keys"),
+            (false, PropertiesTab::Indexes) => tstatic!("properties.no_match_indexes"),
+            (false, PropertiesTab::References) => tstatic!("properties.no_match_references"),
+            (false, PropertiesTab::Triggers) => tstatic!("properties.no_match_triggers"),
+            (false, PropertiesTab::Columns) => tstatic!("properties.no_match_fields"),
+            (false, PropertiesTab::Ddl) => tstatic!("properties.no_match_ddl"),
         };
         let cell = |width: f32, header: bool| {
             div()
                 .w(px(width))
                 .h_full()
-                .flex_shrink_0()
+                // The wide columns give way in a narrow panel, so the last one stays on screen.
+                .when(width >= WIDE_COLUMN, |this| this.flex_shrink(1.0).min_w(px(60.0)))
+                .when(width < WIDE_COLUMN, |this| this.flex_shrink_0())
                 .px(px(CELL_PADDING))
                 .flex()
                 .items_center()
@@ -617,7 +637,8 @@ impl AppRoot {
         let header = div()
             .debug_selector(|| "properties-table-header".into())
             .h(px(HEADER_ROW_HEIGHT))
-            .w(px(table_width))
+            .w_full()
+            .max_w(px(table_width))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -645,12 +666,13 @@ impl AppRoot {
                             let row = &rows[row_index];
                             let is_selected = selected == Some(row_index);
                             let key_row = marked_key
-                                && columns.iter().position(|column| column.header == "Type").is_some_and(|at| row.cells[at].as_ref() == "PK");
+                                && columns.iter().position(|column| column.header == tstatic!("properties.type")).is_some_and(|at| row.cells[at].as_ref() == "PK");
                             div()
                                 .id(("properties-row", position))
                                 .debug_selector(move || format!("properties-row-{position}"))
                                 .h(px(ROW_HEIGHT))
-                                .w(px(table_width))
+                                .w_full()
+                                .max_w(px(table_width))
                                 .flex()
                                 .items_center()
                                 .text_size(px(12.0))
@@ -709,7 +731,7 @@ impl AppRoot {
             .then(|| self.render_properties_edit_toolbar(tab_id, tab, cx))
             .flatten();
         let editing = edit_toolbar.is_some() && edit.is_some();
-        let filter = div().flex().items_center().gap(px(12.0)).child(filter).children(edit_toolbar);
+        let filter = div().min_w_0().flex().flex_wrap().items_center().gap_x(px(12.0)).gap_y(px(4.0)).child(filter).children(edit_toolbar);
 
         div()
             .id(("properties-content", tab_id))
@@ -781,7 +803,7 @@ impl AppRoot {
         let copy = div().debug_selector(|| "properties-ddl-copy".into()).child(
             Button::new(("properties-ddl-copy", tab_id))
                 .icon(Icon::empty().path("icons/copy.svg").size(px(14.0)))
-                .label("Copy")
+                .label(t!("properties.copy"))
                 .with_size(Size::Small)
                 .compact()
                 .outline()
@@ -824,10 +846,10 @@ pub(in crate::app) enum DescribeError {
 impl std::fmt::Display for DescribeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotConnected => f.write_str("The connection is not open"),
+            Self::NotConnected => f.write_str(&t!("properties.not_connected")),
             Self::Request(error) => std::fmt::Display::fmt(error, f),
             Self::Driver(error) => std::fmt::Display::fmt(error, f),
-            Self::Unreadable(error) => write!(f, "Unreadable table properties: {error}"),
+            Self::Unreadable(error) => f.write_str(&t!("properties.unreadable", error = error)),
         }
     }
 }

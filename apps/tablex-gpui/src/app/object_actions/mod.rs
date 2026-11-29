@@ -92,6 +92,17 @@ impl AppRoot {
                 }
             }
             ObjectMenuItem::CompareDdlWith => self.compare_ddl_with(id, window, cx),
+            ObjectMenuItem::CompareSchemas => {
+                if let Some((source, target)) = self.schema_compare_pair(id) {
+                    self.open_schema_compare(source, Some(target), window, cx);
+                }
+            }
+            ObjectMenuItem::CompareSchemaWith => self.open_goto(Some(super::command_palette::CompareFrom::Schema(id.clone())), window, cx),
+            ObjectMenuItem::FindData => {
+                if let Some(namespace) = self.find_data_namespace_of(id) {
+                    self.open_find_data(namespace, window, cx);
+                }
+            }
             ObjectMenuItem::AddBookmark => self.open_add_bookmark_dialog(id, window, cx),
             ObjectMenuItem::NewTable => {
                 self.open_new_table_dialog(origin, window, cx);

@@ -33,9 +33,6 @@ use std::rc::Rc;
 mod plots;
 mod view;
 
-pub(in crate::app) const CHART_UNAVAILABLE_REDIS: &str = "Charts are not available for Redis results";
-const CHART_UNAVAILABLE_EMPTY: &str = "No result to chart";
-
 /// Rows looked at to decide whether the category repeats (Sum instead of None by default).
 const REPEAT_SAMPLE_ROWS: usize = 2_000;
 
@@ -410,14 +407,14 @@ impl AppRoot {
     /// `Ok` when the tab's result can be charted, else why not (the rail button's tooltip).
     pub(in crate::app) fn chart_support(&self, tab_id: u64) -> Result<(), &'static str> {
         let Some(tab) = self.workspace.tab(tab_id) else {
-            return Err(CHART_UNAVAILABLE_EMPTY);
+            return Err(tstatic!("properties.chart_empty"));
         };
         if tab.query_mode.is_redis() {
-            return Err(CHART_UNAVAILABLE_REDIS);
+            return Err(tstatic!("properties.chart_redis"));
         }
         let grid = self.grid(tab_id);
         if grid.column_count() == 0 {
-            return Err(CHART_UNAVAILABLE_EMPTY);
+            return Err(tstatic!("properties.chart_empty"));
         }
         Ok(())
     }

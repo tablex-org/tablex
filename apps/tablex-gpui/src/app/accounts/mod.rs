@@ -23,7 +23,7 @@ use gpui::{Context, Entity, Window};
 
 use super::*;
 use crate::sql_account::AccountEngine;
-pub(in crate::app) use load::{CatalogSource, DriverCatalog};
+pub(in crate::app) use load::{CancelOperation, CatalogSource, DriverCatalog};
 #[cfg(test)]
 pub(in crate::app) use load::{InjectedCatalog, LoadJob};
 pub(in crate::app) use view::AccountsView;
@@ -48,16 +48,16 @@ pub(in crate::app) enum AccountsError {
 impl std::fmt::Display for AccountsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ConnectionGone => f.write_str("This connection no longer exists."),
-            Self::Unsupported(ConnectionKind::Sqlite) => f.write_str("SQLite has no users or privileges: access is the permission of the database file."),
-            Self::Unsupported(ConnectionKind::Duckdb) => f.write_str("DuckDB has no users or privileges: access is the permission of the database file."),
+            Self::ConnectionGone => f.write_str(&t!("accounts.this_connection_no_longer_exists")),
+            Self::Unsupported(ConnectionKind::Sqlite) => f.write_str(&t!("accounts.sqlite_has_no_users_or_privileges")),
+            Self::Unsupported(ConnectionKind::Duckdb) => f.write_str(&t!("accounts.duckdb_has_no_users_or_privileges")),
             Self::Unsupported(ConnectionKind::Clickhouse) => {
                 f.write_str("Users & Privileges covers PostgreSQL, MySQL and MariaDB. ClickHouse users are managed with its own SQL (CREATE USER, GRANT).")
             }
-            Self::Unsupported(_) => f.write_str("Users & Privileges covers PostgreSQL, MySQL and MariaDB."),
-            Self::NotOpen => f.write_str("Open the connection first: its users are read from the server."),
+            Self::Unsupported(_) => f.write_str(&t!("accounts.users_privileges_covers_postgresql")),
+            Self::NotOpen => f.write_str(&t!("accounts.open_the_connection_first_its_users")),
             Self::Session(message) => f.write_str(message),
-            Self::WindowClosing => f.write_str("The window is closing."),
+            Self::WindowClosing => f.write_str(&t!("accounts.the_window_is_closing")),
         }
     }
 }
@@ -96,7 +96,7 @@ impl AppRoot {
         if let Some(tab_id) = existing {
             return self.activate_tab_ui(tab_id, cx);
         }
-        let tab_id = self.workspace.open_accounts_tab(connection, "Users & Privileges");
+        let tab_id = self.workspace.open_accounts_tab(connection, tstatic!("accounts.users_privileges"));
         let root = cx.entity().downgrade();
         let connection_id = connection.to_owned();
         let view = cx.new(|cx| AccountsView::new(root, tab_id, connection_id.clone(), kind, engine, window, cx));
@@ -133,7 +133,7 @@ impl AppRoot {
         match self.accounts_connection_from_context() {
             Some(connection) => self.open_accounts(&connection, window, cx),
             None => {
-                self.sidebar.notice = Some("Select a connection in the navigator first.".to_owned());
+                self.sidebar.notice = Some(t!("accounts.select_a_connection_in_the_navigator").into_owned());
                 cx.notify();
             }
         }

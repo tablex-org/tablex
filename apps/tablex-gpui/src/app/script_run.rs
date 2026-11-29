@@ -97,7 +97,7 @@ impl AppRoot {
             // No dialog follows to take what the last confirmation read.
             self.drop_preview_handoff();
             let text = statements.iter().map(|statement| statement.sql.as_str()).collect::<Vec<_>>().join(";\n");
-            self.refuse_statement(tab_id, &text, "Could not ask for confirmation: no window to ask in".into(), cx);
+            self.refuse_statement(tab_id, &text, t!("script_run.could_not_ask_for_confirmation_no").into(), cx);
             return;
         };
         let root = cx.entity().downgrade();
@@ -154,10 +154,7 @@ impl AppRoot {
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
-                        .child(div().debug_selector(|| "script-confirm-summary".into()).child(format!(
-                            "The script has {total} statements; {} of them need your confirmation:",
-                            flagged.len()
-                        )))
+                        .child(div().debug_selector(|| "script-confirm-summary".into()).child(t!("script_run.the_script_has_statements_of_them", p1 = flagged.len(), total = total).into_owned()))
                         .child(
                             div()
                                 .debug_selector(|| "script-confirm-list".into())
@@ -167,7 +164,7 @@ impl AppRoot {
                                 .text_size(px(12.0))
                                 .text_color(theme::text_muted())
                                 .children(lines.iter().cloned().map(|line| div().truncate().child(line)))
-                                .when(more > 0, |list| list.child(format!("and {more} more"))),
+                                .when(more > 0, |list| list.child(t!("script_run.and_more", more = more).into_owned())),
                         )
                         .children(preview.clone()),
                 )
@@ -629,7 +626,7 @@ impl AppRoot {
                     .border_color(theme::border())
                     .text_size(px(12.0))
                     .text_color(theme::text_muted())
-                    .child(format!("Running statement {} of {}\u{2026}", script.done() + 1, script.len()))
+                    .child(t!("script_run.running_statement_of", p1 = script.done() + 1, p2 = script.len()).into_owned())
                     .into_any_element(),
             );
         }
@@ -732,10 +729,10 @@ impl TableDelegate for StatsDelegate {
     fn column(&self, ix: usize, _: &gpui::App) -> Column {
         let (key, name, width) = [
             ("number", "#", 44.0),
-            ("statement", "Statement", 520.0),
-            ("status", "Status", 90.0),
-            ("rows", "Rows", 200.0),
-            ("time", "Time", 90.0),
+            ("statement", tstatic!("script_run.statement"), 520.0),
+            ("status", tstatic!("script_run.status"), 90.0),
+            ("rows", tstatic!("script_run.rows"), 200.0),
+            ("time", tstatic!("script_run.time"), 90.0),
         ][ix];
         let column = Column::new(key, name).width(px(width)).movable(false);
         if ix == 0 || ix == 4 {

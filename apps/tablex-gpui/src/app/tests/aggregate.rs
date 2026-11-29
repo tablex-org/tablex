@@ -53,6 +53,13 @@ fn agg_open_tab(
     (app, visual)
 }
 
+/// A window wide enough for the whole header (Create New, Export Data and Export Code as buttons); the
+/// narrower tiers have their own test.
+fn agg_wide(visual: &mut gpui::VisualTestContext) {
+    visual.simulate_resize(gpui::size(gpui::px(1700.0), gpui::px(768.0)));
+    settle(visual);
+}
+
 fn agg_draft(
     app: &gpui::Entity<AppRoot>,
     visual: &gpui::VisualTestContext,
@@ -78,6 +85,7 @@ fn agg_type_pipeline(visual: &mut gpui::VisualTestContext, text: &str) {
 #[gpui::test]
 fn new_aggregation_menu_item_opens_aggregate_tabs_after_new_query(cx: &mut TestAppContext) {
     let (app, visual) = mongo_admin_app(cx);
+    agg_wide(visual);
     right_click_label(&app, visual, "fixture_collection_00");
     let query = visual.debug_bounds("mongo-menu-new-query").unwrap().origin.y;
     let aggregation = visual
@@ -159,6 +167,10 @@ fn first_preview_samples_the_collection_and_edits_are_debounced_into_one_request
     assert_eq!(subtitle.0, 20);
     assert_eq!(subtitle.1, super::aggregate::PreviewStatus::Ready);
     assert!(visual.debug_bounds("agg-tree-row").is_some(), "tree rows render");
+    let (tree, row) = (visual.debug_bounds("agg-preview-tree"), visual.debug_bounds("agg-tree-row"));
+    if let (Some(tree), Some(row)) = (tree, row) {
+        assert!(row.right() <= tree.right() + gpui::px(0.5), "a tree row ends at the pane's edge, its long value in an ellipsis: {row:?} {tree:?}");
+    }
 
     // Typing: several keystrokes inside the debounce window -> one request.
     let editor = visual.debug_bounds("agg-text-editor").unwrap();
@@ -631,6 +643,7 @@ fn agg_open_dropdown(visual: &mut gpui::VisualTestContext, selector: &'static st
 #[gpui::test]
 fn export_code_copies_the_pipeline_as_mongosh(cx: &mut TestAppContext) {
     let (app, visual) = agg_open_tab(cx);
+    agg_wide(visual);
     agg_type_pipeline(visual, "[{ $match: { _id: ObjectId('507f191e810c19729de860ea') } }, { $sort: { zeta: 1, alpha: -1 } }]");
     agg_click(visual, "agg-export-code");
     let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
@@ -652,6 +665,7 @@ fn export_code_copies_the_pipeline_as_mongosh(cx: &mut TestAppContext) {
 #[gpui::test]
 fn export_data_writes_the_whole_result_and_surfaces_errors(cx: &mut TestAppContext) {
     let (app, visual) = agg_open_tab(cx);
+    agg_wide(visual);
     agg_type_pipeline(visual, "[{ $match: { active: true } }, { $project: { name: 1, count: 1 } }]");
     agg_click(visual, "agg-export-data");
     agg_click(visual, "agg-export-csv");
@@ -890,6 +904,7 @@ fn save_as_creates_a_second_entry_and_refuses_a_duplicate_name(cx: &mut TestAppC
 #[gpui::test]
 fn create_new_opens_a_fresh_pipeline_for_the_same_collection(cx: &mut TestAppContext) {
     let (app, visual) = agg_open_tab(cx);
+    agg_wide(visual);
     agg_type_pipeline(visual, "[{ $match: { active: true } }]");
     agg_click(visual, "agg-create-new");
     app.read_with(visual, |this, _| {
@@ -1281,4 +1296,60 @@ fn the_toggle_results_key_hides_the_aggregate_output_and_shows_it_again(cx: &mut
     assert!(visual.debug_bounds("agg-results").is_none());
     agg_click(visual, "agg-run");
     assert!(visual.debug_bounds("agg-results").is_some(), "a run shows the output");
+}
+
+/// The header at the widths of a real window: Run is whole and inside the pane at every one of them, what
+/// does not fit moves into the "..." menu and then loses its label, and the menu does what the buttons did.
+#[gpui::test]
+fn the_header_keeps_run_reachable_and_folds_the_left_actions_into_a_menu_in_a_short_pane(cx: &mut TestAppContext) {
+    use crate::app::aggregate::view::AggHeaderFit;
+    let (app, visual) = agg_open_tab(cx);
+    agg_flush(visual);
+    let mut seen = Vec::new();
+    for width in [1700.0, 1300.0, 1000.0, 800.0, 700.0, 600.0] {
+        visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.0)));
+        settle(visual);
+        settle(visual);
+        let header = visual.debug_bounds("agg-header").expect("header");
+        let fit = AggHeaderFit::for_width(f32::from(header.size.width));
+        seen.push(fit);
+        let right = visual.debug_bounds("agg-header-right").expect("right group");
+        let left = visual.debug_bounds("agg-header-left").expect("left group");
+        assert!(right.right() <= header.right() + gpui::px(0.5) && right.left() >= header.left(), "the right group is inside the header at {width}: {right:?} in {header:?}");
+        assert!(left.right() <= right.left() + gpui::px(0.5), "the groups do not overlap at {width}: {left:?} {right:?}");
+        for selector in ["agg-preview-toggle", "agg-mode", "agg-explain", "agg-options", "agg-run", "agg-save"] {
+            let bounds = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} at {width}"));
+            let group = if selector == "agg-save" { left } else { right };
+            assert!(
+                bounds.left() >= group.left() - gpui::px(0.5) && bounds.right() <= group.right() + gpui::px(0.5),
+                "{selector} is whole inside its group at {width}: {bounds:?} in {group:?}"
+            );
+        }
+        let run = visual.debug_bounds("agg-run").unwrap();
+        assert!(run.right() <= visual.update(|window, _| window.viewport_size().width), "Run is on screen at {width}");
+        assert_eq!(visual.debug_bounds("agg-create-new").is_some(), fit == AggHeaderFit::Full, "Create New is a button only in the full header ({width})");
+        assert_eq!(visual.debug_bounds("agg-export-data").is_some(), fit == AggHeaderFit::Full);
+        assert_eq!(visual.debug_bounds("agg-more").is_some(), fit != AggHeaderFit::Full, "the menu takes them otherwise ({width})");
+        let options = visual.debug_bounds("agg-options").unwrap();
+        assert_eq!(options.size.width < gpui::px(48.0), fit == AggHeaderFit::Tight, "Options is an icon only in the tight header ({width}): {options:?}");
+    }
+    assert!(seen.contains(&AggHeaderFit::Full) && seen.contains(&AggHeaderFit::Compact) && seen.contains(&AggHeaderFit::Tight), "the widths cover the three tiers: {seen:?}");
+
+    // At the narrowest width Run still runs...
+    agg_click(visual, "agg-run");
+    assert_eq!(full_calls(&agg_calls(&app, visual)).len(), 1, "Run at 600pt runs the pipeline");
+    // ...and the menu does what the buttons did: Export Code copies, Create New opens a pipeline.
+    agg_type_pipeline(visual, "[{ $match: { active: true } }]");
+    visual.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".into())));
+    agg_click(visual, "agg-more");
+    let (entry, window) = (visual.debug_bounds("agg-export-code").expect("Export Code is in the menu"), visual.update(|window, _| window.viewport_size()));
+    assert!(entry.left() >= gpui::px(0.0) && entry.right() <= window.width && entry.bottom() <= window.height, "the menu is on screen: {entry:?}");
+    agg_click(visual, "agg-export-code");
+    let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_ne!(copied.as_deref(), Some("sentinel"), "Export Code from the menu copies the pipeline");
+    assert!(visual.debug_bounds("agg-export-code").is_none(), "the menu closed");
+    agg_click(visual, "agg-more");
+    agg_click(visual, "agg-create-new");
+    let tabs = app.read_with(visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.query_mode.is_mongo_aggregate()).count());
+    assert_eq!(tabs, 2, "Create New from the menu opens a fresh pipeline");
 }

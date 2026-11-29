@@ -118,7 +118,7 @@ impl AppRoot {
         };
         if !self.mongo_supports_aggregate(&target.connection) {
             self.sidebar.notice =
-                Some("Not supported by this MongoDB driver version.".into());
+                Some(t!("app_dialogs.not_supported_by_this_mongodb_driver").into());
             cx.notify();
             return;
         }
@@ -148,8 +148,8 @@ impl AppRoot {
         let connection_id = connection.to_string();
         let database = database.map(str::to_string);
         let notice = match &database {
-            Some(name) => format!("Default database set to \"{name}\""),
-            None => "Default database cleared".to_string(),
+            Some(name) => t!("app_dialogs.default_database_set_to", name = name).into_owned(),
+            None => t!("app_dialogs.default_database_cleared").into_owned(),
         };
         self.change_sidebar_preferences(
             move |prefs| prefs.set_default_database(&connection_id, database.as_deref()),
@@ -266,7 +266,7 @@ impl AppRoot {
     ) {
         let connection = connection.to_string();
         let database = database.to_string();
-        if let Some(message) = self.read_only_connection_message(&connection, "Administration is") {
+        if let Some(message) = self.read_only_connection_message(&connection, tstatic!("app_dialogs.administration_is")) {
             self.finish_mongo_admin(&connection, &database, &op, Err(message), done, cx);
             return;
         }
@@ -278,7 +278,7 @@ impl AppRoot {
             return;
         }
         let Some(session) = self.driver_runtime.sessions.get(&connection).cloned() else {
-            let result = Err("The MongoDB connection is not available".to_string());
+            let result = Err(t!("app_dialogs.the_mongodb_connection_is_not").into_owned());
             self.finish_mongo_admin(&connection, &database, &op, result, done, cx);
             return;
         };
@@ -370,7 +370,7 @@ impl AppRoot {
         let Some(session) = self.driver_runtime.sessions.get(connection).cloned() else {
             done(
                 self,
-                Err("The MongoDB connection is not available".into()),
+                Err(t!("app_dialogs.the_mongodb_connection_is_not").into()),
                 cx,
             );
             return;
@@ -435,33 +435,28 @@ impl AppRoot {
                 let kept = self.close_mongo_data_tabs(connection, database, Some(collection), cx);
                 self.refresh_mongo_database_node(connection, database, cx);
                 self.sidebar.notice = Some(drop_notice(
-                    &format!("Collection \"{collection}\" dropped"),
+                    &t!("app_dialogs.collection_dropped", collection = collection).into_owned(),
                     kept,
                 ));
             }
             MongoAdminOp::RenameCollection { from, to } => {
                 self.retarget_mongo_data_tabs(connection, database, from, to);
                 self.refresh_mongo_database_node(connection, database, cx);
-                self.sidebar.notice = Some(format!("Collection \"{from}\" renamed to \"{to}\""));
+                self.sidebar.notice = Some(t!("app_dialogs.collection_renamed_to", from = from, to = to).into_owned());
             }
             MongoAdminOp::CloneCollection { from, to, .. } => {
                 self.refresh_mongo_database_node(connection, database, cx);
-                self.sidebar.notice = Some(format!(
-                    "Collection \"{from}\" cloned to \"{to}\" ({affected} documents)"
-                ));
+                self.sidebar.notice = Some(t!("app_dialogs.collection_cloned_to_documents", from = from, to = to, affected = affected).into_owned());
             }
             MongoAdminOp::CreateIndex { collection, index } => {
-                self.sidebar.notice = Some(format!(
-                    "Index \"{}\" created on \"{collection}\"",
-                    index.effective_name()
-                ));
+                self.sidebar.notice = Some(t!("app_dialogs.index_created_on", p1 = index.effective_name(), collection = collection).into_owned());
             }
             MongoAdminOp::DropIndex { collection, name } => {
                 self.sidebar.notice =
-                    Some(format!("Index \"{name}\" dropped from \"{collection}\""));
+                    Some(t!("app_dialogs.index_dropped_from", name = name, collection = collection).into_owned());
             }
             MongoAdminOp::CreateDatabase => {
-                self.sidebar.notice = Some(format!("Database \"{database}\" created"));
+                self.sidebar.notice = Some(t!("app_dialogs.database_created", database = database).into_owned());
                 self.make_created_database_visible(connection, database, cx);
                 self.refresh_mongo_databases(connection, cx);
             }
@@ -481,7 +476,7 @@ impl AppRoot {
                     let _ = self.set_mongo_default_database(connection, None, cx);
                 }
                 self.sidebar.notice = Some(drop_notice(
-                    &format!("Database \"{database}\" dropped"),
+                    &t!("app_dialogs.database_dropped", database = database).into_owned(),
                     kept,
                 ));
             }
@@ -566,20 +561,20 @@ impl AppRoot {
 
 fn admin_failure_title(op: &MongoAdminOp) -> &'static str {
     match op {
-        MongoAdminOp::DropCollection { .. } => "Could not drop collection",
-        MongoAdminOp::RenameCollection { .. } => "Could not rename collection",
-        MongoAdminOp::CloneCollection { .. } => "Could not clone collection",
-        MongoAdminOp::CreateIndex { .. } => "Could not create index",
-        MongoAdminOp::DropIndex { .. } => "Could not drop index",
-        MongoAdminOp::DropDatabase => "Could not drop database",
-        MongoAdminOp::CreateDatabase => "Could not create database",
+        MongoAdminOp::DropCollection { .. } => tstatic!("app_dialogs.could_not_drop_collection"),
+        MongoAdminOp::RenameCollection { .. } => tstatic!("app_dialogs.could_not_rename_collection"),
+        MongoAdminOp::CloneCollection { .. } => tstatic!("app_dialogs.could_not_clone_collection"),
+        MongoAdminOp::CreateIndex { .. } => tstatic!("app_dialogs.could_not_create_index"),
+        MongoAdminOp::DropIndex { .. } => tstatic!("app_dialogs.could_not_drop_index"),
+        MongoAdminOp::DropDatabase => tstatic!("app_dialogs.could_not_drop_database"),
+        MongoAdminOp::CreateDatabase => tstatic!("app_dialogs.could_not_create_database"),
     }
 }
 
 fn drop_notice(base: &str, kept_script_tabs: usize) -> String {
     match kept_script_tabs {
         0 => base.to_string(),
-        1 => format!("{base}; 1 script tab was kept"),
-        count => format!("{base}; {count} script tabs were kept"),
+        1 => t!("app_dialogs.1_script_tab_was_kept", base = base).into_owned(),
+        count => t!("app_dialogs.script_tabs_were_kept", base = base, count = count).into_owned(),
     }
 }

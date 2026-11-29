@@ -67,7 +67,7 @@ pub fn connection_info(saved: &SavedConnection) -> Vec<InfoRow> {
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("mongodb+srv://"));
     let kind = crate::connection_dialog::kind_label(saved.kind);
     let mut rows = vec![InfoRow::new(
-        "Type",
+        tstatic!("overview.info_type"),
         if srv { format!("{kind} (SRV)") } else { kind.to_string() },
     )];
     let Ok(public) = connections::public_connection_uri(&saved.uri) else {
@@ -80,7 +80,7 @@ pub fn connection_info(saved: &SavedConnection) -> Vec<InfoRow> {
     let (mut user, mut database) = (form.username.clone(), form.database.clone());
     if saved.kind.is_file_database() {
         if !form.file_path.is_empty() {
-            rows.push(InfoRow::new("File", form.file_path));
+            rows.push(InfoRow::new(tstatic!("overview.info_file"), form.file_path));
         }
         return rows;
     }
@@ -91,18 +91,18 @@ pub fn connection_info(saved: &SavedConnection) -> Vec<InfoRow> {
         };
         user = authority.user;
         database = authority.database;
-        let label = if authority.hosts.len() > 1 { "Hosts" } else { "Host" };
+        let label = if authority.hosts.len() > 1 { tstatic!("overview.info_hosts") } else { tstatic!("overview.info_host") };
         rows.push(InfoRow::new(label, authority.hosts.join(", ")));
     } else if form.port.is_empty() {
-        rows.push(InfoRow::new("Host", form.host));
+        rows.push(InfoRow::new(tstatic!("overview.info_host"), form.host));
     } else {
-        rows.push(InfoRow::new("Host", format!("{}:{}", form.host, form.port)));
+        rows.push(InfoRow::new(tstatic!("overview.info_host"), format!("{}:{}", form.host, form.port)));
     }
     if !user.is_empty() {
-        rows.push(InfoRow::new("User", user));
+        rows.push(InfoRow::new(tstatic!("overview.info_user"), user));
     }
     if !database.is_empty() {
-        rows.push(InfoRow::new("Database", database));
+        rows.push(InfoRow::new(tstatic!("overview.info_database"), database));
     }
     rows
 }

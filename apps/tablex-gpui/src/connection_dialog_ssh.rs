@@ -79,6 +79,9 @@ pub struct SshTabInputs {
     pub config_host: Rc<RefCell<String>>,
     pub config_note: Rc<RefCell<ConfigNote>>,
     pub test_status: Rc<RefCell<TestStatus>>,
+    /// Where the Test row was last drawn (scenario captures scroll it into view).
+    #[cfg(feature = "ui-scenarios")]
+    test_row_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     host: Entity<gpui_component::input::InputState>,
     port: Entity<gpui_component::input::InputState>,
     user: Entity<gpui_component::input::InputState>,
@@ -116,7 +119,7 @@ pub struct SshTabInputs {
 impl SshTabInputs {
     pub fn new(window: &mut Window, cx: &mut App, settings: &SshSettings) -> Self {
         let auth_labels: Vec<&'static str> =
-            SshAuthMethod::ALL.iter().map(|method| method.label()).collect();
+            SshAuthMethod::ALL.iter().map(|method| auth_label(*method)).collect();
         let auth_row = SshAuthMethod::ALL
             .iter()
             .position(|method| *method == settings.auth)
@@ -146,6 +149,8 @@ impl SshTabInputs {
             config_host: Rc::new(RefCell::new(settings.config_host.clone())),
             config_note: Rc::new(RefCell::new(ConfigNote::None)),
             test_status: Rc::new(RefCell::new(TestStatus::Idle)),
+            #[cfg(feature = "ui-scenarios")]
+            test_row_bounds: Rc::new(Cell::new(None)),
             host: input(window, cx, &settings.host, false),
             port: input(window, cx, &settings.port, false),
             user: input(window, cx, &settings.user, false),
@@ -205,7 +210,7 @@ impl SshTabInputs {
         let id = self.next_row.get();
         self.next_row.set(id + 1);
         let auth_row = SshAuthMethod::ALL.iter().position(|m| *m == jump.auth).unwrap_or(0);
-        let labels: Vec<&'static str> = SshAuthMethod::ALL.iter().map(|m| m.label()).collect();
+        let labels: Vec<&'static str> = SshAuthMethod::ALL.iter().map(|m| auth_label(*m)).collect();
         let auth_select = cx.new(|cx| {
             SelectState::new(labels, Some(IndexPath::default().row(auth_row)), window, cx)
         });
@@ -367,7 +372,7 @@ impl SshTabInputs {
             Ok(config) => config,
             Err(error) => {
                 *self.config_note.borrow_mut() =
-                    ConfigNote::LoadFailed(format!("Could not read ~/.ssh/config: {error}"));
+                    ConfigNote::LoadFailed(t!("tunnel_dialog.config_unreadable", error = error).into_owned());
                 SshConfig::default()
             }
         };
@@ -675,7 +680,7 @@ impl SshTabInputs {
                     ConfigNote::None => None,
                     ConfigNote::Ignored(keywords) => Some(small_note(
                         "connection-config-ssh-config-ignored",
-                        format!("Not applied from ~/.ssh/config: {keywords}"),
+                        t!("tunnel_dialog.config_ignored", keywords = keywords).into_owned(),
                         false,
                         false,
                     )),
@@ -722,7 +727,7 @@ impl SshTabInputs {
         if self.bastion_dirty.get() {
             body = body.child(small_note(
                 "connection-config-ssh-secret-reset",
-                "Changing the SSH host, port or user removes the saved password or passphrase when you save: a secret is never sent to a server it was not entered for. Enter it again below.".to_owned(),
+                t!("tunnel_dialog.secret_reset").into_owned(),
                 false,
                 true,
             ));
@@ -803,7 +808,7 @@ impl SshTabInputs {
             ))
             .child(small_note(
                 "connection-config-ssh-remote-hint",
-                "Optional. Leave empty to reach the database host and port of the connection from the SSH server.".to_owned(),
+                t!("tunnel_dialog.remote_hint").into_owned(),
                 false,
                 true,
             ))
@@ -881,14 +886,14 @@ impl SshTabInputs {
         off: bool,
     ) -> AnyElement {
         let what = match (passwords, passphrases, several) {
-            (true, false, false) => "password",
-            (false, true, false) => "passphrase",
-            (true, false, true) => "passwords",
-            (false, true, true) => "passphrases",
-            _ => "passwords and passphrases",
+            (true, false, false) => tstatic!("tunnel_dialog.what_password"),
+            (false, true, false) => tstatic!("tunnel_dialog.what_passphrase"),
+            (true, false, true) => tstatic!("tunnel_dialog.what_passwords"),
+            (false, true, true) => tstatic!("tunnel_dialog.what_passphrases"),
+            _ => tstatic!("tunnel_dialog.what_both"),
         };
         let save = Checkbox::new("ssh-save-secrets")
-            .label(format!("Save {what}"))
+            .label(t!("tunnel_dialog.save_secrets", what = what).into_owned())
             .checked(self.save_secrets.get() && engine_connect::key_home::passwords_saved())
             .disabled(off || !engine_connect::key_home::passwords_saved())
             .on_click({
@@ -918,9 +923,9 @@ impl SshTabInputs {
                     )
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(format!(
-                            "The {what} is stored in the {}. Unsaved, you are asked for it when you connect and it is kept in memory only while the connection is open.{}",
-                            crate::platform::CREDENTIAL_STORE_LABEL,
-                            if stored { " A saved one is kept when this field is left empty." } else { "" }
+                            "{}{}",
+                            t!("tunnel_dialog.save_help", what = what, store = crate::platform::CREDENTIAL_STORE_LABEL),
+                            if stored { t!("tunnel_dialog.save_help_kept") } else { std::borrow::Cow::Borrowed("") }
                         ))
                         .build(window, cx)
                     }),
@@ -1104,18 +1109,18 @@ impl SshTabInputs {
                                     .flex_1()
                                     .text_size(px(12.0))
                                     .text_color(theme::text_muted())
-                                    .child(format!("Jump host {} of {count}", index + 1)),
+                                    .child(t!("tunnel_dialog.jump_host", number = index + 1, count = count).into_owned()),
                             )
                             .child(
-                                icon_button("up", "icons/arrow-up.svg", "Move up (dialled earlier)", index == 0)
+                                icon_button("up", "icons/arrow-up.svg", tstatic!("tunnel_dialog.move_up"), index == 0)
                                     .on_click(swap(index.saturating_sub(1), index)),
                             )
                             .child(
-                                icon_button("down", "icons/arrow-down.svg", "Move down (dialled later)", index + 1 >= count)
+                                icon_button("down", "icons/arrow-down.svg", tstatic!("tunnel_dialog.move_down"), index + 1 >= count)
                                     .on_click(swap(index, (index + 1).min(count.saturating_sub(1)))),
                             )
                             .child(
-                                icon_button("remove", "icons/trash.svg", "Remove this jump host", false)
+                                icon_button("remove", "icons/trash.svg", tstatic!("tunnel_dialog.remove_jump"), false)
                                     .on_click(remove),
                             ),
                     )
@@ -1237,14 +1242,14 @@ impl SshTabInputs {
         if kind == ProxyType::Http {
             section = section.child(small_note(
                 "connection-config-proxy-http-note",
-                "HTTP proxy Basic credentials are sent to the proxy unencrypted. Use them only on a network you trust, or use a SOCKS5 proxy.".to_owned(),
+                t!("tunnel_dialog.http_note").into_owned(),
                 false,
                 true,
             ));
         }
         section = section.child(small_note(
             "connection-config-proxy-note",
-            "With an SSH tunnel the proxy carries the connection to the first SSH server only. Without SSH it carries the connection to the database. Leave the user empty for a proxy without a login.".to_owned(),
+            t!("tunnel_dialog.proxy_note").into_owned(),
             false,
             true,
         ));
@@ -1257,15 +1262,15 @@ impl SshTabInputs {
         let handler = self.test_handler.borrow().clone();
         let (text, color): (SharedString, gpui::Rgba) = match &status {
             TestStatus::Idle => (SharedString::default(), theme::text_muted()),
-            TestStatus::Running => ("Testing the tunnel...".into(), theme::text_muted()),
+            TestStatus::Running => (t!("tunnel_dialog.testing_tunnel").into_owned().into(), theme::text_muted()),
             TestStatus::Success { millis } => (
-                format!("Tunnel works ({millis} ms)").into(),
+                t!("tunnel_dialog.tunnel_works", millis = millis).into_owned().into(),
                 theme::success(),
             ),
             TestStatus::Failure(message) => (message.clone().into(), theme::danger()),
         };
         let full = text.clone();
-        config_row(
+        let row = config_row(
             t!("connection_dialog.test"),
             "connection-config-ssh-test",
             div()
@@ -1275,7 +1280,7 @@ impl SshTabInputs {
                 .child(
                     Button::new("ssh-test-tunnel")
                         .debug_selector(|| "ssh-test-tunnel".into())
-                        .label(if running { "Testing..." } else { "Test tunnel" })
+                        .label(if running { t!("tunnel_dialog.testing") } else { t!("tunnel_dialog.test_tunnel") })
                         .compact()
                         .outline()
                         .disabled(off || running || handler.is_none())
@@ -1304,7 +1309,54 @@ impl SshTabInputs {
                         })
                         .child(text),
                 ),
-        )
+        );
+        #[cfg(feature = "ui-scenarios")]
+        let row = {
+            let seen = self.test_row_bounds.clone();
+            div().on_children_prepainted(move |bounds, _, _| seen.set(bounds.first().copied())).child(row).into_any_element()
+        };
+        row
+    }
+
+    /// Scenario captures: once the tunnel test has ended, scrolls `scroll` (the dialog's body) so the Test row and its
+    /// result are in view.
+    #[cfg(feature = "ui-scenarios")]
+    pub fn reveal_test_result(&self, scroll: gpui::ScrollHandle, window: &mut Window) {
+        reveal_when_ended(self.test_status.clone(), self.test_row_bounds.clone(), scroll, window);
+    }
+}
+
+/// Checks each frame until the test has ended and its row has been drawn, then scrolls it into view.
+#[cfg(feature = "ui-scenarios")]
+fn reveal_when_ended(
+    status: Rc<RefCell<TestStatus>>,
+    seen: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    scroll: gpui::ScrollHandle,
+    window: &mut Window,
+) {
+    window.on_next_frame(move |window, _| {
+        let ended = matches!(*status.borrow(), TestStatus::Success { .. } | TestStatus::Failure(_));
+        match seen.get().filter(|_| ended) {
+            Some(row) => {
+                let overshoot = row.bottom() + px(8.0) - scroll.bounds().bottom();
+                if overshoot > px(0.0) {
+                    let offset = scroll.offset();
+                    scroll.set_offset(gpui::point(offset.x, offset.y - overshoot));
+                }
+            }
+            None => reveal_when_ended(status, seen, scroll, window),
+        }
+        window.refresh();
+    });
+}
+
+/// The label of an SSH login method in the app's language (the engine's own are English).
+fn auth_label(method: SshAuthMethod) -> &'static str {
+    match method {
+        SshAuthMethod::Password => tstatic!("tunnel_dialog.auth_password"),
+        SshAuthMethod::KeyFile => tstatic!("tunnel_dialog.auth_key"),
+        SshAuthMethod::Agent => tstatic!("tunnel_dialog.auth_agent"),
+        SshAuthMethod::KeyboardInteractive => tstatic!("tunnel_dialog.auth_ki"),
     }
 }
 

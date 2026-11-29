@@ -111,9 +111,9 @@ impl AppRoot {
         let version = self.driver_runtime.server_versions.get(&init.source.connection).copied();
         let place = if init.source.schema.is_empty() { init.source.database.clone() } else { init.source.schema.clone() };
         let title = match (&init.query, init.tables.as_slice()) {
-            (Some(_), _) => "Transfer a query".to_owned(),
-            (None, [only]) => format!("Transfer {only}"),
-            _ => format!("Transfer from {place}"),
+            (Some(_), _) => t!("data_transfer.transfer_a_query").into_owned(),
+            (None, [only]) => t!("data_transfer.transfer_2", only = only).into_owned(),
+            _ => t!("data_transfer.transfer_from", place = place).into_owned(),
         };
         let schema = Some(init.source.schema.as_str()).filter(|schema| !schema.is_empty());
         let tab_id = self.workspace.open_transfer_tab(&init.source.connection, &init.source.database, schema, &title);
@@ -159,7 +159,7 @@ impl AppRoot {
         match init {
             Some(init) => self.open_data_transfer(init, window, cx),
             None => {
-                self.sidebar.notice = Some("Select a connection, a schema or a table in the navigator first.".to_owned());
+                self.sidebar.notice = Some(t!("data_transfer.select_a_connection_a_schema_or_a_table").into_owned());
                 cx.notify();
             }
         }
@@ -205,7 +205,7 @@ impl AppRoot {
         let sql = if tab.query_mode.is_table_data() { self.sql_table_statement(&tab).unwrap_or_default() } else { self.explain_target(tab_id, cx) };
         let sql = sql.trim().trim_end_matches(';').trim_end().to_owned();
         if sql.is_empty() {
-            self.sidebar.notice = Some("There is no query to transfer.".to_owned());
+            self.sidebar.notice = Some(t!("data_transfer.there_is_no_query_to_transfer").into_owned());
             return cx.notify();
         }
         let schema = tab.schema.clone().unwrap_or_else(|| self.default_schema_of_database(&tab.connection_id, &tab.database));
@@ -340,7 +340,7 @@ impl AppRoot {
     /// The columns of a query: its first row, read over a session of its own.
     pub(super) fn probe_query(&mut self, connection: &str, query: Query, cx: &mut Context<Self>) -> gpui::Task<Described> {
         let Some(saved) = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).cloned() else {
-            return cx.spawn(async move |_, _| Described::Failed("This connection no longer exists.".to_owned()));
+            return cx.spawn(async move |_, _| Described::Failed(t!("data_transfer.this_connection_no_longer_exists").into_owned()));
         };
         let spec = match self.secondary_session_spec(&saved, connection) {
             Ok(spec) => spec,
@@ -351,7 +351,7 @@ impl AppRoot {
             smol::unblock(move || {
                 let mut reader = match PageReader::open(spec, Arc::new(ApplyControl::default()), read_only, kind, query.database.clone()) {
                     Ok(reader) => reader,
-                    Err(OpenError(message)) => return Described::Failed(format!("Could not open a session to read the query: {message}")),
+                    Err(OpenError(message)) => return Described::Failed(t!("data_transfer.could_not_open_a_session_to_read_the_2", message = message).into_owned()),
                 };
                 match reader.fetch(&query, 0, 1) {
                     Ok(page) => Described::Found {
@@ -402,7 +402,7 @@ impl AppRoot {
             return self.transfer_refused(tab_id, problem, cx);
         }
         let Some(target) = request.target.clone() else { return self.run_transfer(request, false, cx) };
-        let gate = match self.write_gate(&target.connection, "Transferring") {
+        let gate = match self.write_gate(&target.connection, &t!("data_transfer.transferring")) {
             Ok(gate) => gate,
             Err(message) => return self.transfer_refused(tab_id, Problem::Refused(message), cx),
         };
@@ -415,9 +415,9 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let (root, request) = (root.clone(), request.clone());
             dialog
-                .title("Transfer this data?")
-                .child(div().debug_selector(|| "transfer-confirm".into()).child(format!("{summary} on {}.", gate.subject)))
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Transfer"))
+                .title(t!("data_transfer.transfer_this_data"))
+                .child(div().debug_selector(|| "transfer-confirm".into()).child(t!("data_transfer.on", p1 = gate.subject, summary = summary).into_owned()))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("data_transfer.transfer")))
                 .confirm()
                 .on_ok(move |_, _, cx| {
                     if let Some(request) = request.borrow_mut().take() {
@@ -455,10 +455,10 @@ impl AppRoot {
         let Some(view) = self.transfers.get(&tab_id).cloned() else { return };
         let mut target_kind = None;
         if let Some(target) = &request.target {
-            match self.write_gate(&target.connection, "Transferring") {
+            match self.write_gate(&target.connection, &t!("data_transfer.transferring")) {
                 Err(message) => return self.transfer_refused(tab_id, Problem::Refused(message), cx),
                 Ok(gate) if gate.confirm && !confirmed => {
-                    let message = format!("{} now asks for a confirmation before it changes anything. Start the transfer again to confirm it.", gate.subject);
+                    let message = t!("data_transfer.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned();
                     return self.transfer_refused(tab_id, Problem::Refused(message), cx);
                 }
                 Ok(gate) => target_kind = Some(gate.kind),
@@ -520,7 +520,7 @@ impl AppRoot {
                 };
                 let mut feed = match PageReader::open(source_spec, worker_control.clone(), read_only, source_kind, source_database.clone()) {
                     Ok(feed) => feed,
-                    Err(error) => return ended(TransferOutcome::Failed(format!("Could not open a session to read the source: {error}")), &jobs),
+                    Err(error) => return ended(TransferOutcome::Failed(t!("data_transfer.could_not_open_a_session_to_read_the", error = error).into_owned()), &jobs),
                 };
                 let mut writer = match (target_spec, target_kind) {
                     (Some(spec), Some(kind)) => {
@@ -537,7 +537,7 @@ impl AppRoot {
                                 writer.learn_packet_limit();
                                 Some(writer)
                             }
-                            Err(message) => return ended(TransferOutcome::Failed(format!("Could not open a session to write the target: {message}")), &jobs),
+                            Err(message) => return ended(TransferOutcome::Failed(t!("data_transfer.could_not_open_a_session_to_write_the", message = message).into_owned()), &jobs),
                         }
                     }
                     _ => None,
@@ -547,14 +547,14 @@ impl AppRoot {
                     if let JobSink::File { path, .. } = &job.sink {
                         if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
                             if let Err(error) = std::fs::create_dir_all(parent) {
-                                return ended(TransferOutcome::Failed(format!("Could not create the folder {}: {error}", parent.display())), &jobs);
+                                return ended(TransferOutcome::Failed(t!("data_transfer.could_not_create_the_folder", p1 = parent.display(), error = error).into_owned()), &jobs);
                             }
                         }
                     }
                 }
                 let run = TransferRun { jobs: &jobs, settings: &settings, progress: &worker_progress, cancelled: &cancelled, notify: &notify };
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_jobs(&run, &mut feed, writer.as_mut())))
-                    .unwrap_or_else(|_| ended(TransferOutcome::Failed("The transfer stopped unexpectedly. Rows may have been added: check the target before trying again.".to_owned()), &jobs))
+                    .unwrap_or_else(|_| ended(TransferOutcome::Failed(t!("data_transfer.the_transfer_stopped_unexpectedly_rows").into_owned()), &jobs))
             })
             .await
         });

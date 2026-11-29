@@ -1828,6 +1828,15 @@ fn a_dangerous_write_is_refused_without_the_flag_and_asked_with_it(cx: &mut Test
     let reason = question.dangerous.clone().expect("the layer's reason");
     assert!(!reason.is_empty());
     assert_eq!(rig.session.run_count(), 0);
+    // On a production connection the connection's name has to be typed first.
+    assert!(question.needs_name());
+    cx.executor().advance_clock(super::approval::APPROVAL_DELAY);
+    cx.run_until_parked();
+    assert!(!chat.update(cx, |chat, cx| chat.answer_question(&question, true, cx)), "no name typed");
+    assert!(!question.type_name("conn"));
+    assert!(!chat.update(cx, |chat, cx| chat.answer_question(&question, true, cx)), "a wrong name");
+    assert_eq!(rig.session.run_count(), 0);
+    assert!(question.type_name(&question.connection.to_string()));
     assert!(answer_armed(&chat, cx, true));
     wait(cx, "the end of the run", idle(&chat));
     assert_eq!(

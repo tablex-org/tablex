@@ -1,9 +1,8 @@
-use crate::connection_tls::{TlsFamily, TlsSettings};
-#[cfg(test)]
-use crate::connection_tls::TlsMode;
+use crate::connection_tls::{TlsFamily, TlsMode, TlsSettings};
 use crate::connections::{self, ConnectionKind, SavedConnection};
 use crate::settings::connection::{ConnectionProfile, OverridesExt as _};
 use crate::ssh_tunnel::{SshSecretInput, SshSettings};
+use engine_connect::new_connection;
 use engine_storage::connection::SavedConnectionRecord;
 use uuid::Uuid;
 
@@ -39,6 +38,11 @@ pub struct ConnectionFormState {
     /// (`sslmode`, `sslrootcert`, ...: see `connection_tls`); a key passphrase has no field because
     /// no driver supports one.
     pub tls: TlsSettings,
+    /// The form of a connection that is being made (not an edit of a saved one, and not the copy
+    /// of one for another user): a TLS choice left on "Default" becomes `require` for a host that
+    /// is not this machine (PostgreSQL, MySQL, MariaDB) and Secure for ClickHouse on a TLS port, see
+    /// [`engine_connect::new_connection::default_tls`]. A saved connection keeps what it has.
+    pub tls_secure_default: bool,
     /// Connection type and setting overrides. `None` keeps what the stored
     /// record has (a form built without looking at the record must not wipe
     /// them); the dialog always sets it.
@@ -74,6 +78,7 @@ impl Default for ConnectionFormState {
             secure: false,
             ca_cert: String::new(),
             tls: TlsSettings::default(),
+            tls_secure_default: false,
             profile: None,
             ssh: None,
             ssh_secrets: SshSecretInput::default(),
@@ -86,6 +91,7 @@ impl ConnectionFormState {
         Self {
             kind,
             use_uri: false,
+            tls_secure_default: true,
             ..Self::default()
         }
     }
@@ -137,17 +143,20 @@ impl ConnectionFormState {
 
     pub fn validate(&self) -> Result<(), String> {
         if !self.kind.is_supported() {
-            return Err("This database type is not supported by the current shell".to_string());
+            return Err(t!("connection_form.unsupported").into_owned());
         }
         if self.name.trim().is_empty() {
-            return Err("Connection name is required".to_string());
+            return Err(t!("connection_form.name_required").into_owned());
         }
         if let Some(profile) = &self.profile {
             profile.overrides.validate()?;
         }
         let uri = self.effective_uri()?;
         if uri.is_empty() {
-            return Err("Connection URI is required".to_string());
+            return Err(t!("connection_form.uri_required").into_owned());
+        }
+        if self.kind == ConnectionKind::Mongodb && connections::has_unencoded_mongodb_password(&uri) {
+            return Err(t!("connection_form.mongo_password_encoding").into_owned());
         }
         connections::validate_uri(self.kind, &uri)?;
         TlsSettings::reject_passphrase(&uri).map_err(|error| error.to_string())?;
@@ -172,7 +181,7 @@ impl ConnectionFormState {
                 .password_from_uri()
                 .is_some_and(|password| !password.trim().is_empty());
         if !self.kind.is_file_database() && !has_password {
-            return Err("Connection password is required".to_string());
+            return Err(t!("connection_form.password_required").into_owned());
         }
         Ok(())
     }
@@ -379,13 +388,41 @@ impl ConnectionFormState {
         }
     }
 
+    /// The connection goes through an SSH tunnel: the host is then named as the bastion sees it
+    /// (often `localhost` or a private address), so the remote-host TLS default does not apply.
+    fn ssh_tunnel_enabled(&self) -> bool {
+        self.ssh.as_ref().is_some_and(|ssh| ssh.enabled)
+    }
+
     /// The TLS settings the fields produce and the free-text options without TLS parameters; `None`
     /// for a kind without a TLS tab or a URL used as entered. A TLS parameter typed into the
     /// options fills what the tab leaves blank, so none is ever written twice.
     fn tls_in_fields(&self) -> Option<(TlsFamily, TlsSettings, String)> {
         let family = TlsFamily::of(self.kind).filter(|_| !self.use_uri)?;
         let (typed, rest) = TlsSettings::extract(family, self.uri_options.trim());
-        Some((family, self.tls.clone().or(typed), rest))
+        let mut tls = self.tls.clone().or(typed);
+        // A socket is no network: nothing to encrypt there (`REQUIRED` would be refused).
+        let socket = rest.split('&').any(|part| part.starts_with("socket=") || part.starts_with("host="));
+        if self.tls_secure_default
+            && tls.mode == TlsMode::Default
+            && !socket
+            && matches!(family, TlsFamily::Postgres | TlsFamily::MySql)
+            && !self.ssh_tunnel_enabled()
+            && new_connection::default_tls(self.kind, self.host.trim(), None).is_some()
+        {
+            tls.mode = TlsMode::Require;
+        }
+        Some((family, tls, rest))
+    }
+
+    /// ClickHouse: Secure is on, as the toggle says or as a new connection to a remote host on
+    /// the TLS port convention (8443, 443) defaults to.
+    fn clickhouse_secure(&self) -> bool {
+        self.secure
+            || (self.tls_secure_default
+                && self.kind == ConnectionKind::Clickhouse
+                && !self.ssh_tunnel_enabled()
+                && new_connection::default_tls(self.kind, self.host.trim(), self.port.trim().parse().ok()).is_some())
     }
 
     /// Moves `secure` / `ssl` / `ca_cert` out of `uri_options` into their own
@@ -467,26 +504,26 @@ impl ConnectionFormState {
             _ => self.kind.expected_scheme(),
         };
         let mut url = url::Url::parse(&format!("{scheme}://{host}"))
-            .map_err(|_| "Invalid connection URI".to_string())?;
+            .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         if !self.username.trim().is_empty() {
             url.set_username(self.username.trim())
-                .map_err(|_| "Invalid connection URI".to_string())?;
+                .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         }
         if !self.password.is_empty() {
             url.set_password(Some(&self.password))
-                .map_err(|_| "Invalid connection URI".to_string())?;
+                .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         }
         if !self.port.trim().is_empty() {
             let port = self
                 .port
                 .trim()
                 .parse::<u16>()
-                .map_err(|_| "Port must be between 1 and 65535".to_string())?;
+                .map_err(|_| t!("connection_form.port_range").into_owned())?;
             if port == 0 {
-                return Err("Port must be between 1 and 65535".to_string());
+                return Err(t!("connection_form.port_range").into_owned());
             }
             url.set_port(Some(port))
-                .map_err(|_| "Invalid connection URI".to_string())?;
+                .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         }
         if !self.database.trim().is_empty() {
             url.set_path(&format!("/{}", self.database.trim()));
@@ -513,9 +550,10 @@ impl ConnectionFormState {
                 .append_pair("authSource", self.auth_database.trim());
         }
         let ca_cert = self.ca_cert.trim();
-        if self.kind == ConnectionKind::Clickhouse && (self.secure || !ca_cert.is_empty()) {
+        let secure = self.clickhouse_secure();
+        if self.kind == ConnectionKind::Clickhouse && (secure || !ca_cert.is_empty()) {
             let mut pairs = url.query_pairs_mut();
-            if self.secure {
+            if secure {
                 pairs.append_pair("secure", "true");
             }
             if !ca_cert.is_empty() {
@@ -525,7 +563,7 @@ impl ConnectionFormState {
         Ok(url.to_string())
     }
 
-    pub(crate) fn password_from_uri(&self) -> Option<String> {
+    fn userinfo_password(&self) -> Option<String> {
         let uri = self.effective_uri().ok()?;
         if self.kind == ConnectionKind::Mongodb {
             let authority_start = uri.find("://")? + 3;
@@ -542,6 +580,15 @@ impl ConnectionFormState {
             .ok()?
             .password()
             .map(decode_uri_component)
+    }
+
+    /// The password the URI carries: the userinfo one, else a `?password=` option. Either goes to
+    /// the credential store when the connection is saved, and neither stays in the saved URI.
+    pub(crate) fn password_from_uri(&self) -> Option<String> {
+        self.userinfo_password().or_else(|| {
+            let uri = self.effective_uri().ok()?;
+            connections::password_option_of_uri(&uri)
+        })
     }
 }
 
@@ -943,12 +990,13 @@ mod tests {
         // Stored URI keeps the database optional; only the runtime URI defaults it.
         assert_eq!(
             form.persisted_uri().unwrap(),
-            "postgresql://app-read-only-user@10.0.0.5:5000"
+            "postgresql://app-read-only-user@10.0.0.5:5000?sslmode=require",
+            "a new connection to a remote host requires TLS"
         );
         form.password = "s3cret".to_string();
         assert_eq!(
             form.runtime_uri().unwrap(),
-            "postgresql://app-read-only-user:s3cret@10.0.0.5:5000/postgres"
+            "postgresql://app-read-only-user:s3cret@10.0.0.5:5000/postgres?sslmode=require"
         );
         assert_eq!(
             connections::with_default_postgres_database(
@@ -1483,6 +1531,35 @@ mod tests {
     }
 
     #[test]
+    fn a_password_query_option_goes_to_the_store_and_not_to_the_saved_uri() {
+        let mut form = form(
+            ConnectionKind::Postgres,
+            "postgres://u@h/db?sslmode=require&password=hunter2",
+        );
+        form.password.clear();
+        form.save_password = true;
+        assert_eq!(form.password_from_uri().as_deref(), Some("hunter2"));
+        let record = form.to_record_saving(1.0, None, true).unwrap();
+        assert_eq!(record.uri, "postgres://u@h/db?sslmode=require");
+        assert_eq!(form.password, "hunter2", "the value is what the credential store gets");
+        assert!(record.save_password);
+        // A saved row that still holds the option keeps connecting, and migrates when it is saved.
+        let mut saved = SavedConnection::from_record(&record);
+        saved.uri = "postgres://u@h/db?password=hunter2".into();
+        let reopened = ConnectionFormState::from_saved(&saved);
+        assert_eq!(reopened.password_from_uri().as_deref(), Some("hunter2"));
+    }
+
+    #[test]
+    fn a_mongodb_password_with_an_unencoded_slash_is_refused_with_a_translated_message() {
+        let mut form = form(ConnectionKind::Mongodb, "mongodb://admin:pa/ss@db:27017/app");
+        form.use_uri = true;
+        let error = form.validate().unwrap_err();
+        assert_eq!(error, t!("connection_form.mongo_password_encoding"));
+        assert!(!error.contains("pa/ss"));
+    }
+
+    #[test]
     fn clickhouse_and_redis_keep_their_own_tls_switches() {
         for kind in [ConnectionKind::Clickhouse, ConnectionKind::Redis, ConnectionKind::Sqlite] {
             assert_eq!(TlsFamily::of(kind), None);
@@ -1493,5 +1570,88 @@ mod tests {
         form.uri_options = "sslmode=require".into();
         // Free text of a kind without a TLS tab is untouched.
         assert_eq!(form.persisted_uri().unwrap(), "clickhouse://h?sslmode=require");
+    }
+
+    fn remote(kind: ConnectionKind, host: &str) -> ConnectionFormState {
+        let mut form = ConnectionFormState::new(kind);
+        form.name = "db".into();
+        form.host = host.into();
+        form.username = "app".into();
+        form.database = "shop".into();
+        form
+    }
+
+    #[test]
+    fn a_new_connection_to_a_remote_host_requires_tls_unless_the_form_chose_otherwise() {
+        let uri = |form: &ConnectionFormState| form.persisted_uri().unwrap();
+        assert_eq!(uri(&remote(ConnectionKind::Postgres, "db.example.com")), "postgresql://app@db.example.com/shop?sslmode=require");
+        assert_eq!(uri(&remote(ConnectionKind::Mysql, "db.example.com")), "mysql://app@db.example.com/shop?ssl-mode=REQUIRED");
+        assert_eq!(uri(&remote(ConnectionKind::Mariadb, "10.0.0.5")), "mariadb://app@10.0.0.5/shop?ssl-mode=REQUIRED");
+        // The tab's own choices are kept, "Prefer" (the old default) and "Off" included.
+        for (mode, text) in [(TlsMode::Prefer, "sslmode=prefer"), (TlsMode::Disable, "sslmode=disable"), (TlsMode::VerifyFull, "sslmode=verify-full")] {
+            let mut form = remote(ConnectionKind::Postgres, "db.example.com");
+            form.tls.mode = mode;
+            assert!(uri(&form).ends_with(text), "{}", uri(&form));
+        }
+        // So is a TLS option typed into the free-text options.
+        let mut typed = remote(ConnectionKind::Postgres, "db.example.com");
+        typed.uri_options = "sslmode=disable".into();
+        assert_eq!(uri(&typed), "postgresql://app@db.example.com/shop?sslmode=disable");
+        // This machine, a socket and a URL used as it is keep the driver's default.
+        for host in ["localhost", "127.0.0.1", "127.1.2.3", "[::1]"] {
+            assert!(!uri(&remote(ConnectionKind::Postgres, host)).contains("sslmode"), "{host}");
+        }
+        let tunnel = || SshSettings { enabled: true, host: "bastion.example.com".into(), user: "ops".into(), ..SshSettings::default() };
+        // Through an SSH tunnel the host is the bastion's view of it: the remote default does not apply.
+        let mut tunneled = remote(ConnectionKind::Postgres, "db.internal.example.com");
+        tunneled.ssh = Some(tunnel());
+        assert!(!uri(&tunneled).contains("sslmode"), "{}", uri(&tunneled));
+        let mut tunneled_mysql = remote(ConnectionKind::Mysql, "db.internal.example.com");
+        tunneled_mysql.ssh = Some(tunnel());
+        assert!(!uri(&tunneled_mysql).contains("ssl-mode"));
+        let mut tunneled_ch = remote(ConnectionKind::Clickhouse, "ch.internal.example.com");
+        tunneled_ch.port = "8443".into();
+        tunneled_ch.ssh = Some(tunnel());
+        assert!(!uri(&tunneled_ch).contains("secure"), "{}", uri(&tunneled_ch));
+        // An SSH section that is off changes nothing.
+        let mut off = remote(ConnectionKind::Postgres, "db.example.com");
+        off.ssh = Some(SshSettings::default());
+        assert!(uri(&off).ends_with("sslmode=require"));
+        let mut socket = remote(ConnectionKind::Mysql, "db.example.com");
+        socket.uri_options = "socket=/tmp/mysql.sock".into();
+        assert!(!uri(&socket).contains("ssl-mode"));
+        let mut by_url = remote(ConnectionKind::Postgres, "db.example.com");
+        by_url.use_uri = true;
+        by_url.uri = "postgresql://app@db.example.com/shop".into();
+        assert_eq!(uri(&by_url), "postgresql://app@db.example.com/shop");
+        // Kinds with no TLS tab are not given one; ClickHouse follows the TLS port convention.
+        assert!(!uri(&remote(ConnectionKind::Mongodb, "db.example.com")).contains("tls"));
+        assert!(!uri(&remote(ConnectionKind::Redis, "db.example.com")).starts_with("rediss"));
+        let mut plain = remote(ConnectionKind::Clickhouse, "ch.example.com");
+        plain.port = "8123".into();
+        assert!(!uri(&plain).contains("secure"));
+        let mut tls_port = remote(ConnectionKind::Clickhouse, "ch.example.com");
+        tls_port.port = "8443".into();
+        assert!(uri(&tls_port).contains("secure=true"), "{}", uri(&tls_port));
+    }
+
+    #[test]
+    fn a_saved_connection_and_another_user_copy_of_one_keep_the_driver_default() {
+        let mut form = remote(ConnectionKind::Postgres, "db.example.com");
+        form.tls_secure_default = false;
+        let saved_uri = "postgresql://app@db.example.com/shop";
+        let mut saved = ConnectionFormState::from_saved(&SavedConnection::from_record(&{
+            form.uri = saved_uri.into();
+            form.use_uri = true;
+            form.to_record(1.0, None).unwrap()
+        }));
+        assert_eq!(saved.persisted_uri().unwrap(), saved_uri, "editing and saving changes nothing");
+        saved.name = "renamed".into();
+        assert_eq!(saved.persisted_uri().unwrap(), saved_uri);
+        let source = SavedConnection::from_record(&form.to_record(2.0, None).unwrap());
+        let other = ConnectionFormState::another_user_of(&source, "shop");
+        assert!(!other.tls_secure_default);
+        // (The user is the one thing it does not copy.)
+        assert_eq!(other.persisted_uri().unwrap(), "postgresql://db.example.com/shop", "no TLS option is added to it");
     }
 }

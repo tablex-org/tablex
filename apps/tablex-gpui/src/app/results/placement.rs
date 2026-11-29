@@ -22,6 +22,14 @@
 //! same helpers. It keeps following the selection of its tab, closing the window puts the panel back
 //! where it was, and closing the tab closes the window.
 //!
+//! The Error Log has the same fifth place (`ErrorLogPlace::Window`, one window for the app, not one
+//! per tab): `ResultsWindow` with `WindowContent::ErrorLog`, opened and kept in step by
+//! `AppRoot::sync_error_log_place`. Closing the window puts the Error Log back where it was.
+//!
+//! The Query History tab's detail pane has the places too (`HistoryDetailPlace`): Popup is the same
+//! `floating_popup`, Window is `WindowContent::History`, a window whose view (`HistorySurface`) draws
+//! the pane of the one `HistoryView`; closing it puts the pane back where it was.
+//!
 //! Known limit: gpui runs `AppRoot`'s `subscribe_in` callbacks (the editors, the find bar, the cell
 //! editors) in the window that drew `AppRoot` last, and the results window's draw updates `AppRoot`.
 //! The results window therefore has the app's window draw again right after it draws (only its root
@@ -93,6 +101,38 @@ pub(in crate::app) struct ResultsPlacement {
     hidden: HashMap<u64, u64>,
     /// A tab -> the window that shows its cell detail panel (set once the window is open).
     detail_windows: HashMap<u64, DetailWindow>,
+    /// The window that shows the Error Log (set once the window is open).
+    error_log_window: Option<ErrorLogWindow>,
+    /// The Error Log's window is being opened (a window opens after the update that asks for it).
+    error_log_opening: bool,
+    /// The window that shows the Query History's detail pane (set once the window is open).
+    history_window: Option<HistoryWindow>,
+    /// The History pane's window is being opened.
+    history_opening: bool,
+}
+
+/// The window of the Query History's pane and the view that draws the pane in it.
+struct HistoryWindow {
+    handle: gpui::AnyWindowHandle,
+    surface: gpui::Entity<HistorySurface>,
+}
+
+/// The window of the Error Log and the cached view that renders the pane in it.
+struct ErrorLogWindow {
+    handle: gpui::AnyWindowHandle,
+    surface: gpui::Entity<ErrorLogSurface>,
+}
+
+impl ErrorLogWindow {
+    /// The window is on its way out (it closes after the update that retires it): its view stops
+    /// rendering the pane, which the app's window shows now, or two windows would draw the same
+    /// input and notify each other until the window is gone.
+    fn retire(&self, cx: &mut gpui::App) {
+        self.surface.update(cx, |surface, cx| {
+            surface.retired = true;
+            cx.notify();
+        });
+    }
 }
 
 /// The window of a cell detail panel and the cached view that renders the panel in it.
@@ -106,6 +146,10 @@ struct DetailWindow {
 enum WindowContent {
     Results,
     CellDetail,
+    /// The app's Error Log (not a tab's: `tab_id` is 0, which no tab has).
+    ErrorLog,
+    /// The Query History's detail pane (not a tab's: `tab_id` is 0).
+    History,
 }
 
 impl AppRoot {
@@ -360,23 +404,28 @@ impl AppRoot {
                 crate::cell_detail::POPUP_DEFAULT_SIZE,
                 crate::cell_detail::POPUP_MIN_SIZE,
             ),
+            WindowContent::ErrorLog => (
+                cx.new(|_| ErrorLogSurface::new(weak_root)).into(),
+                t!("menu.error_log").into_owned().into(),
+                (860.0, 480.0),
+                (480.0, 240.0),
+            ),
+            WindowContent::History => {
+                let Some(history) = self.history.view.clone() else {
+                    self.results_placement.history_opening = false;
+                    return;
+                };
+                (
+                    cx.new(|cx| HistorySurface::new(history, cx)).into(),
+                    t!("history.title").into_owned().into(),
+                    (520.0, 600.0),
+                    (360.0, 320.0),
+                )
+            }
         };
         let root = cx.entity();
         cx.defer(move |cx| {
-            let options = gpui::WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
-                    None,
-                    gpui::size(px(size.0), px(size.1)),
-                    cx,
-                ))),
-                titlebar: Some(gpui::TitlebarOptions {
-                    title: Some(title),
-                    ..Default::default()
-                }),
-                is_resizable: true,
-                window_min_size: Some(gpui::size(px(min_size.0), px(min_size.1))),
-                ..Default::default()
-            };
+            let options = tab_window_options(title, size, min_size, cx);
             let content_root = root.clone();
             let shown = view.clone();
             let opened = cx.open_window(options, move |window, cx| {
@@ -388,7 +437,15 @@ impl AppRoot {
                 let wanted = match content {
                     WindowContent::Results => this.results_place(tab_id) == ResultsPlace::Window,
                     WindowContent::CellDetail => this.cell_detail_in_window(tab_id),
+                    WindowContent::ErrorLog => this.error_log_wants_window(),
+                    WindowContent::History => this.history_wants_window(cx),
                 };
+                if content == WindowContent::ErrorLog {
+                    this.results_placement.error_log_opening = false;
+                }
+                if content == WindowContent::History {
+                    this.results_placement.history_opening = false;
+                }
                 match opened {
                     Ok(handle) if wanted => {
                         match content {
@@ -400,6 +457,18 @@ impl AppRoot {
                                     this.results_placement
                                         .detail_windows
                                         .insert(tab_id, DetailWindow { handle: handle.into(), surface });
+                                }
+                            }
+                            WindowContent::ErrorLog => {
+                                if let Ok(surface) = view.downcast::<ErrorLogSurface>() {
+                                    this.results_placement.error_log_window =
+                                        Some(ErrorLogWindow { handle: handle.into(), surface });
+                                }
+                            }
+                            WindowContent::History => {
+                                if let Ok(surface) = view.downcast::<HistorySurface>() {
+                                    this.results_placement.history_window =
+                                        Some(HistoryWindow { handle: handle.into(), surface });
                                 }
                             }
                         }
@@ -418,6 +487,8 @@ impl AppRoot {
                                     runtime.cell_detail.leave_window();
                                 }
                             }
+                            WindowContent::ErrorLog if wanted => this.leave_error_log_window(cx),
+                            WindowContent::History if wanted => this.leave_history_window(cx),
                             _ => {}
                         }
                         let message = match content {
@@ -427,6 +498,12 @@ impl AppRoot {
                             WindowContent::CellDetail => {
                                 t!("grid.could_not_open_detail_window", error = error.to_string())
                             }
+                            WindowContent::ErrorLog => {
+                                t!("error_log.could_not_open_window", error = error.to_string())
+                            }
+                            WindowContent::History => {
+                                t!("history.could_not_open_window", error = error.to_string())
+                            }
                         };
                         this.report_error(crate::error_log::Area::App, None, message);
                         cx.notify();
@@ -434,6 +511,118 @@ impl AppRoot {
                 }
             });
         });
+    }
+
+    /// The Error Log is open and set to be in a window of its own.
+    fn error_log_wants_window(&self) -> bool {
+        self.error_log.open && self.error_log_place() == crate::settings::ErrorLogPlace::Window
+    }
+
+    /// The window that shows the Error Log.
+    pub(in crate::app) fn error_log_window(&self) -> Option<gpui::AnyWindowHandle> {
+        self.results_placement.error_log_window.as_ref().map(|window| window.handle)
+    }
+
+    /// Opens the Error Log's window unless it is open or opening (same way as the other windows).
+    pub(in crate::app) fn open_error_log_window(&mut self, cx: &mut Context<Self>) {
+        if self.results_placement.error_log_window.is_some() {
+            // Picking Window again brings that one to the front.
+            if let Some(handle) = self.error_log_window() {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+            }
+            return;
+        }
+        if self.results_placement.error_log_opening {
+            return;
+        }
+        self.results_placement.error_log_opening = true;
+        // The search field is made again in the window that shows the pane.
+        self.forget_error_log_inputs();
+        self.open_tab_window(0, WindowContent::ErrorLog, cx);
+    }
+
+    /// Closes the Error Log's window, if it has one (after this update: it may be running from a
+    /// key or menu inside it).
+    pub(in crate::app) fn close_error_log_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.results_placement.error_log_window.take() {
+            let handle = window.handle;
+            window.retire(cx);
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+            self.forget_error_log_inputs();
+        }
+    }
+
+    /// The user closed the Error Log's window: the Error Log goes back where it was.
+    fn error_log_window_closed(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.results_placement.error_log_window.take() {
+            window.retire(cx);
+            self.forget_error_log_inputs();
+            self.leave_error_log_window(cx);
+        }
+    }
+
+    /// The window of the Error Log shows the log as it is now (runs when `AppRoot` or the chrome
+    /// is notified). Free without a window.
+    pub(in crate::app) fn notify_error_log_window(&self, cx: &mut Context<Self>) {
+        if let Some(window) = &self.results_placement.error_log_window {
+            let id = window.surface.entity_id();
+            let app: &mut gpui::App = cx;
+            app.notify(id);
+        }
+    }
+
+    /// The History tab is open and its pane is set to be in a window of its own and shown.
+    fn history_wants_window(&self, cx: &gpui::App) -> bool {
+        self.history.view.as_ref().is_some_and(|view| view.read(cx).wants_window())
+    }
+
+    /// The window that shows the History pane.
+    pub(in crate::app) fn history_window(&self) -> Option<gpui::AnyWindowHandle> {
+        self.results_placement.history_window.as_ref().map(|window| window.handle)
+    }
+
+    /// Makes the History pane's window match the view: open while the pane is a shown window one,
+    /// closed otherwise (after this update: it may be running from inside the window).
+    pub(in crate::app) fn sync_history_window(&mut self, cx: &mut Context<Self>) {
+        if self.history_wants_window(cx) {
+            if let Some(handle) = self.history_window() {
+                // Picking Window again brings that one to the front.
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+            } else if !self.results_placement.history_opening {
+                self.results_placement.history_opening = true;
+                self.open_tab_window(0, WindowContent::History, cx);
+            }
+        } else {
+            self.close_history_window(cx);
+        }
+    }
+
+    pub(in crate::app) fn close_history_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.results_placement.history_window.take() {
+            let handle = window.handle;
+            window.surface.update(cx, |surface, cx| {
+                surface.retired = true;
+                cx.notify();
+            });
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+            self.history_forget_window_preview(cx);
+        }
+    }
+
+    /// The user closed the History pane's window: the pane goes back where it was.
+    fn history_window_closed(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.results_placement.history_window.take() {
+            window.surface.update(cx, |surface, cx| {
+                surface.retired = true;
+                cx.notify();
+            });
+            self.history_forget_window_preview(cx);
+            self.leave_history_window(cx);
+        }
     }
 
     /// `tab_id`'s cell detail panel is set to be in a window of its own (open or opening).
@@ -539,6 +728,33 @@ impl AppRoot {
     }
 }
 
+/// Options of every window the results, cell detail, error log and history places open. `Floating`
+/// (an `NSPanel` at the floating level on macOS) keeps them above the app's main window, so a click
+/// there (a cell the detail panel follows) does not bury them, while a panel hides with the app
+/// instead of floating over other apps. It still becomes key, so its inputs and shortcuts work.
+pub(in crate::app) fn tab_window_options(
+    title: gpui::SharedString,
+    size: (f32, f32),
+    min_size: (f32, f32),
+    cx: &gpui::App,
+) -> gpui::WindowOptions {
+    gpui::WindowOptions {
+        window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
+            None,
+            gpui::size(px(size.0), px(size.1)),
+            cx,
+        ))),
+        titlebar: Some(gpui::TitlebarOptions {
+            title: Some(title),
+            ..Default::default()
+        }),
+        kind: gpui::WindowKind::Floating,
+        is_resizable: true,
+        window_min_size: Some(gpui::size(px(min_size.0), px(min_size.1))),
+        ..Default::default()
+    }
+}
+
 /// The content of a window of its own: the query tab's result view or the tab's cell detail panel,
 /// both of which render through `AppRoot`. `AppRoot`'s key handlers are not in this window's
 /// dispatch tree, so the few commands such a window needs are handled here.
@@ -568,6 +784,8 @@ impl ResultsWindow {
                 let _ = weak.update(cx, |this, cx| match content {
                     WindowContent::Results => this.results_window_closed(tab_id, cx),
                     WindowContent::CellDetail => this.cell_detail_window_closed(tab_id, cx),
+                    WindowContent::ErrorLog => this.error_log_window_closed(cx),
+                    WindowContent::History => this.history_window_closed(cx),
                 });
                 true
             }
@@ -596,6 +814,7 @@ impl Render for ResultsWindow {
         cx.defer(move |cx| give_app_window_its_root(root, cx));
         let tab_id = self.tab_id;
         let results = self.content == WindowContent::Results;
+        let content = self.content;
         let body = if results {
             self.view.clone().into_any_element()
         } else {
@@ -606,7 +825,12 @@ impl Render for ResultsWindow {
                 .into_any_element()
         };
         div()
-            .debug_selector(move || if results { "results-window" } else { "cell-detail-window" }.into())
+            .debug_selector(move || match content {
+                WindowContent::Results => "results-window",
+                WindowContent::CellDetail => "cell-detail-window",
+                WindowContent::ErrorLog => "error-log-window",
+                WindowContent::History => "history-window",
+            }.into())
             .track_focus(&self.focus)
             .when(results, |this| {
                 this.on_action(cx.listener(move |this, _: &RunActiveQuery, window, cx| {
@@ -631,8 +855,16 @@ impl Render for ResultsWindow {
                 let _ = this.root.update(cx, |root, cx| match content {
                     WindowContent::Results => root.bring_results_back(tab_id, cx),
                     WindowContent::CellDetail => root.close_cell_detail_window(tab_id, cx),
+                    WindowContent::ErrorLog => root.leave_error_log_window(cx),
+                    WindowContent::History => root.leave_history_window(cx),
                 });
             }))
+            // The Error Log's key closes the log (and with it this window), as it does in the app's window.
+            .when(content == WindowContent::ErrorLog, |this| {
+                this.on_action(cx.listener(|this, _: &ToggleErrorLog, _, cx| {
+                    let _ = this.root.update(cx, |root, cx| root.close_error_log(cx));
+                }))
+            })
             // Save and Format act on an editor, and this window has none: stop them here so they do
             // not reach the app's window and change a tab the user is not looking at.
             .on_action(cx.listener(|_, _: &SaveActiveSql, _, _| {}))
@@ -691,6 +923,68 @@ impl Render for CellDetailSurface {
     }
 }
 
+/// The cached view of the Error Log pane in its window: it owns nothing, `render` forwards to
+/// [`AppRoot::render_error_log_window`].
+pub(in crate::app) struct ErrorLogSurface {
+    root: gpui::WeakEntity<AppRoot>,
+    /// The pane has been given the keyboard focus (once, when the window first draws).
+    focused: bool,
+    /// The window is closing: nothing is drawn (see `ErrorLogWindow::retire`).
+    retired: bool,
+}
+
+impl ErrorLogSurface {
+    fn new(root: gpui::WeakEntity<AppRoot>) -> Self {
+        Self { root, focused: false, retired: false }
+    }
+}
+
+impl Render for ErrorLogSurface {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.retired {
+            return div().into_any_element();
+        }
+        let root_id = self.root.entity_id();
+        // The pane renders through `AppRoot`, which makes this window its current one; the app's
+        // window takes that back (see `give_app_window_its_root`).
+        cx.defer(move |cx| give_app_window_its_root(root_id, cx));
+        if !self.focused {
+            self.focused = true;
+            cx.defer_in(window, |this, window, cx| {
+                let _ = this.root.update(cx, |root, root_cx| root.focus_error_log(window, root_cx));
+            });
+        }
+        self.root
+            .update(cx, |root, root_cx| root.render_error_log_window(window, root_cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+/// The view of the History pane in its window: it owns nothing, it draws the one `HistoryView`'s
+/// pane (and follows it: the view notifies it).
+pub(in crate::app) struct HistorySurface {
+    view: gpui::Entity<super::super::history::HistoryView>,
+    /// The window is closing: nothing is drawn.
+    retired: bool,
+    _follow: gpui::Subscription,
+}
+
+impl HistorySurface {
+    fn new(view: gpui::Entity<super::super::history::HistoryView>, cx: &mut Context<Self>) -> Self {
+        let follow = cx.observe(&view, |_, _, cx| cx.notify());
+        Self { view, retired: false, _follow: follow }
+    }
+}
+
+impl Render for HistorySurface {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.retired {
+            return div().into_any_element();
+        }
+        self.view.update(cx, |view, view_cx| view.render_pane_window(window, view_cx))
+    }
+}
+
 /// Draws the app's window again when `AppRoot` (`root`) took a results window as its current
 /// window: any draw of the app's window gives it back (`AppRoot` renders under the window's root
 /// view, which every draw renders), so only the window's root view is notified, not the whole window
@@ -707,26 +1001,265 @@ fn give_app_window_its_root(root: gpui::EntityId, cx: &mut gpui::App) {
     }
 }
 
-/// One checked item of a placement dropdown (the Results header's and the Error Log's): the place's
-/// icon and `label`, with the debug selector `<selector>-<slug>`.
+/// Where a side panel (the Value panel, the Query History's detail pane, the Error Log) can be
+/// put. One list of places, one wording, one order for the three panels; each offers the places
+/// it supports (`Tab` only where the panel is not in a tab already). The stored settings enums
+/// keep their own names: this is only what the menus show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum PanelPlace {
+    Right,
+    Bottom,
+    Popup,
+    Window,
+    Tab,
+}
+
+impl PanelPlace {
+    /// The debug selector suffix of the place's menu item.
+    pub(in crate::app) fn slug(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+            Self::Popup => "popup",
+            Self::Window => "window",
+            Self::Tab => "tab",
+        }
+    }
+
+    pub(in crate::app) fn label(self) -> String {
+        match self {
+            Self::Right => t!("grid.place_right"),
+            Self::Bottom => t!("grid.place_bottom"),
+            Self::Popup => t!("grid.place_popup"),
+            Self::Window => t!("grid.place_window"),
+            Self::Tab => t!("grid.place_tab"),
+        }
+        .into_owned()
+    }
+
+    /// The icons of the Results place menu, so the same place looks the same everywhere.
+    pub(in crate::app) fn icon(self) -> &'static str {
+        match self {
+            Self::Right => "icons/panel-right.svg",
+            Self::Bottom => "icons/panel-bottom.svg",
+            Self::Popup => "icons/maximize.svg",
+            Self::Window => "icons/maximize-2.svg",
+            Self::Tab => "icons/rows-3.svg",
+        }
+    }
+}
+
+/// The height of the header of the three side panels.
+pub(in crate::app) const PANEL_HEADER_HEIGHT: f32 = 34.0;
+
+/// A panel's header height in `place`: beside the grid (the Right place) it is the grid header's, so
+/// the two lines under them are one line; the other places keep `PANEL_HEADER_HEIGHT`.
+pub(in crate::app) fn panel_header_height(place: PanelPlace) -> f32 {
+    if place == PanelPlace::Right {
+        theme::RESULT_GRID_HEADER_HEIGHT
+    } else {
+        PANEL_HEADER_HEIGHT
+    }
+}
+
+/// The header bar the three side panels share: height, padding, fill and the line under it. The
+/// caller adds the title, its own actions, then `panel_place_button` and the close button.
+pub(in crate::app) fn panel_header(selector: &'static str, place: PanelPlace) -> gpui::Div {
+    div()
+        .debug_selector(move || selector.into())
+        .h(px(panel_header_height(place)))
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(2.0))
+        .pr(px(6.0))
+        .text_size(px(11.0))
+        .bg(theme::chrome())
+        .border_b_1()
+        .border_color(theme::border())
+}
+
+/// A panel's title: small and muted.
+pub(in crate::app) fn panel_title(title: impl IntoElement) -> gpui::Div {
+    div().flex().items_center().flex_shrink_0().gap(px(6.0)).pl(px(12.0)).pr(px(8.0)).whitespace_nowrap().text_size(px(11.0)).text_color(theme::text_muted()).child(title)
+}
+
+/// An icon button of a panel's header (actions, close): the same size and look in all three.
+/// `chrome` is `detail_view::chrome_button_variant(false, cx)`.
+pub(in crate::app) fn panel_icon_button(id: impl Into<gpui::ElementId>, icon: Icon, chrome: gpui_component::button::ButtonCustomVariant) -> Button {
+    Button::new(id)
+        .icon(icon.size(px(13.0)))
+        .with_size(Size::Small)
+        .compact()
+        .custom(chrome)
+        .rounded(px(4.0))
+}
+
+/// The control of a panel's header that picks where the panel goes: the icon of the current
+/// place and a chevron, opening a menu of `places` (in the order given) with the debug selectors
+/// `<selector>-<slug>`. `on_pick` is called with the place chosen.
+pub(in crate::app) fn panel_place_button(
+    id: impl Into<gpui::ElementId>,
+    selector: &'static str,
+    places: &'static [PanelPlace],
+    current: PanelPlace,
+    tooltip: String,
+    cx: &gpui::App,
+    on_pick: impl Fn(PanelPlace, &mut gpui::App) + Clone + 'static,
+) -> AnyElement {
+    // The icon is a child, not `.icon()`: gpui-component sizes an icon-only Button as a fixed
+    // square, which clips the dropdown caret.
+    Button::new(id)
+        .debug_selector(move || selector.into())
+        .child(Icon::empty().path(current.icon()).size(px(13.0)))
+        .with_size(Size::XSmall)
+        .compact()
+        .custom(super::detail_view::chrome_button_variant(false, cx))
+        .rounded(px(4.0))
+        .dropdown_caret(true)
+        .tooltip(tooltip)
+        .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
+            places.iter().fold(menu.min_w(px(120.0)), |menu, place| {
+                let place = *place;
+                let on_pick = on_pick.clone();
+                menu.item(place_menu_item(selector, place.slug(), place.icon(), place.label(), place == current, move |app| {
+                    on_pick(place, app)
+                }))
+            })
+        })
+        .into_any_element()
+}
+
+/// One checked item of a placement dropdown (the Results header's and the side panels'): the
+/// place's `icon` and `label`, with the debug selector `<selector>-<slug>`.
 pub(in crate::app) fn place_menu_item(
     selector: &'static str,
-    place: ResultsPlace,
+    slug: &'static str,
+    icon: &'static str,
     label: String,
     checked: bool,
     on_pick: impl Fn(&mut gpui::App) + 'static,
 ) -> PopupMenuItem {
     PopupMenuItem::element(move |_, _| {
         div()
-            .debug_selector(move || format!("{selector}-{}", place.slug()))
+            .debug_selector(move || format!("{selector}-{slug}"))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(Icon::empty().path(place.icon()).size(px(13.0)))
+            .text_size(px(12.0))
+            .child(Icon::empty().path(icon).size(px(13.0)))
             .child(label.clone())
     })
     .checked(checked)
     .on_click(move |_, _, app| on_pick(app))
+}
+
+/// What `floating_popup` draws: the panel's selector (its resize grip is `<selector>-resize`, the
+/// overlay of a drag `<selector>-drag-overlay`), its clamped geometry and window position, the
+/// window's size and whether a drag is in progress.
+pub(in crate::app) struct FloatingPopup {
+    pub selector: &'static str,
+    pub geometry: crate::cell_detail::PopupGeometry,
+    pub position: (f32, f32),
+    pub viewport: gpui::Size<gpui::Pixels>,
+    pub dragging: bool,
+}
+
+/// A floating, non-modal panel around `content`, shared by the cell detail panel and the Error Log.
+/// gpui-component 0.6.6 only offers modal dialogs/sheets and anchored popovers that dismiss on
+/// outside click, none of which keep the window interactive or can be dragged, so this composes
+/// gpui's own `deferred` + `anchored` primitives (window coordinates, snapped to the window) with
+/// a corner resize grip (`on_resize` is its mouse down; the header's drag handle is the caller's).
+/// A transparent full-window overlay exists only while dragging, so mouse moves (`on_drag`) are not
+/// lost when the pointer leaves the handle; a mouse up ends the drag (`on_end`).
+pub(in crate::app) fn floating_popup(
+    frame: FloatingPopup,
+    content: AnyElement,
+    on_resize: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+    on_drag: impl Fn(&gpui::MouseMoveEvent, &mut Window, &mut gpui::App) + 'static,
+    on_end: impl Fn(&gpui::MouseUpEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let FloatingPopup { selector, geometry, position: (x, y), viewport, dragging } = frame;
+    let on_end = std::rc::Rc::new(on_end);
+    let grip = div()
+        .debug_selector(move || format!("{selector}-resize"))
+        .absolute()
+        .right_0()
+        .bottom_0()
+        .w(px(16.0))
+        .h(px(16.0))
+        .cursor_nwse_resize()
+        .child(
+            Icon::empty()
+                .path("icons/maximize.svg")
+                .size(px(10.0))
+                .text_color(theme::text_faint())
+                .absolute()
+                .right(px(3.0))
+                .bottom(px(3.0)),
+        )
+        .on_mouse_down(gpui::MouseButton::Left, on_resize);
+    let popup = div()
+        .id(selector)
+        .debug_selector(move || selector.into())
+        // The popup floats over the window in a deferred layer; without occluding, wheel/click
+        // events also reach what is behind it (scrolling the popup scrolled the table). `occlude`
+        // blocks all mouse interaction, including scroll, for hitboxes behind it.
+        .occlude()
+        .relative()
+        .w(px(geometry.size.0))
+        .h(px(geometry.size.1))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::border_strong())
+        // Visible elevation: 1px border plus a soft, dark drop shadow (offset down, wide blur).
+        .shadow(vec![
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.55),
+                offset: gpui::point(px(0.0), px(10.0)),
+                blur_radius: px(28.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.35),
+                offset: gpui::point(px(0.0), px(2.0)),
+                blur_radius: px(6.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ])
+        .overflow_hidden()
+        .bg(theme::background())
+        .child(content)
+        .child(grip);
+    let overlay = dragging.then(|| {
+        let (up, up_out) = (on_end.clone(), on_end);
+        gpui::deferred(
+            gpui::anchored().position(gpui::point(px(0.0), px(0.0))).child(
+                div()
+                    .debug_selector(move || format!("{selector}-drag-overlay"))
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .on_mouse_move(on_drag)
+                    .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| up(event, window, cx))
+                    .on_mouse_up_out(gpui::MouseButton::Left, move |event, window, cx| up_out(event, window, cx)),
+            ),
+        )
+        .with_priority(2)
+    });
+    div()
+        .children(overlay)
+        .child(
+            gpui::deferred(
+                gpui::anchored()
+                    .position(gpui::point(px(x), px(y)))
+                    .snap_to_window()
+                    .child(popup),
+            )
+            .with_priority(1),
+        )
+        .into_any_element()
 }
 
 impl AppRoot {
@@ -749,7 +1282,7 @@ impl AppRoot {
                 let menu = ResultsPlace::ALL.iter().fold(menu, |menu, place| {
                     let place = *place;
                     let root = root.clone();
-                    menu.item(place_menu_item("results-place", place, place.label(), place == current, move |app| {
+                    menu.item(place_menu_item("results-place", place.slug(), place.icon(), place.label(), place == current, move |app| {
                         let _ = root.update(app, |this, cx| this.set_results_place(tab_id, place, cx));
                     }))
                 });

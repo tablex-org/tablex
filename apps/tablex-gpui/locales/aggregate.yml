@@ -1,0 +1,272 @@
+_version: 2
+aggregate:
+  untitled:
+    en: "Untitled"
+    vi: "Chưa đặt tên"
+  unsaved:
+    en: "unsaved changes"
+    vi: "có thay đổi chưa lưu"
+  save:
+    en: "Save"
+    vi: "Lưu"
+  save_as:
+    en: "Save As…"
+    vi: "Lưu thành…"
+  create_new:
+    en: "Create New"
+    vi: "Tạo mới"
+  export_data:
+    en: "Export Data"
+    vi: "Xuất dữ liệu"
+  export_code:
+    en: "Export Code"
+    vi: "Xuất mã"
+  preview:
+    en: "Preview"
+    vi: "Xem trước"
+  stages:
+    en: "Stages"
+    vi: "Giai đoạn"
+  text:
+    en: "Text"
+    vi: "Văn bản"
+  explain:
+    en: "Explain"
+    vi: "Giải thích"
+  explain_planner:
+    en: "Query planner"
+    vi: "Kế hoạch truy vấn"
+  explain_stats:
+    en: "Execution stats"
+    vi: "Thống kê thực thi"
+  explain_all:
+    en: "All plans execution"
+    vi: "Thực thi mọi kế hoạch"
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  run:
+    en: "Run"
+    vi: "Chạy"
+  more:
+    en: "More actions"
+    vi: "Thêm thao tác"
+  options:
+    en: "Options"
+    vi: "Tuỳ chọn"
+  options_title:
+    en: "Aggregation options"
+    vi: "Tuỳ chọn aggregation"
+  sample_size:
+    en: "Sample size"
+    vi: "Cỡ mẫu"
+  max_time:
+    en: "Max time (ms)"
+    vi: "Thời gian tối đa (ms)"
+  collation:
+    en: "Collation"
+    vi: "Collation"
+  allow_disk:
+    en: "Allow disk use"
+    vi: "Cho phép dùng đĩa"
+  options_note:
+    en: "Sample size applies to previews. Max time 0 uses the default (30 s previews, 60 s runs)."
+    vi: "Cỡ mẫu áp dụng cho bản xem trước. Thời gian tối đa 0 dùng mặc định (30 giây khi xem trước, 60 giây khi chạy)."
+  err_sample:
+    en: "Sample size must be a whole number."
+    vi: "Cỡ mẫu phải là số nguyên."
+  err_max_time:
+    en: "Max time must be a whole number of milliseconds."
+    vi: "Thời gian tối đa phải là số nguyên mili giây."
+  pipeline:
+    en: "Pipeline"
+    vi: "Pipeline"
+  format:
+    en: "Format"
+    vi: "Định dạng"
+  preview_off:
+    en: "Preview is off"
+    vi: "Xem trước đang tắt"
+  sample_of:
+    en: "Sample of %{count} document%{s}%{elapsed}"
+    vi: "Mẫu %{count} tài liệu%{s}%{elapsed}"
+  loading:
+    en: "Loading…"
+    vi: "Đang tải…"
+  tree:
+    en: "Tree"
+    vi: "Cây"
+  json:
+    en: "JSON"
+    vi: "JSON"
+  preview_turn_on:
+    en: "Turn Preview on to see the output of this pipeline."
+    vi: "Bật Xem trước để xem kết quả của pipeline này."
+  preview_loading:
+    en: "Loading preview…"
+    vi: "Đang tải bản xem trước…"
+  preview_invalid:
+    en: "Fix the pipeline to see a preview."
+    vi: "Hãy sửa pipeline để xem trước."
+  preview_empty:
+    en: "No documents match this pipeline."
+    vi: "Không có tài liệu nào khớp pipeline này."
+  preview_title:
+    en: "Pipeline Output Preview"
+    vi: "Xem trước kết quả pipeline"
+  no_stages:
+    en: "No stages yet. Add a stage to start building the pipeline."
+    vi: "Chưa có giai đoạn nào. Hãy thêm một giai đoạn để bắt đầu dựng pipeline."
+  add_stage:
+    en: "Add Stage"
+    vi: "Thêm giai đoạn"
+  disable_stage:
+    en: "Disable stage"
+    vi: "Tắt giai đoạn"
+  enable_stage:
+    en: "Enable stage"
+    vi: "Bật giai đoạn"
+  show_output:
+    en: "Show output"
+    vi: "Hiện kết quả"
+  hide_output:
+    en: "Hide output"
+    vi: "Ẩn kết quả"
+  add_after:
+    en: "Add stage after this one"
+    vi: "Thêm giai đoạn sau giai đoạn này"
+  delete_stage:
+    en: "Delete stage"
+    vi: "Xoá giai đoạn"
+  stage_number:
+    en: "Stage %{number}"
+    vi: "Giai đoạn %{number}"
+  disabled:
+    en: "Disabled"
+    vi: "Đã tắt"
+  search_stages:
+    en: "Search stages"
+    vi: "Tìm giai đoạn"
+  operator:
+    en: "Operator"
+    vi: "Toán tử"
+  stage_invalid:
+    en: "Fix the stage to see its output."
+    vi: "Hãy sửa giai đoạn này để xem kết quả."
+  stage_empty:
+    en: "No documents."
+    vi: "Không có tài liệu."
+  stage_loading:
+    en: "Loading output…"
+    vi: "Đang tải kết quả…"
+  no_id:
+    en: "Output has no _id field."
+    vi: "Kết quả không có trường _id."
+  editable_note:
+    en: "Documents are the collection's own: edit them in the collection's data tab (in-place editing is not available here)"
+    vi: "Các tài liệu thuộc chính collection: hãy sửa chúng trong tab dữ liệu của collection (ở đây không sửa trực tiếp được)"
+  read_only_output:
+    en: "Read-only output: %{reason}"
+    vi: "Kết quả chỉ đọc: %{reason}"
+  documents:
+    en: "%{count} document%{s}"
+    vi: "%{count} tài liệu%{s}"
+  running_explain:
+    en: "Running explain…"
+    vi: "Đang chạy giải thích…"
+  writes_are:
+    en: "A pipeline that writes ($out / $merge) is"
+    vi: "Việc ghi của pipeline ($out / $merge) bị"
+  writes_again:
+    en: "This pipeline writes data: use Run to run it again."
+    vi: "Pipeline này ghi dữ liệu: hãy bấm Chạy để chạy lại."
+  not_connected:
+    en: "MongoDB connection is not connected"
+    vi: "Kết nối MongoDB chưa được kết nối"
+  write_text:
+    en: "This pipeline ends with %{operator} and writes its output to \"%{target}\" in \"%{database}\". Existing documents in the target can be replaced or removed. Previews and Explain never run this stage."
+    vi: "Pipeline này kết thúc bằng %{operator} và ghi kết quả vào \"%{target}\" trong \"%{database}\". Các tài liệu có sẵn ở đích có thể bị thay thế hoặc xoá. Xem trước và Giải thích không bao giờ chạy giai đoạn này."
+  write_title:
+    en: "Run pipeline that writes data?"
+    vi: "Chạy pipeline có ghi dữ liệu?"
+  run_and_write:
+    en: "Run and write"
+    vi: "Chạy và ghi"
+  explain_title:
+    en: "Explain Plan"
+    vi: "Kế hoạch giải thích"
+  close:
+    en: "Close"
+    vi: "Đóng"
+  export_running:
+    en: "An export is already running."
+    vi: "Đang có một lần xuất chạy."
+  export_refused:
+    en: "Export Data cannot run a pipeline that writes (%{operator} to %{target})."
+    vi: "Xuất dữ liệu không chạy được pipeline có ghi (%{operator} vào %{target})."
+  export_failed:
+    en: "Export failed"
+    vi: "Xuất thất bại"
+  export_complete:
+    en: "Export complete"
+    vi: "Xuất xong"
+  export_old_driver:
+    en: "This MongoDB driver version cannot export aggregation results."
+    vi: "Phiên bản driver MongoDB này không xuất được kết quả aggregation."
+  exporting:
+    en: "Exporting…"
+    vi: "Đang xuất…"
+  exported:
+    en: "Exported %{rows} rows to %{path}"
+    vi: "Đã xuất %{rows} dòng ra %{path}"
+  code_copied:
+    en: "Copied mongosh code to the clipboard"
+    vi: "Đã sao chép mã mongosh vào clipboard"
+  code_failed:
+    en: "Cannot export code: %{error}"
+    vi: "Không xuất được mã: %{error}"
+  no_plan:
+    en: "The server returned no plan."
+    vi: "Máy chủ không trả về kế hoạch nào."
+  name_required:
+    en: "Enter a name for the aggregation."
+    vi: "Hãy nhập tên cho aggregation."
+  name_space:
+    en: "The name must not start or end with whitespace."
+    vi: "Tên không được bắt đầu hoặc kết thúc bằng khoảng trắng."
+  name_long:
+    en: "The name is too long (120 characters at most)."
+    vi: "Tên quá dài (tối đa 120 ký tự)."
+  name_placeholder:
+    en: "Aggregation name"
+    vi: "Tên aggregation"
+  save_as_title:
+    en: "Save Aggregation As"
+    vi: "Lưu aggregation thành"
+  save_title:
+    en: "Save Aggregation"
+    vi: "Lưu aggregation"
+  invalid_name:
+    en: "Invalid name"
+    vi: "Tên không hợp lệ"
+  exists:
+    en: "An aggregation named \"%{name}\" already exists in this database."
+    vi: "Đã có một aggregation tên \"%{name}\" trong cơ sở dữ liệu này."
+  gone:
+    en: "That saved aggregation no longer exists."
+    vi: "Aggregation đã lưu đó không còn tồn tại."
+  rename_title:
+    en: "Rename Aggregation"
+    vi: "Đổi tên aggregation"
+  rename:
+    en: "Rename"
+    vi: "Đổi tên"
+  delete_title:
+    en: "Delete saved aggregation?"
+    vi: "Xoá aggregation đã lưu?"
+  delete:
+    en: "Delete"
+    vi: "Xoá"
+  open:
+    en: "Open"
+    vi: "Mở"

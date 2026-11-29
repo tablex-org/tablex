@@ -49,9 +49,9 @@ fn join(columns: &[String]) -> String {
 
 fn yes_no(on: bool) -> &'static str {
     if on {
-        "Yes"
+        tstatic!("properties.yes")
     } else {
-        "No"
+        tstatic!("properties.no")
     }
 }
 
@@ -314,7 +314,7 @@ impl Form {
                 referenced: match &form.referenced {
                     Referenced::Nothing => ReferencedRender::Nothing,
                     Referenced::Loading(table) | Referenced::Loaded { table, picker: None, .. } => ReferencedRender::Loading(table.clone()),
-                    Referenced::Failed { table, error } => ReferencedRender::Failed(format!("Could not describe {table}: {error}")),
+                    Referenced::Failed { table, error } => ReferencedRender::Failed(t!("structure.describe_failed", table = table, error = error).into_owned()),
                     Referenced::Loaded { picker: Some(picker), .. } => ReferencedRender::Picker(picker.clone()),
                 },
                 on_delete: form.on_delete.clone(),
@@ -371,9 +371,9 @@ impl PropertiesEdit {
                 table: self.table.clone(),
                 index: IndexSpec { name: "new_index".into(), columns: vec!["column".into()], unique: false },
             };
-            return Some(self.refusal(probe).unwrap_or_else(|| format!("{} cannot add indexes.", self.context.scope.dialect().label())));
+            return Some(self.refusal(probe).unwrap_or_else(|| t!("structure.cannot_add_indexes", label = self.context.scope.dialect().label()).into_owned()));
         }
-        (!self.has_column_choice()).then(|| "The table has no column to index.".to_owned())
+        (!self.has_column_choice()).then(|| t!("structure.no_index_column").into_owned())
     }
 
     /// Why a new foreign key cannot be added now, if it cannot.
@@ -392,15 +392,15 @@ impl PropertiesEdit {
                     ..ForeignKeySpec::default()
                 },
             };
-            return Some(self.refusal(probe).unwrap_or_else(|| format!("{} cannot add foreign keys.", self.context.scope.dialect().label())));
+            return Some(self.refusal(probe).unwrap_or_else(|| t!("structure.cannot_add_foreign_keys", label = self.context.scope.dialect().label()).into_owned()));
         }
         match &self.context.catalog {
             None => Some(match &self.context.catalog_error {
-                Some(error) => format!("Could not load the tables of this schema: {error}"),
-                None => "Loading the tables of this schema\u{2026}".into(),
+                Some(error) => t!("structure.tables_failed", error = error).into_owned(),
+                None => t!("structure.loading_tables").into_owned(),
             }),
-            Some(tables) if tables.is_empty() => Some("The schema lists no table to reference.".into()),
-            Some(_) => (!self.has_column_choice()).then(|| "The table has no column to reference from.".to_owned()),
+            Some(tables) if tables.is_empty() => Some(t!("structure.no_reference_table").into_owned()),
+            Some(_) => (!self.has_column_choice()).then(|| t!("structure.no_reference_column").into_owned()),
         }
     }
 
@@ -418,7 +418,7 @@ impl PropertiesEdit {
             return None;
         }
         match tab {
-            PropertiesTab::Indexes if row.primary => Some("This index is the primary key: change the key on the Columns tab.".into()),
+            PropertiesTab::Indexes if row.primary => Some(t!("structure.index_is_key").into_owned()),
             PropertiesTab::Indexes => Self::refusal_in(dialect, Change::DropIndex { table: self.table.clone(), name: row.name.clone() }),
             _ => Self::refusal_in(dialect, Change::DropForeignKey { table: self.table.clone(), name: row.name.clone() }),
         }
@@ -658,7 +658,7 @@ impl PropertiesEdit {
             return;
         }
         form.referenced = match result {
-            Ok(columns) if columns.is_empty() => Referenced::Failed { table: table.to_owned(), error: "the table has no column".into() },
+            Ok(columns) if columns.is_empty() => Referenced::Failed { table: table.to_owned(), error: t!("structure.table_has_no_column").into_owned() },
             Ok(names) => Referenced::Loaded { table: table.to_owned(), names, picker: None },
             Err(error) => Referenced::Failed { table: table.to_owned(), error },
         };
@@ -710,13 +710,13 @@ impl PropertiesEdit {
 
     fn foreign_key_change(&self, form: &FkForm, cx: &gpui::App) -> Result<Change, String> {
         let Some(chosen) = form.table.read(cx).selected_value().map(ToString::to_string) else {
-            return Err("Choose the referenced table.".into());
+            return Err(t!("structure.choose_table").into_owned());
         };
         let ref_columns = match &form.referenced {
             Referenced::Loaded { picker: Some(picker), .. } => picked(picker, cx),
-            Referenced::Loading(_) | Referenced::Loaded { .. } => return Err("The referenced columns are still loading.".into()),
-            Referenced::Failed { error, .. } => return Err(format!("The referenced columns could not be loaded: {error}")),
-            Referenced::Nothing => return Err("Choose the referenced table.".into()),
+            Referenced::Loading(_) | Referenced::Loaded { .. } => return Err(t!("structure.referenced_loading").into_owned()),
+            Referenced::Failed { error, .. } => return Err(t!("structure.referenced_failed", error = error).into_owned()),
+            Referenced::Nothing => return Err(t!("structure.choose_table").into_owned()),
         };
         let scope = &self.context.scope;
         let spec = ForeignKeySpec {
@@ -729,7 +729,7 @@ impl PropertiesEdit {
         };
         specs::check_foreign_key(&spec)?;
         if self.taken_foreign_key_names()(&spec.name) {
-            return Err(format!("There is a foreign key named {} already.", spec.name));
+            return Err(t!("structure.fk_exists", name = spec.name).into_owned());
         }
         Ok(Change::AddForeignKey { table: self.table.clone(), foreign_key: spec })
     }
@@ -777,23 +777,21 @@ struct ListColumn {
 const MARKER_WIDTH: f32 = 28.0;
 const ACTION_WIDTH: f32 = 92.0;
 
-fn list_columns(tab: PropertiesTab) -> &'static [ListColumn] {
-    const INDEXES: [ListColumn; 4] = [
-        ListColumn { header: "Name", width: 200.0 },
-        ListColumn { header: "Columns", width: 220.0 },
-        ListColumn { header: "Unique", width: 70.0 },
-        ListColumn { header: "Method", width: 90.0 },
-    ];
-    const FOREIGN_KEYS: [ListColumn; 5] = [
-        ListColumn { header: "Name", width: 180.0 },
-        ListColumn { header: "Columns", width: 150.0 },
-        ListColumn { header: "References", width: 200.0 },
-        ListColumn { header: "On Update", width: 100.0 },
-        ListColumn { header: "On Delete", width: 100.0 },
-    ];
+fn list_columns(tab: PropertiesTab) -> Vec<ListColumn> {
     match tab {
-        PropertiesTab::Indexes => &INDEXES,
-        _ => &FOREIGN_KEYS,
+        PropertiesTab::Indexes => vec![
+            ListColumn { header: tstatic!("properties.name"), width: 200.0 },
+            ListColumn { header: tstatic!("properties.columns"), width: 220.0 },
+            ListColumn { header: tstatic!("properties.unique"), width: 70.0 },
+            ListColumn { header: tstatic!("properties.method"), width: 90.0 },
+        ],
+        _ => vec![
+            ListColumn { header: tstatic!("properties.name"), width: 180.0 },
+            ListColumn { header: tstatic!("properties.columns"), width: 150.0 },
+            ListColumn { header: tstatic!("properties.references"), width: 200.0 },
+            ListColumn { header: tstatic!("properties.on_update"), width: 100.0 },
+            ListColumn { header: tstatic!("properties.on_delete"), width: 100.0 },
+        ],
     }
 }
 
@@ -801,7 +799,9 @@ fn cell(width: f32) -> Div {
     div()
         .w(px(width))
         .h_full()
-        .flex_shrink_0()
+        // The wide columns give way in a narrow panel, so the actions column stays on screen.
+        .when(width >= super::super::properties::WIDE_COLUMN, |this| this.flex_shrink(1.0).min_w(px(60.0)))
+        .when(width < super::super::properties::WIDE_COLUMN, |this| this.flex_shrink_0())
         .px(px(CELL_PADDING))
         .flex()
         .items_center()
@@ -845,12 +845,13 @@ impl AppRoot {
             _ => (Arc::clone(&state.foreign_key_filtered), state.foreign_key_scroll.clone(), state.lists.foreign_key_add_block.clone()),
         };
         let total = state.lists.rows(tab).len();
-        let noun = if tab == PropertiesTab::Indexes { "Indexes" } else { "Foreign keys" };
+        let noun = if tab == PropertiesTab::Indexes { tstatic!("properties.tab_indexes") } else { tstatic!("structure.title_foreign_keys") };
         let title = if filtered.len() == total { format!("{noun} ({total})") } else { format!("{noun} ({}/{total})", filtered.len()) };
         let header = div()
             .debug_selector(|| "properties-table-header".into())
             .h(px(HEADER_ROW_HEIGHT))
-            .w(px(table_width))
+            .w_full()
+            .max_w(px(table_width))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -863,7 +864,12 @@ impl AppRoot {
             .children(columns.iter().map(|column| cell(column.width).child(column.header)))
             .child(cell(ACTION_WIDTH));
         let empty = filtered.is_empty();
-        let empty_text = format!("No {}{}", if total == 0 { "" } else { "matching " }, noun.to_lowercase());
+        let empty_text = match (tab == PropertiesTab::Indexes, total == 0) {
+            (true, true) => tstatic!("properties.none_indexes"),
+            (true, false) => tstatic!("properties.no_match_indexes"),
+            (false, true) => tstatic!("properties.none_foreign_keys"),
+            (false, false) => tstatic!("properties.no_match_foreign_keys"),
+        };
         let list_state = state.clone();
         let list = uniform_list(
             (tab.selector(), tab_id),
@@ -879,7 +885,7 @@ impl AppRoot {
             div().debug_selector(|| "columns-view-filter".into()).w(px(220.0)).min_w(px(96.0)).flex_shrink(1.0).child(Input::new(&input).small().cleanable(true))
         });
         let toolbar = self.render_properties_edit_toolbar(tab_id, tab, cx);
-        let right = div().flex().items_center().gap(px(12.0)).children(filter).children(toolbar);
+        let right = div().min_w_0().flex().flex_wrap().items_center().gap_x(px(12.0)).gap_y(px(4.0)).children(filter).children(toolbar);
         let form = state.form.clone().map(|form| form_panel(tab_id, tab, form, cx));
         div()
             .id(("properties-content", tab_id))
@@ -914,7 +920,7 @@ impl AppRoot {
                     .child(div().min_w_0().truncate().child(reason))
                     .children(failed.then(|| {
                         Button::new(("properties-edit-catalog-retry", tab_id))
-                            .label("Retry")
+                            .label(t!("properties.retry"))
                             .with_size(Size::XSmall)
                             .compact()
                             .ghost()
@@ -964,9 +970,9 @@ fn list_row(tab_id: u64, tab: PropertiesTab, position: usize, state: &EditRender
         _ => theme::text_muted(),
     };
     let (label, selector) = match row.kind {
-        RowKind::Dropped => ("Restore", "properties-edit-restore"),
-        RowKind::New => ("Remove", "properties-edit-remove"),
-        _ => ("Drop", "properties-edit-drop"),
+        RowKind::Dropped => (tstatic!("structure.restore"), "properties-edit-restore"),
+        RowKind::New => (tstatic!("structure.remove"), "properties-edit-remove"),
+        _ => (tstatic!("structure.drop"), "properties-edit-drop"),
     };
     let name = row.name.clone();
     let action = Button::new(("properties-edit-action", position))
@@ -995,7 +1001,8 @@ fn list_row(tab_id: u64, tab: PropertiesTab, position: usize, state: &EditRender
         .id(("properties-edit-row", position))
         .debug_selector(move || format!("properties-edit-row-{position}"))
         .h(px(ROW_HEIGHT))
-        .w(px(table_width))
+        .w_full()
+        .max_w(px(table_width))
         .flex()
         .items_center()
         .text_size(px(12.0))
@@ -1021,7 +1028,7 @@ fn list_row(tab_id: u64, tab: PropertiesTab, position: usize, state: &EditRender
 /// The panel of the open "add index" / "add foreign key" form.
 fn form_panel(tab_id: u64, tab: PropertiesTab, form: FormRender, cx: &mut Context<AppRoot>) -> AnyElement {
     let button = |id: &'static str, label: &'static str| Button::new((id, tab_id)).label(label).with_size(Size::Small).compact().debug_selector(move || id.into());
-    let submit_label = if tab == PropertiesTab::Indexes { "Add index" } else { "Add foreign key" };
+    let submit_label = if tab == PropertiesTab::Indexes { tstatic!("structure.submit_index") } else { tstatic!("structure.submit_foreign_key") };
     let buttons = div()
         .flex()
         .gap(px(6.0))
@@ -1029,7 +1036,7 @@ fn form_panel(tab_id: u64, tab: PropertiesTab, form: FormRender, cx: &mut Contex
         .child(button("properties-edit-form-submit", submit_label).primary().on_click(cx.listener(move |this, _, _, cx| {
             this.with_properties_edit(tab_id, cx, |edit, cx| edit.submit_form(cx))
         })))
-        .child(button("properties-edit-form-cancel", "Cancel").ghost().on_click(cx.listener(move |this, _, _, cx| {
+        .child(button("properties-edit-form-cancel", tstatic!("changes.cancel")).ghost().on_click(cx.listener(move |this, _, _, cx| {
             this.with_properties_edit(tab_id, cx, |edit, cx| edit.close_form(cx))
         })));
     let sized = |selector: &'static str, width: f32, control: AnyElement| div().w(px(width)).debug_selector(move || selector.into()).child(control);
@@ -1058,19 +1065,19 @@ fn form_panel(tab_id: u64, tab: PropertiesTab, form: FormRender, cx: &mut Contex
     };
     match form {
         FormRender::Index { name, columns, unique, error: message } => panel
-            .child(field("Index name", sized("properties-edit-form-name", 240.0, Input::new(&name).with_size(Size::Small).into_any_element())))
+            .child(field(tstatic!("structure.index_name"), sized("properties-edit-form-name", 240.0, Input::new(&name).with_size(Size::Small).into_any_element())))
             .child(field(
-                "Columns (in the order picked)",
+                tstatic!("structure.pick_columns"),
                 sized(
                     "properties-edit-form-columns",
                     280.0,
-                    Combobox::new(&columns).with_size(Size::Small).placeholder("Choose columns").into_any_element(),
+                    Combobox::new(&columns).with_size(Size::Small).placeholder(tstatic!("structure.choose_columns")).into_any_element(),
                 ),
             ))
             .child(field(
-                "Options",
+                tstatic!("structure.options"),
                 div().debug_selector(|| "properties-edit-form-unique".into()).h(px(28.0)).flex().items_center().child(
-                    Checkbox::new(("properties-edit-form-unique-box", tab_id)).label("Unique").checked(unique).on_click(cx.listener(
+                    Checkbox::new(("properties-edit-form-unique-box", tab_id)).label(tstatic!("properties.unique")).checked(unique).on_click(cx.listener(
                         move |this, checked: &bool, _, cx| {
                             let checked = *checked;
                             this.with_properties_edit(tab_id, cx, |edit, cx| edit.set_index_unique(checked, cx));
@@ -1082,7 +1089,7 @@ fn form_panel(tab_id: u64, tab: PropertiesTab, form: FormRender, cx: &mut Contex
             .children(error(message)),
         FormRender::ForeignKey { name, columns, table, referenced, on_delete, on_update, error: message } => {
             let referenced_columns: AnyElement = match referenced {
-                ReferencedRender::Nothing => div().h(px(28.0)).flex().items_center().text_size(px(11.0)).text_color(theme::text_faint()).child("Choose the table first").into_any_element(),
+                ReferencedRender::Nothing => div().h(px(28.0)).flex().items_center().text_size(px(11.0)).text_color(theme::text_faint()).child(tstatic!("structure.choose_table_first")).into_any_element(),
                 ReferencedRender::Loading(table) => div()
                     .debug_selector(|| "properties-edit-form-loading".into())
                     .h(px(28.0))
@@ -1092,32 +1099,32 @@ fn form_panel(tab_id: u64, tab: PropertiesTab, form: FormRender, cx: &mut Contex
                     .text_size(px(11.0))
                     .text_color(theme::text_muted())
                     .child(Icon::empty().path("icons/loader-circle.svg").size(px(12.0)))
-                    .child(format!("Loading the columns of {table}\u{2026}"))
+                    .child(t!("structure.loading_columns", table = table).into_owned())
                     .into_any_element(),
                 ReferencedRender::Failed(text) => div()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
                     .child(div().debug_selector(|| "properties-edit-form-ref-error".into()).min_w_0().truncate().text_size(px(11.0)).text_color(theme::danger()).child(text))
-                    .child(button("properties-edit-form-retry", "Retry").ghost().on_click(cx.listener(move |this, _, _, cx| {
+                    .child(button("properties-edit-form-retry", tstatic!("properties.retry")).ghost().on_click(cx.listener(move |this, _, _, cx| {
                         this.with_properties_edit(tab_id, cx, |edit, cx| edit.retry_referenced(cx))
                     })))
                     .into_any_element(),
-                ReferencedRender::Picker(picker) => Combobox::new(&picker).with_size(Size::Small).placeholder("Choose columns").into_any_element(),
+                ReferencedRender::Picker(picker) => Combobox::new(&picker).with_size(Size::Small).placeholder(tstatic!("structure.choose_columns")).into_any_element(),
             };
             panel
-                .child(field("Constraint name", sized("properties-edit-form-name", 240.0, Input::new(&name).with_size(Size::Small).into_any_element())))
+                .child(field(tstatic!("structure.constraint_name"), sized("properties-edit-form-name", 240.0, Input::new(&name).with_size(Size::Small).into_any_element())))
                 .child(field(
-                    "Columns of this table (in order)",
-                    sized("properties-edit-form-columns", 260.0, Combobox::new(&columns).with_size(Size::Small).placeholder("Choose columns").into_any_element()),
+                    tstatic!("structure.own_columns"),
+                    sized("properties-edit-form-columns", 260.0, Combobox::new(&columns).with_size(Size::Small).placeholder(tstatic!("structure.choose_columns")).into_any_element()),
                 ))
                 .child(field(
-                    "References",
-                    sized("properties-edit-form-table", 220.0, Select::new(&table).with_size(Size::Small).placeholder("Table").into_any_element()),
+                    tstatic!("properties.references"),
+                    sized("properties-edit-form-table", 220.0, Select::new(&table).with_size(Size::Small).placeholder(tstatic!("structure.table")).into_any_element()),
                 ))
-                .child(field("Referenced columns (in order)", sized("properties-edit-form-ref-columns", 280.0, referenced_columns)))
-                .child(field("On delete", sized("properties-edit-form-on-delete", 170.0, Select::new(&on_delete).with_size(Size::Small).into_any_element())))
-                .child(field("On update", sized("properties-edit-form-on-update", 170.0, Select::new(&on_update).with_size(Size::Small).into_any_element())))
+                .child(field(tstatic!("structure.referenced_columns"), sized("properties-edit-form-ref-columns", 280.0, referenced_columns)))
+                .child(field(tstatic!("structure.on_delete"), sized("properties-edit-form-on-delete", 170.0, Select::new(&on_delete).with_size(Size::Small).into_any_element())))
+                .child(field(tstatic!("structure.on_update"), sized("properties-edit-form-on-update", 170.0, Select::new(&on_update).with_size(Size::Small).into_any_element())))
                 .child(field("", buttons))
                 .children(error(message))
         }

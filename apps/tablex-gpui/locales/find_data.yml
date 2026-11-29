@@ -1,0 +1,125 @@
+_version: 2
+find_data:
+  menu:
+    en: Find Data…
+    vi: Tìm dữ liệu…
+  tab_title:
+    en: "Find in %{name}"
+    vi: "Tìm trong %{name}"
+  pick_schema:
+    en: Select a schema in the navigator first.
+    vi: Hãy chọn một schema trong trình duyệt trước.
+  not_supported:
+    en: Find Data covers SQL connections whose driver describes tables.
+    vi: Tìm dữ liệu dùng cho kết nối SQL mà driver mô tả được bảng.
+  open_first:
+    en: "Open the connection first: the tables are read from the server."
+    vi: "Hãy mở kết nối trước: bảng được đọc từ máy chủ."
+  closed:
+    en: The connection is closed. Open it, then search.
+    vi: Kết nối đã đóng. Hãy mở lại rồi tìm.
+  placeholder:
+    en: Text to find in the tables
+    vi: Văn bản cần tìm trong các bảng
+  find:
+    en: Find
+    vi: Tìm
+  cancel:
+    en: Cancel
+    vi: Huỷ
+  mode_contains:
+    en: Contains
+    vi: Chứa
+  mode_whole:
+    en: Whole word
+    vi: Cả từ
+  mode_starts:
+    en: Starts with
+    vi: Bắt đầu bằng
+  mode_regex:
+    en: Regex
+    vi: Regex
+  case_sensitive:
+    en: Case sensitive
+    vi: Phân biệt hoa thường
+  json_columns:
+    en: JSON columns
+    vi: Cột JSON
+  tables_all:
+    en: "All tables (%{count})"
+    vi: "Tất cả bảng (%{count})"
+  tables_some:
+    en: "%{checked} of %{count} tables"
+    vi: "%{checked}/%{count} bảng"
+  tables_loading:
+    en: Reading the tables…
+    vi: Đang đọc danh sách bảng…
+  tables_failed:
+    en: "Could not read the tables: %{error}"
+    vi: "Không đọc được danh sách bảng: %{error}"
+  select_all:
+    en: Select all
+    vi: Chọn tất cả
+  select_none:
+    en: Select none
+    vi: Bỏ chọn
+  progress:
+    en: "Searched %{done} of %{total} tables · %{hits} hits"
+    vi: "Đã tìm %{done}/%{total} bảng · %{hits} kết quả"
+  finished:
+    en: "Searched %{total} tables · %{hits} hits"
+    vi: "Đã tìm %{total} bảng · %{hits} kết quả"
+  cancelled:
+    en: "Cancelled after %{done} of %{total} tables · %{hits} hits"
+    vi: "Đã huỷ sau %{done}/%{total} bảng · %{hits} kết quả"
+  idle:
+    en: Type the text to find and press Find. Only read-only SELECTs are sent.
+    vi: Nhập văn bản cần tìm rồi bấm Tìm. Chỉ có lệnh SELECT chỉ đọc được gửi đi.
+  no_hits:
+    en: Nothing found.
+    vi: Không tìm thấy gì.
+  rows:
+    en: "%{count} rows"
+    vi: "%{count} dòng"
+  row_one:
+    en: 1 row
+    vi: 1 dòng
+  rows_limited:
+    en: "first %{count} rows"
+    vi: "%{count} dòng đầu"
+  copy_sql:
+    en: Copy SQL
+    vi: Sao chép SQL
+  sql_copied:
+    en: "SQL of %{table} (copied)"
+    vi: "SQL của %{table} (đã sao chép)"
+  confirm_title:
+    en: Search this connection?
+    vi: Tìm trong kết nối này?
+  confirm_body:
+    en: "It will read the tables of %{subject}, one at a time, with read-only SELECTs."
+    vi: "Sẽ đọc các bảng của %{subject}, lần lượt từng bảng, bằng lệnh SELECT chỉ đọc."
+  confirm_run:
+    en: Search
+    vi: Tìm
+  confirm_cancel:
+    en: Cancel
+    vi: Huỷ
+  no_tables:
+    en: This schema has no tables.
+    vi: Schema này không có bảng nào.
+  nothing_checked:
+    en: Check at least one table.
+    vi: Hãy chọn ít nhất một bảng.
+  empty_text:
+    en: Type the text to find.
+    vi: Hãy nhập văn bản cần tìm.
+  filter_tables:
+    en: Filter tables
+    vi: Lọc bảng
+  nul_text:
+    en: The text has a NUL character, which no column can hold.
+    vi: Văn bản có ký tự NUL, mà không cột nào chứa được.
+  bad_regex:
+    en: "Not a valid regular expression: %{error}"
+    vi: "Biểu thức chính quy không hợp lệ: %{error}"

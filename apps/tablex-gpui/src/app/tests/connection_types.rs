@@ -809,7 +809,7 @@ fn a_duplicated_connection_opens_with_use_default_off_and_keeps_its_other_overri
         overrides_json: r#"{"agent.access":"read_write","results.page_size":50}"#.into(),
     };
     // What "Duplicate Connection" in the sidebar stores, installed the way a refresh installs it.
-    let (copy_id, copy) = AppRoot::duplicated_record(&source).expect("the sidebar's duplicate");
+    let (copy_id, copy) = AppRoot::duplicated_record(&source, &crate::settings::Settings::default()).expect("the sidebar's duplicate");
     app.update(visual, |this, _| {
         for record in [&source, &copy] {
             let saved = SavedConnection::from_record(record);
@@ -836,6 +836,38 @@ fn a_duplicated_connection_opens_with_use_default_off_and_keeps_its_other_overri
         dialog_profile(&duplicate, visual).overrides.get("results.page_size"),
         Some(&OverrideValue::Number(50.0))
     );
+}
+
+#[test]
+fn a_duplicate_never_gets_more_agent_access_than_its_source() {
+    let mut source = engine_storage::connection::SavedConnectionRecord {
+        id: "7A1C0E55-2C79-4D8B-9B19-3A1F0B6A2222".into(),
+        name: "Warehouse".into(),
+        uri: "postgresql://alice@db.example.com/app".into(),
+        db_type: crate::connections::DB_TYPE_POSTGRESQL.into(),
+        color_hex: "#34C759".into(),
+        save_password: false,
+        save_proxy_password: false,
+        network_settings_json: "{}".into(),
+        is_pinned: false,
+        last_connected: None,
+        created_at: 1.0,
+        updated_at: 1.0,
+        connection_type: DEVELOPMENT.into(),
+        overrides_json: r#"{"agent.access":"off","results.page_size":50}"#.into(),
+    };
+    let mut settings = crate::settings::Settings::default();
+    settings.ai.agent_access = AgentLevel::ReadWrite;
+    // The default for all connections is Read and write: a source set to Off must not turn into one.
+    let (_, copy) = AppRoot::duplicated_record(&source, &settings).unwrap();
+    let copy_profile = ConnectionProfile::from_record(&copy);
+    assert_eq!(copy_profile.agent_level(), Some(AgentLevel::Off));
+    assert_eq!(copy_profile.overrides.get("results.page_size"), Some(&OverrideValue::Number(50.0)));
+    assert_eq!(settings.for_connection(&copy_profile).agent_access, AgentAccess::Off);
+    // A source at or above the default gives the copy the default, with no level of its own.
+    source.overrides_json = r#"{"agent.access":"read_write"}"#.into();
+    let (_, copy) = AppRoot::duplicated_record(&source, &settings).unwrap();
+    assert_eq!(ConnectionProfile::from_record(&copy).agent_level(), None);
 }
 
 #[gpui::test]
@@ -1222,4 +1254,74 @@ fn no_app_code_opens_a_driver_session_except_through_the_connector() {
         }
     }
     assert!(offenders.is_empty(), "use Connector::open_request / open_session instead:\n{}", offenders.join("\n"));
+}
+
+// ---- the dialog in a short window ------------------------------------------------------------
+
+fn dialog_bounds(visual: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+    visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is rendered"))
+}
+
+/// The dialog's surface is inside the window, with its margin, and starts under the toolbar.
+fn assert_dialog_inside(visual: &mut gpui::VisualTestContext, (width, height): (f32, f32), what: &str) {
+    let dialog = dialog_bounds(visual, "dialog-0");
+    let margin = gpui::px(16.0 - 0.5);
+    assert!(dialog.origin.y >= gpui::px(80.0 - 0.5), "{what} at {width}x{height}: the dialog starts under the toolbar: {dialog:?}");
+    assert!(dialog.bottom() <= gpui::px(height) - margin, "{what} at {width}x{height}: the dialog ends above the bottom margin: {dialog:?}");
+    assert!(dialog.origin.x >= margin && dialog.right() <= gpui::px(width) - margin, "{what} at {width}x{height}: inside the sides: {dialog:?}");
+}
+
+#[gpui::test]
+fn the_connection_dialog_stays_inside_the_window_under_the_toolbar(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = dialog_app(cx);
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    for size in [(1360.0, 860.0), (1000.0, 700.0), (800.0, 600.0)] {
+        visual.simulate_resize(gpui::size(gpui::px(size.0), gpui::px(size.1)));
+        settle(visual);
+
+        // The type picker of a new connection.
+        app.update_in(visual, |this, window, cx| this.open_connection_dialog(None, window, cx));
+        settle(visual);
+        assert_dialog_inside(visual, size, "the picker");
+        let footer = dialog_bounds(visual, "connection-picker-footer");
+        assert!(footer.bottom() <= gpui::px(size.1 - 16.0 + 0.5), "the picker's footer is above the bottom margin: {footer:?}");
+        visual.update(|window, cx| window.close_dialog(cx));
+        settle(visual);
+
+        // The form of a saved connection, on each tab: the footer is always whole and inside.
+        open_fixture_dialog(&app, visual, pg);
+        for tab in ["connection-config-tab-connection", "connection-config-tab-tls", "connection-config-tab-tunnel", "connection-config-tab-advanced", "connection-config-tab-overrides"] {
+            click(visual, tab.into());
+            assert_dialog_inside(visual, size, tab);
+            let (footer, body) = (dialog_bounds(visual, "connection-config-footer"), dialog_bounds(visual, "connection-config-body"));
+            assert!(footer.bottom() <= gpui::px(size.1 - 16.0 + 0.5), "{tab} at {size:?}: the footer is above the bottom margin: {footer:?}");
+            assert!(body.bottom() <= footer.origin.y + gpui::px(0.5), "{tab} at {size:?}: the body ends where the footer starts");
+        }
+        visual.update(|window, cx| window.close_dialog(cx));
+        settle(visual);
+    }
+}
+
+#[gpui::test]
+fn the_last_row_of_a_long_tab_scrolls_fully_above_the_footer(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = dialog_app(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    settle(visual);
+    open_fixture_dialog(&app, visual, crate::ui_fixture::POSTGRES_ID);
+    click(visual, "connection-config-tab-overrides".into());
+
+    let (body, content) = (dialog_bounds(visual, "connection-config-body"), dialog_bounds(visual, "connection-config-content"));
+    assert!(content.bottom() > body.bottom(), "the Overrides rows overflow the body at 1000x700: {content:?} in {body:?}");
+    co_wheel(visual, body.center(), -10_000.0);
+    let (body, content) = (dialog_bounds(visual, "connection-config-body"), dialog_bounds(visual, "connection-config-content"));
+    let footer = dialog_bounds(visual, "connection-config-footer");
+    assert!(content.bottom() <= body.bottom() + gpui::px(0.5), "scrolled to the end the last row is whole: {content:?} in {body:?}");
+    assert!(content.bottom() <= footer.origin.y + gpui::px(0.5), "and above the footer: {content:?} / {footer:?}");
+
+    // Another tab starts at its top again.
+    click(visual, "connection-config-tab-tls".into());
+    let (body, content) = (dialog_bounds(visual, "connection-config-body"), dialog_bounds(visual, "connection-config-content"));
+    assert!(content.origin.y >= body.origin.y - gpui::px(0.5), "a tab opens scrolled to its top: {content:?} in {body:?}");
 }

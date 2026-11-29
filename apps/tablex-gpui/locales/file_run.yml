@@ -1,0 +1,335 @@
+_version: 2
+file_run:
+  is_a_command_of_the_psql_client_not:
+    en: "%{command} is a command of the psql client, not SQL: it is left out"
+    vi: "%{command} là lệnh của client psql, không phải SQL: nó bị bỏ qua"
+  connect_inside_a_transaction_the:
+    en: "\\connect inside a transaction: the database cannot change under it (run the file in autocommit mode)"
+    vi: "\\connect trong một giao dịch: cơ sở dữ liệu không thể đổi bên dưới nó (hãy chạy tệp ở chế độ autocommit)"
+  could_not_connect_to:
+    en: "could not connect to %{name}: %{message}"
+    vi: "không kết nối được tới %{name}: %{message}"
+  switched_to:
+    en: "switched to %{name}"
+    vi: "đã chuyển sang %{name}"
+  the_current_database:
+    en: "the current database"
+    vi: "cơ sở dữ liệu hiện tại"
+  connect_with_a_user_host_or_port_is:
+    en: "\\connect with a user, host or port is not supported: the file runs on the connection it was started on"
+    vi: "\\connect kèm user, host hoặc port không được hỗ trợ: tệp chạy trên kết nối mà nó được bắt đầu"
+  connect_without_a_database_name_is:
+    en: "\\connect without a database name is left out"
+    vi: "\\connect không có tên cơ sở dữ liệu bị bỏ qua"
+  this_connection_s_driver_cannot_run_a:
+    en: "This connection's driver cannot run a statement exactly as written (it has no query.run_to_end): update it in the Driver Manager."
+    vi: "Driver của kết nối này không chạy được một câu lệnh đúng như đã viết (nó không có query.run_to_end): hãy cập nhật nó trong Quản lý driver."
+  stays_on:
+    en: "stays on %{p1}"
+    vi: "giữ nguyên %{p1}"
+  is_too_big_to_open_in_an_editor_and:
+    en: "%{p1} is too big to open in an editor, and cannot be run: %{error}"
+    vi: "%{p1} quá lớn để mở trong trình soạn thảo, và không chạy được: %{error}"
+  is_too_big_to_open_in_an_editor:
+    en: "%{p1} is too big to open in an editor. Select a connection in the navigator to run it with Run SQL File."
+    vi: "%{p1} quá lớn để mở trong trình soạn thảo. Hãy chọn một kết nối trong trình duyệt để chạy nó bằng Chạy tệp SQL."
+  dropped_file_skipped_only_sql_files:
+    en: "%{skipped} dropped file%{p1} skipped: only .sql files and data files can be opened."
+    vi: "Đã bỏ qua %{skipped} tệp được thả%{p1}: chỉ mở được tệp .sql và tệp dữ liệu."
+  drop_the_file_on_a_connection_a:
+    en: "Drop the file on a connection, a database or a schema."
+    vi: "Hãy thả tệp lên một kết nối, một cơ sở dữ liệu hoặc một schema."
+  statements_s:
+    en: "%{p1} statements/s"
+    vi: "%{p1} câu lệnh/giây"
+  read_in:
+    en: "%{p1} read in %{p2}"
+    vi: "%{p1} đọc trong %{p2}"
+  result_sets_discarded:
+    en: "%{p1} result sets discarded"
+    vi: "%{p1} tập kết quả bị bỏ"
+  rows_changed:
+    en: "%{p1} rows changed"
+    vi: "%{p1} dòng đã đổi"
+  last_statement:
+    en: "last statement #%{p1}"
+    vi: "câu lệnh cuối #%{p1}"
+  set_statements_before_the_start_not:
+    en: "%{p1} SET statements before the start not repeated"
+    vi: "%{p1} câu lệnh SET trước phần bắt đầu không lặp lại"
+  run_again_to_set_the_session_up:
+    en: "%{p1} run again to set the session up"
+    vi: "%{p1} chạy lại để thiết lập phiên"
+  left_out_before_the_start:
+    en: "%{p1} left out before the start"
+    vi: "%{p1} bị bỏ qua trước phần bắt đầu"
+  skipped:
+    en: "%{p1} skipped"
+    vi: "%{p1} bỏ qua"
+  failed:
+    en: "%{p1} failed"
+    vi: "%{p1} lỗi"
+  run:
+    en: "Run"
+    vi: "Chạy"
+  next:
+    en: "Next"
+    vi: "Tiếp"
+  back:
+    en: "Back"
+    vi: "Quay lại"
+  close:
+    en: "Close"
+    vi: "Đóng"
+  run_another_file:
+    en: "Run another file"
+    vi: "Chạy tệp khác"
+  run_from_statement:
+    en: "Run from statement %{p1}"
+    vi: "Chạy từ câu lệnh %{p1}"
+  cancel_run:
+    en: "Cancel run"
+    vi: "Huỷ lần chạy"
+  the_first_of:
+    en: " (the first %{ERROR_LOG_CAP} of %{p1})"
+    vi: "(%{ERROR_LOG_CAP} dòng đầu trên %{p1})"
+  to_run_it_again_without_repeating:
+    en: "To run it again without repeating what stands, start at statement %{p1}."
+    vi: "Để chạy lại mà không lặp lại những gì đã có, hãy bắt đầu từ câu lệnh %{p1}."
+  a_commit_or_rollback_was_not:
+    en: "A COMMIT or ROLLBACK was not confirmed: the statements of the last transaction may or may not be kept. Check the database before running again."
+    vi: "COMMIT hoặc ROLLBACK chưa được xác nhận: các câu lệnh của giao dịch cuối có thể được giữ hoặc không. Hãy kiểm tra cơ sở dữ liệu trước khi chạy lại."
+  nothing_was_changed:
+    en: "Nothing was changed."
+    vi: "Không có gì thay đổi."
+  the_statements_that_ran_stay:
+    en: "The %{p1} statements that ran stay."
+    vi: "%{p1} câu lệnh đã chạy vẫn ở lại."
+  the_open_transaction_was_rolled_back:
+    en: "The open transaction was rolled back: %{p1} statements were undone. What was committed before it stays."
+    vi: "Giao dịch đang mở đã được roll back: %{p1} câu lệnh bị hoàn tác. Những gì đã commit trước đó vẫn ở lại."
+  failed_2:
+    en: "Failed: %{message}"
+    vi: "Thất bại: %{message}"
+  cancelled:
+    en: "Cancelled"
+    vi: "Đã huỷ"
+  stopped:
+    en: "Stopped: %{reason}"
+    vi: "Đã dừng: %{reason}"
+  ran_statements_failed:
+    en: "Ran %{p1} statements, %{p2} failed"
+    vi: "Đã chạy %{p1} câu lệnh, %{p2} lỗi"
+  ran_statements:
+    en: "Ran %{p1} statements"
+    vi: "Đã chạy %{p1} câu lệnh"
+  of_read_statements_s_s:
+    en: "%{p1} of %{p2} read · %{p3} statements/s · %{p4}/s · %{p5}%{p6}"
+    vi: "Đã đọc %{p1} trên %{p2} · %{p3} câu lệnh/giây · %{p4}/giây · %{p5}%{p6}"
+  statement_ok_failed_skipped:
+    en: "Statement %{p1} · %{p2} ok · %{p3} failed · %{p4} skipped"
+    vi: "Câu lệnh %{p1} · %{p2} ok · %{p3} lỗi · %{p4} bỏ qua"
+  running:
+    en: "Running…"
+    vi: "Đang chạy…"
+  cancelling:
+    en: "Cancelling…"
+    vi: "Đang huỷ…"
+  about_left:
+    en: " · about %{p1} left"
+    vi: "· còn khoảng %{p1}"
+  statements_that_change_or_delete_data:
+    en: "Statements that change or delete data are part of the file and run without asking again."
+    vi: "Các câu lệnh thay đổi hoặc xoá dữ liệu là một phần của tệp và chạy mà không hỏi lại."
+  from_statement:
+    en: ", from statement %{p1}"
+    vi: ", từ câu lệnh %{p1}"
+  logs_errors_and_continues:
+    en: "logs errors and continues"
+    vi: "ghi lại lỗi và tiếp tục"
+  stops_at_the_first_error:
+    en: "stops at the first error"
+    vi: "dừng ở lỗi đầu tiên"
+  a_commit_every_statements:
+    en: "a commit every %{p1} statements"
+    vi: "commit mỗi %{p1} câu lệnh"
+  one_transaction:
+    en: "one transaction"
+    vi: "một giao dịch"
+  statements_run_on_a_session_of_their:
+    en: "Statements run on a session of their own. Result sets of SELECT statements are discarded. Lines for the psql client (\\set, \\echo) and COPY … FROM stdin blocks are left out and listed; \\connect switches database."
+    vi: "Các câu lệnh chạy trên một phiên riêng. Tập kết quả của câu lệnh SELECT bị bỏ đi. Các dòng dành cho client psql (\\set, \\echo) và khối COPY … FROM stdin bị bỏ qua và được liệt kê; \\connect đổi cơ sở dữ liệu."
+  autocommit_keeps_every_statement_that:
+    en: "Autocommit keeps every statement that ran when the run stops. The file's own BEGIN and COMMIT work as written."
+    vi: "Autocommit giữ mọi câu lệnh đã chạy khi lần chạy dừng. BEGIN và COMMIT của chính tệp hoạt động đúng như đã viết."
+  in_a_transaction_the_first_failed:
+    en: "In a transaction the first failed statement ends the run and rolls the open transaction back: the server cannot keep the rest of it. Statements committed before it stay. The file's own BEGIN and COMMIT are left out."
+    vi: "Trong một giao dịch, câu lệnh lỗi đầu tiên kết thúc lần chạy và roll back giao dịch đang mở: máy chủ không giữ được phần còn lại. Các câu lệnh đã commit trước đó vẫn ở lại. BEGIN và COMMIT của chính tệp bị bỏ qua."
+  when_a_statement_fails:
+    en: "When a statement fails"
+    vi: "Khi một câu lệnh lỗi"
+  statements_per_commit:
+    en: "Statements per commit"
+    vi: "Số câu lệnh mỗi commit"
+  transactions:
+    en: "Transactions"
+    vi: "Giao dịch"
+  this_database_has_no_transactions:
+    en: "This database has no transactions: every statement runs on its own."
+    vi: "Cơ sở dữ liệu này không có giao dịch: mỗi câu lệnh chạy riêng."
+  the_file_holds_no_statement:
+    en: "The file holds no statement."
+    vi: "Tệp không có câu lệnh nào."
+  first_statements:
+    en: "First statements"
+    vi: "Các câu lệnh đầu"
+  the_file_is_read_as_it_runs_never:
+    en: "The file is read as it runs, never loaded whole. To run it again after a failure, start at the statement the last run stopped at: the ones before it are read and left out, except those that only set the session up (USE, SET, \\connect), which run again so the start runs where it would have."
+    vi: "Tệp được đọc khi chạy, không bao giờ nạp cả. Để chạy lại sau một lần lỗi, hãy bắt đầu từ câu lệnh mà lần chạy trước dừng lại: những câu lệnh trước nó được đọc và bỏ qua, trừ những câu chỉ thiết lập phiên (USE, SET, \\connect), chúng chạy lại để phần bắt đầu chạy đúng như lẽ ra."
+  start_at_statement:
+    en: "Start at statement"
+    vi: "Bắt đầu từ câu lệnh"
+  encoding:
+    en: "Encoding"
+    vi: "Mã hoá"
+  database_or_schema:
+    en: "Database or schema"
+    vi: "Cơ sở dữ liệu hoặc schema"
+  connection:
+    en: "Connection"
+    vi: "Kết nối"
+  reading_the_start_of_the_file:
+    en: "Reading the start of the file…"
+    vi: "Đang đọc phần đầu của tệp…"
+  choose_the_sql_file_to_run:
+    en: "Choose the SQL file to run."
+    vi: "Hãy chọn tệp SQL cần chạy."
+  settings:
+    en: "Settings"
+    vi: "Cài đặt"
+  source:
+    en: "Source"
+    vi: "Nguồn"
+  choose_file:
+    en: "Choose file…"
+    vi: "Chọn tệp…"
+  run_sql_file:
+    en: "Run SQL file"
+    vi: "Chạy tệp SQL"
+  no_file_chosen:
+    en: "no file chosen"
+    vi: "chưa chọn tệp"
+  failed_skipped_run_again_and_not:
+    en: "Failed, skipped, run-again and not-repeated statements%{p1}:"
+    vi: "Các câu lệnh lỗi, bỏ qua, chạy lại và không lặp lại%{p1}:"
+  runs_on:
+    en: "%{p1} (%{p2}) runs on %{p3}, %{p4}%{p5}."
+    vi: "%{p1} (%{p2}) chạy trên %{p3}, %{p4}%{p5}."
+  the_file_ends_inside_the_transaction:
+    en: "the file ends inside the transaction begun at statement %{p1}, which was never committed: it is rolled back"
+    vi: "tệp kết thúc bên trong giao dịch bắt đầu ở câu lệnh %{p1}, chưa bao giờ được commit: nó bị roll back"
+  statement_was_refused:
+    en: "statement %{p1} was refused: %{message}"
+    vi: "câu lệnh %{p1} bị từ chối: %{message}"
+  the_commit_was_not_confirmed_the:
+    en: "%{message} The commit was not confirmed: the statements of the transaction may or may not be kept."
+    vi: "%{message} Commit chưa được xác nhận: các câu lệnh của giao dịch có thể được giữ hoặc không."
+  the_commit_was_interrupted_the:
+    en: "The commit was interrupted: the statements of the transaction may or may not be kept."
+    vi: "Commit bị gián đoạn: các câu lệnh của giao dịch có thể được giữ hoặc không."
+  the_commit_statement_was_refused:
+    en: "the commit %{at} statement %{p1} was refused: %{message}"
+    vi: "commit %{at} câu lệnh %{p1} bị từ chối: %{message}"
+  the_transaction_could_not_be_opened:
+    en: "The transaction could not be opened: %{message}"
+    vi: "Không mở được giao dịch: %{message}"
+  the_line_is_not_valid_utf_8_choose:
+    en: "the line is not valid UTF-8: choose the encoding of the file"
+    vi: "dòng không phải UTF-8 hợp lệ: hãy chọn mã hoá của tệp"
+  left_out_the_run_keeps_its_own:
+    en: "left out: the run keeps its own transaction (choose autocommit to run the file's BEGIN and COMMIT as written)"
+    vi: "bị bỏ qua: lần chạy giữ giao dịch riêng của nó (hãy chọn autocommit để chạy BEGIN và COMMIT của tệp đúng như đã viết)"
+  the_statement_is_not_valid_utf_8:
+    en: "the statement is not valid UTF-8: choose the encoding of the file"
+    vi: "câu lệnh không phải UTF-8 hợp lệ: hãy chọn mã hoá của tệp"
+  the_session_the_start_runs_in_could:
+    en: "The session the start runs in could not be set up: statement %{p1} (%{p2}) failed: %{failure}"
+    vi: "Không thiết lập được phiên mà phần bắt đầu chạy trong đó: câu lệnh %{p1} (%{p2}) lỗi: %{failure}"
+  run_again_it_sets_the_session_the:
+    en: "run again: it sets the session the start runs in"
+    vi: "chạy lại: nó thiết lập phiên mà phần bắt đầu chạy trong đó"
+  it_is_not_valid_utf_8:
+    en: "it is not valid UTF-8"
+    vi: "không phải UTF-8 hợp lệ"
+  not_repeated:
+    en: "not repeated: %{reason}"
+    vi: "không lặp lại: %{reason}"
+  line:
+    en: "#%{p1} line %{p2}: %{p3} — %{p4}"
+    vi: "#%{p1} dòng %{p2}: %{p3} — %{p4}"
+  the_run_stopped_unexpectedly:
+    en: "The run stopped unexpectedly. Statements may have been run: check the database before running again."
+    vi: "Lần chạy đã dừng bất ngờ. Có thể đã có câu lệnh chạy: hãy kiểm tra cơ sở dữ liệu trước khi chạy lại."
+  could_not_read:
+    en: "Could not read %{p1}: %{error}"
+    vi: "Không đọc được %{p1}: %{error}"
+  could_not_open:
+    en: "Could not open %{p1}: %{error}"
+    vi: "Không mở được %{p1}: %{error}"
+  could_not_open_a_session_for_the_run:
+    en: "Could not open a session for the run: %{error}"
+    vi: "Không mở được phiên cho lần chạy: %{error}"
+  this_connection_no_longer_exists:
+    en: "This connection no longer exists."
+    vi: "Kết nối này không còn tồn tại."
+  now_asks_for_a_confirmation_before_it:
+    en: "%{p1} now asks for a confirmation before it changes anything. Run the file again to confirm it."
+    vi: "%{p1} giờ yêu cầu xác nhận trước khi thay đổi bất cứ thứ gì. Hãy chạy lại tệp để xác nhận."
+  will_run_on_the_statements_in_it_can:
+    en: "%{summary} will run on %{p1}. The statements in it can change or delete data."
+    vi: "%{summary} sẽ chạy trên %{p1}. Các câu lệnh trong đó có thể thay đổi hoặc xoá dữ liệu."
+  run_this_sql_file:
+    en: "Run this SQL file?"
+    vi: "Chạy tệp SQL này?"
+  select_a_connection_a_schema_or_a:
+    en: "Select a connection, a schema or a table in the navigator first."
+    vi: "Hãy chọn một kết nối, schema hoặc bảng trong trình duyệt trước."
+  running_a_sql_file_is:
+    en: "Running a SQL file is"
+    vi: "Chạy tệp SQL bị"
+  the_connection_is_not_open:
+    en: "The connection is not open."
+    vi: "Kết nối chưa mở."
+  running_a_sql_file_is_off_for_an_in:
+    en: "Running a SQL file is off for an in-memory database: the run would use a second connection that sees a different, empty database."
+    vi: "Chạy tệp SQL bị tắt với cơ sở dữ liệu trong bộ nhớ: lần chạy sẽ dùng kết nối thứ hai, nơi thấy một cơ sở dữ liệu khác, trống."
+  running_a_sql_file_is_not_available:
+    en: "Running a SQL file is not available for ClickHouse yet."
+    vi: "Chạy tệp SQL chưa dùng được cho ClickHouse."
+  sql_files_run_on_sql_connections:
+    en: "SQL files run on SQL connections."
+    vi: "Tệp SQL chạy trên kết nối SQL."
+  a_statement_of_more_than_1_mib:
+    en: "A statement of more than 1 MiB"
+    vi: "Một câu lệnh lớn hơn 1 MiB"
+  its_data_lines_are_left_out:
+    en: "%{p1} (its data lines are left out)"
+    vi: "%{p1} (các dòng dữ liệu của nó bị bỏ qua)"
+  the_statements_of:
+    en: "The statements of %{name} (%{p1})"
+    vi: "Các câu lệnh của %{name} (%{p1})"
+  the_number_of_statements_per_commit:
+    en: "The number of statements per commit"
+    vi: "Số câu lệnh mỗi commit"
+  the_first_statement:
+    en: "The first statement"
+    vi: "Câu lệnh đầu tiên"
+  mysql_and_mariadb_commit_by:
+    en: "MySQL and MariaDB commit by themselves before CREATE, DROP, ALTER, TRUNCATE and similar statements. The file runs as one transaction between two of them: a rollback undoes only the data changes since the last, so a file with DDL cannot be rolled back whole."
+    vi: "MySQL và MariaDB tự commit trước CREATE, DROP, ALTER, TRUNCATE và các câu lệnh tương tự. Tệp chạy như một giao dịch giữa hai lần như vậy: roll back chỉ hoàn tác các thay đổi dữ liệu kể từ lần trước, nên một tệp có DDL không roll back trọn được."
+  the_connection:
+    en: "the connection"
+    vi: "kết nối"
+  could_not_open_the_file_picker:
+    en: "Could not open the file picker."
+    vi: "Không mở được hộp chọn tệp."

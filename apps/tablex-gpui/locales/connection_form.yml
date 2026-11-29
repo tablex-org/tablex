@@ -1,0 +1,23 @@
+_version: 2
+connection_form:
+  unsupported:
+    en: "This database type is not supported by the current shell"
+    vi: "Loại cơ sở dữ liệu này không được hỗ trợ ở phiên bản hiện tại"
+  name_required:
+    en: "Connection name is required"
+    vi: "Cần nhập tên kết nối"
+  uri_required:
+    en: "Connection URI is required"
+    vi: "Cần nhập URI kết nối"
+  password_required:
+    en: "Connection password is required"
+    vi: "Cần nhập mật khẩu kết nối"
+  mongo_password_encoding:
+    en: "A MongoDB password with / or # must be percent-encoded (%2F, %23) in the URI"
+    vi: "Mật khẩu MongoDB có / hoặc # phải được mã hoá phần trăm (%2F, %23) trong URI"
+  invalid_uri:
+    en: "Invalid connection URI"
+    vi: "URI kết nối không hợp lệ"
+  port_range:
+    en: "Port must be between 1 and 65535"
+    vi: "Cổng phải nằm trong khoảng 1 đến 65535"

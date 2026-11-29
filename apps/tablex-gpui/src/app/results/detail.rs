@@ -116,6 +116,23 @@ impl AppRoot {
             .runtime(tab.id)
             .is_some_and(|runtime| runtime.cell_detail.open);
         if detail_open {
+            // A Mongo cell whose row is still being read would draw as the grid's text for a frame
+            // (plain `<object>`, no type) before its value lands: keep the previous cell until
+            // `refresh_cell_detail_after_row_read` swaps in the complete one.
+            if self.mongo_row_loading(tab.id, position.row) {
+                if let Some(state) = self
+                    .workspace
+                    .runtime_mut(tab.id)
+                    .map(|runtime| &mut runtime.cell_detail)
+                    .filter(|state| state.detail.is_some())
+                {
+                    if state.target.map(|previous| previous.row) != Some(position.row) {
+                        state.row_expanded.clear();
+                    }
+                    state.target = Some(position);
+                    return;
+                }
+            }
             let detail = self.build_cell_detail(&tab, position);
             let column = self.build_column_detail(&tab, position);
             let load_row = self.workspace.runtime(tab.id).is_some_and(|runtime| {
@@ -406,11 +423,11 @@ impl AppRoot {
     ) {
         let area = self.cell_detail_popup_area(tab_id, viewport);
         let shown_at = self.workspace.runtime(tab_id).map(|runtime| {
-            let geometry = runtime.cell_detail.popup.clamped(area);
+            let geometry = runtime.cell_detail.popup.geometry.clamped(area);
             self.cell_detail_popup_position(tab_id, &geometry, area)
         });
         if let (Some(shown_at), Some(runtime)) = (shown_at, self.workspace.runtime_mut(tab_id)) {
-            runtime.cell_detail.begin_popup_drag(
+            runtime.cell_detail.popup.begin_drag(
                 kind,
                 (f32::from(mouse.x), f32::from(mouse.y)),
                 area,
@@ -431,7 +448,8 @@ impl AppRoot {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             if runtime
                 .cell_detail
-                .update_popup_drag((f32::from(mouse.x), f32::from(mouse.y)), area)
+                .popup
+                .update_drag((f32::from(mouse.x), f32::from(mouse.y)), area)
             {
                 self.notify_tab(tab_id, cx);
             }
@@ -444,7 +462,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
-            runtime.cell_detail.end_popup_drag();
+            runtime.cell_detail.popup.end_drag();
         }
         self.notify_tab(tab_id, cx);
     }
@@ -502,16 +520,25 @@ impl AppRoot {
         }
     }
 
-    /// A Mongo row read landed: rebuilds an open panel whose cell was built
-    /// before its row fields were cached, so it shows the field's value and
-    /// type instead of the grid's text.
-    pub(in crate::app) fn refresh_cell_detail_after_row_read(&mut self, tab_id: u64) {
+    /// A Mongo read of `rows` landed: rebuilds an open panel whose cell was held back (or built)
+    /// before its row fields were cached, so it shows the field's value and type instead of the
+    /// grid's text. A read of other rows (the selection moved on meanwhile) leaves a cell that
+    /// still waits for its own read as it is; a read that covered it but failed shows the grid's
+    /// text, the best there is.
+    pub(in crate::app) fn refresh_cell_detail_after_row_read(
+        &mut self,
+        tab_id: u64,
+        rows: std::ops::RangeInclusive<usize>,
+    ) {
         let open_target = self
             .workspace
             .runtime(tab_id)
             .filter(|runtime| runtime.cell_detail.open)
             .and_then(|runtime| runtime.cell_detail.target);
-        if open_target.is_some() {
+        if let Some(target) = open_target {
+            if !rows.contains(&target.row) && self.mongo_row_loading(tab_id, target.row) {
+                return;
+            }
             self.refresh_cell_detail(tab_id);
         }
     }

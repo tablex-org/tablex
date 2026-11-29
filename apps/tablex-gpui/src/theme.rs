@@ -1,5 +1,5 @@
 use crate::settings::ThemeChoice;
-use gpui::{App, Rgba, WindowAppearance};
+use gpui::{px, App, Rgba, WindowAppearance};
 use gpui_component::highlighter::LanguageRegistry;
 use gpui_component::theme::{Theme, ThemeMode};
 use std::cell::Cell;
@@ -94,9 +94,15 @@ palette! {
     find_match: rgba(0xfacc1538), rgba(0xfacc1566);
     /// In-grid find: the current match (stronger than `find_match`).
     find_match_current: rgba(0xfacc1599), rgba(0xf59e0baa);
-    danger: rgb(0xf3625f), rgb(0xc8312e);
+    danger: rgb(0xf3625f), rgb(0xa61c1c);
+    /// Text on a solid `danger` fill (the component `Tag`).
+    danger_foreground: rgb(0x131416), rgb(0xffffff);
     success: rgb(0x4ade80), rgb(0x12763a);
     warning: rgb(0xfbbf24), rgb(0x955f00);
+    /// Text on a solid `warning` fill (the component `Tag`).
+    warning_foreground: rgb(0x131416), rgb(0xffffff);
+    /// Fill of a count badge (the component draws its digit in white).
+    badge_amber: rgb(0xb45309), rgb(0x955f00);
     /// Navigator / palette object-kind glyphs (not brand colors: they follow
     /// the theme so they stay visible on both backgrounds).
     icon_folder: rgb(0xf59e0b), rgb(0xb45f06);
@@ -172,9 +178,37 @@ pub fn apply(mode: ThemeMode, cx: &mut App) {
         colors.secondary_hover = hover().into();
         colors.secondary_active = selected().into();
         colors.accent = selected().into();
+        // The strip behind a segmented tab bar (the connection dialog's tabs): the selected pill is the page
+        // background, so the strip must be clearly off it in Dark (the stock fallback is `surface`, 1.1:1).
+        colors.tab_bar_segmented = if mode.is_dark() { selected() } else { surface() }.into();
         colors.accent_foreground = text().into();
         colors.muted_foreground = text_muted().into();
         colors.primary = accent().into();
+        // The selected row of a list (the command palette, selects, ...): the same fill as every other
+        // selection (the stock one is a faint tint of the accent).
+        colors.list_active = selected().into();
+        // The component's own light danger / warning are pale (red-500, yellow-500): text in them
+        // on their tints (Alert, danger Button) and on their fills (Tag) is under 3:1. The tints
+        // are the component's (20% / 30% / 40% of the color for the button states; less in Dark,
+        // where the red on its own tint would be under 4.5:1).
+        let tint = |color: Rgba, a: f32| Rgba { a, ..color }.into();
+        let rest = button_tint(mode.is_dark());
+        colors.danger = danger().into();
+        colors.danger_foreground = danger_foreground().into();
+        colors.danger_hover = danger().into();
+        colors.danger_active = danger().into();
+        colors.button_danger = tint(danger(), rest);
+        colors.button_danger_hover = tint(danger(), rest + 0.1);
+        colors.button_danger_active = tint(danger(), rest + 0.2);
+        colors.button_danger_foreground = danger().into();
+        colors.warning = warning().into();
+        colors.warning_foreground = warning_foreground().into();
+        colors.warning_hover = warning().into();
+        colors.warning_active = warning().into();
+        colors.button_warning = tint(warning(), rest);
+        colors.button_warning_hover = tint(warning(), rest + 0.1);
+        colors.button_warning_active = tint(warning(), rest + 0.2);
+        colors.button_warning_foreground = warning().into();
         colors.primary_foreground = background().into();
         colors.chart_1 = chart_1().into();
         colors.chart_2 = chart_2().into();
@@ -182,8 +216,38 @@ pub fn apply(mode: ThemeMode, cx: &mut App) {
         colors.chart_4 = chart_4().into();
         colors.chart_5 = chart_5().into();
         colors.chart_grid = border().into();
+        // Component tables (the Query History list, the process list...) read like the result grid:
+        // its header, stripe, selected-row tint and row line.
+        colors.table_head = grid_header().into();
+        colors.table_head_foreground = text_muted().into();
+        colors.table_even = grid_alt_row().into();
+        colors.table_active = Rgba { a: 0.15, ..accent() }.into();
+        colors.table_row_border = border().into();
         apply_syntax_colors(theme);
+        // Toasts stack top right, below the title bar and the toolbar (whose Settings and Commands buttons they
+        // would cover), not just below the title bar as the component's default has it.
+        theme.notification.margins.top = toast_top(false);
     });
+}
+
+/// Where toasts start from the top of the window: under the title bar and the toolbar and, with the assistant docked
+/// at the right (where they stack), under its header and scope line too.
+pub fn toast_top(assistant_open: bool) -> gpui::Pixels {
+    gpui_component::TITLE_BAR_HEIGHT
+        + px(TOOLBAR_HEIGHT)
+        + px(8.0)
+        + if assistant_open { px(ASSISTANT_HEAD_HEIGHT) } else { px(0.0) }
+}
+
+/// The assistant dock's header (40) and its scope line (about 56).
+const ASSISTANT_HEAD_HEIGHT: f32 = 96.0;
+
+/// The height of the global toolbar under the title bar (New Connection, ..., Settings).
+pub const TOOLBAR_HEIGHT: f32 = 40.0;
+
+/// How much of its color the danger / warning Button fills with at rest.
+const fn button_tint(dark: bool) -> f32 {
+    if dark { 0.10 } else { 0.2 }
 }
 
 fn hex(color: Rgba) -> String {
@@ -309,6 +373,29 @@ mod tests {
                     assert!(ratio >= 4.5, "{mode}: {name} on {surface} is {ratio:.2}:1 (< 4.5)");
                 }
             }
+            // Text on the component's tints of danger / warning (the danger Button at 20%, the
+            // Alert at 4%) and on their solid fills (the Tag) is AA on every ground it sits on.
+            for ground in ["background", "surface", "sidebar"] {
+                let ground = token(palette, ground);
+                for (name, alpha) in [("danger", super::button_tint(mode == "dark")), ("warning", 0.04)] {
+                    let color = token(palette, name);
+                    let flat = Rgba {
+                        r: color.r * alpha + ground.r * (1.0 - alpha),
+                        g: color.g * alpha + ground.g * (1.0 - alpha),
+                        b: color.b * alpha + ground.b * (1.0 - alpha),
+                        a: 1.0,
+                    };
+                    let ratio = contrast(color, flat);
+                    assert!(ratio >= 4.5, "{mode}: {name} text on its {alpha} tint over a ground is {ratio:.2}:1");
+                }
+            }
+            let white = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+            let ratio = contrast(white, token(palette, "badge_amber"));
+            assert!(ratio >= 4.5, "{mode}: the white digit on the amber badge is {ratio:.2}:1");
+            for (fill, text) in [("danger", "danger_foreground"), ("warning", "warning_foreground")] {
+                let ratio = contrast(token(palette, text), token(palette, fill));
+                assert!(ratio >= 4.5, "{mode}: {text} on {fill} is {ratio:.2}:1");
+            }
             // Object-kind glyphs are graphics: 3:1 on the sidebar.
             for name in [
                 "icon_folder", "icon_database", "icon_schema", "icon_table", "icon_view",
@@ -328,6 +415,22 @@ mod tests {
                 assert!(ratio >= 1.25, "{mode}: border on {surface} is {ratio:.2}:1");
             }
         }
+    }
+
+    #[gpui::test]
+    fn toasts_start_below_the_toolbar_in_every_mode_and_below_the_assistant_header_while_it_is_docked(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                super::apply(mode, cx);
+                let top = gpui_component::theme::Theme::global(cx).notification.margins.top;
+                assert!(
+                    top >= gpui_component::TITLE_BAR_HEIGHT + gpui::px(super::TOOLBAR_HEIGHT),
+                    "{mode:?}: toasts start at {top:?}, over the toolbar"
+                );
+            }
+            assert!(super::toast_top(true) >= super::toast_top(false) + gpui::px(40.0));
+        });
     }
 
     #[gpui::test]
@@ -355,6 +458,47 @@ mod tests {
             super::apply(ThemeMode::Dark, cx);
             assert_eq!(super::background(), DARK.background);
             assert!(gpui_component::theme::Theme::global(cx).is_dark());
+        });
+    }
+
+    /// The component's Alert, Tag and danger Button read these roles; with the stock pale light
+    /// values the "Run anyway" button and the dangerous-statement warning were unreadable.
+    #[gpui::test]
+    fn component_danger_and_warning_roles_follow_the_palette_and_stay_readable(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::init(cx);
+            for (mode, palette) in [(ThemeMode::Light, &LIGHT), (ThemeMode::Dark, &DARK)] {
+                super::apply(mode, cx);
+                let theme = gpui_component::theme::Theme::global(cx);
+                let rgba = |color: gpui::Hsla| Rgba::from(color);
+                // Through Hsla and back a channel can move by a rounding step.
+                let same = |a: Rgba, b: Rgba| [(a.r, b.r), (a.g, b.g), (a.b, b.b)].iter().all(|(x, y)| (x - y).abs() < 0.01);
+                assert!(same(rgba(theme.danger), palette.danger));
+                assert!(same(rgba(theme.warning), palette.warning));
+                assert!(same(rgba(theme.danger_foreground), palette.danger_foreground));
+                assert!(same(rgba(theme.button_danger_foreground), palette.danger));
+                // The Tag fills, the Alert (text on a 4% tint) and the danger Button (text on a 20% tint)
+                // as the component draws them, over the window background.
+                let over = |tint: gpui::Hsla, ground: Rgba| {
+                    let tint = rgba(tint);
+                    Rgba {
+                        r: tint.r * tint.a + ground.r * (1.0 - tint.a),
+                        g: tint.g * tint.a + ground.g * (1.0 - tint.a),
+                        b: tint.b * tint.a + ground.b * (1.0 - tint.a),
+                        a: 1.0,
+                    }
+                };
+                let ground = palette.background;
+                assert!(contrast(rgba(theme.button_danger_foreground), over(theme.button_danger, ground)) >= 4.5, "{mode:?}: danger Button");
+                let alert = Rgba { a: 0.04, ..rgba(theme.warning) };
+                assert!(contrast(rgba(theme.warning), over(alert.into(), ground)) >= 4.5, "{mode:?}: warning Alert");
+                assert!(contrast(rgba(theme.danger_foreground), rgba(theme.danger)) >= 4.5, "{mode:?}: danger Tag");
+                assert!(contrast(rgba(theme.warning_foreground), rgba(theme.warning)) >= 4.5, "{mode:?}: warning Tag");
+                // The selected list row (the command palette) is the selection fill, apart from the hover one.
+                assert!(same(rgba(theme.list_active), palette.selected));
+                assert!(!same(rgba(theme.list_active), palette.hover));
+            }
         });
     }
 

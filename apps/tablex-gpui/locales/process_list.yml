@@ -1,0 +1,218 @@
+_version: 2
+process_list:
+  select_a_connection_in_the_navigator:
+    en: "Select a connection in the navigator first."
+    vi: "Hãy chọn một kết nối trong trình duyệt trước."
+  process_list:
+    en: "Process List"
+    vi: "Danh sách tiến trình"
+  open_the_connection_first_its:
+    en: "Open the connection first: its sessions are read from the server."
+    vi: "Hãy mở kết nối trước: các phiên của nó được đọc từ máy chủ."
+  process_list_covers_postgresql_mysql:
+    en: "Process List covers PostgreSQL, MySQL, MariaDB and ClickHouse."
+    vi: "Danh sách tiến trình hỗ trợ PostgreSQL, MySQL, MariaDB và ClickHouse."
+  this_connection_no_longer_exists:
+    en: "This connection no longer exists."
+    vi: "Kết nối này không còn tồn tại."
+  cancelling_queries_and_killing:
+    en: "Cancelling queries and killing sessions are"
+    vi: "Huỷ truy vấn và kill phiên bị"
+  hide_idle:
+    en: "Hide idle"
+    vi: "Ẩn phiên nhàn rỗi"
+  auto_refresh:
+    en: "Auto refresh"
+    vi: "Tự động làm mới"
+  refresh:
+    en: "Refresh"
+    vi: "Làm mới"
+  reading:
+    en: "Reading…"
+    vi: "Đang đọc…"
+  cancel_query:
+    en: "Cancel Query"
+    vi: "Huỷ truy vấn"
+  kill_session:
+    en: "Kill Session"
+    vi: "Kill phiên"
+  the_connection:
+    en: "the connection"
+    vi: "kết nối"
+  failed:
+    en: "%{what} failed: %{error}"
+    vi: "%{what} thất bại: %{error}"
+  sent_the_server_stops_it_on_its_own:
+    en: "%{what}: sent. The server stops it on its own time."
+    vi: "%{what}: đã gửi. Máy chủ sẽ dừng nó theo thời gian của riêng nó."
+  confirm_the_connection_first:
+    en: "Confirm the connection first."
+    vi: "Hãy xác nhận kết nối trước."
+  the_window_is_closing:
+    en: "The window is closing."
+    vi: "Cửa sổ đang đóng."
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  copy_sql:
+    en: "Copy SQL"
+    vi: "Sao chép SQL"
+  run_it_on:
+    en: "Run it on %{p1}"
+    vi: "Chạy trên %{p1}"
+  this_statement_will_be_sent:
+    en: "This statement will be sent:"
+    vi: "Câu lệnh này sẽ được gửi:"
+  an_action_is_running:
+    en: "An action is running."
+    vi: "Một thao tác đang chạy."
+  this_is_the_session_this_list_is_read:
+    en: "This is the session this list is read through."
+    vi: "Đây là phiên mà danh sách này được đọc qua."
+  select_a_session_to_use:
+    en: "Select a session to use %{p1}."
+    vi: "Hãy chọn một phiên để dùng %{p1}."
+  cancel_a_query:
+    en: "cancel a query"
+    vi: "huỷ một truy vấn"
+  end_a_session:
+    en: "end a session"
+    vi: "kết thúc một phiên"
+  no_session_matches_idle_sessions_are:
+    en: "No session matches. Idle sessions are hidden, and the filter applies."
+    vi: "Không có phiên nào khớp. Các phiên nhàn rỗi đang bị ẩn, và bộ lọc đang áp dụng."
+  no_sessions:
+    en: "No sessions."
+    vi: "Không có phiên nào."
+  the_sessions_could_not_be_read:
+    en: "The sessions could not be read."
+    vi: "Không đọc được các phiên."
+  reading_the_sessions:
+    en: "Reading the sessions…"
+    vi: "Đang đọc các phiên…"
+  filter_by_user_database_or_query:
+    en: "Filter by user, database or query"
+    vi: "Lọc theo user, cơ sở dữ liệu hoặc truy vấn"
+  has_no_way_to:
+    en: "%{p1} has no way to %{p2}."
+    vi: "%{p1} không có cách nào để %{p2}."
+  col_user:
+    en: "User"
+    vi: "Người dùng"
+  col_database:
+    en: "Database"
+    vi: "Cơ sở dữ liệu"
+  col_state:
+    en: "State"
+    vi: "Trạng thái"
+  col_duration:
+    en: "Duration"
+    vi: "Thời lượng"
+  col_query:
+    en: "Query"
+    vi: "Truy vấn"
+  col_application:
+    en: "Application"
+    vi: "Ứng dụng"
+  col_client:
+    en: "Client"
+    vi: "Client"
+  col_wait:
+    en: "Wait"
+    vi: "Chờ"
+  col_backend_start:
+    en: "Backend start"
+    vi: "Backend bắt đầu"
+  col_transaction_start:
+    en: "Transaction start"
+    vi: "Giao dịch bắt đầu"
+  col_query_start:
+    en: "Query start"
+    vi: "Truy vấn bắt đầu"
+  col_command:
+    en: "Command"
+    vi: "Lệnh"
+  col_time:
+    en: "Time"
+    vi: "Thời gian"
+  col_host:
+    en: "Host"
+    vi: "Host"
+  col_query_id:
+    en: "Query ID"
+    vi: "Mã truy vấn"
+  col_elapsed:
+    en: "Elapsed"
+    vi: "Đã chạy"
+  col_address:
+    en: "Address"
+    vi: "Địa chỉ"
+  col_read_rows:
+    en: "Read rows"
+    vi: "Dòng đã đọc"
+  col_memory:
+    en: "Memory"
+    vi: "Bộ nhớ"
+  col_session:
+    en: "Session"
+    vi: "Phiên"
+  col_login:
+    en: "Login"
+    vi: "Đăng nhập"
+  col_status:
+    en: "Status"
+    vi: "Trạng thái"
+  col_program:
+    en: "Program"
+    vi: "Chương trình"
+  q_cancel_query:
+    en: "Cancel this query?"
+    vi: "Huỷ truy vấn này?"
+  q_kill_session:
+    en: "Kill this session?"
+    vi: "Kill phiên này?"
+  q_kill_connection:
+    en: "Kill this connection?"
+    vi: "Kill kết nối này?"
+  q_kill_session_rollback:
+    en: "Kill this session? Its open transaction is rolled back."
+    vi: "Kill phiên này? Giao dịch đang mở của nó sẽ bị roll back."
+  no_user:
+    en: "no user"
+    vi: "không có user"
+  a_query_has_no_id:
+    en: "A query has no id."
+    vi: "Một truy vấn không có mã."
+  is_not_a_duration:
+    en: "\"%{text}\" is not a duration."
+    vi: "\"%{text}\" không phải khoảng thời gian."
+  is_not_a_session_id:
+    en: "\"%{text}\" is not a session id."
+    vi: "\"%{text}\" không phải mã phiên."
+  the_server_s_answer_has_no_column:
+    en: "The server's answer has no column %{p1}."
+    vi: "Câu trả lời của máy chủ không có cột %{p1}."
+  this_app:
+    en: " (this app)"
+    vi: "(ứng dụng này)"
+  session:
+    en: "Session %{id} · %{p1}"
+    vi: "Phiên %{id} · %{p1}"
+  query:
+    en: "Query %{id} · %{p1}"
+    vi: "Truy vấn %{id} · %{p1}"
+  connection:
+    en: "Connection %{id} · %{p1}"
+    vi: "Kết nối %{id} · %{p1}"
+  pid:
+    en: "PID %{pid} · %{p1}"
+    vi: "PID %{pid} · %{p1}"
+  showing_of:
+    en: "%{p1} of %{p2}"
+    vi: "%{p1} trên %{p2}"
+  interval_off:
+    en: "Off"
+    vi: "Tắt"
+  on:
+    en: "%{p1} on %{p2}"
+    vi: "%{p1} trên %{p2}"

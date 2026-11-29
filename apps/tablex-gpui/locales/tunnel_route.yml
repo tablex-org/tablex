@@ -1,0 +1,35 @@
+_version: 2
+tunnel_route:
+  via:
+    en: "via %{route}"
+    vi: "qua %{route}"
+  via_ssh:
+    en: "via SSH %{host}"
+    vi: "qua SSH %{host}"
+  jump_one:
+    en: "(1 jump)"
+    vi: "(1 chặng)"
+  jump_other:
+    en: "(%{count} jumps)"
+    vi: "(%{count} chặng)"
+  through:
+    en: "through %{proxy}"
+    vi: "qua %{proxy}"
+  forwards:
+    en: "(forwards to %{target})"
+    vi: "(chuyển tiếp tới %{target})"
+  shared:
+    en: "(one tunnel shared by all sessions)"
+    vi: "(một tunnel dùng chung cho mọi phiên)"
+  none_imported:
+    en: "no tunnel or proxy imported"
+    vi: "không nhập đường hầm hay proxy nào"
+  off:
+    en: "(off: %{reason})"
+    vi: "(đang tắt: %{reason})"
+  off_secret:
+    en: "(off: a secret is missing)"
+    vi: "(đang tắt: thiếu một bí mật)"
+  import_note:
+    en: "%{tunnels} of these connections use an SSH tunnel or a proxy (shown on their rows). It is switched on only where nothing is missing; check every hop before you connect."
+    vi: "%{tunnels} trong số các kết nối này dùng đường hầm SSH hoặc proxy (hiển thị trên từng dòng). Nó chỉ được bật khi không thiếu gì; hãy kiểm tra từng chặng trước khi kết nối."

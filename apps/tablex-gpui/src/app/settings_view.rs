@@ -19,6 +19,10 @@ const NAV_WIDTH: f32 = 208.0;
 const CONTROL_WIDTH: f32 = 220.0;
 const NUMBER_WIDTH: f32 = 150.0;
 const RESET_SLOT: f32 = 28.0;
+/// The least width a setting's text keeps beside its control; below it the control drops under the text.
+pub(super) const SETTING_TEXT_MIN: f32 = 260.0;
+/// The same for a shortcut's title and category beside its keys.
+const SHORTCUT_TEXT_MIN: f32 = 200.0;
 /// The label of the empty font family (the inherited / platform font), in the interface language.
 fn default_font_label() -> SharedString {
     SharedString::from(t!("settings.default_font").into_owned())
@@ -452,7 +456,7 @@ impl AppRoot {
             page: Page::Shortcuts,
             shortcut_errors: vec![(
                 "app.quit",
-                "Already used by \u{201C}Close Tab\u{201D}".to_owned(),
+                t!("settings.shortcuts.conflict", title = t!("shortcut.title_workspace_close_tab")).into_owned(),
             )],
         });
     }
@@ -536,6 +540,20 @@ impl AppRoot {
     /// The interface language changed: what the open page's controls hold in the old language (the
     /// selects' option labels, the "Default" font, the placeholders) is made again.
     pub(super) fn settings_language_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The placeholders of inputs made earlier (sidebar search, open-tabs search) are in the old language.
+        if let Some(input) = self.search_field.clone() {
+            input.update(cx, |state, cx| state.set_placeholder(t!("sidebar.search"), window, cx));
+        }
+        if let Some(input) = self.shell.tab_bar.picker.input.clone() {
+            input.update(cx, |state, cx| state.set_placeholder(t!("tab_bar.search_tabs"), window, cx));
+        }
+        if let Some(panel) = self.assistant.dock.panel.clone() {
+            panel.update(cx, |panel, cx| panel.language_changed(window, cx));
+        }
+        self.assistant_sync(cx);
+        if let Some(input) = self.driver_ui.search.clone() {
+            input.update(cx, |state, cx| state.set_placeholder(t!("driver_manager.search_placeholder"), window, cx));
+        }
         let Some(page) = self.settings_page_mut() else {
             return;
         };
@@ -543,9 +561,13 @@ impl AppRoot {
         page.fonts[0] = default_font_label();
         let search = page.search.clone();
         let model_id = page.inputs.get("ai.model").cloned();
+        let key_input = page.ai.key_input.clone();
         search.update(cx, |state, cx| {
             state.set_placeholder(t!("settings.search_placeholder"), window, cx)
         });
+        if let Some(input) = key_input {
+            input.update(cx, |state, cx| state.set_placeholder(t!("settings.ai.key_placeholder"), window, cx));
+        }
         if let Some(input) = model_id {
             input.update(cx, |state, cx| {
                 state.set_placeholder(t!("settings.model.id_placeholder"), window, cx)
@@ -1085,9 +1107,13 @@ impl AppRoot {
             .id(SharedString::from(format!("setting-row-{id}")))
             .debug_selector(move || format!("setting-{id}"))
             .flex()
+            // Too narrow for the text and its control side by side: the control goes under the text, which then
+            // has the row's whole width (not a column squeezed beside a wide input).
+            .flex_wrap()
             .items_start()
             .justify_between()
-            .gap(px(16.0))
+            .gap_x(px(16.0))
+            .gap_y(px(8.0))
             .px(px(12.0))
             .py(px(10.0))
             .rounded(px(6.0))
@@ -1100,8 +1126,9 @@ impl AppRoot {
             .when(highlighted, |this| this.bg(theme::accent_surface()))
             .child(
                 div()
+                    .debug_selector(move || format!("setting-text-{id}"))
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(SETTING_TEXT_MIN))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -2358,10 +2385,7 @@ impl AppRoot {
                 .px(px(12.0))
                 .text_size(px(12.0))
                 .text_color(theme::text_muted())
-                .child(
-                    "Click a shortcut to change it or Record to add one; Escape cancels. \
-                     Search above also finds shortcuts by name or keys.",
-                )
+                .child(t!("settings.shortcuts.intro"))
                 .into_any_element(),
         );
         let mut categories: Vec<&'static str> = Vec::new();
@@ -2376,7 +2400,7 @@ impl AppRoot {
                     .pt(px(12.0))
                     .text_size(px(11.0))
                     .text_color(theme::text_faint())
-                    .child(category.to_uppercase())
+                    .child(shortcuts::category_text(category).to_uppercase())
                     .into_any_element(),
             );
             for def in shortcuts::all().filter(|def| def.category == category) {
@@ -2492,24 +2516,29 @@ impl AppRoot {
             .id(SharedString::from(format!("shortcut-row-{id}")))
             .debug_selector(move || format!("shortcut-{id}"))
             .flex()
+            .flex_wrap()
             .items_start()
             .justify_between()
-            .gap(px(16.0))
+            .gap_x(px(16.0))
+            .gap_y(px(4.0))
             .px(px(12.0))
             .py(px(8.0))
             .rounded(px(6.0))
             .child(
                 div()
+                    .debug_selector(move || format!("shortcut-text-{id}"))
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(SHORTCUT_TEXT_MIN))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
                     .child(
                         div()
                             .flex()
+                            // The category tag wraps under the title instead of running into the keys beside it.
+                            .flex_wrap()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap_x(px(6.0))
                             .child(
                                 div()
                                     .debug_selector(move || format!("shortcut-modified-{id}"))
@@ -2523,13 +2552,16 @@ impl AppRoot {
                                 div()
                                     .text_size(px(13.0))
                                     .text_color(theme::text())
-                                    .child(def.title),
+                                    .child(def.title_text()),
                             )
                             .child(
                                 div()
+                                    .debug_selector(move || format!("shortcut-category-{id}"))
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
                                     .text_size(px(11.0))
                                     .text_color(theme::text_faint())
-                                    .child(def.category),
+                                    .child(def.category_text()),
                             ),
                     )
                     .when_some(error, |this, message| {

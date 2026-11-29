@@ -1871,3 +1871,30 @@ fn a_rename_whose_source_is_gone_says_so_instead_of_naming_a_clash() {
     let stale = stale(&changes, &live);
     assert!(stale.len() == 1 && stale[0].1.contains("column gone no longer exists"), "{stale:?}");
 }
+
+#[test]
+fn the_titles_and_warnings_of_the_review_follow_the_language() {
+    use crate::i18n::{current, set, Locale};
+    let before = current();
+    let changes = [
+        Change::DropColumn { table: table("orders"), column: "note".into() },
+        Change::RenameColumn { table: table("orders"), from: "a".into(), to: "b".into() },
+        Change::DropTable { table: table("orders"), cascade: true },
+    ];
+    let render = |locale: Locale| {
+        set(locale);
+        let titles: Vec<String> = changes.iter().map(Change::title).collect();
+        let warned: Vec<String> = warnings(dialect(ConnectionKind::Postgres), &changes).into_iter().map(|w| w.message).collect();
+        (titles, warned)
+    };
+    let (english, english_warnings) = render(Locale::En);
+    let (vietnamese, vietnamese_warnings) = render(Locale::Vi);
+    set(before);
+    assert!(english[0].starts_with("Drop column ") && english[1].starts_with("Rename column "), "{english:?}");
+    assert!(vietnamese[0].starts_with("Xoá cột ") && vietnamese[1].starts_with("Đổi tên cột "), "{vietnamese:?}");
+    assert!(vietnamese[1].contains(" thành b"), "{vietnamese:?}");
+    assert_eq!(english_warnings.len(), vietnamese_warnings.len());
+    assert!(english_warnings.iter().all(|w| w.is_ascii()), "{english_warnings:?}");
+    assert!(vietnamese_warnings.iter().all(|w| !w.contains("Drops ") && !w.contains("break")), "{vietnamese_warnings:?}");
+    assert!(vietnamese_warnings[0].starts_with("Xoá cột note của "), "{vietnamese_warnings:?}");
+}

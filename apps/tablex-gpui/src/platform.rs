@@ -40,11 +40,23 @@ pub fn datagrip_config_root() -> Option<PathBuf> {
     base.map(|base| base.join("JetBrains"))
 }
 
-/// `<Downloads>/TableX`, the default target of result exports.
+/// `<Downloads>/tablex`, the default target of result exports. Versions up to 0.1.12 wrote to
+/// `<Downloads>/TableX`: where that folder exists and `tablex` does not, it stays the target so
+/// old exports are not stranded (on a case-insensitive disk both names are one folder).
 pub fn exports_dir() -> Option<PathBuf> {
     dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
-        .map(|dir| dir.join("TableX"))
+        .map(|downloads| exports_dir_in(&downloads))
+}
+
+fn exports_dir_in(downloads: &std::path::Path) -> PathBuf {
+    let current = downloads.join("tablex");
+    let legacy = downloads.join("TableX");
+    if !current.exists() && legacy.is_dir() {
+        legacy
+    } else {
+        current
+    }
 }
 
 /// Label of the primary-modifier shortcut `secondary-<key>` (`secondary-shift-<key>`
@@ -88,6 +100,20 @@ mod tests {
     fn data_paths_are_platform_dirs_under_the_app_folder() {
         let dir = app_data_dir().expect("a data dir exists");
         assert!(dir.ends_with("tablex"));
-        assert!(exports_dir().expect("an exports dir exists").ends_with("TableX"));
+    }
+
+    #[test]
+    fn exports_go_to_tablex_unless_only_the_old_folder_exists() {
+        let downloads = tempfile::tempdir().unwrap();
+        let (new, old) = (downloads.path().join("tablex"), downloads.path().join("TableX"));
+        assert_eq!(exports_dir_in(downloads.path()), new, "a fresh Downloads");
+        std::fs::create_dir(&old).unwrap();
+        // A case-insensitive disk has made `tablex` exist as well: same folder, the new name.
+        let folded = new.exists();
+        assert_eq!(exports_dir_in(downloads.path()), if folded { new.clone() } else { old.clone() });
+        if !folded {
+            std::fs::create_dir(&new).unwrap();
+            assert_eq!(exports_dir_in(downloads.path()), new, "both exist: the new name");
+        }
     }
 }

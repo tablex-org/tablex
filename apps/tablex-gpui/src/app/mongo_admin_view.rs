@@ -313,7 +313,7 @@ pub(super) fn build_mongo_node_menu(
                         let next = (!is_default).then_some(database.as_str());
                         if let Err(error) = this.set_mongo_default_database(&connection, next, cx) {
                             this.sidebar.notice =
-                                Some(format!("Could not save default database: {error}"));
+                                Some(t!("app_dialogs.could_not_save_default_database", error = error).into_owned());
                             cx.notify();
                         }
                     });
@@ -404,7 +404,7 @@ impl NameDialog {
             return;
         }
         if name == self.collection {
-            self.error = Some("The new name must differ from the current name.".into());
+            self.error = Some(t!("app_dialogs.the_new_name_must_differ_from_the").into());
             cx.notify();
             return;
         }
@@ -464,14 +464,8 @@ impl NameDialog {
 impl Render for NameDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let description = match self.mode {
-            NameMode::Rename => format!(
-                "Rename \"{}\" in database \"{}\". An existing collection is never overwritten.",
-                self.collection, self.target.database
-            ),
-            NameMode::Clone => format!(
-                "Copy the documents of \"{}\" into a new collection in \"{}\". Collection options such as validators are not copied.",
-                self.collection, self.target.database
-            ),
+            NameMode::Rename => t!("app_dialogs.rename_in_database_an_existing", p1 = self.collection, p2 = self.target.database).into_owned(),
+            NameMode::Clone => t!("app_dialogs.copy_the_documents_of_into_a_new", p1 = self.collection, p2 = self.target.database).into_owned(),
         };
         div()
             .flex()
@@ -594,8 +588,8 @@ impl AppRoot {
             }
         });
         let (title, ok) = match mode {
-            NameMode::Rename => ("Rename Collection", "Rename"),
-            NameMode::Clone => ("Clone as New Collection", "Clone"),
+            NameMode::Rename => (t!("app_dialogs.rename_collection"), t!("app_dialogs.rename")),
+            NameMode::Clone => (t!("app_dialogs.clone_as_new_collection"), t!("app_dialogs.clone")),
         };
         window.open_dialog(cx, move |dialog, _, cx| {
             let busy = view.read(cx).busy;
@@ -603,7 +597,7 @@ impl AppRoot {
             let enter_view = view.clone();
             let close_view = view.clone();
             dialog
-                .title(title)
+                .title(title.clone())
                 .w(px(440.0))
                 .child(view.clone())
                 // Enter confirms through the dialog; never closes by itself.
@@ -616,7 +610,7 @@ impl AppRoot {
                         .child(dialog_cancel("mongo-name-cancel"))
                         .child(
                             Button::new("mongo-name-submit")
-                                .label(ok)
+                                .label(ok.clone())
                                 .compact()
                                 .primary()
                                 .disabled(busy)
@@ -706,8 +700,8 @@ impl DropDialog {
 impl Render for DropDialog {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let (noun, consequence) = match &self.target.collection {
-            Some(_) => ("collection", "the collection and all its documents"),
-            None => ("database", "the database and all its data"),
+            Some(_) => ("collection", t!("app_dialogs.the_collection_and_all_its_documents")),
+            None => ("database", t!("app_dialogs.the_database_and_all_its_data")),
         };
         div()
             .flex()
@@ -716,16 +710,13 @@ impl Render for DropDialog {
             .child(
                 div()
                     .text_size(px(12.0))
-                    .child(format!(
-                        "Are you sure you want to drop {noun} \"{}\"? This will permanently delete {consequence}.",
-                        self.expected
-                    )),
+                    .child(t!("app_dialogs.are_you_sure_you_want_to_drop_this", p1 = self.expected, noun = noun, consequence = consequence).into_owned()),
             )
             .child(
                 div()
                     .text_size(px(11.0))
                     .text_color(theme::text_muted())
-                    .child(format!("Type the {noun} name to confirm.")),
+                    .child(t!("app_dialogs.type_the_name_to_confirm", noun = noun).into_owned()),
             )
             .child(
                 div()
@@ -753,11 +744,11 @@ impl AppRoot {
     ) {
         let caps = self.mongo_admin_caps(&target.connection);
         let (allowed, expected, label) = match &target.collection {
-            Some(collection) => (caps.collection, collection.clone(), "Drop Collection"),
+            Some(collection) => (caps.collection, collection.clone(), t!("app_dialogs.drop_collection")),
             None => (
                 caps.database && !crate::mongo_admin::is_protected_database(&target.database),
                 target.database.clone(),
-                "Drop Database",
+                t!("app_dialogs.drop_database"),
             ),
         };
         if !allowed {
@@ -797,7 +788,7 @@ impl AppRoot {
             let enter_view = view.clone();
             let close_view = view.clone();
             dialog
-                .title(label)
+                .title(label.clone())
                 .w(px(460.0))
                 .child(view.clone())
                 .on_ok(move |_, _, cx| {
@@ -809,7 +800,7 @@ impl AppRoot {
                         .child(dialog_cancel("mongo-drop-cancel"))
                         .child(
                             Button::new("mongo-drop-submit")
-                                .label(label)
+                                .label(label.clone())
                                 .compact()
                                 .danger()
                                 .disabled(!enabled)
@@ -845,14 +836,14 @@ impl TableDelegate for IndexDelegate {
     }
 
     fn column(&self, ix: usize, _: &gpui::App) -> Column {
-        let (key, name, width) = [
-            ("name", "Name", 170.0),
-            ("keys", "Keys", 210.0),
-            ("unique", "Unique", 60.0),
-            ("sparse", "Sparse", 60.0),
-            ("ttl", "TTL (s)", 70.0),
-        ][ix];
-        Column::new(key, name)
+        let (key, name, width) = match ix {
+            0 => ("name", t!("app_dialogs.name"), 170.0),
+            1 => ("keys", t!("app_dialogs.keys"), 210.0),
+            2 => ("unique", t!("app_dialogs.unique"), 60.0),
+            3 => ("sparse", t!("app_dialogs.sparse"), 60.0),
+            _ => ("ttl", t!("app_dialogs.ttl_s"), 70.0),
+        };
+        Column::new(key, name.into_owned())
             .width(px(width))
             .resizable(false)
             .movable(false)
@@ -869,8 +860,8 @@ impl TableDelegate for IndexDelegate {
         let text = match col_ix {
             0 => row.name.clone(),
             1 => row.keys_label(),
-            2 => if row.unique { "Yes" } else { "" }.to_string(),
-            3 => if row.sparse { "Yes" } else { "" }.to_string(),
+            2 => if row.unique { t!("app_dialogs.yes").into_owned() } else { String::new() },
+            3 => if row.sparse { t!("app_dialogs.yes").into_owned() } else { String::new() },
             _ => row
                 .ttl_seconds
                 .map(|ttl| ttl.to_string())
@@ -1085,9 +1076,7 @@ impl IndexManager {
             let collection = collection.clone();
             dialog
                 .title(t!("menu.drop_index"))
-                .child(format!(
-                    "Drop index \"{name}\" from \"{collection}\"? Queries that rely on it may become slower."
-                ))
+                .child(t!("app_dialogs.drop_index_from_queries_that_rely_on", name = name, collection = collection).into_owned())
                 .button_props(
                     gpui_component::dialog::DialogButtonProps::default().ok_text(t!("menu.drop_index")),
                 )
@@ -1156,11 +1145,11 @@ impl Render for IndexManager {
             });
         let status = self
             .loading
-            .then(|| "Loading indexes…".to_string())
+            .then(|| t!("app_dialogs.loading_indexes").into_owned())
             .or_else(|| {
                 self.selected
                     .as_ref()
-                    .map(|name| format!("Selected: {name}"))
+                    .map(|name| t!("app_dialogs.selected", name = name).into_owned())
             });
         let mut content = div()
             .flex()
@@ -1445,7 +1434,7 @@ impl AppRoot {
             }),
             cx,
         );
-        let title = format!("Indexes: \"{}\"", view.read(cx).collection);
+        let title = t!("app_dialogs.indexes", p1 = view.read(cx).collection).into_owned();
         let form_view = view.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             let enter_view = view.clone();

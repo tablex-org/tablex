@@ -151,9 +151,9 @@ pub(in crate::app) struct RowError {
 impl std::fmt::Display for RowError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.line == 0 {
-            write!(f, "Row {}: {}", self.row, self.message)
+            f.write_str(&t!("data_import.row_error", p1 = self.row, p2 = &self.message))
         } else {
-            write!(f, "Row {} (line {}): {}", self.row, self.line, self.message)
+            f.write_str(&t!("data_import.row_line_error", p1 = self.row, p2 = self.line, p3 = &self.message))
         }
     }
 }
@@ -318,7 +318,7 @@ impl<W: BatchWriter> Runner<'_, W> {
                 return Err(RowError {
                     row: row.number,
                     line: row.line,
-                    message: format!("has the key \"{key}\", which is no column of the preview or of the table"),
+                    message: t!("data_import.has_the_key_which_is_no_column_of_the", key = key).into_owned(),
                 });
             };
             let value = match cell.as_deref() {
@@ -364,7 +364,7 @@ impl<W: BatchWriter> Runner<'_, W> {
             Err(WriteFailure::Rejected(message)) => {
                 if self.load.settings.on_error == OnError::Stop {
                     let (first, last) = (origins[0].0, origins[origins.len() - 1].0);
-                    return Err(Halt::Stopped(format!("The server refused rows {first}–{last}: {message}")));
+                    return Err(Halt::Stopped(t!("data_import.the_server_refused_rows", first = first, last = last, message = message).into_owned()));
                 }
                 if let [(row, line)] = origins[..] {
                     self.skip(RowError { row, line, message })?;
@@ -398,7 +398,7 @@ impl<W: BatchWriter> Runner<'_, W> {
         }
         self.refused_batches = if self.inserted == before { self.refused_batches + 1 } else { 0 };
         if self.refused_batches >= REFUSED_BATCHES_LIMIT {
-            return Err(Halt::Stopped(format!("The server refused every row of the last {REFUSED_BATCHES_LIMIT} batches: {message}")));
+            return Err(Halt::Stopped(t!("data_import.the_server_refused_every_row_of_the", REFUSED_BATCHES_LIMIT = REFUSED_BATCHES_LIMIT, message = message).into_owned()));
         }
         Ok(())
     }
@@ -484,16 +484,13 @@ pub(in crate::app) fn run<W: BatchWriter, S: RowSource>(load: &Load<'_>, source:
             Err(WriteFailure::Rejected(message)) => {
                 rolled_back = std::mem::take(&mut runner.inserted);
                 runner.writer.rollback();
-                Outcome::Failed(format!("The transaction was not committed and was rolled back: {message}"))
+                Outcome::Failed(t!("data_import.the_transaction_was_not_committed_and", message = message).into_owned())
             }
             // No answer (the connection broke, the COMMIT was cut off): it may have been applied.
             Err(failure) => {
                 runner.uncertain += std::mem::take(&mut runner.inserted);
                 runner.writer.rollback();
-                Outcome::Failed(format!(
-                    "The COMMIT did not answer ({failure}): the {} rows of the transaction may or may not have been saved. Check the table before importing again.",
-                    runner.uncertain
-                ))
+                Outcome::Failed(t!("data_import.the_commit_did_not_answer_the_rows_of", p1 = runner.uncertain, failure = failure).into_owned())
             }
         },
         Ok(()) => Outcome::Completed,
@@ -509,7 +506,7 @@ pub(in crate::app) fn run<W: BatchWriter, S: RowSource>(load: &Load<'_>, source:
                 Halt::Stopped(reason) => Outcome::Stopped(reason),
                 Halt::Cancelled => Outcome::Cancelled,
                 Halt::Failed(reason) => Outcome::Failed(reason),
-                Halt::Partial(message) => Outcome::Failed(format!("A batch was only partly applied and the table cannot undo it: {message}")),
+                Halt::Partial(message) => Outcome::Failed(t!("data_import.a_batch_was_only_partly_applied_and", message = message).into_owned()),
             }
         }
     };

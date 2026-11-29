@@ -195,15 +195,14 @@ impl AppRoot {
             kind,
             ScenarioKind::AssistantHistory | ScenarioKind::AssistantReadonly
         );
-        if !matches!(
-            kind,
-            ScenarioKind::AssistantAccessOff | ScenarioKind::AssistantAccessWrite
-        ) {
+        // The write scenario is the chooser opened from "Change" on a connection that already reads and writes.
+        let granted_write = writes || kind == ScenarioKind::AssistantAccessWrite;
+        if kind != ScenarioKind::AssistantAccessOff {
             let mut profile = crate::settings::connection::ConnectionProfile::default();
             profile.overrides.set(
                 engine_connect::profile::AGENT_ACCESS,
                 engine_connect::profile::OverrideValue::Text(
-                    if writes { "read_write" } else { "read" }.into(),
+                    if granted_write { "read_write" } else { "read" }.into(),
                 ),
             );
             if production {
@@ -221,7 +220,7 @@ impl AppRoot {
         let mut info = connection(
             id,
             ConnectionKind::PostgreSql,
-            Some(if writes {
+            Some(if granted_write {
                 AgentAccess::ReadWrite
             } else {
                 AgentAccess::Read
@@ -308,6 +307,10 @@ impl AppRoot {
         };
         chat.update(cx, |chat, cx| chat.new_chat(Some(scope), name.clone(), cx));
         self.assistant_sync(cx);
+        #[cfg(any(test, feature = "ui-scenarios"))]
+        {
+            self.assistant.scenario_open_chooser = kind == ScenarioKind::AssistantAccessWrite;
+        }
         if stored {
             // Three conversations on disk; the newest is the open one. The read-only scenario
             // stored them at a level above the connection's present "read".

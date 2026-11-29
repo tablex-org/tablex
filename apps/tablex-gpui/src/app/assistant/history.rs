@@ -87,15 +87,18 @@ pub fn when(updated: u64, now: u64) -> String {
     use chrono::TimeZone as _;
     let seconds = now.saturating_sub(updated) / 1000;
     match seconds {
-        0..=59 => "just now".to_owned(),
-        60..=3599 => format!("{} min ago", seconds / 60),
-        3600..=86_399 => format!("{} h ago", seconds / 3600),
-        86_400..=172_799 => "yesterday".to_owned(),
-        172_800..=604_799 => format!("{} days ago", seconds / 86_400),
+        0..=59 => t!("assistant.ago_now").into_owned(),
+        60..=3599 => t!("assistant.ago_minutes", count = seconds / 60).into_owned(),
+        3600..=86_399 => t!("assistant.ago_hours", count = seconds / 3600).into_owned(),
+        86_400..=172_799 => t!("assistant.ago_yesterday").into_owned(),
+        172_800..=604_799 => t!("assistant.ago_days", count = seconds / 86_400).into_owned(),
         _ => chrono::Local
             .timestamp_millis_opt(i64::try_from(updated).unwrap_or(i64::MAX))
             .single()
-            .map_or_else(String::new, |time| time.format("%-d %b %Y").to_string()),
+            .map_or_else(String::new, |time| {
+                let format = if crate::i18n::current() == crate::i18n::Locale::Vi { "%-d/%-m/%Y" } else { "%-d %b %Y" };
+                time.format(format).to_string()
+            }),
     }
 }
 
@@ -331,7 +334,7 @@ impl AppRoot {
         }
         let name = self.connection_name(connection).map(str::to_owned);
         let problem = match (opened, name) {
-            (Ok(_), None) => Some("its connection no longer exists".to_owned()),
+            (Ok(_), None) => Some(t!("assistant.open_no_connection").into_owned()),
             (Ok(opened), Some(name)) => {
                 chat.update(cx, |chat, cx| chat.open_stored(opened, name, cx));
                 self.assistant_sync(cx);
@@ -340,7 +343,7 @@ impl AppRoot {
             // Deleted under the list (another window, a delete in flight): the list is read again.
             (Err(StoreError::Missing), _) => {
                 self.assistant.history.note =
-                    Some("That conversation is not there any more.".to_owned());
+                    Some(t!("assistant.open_missing").into_owned());
                 self.assistant_refresh_history(true, cx);
                 None
             }
@@ -358,7 +361,7 @@ impl AppRoot {
                 .cloned()
                 .collect();
             history.note =
-                Some("That conversation could not be opened and is left out.".to_owned());
+                Some(t!("assistant.open_failed").into_owned());
             if history
                 .reported
                 .insert(format!("{connection}/{id}.json:open"))
@@ -420,7 +423,7 @@ impl AppRoot {
         self.assistant_detach_chat(
             Some(&connection),
             Some(&id),
-            "The saved conversation was deleted. This chat will be saved again, as a new conversation, if you continue it.",
+            &t!("assistant.detach_conversation_deleted"),
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -456,7 +459,7 @@ impl AppRoot {
         self.assistant_detach_chat(
             Some(&connection),
             None,
-            "The saved conversations of this connection were deleted. This chat will be saved again, as a new conversation, if you continue it.",
+            &t!("assistant.detach_connection_deleted"),
             cx,
         );
         self.assistant_delete_connection_work(store, connection, "the conversations", cx);
@@ -485,7 +488,7 @@ impl AppRoot {
             self.assistant_detach_chat(
                 Some(connection),
                 None,
-                "The connection was deleted, and so were its saved conversations. This chat is not kept any more.",
+                &t!("assistant.detach_connection_removed"),
                 cx,
             );
         }
@@ -548,7 +551,7 @@ impl AppRoot {
         self.assistant_detach_chat(
             None,
             None,
-            "All saved conversations were deleted. This chat will be saved again, as a new conversation, if you continue it.",
+            &t!("assistant.detach_all_deleted"),
             cx,
         );
         self.assistant.delete_all.task = Some(cx.spawn(async move |this, cx| {

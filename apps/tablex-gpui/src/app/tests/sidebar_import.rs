@@ -220,6 +220,25 @@ fn the_wheel_scrolls_the_selection_list_before_the_dialog_around_it(cx: &mut Tes
 }
 
 #[gpui::test]
+fn the_selection_list_shows_whole_rows_at_its_start(cx: &mut TestAppContext) {
+    let (_app, visual, _store) = import_test_app(cx);
+    import_pick(visual, "import-menu-navicat", vec![import_fixture("navicat.ncx")]);
+    import_selection_dialog(visual);
+    settle(visual);
+    let bounds = |visual: &mut gpui::VisualTestContext, selector: &str| {
+        visual.debug_bounds(d3_sel(selector.to_string())).unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+    let list = bounds(visual, "import-selection-list");
+    // The fixture has more rows than fit (it scrolls); the last one in view is whole, not cut by the list's foot.
+    let last_in_view = (0..8).rev().find_map(|index| {
+        let row = visual.debug_bounds(d3_sel(format!("import-row-{index}")))?;
+        (row.top() < list.bottom() - gpui::px(1.0)).then_some(row)
+    });
+    let row = last_in_view.expect("a row in view");
+    assert!(row.bottom() <= list.bottom(), "the last visible row is cut: {row:?} in {list:?}");
+}
+
+#[gpui::test]
 fn cancelling_the_selection_dialog_saves_nothing(cx: &mut TestAppContext) {
     let (app, visual, store) = import_test_app(cx);
     let before = saved_count(&app, visual);

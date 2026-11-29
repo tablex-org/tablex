@@ -204,6 +204,9 @@ pub(super) struct AssistantUi {
     /// A scenario wants the History menu open on the first paint.
     #[cfg(any(test, feature = "ui-scenarios"))]
     pub(super) scenario_open_history: bool,
+    /// A scenario wants the access chooser open on the first paint.
+    #[cfg(any(test, feature = "ui-scenarios"))]
+    pub(super) scenario_open_chooser: bool,
     /// A scripted provider instead of the real one (tests, scenarios).
     #[cfg(any(test, feature = "ui-scenarios"))]
     pub(in crate::app) provider_override: Option<Arc<dyn ChatProvider>>,
@@ -255,6 +258,8 @@ impl AssistantUi {
             revoke_threads: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(any(test, feature = "ui-scenarios"))]
             scenario_open_history: false,
+            #[cfg(any(test, feature = "ui-scenarios"))]
+            scenario_open_chooser: false,
             #[cfg(any(test, feature = "ui-scenarios"))]
             provider_override: None,
             dock: DockState::default(),
@@ -469,11 +474,11 @@ impl AssistantUi {
     /// The word the Settings key row shows for what the credential store said about `provider`.
     pub(super) fn key_state_label(&self, provider: AiProvider) -> &'static str {
         match self.key_state(provider) {
-            KeyState::Unknown | KeyState::Checking => "Checking\u{2026}",
-            KeyState::Set => "Saved",
-            KeyState::NotSet if !provider.requires_key() => "Not set (optional)",
-            KeyState::NotSet => "Not set",
-            KeyState::Unavailable(_) => "Unavailable",
+            KeyState::Unknown | KeyState::Checking => tstatic!("settings_ai.checking"),
+            KeyState::Set => tstatic!("settings_ai.saved"),
+            KeyState::NotSet if !provider.requires_key() => tstatic!("settings_ai.not_set_optional"),
+            KeyState::NotSet => tstatic!("settings_ai.not_set"),
+            KeyState::Unavailable(_) => tstatic!("settings_ai.unavailable"),
         }
     }
 }
@@ -542,7 +547,7 @@ impl AppRoot {
                 match event {
                     // The sentence the chat shows; it holds neither the key nor the request.
                     ChatEvent::Failed(error) => {
-                        this.report_error(Area::App, None, format!("Assistant: {}", error.message));
+                        this.report_error(Area::App, None, t!("assistant.log_error", message = error.message).into_owned());
                     }
                     ChatEvent::Asking(asking) => {
                         this.assistant.asking = *asking;
@@ -554,7 +559,7 @@ impl AppRoot {
                         this.report_error(
                             Area::App,
                             None,
-                            format!("Assistant: the conversation could not be kept ({why})"),
+                            t!("assistant.log_not_kept", why = why).into_owned(),
                         );
                     }
                 }
@@ -887,10 +892,9 @@ impl AppRoot {
         }
         // Only what the connection's type lets the user choose.
         if !self.assistant_offered_levels(&connection).contains(&level) {
-            self.assistant.access_error = Some(format!(
-                "\u{201C}{}\u{201D} is not available for this connection.",
-                level.label()
-            ));
+            self.assistant.access_error = Some(
+                t!("assistant.level_unavailable", level = crate::agent_access::level_label(level)).into_owned(),
+            );
             self.assistant_sync(cx);
             cx.notify();
             return;

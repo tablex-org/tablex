@@ -58,12 +58,12 @@ impl KeyType {
     /// What one row of the value page is called.
     pub fn element(self) -> &'static str {
         match self {
-            Self::String => "value",
-            Self::Hash => "field",
-            Self::List => "item",
-            Self::Set => "member",
-            Self::ZSet => "member",
-            Self::Stream => "entry",
+            Self::String => tstatic!("redis.el_value"),
+            Self::Hash => tstatic!("redis.el_field"),
+            Self::List => tstatic!("redis.el_item"),
+            Self::Set => tstatic!("redis.el_member"),
+            Self::ZSet => tstatic!("redis.el_member"),
+            Self::Stream => tstatic!("redis.el_entry"),
         }
     }
 }
@@ -215,12 +215,15 @@ impl TabState {
 
 /// `1 field`, `5 fields`, `1 entry`, `8 entries`.
 pub fn count_label(count: i64, key_type: KeyType) -> String {
-    let element = key_type.element();
-    match (count, element) {
-        (1, _) => format!("1 {element}"),
-        (n, "entry") => format!("{n} entries"),
-        (n, _) => format!("{n} {element}s"),
+    let s = crate::i18n::inflect(count, "", "s");
+    match key_type {
+        KeyType::String => t!("redis.count_value", count = count, s = s),
+        KeyType::Hash => t!("redis.count_field", count = count, s = s),
+        KeyType::List => t!("redis.count_item", count = count, s = s),
+        KeyType::Set | KeyType::ZSet => t!("redis.count_member", count = count, s = s),
+        KeyType::Stream => t!("redis.count_entry", count = count, s = crate::i18n::inflect(count, "entry", "entries")),
     }
+    .into_owned()
 }
 
 /// `45s`, `5m 12s`, `3h 4m`, `2d 5h`: at most two units.
@@ -963,5 +966,25 @@ mod tests {
         assert_eq!((info.ttl, info.length, info.memory), (None, Some(3), None));
         assert_eq!(info.encoding.as_deref(), Some("listpack"));
         assert!(KeyInfo::from_batch(&batch.slice(0, 0)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+    use crate::i18n::{current, set, Locale};
+
+    #[test]
+    fn a_count_names_its_elements_in_the_language_of_the_app() {
+        let before = current();
+        let labels = |locale: Locale| {
+            set(locale);
+            [(1, KeyType::Hash), (5, KeyType::Hash), (1, KeyType::Stream), (8, KeyType::Stream), (2, KeyType::Set)]
+                .map(|(count, key_type)| count_label(count, key_type))
+        };
+        let (english, vietnamese) = (labels(Locale::En), labels(Locale::Vi));
+        set(before);
+        assert_eq!(english, ["1 field", "5 fields", "1 entry", "8 entries", "2 members"]);
+        assert_eq!(vietnamese, ["1 trường", "5 trường", "1 mục", "8 mục", "2 thành viên"]);
     }
 }

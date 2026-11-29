@@ -47,11 +47,11 @@ impl ExportFormat {
 
     pub(in crate::app) fn label(self) -> &'static str {
         match self {
-            Self::Svg => "SVG image",
-            Self::Png => "PNG image",
-            Self::Mermaid => "Mermaid (erDiagram)",
-            Self::Dbml => "DBML",
-            Self::Json => "JSON snapshot",
+            Self::Svg => tstatic!("diagram.fmt_svg"),
+            Self::Png => tstatic!("diagram.fmt_png"),
+            Self::Mermaid => tstatic!("diagram.fmt_mermaid"),
+            Self::Dbml => tstatic!("diagram.fmt_dbml"),
+            Self::Json => tstatic!("diagram.fmt_json"),
         }
     }
 

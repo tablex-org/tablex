@@ -48,6 +48,17 @@ pub(super) fn key_binding(cx: &App, chord: &str, action: impl Action, context: O
     KeyBinding::load(chord, Box::new(action), context, false, None, cx).expect("a normalized chord")
 }
 
+/// The category named `category` (its English text) in the interface language.
+pub(super) fn category_text(category: &'static str) -> std::borrow::Cow<'static, str> {
+    let key = format!("shortcut.category_{}", crate::settings::registry::group_slug(category));
+    crate::i18n::lookup_or(&key, category)
+}
+
+fn title_of(id: &'static str, english: &'static str) -> std::borrow::Cow<'static, str> {
+    let key = format!("shortcut.title_{}", crate::settings::registry::group_slug(id));
+    crate::i18n::lookup_or(&key, english)
+}
+
 /// One bindable keyboard action.
 pub(super) struct ShortcutDef {
     /// Stable id stored in `settings.json`.
@@ -70,6 +81,16 @@ pub(super) struct ShortcutDef {
 }
 
 impl ShortcutDef {
+    /// The title in the interface language (`shortcut.title_<id>`; the English one when a key is missing).
+    pub(super) fn title_text(&self) -> std::borrow::Cow<'static, str> {
+        title_of(self.id, self.title)
+    }
+
+    /// The category in the interface language.
+    pub(super) fn category_text(&self) -> std::borrow::Cow<'static, str> {
+        category_text(self.category)
+    }
+
     const fn new(
         id: &'static str,
         category: &'static str,
@@ -878,10 +899,10 @@ pub(super) enum ChordError {
 impl std::fmt::Display for ChordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NeedsModifier => {
-                f.write_str("Add Ctrl, Alt or Cmd to this key; a bare character is typed text")
+            Self::NeedsModifier => f.write_str(&t!("settings.shortcuts.needs_modifier")),
+            Self::Conflict { id, title } => {
+                f.write_str(&t!("settings.shortcuts.conflict", title = title_of(id, title)))
             }
-            Self::Conflict { title, .. } => write!(f, "Already used by \u{201C}{title}\u{201D}"),
         }
     }
 }
@@ -1118,7 +1139,9 @@ pub(super) fn matches(def: &ShortcutDef, overrides: &Overrides, query: &str) -> 
     }
     let macos = cfg!(target_os = "macos");
     def.title.to_lowercase().contains(&query)
+        || def.title_text().to_lowercase().contains(&query)
         || def.category.to_lowercase().contains(&query)
+        || def.category_text().to_lowercase().contains(&query)
         || def.effective(overrides).iter().any(|chord| {
             chord.to_lowercase().contains(&query)
                 || display(chord, macos).to_lowercase().contains(&query)
@@ -1177,6 +1200,24 @@ mod tests {
 
     fn stroke(source: &str) -> Keystroke {
         parse_chord(source).expect("keystroke")
+    }
+
+    #[test]
+    fn every_title_and_category_has_its_english_and_vietnamese_text() {
+        let text = |locale: &str, key: &str| {
+            crate::_rust_i18n_try_translate(locale, key).unwrap_or_else(|| panic!("{key} has no {locale} text"))
+        };
+        for def in all() {
+            let slug = crate::settings::registry::group_slug;
+            let (title, category) = (format!("shortcut.title_{}", slug(def.id)), format!("shortcut.category_{}", slug(def.category)));
+            assert_eq!(text("en", &title), def.title, "{}", def.id);
+            assert_eq!(text("en", &category), def.category, "{}", def.id);
+            assert!(!text("vi", &title).is_empty() && !text("vi", &category).is_empty(), "{}", def.id);
+        }
+        crate::i18n::set(crate::i18n::Locale::Vi);
+        let (title, category) = (find("editor.run").unwrap().title_text().into_owned(), category_text("Editor").into_owned());
+        crate::i18n::set(crate::i18n::Locale::En);
+        assert_eq!((title.as_str(), category.as_str()), ("Chạy truy vấn", "Trình soạn thảo"));
     }
 
     #[test]

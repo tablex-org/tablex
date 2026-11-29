@@ -153,6 +153,14 @@ impl AppRoot {
             .is_some_and(|capabilities| !capabilities.has(engine_driver_api::Capability::QueryReadOnly))
     }
 
+    /// A loaded driver that advertises `query.read_only`. Unknown capabilities (no handle loaded,
+    /// no connection yet) are not a yes: for what must not run without the server's own read-only
+    /// run (an AI agent's query), where [`Self::explain_driver_lacks_read_only`] would pass them.
+    pub(super) fn driver_confirms_read_only(&self, tab_id: u64) -> bool {
+        self.explain_driver(tab_id)
+            .is_some_and(|capabilities| capabilities.has(engine_driver_api::Capability::QueryReadOnly))
+    }
+
     /// Why Explain Analyze is not available for the editor's current statement: the dialect has
     /// no analyze, the driver cannot run read-only, or the statement is not a single pure read
     /// (analyze would execute it). `None` when it is available.
@@ -287,7 +295,7 @@ impl AppRoot {
                 let (explain_root, analyze_root) = (root.clone(), root.clone());
                 menu.item(
                     PopupMenuItem::element(|_, _| {
-                        div().id("explain-menu-explain").debug_selector(|| "explain-menu-explain".into()).child("Explain")
+                        div().id("explain-menu-explain").debug_selector(|| "explain-menu-explain".into()).child(t!("app_dialogs.explain"))
                     })
                     .on_click(move |_, _, app| {
                         let _ = explain_root.update(app, |this, cx| {

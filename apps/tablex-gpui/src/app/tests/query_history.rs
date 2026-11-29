@@ -239,15 +239,17 @@ fn history_search_narrows_the_rows_and_the_kinds_and_sources_filter_them(cx: &mu
     open_on(&app, visual, &tag, 4);
     // Newest first.
     assert!(statements(&app, visual)[0].starts_with("SELECT") && statements(&app, visual)[0].ends_with("FROM users"));
-    for (kind, expected) in [("data", 1), ("schema", 1), ("query", 2), ("failed", 1), ("all", 4)] {
+    for (kind, expected) in [("data", 1), ("schema", 1), ("read", 2), ("all", 4)] {
         let selector: &'static str = Box::leak(format!("history-kind-{kind}").into_boxed_str());
         click_debug_button(visual, selector);
         wait_rows(&app, visual, "the kind", |found| found.len() == expected);
     }
+    click_debug_button(visual, "history-failed");
+    wait_rows(&app, visual, "failed only", |found| found.len() == 1);
+    click_debug_button(visual, "history-failed");
+    wait_rows(&app, visual, "failed only off", |found| found.len() == 4);
     // The words of the search all have to be in the row.
     search_for(&app, visual, &format!("{tag} UPDATE"), 1);
-    // The failed run's row says why.
-    click_debug_button(visual, "history-kind-failed");
 }
 
 #[gpui::test]
@@ -267,9 +269,17 @@ fn history_a_failed_run_shows_its_error_in_the_row_and_the_preview(cx: &mut Test
     assert_eq!(row.duration, "1.5 s");
     click_row(visual, 0);
     assert!(visual.debug_bounds("history-preview-error").is_some(), "the error is in the preview");
-    // The kind buttons of MCP calls are Failed and Succeeded only.
+    // The same three controls for every source: Source, Kind (Reads, Data changes, Schema changes) and Failed only.
+    for selector in ["history-source", "history-kinds", "history-status", "history-failed", "history-kind-read", "history-kind-data", "history-kind-schema"] {
+        assert!(visual.debug_bounds(selector).is_some(), "{selector}");
+    }
     click_debug_button(visual, "history-source-mcp");
-    assert!(visual.debug_bounds("history-kind-succeeded").is_some() && visual.debug_bounds("history-kind-data").is_none());
+    for selector in ["history-kind-read", "history-kind-data", "history-kind-schema", "history-failed"] {
+        assert!(visual.debug_bounds(selector).is_some(), "{selector} for MCP calls too");
+    }
+    for gone in ["history-kind-redis", "history-kind-failed", "history-kind-succeeded", "history-kind-query", "history-source-sql"] {
+        assert!(visual.debug_bounds(gone).is_none(), "{gone} is not a control any more");
+    }
 }
 
 #[gpui::test]
@@ -410,35 +420,17 @@ fn history_selecting_a_row_shows_its_whole_statement_highlighted_with_its_fields
 }
 
 #[gpui::test]
-fn history_copy_puts_the_statement_on_the_clipboard_and_insert_goes_into_the_editor_the_user_came_from(cx: &mut TestAppContext) {
+fn history_copy_puts_the_statement_on_the_clipboard_and_there_is_no_insert_into_editor(cx: &mut TestAppContext) {
     let (app, visual) = history_app(cx);
     let connection = add_connection(&app, visual, "Shop");
     let tag = tag();
-    let sql = format!("SELECT '{tag}' AS inserted");
+    let sql = format!("SELECT '{tag}' AS copied");
     file(vec![seed(&connection, sql.clone(), 1.0)]);
-    // A query tab the user is in; the History tab is opened from it.
-    let tab = app.update(visual, |this, cx| {
-        let id = this.workspace.open_query_tab_with_metadata("Query", TabMetadata { connection_id: connection.clone(), ..Default::default() });
-        this.workspace.tab_mut(id).unwrap().sql = "SELECT 1;\n".into();
-        cx.notify();
-        id
-    });
-    settle(visual);
-    visual.update(|window, cx| {
-        app.update(cx, |this, cx| {
-            let editor = this.editor_for_tab(tab, window, cx);
-            editor.update(cx, |editor, cx| editor.set_cursor_position(gpui_component::input::Position::new(1, 0), window, cx));
-        })
-    });
     open_on(&app, visual, &tag, 1);
     click_row(visual, 0);
+    assert!(visual.debug_bounds("history-act-insert").is_none(), "no Insert into editor: Copy and paste where it is wanted");
     click_debug_button(visual, "history-act-copy");
     assert_eq!(visual.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(sql.as_str()));
-    click_debug_button(visual, "history-act-insert");
-    settle(visual);
-    let text = app.read_with(visual, |this, _| this.workspace.tab(tab).unwrap().sql.clone());
-    assert_eq!(text, format!("SELECT 1;\n{sql}"), "at the cursor of the tab the user came from");
-    assert_eq!(active_kind_of(&app, visual), Some(TabKind::Query), "and that tab is shown");
 }
 
 #[gpui::test]
@@ -565,7 +557,7 @@ fn history_the_context_menu_and_the_keys_offer_the_actions(cx: &mut TestAppConte
     let sql = format!("SELECT '{tag}' AS keyed");
     file(vec![seed(&connection, sql.clone(), 1.0)]);
     open_on(&app, visual, &tag, 1);
-    // Right click opens the menu of the row: Open, Insert, Copy SQL, ... ; the keys pick the third.
+    // Right click opens the menu of the row: Open, Copy, Run, ... ; the keys pick the second.
     let row = visual.debug_bounds("history-row-0").expect("row");
     visual.simulate_event(gpui::MouseDownEvent {
         button: gpui::MouseButton::Right,
@@ -575,12 +567,12 @@ fn history_the_context_menu_and_the_keys_offer_the_actions(cx: &mut TestAppConte
         first_mouse: false,
     });
     settle(visual);
-    for _ in 0..3 {
+    for _ in 0..2 {
         visual.simulate_keystrokes("down");
     }
     visual.simulate_keystrokes("enter");
     settle(visual);
-    assert_eq!(visual.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(sql.as_str()), "Copy SQL from the menu");
+    assert_eq!(visual.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(sql.as_str()), "Copy from the menu");
     // The keys, with the list focused: Cmd+C copies, Enter opens in a new tab, Delete asks.
     click_row(visual, 0);
     visual.cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
@@ -655,7 +647,7 @@ fn history_clear_states_how_many_entries_the_filter_shows_and_deletes_only_those
     ]);
     open_on(&app, visual, &tag, 3);
     // Filter to the queries: Clear counts those two only.
-    click_debug_button(visual, "history-kind-query");
+    click_debug_button(visual, "history-kind-read");
     wait_rows(&app, visual, "the queries", |found| found.len() == 2);
     click_debug_button(visual, "history-clear");
     wait_for(visual, "the confirmation", |visual| visual.debug_bounds("history-clear-body").is_some());
@@ -728,12 +720,12 @@ fn history_mcp_calls_come_from_the_audit_log_filter_by_tool_and_are_never_writte
     search_for(&app, visual, &tag, 3);
     let tools = history_view(&app, visual).read_with(visual, |view, cx| view.row_views(cx).iter().map(|row| row.line.to_string()).collect::<Vec<_>>());
     assert!(tools.iter().any(|line| line.starts_with("list_tables")) && tools.iter().filter(|line| line.starts_with("execute_query")).count() == 2, "{tools:?}");
-    // The failed one says how it ended; Succeeded and Failed filter.
-    click_debug_button(visual, "history-kind-failed");
+    // The failed one says how it ended; Failed only filters.
+    click_debug_button(visual, "history-failed");
     wait_rows(&app, visual, "the failed call", |found| found.len() == 1);
     let result = history_view(&app, visual).read_with(visual, |view, cx| view.row_views(cx)[0].result.to_string());
-    assert_eq!(result, "agent.write_refused");
-    click_debug_button(visual, "history-kind-all");
+    assert_eq!(result, "Write refused", "a short label, the code is in the details");
+    click_debug_button(visual, "history-failed");
     wait_rows(&app, visual, "all three", |found| found.len() == 3);
     // The tool select offers the tools of the log.
     click_debug_button(visual, "history-tool");
@@ -989,4 +981,729 @@ fn history_a_mongo_find_is_filed_as_the_shell_statement_it_stands_for() {
         assert_eq!(store_history::classify_sql(&text), "query");
         assert!(!crate::app::history::needs_confirmation_for_test(&text));
     }
+}
+
+// ---- the detail pane: places, header, toolbar -----------------------------------------------------------------
+
+/// Picks `slug` ("right", "bottom", "popup", "window") in the pane's position menu, in `visual`'s window.
+fn pick_history_place(visual: &mut gpui::VisualTestContext, slug: &str) {
+    click_debug_button(visual, "history-place");
+    settle(visual);
+    let item = Box::leak(format!("history-place-{slug}").into_boxed_str());
+    click_debug_button(visual, item);
+    settle(visual);
+}
+
+fn history_place_of(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext) -> crate::settings::HistoryDetailPlace {
+    history_view(app, visual).read_with(visual, |view, _| view.place())
+}
+
+fn history_window_context(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> gpui::VisualTestContext {
+    let handle = app.read_with(visual, |this, _| this.history_window()).expect("the pane's window is open");
+    let mut other = gpui::VisualTestContext::from_window(handle, &visual.cx);
+    settle(&mut other);
+    other
+}
+
+/// Two rows filed under a tag of their own, the tab open on them, the newest row selected.
+fn history_with_rows(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext, [String; 2]) {
+    let (app, visual) = history_app(cx);
+    let connection = add_connection(&app, visual, "Shop");
+    let tag = tag();
+    let sqls = [format!("SELECT '{tag}' AS newer"), format!("SELECT '{tag}' AS older")];
+    file(vec![seed(&connection, sqls[0].clone(), 1.0), seed(&connection, sqls[1].clone(), 2.0)]);
+    open_on(&app, visual, &tag, 2);
+    click_row(visual, 0);
+    (app, visual, sqls)
+}
+
+#[gpui::test]
+fn history_the_position_menu_lists_four_places_and_moves_the_pane(cx: &mut TestAppContext) {
+    use crate::settings::HistoryDetailPlace as Place;
+    let (app, visual, _sqls) = history_with_rows(cx);
+    // Right (the default): beside the list, with its header: position, close and the actions.
+    let table = visual.debug_bounds("history-table").unwrap();
+    let pane = visual.debug_bounds("history-preview").expect("the pane");
+    assert!(pane.left() >= table.right() - gpui::px(1.0), "beside the list: {table:?} {pane:?}");
+    assert!(visual.debug_bounds("history-place").is_some() && visual.debug_bounds("history-preview-close").is_some());
+
+    // The menu: Right, Bottom, Popup, a window of its own; no tab (it is in one already).
+    click_debug_button(visual, "history-place");
+    settle(visual);
+    let items = ["right", "bottom", "popup", "window"].map(|slug| {
+        visual.debug_bounds(Box::leak(format!("history-place-{slug}").into_boxed_str())).unwrap_or_else(|| panic!("{slug} is in the menu"))
+    });
+    assert!(items.windows(2).all(|pair| pair[0].top() < pair[1].top()), "in that order: {items:?}");
+    assert!(visual.debug_bounds("history-place-tab").is_none());
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+
+    // Bottom: under the list, the whole width.
+    pick_history_place(visual, "bottom");
+    assert_eq!(history_place_of(&app, visual), Place::Bottom);
+    let table = visual.debug_bounds("history-table").unwrap();
+    let pane = visual.debug_bounds("history-preview").expect("the pane");
+    assert!(pane.top() >= table.bottom() - gpui::px(1.0), "under the list: {table:?} {pane:?}");
+    assert!(pane.size.width > gpui::px(900.0), "the whole width: {pane:?}");
+
+    // Popup: it floats over the list, which keeps the whole area.
+    pick_history_place(visual, "popup");
+    assert_eq!(history_place_of(&app, visual), Place::Popup);
+    let table_full = visual.debug_bounds("history-table").unwrap();
+    let popup = visual.debug_bounds("history-popup").expect("the floating panel");
+    let pane = visual.debug_bounds("history-preview").expect("the pane is in it");
+    assert!(pane.left() >= popup.left() - gpui::px(1.0) && pane.right() <= popup.right() + gpui::px(1.0));
+    // What the pane draws stays inside the popup too: nothing of it reaches past the popup's edge.
+    for selector in ["history-preview-header", "history-preview-sql", "history-preview-fields", "history-preview-close"] {
+        let part = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} in the popup"));
+        assert!(
+            part.left() >= popup.left() - gpui::px(1.0) && part.right() <= popup.right() + gpui::px(1.0) && part.bottom() <= popup.bottom() + gpui::px(1.0),
+            "{selector} is inside the popup: {part:?} in {popup:?}"
+        );
+    }
+    assert!(table_full.size.width > gpui::px(1000.0) && popup.right() <= table_full.right() + gpui::px(1.0), "{table_full:?} {popup:?}");
+    // Dragged by its header's empty part it moves (and stays in the area).
+    let handle = visual.debug_bounds("history-preview-drag").unwrap().center();
+    visual.simulate_mouse_down(handle, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let to = gpui::point(handle.x - gpui::px(200.0), handle.y + gpui::px(80.0));
+    visual.simulate_mouse_move(to, gpui::MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(to, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let moved = visual.debug_bounds("history-popup").unwrap();
+    assert!(moved.left() < popup.left() - gpui::px(100.0) && moved.top() > popup.top() + gpui::px(40.0), "{popup:?} -> {moved:?}");
+    // The corner resizes it.
+    let grip = visual.debug_bounds("history-popup-resize").unwrap().center();
+    visual.simulate_mouse_down(grip, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let to = gpui::point(grip.x + gpui::px(60.0), grip.y + gpui::px(40.0));
+    visual.simulate_mouse_move(to, gpui::MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(to, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let resized = visual.debug_bounds("history-popup").unwrap();
+    assert!(resized.size.width > moved.size.width + gpui::px(30.0), "{moved:?} -> {resized:?}");
+
+    // Back to the right.
+    pick_history_place(visual, "right");
+    assert_eq!(history_place_of(&app, visual), Place::Right);
+    assert!(visual.debug_bounds("history-popup").is_none());
+    assert!(visual.debug_bounds("history-preview").unwrap().left() >= visual.debug_bounds("history-table").unwrap().right() - gpui::px(1.0));
+}
+
+#[gpui::test]
+fn history_the_pane_is_resized_by_its_divider_beside_and_under_the_list(cx: &mut TestAppContext) {
+    let (_app, visual, _sqls) = history_with_rows(cx);
+    let drag = |visual: &mut gpui::VisualTestContext, from: gpui::Point<gpui::Pixels>, by: gpui::Point<gpui::Pixels>| {
+        visual.simulate_mouse_down(from, gpui::MouseButton::Left, Default::default());
+        settle(visual);
+        // The first move starts the drag; the group re-reads it on the next paint.
+        for part in [0.05, 0.5, 1.0] {
+            visual.simulate_mouse_move(from + gpui::point(by.x * part, by.y * part), gpui::MouseButton::Left, Default::default());
+            settle(visual);
+        }
+        visual.simulate_mouse_up(from + by, gpui::MouseButton::Left, Default::default());
+        settle(visual);
+        settle(visual);
+    };
+    // Right: dragging the divider left makes the pane wider.
+    let before = visual.debug_bounds("history-preview").unwrap();
+    drag(visual, gpui::point(before.left(), before.center().y), gpui::point(gpui::px(-100.0), gpui::px(0.0)));
+    let after = visual.debug_bounds("history-preview").unwrap();
+    assert!(after.size.width > before.size.width + gpui::px(50.0), "wider: {before:?} -> {after:?}");
+    // Bottom: dragging the divider up makes it taller.
+    pick_history_place(visual, "bottom");
+    let before = visual.debug_bounds("history-preview").unwrap();
+    drag(visual, gpui::point(before.center().x, before.top()), gpui::point(gpui::px(0.0), gpui::px(-60.0)));
+    let after = visual.debug_bounds("history-preview").unwrap();
+    assert!(after.size.height > before.size.height + gpui::px(30.0), "taller: {before:?} -> {after:?}");
+}
+
+#[gpui::test]
+fn history_the_close_button_hides_the_pane_and_selecting_a_row_shows_it_again(cx: &mut TestAppContext) {
+    use crate::settings::HistoryDetailPlace as Place;
+    let (app, visual, _sqls) = history_with_rows(cx);
+    for place in ["right", "bottom", "popup"] {
+        pick_history_place(visual, place);
+        click_debug_button(visual, "history-preview-close");
+        settle(visual);
+        assert!(visual.debug_bounds("history-preview").is_none(), "{place}: hidden");
+        assert!(visual.debug_bounds("history-popup").is_none());
+        let table = visual.debug_bounds("history-table").unwrap();
+        assert!(table.size.width > gpui::px(900.0), "{place}: the list has the whole area: {table:?}");
+        click_row(visual, 1);
+        assert!(visual.debug_bounds("history-preview").is_some(), "{place}: a selected row shows it again");
+    }
+    assert_eq!(history_place_of(&app, visual), Place::Popup, "the place stays");
+}
+
+#[gpui::test]
+fn history_the_window_place_shows_the_selected_entry_follows_the_selection_and_goes_back_when_closed(cx: &mut TestAppContext) {
+    use crate::settings::HistoryDetailPlace as Place;
+    let (app, visual, sqls) = history_with_rows(cx);
+    pick_history_place(visual, "bottom");
+    pick_history_place(visual, "window");
+    assert_eq!(history_place_of(&app, visual), Place::Window);
+    assert_eq!(window_count(visual), 2, "a window of its own");
+    assert!(visual.debug_bounds("history-preview").is_none(), "no longer in the app's window");
+    let table = visual.debug_bounds("history-table").unwrap();
+    assert!(table.size.width > gpui::px(1000.0), "the list has the whole area");
+    let mut other = history_window_context(&app, visual);
+    assert!(other.debug_bounds("history-window").is_some() && other.debug_bounds("history-preview").is_some());
+    assert!(other.debug_bounds("history-place").is_some() && other.debug_bounds("history-act-open").is_some());
+    settle(&mut other);
+    let view = history_view(&app, visual);
+    assert_eq!(view.read_with(visual, |view, cx| view.window_preview_text(cx)), Some(sqls[0].clone()), "the selected entry");
+
+    // Selecting another row in the app's window: the window follows.
+    click_row(visual, 1);
+    settle(&mut other);
+    settle(visual);
+    settle(&mut other);
+    assert_eq!(view.read_with(visual, |view, cx| view.window_preview_text(cx)), Some(sqls[1].clone()), "follows the selection");
+    assert_eq!(window_count(visual), 2, "no second window");
+
+    // Its Copy button works there: it puts the statement on the clipboard.
+    click_debug_button(&mut other, "history-act-copy");
+    assert_eq!(visual.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(sqls[1].as_str()));
+
+    // The close box: the pane is back where it was before the window.
+    assert!(other.simulate_close());
+    other.update(|window, _| window.remove_window());
+    settle(visual);
+    assert_eq!(window_count(visual), 1);
+    assert_eq!(history_place_of(&app, visual), Place::Bottom);
+    assert!(visual.debug_bounds("history-preview").is_some(), "docked again");
+    app.read_with(visual, |this, _| assert!(this.history_window().is_none()));
+
+    // From the window's own menu: it moves out and the window closes.
+    pick_history_place(visual, "window");
+    let mut other = history_window_context(&app, visual);
+    click_debug_button(&mut other, "history-place");
+    settle(&mut other);
+    click_debug_button(&mut other, "history-place-right");
+    settle(visual);
+    assert_eq!(window_count(visual), 1);
+    assert_eq!(history_place_of(&app, visual), Place::Right);
+
+    // Its close button hides the pane: the window closes, the place stays, a selected row opens it again.
+    pick_history_place(visual, "window");
+    let mut other = history_window_context(&app, visual);
+    click_debug_button(&mut other, "history-preview-close");
+    settle(visual);
+    assert_eq!(window_count(visual), 1);
+    assert_eq!(history_place_of(&app, visual), Place::Window);
+    click_row(visual, 0);
+    settle(visual);
+    assert_eq!(window_count(visual), 2, "a selected row shows it again");
+
+    // The History tab closing takes the window with it; the place is kept.
+    let tab = app.read_with(visual, |this, _| this.workspace.tabs().iter().find(|tab| tab.kind == TabKind::History).map(|tab| tab.id)).unwrap();
+    app.update(visual, |this, cx| this.close_tab_unremembered(tab, cx));
+    settle(visual);
+    assert_eq!(window_count(visual), 1);
+}
+
+#[gpui::test]
+fn history_an_action_in_the_window_is_done_in_the_app_window(cx: &mut TestAppContext) {
+    let (app, visual, sqls) = history_with_rows(cx);
+    pick_history_place(visual, "window");
+    let mut other = history_window_context(&app, visual);
+    let before = app.read_with(visual, |this, _| this.workspace.tabs().len());
+    click_debug_button(&mut other, "history-act-open");
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        assert!(this.workspace.tabs().len() > before, "a tab was made in the app");
+        assert_eq!(this.workspace.active_tab().map(|tab| tab.sql.clone()), Some(sqls[0].clone()));
+    });
+}
+
+#[gpui::test]
+fn history_view_details_and_delete_in_the_window_open_over_that_window_and_it_stays_reachable(cx: &mut TestAppContext) {
+    use crate::settings::HistoryDetailPlace as Place;
+    let (app, visual, sqls) = history_with_rows(cx);
+    pick_history_place(visual, "bottom");
+    pick_history_place(visual, "window");
+    let mut other = history_window_context(&app, visual);
+    let handle = app.read_with(visual, |this, _| this.history_window()).unwrap();
+    let order = |visual: &mut gpui::VisualTestContext| visual.cx.update(|cx| cx.windows().into_iter().position(|window| window == handle));
+
+    // View details: the dialog is in the pane's own window, not the app's (which would come in front
+    // of it and hide it), and it is no wider than that window.
+    click_debug_button(&mut other, "history-act-details");
+    settle(&mut other);
+    assert!(other.debug_bounds("history-details").is_some(), "the details are over the pane's window");
+    assert!(visual.debug_bounds("history-details").is_none(), "and not in the app's window");
+    let window = other.debug_bounds("history-window").unwrap();
+    let dialog = other.debug_bounds("history-details").unwrap();
+    assert!(dialog.right() <= window.right() && dialog.left() >= window.left(), "inside the window: {window:?} {dialog:?}");
+    assert!(other.debug_bounds("history-details-request").is_some() && order(visual).is_some());
+    click_debug_button(&mut other, "history-details-close");
+    settle(&mut other);
+    assert!(other.debug_bounds("history-details").is_none(), "closed");
+    assert!(other.debug_bounds("history-preview").is_some(), "the pane is still there");
+    assert_eq!(window_count(visual), 2);
+    assert_eq!(history_place_of(&app, visual), Place::Window);
+
+    // Delete asks in that window too; Cancel keeps the entry and the pane.
+    let tag_rows = view_rows(&app, visual);
+    click_debug_button(&mut other, "history-act-delete");
+    settle(&mut other);
+    assert!(other.debug_bounds("history-delete-body").is_some() && visual.debug_bounds("history-delete-body").is_none());
+    other.simulate_keystrokes("escape");
+    settle(&mut other);
+    assert_eq!(view_rows(&app, visual), tag_rows);
+    assert!(other.debug_bounds("history-preview").is_some());
+
+    // The close box after that: the pane is back in the tab where it was (Bottom, before the window).
+    assert!(other.simulate_close());
+    other.update(|window, _| window.remove_window());
+    settle(visual);
+    assert_eq!(window_count(visual), 1);
+    assert_eq!(history_place_of(&app, visual), Place::Bottom);
+    assert!(visual.debug_bounds("history-preview").is_some(), "reachable in the tab");
+    assert_eq!(selected_sql(&app, visual), Some(sqls[0].clone()));
+}
+
+fn view_rows(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> Vec<String> {
+    statements(app, visual)
+}
+
+#[gpui::test]
+fn history_the_actions_are_icon_buttons_in_the_header_with_delete_last_and_copy_is_not_called_sql(cx: &mut TestAppContext) {
+    let (app, visual) = history_app(cx);
+    let connection = add_connection(&app, visual, "Docs");
+    let tag = tag();
+    let find = format!("db.items.find({{ tag: \"{tag}\" }})");
+    file(vec![seed(&connection, find.clone(), 1.0)]);
+    open_on(&app, visual, &tag, 1);
+    click_row(visual, 0);
+    let header = visual.debug_bounds("history-preview-header").expect("the header");
+    assert_eq!(f32::from(header.size.height), crate::app::results::placement::panel_header_height(crate::app::results::placement::PanelPlace::Right), "the header every side panel has beside the list");
+    let mut lefts = Vec::new();
+    for selector in ["history-act-open", "history-act-copy", "history-act-run", "history-act-details", "history-act-delete"] {
+        let button = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}"));
+        assert!(button.left() >= header.left() && button.right() <= header.right() && button.size.height <= header.size.height, "{selector} is in the header: {button:?}");
+        assert!(button.size.width < gpui::px(40.0), "{selector} is an icon button: {button:?}");
+        lefts.push(button.left());
+    }
+    assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "in order, Delete last: {lefts:?}");
+    let (place, close) = (visual.debug_bounds("history-place").unwrap(), visual.debug_bounds("history-preview-close").unwrap());
+    assert!(*lefts.last().unwrap() < place.left() && place.right() <= close.left(), "the actions, then the position menu, then close");
+    // One wording for every kind: not "Copy SQL" for a Mongo shell statement.
+    assert_eq!(t!("history.copy"), "Copy");
+    assert_eq!(rust_i18n::t!("history.copy", locale = "vi"), "Sao chép");
+    click_debug_button(visual, "history-act-copy");
+    assert_eq!(visual.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(find.as_str()));
+}
+
+#[gpui::test]
+fn history_the_statement_box_does_not_indent_its_first_line(cx: &mut TestAppContext) {
+    let (app, visual) = history_app(cx);
+    let connection = add_connection(&app, visual, "Docs");
+    let tag = tag();
+    let long = format!("db.getCollection(\"items\").find({{ tag: \"{tag}\", note: \"{}\" }}).sort({{ placed: -1 }}).limit(20)", "x".repeat(200));
+    file(vec![seed(&connection, long.clone(), 1.0)]);
+    open_on(&app, visual, &tag, 1);
+    click_row(visual, 0);
+    settle(visual);
+    let view = history_view(&app, visual);
+    assert_eq!(view.read_with(visual, |view, cx| view.preview_text(cx)), long, "the stored statement is shown as it is");
+    let frame = visual.debug_bounds("history-preview-sql").unwrap();
+    let first = view.read_with(visual, |view, cx| view.preview_first_char(cx)).expect("the first character is laid out");
+    // The box's own border and padding only; a fold column used to push the text some 30pt right.
+    assert!(first.left() - frame.left() < gpui::px(14.0), "first character at {first:?} in {frame:?}");
+}
+
+#[gpui::test]
+fn history_the_place_is_kept_in_the_settings_and_the_next_tab_opens_there(cx: &mut TestAppContext) {
+    use crate::settings::HistoryDetailPlace as Place;
+    let (app, visual, _sqls) = history_with_rows(cx);
+    pick_history_place(visual, "bottom");
+    let settings = app.read_with(visual, |this, _| (**this.settings).clone());
+    assert_eq!(settings.appearance.history_detail(), Place::Bottom);
+    let json: serde_json::Value = serde_json::from_slice(&crate::settings::store::encode(&settings).unwrap()).unwrap();
+    assert_eq!(json["appearance"]["history_detail_place"], "bottom");
+    // Closing the tab and opening it again: the pane is under the list.
+    let tab = app.read_with(visual, |this, _| this.workspace.tabs().iter().find(|tab| tab.kind == TabKind::History).map(|tab| tab.id)).unwrap();
+    app.update(visual, |this, cx| this.close_tab_unremembered(tab, cx));
+    settle(visual);
+    open_history(&app, visual);
+    assert_eq!(history_place_of(&app, visual), Place::Bottom);
+}
+
+#[test]
+fn history_the_place_is_a_key_older_releases_skip_and_the_default_is_not_written() {
+    use crate::settings::{store, HistoryDetailPlace as Place, Settings};
+    // A release without the key reads a file that has it (unknown keys are ignored, not an error).
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct OldAppearance {
+        error_log_place: String,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct OldSettings {
+        appearance: OldAppearance,
+    }
+    for place in [Place::Bottom, Place::Popup, Place::Window] {
+        let mut settings = Settings::default();
+        settings.appearance.history_detail_place = Some(place);
+        let bytes = store::encode(&settings).unwrap();
+        let old: OldSettings = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(old.appearance.error_log_place, "bottom", "{place:?}: the rest of the file reads as before");
+        let dir = log_temp_dir("history-place-roundtrip");
+        let path = dir.join("settings.json");
+        store::save(&path, &settings).unwrap();
+        let loaded = store::load(&path, &store::Legacy::default());
+        assert_eq!((loaded.notice, loaded.settings.appearance.history_detail()), (None, place));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    // The default (right) adds nothing to a file; a file without the key reads as right.
+    let written: serde_json::Value = serde_json::from_slice(&store::encode(&Settings::default()).unwrap()).unwrap();
+    assert!(written["appearance"].get("history_detail_place").is_none());
+    let dir = log_temp_dir("history-place-old");
+    let path = dir.join("settings.json");
+    std::fs::write(&path, r#"{"schema_version": 7, "appearance": {"error_log_place": "tab"}}"#).unwrap();
+    let loaded = store::load(&path, &store::Legacy::default());
+    assert_eq!((loaded.notice, loaded.settings.appearance.history_detail()), (None, Place::Right));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// ---- the list reads like the result grid -----------------------------------------------------------------------
+
+#[gpui::test]
+fn history_the_list_has_the_result_grids_row_height_header_stripe_and_selection_colours(cx: &mut TestAppContext) {
+    let (app, visual, _sqls) = history_with_rows(cx);
+    let header = visual.debug_bounds("history-header").expect("the header row");
+    assert_eq!(f32::from(header.size.height), theme::RESULT_GRID_HEADER_HEIGHT);
+    for row in 0..2 {
+        let bounds = visual.debug_bounds(Box::leak(format!("history-row-{row}").into_boxed_str())).unwrap();
+        assert_eq!(f32::from(bounds.size.height), theme::ROW_HEIGHT, "row {row}");
+    }
+    // The component table's colours are the grid's.
+    visual.update(|_, cx| {
+        let colors = gpui_component::Theme::global(cx).colors;
+        let same = |a: gpui::Hsla, b: gpui::Rgba| a == gpui::Hsla::from(b);
+        assert!(same(colors.table_head, theme::grid_header()));
+        assert!(same(colors.table_head_foreground, theme::text_muted()));
+        assert!(same(colors.table_even, theme::grid_alt_row()));
+        assert!(same(colors.table_active, gpui::Rgba { a: 0.15, ..theme::accent() }));
+        assert!(same(colors.table_row_border, theme::border()));
+    });
+    // The font is the grid's: its size and family come from the app (changed in Settings, followed here).
+    app.update(visual, |this, cx| {
+        let mut next = (**this.settings).clone();
+        next.appearance.grid_font_size = 15.0;
+        this.apply_settings(next, None, cx);
+    });
+    settle(visual);
+    let size = history_view(&app, visual).read_with(visual, |view, cx| view.table_font_size(cx));
+    assert_eq!(size, 15.0);
+}
+
+// ---- how the entries read ----------------------------------------------------------------------------------------
+
+#[test]
+fn history_one_row_is_not_rows_and_the_other_counts_follow() {
+    use history::{counted, rows_text};
+    assert_eq!(rows_text(0u64), "0 rows");
+    assert_eq!(rows_text(1i64), "1 row");
+    assert_eq!(rows_text(2u64), "2 rows");
+    assert_eq!(rust_i18n::t!("history.rows_one", locale = "vi"), "1 dòng");
+    assert_eq!(counted(1usize, "history.scope_count_connection_one", "history.scope_count_connections"), "1 connection");
+    assert_eq!(counted(2usize, "history.scope_count_connection_one", "history.scope_count_connections"), "2 connections");
+    assert_eq!(counted(1usize, "history.scope_count_database_one", "history.scope_count_databases"), "1 database");
+    assert_eq!(counted(1i64, "history.cleared_one", "history.cleared"), "Deleted 1 entry");
+    assert_eq!(counted(3i64, "history.cleared_one", "history.cleared"), "Deleted 3 entries");
+    assert!(counted(1i64, "history.clear_all_body_one", "history.clear_all_body").contains("1 entry"));
+    assert!(counted(1i64, "history.clear_filtered_body_one", "history.clear_filtered_body").contains("1 entry"));
+    // The Result cell of a run and of an MCP call.
+    let sql = |rows| store_history::HistoryEntry {
+        id: 1,
+        conn_uuid: "c".into(),
+        database: "app".into(),
+        collection: String::new(),
+        filter: "SELECT 1".into(),
+        project: String::new(),
+        sort: String::new(),
+        skip: 0,
+        limit: 200,
+        max_time_ms: 0,
+        result_count: rows,
+        timestamp: 0.0,
+        error: None,
+        duration_ms: Some(3),
+        status: Some("ok".into()),
+        kind: None,
+    };
+    let names = view_names();
+    assert_eq!(history::row_view_for_test(sql(1), &names).result.as_ref(), "1 row");
+    assert_eq!(history::row_view_for_test(sql(5), &names).result.as_ref(), "5 rows");
+}
+
+fn mcp_call(tool: &str, statement: Option<&str>, outcome: &str, rows: Option<u64>) -> history::McpCall {
+    history::McpCall {
+        time: 0.0,
+        tool: tool.into(),
+        connection_id: None,
+        statement: statement.map(str::to_owned),
+        outcome: outcome.into(),
+        rows,
+        duration_ms: 4,
+        approval: None,
+    }
+}
+
+#[test]
+fn history_an_mcp_entry_shows_its_tool_once_and_a_known_outcome_as_a_short_label() {
+    let names = view_names();
+    let line = |tool: &str, statement: Option<&str>| history::mcp_row_view_for_test(mcp_call(tool, statement, "ok", Some(1)), &names).line.to_string();
+    // A summary that already begins with the tool is not preceded by it again.
+    assert_eq!(line("add_connection", Some("add_connection name=Acme")), "add_connection name=Acme");
+    assert_eq!(line("remove_connection", Some("remove_connection")), "remove_connection");
+    // What it does not begin with is: the tool, then the statement.
+    assert_eq!(line("execute_query", Some("SELECT 1")), "execute_query  SELECT 1");
+    assert_eq!(line("mongo_find", Some("shop {\"find\":\"orders\"}")), "mongo_find  shop {\"find\":\"orders\"}");
+    assert_eq!(line("list_connections", None), "list_connections", "nothing to add");
+    assert_eq!(line("add", Some("addendum")), "add  addendum", "a longer word is not the tool");
+
+    // The Result column: a label for a code that is known, the code itself for one that is not; red stays.
+    let failed = |outcome: &str| history::mcp_row_view_for_test(mcp_call("execute_query", Some("SELECT 1"), outcome, None), &names);
+    let refused = failed("agent.write_refused");
+    assert_eq!((refused.result.as_ref(), refused.failed), ("Write refused", true));
+    assert_eq!(failed("connect.failed").result.as_ref(), "Connection failed");
+    assert_eq!(failed("something.new").result.as_ref(), "something.new", "an unknown code shows as it is");
+    assert_eq!(history::mcp_row_view_for_test(mcp_call("execute_query", None, "ok", Some(1)), &names).result.as_ref(), "1 row");
+    // The raw code is in the detail pane.
+    let details = history::mcp_details_for_test(mcp_call("execute_query", None, "agent.write_refused", None), &names);
+    assert!(details.iter().any(|(_, value, note)| value.as_ref() == "Write refused" && note.as_ref() == "(agent.write_refused)"), "{details:?}");
+    // Every known code has a label in both languages.
+    for (code, key) in history::OUTCOMES {
+        assert!(history::outcome_label(code).is_some_and(|label| !label.is_empty()), "{code}");
+        for locale in ["en", "vi"] {
+            let text = rust_i18n::t!(key, locale = locale);
+            assert!(!text.is_empty() && text != key, "{locale}: {key} has a text");
+        }
+    }
+}
+
+#[gpui::test]
+fn history_opening_the_tab_and_running_entries_of_disconnected_connections_reports_no_connection_error(cx: &mut TestAppContext) {
+    let (app, visual) = history_app(cx);
+    let (docs, cache) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    app.update(visual, |this, cx| {
+        for (id, name, uri, kind) in [
+            (docs, "Docs", "mongodb://127.0.0.1:1/app", ConnectionKind::Mongodb),
+            (cache, "Cache", "redis://127.0.0.1:1", ConnectionKind::Redis),
+        ] {
+            this.saved_connections.push(SavedConnection { id, name: name.into(), uri: uri.into(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false });
+        }
+        cx.notify();
+    });
+    let tag = tag();
+    file(vec![
+        seed(&docs.to_string(), format!("db.items.find({{ tag: \"{tag}\" }})"), 1.0),
+        seed(&cache.to_string(), format!("GET {tag}"), 2.0),
+    ]);
+    open_on(&app, visual, &tag, 2);
+    let not_connected = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| {
+            let status = this.workspace.active_tab().and_then(|tab| this.workspace.runtime(tab.id)).map(|runtime| runtime.query.status_text()).unwrap_or_default();
+            let latest = this.error_log.log.latest_attention().map(|entry| entry.first_line.to_string()).unwrap_or_default();
+            status.to_lowercase().contains("not connected") || latest.to_lowercase().contains("not connected")
+        })
+    };
+    assert!(!not_connected(&app, visual), "opening the tab");
+    for row in 0..2 {
+        click_row(visual, row);
+        assert!(!not_connected(&app, visual), "selecting row {row}");
+        click_debug_button(visual, "history-act-run");
+        for _ in 0..10 {
+            visual.cx.executor().advance_clock(std::time::Duration::from_millis(100));
+            visual.run_until_parked();
+        }
+        assert!(!not_connected(&app, visual), "running row {row}: the connection is opened first");
+        open_history(&app, visual);
+    }
+}
+
+// ---- empty cells ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn history_a_call_without_a_count_says_done_without_a_connection_a_dash_and_an_outcome_keeps_its_code() {
+    let names = view_names();
+    let view = |tool: &str, statement: Option<&str>, outcome: &str, rows: Option<u64>| history::mcp_row_view_for_test(mcp_call(tool, statement, outcome, rows), &names);
+    // No row count: "Done", muted (not failed); a count stays a count, named for the tools that list.
+    for tool in ["open_session", "close_session", "list_connections"] {
+        let row = view(tool, None, "ok", None);
+        assert_eq!((row.result.as_ref(), row.failed), ("Done", false), "{tool}");
+        assert_eq!(row.place.as_ref(), "\u{2014}", "{tool}: no connection is a dash");
+    }
+    assert_eq!(view("list_connections", None, "ok", Some(3)).result.as_ref(), "3 connections");
+    assert_eq!(view("list_connections", None, "ok", Some(1)).result.as_ref(), "1 connection");
+    assert_eq!(view("list_tables", None, "ok", Some(14)).result.as_ref(), "14 tables");
+    assert_eq!(view("list_tables", None, "ok", Some(1)).result.as_ref(), "1 table");
+    assert_eq!(view("execute_query", Some("SELECT 1"), "ok", Some(1)).result.as_ref(), "1 row");
+    assert_eq!(view("execute_query", Some("SELECT 1"), "ok", Some(2)).result.as_ref(), "2 rows");
+    // A failure is still its label, red.
+    let failed = view("open_session", None, "connect.failed", None);
+    assert_eq!((failed.result.as_ref(), failed.failed), ("Connection failed", true));
+    // Both languages.
+    assert_eq!(rust_i18n::t!("history.result_done", locale = "vi"), "Xong");
+    assert_eq!(rust_i18n::t!("history.count_tables", locale = "vi", count = 14), "14 bảng");
+    assert_eq!(rust_i18n::t!("history.count_table_one", locale = "vi"), "1 bảng");
+    assert_eq!(rust_i18n::t!("history.result_done", locale = "en"), "Done");
+
+    // The detail pane's Outcome: the label, then the code after it; a code that is not known as it is.
+    let outcome = |code: &str| history::mcp_details_for_test(mcp_call("open_session", None, code, None), &names).into_iter().find(|(label, ..)| label.as_ref() == "Outcome").map(|(_, value, note)| (value.to_string(), note.to_string()));
+    assert_eq!(outcome("connect.failed"), Some(("Connection failed".into(), "(connect.failed)".into())));
+    assert_eq!(outcome("something.new"), Some(("something.new".into(), String::new())));
+    assert_eq!(outcome("ok"), Some(("ok".into(), String::new())));
+}
+
+#[gpui::test]
+fn history_a_call_with_no_statement_has_no_statement_box_and_the_fields_move_up(cx: &mut TestAppContext) {
+    let (app, visual) = history_app(cx);
+    let dir = std::env::temp_dir().join(format!("tablex-history-audit-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let audit = dir.join("audit.jsonl");
+    let now = chrono::Utc::now();
+    let stamp = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let line = |minutes: i64, tool: &str, statement: Option<&str>, outcome: &str, rows: Option<u64>| {
+        serde_json::json!({ "time": stamp(minutes), "front_end": "mcp", "tool": tool, "statement": statement, "outcome": outcome, "rows": rows, "duration_ms": 5 }).to_string()
+    };
+    let content = [
+        line(3, "open_session", None, "ok", None),
+        line(2, "list_connections", None, "ok", Some(3)),
+        line(1, "execute_query", Some("SELECT 1 -- shown"), "connect.failed", None),
+    ]
+    .join("\n")
+        + "\n";
+    std::fs::write(&audit, content).unwrap();
+    app.update(visual, |this, _| this.history.audit_path = Some(audit.clone()));
+    open_history(&app, visual);
+    click_debug_button(visual, "history-source-mcp");
+    wait_rows(&app, visual, "the three calls", |found| found.len() == 3);
+    let cells = history_view(&app, visual).read_with(visual, |view, cx| view.row_views(cx).iter().map(|row| (row.result.to_string(), row.place.to_string())).collect::<Vec<_>>());
+    let dash = "\u{2014}".to_string();
+    assert_eq!(cells, [("Connection failed".to_string(), dash.clone()), ("3 connections".to_string(), dash.clone()), ("Done".to_string(), dash)]);
+
+    // A call with a statement shows its box; one without has none and its fields start where the box was.
+    click_row(visual, 0);
+    assert!(visual.debug_bounds("history-preview-sql").is_some());
+    let with_box = visual.debug_bounds("history-preview-fields").unwrap().top();
+    click_row(visual, 2);
+    assert!(visual.debug_bounds("history-preview-sql").is_none(), "no empty box");
+    let without = visual.debug_bounds("history-preview-fields").unwrap();
+    let header = visual.debug_bounds("history-preview-header").unwrap();
+    assert!(without.top() < with_box - gpui::px(60.0) && without.top() < header.bottom() + gpui::px(24.0), "the fields moved up: {without:?} vs {with_box:?}");
+    // Bottom place too: nothing beside an empty box.
+    pick_history_place(visual, "bottom");
+    assert!(visual.debug_bounds("history-preview-sql").is_none());
+    assert!(visual.debug_bounds("history-preview-fields").is_some());
+}
+
+// ---- the filter bar: source x kind x status ----------------------------------------------------------------------
+
+/// Files `sql` with an explicit stored `kind` (`None`: a row from before the column).
+fn file_kind(connection: &str, sql: &str, kind: Option<&str>, error: Option<&str>, minutes_ago: f64) {
+    let conn = engine_storage::app_db::open(&engine_storage::app_db::default_path()).unwrap();
+    let at = now_secs() - minutes_ago * 60.0;
+    match kind {
+        Some(kind) => store_history::record_in(
+            &conn,
+            &Record { conn_uuid: connection, database: "app", collection: "", filter: sql, project: "", sort: "", skip: 0, limit: 200, max_time_ms: 0, result_count: 1, error, duration_ms: Some(3), kind },
+            at,
+        )
+        .unwrap(),
+        None => {
+            conn.execute(
+                "INSERT INTO query_history (conn_uuid, database, collection, filter, timestamp, result_count, status, error)
+                 VALUES (?1, 'app', '', ?2, ?3, 1, ?4, ?5)",
+                rusqlite::params![connection, sql, at, error.map(|_| "failed"), error],
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[gpui::test]
+fn history_every_kind_and_status_of_the_app_source_returns_its_rows_redis_included(cx: &mut TestAppContext) {
+    use store_history::{KIND_DATA_CHANGE as DATA, KIND_QUERY as READ, KIND_REDIS_COMMAND as LEGACY_REDIS, KIND_SCHEMA_CHANGE as SCHEMA};
+    let (app, visual) = history_app(cx);
+    let tag = tag();
+    let boom = Some("boom");
+    file_kind("c1", &format!("SELECT '{tag}' AS r1"), Some(READ), None, 1.0);
+    file_kind("c1", &format!("SELECT '{tag}' AS r2"), Some(READ), boom, 2.0);
+    file_kind("c1", &format!("UPDATE t SET a = '{tag}'"), Some(DATA), None, 3.0);
+    file_kind("c1", &format!("UPDATE t SET b = '{tag}'"), Some(DATA), boom, 4.0);
+    file_kind("c1", &format!("DROP TABLE {tag}_x"), Some(SCHEMA), None, 5.0);
+    // Redis runs are a read or a change of data, not a kind of their own.
+    file_kind("c2", &format!("GET {tag}"), Some(READ), None, 6.0);
+    file_kind("c2", &format!("SET k {tag}"), Some(DATA), None, 7.0);
+    // What earlier releases filed: a Redis run as `redis_command`, a row with no kind. Both read as reads.
+    file_kind("c2", &format!("GET legacy {tag}"), Some(LEGACY_REDIS), None, 8.0);
+    file_kind("c1", &format!("SELECT '{tag}' AS legacy_null"), None, None, 9.0);
+    open_on(&app, visual, &tag, 9);
+    for source in ["all", "app"] {
+        click_debug_button(visual, Box::leak(format!("history-source-{source}").into_boxed_str()));
+        wait_rows(&app, visual, "the source", |found| found.len() == 9);
+        // (kind, rows, of them failed)
+        for (kind, rows, failed) in [("all", 9, 2), ("read", 5, 1), ("data", 3, 1), ("schema", 1, 0)] {
+            click_debug_button(visual, Box::leak(format!("history-kind-{kind}").into_boxed_str()));
+            wait_rows(&app, visual, "the kind", |found| found.len() == rows);
+            click_debug_button(visual, "history-failed");
+            wait_rows(&app, visual, "failed only", |found| found.len() == failed);
+            click_debug_button(visual, "history-failed");
+            wait_rows(&app, visual, "failed only off", |found| found.len() == rows);
+        }
+        click_debug_button(visual, "history-kind-all");
+        wait_rows(&app, visual, "all kinds", |found| found.len() == 9);
+    }
+    // The Type of a legacy Redis row reads from its command.
+    let kinds = history_view(&app, visual).read_with(visual, |view, cx| view.row_views(cx).iter().map(|row| (row.row.statement().to_owned(), row.row.kind())).collect::<Vec<_>>());
+    let kind_of = |needle: &str| kinds.iter().find(|(statement, _)| statement.contains(needle)).map(|(_, kind)| *kind).unwrap();
+    assert_eq!((kind_of("GET legacy"), kind_of("SET k")), (READ, DATA));
+}
+
+#[gpui::test]
+fn history_every_kind_and_status_of_the_mcp_source_returns_its_rows_by_what_the_call_ran(cx: &mut TestAppContext) {
+    let (app, visual) = history_app(cx);
+    let dir = std::env::temp_dir().join(format!("tablex-history-audit-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let audit = dir.join("audit.jsonl");
+    let now = chrono::Utc::now();
+    let line = |minutes: i64, tool: &str, statement: Option<&str>, outcome: &str| {
+        let time = (now - chrono::Duration::minutes(minutes)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        serde_json::json!({ "time": time, "front_end": "mcp", "tool": tool, "statement": statement, "outcome": outcome, "rows": 1, "duration_ms": 5 }).to_string()
+    };
+    let content = [
+        line(11, "execute_query", Some("SELECT 1"), "ok"),
+        line(10, "execute_query", Some("UPDATE t SET a = 1"), "ok"),
+        line(9, "execute_query", Some("DROP TABLE t"), "ok"),
+        line(8, "execute_query", Some("SELECT 2"), "connect.failed"),
+        line(7, "mongo_find", Some("shop {\"find\":\"orders\"}"), "ok"),
+        line(6, "mongo_update", Some("shop {\"update\":\"orders\"}"), "ok"),
+        line(5, "execute_redis_command", Some("GET k"), "ok"),
+        line(4, "execute_redis_command", Some("SET k v"), "ok"),
+        // Calls that ran no statement: they have no kind, so they show under All only.
+        line(3, "open_session", None, "ok"),
+        line(2, "open_session", None, "connect.failed"),
+        line(1, "add_connection", Some("add_connection name=demo"), "ok"),
+    ]
+    .join("\n")
+        + "\n";
+    std::fs::write(&audit, content).unwrap();
+    app.update(visual, |this, _| this.history.audit_path = Some(audit.clone()));
+    open_history(&app, visual);
+    click_debug_button(visual, "history-source-mcp");
+    for (kind, rows, failed) in [("all", 11, 2), ("read", 4, 1), ("data", 3, 0), ("schema", 1, 0)] {
+        click_debug_button(visual, Box::leak(format!("history-kind-{kind}").into_boxed_str()));
+        wait_rows(&app, visual, "the kind", |found| found.len() == rows);
+        click_debug_button(visual, "history-failed");
+        wait_rows(&app, visual, "failed only", |found| found.len() == failed);
+        click_debug_button(visual, "history-failed");
+        wait_rows(&app, visual, "failed only off", |found| found.len() == rows);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

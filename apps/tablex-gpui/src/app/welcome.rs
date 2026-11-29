@@ -179,7 +179,7 @@ impl AppRoot {
         self.report_warning(
             Area::App,
             Some(connection),
-            format!("Could not save when the connection was last used: {error}"),
+            t!("app_dialogs.could_not_save_when_the_connection", error = error).into_owned(),
         );
     }
 

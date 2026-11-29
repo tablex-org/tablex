@@ -80,7 +80,8 @@ impl<'a> DmRig<'a> {
         cx.update(|cx| cx.set_reduce_motion(true));
         let (app, visual) = sidebar_test_app(cx);
         visual.simulate_resize(gpui::size(gpui::px(1500.0), gpui::px(850.0)));
-        let root = std::env::temp_dir().join(format!("tablex-dm-{}", uuid::Uuid::new_v4()));
+        remove_earlier_rigs();
+        let root = std::env::temp_dir().join(format!("{DRIVER_STORE_PREFIX}{}", uuid::Uuid::new_v4()));
         let store_dir = root.join("store");
         std::fs::create_dir_all(&store_dir).unwrap();
         let manifest = root.join("manifest.json");
@@ -310,7 +311,7 @@ impl<'a> DmRig<'a> {
 
 impl Drop for DmRig<'_> {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        remove_rig_path(&self.root);
     }
 }
 
@@ -635,6 +636,37 @@ fn developer_mode_needs_a_confirmation_then_shows_a_warning_and_survives_a_resta
     assert!(!rig.rendered("driver-developer-banner"));
     assert!(rig.read(|this| this.driver_ui.catalog_error.is_some()), "the local manifest is refused again");
     assert!(!crate::drivers::read_developer_mode(&engine_driver_host::InstalledDriverStore::new(&rig.store_dir)));
+}
+
+#[gpui::test]
+fn importing_a_local_driver_is_refused_when_strict_and_confirmed_by_file_in_developer_mode(
+    cx: &mut TestAppContext,
+) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Strict);
+    rig.publish("1.0.0");
+    rig.update(|this, cx| this.open_driver_manager(cx));
+    rig.wait("the strict refusal", |this| this.driver_ui.catalog_task.is_none());
+    assert!(rig.rendered("driver-catalog-source"), "a catalog that is not the official one is named");
+
+    // Menu: Import local driver(0). Nothing is pinned here, so Strict says so without a file picker.
+    rig.pick_toolbar_menu(0);
+    let error = rig.read(|this| this.driver_ui.catalog_error.clone()).expect("a refusal");
+    assert!(error.contains("Developer mode"), "{error}");
+    assert!(rig.read(|this| this.driver_ui.op_task.is_none()));
+    assert!(!rig.rendered("driver-import-confirm-body"));
+
+    // Developer mode asks first, naming the file; Cancel runs nothing.
+    rig.update(|this, _| {
+        this.driver_ui.policy = TrustPolicy::Developer;
+        this.driver_ui.catalog_error = None;
+    });
+    rig.update(|this, cx| this.confirm_driver_import("/somewhere/libdbengine_mystery.dylib".into(), cx));
+    settle(rig.visual);
+    assert!(rig.rendered("driver-import-confirm-body"));
+    rig.click("driver-import-cancel");
+    assert!(!rig.rendered("driver-import-confirm-body"));
+    assert!(rig.read(|this| this.driver_ui.op_task.is_none() && this.driver_ui.op_status.is_none()));
+    assert!(rig.downloads_empty());
 }
 
 #[gpui::test]
@@ -1340,7 +1372,7 @@ fn the_tools_row_installs_with_progress_then_shows_the_path_and_the_copy_buttons
     for selector in ["tool-path:tablex-mcp", "tool-copy-config:tablex-mcp", "tool-copy-command:tablex-mcp", "tool-action-uninstall:tablex-mcp", "tool-progress:tablex-mcp", "tool-error:tablex-mcp"] {
         assert!(!rig.rendered(selector), "{selector} must not show before the install");
     }
-    let note = rig.read(|_| driver_manager::MCP_CAPABILITY_NOTE);
+    let note = rig.read(|_| driver_manager::mcp_capability_note().into_owned());
     assert!(note.contains("assistant access") && !note.contains("Let MCP clients run changes") && note.contains("Settings \u{2192} AI"), "{note}");
     assert!(
         note.contains("names of your connections are listed") && note.contains("even where access is off")
@@ -1709,7 +1741,7 @@ fn the_copy_buttons_put_valid_text_with_the_absolute_path_on_the_clipboard(cx: &
 }
 
 #[gpui::test]
-fn the_installed_path_is_selectable_text(cx: &mut TestAppContext) {
+fn the_installed_path_is_one_line_cut_in_the_middle_and_a_click_copies_it(cx: &mut TestAppContext) {
     let mut rig = DmRig::new(cx, TrustPolicy::Developer);
     let bytes = tool_bytes(8);
     rig.publish("1.0.0");
@@ -1717,28 +1749,25 @@ fn the_installed_path_is_selectable_text(cx: &mut TestAppContext) {
     rig.open_manager_with_tool();
     rig.install_tool();
     let path = rig.tool_file().display().to_string();
-    let bounds = rig.visual.debug_bounds("tool-path:tablex-mcp").expect("the path is rendered");
-    assert!(bounds.size.width > gpui::px(40.0) && bounds.size.height > gpui::px(8.0), "{bounds:?}");
-
-    // Drag across the first line of the text, then the platform Copy shortcut.
-    let y = bounds.top() + gpui::px(9.0);
-    let (from, to) = (gpui::point(bounds.left() + gpui::px(2.0), y), gpui::point(bounds.left() + gpui::px(300.0), y));
-    rig.visual.simulate_mouse_move(from, None, Default::default());
-    settle(rig.visual);
-    rig.visual.simulate_mouse_down(from, gpui::MouseButton::Left, Default::default());
-    for step in 1..=10 {
-        let x = from.x + (to.x - from.x) * (step as f32 / 10.0);
-        rig.visual.simulate_mouse_move(gpui::point(x, y), gpui::MouseButton::Left, Default::default());
+    for width in [1500.0, 700.0] {
+        rig.visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(850.0)));
+        settle(rig.visual);
+        let bounds = rig.visual.debug_bounds("tool-path:tablex-mcp").expect("the path is rendered");
+        let row = rig.visual.debug_bounds("tool-row:tablex-mcp").expect("the tool's card");
+        // One line (a path in chips or wrapped words would be several), inside its card.
+        assert!(bounds.size.width > gpui::px(40.0) && bounds.size.height < gpui::px(24.0), "{width}: {bounds:?}");
+        assert!(bounds.right() <= row.right() && bounds.left() >= row.left(), "{width}: {bounds:?} leaves {row:?}");
+        // The copy buttons are in the card too, each whole.
+        for button in ["tool-copy-config:tablex-mcp", "tool-copy-command:tablex-mcp"] {
+            let button = rig.visual.debug_bounds(button).expect("a copy button");
+            assert!(button.right() <= row.right() && !button.intersects(&bounds), "{width}: {button:?} vs {bounds:?} in {row:?}");
+        }
     }
-    rig.visual.simulate_mouse_up(to, gpui::MouseButton::Left, Default::default());
+    // A click on the path puts the whole path on the clipboard, whatever of it is shown.
+    let bounds = rig.visual.debug_bounds("tool-path:tablex-mcp").unwrap();
+    rig.visual.simulate_click(bounds.center(), Default::default());
     settle(rig.visual);
-    rig.visual.simulate_keystrokes(if cfg!(target_os = "macos") { "secondary-c" } else { "ctrl-c" });
-    settle(rig.visual);
-    let copied = rig.clipboard();
-    assert!(
-        copied.len() > 20 && path.contains(copied.as_str()),
-        "a drag over the path then Copy puts that part of the path on the clipboard, got {copied:?} for {path:?}"
-    );
+    assert_eq!(rig.clipboard(), path);
 }
 
 #[gpui::test]
@@ -1785,6 +1814,68 @@ fn the_driver_manager_tools_scenario_shows_the_installed_tool(cx: &mut TestAppCo
         assert!(bounds.bottom() <= gpui::px(850.0) && bounds.right() <= gpui::px(1500.0), "{selector} {bounds:?}");
     }
     assert!(visual.debug_bounds("driver-footer").is_some(), "the footer is still shown under the section");
+}
+
+#[gpui::test]
+fn the_version_columns_of_the_tool_cards_line_up_whatever_buttons_each_card_has(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    crate::i18n::set(crate::i18n::Locale::Vi);
+    app.update(visual, |this, cx| {
+        this.seed_driver_manager_scenario(false);
+        this.seed_driver_tools_fixture(true);
+        this.seed_sql_formatter_fixture(driver_manager::FormatterSeed::Available);
+        this.driver_ui.selected = None;
+        this.driver_ui.model.set_filter(DriverFilter::Tools);
+        cx.notify();
+    });
+    settle(visual);
+    // The MCP server has Uninstall, the formatter Install: different buttons, one column.
+    let mcp = visual.debug_bounds("tool-versions:tablex-mcp").expect("the MCP card's versions");
+    let formatter = visual.debug_bounds("tool-versions:tablex-sqruff").expect("the formatter card's versions");
+    assert_eq!(mcp.left(), formatter.left(), "{mcp:?} / {formatter:?}");
+    crate::i18n::set(crate::i18n::Locale::En);
+}
+
+#[gpui::test]
+fn the_driver_manager_renders_in_vietnamese_and_keeps_its_layout(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    crate::i18n::set(crate::i18n::Locale::Vi);
+    app.update(visual, |this, cx| {
+        this.seed_driver_manager_scenario(false);
+        cx.notify();
+    });
+    settle(visual);
+    for selector in ["driver-manager", "driver-search", "driver-check-updates", "driver-more-actions", "driver-list", "driver-footer"] {
+        let bounds = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is rendered"));
+        assert!(bounds.bottom() <= gpui::px(700.0) && bounds.right() <= gpui::px(1000.0), "{selector} {bounds:?}");
+    }
+    // The chips, the step of a running install and the badges are words of the Vietnamese interface.
+    let chips: Vec<String> = DriverFilter::CHIPS.iter().map(|filter| filter.label().into_owned()).collect();
+    assert_eq!(chips, ["Tất cả", "Đã cài", "Cập nhật", "SQL", "NoSQL", "Phân tích", "Key-Value", "Công cụ"]);
+    assert_eq!(InstallState::Queued.step_label(), "Đang chờ");
+    assert_eq!(InstallState::Loading.step_label(), "Đang nạp driver");
+    assert_eq!(t!("driver_manager.action_install"), "Cài đặt");
+    assert_eq!(t!("driver_manager.check_updates"), "Kiểm tra cập nhật");
+    assert_eq!(t!("driver_manager.footer_sizes", installed = "2.0 MB", cache = "0 KB"), "Đã cài: 2.0 MB · Bộ nhớ đệm tải về: 0 KB");
+    // The Tools tab: the tool's notes and version lines.
+    app.update(visual, |this, cx| {
+        this.seed_driver_tools_fixture(true);
+        this.driver_ui.selected = None;
+        this.driver_ui.model.set_filter(DriverFilter::Tools);
+        cx.notify();
+    });
+    settle(visual);
+    for selector in ["driver-tools", "tool-row:tablex-mcp", "tool-copy-config:tablex-mcp", "tool-note:tablex-mcp", "tool-action-uninstall:tablex-mcp"] {
+        let bounds = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is rendered"));
+        assert!(bounds.bottom() <= gpui::px(700.0) && bounds.right() <= gpui::px(1000.0), "{selector} {bounds:?}");
+    }
+    let (installed, _) = app.read_with(visual, |this, _| driver_manager::tool_version_lines(this.driver_ui.tools.item().unwrap()));
+    assert_eq!(installed, "Đã cài 1.0.0");
+    assert!(driver_manager::mcp_capability_note().starts_with("Máy chủ đọc dữ liệu"), "{}", driver_manager::mcp_capability_note());
+    crate::i18n::set(crate::i18n::Locale::En);
+    assert_eq!(DriverFilter::Tools.label(), "Tools");
 }
 
 /// A shell script standing in for `tablex-mcp`: logs its arguments, waits for `release` to exist,
@@ -2173,19 +2264,6 @@ fn the_posix_quoting_survives_every_installed_shell() {
         "shells not installed: {missing:?} (ran {ran:?}); set TABLEX_ALLOW_MISSING_SHELLS=1 where that is expected"
     );
     assert!(ran.contains(&"sh"));
-}
-
-#[test]
-fn a_code_span_renders_exactly_the_text_whatever_it_holds() {
-    for (text, expected) in [
-        ("/a/b", "` /a/b `"),
-        ("/a_b*c\\d", "` /a_b*c\\d `"),
-        ("/a`b", "`` /a`b ``"),
-        ("`x`", "`` `x` ``"),
-        ("/a``b`c", "``` /a``b`c ```"),
-    ] {
-        assert_eq!(driver_manager::code_span(text), expected);
-    }
 }
 
 #[test]
@@ -2707,4 +2785,47 @@ fn a_result_that_arrives_after_a_policy_change_is_not_adopted(cx: &mut TestAppCo
     assert!(rig.read(|this| this.error_log.log.len()) >= 2, "the refused catalog and the warning about the late result are logged");
     slow.release();
     rig.wait("the worker ends", |this| this.driver_ui.install_task.is_none());
+}
+
+#[gpui::test]
+fn the_capabilities_of_the_selected_driver_are_whole_inside_the_detail_pane(cx: &mut TestAppContext) {
+    let (_app, visual) = context_test_app(cx, "driver-manager", "sample");
+    visual.update(|_, cx| cx.set_reduce_motion(true));
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    settle(visual);
+    let detail = visual.debug_bounds("driver-detail").expect("a driver is selected");
+    let capabilities = visual.debug_bounds("driver-detail-capabilities").expect("the capabilities row");
+    assert!(
+        capabilities.top() >= detail.top() && capabilities.bottom() <= detail.bottom(),
+        "the capabilities {capabilities:?} are cut by the pane {detail:?}"
+    );
+    // The long rows (path) come last, so the pane scrolls those rather than this one: a wheel over
+    // the pane moves its content up.
+    visual.simulate_event(gpui::ScrollEvent {
+        position: detail.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-300.0))),
+        ..Default::default()
+    });
+    settle(visual);
+    let scrolled = visual.debug_bounds("driver-detail-capabilities").expect("still drawn");
+    assert!(scrolled.top() < capabilities.top(), "the pane scrolls: {scrolled:?} vs {capabilities:?}");
+}
+
+#[gpui::test]
+fn each_capability_of_the_selected_driver_is_one_whole_chip_inside_the_pane(cx: &mut TestAppContext) {
+    let (_app, visual) = context_test_app(cx, "driver-manager", "sample");
+    visual.update(|_, cx| cx.set_reduce_motion(true));
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    settle(visual);
+    let detail = visual.debug_bounds("driver-detail").expect("a driver is selected");
+    let mut seen = 0;
+    for index in 0..8 {
+        let Some(chip) = visual.debug_bounds(leak(format!("driver-detail-capability-{index}"))) else {
+            break;
+        };
+        assert!(chip.size.height < gpui::px(24.0), "chip {index} wraps inside itself: {chip:?}");
+        assert!(chip.left() >= detail.left() && chip.right() <= detail.right(), "chip {index} {chip:?} leaves the pane {detail:?}");
+        seen += 1;
+    }
+    assert!(seen >= 3, "the capabilities are chips ({seen})");
 }

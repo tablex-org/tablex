@@ -149,9 +149,9 @@ fn save_with_dialect(
     if all.contains_key(&relative) {
         return Err("SQL script already exists".into());
     }
-    std::fs::create_dir_all(root.join("Scripts"))
+    engine_storage::private_fs::ensure_private_dir(&root.join("Scripts"))
         .map_err(|_| "Could not create SQL script folder")?;
-    let mut file = std::fs::OpenOptions::new()
+    let mut file = engine_storage::private_fs::private_file_options()
         .write(true)
         .create_new(true)
         .open(&path)
@@ -180,13 +180,13 @@ fn save_with_dialect(
     );
     let meta_path = metadata_path(root);
     let result = (|| -> Result<(), String> {
-        std::fs::create_dir_all(meta_path.parent().ok_or("Invalid metadata path")?)
+        engine_storage::private_fs::ensure_private_dir(meta_path.parent().ok_or("Invalid metadata path")?)
             .map_err(|_| "Could not create SQL script metadata folder")?;
         let temp = meta_path.with_extension(format!("{}.tmp", Uuid::new_v4()));
         let bytes =
             serde_json::to_vec_pretty(&all).map_err(|_| "Could not encode SQL script metadata")?;
         let write = (|| -> std::io::Result<()> {
-            let mut file = std::fs::OpenOptions::new()
+            let mut file = engine_storage::private_fs::private_file_options()
                 .write(true)
                 .create_new(true)
                 .open(&temp)?;
@@ -349,6 +349,19 @@ pub fn open_sql(entry: &SavedSqlEntry) -> Result<String, String> {
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_scripts_and_their_folders_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("tablex-saved-sql-modes-{}", Uuid::new_v4()));
+        let entry = save_sql(&root, "11111111-1111-1111-1111-111111111111", "app", "Q", "SELECT 1", 1.0).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&entry.path), 0o600);
+        assert_eq!(mode(&root.join("Scripts")), 0o700);
+        assert_eq!(mode(&metadata_path(&root)), 0o600);
+        assert_eq!(mode(metadata_path(&root).parent().unwrap()), 0o700);
+    }
 
     #[test]
     fn saved_sql_round_trips_through_swift_project_layout_and_scopes_recent_ten() {

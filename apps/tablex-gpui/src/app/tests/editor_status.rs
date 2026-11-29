@@ -951,3 +951,54 @@ fn the_footer_settles_after_a_language_change_or_a_resize_without_any_input(cx: 
     }
     crate::i18n::set(crate::i18n::Locale::En);
 }
+
+/// A sum of enormous integers is cut with an ellipsis inside the status row, at every width: the row keeps the
+/// fetched count and the counts of the selection whole, and nothing is drawn past the row's right edge.
+#[gpui::test]
+fn a_huge_sum_in_the_status_row_is_cut_inside_the_row_and_keeps_the_counts(cx: &mut TestAppContext) {
+    cx.update(|app| {
+        gpui_component::init(app);
+        crate::theme::init(app);
+    });
+    let (root, visual) = cx.add_window_view(|window, cx| {
+        let view = cx.new(AppRoot::new_for_test);
+        gpui_component::Root::new(view, window, cx)
+    });
+    let app = visual.cx.read(|app| root.read(app).view().clone().downcast::<AppRoot>().expect("AppRoot"));
+    app.update(visual, |this, _| {
+        let tab_id = this.workspace.open_ran_query_tab("Query");
+        let schema = std::sync::Arc::new(arrow_schema::Schema::new(vec![arrow_schema::Field::new("big", arrow_schema::DataType::Int64, false)]));
+        let batch = arrow_array::RecordBatch::try_new(
+            schema,
+            vec![std::sync::Arc::new(arrow_array::Int64Array::from(vec![i64::MAX - 1, i64::MAX - 2, i64::MAX - 3])) as arrow_array::ArrayRef],
+        )
+        .expect("valid test batch");
+        let runtime = this.workspace.runtime_mut(tab_id).expect("query runtime");
+        runtime.grid = GridState::new(GridContentSource::Arrow(ArrowGridSource::new(vec![std::sync::Arc::new(batch)])));
+        this.reset_active_view();
+        let mut selection = this.av().grid_ui.selection.borrow_mut();
+        selection.select(crate::grid::CellPosition { row: 0, column: 0 });
+        selection.extend_to(crate::grid::CellPosition { row: 2, column: 0 });
+    });
+    let mut widths = Vec::new();
+    for width in [1500.0, 1100.0, 800.0, 560.0, 400.0, 300.0] {
+        visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.0)));
+        settle(visual);
+        settle(visual);
+        let row = status_bounds(visual, "result-status-row");
+        let summary = status_bounds(visual, "result-status-summary");
+        let stats = status_bounds(visual, "result-status-selection-stats");
+        let sums = status_bounds(visual, "result-status-sums");
+        let separator = status_bounds(visual, "result-status-selection-separator");
+        assert!(stats.right() <= row.right() + gpui::px(0.5), "the selection is inside the row at {width}: {stats:?} in {row:?}");
+        assert!(sums.right() <= separator.left() + gpui::px(0.5), "the sums end before the counts at {width}: {sums:?} {separator:?}");
+        assert!(separator.right() <= row.right() - gpui::px(8.0), "the counts are whole inside the row at {width}");
+        assert!(summary.right() <= stats.left() + gpui::px(1.0), "the fetched count and the selection do not overlap at {width}");
+        widths.push(f32::from(sums.size.width));
+    }
+    assert!(widths.windows(2).all(|pair| pair[1] <= pair[0] + 0.5) && widths[0] > widths[widths.len() - 1] + 100.0, "a narrower row gives the sums less width: {widths:?}");
+    app.read_with(visual, |this, _| {
+        let (_, stats) = this.av().grid_ui.selection_stats.expect("stats are cached");
+        assert!(stats.sums_label().is_some_and(|label| label.contains("27670116110564327415")), "the sum is exact in the tooltip's text");
+    });
+}

@@ -9,6 +9,8 @@
 //! The view only reads and decides; what an action does to the app (a new tab, the editor, a run)
 //! is `AppRoot`'s, in `mod.rs`.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use engine_storage::history::{self, Scope};
@@ -22,6 +24,8 @@ use gpui_component::table::{Column, DataTable, TableDelegate, TableEvent, TableS
 use gpui_component::IndexPath;
 
 use super::super::*;
+use crate::cell_detail::{PopupDragKind, PopupState};
+use crate::settings::HistoryDetailPlace;
 use super::model::{
     self, KindFilter, McpCall, Names, Pager, Query, Quick, RangeError, Row, RowView, Source, PAGE,
 };
@@ -30,7 +34,6 @@ use super::model::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Act {
     OpenInTab,
-    Insert,
     Copy,
     Run,
     Analyze,
@@ -57,7 +60,12 @@ struct Loaded {
     error: Option<String>,
 }
 
-const COLUMNS: [(&str, f32); 5] = [("time", 104.0), ("duration", 66.0), ("result", 120.0), ("connection", 118.0), ("statement", 640.0)];
+const COLUMNS: [(&str, f32); 5] = [("time", 104.0), ("duration", 66.0), ("result", 100.0), ("connection", 124.0), ("statement", 640.0)];
+/// The Statement column takes the width the other columns leave, down to this (the table scrolls
+/// sideways past it).
+const STATEMENT_MIN_WIDTH: f32 = 160.0;
+/// The table's own vertical scrollbar, which the columns leave room for.
+const TABLE_SCROLLBAR_WIDTH: f32 = 12.0;
 
 /// The rows the table draws.
 struct HistoryDelegate {
@@ -66,6 +74,12 @@ struct HistoryDelegate {
     rows: Vec<RowView>,
     empty: SharedString,
     more: bool,
+    /// The result grid's font (Settings > Results), read again when it changes.
+    font_size: f32,
+    font_family: Option<SharedString>,
+    /// The Statement column's width: what the table has beside the other columns, so its text ends in
+    /// an ellipsis at the table's edge instead of running off it.
+    statement_width: f32,
 }
 
 impl TableDelegate for HistoryDelegate {
@@ -79,6 +93,7 @@ impl TableDelegate for HistoryDelegate {
 
     fn column(&self, ix: usize, _: &gpui::App) -> Column {
         let (key, width) = COLUMNS[ix];
+        let width = if ix + 1 == COLUMNS.len() { self.statement_width } else { width };
         let title = match ix {
             0 => t!("history.col_time"),
             1 => t!("history.col_duration"),
@@ -86,7 +101,14 @@ impl TableDelegate for HistoryDelegate {
             3 => t!("history.col_connection"),
             _ => t!("history.col_statement"),
         };
-        Column::new(key, title.into_owned()).width(px(width)).movable(false)
+        // The last column has no boundary to drag: its right edge would show as an empty cell.
+        Column::new(key, title.into_owned()).width(px(width)).movable(false).resizable(ix + 1 < COLUMNS.len())
+    }
+
+    /// The header row as the result grid draws it: its size and colour (the fill and the text colour
+    /// come from the table colours `theme::apply` sets from the grid's).
+    fn render_header(&mut self, _: &mut Window, _: &mut Context<TableState<Self>>) -> gpui::Stateful<Div> {
+        div().id("header").debug_selector(|| "history-header".into()).text_size(px(11.0))
     }
 
     fn render_tr(&mut self, row_ix: usize, _: &mut Window, _: &mut Context<TableState<Self>>) -> gpui::Stateful<Div> {
@@ -110,7 +132,14 @@ impl TableDelegate for HistoryDelegate {
             3 => (row.place.clone(), theme::text_muted()),
             _ => (row.line.clone(), theme::text()),
         };
-        div().size_full().truncate().text_size(px(12.0)).text_color(color).child(text).into_any_element()
+        div()
+            .size_full()
+            .truncate()
+            .text_size(px(self.font_size))
+            .when_some(self.font_family.clone(), |cell, family| cell.font_family(family))
+            .text_color(color)
+            .child(text)
+            .into_any_element()
     }
 
     fn render_empty(&mut self, _: &mut Window, _: &mut Context<TableState<Self>>) -> impl IntoElement {
@@ -159,7 +188,6 @@ impl TableDelegate for HistoryDelegate {
 fn act_label(act: Act) -> String {
     match act {
         Act::OpenInTab => t!("history.open_in_tab"),
-        Act::Insert => t!("history.insert"),
         Act::Copy => t!("history.copy"),
         Act::Run => t!("history.run"),
         Act::Analyze => t!("history.analyze"),
@@ -170,13 +198,13 @@ fn act_label(act: Act) -> String {
 }
 
 /// The actions a row offers: an MCP call is a record to read and copy, a run is also something to
-/// open, insert, run, ask about and delete.
+/// open, run, ask about and delete.
 fn actions_for(row: &Row, analyze: bool) -> Vec<Act> {
     match row {
         Row::Mcp(call) if call.statement.as_deref().is_some_and(|s| !s.trim().is_empty()) => vec![Act::Copy, Act::Details],
         Row::Mcp(_) => vec![Act::Details],
         Row::Sql(_) => {
-            let mut acts = vec![Act::OpenInTab, Act::Insert, Act::Copy, Act::Run];
+            let mut acts = vec![Act::OpenInTab, Act::Copy, Act::Run];
             if analyze {
                 acts.push(Act::Analyze);
             }
@@ -185,6 +213,54 @@ fn actions_for(row: &Row, analyze: bool) -> Vec<Act> {
         }
     }
 }
+
+/// The debug selector and icon of an action's button in the pane's toolbar.
+fn act_button(act: Act) -> (&'static str, &'static str) {
+    match act {
+        Act::OpenInTab => ("history-act-open", "icons/square-terminal.svg"),
+        Act::Copy => ("history-act-copy", "icons/copy.svg"),
+        Act::Run => ("history-act-run", "icons/play.svg"),
+        Act::Analyze => ("history-act-analyze", "icons/wand-sparkles.svg"),
+        Act::Details => ("history-act-details", "icons/info.svg"),
+        Act::Delete => ("history-act-delete", "icons/trash.svg"),
+    }
+}
+
+/// The places the position menu offers (the order the three side panels share); no tab: the
+/// pane is in one already.
+const PLACES: [results::placement::PanelPlace; 4] = {
+    use results::placement::PanelPlace;
+    [PanelPlace::Right, PanelPlace::Bottom, PanelPlace::Popup, PanelPlace::Window]
+};
+
+fn panel_place(place: HistoryDetailPlace) -> results::placement::PanelPlace {
+    use results::placement::PanelPlace;
+    match place {
+        HistoryDetailPlace::Right => PanelPlace::Right,
+        HistoryDetailPlace::Bottom => PanelPlace::Bottom,
+        HistoryDetailPlace::Popup => PanelPlace::Popup,
+        HistoryDetailPlace::Window => PanelPlace::Window,
+    }
+}
+
+fn history_place(place: results::placement::PanelPlace) -> HistoryDetailPlace {
+    use results::placement::PanelPlace;
+    match place {
+        PanelPlace::Right | PanelPlace::Tab => HistoryDetailPlace::Right,
+        PanelPlace::Bottom => HistoryDetailPlace::Bottom,
+        PanelPlace::Popup => HistoryDetailPlace::Popup,
+        PanelPlace::Window => HistoryDetailPlace::Window,
+    }
+}
+
+/// The statement box: no line numbers and no fold column (a fold column pushes the text right).
+fn new_preview(text: String, window: &mut Window, cx: &mut Context<HistoryView>) -> Entity<EditorState> {
+    cx.new(|cx| EditorState::new(window, cx).language("sql").line_number(false).folding(false).soft_wrap(true).default_value(text))
+}
+
+const RIGHT_WIDTH: f32 = 340.0;
+const BOTTOM_HEIGHT: f32 = 240.0;
+const POPUP_SIZE: (f32, f32) = (420.0, 460.0);
 
 pub(in crate::app) struct HistoryView {
     root: WeakEntity<AppRoot>,
@@ -195,6 +271,24 @@ pub(in crate::app) struct HistoryView {
     end_date: Entity<InputState>,
     tool_select: Entity<SelectState<Vec<SharedString>>>,
     preview: Entity<EditorState>,
+    /// The statement box of the pane in its window of its own (an editor belongs to the window that
+    /// made it): made when that window first draws, gone with it.
+    window_preview: Option<Entity<EditorState>>,
+    /// The window's box shows a statement other than the selected one.
+    window_preview_stale: bool,
+    /// Where the detail pane is (the settings' choice, see `AppRoot::set_history_place`) and the
+    /// place it goes back to when its window closes.
+    place: HistoryDetailPlace,
+    before_window: HistoryDetailPlace,
+    /// The pane was closed with its button: it shows again when a row is selected.
+    hidden: bool,
+    right_width: f32,
+    bottom_height: f32,
+    popup: PopupState,
+    /// The area under the filters (list and pane), measured while drawn: what the popup stays in.
+    body_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// The width the table was last measured at (0: not yet).
+    table_width: Rc<Cell<f32>>,
     query: Query,
     /// The quick range that is on; `None` for typed dates (or none at all, when `query.since` is `None` too).
     quick: Option<Quick>,
@@ -226,14 +320,14 @@ pub(in crate::app) struct HistoryView {
 impl HistoryView {
     pub(super) fn new(root: WeakEntity<AppRoot>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let view = cx.entity().downgrade();
-        let delegate = HistoryDelegate { view, root: root.clone(), rows: Vec::new(), empty: t!("history.loading").into_owned().into(), more: false };
+        let delegate = HistoryDelegate { view, root: root.clone(), rows: Vec::new(), empty: t!("history.loading").into_owned().into(), more: false, font_size: 12.0, font_family: None, statement_width: COLUMNS[COLUMNS.len() - 1].1 };
         let table = cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true).col_movable(false).sortable(false).row_header(false));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("history.search_placeholder").into_owned()));
         let scope_search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("history.scope_search").into_owned()));
         let start_date = cx.new(|cx| InputState::new(window, cx).placeholder(t!("history.range_start").into_owned()));
         let end_date = cx.new(|cx| InputState::new(window, cx).placeholder(t!("history.range_end").into_owned()));
         let tool_select = cx.new(|cx| SelectState::new(vec![SharedString::from(t!("history.all_tools").into_owned())], Some(IndexPath::default().row(0)), window, cx));
-        let preview = cx.new(|cx| EditorState::new(window, cx).language("sql").line_number(false).soft_wrap(true));
+        let preview = new_preview(String::new(), window, cx);
         let subscriptions = vec![
             cx.subscribe(&search, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -277,6 +371,16 @@ impl HistoryView {
             end_date,
             tool_select,
             preview,
+            window_preview: None,
+            window_preview_stale: false,
+            place: HistoryDetailPlace::Right,
+            before_window: HistoryDetailPlace::Right,
+            hidden: false,
+            right_width: RIGHT_WIDTH,
+            bottom_height: BOTTOM_HEIGHT,
+            popup: PopupState { geometry: crate::cell_detail::PopupGeometry { size: POPUP_SIZE, ..Default::default() }, drag: None },
+            body_bounds: Rc::default(),
+            table_width: Rc::default(),
             query: Query::default(),
             quick: Some(Quick::AllTime),
             scope_open: false,
@@ -435,7 +539,7 @@ impl HistoryView {
 
     fn is_filtered(&self) -> bool {
         let q = &self.query;
-        !q.text.trim().is_empty() || !q.scopes.is_empty() || q.kind != KindFilter::All || q.since.is_some() || q.until.is_some() || q.tool.is_some()
+        !q.text.trim().is_empty() || !q.scopes.is_empty() || q.kind != KindFilter::All || q.failed_only || q.since.is_some() || q.until.is_some() || q.tool.is_some()
     }
 
     fn sync_tools(&mut self, tools: &[String]) {
@@ -475,9 +579,6 @@ impl HistoryView {
             return;
         }
         self.query.source = source;
-        if !KindFilter::offered(source).contains(&self.query.kind) {
-            self.query.kind = KindFilter::All;
-        }
         if source != Source::Mcp {
             self.query.tool = None;
         }
@@ -489,6 +590,11 @@ impl HistoryView {
             self.query.kind = kind;
             self.reload(cx);
         }
+    }
+
+    fn toggle_failed_only(&mut self, cx: &mut Context<Self>) {
+        self.query.failed_only = !self.query.failed_only;
+        self.reload(cx);
     }
 
     fn set_quick(&mut self, quick: Quick, cx: &mut Context<Self>) {
@@ -591,7 +697,124 @@ impl HistoryView {
         self.selected = row;
         self.notice = None;
         self.preview.update(cx, |editor, cx| editor.set_value(text, window, cx));
+        // The window's box is set by its own window (when it draws).
+        self.window_preview_stale = self.window_preview.is_some();
+        // A pane that was closed shows again with the row.
+        if std::mem::take(&mut self.hidden) {
+            self.sync_window(cx);
+        }
         cx.notify();
+    }
+
+    // ---- the detail pane's place -------------------------------------------------------------------------
+
+    /// The pane moves to `place` (the settings' choice). The place it left is where a window goes back to.
+    pub(in crate::app) fn set_place(&mut self, place: HistoryDetailPlace) {
+        if place != self.place {
+            if self.place != HistoryDetailPlace::Window {
+                self.before_window = self.place;
+            }
+            self.place = place;
+            self.popup.drag = None;
+        }
+    }
+
+    pub(in crate::app) fn place_before_window(&self) -> HistoryDetailPlace {
+        self.before_window
+    }
+
+    /// The pane is shown, and in a window of its own.
+    pub(in crate::app) fn wants_window(&self) -> bool {
+        self.place == HistoryDetailPlace::Window && !self.hidden
+    }
+
+    pub(in crate::app) fn forget_window_preview(&mut self) {
+        self.window_preview = None;
+        self.window_preview_stale = false;
+    }
+
+    /// The app opens or closes the pane's window to match (after this update).
+    fn sync_window(&self, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        cx.defer(move |cx| {
+            let _ = root.update(cx, |root, cx| root.sync_history_window(cx));
+        });
+    }
+
+    /// The list draws in the result grid's font: read from the app when it changed.
+    fn sync_grid_font(&mut self, cx: &mut Context<Self>) {
+        let Some((size, family)) = self.root.read_with(cx, |root, _| (root.grid_display.font_size, root.grid_display.font_family.clone())).ok() else {
+            return;
+        };
+        let delegate = self.table.read(cx).delegate();
+        if delegate.font_size != size || delegate.font_family != family {
+            self.table.update(cx, |table, cx| {
+                let delegate = table.delegate_mut();
+                delegate.font_size = size;
+                delegate.font_family = family;
+                cx.notify();
+            });
+        }
+    }
+
+    fn close_pane(&mut self, cx: &mut Context<Self>) {
+        self.hidden = true;
+        self.popup.drag = None;
+        self.sync_window(cx);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn place(&self) -> HistoryDetailPlace {
+        self.place
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn pane_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// The font size the list draws in.
+    #[cfg(test)]
+    pub(in crate::app) fn table_font_size(&self, cx: &gpui::App) -> f32 {
+        self.table.read(cx).delegate().font_size
+    }
+
+    /// Where the statement box draws its first character (window coordinates).
+    #[cfg(test)]
+    pub(in crate::app) fn preview_first_char(&self, cx: &gpui::App) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.preview.read(cx).range_to_bounds(&(0..1))
+    }
+
+    /// What the pane's statement box in its window shows.
+    #[cfg(test)]
+    pub(in crate::app) fn window_preview_text(&self, cx: &gpui::App) -> Option<String> {
+        self.window_preview.as_ref().map(|editor| editor.read(cx).value().to_string())
+    }
+
+    /// The rectangle the popup stays inside: the list-and-pane area (the whole window until drawn).
+    fn popup_area(&self, viewport: gpui::Size<gpui::Pixels>) -> crate::cell_detail::PopupArea {
+        match self.body_bounds.get() {
+            Some(bounds) => (f32::from(bounds.left()), f32::from(bounds.top()), f32::from(bounds.right()), f32::from(bounds.bottom())),
+            None => (0.0, 0.0, f32::from(viewport.width), f32::from(viewport.height)),
+        }
+    }
+
+    fn begin_popup_drag(&mut self, kind: PopupDragKind, mouse: gpui::Point<gpui::Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let area = self.popup_area(window.viewport_size());
+        let shown_at = self.popup.geometry.clamped(area).resolved_position(area);
+        self.popup.begin_drag(kind, (f32::from(mouse.x), f32::from(mouse.y)), area, shown_at);
+        cx.notify();
+    }
+
+    /// The `query-history` scenario picks the failed run, as a click would.
+    #[cfg(feature = "ui-scenarios")]
+    pub(in crate::app) fn select_failed_run_for_scenario(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = &self.table.read(cx).delegate().rows;
+        let at = rows.iter().position(|row| row.failed && !row.row.is_mcp()).unwrap_or(0);
+        let picked = rows.get(at).cloned();
+        self.table.update(cx, |table, cx| table.set_selected_row(at, cx));
+        self.select(picked, window, cx);
     }
 
     #[cfg(test)]
@@ -662,19 +885,38 @@ impl HistoryView {
             }
             Act::Details => self.open_details(row, window, cx),
             Act::Delete => self.ask_delete(row, window, cx),
-            Act::OpenInTab | Act::Insert | Act::Run | Act::Analyze => {
+            Act::OpenInTab | Act::Run | Act::Analyze => {
                 let root = self.root.clone();
                 // The app acts through the window: not while this view is being updated.
                 window.defer(cx, move |window, cx| {
                     let _ = root.update(cx, |root, cx| match act {
                         Act::OpenInTab => root.history_open_in_tab(&row.row, window, cx),
-                        Act::Insert => root.history_insert(&row.row, window, cx),
                         Act::Run => root.history_run(&row.row, window, cx),
                         _ => root.history_analyze(&row.row, window, cx),
                     });
                 });
             }
         }
+    }
+
+    /// A button of the pane. In the pane's window of its own, Copy, View details and Delete stay in
+    /// that window (a dialog opens over it: the window has its own dialog layer, and sending it to
+    /// the app's window would bring that in front and hide this one); the others (a tab, the
+    /// editor, a run, the assistant) are the app window's: it is brought forward and does them.
+    fn act_in(&mut self, place: HistoryDetailPlace, act: Act, row: RowView, window: &mut Window, cx: &mut Context<Self>) {
+        if place != HistoryDetailPlace::Window || matches!(act, Act::Copy | Act::Details | Act::Delete) {
+            return self.act(act, row, window, cx);
+        }
+        let view = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let Some((handle, _)) = super::super::menus::app_window(cx) else {
+                return;
+            };
+            let _ = handle.update(cx, |_, window, cx| {
+                window.activate_window();
+                let _ = view.update(cx, |view, cx| view.act(act, row, window, cx));
+            });
+        });
     }
 
     /// The keys of the list: Enter opens the row, Cmd+Enter runs it, Cmd+C copies its SQL, Delete deletes.
@@ -774,9 +1016,9 @@ impl HistoryView {
                         this.clear_asked = Some(count);
                     }
                     let body = if this.is_filtered() {
-                        t!("history.clear_filtered_body", count = count).into_owned()
+                        model::counted(count, "history.clear_filtered_body_one", "history.clear_filtered_body")
                     } else {
-                        t!("history.clear_all_body", count = count).into_owned()
+                        model::counted(count, "history.clear_all_body_one", "history.clear_all_body")
                     };
                     window.open_alert_dialog(cx, move |dialog, _, _| {
                         let (view, filter, body) = (view.clone(), filter.clone(), body.clone());
@@ -806,7 +1048,7 @@ impl HistoryView {
             let result = cx.background_executor().spawn(async move { history::delete_matching(&filter) }).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(count) => this.notice = Some(t!("history.cleared", count = count).into_owned()),
+                    Ok(count) => this.notice = Some(model::counted(count, "history.cleared_one", "history.cleared")),
                     Err(error) => this.error = Some(error.to_string()),
                 }
                 this.reload(cx);
@@ -825,17 +1067,10 @@ impl HistoryView {
             Row::Mcp(_) => None,
         };
         let mcp = matches!(row.row, Row::Mcp(_));
+        // Not wider than the window it opens in (the pane's own window is narrower than 600).
+        let width = px(600.0).min(window.viewport_size().width - px(32.0));
         window.open_dialog(cx, move |dialog, _, _| {
-            let list = fields.iter().fold(div().flex().flex_col().gap(px(4.0)), |list, (label, value)| {
-                list.child(
-                    div()
-                        .flex()
-                        .gap(px(10.0))
-                        .text_size(px(12.0))
-                        .child(div().w(px(120.0)).flex_shrink_0().text_color(theme::text_muted()).child(label.clone()))
-                        .child(div().flex_1().min_w_0().child(value.clone())),
-                )
-            });
+            let list = fields.iter().fold(div().flex().flex_col().gap(px(4.0)), |list, field| list.child(field_row(field, 120.0, 10.0, 12.0)));
             let block = |selector: &'static str, title: String, text: String| {
                 div()
                     .debug_selector(move || selector.into())
@@ -872,7 +1107,7 @@ impl HistoryView {
                 });
             let copy_text = request.clone();
             dialog
-                .w(px(600.0))
+                .w(width)
                 .title(t!("history.details").into_owned())
                 .child(body)
                 .footer(
@@ -908,37 +1143,64 @@ fn same_row(a: &Row, b: &Row) -> bool {
 }
 
 /// The label and value of every field of a row that has one.
-fn detail_fields(row: &Row, names: &Names) -> Vec<(SharedString, SharedString)> {
-    let mut fields: Vec<(SharedString, SharedString)> = Vec::new();
-    let mut add = |label: &str, value: String| {
+/// One row of a field list: the label, the value and its muted note.
+fn field_row((label, value, note): &Field, label_width: f32, gap: f32, size: f32) -> Div {
+    div()
+        .flex()
+        .gap(px(gap))
+        .text_size(px(size))
+        .child(div().w(px(label_width)).flex_shrink_0().text_color(theme::text_muted()).child(label.clone()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .gap(px(4.0))
+                .overflow_hidden()
+                .child(div().truncate().child(value.clone()))
+                .when(!note.is_empty(), |cell| cell.child(div().flex_shrink_0().text_color(theme::text_muted()).child(note.clone()))),
+        )
+}
+
+/// The label, the value and a muted note after the value (empty for most) of every field of a row
+/// that has one.
+pub(super) type Field = (SharedString, SharedString, SharedString);
+
+pub(super) fn detail_fields(row: &Row, names: &Names) -> Vec<Field> {
+    let mut fields: Vec<Field> = Vec::new();
+    let mut add_noted = |label: &str, value: String, note: String| {
         if !value.is_empty() {
-            fields.push((t!(label).into_owned().into(), value.into()));
+            fields.push((t!(label).into_owned().into(), value.into(), note.into()));
         }
     };
     let status = |failed: bool| if failed { t!("history.status_failed") } else { t!("history.status_ok") }.into_owned();
     match row {
         Row::Sql(entry) => {
-            add("history.d_kind", kind_name(row).to_owned());
-            add("history.d_connection", model::connection_name(names, &entry.conn_uuid));
-            add("history.d_database", entry.database.clone());
-            add("history.d_table", entry.collection.clone());
-            add("history.d_time", model::format_full_time(entry.timestamp));
-            add("history.d_duration", entry.duration_ms.map(|ms| model::format_duration(ms.max(0) as u64)).unwrap_or_default());
+            add_noted("history.d_kind", kind_name(row).to_owned(), String::new());
+            add_noted("history.d_connection", model::connection_name(names, &entry.conn_uuid), String::new());
+            add_noted("history.d_database", entry.database.clone(), String::new());
+            add_noted("history.d_table", entry.collection.clone(), String::new());
+            add_noted("history.d_time", model::format_full_time(entry.timestamp), String::new());
+            add_noted("history.d_duration", entry.duration_ms.map(|ms| model::format_duration(ms.max(0) as u64)).unwrap_or_default(), String::new());
             if !entry.failed() {
-                add("history.d_rows", entry.result_count.to_string());
+                add_noted("history.d_rows", entry.result_count.to_string(), String::new());
             }
-            add("history.d_status", status(entry.failed()));
+            add_noted("history.d_status", status(entry.failed()), String::new());
         }
         Row::Mcp(call) => {
-            add("history.d_tool", call.tool.clone());
-            add("history.d_kind", kind_name(row).to_owned());
-            add("history.d_connection", call.connection_id.as_deref().map(|id| model::connection_name(names, id)).unwrap_or_default());
-            add("history.d_time", model::format_full_time(call.time));
-            add("history.d_duration", model::format_duration(call.duration_ms));
-            add("history.d_status", status(!call.ok()));
-            add("history.d_outcome", call.outcome.clone());
-            add("history.d_rows", call.rows.map(|rows| rows.to_string()).unwrap_or_default());
-            add("history.d_approval", call.approval.clone().unwrap_or_default());
+            add_noted("history.d_tool", call.tool.clone(), String::new());
+            add_noted("history.d_kind", kind_name(row).to_owned(), String::new());
+            add_noted("history.d_connection", call.connection_id.as_deref().map(|id| model::connection_name(names, id)).unwrap_or_default(), String::new());
+            add_noted("history.d_time", model::format_full_time(call.time), String::new());
+            add_noted("history.d_duration", model::format_duration(call.duration_ms), String::new());
+            add_noted("history.d_status", status(!call.ok()), String::new());
+            // A known code reads as its label with the code after it, muted.
+            match model::outcome_label(&call.outcome) {
+                Some(label) => add_noted("history.d_outcome", label, format!("({})", call.outcome)),
+                None => add_noted("history.d_outcome", call.outcome.clone(), String::new()),
+            }
+            add_noted("history.d_rows", call.rows.map(|rows| rows.to_string()).unwrap_or_default(), String::new());
+            add_noted("history.d_approval", call.approval.clone().unwrap_or_default(), String::new());
         }
     }
     fields
@@ -951,7 +1213,6 @@ fn kind_name(row: &Row) -> String {
     match row.kind() {
         history::KIND_DATA_CHANGE => t!("history.k_data"),
         history::KIND_SCHEMA_CHANGE => t!("history.k_schema"),
-        history::KIND_REDIS_COMMAND => t!("history.k_redis"),
         _ => t!("history.k_query"),
     }
     .into_owned()
@@ -1005,10 +1266,10 @@ impl HistoryView {
         let databases: usize = scopes.iter().map(|scope| scope.databases.len()).sum();
         let mut parts = Vec::new();
         if whole > 0 {
-            parts.push(t!("history.scope_count_connections", count = whole).into_owned());
+            parts.push(model::counted(whole, "history.scope_count_connection_one", "history.scope_count_connections"));
         }
         if databases > 0 {
-            parts.push(t!("history.scope_count_databases", count = databases).into_owned());
+            parts.push(model::counted(databases, "history.scope_count_database_one", "history.scope_count_databases"));
         }
         parts.join(" / ")
     }
@@ -1198,11 +1459,106 @@ impl HistoryView {
             )
     }
 
-    fn render_preview(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(row) = self.selected.clone() else {
-            return div()
-                .debug_selector(|| "history-preview".into())
-                .size_full()
+    /// The pane in its window of its own (drawn by `HistorySurface`): its statement box is made here,
+    /// in the window that shows it.
+    pub(in crate::app) fn render_pane_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.window_preview.is_none() {
+            let text = self.selected.as_ref().map(|row| row.row.statement().to_owned()).unwrap_or_default();
+            self.window_preview = Some(new_preview(text, window, cx));
+            self.window_preview_stale = false;
+        } else if self.window_preview_stale {
+            self.window_preview_stale = false;
+            cx.defer_in(window, |this, window, cx| {
+                let text = this.selected.as_ref().map(|row| row.row.statement().to_owned()).unwrap_or_default();
+                if let Some(editor) = this.window_preview.clone() {
+                    editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
+                }
+            });
+        }
+        div().size_full().child(self.render_pane(HistoryDetailPlace::Window, cx)).into_any_element()
+    }
+
+    /// The position menu: the control the Value panel and the Error Log have
+    /// (`results::placement::panel_place_button`).
+    fn render_place_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let root = self.root.clone();
+        results::placement::panel_place_button(
+            "history-place",
+            "history-place",
+            &PLACES,
+            panel_place(self.place),
+            t!("history.position").into_owned(),
+            cx,
+            move |choice, app| {
+                let _ = root.update(app, |root, cx| root.set_history_place(history_place(choice), cx));
+            },
+        )
+    }
+
+    /// The pane's header: the actions of the selected entry as icon buttons (Delete last, apart), the
+    /// position menu and the close button. In the popup the empty part is its drag handle.
+    fn render_pane_header(&self, place: HistoryDetailPlace, row: Option<&RowView>, cx: &mut Context<Self>) -> Div {
+        let analyze = row.is_some_and(|row| {
+            !row.row.is_mcp() && self.root.read_with(cx, |root, _| root.history_ai_available(row.row.connection_id().unwrap_or_default())).unwrap_or(false)
+        });
+        let acts = row.map(|row| actions_for(&row.row, analyze)).unwrap_or_default();
+        let has_acts = !acts.is_empty();
+        let chrome = results::detail_view::chrome_button_variant(false, cx);
+        let toolbar = acts.into_iter().fold(div().debug_selector(|| "history-preview-actions".into()).flex().items_center().gap(px(2.0)).min_w_0(), |bar, act| {
+            let (selector, icon) = act_button(act);
+            let picked = row.cloned();
+            let bar = if act == Act::Delete {
+                bar.child(div().w(px(1.0)).h(px(16.0)).mx(px(4.0)).flex_shrink_0().bg(theme::border()))
+            } else {
+                bar
+            };
+            bar.child(
+                results::placement::panel_icon_button(selector, Icon::empty().path(icon), chrome)
+                    .debug_selector(move || selector.into())
+                    .tooltip(act_label(act))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(row) = picked.clone() {
+                            this.act_in(place, act, row, window, cx);
+                        }
+                    })),
+            )
+        });
+        results::placement::panel_header("history-preview-header", panel_place(place))
+            .child(results::placement::panel_title(t!("history.pane_title").into_owned()))
+            .child(
+                div()
+                    .debug_selector(|| "history-preview-drag".into())
+                    .flex_1()
+                    .min_w(px(8.0))
+                    .h_full()
+                    .when(place == HistoryDetailPlace::Popup, |handle| {
+                        handle.cursor_grab().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, window, cx| this.begin_popup_drag(PopupDragKind::Move, event.position, window, cx)),
+                        )
+                    }),
+            )
+            .child(toolbar)
+            .when(has_acts, |header| header.child(ui::separator()))
+            .child(div().flex_shrink_0().child(self.render_place_menu(cx)))
+            .child(
+                div().debug_selector(|| "history-preview-close".into()).flex_shrink_0().child(
+                    results::placement::panel_icon_button("history-preview-close", Icon::new(IconName::Close), chrome)
+                        .tooltip(t!("grid.close_panel").into_owned())
+                        .on_click(cx.listener(|this, _, _, cx| this.close_pane(cx))),
+                ),
+            )
+    }
+
+    /// The detail pane in `place`: its header, then the statement of the selected entry, its error
+    /// and its fields (beside each other in the bottom place, which is wide and short).
+    fn render_pane(&self, place: HistoryDetailPlace, cx: &mut Context<Self>) -> AnyElement {
+        let row = self.selected.clone();
+        let header = self.render_pane_header(place, row.as_ref(), cx);
+        let preview = if place == HistoryDetailPlace::Window { self.window_preview.clone() } else { Some(self.preview.clone()) };
+        let body = match row {
+            None => div()
+                .flex_1()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1210,47 +1566,49 @@ impl HistoryView {
                 .text_size(px(12.0))
                 .text_color(theme::text_muted())
                 .child(t!("history.select_hint").into_owned())
-                .into_any_element();
-        };
-        let names = Arc::clone(&self.context.0);
-        let analyze = !row.row.is_mcp()
-            && self.root.read_with(cx, |root, _| root.history_ai_available(row.row.connection_id().unwrap_or_default())).unwrap_or(false);
-        let fields = detail_fields(&row.row, &names);
-        let buttons = actions_for(&row.row, analyze).into_iter().fold(div().flex().flex_wrap().gap(px(6.0)), |bar, act| {
-            let (selector, icon) = match act {
-                Act::OpenInTab => ("history-act-open", "icons/square-terminal.svg"),
-                Act::Insert => ("history-act-insert", "icons/list-ordered.svg"),
-                Act::Copy => ("history-act-copy", "icons/copy.svg"),
-                Act::Run => ("history-act-run", "icons/play.svg"),
-                Act::Analyze => ("history-act-analyze", "icons/wand-sparkles.svg"),
-                Act::Details => ("history-act-details", "icons/info.svg"),
-                Act::Delete => ("history-act-delete", "icons/trash.svg"),
-            };
-            let picked = row.clone();
-            bar.child(
-                Button::new(selector)
-                    .label(act_label(act))
-                    .icon(Icon::empty().path(icon).size(px(12.0)))
-                    .compact()
-                    .small()
-                    .outline()
-                    .debug_selector(move || selector.into())
-                    .on_click(cx.listener(move |this, _, window, cx| this.act(act, picked.clone(), window, cx))),
-            )
-        });
-        let list = fields.iter().fold(div().flex().flex_col().gap(px(2.0)), |list, (label, value)| {
-            list.child(
+                .into_any_element(),
+            Some(row) => {
+                let names = Arc::clone(&self.context.0);
+                let fields = detail_fields(&row.row, &names);
+                let list = fields.iter().fold(div().flex().flex_col().gap(px(2.0)), |list, field| list.child(field_row(field, 84.0, 8.0, 11.5)));
+                let error = match &row.row {
+                    Row::Sql(entry) => entry.error.clone(),
+                    Row::Mcp(_) => None,
+                };
+                let statement = div()
+                    .debug_selector(|| "history-preview-sql".into())
+                    .flex_1()
+                    .min_h(px(80.0))
+                    .min_w_0()
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .overflow_hidden()
+                    .children(preview.map(|preview| Editor::new(&preview).readonly(true).appearance(false).bordered(false).h_full()));
+                let error = error.map(|error| {
+                    div()
+                        .debug_selector(|| "history-preview-error".into())
+                        .max_h(px(64.0))
+                        .overflow_hidden()
+                        .text_size(px(11.5))
+                        .text_color(theme::danger())
+                        .child(error)
+                });
+                let fields = div().debug_selector(|| "history-preview-fields".into()).child(list);
+                // A call with no statement (open_session, list_connections...) has no box: the fields move up.
+                let has_statement = !row.row.statement().trim().is_empty();
+                let beside = place == HistoryDetailPlace::Bottom && has_statement;
                 div()
+                    .flex_1()
+                    .min_h_0()
                     .flex()
+                    .when(!beside, |body| body.flex_col())
                     .gap(px(8.0))
-                    .text_size(px(11.5))
-                    .child(div().w(px(84.0)).flex_shrink_0().text_color(theme::text_muted()).child(label.clone()))
-                    .child(div().flex_1().min_w_0().truncate().child(value.clone())),
-            )
-        });
-        let error = match &row.row {
-            Row::Sql(entry) => entry.error.clone(),
-            Row::Mcp(_) => None,
+                    .p(px(10.0))
+                    .when(has_statement, |body| body.child(statement))
+                    .child(div().flex().flex_col().gap(px(8.0)).when(beside, |side| side.w(px(280.0)).flex_shrink_0().overflow_hidden()).children(error).child(fields))
+                    .into_any_element()
+            }
         };
         div()
             .debug_selector(|| "history-preview".into())
@@ -1258,31 +1616,41 @@ impl HistoryView {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .p(px(10.0))
-            .child(
-                div()
-                    .debug_selector(|| "history-preview-sql".into())
-                    .flex_1()
-                    .min_h(px(120.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(theme::border())
-                    .overflow_hidden()
-                    .child(Editor::new(&self.preview).readonly(true).appearance(false).bordered(false).h_full()),
-            )
-            .children(error.map(|error| {
-                div()
-                    .debug_selector(|| "history-preview-error".into())
-                    .max_h(px(64.0))
-                    .overflow_hidden()
-                    .text_size(px(11.5))
-                    .text_color(theme::danger())
-                    .child(error)
-            }))
-            .child(div().debug_selector(|| "history-preview-fields".into()).child(list))
-            .child(div().debug_selector(|| "history-preview-actions".into()).child(buttons))
+            .bg(theme::surface())
+            .map(|pane| match place {
+                HistoryDetailPlace::Right => pane.border_l_1().border_color(theme::border()),
+                HistoryDetailPlace::Bottom => pane.border_t_1().border_color(theme::border()),
+                HistoryDetailPlace::Popup | HistoryDetailPlace::Window => pane,
+            })
+            .child(header)
+            .child(body)
             .into_any_element()
+    }
+
+    /// The pane as a floating panel over the list (`results::placement::floating_popup`, the Value
+    /// panel's popup): dragged by its header, resized by its corner.
+    fn render_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let viewport = window.viewport_size();
+        let area = self.popup_area(viewport);
+        let geometry = self.popup.geometry.clamped(area);
+        let position = geometry.resolved_position(area);
+        let dragging = self.popup.drag.is_some();
+        let pane = self.render_pane(HistoryDetailPlace::Popup, cx);
+        results::placement::floating_popup(
+            results::placement::FloatingPopup { selector: "history-popup", geometry, position, viewport, dragging },
+            pane,
+            cx.listener(|this, event: &MouseDownEvent, window, cx| this.begin_popup_drag(PopupDragKind::Resize, event.position, window, cx)),
+            cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                let area = this.popup_area(window.viewport_size());
+                if this.popup.update_drag((f32::from(event.position.x), f32::from(event.position.y)), area) {
+                    cx.notify();
+                }
+            }),
+            cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
+                this.popup.end_drag();
+                cx.notify();
+            }),
+        )
     }
 }
 
@@ -1291,6 +1659,7 @@ impl Render for HistoryView {
         if let Some(tools) = self.pending_tools.take() {
             cx.defer_in(window, move |this, window, cx| this.apply_tools(tools, window, cx));
         }
+        self.sync_grid_font(cx);
         let source = self.query.source;
         let rows = self.row_count(cx);
         let more = self.pager.as_ref().is_some_and(|pager| !pager.exhausted());
@@ -1305,8 +1674,14 @@ impl Render for HistoryView {
                     .debug_selector(move || format!("history-source-{key}"))
                     .label(match option {
                         Source::All => t!("history.source_all"),
-                        Source::Sql => t!("history.source_sql"),
+                        Source::App => t!("history.source_app"),
                         Source::Mcp => t!("history.source_mcp"),
+                    }
+                    .into_owned())
+                    .tooltip(match option {
+                        Source::All => t!("history.source_all_tip"),
+                        Source::App => t!("history.source_app_tip"),
+                        Source::Mcp => t!("history.source_mcp_tip"),
                     }
                     .into_owned())
                     .selected(source == *option)
@@ -1316,32 +1691,46 @@ impl Render for HistoryView {
                     this.set_source(*option, cx);
                 }
             }));
-        let offered = KindFilter::offered(source);
         let kind_group = ButtonGroup::new("history-kind-group")
             .outline()
             .compact()
             .with_size(Size::XSmall)
-            .children(offered.iter().enumerate().map(|(at, kind)| {
+            .children(KindFilter::ALL.iter().enumerate().map(|(at, kind)| {
                 let key = kind.key();
                 Button::new(("history-kind", at))
                     .debug_selector(move || format!("history-kind-{key}"))
                     .label(match kind {
                         KindFilter::All => t!("history.kind_all"),
-                        KindFilter::Query => t!("history.kind_query"),
+                        KindFilter::Read => t!("history.kind_read"),
                         KindFilter::DataChange => t!("history.kind_data"),
                         KindFilter::SchemaChange => t!("history.kind_schema"),
-                        KindFilter::RedisCommand => t!("history.kind_redis"),
-                        KindFilter::Failed => t!("history.kind_failed"),
-                        KindFilter::Succeeded => t!("history.kind_succeeded"),
                     }
                     .into_owned())
                     .selected(self.query.kind == *kind)
             }))
-            .on_click(cx.listener(move |this, selected: &Vec<usize>, _, cx| {
-                if let Some(kind) = selected.first().and_then(|index| KindFilter::offered(this.query.source).get(*index)) {
+            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                if let Some(kind) = selected.first().and_then(|index| KindFilter::ALL.get(*index)) {
                     this.set_kind(*kind, cx);
                 }
             }));
+        // Failed only: a toggle that keeps its look and shows its state in the dot (grey: all, red: failed only).
+        let failed_only = self.query.failed_only;
+        let failed_button = Button::new("history-failed")
+            .debug_selector(|| "history-failed".into())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(div().size(px(7.0)).rounded_full().bg(if failed_only { theme::danger() } else { theme::text_faint() }))
+                    .child(t!("history.failed_only").into_owned()),
+            )
+            .outline()
+            .compact()
+            .with_size(Size::XSmall)
+            .tooltip(t!("history.failed_only_tip").into_owned())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_failed_only(cx)));
+        let caption = |text: String| div().text_size(px(11.0)).text_color(theme::text_muted()).child(text);
         let scope_button = Button::new("history-scope")
             .debug_selector(|| "history-scope".into())
             .icon(Icon::empty().path("icons/database.svg").size(px(12.0)))
@@ -1396,6 +1785,126 @@ impl Render for HistoryView {
         let message = self.error.clone().map(|error| t!("history.read_error", error = error).into_owned());
         let notice = self.notice.clone();
         let clear_note = (source == Source::Mcp).then(|| t!("history.mcp_read_only").into_owned());
+        // Measures the table; when its width changed, the Statement column is refitted to what the other
+        // columns leave (a refresh of the columns, which a drag on a column border undoes).
+        let (width_cell, table) = (self.table_width.clone(), self.table.clone());
+        let table_probe = gpui::canvas(
+            move |bounds, window, cx| {
+                let width = f32::from(bounds.size.width);
+                if (width_cell.replace(width) - width).abs() < 1.0 {
+                    return;
+                }
+                let table = table.clone();
+                window.defer(cx, move |_, cx| {
+                    table.update(cx, |table, cx| {
+                        let others: f32 = COLUMNS[..COLUMNS.len() - 1].iter().map(|(_, width)| width).sum();
+                        table.delegate_mut().statement_width = (width - TABLE_SCROLLBAR_WIDTH - others).max(STATEMENT_MIN_WIDTH);
+                        table.refresh(cx);
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let list_column = div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(div().debug_selector(|| "history-table".into()).relative().flex_1().min_h_0().child(DataTable::new(&self.table)
+                    .stripe(true)
+                    .with_size(Size::Size(px(theme::ROW_HEIGHT)))
+                    .header_row_height(px(theme::RESULT_GRID_HEADER_HEIGHT)))
+                    .child(table_probe))
+            .child(
+                div()
+                    .h(px(34.0))
+                    .flex_shrink_0()
+                    .px(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .child(div().debug_selector(|| "history-count".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(count))
+                    .when(more, |footer| {
+                        footer.child(
+                            Button::new("history-load-more")
+                                .debug_selector(|| "history-load-more".into())
+                                .label(t!("history.load_more").into_owned())
+                                .compact()
+                                .small()
+                                .outline()
+                                .disabled(self.loading)
+                                .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
+                        )
+                    })
+                    .children(notice.map(|text| div().debug_selector(|| "history-notice".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(text))),
+            );
+        let place = self.place;
+        let pane_shown = !self.hidden;
+        let popup_shown = pane_shown && place == HistoryDetailPlace::Popup;
+        // Beside or under the list, resizable like the Value panel (the size is kept while the tab lives).
+        let body = match (place, pane_shown) {
+            (HistoryDetailPlace::Right, true) => {
+                let view = cx.entity().downgrade();
+                gpui_component::resizable::h_resizable("history-split-right")
+                    .on_resize(move |state, _, app| {
+                        let Some(size) = state.read(app).sizes().get(1).copied() else {
+                            return;
+                        };
+                        let _ = view.update(app, |view, cx| {
+                            view.right_width = f32::from(size);
+                            cx.notify();
+                        });
+                    })
+                    .child(gpui_component::resizable::resizable_panel().size_range(px(320.0)..gpui::Pixels::MAX).child(list_column))
+                    .child(
+                        gpui_component::resizable::resizable_panel()
+                            .size(px(self.right_width))
+                            .size_range(px(260.0)..px(640.0))
+                            .child(self.render_pane(place, cx)),
+                    )
+                    .into_any_element()
+            }
+            (HistoryDetailPlace::Bottom, true) => {
+                let view = cx.entity().downgrade();
+                gpui_component::resizable::v_resizable("history-split-bottom")
+                    .on_resize(move |state, _, app| {
+                        let Some(size) = state.read(app).sizes().get(1).copied() else {
+                            return;
+                        };
+                        let _ = view.update(app, |view, cx| {
+                            view.bottom_height = f32::from(size);
+                            cx.notify();
+                        });
+                    })
+                    .child(gpui_component::resizable::resizable_panel().size_range(px(160.0)..gpui::Pixels::MAX).child(list_column))
+                    .child(
+                        gpui_component::resizable::resizable_panel()
+                            .size(px(self.bottom_height))
+                            .size_range(px(140.0)..px(520.0))
+                            .child(self.render_pane(place, cx)),
+                    )
+                    .into_any_element()
+            }
+            // The popup floats over the list, the window has the pane; a closed pane leaves the list alone.
+            _ => list_column.into_any_element(),
+        };
+        // Measures the list-and-pane area for the popup clamp; a refresh only when it changed.
+        let bounds_cell = self.body_bounds.clone();
+        let bounds_probe = gpui::canvas(
+            move |bounds, window, _| {
+                if bounds_cell.replace(Some(bounds)) != Some(bounds) {
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         div()
             .id("history-view")
             .debug_selector(|| "history-view".into())
@@ -1453,8 +1962,11 @@ impl Render for HistoryView {
                     .gap(px(10.0))
                     .border_b_1()
                     .border_color(theme::border())
+                    .child(caption(t!("history.filter_source").into_owned()))
                     .child(div().debug_selector(|| "history-source".into()).child(source_group))
-                    .child(div().debug_selector(|| "history-kinds".into()).child(kind_group)),
+                    .child(caption(t!("history.filter_kind").into_owned()))
+                    .child(div().debug_selector(|| "history-kinds".into()).child(kind_group))
+                    .child(div().debug_selector(|| "history-status".into()).child(failed_button)),
             )
             .child(
                 div()
@@ -1487,52 +1999,13 @@ impl Render for HistoryView {
             }))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().debug_selector(|| "history-table".into()).flex_1().min_h_0().child(DataTable::new(&self.table).stripe(true)))
-                            .child(
-                                div()
-                                    .h(px(34.0))
-                                    .flex_shrink_0()
-                                    .px(px(12.0))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .border_t_1()
-                                    .border_color(theme::border())
-                                    .child(div().debug_selector(|| "history-count".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(count))
-                                    .when(more, |footer| {
-                                        footer.child(
-                                            Button::new("history-load-more")
-                                                .debug_selector(|| "history-load-more".into())
-                                                .label(t!("history.load_more").into_owned())
-                                                .compact()
-                                                .small()
-                                                .outline()
-                                                .disabled(self.loading)
-                                                .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
-                                        )
-                                    })
-                                    .children(notice.map(|text| div().debug_selector(|| "history-notice".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(text))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w(px(340.0))
-                            .min_w(px(240.0))
-                            .flex_shrink_0()
-                            .border_l_1()
-                            .border_color(theme::border())
-                            .bg(theme::surface())
-                            .child(self.render_preview(cx)),
-                    ),
+                    .child(bounds_probe)
+                    .child(body)
+                    .when(popup_shown, |area| area.child(self.render_popup(window, cx))),
             )
     }
 }

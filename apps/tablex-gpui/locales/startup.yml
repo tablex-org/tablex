@@ -6,3 +6,6 @@ startup:
   no_display:
     en: "tablex needs a desktop session: neither WAYLAND_DISPLAY nor DISPLAY is set. Start it from your desktop, or from a terminal inside the desktop session."
     vi: "tablex cần một phiên desktop: chưa đặt WAYLAND_DISPLAY hay DISPLAY. Hãy mở tablex từ desktop, hoặc từ một terminal trong phiên desktop."
+  already_running:
+    en: "tablex is already running. Switch to its window."
+    vi: "tablex đang chạy. Hãy chuyển sang cửa sổ của nó."

@@ -35,6 +35,7 @@ pub mod apply;
 mod classify;
 pub use classify::Flavor;
 mod clickhouse;
+pub mod compare;
 pub mod draft;
 mod duckdb;
 mod mssql;
@@ -328,29 +329,37 @@ impl Change {
     /// One line for a list of changes ("Add column orders.note").
     pub fn title(&self) -> String {
         match self {
-            Self::CreateTable { table, .. } => format!("Create table {table}"),
-            Self::DropTable { table, .. } => format!("Drop table {table}"),
-            Self::RenameTable { table, to } => format!("Rename table {table} to {to}"),
-            Self::DropView { table, materialized, .. } => format!("Drop {} {table}", view_noun(*materialized)),
-            Self::RenameView { table, to, materialized } => format!("Rename {} {table} to {to}", view_noun(*materialized)),
-            Self::TruncateTable { table, .. } => format!("Truncate table {table}"),
-            Self::CreateNamespace { kind, name } => format!("Create {} {name}", kind.noun()),
-            Self::AddColumn { table, column } => format!("Add column {table}.{}", column.name),
-            Self::DropColumn { table, column } => format!("Drop column {table}.{column}"),
-            Self::RenameColumn { table, from, to } => format!("Rename column {table}.{from} to {to}"),
-            Self::AlterColumn { table, from, .. } => format!("Alter column {table}.{}", from.name),
+            Self::CreateTable { table, .. } => t!("ddl.title_create_table", table = table).into_owned(),
+            Self::DropTable { table, .. } => t!("ddl.title_drop_table", table = table).into_owned(),
+            Self::RenameTable { table, to } => t!("ddl.title_rename_table", table = table, to = to).into_owned(),
+            Self::DropView { table, materialized, .. } => t!("ddl.title_drop_view", what = view_noun(*materialized), table = table).into_owned(),
+            Self::RenameView { table, to, materialized } => {
+                t!("ddl.title_rename_view", what = view_noun(*materialized), table = table, to = to).into_owned()
+            }
+            Self::TruncateTable { table, .. } => t!("ddl.title_truncate_table", table = table).into_owned(),
+            Self::CreateNamespace { kind, name } => {
+                let kind = match kind {
+                    NamespaceKind::Schema => tstatic!("ddl.schema"),
+                    NamespaceKind::Database => tstatic!("ddl.database"),
+                };
+                t!("ddl.title_create_namespace", kind = kind, name = name).into_owned()
+            }
+            Self::AddColumn { table, column } => t!("ddl.title_add_column", table = table, column = column.name).into_owned(),
+            Self::DropColumn { table, column } => t!("ddl.title_drop_column", table = table, column = column).into_owned(),
+            Self::RenameColumn { table, from, to } => t!("ddl.title_rename_column", table = table, from = from, to = to).into_owned(),
+            Self::AlterColumn { table, from, .. } => t!("ddl.title_alter_column", table = table, column = from.name).into_owned(),
             Self::SetPrimaryKey { table, columns, .. } if columns.is_empty() => {
-                format!("Drop the primary key of {table}")
+                t!("ddl.title_drop_primary_key", table = table).into_owned()
             }
             Self::SetPrimaryKey { table, columns, .. } => {
-                format!("Set the primary key of {table} to ({})", columns.join(", "))
+                t!("ddl.title_set_primary_key", table = table, columns = columns.join(", ")).into_owned()
             }
-            Self::CreateIndex { table, index } => format!("Create index {} on {table}", index.name),
-            Self::DropIndex { table, name } => format!("Drop index {name} on {table}"),
+            Self::CreateIndex { table, index } => t!("ddl.title_create_index", name = index.name, table = table).into_owned(),
+            Self::DropIndex { table, name } => t!("ddl.title_drop_index", name = name, table = table).into_owned(),
             Self::AddForeignKey { table, foreign_key } => {
-                format!("Add foreign key {} on {table}", foreign_key.name)
+                t!("ddl.title_add_foreign_key", name = foreign_key.name, table = table).into_owned()
             }
-            Self::DropForeignKey { table, name } => format!("Drop foreign key {name} on {table}"),
+            Self::DropForeignKey { table, name } => t!("ddl.title_drop_foreign_key", name = name, table = table).into_owned(),
             Self::Account(account) => account.title(),
         }
     }
@@ -358,9 +367,9 @@ impl Change {
 
 fn view_noun(materialized: bool) -> &'static str {
     if materialized {
-        "materialized view"
+        tstatic!("ddl.materialized_view")
     } else {
-        "view"
+        tstatic!("ddl.view")
     }
 }
 
@@ -974,12 +983,12 @@ pub fn warnings(dialect: &dyn DdlDialect, changes: &[Change]) -> Vec<Warning> {
     for (index, change) in changes.iter().enumerate() {
         match change {
             Change::DropTable { table, cascade } => {
-                warn(index, Severity::Destructive, format!("Drops table {table} and every row in it."));
+                warn(index, Severity::Destructive, t!("ddl.warn_drop_table", table = table).into_owned());
                 if *cascade {
                     warn(
                         index,
                         Severity::Destructive,
-                        format!("CASCADE also drops everything that depends on {table}: views, foreign keys of other tables and the like."),
+                        t!("ddl.warn_cascade_table", table = table).into_owned(),
                     );
                 }
             }
@@ -988,50 +997,48 @@ pub fn warnings(dialect: &dyn DdlDialect, changes: &[Change]) -> Vec<Warning> {
                 warn(
                     index,
                     Severity::Destructive,
-                    format!(
-                        "Drops the {what} {table}{}; queries, views and code that use it break.",
-                        if *materialized { " and the rows it stores" } else { "" }
-                    ),
+                    if *materialized {
+                        t!("ddl.warn_drop_materialized_view", what = what, table = table).into_owned()
+                    } else {
+                        t!("ddl.warn_drop_view", what = what, table = table).into_owned()
+                    },
                 );
                 if *cascade {
-                    warn(index, Severity::Destructive, format!("CASCADE also drops everything that depends on {table}."));
+                    warn(index, Severity::Destructive, t!("ddl.warn_cascade_view", table = table).into_owned());
                 }
             }
             Change::RenameView { table, to, materialized } => {
                 warn(
                     index,
                     Severity::Caution,
-                    format!("Queries, views and code that use the name {table} break; the {} is called {to} afterwards.", view_noun(*materialized)),
+                    t!("ddl.warn_rename_view", table = table, what = view_noun(*materialized), to = to).into_owned(),
                 );
             }
             Change::TruncateTable { table, restart_identity, cascade } => {
-                warn(index, Severity::Destructive, format!("Deletes every row of {table}; this cannot be undone."));
+                warn(index, Severity::Destructive, t!("ddl.warn_truncate", table = table).into_owned());
                 let caps = dialect.object_capabilities();
                 if !caps.truncate_statement {
                     warn(
                         index,
                         Severity::Caution,
-                        format!(
-                            "{} has no TRUNCATE: the rows are deleted with DELETE FROM. That is slower on a big table, fires the DELETE triggers of {table}, and deletes the child rows of ON DELETE CASCADE foreign keys when foreign keys are enforced.",
-                            dialect.label()
-                        ),
+                        t!("ddl.warn_no_truncate", label = dialect.label(), table = table).into_owned(),
                     );
                 } else if !dialect.transactional() {
-                    warn(index, Severity::Caution, format!("{} cannot roll TRUNCATE back.", dialect.label()));
+                    warn(index, Severity::Caution, t!("ddl.warn_truncate_no_rollback", label = dialect.label()).into_owned());
                 }
                 if *restart_identity {
-                    warn(index, Severity::Caution, format!("RESTART IDENTITY resets the sequences owned by the columns of {table}."));
+                    warn(index, Severity::Caution, t!("ddl.warn_restart_identity", table = table).into_owned());
                 }
                 if *cascade {
                     warn(
                         index,
                         Severity::Destructive,
-                        format!("CASCADE also deletes every row of the tables that have a foreign key to {table}, and of the tables that reference those."),
+                        t!("ddl.warn_cascade_truncate", table = table).into_owned(),
                     );
                 }
             }
             Change::DropColumn { table, column } => {
-                warn(index, Severity::Destructive, format!("Drops column {column} of {table}; the data in it is lost."));
+                warn(index, Severity::Destructive, t!("ddl.warn_drop_column", column = column, table = table).into_owned());
             }
             Change::AlterColumn { table, from, to } => {
                 if from.data_type.trim() != to.data_type.trim() {
@@ -1039,18 +1046,14 @@ pub fn warnings(dialect: &dyn DdlDialect, changes: &[Change]) -> Vec<Warning> {
                         warn(
                             index,
                             Severity::Caution,
-                            format!("Converts the values of {table}.{} from {} to {}.", from.name, from.data_type.trim(), to.data_type.trim()),
+                            t!("ddl.warn_convert", table = table, column = from.name, from = from.data_type.trim(), to = to.data_type.trim()).into_owned(),
                         );
                     } else {
                         warn(
                             index,
                             Severity::Destructive,
-                            format!(
-                                "Changes {table}.{} from {} to {}, which is not a pure widening: values may be truncated, rounded, converted or rejected.",
-                                from.name,
-                                from.data_type.trim(),
-                                to.data_type.trim()
-                            ),
+                            t!("ddl.warn_narrowing", table = table, column = from.name, from = from.data_type.trim(), to = to.data_type.trim())
+                                .into_owned(),
                         );
                     }
                 }
@@ -1059,30 +1062,30 @@ pub fn warnings(dialect: &dyn DdlDialect, changes: &[Change]) -> Vec<Warning> {
                         warn(
                             index,
                             Severity::Destructive,
-                            format!("{} turns the NULL values of {table}.{} into a default value instead of failing.", dialect.label(), from.name),
+                            t!("ddl.warn_null_rewrites", label = dialect.label(), table = table, column = from.name).into_owned(),
                         );
                     } else {
-                        warn(index, Severity::Caution, format!("Fails if {table}.{} holds NULL values.", from.name));
+                        warn(index, Severity::Caution, t!("ddl.warn_null_fails", table = table, column = from.name).into_owned());
                     }
                 }
             }
             Change::AddColumn { table, column } if !column.nullable && column.default.as_deref().is_none_or(|d| d.trim().is_empty()) => {
-                warn(index, Severity::Caution, format!("{table}.{} is NOT NULL without a default: this fails when {table} has rows.", column.name));
+                warn(index, Severity::Caution, t!("ddl.warn_not_null_no_default", table = table, column = column.name).into_owned());
             }
             Change::RenameTable { table, to } => {
-                warn(index, Severity::Caution, format!("Queries, views and code that use the name {table} break; the new name is {to}."));
+                warn(index, Severity::Caution, t!("ddl.warn_rename_table", table = table, to = to).into_owned());
             }
             Change::RenameColumn { table, from, to } => {
-                warn(index, Severity::Caution, format!("Queries and code that use {table}.{from} break; the new name is {to}."));
+                warn(index, Severity::Caution, t!("ddl.warn_rename_column", table = table, from = from, to = to).into_owned());
             }
             Change::SetPrimaryKey { table, .. } => {
-                warn(index, Severity::Caution, format!("Replaces the primary key of {table}; rows that repeat the new key make it fail."));
+                warn(index, Severity::Caution, t!("ddl.warn_set_primary_key", table = table).into_owned());
             }
             Change::DropIndex { table, name } => {
-                warn(index, Severity::Caution, format!("Drops index {name} of {table}; queries that relied on it get slower."));
+                warn(index, Severity::Caution, t!("ddl.warn_drop_index", name = name, table = table).into_owned());
             }
             Change::DropForeignKey { table, name } => {
-                warn(index, Severity::Caution, format!("Drops foreign key {name} of {table}; the database stops checking it."));
+                warn(index, Severity::Caution, t!("ddl.warn_drop_foreign_key", name = name, table = table).into_owned());
             }
             Change::Account(account) => {
                 for (severity, message) in account.warnings(dialect.account_engine().is_some_and(AccountEngine::is_mysql)) {

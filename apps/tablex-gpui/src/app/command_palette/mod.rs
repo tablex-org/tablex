@@ -22,6 +22,7 @@ mod index;
 mod matcher;
 
 pub(super) use commands::StaticAction;
+pub(in crate::app) use goto::CompareFrom;
 use super::tab_bar::TabIcon;
 use super::*;
 use crate::connections::ConnectionKind;
@@ -145,7 +146,7 @@ impl AppRoot {
                             })
                             .child(
                             List::new(&list)
-                                .search_placeholder("Search tabs, tables, connections, actions…"),
+                                .search_placeholder(t!("command_palette.search_placeholder")),
                         ),
                     )
                 })

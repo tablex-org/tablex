@@ -54,8 +54,8 @@ impl DiagramView {
     /// What the toolbar button and its overflow entry say: `Changes (N)`.
     pub(in crate::app) fn changes_label(&self) -> String {
         match self.pending_count() {
-            0 => "Changes".to_string(),
-            pending => format!("Changes ({pending})"),
+            0 => t!("changes.title").into_owned(),
+            pending => t!("changes.title_count", count = pending).into_owned(),
         }
     }
 
@@ -71,9 +71,9 @@ impl DiagramView {
             .selected(pending > 0)
             .flex_shrink_0()
             .tooltip(if pending > 0 {
-                "Review and apply the pending structure changes"
+                tstatic!("diagram.review_tip")
             } else {
-                "No pending structure changes: edit a table in the Inspector, or right click > New table"
+                tstatic!("diagram.no_pending_tip")
             })
             .debug_selector(|| "diagram-changes".into())
             .on_click(cx.listener(|this, _, window, cx| this.open_changes(window, cx)))
@@ -132,21 +132,19 @@ impl DiagramView {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let view = view.clone();
             dialog
-                .title(format!("Drop table {label}?"))
+                .title(t!("diagram.drop_title", label = label).into_owned())
                 .child(
                     div()
                         .debug_selector(|| "drop-table-confirm".into())
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
-                        .child(format!(
-                            "Drop table {label} is added to the pending changes. The table and every row in it are removed from the database when you apply them."
-                        ))
+                        .child(t!("diagram.drop_body", label = label).into_owned())
                         .child(div().text_color(theme::text_muted()).child(
-                            "To only hide the table from this diagram, use Remove from diagram instead.",
+                            t!("diagram.drop_hint"),
                         )),
                 )
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Drop table"))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("diagram.drop_ok")))
                 .confirm()
                 .on_ok(move |_, _, cx| {
                     view.update(cx, |this, cx| this.drop_table(index, cx));

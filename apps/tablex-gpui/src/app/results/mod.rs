@@ -242,6 +242,8 @@ pub(super) struct TabView {
     pub(super) surface: Option<gpui::Entity<surface::TabResults>>,
     /// Last measured width of the docked cell-detail panel (0 = not measured).
     pub(super) cell_detail_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Last measured width of the Mongo toolbar's Filter / Sort lane (0 = not measured).
+    pub(super) mongo_lane_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// Last measured bounds of the results area (rails + grid), used to keep
     /// the floating cell-detail popup inside it.
     pub(super) results_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -276,6 +278,7 @@ impl Default for TabView {
             script_stats: None,
             surface: None,
             cell_detail_width: Default::default(),
+            mongo_lane_width: Default::default(),
             results_bounds: Default::default(),
         }
     }
@@ -385,7 +388,7 @@ impl TabView {
         let frozen = self.grid_ui.frozen;
         let scroll_left = -f32::from(self.grid_horizontal_scroll.offset().x);
         let sticky_width = layout.gutter_width + layout.leading_width(frozen);
-        let column = if frozen > 0 && x >= scroll_left && x < scroll_left + sticky_width {
+        let column = if x >= scroll_left && x < scroll_left + sticky_width {
             layout.column_at(x - scroll_left)?
         } else {
             layout.column_at(x)?
@@ -423,11 +426,7 @@ impl TabView {
         let viewport_width = layout.content_width() - f32::from(max_offset.x);
         // The sticky block covers the left of the viewport: a column is hidden
         // under it until it is right of the block.
-        let frozen_width = if self.grid_ui.frozen > 0 {
-            layout.gutter_width + layout.leading_width(self.grid_ui.frozen)
-        } else {
-            0.0
-        };
+        let frozen_width = layout.gutter_width + layout.leading_width(self.grid_ui.frozen);
         let visible_left = -f32::from(offset.x);
         let cell_left = layout.gutter_width + layout.offset(column);
         let cell_right = cell_left + layout.widths[column];

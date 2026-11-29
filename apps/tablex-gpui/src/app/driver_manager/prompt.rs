@@ -445,9 +445,21 @@ impl AppRoot {
                 } else {
                     t!("driver_prompt.step_downloading").into_owned()
                 },
-                t!("driver_prompt.step_verifying").into_owned(),
-                t!("driver_prompt.step_loading").into_owned(),
-                t!("driver_prompt.step_connecting").into_owned(),
+                if matches!(steps[1], StepMark::Done) {
+                    t!("driver_prompt.step_verified").into_owned()
+                } else {
+                    t!("driver_prompt.step_verifying").into_owned()
+                },
+                if matches!(steps[2], StepMark::Done) {
+                    t!("driver_prompt.step_loaded").into_owned()
+                } else {
+                    t!("driver_prompt.step_loading").into_owned()
+                },
+                if matches!(steps[3], StepMark::Done) {
+                    t!("driver_prompt.step_connected").into_owned()
+                } else {
+                    t!("driver_prompt.step_connecting").into_owned()
+                },
             ],
             step_count: if connects { 4 } else { 3 },
             fraction: job.map_or(0.0, InstallState::fraction),

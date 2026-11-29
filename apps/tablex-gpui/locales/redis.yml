@@ -1,0 +1,383 @@
+_version: 2
+redis:
+  refresh:
+    en: "Refresh"
+    vi: "Làm mới"
+  server_info:
+    en: "Server Info"
+    vi: "Thông tin máy chủ"
+  new_query:
+    en: "New Query"
+    vi: "Truy vấn mới"
+  clear_filter:
+    en: "Clear Filter"
+    vi: "Xoá bộ lọc"
+  filter_keys:
+    en: "Filter Keys..."
+    vi: "Lọc key..."
+  new_key:
+    en: "New Key..."
+    vi: "Key mới..."
+  show_only_this_namespace:
+    en: "Show Only This Namespace"
+    vi: "Chỉ hiện namespace này"
+  copy_prefix:
+    en: "Copy Prefix"
+    vi: "Sao chép tiền tố"
+  delete:
+    en: "Delete..."
+    vi: "Xoá..."
+  set_expiry:
+    en: "Set Expiry..."
+    vi: "Đặt thời hạn..."
+  rename:
+    en: "Rename..."
+    vi: "Đổi tên..."
+  copy_key_name:
+    en: "Copy Key Name"
+    vi: "Sao chép tên key"
+  open:
+    en: "Open"
+    vi: "Mở"
+  enter_at_least_one_field_value_line:
+    en: "Enter at least one field=value line"
+    vi: "Hãy nhập ít nhất một dòng field=giá trị"
+  is_not_field_value:
+    en: "`%{line}` is not field=value"
+    vi: "`%{line}` không phải field=giá trị"
+  a_sorted_set_needs_a_member_and_a:
+    en: "A sorted set needs a member and a numeric score"
+    vi: "Một sorted set cần một member và một điểm số"
+  a_sorted_set_needs_a_numeric_score:
+    en: "A sorted set needs a numeric score"
+    vi: "Một sorted set cần một điểm số"
+  a_set_needs_a_first_member:
+    en: "A set needs a first member"
+    vi: "Một set cần member đầu tiên"
+  a_hash_needs_a_field_name:
+    en: "A hash needs a field name"
+    vi: "Một hash cần tên field"
+  enter_a_key_name:
+    en: "Enter a key name"
+    vi: "Hãy nhập tên key"
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  apply:
+    en: "Apply"
+    vi: "Áp dụng"
+  the_server_matches_the_pattern_while:
+    en: "The server matches the pattern while scanning; the type is checked by the server too."
+    vi: "Máy chủ khớp mẫu khi quét; loại cũng được máy chủ kiểm tra."
+  filter_keys_2:
+    en: "Filter keys"
+    vi: "Lọc key"
+  e_g_user_empty_all_keys:
+    en: "e.g. user:*  (empty = all keys)"
+    vi: "ví dụ user:*  (trống = mọi key)"
+  pattern_glob:
+    en: "Pattern (glob)"
+    vi: "Mẫu (glob)"
+  flat_list:
+    en: "Flat list"
+    vi: "Danh sách phẳng"
+  group_by:
+    en: "Group by ':'"
+    vi: "Nhóm theo ':'"
+  show_keys:
+    en: "Show keys"
+    vi: "Hiện key"
+  type:
+    en: "Type"
+    vi: "Loại"
+  expiry_optional:
+    en: "Expiry (optional)"
+    vi: "Thời hạn (tuỳ chọn)"
+  value:
+    en: "Value"
+    vi: "Giá trị"
+  hash_set_and_sorted_set:
+    en: "hash, set and sorted set"
+    vi: "hash, set và sorted set"
+  name_field_member:
+    en: "Name (field / member)"
+    vi: "Tên (field / member)"
+  key_name_e_g_user_42:
+    en: "key name, e.g. user:42"
+    vi: "tên key, ví dụ user:42"
+  key:
+    en: "Key"
+    vi: "Key"
+  create:
+    en: "Create"
+    vi: "Tạo"
+  string_value_hash_name_field_list:
+    en: "string: Value. hash: Name = field. list: Value = first item. set: Name = member. sorted set: Name = member, Value = score. stream: Value = field=value lines."
+    vi: "string: Giá trị. hash: Tên = field. list: Giá trị = mục đầu. set: Tên = member. sorted set: Tên = member, Giá trị = điểm. stream: Giá trị = các dòng field=giá trị."
+  new_key_2:
+    en: "New key"
+    vi: "Key mới"
+  creating_a_key_is:
+    en: "Creating a key is"
+    vi: "Việc tạo key bị"
+  remove:
+    en: "Remove"
+    vi: "Gỡ"
+  this_removes_from_the_key:
+    en: "This removes %{what} from the key."
+    vi: "Thao tác này gỡ %{what} khỏi key."
+  remove_2:
+    en: "Remove %{p1}?"
+    vi: "Gỡ %{p1}?"
+  entry:
+    en: "entry %{id}"
+    vi: "entry %{id}"
+  member:
+    en: "member `%{p1}`"
+    vi: "member `%{p1}`"
+  the_first_item_equal_to:
+    en: "the first item equal to `%{p1}`"
+    vi: "mục đầu tiên bằng `%{p1}`"
+  field:
+    en: "field `%{p1}`"
+    vi: "field `%{p1}`"
+  select_a_row_to_remove:
+    en: "Select a row to remove"
+    vi: "Hãy chọn một dòng để gỡ"
+  deleting_is:
+    en: "Deleting is"
+    vi: "Việc xoá bị"
+  a_is_replaced_by_removing_it_and:
+    en: "A %{p1} %{p2} is replaced by removing it and adding another"
+    vi: "%{p1} %{p2} được thay bằng cách xoá nó và thêm cái khác"
+  score:
+    en: "Score"
+    vi: "Điểm"
+  save:
+    en: "Save"
+    vi: "Lưu"
+  member_2:
+    en: "Member: %{shown}"
+    vi: "Member: %{shown}"
+  edit_score:
+    en: "Edit score"
+    vi: "Sửa điểm"
+  the_score_must_be_a_number:
+    en: "The score must be a number"
+    vi: "Điểm phải là một số"
+  index:
+    en: "Index: %{index}"
+    vi: "Chỉ số: %{index}"
+  edit_item:
+    en: "Edit item"
+    vi: "Sửa mục"
+  field_2:
+    en: "Field: %{p1}"
+    vi: "Field: %{p1}"
+  edit_field:
+    en: "Edit field"
+    vi: "Sửa field"
+  this_value_is_not_valid_utf_8_it:
+    en: "This value is not valid UTF-8: it cannot be edited as text"
+    vi: "Giá trị này không phải UTF-8 hợp lệ: không sửa được dưới dạng văn bản"
+  select_a_row_to_edit:
+    en: "Select a row to edit"
+    vi: "Hãy chọn một dòng để sửa"
+  editing_is:
+    en: "Editing is"
+    vi: "Việc sửa bị"
+  add:
+    en: "Add"
+    vi: "Thêm"
+  enter_a_member_and_a_numeric_score:
+    en: "Enter a member and a numeric score"
+    vi: "Hãy nhập một member và một điểm số"
+  enter_a_member:
+    en: "Enter a member"
+    vi: "Hãy nhập một member"
+  enter_the_field_name:
+    en: "Enter the field name"
+    vi: "Hãy nhập tên field"
+  one_field_value_per_line:
+    en: "one field=value per line"
+    vi: "mỗi dòng một field=giá trị"
+  fields:
+    en: "Fields"
+    vi: "Các field"
+  generate:
+    en: "* = generate"
+    vi: "* = tự sinh"
+  entry_id:
+    en: "Entry ID"
+    vi: "Mã entry"
+  add_entry:
+    en: "Add entry"
+    vi: "Thêm entry"
+  member_3:
+    en: "Member"
+    vi: "Member"
+  add_member:
+    en: "Add member"
+    vi: "Thêm member"
+  head_lpush:
+    en: "Head (LPUSH)"
+    vi: "Đầu (LPUSH)"
+  tail_rpush:
+    en: "Tail (RPUSH)"
+    vi: "Cuối (RPUSH)"
+  position:
+    en: "Position"
+    vi: "Vị trí"
+  push_item:
+    en: "Push item"
+    vi: "Đẩy mục"
+  field_name:
+    en: "field name"
+    vi: "tên field"
+  field_3:
+    en: "Field"
+    vi: "Field"
+  add_field:
+    en: "Add field"
+    vi: "Thêm field"
+  a_string_has_a_single_value_edit_it:
+    en: "A string has a single value: edit it in the editor"
+    vi: "Một string chỉ có một giá trị: hãy sửa nó trong trình soạn thảo"
+  delete_2:
+    en: "Delete"
+    vi: "Xoá"
+  delete_key:
+    en: "Delete key?"
+    vi: "Xoá key?"
+  the_key_was_already_gone:
+    en: "The key was already gone"
+    vi: "Key đã biến mất từ trước"
+  in_db_will_be_deleted_this_cannot_be:
+    en: "`%{display}` in db%{db} will be deleted. This cannot be undone."
+    vi: "`%{display}` trong db%{db} sẽ bị xoá. Không thể hoàn tác."
+  key_name:
+    en: "key name"
+    vi: "tên key"
+  new_name:
+    en: "New name"
+    vi: "Tên mới"
+  rename_2:
+    en: "Rename"
+    vi: "Đổi tên"
+  an_existing_key_with_the_new_name_is:
+    en: "An existing key with the new name is left alone."
+    vi: "Key hiện có mang tên mới sẽ không bị đụng đến."
+  rename_key:
+    en: "Rename key"
+    vi: "Đổi tên key"
+  a_key_named_already_exists:
+    en: "A key named `%{new_key}` already exists"
+    vi: "Đã có key tên `%{new_key}`"
+  enter_the_new_key_name:
+    en: "Enter the new key name"
+    vi: "Hãy nhập tên key mới"
+  e_g_300_or_1h_empty_no_expiry:
+    en: "e.g. 300 or 1h; empty = no expiry"
+    vi: "ví dụ 300 hoặc 1h; trống = không hết hạn"
+  time_to_live:
+    en: "Time to live"
+    vi: "Thời gian sống"
+  set:
+    en: "Set"
+    vi: "Đặt"
+  seconds_or_5m_2h_1d_empty_removes_the:
+    en: "Seconds, or 5m, 2h, 1d. Empty removes the expiry."
+    vi: "Số giây, hoặc 5m, 2h, 1d. Để trống để gỡ thời hạn."
+  expiry:
+    en: "Expiry"
+    vi: "Thời hạn"
+  the_key_no_longer_exists:
+    en: "The key no longer exists"
+    vi: "Key không còn tồn tại"
+  the_redis_connection_is_not_open:
+    en: "The Redis connection is not open"
+    vi: "Kết nối Redis chưa mở"
+  will_run_on:
+    en: "%{what} will run on %{subject}."
+    vi: "%{what} sẽ chạy trên %{subject}."
+  apply_this_change:
+    en: "Apply this change?"
+    vi: "Áp dụng thay đổi này?"
+  could_not_ask_for_confirmation_no:
+    en: "Could not ask for confirmation: no window to ask in"
+    vi: "Không xin được xác nhận: không có cửa sổ để hỏi"
+  the_installed_redis_driver_cannot:
+    en: "The installed Redis driver cannot %{p1} (update it in the Driver Manager)"
+    vi: "Driver Redis đã cài không thể %{p1} (hãy cập nhật nó trong Quản lý driver)"
+  hex:
+    en: "Hex"
+    vi: "Hex"
+  text:
+    en: "Text"
+    vi: "Văn bản"
+  not_valid_utf_8_shown_as_hex_editing:
+    en: "Not valid UTF-8: shown as hex, editing is disabled"
+    vi: "Không phải UTF-8 hợp lệ: hiển thị dưới dạng hex, việc sửa bị tắt"
+  showing_the_first_part_of_a_long:
+    en: "Showing the first part of a long value: editing is disabled"
+    vi: "Đang hiển thị phần đầu của một giá trị dài: việc sửa bị tắt"
+  revert:
+    en: "Revert"
+    vi: "Hoàn lại"
+  set_or_remove_the_expiry:
+    en: "Set or remove the expiry"
+    vi: "Đặt hoặc gỡ thời hạn"
+  items:
+    en: "%{length} items"
+    vi: "%{length} mục"
+  bytes:
+    en: "%{length} byte%{s}"
+    vi: "%{length} byte%{s}"
+  ttl:
+    en: "TTL %{p1}"
+    vi: "TTL %{p1}"
+  no_expiry:
+    en: "No expiry"
+    vi: "Không hết hạn"
+  this_key_no_longer_exists:
+    en: "This key no longer exists"
+    vi: "Key này không còn tồn tại"
+  the_server_returned_no_key:
+    en: "The server returned no key information"
+    vi: "Máy chủ không trả về thông tin của key"
+  on:
+    en: "%{p1} on `%{p2}`"
+    vi: "%{p1} trên `%{p2}`"
+  el_value:
+    en: "value"
+    vi: "giá trị"
+  el_field:
+    en: "field"
+    vi: "trường"
+  el_item:
+    en: "item"
+    vi: "phần tử"
+  el_member:
+    en: "member"
+    vi: "thành viên"
+  el_entry:
+    en: "entry"
+    vi: "mục"
+  count_value:
+    en: "%{count} value%{s}"
+    vi: "%{count} giá trị%{s}"
+  count_field:
+    en: "%{count} field%{s}"
+    vi: "%{count} trường%{s}"
+  count_item:
+    en: "%{count} item%{s}"
+    vi: "%{count} phần tử%{s}"
+  count_member:
+    en: "%{count} member%{s}"
+    vi: "%{count} thành viên%{s}"
+  count_entry:
+    en: "%{count} %{s}"
+    vi: "%{count} mục%{s}"
+  requires_confirmation:
+    en: "Redis command requires confirmation"
+    vi: "Lệnh Redis cần được xác nhận"

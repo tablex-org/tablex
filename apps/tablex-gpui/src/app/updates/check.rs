@@ -259,7 +259,7 @@ fn get(address: &str, max_bytes: u64) -> Result<String, String> {
         .send()
         .map_err(describe)?;
     if !response.status().is_success() {
-        return Err(format!("GitHub answered {}", response.status()));
+        return Err(t!("updates.github_answered", p1 = response.status()).into_owned());
     }
     let mut body = String::new();
     response

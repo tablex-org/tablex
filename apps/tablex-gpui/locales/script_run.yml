@@ -1,0 +1,47 @@
+_version: 2
+script_run:
+  time:
+    en: "Time"
+    vi: "Thời gian"
+  rows:
+    en: "Rows"
+    vi: "Dòng"
+  status:
+    en: "Status"
+    vi: "Trạng thái"
+  statement:
+    en: "Statement"
+    vi: "Câu lệnh"
+  running_statement_of:
+    en: "Running statement %{p1} of %{p2}…"
+    vi: "Đang chạy câu lệnh %{p1} trên %{p2}…"
+  and_more:
+    en: "and %{more} more"
+    vi: "và %{more} câu nữa"
+  the_script_has_statements_of_them:
+    en: "The script has %{total} statements; %{p1} of them need your confirmation:"
+    vi: "Script có %{total} câu lệnh; %{p1} trong số đó cần bạn xác nhận:"
+  could_not_ask_for_confirmation_no:
+    en: "Could not ask for confirmation: no window to ask in"
+    vi: "Không xin được xác nhận: không có cửa sổ để hỏi"
+  result:
+    en: "Result %{p1}"
+    vi: "Kết quả %{p1}"
+  min_s:
+    en: "%{p1} min %{p2} s"
+    vi: "%{p1} phút %{p2} giây"
+  skipped:
+    en: " · %{skipped} skipped"
+    vi: "· %{skipped} bỏ qua"
+  failed:
+    en: " · %{failed} failed"
+    vi: "· %{failed} lỗi"
+  statements:
+    en: "%{p1} statements"
+    vi: "%{p1} câu lệnh"
+  affected:
+    en: "%{affected} affected"
+    vi: "%{affected} bị ảnh hưởng"
+  rows_not_kept:
+    en: "%{rows} (rows not kept)"
+    vi: "%{rows} (dòng không được giữ)"

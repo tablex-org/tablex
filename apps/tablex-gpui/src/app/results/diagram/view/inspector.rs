@@ -98,10 +98,10 @@ impl DiagramView {
         let selected_column = self.editor.column.filter(|&c| c < entity.columns.len());
         let mut panel = div().flex().flex_col();
         panel = panel.child(self.inspector_header(index, entity, state, cx));
-        panel = panel.child(section("COLUMNS").child(
+        panel = panel.child(section(tstatic!("diagram.sec_columns")).child(
             div().flex_1(),
         ).child(
-            small_button("inspector-add-column", "+ Add column", "inspector-add-column")
+            small_button("inspector-add-column", tstatic!("diagram.add_column"), "inspector-add-column")
                 .disabled(state == TableState::Dropped)
                 .on_click(cx.listener(move |this, _, window, cx| this.add_column(index, window, cx))),
         ));
@@ -127,15 +127,15 @@ impl DiagramView {
     fn inspector_header(&self, index: usize, entity: &DiagramEntity, state: TableState, cx: &mut Context<Self>) -> Div {
         let inputs = self.editor.inputs.as_ref();
         let summary = match &entity.state {
-            EntityState::Ready => format!("{} columns, {} indexes", entity.columns.len(), entity.indexes.len()),
-            EntityState::Loading => "Loading...".to_string(),
-            EntityState::Failed(error) => format!("Could not load: {error}"),
+            EntityState::Ready => t!("diagram.summary", columns = entity.columns.len(), indexes = entity.indexes.len()).into_owned(),
+            EntityState::Loading => t!("diagram.loading_short").into_owned(),
+            EntityState::Failed(error) => t!("diagram.could_not_load", error = error).into_owned(),
         };
         let badge = match state {
             TableState::Clean => None,
-            TableState::Changed => Some(("Edited: not applied yet", theme::warning())),
-            TableState::New => Some(("New table: not created yet", theme::success())),
-            TableState::Dropped => Some(("Will be dropped when the changes are applied", theme::danger())),
+            TableState::Changed => Some((tstatic!("diagram.badge_changed"), theme::warning())),
+            TableState::New => Some((tstatic!("diagram.badge_new"), theme::success())),
+            TableState::Dropped => Some((tstatic!("diagram.badge_dropped"), theme::danger())),
         };
         let scope = self.edit.as_ref().map(|e| e.scope.clone());
         let can_remove = !entity.focus;
@@ -184,17 +184,17 @@ impl DiagramView {
                     .flex_wrap()
                     .gap(px(4.0))
                     .child(if state == TableState::Dropped {
-                        small_button("inspector-restore-table", "Restore table", "inspector-restore-table")
+                        small_button("inspector-restore-table", tstatic!("diagram.restore_table"), "inspector-restore-table")
                             .on_click(cx.listener(move |this, _, _, cx| this.restore_table(index, cx)))
                     } else {
-                        small_button("inspector-drop-table", "Drop table...", "inspector-drop-table")
-                            .tooltip("Adds DROP TABLE to the pending changes (asks first)")
+                        small_button("inspector-drop-table", tstatic!("diagram.drop_table"), "inspector-drop-table")
+                            .tooltip(t!("diagram.drop_table_tip"))
                             .on_click(cx.listener(move |this, _, window, cx| this.request_drop_table(index, window, cx)))
                     })
                     .child(
-                        small_button("inspector-remove-table", "Remove from diagram", "inspector-remove-table")
+                        small_button("inspector-remove-table", tstatic!("diagram.remove_table"), "inspector-remove-table")
                             .disabled(!can_remove)
-                            .tooltip("Hides the table from this diagram; the database is not touched")
+                            .tooltip(t!("diagram.remove_table_tip"))
                             .on_click(cx.listener(move |this, _, _, cx| this.remove_from_diagram(&[EntityId(index)], cx))),
                     ),
             )
@@ -296,7 +296,7 @@ impl DiagramView {
             .compact()
             .ghost()
             .disabled(dropped || !alterable)
-            .tooltip("Common types")
+            .tooltip(t!("diagram.common_types"))
             .debug_selector(|| "inspector-type-menu".into())
             .dropdown_menu(move |menu, _, _| {
                 types.iter().enumerate().fold(menu, |menu, (position, &data_type)| {
@@ -325,11 +325,11 @@ impl DiagramView {
             .border_b_1()
             .border_color(theme::divider())
             .child(div().debug_selector(|| "inspector-field-name".into()).child(field(
-                "Name",
+                tstatic!("diagram.f_name"),
                 Input::new(&inputs.name).with_size(Size::Small).disabled(dropped),
             )))
             .child(div().debug_selector(|| "inspector-field-type".into()).child(field(
-                "Type",
+                tstatic!("diagram.f_type"),
                 div()
                     .flex()
                     .items_center()
@@ -338,18 +338,15 @@ impl DiagramView {
                     .child(type_menu),
             )))
             .child(div().debug_selector(|| "inspector-field-default".into()).child(field(
-                "Default",
+                tstatic!("diagram.f_default"),
                 Input::new(&inputs.default).with_size(Size::Small).disabled(dropped || !alterable),
             )))
             .child(div().debug_selector(|| "inspector-field-comment".into()).child(field(
-                "Comment",
+                tstatic!("diagram.f_comment"),
                 Input::new(&inputs.comment).with_size(Size::Small).disabled(dropped || !alterable || !caps.column_comments),
             )))
             .children((!alterable).then(|| {
-                div().debug_selector(|| "inspector-not-alterable".into()).text_size(px(10.0)).text_color(theme::text_faint()).child(format!(
-                    "{} cannot change the type, nullability, default or comment of an existing column without rebuilding the table.",
-                    dialect.label()
-                ))
+                div().debug_selector(|| "inspector-not-alterable".into()).text_size(px(10.0)).text_color(theme::text_faint()).child(t!("diagram.not_alterable", label = dialect.label()).into_owned())
             }))
             .children((alterable && !caps.column_comments).then(|| {
                 div().text_size(px(10.0)).text_color(theme::text_faint()).child(format!("{} has no column comments.", dialect.label()))
@@ -361,7 +358,7 @@ impl DiagramView {
                     .gap(px(12.0))
                     .child(div().debug_selector(|| "inspector-nullable".into()).child(
                         Checkbox::new("inspector-nullable-box")
-                            .label("Allows NULL")
+                            .label(ts!("diagram.allows_null"))
                             .checked(column.nullable)
                             .disabled(dropped || is_key || !alterable)
                             .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -372,7 +369,7 @@ impl DiagramView {
                     ))
                     .child(div().debug_selector(|| "inspector-pk".into()).child(
                         Checkbox::new("inspector-pk-box")
-                            .label("Primary key")
+                            .label(ts!("diagram.primary_key"))
                             .checked(column.primary_key)
                             .disabled(dropped || !caps.primary_key_edit)
                             .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -382,18 +379,21 @@ impl DiagramView {
                     )),
             )
             .children((!caps.primary_key_edit).then(|| {
-                div().text_size(px(10.0)).text_color(theme::text_faint()).child(format!(
-                    "{} cannot change the primary key of an existing table{}.",
-                    dialect.label(),
-                    if dialect.label() == "ClickHouse" { " (the sorting key is fixed)" } else { " without rebuilding it" }
-                ))
+                div().text_size(px(10.0)).text_color(theme::text_faint()).child(
+                    if dialect.label() == "ClickHouse" {
+                        t!("structure.no_key_edit_sorting", label = dialect.label())
+                    } else {
+                        t!("structure.no_key_edit_rebuild", label = dialect.label())
+                    }
+                    .into_owned(),
+                )
             }))
             .child(
                 div().flex().gap(px(4.0)).child(if dropped {
-                    small_button("inspector-restore-column", "Restore column", "inspector-restore-column")
+                    small_button("inspector-restore-column", tstatic!("diagram.restore_column"), "inspector-restore-column")
                         .on_click(cx.listener(move |this, _, _, cx| this.restore_column(index, column_index, cx)))
                 } else {
-                    small_button("inspector-drop-column", "Drop column", "inspector-drop-column")
+                    small_button("inspector-drop-column", tstatic!("diagram.drop_column"), "inspector-drop-column")
                         .on_click(cx.listener(move |this, _, _, cx| this.drop_column(index, column_index, cx)))
                 }),
             )
@@ -419,7 +419,7 @@ impl DiagramView {
                 self.session.draft.changes.iter().any(|c| matches!(c, Change::CreateIndex { table: ct, index: i } if ct == t && i.name == name))
             })
         };
-        let mut out: Vec<gpui::AnyElement> = vec![section("INDEXES")
+        let mut out: Vec<gpui::AnyElement> = vec![section(tstatic!("diagram.sec_indexes"))
             .child(div().flex_1())
             .child(
                 small_button("inspector-add-index", "+ Add index", "inspector-add-index")
@@ -442,7 +442,7 @@ impl DiagramView {
         }
         if entity.indexes.is_empty() {
             out.push(
-                div().px(px(10.0)).py(px(4.0)).text_size(px(11.0)).text_color(theme::text_faint()).child("No indexes reported").into_any_element(),
+                div().px(px(10.0)).py(px(4.0)).text_size(px(11.0)).text_color(theme::text_faint()).child(t!("diagram.no_indexes")).into_any_element(),
             );
         }
         for (position, i) in entity.indexes.iter().enumerate().take(MAX_ROWS) {
@@ -529,8 +529,8 @@ impl DiagramView {
             .flex_col()
             .gap(px(6.0))
             .bg(theme::grid_header())
-            .child(div().debug_selector(|| "inspector-index-name".into()).child(field("Index name", Input::new(&inputs.index_name).with_size(Size::Small))))
-            .child(div().text_size(px(10.0)).text_color(theme::text_faint()).child("Columns (in order)"))
+            .child(div().debug_selector(|| "inspector-index-name".into()).child(field(tstatic!("diagram.index_name"), Input::new(&inputs.index_name).with_size(Size::Small))))
+            .child(div().text_size(px(10.0)).text_color(theme::text_faint()).child(t!("diagram.columns_in_order")))
             .child(div().flex().flex_wrap().gap(px(3.0)).children(chips))
             .child(div().debug_selector(|| "inspector-index-unique".into()).child(
                 Checkbox::new("inspector-index-unique-box").label("Unique").checked(form.unique).on_click(cx.listener(
@@ -547,7 +547,7 @@ impl DiagramView {
                     .flex()
                     .gap(px(4.0))
                     .child(
-                        small_button("inspector-index-create", "Create index", "inspector-index-create").on_click(cx.listener(
+                        small_button("inspector-index-create", tstatic!("diagram.create_index"), "inspector-index-create").on_click(cx.listener(
                             move |this, _, window, cx| {
                                 let Some(name) = this.editor.inputs.as_ref().map(|i| i.index_name.read(cx).value().to_string()) else {
                                     return;
@@ -563,7 +563,7 @@ impl DiagramView {
                             },
                         )),
                     )
-                    .child(small_button("inspector-index-cancel", "Cancel", "inspector-index-cancel").on_click(cx.listener(
+                    .child(small_button("inspector-index-cancel", tstatic!("diagram.cancel"), "inspector-index-cancel").on_click(cx.listener(
                         |this, _, _, cx| {
                             this.editor.index_form = None;
                             cx.notify();
@@ -588,10 +588,10 @@ impl DiagramView {
         let caps = dialect.capabilities();
         let is_new = self.table_state(index) == TableState::New;
         let allowed = caps.foreign_keys || (dialect.inline_foreign_keys() && is_new);
-        let mut out: Vec<gpui::AnyElement> = vec![section("FOREIGN KEYS")
+        let mut out: Vec<gpui::AnyElement> = vec![section(tstatic!("diagram.sec_fks"))
             .child(div().flex_1())
             .child(
-                small_button("inspector-add-fk", "+ Add foreign key", "inspector-add-fk")
+                small_button("inspector-add-fk", tstatic!("diagram.add_fk"), "inspector-add-fk")
                     .disabled(!allowed)
                     .on_click(cx.listener(move |this, _, window, cx| this.open_fk_form(window, cx))),
             )
@@ -603,10 +603,9 @@ impl DiagramView {
                     .text_size(px(10.5))
                     .text_color(theme::text_faint())
                     .child(if dialect.label() == "SQLite" {
-                        "SQLite can only add a foreign key to a table created in the same changes (an existing table would be rebuilt)."
-                            .to_string()
+                        t!("diagram.sqlite_fk").into_owned()
                     } else {
-                        format!("{} has no foreign keys.", dialect.label())
+                        t!("diagram.no_fks_dialect", label = dialect.label()).into_owned()
                     })
                     .into_any_element(),
             );
@@ -615,7 +614,7 @@ impl DiagramView {
             graph.relations.iter().enumerate().filter(|(_, r)| r.child.0 == index).collect();
         if outgoing.is_empty() {
             out.push(
-                div().px(px(10.0)).py(px(4.0)).text_size(px(11.0)).text_color(theme::text_faint()).child("No outgoing foreign keys").into_any_element(),
+                div().px(px(10.0)).py(px(4.0)).text_size(px(11.0)).text_color(theme::text_faint()).child(t!("diagram.no_outgoing_fks")).into_any_element(),
             );
         }
         for (relation_index, relation) in outgoing.into_iter().take(MAX_ROWS) {
@@ -654,9 +653,9 @@ impl DiagramView {
                             ))),
                     )
                     .child(if logical {
-                        small_button(("inspector-promote-fk", relation_index), "Create FK", "inspector-promote-fk")
+                        small_button(("inspector-promote-fk", relation_index), tstatic!("diagram.create_fk_short"), "inspector-promote-fk")
                             .disabled(!allowed)
-                            .tooltip("Turns this logical relationship into a real foreign key (pending until applied)")
+                            .tooltip(t!("diagram.promote_tip"))
                             .debug_selector(move || format!("inspector-promote-fk-{relation_index}"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.promote_logical(relation_index, cx);
@@ -665,7 +664,7 @@ impl DiagramView {
                         icon_button(
                             ("inspector-drop-fk", relation_index),
                             "icons/trash.svg",
-                            "Drop this foreign key",
+                            tstatic!("diagram.drop_fk_tip"),
                             format!("inspector-drop-fk-{relation_index}"),
                         )
                         .disabled(!allowed)
@@ -784,27 +783,27 @@ impl DiagramView {
             .flex_col()
             .gap(px(6.0))
             .bg(theme::grid_header())
-            .child(div().debug_selector(|| "inspector-fk-name".into()).child(field("Constraint name", Input::new(&inputs.fk_name).with_size(Size::Small))))
-            .child(div().text_size(px(10.0)).text_color(theme::text_faint()).child("Columns of this table"))
+            .child(div().debug_selector(|| "inspector-fk-name".into()).child(field(tstatic!("diagram.constraint_name"), Input::new(&inputs.fk_name).with_size(Size::Small))))
+            .child(div().text_size(px(10.0)).text_color(theme::text_faint()).child(t!("diagram.own_columns")))
             .child(div().flex().flex_wrap().gap(px(3.0)).children(local))
             .child(div().debug_selector(|| "inspector-fk-parent".into()).child(field(
-                "References",
-                Select::new(&form.select).with_size(Size::Small).placeholder("Table"),
+                tstatic!("diagram.references"),
+                Select::new(&form.select).with_size(Size::Small).placeholder(t!("diagram.table")),
             )))
             .child(div().flex().flex_wrap().gap(px(3.0)).children(remote))
             .child(div().debug_selector(|| "inspector-fk-on-delete".into()).child(field(
-                "On delete",
+                tstatic!("diagram.on_delete"),
                 Select::new(&form.on_delete_select).with_size(Size::Small),
             )))
             .child(
                 div()
                     .flex()
                     .gap(px(4.0))
-                    .child(small_button("inspector-fk-create", "Create foreign key", "inspector-fk-create").on_click(cx.listener(
+                    .child(small_button("inspector-fk-create", tstatic!("diagram.create_fk"), "inspector-fk-create").on_click(cx.listener(
                         move |this, _, window, cx| {
                             let Some(form) = this.editor.fk_form.as_ref() else { return };
                             let Some(parent) = form.parent.and_then(|p| this.table_id(p)) else {
-                                this.editor.error = Some("Choose the referenced table.".into());
+                                this.editor.error = Some(t!("diagram.choose_table").into_owned());
                                 cx.notify();
                                 return;
                             };
@@ -826,7 +825,7 @@ impl DiagramView {
                             }
                         },
                     )))
-                    .child(small_button("inspector-fk-cancel", "Cancel", "inspector-fk-cancel").on_click(cx.listener(|this, _, _, cx| {
+                    .child(small_button("inspector-fk-cancel", tstatic!("diagram.cancel"), "inspector-fk-cancel").on_click(cx.listener(|this, _, _, cx| {
                         this.editor.fk_form = None;
                         cx.notify();
                     }))),

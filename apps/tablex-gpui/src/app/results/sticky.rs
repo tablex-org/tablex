@@ -20,6 +20,7 @@ use gpui::{
 pub(in crate::app) struct StickyLeft {
     scroll: ScrollHandle,
     child: AnyElement,
+    rendered_at: Option<Pixels>,
 }
 
 impl StickyLeft {
@@ -27,7 +28,17 @@ impl StickyLeft {
         Self {
             scroll: scroll.clone(),
             child: child.into_any_element(),
+            rendered_at: None,
         }
+    }
+
+    /// The frame was built for the horizontal offset `x`. The scroll container clamps its offset
+    /// when it is laid out, after the frame was built (the window got wider, a panel closed, a
+    /// column shrank), so the offset can differ here: the view then renders once more with the
+    /// real one, which places what depends on it (the column under the block) correctly.
+    pub(in crate::app) fn rendered_at(mut self, x: Pixels) -> Self {
+        self.rendered_at = Some(x);
+        self
     }
 }
 
@@ -65,7 +76,12 @@ impl Element for StickyLeft {
         // The scroll offset is negative while scrolled right; the enclosing scroll
         // container has already pushed it, so pushing its negation puts the child
         // back at the viewport edge.
-        let shift = gpui::point(-self.scroll.offset().x, gpui::px(0.0));
+        let offset = self.scroll.offset().x;
+        if self.rendered_at.is_some_and(|x| (x - offset).abs() > gpui::px(0.01)) {
+            // Notifying during a draw is dropped: ask for the next frame.
+            window.request_animation_frame();
+        }
+        let shift = gpui::point(-offset, gpui::px(0.0));
         window.with_element_offset(shift, |window| self.child.prepaint(window, cx));
     }
 

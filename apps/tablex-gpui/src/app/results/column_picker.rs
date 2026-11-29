@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 /// "Columns k/N" label of the toolbar button.
 pub(in crate::app) fn columns_button_label(visible: usize, total: usize) -> String {
-    format!("Columns {visible}/{total}")
+    t!("mongo_view.columns_count", visible = visible, total = total).into_owned()
 }
 
 pub(in crate::app) struct ColumnPicker {
@@ -189,7 +189,7 @@ impl AppRoot {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(13.0)).child("Columns"))
+                    .child(div().text_size(px(13.0)).child(t!("mongo_view.columns")))
                     .child(
                         div()
                             .debug_selector({

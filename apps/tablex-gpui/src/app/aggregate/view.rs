@@ -43,6 +43,35 @@ impl Render for StageDrag {
     }
 }
 
+/// How much of the header a narrow pane keeps, from the header's measured width. The right group (Preview,
+/// mode, Explain, Options, Run) never shrinks, so Run stays reachable at any width; what gives way is the
+/// left group, then the labels of the right one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::app) enum AggHeaderFit {
+    Full,
+    /// Create New, Export Data and Export Code move into a "..." menu.
+    Compact,
+    /// Also no labels on Preview, Explain and Options (icons with tooltips).
+    Tight,
+}
+
+impl AggHeaderFit {
+    /// Widths of the header that hold the controls of that tier (the left group keeps the title a little room).
+    const FULL_WIDTH: f32 = 960.0;
+    const COMPACT_WIDTH: f32 = 640.0;
+
+    /// 0 (not measured yet) is the full header.
+    pub(in crate::app) fn for_width(width: f32) -> Self {
+        if width <= 0.0 || width >= Self::FULL_WIDTH {
+            Self::Full
+        } else if width >= Self::COMPACT_WIDTH {
+            Self::Compact
+        } else {
+            Self::Tight
+        }
+    }
+}
+
 fn menu_entry(
     selector: &'static str,
     label: &'static str,
@@ -135,13 +164,24 @@ impl AppRoot {
             .and_then(|ui| ui.notice.clone());
         let root = cx.entity().downgrade();
 
+        let header_width = self
+            .aggregate_ui
+            .tab(tab_id)
+            .map(|ui| ui.header_width.clone())
+            .unwrap_or_default();
+        let fit = AggHeaderFit::for_width(header_width.get());
+        // The title gives way first: cut with an ellipsis, never over the buttons.
         let name = div()
             .debug_selector(|| "agg-name".into())
             .flex()
             .items_center()
             .gap(px(6.0))
+            .min_w(px(0.0))
+            .overflow_hidden()
             .child(
                 div()
+                    .min_w(px(0.0))
+                    .truncate()
                     .text_size(px(13.0))
                     .text_color(theme::text())
                     .child(title),
@@ -150,9 +190,11 @@ impl AppRoot {
                 this.child(
                     div()
                         .debug_selector(|| "agg-dirty".into())
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
                         .text_size(px(10.0))
                         .text_color(theme::text_muted())
-                        .child("unsaved changes"),
+                        .child(t!("aggregate.unsaved")),
                 )
             });
 
@@ -163,7 +205,7 @@ impl AppRoot {
                 Button::new(("agg-save-action", tab_id))
                     .small()
                     .debug_selector(|| "agg-save".into())
-                    .label("Save")
+                    .label(t!("aggregate.save"))
                     .compact()
                     .ghost()
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -174,12 +216,12 @@ impl AppRoot {
             .dropdown_menu(move |menu, _, _| {
                 let save = save_root.clone();
                 let save_as = save_root.clone();
-                menu.item(menu_entry("agg-menu-save", "Save", move |window, app| {
+                menu.item(menu_entry("agg-menu-save", tstatic!("aggregate.save"), move |window, app| {
                     let _ = save.update(app, |this, cx| this.save_aggregate(tab_id, window, cx));
                 }))
                 .item(menu_entry(
                     "agg-menu-save-as",
-                    "Save As…",
+                    tstatic!("aggregate.save_as"),
                     move |window, app| {
                         let _ = save_as.update(app, |this, cx| {
                             this.open_aggregate_save_dialog(tab_id, true, window, cx)
@@ -191,29 +233,16 @@ impl AppRoot {
         let create_new = Button::new(("agg-create-new", tab_id))
             .small()
             .debug_selector(|| "agg-create-new".into())
-            .label("Create New")
+            .label(t!("aggregate.create_new"))
             .compact()
             .ghost()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let Some((connection, database, collection)) =
-                    this.workspace.tab(tab_id).map(|tab| {
-                        (
-                            tab.connection_id.clone(),
-                            tab.database.clone(),
-                            tab.collection.clone(),
-                        )
-                    })
-                else {
-                    return;
-                };
-                this.open_aggregate_tab(&connection, &database, &collection, AggregateDraft::new(), cx);
-            }));
+            .on_click(cx.listener(move |this, _, _, cx| this.create_new_aggregate(tab_id, cx)));
 
         let export_root = root.clone();
         let export_data = Button::new(("agg-export-data", tab_id))
             .small()
             .debug_selector(|| "agg-export-data".into())
-            .label("Export Data")
+            .label(t!("aggregate.export_data"))
             .dropdown_caret(true)
             .compact()
             .ghost()
@@ -233,45 +262,51 @@ impl AppRoot {
         let export_code = Button::new(("agg-export-code", tab_id))
             .small()
             .debug_selector(|| "agg-export-code".into())
-            .label("Export Code")
+            .label(t!("aggregate.export_code"))
             .compact()
             .ghost()
             .on_click(cx.listener(move |this, _, _, cx| this.export_aggregate_code(tab_id, cx)));
 
         let preview_toggle = div()
+            .id(("agg-preview-toggle", tab_id))
             .debug_selector(|| "agg-preview-toggle".into())
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(ts!("aggregate.preview")).build(window, cx))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(6.0))
-            .child(muted("Preview"))
+            .when(fit != AggHeaderFit::Tight, |this| this.child(muted(t!("aggregate.preview"))))
             .child(
                 Switch::new(("agg-preview-switch", tab_id))
                     .small()
                     .checked(preview_on)
-                    .accessibility_label("Preview")
+                    .accessibility_label(t!("aggregate.preview"))
                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                         this.set_aggregate_preview_enabled(tab_id, *checked, cx);
                     })),
             );
 
-        const MODES: [(EditorMode, &str); 2] = [(EditorMode::Stages, "Stages"), (EditorMode::Text, "Text")];
+        let modes: [(EditorMode, &str, &str); 2] = [
+            (EditorMode::Stages, "stages", tstatic!("aggregate.stages")),
+            (EditorMode::Text, "text", tstatic!("aggregate.text")),
+        ];
         let mode_root = root.clone();
         let mode = div().debug_selector(|| "agg-mode".into()).child(
             ButtonGroup::new(("agg-mode-group", tab_id))
                 .outline()
                 .compact()
                 .with_size(Size::XSmall)
-                .children(MODES.iter().enumerate().map(|(index, (option, label))| {
+                .children(modes.iter().enumerate().map(|(index, (option, slug, label))| {
                     Button::new(("agg-mode-option", index))
                         .debug_selector({
-                            let label = label.to_lowercase();
-                            move || format!("agg-mode-{label}")
+                            let slug = *slug;
+                            move || format!("agg-mode-{slug}")
                         })
                         .label(*label)
                         .selected(mode_now == *option)
                 }))
                 .on_click(move |selected, window, app| {
-                    if let Some((option, _)) = selected.first().and_then(|index| MODES.get(*index)) {
+                    if let Some((option, _, _)) = selected.first().and_then(|index| modes.get(*index)) {
                         let option = *option;
                         let _ = mode_root.update(app, |this, cx| {
                             this.set_aggregate_mode(tab_id, option, window, cx);
@@ -287,7 +322,10 @@ impl AppRoot {
                 Button::new(("agg-explain-action", tab_id))
                     .small()
                     .debug_selector(|| "agg-explain".into())
-                    .label("Explain")
+                    .when(fit == AggHeaderFit::Tight, |button| {
+                        button.icon(Icon::empty().path("icons/search.svg").size(px(12.0))).tooltip(t!("aggregate.explain"))
+                    })
+                    .when(fit != AggHeaderFit::Tight, |button| button.label(t!("aggregate.explain")))
                     .compact()
                     .ghost()
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -302,9 +340,9 @@ impl AppRoot {
             .ghost()
             .dropdown_menu(move |menu, _, _| {
                 [
-                    ("agg-explain-planner", "Query planner", engine::ExplainVerbosity::QueryPlanner),
-                    ("agg-explain-stats", "Execution stats", engine::ExplainVerbosity::ExecutionStats),
-                    ("agg-explain-all", "All plans execution", engine::ExplainVerbosity::AllPlansExecution),
+                    ("agg-explain-planner", tstatic!("aggregate.explain_planner"), engine::ExplainVerbosity::QueryPlanner),
+                    ("agg-explain-stats", tstatic!("aggregate.explain_stats"), engine::ExplainVerbosity::ExecutionStats),
+                    ("agg-explain-all", tstatic!("aggregate.explain_all"), engine::ExplainVerbosity::AllPlansExecution),
                 ]
                 .into_iter()
                 .fold(menu, |menu, (selector, label, verbosity)| {
@@ -317,13 +355,13 @@ impl AppRoot {
                 })
             });
 
-        let options = self.render_aggregate_options(tab_id, allow_disk_use, window, cx);
+        let options = self.render_aggregate_options(tab_id, allow_disk_use, fit, window, cx);
 
         let run = Button::new(("agg-run", tab_id))
             .small()
             .debug_selector(|| "agg-run".into())
             .icon(Icon::empty().path("icons/play.svg").size(px(12.0)))
-            .label(if running { "Cancel" } else { "Run" })
+            .label(if running { t!("aggregate.cancel") } else { t!("aggregate.run") })
             .compact()
             .primary()
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -339,6 +377,51 @@ impl AppRoot {
                 }
             }));
 
+        // "..." takes the left group's secondary controls when the pane is short.
+        let more = (fit != AggHeaderFit::Full).then(|| {
+            let more_root = root.clone();
+            Button::new(("agg-more", tab_id))
+                .small()
+                .debug_selector(|| "agg-more".into())
+                .icon(Icon::new(IconName::Ellipsis).size(px(12.0)))
+                .compact()
+                .ghost()
+                .tooltip(t!("aggregate.more"))
+                .dropdown_menu(move |menu, window, cx| {
+                    let create = more_root.clone();
+                    let code = more_root.clone();
+                    let data = more_root.clone();
+                    menu.item(menu_entry("agg-create-new", tstatic!("aggregate.create_new"), move |_, app| {
+                        let _ = create.update(app, |this, cx| this.create_new_aggregate(tab_id, cx));
+                    }))
+                    .submenu(t!("aggregate.export_data"), window, cx, move |submenu, _, _| {
+                        [("agg-export-csv", "CSV", "csv"), ("agg-export-json", "JSON", "json"), ("agg-export-xlsx", "XLSX", "xlsx")]
+                            .into_iter()
+                            .fold(submenu, |submenu, (selector, label, format)| {
+                                let root = data.clone();
+                                submenu.item(menu_entry(selector, label, move |window, app| {
+                                    let _ = root.update(app, |this, cx| this.export_aggregate_data(tab_id, format, window, cx));
+                                }))
+                            })
+                    })
+                    .item(menu_entry("agg-export-code", tstatic!("aggregate.export_code"), move |_, app| {
+                        let _ = code.update(app, |this, cx| this.export_aggregate_code(tab_id, cx));
+                    }))
+                })
+        });
+        let header_probe = gpui::canvas(
+            move |bounds, window, _| {
+                let width = f32::from(bounds.size.width);
+                let previous = header_width.replace(width);
+                if AggHeaderFit::for_width(previous) != AggHeaderFit::for_width(width) {
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+
         div()
             .debug_selector(|| "agg-header".into())
             .flex()
@@ -349,22 +432,46 @@ impl AppRoot {
             .border_color(theme::border())
             .child(
                 div()
+                    .relative()
                     .h(px(36.0))
                     .px(px(10.0))
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(name)
-                    .child(div().debug_selector(|| "agg-save-dropdown".into()).child(save))
-                    .child(create_new)
-                    .child(export_data)
-                    .child(export_code)
-                    .child(div().flex_1())
-                    .child(preview_toggle)
-                    .child(mode)
-                    .child(div().debug_selector(|| "agg-explain-dropdown".into()).child(explain))
-                    .child(options)
-                    .child(run),
+                    .child(header_probe)
+                    // The left group clips inside its own lane; the right one keeps its width, so Run is
+                    // never pushed out of the pane.
+                    .child(
+                        div()
+                            .debug_selector(|| "agg-header-left".into())
+                            .flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(name)
+                            .child(div().debug_selector(|| "agg-save-dropdown".into()).flex_shrink_0().child(save))
+                            .when(fit == AggHeaderFit::Full, |this| {
+                                this.child(div().flex_shrink_0().child(create_new))
+                                    .child(div().flex_shrink_0().child(export_data))
+                                    .child(div().flex_shrink_0().child(export_code))
+                            })
+                            .children(more.map(|more| div().flex_shrink_0().child(more))),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "agg-header-right".into())
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(preview_toggle)
+                            .child(mode)
+                            .child(div().debug_selector(|| "agg-explain-dropdown".into()).child(explain))
+                            .child(options)
+                            .child(run),
+                    ),
             )
             .when_some(notice, |this, notice| {
                 this.child(
@@ -378,12 +485,25 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// A new, empty pipeline on the collection of this tab.
+    fn create_new_aggregate(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some((connection, database, collection)) = self
+            .workspace
+            .tab(tab_id)
+            .map(|tab| (tab.connection_id.clone(), tab.database.clone(), tab.collection.clone()))
+        else {
+            return;
+        };
+        self.open_aggregate_tab(&connection, &database, &collection, AggregateDraft::new(), cx);
+    }
+
     // ---- options ------------------------------------------------------------------
 
     fn render_aggregate_options(
         &mut self,
         tab_id: u64,
         allow_disk_use: bool,
+        fit: AggHeaderFit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -394,7 +514,10 @@ impl AppRoot {
         let trigger = Button::new(("agg-options", tab_id))
             .small()
             .debug_selector(|| "agg-options".into())
-            .label("Options")
+            .when(fit == AggHeaderFit::Tight, |button| {
+                button.icon(Icon::empty().path("icons/sliders-horizontal.svg").size(px(12.0))).tooltip(t!("aggregate.options"))
+            })
+            .when(fit != AggHeaderFit::Tight, |button| button.label(t!("aggregate.options")))
             .compact()
             .ghost()
             .selected(open);
@@ -441,25 +564,23 @@ impl AppRoot {
                     .flex_col()
                     .gap(px(10.0))
                     .p(px(12.0))
-                    .child(div().text_size(px(13.0)).child("Aggregation options"))
-                    .child(labelled("Sample size", "agg-opt-sample", &inputs.0))
-                    .child(labelled("Max time (ms)", "agg-opt-maxtime", &inputs.1))
-                    .child(labelled("Collation", "agg-opt-collation", &inputs.2))
+                    .child(div().text_size(px(13.0)).child(t!("aggregate.options_title")))
+                    .child(labelled(tstatic!("aggregate.sample_size"), "agg-opt-sample", &inputs.0))
+                    .child(labelled(tstatic!("aggregate.max_time"), "agg-opt-maxtime", &inputs.1))
+                    .child(labelled(tstatic!("aggregate.collation"), "agg-opt-collation", &inputs.2))
                     .child(
                         div()
                             .debug_selector(|| "agg-opt-disk".into())
                             .child(
                                 Checkbox::new(("agg-opt-disk-box", tab_id))
-                                    .label("Allow disk use")
+                                    .label(ts!("aggregate.allow_disk"))
                                     .checked(allow_disk_use)
                                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                                         this.set_aggregate_disk_use(tab_id, *checked, cx);
                                     })),
                             ),
                     )
-                    .child(muted(
-                        "Sample size applies to previews. Max time 0 uses the default (30 s previews, 60 s runs).",
-                    ))
+                    .child(muted(t!("aggregate.options_note")))
                     .when_some(error, |this, error| {
                         this.child(
                             div()
@@ -547,13 +668,13 @@ impl AppRoot {
         match field {
             0 => match text.trim().parse::<u64>() {
                 Ok(value) => draft.options.sample_size = value,
-                Err(_) => error = Some("Sample size must be a whole number.".to_string()),
+                Err(_) => error = Some(t!("aggregate.err_sample").into_owned()),
             },
             1 => match text.trim() {
                 "" => draft.options.max_time_ms = 0,
                 other => match other.parse::<u64>() {
                     Ok(value) => draft.options.max_time_ms = value,
-                    Err(_) => error = Some("Max time must be a whole number of milliseconds.".to_string()),
+                    Err(_) => error = Some(t!("aggregate.err_max_time").into_owned()),
                 },
             },
             _ => draft.options.collation = text,
@@ -612,13 +733,13 @@ impl AppRoot {
                     .gap(px(8.0))
                     .border_b_1()
                     .border_color(theme::border())
-                    .child(muted("Pipeline").flex_1())
+                    .child(muted(t!("aggregate.pipeline")).flex_1())
                     .child(
                         Button::new(("agg-format", tab_id))
                             .with_size(Size::XSmall)
                             .debug_selector(|| "agg-format".into())
                             .icon(Icon::empty().path("icons/wand-sparkles.svg").size(px(12.0)))
-                            .label("Format")
+                            .label(t!("aggregate.format"))
                             .compact()
                             .ghost()
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -708,36 +829,41 @@ impl AppRoot {
             )
         };
         let subtitle = if !preview_on {
-            "Preview is off".to_string()
+            t!("aggregate.preview_off").into_owned()
         } else {
             match &status {
-                PreviewStatus::Ready => format!(
-                    "Sample of {count} document{}{}",
-                    if count == 1 { "" } else { "s" },
-                    elapsed.map(|ms| format!(" · {ms} ms")).unwrap_or_default()
-                ),
-                PreviewStatus::Loading => "Loading…".to_string(),
+                PreviewStatus::Ready => t!(
+                    "aggregate.sample_of",
+                    count = count,
+                    s = crate::i18n::inflect(count, "", "s"),
+                    elapsed = elapsed.map(|ms| format!(" · {ms} ms")).unwrap_or_default()
+                )
+                .into_owned(),
+                PreviewStatus::Loading => t!("aggregate.loading").into_owned(),
                 _ => String::new(),
             }
         };
-        const VIEWS: [(PreviewView, &str); 2] = [(PreviewView::Tree, "Tree"), (PreviewView::Json, "JSON")];
+        let views: [(PreviewView, &str, &str); 2] = [
+            (PreviewView::Tree, "tree", tstatic!("aggregate.tree")),
+            (PreviewView::Json, "json", tstatic!("aggregate.json")),
+        ];
         let root = cx.entity().downgrade();
         let toggle = div().debug_selector(|| "agg-preview-view".into()).child(
             ButtonGroup::new(("agg-preview-view-group", tab_id))
                 .outline()
                 .compact()
                 .with_size(Size::XSmall)
-                .children(VIEWS.iter().enumerate().map(|(index, (option, label))| {
+                .children(views.iter().enumerate().map(|(index, (option, slug, label))| {
                     Button::new(("agg-preview-view-option", index))
                         .debug_selector({
-                            let label = label.to_lowercase();
-                            move || format!("agg-preview-view-{label}")
+                            let slug = *slug;
+                            move || format!("agg-preview-view-{slug}")
                         })
                         .label(*label)
                         .selected(view == *option)
                 }))
                 .on_click(move |selected, _, app| {
-                    if let Some((option, _)) = selected.first().and_then(|index| VIEWS.get(*index)) {
+                    if let Some((option, _, _)) = selected.first().and_then(|index| views.get(*index)) {
                         let option = *option;
                         let _ = root.update(app, |this, cx| {
                             this.aggregate_ui.tab_mut(tab_id).preview_view = option;
@@ -747,19 +873,19 @@ impl AppRoot {
                 }),
         );
         let body: AnyElement = if !preview_on {
-            muted("Turn Preview on to see the output of this pipeline.")
+            muted(t!("aggregate.preview_turn_on"))
                 .p(px(14.0))
                 .debug_selector(|| "agg-preview-off".into())
                 .into_any_element()
         } else {
             match status {
                 PreviewStatus::Idle | PreviewStatus::Loading if rows.is_none() => {
-                    muted("Loading preview…")
+                    muted(t!("aggregate.preview_loading"))
                         .p(px(14.0))
                         .debug_selector(|| "agg-preview-loading".into())
                         .into_any_element()
                 }
-                PreviewStatus::Invalid if rows.is_none() => muted("Fix the pipeline to see a preview.")
+                PreviewStatus::Invalid if rows.is_none() => muted(t!("aggregate.preview_invalid"))
                     .p(px(14.0))
                     .debug_selector(|| "agg-preview-invalid".into())
                     .into_any_element(),
@@ -773,7 +899,7 @@ impl AppRoot {
                 _ => {
                     let docs = docs.unwrap_or_default();
                     if docs.is_empty() && status == PreviewStatus::Ready {
-                        muted("No documents match this pipeline.")
+                        muted(t!("aggregate.preview_empty"))
                             .p(px(14.0))
                             .debug_selector(|| "agg-preview-empty".into())
                             .into_any_element()
@@ -813,7 +939,7 @@ impl AppRoot {
                                     .debug_selector(|| "agg-preview-title".into())
                                     .text_size(px(12.0))
                                     .text_color(theme::text())
-                                    .child("Pipeline Output Preview"),
+                                    .child(t!("aggregate.preview_title")),
                             )
                             .child(
                                 div()
@@ -909,6 +1035,9 @@ impl AppRoot {
                             .id(("agg-tree-row", index))
                             .h(px(24.0))
                             .debug_selector(|| "agg-tree-row".into())
+                            // A long value ends in an ellipsis at the pane's edge.
+                            .w_full()
+                            .overflow_hidden()
                             .flex()
                             .items_center()
                             .pl(px((row.depth as f32) * 18.0 + 10.0))
@@ -943,12 +1072,15 @@ impl AppRoot {
                             .when(!row.key.is_empty(), |element| {
                                 element.child(
                                     div()
+                                        .flex_shrink_0()
                                         .text_color(theme::accent())
                                         .child(format!("{}:", row.key)),
                                 )
                             })
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_color(mongo_tree_value_color(&row.type_name, row.container))
                                     .child(row.value),
                             )
@@ -957,7 +1089,6 @@ impl AppRoot {
                     .collect()
             }),
         )
-        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .size_full();
         div()
             .debug_selector(move || selector.to_string())
@@ -990,7 +1121,7 @@ impl AppRoot {
             list = list.child(
                 div()
                     .debug_selector(|| "agg-stages-empty".into())
-                    .child(muted("No stages yet. Add a stage to start building the pipeline.")),
+                    .child(muted(t!("aggregate.no_stages"))),
             );
         }
         let mut number = 0usize;
@@ -1024,7 +1155,7 @@ impl AppRoot {
                     .small()
                     .debug_selector(|| "agg-add-stage".into())
                     .icon(Icon::new(IconName::Plus).size(px(14.0)))
-                    .label("Add Stage")
+                    .label(t!("aggregate.add_stage"))
                     .compact()
                     .ghost()
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1097,7 +1228,7 @@ impl AppRoot {
             )
             .compact()
             .ghost()
-            .tooltip(if enabled { "Disable stage" } else { "Enable stage" })
+            .tooltip(if enabled { t!("aggregate.disable_stage") } else { t!("aggregate.enable_stage") })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.aggregate_toggle_stage(tab_id, stage_id, window, cx);
             }));
@@ -1114,7 +1245,7 @@ impl AppRoot {
             )
             .compact()
             .ghost()
-            .tooltip(if collapsed { "Show output" } else { "Hide output" })
+            .tooltip(if collapsed { t!("aggregate.show_output") } else { t!("aggregate.hide_output") })
             .disabled(!enabled)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.aggregate_toggle_stage_preview(tab_id, stage_id, cx);
@@ -1124,7 +1255,7 @@ impl AppRoot {
             .icon(Icon::new(IconName::Plus).size(px(14.0)))
             .compact()
             .ghost()
-            .tooltip("Add stage after this one")
+            .tooltip(t!("aggregate.add_after"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.aggregate_add_stage(tab_id, Some(stage_id), window, cx);
             }));
@@ -1133,7 +1264,7 @@ impl AppRoot {
             .icon(Icon::new(IconName::Delete).size(px(14.0)))
             .compact()
             .ghost()
-            .tooltip("Delete stage")
+            .tooltip(t!("aggregate.delete_stage"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.aggregate_delete_stage(tab_id, stage_id, window, cx);
             }));
@@ -1144,11 +1275,13 @@ impl AppRoot {
             .child(handle)
             .child(
                 div()
-                    .w(px(54.0))
+                    .min_w(px(54.0))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
                     .debug_selector(move || format!("agg-stage-number-{stage_id}"))
                     .child(muted(match number {
-                        Some(number) => format!("Stage {number}"),
-                        None => "Disabled".to_string(),
+                        Some(number) => t!("aggregate.stage_number", number = number).into_owned(),
+                        None => t!("aggregate.disabled").into_owned(),
                     })),
             )
             .child(toggle)
@@ -1161,9 +1294,9 @@ impl AppRoot {
                         Select::new(&operator)
                             .id(("agg-stage-operator-select", stage_id))
                             .with_size(Size::Small)
-                            .search_placeholder("Search stages")
+                            .search_placeholder(t!("aggregate.search_stages"))
                             .menu_width(px(220.0))
-                            .placeholder("Operator"),
+                            .placeholder(t!("aggregate.operator")),
                     ),
             )
             .when(is_custom, |this| {
@@ -1203,10 +1336,10 @@ impl AppRoot {
                     .text_color(theme::danger())
                     .child(crate::sessions::redact_secrets(message))
                     .into_any_element(),
-                PreviewStatus::Invalid => muted("Fix the stage to see its output.")
+                PreviewStatus::Invalid => muted(t!("aggregate.stage_invalid"))
                     .p(px(8.0))
                     .into_any_element(),
-                PreviewStatus::Ready if slot_count == 0 => muted("No documents.")
+                PreviewStatus::Ready if slot_count == 0 => muted(t!("aggregate.stage_empty"))
                     .p(px(8.0))
                     .debug_selector(move || format!("agg-stage-preview-empty-{stage_id}"))
                     .into_any_element(),
@@ -1224,7 +1357,7 @@ impl AppRoot {
                         ))
                         .into_any_element()
                 }
-                _ => muted("Loading output…")
+                _ => muted(t!("aggregate.stage_loading"))
                     .p(px(8.0))
                     .debug_selector(move || format!("agg-stage-preview-loading-{stage_id}"))
                     .into_any_element(),
@@ -1306,15 +1439,15 @@ impl AppRoot {
             } else {
                 crate::mongo_aggregate::Editability {
                     editable: false,
-                    reason: Some("Output has no _id field.".into()),
+                    reason: Some(t!("aggregate.no_id").into_owned()),
                 }
             }
         });
         let badge = editability.map(|state| {
             let text = if state.editable {
-                "Documents are the collection's own: edit them in the collection's data tab (in-place editing is not available here)".to_string()
+                t!("aggregate.editable_note").into_owned()
             } else {
-                format!("Read-only output: {}", state.reason.unwrap_or_default())
+                t!("aggregate.read_only_output", reason = state.reason.unwrap_or_default()).into_owned()
             };
             div()
                 .debug_selector(|| "agg-editability".into())
@@ -1340,8 +1473,8 @@ impl AppRoot {
 
 fn doc_count_label_for(status: &PreviewStatus, count: usize) -> String {
     match status {
-        PreviewStatus::Loading => "Loading…".into(),
-        PreviewStatus::Ready => format!("{count} document{}", if count == 1 { "" } else { "s" }),
+        PreviewStatus::Loading => t!("aggregate.loading").into_owned(),
+        PreviewStatus::Ready => t!("aggregate.documents", count = count, s = crate::i18n::inflect(count, "", "s")).into_owned(),
         _ => String::new(),
     }
 }

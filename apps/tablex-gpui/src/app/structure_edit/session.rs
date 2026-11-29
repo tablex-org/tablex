@@ -87,6 +87,17 @@ pub(in crate::app) struct Wording {
 }
 
 impl Wording {
+    /// [`Self::empty`] in the language of the app.
+    pub(in crate::app) fn empty_text(&self) -> String {
+        if *self == Self::DIAGRAM {
+            t!("changes.empty_diagram").into_owned()
+        } else if *self == Self::PROPERTIES {
+            t!("changes.empty_properties").into_owned()
+        } else {
+            t!("changes.empty_object").into_owned()
+        }
+    }
+
     pub(in crate::app) const DIAGRAM: Self = Self {
         refresh: "refresh the diagram",
         empty: "No pending changes. Edit a table in the Inspector, or right click the canvas > New table.",

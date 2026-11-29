@@ -257,7 +257,7 @@ impl AggregateDraft {
     }
 
     pub fn title(&self) -> &str {
-        self.name.as_deref().unwrap_or("Untitled")
+        self.name.as_deref().unwrap_or(tstatic!("aggregate.untitled"))
     }
 
     /// Marks a content change (callers that edit `options` directly use it).

@@ -644,9 +644,9 @@ fn build_registry() -> Vec<SettingDescriptor> {
             d,
         ),
         choice(
-            place!("appearance.error_log_place", Appearance, "Status bar", "Error Log position", "Where the Error Log opens: at the bottom of the window, on the right, or in a tab of its own. The position button in the Error Log header changes it too."),
-            |s| s.appearance.error_log_place,
-            |s, v| s.appearance.error_log_place = v,
+            place!("appearance.error_log_place", Appearance, "Status bar", "Error Log position", "Where the Error Log opens: at the bottom of the window, on the right, in a tab of its own, as a floating popup, or in a window of its own. The position button in the Error Log header changes it too."),
+            |s| s.appearance.error_log(),
+            |s, v| s.appearance.set_error_log(v),
             d,
         ),
         toggle(
@@ -1193,6 +1193,12 @@ fn build_registry() -> Vec<SettingDescriptor> {
             place!("ai.agent_access", Ai, "Agent access", "Default agent access", "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production; each change is still put to you for approval. A client set to auto-approve can run changes without you seeing them, so only use clients you trust."),
             |s| s.ai.agent_access,
             |s, v| s.ai.agent_access = v,
+            d,
+        ),
+        toggle(
+            place!("ai.approve_in_app_only", Ai, "Agent access", "Approve agent changes only in the tablex app", "When on, MCP clients are never asked to approve a change: every change they ask for (statements, commands, transactions, and adding, copying or removing a connection) is put to you in this app, and refused while the app is not running. A client can answer a question without showing it to you, so turn this on when you do not fully trust yours. Off by default."),
+            |s| s.ai.approve_in_app_only,
+            |s, v| s.ai.approve_in_app_only = v,
             d,
         ),
         text(

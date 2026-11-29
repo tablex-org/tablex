@@ -21,9 +21,9 @@ struct UpdateNotice;
 /// Opens a web page.
 pub(in crate::app) type PageOpener = Box<dyn Fn(&str, &mut gpui::App)>;
 
-/// Arranges that the bundle at the path, which an install has just put in place, is started once this
-/// app has quit (however the quit comes about). Called once per run. Tests observe it.
-pub(in crate::app) type Restarter = Box<dyn Fn(&mut gpui::App, &std::path::Path)>;
+/// Arranges that the bundle at the path, which an install has just put in place (on Windows: the installer
+/// to run), is started once this app has quit (however the quit comes about). Called once per run. Tests observe it.
+pub(in crate::app) type Restarter = Box<dyn Fn(&mut gpui::App, &std::path::Path, &Offer)>;
 
 /// Quits the app the way Quit does (it may ask first). Tests count it instead of quitting.
 pub(in crate::app) type Quitter = Box<dyn Fn(&mut gpui::App)>;
@@ -107,12 +107,22 @@ impl UpdateUi {
             trust: crate::drivers::manifest_trust(engine_driver_host::TrustPolicy::Strict).ok(),
             exe: (!isolated).then(|| std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok())).flatten(),
             target: install::current_target(),
-            restart: Box::new(|cx, bundle| {
+            restart: Box::new(|cx, bundle, offer| {
                 // The new app starts once this one has exited, whichever way the quit goes (it may ask
-                // first about open transactions).
-                let (bundle, pid) = (bundle.to_owned(), std::process::id());
-                cx.on_app_quit(move |_| {
-                    let _ = install::spawn_relaunch(&bundle, pid);
+                // first about open transactions). On Windows the installer is checked against the signed
+                // manifest again at that moment; if it is not the file that was downloaded it is not run,
+                // and the release page opens instead.
+                let (start, pid) = (bundle.to_owned(), std::process::id());
+                let (artifact, page) = (offer.install.as_ref().map(|(artifact, _)| artifact.clone()), offer.release.url.clone());
+                cx.on_app_quit(move |cx| {
+                    if let Some(artifact) = &artifact {
+                        if let Err(error) = install::spawn_relaunch(&start, pid, artifact) {
+                            eprintln!("update: not restarting into the update: {error}");
+                            if cfg!(windows) {
+                                cx.open_url(&page);
+                            }
+                        }
+                    }
                     std::future::ready(())
                 })
                 .detach();
@@ -250,14 +260,14 @@ impl AppRoot {
                 self.report_event(None, report);
             }
             (Outcome::Failed(error), Mode::Manual) => {
-                let message = format!("Couldn't check for updates: {error}");
+                let message = t!("updates.check_failed_why", error = error).into_owned();
                 self.update_ui.center.status = center::Status::Failed(error);
                 self.show_update_message(NotificationType::Error, message, cx)
             }
             (Outcome::UpToDate, mode) => {
                 self.update_ui.center.status = center::Status::UpToDate;
                 if mode == Mode::Manual {
-                    let message = format!("You're up to date ({})", self.update_ui.current);
+                    let message = t!("updates.you_are_up_to_date", version = self.update_ui.current).into_owned();
                     self.show_update_message(NotificationType::Success, message, cx);
                 }
             }
@@ -286,7 +296,7 @@ impl AppRoot {
         if self.update_ui.center.open {
             return;
         }
-        let title = format!("tablex {} is available", offer.release.version);
+        let title = t!("updates.is_available", version = offer.release.version).into_owned();
         #[cfg(test)]
         self.update_ui.shown.push(title.clone());
         let root = cx.entity().downgrade();
@@ -297,7 +307,7 @@ impl AppRoot {
                 .title(title)
                 .autohide(false)
                 .content(move |_, _, cx| {
-                    let button = |id: &'static str, label: &'static str, run: fn(&mut AppRoot, &Offer, &mut Context<AppRoot>)| {
+                    let button = |id: &'static str, label: std::borrow::Cow<'static, str>, run: fn(&mut AppRoot, &Offer, &mut Context<AppRoot>)| {
                         let (root, offer) = (root.clone(), offer.clone());
                         Button::new(id)
                             .debug_selector(|| id.into())
@@ -309,9 +319,9 @@ impl AppRoot {
                             })
                     };
                     let primary = if offer.install.is_some() {
-                        button("update-install", "Install & Restart", |this, offer, cx| this.start_install(offer, cx))
+                        button("update-install", t!("updates.install_restart"), |this, offer, cx| this.start_install(offer, cx))
                     } else {
-                        button("update-download", "Download", |this, offer, cx| (this.update_ui.opener)(&offer.release.url, cx))
+                        button("update-download", t!("updates.download"), |this, offer, cx| (this.update_ui.opener)(&offer.release.url, cx))
                     };
                     gpui_component::v_flex()
                         .when_some(offer.note.clone(), |this, note| {
@@ -322,8 +332,8 @@ impl AppRoot {
                                 .gap_2()
                                 .mt_2()
                                 .child(primary.primary())
-                                .child(button("update-later", "Later", |_, _, _| {}).ghost())
-                                .child(button("update-skip", "Skip This Version", |this, offer, cx| {
+                                .child(button("update-later", t!("updates.later"), |_, _, _| {}).ghost())
+                                .child(button("update-skip", t!("updates.skip"), |this, offer, cx| {
                                     this.skip_update(&offer.release, cx)
                                 }).ghost()),
                         )
@@ -353,10 +363,15 @@ impl AppRoot {
         let source = Arc::clone(&self.update_ui.source);
         let refresh = Arc::clone(&self.update_ui.refresh);
         let (version, target, current) = (offer.release.version.clone(), self.update_ui.target, self.update_ui.current.clone());
-        // Everything, the swap of the bundles included, runs off the UI thread.
+        // Everything, the swap of the bundles included, runs off the UI thread. What it returns is what
+        // the restart starts: the new bundle (macOS) or the verified installer (Windows, which installs
+        // once this process has exited).
         let work = cx.background_executor().spawn(smol::unblock(move || {
+            if cfg!(windows) {
+                return install::download_installer(&*source, &artifact, &version, &downloads, &cancel, &progress);
+            }
             let staged = install::download_and_stage(&*source, &artifact, &bundle, &version, target, &downloads, &cancel, &progress)?;
-            install::install_staged(&bundle, staged, &current, &cancel, &*refresh).map(|()| bundle)
+            install::install_staged(&bundle, staged, &current, &cancel, &*refresh).map(|()| bundle.path)
         }));
         let offer = offer.clone();
         self.update_ui.install_task = Some(cx.spawn(async move |this, cx| {
@@ -391,7 +406,7 @@ impl AppRoot {
         cancel: Arc<std::sync::atomic::AtomicBool>,
         cx: &mut Context<Self>,
     ) {
-        let title = format!("Installing tablex {version}");
+        let title = t!("updates.installing_version", version = version).into_owned();
         #[cfg(test)]
         self.update_ui.shown.push(title.clone());
         self.with_ui_window(cx, move |window, cx| {
@@ -408,9 +423,11 @@ impl AppRoot {
                 .content(move |_, _, cx| {
                     let stage = progress.stage();
                     let label = match stage {
-                        install::Stage::Downloading => format!("Downloading {}%", (progress.fraction() * 100.0) as u32),
-                        install::Stage::Verifying => "Verifying".to_owned(),
-                        install::Stage::Installing => "Installing".to_owned(),
+                        install::Stage::Downloading => {
+                            t!("updates.downloading", percent = (progress.fraction() * 100.0) as u32).into_owned()
+                        }
+                        install::Stage::Verifying => t!("updates.verifying").into_owned(),
+                        install::Stage::Installing => t!("updates.installing_stage").into_owned(),
                     };
                     let cancel = cancel.clone();
                     gpui_component::v_flex()
@@ -424,7 +441,7 @@ impl AppRoot {
                                 gpui_component::h_flex().mt_1().child(
                                     Button::new("update-cancel")
                                         .debug_selector(|| "update-cancel".into())
-                                        .label("Cancel")
+                                        .label(t!("common.cancel"))
                                         .small()
                                         .ghost()
                                         .on_click(move |_, window, cx| {
@@ -441,14 +458,14 @@ impl AppRoot {
     }
 
     /// The install is over: restart into the new bundle, or fall back to Download with the reason.
-    fn finish_install(&mut self, offer: &Offer, result: Result<Bundle, install::InstallError>, cx: &mut Context<Self>) {
+    fn finish_install(&mut self, offer: &Offer, result: Result<std::path::PathBuf, install::InstallError>, cx: &mut Context<Self>) {
         match result {
-            Ok(bundle) => {
-                // This process now runs from the moved-aside bundle: nothing else is checked or
-                // installed, the relaunch is armed once, and quitting (asked for now, or later if the
-                // user cancels the prompt) starts the new version.
+            Ok(start) => {
+                // This process now runs from the moved-aside bundle (on Windows the installer is yet to
+                // run): nothing else is checked or installed, the relaunch is armed once, and quitting
+                // (asked for now, or later if the user cancels the prompt) starts the new version.
                 self.update_ui.pending_restart = Some(offer.release.version.clone());
-                (self.update_ui.restart)(cx, &bundle.path);
+                (self.update_ui.restart)(cx, &start, offer);
                 self.show_restart_notice(&offer.release.version, cx);
                 (self.update_ui.quit)(cx);
             }
@@ -465,7 +482,7 @@ impl AppRoot {
         if self.update_ui.center.open {
             return;
         }
-        let title = format!("tablex {version} is installed");
+        let title = t!("updates.is_installed", version = version).into_owned();
         #[cfg(test)]
         self.update_ui.shown.push(title.clone());
         let root = cx.entity().downgrade();
@@ -478,7 +495,7 @@ impl AppRoot {
                 .content(move |_, _, cx| {
                     let root = root.clone();
                     gpui_component::v_flex()
-                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Restart to finish updating."))
+                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t!("updates.restart_to_finish")))
                         .child(
                             gpui_component::h_flex()
                                 .gap_2()
@@ -486,7 +503,7 @@ impl AppRoot {
                                 .child(
                                     Button::new("update-restart")
                                         .debug_selector(|| "update-restart".into())
-                                        .label("Restart")
+                                        .label(t!("updates.restart"))
                                         .small()
                                         .primary()
                                         .on_click(move |_, window, cx| {
@@ -497,7 +514,7 @@ impl AppRoot {
                                 .child(
                                     Button::new("update-restart-later")
                                         .debug_selector(|| "update-restart-later".into())
-                                        .label("Later")
+                                        .label(t!("updates.later"))
                                         .small()
                                         .ghost()
                                         .on_click(|_, window, cx| window.remove_notification::<UpdateNotice>(cx)),
@@ -512,7 +529,7 @@ impl AppRoot {
     /// The notice again, as Download, with what went wrong.
     fn install_failed(&mut self, offer: &Offer, reason: String, cx: &mut Context<Self>) {
         self.report_warning(Area::App, None, format!("Update {} not installed: {reason}", offer.release.version));
-        let note = format!("Couldn't install: {reason}");
+        let note = t!("updates.couldn_t_install", reason = reason).into_owned();
         self.show_update_notice(Offer { release: offer.release.clone(), install: None, note: Some(note) }, cx);
     }
 

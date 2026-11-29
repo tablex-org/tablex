@@ -44,10 +44,12 @@ impl SchemaColumns {
         }
     }
 
+    #[cfg(test)]
     pub fn table_count(&self) -> usize {
         self.tables.len()
     }
 
+    #[cfg(test)]
     pub fn column_count(&self) -> usize {
         self.columns
     }

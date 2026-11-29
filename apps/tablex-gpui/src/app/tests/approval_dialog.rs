@@ -658,6 +658,7 @@ fn the_statement_box_is_scrolled_from_the_keyboard_and_a_window_that_cuts_it_off
 fn a_request_of_the_channel_does_not_take_the_window_while_a_question_is_up(cx: &mut TestAppContext) {
     let (app, visual) = sidebar_test_app(cx);
     settle(visual);
+    allow_agents(&app, visual, engine_connect::profile::AgentLevel::Read);
     let answers = ask_the_app(&app, visual, approval_ask("q1", "DELETE FROM items"));
     wait_approval_open(visual);
     assert!(app.read_with(visual, |this, _| this.approvals.busy()));
@@ -810,13 +811,12 @@ fn what_the_client_sent_is_shown_with_its_odd_characters_spelled_out() {
     assert_eq!(super::approval_dialog::plain("a\nb", true), "a\nb");
 }
 
-#[cfg(unix)]
 #[gpui::test]
 fn through_the_real_socket_a_click_on_approve_answers_the_client_with_the_apps_proof(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
     let (app, visual) = sidebar_test_app(cx);
     settle(visual);
-    let dir = tempfile::Builder::new().prefix("tx").permissions(<std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700)).tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join("app.sock");
     app.update(visual, |this, cx| {
         this.listen_on_app_channel(&path, cx).expect("the socket binds");

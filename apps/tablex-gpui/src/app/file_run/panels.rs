@@ -21,7 +21,7 @@ fn field(label: &'static str, width: f32, control: impl IntoElement) -> Div {
 
 impl FileRunView {
     fn file_label(&self) -> String {
-        self.path.as_ref().and_then(|path| path.file_name()).map_or_else(|| "no file chosen".to_owned(), |name| name.to_string_lossy().into_owned())
+        self.path.as_ref().and_then(|path| path.file_name()).map_or_else(|| t!("file_run.no_file_chosen").into_owned(), |name| name.to_string_lossy().into_owned())
     }
 
     fn place_label(&self) -> String {
@@ -51,13 +51,13 @@ impl FileRunView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().debug_selector(|| "filerun-title".into()).truncate().text_size(px(13.0)).child("Run SQL file"))
+                    .child(div().debug_selector(|| "filerun-title".into()).truncate().text_size(px(13.0)).child(t!("file_run.run_sql_file")))
                     .child(div().debug_selector(|| "filerun-file".into()).truncate().text_size(px(11.0)).text_color(theme::text_muted()).child(detail)),
             )
             .child(
                 Button::new(("filerun-browse", tab_id))
                     .debug_selector(|| "filerun-browse".into())
-                    .label("Choose file\u{2026}")
+                    .label(t!("file_run.choose_file"))
                     .compact()
                     .ghost()
                     .disabled(self.run.is_some())
@@ -86,17 +86,17 @@ impl FileRunView {
             .gap(px(18.0))
             .border_b_1()
             .border_color(theme::divider())
-            .child(step("1", "Source", Step::Source))
-            .child(step("2", "Settings", Step::Settings))
-            .child(step("3", "Run", Step::Run))
+            .child(step("1", tstatic!("file_run.source"), Step::Source))
+            .child(step("2", tstatic!("file_run.settings"), Step::Settings))
+            .child(step("3", tstatic!("file_run.run"), Step::Run))
     }
 
     // ---- 1. Source -----------------------------------------------------------------------------------------
 
     fn render_source(&self) -> impl IntoElement {
         let status = match &self.sample {
-            SampleState::NoFile => Some(("Choose the SQL file to run.".to_owned(), theme::text_muted())),
-            SampleState::Reading => Some(("Reading the start of the file\u{2026}".to_owned(), theme::text_muted())),
+            SampleState::NoFile => Some((t!("file_run.choose_the_sql_file_to_run").into_owned(), theme::text_muted())),
+            SampleState::Reading => Some((t!("file_run.reading_the_start_of_the_file").into_owned(), theme::text_muted())),
             SampleState::Failed(message) => Some((message.clone(), theme::danger())),
             SampleState::Ready(_) => None,
         };
@@ -115,13 +115,13 @@ impl FileRunView {
                     .flex()
                     .flex_wrap()
                     .gap(px(10.0))
-                    .child(field("Connection", 280.0, div().debug_selector(|| "filerun-connection".into()).child(Select::new(&self.connection_select).small().w_full().menu_max_h(px(260.0)))))
-                    .child(field("Database or schema", 280.0, div().debug_selector(|| "filerun-namespace".into()).child(Select::new(&self.namespace_select).small().w_full().menu_max_h(px(260.0)))))
-                    .child(field("Encoding", 230.0, div().debug_selector(|| "filerun-encoding".into()).child(Select::new(&self.encoding_select).small().w_full())))
-                    .child(field("Start at statement", 140.0, div().debug_selector(|| "filerun-start-at".into()).child(Input::new(&self.start_at).small()))),
+                    .child(field(tstatic!("file_run.connection"), 280.0, div().debug_selector(|| "filerun-connection".into()).child(Select::new(&self.connection_select).small().w_full().menu_max_h(px(260.0)))))
+                    .child(field(tstatic!("file_run.database_or_schema"), 280.0, div().debug_selector(|| "filerun-namespace".into()).child(Select::new(&self.namespace_select).small().w_full().menu_max_h(px(260.0)))))
+                    .child(field(tstatic!("file_run.encoding"), 230.0, div().debug_selector(|| "filerun-encoding".into()).child(Select::new(&self.encoding_select).small().w_full())))
+                    .child(field(tstatic!("file_run.start_at_statement"), 140.0, div().debug_selector(|| "filerun-start-at".into()).child(Input::new(&self.start_at).small()))),
             )
             .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(
-                "The file is read as it runs, never loaded whole. To run it again after a failure, start at the statement the last run stopped at: the ones before it are read and left out, except those that only set the session up (USE, SET, \\connect), which run again so the start runs where it would have.",
+                t!("file_run.the_file_is_read_as_it_runs_never"),
             ))
             .children(status.map(|(text, color)| div().debug_selector(|| "filerun-source-status".into()).text_size(px(11.5)).text_color(color).child(text)))
             .children(sample.map(|sample| {
@@ -132,7 +132,7 @@ impl FileRunView {
                     .border_1()
                     .border_color(theme::border())
                     .rounded(px(4.0))
-                    .child(ui::section_header("First statements"))
+                    .child(ui::section_header(t!("file_run.first_statements")))
                     .children(sample.first.iter().enumerate().map(|(index, text)| {
                         div()
                             .debug_selector(move || format!("filerun-sample-{index}"))
@@ -145,7 +145,7 @@ impl FileRunView {
                             .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).child(text.clone()))
                     }))
                     .children(sample.more.then(|| div().h(px(ENTRY_HEIGHT)).px(px(8.0)).flex().items_center().text_size(px(11.5)).text_color(theme::text_faint()).child("\u{2026}")))
-                    .children(sample.first.is_empty().then(|| div().h(px(ENTRY_HEIGHT)).px(px(8.0)).flex().items_center().text_size(px(11.5)).text_color(theme::warning()).child("The file holds no statement.")))
+                    .children(sample.first.is_empty().then(|| div().h(px(ENTRY_HEIGHT)).px(px(8.0)).flex().items_center().text_size(px(11.5)).text_color(theme::warning()).child(t!("file_run.the_file_holds_no_statement"))))
             }))
     }
 
@@ -157,7 +157,7 @@ impl FileRunView {
         let transactional = mode != 0 && self.transactions_available();
         let every = transactional && mode == 2;
         let note = if !self.transactions_available() {
-            Some(("This database has no transactions: every statement runs on its own.".to_owned(), theme::text_muted()))
+            Some((t!("file_run.this_database_has_no_transactions").into_owned(), theme::text_muted()))
         } else if transactional {
             self.implicit_commit_note().map(|text| (text.to_owned(), theme::warning()))
         } else {
@@ -176,18 +176,18 @@ impl FileRunView {
                     .flex()
                     .flex_wrap()
                     .gap(px(12.0))
-                    .child(field("Transactions", 300.0, div().debug_selector(|| "filerun-transactions".into()).child(Select::new(&self.transactions_select).small().w_full().disabled(!self.transactions_available()))))
-                    .when(every, |this| this.child(field("Statements per commit", 170.0, div().debug_selector(|| "filerun-every".into()).child(Input::new(&self.every).small()))))
-                    .child(field("When a statement fails", 260.0, div().debug_selector(|| "filerun-on-error".into()).child(Select::new(&self.on_error_select).small().w_full().disabled(transactional)))),
+                    .child(field(tstatic!("file_run.transactions"), 300.0, div().debug_selector(|| "filerun-transactions".into()).child(Select::new(&self.transactions_select).small().w_full().disabled(!self.transactions_available()))))
+                    .when(every, |this| this.child(field(tstatic!("file_run.statements_per_commit"), 170.0, div().debug_selector(|| "filerun-every".into()).child(Input::new(&self.every).small()))))
+                    .child(field(tstatic!("file_run.when_a_statement_fails"), 260.0, div().debug_selector(|| "filerun-on-error".into()).child(Select::new(&self.on_error_select).small().w_full().disabled(transactional)))),
             )
             .child(div().debug_selector(|| "filerun-transaction-note".into()).text_size(px(11.5)).text_color(theme::text_muted()).child(if transactional {
-                "In a transaction the first failed statement ends the run and rolls the open transaction back: the server cannot keep the rest of it. Statements committed before it stay. The file's own BEGIN and COMMIT are left out."
+                t!("file_run.in_a_transaction_the_first_failed")
             } else {
-                "Autocommit keeps every statement that ran when the run stops. The file's own BEGIN and COMMIT work as written."
+                t!("file_run.autocommit_keeps_every_statement_that")
             }))
             .children(note.map(|(text, color)| div().debug_selector(|| "filerun-ddl-note".into()).text_size(px(11.5)).text_color(color).child(text)))
             .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(
-                "Statements run on a session of their own. Result sets of SELECT statements are discarded. Lines for the psql client (\\set, \\echo) and COPY \u{2026} FROM stdin blocks are left out and listed; \\connect switches database.",
+                t!("file_run.statements_run_on_a_session_of_their"),
             ))
     }
 
@@ -207,12 +207,12 @@ impl FileRunView {
     fn mode_text(settings: &super::run::Settings) -> String {
         let transactions = match settings.transactions {
             Transactions::Autocommit => "autocommit".to_owned(),
-            Transactions::Whole => "one transaction".to_owned(),
-            Transactions::Every(n) => format!("a commit every {} statements", grouped(n)),
+            Transactions::Whole => t!("file_run.one_transaction").into_owned(),
+            Transactions::Every(n) => t!("file_run.a_commit_every_statements", p1 = grouped(n)).into_owned(),
         };
         let on_error = match settings.on_error {
-            super::run::OnError::Stop => "stops at the first error",
-            super::run::OnError::Continue => "logs errors and continues",
+            super::run::OnError::Stop => t!("file_run.stops_at_the_first_error"),
+            super::run::OnError::Continue => t!("file_run.logs_errors_and_continues"),
         };
         format!("{transactions}, {on_error}")
     }
@@ -220,14 +220,7 @@ impl FileRunView {
     fn render_ready(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let size = self.ready_sample().map_or(0, |sample| sample.size);
         let line = match self.settings(cx) {
-            Ok(settings) => format!(
-                "{} ({}) runs on {}, {}{}.",
-                self.file_label(),
-                human_bytes(size),
-                self.place_label(),
-                Self::mode_text(&settings),
-                if settings.start_at > 1 { format!(", from statement {}", grouped(settings.start_at)) } else { String::new() }
-            ),
+            Ok(settings) => t!("file_run.runs_on", p1 = self.file_label(), p2 = human_bytes(size), p3 = self.place_label(), p4 = Self::mode_text(&settings), p5 = if settings.start_at > 1 { t!("file_run.from_statement", p1 = grouped(settings.start_at)).into_owned() } else { String::new() }).into_owned(),
             Err(error) => error.to_string(),
         };
         div()
@@ -236,7 +229,7 @@ impl FileRunView {
             .flex_col()
             .gap(px(8.0))
             .child(div().debug_selector(|| "filerun-ready".into()).text_size(px(12.5)).child(line))
-            .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child("Statements that change or delete data are part of the file and run without asking again."))
+            .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(t!("file_run.statements_that_change_or_delete_data")))
     }
 
     fn render_progress(&self, run: &RunningFile) -> impl IntoElement {
@@ -245,13 +238,13 @@ impl FileRunView {
         let fraction = if run.total_bytes > 0 { (snapshot.bytes as f64 / run.total_bytes as f64).clamp(0.0, 1.0) } else { 0.0 };
         let statements = if seconds > 0.0 { (snapshot.ok + snapshot.failed) as f64 / seconds } else { 0.0 };
         let bytes = if seconds > 0.0 { snapshot.bytes as f64 / seconds } else { 0.0 };
-        let eta = (fraction > 0.01 && seconds > 2.0).then(|| format!(" \u{00B7} about {} left", format_duration(std::time::Duration::from_secs_f64(seconds * (1.0 - fraction) / fraction))));
+        let eta = (fraction > 0.01 && seconds > 2.0).then(|| t!("file_run.about_left", p1 = format_duration(std::time::Duration::from_secs_f64(seconds * (1.0 - fraction) / fraction))).into_owned());
         div()
             .p(px(12.0))
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(div().text_size(px(13.0)).child(if run.cancelling { "Cancelling\u{2026}" } else { "Running\u{2026}" }))
+            .child(div().text_size(px(13.0)).child(if run.cancelling { t!("file_run.cancelling") } else { t!("file_run.running") }))
             .child(div().debug_selector(|| "filerun-progress-bar".into()).w_full().child(Progress::new(("filerun-bar", self.tab_id)).value(fraction as f32 * 100.0)))
             .child(
                 div()
@@ -261,35 +254,27 @@ impl FileRunView {
                     .gap(px(3.0))
                     .text_size(px(12.0))
                     .text_color(theme::text_muted())
-                    .child(format!("Statement {} \u{00B7} {} ok \u{00B7} {} failed \u{00B7} {} skipped", grouped(snapshot.number), grouped(snapshot.ok), grouped(snapshot.failed), grouped(snapshot.skipped)))
-                    .child(format!(
-                        "{} of {} read \u{00B7} {} statements/s \u{00B7} {}/s \u{00B7} {}{}",
-                        human_bytes(snapshot.bytes),
-                        human_bytes(run.total_bytes),
-                        grouped(statements as u64),
-                        human_bytes(bytes as u64),
-                        format_duration(std::time::Duration::from_secs_f64(seconds)),
-                        eta.unwrap_or_default()
-                    )),
+                    .child(t!("file_run.statement_ok_failed_skipped", p1 = grouped(snapshot.number), p2 = grouped(snapshot.ok), p3 = grouped(snapshot.failed), p4 = grouped(snapshot.skipped)).into_owned())
+                    .child(t!("file_run.of_read_statements_s_s", p1 = human_bytes(snapshot.bytes), p2 = human_bytes(run.total_bytes), p3 = grouped(statements as u64), p4 = human_bytes(bytes as u64), p5 = format_duration(std::time::Duration::from_secs_f64(seconds)), p6 = eta.unwrap_or_default()).into_owned()),
             )
     }
 
     fn render_summary(&self, report: &Report, cx: &mut Context<Self>) -> impl IntoElement {
         let (headline, color) = match &report.outcome {
-            Outcome::Completed if report.failed == 0 => (format!("Ran {} statements", grouped(report.ok)), theme::success()),
-            Outcome::Completed => (format!("Ran {} statements, {} failed", grouped(report.ok), grouped(report.failed)), theme::warning()),
-            Outcome::Stopped(reason) => (format!("Stopped: {reason}"), theme::danger()),
-            Outcome::Cancelled => ("Cancelled".to_owned(), theme::warning()),
-            Outcome::Failed(message) => (format!("Failed: {message}"), theme::danger()),
+            Outcome::Completed if report.failed == 0 => (t!("file_run.ran_statements", p1 = grouped(report.ok)).into_owned(), theme::success()),
+            Outcome::Completed => (t!("file_run.ran_statements_failed", p1 = grouped(report.ok), p2 = grouped(report.failed)).into_owned(), theme::warning()),
+            Outcome::Stopped(reason) => (t!("file_run.stopped", reason = reason).into_owned(), theme::danger()),
+            Outcome::Cancelled => (t!("file_run.cancelled").into_owned(), theme::warning()),
+            Outcome::Failed(message) => (t!("file_run.failed_2", message = message).into_owned(), theme::danger()),
         };
         let kept = if report.rolled_back > 0 {
-            format!("The open transaction was rolled back: {} statements were undone. What was committed before it stays.", grouped(report.rolled_back))
+            t!("file_run.the_open_transaction_was_rolled_back", p1 = grouped(report.rolled_back)).into_owned()
         } else if report.uncertain || matches!(report.outcome, Outcome::Completed) {
             String::new()
         } else if report.ok > 0 {
-            format!("The {} statements that ran stay.", grouped(report.ok))
+            t!("file_run.the_statements_that_ran_stay", p1 = grouped(report.ok)).into_owned()
         } else {
-            "Nothing was changed.".to_owned()
+            t!("file_run.nothing_was_changed").into_owned()
         };
         let more = report.entries_total.saturating_sub(report.entries.len() as u64);
         let count = report.entries.len();
@@ -306,11 +291,11 @@ impl FileRunView {
             .child(div().debug_selector(|| "filerun-stats".into()).text_size(px(12.0)).text_color(theme::text_muted()).child(stats_line(report)))
             .children(report.uncertain.then(|| {
                 div().debug_selector(|| "filerun-uncertain".into()).text_size(px(12.0)).text_color(theme::warning()).child(
-                    "A COMMIT or ROLLBACK was not confirmed: the statements of the last transaction may or may not be kept. Check the database before running again.",
+                    t!("file_run.a_commit_or_rollback_was_not"),
                 )
             }))
             .children(report.resume_from.map(|from| {
-                div().debug_selector(|| "filerun-resume-hint".into()).text_size(px(12.0)).child(format!("To run it again without repeating what stands, start at statement {}.", grouped(from)))
+                div().debug_selector(|| "filerun-resume-hint".into()).text_size(px(12.0)).child(t!("file_run.to_run_it_again_without_repeating", p1 = grouped(from)).into_owned())
             }))
             .children((count > 0).then(|| {
                 div()
@@ -319,10 +304,7 @@ impl FileRunView {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(format!(
-                        "Failed, skipped, run-again and not-repeated statements{}:",
-                        if more > 0 { format!(" (the first {ERROR_LOG_CAP} of {})", grouped(report.entries_total)) } else { String::new() }
-                    )))
+                    .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(t!("file_run.failed_skipped_run_again_and_not", p1 = if more > 0 { t!("file_run.the_first_of", p1 = grouped(report.entries_total), ERROR_LOG_CAP = ERROR_LOG_CAP).into_owned() } else { String::new() }).into_owned()))
                     .child(
                         div().debug_selector(|| "filerun-entries".into()).flex_1().min_h_0().border_1().border_color(theme::border()).rounded(px(4.0)).child(
                             uniform_list(
@@ -346,21 +328,21 @@ impl FileRunView {
         let button = |id: &'static str, label: String| Button::new((id, tab_id)).debug_selector(move || id.into()).label(label).compact();
         let mut buttons: Vec<AnyElement> = Vec::new();
         if let Some(run) = &self.run {
-            buttons.push(button("filerun-cancel", "Cancel run".to_owned()).danger().disabled(run.cancelling).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element());
+            buttons.push(button("filerun-cancel", t!("file_run.cancel_run").into_owned()).danger().disabled(run.cancelling).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element());
         } else if let Some(report) = &self.report {
             if let Some(from) = report.resume_from {
-                buttons.push(button("filerun-resume", format!("Run from statement {}", grouped(from))).primary().on_click(cx.listener(move |this, _, window, cx| this.resume(from, window, cx))).into_any_element());
+                buttons.push(button("filerun-resume", t!("file_run.run_from_statement", p1 = grouped(from)).into_owned()).primary().on_click(cx.listener(move |this, _, window, cx| this.resume(from, window, cx))).into_any_element());
             }
-            buttons.push(button("filerun-again", "Run another file".to_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.again(window, cx))).into_any_element());
-            buttons.push(button("filerun-close", "Close".to_owned()).on_click(cx.listener(|this, _, window, cx| this.close_tab(window, cx))).into_any_element());
+            buttons.push(button("filerun-again", t!("file_run.run_another_file").into_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.again(window, cx))).into_any_element());
+            buttons.push(button("filerun-close", t!("file_run.close").into_owned()).on_click(cx.listener(|this, _, window, cx| this.close_tab(window, cx))).into_any_element());
         } else {
             if self.step != Step::Source {
-                buttons.push(button("filerun-back", "Back".to_owned()).ghost().on_click(cx.listener(|this, _, _, cx| this.back(cx))).into_any_element());
+                buttons.push(button("filerun-back", t!("file_run.back").into_owned()).ghost().on_click(cx.listener(|this, _, _, cx| this.back(cx))).into_any_element());
             }
             match self.step {
-                Step::Source => buttons.push(button("filerun-next", "Next".to_owned()).primary().disabled(!self.can_leave_source()).on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
-                Step::Settings => buttons.push(button("filerun-next", "Next".to_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
-                Step::Run => buttons.push(button("filerun-start", "Run".to_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.begin_run(window, cx))).into_any_element()),
+                Step::Source => buttons.push(button("filerun-next", t!("file_run.next").into_owned()).primary().disabled(!self.can_leave_source()).on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
+                Step::Settings => buttons.push(button("filerun-next", t!("file_run.next").into_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
+                Step::Run => buttons.push(button("filerun-start", t!("file_run.run").into_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.begin_run(window, cx))).into_any_element()),
             }
         }
         div()
@@ -399,27 +381,27 @@ fn entry_row(index: usize, entry: &Entry) -> AnyElement {
 fn stats_line(report: &Report) -> String {
     let mut parts = vec![
         format!("{} ok", grouped(report.ok)),
-        format!("{} failed", grouped(report.failed)),
-        format!("{} skipped", grouped(report.skipped)),
+        t!("file_run.failed", p1 = grouped(report.failed)).into_owned(),
+        t!("file_run.skipped", p1 = grouped(report.skipped)).into_owned(),
     ];
     if report.passed_over > 0 {
-        parts.push(format!("{} left out before the start", grouped(report.passed_over)));
+        parts.push(t!("file_run.left_out_before_the_start", p1 = grouped(report.passed_over)).into_owned());
     }
     if report.replayed > 0 {
-        parts.push(format!("{} run again to set the session up", grouped(report.replayed)));
+        parts.push(t!("file_run.run_again_to_set_the_session_up", p1 = grouped(report.replayed)).into_owned());
     }
     if report.not_repeated > 0 {
-        parts.push(format!("{} SET statements before the start not repeated", grouped(report.not_repeated)));
+        parts.push(t!("file_run.set_statements_before_the_start_not", p1 = grouped(report.not_repeated)).into_owned());
     }
-    parts.push(format!("last statement #{}", grouped(report.last)));
+    parts.push(t!("file_run.last_statement", p1 = grouped(report.last)).into_owned());
     if report.affected > 0 {
-        parts.push(format!("{} rows changed", grouped(report.affected)));
+        parts.push(t!("file_run.rows_changed", p1 = grouped(report.affected)).into_owned());
     }
     if report.result_sets > 0 {
-        parts.push(format!("{} result sets discarded", grouped(report.result_sets)));
+        parts.push(t!("file_run.result_sets_discarded", p1 = grouped(report.result_sets)).into_owned());
     }
-    parts.push(format!("{} read in {}", human_bytes(report.bytes), format_duration(report.elapsed)));
-    parts.push(format!("{} statements/s", grouped(report.statements_per_second() as u64)));
+    parts.push(t!("file_run.read_in", p1 = human_bytes(report.bytes), p2 = format_duration(report.elapsed)).into_owned());
+    parts.push(t!("file_run.statements_s", p1 = grouped(report.statements_per_second() as u64)).into_owned());
     parts.join(" \u{00B7} ")
 }
 

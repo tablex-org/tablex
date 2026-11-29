@@ -93,7 +93,7 @@ impl FooterFit {
 
     /// What does not fit the strip, in the order it goes to the menu. Nothing until every part of the strip
     /// was drawn once: the first frame draws all of it, and measures.
-    fn peeled(&self, present: impl Fn(FooterPart) -> bool, trailing_separator: bool) -> Vec<FooterPart> {
+    fn peeled(&self, present: impl Fn(FooterPart) -> bool) -> Vec<FooterPart> {
         let room = self.width(FooterPart::Strip) - 2.0 * Self::PAD;
         let known = room > 0.0
             && FooterPart::LEFT.iter().chain(&FooterPart::OUTPUT).all(|part| !present(*part) || self.width(*part) > 0.0);
@@ -102,7 +102,7 @@ impl FooterFit {
         }
         let mut peeled = Vec::new();
         let mut next = FooterPart::PEEL.iter().filter(|part| present(**part));
-        while self.needs(&present, &peeled, trailing_separator) > room {
+        while self.needs(&present, &peeled) > room {
             let Some(part) = next.next() else { break };
             peeled.push(*part);
         }
@@ -121,11 +121,11 @@ impl FooterFit {
     }
 
     /// The width the strip needs with `peeled` in the menu.
-    fn needs(&self, present: &impl Fn(FooterPart) -> bool, peeled: &[FooterPart], trailing_separator: bool) -> f32 {
+    fn needs(&self, present: &impl Fn(FooterPart) -> bool, peeled: &[FooterPart]) -> f32 {
         let shown = |part: &&FooterPart| present(**part) && !peeled.contains(part);
         let left: Vec<_> = FooterPart::LEFT.iter().filter(shown).collect();
         let output: Vec<_> = FooterPart::OUTPUT.iter().filter(shown).collect();
-        let separators = left.len().saturating_sub(1) + usize::from(trailing_separator && !left.is_empty());
+        let separators = left.len().saturating_sub(1);
         let more = (!peeled.is_empty()).then(|| if self.width(FooterPart::More) > 0.0 { self.width(FooterPart::More) } else { Self::MORE });
         // The left groups and their separators, the spacer, the output group and the menu's button.
         let children = left.len() + separators + 1 + usize::from(!output.is_empty()) + usize::from(more.is_some());
@@ -1006,7 +1006,7 @@ impl AppRoot {
                 fit.parts[FooterPart::Strip as usize] = strip;
                 fit.parts[FooterPart::Status as usize] = status;
             }
-            fit.peeled(present, !shell_result)
+            fit.peeled(present)
         };
         let part = |part: FooterPart, element: AnyElement, cx: &mut Context<Self>| -> AnyElement {
             div()
@@ -1040,8 +1040,6 @@ impl AppRoot {
                 left.push(part(kind, element, cx));
             }
         }
-        // No staging, paging or separators around groups a shell result does not have.
-        let separators = !shell_result && !left.is_empty();
         let mut content = div()
             .debug_selector(|| "result-action-content".into())
             .h_full()
@@ -1052,7 +1050,7 @@ impl AppRoot {
             .flex_shrink_0();
         for (index, group) in left.into_iter().enumerate() {
             if index > 0 {
-                content = content.child(ui::separator());
+                content = content.child(ui::separator().debug_selector(move || format!("result-separator-{index}")));
             }
             content = content.child(group);
         }
@@ -1090,8 +1088,8 @@ impl AppRoot {
                 .dropdown_menu(move |popup, window, cx| menu.build(popup, window, cx));
             part(FooterPart::More, button.into_any_element(), cx)
         });
+        // A separator sits between two groups, not after the last one: nothing follows it but the spacer.
         let content = content
-            .when(separators, |this| this.child(ui::separator()))
             .child(div().flex_1().min_w(px(0.0)))
             .child(output_group)
             .children(more);
@@ -1148,9 +1146,30 @@ impl AppRoot {
         let label_fits = self.view(tab_id).footer_fit.borrow().selection_label_fits();
         let selection = stats.map(|stats| {
             let counts = selection_text(stats.cells, stats.rows);
-            let mut inner = div().flex().items_center().flex_shrink_0().gap(px(FooterFit::STATUS_GAP));
+            // With the label drawn the group keeps its whole width (that is what the label's fit is measured
+            // from); without it the group may shrink, and a long sum gives way: cut with an ellipsis, in full
+            // in its tooltip.
+            let mut inner = div().flex().items_center().gap(px(FooterFit::STATUS_GAP)).min_w(px(0.0));
+            if label_fits {
+                inner = inner.flex_shrink_0();
+            }
             if let Some(sums) = stats.sums_label() {
-                inner = inner.child(div().font_family(mono.clone()).flex_shrink_0().whitespace_nowrap().child(sums));
+                let full = sums.clone();
+                inner = inner
+                    .child(
+                        div()
+                            .id("result-status-sums")
+                            .debug_selector(|| "result-status-sums".into())
+                            .font_family(mono.clone())
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx))
+                            .child(sums),
+                    )
+                    // The same separator as between the cells and the rows.
+                    .child(div().debug_selector(|| "result-status-selection-separator".into()).flex_shrink_0().child("\u{b7}"));
             }
             let inner = inner
                 .child(ui::numbers_mono(&counts, &mono))
@@ -1300,18 +1319,18 @@ mod fit_tests {
     #[test]
     fn what_does_not_fit_goes_to_the_menu_lowest_priority_first_and_the_primary_actions_stay() {
         let all = |_: FooterPart| true;
-        assert!(measured(2000.0).peeled(all, true).is_empty(), "everything fits");
-        assert!(FooterFit::default().peeled(all, true).is_empty(), "nothing is known before the first draw");
-        let limit_first = measured(2000.0).needs(&all, &[], true) - 1.0;
+        assert!(measured(2000.0).peeled(all).is_empty(), "everything fits");
+        assert!(FooterFit::default().peeled(all).is_empty(), "nothing is known before the first draw");
+        let limit_first = measured(2000.0).needs(&all, &[]) - 1.0;
         let mut fit = measured(limit_first);
-        assert_eq!(fit.peeled(all, true), [FooterPart::Limit], "one short: Limit goes");
+        assert_eq!(fit.peeled(all), [FooterPart::Limit], "one short: Limit goes");
         fit.parts[FooterPart::Strip as usize] = 100.0;
-        let peeled = fit.peeled(all, true);
+        let peeled = fit.peeled(all);
         assert_eq!(peeled, FooterPart::PEEL, "too short for any of them: all go, in order");
         assert!(!peeled.contains(&FooterPart::Commit) && !peeled.contains(&FooterPart::Export));
         // A part the tab does not have is not counted.
         let no_history = |part: FooterPart| part != FooterPart::History;
-        assert!(measured(2000.0).needs(&no_history, &[], true) < measured(2000.0).needs(&all, &[], true));
+        assert!(measured(2000.0).needs(&no_history, &[]) < measured(2000.0).needs(&all, &[]));
     }
 }
 

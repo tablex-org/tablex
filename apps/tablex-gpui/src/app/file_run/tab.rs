@@ -86,12 +86,12 @@ pub(super) fn read_sample(path: &Path, encoding: Encoding, kind: ConnectionKind)
                 break;
             }
             Ok(Some(item)) => first.push(match item.piece {
-                Piece::CopyFromStdin(_) => format!("{} (its data lines are left out)", excerpt(item.text)),
+                Piece::CopyFromStdin(_) => t!("file_run.its_data_lines_are_left_out", p1 = excerpt(item.text)).into_owned(),
                 _ => excerpt(item.text),
             }),
             Ok(None) => break,
             Err(ScriptError::StatementTooLarge { .. }) => {
-                first.push("A statement of more than 1 MiB".to_owned());
+                first.push(t!("file_run.a_statement_of_more_than_1_mib").into_owned());
                 more = true;
                 break;
             }
@@ -117,12 +117,12 @@ pub(in crate::app) enum GateError {
 impl std::fmt::Display for GateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Gone => f.write_str("This connection no longer exists."),
-            Self::NotSql => f.write_str("SQL files run on SQL connections."),
-            Self::ClickHouse => f.write_str("Running a SQL file is not available for ClickHouse yet."),
+            Self::Gone => f.write_str(&t!("file_run.this_connection_no_longer_exists")),
+            Self::NotSql => f.write_str(&t!("file_run.sql_files_run_on_sql_connections")),
+            Self::ClickHouse => f.write_str(&t!("file_run.running_a_sql_file_is_not_available")),
             Self::ReadOnly(message) => f.write_str(message),
-            Self::InMemorySqlite => f.write_str("Running a SQL file is off for an in-memory database: the run would use a second connection that sees a different, empty database."),
-            Self::NotOpen => f.write_str("The connection is not open."),
+            Self::InMemorySqlite => f.write_str(&t!("file_run.running_a_sql_file_is_off_for_an_in")),
+            Self::NotOpen => f.write_str(&t!("file_run.the_connection_is_not_open")),
         }
     }
 }
@@ -139,7 +139,7 @@ impl AppRoot {
         if saved.kind == ConnectionKind::Clickhouse {
             return Err(GateError::ClickHouse);
         }
-        if let Some(message) = self.read_only_connection_message(connection, "Running a SQL file is") {
+        if let Some(message) = self.read_only_connection_message(connection, tstatic!("file_run.running_a_sql_file_is")) {
             return Err(GateError::ReadOnly(message));
         }
         if saved.kind.is_file_database() && super::super::structure_edit::apply::sqlite_is_in_memory(&saved.uri) {
@@ -176,7 +176,7 @@ impl AppRoot {
         };
         let FileRunInit { target, path } = init;
         let schema = Some(target.schema.as_str()).filter(|schema| !schema.is_empty());
-        let tab_id = self.workspace.open_file_run_tab(&target.connection, &target.database, schema, "Run SQL file");
+        let tab_id = self.workspace.open_file_run_tab(&target.connection, &target.database, schema, tstatic!("file_run.run_sql_file"));
         let connections = self.file_run_connections(&target.connection);
         let mut namespaces = self.transfer_namespaces(&target.connection, &target);
         if !namespaces.contains(&target) {
@@ -234,7 +234,7 @@ impl AppRoot {
     /// [`Self::run_sql_file_from_context`] for the tab `tab_id` (the editor's button).
     pub(in crate::app) fn run_sql_file_from_tab(&mut self, tab_id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.namespace_from_context(tab_id) else {
-            self.sidebar.notice = Some("Select a connection, a schema or a table in the navigator first.".to_owned());
+            self.sidebar.notice = Some(t!("file_run.select_a_connection_a_schema_or_a").into_owned());
             return cx.notify();
         };
         self.open_file_run(FileRunInit { target, path: None }, window, cx);
@@ -283,9 +283,9 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let (root, request) = (root.clone(), request.clone());
             dialog
-                .title("Run this SQL file?")
-                .child(div().debug_selector(|| "filerun-confirm".into()).child(format!("{summary} will run on {}. The statements in it can change or delete data.", gate.subject)))
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Run"))
+                .title(t!("file_run.run_this_sql_file"))
+                .child(div().debug_selector(|| "filerun-confirm".into()).child(t!("file_run.will_run_on_the_statements_in_it_can", p1 = gate.subject, summary = summary).into_owned()))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("file_run.run")))
                 .confirm()
                 .on_ok(move |_, _, cx| {
                     if let Some(request) = request.borrow_mut().take() {
@@ -313,13 +313,13 @@ impl AppRoot {
         let kind = match self.file_run_gate(&target.connection) {
             Err(error) => return self.file_run_refused(tab_id, error.to_string(), cx),
             Ok(gate) if gate.confirm && !confirmed => {
-                let message = format!("{} now asks for a confirmation before it changes anything. Run the file again to confirm it.", gate.subject);
+                let message = t!("file_run.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned();
                 return self.file_run_refused(tab_id, message, cx);
             }
             Ok(gate) => gate.kind,
         };
         let Some(saved) = self.saved_connections.iter().find(|saved| saved.matches_id(&target.connection)).cloned() else {
-            return self.file_run_refused(tab_id, "This connection no longer exists.".to_owned(), cx);
+            return self.file_run_refused(tab_id, t!("file_run.this_connection_no_longer_exists").into_owned(), cx);
         };
         let spec = match self.secondary_session_spec(&saved, &target.connection) {
             Ok(spec) => spec,
@@ -341,7 +341,7 @@ impl AppRoot {
                 let failed = |message: String| Report::failed(message, started.elapsed());
                 let mut executor = match DriverExecutor::open(spec, kind, database, schema.as_deref(), worker_control.clone()) {
                     Ok(executor) => executor,
-                    Err(error) => return failed(format!("Could not open a session for the run: {error}")),
+                    Err(error) => return failed(t!("file_run.could_not_open_a_session_for_the_run", error = error).into_owned()),
                 };
                 // The server's version decides which versioned comments are code.
                 let mut settings = settings;
@@ -350,11 +350,11 @@ impl AppRoot {
                 }
                 let file = match std::fs::File::open(&path) {
                     Ok(file) => file,
-                    Err(error) => return failed(format!("Could not open {}: {error}", path.display())),
+                    Err(error) => return failed(t!("file_run.could_not_open", p1 = path.display(), error = error).into_owned()),
                 };
                 let text = match encoding.decode(CountingReader::new(file, worker_progress.bytes.clone())) {
                     Ok(text) => text,
-                    Err(error) => return failed(format!("Could not read {}: {error}", path.display())),
+                    Err(error) => return failed(t!("file_run.could_not_read", p1 = path.display(), error = error).into_owned()),
                 };
                 let lex = order::session_lex_options(kind, executor.dialect(), executor.server_version());
                 let mut reader = ScriptReader::new(text, lex, syntax_for(kind));
@@ -364,7 +364,7 @@ impl AppRoot {
                 };
                 let job = FileRun { settings, progress: &worker_progress, cancelled: &cancelled, notify: &notify };
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(&job, &mut reader, &mut executor)))
-                    .unwrap_or_else(|_| failed("The run stopped unexpectedly. Statements may have been run: check the database before running again.".to_owned()))
+                    .unwrap_or_else(|_| failed(t!("file_run.the_run_stopped_unexpectedly").into_owned()))
             })
             .await
         });

@@ -173,6 +173,16 @@ fn the_tree_context_menu_copies_the_row(cx: &mut TestAppContext) {
     assert_eq!(clipboard_text(visual), expected);
 }
 
+/// A value longer than the pane ends in an ellipsis at the tree's edge: its text stays inside its row.
+#[gpui::test]
+fn a_long_value_stays_inside_its_row_instead_of_running_off_the_pane(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = tree_app(cx);
+    let last = tree_row(&app, visual, tab_id, "/longText");
+    let row = visual.debug_bounds(tree_selector("mongo-tree-row", last)).expect("the row");
+    let value = visual.debug_bounds(tree_selector("mongo-tree-value", last)).expect("its value");
+    assert!(value.right() <= row.right() + gpui::px(0.5), "the value ends inside the row: {value:?} {row:?}");
+}
+
 #[gpui::test]
 fn a_right_click_below_the_rows_opens_no_menu(cx: &mut TestAppContext) {
     let (app, visual, tab_id) = tree_app(cx);

@@ -639,3 +639,19 @@ fn the_header_buttons_do_what_they_say(cx: &mut TestAppContext) {
     assert!(!co_has(visual, "connection-database-list") && !co_has(visual, "connection-disconnect"));
     assert!(co_has(visual, "connection-info-value-host=fixture.invalid"), "the grid stays");
 }
+
+#[gpui::test]
+fn the_last_database_scrolls_into_view_in_a_short_window(cx: &mut TestAppContext) {
+    let (app, visual) = co_app(cx, FixtureKind::Sample, Duration::ZERO);
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    settle(visual);
+    let bounds = |visual: &mut gpui::VisualTestContext, selector: &'static str| visual.debug_bounds(selector).expect(selector);
+    let (page, list) = (bounds(visual, "connection-overview-page"), bounds(visual, "connection-database-list"));
+    assert!(list.bottom() > page.bottom(), "the page overflows at 1000x700 (list {list:?}, page {page:?})");
+    assert!(co_names(&app, visual).len() == CO_ROOT_SEED_DBS.len());
+
+    // Over the header: the wheel goes to the page, not the list.
+    co_wheel(visual, gpui::point(page.center().x, page.origin.y + gpui::px(40.0)), -2000.0);
+    let (page, list) = (bounds(visual, "connection-overview-page"), bounds(visual, "connection-database-list"));
+    assert!(list.bottom() <= page.bottom() + gpui::px(0.5), "the whole list is reachable above the window's bottom: {list:?} in {page:?}");
+}

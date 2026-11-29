@@ -118,9 +118,7 @@ impl AppRoot {
                 self.sidebar.refresh_overrides(self.navigator.preferences());
             }
             self.report_warning(Area::Connect, None, format!("Stale sidebar placements were removed in memory but not saved: {error}"));
-            self.sidebar.notice = Some(format!(
-                "Stale sidebar placements were removed in memory but not saved: {error}"
-            ));
+            self.sidebar.notice = Some(t!("app_text.stale_sidebar_placements_were_removed", error = error).into_owned());
             cx.notify();
         }
     }
@@ -229,7 +227,7 @@ impl AppRoot {
                             .connections
                             .iter()
                             .find(|item| item.id == *connection)
-                            .ok_or("Drop target connection missing")?
+                            .ok_or(t!("app_text.drop_target_connection_missing"))?
                             .group
                             .clone();
                         let mut siblings: Vec<_> = prefs
@@ -266,7 +264,7 @@ impl AppRoot {
                             siblings
                                 .iter()
                                 .position(|(_, node)| node == target)
-                                .ok_or("Drop target was removed")?,
+                                .ok_or(t!("app_text.drop_target_was_removed"))?,
                         )
                     }
                     _ => return Err(t!("sidebar.drop_invalid_target").into_owned()),
@@ -291,7 +289,7 @@ impl AppRoot {
         let ids = self
             .navigator
             .selected_connection_ids()
-            .ok_or("Mixed sidebar selection cannot use connection batch actions")?;
+            .ok_or(t!("app_text.mixed_sidebar_selection_cannot_use"))?;
         if ids.iter().any(|id| {
             self.navigator
                 .action_target(&NavigatorNodeId::Connection {
@@ -379,7 +377,7 @@ impl AppRoot {
         // An open transaction of a tab on one of them is asked about first; the delete is asked for
         // again once they ended.
         let tabs = self.tabs_of_connections(&ids);
-        if self.guard_transactions(tabs, "Deleting the connections ends their sessions.", window, cx, |this, window, cx| {
+        if self.guard_transactions(tabs, t!("editor.consequence_delete_connections"), window, cx, |this, window, cx| {
             this.confirm_delete_selected_connections(window, cx)
         }) {
             return;
@@ -397,7 +395,7 @@ impl AppRoot {
             .join(", ");
         let count = ids.len();
         let summary = if count > 6 {
-            format!("{names}, and {} more", count - 6)
+            t!("app_text.and_more_2", p1 = count - 6, names = names).into_owned()
         } else {
             names
         };
@@ -406,9 +404,9 @@ impl AppRoot {
             let root = root.clone();
             let ids = ids.clone();
             let summary = summary.clone();
-            dialog.title(format!("Delete {count} Saved Connections"))
-                .child(format!("Delete saved connection configurations: {summary}? Databases and their data will NOT be deleted."))
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Delete"))
+            dialog.title(t!("app_text.delete_saved_connections", count = count).into_owned())
+                .child(t!("app_text.delete_saved_connection", summary = summary).into_owned())
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("app_text.delete")))
                 .confirm()
                 .on_ok(move |_, _, app| {
                     root.update(app, |this, cx| {
@@ -437,10 +435,7 @@ impl AppRoot {
                 let mut warnings = Vec::new();
                 for id in &storage_ids {
                     if let Err(error) = store.delete_all(id) {
-                        warnings.push(format!(
-                            "Could not clear {} secrets for {id}: {error}",
-                            crate::platform::CREDENTIAL_STORE_LABEL
-                        ));
+                        warnings.push(t!("app_text.could_not_clear_secrets_for", p1 = crate::platform::CREDENTIAL_STORE_LABEL, id = id, error = error).into_owned());
                     }
                 }
                 Ok(warnings)
@@ -455,9 +450,7 @@ impl AppRoot {
                 }
                 Err(error) => {
                     this.report_error(Area::Connect, None, format!("Could not delete saved connections; none were changed: {error}"));
-                    this.sidebar.notice = Some(format!(
-                        "Could not delete saved connections; none were changed: {error}"
-                    ));
+                    this.sidebar.notice = Some(t!("app_text.could_not_delete_saved_connections", error = error).into_owned());
                     cx.notify();
                 }
             });
@@ -482,7 +475,7 @@ impl AppRoot {
             .map(|id| crate::connections::storage_connection_id(id))
             .collect();
         if let Err(error) = storage_delete(&storage_ids) {
-            let message = format!("Could not delete saved connections; none were changed: {error}");
+            let message = t!("app_text.could_not_delete_saved_connections", error = error).into_owned();
             self.sidebar.notice = Some(message.clone());
             cx.notify();
             return Err(message);
@@ -490,10 +483,7 @@ impl AppRoot {
         let mut warnings = Vec::new();
         for id in &storage_ids {
             if let Err(error) = cleanup(id) {
-                warnings.push(format!(
-                    "Could not clear {} secrets for {id}: {error}",
-                    crate::platform::CREDENTIAL_STORE_LABEL
-                ));
+                warnings.push(t!("app_text.could_not_clear_secrets_for", p1 = crate::platform::CREDENTIAL_STORE_LABEL, id = id, error = error).into_owned());
             }
         }
         self.apply_deleted_connections_after_commit(snapshot, warnings, cx);
@@ -538,7 +528,7 @@ impl AppRoot {
                     .set_preferences(candidate)
                     .expect("removing placements preserves validation");
                 self.sidebar.refresh_overrides(self.navigator.preferences());
-                warnings.push(format!("Sidebar placement was not saved: {error}"));
+                warnings.push(t!("app_text.sidebar_placement_was_not_saved", error = error).into_owned());
             }
         }
         if clear_selection {

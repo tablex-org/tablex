@@ -69,7 +69,11 @@ pub(in crate::app) const METRICS: Metrics = Metrics {
     separator_height: 6.0,
     min_width: 180.0,
     max_width: 380.0,
-    char_width: 9.0,
+    // Bold 11.5px names and the 10px upper-case types, measured with a safety margin.
+    char_width: 7.6,
+    type_char_width: 6.8,
+    row_chrome: ROW_CHROME + 8.0,
+    header_chrome: 44.0,
     column_gap: 110.0,
     row_gap: 28.0,
 };
@@ -936,7 +940,7 @@ impl DiagramView {
                     .with_size(Size::Small)
                     .compact()
                     .ghost()
-                    .tooltip("Zoom presets")
+                    .tooltip(t!("diagram.zoom_presets"))
                     .debug_selector(|| "diagram-zoom-presets".into())
                     .dropdown_menu({
                         let view = cx.entity().downgrade();
@@ -981,7 +985,7 @@ impl DiagramView {
                     .with_size(Size::Small)
                     .compact()
                     .ghost()
-                    .tooltip("Visible columns")
+                    .tooltip(t!("diagram.visible_columns"))
                     .debug_selector(|| "diagram-mode".into())
                     .dropdown_menu({
                         let view = cx.entity().downgrade();
@@ -999,12 +1003,12 @@ impl DiagramView {
             }))
             .children((level < 1).then(|| {
                 Button::new("diagram-notation")
-                    .label("Crow's foot")
+                    .label(t!("diagram.crows_foot"))
                     .with_size(Size::Small)
                     .compact()
                     .ghost()
                     .selected(self.notation == RelationNotation::CrowsFoot)
-                    .tooltip("Crow's foot relationship ends (off: plain arrows)")
+                    .tooltip(t!("diagram.crows_foot_tip"))
                     .debug_selector(|| "diagram-notation".into())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_notation(cx)))
             }))
@@ -1040,12 +1044,12 @@ impl DiagramView {
             .child(
                 Button::new("diagram-export")
                     .icon(Icon::empty().path("icons/download.svg").size(px(14.0)))
-                    .label("Export")
+                    .label(t!("diagram.export"))
                     .dropdown_caret(true)
                     .with_size(Size::Small)
                     .compact()
                     .ghost()
-                    .tooltip("Export the diagram")
+                    .tooltip(t!("diagram.export_tip"))
                     .debug_selector(|| "diagram-export".into())
                     .dropdown_menu({
                         let view = cx.entity().downgrade();
@@ -1380,9 +1384,9 @@ impl DiagramView {
     /// The "pending change" badge in an entity header.
     fn pending_badge(index: usize, state: TableState, z: f32) -> Div {
         let (label, color) = match state {
-            TableState::New => ("NEW", theme::success()),
-            TableState::Dropped => ("DROP", theme::danger()),
-            _ => ("EDITED", theme::warning()),
+            TableState::New => (tstatic!("diagram.new"), theme::success()),
+            TableState::Dropped => (tstatic!("diagram.drop"), theme::danger()),
+            _ => (tstatic!("diagram.edited"), theme::warning()),
         };
         div()
             .debug_selector(move || format!("diagram-pending-{index}"))
@@ -1726,7 +1730,7 @@ impl DiagramView {
         if self.search.state.is_some() {
             return;
         }
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder("Find table or column"));
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(t!("diagram.find")));
         let _subscription = cx.subscribe_in(&state, window, |this, state, event: &InputEvent, _, cx| match event {
             InputEvent::Change => {
                 let text = state.read(cx).value().to_string();
@@ -2138,9 +2142,9 @@ impl DiagramView {
         self.notice = Some(match self.join_sql(target) {
             Some(sql) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(sql));
-                ("Copied JOIN SQL".to_string(), false)
+                (t!("diagram.copied_join").into_owned(), false)
             }
-            None => ("No known columns to join on".to_string(), true),
+            None => (t!("diagram.no_join").into_owned(), true),
         });
         cx.notify();
     }
@@ -2191,14 +2195,14 @@ impl DiagramView {
                     .items_center()
                     .gap(px(4.0))
                     .child(Icon::empty().path("icons/loader-circle.svg").size(px(12.0)))
-                    .child(format!("Describing tables {loaded}/{total}"))
+                    .child(t!("diagram.describing", loaded = loaded, total = total).into_owned())
             }))
             .child(
                 div()
                     .debug_selector(|| "diagram-table-count".into())
                     .child(match snapshot.truncated {
-                        Some(all) => format!("{tables} of {all} tables"),
-                        None => format!("{tables} {}", if tables == 1 { "table" } else { "tables" }),
+                        Some(all) => t!("diagram.tables_of", tables = tables, all = all).into_owned(),
+                        None => t!("diagram.tables", tables = tables, s = crate::i18n::inflect(tables, "", "s")).into_owned(),
                     }),
             )
     }
@@ -2260,22 +2264,22 @@ impl Render for DiagramView {
         let note = self.snapshot.as_ref().and_then(|snapshot| {
             let schema = self.kind == DiagramKind::Schema;
             if let Some(error) = &snapshot.error {
-                let what = if schema { "schema" } else { "table" };
-                return Some((format!("Could not load the {what}: {error}"), true));
+                let what = if schema { tstatic!("diagram.what_schema") } else { tstatic!("diagram.what_table") };
+                return Some((t!("diagram.load_failed", what = what, error = error).into_owned(), true));
             }
             let entities = &snapshot.graph.entities;
             if schema {
                 return match (entities.is_empty(), snapshot.progress) {
-                    (true, None) => Some(("No tables".to_string(), false)),
+                    (true, None) => Some((t!("diagram.no_tables").into_owned(), false)),
                     _ if snapshot.graph.relations.is_empty() && snapshot.progress.is_none() => {
-                        Some(("No foreign keys in this schema".to_string(), false))
+                        Some((t!("diagram.no_fks_schema").into_owned(), false))
                     }
                     _ => None,
                 };
             }
             let alone = entities.len() == 1 && snapshot.graph.relations.is_empty();
             let ready = entities.first().is_some_and(|e| e.state == EntityState::Ready);
-            (alone && ready).then(|| ("No foreign keys".to_string(), false))
+            (alone && ready).then(|| (t!("diagram.no_fks").into_owned(), false))
         });
         let note = self.notice.clone().or(note);
         let minimap = self.minimap_canvas();
@@ -2351,7 +2355,7 @@ impl Render for DiagramView {
                                         .justify_center()
                                         .text_size(px(12.0))
                                         .text_color(theme::text_muted())
-                                        .child("Loading diagram..."),
+                                        .child(t!("diagram.loading")),
                                 )
                             })
                             .children(note.map(|(text, error)| {
@@ -2657,7 +2661,7 @@ impl AppRoot {
                 Ok(Ok(None)) => return,
                 _ => {
                     let _ = this.update(cx, |this, cx| {
-                        this.show_diagram_notice(tab_id, "Could not open the save dialog".into(), true, cx)
+                        this.show_diagram_notice(tab_id, t!("diagram.save_dialog_failed").into_owned(), true, cx)
                     });
                     return;
                 }

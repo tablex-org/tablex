@@ -23,6 +23,8 @@ pub(in crate::app) enum StaticAction {
     RestoreDatabase,
     UsersAndPrivileges,
     ProcessList,
+    SchemaCompare,
+    FindData,
     FormatSql,
     ExplainPlan,
     ExplainPlanAnalyze,
@@ -65,7 +67,7 @@ pub(in crate::app) enum StaticAction {
 }
 
 impl StaticAction {
-    pub(super) const ALL: [Self; 50] = [
+    pub(super) const ALL: [Self; 52] = [
         Self::NewQuery,
         Self::NewConnection,
         Self::SaveQuery,
@@ -77,6 +79,8 @@ impl StaticAction {
         Self::RestoreDatabase,
         Self::UsersAndPrivileges,
         Self::ProcessList,
+        Self::SchemaCompare,
+        Self::FindData,
         Self::FormatSql,
         Self::ExplainPlan,
         Self::ExplainPlanAnalyze,
@@ -118,145 +122,154 @@ impl StaticAction {
         Self::Quit,
     ];
 
-    pub(super) fn title(self) -> &'static str {
+    /// The title in the language of the UI.
+    pub(super) fn title(self) -> Cow<'static, str> {
+        self.title_in(crate::i18n::code())
+    }
+
+    /// The title in `locale` (the English one is also searchable in the other languages).
+    pub(super) fn title_in(self, locale: &str) -> Cow<'static, str> {
         match self {
-            Self::NewQuery => "New Query",
-            Self::NewConnection => "New Connection",
-            Self::SaveQuery => "Save Script",
-            Self::SaveSqlFileAs => "Save SQL File As",
-            Self::OpenSqlFile => "Open SQL File",
-            Self::RunSqlFile => "Run SQL File",
-            Self::OpenDataFile => "Open Data File",
-            Self::BackupDatabase => "Backup Database",
-            Self::RestoreDatabase => "Restore Database",
-            Self::UsersAndPrivileges => "Users & Privileges",
-            Self::ProcessList => "Process List",
-            Self::FormatSql => "Format SQL",
-            Self::ExplainPlan => "Explain",
-            Self::ExplainPlanAnalyze => "Explain Analyze",
-            Self::CommitTransaction => "Commit Transaction",
-            Self::RollbackTransaction => "Roll Back Transaction",
-            Self::ToggleAutoCommit => "Toggle Auto-commit / Manual",
-            Self::PendingTransactions => "Pending Transactions",
-            Self::FindInResults => "Find in Results",
-            Self::ToggleResults => "Toggle Results",
-            Self::ToggleVimMode => "Toggle Vim Mode",
-            Self::CloseTab => "Close Tab",
-            Self::ReopenClosedTab => "Reopen Closed Tab",
-            Self::DriverManager => "Driver Manager",
-            Self::Settings => "Settings",
-            Self::ErrorLog => "Error Log",
-            Self::QueryHistory => "Query History",
-            Self::Assistant => "AI Assistant",
-            Self::ExplainQuery => "Assistant: Explain Query",
-            Self::FixQuery => "Assistant: Fix Query",
-            Self::OptimiseQuery => "Assistant: Optimise Query",
-            Self::FocusSidebar => "Focus Sidebar",
-            Self::ToggleSidebar => "Toggle Sidebar",
-            Self::RevealActiveTab => "Reveal Active Tab in Sidebar",
-            Self::CollapseSidebar => "Collapse Sidebar Tree",
-            Self::GoToObject => "Go to Object",
-            Self::GoToBookmark => "Go to Bookmark",
-            Self::ReconnectConnection => "Reconnect",
-            Self::DisconnectAll => "Disconnect All",
-            Self::ViewDiagram => "View Diagram",
-            Self::SplitEditorRight => "Split Editor Right",
-            Self::SplitEditorDown => "Split Editor Down",
-            Self::FocusNextPane => "Focus Next Pane",
-            Self::ToggleTabRows => "Show Tabs in a Second Row",
-            Self::NextTabGroup => "Next Tab Group",
-            Self::PreviousTabGroup => "Previous Tab Group",
-            Self::About => "About tablex",
-            Self::CheckForUpdates => "Check for Updates",
-            Self::ResetSavedPasswords => "Reset Saved Passwords\u{2026}",
-            Self::Quit => "Quit tablex",
+            Self::NewQuery => rust_i18n::t!("command_palette.new_query.title", locale = locale),
+            Self::NewConnection => rust_i18n::t!("command_palette.new_connection.title", locale = locale),
+            Self::SaveQuery => rust_i18n::t!("command_palette.save_query.title", locale = locale),
+            Self::SaveSqlFileAs => rust_i18n::t!("command_palette.save_sql_file_as.title", locale = locale),
+            Self::OpenSqlFile => rust_i18n::t!("command_palette.open_sql_file.title", locale = locale),
+            Self::RunSqlFile => rust_i18n::t!("command_palette.run_sql_file.title", locale = locale),
+            Self::OpenDataFile => rust_i18n::t!("command_palette.open_data_file.title", locale = locale),
+            Self::BackupDatabase => rust_i18n::t!("command_palette.backup_database.title", locale = locale),
+            Self::RestoreDatabase => rust_i18n::t!("command_palette.restore_database.title", locale = locale),
+            Self::UsersAndPrivileges => rust_i18n::t!("command_palette.users_and_privileges.title", locale = locale),
+            Self::ProcessList => rust_i18n::t!("command_palette.process_list.title", locale = locale),
+            Self::SchemaCompare => rust_i18n::t!("command_palette.schema_compare.title", locale = locale),
+            Self::FindData => rust_i18n::t!("command_palette.find_data.title", locale = locale),
+            Self::FormatSql => rust_i18n::t!("command_palette.format_sql.title", locale = locale),
+            Self::ExplainPlan => rust_i18n::t!("command_palette.explain_plan.title", locale = locale),
+            Self::ExplainPlanAnalyze => rust_i18n::t!("command_palette.explain_plan_analyze.title", locale = locale),
+            Self::CommitTransaction => rust_i18n::t!("command_palette.commit_transaction.title", locale = locale),
+            Self::RollbackTransaction => rust_i18n::t!("command_palette.rollback_transaction.title", locale = locale),
+            Self::ToggleAutoCommit => rust_i18n::t!("command_palette.toggle_auto_commit.title", locale = locale),
+            Self::PendingTransactions => rust_i18n::t!("command_palette.pending_transactions.title", locale = locale),
+            Self::FindInResults => rust_i18n::t!("command_palette.find_in_results.title", locale = locale),
+            Self::ToggleResults => rust_i18n::t!("command_palette.toggle_results.title", locale = locale),
+            Self::ToggleVimMode => rust_i18n::t!("command_palette.toggle_vim_mode.title", locale = locale),
+            Self::CloseTab => rust_i18n::t!("command_palette.close_tab.title", locale = locale),
+            Self::ReopenClosedTab => rust_i18n::t!("command_palette.reopen_closed_tab.title", locale = locale),
+            Self::DriverManager => rust_i18n::t!("command_palette.driver_manager.title", locale = locale),
+            Self::Settings => rust_i18n::t!("command_palette.settings.title", locale = locale),
+            Self::ErrorLog => rust_i18n::t!("command_palette.error_log.title", locale = locale),
+            Self::QueryHistory => rust_i18n::t!("command_palette.query_history.title", locale = locale),
+            Self::Assistant => rust_i18n::t!("command_palette.assistant.title", locale = locale),
+            Self::ExplainQuery => rust_i18n::t!("command_palette.explain_query.title", locale = locale),
+            Self::FixQuery => rust_i18n::t!("command_palette.fix_query.title", locale = locale),
+            Self::OptimiseQuery => rust_i18n::t!("command_palette.optimise_query.title", locale = locale),
+            Self::FocusSidebar => rust_i18n::t!("command_palette.focus_sidebar.title", locale = locale),
+            Self::ToggleSidebar => rust_i18n::t!("command_palette.toggle_sidebar.title", locale = locale),
+            Self::RevealActiveTab => rust_i18n::t!("command_palette.reveal_active_tab.title", locale = locale),
+            Self::CollapseSidebar => rust_i18n::t!("command_palette.collapse_sidebar.title", locale = locale),
+            Self::GoToObject => rust_i18n::t!("command_palette.go_to_object.title", locale = locale),
+            Self::GoToBookmark => rust_i18n::t!("command_palette.go_to_bookmark.title", locale = locale),
+            Self::ReconnectConnection => rust_i18n::t!("command_palette.reconnect_connection.title", locale = locale),
+            Self::DisconnectAll => rust_i18n::t!("command_palette.disconnect_all.title", locale = locale),
+            Self::ViewDiagram => rust_i18n::t!("command_palette.view_diagram.title", locale = locale),
+            Self::SplitEditorRight => rust_i18n::t!("command_palette.split_editor_right.title", locale = locale),
+            Self::SplitEditorDown => rust_i18n::t!("command_palette.split_editor_down.title", locale = locale),
+            Self::FocusNextPane => rust_i18n::t!("command_palette.focus_next_pane.title", locale = locale),
+            Self::ToggleTabRows => rust_i18n::t!("command_palette.toggle_tab_rows.title", locale = locale),
+            Self::NextTabGroup => rust_i18n::t!("command_palette.next_tab_group.title", locale = locale),
+            Self::PreviousTabGroup => rust_i18n::t!("command_palette.previous_tab_group.title", locale = locale),
+            Self::About => rust_i18n::t!("command_palette.about.title", locale = locale),
+            Self::CheckForUpdates => rust_i18n::t!("command_palette.check_for_updates.title", locale = locale),
+            Self::ResetSavedPasswords => rust_i18n::t!("command_palette.reset_saved_passwords.title", locale = locale),
+            Self::Quit => rust_i18n::t!("command_palette.quit.title", locale = locale),
         }
     }
 
-    /// One-line description; the shortcut shown is the one in force (`overrides`).
-    pub(in crate::app) fn detail(self, overrides: &Overrides) -> Cow<'static, str> {
-        let hinted = |text: &str, id: &str| -> Cow<'static, str> {
-            match shortcuts::label(overrides, id) {
-                Some(label) => format!("{text}  {label}").into(),
-                None => text.to_owned().into(),
-            }
-        };
+    /// The shortcut the row shows in its own slot: the one in force (`overrides`) of the action's command.
+    pub(in crate::app) fn hint(self, overrides: &Overrides) -> Option<String> {
+        let id = match self {
+            Self::SaveQuery => Some("editor.save_script"),
+            Self::SaveSqlFileAs => Some("editor.save_sql_file_as"),
+            Self::OpenSqlFile => Some("editor.open_sql_file"),
+            Self::FormatSql => Some("editor.format_sql"),
+            Self::ExplainPlan => Some("editor.explain"),
+            Self::ExplainPlanAnalyze => Some("editor.explain_analyze"),
+            Self::CommitTransaction => Some("editor.commit"),
+            Self::RollbackTransaction => Some("editor.rollback"),
+            Self::ToggleAutoCommit => Some("editor.toggle_auto_commit"),
+            Self::FindInResults => Some("results.find"),
+            Self::ToggleResults => Some("results.toggle"),
+            Self::ToggleVimMode => Some("editor.toggle_vim"),
+            Self::CloseTab => Some("workspace.close_tab"),
+            Self::ReopenClosedTab => Some("workspace.reopen_closed_tab"),
+            Self::Settings => Some("workspace.open_settings"),
+            Self::ErrorLog => Some("workspace.toggle_error_log"),
+            Self::Assistant => Some("workspace.toggle_assistant"),
+            Self::GoToObject => Some("navigation.go_to_object"),
+            Self::NextTabGroup => Some("workspace.next_tab_group"),
+            Self::PreviousTabGroup => Some("workspace.previous_tab_group"),
+            Self::Quit => Some("app.quit"),
+            _ => None,
+        }?;
+        shortcuts::label(overrides, id)
+    }
+
+    /// One-line description in the language of the UI.
+    pub(in crate::app) fn detail(self) -> Cow<'static, str> {
+        let locale = crate::i18n::code();
         match self {
-            Self::NewQuery => "Open a query editor for the selected sidebar node".into(),
-            Self::NewConnection => "Add a database connection".into(),
-            Self::SaveQuery => hinted("Save the active query (its file, when it has one)", "editor.save_script"),
-            Self::SaveSqlFileAs => hinted("Write the query to a .sql file and keep the tab bound to it", "editor.save_sql_file_as"),
-            Self::OpenSqlFile => hinted("Open a .sql file in a query tab", "editor.open_sql_file"),
-            Self::RunSqlFile => "Run a .sql file of any size on a connection, without opening it".into(),
-            Self::OpenDataFile => "Open a CSV, TSV, JSON, NDJSON or Parquet file as a table (read by the DuckDB driver)".into(),
-            Self::BackupDatabase => "Back a PostgreSQL, MySQL or MariaDB database up with pg_dump or mysqldump".into(),
-            Self::RestoreDatabase => "Restore a backup with pg_restore, or an SQL script with Run SQL File".into(),
-            Self::ProcessList => "List the sessions running on the focused connection's server, and cancel a query or kill a session after a confirmation (PostgreSQL, MySQL, MariaDB, ClickHouse)".into(),
-            Self::UsersAndPrivileges => "List, create, alter and drop the roles of PostgreSQL or the users of MySQL and MariaDB, and grant privileges, through a reviewed change-set".into(),
-            Self::FormatSql => hinted("Re-lay out the selected statements, or the whole editor", "editor.format_sql"),
-            Self::ExplainPlan => hinted("Show the execution plan of the statement", "editor.explain"),
-            Self::ExplainPlanAnalyze => hinted(
-                "Run the statement and show its plan with timings (read-only statements)",
-                "editor.explain_analyze",
-            ),
-            Self::CommitTransaction => hinted("Commit the open transaction of the query tab", "editor.commit"),
-            Self::RollbackTransaction => hinted("Roll back the open transaction of the query tab", "editor.rollback"),
-            Self::ToggleAutoCommit => hinted(
-                "Switch the query tab between auto-commit and manual commit",
-                "editor.toggle_auto_commit",
-            ),
-            Self::PendingTransactions => "List every open transaction, and commit or roll back each or the selected".into(),
-            Self::FindInResults => hinted("Search the result grid", "results.find"),
-            Self::ToggleResults => hinted("Hide or show the results of the active query tab", "results.toggle"),
-            Self::ToggleVimMode => hinted("Turn Vim keys on or off in the active editor", "editor.toggle_vim"),
-            Self::CloseTab => hinted("Close the active tab", "workspace.close_tab"),
-            Self::ReopenClosedTab => hinted("Bring back the tab closed last", "workspace.reopen_closed_tab"),
-            Self::DriverManager => "Install and manage database drivers".into(),
-            Self::Settings => hinted("Open application settings", "workspace.open_settings"),
-            Self::ErrorLog => hinted("Show the event and error log", "workspace.toggle_error_log"),
-            Self::QueryHistory => "Search what was run on every connection, and the calls MCP clients made".into(),
-            Self::Assistant => hinted("Show or hide the AI assistant panel", "workspace.toggle_assistant"),
-            Self::ExplainQuery => {
-                "Ask the assistant to explain the selected SQL, or the whole editor".into()
-            }
-            Self::FixQuery => {
-                "Ask the assistant to fix the SQL whose last run failed, with the error".into()
-            }
-            Self::OptimiseQuery => {
-                "Ask the assistant to make the selected SQL, or the whole editor, faster".into()
-            }
-            Self::FocusSidebar => "Move keyboard focus to the connection tree".into(),
-            Self::ToggleSidebar => "Show or hide the sidebar".into(),
-            Self::RevealActiveTab => "Locate the active tab's object in the tree".into(),
-            Self::CollapseSidebar => "Collapse every expanded tree node".into(),
-            // Short: a long detail is cut before its shortcut hint.
-            Self::GoToObject => hinted("Jump to a table, view, function or collection", "navigation.go_to_object"),
-            Self::GoToBookmark => "Open one of the bookmarks of the tree".into(),
-            Self::ReconnectConnection => {
-                "Drop the session of the selected (or active tab's) connection and connect again".into()
-            }
-            Self::DisconnectAll => "Disconnect every connected connection".into(),
-            Self::ViewDiagram => format!(
-                "ER diagram of the selected schema  ({} on a database or schema)",
-                primary_label(false, "Enter")
-            )
-            .into(),
-            Self::SplitEditorRight => "Move the active tab into a new pane on the right".into(),
-            Self::SplitEditorDown => "Move the active tab into a new pane below".into(),
-            Self::FocusNextPane => "Move focus to the next editor pane".into(),
-            Self::ToggleTabRows => {
-                "Group chips on one row, the active group's tabs on a second (groups tabs by connection)".into()
-            }
-            Self::NextTabGroup => {
-                hinted("Show the next connection group of tabs", "workspace.next_tab_group")
-            }
-            Self::PreviousTabGroup => {
-                hinted("Show the previous connection group of tabs", "workspace.previous_tab_group")
-            }
-            Self::About => "Show the application version".into(),
-            Self::CheckForUpdates => "Ask GitHub whether a newer version of tablex exists".into(),
-            Self::ResetSavedPasswords => "Remove every saved password and the AI key, after a confirmation; connections and history are kept".into(),
-            Self::Quit => hinted("Close tablex", "app.quit"),
+            Self::NewQuery => rust_i18n::t!("command_palette.new_query.detail", locale = locale),
+            Self::NewConnection => rust_i18n::t!("command_palette.new_connection.detail", locale = locale),
+            Self::SaveQuery => rust_i18n::t!("command_palette.save_query.detail", locale = locale),
+            Self::SaveSqlFileAs => rust_i18n::t!("command_palette.save_sql_file_as.detail", locale = locale),
+            Self::OpenSqlFile => rust_i18n::t!("command_palette.open_sql_file.detail", locale = locale),
+            Self::RunSqlFile => rust_i18n::t!("command_palette.run_sql_file.detail", locale = locale),
+            Self::OpenDataFile => rust_i18n::t!("command_palette.open_data_file.detail", locale = locale),
+            Self::BackupDatabase => rust_i18n::t!("command_palette.backup_database.detail", locale = locale),
+            Self::RestoreDatabase => rust_i18n::t!("command_palette.restore_database.detail", locale = locale),
+            Self::UsersAndPrivileges => rust_i18n::t!("command_palette.users_and_privileges.detail", locale = locale),
+            Self::ProcessList => rust_i18n::t!("command_palette.process_list.detail", locale = locale),
+            Self::SchemaCompare => rust_i18n::t!("command_palette.schema_compare.detail", locale = locale),
+            Self::FindData => rust_i18n::t!("command_palette.find_data.detail", locale = locale),
+            Self::FormatSql => rust_i18n::t!("command_palette.format_sql.detail", locale = locale),
+            Self::ExplainPlan => rust_i18n::t!("command_palette.explain_plan.detail", locale = locale),
+            Self::ExplainPlanAnalyze => rust_i18n::t!("command_palette.explain_plan_analyze.detail", locale = locale),
+            Self::CommitTransaction => rust_i18n::t!("command_palette.commit_transaction.detail", locale = locale),
+            Self::RollbackTransaction => rust_i18n::t!("command_palette.rollback_transaction.detail", locale = locale),
+            Self::ToggleAutoCommit => rust_i18n::t!("command_palette.toggle_auto_commit.detail", locale = locale),
+            Self::PendingTransactions => rust_i18n::t!("command_palette.pending_transactions.detail", locale = locale),
+            Self::FindInResults => rust_i18n::t!("command_palette.find_in_results.detail", locale = locale),
+            Self::ToggleResults => rust_i18n::t!("command_palette.toggle_results.detail", locale = locale),
+            Self::ToggleVimMode => rust_i18n::t!("command_palette.toggle_vim_mode.detail", locale = locale),
+            Self::CloseTab => rust_i18n::t!("command_palette.close_tab.detail", locale = locale),
+            Self::ReopenClosedTab => rust_i18n::t!("command_palette.reopen_closed_tab.detail", locale = locale),
+            Self::DriverManager => rust_i18n::t!("command_palette.driver_manager.detail", locale = locale),
+            Self::Settings => rust_i18n::t!("command_palette.settings.detail", locale = locale),
+            Self::ErrorLog => rust_i18n::t!("command_palette.error_log.detail", locale = locale),
+            Self::QueryHistory => rust_i18n::t!("command_palette.query_history.detail", locale = locale),
+            Self::Assistant => rust_i18n::t!("command_palette.assistant.detail", locale = locale),
+            Self::ExplainQuery => rust_i18n::t!("command_palette.explain_query.detail", locale = locale),
+            Self::FixQuery => rust_i18n::t!("command_palette.fix_query.detail", locale = locale),
+            Self::OptimiseQuery => rust_i18n::t!("command_palette.optimise_query.detail", locale = locale),
+            Self::FocusSidebar => rust_i18n::t!("command_palette.focus_sidebar.detail", locale = locale),
+            Self::ToggleSidebar => rust_i18n::t!("command_palette.toggle_sidebar.detail", locale = locale),
+            Self::RevealActiveTab => rust_i18n::t!("command_palette.reveal_active_tab.detail", locale = locale),
+            Self::CollapseSidebar => rust_i18n::t!("command_palette.collapse_sidebar.detail", locale = locale),
+            Self::GoToObject => rust_i18n::t!("command_palette.go_to_object.detail", locale = locale),
+            Self::GoToBookmark => rust_i18n::t!("command_palette.go_to_bookmark.detail", locale = locale),
+            Self::ReconnectConnection => rust_i18n::t!("command_palette.reconnect_connection.detail", locale = locale),
+            Self::DisconnectAll => rust_i18n::t!("command_palette.disconnect_all.detail", locale = locale),
+            Self::ViewDiagram => rust_i18n::t!("command_palette.view_diagram.detail", locale = locale, shortcut = primary_label(false, "Enter")),
+            Self::SplitEditorRight => rust_i18n::t!("command_palette.split_editor_right.detail", locale = locale),
+            Self::SplitEditorDown => rust_i18n::t!("command_palette.split_editor_down.detail", locale = locale),
+            Self::FocusNextPane => rust_i18n::t!("command_palette.focus_next_pane.detail", locale = locale),
+            Self::ToggleTabRows => rust_i18n::t!("command_palette.toggle_tab_rows.detail", locale = locale),
+            Self::NextTabGroup => rust_i18n::t!("command_palette.next_tab_group.detail", locale = locale),
+            Self::PreviousTabGroup => rust_i18n::t!("command_palette.previous_tab_group.detail", locale = locale),
+            Self::About => rust_i18n::t!("command_palette.about.detail", locale = locale),
+            Self::CheckForUpdates => rust_i18n::t!("command_palette.check_for_updates.detail", locale = locale),
+            Self::ResetSavedPasswords => rust_i18n::t!("command_palette.reset_saved_passwords.detail", locale = locale),
+            Self::Quit => rust_i18n::t!("command_palette.quit.detail", locale = locale),
         }
     }
 
@@ -272,6 +285,8 @@ impl StaticAction {
             Self::OpenDataFile => "csv tsv json ndjson jsonl parquet duckdb import read table file spreadsheet",
             Self::BackupDatabase => "dump export pg_dump mysqldump mariadb-dump save copy archive",
             Self::RestoreDatabase => "import load pg_restore archive dump recover",
+            Self::FindData => "find search data database value text everywhere all tables grep content lookup regex",
+            Self::SchemaCompare => "schema compare diff sync synchronize structure migration ddl difference target source script",
             Self::ProcessList => "processes sessions connections running queries activity kill cancel terminate processlist pg_stat_activity slow long blocking",
             Self::UsersAndPrivileges => "users roles accounts permissions privileges grant revoke password create user create role drop user security access",
             Self::FormatSql => "format beautify prettify indent reformat sql query",
@@ -329,6 +344,8 @@ impl StaticAction {
             Self::RestoreDatabase => "icons/upload.svg",
             Self::UsersAndPrivileges => "icons/key-round.svg",
             Self::ProcessList => "icons/list-checks.svg",
+            Self::SchemaCompare => "icons/git-compare.svg",
+            Self::FindData => "icons/search.svg",
             Self::FormatSql => "icons/braces.svg",
             Self::ExplainPlan | Self::ExplainPlanAnalyze => "icons/network.svg",
             Self::CommitTransaction => "icons/check.svg",
@@ -387,6 +404,8 @@ impl StaticAction {
             Self::RestoreDatabase => app.open_backup_from_context(super::super::backup::Mode::Restore, window, cx),
             Self::UsersAndPrivileges => app.open_accounts_from_context(window, cx),
             Self::ProcessList => app.open_process_list_from_context(window, cx),
+            Self::SchemaCompare => app.open_schema_compare_from_context(window, cx),
+            Self::FindData => app.open_find_data_from_context(window, cx),
             Self::FormatSql => app.format_sql(window, cx),
             Self::ExplainPlan => app.explain_active_tab(engine_plan::ExplainMode::Estimate, cx),
             Self::ExplainPlanAnalyze => app.explain_active_tab(engine_plan::ExplainMode::Analyze, cx),

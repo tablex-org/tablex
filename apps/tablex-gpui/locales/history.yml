@@ -1,5 +1,8 @@
 _version: 2
 history:
+  pane_title:
+    en: Details
+    vi: Chi tiết
   title:
     en: Query History
     vi: Lịch sử truy vấn
@@ -15,33 +18,45 @@ history:
   source_all:
     en: All
     vi: Tất cả
-  source_sql:
-    en: SQL queries
-    vi: Truy vấn SQL
+  source_app:
+    en: App
+    vi: Ứng dụng
+  source_all_tip:
+    en: "Everything run in tablex and every call an agent made through MCP"
+    vi: "Mọi thứ chạy trong tablex và mọi lời gọi của tác nhân qua MCP"
+  source_app_tip:
+    en: "Statements you ran in tablex: editors, tables, Redis and MongoDB consoles"
+    vi: "Câu lệnh bạn đã chạy trong tablex: trình soạn thảo, bảng, bảng điều khiển Redis và MongoDB"
+  source_mcp_tip:
+    en: "Calls an AI agent made through the MCP server"
+    vi: "Lời gọi của tác nhân AI qua máy chủ MCP"
+  filter_source:
+    en: Source
+    vi: Nguồn
+  filter_kind:
+    en: Kind
+    vi: Loại
+  failed_only:
+    en: Failed only
+    vi: Chỉ lỗi
+  failed_only_tip:
+    en: "Show only the runs and calls that failed"
+    vi: "Chỉ hiện các lần chạy và lời gọi bị lỗi"
   source_mcp:
-    en: MCP calls
-    vi: Lời gọi MCP
+    en: MCP
+    vi: MCP
   kind_all:
     en: All
     vi: Tất cả
-  kind_query:
-    en: Queries
-    vi: Truy vấn
+  kind_read:
+    en: Reads
+    vi: Đọc
   kind_data:
     en: Data changes
     vi: Thay đổi dữ liệu
   kind_schema:
     en: Schema changes
     vi: Thay đổi lược đồ
-  kind_redis:
-    en: Redis commands
-    vi: Lệnh Redis
-  kind_failed:
-    en: Failed
-    vi: Thất bại
-  kind_succeeded:
-    en: Succeeded
-    vi: Thành công
   k_query:
     en: Query
     vi: Truy vấn
@@ -51,9 +66,6 @@ history:
   k_schema:
     en: Schema change
     vi: Thay đổi lược đồ
-  k_redis:
-    en: Redis command
-    vi: Lệnh Redis
   k_mcp:
     en: MCP call
     vi: Lời gọi MCP
@@ -84,6 +96,18 @@ history:
   rows_n:
     en: "%{count} rows"
     vi: "%{count} dòng"
+  result_done:
+    en: Done
+    vi: Xong
+  count_table_one:
+    en: "1 table"
+    vi: "1 bảng"
+  count_tables:
+    en: "%{count} tables"
+    vi: "%{count} bảng"
+  rows_one:
+    en: "1 row"
+    vi: "1 dòng"
   unknown_connection:
     en: Unknown connection
     vi: Kết nối không xác định
@@ -138,9 +162,15 @@ history:
   scope_count_connections:
     en: "%{count} connections"
     vi: "%{count} kết nối"
+  scope_count_connection_one:
+    en: "1 connection"
+    vi: "1 kết nối"
   scope_count_databases:
     en: "%{count} databases"
     vi: "%{count} cơ sở dữ liệu"
+  scope_count_database_one:
+    en: "1 database"
+    vi: "1 cơ sở dữ liệu"
   range_all:
     en: All time
     vi: Mọi lúc
@@ -174,12 +204,15 @@ history:
   open_in_tab:
     en: Open in new tab
     vi: Mở trong tab mới
-  insert:
-    en: Insert into editor
-    vi: Chèn vào trình soạn thảo
   copy:
-    en: Copy SQL
-    vi: Sao chép SQL
+    en: Copy
+    vi: Sao chép
+  position:
+    en: Details position
+    vi: Vị trí phần chi tiết
+  could_not_open_window:
+    en: "Could not open the Query History window: %{error}"
+    vi: "Không mở được cửa sổ lịch sử truy vấn: %{error}"
   copied:
     en: Copied
     vi: Đã sao chép
@@ -213,15 +246,24 @@ history:
   clear_all_body:
     en: "Delete all %{count} entries of the SQL history? This cannot be undone."
     vi: "Xoá toàn bộ %{count} mục của lịch sử SQL? Không thể hoàn tác."
+  clear_all_body_one:
+    en: "Delete the 1 entry of the SQL history? This cannot be undone."
+    vi: "Xoá mục duy nhất của lịch sử SQL? Không thể hoàn tác."
   clear_filtered_body:
     en: "Delete the %{count} entries that match the current filters? This cannot be undone."
     vi: "Xoá %{count} mục khớp với bộ lọc hiện tại? Không thể hoàn tác."
+  clear_filtered_body_one:
+    en: "Delete the 1 entry that matches the current filters? This cannot be undone."
+    vi: "Xoá 1 mục khớp với bộ lọc hiện tại? Không thể hoàn tác."
   nothing_to_clear:
     en: Nothing to clear
     vi: Không có gì để xoá
   cleared:
     en: "Deleted %{count} entries"
     vi: "Đã xoá %{count} mục"
+  cleared_one:
+    en: "Deleted 1 entry"
+    vi: "Đã xoá 1 mục"
   mcp_read_only:
     en: "MCP calls are read from the audit log that the MCP server also writes: they cannot be cleared here."
     vi: "Lời gọi MCP được đọc từ nhật ký kiểm toán mà máy chủ MCP cũng ghi vào: không thể xoá ở đây."
@@ -285,3 +327,60 @@ history:
   d_approval:
     en: Approval
     vi: Phê duyệt
+  outcome_access_denied:
+    en: Access denied
+    vi: Bị từ chối truy cập
+  outcome_write_refused:
+    en: Write refused
+    vi: Từ chối ghi
+  outcome_dangerous_refused:
+    en: Dangerous statement refused
+    vi: Từ chối câu lệnh nguy hiểm
+  outcome_multi_statement:
+    en: Several statements refused
+    vi: Từ chối nhiều câu lệnh
+  outcome_limit:
+    en: Over a limit
+    vi: Vượt giới hạn
+  outcome_unknown_tool:
+    en: Unknown tool
+    vi: Công cụ không rõ
+  outcome_invalid_arguments:
+    en: Invalid arguments
+    vi: Tham số không hợp lệ
+  outcome_not_connected:
+    en: Not connected
+    vi: Chưa kết nối
+  outcome_cancelled:
+    en: Cancelled
+    vi: Đã huỷ
+  outcome_blocked_function:
+    en: Function blocked
+    vi: Hàm bị chặn
+  outcome_audit_unavailable:
+    en: Audit unavailable
+    vi: Không ghi được nhật ký
+  outcome_unsupported:
+    en: Not supported
+    vi: Không được hỗ trợ
+  outcome_transaction_gone:
+    en: Transaction gone
+    vi: Giao dịch không còn
+  outcome_transaction_aborted:
+    en: Transaction aborted
+    vi: Giao dịch bị huỷ
+  outcome_app_unavailable:
+    en: App unavailable
+    vi: Ứng dụng không sẵn sàng
+  outcome_app_refused:
+    en: Declined in the app
+    vi: Bị từ chối trong ứng dụng
+  outcome_internal:
+    en: Internal error
+    vi: Lỗi nội bộ
+  outcome_connect_failed:
+    en: Connection failed
+    vi: Kết nối thất bại
+  outcome_query_failed:
+    en: Query failed
+    vi: Truy vấn thất bại

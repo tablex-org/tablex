@@ -496,7 +496,7 @@ impl PageReader {
             return Ok(());
         }
         match self.kind {
-            ConnectionKind::Mysql | ConnectionKind::Mariadb => self.statement("SET time_zone = '+00:00'").map_err(|error| OpenError(format!("The session could not be set to UTC to read timestamps: {error}"))),
+            ConnectionKind::Mysql | ConnectionKind::Mariadb => self.statement("SET time_zone = '+00:00'").map_err(|error| OpenError(t!("data_transfer.the_session_could_not_be_set_to_utc", error = error).into_owned())),
             ConnectionKind::Clickhouse => {
                 // Before 23.6 the setting is unknown or ignored: what the session says its zone is, is what counts (a
                 // server already in UTC reads right whatever the SET did).
@@ -596,7 +596,7 @@ impl PageReader {
             LoaderError::DriverRejected { code, message, .. } if crate::sessions::is_connection_lost_rejection(code, message) => ReadError::Lost(text),
             LoaderError::DriverRejected { code, message, .. } if code.starts_with("query.") => {
                 if code == codes::QUERY_NOT_PAGEABLE {
-                    ReadError::Refused(format!("Only a single SELECT can be transferred ({})", crate::sessions::redact_secrets(message)))
+                    ReadError::Refused(t!("data_transfer.only_a_single_select_can_be", p1 = crate::sessions::redact_secrets(message)).into_owned())
                 } else {
                     ReadError::Refused(super::super::data_import::message_of(&text))
                 }
@@ -616,7 +616,7 @@ pub(in crate::app) fn read_refusal(sql: &str, options: &engine_driver_kit::sql::
         return Some("Only a single SELECT can be transferred: this text is a script of several statements.".to_owned());
     }
     if let Some(refusal) = class.read_only_refusal() {
-        return Some(format!("Only a read can be transferred: {refusal}."));
+        return Some(t!("data_transfer.only_a_read_can_be_transferred", refusal = refusal).into_owned());
     }
     if super::order::has_locking_clause(sql, options) {
         return Some("Only a plain SELECT can be transferred: a locking clause (FOR UPDATE, FOR SHARE, FOR NO KEY UPDATE, FOR KEY SHARE, LOCK IN SHARE MODE) would hold row locks on the source for the whole transfer.".to_owned());

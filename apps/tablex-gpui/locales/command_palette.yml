@@ -1,0 +1,444 @@
+_version: 2
+command_palette:
+  new_query:
+    title:
+      en: "New Query"
+      vi: "Truy vấn mới"
+    detail:
+      en: "Open a query editor for the selected sidebar node"
+      vi: "Mở trình soạn truy vấn cho mục đang chọn trên thanh bên"
+  new_connection:
+    title:
+      en: "New Connection"
+      vi: "Kết nối mới"
+    detail:
+      en: "Add a database connection"
+      vi: "Thêm một kết nối cơ sở dữ liệu"
+  save_query:
+    title:
+      en: "Save Script"
+      vi: "Lưu script"
+    detail:
+      en: "Save the active query (its file, when it has one)"
+      vi: "Lưu truy vấn đang mở (vào tệp của nó, nếu có)"
+  save_sql_file_as:
+    title:
+      en: "Save SQL File As"
+      vi: "Lưu tệp SQL thành"
+    detail:
+      en: "Write the query to a .sql file and keep the tab bound to it"
+      vi: "Ghi truy vấn ra tệp .sql và giữ tab gắn với tệp đó"
+  open_sql_file:
+    title:
+      en: "Open SQL File"
+      vi: "Mở tệp SQL"
+    detail:
+      en: "Open a .sql file in a query tab"
+      vi: "Mở tệp .sql trong một tab truy vấn"
+  run_sql_file:
+    title:
+      en: "Run SQL File"
+      vi: "Chạy tệp SQL"
+    detail:
+      en: "Run a .sql file of any size on a connection, without opening it"
+      vi: "Chạy tệp .sql có kích thước bất kỳ trên một kết nối, không cần mở tệp"
+  open_data_file:
+    title:
+      en: "Open Data File"
+      vi: "Mở tệp dữ liệu"
+    detail:
+      en: "Open a CSV, TSV, JSON, NDJSON or Parquet file as a table"
+      vi: "Mở tệp CSV, TSV, JSON, NDJSON hoặc Parquet như một bảng"
+  backup_database:
+    title:
+      en: "Backup Database"
+      vi: "Sao lưu cơ sở dữ liệu"
+    detail:
+      en: "Back a PostgreSQL, MySQL or MariaDB database up with pg_dump or mysqldump"
+      vi: "Sao lưu cơ sở dữ liệu PostgreSQL, MySQL hoặc MariaDB bằng pg_dump hoặc mysqldump"
+  restore_database:
+    title:
+      en: "Restore Database"
+      vi: "Khôi phục cơ sở dữ liệu"
+    detail:
+      en: "Restore a backup with pg_restore, or an SQL script with Run SQL File"
+      vi: "Khôi phục bản sao lưu bằng pg_restore, hoặc script SQL bằng Chạy tệp SQL"
+  users_and_privileges:
+    title:
+      en: "Users & Privileges"
+      vi: "Người dùng & quyền"
+    detail:
+      en: "List, create, alter and drop the roles of PostgreSQL or the users of MySQL and MariaDB, and grant privileges, through a reviewed change-set"
+      vi: "Liệt kê, tạo, sửa và xoá role của PostgreSQL hoặc người dùng của MySQL và MariaDB, và cấp quyền, qua một bộ thay đổi được xem lại"
+  process_list:
+    title:
+      en: "Process List"
+      vi: "Danh sách tiến trình"
+    detail:
+      en: "List the sessions running on the focused connection's server, and cancel a query or kill a session after a confirmation (PostgreSQL, MySQL, MariaDB, ClickHouse)"
+      vi: "Liệt kê các phiên đang chạy trên máy chủ của kết nối đang chọn, rồi huỷ truy vấn hoặc kết thúc phiên sau khi xác nhận (PostgreSQL, MySQL, MariaDB, ClickHouse)"
+  schema_compare:
+    title:
+      en: "Compare Schemas"
+      vi: "So sánh hai schema"
+    detail:
+      en: "Compare the schema selected in the navigator with another one, see what differs and make a script that makes the target like the source (SQL connections)"
+      vi: "So sánh schema đang chọn trong trình duyệt với schema khác, xem điểm khác nhau và tạo script đưa đích về giống nguồn (kết nối SQL)"
+  find_data:
+    title:
+      en: "Find Data in Database"
+      vi: "Tìm dữ liệu trong cơ sở dữ liệu"
+    detail:
+      en: "Search every table of the schema selected in the navigator for a value, with the hits grouped by table (SQL connections)"
+      vi: "Tìm một giá trị trong mọi bảng của schema đang chọn trong trình duyệt, kết quả nhóm theo bảng (kết nối SQL)"
+  format_sql:
+    title:
+      en: "Format SQL"
+      vi: "Định dạng SQL"
+    detail:
+      en: "Re-lay out the selected statements, or the whole editor"
+      vi: "Dàn lại các câu lệnh đang chọn, hoặc cả trình soạn thảo"
+  explain_plan:
+    title:
+      en: "Explain"
+      vi: "Giải thích"
+    detail:
+      en: "Show the execution plan of the statement"
+      vi: "Hiện kế hoạch thực thi của câu lệnh"
+  explain_plan_analyze:
+    title:
+      en: "Explain Analyze"
+      vi: "Giải thích và phân tích"
+    detail:
+      en: "Run the statement and show its plan with timings (read-only statements)"
+      vi: "Chạy câu lệnh và hiện kế hoạch kèm thời gian (câu lệnh chỉ đọc)"
+  commit_transaction:
+    title:
+      en: "Commit Transaction"
+      vi: "Commit giao dịch"
+    detail:
+      en: "Commit the open transaction of the query tab"
+      vi: "Commit giao dịch đang mở của tab truy vấn"
+  rollback_transaction:
+    title:
+      en: "Roll Back Transaction"
+      vi: "Roll back giao dịch"
+    detail:
+      en: "Roll back the open transaction of the query tab"
+      vi: "Roll back giao dịch đang mở của tab truy vấn"
+  toggle_auto_commit:
+    title:
+      en: "Toggle Auto-commit / Manual"
+      vi: "Đổi tự động commit / thủ công"
+    detail:
+      en: "Switch the query tab between auto-commit and manual commit"
+      vi: "Chuyển tab truy vấn giữa tự động commit và commit thủ công"
+  pending_transactions:
+    title:
+      en: "Pending Transactions"
+      vi: "Giao dịch đang chờ"
+    detail:
+      en: "List every open transaction, and commit or roll back each or the selected"
+      vi: "Liệt kê mọi giao dịch đang mở, rồi commit hoặc roll back từng cái hoặc các cái đã chọn"
+  find_in_results:
+    title:
+      en: "Find in Results"
+      vi: "Tìm trong kết quả"
+    detail:
+      en: "Search the result grid"
+      vi: "Tìm trong lưới kết quả"
+  toggle_results:
+    title:
+      en: "Toggle Results"
+      vi: "Bật/tắt kết quả"
+    detail:
+      en: "Hide or show the results of the active query tab"
+      vi: "Ẩn hoặc hiện kết quả của tab truy vấn đang mở"
+  toggle_vim_mode:
+    title:
+      en: "Toggle Vim Mode"
+      vi: "Bật/tắt chế độ Vim"
+    detail:
+      en: "Turn Vim keys on or off in the active editor"
+      vi: "Bật hoặc tắt phím Vim trong trình soạn thảo đang mở"
+  close_tab:
+    title:
+      en: "Close Tab"
+      vi: "Đóng tab"
+    detail:
+      en: "Close the active tab"
+      vi: "Đóng tab đang mở"
+  reopen_closed_tab:
+    title:
+      en: "Reopen Closed Tab"
+      vi: "Mở lại tab đã đóng"
+    detail:
+      en: "Bring back the tab closed last"
+      vi: "Mở lại tab vừa đóng gần nhất"
+  driver_manager:
+    title:
+      en: "Driver Manager"
+      vi: "Quản lý driver"
+    detail:
+      en: "Install and manage database drivers"
+      vi: "Cài đặt và quản lý driver cơ sở dữ liệu"
+  settings:
+    title:
+      en: "Settings"
+      vi: "Cài đặt"
+    detail:
+      en: "Open application settings"
+      vi: "Mở cài đặt ứng dụng"
+  error_log:
+    title:
+      en: "Error Log"
+      vi: "Nhật ký lỗi"
+    detail:
+      en: "Show the event and error log"
+      vi: "Hiện nhật ký sự kiện và lỗi"
+  query_history:
+    title:
+      en: "Query History"
+      vi: "Lịch sử truy vấn"
+    detail:
+      en: "Search what was run on every connection, and the calls MCP clients made"
+      vi: "Tìm những gì đã chạy trên mọi kết nối, và các lời gọi của client MCP"
+  assistant:
+    title:
+      en: "AI Assistant"
+      vi: "Trợ lý AI"
+    detail:
+      en: "Show or hide the AI assistant panel"
+      vi: "Hiện hoặc ẩn bảng trợ lý AI"
+  explain_query:
+    title:
+      en: "Assistant: Explain Query"
+      vi: "Trợ lý: Giải thích truy vấn"
+    detail:
+      en: "Ask the assistant to explain the selected SQL, or the whole editor"
+      vi: "Nhờ trợ lý giải thích SQL đang chọn, hoặc cả trình soạn thảo"
+  fix_query:
+    title:
+      en: "Assistant: Fix Query"
+      vi: "Trợ lý: Sửa truy vấn"
+    detail:
+      en: "Ask the assistant to fix the SQL whose last run failed, with the error"
+      vi: "Nhờ trợ lý sửa SQL vừa chạy lỗi, kèm thông báo lỗi"
+  optimise_query:
+    title:
+      en: "Assistant: Optimise Query"
+      vi: "Trợ lý: Tối ưu truy vấn"
+    detail:
+      en: "Ask the assistant to make the selected SQL, or the whole editor, faster"
+      vi: "Nhờ trợ lý làm SQL đang chọn, hoặc cả trình soạn thảo, chạy nhanh hơn"
+  focus_sidebar:
+    title:
+      en: "Focus Sidebar"
+      vi: "Chuyển tiêu điểm sang thanh bên"
+    detail:
+      en: "Move keyboard focus to the connection tree"
+      vi: "Chuyển tiêu điểm bàn phím sang cây kết nối"
+  toggle_sidebar:
+    title:
+      en: "Toggle Sidebar"
+      vi: "Bật/tắt thanh bên"
+    detail:
+      en: "Show or hide the sidebar"
+      vi: "Hiện hoặc ẩn thanh bên"
+  reveal_active_tab:
+    title:
+      en: "Reveal Active Tab in Sidebar"
+      vi: "Định vị tab đang mở trên thanh bên"
+    detail:
+      en: "Locate the active tab's object in the tree"
+      vi: "Tìm đối tượng của tab đang mở trong cây"
+  collapse_sidebar:
+    title:
+      en: "Collapse Sidebar Tree"
+      vi: "Thu gọn cây thanh bên"
+    detail:
+      en: "Collapse every expanded tree node"
+      vi: "Thu gọn mọi nút đang mở của cây"
+  go_to_object:
+    title:
+      en: "Go to Object"
+      vi: "Đi tới đối tượng"
+    detail:
+      en: "Jump to a table, view, function or collection"
+      vi: "Nhảy tới bảng, view, hàm hoặc collection"
+  go_to_bookmark:
+    title:
+      en: "Go to Bookmark"
+      vi: "Đi tới dấu trang"
+    detail:
+      en: "Open one of the bookmarks of the tree"
+      vi: "Mở một trong các dấu trang của cây"
+  reconnect_connection:
+    title:
+      en: "Reconnect"
+      vi: "Kết nối lại"
+    detail:
+      en: "Drop the session of the selected (or active tab's) connection and connect again"
+      vi: "Bỏ phiên của kết nối đang chọn (hoặc của tab đang mở) và kết nối lại"
+  disconnect_all:
+    title:
+      en: "Disconnect All"
+      vi: "Ngắt tất cả kết nối"
+    detail:
+      en: "Disconnect every connected connection"
+      vi: "Ngắt mọi kết nối đang kết nối"
+  view_diagram:
+    title:
+      en: "View Diagram"
+      vi: "Xem sơ đồ"
+    detail:
+      en: "ER diagram of the selected schema  (%{shortcut} on a database or schema)"
+      vi: "Sơ đồ ER của schema đang chọn  (%{shortcut} trên cơ sở dữ liệu hoặc schema)"
+  split_editor_right:
+    title:
+      en: "Split Editor Right"
+      vi: "Chia trình soạn thảo sang phải"
+    detail:
+      en: "Move the active tab into a new pane on the right"
+      vi: "Chuyển tab đang mở sang một ngăn mới bên phải"
+  split_editor_down:
+    title:
+      en: "Split Editor Down"
+      vi: "Chia trình soạn thảo xuống dưới"
+    detail:
+      en: "Move the active tab into a new pane below"
+      vi: "Chuyển tab đang mở sang một ngăn mới bên dưới"
+  focus_next_pane:
+    title:
+      en: "Focus Next Pane"
+      vi: "Chuyển tiêu điểm sang ngăn kế tiếp"
+    detail:
+      en: "Move focus to the next editor pane"
+      vi: "Chuyển tiêu điểm sang ngăn soạn thảo kế tiếp"
+  toggle_tab_rows:
+    title:
+      en: "Show Tabs in a Second Row"
+      vi: "Hiện tab ở dòng thứ hai"
+    detail:
+      en: "Group chips on one row, the active group's tabs on a second (groups tabs by connection)"
+      vi: "Các nhóm nằm trên một dòng, tab của nhóm đang chọn nằm ở dòng thứ hai (nhóm tab theo kết nối)"
+  next_tab_group:
+    title:
+      en: "Next Tab Group"
+      vi: "Nhóm tab kế tiếp"
+    detail:
+      en: "Show the next connection group of tabs"
+      vi: "Hiện nhóm tab của kết nối kế tiếp"
+  previous_tab_group:
+    title:
+      en: "Previous Tab Group"
+      vi: "Nhóm tab trước"
+    detail:
+      en: "Show the previous connection group of tabs"
+      vi: "Hiện nhóm tab của kết nối trước"
+  about:
+    title:
+      en: "About tablex"
+      vi: "Giới thiệu tablex"
+    detail:
+      en: "Show the application version"
+      vi: "Hiện phiên bản ứng dụng"
+  check_for_updates:
+    title:
+      en: "Check for Updates"
+      vi: "Kiểm tra cập nhật"
+    detail:
+      en: "Ask GitHub whether a newer version of tablex exists"
+      vi: "Hỏi GitHub xem có phiên bản tablex mới hơn không"
+  reset_saved_passwords:
+    title:
+      en: "Reset Saved Passwords…"
+      vi: "Đặt lại mật khẩu đã lưu…"
+    detail:
+      en: "Remove every saved password and the AI key, after a confirmation; connections and history are kept"
+      vi: "Xoá mọi mật khẩu đã lưu và khoá AI sau khi xác nhận; kết nối và lịch sử được giữ lại"
+  quit:
+    title:
+      en: "Quit tablex"
+      vi: "Thoát tablex"
+    detail:
+      en: "Close tablex"
+      vi: "Đóng tablex"
+  search_placeholder:
+    en: "Search tabs, tables, connections, actions…"
+    vi: "Tìm tab, bảng, kết nối, thao tác…"
+  goto_placeholder:
+    en: "Go to table, view, function, collection…"
+    vi: "Đi tới bảng, view, hàm, collection…"
+  no_match:
+    en: No matching items
+    vi: Không có mục phù hợp
+  section_recent:
+    en: Recent
+    vi: Gần đây
+  section_tabs:
+    en: Open Tabs
+    vi: Tab đang mở
+  section_actions:
+    en: Actions
+    vi: Thao tác
+  section_connections:
+    en: Connections
+    vi: Kết nối
+  section_scripts:
+    en: Saved Scripts
+    vi: Script đã lưu
+  section_pipelines:
+    en: Saved Pipelines
+    vi: Pipeline đã lưu
+  section_databases:
+    en: Databases
+    vi: Cơ sở dữ liệu
+  section_schemas:
+    en: Schemas
+    vi: Schema
+  section_tables:
+    en: Tables
+    vi: Bảng
+  section_views:
+    en: Views
+    vi: View
+  section_collections:
+    en: Collections
+    vi: Collection
+  section_routines:
+    en: Routines
+    vi: Hàm và thủ tục
+  badge_tab:
+    en: Tab
+    vi: Tab
+  badge_action:
+    en: Action
+    vi: Thao tác
+  badge_connection:
+    en: Connection
+    vi: Kết nối
+  badge_script:
+    en: Script
+    vi: Script
+  badge_pipeline:
+    en: Pipeline
+    vi: Pipeline
+  badge_database:
+    en: Database
+    vi: CSDL
+  badge_schema:
+    en: Schema
+    vi: Schema
+  badge_table:
+    en: Table
+    vi: Bảng
+  badge_view:
+    en: View
+    vi: View
+  badge_collection:
+    en: Collection
+    vi: Collection
+  badge_routine:
+    en: Routine
+    vi: Hàm

@@ -106,15 +106,15 @@ impl InstallState {
     }
 
     /// Step text of a running install.
-    pub(in crate::app) fn step_label(&self) -> &'static str {
+    pub(in crate::app) fn step_label(&self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Queued => "Queued",
-            Self::Downloading { .. } => "Downloading",
-            Self::Verifying(InstallStep::VerifyingSignature) => "Verifying signature",
-            Self::Verifying(InstallStep::VerifyingAbi) => "Checking driver ABI",
-            Self::Verifying(_) => "Verifying checksum",
-            Self::Loading => "Loading driver",
-            Self::Failed(_) => "Failed",
+            Self::Queued => t!("driver_manager.badge_queued"),
+            Self::Downloading { .. } => t!("driver_prompt.step_downloading"),
+            Self::Verifying(InstallStep::VerifyingSignature) => t!("driver_prompt.step_verifying"),
+            Self::Verifying(InstallStep::VerifyingAbi) => t!("driver_manager.step_checking_abi"),
+            Self::Verifying(_) => t!("driver_manager.step_verifying_checksum"),
+            Self::Loading => t!("driver_prompt.step_loading"),
+            Self::Failed(_) => t!("driver_manager.step_failed"),
         }
     }
 
@@ -515,12 +515,12 @@ pub(in crate::app) fn category_for(
     })
 }
 
-/// Whether an installed driver is a developer build: the record says how it was installed. The
+/// Whether an installed driver is a developer build (or an imported file): the record says how it was installed. The
 /// Team ID says nothing (official release drivers have none either: the signed catalog pins none and
 /// the install is accepted because the manifest is signed), and a record that predates `source` was
 /// installed from the catalog, the only way before developer installs were recorded.
 fn is_developer_build(record: &InstalledDriverRecord) -> bool {
-    matches!(record.source, Some(InstallSource::Developer))
+    matches!(record.source, Some(InstallSource::Developer | InstallSource::Local))
 }
 
 impl DriverRow {
@@ -615,17 +615,17 @@ impl DriverFilter {
         Self::Tools,
     ];
 
-    pub(in crate::app) fn label(self) -> &'static str {
+    pub(in crate::app) fn label(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::All => "All",
-            Self::Installed => "Installed",
-            Self::Updates => "Updates",
-            Self::Category(DriverCategory::Sql) => "SQL",
-            Self::Category(DriverCategory::Nosql) => "NoSQL",
-            Self::Category(DriverCategory::Analytics) => "Analytics",
-            Self::Category(DriverCategory::KeyValue) => "Key-Value",
-            Self::Category(DriverCategory::Other) => "Other",
-            Self::Tools => "Tools",
+            Self::All => t!("driver_manager.filter_all"),
+            Self::Installed => t!("driver_manager.filter_installed"),
+            Self::Updates => t!("driver_manager.filter_updates"),
+            Self::Category(DriverCategory::Sql) => "SQL".into(),
+            Self::Category(DriverCategory::Nosql) => "NoSQL".into(),
+            Self::Category(DriverCategory::Analytics) => t!("driver_manager.filter_analytics"),
+            Self::Category(DriverCategory::KeyValue) => "Key-Value".into(),
+            Self::Category(DriverCategory::Other) => t!("driver_manager.filter_other"),
+            Self::Tools => t!("driver_manager.filter_tools"),
         }
     }
 
@@ -1231,6 +1231,7 @@ mod tests {
         for listed in [None, Some(("0.1.4", "")), Some(("0.1.4", "TEAM"))] {
             assert_eq!(badge_of(with(Some(InstallSource::Catalog), ""), listed), Some(Badge::Installed), "{listed:?}");
             assert_eq!(badge_of(with(Some(InstallSource::Developer), "TEAM"), listed), Some(Badge::Developer), "{listed:?}");
+            assert_eq!(badge_of(with(Some(InstallSource::Local), ""), listed), Some(Badge::Developer), "an imported file: {listed:?}");
         }
         // An old record without a source (every install before it was recorded) came from the catalog:
         // no developer badge, whatever the catalog lists now.

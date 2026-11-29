@@ -6,12 +6,9 @@ use gpui::SharedString;
 
 use crate::sql_ddl::{FkAction, ForeignKeySpec, IndexSpec};
 
-/// The first choice of an ON DELETE / ON UPDATE select: no clause (the database's default).
-pub(in crate::app) const FK_ACTION_NONE: &str = "No action (default)";
-
 /// The rows of an ON DELETE / ON UPDATE select: none, then every [`FkAction`].
 pub(in crate::app) fn fk_action_labels() -> Vec<SharedString> {
-    std::iter::once(FK_ACTION_NONE).chain(FkAction::ALL.iter().map(|action| action.sql())).map(SharedString::from).collect()
+    std::iter::once(tstatic!("structure.fk_none")).chain(FkAction::ALL.iter().map(|action| action.sql())).map(SharedString::from).collect()
 }
 
 /// The action behind row `row` of [`fk_action_labels`] (row 0: none).
@@ -23,10 +20,10 @@ pub(in crate::app) fn fk_action_at(row: usize) -> Option<FkAction> {
 pub(in crate::app) fn index_spec(name: &str, columns: Vec<String>, unique: bool, taken: impl Fn(&str) -> bool) -> Result<IndexSpec, String> {
     let name = name.trim();
     if name.is_empty() || columns.is_empty() {
-        return Err("An index needs a name and at least one column.".into());
+        return Err(t!("structure.index_needs").into_owned());
     }
     if taken(name) {
-        return Err(format!("There is an index named {name} already."));
+        return Err(t!("structure.index_exists", name = name).into_owned());
     }
     Ok(IndexSpec { name: name.to_owned(), columns, unique })
 }
@@ -34,7 +31,7 @@ pub(in crate::app) fn index_spec(name: &str, columns: Vec<String>, unique: bool,
 /// A new foreign key, after the checks the editors share.
 pub(in crate::app) fn check_foreign_key(spec: &ForeignKeySpec) -> Result<(), String> {
     if spec.name.trim().is_empty() || spec.columns.is_empty() || spec.columns.len() != spec.ref_columns.len() {
-        return Err("A foreign key needs a name and as many referenced columns as local ones.".into());
+        return Err(t!("structure.fk_needs").into_owned());
     }
     Ok(())
 }
@@ -67,7 +64,7 @@ mod tests {
     fn the_action_rows_start_with_none_and_map_to_the_actions() {
         let labels = fk_action_labels();
         assert_eq!(labels.len(), FkAction::ALL.len() + 1);
-        assert_eq!(labels[0], FK_ACTION_NONE);
+        assert_eq!(labels[0], tstatic!("structure.fk_none"));
         assert_eq!(fk_action_at(0), None);
         for (at, action) in FkAction::ALL.iter().enumerate() {
             assert_eq!(labels[at + 1], action.sql());

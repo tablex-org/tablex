@@ -4,7 +4,7 @@
 
 use super::super::tab_bar::TabIcon;
 use super::super::AppRoot;
-use super::index::{Command, Index, Kind};
+use super::index::{section_text, Command, Index, Kind};
 use super::matcher::{highlight_ranges, Hit, Query, Ranker};
 use super::{SEG_ACTIONS, SEG_CONNECTIONS, SEG_TABS};
 use crate::navigator::NavigatorNodeId;
@@ -36,6 +36,8 @@ pub(super) struct Recent {
     pub(super) kind: Kind,
     pub(super) title: SharedString,
     pub(super) detail: SharedString,
+    /// The action's shortcut, for the slot at the right of the row (empty: none).
+    pub(super) shortcut: SharedString,
     pub(super) icon: TabIcon,
     pub(super) command: Command,
 }
@@ -145,14 +147,14 @@ impl PaletteDelegate {
         }
         if !self.recent.is_empty() {
             self.sections.push(Section {
-                title: "Recent",
+                title: tstatic!("app_dialogs.recent"),
                 rows: (0..self.recent.len() as u32).map(Row::Recent).collect(),
             });
         }
         for (segment, title, cap) in [
-            (SEG_TABS, "Open Tabs", IDLE_TABS),
-            (SEG_CONNECTIONS, "Connections", IDLE_CONNECTIONS),
-            (SEG_ACTIONS, "Actions", usize::MAX),
+            (SEG_TABS, tstatic!("app_dialogs.open_tabs"), IDLE_TABS),
+            (SEG_CONNECTIONS, tstatic!("app_dialogs.connections"), IDLE_CONNECTIONS),
+            (SEG_ACTIONS, tstatic!("app_dialogs.actions"), usize::MAX),
         ] {
             let Some(source) = self.index.segments.get(segment) else {
                 continue;
@@ -201,6 +203,7 @@ impl PaletteDelegate {
                     kind: entry.kind,
                     title: SharedString::from(entry.title.to_string()),
                     detail: SharedString::from(segment.detail(entry).to_string()),
+                    shortcut: SharedString::from(segment.shortcut(entry).to_string()),
                     icon: segment.icon(entry),
                     command: segment.command(entry),
                 })
@@ -265,7 +268,7 @@ fn badge(kind: Kind) -> impl IntoElement {
         .border_color(theme::border())
         .text_size(px(10.0))
         .text_color(theme::text_faint())
-        .child(kind.badge())
+        .child(kind.badge_text())
 }
 
 impl ListDelegate for PaletteDelegate {
@@ -318,7 +321,7 @@ impl ListDelegate for PaletteDelegate {
                 .pt(px(6.0))
                 .text_size(px(11.0))
                 .text_color(theme::text_faint())
-                .child(title),
+                .child(section_text(title).into_owned()),
         )
     }
 
@@ -329,10 +332,10 @@ impl ListDelegate for PaletteDelegate {
         _: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
         let row = self.row_at(ix)?;
-        let (kind, title, detail, icon) = match row {
+        let (kind, title, detail, shortcut, icon) = match row {
             Row::Recent(recent) => {
                 let recent = self.recent.get(recent as usize)?;
-                (recent.kind, recent.title.clone(), recent.detail.clone(), recent.icon)
+                (recent.kind, recent.title.clone(), recent.detail.clone(), recent.shortcut.clone(), recent.icon)
             }
             Row::Entry { segment, entry } => {
                 let segment = self.index.segments.get(usize::from(segment))?;
@@ -341,6 +344,7 @@ impl ListDelegate for PaletteDelegate {
                     entry.kind,
                     SharedString::from(entry.title.to_string()),
                     SharedString::from(segment.detail(entry).to_string()),
+                    SharedString::from(segment.shortcut(entry).to_string()),
                     segment.icon(entry),
                 )
             }
@@ -401,7 +405,17 @@ impl ListDelegate for PaletteDelegate {
                                     .child(crate::platform::PALETTE_NODE_HINT),
                             )
                         })
-                        .child(badge(kind)),
+                        .when(!shortcut.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.0))
+                                    .text_color(theme::text_faint())
+                                    .child(shortcut),
+                            )
+                        })
+                        // Under its own heading a row's kind is already said; the mixed Recent list names it.
+                        .when(matches!(row, Row::Recent(_)), |this| this.child(badge(kind))),
                 ),
         )
     }
@@ -421,7 +435,7 @@ impl ListDelegate for PaletteDelegate {
                 .justify_center()
                 .text_size(px(13.0))
                 .text_color(theme::text_muted())
-                .child("Type the name of a table, view, function or collection")
+                .child(t!("app_dialogs.type_the_name_of_a_table_view"))
                 .into_any_element()
         })
     }
@@ -440,7 +454,7 @@ impl ListDelegate for PaletteDelegate {
             .justify_center()
             .text_size(px(13.0))
             .text_color(theme::text_muted())
-            .child("No matching items")
+            .child(t!("command_palette.no_match"))
     }
 
     fn set_selected_index(
@@ -500,8 +514,8 @@ impl PaletteDelegate {
             if let (Command::Node(node), Activation::Primary) = (&item.command, how) {
                 let node = node.clone();
                 window.close_dialog(cx);
-                window.defer(cx, move |_, cx| {
-                    let _ = root.update(cx, |app, cx| app.goto_object_node(&node, cx));
+                window.defer(cx, move |window, cx| {
+                    let _ = root.update(cx, |app, cx| app.goto_pick(&node, window, cx));
                 });
             }
             return;

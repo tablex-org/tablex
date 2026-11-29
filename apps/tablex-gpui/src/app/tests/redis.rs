@@ -895,6 +895,15 @@ fn clicking_a_key_opens_a_typed_value_tab_for_every_type(cx: &mut TestAppContext
     }
     assert_eq!(fixture_cells(&app, visual).len(), 5, "hash: one row per field");
     assert_eq!(fixture_cells(&app, visual)[0][0], "name");
+    // A separator sits between two groups of the footer, none after the last one (the paging arrows).
+    let paging = visual.debug_bounds("result-group-pagination").expect("the paging arrows");
+    let mut separators = 0;
+    for index in 1..8 {
+        let Some(separator) = visual.debug_bounds(Box::leak(format!("result-separator-{index}").into_boxed_str())) else { continue };
+        separators += 1;
+        assert!(separator.right() <= paging.left() + gpui::px(0.5), "no separator after the paging arrows: {separator:?} {paging:?}");
+    }
+    assert!(separators >= 1, "the groups before the paging arrows are still separated");
 
     // A click on another key row opens its own tab (the real sidebar row).
     app.update(visual, |this, cx| {
@@ -951,6 +960,19 @@ fn a_json_string_key_opens_pretty_printed_with_text_and_hex_views(cx: &mut TestA
     });
     assert_eq!(view, crate::redis::StringView::Json);
     assert!(text.contains("\n  \"features\": {"), "{text}");
+    // Nothing is edited yet: the editor has what it was filled with, so Save and Revert are off.
+    let edited = |visual: &gpui::VisualTestContext| app.read_with(visual, |this, cx| this.redis_string_edited(tab, cx));
+    assert!(!edited(visual), "a fresh editor is not edited");
+    visual.update(|window, cx| {
+        let editor = app.read(cx).redis_ui.string_editors[&tab].clone();
+        editor.update(cx, |state, cx| state.set_value("{\"name\":\"typed\"}", window, cx));
+    });
+    settle(visual);
+    assert!(edited(visual), "typing makes it edited");
+    click_button(visual, "redis-string-revert");
+    settle(visual);
+    assert!(!edited(visual), "Revert brings the filled text back");
+    assert!(app.read_with(visual, |this, cx| this.redis_ui.string_editors[&tab].read(cx).value().to_string()).contains("storefront"));
     click_button(visual, "redis-view-hex");
     let hex = app.read_with(visual, |this, cx| this.redis_ui.string_editors[&tab].read(cx).value().to_string());
     assert!(hex.starts_with("00000000  7b 22 6e 61 6d 65"), "{hex}");
@@ -1435,4 +1457,16 @@ fn a_production_redis_connection_asks_before_a_change_and_before_running_a_comma
     click_button(visual, "execute-confirm-run");
     settle(visual);
     assert_eq!(fixture_cells(&app, visual), [["off"]].map(|row| row.map(String::from).to_vec()));
+}
+
+#[test]
+fn the_confirmation_dialog_names_a_command_once() {
+    let reason = |reason: &str, command: &str| super::drivers::confirmation_reason(reason.to_owned(), command);
+    // The reason ends with the command: it is shown below as code, not twice.
+    assert_eq!(reason("Redis command requires confirmation: FLUSHDB", "FLUSHDB"), "Redis command requires confirmation");
+    assert_eq!(reason("Redis command requires confirmation: DEL a b  ", "  DEL a b\n"), "Redis command requires confirmation");
+    // A reason that does not end with it, or is nothing else, stays whole.
+    assert_eq!(reason("DELETE without WHERE changes every row", "DELETE FROM t"), "DELETE without WHERE changes every row");
+    assert_eq!(reason("FLUSHDB", "FLUSHDB"), "FLUSHDB");
+    assert_eq!(reason("anything", ""), "anything");
 }

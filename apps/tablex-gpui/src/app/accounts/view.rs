@@ -35,9 +35,9 @@ impl Panel {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Attributes => "Attributes",
-            Self::Membership => "Membership",
-            Self::Privileges => "Privileges",
+            Self::Attributes => tstatic!("accounts.attributes"),
+            Self::Membership => tstatic!("accounts.membership"),
+            Self::Privileges => tstatic!("accounts.privileges"),
         }
     }
 
@@ -111,15 +111,15 @@ impl AccountsView {
             engine,
             model: AccountsModel::new(engine),
             panel: Panel::Attributes,
-            filter: input("Filter", window, cx),
-            detail_filter: input("Filter", window, cx),
-            connection_limit: input("-1 for no limit", window, cx),
+            filter: input(tstatic!("accounts.filter"), window, cx),
+            detail_filter: input(tstatic!("accounts.filter"), window, cx),
+            connection_limit: input(tstatic!("accounts.1_for_no_limit"), window, cx),
             valid_until: input("never", window, cx),
-            max_queries: input("0 for no limit", window, cx),
-            max_updates: input("0 for no limit", window, cx),
-            max_connections: input("0 for no limit", window, cx),
-            max_user_connections: input("0 for no limit", window, cx),
-            password: cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Leave empty to keep the password")),
+            max_queries: input(tstatic!("accounts.0_for_no_limit"), window, cx),
+            max_updates: input(tstatic!("accounts.0_for_no_limit"), window, cx),
+            max_connections: input(tstatic!("accounts.0_for_no_limit"), window, cx),
+            max_user_connections: input(tstatic!("accounts.0_for_no_limit"), window, cx),
+            password: cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!("accounts.leave_empty_to_keep_the_password"))),
             database_select: cx.new(|cx| SelectState::new(Vec::<SharedString>::new(), None, window, cx)),
             list_scroll: gpui::UniformListScrollHandle::new(),
             roles_scroll: gpui::UniformListScrollHandle::new(),
@@ -297,7 +297,7 @@ impl AccountsView {
                 if let Some(detail) = this.model.detail_of(&id) {
                     detail.privileges = match result {
                         Ok(Loaded::Privileges(catalog)) => Load::Ready(std::sync::Arc::from(catalog)),
-                        Ok(Loaded::Accounts(_)) => Load::Failed(ReadError::Malformed("an unexpected answer".to_owned())),
+                        Ok(Loaded::Accounts(_)) => Load::Failed(ReadError::Malformed(t!("accounts.an_unexpected_answer").into_owned())),
                         Err(error) => Load::Failed(error),
                     };
                 }
@@ -313,7 +313,7 @@ impl AccountsView {
     /// PostgreSQL: another database's schemas and tables.
     fn choose_database(&mut self, name: String, cx: &mut Context<Self>) {
         if self.model.has_privilege_edits() {
-            self.notice = Some(("Apply or discard the privilege changes before choosing another database.".to_owned(), true));
+            self.notice = Some((t!("accounts.apply_or_discard_the_privilege").into_owned(), true));
             cx.notify();
             return;
         }
@@ -409,7 +409,7 @@ impl AccountsView {
                     -1
                 } else {
                     limit.parse::<i32>().ok().filter(|limit| *limit >= -1).unwrap_or_else(|| {
-                        error = Some("The connection limit is -1 (none) or a whole number from 0.".to_owned());
+                        error = Some(t!("accounts.the_connection_limit_is_1_none_or_a").into_owned());
                         attributes.connection_limit
                     })
                 };
@@ -422,15 +422,15 @@ impl AccountsView {
                         return 0;
                     }
                     text.parse::<u32>().unwrap_or_else(|_| {
-                        error = Some(format!("{name} is a whole number (0 for no limit)."));
+                        error = Some(t!("accounts.is_a_whole_number_0_for_no_limit", name = name).into_owned());
                         was
                     })
                 };
                 Attributes::Mysql(MyAttributes {
-                    max_queries_per_hour: number(&self.max_queries, "Max queries per hour", attributes.max_queries_per_hour),
-                    max_updates_per_hour: number(&self.max_updates, "Max updates per hour", attributes.max_updates_per_hour),
-                    max_connections_per_hour: number(&self.max_connections, "Max connections per hour", attributes.max_connections_per_hour),
-                    max_user_connections: number(&self.max_user_connections, "Max simultaneous connections", attributes.max_user_connections),
+                    max_queries_per_hour: number(&self.max_queries, tstatic!("accounts.max_queries_per_hour"), attributes.max_queries_per_hour),
+                    max_updates_per_hour: number(&self.max_updates, tstatic!("accounts.max_updates_per_hour"), attributes.max_updates_per_hour),
+                    max_connections_per_hour: number(&self.max_connections, tstatic!("accounts.max_connections_per_hour"), attributes.max_connections_per_hour),
+                    max_user_connections: number(&self.max_user_connections, tstatic!("accounts.max_simultaneous_connections"), attributes.max_user_connections),
                     ..attributes
                 })
             }
@@ -563,9 +563,9 @@ impl AccountsView {
         let changes = self.model.changes();
         if changes.is_empty() {
             self.notice = Some(if self.model.has_privilege_edits() {
-                ("The privileges are being read again: review in a moment.".to_owned(), false)
+                (t!("accounts.the_privileges_are_being_read_again").into_owned(), false)
             } else {
-                ("There is nothing to review: no change has been made.".to_owned(), false)
+                (t!("accounts.there_is_nothing_to_review_no_change").into_owned(), false)
             });
             return cx.notify();
         }
@@ -575,7 +575,7 @@ impl AccountsView {
             self.password.update(cx, |state, cx| state.set_value("", window, cx));
             self.notice = None;
         } else if self.notice.is_none() {
-            self.notice = Some(("The changes could not be reviewed: see the message in the navigator, or close the dialog that is open.".to_owned(), true));
+            self.notice = Some((t!("accounts.the_changes_could_not_be_reviewed_see").into_owned(), true));
         }
         cx.notify();
     }
@@ -622,7 +622,7 @@ impl AccountsView {
     }
 
     pub(super) fn connection_name(&self, cx: &gpui::App) -> String {
-        self.root.read_with(cx, |root, _| root.saved_connections.iter().find(|saved| saved.matches_id(&self.connection)).map(|saved| saved.name.clone())).ok().flatten().unwrap_or_else(|| "the connection".to_owned())
+        self.root.read_with(cx, |root, _| root.saved_connections.iter().find(|saved| saved.matches_id(&self.connection)).map(|saved| saved.name.clone())).ok().flatten().unwrap_or_else(|| t!("accounts.the_connection").into_owned())
     }
 
     /// The account the selected row stands for is the one this connection logs in as.

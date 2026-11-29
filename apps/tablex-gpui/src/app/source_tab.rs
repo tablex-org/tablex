@@ -62,7 +62,7 @@ enum SourceError {
 impl std::fmt::Display for SourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotConnected => f.write_str("The connection is not open"),
+            Self::NotConnected => f.write_str(&t!("app_text.the_connection_is_not_open")),
             Self::Request(error) => std::fmt::Display::fmt(error, f),
             Self::Driver(error) => std::fmt::Display::fmt(error, f),
             Self::Unreadable(error) => write!(f, "Unreadable source: {error}"),
@@ -92,13 +92,13 @@ impl From<engine_driver_host::LoaderError> for SourceError {
 /// "Function", "Materialized view", ...: the header's name for a kind.
 pub(super) fn kind_title(kind: SchemaObjectKind) -> &'static str {
     match kind {
-        SchemaObjectKind::MaterializedView => "Materialized view",
-        SchemaObjectKind::Function => "Function",
-        SchemaObjectKind::Procedure => "Procedure",
-        SchemaObjectKind::Sequence => "Sequence",
-        SchemaObjectKind::Trigger => "Trigger",
-        SchemaObjectKind::Type => "Type",
-        SchemaObjectKind::Event => "Event",
+        SchemaObjectKind::MaterializedView => tstatic!("app_text.materialized_view"),
+        SchemaObjectKind::Function => tstatic!("app_text.function"),
+        SchemaObjectKind::Procedure => tstatic!("app_text.procedure"),
+        SchemaObjectKind::Sequence => tstatic!("app_text.sequence"),
+        SchemaObjectKind::Trigger => tstatic!("app_text.trigger"),
+        SchemaObjectKind::Type => tstatic!("app_text.type"),
+        SchemaObjectKind::Event => tstatic!("app_text.event"),
     }
 }
 
@@ -183,7 +183,7 @@ impl AppRoot {
             .flatten();
         let status = match epoch {
             Some(epoch) => SourceStatus::Connecting { epoch },
-            None => SourceStatus::Failed("Could not connect; check the connection status".into()),
+            None => SourceStatus::Failed(t!("app_text.could_not_connect_check_the").into()),
         };
         self.source_tabs.insert(tab_id, SourceTabState::new(status));
     }
@@ -305,7 +305,7 @@ impl AppRoot {
             if self.sessions.generation(connection) == Some(epoch) {
                 self.fetch_source(tab_id, cx);
             } else if let Some(state) = self.source_tabs.get_mut(&tab_id) {
-                state.status = SourceStatus::Failed("Connection changed while connecting; try again".into());
+                state.status = SourceStatus::Failed(t!("app_text.connection_changed_while_connecting").into());
             }
         }
         cx.notify();
@@ -357,7 +357,7 @@ impl AppRoot {
             schema: tab.schema.clone(),
             ..Default::default()
         };
-        let id = self.workspace.open_query_tab_with_metadata("Query", metadata);
+        let id = self.workspace.open_query_tab_with_metadata(t!("app_text.query"), metadata);
         if let Some(query) = self.workspace.tab_mut(id) {
             query.sql = text;
         }
@@ -412,12 +412,12 @@ impl AppRoot {
             .gap(px(6.0))
             .child(wrap(
                 "source-copy",
-                button("source-copy", "icons/copy.svg", "Copy", has_text)
+                button("source-copy", "icons/copy.svg", tstatic!("app_text.copy"), has_text)
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_source(tab_id, cx))),
             ))
             .child(wrap(
                 "source-open-in-editor",
-                button("source-open-in-editor", "icons/square-terminal.svg", "Open in SQL Editor", has_text)
+                button("source-open-in-editor", "icons/square-terminal.svg", tstatic!("app_text.open_in_sql_editor"), has_text)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_source_in_sql_editor(tab_id, cx))),
             ))
             .child(wrap(
@@ -425,7 +425,7 @@ impl AppRoot {
                 button(
                     "source-refresh",
                     "icons/refresh-cw.svg",
-                    "Refresh",
+                    tstatic!("app_text.refresh"),
                     !matches!(status, SourceStatus::Loading | SourceStatus::Connecting { .. }),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.refresh_source(tab_id, cx))),
@@ -454,7 +454,7 @@ impl AppRoot {
                 .child(Editor::new(&state).readonly(true).appearance(false).bordered(false).h_full())
                 .into_any_element(),
             (SourceStatus::Failed(error), _) => note(error.clone(), theme::danger()),
-            _ => note("Loading source\u{2026}".into(), theme::text_muted()),
+            _ => note(t!("app_text.loading_source").into(), theme::text_muted()),
         };
         div()
             .id(("source-tab", tab_id))

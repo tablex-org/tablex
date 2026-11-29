@@ -68,13 +68,13 @@ impl PropertiesTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Columns => "Columns",
-            Self::Keys => "Keys",
-            Self::ForeignKeys => "Foreign Keys",
-            Self::Indexes => "Indexes",
-            Self::References => "References",
-            Self::Triggers => "Triggers",
-            Self::Ddl => "DDL",
+            Self::Columns => tstatic!("properties.tab_columns"),
+            Self::Keys => tstatic!("properties.tab_keys"),
+            Self::ForeignKeys => tstatic!("properties.tab_foreign_keys"),
+            Self::Indexes => tstatic!("properties.tab_indexes"),
+            Self::References => tstatic!("properties.tab_references"),
+            Self::Triggers => tstatic!("properties.tab_triggers"),
+            Self::Ddl => tstatic!("properties.tab_ddl"),
         }
     }
 
@@ -150,15 +150,15 @@ pub fn compute_widths(
     };
     let padded = |width: f32, extra: f32, max: f32| (width + extra + 2.0 * CELL_PADDING).min(max);
     ColumnWidths {
-        name: padded(widest("Name", &|item| item.name.clone()), NAME_ICON, NAME_MAX),
-        type_name: padded(widest("Type", &|item| item.type_name.clone()), 0.0, TYPE_MAX),
+        name: padded(widest(tstatic!("properties.name"), &|item| item.name.clone()), NAME_ICON, NAME_MAX),
+        type_name: padded(widest(tstatic!("properties.type"), &|item| item.type_name.clone()), 0.0, TYPE_MAX),
         nullable: if has_nullable {
-            padded(widest("Nullable", &|item| nullable_text(item).into()), 0.0, 120.0)
+            padded(widest(tstatic!("properties.nullable"), &|item| nullable_text(item).into()), 0.0, 120.0)
         } else {
             0.0
         },
         key: if has_key {
-            padded(measure("Key", true).max(KEY_CELL), 0.0, 120.0)
+            padded(measure(tstatic!("properties.key"), true).max(KEY_CELL), 0.0, 120.0)
         } else {
             0.0
         },
@@ -172,7 +172,7 @@ pub fn compute_widths(
             0.0
         },
         comment: if has_comment {
-            padded(widest("Comment", &|item| item.label.clone()), 0.0, COMMENT_MAX)
+            padded(widest(tstatic!("properties.comment"), &|item| item.label.clone()), 0.0, COMMENT_MAX)
         } else {
             0.0
         },
@@ -181,8 +181,8 @@ pub fn compute_widths(
 
 pub fn nullable_text(item: &ColumnItem) -> &'static str {
     match item.nullable {
-        Some(true) => "Yes",
-        Some(false) => "No",
+        Some(true) => tstatic!("properties.yes"),
+        Some(false) => tstatic!("properties.no"),
         None => "",
     }
 }

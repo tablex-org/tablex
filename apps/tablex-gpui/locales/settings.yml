@@ -74,7 +74,7 @@ settings:
       vi: Nhập dấu phân cách
     install_sqruff:
       en: Install SQL Formatter (sqruff) from the Driver Manager first
-      vi: Hãy cài SQL Formatter (sqruff) từ Driver Manager trước
+      vi: Hãy cài SQL Formatter (sqruff) từ Quản lý driver trước
   unavailable:
     external_sets_case:
       en: The external command sets the case itself.
@@ -147,7 +147,7 @@ settings:
       vi: "Chấp nhận driver và manifest cục bộ chưa ký. Có hiệu lực ngay; được lưu cùng các driver, không lưu trong tệp Cài đặt này."
     open_driver_manager:
       en: Open Driver Manager
-      vi: Mở Driver Manager
+      vi: Mở Quản lý driver
   about:
     not_saved:
       en: not saved (no config folder)
@@ -202,7 +202,68 @@ settings:
     delete:
       en: Delete type
       vi: Xoá loại
+  ai:
+    key_placeholder:
+      en: Paste your API key
+      vi: Dán khoá API của bạn
+    save:
+      en: Save
+      vi: Lưu
+    remove:
+      en: Remove
+      vi: Gỡ
+    delete_all:
+      en: Delete all conversations
+      vi: Xoá mọi cuộc trò chuyện
+    kept_in:
+      en: "Kept in the app database, %{path}."
+      vi: "Được lưu trong cơ sở dữ liệu của ứng dụng, %{path}."
+    nothing_kept:
+      en: Nothing is kept in this window.
+      vi: Cửa sổ này không lưu gì cả.
+    deleted_one:
+      en: 1 conversation deleted
+      vi: Đã xoá 1 cuộc trò chuyện
+    deleted_many:
+      en: "%{count} conversations deleted"
+      vi: "Đã xoá %{count} cuộc trò chuyện"
+    delete_rest_failed:
+      en: "%{count}; could not delete the rest: %{why}"
+      vi: "%{count}; không xoá được phần còn lại: %{why}"
+    delete_failed:
+      en: "Could not delete: %{why}"
+      vi: "Không xoá được: %{why}"
+    delete_all_title:
+      en: Delete all conversations?
+      vi: Xoá mọi cuộc trò chuyện?
+    delete_all_body:
+      en: Every conversation the assistant kept on this computer, for every connection, is deleted. This cannot be undone.
+      vi: Mọi cuộc trò chuyện mà trợ lý đã lưu trên máy tính này, của mọi kết nối, sẽ bị xoá. Không thể hoàn tác.
+    delete_all_ok:
+      en: Delete all
+      vi: Xoá tất cả
+    key_saved:
+      en: the saved API key
+      vi: khoá API đã lưu
+    key_saved_if_any:
+      en: the saved API key, if there is one
+      vi: khoá API đã lưu, nếu có
+    refresh_asks:
+      en: "Refresh asks %{url} with %{key} (the Base URL below, applied or not)."
+      vi: "Làm mới sẽ hỏi %{url} bằng %{key} (URL gốc bên dưới, đã áp dụng hay chưa)."
+    models_none:
+      en: "No models listed yet. %{asked}"
+      vi: "Chưa có mô hình nào trong danh sách. %{asked}"
+    models_none_type:
+      en: "No models listed yet: type the model id above, or ask the server. %{asked}"
+      vi: "Chưa có mô hình nào trong danh sách: hãy gõ mã mô hình ở trên, hoặc hỏi máy chủ. %{asked}"
+    models_count:
+      en: "%{count} models in the list. %{asked}"
+      vi: "Có %{count} mô hình trong danh sách. %{asked}"
   shortcuts:
+    intro:
+      en: "Click a shortcut to change it or Record to add one; Escape cancels. Search above also finds shortcuts by name or keys."
+      vi: "Nhấp vào phím tắt để đổi hoặc Ghi phím để thêm; Escape để huỷ. Ô tìm kiếm phía trên cũng tìm phím tắt theo tên hoặc phím."
     reset_all:
       en: Reset all
       vi: Đặt lại tất cả
@@ -223,7 +284,13 @@ settings:
       vi: Chưa đặt
     record:
       en: Record
-      vi: Ghi
+      vi: Ghi phím
+    needs_modifier:
+      en: Add Ctrl, Alt or Cmd to this key; a bare character is typed text
+      vi: Hãy thêm Ctrl, Alt hoặc Cmd vào phím này; một ký tự trần sẽ được gõ thành văn bản
+    conflict:
+      en: "Already used by “%{title}”"
+      vi: "Đã được dùng bởi “%{title}”"
   item:
     appearance:
       theme:
@@ -345,8 +412,8 @@ settings:
           en: Error Log position
           vi: Vị trí nhật ký lỗi
         description:
-          en: "Where the Error Log opens: at the bottom of the window, on the right, or in a tab of its own. The position button in the Error Log header changes it too."
-          vi: "Nơi nhật ký lỗi mở ra: ở dưới cửa sổ, ở bên phải hoặc trong một tab riêng. Nút vị trí trên tiêu đề nhật ký lỗi cũng đổi được mục này."
+          en: "Where the Error Log opens: at the bottom of the window, on the right, in a tab of its own, as a floating popup, or in a window of its own. The position button in the Error Log header changes it too."
+          vi: "Nơi nhật ký lỗi mở ra: ở dưới cửa sổ, ở bên phải, trong một tab riêng, dạng cửa sổ nổi hoặc trong một cửa sổ riêng. Nút vị trí trên tiêu đề nhật ký lỗi cũng đổi được mục này."
         options:
           bottom:
             en: Bottom
@@ -357,6 +424,12 @@ settings:
           tab:
             en: In a tab of its own
             vi: Trong tab riêng
+          popup:
+            en: Popup
+            vi: Cửa sổ nổi
+          window:
+            en: In a window of its own
+            vi: Ở cửa sổ riêng
     updates:
       check_automatically:
         title:
@@ -546,7 +619,7 @@ settings:
           vi: Trình định dạng
         description:
           en: What formats SQL. The built-in formatter needs nothing. SQL Formatter (sqruff) is a separate program installed from the Driver Manager. An external command is a program of yours that reads SQL on its standard input and writes the formatted SQL on its standard output.
-          vi: "Thứ dùng để định dạng SQL. Trình tích hợp sẵn không cần gì thêm. SQL Formatter (sqruff) là chương trình riêng, cài từ Driver Manager. Lệnh ngoài là chương trình của bạn, đọc SQL từ đầu vào chuẩn và ghi SQL đã định dạng ra đầu ra chuẩn."
+          vi: "Thứ dùng để định dạng SQL. Trình tích hợp sẵn không cần gì thêm. SQL Formatter (sqruff) là chương trình riêng, cài từ Quản lý driver. Lệnh ngoài là chương trình của bạn, đọc SQL từ đầu vào chuẩn và ghi SQL đã định dạng ra đầu ra chuẩn."
         options:
           built_in:
             en: Built-in
@@ -1122,6 +1195,13 @@ settings:
           read_write:
             en: Read and write
             vi: Đọc và ghi
+      approve_in_app_only:
+        title:
+          en: Approve agent changes only in the tablex app
+          vi: Chỉ duyệt thay đổi của agent trong ứng dụng tablex
+        description:
+          en: "When on, MCP clients are never asked to approve a change: every change they ask for (statements, commands, transactions, and adding, copying or removing a connection) is put to you in this app, and refused while the app is not running. A client can answer a question without showing it to you, so turn this on when you do not fully trust yours. Off by default."
+          vi: "Khi bật, client MCP không bao giờ được hỏi để duyệt thay đổi: mọi thay đổi chúng yêu cầu (câu lệnh, lệnh, giao dịch, thêm, sao chép hoặc xoá kết nối) đều được hỏi bạn ngay trong ứng dụng này, và bị từ chối khi ứng dụng không chạy. Client có thể trả lời mà không cho bạn thấy câu hỏi, nên hãy bật khi bạn không hoàn toàn tin client của mình. Mặc định tắt."
       base_url:
         title:
           en: Base URL

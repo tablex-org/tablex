@@ -74,6 +74,12 @@ fn right_click_row(visual: &mut gpui::VisualTestContext, index: usize) {
 }
 
 fn click_debug_button(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+    // Toasts stack top right under the toolbar, over the first row of whatever page is open: a person waits for one to
+    // go or closes it, a test clears them before it clicks.
+    visual.update(|window, cx| {
+        use gpui_component::WindowExt as _;
+        window.clear_notifications(cx);
+    });
     let bounds = visual
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is rendered"));

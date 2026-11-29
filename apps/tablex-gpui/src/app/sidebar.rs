@@ -661,12 +661,20 @@ impl AppRoot {
     }
 
     /// The record a duplicate is stored as, with its new id: a copy of the connection that starts
-    /// without credentials, with the tunnel's secrets gone and with agent access `off`.
+    /// without credentials, with the tunnel's secrets gone and with the agent access a new
+    /// connection of its type gets, or the source's own level when that is lower.
     pub(super) fn duplicated_record(
         record: &engine_storage::connection::SavedConnectionRecord,
+        settings: &crate::settings::Settings,
     ) -> Result<(String, engine_storage::connection::SavedConnectionRecord), String> {
         let id = uuid::Uuid::new_v4().to_string();
-        let copy = crate::connections::duplicate_record(record, &id, current_time())?;
+        let mut copy = crate::connections::duplicate_record(record, &id, current_time())?;
+        copy.overrides_json = engine_connect::profile::duplicate_overrides(
+            &record.overrides_json,
+            &settings.connection_types,
+            settings.ai.agent_access,
+            &record.connection_type,
+        );
         Ok((id, copy))
     }
 
@@ -683,7 +691,7 @@ impl AppRoot {
             let record = engine_storage::connection::get_connection(&storage_id)
                 .map_err(|error| format!("Could not read connection: {error}"))?
                 .ok_or_else(|| t!("sidebar.saved_connection_not_found").into_owned())?;
-            let (id, copy) = Self::duplicated_record(&record)?;
+            let (id, copy) = Self::duplicated_record(&record, &self.settings)?;
             engine_storage::connection::upsert_connection(&copy)
                 .map_err(|error| format!("Could not duplicate connection: {error}"))?;
             self.refresh_saved_connections(cx);

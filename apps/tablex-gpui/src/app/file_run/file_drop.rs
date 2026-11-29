@@ -140,7 +140,7 @@ impl AppRoot {
         }
         let Some(target) = self.navigator_row_at(window.mouse_position()).and_then(|id| self.file_run_target_of_node(&id)) else {
             if paths.iter().any(|path| is_sql_file(path)) {
-                window.push_notification("Drop the file on a connection, a database or a schema.", cx);
+                window.push_notification(t!("file_run.drop_the_file_on_a_connection_a"), cx);
             } else {
                 window.push_notification(NOT_SQL, cx);
             }
@@ -162,7 +162,7 @@ impl AppRoot {
             return;
         }
         if skipped > 0 {
-            window.push_notification(format!("{skipped} dropped file{} skipped: only .sql files and data files can be opened.", if skipped == 1 { " was" } else { "s were" }), cx);
+            window.push_notification(t!("file_run.dropped_file_skipped_only_sql_files", p1 = crate::i18n::inflect(skipped, " was", "s were"), skipped = skipped).into_owned(), cx);
         }
         for path in files {
             self.open_sql_path_on(path, Some(DroppedFile { metadata: metadata.clone(), run: run.clone() }), window, cx);
@@ -172,11 +172,11 @@ impl AppRoot {
     /// A dropped file is over the editor's limit: the Run SQL File wizard takes it (or says why it cannot).
     pub(in crate::app) fn run_too_large_dropped_file(&mut self, path: PathBuf, run: Option<Namespace>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = run else {
-            window.push_notification(format!("{} is too big to open in an editor. Select a connection in the navigator to run it with Run SQL File.", path.display()), cx);
+            window.push_notification(t!("file_run.is_too_big_to_open_in_an_editor", p1 = path.display()).into_owned(), cx);
             return;
         };
         if let Err(error) = self.file_run_gate(&target.connection) {
-            window.push_notification(format!("{} is too big to open in an editor, and cannot be run: {error}", path.display()), cx);
+            window.push_notification(t!("file_run.is_too_big_to_open_in_an_editor_and", p1 = path.display(), error = error).into_owned(), cx);
             return;
         }
         self.open_file_run(FileRunInit { target, path: Some(path) }, window, cx);

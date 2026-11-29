@@ -82,9 +82,9 @@ pub enum Severity {
 impl Severity {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Info => "Info",
-            Self::Warning => "Warning",
-            Self::Error => "Error",
+            Self::Info => tstatic!("error_log.sev_info"),
+            Self::Warning => tstatic!("error_log.sev_warning"),
+            Self::Error => tstatic!("error_log.sev_error"),
         }
     }
 
@@ -112,15 +112,15 @@ pub enum Area {
 impl Area {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Query => "Query",
-            Self::Connect => "Connect",
-            Self::Navigator => "Navigator",
-            Self::Mutation => "Mutation",
-            Self::Export => "Export",
-            Self::Driver => "Driver",
-            Self::Admin => "Admin",
-            Self::Diagram => "Diagram",
-            Self::App => "App",
+            Self::Query => tstatic!("error_log.area_query"),
+            Self::Connect => tstatic!("error_log.area_connect"),
+            Self::Navigator => tstatic!("error_log.area_navigator"),
+            Self::Mutation => tstatic!("error_log.area_mutation"),
+            Self::Export => tstatic!("error_log.area_export"),
+            Self::Driver => tstatic!("error_log.area_driver"),
+            Self::Admin => tstatic!("error_log.area_admin"),
+            Self::Diagram => tstatic!("error_log.area_diagram"),
+            Self::App => tstatic!("error_log.area_app"),
         }
     }
 }
@@ -515,6 +515,8 @@ impl ErrorLog {
         let mut loaded = Vec::with_capacity(stored.len() - skip);
         for mut entry in stored.into_iter().skip(skip) {
             entry.message = crate::sessions::redact_secrets(&entry.message);
+            // The file may predate the redaction rules or have been edited: details too.
+            entry.details = entry.details.map(|details| crate::sessions::redact_secrets(&details));
             let id = self.fresh_id();
             loaded.push(LogEntry::build(id, time_from_ms(entry.at_ms), entry));
         }
@@ -582,10 +584,10 @@ impl SeverityFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
-            Self::Errors => "Errors",
-            Self::Warnings => "Warnings",
-            Self::Info => "Info",
+            Self::All => tstatic!("error_log.filter_all"),
+            Self::Errors => tstatic!("error_log.filter_errors"),
+            Self::Warnings => tstatic!("error_log.filter_warnings"),
+            Self::Info => tstatic!("error_log.filter_info"),
         }
     }
 
@@ -737,12 +739,14 @@ impl LogStore {
     }
 
     pub fn append(&self, text: &str) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.dir)?;
+        engine_storage::private_fs::ensure_private_dir(&self.dir)?;
         let size = std::fs::metadata(self.path()).map(|m| m.len()).unwrap_or(0);
         if size > 0 && size + text.len() as u64 > self.rotate_bytes {
             self.rotate()?;
         }
-        let mut file = std::fs::OpenOptions::new()
+        // 0600 from creation on; a file an older version made looser is tightened.
+        engine_storage::private_fs::tighten_file(&self.path());
+        let mut file = engine_storage::private_fs::private_file_options()
             .create(true)
             .append(true)
             .open(self.path())?;
@@ -1010,6 +1014,37 @@ mod tests {
         assert_eq!(e4.at, at(4));
         assert_eq!(e4.connection_name.as_deref(), Some("Prod"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn loaded_entries_are_redacted_in_their_details_too() {
+        let mut log = ErrorLog::default();
+        log.prepend_loaded(vec![StoredEntry {
+            at_ms: 1_700_000_000_000,
+            severity: Severity::Error,
+            area: Area::Connect,
+            connection_id: None,
+            connection_name: None,
+            code: None,
+            retryable: false,
+            message: "failed".into(),
+            details: Some("dial postgres://u:hunter2@h/d; password=hunter2".into()),
+            repeat: 1,
+        }]);
+        let details = log.last().unwrap().details.clone().unwrap();
+        assert!(!details.contains("hunter2"), "{details}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_log_dir_is_0700_and_the_file_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("modes").join("logs");
+        let store = LogStore::new(&dir);
+        store.append("{}\n").unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&store.path()), 0o600);
     }
 
     #[test]

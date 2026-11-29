@@ -200,8 +200,8 @@ pub(in crate::app) enum PluginError {
 impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoDataDirectory => f.write_str("tablex has no data directory, so no MongoDB Shell plugin can be installed"),
-            Self::NotInstalled => f.write_str("The MongoDB Shell plugin is not installed (or its file changed since it was installed). Install it from the Driver Manager"),
+            Self::NoDataDirectory => f.write_str(&t!("mongo_shell.tablex_has_no_data_directory_so_no")),
+            Self::NotInstalled => f.write_str(&t!("mongo_shell.the_mongodb_shell_plugin_is_not")),
             Self::Unusable(error) => write!(f, "The MongoDB Shell plugin cannot be used: {error}. Reinstall it from the Driver Manager"),
         }
     }

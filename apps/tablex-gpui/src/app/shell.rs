@@ -54,6 +54,49 @@ impl AppRoot {
         }
     }
 
+    /// Window width under which the toolbar's Commands button keeps only its icon, so the buttons before
+    /// it are never squeezed.
+    const COMMANDS_LABEL_MIN_WIDTH: f32 = 1000.0;
+
+    /// Window width under which the six toolbar buttons keep only their icons (their tooltips carry
+    /// the names), so that they and the Commands button after them stay inside the window.
+    const TOOLBAR_LABELS_MIN_WIDTH: f32 = 900.0;
+
+    /// A toolbar button's tooltip: icon-only buttons put their name in front of it.
+    pub(super) fn toolbar_tip(icon_only: bool, name: &str, tip: String) -> String {
+        if icon_only && !tip.contains(name) { format!("{name}: {tip}") } else { tip }
+    }
+
+    /// The right end of the global toolbar: opens the command palette like its shortcut, whose current
+    /// binding it shows (nothing when unbound).
+    fn render_command_palette_button(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hint = shortcuts::label(&self.settings.shortcuts, "workspace.open_command_palette");
+        let wide = window.viewport_size().width >= px(Self::COMMANDS_LABEL_MIN_WIDTH);
+        let tooltip = shortcuts::with_label(
+            &t!("titlebar.commands_tooltip"),
+            &self.settings.shortcuts,
+            "workspace.open_command_palette",
+        );
+        div().flex_shrink_0().ml_auto().child(
+            Button::new("open-command-palette")
+                .debug_selector(|| "open-command-palette".into())
+                .icon(Icon::empty().path("icons/search.svg").size(px(14.0)))
+                .small()
+                .compact()
+                .outline()
+                .tooltip(tooltip)
+                .when(wide, |this| {
+                    this.label(t!("titlebar.commands")).children(hint.map(|hint| {
+                        div()
+                            .debug_selector(|| "open-command-palette-hint".into())
+                            .text_color(theme::text_muted())
+                            .child(hint)
+                    }))
+                })
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_command_palette(window, cx))),
+        )
+    }
+
     /// The title bar's theme picker: a ghost icon button showing the current
     /// choice, opening Light / Dark / System with the current one checked.
     fn render_theme_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -172,8 +215,17 @@ impl Render for AppRoot {
         self.emit_render_state();
         let active_runtime = active_tab_id.and_then(|id| self.workspace.runtime(id));
         let status_text = active_runtime
-            .map(|runtime| runtime.query.status_text())
-            .unwrap_or_else(|| "No tab".to_string());
+            .map(|runtime| {
+                use crate::query::QueryStatus;
+                match runtime.query.status() {
+                    QueryStatus::Idle | QueryStatus::Ready { .. } => t!("titlebar.status_ready").into_owned(),
+                    QueryStatus::Running { .. } => t!("titlebar.status_running").into_owned(),
+                    QueryStatus::Cancelled => t!("titlebar.status_cancelled").into_owned(),
+                    // The error is the database's own text: not translated.
+                    QueryStatus::Failed(_) => runtime.query.status_text(),
+                }
+            })
+            .unwrap_or_else(|| t!("titlebar.status_no_tab").into_owned());
 
         let window_title = self.window_title();
         // The OS title (Dock / taskbar / window switcher) follows the bar.
@@ -237,8 +289,11 @@ impl Render for AppRoot {
         // actions live in the global window toolbar above the sidebar+main
         // split, never inside the sidebar pane, so a
         // narrow pane cannot clip them.
+        let icon_only = window.viewport_size().width < px(Self::TOOLBAR_LABELS_MIN_WIDTH);
+        // Room right of a label for the dot / count that marks a button.
+        let marked = px(14.0);
         let global_toolbar = div()
-            .h(px(40.0))
+            .h(px(theme::TOOLBAR_HEIGHT))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -251,11 +306,15 @@ impl Render for AppRoot {
                 Button::new("global-new-connection")
                     .debug_selector(|| "global-new-connection".into())
                     .icon(Icon::new(IconName::Plus).size(px(14.0)))
-                    .label(t!("titlebar.new_connection"))
+                    .when(!icon_only, |this| this.label(t!("titlebar.new_connection")))
                     .small()
                     .compact()
                     .ghost()
-                    .tooltip(t!("titlebar.new_connection_tooltip"))
+                    .tooltip(Self::toolbar_tip(
+                        icon_only,
+                        &t!("titlebar.new_connection"),
+                        t!("titlebar.new_connection_tooltip").into_owned(),
+                    ))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_connection_dialog(None, window, cx);
                     })),
@@ -264,11 +323,15 @@ impl Render for AppRoot {
                 Button::new("global-new-query")
                     .debug_selector(|| "global-new-query".into())
                     .icon(Icon::new(IconName::SquareTerminal).size(px(14.0)))
-                    .label(t!("titlebar.new_query"))
+                    .when(!icon_only, |this| this.label(t!("titlebar.new_query")))
                     .small()
                     .compact()
                     .ghost()
-                    .tooltip(t!("titlebar.new_query_tooltip"))
+                    .tooltip(Self::toolbar_tip(
+                        icon_only,
+                        &t!("titlebar.new_query"),
+                        t!("titlebar.new_query_tooltip").into_owned(),
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_scoped_or_generic_query(cx);
                     })),
@@ -277,11 +340,15 @@ impl Render for AppRoot {
                 Button::new("global-transfer")
                     .debug_selector(|| "global-transfer".into())
                     .icon(Icon::new(super::navigator_ui::SidebarGlyph::Transfer).size(px(14.0)))
-                    .label(t!("titlebar.data_transfer"))
+                    .when(!icon_only, |this| this.label(t!("titlebar.data_transfer")))
                     .small()
                     .compact()
                     .ghost()
-                    .tooltip(t!("titlebar.data_transfer_tooltip"))
+                    .tooltip(Self::toolbar_tip(
+                        icon_only,
+                        &t!("titlebar.data_transfer"),
+                        t!("titlebar.data_transfer_tooltip").into_owned(),
+                    ))
                     .on_click(cx.listener(|this, _, window, cx| this.open_transfer_from_toolbar(window, cx))),
             )
             .child(
@@ -292,15 +359,21 @@ impl Render for AppRoot {
                         Button::new("global-driver-manager")
                             .debug_selector(|| "global-driver-manager".into())
                             .icon(Icon::default().path("icons/settings-2.svg").size(px(14.0)))
-                            .label(t!("titlebar.driver_manager"))
+                            .when(!icon_only, |this| this.label(t!("titlebar.driver_manager")))
                             .small()
                             .compact()
                             .ghost()
-                            .tooltip(if self.driver_ui.pending_updates() > 0 {
-                                t!("titlebar.driver_manager_tooltip_updates")
-                            } else {
-                                t!("titlebar.driver_manager_tooltip")
-                            })
+                            .when(self.driver_ui.pending_updates() > 0 && !icon_only, |this| this.pr(marked))
+                            .tooltip(Self::toolbar_tip(
+                                icon_only,
+                                &t!("titlebar.driver_manager"),
+                                if self.driver_ui.pending_updates() > 0 {
+                                    t!("titlebar.driver_manager_tooltip_updates")
+                                } else {
+                                    t!("titlebar.driver_manager_tooltip")
+                                }
+                                .into_owned(),
+                            ))
                             .on_click(cx.listener(|this, _, _, cx| this.open_driver_manager(cx))),
                     )
                     .when(self.driver_ui.pending_updates() > 0, |this| {
@@ -324,7 +397,7 @@ impl Render for AppRoot {
                     .child(
                 gpui_component::badge::Badge::new()
                     .count(usize::from(self.assistant.asking))
-                    .color(theme::warning())
+                    .color(theme::badge_amber())
                     .child(
                         Button::new("global-assistant")
                             .debug_selector(|| "global-assistant".into())
@@ -333,19 +406,24 @@ impl Render for AppRoot {
                                     .path("icons/wand-sparkles.svg")
                                     .size(px(14.0)),
                             )
-                            .label(t!("titlebar.assistant"))
+                            .when(!icon_only, |this| this.label(t!("titlebar.assistant")))
                             .small()
                             .compact()
                             .ghost()
+                            .when(self.assistant.asking && !icon_only, |this| this.pr(marked))
                             .selected(self.assistant.dock.open)
-                            .tooltip(shortcuts::with_label(
-                                &if self.assistant.asking {
-                                    t!("titlebar.assistant_tooltip_asking")
-                                } else {
-                                    t!("titlebar.assistant_tooltip")
-                                },
-                                &self.settings.shortcuts,
-                                "workspace.toggle_assistant",
+                            .tooltip(Self::toolbar_tip(
+                                icon_only,
+                                &t!("titlebar.assistant"),
+                                shortcuts::with_label(
+                                    &if self.assistant.asking {
+                                        t!("titlebar.assistant_tooltip_asking")
+                                    } else {
+                                        t!("titlebar.assistant_tooltip")
+                                    },
+                                    &self.settings.shortcuts,
+                                    "workspace.toggle_assistant",
+                                ),
                             ))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.toggle_assistant(window, cx)),
@@ -357,7 +435,7 @@ impl Render for AppRoot {
                 Button::new("open-settings")
                     .debug_selector(|| "open-settings".into())
                     .icon(Icon::empty().path("icons/settings.svg").size(px(14.0)))
-                    .label(t!("titlebar.settings"))
+                    .when(!icon_only, |this| this.label(t!("titlebar.settings")))
                     .small()
                     .compact()
                     .ghost()
@@ -369,7 +447,8 @@ impl Render for AppRoot {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_settings(window, cx);
                     })),
-            );
+            )
+            .child(self.render_command_palette_button(window, cx));
 
         let root = cx.entity().downgrade();
         let upper = div()
@@ -516,6 +595,11 @@ impl Render for AppRoot {
         // offsets, split sizes, text views) survives a toggle. The split's own sizes are an
         // entity for the same reason.
         let dock = self.render_assistant_dock(window, cx);
+        // Toasts clear the toolbar, and the assistant's header while it is docked (they stack at the top right).
+        let toast_top = theme::toast_top(self.assistant.dock.open);
+        if gpui_component::theme::Theme::global(cx).notification.margins.top != toast_top {
+            gpui_component::theme::Theme::global_mut(cx).notification.margins.top = toast_top;
+        }
         let dock_root = root.clone();
         let dock_width = self.assistant.dock.width;
         let main_panel = gpui_component::resizable::h_resizable("assistant-split")
@@ -717,6 +801,47 @@ fn fit_to_visible(visible: gpui::Bounds<gpui::Pixels>) -> gpui::Bounds<gpui::Pix
     gpui::Bounds::new(origin, size)
 }
 
+/// What a scenario's window does once it has drawn its first frame: opens the dialog, tab or overlay the
+/// scenario shows. Also called by the offscreen sweep (`tests/ui_sweep_capture.rs`), which opens its own windows.
+pub(crate) fn seed_scenario_window(view: &gpui::Entity<AppRoot>, scenario: Option<&UiScenario>, window: &mut gpui::Window) {
+    use crate::ui_scenario::ScenarioKind;
+    let Some(scenario) = scenario else { return };
+    let view = view.clone();
+    match scenario.kind {
+        ScenarioKind::NewConnection => window.on_next_frame(move |window, cx| {
+            view.update(cx, |this, cx| this.open_connection_dialog(None, window, cx));
+        }),
+        ScenarioKind::ConnectionOverrides => window.on_next_frame(move |window, cx| {
+            view.update(cx, |this, cx| this.open_scenario_overrides_dialog(window, cx));
+        }),
+        ScenarioKind::ImportSelection => window.on_next_frame(move |window, cx| {
+            view.update(cx, |this, cx| this.open_scenario_import_selection(window, cx));
+        }),
+        // Capture-only: the connection tree with a compared Schema Compare tab (`TABLEX_SEED_SCHEMA_COMPARE=1`).
+        #[cfg(feature = "ui-scenarios")]
+        ScenarioKind::ConnectionTree if std::env::var("TABLEX_SEED_SCHEMA_COMPARE").as_deref() == Ok("1") => {
+            window.on_next_frame(move |window, cx| {
+                view.update(cx, |this, cx| this.open_scenario_schema_compare(window, cx));
+            })
+        }
+        #[cfg(feature = "ui-scenarios")]
+        ScenarioKind::QueryHistory => window.on_next_frame(move |window, cx| {
+            view.update(cx, |this, cx| this.open_scenario_history(window, cx));
+        }),
+        ScenarioKind::Redis if std::env::var("TABLEX_SEED_REDIS").as_deref() == Ok("confirm") => {
+            window.on_next_frame(move |window, cx| {
+                view.update(cx, |this, cx| this.open_scenario_redis_confirmation(window, cx));
+            })
+        }
+        // The pinned drop zone is sized from the painted pane bounds, which exist after the first frame.
+        ScenarioKind::SplitPanesDrop => window.on_next_frame(move |window, cx| {
+            view.update(cx, |this, cx| this.notify_pane_views(cx));
+            window.refresh();
+        }),
+        _ => {}
+    }
+}
+
 pub(crate) fn open_with_scenario(scenario: Option<UiScenario>, cx: &mut gpui::App) {
     let scenario_size = scenario
         .as_ref()
@@ -772,58 +897,7 @@ pub(crate) fn open_with_scenario(scenario: Option<UiScenario>, cx: &mut gpui::Ap
             });
             let root = cx.new(|cx| gpui_component::Root::new(view.clone(), window, cx));
             AppRoot::follow_system_appearance(&view, window, cx);
-            let drop_view = view.clone();
-            let overrides_view = view.clone();
-            let import_view = view.clone();
-            let redis_view = view.clone();
-            if scenario.as_ref().is_some_and(|scenario| {
-                scenario.kind == crate::ui_scenario::ScenarioKind::NewConnection
-            }) {
-                window.on_next_frame(move |window, cx| {
-                    view.update(cx, |this, cx| {
-                        this.open_connection_dialog(None, window, cx);
-                    });
-                });
-            }
-            if scenario.as_ref().is_some_and(|scenario| {
-                scenario.kind == crate::ui_scenario::ScenarioKind::ConnectionOverrides
-            }) {
-                window.on_next_frame(move |window, cx| {
-                    overrides_view.update(cx, |this, cx| {
-                        this.open_scenario_overrides_dialog(window, cx);
-                    });
-                });
-            }
-            if scenario.as_ref().is_some_and(|scenario| {
-                scenario.kind == crate::ui_scenario::ScenarioKind::ImportSelection
-            }) {
-                window.on_next_frame(move |window, cx| {
-                    import_view.update(cx, |this, cx| {
-                        this.open_scenario_import_selection(window, cx);
-                    });
-                });
-            }
-            if scenario
-                .as_ref()
-                .is_some_and(|scenario| scenario.kind == crate::ui_scenario::ScenarioKind::Redis)
-                && std::env::var("TABLEX_SEED_REDIS").as_deref() == Ok("confirm")
-            {
-                window.on_next_frame(move |window, cx| {
-                    redis_view.update(cx, |this, cx| {
-                        this.open_scenario_redis_confirmation(window, cx);
-                    });
-                });
-            }
-            if scenario.as_ref().is_some_and(|scenario| {
-                scenario.kind == crate::ui_scenario::ScenarioKind::SplitPanesDrop
-            }) {
-                // The pinned drop zone is sized from the painted pane bounds,
-                // which exist after the first frame.
-                window.on_next_frame(move |window, cx| {
-                    drop_view.update(cx, |this, cx| this.notify_pane_views(cx));
-                    window.refresh();
-                });
-            }
+            seed_scenario_window(&view, scenario.as_ref(), window);
             root
         },
     );

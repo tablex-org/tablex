@@ -978,9 +978,9 @@ impl ChatSession {
             return;
         }
         self.transcript
-            .push(ChatItem::Notice(ChatNotice::Other(format!(
-                "This conversation could not be kept on this computer ({why}). It goes on here."
-            ))));
+            .push(ChatItem::Notice(ChatNotice::Other(
+                t!("assistant.not_kept_notice", why = why).into_owned(),
+            )));
         cx.emit(ChatEvent::NotKept(why.to_owned()));
         cx.notify();
     }

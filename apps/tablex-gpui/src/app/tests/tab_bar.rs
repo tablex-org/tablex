@@ -1433,6 +1433,27 @@ fn tabbar_open_tabs_button_appears_when_tabs_overflow(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tabbar_fades_the_tab_cut_at_the_right_edge_and_never_draws_one_under_the_buttons(cx: &mut TestAppContext) {
+    let (app, visual) = tb_app(cx);
+    tb_open_many(&app, visual, 3);
+    tb_settle(visual);
+    assert!(visual.debug_bounds("tab-strip-fade").is_none(), "tabs that fit: no fade");
+    tb_open_many(&app, visual, 12);
+    tb_settle(visual);
+    // Back to the first tab: the strip is scrolled to its start, so more tabs are to the right.
+    app.update(visual, |this, cx| {
+        let first = this.workspace.tabs()[0].id;
+        this.activate_tab_ui(first, cx);
+    });
+    tb_settle(visual);
+    let fade = visual.debug_bounds("tab-strip-fade").expect("the overflowing strip fades its right end");
+    let strip = visual.debug_bounds("workspace-tabs").expect("the strip");
+    let button = visual.debug_bounds("open-tabs").expect("the open tabs button");
+    assert!(fade.right() <= button.left() + px(1.0), "the fade ends at the buttons: {fade:?} / {button:?}");
+    assert!(fade.right() <= strip.right() + px(1.0) && fade.left() >= strip.left(), "the fade lies over the strip: {fade:?} / {strip:?}");
+}
+
+#[gpui::test]
 fn tabbar_open_tabs_picker_filters_and_selects_with_the_keyboard(cx: &mut TestAppContext) {
     let (app, visual) = tb_app(cx);
     let ids = tb_open_many(&app, visual, 9);
@@ -2284,4 +2305,33 @@ fn tabbar_active_tab_differs_from_inactive_tabs_in_both_themes(cx: &mut TestAppC
         assert_ne!(tab_bar::tab_background(true), tab_bar::tab_background(false), "{mode:?}");
     }
     visual.update(|_, cx| theme::apply(gpui_component::ThemeMode::Dark, cx));
+}
+
+#[gpui::test]
+fn tabbar_scrolling_to_the_active_tab_never_leaves_a_tab_cut_on_the_left_edge(cx: &mut TestAppContext) {
+    let (app, visual) = tb_app(cx);
+    let ids = tb_open_many(&app, visual, 14);
+    for (round, active) in [ids[13], ids[7], ids[13]].into_iter().enumerate() {
+        app.update(visual, |this, cx| {
+            this.activate_tab_ui(active, cx);
+        });
+        // The reveal scrolls while a frame is laid out; the next frames look at the edge.
+        for _ in 0..8 {
+            tb_settle(visual);
+        }
+        let strip = visual.debug_bounds("workspace-tabs").expect("the strip");
+        let tab = tb_bounds(visual, active);
+        assert!(
+            tab.left() >= strip.left() - gpui::px(1.0) && tab.right() <= strip.right() + gpui::px(1.0),
+            "round {round}: the active tab {tab:?} is not whole in the strip {strip:?}"
+        );
+        // No tab shows only its end at the left edge: each is either clear of it or starts at it.
+        for id in &ids {
+            let Some(bounds) = visual.debug_bounds(tb_sel(*id)) else {
+                continue;
+            };
+            let cut = bounds.left() < strip.left() - gpui::px(1.0) && bounds.right() > strip.left() + gpui::px(1.0);
+            assert!(!cut, "round {round}: tab {id} {bounds:?} is cut by the left edge {strip:?}");
+        }
+    }
 }

@@ -1,0 +1,98 @@
+_version: 2
+connection_tls:
+  prefer:
+    en: "Encrypts when the server offers TLS, otherwise connects in clear text. Protects against passive eavesdropping only."
+    vi: "Mã hoá khi máy chủ hỗ trợ TLS, nếu không thì kết nối dạng văn bản thường. Chỉ chống được nghe lén thụ động."
+  default_remote:
+    en: "A new connection to a remote host requires TLS. A connection to this machine, and one saved without a TLS mode, uses TLS when the server offers it and clear text otherwise."
+    vi: "Kết nối mới tới máy chủ từ xa bắt buộc dùng TLS. Kết nối tới chính máy này, và kết nối đã lưu không có chế độ TLS, dùng TLS khi máy chủ hỗ trợ, nếu không thì văn bản thường."
+  sql_verified:
+    en: "Encrypts everything; the server certificate is checked against the system trust store (or the CA file) and the host name."
+    vi: "Mã hoá toàn bộ; chứng chỉ máy chủ được kiểm tra với kho tin cậy của hệ thống (hoặc tệp CA) và tên máy chủ."
+  sql_login_only:
+    en: "Encrypts the login only; queries and results travel in clear text (a server that forces encryption still gets it)."
+    vi: "Chỉ mã hoá phần đăng nhập; truy vấn và kết quả đi dưới dạng văn bản thường (máy chủ bắt buộc mã hoá vẫn sẽ được mã hoá)."
+  sql_require:
+    en: "Encrypts everything but accepts any server certificate (a self-signed one): no protection against an active attacker."
+    vi: "Mã hoá toàn bộ nhưng chấp nhận mọi chứng chỉ máy chủ (kể cả tự ký): không chống được kẻ tấn công chủ động."
+  never:
+    en: "Never uses TLS."
+    vi: "Không bao giờ dùng TLS."
+  mongo_default:
+    en: "No TLS unless a CA or client certificate file is set below."
+    vi: "Không dùng TLS trừ khi có đặt tệp CA hoặc chứng chỉ máy khách bên dưới."
+  allow:
+    en: "Clear text first; TLS only when the server refuses it."
+    vi: "Thử văn bản thường trước; chỉ dùng TLS khi máy chủ từ chối."
+  mongo_require:
+    en: "Encrypts but accepts any server certificate: no protection against an active attacker."
+    vi: "Mã hoá nhưng chấp nhận mọi chứng chỉ máy chủ: không chống được kẻ tấn công chủ động."
+  require:
+    en: "TLS or an error. The certificate is verified against the CA file only when one is set."
+    vi: "TLS hoặc báo lỗi. Chứng chỉ chỉ được kiểm tra với tệp CA khi có đặt tệp này."
+  verify_ca:
+    en: "TLS with the certificate chain verified against the CA file (required); the host name is not checked."
+    vi: "TLS với chuỗi chứng chỉ được kiểm tra bằng tệp CA (bắt buộc); không kiểm tra tên máy chủ."
+  verify_full:
+    en: "TLS with the certificate chain and host name verified (the CA file or the system trust store)."
+    vi: "TLS với chuỗi chứng chỉ và tên máy chủ được kiểm tra (tệp CA hoặc kho tin cậy của hệ thống)."
+  ca_required:
+    en: "%{label} needs a CA certificate file; use %{full} to verify against the system trust store"
+    vi: "%{label} cần có tệp chứng chỉ CA; hãy dùng %{full} để kiểm tra với kho tin cậy của hệ thống"
+  system_needs_verify_full:
+    en: "A CA certificate of \"system\" works only with verify-full"
+    vi: "Chứng chỉ CA là \"system\" chỉ dùng được với verify-full"
+  incomplete_key:
+    en: "The client certificate and the client key must be given together"
+    vi: "Chứng chỉ máy khách và khoá máy khách phải được cung cấp cùng nhau"
+  incomplete_pem:
+    en: "The client certificate file must hold both the certificate and its key"
+    vi: "Tệp chứng chỉ máy khách phải chứa cả chứng chỉ và khoá của nó"
+  files_tls_off:
+    en: "TLS is off, but a CA or client certificate file is set; clear the files or turn TLS on"
+    vi: "TLS đang tắt nhưng có đặt tệp CA hoặc chứng chỉ máy khách; hãy xoá các tệp hoặc bật TLS"
+  file_missing:
+    en: "The %{what} file '%{path}' does not exist"
+    vi: "Tệp %{what} '%{path}' không tồn tại"
+  not_a_file:
+    en: "The %{what} path '%{path}' is not a file"
+    vi: "Đường dẫn %{what} '%{path}' không phải là tệp"
+  unreadable:
+    en: "Cannot read the %{what} file '%{path}' (%{kind})"
+    vi: "Không đọc được tệp %{what} '%{path}' (%{kind})"
+  trust_with_ca:
+    en: "On (skip verification) accepts any certificate, so a CA file has no use: clear the CA file or choose On (verify certificate)"
+    vi: "“Bật (bỏ qua xác minh)” chấp nhận mọi chứng chỉ nên tệp CA không có tác dụng: hãy xoá tệp CA hoặc chọn “Bật (xác minh chứng chỉ)”"
+  passphrase:
+    en: "'%{name}' would store a key passphrase in the connection URI, and no driver supports encrypted keys; decrypt the key (for example `openssl pkcs8 -in key.pem -out key-plain.pem`) and keep the file private"
+    vi: "'%{name}' sẽ lưu cụm mật khẩu của khoá trong URI kết nối, mà không driver nào hỗ trợ khoá mã hoá; hãy giải mã khoá (ví dụ `openssl pkcs8 -in key.pem -out key-plain.pem`) và giữ tệp ở chế độ riêng tư"
+  what_ca:
+    en: "CA certificate"
+    vi: "chứng chỉ CA"
+  what_cert:
+    en: "client certificate"
+    vi: "chứng chỉ máy khách"
+  what_cert_key:
+    en: "client certificate and key"
+    vi: "chứng chỉ và khoá máy khách"
+  what_key:
+    en: "client key"
+    vi: "khoá máy khách"
+  ph_ca:
+    en: "PEM file, e.g. /path/to/ca.pem"
+    vi: "Tệp PEM, ví dụ /path/to/ca.pem"
+  ph_cert:
+    en: "Optional PEM file"
+    vi: "Tệp PEM (không bắt buộc)"
+  ph_key:
+    en: "Optional unencrypted PEM file"
+    vi: "Tệp PEM không mã hoá (không bắt buộc)"
+  ph_server_name:
+    en: "Optional, the name in the server certificate"
+    vi: "Không bắt buộc, tên trong chứng chỉ máy chủ"
+  ph_unused:
+    en: "Not used"
+    vi: "Không dùng"
+  url_note:
+    en: "This URL is used as entered: put the TLS options in the URL itself (tls=true, tlsCAFile=..., tlsCertificateKeyFile=...)."
+    vi: "URL này được dùng nguyên như đã nhập: hãy đặt các tuỳ chọn TLS ngay trong URL (tls=true, tlsCAFile=..., tlsCertificateKeyFile=...)."

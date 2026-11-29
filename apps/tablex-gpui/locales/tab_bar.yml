@@ -1,0 +1,47 @@
+_version: 2
+tab_bar:
+  search_tabs:
+    en: Search open tabs...
+    vi: Tìm tab đang mở...
+  two_rows:
+    en: Group tabs in two rows
+    vi: Xếp tab thành hai hàng
+  open_tabs:
+    en: Open tabs
+    vi: Tab đang mở
+  no_matching:
+    en: No matching tabs
+    vi: Không có tab phù hợp
+  close_tab:
+    en: Close tab
+    vi: Đóng tab
+  copied:
+    en: Copied
+    vi: Đã sao chép
+  other_group:
+    en: Other
+    vi: Khác
+  connection_fallback:
+    en: Connection
+    vi: Kết nối
+  closing_ends_sessions:
+    en: Closing the tabs ends their sessions.
+    vi: Đóng các tab sẽ kết thúc phiên của chúng.
+  dirty_structure:
+    en: "These tabs have changes that have not been committed or applied: %{tabs}."
+    vi: "Các tab này có thay đổi chưa được commit hoặc áp dụng: %{tabs}."
+  dirty_staged:
+    en: "These tabs have staged changes that have not been committed: %{tabs}."
+    vi: "Các tab này có thay đổi đang chờ chưa được commit: %{tabs}."
+  unsaved_files:
+    en: "These files have changes that have not been saved: %{files}."
+    vi: "Các tệp này có thay đổi chưa được lưu: %{files}."
+  discard_title:
+    en: Discard pending changes?
+    vi: Bỏ các thay đổi đang chờ?
+  discard:
+    en: Discard
+    vi: Bỏ thay đổi
+  query:
+    en: "Query"
+    vi: "Truy vấn"

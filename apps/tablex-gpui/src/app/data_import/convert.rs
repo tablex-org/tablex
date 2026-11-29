@@ -42,12 +42,12 @@ pub(in crate::app) enum ConvertError {
 impl std::fmt::Display for ConvertError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Input(MutationInputError::Integer) => "is not a whole number",
-            Self::Input(MutationInputError::Decimal | MutationInputError::Float) => "is not a number",
-            Self::Input(MutationInputError::Boolean) => "is not a boolean (true, false, t, f, yes, no, on, off, 1 or 0)",
-            Self::Input(MutationInputError::Binary) => "is not binary (0x followed by an even number of hex digits)",
-            Self::NotADate => "is not a date in the format of the file",
-            Self::NotATimestamp => "is not a timestamp in the format of the file",
+            Self::Input(MutationInputError::Integer) => tstatic!("data_import.is_not_a_whole_number"),
+            Self::Input(MutationInputError::Decimal | MutationInputError::Float) => tstatic!("data_import.is_not_a_number"),
+            Self::Input(MutationInputError::Boolean) => tstatic!("data_import.is_not_a_boolean_true_false_t_f_yes"),
+            Self::Input(MutationInputError::Binary) => tstatic!("data_import.is_not_binary_0x_followed_by_an_even"),
+            Self::NotADate => tstatic!("data_import.is_not_a_date_in_the_format_of_the"),
+            Self::NotATimestamp => tstatic!("data_import.is_not_a_timestamp_in_the_format_of"),
         })
     }
 }

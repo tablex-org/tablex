@@ -248,15 +248,30 @@ pub fn encode(session: &GpuiSession) -> Result<Vec<u8>, String> {
 /// Distinguishes the temp files of concurrent writes inside one process (`write_atomic`).
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Atomic file write (`settings.json`): temp file next to the target, flushed, then renamed over it.
+/// Atomic file write: temp file next to the target, flushed, then renamed over it.
 /// The temp name is unique per call (pid + monotonic counter), so concurrent
-/// writers never share or truncate each other's temp file.
+/// writers never share or truncate each other's temp file. For a file the user chose.
+#[cfg(test)]
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_in(path, bytes, false)
+}
+
+/// [`write_atomic`] for what tablex keeps in its own folders (`settings.json`, the session): the
+/// folder is created 0700 and the file 0600 from its creation on (Unix).
+pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_in(path, bytes, true)
+}
+
+fn write_atomic_in(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     let dir = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir)?;
+    if private {
+        engine_storage::private_fs::ensure_private_dir(dir)?;
+    } else {
+        std::fs::create_dir_all(dir)?;
+    }
     let tmp = dir.join(format!(
         ".{}.tmp-{}-{}",
         path.file_name()
@@ -266,15 +281,41 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     let result = (|| {
-        let mut file = std::fs::File::create(&tmp)?;
+        let mut file = if private {
+            engine_storage::private_fs::private_file_options()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&tmp)?
+        } else {
+            std::fs::File::create(&tmp)?
+        };
         file.write_all(bytes)?;
         file.sync_all()?;
-        std::fs::rename(&tmp, path)
+        replace_file(&tmp, path)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// `std::fs::rename` over an existing file. On Windows a rename over a file that another writer is
+/// replacing at that moment (or that a reader or a scanner holds open) fails for a few milliseconds with
+/// "access denied" or a sharing violation: retried for about a second, then the error is the caller's.
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+    const BUSY: [i32; 3] = [5, 32, 33];
+    let mut attempt = 0u32;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error) if cfg!(windows) && attempt < 100 && error.raw_os_error().is_some_and(|code| BUSY.contains(&code)) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -334,7 +375,7 @@ impl SessionWriter {
         if self.database {
             save(path, bytes)
         } else {
-            write_atomic(path, bytes)
+            write_private_atomic(path, bytes)
         }
     }
 
@@ -399,6 +440,20 @@ impl SessionWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_atomic_write_makes_a_0700_folder_and_a_0600_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("tablex/settings.json");
+        write_private_atomic(&path, b"{}").unwrap();
+        write_private_atomic(&path, b"{\"a\":1}").unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"a\":1}");
+    }
     use engine_storage::app_db::FILE_NAME;
 
     /// A session text put straight into the database (a hand-edited or damaged one).

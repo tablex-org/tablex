@@ -472,6 +472,17 @@ impl UiFixture {
         }
     }
 
+    /// Adds the "Files" connection File > Open Data File creates (the `data-files` scenario), with
+    /// its views answered by `ui_fixture_files`.
+    pub fn add_files(&mut self) {
+        self.connections.push(connection(
+            crate::ui_fixture_files::ID,
+            "Files",
+            ConnectionKind::Duckdb,
+            "duckdb://:memory:",
+        ));
+    }
+
     pub fn redis(&self) -> Option<&crate::ui_fixture_redis::RedisFixture> {
         self.redis.as_ref()
     }
@@ -806,6 +817,9 @@ impl UiFixture {
     /// The structure columns of the table a tab shows (the showcase has a table of its own for each).
     pub fn catalog_columns_of(&self, schema: &str, object: &str) -> Vec<crate::catalog::CatalogColumn> {
         if self.kind == FixtureKind::Showcase {
+            if crate::ui_fixture_files::has_view(schema, object) {
+                return crate::ui_fixture_files::catalog_columns(object);
+            }
             return crate::ui_fixture_showcase::catalog_columns(schema, object);
         }
         self.catalog_columns()
@@ -1154,7 +1168,11 @@ impl UiFixture {
         }
         // The showcase's tables show their rows as they are (no filter or sort of its own).
         if self.kind == FixtureKind::Showcase {
-            let (batches, total_count) = crate::ui_fixture_showcase::table_page(schema, object, offset, limit)?;
+            let (batches, total_count) = if connection == crate::ui_fixture_files::ID {
+                crate::ui_fixture_files::table_page(object, offset, limit)?
+            } else {
+                crate::ui_fixture_showcase::table_page(schema, object, offset, limit)?
+            };
             return Ok(QueryResultBatch { batches: batches.into_iter().map(Arc::new).collect(), total_count });
         }
         let condition = fixture_parse_where(where_clause)?;
@@ -1431,6 +1449,9 @@ impl UiFixture {
     fn showcase_load(&self, request: &LoadRequest) -> Option<Result<FixtureLoad, String>> {
         use crate::ui_fixture_showcase as showcase;
         let children = |children| Some(Ok(FixtureLoad::Children(children)));
+        if let Some(loaded) = crate::ui_fixture_files::load(request) {
+            return Some(loaded.map(FixtureLoad::Children));
+        }
         match request {
             LoadRequest::Databases { connection } => {
                 let kind = self.connection_kind(connection)?;

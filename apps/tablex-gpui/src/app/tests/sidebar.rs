@@ -2004,15 +2004,14 @@ fn local_search_switch_persists_and_is_disabled_under_regex(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn connected_only_button_toggles_and_shows_the_green_dot_when_live(cx: &mut TestAppContext) {
+fn connected_only_button_toggles_and_its_dot_shows_the_filter(cx: &mut TestAppContext) {
     let (app, visual) = sidebar_test_app(cx);
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
-    assert!(visual.debug_bounds("sidebar-connected-dot").is_none(), "ring while nothing is connected");
+    assert!(visual.debug_bounds("sidebar-connected-dot").is_some(), "the dot is there with the filter off");
     connect_postgres_fixture(&app, visual);
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
-    assert!(visual.debug_bounds("sidebar-connected-dot").is_some(), "green dot while connected");
 
     let button = visual.debug_bounds("sidebar-connected-only").unwrap();
     assert_eq!((button.size.width, button.size.height), (gpui::px(24.0), gpui::px(24.0)));
@@ -2392,4 +2391,109 @@ fn local_search_switch_is_visibly_dimmed_only_in_regex_mode(cx: &mut TestAppCont
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
     assert!(visual.debug_bounds("sidebar-global-search-dimmed").is_none());
+}
+
+fn rendered_sidebar_rows(visual: &mut gpui::VisualTestContext) -> usize {
+    (0..200).filter(|index| visual.debug_bounds(Box::leak(format!("sidebar-row-{index}").into_boxed_str())).is_some()).count()
+}
+
+#[gpui::test]
+fn connected_only_click_hides_the_idle_connections_and_keeps_the_live_one_open(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    seeded_postgres_tree(&app, visual);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let connection_rows = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| {
+            this.navigator
+                .visible_rows()
+                .into_iter()
+                .filter(|row| matches!(row.id, crate::navigator::NavigatorNodeId::Connection { .. }))
+                .map(|row| row.label)
+                .collect::<Vec<_>>()
+        })
+    };
+    let all = connection_rows(&app, visual);
+    let drawn_all = rendered_sidebar_rows(visual);
+    assert!(all.len() > 1 && all.contains(&"Postgres fixture".to_string()), "{all:?}");
+
+    let button = visual.debug_bounds("sidebar-connected-only").unwrap();
+    visual.simulate_click(button.center(), Default::default());
+    visual.run_until_parked();
+    assert_eq!(connection_rows(&app, visual), ["Postgres fixture"], "only the live connection is listed");
+    let drawn = rendered_sidebar_rows(visual);
+    app.read_with(visual, |this, _| assert_eq!(this.navigator.visible_row_count(), drawn, "the list draws what the model lists"));
+    assert!(drawn < drawn_all, "{drawn_all} -> {drawn}");
+    // Its databases stay open under it.
+    assert!(drawn > 1, "the live connection keeps its tree: {drawn}");
+
+    let button = visual.debug_bounds("sidebar-connected-only").unwrap();
+    visual.simulate_click(button.center(), Default::default());
+    visual.run_until_parked();
+    assert_eq!(connection_rows(&app, visual), all);
+    assert_eq!(rendered_sidebar_rows(visual), drawn_all, "the second click lists them all again");
+}
+
+/// The fill of the toolbar button `selector` as painted: the largest quad within its bounds.
+fn painted_button_fill(visual: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Hsla {
+    let bounds = visual.debug_bounds(selector).expect("the element");
+    let scale = visual.update(|window, _| window.scale_factor());
+    let quads = visual.update(|window, _| window.painted_quads());
+    quads
+        .iter()
+        .filter(|quad| {
+            let at = quad.bounds;
+            (at.size.width.0 / scale - f32::from(bounds.size.width)).abs() < 1.0
+                && (at.size.height.0 / scale - f32::from(bounds.size.height)).abs() < 1.0
+                && (at.origin.x.0 / scale - f32::from(bounds.origin.x)).abs() < 1.0
+        })
+        .filter_map(|quad| quad.background.as_solid())
+        .last()
+        .expect("the element paints a fill")
+}
+
+#[gpui::test]
+fn connected_only_pressed_state_is_visibly_different_from_released(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    seeded_postgres_tree(&app, visual);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let released = painted_button_fill(visual, "sidebar-connected-dot");
+    let button = visual.debug_bounds("sidebar-connected-only").unwrap();
+    visual.simulate_click(button.center(), Default::default());
+    // Off the button, so the hover fill is not what is measured.
+    visual.simulate_mouse_move(gpui::point(gpui::px(900.0), gpui::px(600.0)), None, Default::default());
+    visual.run_until_parked();
+    let pressed = painted_button_fill(visual, "sidebar-connected-dot");
+    // The dot is the state: grey while every connection is listed, green (the success colour) while only live ones are.
+    assert!(released.s < 0.1, "released dot {released:?}");
+    assert_eq!(pressed, gpui::Hsla::from(theme::success()), "pressed dot {pressed:?}");
+}
+
+#[gpui::test]
+fn active_connections_only_with_no_live_connection_says_so_and_offers_every_connection(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "connection-tree", "states");
+    visual.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        window.activate_window();
+    });
+    settle(visual);
+    let connected_only = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| this.navigator.search_options().connected_only)
+    };
+    assert!(!connected_only(&app, visual));
+    assert!(visual.debug_bounds("sidebar-no-active").is_none(), "every connection is listed");
+    // The toggle, clicked as a person does. This fixture has no live connection.
+    click_debug_button(visual, "sidebar-connected-only");
+    settle(visual);
+    assert!(connected_only(&app, visual));
+    let note = visual.debug_bounds("sidebar-no-active").expect("an empty list says why");
+    let button = visual.debug_bounds("sidebar-show-all-connections").expect("and the way back");
+    let sidebar = visual.debug_bounds("sidebar-connected-only").expect("the toggle stays");
+    assert!(note.contains(&button.center()) && note.bottom() > sidebar.bottom(), "the line is under the toolbar of the sidebar: {note:?}");
+    // "Show all connections" turns the filter off and the rows are back.
+    click_debug_button(visual, "sidebar-show-all-connections");
+    settle(visual);
+    assert!(!connected_only(&app, visual));
+    assert!(visual.debug_bounds("sidebar-no-active").is_none());
 }

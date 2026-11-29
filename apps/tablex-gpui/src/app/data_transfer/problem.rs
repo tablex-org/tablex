@@ -25,18 +25,16 @@ pub(super) enum Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ConnectionGone => f.write_str("This connection no longer exists."),
-            Self::NotSql => f.write_str("Data can be transferred out of the tables of SQL connections."),
-            Self::InMemorySqlite => f.write_str(
-                "Transferring is off for an in-memory database: the transfer would read on a second connection that sees a different, empty database.",
-            ),
-            Self::NotOpen => f.write_str("The connection is not open."),
-            Self::CannotPage => f.write_str("This driver cannot page the result of a query."),
-            Self::NoTargetConnection => f.write_str("Choose a SQL connection to write to."),
-            Self::NoTargetNamespace => f.write_str("Choose the database or schema the tables go to."),
-            Self::NoFolder => f.write_str("Choose the folder the files are written to."),
-            Self::NoFileName => f.write_str("Name the file."),
-            Self::BatchNotNumber => f.write_str("The batch size must be a number"),
+            Self::ConnectionGone => f.write_str(&t!("data_transfer.this_connection_no_longer_exists")),
+            Self::NotSql => f.write_str(&t!("data_transfer.data_can_be_transferred_out_of_the")),
+            Self::InMemorySqlite => f.write_str(&t!("data_transfer.transferring_is_off_for_an_in_memory")),
+            Self::NotOpen => f.write_str(&t!("data_transfer.the_connection_is_not_open")),
+            Self::CannotPage => f.write_str(&t!("data_transfer.this_driver_cannot_page_the_result_of_a")),
+            Self::NoTargetConnection => f.write_str(&t!("data_transfer.choose_a_sql_connection_to_write_to")),
+            Self::NoTargetNamespace => f.write_str(&t!("data_transfer.choose_the_database_or_schema_the")),
+            Self::NoFolder => f.write_str(&t!("data_transfer.choose_the_folder_the_files_are_written")),
+            Self::NoFileName => f.write_str(&t!("data_transfer.name_the_file")),
+            Self::BatchNotNumber => f.write_str(&t!("data_transfer.the_batch_size_must_be_a_number")),
             Self::BatchOutOfRange { max } => write!(f, "The batch size must be between 1 and {max}"),
             Self::CreateRefused { table, reason } => write!(f, "{table}: {reason}"),
             Self::Refused(message) => f.write_str(message),

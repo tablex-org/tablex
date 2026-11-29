@@ -46,7 +46,7 @@ pub(in crate::app) enum RowOrder {
     /// is chosen by its own order, which may tie.
     OwnLimited,
     /// By offset, with no order the transfer can make: why.
-    Unordered(&'static str),
+    Unordered(std::borrow::Cow<'static, str>),
 }
 
 impl RowOrder {
@@ -366,31 +366,31 @@ pub(in crate::app) fn query_statement(kind: ConnectionKind, options: &SqlLexOpti
     let body = strip_tail(sql, options);
     let found = tokens(body, options);
     if found.unterminated || found.executable_comment {
-        return (body.to_owned(), RowOrder::Unordered("the statement has a versioned comment or an unfinished string"));
+        return (body.to_owned(), RowOrder::Unordered(t!("data_transfer.the_statement_has_a_versioned_comment")));
     }
     if !matches!(first_word(body, options).as_str(), "SELECT" | "WITH" | "VALUES") {
-        return (body.to_owned(), RowOrder::Unordered("the statement cannot be ordered from outside"));
+        return (body.to_owned(), RowOrder::Unordered(t!("data_transfer.the_statement_cannot_be_ordered_from")));
     }
     // A derived table with two columns of one name is refused by MySQL, and ambiguous elsewhere.
     let mut names: Vec<String> = columns.iter().map(|column| column.name.to_lowercase()).collect();
     names.sort_unstable();
     if names.windows(2).any(|pair| pair[0] == pair[1]) {
-        return (body.to_owned(), RowOrder::Unordered("two columns have the same name"));
+        return (body.to_owned(), RowOrder::Unordered(t!("data_transfer.two_columns_have_the_same_name")));
     }
     let Some(quoted) = columns.iter().map(|column| quote(&column.name)).collect::<Option<Vec<String>>>() else {
-        return (body.to_owned(), RowOrder::Unordered("a column name cannot be quoted"));
+        return (body.to_owned(), RowOrder::Unordered(t!("data_transfer.a_column_name_cannot_be_quoted")));
     };
     // SQLite reads a name it does not know as a string: the wrapper orders by the position of each column.
     let quoted: Vec<String> = if kind == ConnectionKind::Sqlite { (1..=columns.len()).map(|position| position.to_string()).collect() } else { quoted };
     let own = own_order_terms(body, &found.tokens);
     let limited = has_limit(body, &found.tokens);
     if own.is_none() && limited {
-        return (body.to_owned(), RowOrder::Unordered("it has a LIMIT and no ORDER BY, so which rows it returns is not defined"));
+        return (body.to_owned(), RowOrder::Unordered(t!("data_transfer.it_has_a_limit_and_no_order_by_so_which")));
     }
     // `DISTINCT ON` keeps the first row of each group by the statement's order: with none, the row kept is any of the group.
     let distinct_on = has_distinct_on(body, &found.tokens);
     if own.is_none() && distinct_on {
-        return (body.to_owned(), RowOrder::Unordered("DISTINCT ON has no ORDER BY, so the row it keeps of each group is not defined"));
+        return (body.to_owned(), RowOrder::Unordered(t!("data_transfer.distinct_on_has_no_order_by_so_the_row")));
     }
     let limited = limited || distinct_on;
     // The user's order leads, when every term of it names a column of the result.
@@ -406,7 +406,7 @@ pub(in crate::app) fn query_statement(kind: ConnectionKind, options: &SqlLexOpti
     };
     let (usable, left_out): (Vec<_>, Vec<_>) = columns.iter().enumerate().partition(|(_, column)| orderable(kind, &column.data_type));
     if usable.is_empty() && leading.is_empty() {
-        return (body.to_owned(), RowOrder::Unordered("no column can be ordered"));
+        return (body.to_owned(), RowOrder::Unordered(t!("data_transfer.no_column_can_be_ordered")));
     }
     let tie_breakers = usable.iter().map(|(index, column)| term(kind, &quoted[*index], &column.data_type));
     let list = leading.into_iter().chain(tie_breakers).collect::<Vec<_>>().join(", ");
@@ -659,7 +659,7 @@ mod tests {
         // Without an order the row kept of each group is any of them: read as written, and said so.
         let (same, order) = query_statement(Postgres, "SELECT DISTINCT ON (g) g, v FROM t", &columns, quote);
         assert_eq!(same, "SELECT DISTINCT ON (g) g, v FROM t");
-        assert!(matches!(order, RowOrder::Unordered(reason) if reason.contains("DISTINCT ON")), "{order:?}");
+        assert!(matches!(order, RowOrder::Unordered(ref reason) if reason.contains("DISTINCT ON")), "{order:?}");
         // A plain DISTINCT is a set of whole rows: nothing to say, and `ON` of a join is not `DISTINCT ON`.
         assert_eq!(query_statement(Postgres, "SELECT DISTINCT g, v FROM t", &columns, quote).1, RowOrder::Total);
         assert_eq!(query_statement(Postgres, "SELECT DISTINCT g, v FROM t JOIN u ON (t.id = u.id)", &columns, quote).1, RowOrder::Total);
@@ -756,7 +756,7 @@ mod tests {
     #[test]
     fn what_may_go_wrong_is_said_only_when_it_may() {
         assert!(RowOrder::Partial(vec!["doc".into()]).warning("t").is_some_and(|text| text.contains("\"doc\"") && text.contains("twice")));
-        assert!(RowOrder::Unordered("two columns have the same name").warning("q").is_some());
+        assert!(RowOrder::Unordered("two columns have the same name".into()).warning("q").is_some());
         assert!(RowOrder::OwnUnmapped.warning("q").is_some() && RowOrder::OwnLimited.warning("q").is_some());
         for order in [RowOrder::Key, RowOrder::UniqueKey, RowOrder::Total, RowOrder::Own] {
             assert!(order.warning("t").is_none(), "{order:?}");

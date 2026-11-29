@@ -258,3 +258,42 @@ fn a_saved_language_applies_at_startup(cx: &mut TestAppContext) {
     i18n::set(Locale::En);
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn the_status_bar_the_tree_and_its_row_counts_and_the_route_have_vietnamese_texts() {
+    use crate::ssh_tunnel::SshSettings;
+    let mut tunnel: SshSettings = bastion_settings(SshAuthMethod::Agent);
+    tunnel.port = "22".into();
+    let route = |tunnel: &SshSettings| tunnel_ui::route_label(tunnel, "deploy@bastion.example.com:22", None, false);
+    assert_eq!(t!("titlebar.status_ready"), "Ready");
+    assert_eq!(super::table_stats::format_rows(895_000), "895K rows");
+    assert_eq!(super::table_stats::format_rows(1), "1 row");
+    assert_eq!(route(&tunnel), "via SSH deploy@bastion.example.com");
+    i18n::set(Locale::Vi);
+    assert_eq!(t!("titlebar.status_ready"), "Sẵn sàng");
+    assert_eq!(t!("titlebar.driver_manager"), "Quản lý driver");
+    assert_eq!(t!("sidebar.group_tables"), "Bảng");
+    assert_eq!(super::table_stats::format_rows(895_000), "895K dòng");
+    assert_eq!(super::table_stats::format_rows(24_000), "24K dòng");
+    assert_eq!(super::table_stats::format_rows(1), "1 dòng");
+    assert_eq!(route(&tunnel), "qua SSH deploy@bastion.example.com");
+    i18n::set(Locale::En);
+}
+
+#[gpui::test]
+fn the_placeholders_of_inputs_made_before_a_language_change_follow_it(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = settings_app(cx);
+    // The sidebar's search box was made on the first draw, in English.
+    let placeholder = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, cx| {
+            this.search_field.as_ref().map(|input| input.read(cx).presentation().placeholder().to_string())
+        })
+    };
+    assert_eq!(placeholder(&app, visual).as_deref(), Some("Search..."));
+    i18n::set(Locale::Vi);
+    app.update_in(visual, |this, window, cx| this.settings_language_changed(window, cx));
+    let now = placeholder(&app, visual);
+    i18n::set(Locale::En);
+    assert_eq!(now.as_deref(), Some("Tìm kiếm..."));
+}

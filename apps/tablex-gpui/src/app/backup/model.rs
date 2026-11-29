@@ -16,10 +16,10 @@ pub(in crate::app) enum Mode {
 }
 
 impl Mode {
-    pub(super) fn title(self) -> &'static str {
+    pub(super) fn title(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Backup => "Backup",
-            Self::Restore => "Restore",
+            Self::Backup => t!("backup.backup"),
+            Self::Restore => t!("backup.restore"),
         }
     }
 }
@@ -49,11 +49,11 @@ impl Scope {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Whole => "The whole database",
-            Self::Schemas => "Selected schemas",
-            Self::Tables => "Selected tables",
+            Self::Whole => t!("backup.the_whole_database"),
+            Self::Schemas => t!("backup.selected_schemas"),
+            Self::Tables => t!("backup.selected_tables"),
         }
     }
 }
@@ -100,24 +100,24 @@ impl Flag {
         Self::RestoreSingleTransaction,
     ];
 
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::NoOwner => "Do not set owners (--no-owner)",
-            Self::NoPrivileges => "Do not dump privileges (--no-privileges)",
-            Self::Clean => "Drop objects first (--clean --if-exists)",
-            Self::Create => "Include CREATE DATABASE (--create)",
-            Self::SingleTransaction => "One consistent transaction (--single-transaction)",
-            Self::Routines => "Stored procedures and functions (--routines)",
-            Self::Triggers => "Triggers (--triggers)",
-            Self::Events => "Events (--events)",
-            Self::NoData => "Structure only, no rows (--no-data)",
-            Self::AddDropTable => "DROP TABLE before each CREATE (--add-drop-table)",
-            Self::ExtendedInsert => "Several rows per INSERT (--extended-insert)",
-            Self::CreateDatabase => "Include CREATE DATABASE and USE (--databases)",
-            Self::AddDropDatabase => "DROP DATABASE first (--add-drop-database)",
-            Self::RestoreClean => "Drop objects before restoring them (--clean --if-exists)",
-            Self::RestoreNoOwner => "Do not set owners (--no-owner)",
-            Self::RestoreSingleTransaction => "All or nothing: one transaction (--single-transaction)",
+            Self::NoOwner => t!("backup.do_not_set_owners_no_owner"),
+            Self::NoPrivileges => t!("backup.do_not_dump_privileges_no_privileges"),
+            Self::Clean => t!("backup.drop_objects_first_clean_if_exists"),
+            Self::Create => t!("backup.include_create_database_create"),
+            Self::SingleTransaction => t!("backup.one_consistent_transaction_single"),
+            Self::Routines => t!("backup.stored_procedures_and_functions"),
+            Self::Triggers => t!("backup.triggers_triggers"),
+            Self::Events => t!("backup.events_events"),
+            Self::NoData => t!("backup.structure_only_no_rows_no_data"),
+            Self::AddDropTable => "DROP TABLE before each CREATE (--add-drop-table)".into(),
+            Self::ExtendedInsert => t!("backup.several_rows_per_insert_extended"),
+            Self::CreateDatabase => t!("backup.include_create_database_and_use"),
+            Self::AddDropDatabase => "DROP DATABASE first (--add-drop-database)".into(),
+            Self::RestoreClean => t!("backup.drop_objects_before_restoring_them"),
+            Self::RestoreNoOwner => t!("backup.do_not_set_owners_no_owner"),
+            Self::RestoreSingleTransaction => t!("backup.all_or_nothing_one_transaction_single"),
         }
     }
 

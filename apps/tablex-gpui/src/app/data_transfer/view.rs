@@ -215,7 +215,7 @@ fn select_of(labels: Vec<SharedString>, selected: usize, window: &mut Window, cx
     cx.new(|cx| SelectState::new(labels, Some(IndexPath::default().row(selected)), window, cx))
 }
 
-fn input(placeholder: &'static str, value: &str, window: &mut Window, cx: &mut Context<TransferView>) -> gpui::Entity<InputState> {
+fn input(placeholder: impl Into<SharedString>, value: &str, window: &mut Window, cx: &mut Context<TransferView>) -> gpui::Entity<InputState> {
     let value = value.to_owned();
     cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value))
 }
@@ -258,7 +258,7 @@ impl TransferView {
         let connection_select = select_of(connection_labels, current, window, cx);
         let namespace_select = select_of(vec![init.source.label()], 0, window, cx);
         let format_select = select_of(FileFormat::ALL.iter().map(|format| format.label().into()).collect(), 0, window, cx);
-        let sql_dialect_select = select_of(std::iter::once("This connection's".into()).chain(SQL_DIALECTS.iter().map(|(label, _)| (*label).into())).collect(), 0, window, cx);
+        let sql_dialect_select = select_of(std::iter::once(t!("data_transfer.this_connection_s").into()).chain(SQL_DIALECTS.iter().map(|(label, _)| (*label).into())).collect(), 0, window, cx);
         let transaction_select = select_of(labels(TRANSACTIONS), 0, window, cx);
         let on_error_select = select_of(labels(ON_ERRORS), 0, window, cx);
         let query = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 14).placeholder("SELECT \u{2026}").default_value(query_text));
@@ -275,7 +275,7 @@ impl TransferView {
             tables: Vec::new(),
             listing: Loaded::Pending,
             shown: Vec::new(),
-            filter: input("Filter tables", "", window, cx),
+            filter: input(t!("data_transfer.filter_tables"), "", window, cx),
             tables_scroll: gpui::UniformListScrollHandle::new(),
             query,
             preselect: init.tables,
@@ -290,8 +290,8 @@ impl TransferView {
             namespace_select,
             format: FileFormat::Csv,
             format_select,
-            folder: input("Folder", &folder, window, cx),
-            file_name: input("File name", "", window, cx),
+            folder: input(t!("data_transfer.folder"), &folder, window, cx),
+            file_name: input(t!("data_transfer.file_name"), "", window, cx),
             overwrite: false,
             sql_dialect_select,
             jobs: Vec::new(),
@@ -504,14 +504,14 @@ impl TransferView {
     }
 
     pub(super) fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Choose folder".into()) });
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t!("data_transfer.choose_folder").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let folder = match prompt.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Ok(None)) => None,
                 _ => {
                     let _ = this.update(cx, |this, cx| {
-                        this.message = Some("Could not open the folder picker.".to_owned());
+                        this.message = Some(t!("data_transfer.could_not_open_the_folder_picker").into_owned());
                         cx.notify();
                     });
                     None
@@ -568,9 +568,9 @@ impl TransferView {
     /// Why `job` may not go where it goes.
     pub(super) fn onto_itself_message(&self, job: &Job) -> String {
         if job.source_table.is_empty() {
-            format!("The query reads from \"{}\", the table it would write to: give the target another name.", job.target_name)
+            t!("data_transfer.the_query_reads_from_the_table_it", p1 = job.target_name).into_owned()
         } else {
-            format!("\"{}\" would be copied onto itself: give the target another name or namespace.", job.label)
+            t!("data_transfer.would_be_copied_onto_itself_give_the", p1 = job.label).into_owned()
         }
     }
 
@@ -683,18 +683,18 @@ impl TransferView {
     fn mapping_problem(&self) -> String {
         let duplicates = model::duplicate_targets(&self.jobs);
         if let Some(name) = duplicates.first() {
-            return format!("Two tables go to \"{name}\": give one another name, or leave it out.");
+            return t!("data_transfer.two_tables_go_to_give_one_another", name = name).into_owned();
         }
         if let Some(job) = self.jobs.iter().find(|job| self.onto_itself(job)) {
             return self.onto_itself_message(job);
         }
         if let Some(job) = self.jobs.iter().find(|job| matches!(job.columns, Loaded::Failed(_))) {
-            return format!("\"{}\" cannot be read.", job.label);
+            return t!("data_transfer.cannot_be_read", p1 = job.label).into_owned();
         }
         if !self.jobs.iter().any(Job::active) {
-            return "Every table is left out: there is nothing to transfer.".to_owned();
+            return t!("data_transfer.every_table_is_left_out_there_is").into_owned();
         }
-        "The columns of the tables are still being read.".to_owned()
+        t!("data_transfer.the_columns_of_the_tables_are_still").into_owned()
     }
 
     // ---- the jobs ---------------------------------------------------------------------------------------
@@ -705,7 +705,7 @@ impl TransferView {
         self.jobs = match self.mode {
             SourceMode::Query => {
                 let sql = self.query_text(cx);
-                let mut job = Job::new("Query", String::new(), Query::new(database, sql));
+                let mut job = Job::new(t!("data_transfer.query"), String::new(), Query::new(database, sql));
                 job.target_name = "query_result".to_owned();
                 vec![job]
             }
@@ -793,7 +793,7 @@ impl TransferView {
                         }
                         None => {
                             job.query.sql = select.clone();
-                            job.query.order = RowOrder::Unordered("no column can be ordered");
+                            job.query.order = RowOrder::Unordered(t!("data_transfer.no_column_can_be_ordered"));
                         }
                     }
                     job.query.keyset = super::reader::Keyset::for_table(&select, &key_pairs, unique, target, kind);
@@ -804,7 +804,7 @@ impl TransferView {
                 }
                 job.columns = Loaded::Ready(columns);
             }
-            Described::Missing => job.columns = Loaded::Failed("The table does not exist (any more).".to_owned()),
+            Described::Missing => job.columns = Loaded::Failed(t!("data_transfer.the_table_does_not_exist_any_more").into_owned()),
             Described::Failed(message) => job.columns = Loaded::Failed(message),
         }
         self.widgets.remove(&index);
@@ -913,11 +913,11 @@ impl TransferView {
             return;
         }
         let Some(job) = self.jobs.get(index) else { return };
-        let name = input("Table name", &job.target_name, window, cx);
+        let name = input(t!("data_transfer.table_name"), &job.target_name, window, cx);
         let action = select_of(Action::ALL.iter().map(|action| action.label().into()).collect(), Action::ALL.iter().position(|action| *action == job.action).unwrap_or(0), window, cx);
         let map_items: Vec<SharedString> = match job.target.ready() {
-            Some(target) => std::iter::once("(skip)".into()).chain(target.columns.iter().map(|column| column.name.clone().into())).collect(),
-            None => vec!["(skip)".into()],
+            Some(target) => std::iter::once(t!("data_transfer.skip").into()).chain(target.columns.iter().map(|column| column.name.clone().into())).collect(),
+            None => vec![t!("data_transfer.skip").into()],
         };
         let columns = job.column_count();
         let mut subscriptions = Vec::new();
@@ -1165,8 +1165,8 @@ impl TransferView {
             return None;
         }
         Some(match self.target_conn_kind {
-            ConnectionKind::Clickhouse => "This database has no transactions: every batch is loaded on its own and stays when the transfer stops.".to_owned(),
-            _ => "A table of this transfer uses a storage engine without transactions (or one that is not known yet): every batch is loaded on its own and stays when the transfer stops.".to_owned(),
+            ConnectionKind::Clickhouse => t!("data_transfer.this_database_has_no_transactions_every").into_owned(),
+            _ => t!("data_transfer.a_table_of_this_transfer_uses_a_storage").into_owned(),
         })
     }
 
@@ -1214,7 +1214,7 @@ impl TransferView {
                 for job in self.jobs.iter().filter(|job| job.active()) {
                     let columns = job.mapped_columns();
                     if columns.is_empty() {
-                        self.message = Some(format!("Map at least one column of \"{}\" to a column of its table.", job.label));
+                        self.message = Some(t!("data_transfer.map_at_least_one_column_of_to_a", p1 = job.label).into_owned());
                         return cx.notify();
                     }
                     plans.push(super::job::JobPlan {
@@ -1224,7 +1224,7 @@ impl TransferView {
                         sink: JobSink::Table { table: super::super::data_import::TargetTable { database: self.target.database.clone(), schema: self.target.schema.clone(), object: job.target_name.clone() }, columns },
                     });
                 }
-                summary = format!("{} will be written to {}", plural(plans.len(), "table"), self.target.label());
+                summary = t!("data_transfer.will_be_written_to", p1 = plural(plans.len(), "table"), p2 = self.target.label()).into_owned();
             }
             TargetKind::File => {
                 let folder = PathBuf::from(self.folder.read(cx).value().trim());
@@ -1542,6 +1542,9 @@ pub(super) use super::super::data_import::view::{grouped, human_bytes};
 
 /// `1 table`, `3 tables`.
 pub(super) fn plural(count: usize, noun: &str) -> String {
+    if crate::i18n::current() == crate::i18n::Locale::Vi {
+        return format!("{count} {}", if noun == "table" { "bảng" } else { noun });
+    }
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 

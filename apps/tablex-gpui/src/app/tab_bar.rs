@@ -122,7 +122,7 @@ pub(super) struct OpenTabsPicker {
     pub(super) open: bool,
     /// The pane whose tabs the picker lists (`None` = the focused pane).
     pub(super) pane: Option<PaneId>,
-    input: Option<gpui::Entity<InputState>>,
+    pub(super) input: Option<gpui::Entity<InputState>>,
     pub(super) query: String,
     /// Keyboard highlight within the filtered list.
     pub(super) selected: usize,
@@ -184,6 +184,36 @@ pub(super) struct StripUi {
     last_active: Option<u64>,
     last_group_by: TabGroupBy,
     last_rows: bool,
+    /// After revealing the active tab (its child index in the tabs row): the frames still to look at the left edge,
+    /// where the reveal can leave the tab before it cut in two.
+    snap: Option<(usize, u8)>,
+    /// Blank room after the strip's tail, when hiding a cut tab asks to scroll further than the tabs go (the active
+    /// tab is the last): as wide as that, and gone once the tabs themselves no longer overflow.
+    trail: f32,
+}
+
+/// Width of the fade over the right end of an overflowing tabs row.
+const STRIP_FADE_WIDTH: f32 = 28.0;
+
+/// Frames after a reveal in which the strip's left edge is looked at (the reveal itself happens while a frame is laid
+/// out, so it only shows from the next one).
+const SNAP_FRAMES: u8 = 4;
+
+/// Where to scroll a strip so that no tab is cut on its left edge, if one is: a tab cut there shows only its end (the
+/// tail of the title and the close button), which reads as a stray piece. The next tab then starts at the edge, which
+/// is possible when the active tab (child `active`) stays in view. The offset may be further than the strip scrolls
+/// (see `StripUi::trail`). A tab cut on the right edge shows its start and is left as it is.
+fn clean_left_edge(scroll: &ScrollHandle, active: usize) -> Option<gpui::Pixels> {
+    let view = scroll.bounds();
+    let offset = scroll.offset().x;
+    let first = (0..scroll.children_count())
+        .find(|&ix| scroll.bounds_for_item(ix).is_some_and(|item| item.right() + offset > view.left() + px(1.0)))?;
+    let item = scroll.bounds_for_item(first)?;
+    if item.left() + offset >= view.left() - px(1.0) || first >= active {
+        return None;
+    }
+    let next = scroll.bounds_for_item(first + 1)?;
+    Some(view.left() - next.left())
 }
 
 impl TabBarUi {
@@ -262,6 +292,8 @@ pub(super) fn tab_label_parts(tab: &Tab, compact: bool) -> (std::borrow::Cow<'_,
         TabKind::DriverManager => t!("titlebar.driver_manager"),
         TabKind::ErrorLog => t!("menu.error_log"),
         TabKind::History => t!("history.title"),
+        // A new query tab is called "Query" whatever the language it was opened in.
+        TabKind::Query if tab.title == "Query" => t!("tab_bar.query"),
         _ => Cow::Borrowed(tab.title.as_str()),
     };
     // A Redis key tab is already named `key@dbN`.
@@ -405,7 +437,8 @@ impl AppRoot {
             TabKind::Restore => TabIcon::Plain("icons/upload.svg"),
             TabKind::Accounts => TabIcon::Plain("icons/key-round.svg"),
             TabKind::ProcessList => TabIcon::Plain("icons/list-checks.svg"),
-            TabKind::Compare => TabIcon::Plain("icons/git-compare.svg"),
+            TabKind::Compare | TabKind::SchemaCompare => TabIcon::Plain("icons/git-compare.svg"),
+            TabKind::FindData => TabIcon::Plain("icons/search.svg"),
             TabKind::Results => TabIcon::Plain("icons/rows-3.svg"),
             TabKind::ErrorLog => TabIcon::Plain("icons/triangle-alert.svg"),
             TabKind::History => TabIcon::Plain("icons/list-ordered.svg"),
@@ -466,7 +499,7 @@ fn tab_width(tab: &Tab, compact: bool) -> f32 {
         TabKind::Settings => 140.0,
         TabKind::Diagram => 200.0,
         TabKind::Source => 220.0,
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::Results | TabKind::ErrorLog | TabKind::History => 220.0,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Results | TabKind::ErrorLog | TabKind::History => 220.0,
     };
     if compact {
         (full - 40.0f32).max(120.0)
@@ -702,13 +735,15 @@ impl AppRoot {
         let (name, database) = self.group_label_parts(key);
         match database {
             Some(database) => format!("{name} · {database}"),
-            None => name.to_string(),
+            None => name.into_owned(),
         }
     }
 
     /// The connection name and, when the group is per database, the database.
-    fn group_label_parts<'a>(&'a self, key: &'a TabGroupKey) -> (&'a str, Option<&'a str>) {
-        let name = self.connection_name(&key.connection_id).unwrap_or("Connection");
+    fn group_label_parts<'a>(&'a self, key: &'a TabGroupKey) -> (std::borrow::Cow<'a, str>, Option<&'a str>) {
+        let name = self
+            .connection_name(&key.connection_id)
+            .map_or_else(|| t!("tab_bar.connection_fallback"), std::borrow::Cow::Borrowed);
         (name, (!key.database.is_empty()).then_some(key.database.as_str()))
     }
 
@@ -858,7 +893,7 @@ impl AppRoot {
             let ids = ids.clone();
             self.guard_transactions(
                 ids.clone(),
-                "Closing the tabs ends their sessions.",
+                t!("tab_bar.closing_ends_sessions"),
                 window,
                 cx,
                 move |this, window, cx| this.close_tabs_confirmed(ids, anchor, window, cx),
@@ -885,18 +920,18 @@ impl AppRoot {
         let mut body = if dirty_titles.is_empty() {
             String::new()
         } else if structure {
-            format!("These tabs have changes that have not been committed or applied: {}.", dirty_titles.join(", "))
+            t!("tab_bar.dirty_structure", tabs = dirty_titles.join(", ")).into_owned()
         } else {
-            format!("These tabs have staged changes that have not been committed: {}.", dirty_titles.join(", "))
+            t!("tab_bar.dirty_staged", tabs = dirty_titles.join(", ")).into_owned()
         };
         if !unsaved_files.is_empty() {
             if !body.is_empty() {
                 body.push(' ');
             }
-            body.push_str(&format!("These files have changes that have not been saved: {}.", unsaved_files.join(", ")));
+            body.push_str(&t!("tab_bar.unsaved_files", files = unsaved_files.join(", ")));
         }
         self.open_discard_dialog(
-            "Discard pending changes?".to_owned(),
+            t!("tab_bar.discard_title").into_owned(),
             body,
             move |this, _, cx| this.close_tabs_now(&ids, anchor, cx),
             window,
@@ -1059,7 +1094,7 @@ impl AppRoot {
                 if let Some(tab) = self.workspace.tab(tab_id) {
                     let label = tab_label(tab, self.shell.tab_bar.compact_titles);
                     cx.write_to_clipboard(ClipboardItem::new_string(label));
-                    window.push_notification("Copied", cx);
+                    window.push_notification(t!("tab_bar.copied"), cx);
                 }
             }
             TabCommand::Locate => {
@@ -1240,6 +1275,31 @@ impl AppRoot {
             ui.last_rows = rows;
             (ui.scroll.clone(), ui.chips_scroll.clone(), reveal)
         };
+        // The reveal of an earlier frame has happened: no tab is left cut on the left edge.
+        let overflow = scroll.max_offset().x.abs();
+        let ui = self.shell.tab_bar.strip(pane);
+        if ui.trail > 0.0 && f32::from(overflow) <= ui.trail + 1.0 {
+            ui.trail = 0.0;
+        }
+        if let Some((active, frames)) = ui.snap {
+            ui.snap = None;
+            let mut again = frames > 1;
+            if let Some(target) = clean_left_edge(&scroll, active) {
+                let missing = f32::from((-target - overflow).max(px(0.0)));
+                if missing > 0.5 {
+                    // Not that much to scroll: blank room after the tail makes it, from the next frame.
+                    ui.trail = (ui.trail + missing).min(TAB_MAX_WIDTH + 20.0);
+                    again = true;
+                } else {
+                    scroll.set_offset(gpui::point(target, scroll.offset().y));
+                    again = false;
+                }
+            }
+            if again {
+                ui.snap = Some((active, if frames > 1 { frames - 1 } else { 1 }));
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        }
         let compact = self.shell.tab_bar.compact_titles;
 
         if rows {
@@ -1257,6 +1317,9 @@ impl AppRoot {
                     // The lone chip and its separator sit after the global tabs.
                     let shift = if lone_chip && index >= view.always { 2 } else { 0 };
                     scroll.scroll_to_item(index + shift);
+                    let strip = self.shell.tab_bar.strip(pane);
+                    (strip.snap, strip.trail) = (Some((index + shift, SNAP_FRAMES)), 0.0);
+                    window.on_next_frame(|window, _| window.refresh());
                 }
             }
             let chip_at = |index: usize, chip: &RowChip<'_>, cx: &mut Context<Self>| {
@@ -1351,6 +1414,9 @@ impl AppRoot {
                 .position(|item| matches!(item, TabBarItem::Tab(id) if Some(*id) == active_id))
             {
                 scroll.scroll_to_item(index);
+                let strip = self.shell.tab_bar.strip(pane);
+                (strip.snap, strip.trail) = (Some((index, SNAP_FRAMES)), 0.0);
+                window.on_next_frame(|window, _| window.refresh());
             }
         }
         let layout_len = self.workspace.pane_layout(pane).len();
@@ -1430,6 +1496,7 @@ impl AppRoot {
             is_tab_row,
             focus_line,
         } = row;
+        let trail = self.shell.tab_bar.strip(pane).trail;
         let tail_root = cx.entity().downgrade();
         let tail_selector = pane_selector(names.tail, ordinal);
         let tail = div()
@@ -1460,6 +1527,9 @@ impl AppRoot {
             // bar menu lives on the empty tail only (never around the tabs).
             .context_menu(move |menu, window, cx| bar_menu(tail_root.clone(), pane, menu, window, cx));
 
+        let more_to_the_right = is_tab_row
+            && scroll.max_offset().x.abs() > px(1.0)
+            && -scroll.offset().x < scroll.max_offset().x.abs() - px(1.0);
         let strip_selector = pane_selector(names.strip, ordinal);
         let strip = div()
             .id((names.strip, pane.get()))
@@ -1472,7 +1542,8 @@ impl AppRoot {
             .overflow_x_scroll()
             .track_scroll(&scroll)
             .children(items)
-            .child(tail);
+            .child(tail)
+            .when(is_tab_row && trail > 0.0, |strip| strip.child(div().w(px(trail)).h_full().flex_shrink_0()));
 
         let open_tabs = if is_tab_row {
             let overflowing = scroll.max_offset().x.abs() > px(1.0);
@@ -1518,7 +1589,33 @@ impl AppRoot {
                     .h(px(1.0))
                     .bg(theme::border()),
             )
-            .child(strip)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .child(strip)
+                    // A tab cut at the strip's right edge fades out instead of ending hard against the buttons, so it
+                    // reads as "more tabs this way" and not as a squeezed tab.
+                    .when(more_to_the_right, |wrap| {
+                        wrap.child(
+                            div()
+                                .debug_selector(|| pane_selector("tab-strip-fade", ordinal).to_string())
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right_0()
+                                .w(px(STRIP_FADE_WIDTH))
+                                .bg(gpui::linear_gradient(
+                                    90.0,
+                                    gpui::linear_color_stop(gpui::Rgba { a: 0.0, ..theme::chrome() }, 0.0),
+                                    gpui::linear_color_stop(theme::chrome(), 1.0),
+                                )),
+                        )
+                    }),
+            )
             .children(rows_toggle)
             .children(open_tabs)
             // The focused pane's strip carries a thin accent line (only
@@ -1557,7 +1654,7 @@ impl AppRoot {
                     .compact()
                     .ghost()
                     .selected(self.workspace.tab_rows_of(pane))
-                    .tooltip("Group tabs in two rows")
+                    .tooltip(t!("tab_bar.two_rows"))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_pane_tab_rows(pane, cx))),
             )
             .into_any_element()
@@ -1591,9 +1688,9 @@ impl AppRoot {
             self.connection_status_color(&key.connection_id)
         });
         let color = key.map_or_else(theme::text_muted, |key| self.group_color(key));
-        let label = key.map_or_else(|| "Other".to_string(), |key| self.group_label(key));
-        let (name, database) = key.map_or(("Other", None), |key| self.group_label_parts(key));
-        let (name, database) = (name.to_string(), database.map(str::to_string));
+        let label = key.map_or_else(|| t!("tab_bar.other_group").into_owned(), |key| self.group_label(key));
+        let (name, database) = key.map_or_else(|| (t!("tab_bar.other_group"), None), |key| self.group_label_parts(key));
+        let (name, database) = (name.into_owned(), database.map(str::to_string));
         let type_badge = key
             .and_then(|key| self.connection_type_of(&key.connection_id))
             .map(|ty| {
@@ -1927,7 +2024,7 @@ impl AppRoot {
             })
             .when(!pinned, |tab| {
                 tab.child(
-                    ui::icon_button(("tab-close", tab_id), IconName::Close, "Close tab")
+                    ui::icon_button(("tab-close", tab_id), IconName::Close, t!("tab_bar.close_tab"))
                         .debug_selector(move || format!("tab-close-{tab_id}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.confirm_close_tab(tab_id, window, cx);
@@ -2114,7 +2211,7 @@ impl AppRoot {
         if let Some(input) = self.shell.tab_bar.picker.input.clone() {
             return input;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search open tabs..."));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("tab_bar.search_tabs")));
         let input_for_events = input.clone();
         cx.subscribe(
             &input,
@@ -2189,7 +2286,7 @@ impl AppRoot {
             .icon(Icon::new(IconName::ChevronDown).size(px(16.0)))
             .compact()
             .ghost()
-            .tooltip("Open tabs");
+            .tooltip(t!("tab_bar.open_tabs"));
         let root = cx.entity().downgrade();
         let mut popover = Popover::new(("open-tabs-popover", pane.get()))
             .anchor(Anchor::TopRight)
@@ -2244,7 +2341,7 @@ impl AppRoot {
                 .text_color(theme::text_muted())
                 .flex()
                 .justify_center()
-                .child("No matching tabs")
+                .child(t!("tab_bar.no_matching"))
                 .into_any_element()
         } else {
             let height = (filtered.len() as f32 * PICKER_ROW_HEIGHT).min(max_height);
@@ -2325,7 +2422,7 @@ impl AppRoot {
             })
             .child(div().w(px(20.0)).flex_shrink_0().when(!pinned, |slot| {
                 slot.child(
-                    ui::icon_button(("open-tab-close", tab_id), IconName::Close, "Close tab")
+                    ui::icon_button(("open-tab-close", tab_id), IconName::Close, t!("tab_bar.close_tab"))
                         .debug_selector(move || format!("open-tab-close-{tab_id}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.confirm_close_tab(tab_id, window, cx);

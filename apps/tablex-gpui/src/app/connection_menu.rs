@@ -387,6 +387,24 @@ pub fn copy_info(
     connections::runtime_uri(&complete, &password)
 }
 
+/// How long a copied URL with its password stays on the clipboard.
+const SECRET_CLIPBOARD_LIFETIME: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Empties the clipboard after [`SECRET_CLIPBOARD_LIFETIME`] when it still holds `secret`: what was
+/// copied since stays. (GPUI's clipboard writes plain text only, so the macOS "concealed" and
+/// "transient" pasteboard types that keep clipboard managers from recording it cannot be set.)
+fn clear_clipboard_later(secret: String, cx: &mut gpui::App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SECRET_CLIPBOARD_LIFETIME).await;
+        let _ = cx.update(|cx| {
+            if cx.read_from_clipboard().and_then(|item| item.text()).as_deref() == Some(secret.as_str()) {
+                cx.write_to_clipboard(gpui::ClipboardItem { entries: Vec::new() });
+            }
+        });
+    })
+    .detach();
+}
+
 pub fn copy_saved_connection_info(
     conn: &SavedConnection,
     item: CopyInfo,
@@ -791,7 +809,12 @@ impl super::AppRoot {
             .ok_or_else(|| "Saved connection not found".to_string())
             .and_then(|saved| copy_saved_connection_info(saved, item));
         match result {
-            Ok(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+            Ok(text) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                if item == CopyInfo::ConnectionUrlWithPassword {
+                    clear_clipboard_later(text, cx);
+                }
+            }
             Err(error) => {
                 self.sidebar.notice = Some(format!("Could not copy connection info: {error}"));
                 self.report_error(Area::Connect, Some(connection_id), format!("Could not copy connection info: {error}"));
@@ -1048,6 +1071,30 @@ mod tests {
         })
         .unwrap();
         assert_eq!(value, "mongodb://user@a:27017,b:27018/db?authSource=admin");
+    }
+
+    #[gpui::test]
+    fn a_copied_url_with_its_password_leaves_the_clipboard_after_a_minute(cx: &mut gpui::TestAppContext) {
+        let read = |cx: &mut gpui::TestAppContext| cx.read_from_clipboard().and_then(|item| item.text());
+        cx.update(|cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("postgresql://u:pw@h/d".into()));
+            clear_clipboard_later("postgresql://u:pw@h/d".into(), cx);
+        });
+        cx.executor().advance_clock(std::time::Duration::from_secs(30));
+        cx.run_until_parked();
+        assert_eq!(read(cx).as_deref(), Some("postgresql://u:pw@h/d"), "still there before the minute");
+        cx.executor().advance_clock(std::time::Duration::from_secs(31));
+        cx.run_until_parked();
+        assert_eq!(read(cx), None, "an empty clipboard");
+        // Something copied meanwhile is not touched.
+        cx.update(|cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("postgresql://u:pw@h/d".into()));
+            clear_clipboard_later("postgresql://u:pw@h/d".into(), cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
+        });
+        cx.executor().advance_clock(std::time::Duration::from_secs(61));
+        cx.run_until_parked();
+        assert_eq!(read(cx).as_deref(), Some("other"));
     }
 
     #[test]

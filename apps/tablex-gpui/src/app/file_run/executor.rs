@@ -61,7 +61,7 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Session(message) => f.write_str(message),
-            Self::DriverTooOld => f.write_str("This connection's driver cannot run a statement exactly as written (it has no query.run_to_end): update it in the Driver Manager."),
+            Self::DriverTooOld => f.write_str(&t!("file_run.this_connection_s_driver_cannot_run_a")),
             Self::Schema { schema, failure } => write!(f, "Could not select the schema {schema}: {failure}"),
         }
     }
@@ -174,20 +174,20 @@ impl DriverExecutor {
         let refuse = |message: &str| CommandResult::Failed(Failure::Rejected(message.to_owned()));
         let arguments: Vec<&str> = arguments.iter().copied().filter(|argument| !argument.starts_with("-reuse-previous")).collect();
         let name = match arguments.as_slice() {
-            [] => return CommandResult::Skipped("\\connect without a database name is left out".to_owned()),
+            [] => return CommandResult::Skipped(t!("file_run.connect_without_a_database_name_is").into_owned()),
             [name] => unquote(name),
-            _ => return refuse("\\connect with a user, host or port is not supported: the file runs on the connection it was started on"),
+            _ => return refuse(tstatic!("file_run.connect_with_a_user_host_or_port_is")),
         };
         if name == "-" || self.database.as_deref() == Some(name.as_str()) {
-            return CommandResult::Done(format!("stays on {}", self.database.as_deref().unwrap_or("the current database")));
+            return CommandResult::Done(t!("file_run.stays_on", p1 = self.database.as_deref().unwrap_or(tstatic!("file_run.the_current_database"))).into_owned());
         }
         let previous = self.database.replace(name.clone());
         match self.send("SELECT 1", true) {
-            Ok(_) => CommandResult::Done(format!("switched to {name}")),
+            Ok(_) => CommandResult::Done(t!("file_run.switched_to", name = name).into_owned()),
             Err(failure) => {
                 self.database = previous;
                 CommandResult::Failed(match failure {
-                    Failure::Rejected(message) => Failure::Rejected(format!("could not connect to {name}: {message}")),
+                    Failure::Rejected(message) => Failure::Rejected(t!("file_run.could_not_connect_to", name = name, message = message).into_owned()),
                     other => other,
                 })
             }
@@ -248,12 +248,12 @@ impl Executor for DriverExecutor {
         let command = words.next().unwrap_or_default();
         if matches!(command, "\\c" | "\\connect") {
             if in_transaction {
-                return CommandResult::Failed(Failure::Rejected("\\connect inside a transaction: the database cannot change under it (run the file in autocommit mode)".to_owned()));
+                return CommandResult::Failed(Failure::Rejected(t!("file_run.connect_inside_a_transaction_the").into_owned()));
             }
             let arguments: Vec<&str> = words.collect();
             return self.connect(&arguments);
         }
-        CommandResult::Skipped(format!("{command} is a command of the psql client, not SQL: it is left out"))
+        CommandResult::Skipped(t!("file_run.is_a_command_of_the_psql_client_not", command = command).into_owned())
     }
 
     fn commit(&mut self) -> Result<(), Failure> {

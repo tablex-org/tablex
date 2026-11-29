@@ -371,7 +371,7 @@ impl AppRoot {
         // A tab with a transaction open cannot just be moved: its session belongs to the old
         // connection. Ask first, then drop the session and the tab's transaction state.
         let target = connection.to_owned();
-        if self.guard_tabs_deferred(vec![tab_id], "Moving the tab to another connection ends its session.", cx, move |this, _, cx| {
+        if self.guard_tabs_deferred(vec![tab_id], t!("editor.consequence_move_tab"), cx, move |this, _, cx| {
             this.retarget_script_connection(tab_id, &target, cx)
         }) {
             return;
@@ -512,7 +512,7 @@ impl AppRoot {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Open MongoDB script".into()),
+            prompt: Some(t!("app_text.open_mongodb_script").into()),
         });
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
@@ -543,11 +543,11 @@ impl AppRoot {
                         let mut data = Vec::new();
                         std::fs::File::open(&read_path)
                             .and_then(|file| file.take(2_000_001).read_to_end(&mut data))
-                            .map_err(|error| format!("Could not read {}: {error}", read_path.display()))?;
+                            .map_err(|error| t!("app_text.could_not_read", p1 = read_path.display(), error = error).into_owned())?;
                         if data.len() > 2_000_000 {
-                            return Err("The file is larger than 2 MB.".into());
+                            return Err(t!("app_text.the_file_is_larger_than_2_mb").into());
                         }
-                        String::from_utf8(data).map_err(|_| "The file is not UTF-8 text.".to_string())
+                        String::from_utf8(data).map_err(|_| t!("app_text.the_file_is_not_utf_8_text").into_owned())
                     })
                     .await
                 })
@@ -558,7 +558,7 @@ impl AppRoot {
                         this.set_script_text(tab_id, text, window, cx);
                         this.script_toolbar
                             .notice
-                            .insert(tab_id, format!("Opened {name}"));
+                            .insert(tab_id, t!("app_text.opened", name = name).into_owned());
                         cx.notify();
                     }
                     Err(error) => {
@@ -621,8 +621,8 @@ impl AppRoot {
                 this.script_toolbar.notice.insert(
                     tab_id,
                     match result {
-                        Ok(()) => format!("Saved {shown}"),
-                        Err(error) => format!("Could not save {shown}: {error}"),
+                        Ok(()) => t!("app_text.saved", shown = shown).into_owned(),
+                        Err(error) => t!("app_text.could_not_save", shown = shown, error = error).into_owned(),
                     },
                 );
                 cx.notify();
@@ -652,7 +652,7 @@ impl AppRoot {
         if let Err(error) = self.set_mongo_default_database(&connection, next, cx) {
             self.script_toolbar
                 .notice
-                .insert(tab_id, format!("Could not save default database: {error}"));
+                .insert(tab_id, t!("app_text.could_not_save_default_database", error = error).into_owned());
         }
         cx.notify();
     }
@@ -690,7 +690,7 @@ impl AppRoot {
             .or_else(|| {
                 database_error
                     .as_ref()
-                    .map(|error| format!("Could not list databases ({error}). Click the database picker to retry."))
+                    .map(|error| t!("app_text.could_not_list_databases_click_the", error = error).into_owned())
             });
         let retry_connection = database_error.is_some().then(|| connection.clone());
         let is_default = !database.is_empty()
@@ -780,7 +780,7 @@ impl AppRoot {
                                 let selector = selector.clone();
                                 div()
                                     .debug_selector(move || selector.clone())
-                                    .child(format!("Current Page {label}"))
+                                    .child(t!("app_text.current_page", label = label).into_owned())
                             })
                             .on_click(move |_, window, app| {
                                 let _ = root.update(app, |this, cx| {

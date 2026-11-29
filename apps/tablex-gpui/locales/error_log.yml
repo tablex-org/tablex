@@ -3,12 +3,159 @@ error_log:
   position:
     en: Error Log position
     vi: Vị trí nhật ký lỗi
-  place_bottom:
-    en: Bottom
-    vi: Dưới
-  place_right:
-    en: Right
-    vi: Bên phải
-  place_tab:
-    en: In a tab of its own
-    vi: Trong tab riêng
+  could_not_open_window:
+    en: "Could not open the Error Log window: %{error}"
+    vi: "Không mở được cửa sổ nhật ký lỗi: %{error}"
+  sev_info:
+    en: "Info"
+    vi: "Thông tin"
+  sev_warning:
+    en: "Warning"
+    vi: "Cảnh báo"
+  sev_error:
+    en: "Error"
+    vi: "Lỗi"
+  area_query:
+    en: "Query"
+    vi: "Truy vấn"
+  area_connect:
+    en: "Connect"
+    vi: "Kết nối"
+  area_navigator:
+    en: "Navigator"
+    vi: "Trình duyệt"
+  area_mutation:
+    en: "Mutation"
+    vi: "Ghi dữ liệu"
+  area_export:
+    en: "Export"
+    vi: "Xuất"
+  area_driver:
+    en: "Driver"
+    vi: "Driver"
+  area_admin:
+    en: "Admin"
+    vi: "Quản trị"
+  area_diagram:
+    en: "Diagram"
+    vi: "Sơ đồ"
+  area_app:
+    en: "App"
+    vi: "Ứng dụng"
+  filter_all:
+    en: "All"
+    vi: "Tất cả"
+  filter_errors:
+    en: "Errors"
+    vi: "Lỗi"
+  filter_warnings:
+    en: "Warnings"
+    vi: "Cảnh báo"
+  filter_info:
+    en: "Info"
+    vi: "Thông tin"
+  search:
+    en: "Search messages, sources, codes"
+    vi: "Tìm thông báo, nguồn, mã"
+  copied:
+    en: "Copied the selected entry"
+    vi: "Đã sao chép mục đã chọn"
+  cleared:
+    en: "Viewer cleared (the log file is kept)"
+    vi: "Đã xoá khung xem (tệp nhật ký được giữ lại)"
+  delete_title:
+    en: "Delete the error log?"
+    vi: "Xoá nhật ký lỗi?"
+  delete_body:
+    en: "Clears the viewer and deletes the saved log files. This cannot be undone."
+    vi: "Xoá khung xem và các tệp nhật ký đã lưu. Không thể hoàn tác."
+  delete:
+    en: "Delete"
+    vi: "Xoá"
+  deleted:
+    en: "Log deleted"
+    vi: "Đã xoá nhật ký"
+  no_disk:
+    en: "Saving the log to disk is disabled in this run"
+    vi: "Lần chạy này đã tắt việc lưu nhật ký xuống đĩa"
+  no_file:
+    en: "No log file has been written yet"
+    vi: "Chưa có tệp nhật ký nào được ghi"
+  save_dialog:
+    en: "Could not open the save dialog"
+    vi: "Không mở được hộp thoại lưu"
+  exported:
+    en: "Exported %{count} entries to %{path}"
+    vi: "Đã xuất %{count} mục ra %{path}"
+  export_failed:
+    en: "Could not export the log to %{path}: %{error}"
+    vi: "Không xuất được nhật ký ra %{path}: %{error}"
+  details_title:
+    en: "Event details"
+    vi: "Chi tiết sự kiện"
+  copy:
+    en: "Copy"
+    vi: "Sao chép"
+  close:
+    en: "Close"
+    vi: "Đóng"
+  count_of:
+    en: "%{shown} of %{total}"
+    vi: "%{shown}/%{total}"
+  tip_copy:
+    en: "Copy selected"
+    vi: "Sao chép mục đã chọn"
+  tip_export:
+    en: "Export log…"
+    vi: "Xuất nhật ký…"
+  tip_open:
+    en: "Open log file"
+    vi: "Mở tệp nhật ký"
+  tip_clear:
+    en: "Clear viewer"
+    vi: "Xoá khung xem"
+  tip_delete:
+    en: "Delete log…"
+    vi: "Xoá nhật ký…"
+  col_message:
+    en: "Message"
+    vi: "Thông báo"
+  col_source:
+    en: "Source"
+    vi: "Nguồn"
+  col_date:
+    en: "Date"
+    vi: "Ngày"
+  empty:
+    en: "No errors logged"
+    vi: "Chưa có lỗi nào được ghi"
+  empty_filter:
+    en: "No entries match the filter"
+    vi: "Không có mục nào khớp bộ lọc"
+  d_severity:
+    en: "Severity"
+    vi: "Mức độ"
+  d_time:
+    en: "Time"
+    vi: "Thời gian"
+  d_source:
+    en: "Source"
+    vi: "Nguồn"
+  d_connection:
+    en: "Connection"
+    vi: "Kết nối"
+  d_code:
+    en: "Code"
+    vi: "Mã"
+  d_retryable:
+    en: "Retryable"
+    vi: "Thử lại được"
+  d_yes:
+    en: "Yes"
+    vi: "Có"
+  d_no:
+    en: "No"
+    vi: "Không"
+  d_occurrences:
+    en: "Occurrences"
+    vi: "Số lần"

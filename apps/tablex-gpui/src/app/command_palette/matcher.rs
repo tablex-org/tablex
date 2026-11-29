@@ -13,7 +13,7 @@
 //! scored in place, and `Ranker` reuses one scratch buffer that is trimmed
 //! with `select_nth_unstable` (O(n)) before only the K winners are sorted.
 
-use super::index::{char_bit, fold_char, Entry, Index, Segment};
+use super::index::{char_bit, fold_char, Entry, Index, Segment, WordStarts};
 use std::ops::Range;
 
 const TIER_EXACT: i32 = 500;
@@ -31,6 +31,8 @@ const TITLE_DECISIVE: i32 = TIER_PREFIX + TITLE_BONUS - MAX_PENALTY;
 /// Cap of the length / gap penalty, kept below one tier step.
 const MAX_PENALTY: i32 = 49;
 const MAX_TOKENS: usize = 4;
+/// The widest span of a title (in bytes) a subsequence match may cover, as a multiple of the token's length.
+const SUBSEQUENCE_SPREAD: usize = 3;
 
 struct Token {
     text: String,
@@ -89,7 +91,7 @@ fn mark(ranges: &mut Option<&mut Vec<Range<usize>>>, range: Range<usize>) {
 /// `ranges` is given.
 fn field_score(
     hay: &str,
-    starts: u64,
+    starts: &WordStarts,
     token: &Token,
     mut ranges: Option<&mut Vec<Range<usize>>>,
     allow_subsequence: bool,
@@ -107,14 +109,9 @@ fn field_score(
         mark(&mut ranges, 0..query.len());
         return Some(TIER_PREFIX - excess);
     }
-    if token.chars >= 2 && starts.count_ones() as usize == token.chars
-        && initials_match(hay, starts, query)
-    {
+    if token.chars >= 2 && starts.count() == token.chars && initials_match(hay, starts, query) {
         if ranges.is_some() {
-            let mut bits = starts;
-            while bits != 0 {
-                let offset = bits.trailing_zeros() as usize;
-                bits &= bits - 1;
+            for offset in starts.offsets() {
                 let len = hay[offset..].chars().next().map_or(1, char::len_utf8);
                 mark(&mut ranges, offset..offset + len);
             }
@@ -127,7 +124,7 @@ fn field_score(
     while let Some(relative) = hay[from..].find(token.first) {
         let position = from + relative;
         if hay[position..].starts_with(query) {
-            if position < 64 && starts & (1 << position) != 0 {
+            if starts.contains(position) {
                 mark(&mut ranges, position..position + query.len());
                 return Some(TIER_WORD_PREFIX - excess);
             }
@@ -145,6 +142,11 @@ fn field_score(
         return None;
     }
     let (first, last) = subsequence_span(hay, token)?;
+    // Letters spread over a long title are no match: "cai" and "dat" are both scattered through "Chuyển tiêu điểm
+    // sang ngăn kế tiếp", a word or two apart each, and the user typed neither.
+    if last - first > SUBSEQUENCE_SPREAD * query.len() {
+        return None;
+    }
     if ranges.is_some() {
         subsequence_ranges(hay, query, &mut ranges);
     }
@@ -153,12 +155,9 @@ fn field_score(
 }
 
 /// Whether the word-start chars of `hay` spell exactly `query`.
-fn initials_match(hay: &str, starts: u64, query: &str) -> bool {
+fn initials_match(hay: &str, starts: &WordStarts, query: &str) -> bool {
     let mut wanted = query.chars();
-    let mut bits = starts;
-    while bits != 0 {
-        let offset = bits.trailing_zeros() as usize;
-        bits &= bits - 1;
+    for offset in starts.offsets() {
         let Some(c) = hay.get(offset..).and_then(|rest| rest.chars().next()) else {
             return false;
         };
@@ -440,6 +439,18 @@ mod tests {
     }
 
     #[test]
+    fn letters_scattered_over_the_words_of_a_title_do_not_match() {
+        let index = index_of(&[
+            ("Cài đặt", "pg"),
+            ("Chuyển tiêu điểm sang ngăn kế tiếp", "pg"),
+            ("uxxsxxexxrxxs", "pg"),
+        ]);
+        assert_eq!(rank(&index, "cai dat", 10), vec!["Cài đặt"]);
+        // A loose match that stays compact still counts (the span is 13 bytes for 5 letters).
+        assert_eq!(rank(&index, "users", 10), vec!["uxxsxxexxrxxs"]);
+    }
+
+    #[test]
     fn missing_characters_never_match_and_single_char_has_no_subsequence() {
         let index = index_of(&[("orders", "pg"), ("users", "pg")]);
         assert!(rank(&index, "ordz", 10).is_empty());
@@ -516,6 +527,106 @@ mod tests {
         let ranges = highlight_ranges(entry, &Query::parse("table"));
         assert_eq!(ranges.len(), 1);
         assert_eq!(&entry.title[ranges[0].clone()], "Table");
+    }
+
+    #[test]
+    fn plain_letters_match_diacritics_and_highlight_the_original_chars() {
+        let index = index_of(&[("Cài đặt", "Action"), ("Đóng", "Action"), ("Open", "Action"), ("Mở tệp", "Action")]);
+        assert_eq!(rank(&index, "cai dat", 10), vec!["Cài đặt"]);
+        assert_eq!(rank(&index, "dong", 10), vec!["Đóng"]);
+        assert_eq!(rank(&index, "DONG", 10), vec!["Đóng"]);
+        assert_eq!(rank(&index, "tep", 10), vec!["Mở tệp"]);
+        // The accented query still matches itself.
+        assert_eq!(rank(&index, "cài", 10), vec!["Cài đặt"]);
+        let entry = &index.segments[0].entries[1];
+        let ranges = highlight_ranges(entry, &Query::parse("dong"));
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(&entry.title[ranges[0].clone()], "Đóng");
+        let entry = &index.segments[0].entries[0];
+        let ranges = highlight_ranges(entry, &Query::parse("dat"));
+        assert_eq!(&entry.title[ranges[0].clone()], "đặt");
+    }
+
+    #[test]
+    fn a_keyword_after_a_long_detail_still_reaches_the_word_prefix_tier() {
+        let detail = "Show every table of the connection and how the foreign keys relate them";
+        assert!(detail.len() > 64);
+        let mut builder = SegmentBuilder::new();
+        // The first entry only has "erd" inside a longer keyword; the second starts a keyword with it.
+        let first = builder.scope(detail, "relations nerdy", "", "", "");
+        builder.push(Kind::Action, ICON, first, "Inside", None);
+        let second = builder.scope(detail, "diagram erd entity", "", "", "");
+        builder.push(Kind::Action, ICON, second, "View Diagram", None);
+        let index = Index { segments: vec![Arc::new(builder.finish())] };
+        assert_eq!(rank(&index, "erd", 10), vec!["View Diagram", "Inside"]);
+        let mut hits = Vec::new();
+        Ranker::default().top(&index, &Query::parse("erd"), 10, &mut hits);
+        assert!(hits[0].score >= TIER_WORD_PREFIX - MAX_PENALTY, "word-prefix tier, got {}", hits[0].score);
+        assert!(hits[1].score < TIER_WORD_PREFIX - MAX_PENALTY, "substring tier, got {}", hits[1].score);
+    }
+
+    /// The action list as the UI of `locale` builds it.
+    fn actions_in(locale: crate::i18n::Locale) -> Index {
+        crate::i18n::set(locale);
+        let asks = crate::app::assistant::EditorAsks { explain: true, fix: true };
+        let offers = super::super::index::ConnectedOffers { any: true, reconnect: true, bookmarks: true };
+        let segment = super::super::index::actions_segment(&Default::default(), asks, true, true, offers);
+        crate::i18n::set(crate::i18n::Locale::En);
+        Index { segments: vec![Arc::new(segment)] }
+    }
+
+    #[test]
+    fn every_action_has_a_title_and_detail_in_both_languages() {
+        for action in super::super::commands::StaticAction::ALL {
+            for locale in ["en", "vi"] {
+                let title = action.title_in(locale);
+                assert!(!title.is_empty() && !title.starts_with("command_palette."), "{action:?} {locale}: {title}");
+            }
+        }
+        // Each language shows its own title, and only the English one is not shown twice.
+        let (en, vi) = (actions_in(crate::i18n::Locale::En), actions_in(crate::i18n::Locale::Vi));
+        let titles = |index: &Index| index.segments[0].entries.iter().map(|entry| entry.title.to_string()).collect::<Vec<_>>();
+        assert!(titles(&en).contains(&"Close Tab".to_owned()));
+        assert!(titles(&vi).contains(&"Đóng tab".to_owned()) && !titles(&vi).contains(&"Close Tab".to_owned()));
+        assert_eq!(en.segments[0].entries.len(), vi.segments[0].entries.len());
+    }
+
+    #[test]
+    fn vietnamese_commands_are_found_with_plain_letters() {
+        let index = actions_in(crate::i18n::Locale::Vi);
+        for (query, first) in [
+            ("cai dat", "Cài đặt"),
+            ("cài đặt", "Cài đặt"),
+            ("lich su", "Lịch sử truy vấn"),
+            ("dong tab", "Đóng tab"),
+            ("ket noi moi", "Kết nối mới"),
+        ] {
+            assert_eq!(rank(&index, query, 5).first().map(String::as_str), Some(first), "{query}");
+        }
+    }
+
+    #[test]
+    fn english_titles_and_keywords_still_find_commands_in_vietnamese() {
+        let index = actions_in(crate::i18n::Locale::Vi);
+        assert_eq!(rank(&index, "settings", 5).first().map(String::as_str), Some("Cài đặt"));
+        assert_eq!(rank(&index, "query history", 5).first().map(String::as_str), Some("Lịch sử truy vấn"));
+        assert_eq!(rank(&index, "close tab", 5).first().map(String::as_str), Some("Đóng tab"));
+        // A keyword the English list had.
+        assert!(rank(&index, "preferences", 5).contains(&"Cài đặt".to_owned()));
+    }
+
+    #[test]
+    fn vietnamese_highlights_land_on_the_chars_of_the_title() {
+        let index = actions_in(crate::i18n::Locale::Vi);
+        let entry_of = |title: &str| index.segments[0].entries.iter().find(|entry| &*entry.title == title).unwrap();
+        let highlighted = |title: &str, query: &str| {
+            let entry = entry_of(title);
+            highlight_ranges(entry, &Query::parse(query)).into_iter().map(|range| entry.title[range].to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(highlighted("Cài đặt", "cai dat"), ["Cài", "đặt"]);
+        assert_eq!(highlighted("Cài đặt", "dat"), ["đặt"]);
+        assert_eq!(highlighted("Đóng tab", "dong"), ["Đóng"]);
+        assert_eq!(highlighted("Lịch sử truy vấn", "su"), ["sử"]);
     }
 
     #[test]

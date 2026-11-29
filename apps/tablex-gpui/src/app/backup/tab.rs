@@ -86,12 +86,12 @@ pub(in crate::app) enum GateError {
 impl std::fmt::Display for GateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Gone => f.write_str("This connection no longer exists."),
-            Self::Unsupported(ConnectionKind::Sqlite) => f.write_str("Backup uses the server's own tools, which SQLite does not have: copy the database file instead."),
-            Self::Unsupported(ConnectionKind::Duckdb) => f.write_str("Backup uses the server's own tools, which DuckDB does not have: copy the database file instead."),
-            Self::Unsupported(_) => f.write_str("Backup and restore use the native tools of PostgreSQL, MySQL and MariaDB."),
+            Self::Gone => f.write_str(&t!("backup.this_connection_no_longer_exists")),
+            Self::Unsupported(ConnectionKind::Sqlite) => f.write_str(&t!("backup.backup_uses_the_server_s_own_tools_2")),
+            Self::Unsupported(ConnectionKind::Duckdb) => f.write_str(&t!("backup.backup_uses_the_server_s_own_tools")),
+            Self::Unsupported(_) => f.write_str(&t!("backup.backup_and_restore_use_the_native")),
             Self::ReadOnly(message) => f.write_str(message),
-            Self::NotOpen => f.write_str("The connection is not open."),
+            Self::NotOpen => f.write_str(&t!("backup.the_connection_is_not_open")),
         }
     }
 }
@@ -116,7 +116,7 @@ impl AppRoot {
             return Err(GateError::Unsupported(saved.kind));
         }
         if mode == Mode::Restore {
-            if let Some(message) = self.read_only_connection_message(connection, "Restoring a backup is") {
+            if let Some(message) = self.read_only_connection_message(connection, tstatic!("backup.restoring_a_backup_is")) {
                 return Err(GateError::ReadOnly(message));
             }
         }
@@ -203,7 +203,7 @@ impl AppRoot {
         match self.namespace_from_context(tab) {
             Some(target) => self.open_backup(BackupInit { mode, target, tables: Vec::new(), archive: None }, window, cx),
             None => {
-                self.sidebar.notice = Some("Select a connection, a schema or a table in the navigator first.".to_owned());
+                self.sidebar.notice = Some(t!("backup.select_a_connection_a_schema_or_a").into_owned());
                 cx.notify();
             }
         }
@@ -241,8 +241,8 @@ impl AppRoot {
         let count = self.backup_controls.len();
         let then = std::rc::Rc::new(std::cell::RefCell::new(Some(then)));
         self.open_discard_dialog(
-            if count == 1 { "Cancel the running backup or restore?".to_owned() } else { format!("Cancel the {count} running backups and restores?") },
-            format!("{consequence} The tool is stopped and an unfinished backup file is removed; what a restore had already restored stays in the database."),
+            if count == 1 { t!("backup.cancel_the_running_backup_or_restore").into_owned() } else { t!("backup.cancel_the_running_backups_and", count = count).into_owned() },
+            t!("backup.the_tool_is_stopped_and_an_unfinished", consequence = consequence).into_owned(),
             move |this, window, cx| {
                 if let Some(then) = then.borrow_mut().take() {
                     this.stop_backups_then(window, cx, then);
@@ -355,9 +355,9 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let (root, request) = (root.clone(), request.clone());
             dialog
-                .title("Restore this backup?")
-                .child(div().debug_selector(|| "backup-confirm".into()).child(format!("{summary}. Objects it holds are created, and with the drop option replace the ones that exist, on {}.", gate.subject)))
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Restore"))
+                .title(t!("backup.restore_this_backup"))
+                .child(div().debug_selector(|| "backup-confirm".into()).child(t!("backup.objects_it_holds_are_created_and_with", p1 = gate.subject, summary = summary).into_owned()))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("backup.restore")))
                 .confirm()
                 .on_ok(move |_, _, cx| {
                     if let Some(request) = request.borrow_mut().take() {
@@ -384,7 +384,7 @@ impl AppRoot {
         match self.backup_gate(&target.connection, mode) {
             Err(error) => return self.backup_refused(tab_id, error.to_string(), cx),
             Ok(gate) if gate.confirm && !confirmed => {
-                let message = format!("{} now asks for a confirmation before it changes anything. Restore again to confirm it.", gate.subject);
+                let message = t!("backup.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned();
                 return self.backup_refused(tab_id, message, cx);
             }
             Ok(_) => {}
@@ -448,8 +448,8 @@ impl AppRoot {
         self.backup_controls.remove(&tab_id);
         let connection = target.connection.clone();
         let (verb, noun) = match report.operation {
-            Operation::Backup => ("Backup", "backup"),
-            Operation::Restore => ("Restore", "restore"),
+            Operation::Backup => (t!("backup.backup"), "backup"),
+            Operation::Restore => (t!("backup.restore"), "restore"),
         };
         match &report.outcome {
             Outcome::Failed(message) => self.report_error(Area::Admin, Some(&connection), format!("{verb} of {} failed: {message}", target.database)),

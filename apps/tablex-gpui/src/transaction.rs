@@ -731,14 +731,6 @@ pub fn elapsed_label(elapsed: Duration) -> String {
     }
 }
 
-/// `1 statement`, `3 statements`.
-pub fn statements_label(count: u32) -> String {
-    match count {
-        1 => "1 statement".to_owned(),
-        count => format!("{count} statements"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1192,9 +1184,6 @@ mod tests {
         assert_eq!(elapsed_label(Duration::from_secs(5)), "5s");
         assert_eq!(elapsed_label(Duration::from_secs(125)), "2m 05s");
         assert_eq!(elapsed_label(Duration::from_secs(3720)), "1h 02m");
-        assert_eq!(statements_label(1), "1 statement");
-        assert_eq!(statements_label(0), "0 statements");
-        assert_eq!(statements_label(3), "3 statements");
         assert_eq!(CommitMode::default(), CommitMode::Auto);
     }
 }

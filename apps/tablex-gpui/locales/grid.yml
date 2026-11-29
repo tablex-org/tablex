@@ -371,7 +371,7 @@ grid:
     vi: Bản xem trước đã bị cắt; hãy sửa để xem toàn bộ giá trị.
   convert_preview:
     en: Convert preview
-    vi: Chuyển đổi bản xem trước
+    vi: Đổi dạng xem
   original_value:
     en: Original value
     vi: Giá trị gốc
@@ -537,18 +537,21 @@ grid:
   row:
     en: Row
     vi: Dòng
-  side_right:
-    en: Side (right)
-    vi: Cạnh (bên phải)
-  bottom:
+  place_right:
+    en: Right
+    vi: Bên phải
+  place_bottom:
     en: Bottom
     vi: Dưới
-  popup:
+  place_popup:
     en: Popup
     vi: Cửa sổ nổi
-  panel_in_window:
-    en: In a window of its own
-    vi: Ở cửa sổ riêng
+  place_window:
+    en: Window
+    vi: Cửa sổ riêng
+  place_tab:
+    en: Tab
+    vi: Tab riêng
   length:
     en: Length
     vi: Độ dài

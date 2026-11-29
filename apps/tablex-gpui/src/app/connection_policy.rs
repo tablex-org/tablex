@@ -176,9 +176,9 @@ impl DataChangeSummary {
             format!("{count} {}", if count == 1 { one } else { many })
         }
         [
-            (self.updates > 0).then(|| plural(self.updates, "cell update", "cell updates")),
-            (self.inserts > 0).then(|| plural(self.inserts, "inserted row", "inserted rows")),
-            (self.deletes > 0).then(|| plural(self.deletes, "deleted row", "deleted rows")),
+            (self.updates > 0).then(|| plural(self.updates, tstatic!("app_text.cell_update"), tstatic!("app_text.cell_updates"))),
+            (self.inserts > 0).then(|| plural(self.inserts, tstatic!("app_text.inserted_row"), tstatic!("app_text.inserted_rows"))),
+            (self.deletes > 0).then(|| plural(self.deletes, tstatic!("app_text.deleted_row"), tstatic!("app_text.deleted_rows"))),
         ]
         .into_iter()
         .flatten()
@@ -216,10 +216,10 @@ impl AppRoot {
             .saved_connections
             .iter()
             .find(|saved| saved.matches_id(connection))
-            .map_or("this connection", |saved| saved.name.as_str());
+            .map_or_else(|| t!("app_text.this_connection").into_owned(), |saved| saved.name.clone());
         match &effective.connection_type {
             Some(ty) => format!("{} \u{00B7} {name}", ty.name),
-            None => name.to_owned(),
+            None => name,
         }
     }
 
@@ -245,9 +245,7 @@ impl AppRoot {
             || self.connection_subject(connection, effective),
             |ty| ty.name.clone(),
         );
-        format!(
-            "{what} blocked: this connection is read-only ({subject}). Change it in Settings \u{203A} Query & Connections \u{203A} Connection types."
-        )
+        t!("app_text.blocked_this_connection_is_read_only", what = what, subject = subject).into_owned()
     }
 
     /// Why `what` ("Editing is", "$out is") is refused on the tab: its
@@ -270,7 +268,7 @@ impl AppRoot {
     }
 
     pub(super) fn read_only_edit_message(&self, tab_id: u64) -> Option<String> {
-        self.read_only_message(tab_id, "Editing is")
+        self.read_only_message(tab_id, tstatic!("app_text.editing_is"))
     }
 
     pub(super) fn connection_is_read_only(&self, tab_id: u64) -> bool {
@@ -365,7 +363,7 @@ impl AppRoot {
                 (!crate::redis::is_read_only(sql)).then(|| {
                     sql.split_whitespace()
                         .next()
-                        .map_or_else(|| "An empty command".to_owned(), str::to_ascii_uppercase)
+                        .map_or_else(|| t!("app_text.an_empty_command").into_owned(), str::to_ascii_uppercase)
                 })
             } else {
                 crate::sql_write::first_write_keyword(sql, &self.sql_lex(tab_id))
@@ -420,7 +418,7 @@ impl AppRoot {
             self.refuse_statement(
                 tab_id,
                 sql,
-                "Could not ask for confirmation: no window to ask in".into(),
+                t!("app_text.could_not_ask_for_confirmation_no").into(),
                 cx,
             );
             return true;
@@ -461,9 +459,9 @@ impl AppRoot {
             dialog
                 .width(px(520.0))
                 .title(if then == GatedRun::MongoShell {
-                    "Run this script?"
+                    t!("app_text.run_this_script")
                 } else {
-                    "Run this statement?"
+                    t!("app_text.run_this_statement")
                 })
                 .child(
                     div()
@@ -473,7 +471,7 @@ impl AppRoot {
                         .child(
                             div()
                                 .debug_selector(|| "execute-confirm-subject".into())
-                                .child(format!("It will run on {subject}.")),
+                                .child(t!("app_text.it_will_run_on", subject = subject).into_owned()),
                         )
                         .child(
                             div()
@@ -486,7 +484,7 @@ impl AppRoot {
                         )
                         .children(preview.clone()),
                 )
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Run"))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("app_text.run")))
                 .confirm()
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
@@ -495,13 +493,13 @@ impl AppRoot {
                                 .debug_selector(|| "execute-confirm-cancel".into())
                                 .child(
                                     gpui_component::dialog::DialogClose::new()
-                                        .trigger(|button| button.label("Cancel")),
+                                        .trigger(|button| button.label(t!("app_text.cancel"))),
                                 ),
                         )
                         .child(
                             div().debug_selector(|| "execute-confirm-run".into()).child(
                                 gpui_component::dialog::DialogAction::new().child(
-                                    Button::new("execute-confirm-run").label("Run").primary(),
+                                    Button::new("execute-confirm-run").label(t!("app_text.run")).primary(),
                                 ),
                             ),
                         ),
@@ -562,7 +560,7 @@ impl AppRoot {
         )];
         if let Some(summary) = self.data_change_summary(tab_id) {
             if !summary.table.is_empty() {
-                lines.push(format!("Table {}", summary.table));
+                lines.push(t!("app_text.table", p1 = summary.table).into_owned());
             }
             lines.extend(summary.lines());
         }
@@ -598,15 +596,12 @@ impl AppRoot {
             "On {}",
             self.connection_subject(&connection, &effective)
         )];
-        lines.push(format!(
-            "{staged} staged {}",
-            if staged == 1 { "change" } else { "changes" }
-        ));
+        lines.push(t!("app_text.staged", p1 = crate::i18n::inflect(staged, "change", "changes"), staged = staged).into_owned());
         let root = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
             dialog
-                .title(format!("Commit {staged} staged changes?"))
+                .title(t!("app_text.commit_staged_changes", staged = staged).into_owned())
                 .child(
                     div()
                         .debug_selector(|| "data-change-summary".into())
@@ -615,7 +610,7 @@ impl AppRoot {
                         .children(lines.clone()),
                 )
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Commit"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("app_text.commit")),
                 )
                 .confirm()
                 .on_ok(move |_, _, cx| {

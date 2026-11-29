@@ -5,6 +5,16 @@
 
 use super::*;
 use crate::sql_params::{self, BindError, Parameter, Value, ValueKind};
+
+/// The label of a kind of parameter value in the interface language (what the kind select holds).
+fn kind_label(kind: ValueKind) -> &'static str {
+    match kind {
+        ValueKind::Text => tstatic!("app_text.param_text"),
+        ValueKind::Number => tstatic!("app_text.param_number"),
+        ValueKind::Null => "NULL",
+        ValueKind::Raw => tstatic!("app_text.param_raw_sql"),
+    }
+}
 use gpui::{Subscription, WeakEntity};
 use gpui_component::dialog::DialogFooter;
 use gpui_component::select::{Select, SelectState};
@@ -44,7 +54,7 @@ impl ParamDialog {
                 let label = row.kind.read(cx).selected_value().copied();
                 let kind = ValueKind::ALL
                     .into_iter()
-                    .find(|kind| Some(kind.label()) == label)
+                    .find(|kind| Some(kind_label(*kind)) == label)
                     .unwrap_or_default();
                 (row.name.clone(), Value { kind, text: row.input.read(cx).value().to_string() })
             })
@@ -74,7 +84,7 @@ impl ParamDialog {
 impl Render for ParamDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.rows.iter().map(|row| {
-            let off = row.kind.read(cx).selected_value().copied() == Some(ValueKind::Null.label());
+            let off = row.kind.read(cx).selected_value().copied() == Some(kind_label(ValueKind::Null));
             let (name, input_selector, kind_selector) =
                 (row.name.clone(), format!("param-input-{}", row.name), format!("param-kind-{}", row.name));
             div()
@@ -113,7 +123,7 @@ impl Render for ParamDialog {
                 div()
                     .text_size(px(11.0))
                     .text_color(theme::text_muted())
-                    .child("Values are written into the statement as literals quoted for this database."),
+                    .child(t!("app_text.values_are_written_into_the_statement")),
             )
             .children(rows)
             .when_some(self.error.clone(), |this, error| {
@@ -151,7 +161,7 @@ impl AppRoot {
             return false;
         }
         let Some(window) = self.driver_runtime.window else {
-            self.refuse_statement(tab_id, sql, "Could not ask for parameters: no window to ask in".into(), cx);
+            self.refuse_statement(tab_id, sql, t!("app_text.could_not_ask_for_parameters_no").into(), cx);
             return true;
         };
         let remembered = self
@@ -207,7 +217,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let root = cx.entity().downgrade();
-        let labels: Vec<&'static str> = ValueKind::ALL.iter().map(|kind| kind.label()).collect();
+        let labels: Vec<&'static str> = ValueKind::ALL.iter().map(|kind| kind_label(*kind)).collect();
         let view = cx.new(|cx| {
             let mut subscriptions = Vec::new();
             let rows = parameters
@@ -231,7 +241,7 @@ impl AppRoot {
             let submit_view = view.clone();
             let enter_view = view.clone();
             dialog
-                .title("Parameters")
+                .title(t!("app_text.parameters"))
                 .w(px(520.0))
                 .child(view.clone())
                 // Enter confirms through the dialog; the dialog stays when a value is refused.
@@ -240,7 +250,7 @@ impl AppRoot {
                     DialogFooter::new()
                         .child(
                             Button::new("param-cancel")
-                                .label("Cancel")
+                                .label(t!("app_text.cancel"))
                                 .compact()
                                 .ghost()
                                 .debug_selector(|| "param-cancel".into())
@@ -248,7 +258,7 @@ impl AppRoot {
                         )
                         .child(
                             Button::new("param-run")
-                                .label("Run")
+                                .label(t!("app_text.run"))
                                 .compact()
                                 .primary()
                                 .debug_selector(|| "param-run".into())

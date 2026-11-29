@@ -2,6 +2,11 @@
 //! lives in, the download, the checks of the unpacked bundle, the swap with its rollback and the
 //! clean-up. The network sits behind [`UpdateSource`], so tests feed canned answers.
 //!
+//! Windows: the release ships a per-user Inno Setup installer (scripts/windows/tablex.iss) that upgrades in
+//! place. The signed manifest names it like the macOS zip (a target of `*-pc-windows-msvc`), so it is
+//! downloaded and checked by the same code; "Restart" then quits, and a hidden PowerShell waits for the
+//! exit, runs the verified installer silently (which relaunches tablex) and removes it.
+//!
 //! Trust: `app-update.json` is signed (a detached base64 ed25519 signature in `app-update.json.sig`,
 //! over the exact bytes) with the key that signs the driver catalog; the app verifies it with the
 //! keys already pinned for that catalog (`crate::drivers::manifest_trust`) before it reads a field.
@@ -44,14 +49,19 @@ const BACKUP_INFIX: &str = ".old-";
 /// Prefix of the directory next to the bundle the new bundle is unpacked into.
 const STAGING_PREFIX: &str = ".TableX-update-";
 
-/// The target triple of this build, as the manifest names it; empty where there is no macOS build.
-pub(in crate::app) const fn current_target() -> &'static str {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        "aarch64-apple-darwin"
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        "x86_64-apple-darwin"
-    } else {
-        ""
+/// The target triple of this build, as the manifest names it; empty where the app cannot update itself.
+pub(in crate::app) fn current_target() -> &'static str {
+    target_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// The manifest target of an operating system and CPU (`std::env::consts` names).
+pub(in crate::app) fn target_for(os: &str, arch: &str) -> &'static str {
+    match (os, arch) {
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", "x86_64") => "x86_64-apple-darwin",
+        ("windows", "aarch64") => "aarch64-pc-windows-msvc",
+        ("windows", "x86_64") => "x86_64-pc-windows-msvc",
+        _ => "",
     }
 }
 
@@ -262,7 +272,8 @@ pub(in crate::app) fn fetch_artifact(
 
 // --- the running bundle ---------------------------------------------------------------------
 
-/// The `.app` the running executable lives in, in a folder this user can write to.
+/// The `.app` the running executable lives in, in a folder this user can write to; on Windows the folder
+/// the installer put the program in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) struct Bundle {
     pub(in crate::app) path: PathBuf,
@@ -291,6 +302,8 @@ pub(in crate::app) enum Unavailable {
     /// The folder holding the app (`/Applications` for a standard user, a read-only disk image,
     /// Gatekeeper's translocation) cannot be written.
     NotWritable(PathBuf),
+    /// Windows: not installed by the installer (the portable zip, or a development run).
+    Portable,
 }
 
 impl Unavailable {
@@ -298,16 +311,14 @@ impl Unavailable {
     pub(in crate::app) fn note(&self) -> Option<String> {
         match self {
             Self::DebugBuild | Self::NotBundle => None,
+            Self::Portable => Some(t!("updates.portable_copy_cannot_update").into_owned()),
             // A disk image or a translocated launch (Gatekeeper's read-only copy) is not where the app lives.
             Self::NotWritable(folder)
                 if folder.starts_with("/Volumes") || folder.components().any(|part| part.as_os_str() == "AppTranslocation") =>
             {
-                Some("Move tablex to Applications to update it.".to_owned())
+                Some(t!("updates.move_tablex_to_applications_to_update").into_owned())
             }
-            Self::NotWritable(folder) => Some(format!(
-                "tablex can't update itself: {} is not writable.",
-                folder.display()
-            )),
+            Self::NotWritable(folder) => Some(t!("updates.tablex_can_t_update_itself_is_not", p1 = folder.display()).into_owned()),
         }
     }
 }
@@ -316,6 +327,9 @@ impl Unavailable {
 pub(in crate::app) fn locate_bundle(exe: Option<&Path>, debug_build: bool) -> Result<Bundle, Unavailable> {
     if debug_build {
         return Err(Unavailable::DebugBuild);
+    }
+    if cfg!(windows) {
+        return locate_installed(exe);
     }
     let bundle = exe
         .filter(|exe| exe.parent().and_then(Path::file_name).is_some_and(|dir| dir == "MacOS"))
@@ -329,6 +343,21 @@ pub(in crate::app) fn locate_bundle(exe: Option<&Path>, debug_build: bool) -> Re
         return Err(Unavailable::NotWritable(bundle.parent().to_path_buf()));
     }
     Ok(bundle)
+}
+
+/// The uninstaller Inno Setup writes beside the program it installs (`unins000.exe`; the portable zip has
+/// none). Its presence is the marker of an installer-managed copy: the installer upgrades that location in
+/// place, whatever folder the user chose, and needs neither the registry nor administrator rights.
+const UNINSTALLER: &str = "unins000.exe";
+
+/// The folder of the executable `exe` when the installer put it there.
+pub(in crate::app) fn locate_installed(exe: Option<&Path>) -> Result<Bundle, Unavailable> {
+    let folder = exe.and_then(Path::parent).ok_or(Unavailable::Portable)?;
+    folder
+        .join(UNINSTALLER)
+        .is_file()
+        .then(|| Bundle { path: folder.to_path_buf() })
+        .ok_or(Unavailable::Portable)
 }
 
 #[cfg(unix)]
@@ -475,25 +504,58 @@ pub(in crate::app) fn download_and_stage(
 ) -> Result<Staged, InstallError> {
     std::fs::create_dir_all(downloads).map_err(|error| InstallError::Download(error.to_string()))?;
     let zip = downloads.join(format!("TableX-{version}-{}.zip", uuid::Uuid::new_v4()));
-    progress.enter(Stage::Downloading);
-    let result = (|| {
-        let downloaded = source
-            .download(&artifact.url, &zip, artifact.size, cancel, progress)
-            .map_err(|error| match error {
-                DownloadError::Cancelled => InstallError::Cancelled,
-                _ if cancel.load(Ordering::Acquire) => InstallError::Cancelled,
-                error => InstallError::Download(error.to_string()),
-            })?;
-        progress.enter(Stage::Verifying);
-        check_download(&downloaded, artifact)?;
-        if cancel.load(Ordering::Acquire) {
-            return Err(InstallError::Cancelled);
-        }
+    let result = download_checked(source, artifact, &zip, cancel, progress).and_then(|()| {
         progress.enter(Stage::Installing);
         stage(&zip, bundle, version, target)
-    })();
+    });
     let _ = std::fs::remove_file(&zip);
     result
+}
+
+/// Downloads `artifact` to the new file `file` and checks size and SHA-256 against the signed manifest.
+/// Any failure (or a cancel) leaves the caller to remove `file`.
+fn download_checked(
+    source: &dyn UpdateSource,
+    artifact: &Artifact,
+    file: &Path,
+    cancel: &Arc<AtomicBool>,
+    progress: &Progress,
+) -> Result<(), InstallError> {
+    progress.enter(Stage::Downloading);
+    let downloaded = source
+        .download(&artifact.url, file, artifact.size, cancel, progress)
+        .map_err(|error| match error {
+            DownloadError::Cancelled => InstallError::Cancelled,
+            _ if cancel.load(Ordering::Acquire) => InstallError::Cancelled,
+            error => InstallError::Download(error.to_string()),
+        })?;
+    progress.enter(Stage::Verifying);
+    check_download(&downloaded, artifact)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(InstallError::Cancelled);
+    }
+    Ok(())
+}
+
+/// Windows: downloads the setup program into `downloads` and returns its path only when it is the file the
+/// signed manifest describes; a file that is not is removed and never returned, so it is never run.
+pub(in crate::app) fn download_installer(
+    source: &dyn UpdateSource,
+    artifact: &Artifact,
+    version: &Version,
+    downloads: &Path,
+    cancel: &Arc<AtomicBool>,
+    progress: &Progress,
+) -> Result<PathBuf, InstallError> {
+    std::fs::create_dir_all(downloads).map_err(|error| InstallError::Download(error.to_string()))?;
+    let setup = downloads.join(format!("tablex-{version}-{}-setup.exe", uuid::Uuid::new_v4()));
+    match download_checked(source, artifact, &setup, cancel, progress) {
+        Ok(()) => Ok(setup),
+        Err(error) => {
+            let _ = std::fs::remove_file(&setup);
+            Err(error)
+        }
+    }
 }
 
 fn check_download(downloaded: &DownloadedArtifact, artifact: &Artifact) -> Result<(), InstallError> {
@@ -709,20 +771,72 @@ fn process_alive(pid: u32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
 }
 
-#[cfg(not(unix))]
-fn process_alive(_: u32) -> bool {
-    true
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: the handle is checked before use and closed once; `code` outlives the call.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            // A process of another user exists but is not open to us; no such pid does not.
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let mut code = 0;
+        let known = GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        !known || code == STILL_ACTIVE
+    }
 }
 
 /// Moves the running bundle aside (with a marker naming this process, which runs from it) and the
 /// staged one into its place, then removes the (now empty) staging directory. A failure of the second
 /// step puts the first back. `rename` is `fs::rename`; tests make it fail. A backup of this version that
 /// a live process still runs from is never replaced.
+#[cfg(test)]
 pub(in crate::app) fn swap(
     bundle: &Bundle,
     staged: &Staged,
     current_version: &str,
     rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<PathBuf, InstallError> {
+    swap_with(bundle, staged, current_version, rename, None)
+}
+
+/// Exchanges two paths in one step, so that no moment has no app at `a` or `b`: macOS
+/// `renamex_np(RENAME_SWAP)` (APFS and HFS+). Where the volume cannot, it fails and [`swap_with`]
+/// falls back to the two renames.
+#[cfg(target_os = "macos")]
+fn exchange_paths(a: &Path, b: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
+    let (a, b) = (c_path(a)?, c_path(b)?);
+    // SAFETY: both are NUL-terminated strings that outlive the call.
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// The exchange production uses (see [`exchange_paths`]); none off macOS.
+fn platform_exchange() -> Option<fn(&Path, &Path) -> io::Result<()>> {
+    #[cfg(target_os = "macos")]
+    return Some(exchange_paths);
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// [`swap`] that first tries `exchange` (the staged bundle and the running one trade places at once,
+/// and the old one, now at the staged path, moves to the backup): if the exchange fails, the two
+/// renames of [`swap`] are used.
+fn swap_with(
+    bundle: &Bundle,
+    staged: &Staged,
+    current_version: &str,
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+    exchange: Option<fn(&Path, &Path) -> io::Result<()>>,
 ) -> Result<PathBuf, InstallError> {
     let backup = backup_path(bundle, current_version);
     let swap = |error: String| InstallError::Swap(error);
@@ -733,15 +847,29 @@ pub(in crate::app) fn swap(
         // A backup of this very version left by an earlier try is stale.
         std::fs::remove_dir_all(&backup).map_err(|error| swap(error.to_string()))?;
     }
-    rename(&bundle.path, &backup).map_err(|error| swap(error.to_string()))?;
-    if let Err(error) = rename(&staged.bundle, &bundle.path) {
-        return Err(match rename(&backup, &bundle.path) {
-            Ok(()) => swap(error.to_string()),
-            Err(restore) => swap(format!(
-                "{error}; the old app could not be put back ({restore}), it is at {}",
-                backup.display()
-            )),
-        });
+    let exchanged = exchange.filter(|exchange| exchange(&staged.bundle, &bundle.path).is_ok());
+    if let Some(exchange) = exchanged {
+        // The new app is in place; the old one is at the staged path and goes to the backup.
+        if let Err(error) = rename(&staged.bundle, &backup) {
+            return Err(match exchange(&staged.bundle, &bundle.path) {
+                Ok(()) => swap(error.to_string()),
+                Err(restore) => swap(format!(
+                    "{error}; the old app could not be put back ({restore}), it is at {}",
+                    staged.bundle.display()
+                )),
+            });
+        }
+    } else {
+        rename(&bundle.path, &backup).map_err(|error| swap(error.to_string()))?;
+        if let Err(error) = rename(&staged.bundle, &bundle.path) {
+            return Err(match rename(&backup, &bundle.path) {
+                Ok(()) => swap(error.to_string()),
+                Err(restore) => swap(format!(
+                    "{error}; the old app could not be put back ({restore}), it is at {}",
+                    backup.display()
+                )),
+            });
+        }
     }
     // Best effort: without it only the age protects the backup.
     let _ = std::fs::write(backup.join(BACKUP_MARKER), std::process::id().to_string());
@@ -762,7 +890,7 @@ pub(in crate::app) fn install_staged(
     let result = if cancel.load(Ordering::Acquire) {
         Err(InstallError::Cancelled)
     } else {
-        swap(bundle, &staged, current_version, &|from, to| std::fs::rename(from, to)).map(drop)
+        swap_with(bundle, &staged, current_version, &|from, to| std::fs::rename(from, to), platform_exchange()).map(drop)
     };
     match &result {
         Ok(()) => refresh(&bundle.path),
@@ -887,13 +1015,106 @@ pub(in crate::app) fn remove_backups(bundle: &Bundle, running: &dyn Fn() -> Opti
 
 /// Starts the new app once this process has exited (so its settings and session are on disk by
 /// then): `open -n <bundle>` from a detached shell that waits for `pid` (at most 120 seconds).
-pub(in crate::app) fn spawn_relaunch(bundle: &Path, pid: u32) -> io::Result<()> {
-    relaunch_with(bundle, pid, OPEN)
+/// Windows: `path` is the downloaded installer, which is run only if it is still the file `artifact`
+/// describes (see [`spawn_installer`]).
+pub(in crate::app) fn spawn_relaunch(path: &Path, pid: u32, artifact: &Artifact) -> io::Result<()> {
+    #[cfg(windows)]
+    return spawn_installer(path, pid, artifact);
+    #[cfg(not(windows))]
+    {
+        let _ = artifact;
+        relaunch_with(path, pid, OPEN)
+    }
 }
 
-#[cfg(not(unix))]
-fn relaunch_with(_: &Path, _: u32, _: &str) -> io::Result<()> {
-    Err(io::Error::other("restarting is only supported on macOS"))
+/// Fails unless `file` is, byte for byte, the file `artifact` describes (size and SHA-256 of the signed
+/// manifest). The setup program waits on disk until the app quits, so it is checked again right before it
+/// is run; a file that fails is removed.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn recheck_setup(file: &Path, artifact: &Artifact) -> io::Result<()> {
+    use sha2::{Digest, Sha256};
+    let refuse = |why: &str| {
+        let _ = std::fs::remove_file(file);
+        Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", file.display())))
+    };
+    let mut reader = std::fs::File::open(file)?;
+    let mut hasher = Sha256::new();
+    let size = io::copy(&mut reader, &mut hasher)?;
+    if size != artifact.size {
+        return refuse("the size changed since the download");
+    }
+    if !hex::encode(hasher.finalize()).eq_ignore_ascii_case(&artifact.sha256) {
+        return refuse("the SHA-256 changed since the download");
+    }
+    Ok(())
+}
+
+/// Windows: once `pid` has exited, runs the installer `setup` silently, which relaunches tablex (the
+/// `/RELAUNCH=1` task of scripts/windows/tablex.iss); a hidden window, detached from this process. The file is
+/// checked against the signed manifest here and again by the script just before it starts it; neither
+/// run happens for a file that changed.
+#[cfg(windows)]
+fn spawn_installer(setup: &Path, pid: u32, artifact: &Artifact) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    recheck_setup(setup, artifact)?;
+    installer_command(setup, &artifact.sha256, pid)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .map(drop)
+}
+
+/// What the installer is run with: silent, no restart of the machine, the running tablex closed if it
+/// is still there, and tablex started again when the install is done.
+#[cfg_attr(not(windows), allow(dead_code))]
+const INSTALLER_ARGS: [&str; 5] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"];
+
+/// The paths and the expected SHA-256 travel in the environment, not in the script text, so none can alter
+/// the script; the script clears them before it starts the installer, after it has checked the file once more
+/// (PowerShell compares hex digits without regard to case). It waits for the installer itself, not for
+/// `-Wait`, which in Windows PowerShell also waits for every process the installer started (tablex). It waits at most 120 seconds for the exit of this process.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn installer_script() -> String {
+    let args = INSTALLER_ARGS.map(|arg| format!("'{arg}'")).join(",");
+    format!(
+        "$p=$env:TABLEX_UPDATE_PID;$s=$env:TABLEX_UPDATE_SETUP;$h=$env:TABLEX_UPDATE_SHA256;\
+         Remove-Item Env:TABLEX_UPDATE_PID,Env:TABLEX_UPDATE_SETUP,Env:TABLEX_UPDATE_SHA256;\
+         Wait-Process -Id $p -Timeout 120 -ErrorAction SilentlyContinue;\
+         if (Get-Process -Id $p -ErrorAction SilentlyContinue) {{ exit 1 }};\
+         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $s).Hash -ne $h) {{ Remove-Item -LiteralPath $s -Force; exit 2 }};\
+         $i=Start-Process -FilePath $s -ArgumentList {args} -PassThru;$i.WaitForExit();\
+         Remove-Item -LiteralPath $s -Force -ErrorAction SilentlyContinue"
+    )
+}
+
+/// The Windows PowerShell under `system_root`. A relative or missing `SystemRoot` falls back to
+/// `C:\Windows`, so the program is never resolved through the working folder. Mirrors `taskkill_in` in
+/// engine-driver-host's `sql_format.rs`, which is private to that crate.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn powershell_in(system_root: Option<std::ffi::OsString>) -> PathBuf {
+    system_root
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
+}
+
+/// The command that waits for `pid` and then runs the installer `setup`, by the Windows PowerShell of this
+/// machine (an absolute path, not a search of the PATH).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn installer_command(setup: &Path, sha256: &str, pid: u32) -> Command {
+    let mut command = Command::new(powershell_in(std::env::var_os("SystemRoot")));
+    command
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"])
+        .arg(installer_script())
+        .env("TABLEX_UPDATE_PID", pid.to_string())
+        .env("TABLEX_UPDATE_SETUP", setup)
+        .env("TABLEX_UPDATE_SHA256", sha256)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
 }
 
 /// [`spawn_relaunch`] with the program that opens the bundle named (a test stands in for `open`).

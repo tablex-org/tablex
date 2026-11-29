@@ -196,8 +196,23 @@ pub(super) fn connection_dialog_width(viewport_width: gpui::Pixels, picker: bool
     px(preferred.min(available))
 }
 
+/// How far from the top of the window the connection dialog starts: a tenth of it, but never into the title bar
+/// and the toolbar (their labels would be cut by the dialog's edge).
+pub(super) fn connection_dialog_top(viewport_height: gpui::Pixels) -> gpui::Pixels {
+    px((f32::from(viewport_height) / 10.0).max(80.0))
+}
+
+/// What the dialog spends beyond its body: title, tab bar's gap, footer, paddings and borders.
+const CONNECTION_DIALOG_CHROME: f32 = 132.0;
+/// The window's edge margin the dialog keeps below it (gpui-component's `lg` spacing).
+const CONNECTION_DIALOG_BOTTOM_MARGIN: f32 = 16.0;
+
+/// The body of the dialog: what is left of the window under [`connection_dialog_top`] and above the bottom margin
+/// once the title and the footer have their share; the body scrolls when it needs more.
 pub(super) fn connection_dialog_height(viewport_height: gpui::Pixels) -> gpui::Pixels {
-    let available = (f32::from(viewport_height) * 0.9 - 120.0).max(0.0);
+    let top = f32::from(connection_dialog_top(viewport_height));
+    let available =
+        (f32::from(viewport_height) - top - CONNECTION_DIALOG_BOTTOM_MARGIN - CONNECTION_DIALOG_CHROME).max(160.0);
     px(600.0_f32.min(available))
 }
 
@@ -2056,6 +2071,7 @@ impl AppRoot {
             let width = connection_dialog_width(viewport.width, inputs.is_picker());
             dialog
                 .w(width)
+                .margin_top(connection_dialog_top(viewport.height))
                 .when(inputs.is_picker(), |this| {
                     this.px(px(18.0)).pt(px(16.0)).pb(px(0.0))
                 })
@@ -2198,6 +2214,9 @@ impl AppRoot {
                                     .path("icons/filter.svg")
                                     .size(px(14.0)),
                             )
+                            // Named, like Test and Save beside it (the tooltip says the rest).
+                            .label(t!("connection_dialog.visible_databases"))
+                            .accessibility_label(t!("connection_dialog.select_visible_databases"))
                             .compact()
                             .outline()
                             .disabled(!inputs.saved.get())

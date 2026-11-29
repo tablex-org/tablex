@@ -378,13 +378,13 @@ impl EditGate {
             alter_column: caps.alter_column,
             primary_key_edit: caps.primary_key_edit,
             column_comments: caps.column_comments,
-            no_alter: format!("{label} cannot change an existing column without rebuilding the table.").into(),
-            no_comments: format!("{label} has no column comments.").into(),
-            no_key_edit: format!(
-                "{label} cannot change the primary key of an existing table{}.",
-                if label == "ClickHouse" { " (the sorting key is fixed)" } else { " without rebuilding it" }
-            )
-            .into(),
+            no_alter: t!("structure.no_alter", label = label).into_owned().into(),
+            no_comments: t!("structure.no_comments", label = label).into_owned().into(),
+            no_key_edit: if label == "ClickHouse" {
+                t!("structure.no_key_edit_sorting", label = label).into_owned().into()
+            } else {
+                t!("structure.no_key_edit_rebuild", label = label).into_owned().into()
+            },
         }
     }
 
@@ -394,7 +394,7 @@ impl EditGate {
             return Some(reason.clone());
         }
         if row.kind == RowKind::Dropped {
-            return Some(DROPPED.clone());
+            return Some(t!("structure.dropped").into_owned().into());
         }
         if field == Field::Comment && !self.column_comments {
             return Some(self.no_comments.clone());
@@ -403,7 +403,7 @@ impl EditGate {
             return Some(self.no_alter.clone());
         }
         (matches!(field, Field::Type | Field::Default) && row.spec.generated)
-            .then(|| SharedString::new_static("The type and the default of a generated column cannot be edited."))
+            .then(|| t!("structure.generated").into_owned().into())
     }
 
     /// Why the Nullable box of `row` cannot be used, if it cannot.
@@ -412,10 +412,10 @@ impl EditGate {
             return Some(reason.clone());
         }
         if row.kind == RowKind::Dropped {
-            return Some(DROPPED.clone());
+            return Some(t!("structure.dropped").into_owned().into());
         }
         if row.primary_key {
-            return Some(SharedString::new_static("A primary key column cannot be NULL."));
+            return Some(t!("structure.pk_not_null").into_owned().into());
         }
         (!self.alter_column && row.kind != RowKind::New).then(|| self.no_alter.clone())
     }
@@ -426,13 +426,11 @@ impl EditGate {
             return Some(reason.clone());
         }
         if row.kind == RowKind::Dropped {
-            return Some(DROPPED.clone());
+            return Some(t!("structure.dropped").into_owned().into());
         }
         (!self.primary_key_edit).then(|| self.no_key_edit.clone())
     }
 }
-
-const DROPPED: SharedString = SharedString::new_static("The column is dropped: restore it first.");
 
 impl EditRender {
     pub(in crate::app) fn field_block(&self, row: &EditRow, field: Field) -> Option<SharedString> {
@@ -659,7 +657,7 @@ impl PropertiesEdit {
 
     /// The tab left this table: nothing of the draft may be applied any more, and its dialog goes.
     pub(in crate::app) fn detach(&mut self, cx: &mut Context<Self>) {
-        self.context.disabled = Some("The table of this tab changed: the pending structure changes were dropped.".into());
+        self.context.disabled = Some(t!("structure.table_changed").into_owned());
         self.gate = EditGate::of(&self.context);
         if let Some(window) = self.session.dialog_to_close(false) {
             structure_edit::close_dialog_later(window, cx);
@@ -1400,10 +1398,10 @@ impl AppRoot {
             self.structure_edit_context(&tab.connection_id, &tab.database, schema.as_deref()).map(Rc::new)
         };
         let Some(context) = context else {
-            return Some(Err("Structure editing is not available for this kind of connection.".into()));
+            return Some(Err(t!("structure.not_available").into_owned()));
         };
         if !self.driver_describes_tables(&tab.connection_id) {
-            return Some(Err("This driver does not report table properties (metadata.table_properties): the table's structure cannot be edited.".into()));
+            return Some(Err(t!("structure.no_properties").into_owned()));
         }
         let object = NavigatorNodeId::Object {
             connection: tab.connection_id.clone(),
@@ -1418,21 +1416,19 @@ impl AppRoot {
             None => props.data.as_deref().and_then(|data| data.ddl.as_deref()).is_some_and(ddl_is_view),
         };
         if self.navigator.object_kind(&object) == Some(KindOfObject::Sequence) {
-            return Some(Err("A sequence has no columns to edit: change it with ALTER SEQUENCE.".into()));
+            return Some(Err(t!("structure.sequence").into_owned()));
         }
         if is_view {
-            return Some(Err(
-                "Views and materialized views have no columns of their own to edit: change the query that defines them instead.".into(),
-            ));
+            return Some(Err(t!("structure.view").into_owned()));
         }
         if let Some(reason) = &context.disabled {
             return Some(Err(reason.clone()));
         }
         Some(match (&props.status, props.data.as_deref()) {
             (_, Some(data)) if !data.columns.is_empty() => Ok(context),
-            (crate::properties_model::LoadStatus::Failed(_), _) => Err("The table's properties could not be loaded.".into()),
-            (crate::properties_model::LoadStatus::Loaded, Some(_)) => Err("The driver reported no columns for this table.".into()),
-            _ => Err("The table's properties are still loading.".into()),
+            (crate::properties_model::LoadStatus::Failed(_), _) => Err(t!("structure.load_failed").into_owned()),
+            (crate::properties_model::LoadStatus::Loaded, Some(_)) => Err(t!("structure.no_columns").into_owned()),
+            _ => Err(t!("structure.still_loading").into_owned()),
         })
     }
 
@@ -1444,7 +1440,7 @@ impl AppRoot {
                 self.notify_tab(tab_id, cx);
             } else {
                 // Leaving would lose the draft: the toggle reads as on and says what to do.
-                entity.update(cx, |edit, cx| edit.show_notice("Apply or discard the pending changes before leaving edit mode.".into(), true, cx));
+                entity.update(cx, |edit, cx| edit.show_notice(t!("structure.leave_pending").into_owned(), true, cx));
             }
             return;
         }
@@ -1526,16 +1522,16 @@ impl AppRoot {
         // Leaving the edit mode would lose the draft: it asks for Apply or Discard all first.
         let (toggle_reason, tooltip) = match (&state, gate) {
             (Some(state), _) if state.pending > 0 => (
-                Some("Apply or discard the pending changes before leaving edit mode.".to_owned()),
-                "Apply or discard the pending changes before leaving edit mode.".to_owned(),
+                Some(t!("structure.leave_pending").into_owned()),
+                t!("structure.leave_pending").into_owned(),
             ),
-            (Some(_), _) => (None, "Leave the structure edit mode".to_owned()),
-            (None, Ok(_)) => (None, "Edit the columns, the primary key, the indexes and the foreign keys of this table".to_owned()),
+            (Some(_), _) => (None, t!("structure.leave").into_owned()),
+            (None, Ok(_)) => (None, t!("structure.edit_tip").into_owned()),
             (None, Err(reason)) => (Some(reason.clone()), reason),
         };
         let toggle = Button::new(("properties-edit-toggle", tab_id))
             .icon(Icon::empty().path("icons/pencil-ruler.svg").size(px(14.0)))
-            .label("Edit structure")
+            .label(t!("structure.edit"))
             .with_size(Size::Small)
             .compact()
             .ghost()
@@ -1561,54 +1557,54 @@ impl AppRoot {
                 .tooltip(tooltip)
                 .debug_selector(move || id.into())
         };
-        let changes = if state.pending > 0 { format!("Changes ({})", state.pending) } else { "Changes".to_owned() };
+        let changes = if state.pending > 0 { t!("changes.title_count", count = state.pending).into_owned() } else { t!("changes.title").into_owned() };
         Some(
             group
                 .child(
-                    button("properties-edit-changes", "Changes")
+                    button("properties-edit-changes", "")
                         .label(changes)
                         .selected(state.pending > 0)
                         .tooltip(if state.pending > 0 {
-                            "Review and apply the pending structure changes"
+                            tstatic!("structure.review_tip")
                         } else {
-                            "No pending structure changes"
+                            tstatic!("structure.no_pending_tip")
                         })
                         .on_click(cx.listener(move |this, _, window, cx| this.open_properties_changes(tab_id, window, cx))),
                 )
                 .child(
-                    icon_button("properties-edit-undo", "icons/undo-2.svg", "Undo")
+                    icon_button("properties-edit-undo", "icons/undo-2.svg", tstatic!("structure.undo"))
                         .disabled(!state.can_undo || !editable)
                         .on_click(cx.listener(move |this, _, _, cx| this.with_properties_edit(tab_id, cx, |edit, cx| edit.undo(cx)))),
                 )
                 .child(
-                    icon_button("properties-edit-redo", "icons/redo-2.svg", "Redo")
+                    icon_button("properties-edit-redo", "icons/redo-2.svg", tstatic!("structure.redo"))
                         .disabled(!state.can_redo || !editable)
                         .on_click(cx.listener(move |this, _, _, cx| this.with_properties_edit(tab_id, cx, |edit, cx| edit.redo(cx)))),
                 )
                 .child(
-                    icon_button("properties-edit-discard-all", "icons/eraser.svg", "Discard all pending changes")
+                    icon_button("properties-edit-discard-all", "icons/eraser.svg", tstatic!("structure.discard_all_tip"))
                         .disabled(state.pending == 0 || !editable)
                         .on_click(cx.listener(move |this, _, _, cx| this.with_properties_edit(tab_id, cx, |edit, cx| edit.discard_all(cx)))),
                 )
                 .children((tab == PropertiesTab::Columns).then(|| {
-                    button("properties-edit-add-column", "Column")
+                    button("properties-edit-add-column", tstatic!("structure.add_column"))
                         .icon(Icon::empty().path("icons/plus.svg").size(px(14.0)))
                         .disabled(!editable)
-                        .tooltip(state.gate.blocked.clone().unwrap_or_else(|| "Add a column to this table".into()))
+                        .tooltip(state.gate.blocked.clone().unwrap_or_else(|| t!("structure.add_column_tip").into_owned().into()))
                         .on_click(cx.listener(move |this, _, window, cx| this.add_properties_column(tab_id, window, cx)))
                 }))
                 .children((tab == PropertiesTab::Indexes).then(|| {
-                    button("properties-edit-add-index", "Index")
+                    button("properties-edit-add-index", tstatic!("structure.add_index"))
                         .icon(Icon::empty().path("icons/plus.svg").size(px(14.0)))
                         .disabled(state.lists.index_add_block.is_some())
-                        .tooltip(state.lists.index_add_block.clone().unwrap_or_else(|| "Add an index to this table".to_owned()))
+                        .tooltip(state.lists.index_add_block.clone().unwrap_or_else(|| t!("structure.add_index_tip").into_owned()))
                         .on_click(cx.listener(move |this, _, window, cx| this.open_properties_index_form(tab_id, window, cx)))
                 }))
                 .children((tab == PropertiesTab::ForeignKeys).then(|| {
-                    button("properties-edit-add-foreign-key", "Foreign key")
+                    button("properties-edit-add-foreign-key", tstatic!("structure.add_foreign_key"))
                         .icon(Icon::empty().path("icons/plus.svg").size(px(14.0)))
                         .disabled(state.lists.foreign_key_add_block.is_some())
-                        .tooltip(state.lists.foreign_key_add_block.clone().unwrap_or_else(|| "Add a foreign key to this table".to_owned()))
+                        .tooltip(state.lists.foreign_key_add_block.clone().unwrap_or_else(|| t!("structure.add_foreign_key_tip").into_owned()))
                         .on_click(cx.listener(move |this, _, window, cx| this.open_properties_foreign_key_form(tab_id, window, cx)))
                 }))
                 .children(state.notice.map(|(text, failed)| {
@@ -1887,9 +1883,9 @@ impl AppRoot {
         let widths = EditWidths::new(measured);
         let table_width = widths.min_total();
         let title = if state.filtered.len() == state.rows.len() {
-            format!("Columns ({})", state.rows.len())
+            t!("properties.columns_title", count = state.rows.len()).into_owned()
         } else {
-            format!("Columns ({}/{})", state.filtered.len(), state.rows.len())
+            t!("properties.columns_title_filtered", shown = state.filtered.len(), total = state.rows.len()).into_owned()
         };
         let header = div()
             .debug_selector(|| "columns-table-header".into())
@@ -1903,12 +1899,12 @@ impl AppRoot {
             .border_b_1()
             .border_color(theme::border())
             .child(grid_cell(widths.marker, true))
-            .child(flex_cell(widths.name, true).child("Name"))
-            .child(flex_cell(widths.type_name, true).child("Type"))
-            .child(grid_cell(widths.nullable, true).child("Nullable"))
-            .child(grid_cell(widths.key, true).child("Key"))
-            .child(flex_cell(widths.default, true).child("Default"))
-            .child(flex_cell(widths.comment, true).child("Comment"))
+            .child(flex_cell(widths.name, true).child(t!("properties.name")))
+            .child(flex_cell(widths.type_name, true).child(t!("properties.type")))
+            .child(grid_cell(widths.nullable, true).child(t!("properties.nullable")))
+            .child(grid_cell(widths.key, true).child(t!("properties.key")))
+            .child(flex_cell(widths.default, true).child(t!("properties.default")))
+            .child(flex_cell(widths.comment, true).child(t!("properties.comment")))
             .child(grid_cell(widths.action, true));
         let empty = state.filtered.is_empty();
         let list = uniform_list(
@@ -2074,9 +2070,9 @@ fn edit_row(tab_id: u64, position: usize, state: &EditRender, widths: &EditWidth
     let nullable = boolean("properties-edit-nullable", "properties-edit-nullable-box", row.nullable(), state.nullable_block(row), AppRoot::set_row_nullable, cx);
     let key = boolean("properties-edit-key", "properties-edit-key-box", row.primary_key, state.key_block(row), AppRoot::set_row_key, cx);
     let (action_label, action_selector) = match row.kind {
-        RowKind::Dropped => ("Restore", "properties-edit-restore"),
-        RowKind::New => ("Remove", "properties-edit-remove"),
-        _ => ("Drop", "properties-edit-drop"),
+        RowKind::Dropped => (tstatic!("structure.restore"), "properties-edit-restore"),
+        RowKind::New => (tstatic!("structure.remove"), "properties-edit-remove"),
+        _ => (tstatic!("structure.drop"), "properties-edit-drop"),
     };
     let editable = state.gate.blocked.is_none();
     let action = {

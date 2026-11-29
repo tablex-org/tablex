@@ -87,6 +87,37 @@ fn the_header_menu_pins_a_column_first_and_it_stays_put_while_the_grid_scrolls(c
 }
 
 #[gpui::test]
+fn the_row_number_gutter_stays_at_the_left_edge_while_the_grid_scrolls_with_nothing_pinned(cx: &mut TestAppContext) {
+    let (app, visual) = wide_grid_app(cx, 60, 100);
+    visual.update(|window, _| window.activate_window());
+    assert_eq!(pinned_state(&app, visual).0, 0, "nothing is pinned");
+    let gutter_at_rest = left_of(visual, "pending-delete-row-3");
+    let header_at_rest = left_of(visual, "grid-header-cell-0");
+
+    // Part of the way across the first column: the gutter did not move, the column slid under it.
+    scroll_wide_grid(&app, visual, Some(100.0), None);
+    assert_eq!(left_of(visual, "pending-delete-row-3"), gutter_at_rest, "the gutter stays");
+    assert!(left_of(visual, "grid-header-cell-0") < header_at_rest, "the column scrolls under the gutter");
+    // Clicks still resolve against the scroll: a cell right of the gutter is the one that is picked.
+    let cell = visual.debug_bounds("grid-body-cell-3-2").expect("column 2 is painted").center();
+    visual.simulate_click(cell, Default::default());
+    visual.run_until_parked();
+    app.read_with(visual, |this, _| {
+        let range = this.av().grid_ui.selection.borrow().range.expect("a cell is selected").normalized();
+        assert_eq!((range.start.row, range.start.column), (3, 2));
+    });
+
+    // Far right, and back: the same.
+    let max_x = app.update(visual, |this, _| f32::from(this.av().grid_horizontal_scroll.max_offset().x));
+    scroll_wide_grid(&app, visual, Some(max_x), Some(5.0 * theme::ROW_HEIGHT));
+    assert_eq!(left_of(visual, "pending-delete-row-7"), gutter_at_rest, "the gutter stays at the far right too");
+    assert!(visual.debug_bounds("grid-header-cell-99").is_some());
+    scroll_wide_grid(&app, visual, Some(0.0), None);
+    assert_eq!(left_of(visual, "pending-delete-row-7"), gutter_at_rest);
+    assert_eq!(left_of(visual, "grid-header-cell-0"), header_at_rest, "back at rest");
+}
+
+#[gpui::test]
 fn freeze_first_column_toggles_and_unpin_all_clears(cx: &mut TestAppContext) {
     let (app, visual) = wide_grid_app(cx, 60, 100);
     visual.update(|window, _| window.activate_window());
@@ -617,4 +648,243 @@ fn each_script_result_tab_pins_its_own_duplicate(cx: &mut TestAppContext) {
         assert_eq!(pin_labels(&script.results[0].pinned), ["id#1"]);
         assert!(script.results[1].pinned.is_empty());
     });
+}
+
+/// Every painted column's header cell and the body cells of the first painted row share one left edge
+/// and width, and the row-number header is as wide as the row-number cells.
+fn assert_header_matches_body(visual: &mut gpui::VisualTestContext, columns: usize, label: &str) -> bool {
+    let bounds = |visual: &mut gpui::VisualTestContext, name: String| {
+        let selector: &'static str = Box::leak(name.into_boxed_str());
+        visual.debug_bounds(selector)
+    };
+    let row = (0..200)
+        .find(|row| bounds(visual, format!("grid-body-gutter-{row}")).is_some())
+        .unwrap_or_else(|| panic!("{label}: no body row is painted"));
+    let head = bounds(visual, "grid-header-gutter".into()).unwrap_or_else(|| panic!("{label}: no row-number header"));
+    let body = bounds(visual, format!("grid-body-gutter-{row}")).unwrap();
+    assert_eq!((head.left(), head.size.width), (body.left(), body.size.width), "{label}: row-number header vs cell");
+    let mut painted = 0;
+    let mut shifted = false;
+    for column in 0..columns {
+        let header = bounds(visual, format!("grid-header-cell-{column}"));
+        let cell = bounds(visual, format!("grid-body-cell-{row}-{column}"));
+        assert_eq!(header.is_some(), cell.is_some(), "{label}: column {column} is painted in the header and the body alike");
+        if let (Some(header), Some(cell)) = (header, cell) {
+            painted += 1;
+            // Where the header's name and the cell's text start: the same edge, also for a column
+            // that is partly under the row-number block.
+            let name = bounds(visual, format!("grid-header-text-{column}")).expect("the header name is painted");
+            let marker = bounds(visual, format!("grid-body-text-{row}-{column}"));
+            let text = marker.map_or(cell.left() + gpui::px(8.0), |marker| marker.left());
+            assert_eq!(name.left(), text, "{label}: column {column} header name vs body text start");
+            shifted |= marker.is_some();
+            assert_eq!(
+                (header.left(), header.size.width),
+                (cell.left(), cell.size.width),
+                "{label}: column {column} header vs body (left, width)"
+            );
+        }
+    }
+    assert!(painted > 0, "{label}: no column is painted");
+    shifted
+}
+
+fn scroll_through_partial_offsets(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, columns: usize) {
+    let max_x = app.update(visual, |this, _| f32::from(this.av().grid_horizontal_scroll.max_offset().x));
+    assert!(max_x > 0.0, "the grid scrolls horizontally");
+    for x in [0.0, 37.0, 100.0, 159.5, 160.0, 250.5, 700.25, max_x / 2.0, max_x - 20.0, max_x] {
+        scroll_wide_grid(app, visual, Some(x), Some(40.0 * theme::ROW_HEIGHT));
+        let shifted = assert_header_matches_body(visual, columns, &format!("scrolled {x}px"));
+        // Not a column edge (160 px wide columns, no pinned columns): part of one is hidden.
+        if x == 100.0 || x == 37.0 || x == 250.5 {
+            assert!(shifted, "scrolled {x}px: a column is partly under the row-number block");
+        }
+    }
+}
+
+#[gpui::test]
+fn sql_grid_header_cells_line_up_with_the_body_at_every_horizontal_scroll(cx: &mut TestAppContext) {
+    let (app, visual) = wide_grid_app(cx, 120, 100);
+    visual.update(|window, _| window.activate_window());
+    scroll_through_partial_offsets(&app, visual, 100);
+    // Pinned columns: the same, with the sticky block.
+    app.update(visual, |this, cx| {
+        let tab = this.active_id();
+        this.pin_column(tab, 0, cx);
+    });
+    settle(visual);
+    scroll_through_partial_offsets(&app, visual, 100);
+}
+
+#[gpui::test]
+fn mongo_grid_header_cells_line_up_with_the_body_at_every_horizontal_scroll(cx: &mut TestAppContext) {
+    let (app, visual) = grid_scenario_app(cx, "mongo-grid");
+    visual.update(|window, _| window.activate_window());
+    settle(visual);
+    let columns = app.read_with(visual, |this, _| this.display_column_count(this.active_id()));
+    assert!(columns > 6, "the fixture collection has several columns ({columns})");
+    scroll_through_partial_offsets(&app, visual, columns);
+}
+
+/// The column partly under the sticky block (the row numbers and `sticky_columns` pinned columns)
+/// starts its header name and its body text at the block's visible edge plus the cell padding, where
+/// the scroll container really puts it. Returns whether such a column was painted.
+fn assert_hidden_column_starts_at_the_visible_edge(
+    visual: &mut gpui::VisualTestContext,
+    columns: usize,
+    sticky_columns: usize,
+    label: &str,
+) -> bool {
+    let bounds = |visual: &mut gpui::VisualTestContext, name: String| {
+        let selector: &'static str = Box::leak(name.into_boxed_str());
+        visual.debug_bounds(selector)
+    };
+    let mut edge = bounds(visual, "grid-header-gutter".into()).expect("the row-number header").right();
+    for column in 0..sticky_columns {
+        edge = bounds(visual, format!("grid-header-cell-{column}")).expect("a pinned header").right();
+    }
+    let row = (0..200)
+        .find(|row| bounds(visual, format!("grid-body-gutter-{row}")).is_some())
+        .unwrap_or_else(|| panic!("{label}: no body row is painted"));
+    let want = f32::from(edge) + 8.0;
+    let mut hidden = false;
+    for column in sticky_columns..columns {
+        let Some(header) = bounds(visual, format!("grid-header-cell-{column}")) else { continue };
+        // Less than the 24 px a column keeps past the block: it keeps its natural padding.
+        if header.left() >= edge || header.right() - edge < gpui::px(24.0) {
+            continue;
+        }
+        hidden = true;
+        let name = bounds(visual, format!("grid-header-text-{column}"))
+            .unwrap_or_else(|| panic!("{label}: column {column} is partly hidden and its header name is not painted"));
+        let text = bounds(visual, format!("grid-body-text-{row}-{column}"))
+            .unwrap_or_else(|| panic!("{label}: column {column} is partly hidden and its body text is not marked"));
+        assert!(
+            (f32::from(name.left()) - want).abs() <= 1.5,
+            "{label}: column {column} header name starts at {} but the visible edge + 8 is {want}",
+            f32::from(name.left())
+        );
+        assert!(
+            (f32::from(text.left()) - want).abs() <= 1.5,
+            "{label}: column {column} body text starts at {} but the visible edge + 8 is {want}",
+            f32::from(text.left())
+        );
+        assert!(name.size.width > gpui::px(0.0), "{label}: column {column} header name has no width");
+    }
+    hidden
+}
+
+fn current_scroll(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> (f32, f32) {
+    app.update(visual, |this, _| {
+        let handle = &this.av().grid_horizontal_scroll;
+        (-f32::from(handle.offset().x), f32::from(handle.max_offset().x))
+    })
+}
+
+/// Columns of different widths (96 to 288 px), as a real result has.
+fn mix_column_widths(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) {
+    app.update(visual, |this, cx| {
+        let layout = &mut this.av_mut().grid_ui.layout;
+        for column in 0..layout.widths.len() {
+            layout.set_width(column, [96.0, 160.0, 224.0, 128.0, 288.0][column % 5]);
+        }
+        cx.notify();
+    });
+    settle(visual);
+}
+
+/// The Mongo find grid with the Value panel open (the grid is narrower than the window).
+fn mongo_grid_with_value_panel(
+    cx: &mut TestAppContext,
+) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext, usize) {
+    let (app, visual) = grid_scenario_app(cx, "mongo-grid");
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    settle(visual);
+    let columns = app.read_with(visual, |this, _| this.display_column_count(this.active_id()));
+    click_debug_button(visual, "cell-detail-rail-details");
+    mix_column_widths(&app, visual);
+    (app, visual, columns)
+}
+
+fn assert_edges_at_every_offset(
+    app: &gpui::Entity<AppRoot>,
+    visual: &mut gpui::VisualTestContext,
+    columns: usize,
+    sticky_columns: usize,
+    label: &str,
+) {
+    let (_, max_x) = current_scroll(app, visual);
+    assert!(max_x > 0.0, "{label}: the grid scrolls horizontally");
+    let mut seen = 0;
+    for x in [37.0, 100.0, 250.5, max_x / 3.0, max_x / 2.0, max_x - 20.0, max_x] {
+        scroll_wide_grid(app, visual, Some(x), Some(0.0));
+        let label = format!("{label}, scrolled {x}px");
+        assert_header_matches_body(visual, columns, &label);
+        seen += assert_hidden_column_starts_at_the_visible_edge(visual, columns, sticky_columns, &label) as usize;
+    }
+    assert!(seen > 0, "{label}: some offset leaves a column partly under the block");
+}
+
+#[gpui::test]
+fn a_column_under_the_sticky_block_starts_at_the_visible_edge_with_the_value_panel_open(cx: &mut TestAppContext) {
+    let (app, visual, columns) = mongo_grid_with_value_panel(cx);
+    assert_edges_at_every_offset(&app, visual, columns, 0, "panel open");
+}
+
+#[gpui::test]
+fn a_column_under_the_sticky_block_starts_at_the_visible_edge_without_a_side_panel(cx: &mut TestAppContext) {
+    let (app, visual) = grid_scenario_app(cx, "mongo-grid");
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(900.0)));
+    settle(visual);
+    let columns = app.read_with(visual, |this, _| this.display_column_count(this.active_id()));
+    mix_column_widths(&app, visual);
+    assert_edges_at_every_offset(&app, visual, columns, 0, "no panel");
+
+    // A SQL tab with 100 columns, plain and with a pinned column.
+    let (app, visual) = wide_grid_app(cx, 120, 100);
+    visual.update(|window, _| window.activate_window());
+    mix_column_widths(&app, visual);
+    assert_edges_at_every_offset(&app, visual, 100, 0, "sql");
+    app.update(visual, |this, cx| {
+        let tab = this.active_id();
+        this.pin_column(tab, 0, cx);
+    });
+    settle(visual);
+    assert_edges_at_every_offset(&app, visual, 100, 1, "sql, one column pinned");
+}
+
+/// The scroll container clamps the offset when it is laid out, after the frame was built for the old
+/// one (the grid got wider). The frame that shows the clamped offset must follow.
+#[gpui::test]
+fn a_column_under_the_sticky_block_follows_the_offset_the_grid_is_clamped_to(cx: &mut TestAppContext) {
+    let (app, visual, columns) = mongo_grid_with_value_panel(cx);
+    let (_, narrow_max) = current_scroll(&app, visual);
+    // The window gets wider: the grid's largest offset shrinks below the one it is at.
+    for width in [1450.0, 1500.0, 1600.0, 1700.0, 2000.0] {
+        visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+        run_requested_frames(visual);
+        scroll_wide_grid(&app, visual, Some(narrow_max), Some(0.0));
+        visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.0)));
+        run_requested_frames(visual);
+        let (offset, max_x) = current_scroll(&app, visual);
+        let label = format!("after the window got {width}px wide");
+        assert!(max_x < narrow_max, "{label}: a wider window leaves less to scroll ({narrow_max} -> {max_x})");
+        assert_eq!(offset, max_x, "{label}: the offset was clamped");
+        assert_hidden_column_starts_at_the_visible_edge(visual, columns, 0, &label);
+        assert_header_matches_body(visual, columns, &label);
+    }
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    run_requested_frames(visual);
+    let (_, max_x) = current_scroll(&app, visual);
+
+    // The panel closes: the same, the other way round.
+    scroll_wide_grid(&app, visual, Some(max_x), Some(0.0));
+    click_debug_button(visual, "cell-detail-rail-details");
+    run_requested_frames(visual);
+    let (_, wider_max) = current_scroll(&app, visual);
+    assert!(wider_max < max_x, "closing the panel leaves less to scroll ({max_x} -> {wider_max})");
+    assert!(assert_hidden_column_starts_at_the_visible_edge(visual, columns, 0, "after the panel closed"));
+    assert_header_matches_body(visual, columns, "after the panel closed");
 }

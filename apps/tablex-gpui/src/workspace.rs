@@ -57,6 +57,12 @@ pub enum TabKind {
     /// The DDL of two tables or views side by side as a line diff: the first one's connection is in the tab's identity fields; the
     /// diff is a `DdlCompareState` of the app. Never persisted: it is a read of the server.
     Compare,
+    /// Two schemas compared and a script that makes the target like the source: the source's connection is in the tab's identity
+    /// fields; the view is a `SchemaCompareView` entity of the app. Never persisted: it is a read of two servers.
+    SchemaCompare,
+    /// A value searched for in the tables of a schema (Find Data): the connection is in the tab's identity fields; the view is a
+    /// `FindDataView` entity of the app. Never persisted: it is a read of the server.
+    FindData,
     /// The result area of a query tab, shown in a tab of its own (the query tab shows a note in
     /// its place): the source tab is kept by the app. Never persisted: it is a view of another
     /// tab's result.
@@ -255,6 +261,10 @@ pub struct TabRuntime {
     pub script: Option<crate::script_run::ScriptView>,
     /// The single-statement run in flight came from the editor: its result replaces the script's.
     pub editor_run_pending: bool,
+    /// The text an AI agent asked the app to run (`show_query` with `run`): while the tab's text is
+    /// still exactly this, its runs are sent read-only, so the server refuses a write the checks
+    /// missed (a stored function). A text the user has edited is theirs and runs as usual.
+    pub agent_read_only_text: Option<String>,
     /// What the user typed for `:name` / `${name}` parameters, offered again by the next run.
     pub param_values: HashMap<String, crate::sql_params::Value>,
 }
@@ -341,6 +351,7 @@ impl Default for TabRuntime {
             pending_ddl: Vec::new(),
             script: None,
             editor_run_pending: false,
+            agent_read_only_text: None,
             param_values: HashMap::new(),
         }
     }
@@ -614,7 +625,7 @@ fn session_tab(tab: &Tab) -> Option<crate::gpui_session::SessionTab> {
         // Singleton utility tab; reopened on demand.
         TabKind::DriverManager | TabKind::Settings => return None,
         // A wizard over a file and a load in flight: nothing to restore.
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::Results | TabKind::ErrorLog | TabKind::History => return None,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Results | TabKind::ErrorLog | TabKind::History => return None,
     };
     Some(SessionTab {
         kind: kind.into(),
@@ -1166,7 +1177,7 @@ impl WorkspaceState {
             self.activate_tab(id);
             return id;
         }
-        let title = format!("{} diagram", schema.unwrap_or(database));
+        let title = t!("diagram.title", name = schema.unwrap_or(database)).into_owned();
         let id = self.open_tab_with_kind(TabKind::Diagram, title);
         if let Some(tab) = self.active_tab_mut() {
             tab.connection_id = connection_id.to_string();
@@ -1295,6 +1306,26 @@ impl WorkspaceState {
     /// Opens a tab for the DDL compare of two objects (the first one's connection is the tab's).
     pub fn open_compare_tab(&mut self, connection_id: &str, title: &str) -> u64 {
         let id = self.open_tab_with_kind(TabKind::Compare, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens a Schema Compare tab (the source's connection is the tab's).
+    pub fn open_schema_compare_tab(&mut self, connection_id: &str, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::SchemaCompare, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens a Find Data tab (the searched connection is the tab's).
+    pub fn open_find_data_tab(&mut self, connection_id: &str, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::FindData, title.to_string());
         if let Some(tab) = self.active_tab_mut() {
             tab.connection_id = connection_id.to_string();
         }

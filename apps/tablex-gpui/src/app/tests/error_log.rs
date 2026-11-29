@@ -580,9 +580,12 @@ fn pane_is_resizable_and_keeps_its_height_when_reopened(cx: &mut TestAppContext)
     let (_app, visual) = error_log_app(cx);
     open_log_pane(visual);
     let pane = visual.debug_bounds("error-log-pane").unwrap();
+    // It opens at 22% of the window height, between 150 and 200px.
+    let window_height = visual.update(|window, _| f32::from(window.viewport_size().height));
+    let expected = gpui::px((window_height * 0.22).clamp(150.0, 200.0));
     assert!(
-        (pane.size.height - gpui::px(200.0)).abs() < gpui::px(6.0),
-        "default height is about 200px, got {:?}",
+        (pane.size.height - expected).abs() < gpui::px(6.0),
+        "default height is about {expected:?}, got {:?}",
         pane.size.height
     );
     // Drag the divider (the pane's top edge) 60px up.
@@ -672,7 +675,7 @@ fn row_cells_start_at_the_same_x_as_their_header_cells(cx: &mut TestAppContext) 
     );
     assert!(message.right() <= source.left() + gpui::px(0.5) && source.right() <= date.left() + gpui::px(0.5));
     assert_eq!(source.size.width, gpui::px(200.0));
-    assert_eq!(date.size.width, gpui::px(170.0));
+    assert_eq!(date.size.width, gpui::px(152.0));
     assert!(date.right() <= pane.right(), "the table fits the pane");
     let row = bounds(visual, "error-row-0");
     assert!(row.size.width >= pane.size.width - gpui::px(1.0), "rows fill the pane width");
@@ -694,7 +697,7 @@ fn cmd_shift_l_toggles_the_pane(cx: &mut TestAppContext) {
 
 // ---- placement: bottom, right or a tab of its own ----------------------------------
 
-/// Picks `slug` ("below", "right", "tab") in the Error Log toolbar's position menu.
+/// Picks `slug` ("bottom", "right", "tab") in the Error Log toolbar's position menu.
 fn pick_error_log_place(visual: &mut gpui::VisualTestContext, slug: &str) {
     click_debug_button(visual, "error-log-place");
     settle(visual);
@@ -757,7 +760,7 @@ fn the_position_menu_moves_the_pane_bottom_right_and_to_a_tab(cx: &mut TestAppCo
     assert!(pane.size.width > gpui::px(500.0) && pane.size.height > gpui::px(400.0), "fills the tab: {pane:?}");
 
     // Back to the bottom: the tab closes, the pane is under the editor again.
-    pick_error_log_place(visual, "below");
+    pick_error_log_place(visual, "bottom");
     assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Bottom);
     app.read_with(visual, |this, _| {
         assert!(this.workspace.tab(tab).is_none(), "the Error Log tab closed");
@@ -776,6 +779,20 @@ fn narrow_panes_drop_source_then_date_and_keep_the_message_readable() {
     assert_eq!(ColumnLayout::for_width(480.0), ColumnLayout { source: false, date: true });
     assert_eq!(ColumnLayout::for_width(360.0), ColumnLayout { source: false, date: true });
     assert_eq!(ColumnLayout::for_width(320.0), ColumnLayout { source: false, date: false });
+}
+
+/// The bottom pane opens at a share of a short window's height, not 200pt of it, so the results above
+/// keep their rows; a tall window gets the 200pt.
+#[gpui::test]
+fn the_bottom_pane_opens_shorter_in_a_small_window(cx: &mut TestAppContext) {
+    let (_app, visual) = layout_app(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(700.0)));
+    click_debug_button(visual, "global-new-query");
+    settle(visual);
+    open_log_pane(visual);
+    settle(visual);
+    let pane = visual.debug_bounds("error-log-pane").expect("pane");
+    assert!(pane.size.height <= gpui::px(160.0) && pane.size.height >= gpui::px(120.0), "a short pane at 1000x700: {pane:?}");
 }
 
 /// The Right place at the default 1100pt window: the table keeps a readable Message column, the
@@ -804,7 +821,11 @@ fn right_pane_at_the_default_window_size_has_a_readable_table_and_no_overlap(cx:
     let columns = visual.debug_bounds("error-col-message").unwrap();
     assert!(header.bottom() <= filters.top() + gpui::px(0.5), "title row above the filters: {header:?} {filters:?}");
     assert!(filters.bottom() <= columns.top() + gpui::px(0.5), "filters above the table header: {filters:?} {columns:?}");
-    assert!(header.size.height < gpui::px(40.0) && filters.size.height <= gpui::px(32.5), "one line each");
+    // The pills are one line; the search field is beside them or, with too little room, a line of its own.
+    assert!(header.size.height < gpui::px(44.0) && filters.size.height <= gpui::px(72.0), "at most two lines: {filters:?}");
+    // The header every side panel has: the same height as the Value panel's and the History pane's.
+    // Beside the grid it is the grid header's height, so the two lines under them are one line.
+    assert_eq!(f32::from(header.size.height), crate::app::results::placement::panel_header_height(crate::app::results::placement::PanelPlace::Right));
     // Title, pills and search sit left to right inside their row; the close button ends the title row.
     let title_count = visual.debug_bounds("error-log-count").unwrap();
     let place = visual.debug_bounds("error-log-place").unwrap();
@@ -812,9 +833,14 @@ fn right_pane_at_the_default_window_size_has_a_readable_table_and_no_overlap(cx:
     assert!(title_count.right() <= place.left() && close.right() <= pane.right() + gpui::px(0.5));
     let last_pill = visual.debug_bounds("error-filter-info").unwrap();
     let search = visual.debug_bounds("error-log-search").unwrap();
-    assert!(last_pill.right() <= search.left() + gpui::px(0.5), "pills then search: {last_pill:?} {search:?}");
+    assert!(
+        last_pill.right() <= search.left() + gpui::px(0.5) || last_pill.bottom() <= search.top() + gpui::px(0.5),
+        "the search is beside the pills or under them: {last_pill:?} {search:?}"
+    );
     assert!(search.right() <= pane.right() + gpui::px(0.5), "search inside the pane: {search:?}");
-    assert!(search.size.width >= gpui::px(72.0));
+    assert!(search.bottom() <= filters.bottom() + gpui::px(0.5), "search inside its row: {search:?} {filters:?}");
+    // Wide enough for its placeholder, not a stub of "Search messag".
+    assert!(search.size.width >= gpui::px(250.0), "the search field is readable: {search:?}");
 
     // The Message column keeps the room; Source is dropped, Date stays.
     assert!(columns.size.width >= gpui::px(160.0), "Message is readable: {columns:?}");
@@ -893,7 +919,7 @@ fn moving_the_pane_keeps_filter_search_selection_sort_and_scroll(cx: &mut TestAp
     assert_eq!(before.0.sort, crate::error_log::SortKey::Source);
     assert_eq!(before.2, "failure");
     assert!(before.3 < -100.0, "scrolled down: {}", before.3);
-    for place in ["right", "tab", "below", "right"] {
+    for place in ["right", "tab", "bottom", "right"] {
         pick_error_log_place(visual, place);
         let after = snapshot(&app, visual);
         assert_eq!(after.0, before.0, "filter, search and sort spec after {place}");
@@ -916,7 +942,7 @@ fn the_toggle_works_in_every_place(cx: &mut TestAppContext) {
     for place in [ErrorLogPlace::Bottom, ErrorLogPlace::Right, ErrorLogPlace::Tab] {
         app.update(visual, |this, cx| {
             let mut next = (**this.settings).clone();
-            next.appearance.error_log_place = place;
+            next.appearance.set_error_log(place);
             this.apply_settings(next, None, cx);
         });
         settle(visual);
@@ -984,7 +1010,7 @@ fn the_chosen_place_survives_a_restart(cx: &mut TestAppContext) {
     visual.executor().advance_clock(std::time::Duration::from_millis(400));
     wait_until(visual, "the settings file", |_| path.exists());
     let on_disk = crate::settings::store::load(&path, &crate::settings::store::Legacy::default());
-    assert_eq!(on_disk.settings.appearance.error_log_place, crate::settings::ErrorLogPlace::Right);
+    assert_eq!(on_disk.settings.appearance.error_log(), crate::settings::ErrorLogPlace::Right);
     assert!(std::fs::read_to_string(&path).unwrap().contains("\"error_log_place\": \"right\""));
 
     // "Relaunch": defaults in memory, the file read back.
@@ -1002,4 +1028,341 @@ fn the_chosen_place_survives_a_restart(cx: &mut TestAppContext) {
     let pane = visual.debug_bounds("error-log-pane").expect("pane");
     assert!(pane.left() >= area.right() - gpui::px(1.0), "opens on the right after a restart");
     let _ = std::fs::remove_file(path);
+}
+
+// ---- placement: a popup and a window of its own --------------------------------------
+
+/// Opens the position menu of the Error Log in `visual`.
+fn open_error_log_place_menu(visual: &mut gpui::VisualTestContext) {
+    click_debug_button(visual, "error-log-place");
+    settle(visual);
+}
+
+/// The Error Log's window: a context that draws it.
+fn error_log_window_context(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> gpui::VisualTestContext {
+    let handle = app
+        .read_with(visual, |this, _| this.error_log_window())
+        .expect("the Error Log's window is open");
+    let mut other = gpui::VisualTestContext::from_window(handle, &visual.cx);
+    settle(&mut other);
+    other
+}
+
+fn error_log_window_count(visual: &mut gpui::VisualTestContext) -> usize {
+    visual.cx.update(|cx| cx.windows().len())
+}
+
+#[gpui::test]
+fn the_position_menu_lists_five_places_and_the_popup_floats_over_the_window(cx: &mut TestAppContext) {
+    use crate::settings::ErrorLogPlace;
+    let (app, visual, _query) = query_tab_with_log(cx);
+    report(&app, visual, |this| {
+        this.report_error(Area::Query, None, "first failure");
+        this.report_warning(Area::App, None, "second warning");
+    });
+
+    // The menu: Right, Bottom, Popup, Window, Tab, in that order, each with its icon.
+    open_error_log_place_menu(visual);
+    let items = ["right", "bottom", "popup", "window", "tab"].map(|slug| {
+        visual
+            .debug_bounds(Box::leak(format!("error-log-place-{slug}").into_boxed_str()))
+            .unwrap_or_else(|| panic!("{slug} is in the menu"))
+    });
+    assert!(items.windows(2).all(|pair| pair[0].top() < pair[1].top()), "in that order: {items:?}");
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+
+    let editor_before = visual.debug_bounds("query-editor-area").expect("editor area");
+    pick_error_log_place(visual, "popup");
+    assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Popup);
+    let window_bounds = visual.debug_bounds("status-bar").unwrap();
+    let popup = visual.debug_bounds("error-log-popup").expect("the floating panel");
+    let pane = visual.debug_bounds("error-log-pane").expect("the pane is in it");
+    assert!(pane.left() >= popup.left() - gpui::px(1.0) && pane.right() <= popup.right() + gpui::px(1.0), "{pane:?} in {popup:?}");
+    assert!(popup.right() <= window_bounds.right() && popup.bottom() <= window_bounds.top() + gpui::px(1.0), "inside the window, above the status bar: {popup:?}");
+    let editor = visual.debug_bounds("query-editor-area").unwrap();
+    assert!(editor.size.height > editor_before.size.height && editor.bottom() > popup.bottom(), "it floats: the editor has the whole area and the popup is over it: {editor:?} {popup:?}");
+    for row in 0..2 {
+        let cell = visual.debug_bounds(Box::leak(format!("error-cell-{row}-message").into_boxed_str())).expect("an entry");
+        assert!(cell.top() >= popup.top() && cell.bottom() <= popup.bottom() + gpui::px(1.0), "entry {row} in the popup: {cell:?} {popup:?}");
+    }
+    assert!(visual.debug_bounds("error-log-place").is_some() && visual.debug_bounds("error-log-close").is_some());
+    // It floats under the tab strip (the active tab's title and close button stay visible) and
+    // opens wide enough for all three columns.
+    let tab_bar = visual.debug_bounds("workspace-tab-bar").expect("the tab strip");
+    assert!(popup.top() >= tab_bar.bottom(), "below the tab strip at open: {popup:?} {tab_bar:?}");
+    assert!(visual.debug_bounds("error-col-source").is_some(), "Source is shown at the default size");
+    assert!(visual.debug_bounds("error-col-date").is_some() && visual.debug_bounds("error-col-message").is_some());
+
+    // The menu in the popup shows the popup as the checked place; going on to another place and back works.
+    pick_error_log_place(visual, "right");
+    assert!(visual.debug_bounds("error-log-popup").is_none(), "docked, not floating");
+    pick_error_log_place(visual, "popup");
+    assert!(visual.debug_bounds("error-log-popup").is_some());
+
+    // Dragged by the header and resized by the corner, inside the main area.
+    let before = visual.debug_bounds("error-log-popup").unwrap();
+    let handle = visual.debug_bounds("error-log-notice").unwrap().center();
+    visual.simulate_mouse_down(handle, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    assert!(visual.debug_bounds("error-log-popup-drag-overlay").is_some(), "a drag holds the pointer");
+    visual.simulate_mouse_move(handle - gpui::point(gpui::px(150.0), gpui::px(-60.0)), gpui::MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(handle - gpui::point(gpui::px(150.0), gpui::px(-60.0)), gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let moved = visual.debug_bounds("error-log-popup").unwrap();
+    assert!(visual.debug_bounds("error-log-popup-drag-overlay").is_none(), "the drag ended");
+    assert_eq!((moved.left(), moved.top()), (before.left() - gpui::px(150.0), before.top() + gpui::px(60.0)), "{before:?} -> {moved:?}");
+    assert_eq!(moved.size, before.size);
+    let grip = visual.debug_bounds("error-log-popup-resize").unwrap().center();
+    visual.simulate_mouse_down(grip, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    visual.simulate_mouse_move(grip - gpui::point(gpui::px(60.0), gpui::px(50.0)), gpui::MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(grip - gpui::point(gpui::px(60.0), gpui::px(50.0)), gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let resized = visual.debug_bounds("error-log-popup").unwrap();
+    assert_eq!(resized.origin, moved.origin);
+    assert_eq!(resized.size.width, moved.size.width - gpui::px(60.0));
+    assert_eq!(resized.size.height, moved.size.height - gpui::px(50.0));
+
+    // Closed from its button: gone, the place stays; opened again: floating in the same place.
+    click_debug_button(visual, "error-log-close");
+    settle(visual);
+    assert!(visual.debug_bounds("error-log-popup").is_none() && visual.debug_bounds("error-log-pane").is_none());
+    assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Popup);
+    click_debug_button(visual, "error-log-toggle");
+    settle(visual);
+    assert_eq!(visual.debug_bounds("error-log-popup"), Some(resized), "the same place and size");
+    assert!(visual.debug_bounds("error-cell-0-message").is_some(), "with its entries");
+
+    // Dragged far above the main area, it stops under the tab strip.
+    let handle = visual.debug_bounds("error-log-notice").unwrap().center();
+    visual.simulate_mouse_down(handle, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let above = gpui::point(handle.x, gpui::px(2.0));
+    visual.simulate_mouse_move(above, gpui::MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(above, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let raised = visual.debug_bounds("error-log-popup").unwrap();
+    let tab_bar = visual.debug_bounds("workspace-tab-bar").unwrap();
+    assert!(raised.top() < resized.top() && raised.top() == tab_bar.bottom(), "pinned under the tab strip: {raised:?} {tab_bar:?}");
+
+    // Escape in the pane closes it too, and the popup shuts out what is behind it (no click-through).
+    click_debug_button(visual, "error-log-body");
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    assert!(visual.debug_bounds("error-log-popup").is_none());
+}
+
+#[gpui::test]
+fn the_window_place_opens_a_window_with_the_entries_and_closing_it_goes_back(cx: &mut TestAppContext) {
+    use crate::settings::ErrorLogPlace;
+    let (app, visual, query) = query_tab_with_log(cx);
+    report(&app, visual, |this| {
+        this.report_error(Area::Query, None, "first failure");
+        this.report_warning(Area::App, None, "second warning");
+    });
+    assert_eq!(error_log_window_count(visual), 1);
+    pick_error_log_place(visual, "window");
+    assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Window);
+    assert_eq!(error_log_window_count(visual), 2, "a window of its own");
+    assert!(visual.debug_bounds("error-log-pane").is_none(), "no longer in the app's window");
+    assert_eq!(active_tab(&app, visual), query, "no tab either");
+    let mut other = error_log_window_context(&app, visual);
+    assert!(other.debug_bounds("error-log-window").is_some());
+    let pane = other.debug_bounds("error-log-pane").expect("the pane renders in its window");
+    for row in 0..2 {
+        assert!(other.debug_bounds(Box::leak(format!("error-cell-{row}-message").into_boxed_str())).is_some(), "entry {row}");
+    }
+    assert!(other.debug_bounds("error-log-search").is_some(), "the search field is in that window");
+    assert!(pane.size.width > gpui::px(500.0));
+
+    // Picking Window again opens no second window.
+    app.update(visual, |this, cx| this.sync_error_log_place(cx));
+    settle(visual);
+    assert_eq!(error_log_window_count(visual), 2);
+
+    // A new entry shows up in the window.
+    assert!(other.debug_bounds("error-cell-2-message").is_none());
+    report(&app, visual, |this| this.report_error(Area::Connect, None, "a third failure"));
+    settle(&mut other);
+    assert!(other.debug_bounds("error-cell-2-message").is_some(), "the new entry is in the window");
+
+    // What is typed in its search field filters it, and the filter survives the move back.
+    let search = other.debug_bounds("error-log-search").expect("search input");
+    other.simulate_click(search.center(), Default::default());
+    settle(&mut other);
+    other.simulate_input("third");
+    settle(&mut other);
+    settle(visual);
+    let state = app.read_with(visual, |this, _| (this.error_log.spec.query.clone(), this.error_log.log.len()));
+    assert_eq!(state, ("third".to_string(), 3));
+    assert!(other.debug_bounds("error-cell-1-message").is_none() && other.debug_bounds("error-cell-0-message").is_some());
+
+    // The close box: the Error Log is back at the bottom, still open, in the app's window.
+    assert!(other.simulate_close(), "the window may close");
+    other.update(|window, _| window.remove_window());
+    settle(visual);
+    assert_eq!(error_log_window_count(visual), 1);
+    assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Bottom);
+    app.read_with(visual, |this, cx| {
+        assert!(this.error_log.open && this.error_log_window().is_none());
+        assert_eq!(this.error_log.search.as_ref().unwrap().read(cx).value().to_string(), "third", "the field was made again with the filter");
+    });
+    let area = visual.debug_bounds("query-editor-area").expect("editor area");
+    let pane = visual.debug_bounds("error-log-pane").expect("the pane is docked again");
+    assert!(pane.top() >= area.bottom() - gpui::px(1.0), "below the editor");
+    assert!(visual.debug_bounds("error-cell-0-message").is_some() && visual.debug_bounds("error-cell-1-message").is_none());
+
+    // From a popup: Popup -> Window -> close goes back to the popup.
+    pick_error_log_place(visual, "popup");
+    pick_error_log_place(visual, "window");
+    assert_eq!(error_log_window_count(visual), 2);
+    let mut other = error_log_window_context(&app, visual);
+    // The window's own menu moves it out: the window closes and the pane is docked.
+    click_debug_button(&mut other, "error-log-place");
+    settle(&mut other);
+    click_debug_button(&mut other, "error-log-place-right");
+    settle(visual);
+    assert_eq!(error_log_window_count(visual), 1, "the window closed");
+    assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Right);
+    assert!(visual.debug_bounds("error-log-pane").is_some());
+    pick_error_log_place(visual, "popup");
+    pick_error_log_place(visual, "window");
+    let mut other = error_log_window_context(&app, visual);
+    assert!(other.simulate_close());
+    other.update(|window, _| window.remove_window());
+    settle(visual);
+    assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Popup, "back where it was before the window");
+    assert!(visual.debug_bounds("error-log-popup").is_some());
+
+    // Closing the Error Log from its window's button closes the window; the place stays Window and
+    // the next toggle opens the window again.
+    pick_error_log_place(visual, "window");
+    let mut other = error_log_window_context(&app, visual);
+    click_debug_button(&mut other, "error-log-close");
+    settle(visual);
+    assert_eq!(error_log_window_count(visual), 1);
+    assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Window);
+    assert!(!app.read_with(visual, |this, _| this.error_log.open));
+    click_debug_button(visual, "error-log-toggle");
+    settle(visual);
+    assert_eq!(error_log_window_count(visual), 2);
+    // The status-bar icon closes it again, window included.
+    click_debug_button(visual, "error-log-toggle");
+    settle(visual);
+    assert_eq!(error_log_window_count(visual), 1);
+    // Closing the app's window's tab does not matter: a closed log has no window.
+    app.read_with(visual, |this, _| assert!(this.error_log_window().is_none()));
+}
+
+#[gpui::test]
+fn the_settings_page_lists_five_places_and_moves_the_pane(cx: &mut TestAppContext) {
+    use crate::settings::ErrorLogPlace;
+    cx.dispatcher.allow_parking();
+    let (app, visual) = settings_app(cx);
+    open_settings_page(&app, visual);
+    open_log_pane(visual);
+    settings_nav(visual, "appearance");
+    let descriptor = registry::registry().iter().find(|descriptor| descriptor.id == "appearance.error_log_place").unwrap();
+    let registry::Kind::Choice { options } = &descriptor.kind else { panic!("a choice") };
+    assert_eq!(options.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ["bottom", "right", "tab", "popup", "window"]);
+
+    // The select: Bottom is the current one, four more below it, none after the fifth.
+    click(visual, "setting-control-appearance.error_log_place".into());
+    visual.simulate_keystrokes("down down down enter");
+    settle(visual);
+    assert_eq!(draft_of(&app, visual).appearance.error_log(), ErrorLogPlace::Popup, "the fourth option");
+    assert_eq!(applied(&app, visual).appearance.error_log(), ErrorLogPlace::Bottom, "a draft until Apply");
+    click(visual, "settings-apply".into());
+    assert_eq!(applied(&app, visual).appearance.error_log(), ErrorLogPlace::Popup);
+    assert!(visual.debug_bounds("error-log-popup").is_some(), "the open pane floats now");
+
+    click(visual, "setting-control-appearance.error_log_place".into());
+    visual.simulate_keystrokes("down enter");
+    settle(visual);
+    assert_eq!(draft_of(&app, visual).appearance.error_log(), ErrorLogPlace::Window, "the fifth option");
+    click(visual, "settings-apply".into());
+    assert_eq!(applied(&app, visual).appearance.error_log(), ErrorLogPlace::Window);
+    assert_eq!(error_log_window_count(visual), 2, "the open pane moved to a window");
+    assert!(visual.debug_bounds("error-log-popup").is_none() && visual.debug_bounds("error-log-pane").is_none());
+
+    // Five options and no sixth: one more down wraps round to the first.
+    click(visual, "setting-control-appearance.error_log_place".into());
+    visual.simulate_keystrokes("down enter");
+    settle(visual);
+    assert_eq!(draft_of(&app, visual).appearance.error_log(), ErrorLogPlace::Bottom);
+}
+
+#[test]
+fn the_places_of_the_error_log_are_stored_so_an_older_release_still_reads_the_file() {
+    use crate::settings::{store, Appearance, Choice, ErrorLogDock, ErrorLogFloat, ErrorLogPlace, Settings};
+    // What a release that only knows the docked places reads: `ErrorLogDock` under the old key.
+    #[derive(serde::Deserialize)]
+    #[serde(default)]
+    struct OldAppearance {
+        error_log_place: ErrorLogDock,
+    }
+    impl Default for OldAppearance {
+        fn default() -> Self {
+            Self { error_log_place: ErrorLogDock::Bottom }
+        }
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct OldSettings {
+        appearance: OldAppearance,
+    }
+
+    for (place, docked, float) in [
+        (ErrorLogPlace::Bottom, "bottom", None),
+        (ErrorLogPlace::Right, "right", None),
+        (ErrorLogPlace::Tab, "tab", None),
+        (ErrorLogPlace::Popup, "bottom", Some("popup")),
+        (ErrorLogPlace::Window, "bottom", Some("window")),
+    ] {
+        let mut settings = Settings::default();
+        settings.appearance.set_error_log(place);
+        let json: serde_json::Value = serde_json::from_slice(&store::encode(&settings).unwrap()).unwrap();
+        assert_eq!(json["appearance"]["error_log_place"], docked, "{place:?}: the key older releases read");
+        assert_eq!(json["appearance"].get("error_log_float").and_then(|value| value.as_str()), float, "{place:?}");
+        // The old reader parses it (an unknown value under that key would have failed the whole file).
+        let old: OldSettings = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(old.appearance.error_log_place.id(), docked);
+        // This release: save, load, the same place; the file is read as it is.
+        let dir = log_temp_dir("place-roundtrip");
+        let path = dir.join("settings.json");
+        store::save(&path, &settings).unwrap();
+        let loaded = store::load(&path, &store::Legacy::default());
+        assert_eq!(loaded.notice, None);
+        assert_eq!(loaded.settings.appearance.error_log(), place);
+        assert_eq!(loaded.settings, settings);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // A floating place leaves the docked one alone, so the way back is where the user had it.
+    let mut appearance = Appearance::default();
+    appearance.set_error_log(ErrorLogPlace::Right);
+    appearance.set_error_log(ErrorLogPlace::Window);
+    assert_eq!((appearance.error_log_place, appearance.error_log_float), (ErrorLogDock::Right, Some(ErrorLogFloat::Window)));
+    assert_eq!(appearance.error_log_docked(), ErrorLogPlace::Right);
+    appearance.set_error_log(ErrorLogPlace::Tab);
+    assert_eq!((appearance.error_log_place, appearance.error_log_float), (ErrorLogDock::Tab, None));
+}
+
+#[test]
+fn an_older_file_with_a_docked_place_loads_and_is_written_back_unchanged() {
+    use crate::settings::{store, ErrorLogPlace};
+    for (stored, place) in [("bottom", ErrorLogPlace::Bottom), ("right", ErrorLogPlace::Right), ("tab", ErrorLogPlace::Tab)] {
+        let dir = log_temp_dir("place-old");
+        let path = dir.join("settings.json");
+        std::fs::write(&path, format!(r#"{{"schema_version": 7, "appearance": {{"error_log_place": "{stored}"}}}}"#)).unwrap();
+        let loaded = store::load(&path, &store::Legacy::default());
+        assert_eq!(loaded.notice, None, "{stored}: read as it is");
+        assert_eq!(loaded.settings.appearance.error_log(), place);
+        assert!(!dir.join("settings.json.corrupt").exists());
+        let written: serde_json::Value = serde_json::from_slice(&store::encode(&loaded.settings).unwrap()).unwrap();
+        assert_eq!(written["appearance"]["error_log_place"], stored);
+        assert!(written["appearance"].get("error_log_float").is_none(), "nothing new in a file that does not need it");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

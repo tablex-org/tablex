@@ -429,20 +429,15 @@ pub(super) struct TrustTexts {
 
 pub(super) fn trust_texts(request: &HostKeyRequest, known_hosts: &str) -> TrustTexts {
     TrustTexts {
-        intro: format!(
-            "tablex has not connected to this SSH server before, so it cannot tell whether {} really is the server you expect.",
-            host_port_always(&request.host, request.port)
-        ),
+        intro: t!("app_dialogs.tablex_has_not_connected_to_this_ssh", p1 = host_port_always(&request.host, request.port)).into_owned(),
         rows: vec![
-            ("Host", request.host.clone(), "ssh-trust-host"),
-            ("Port", request.port.to_string(), "ssh-trust-port"),
-            ("Login", request.user.clone(), "ssh-trust-user"),
-            ("Key type", request.algorithm.clone(), "ssh-trust-algorithm"),
+            (tstatic!("app_dialogs.host"), request.host.clone(), "ssh-trust-host"),
+            (tstatic!("app_dialogs.port"), request.port.to_string(), "ssh-trust-port"),
+            (tstatic!("app_dialogs.login"), request.user.clone(), "ssh-trust-user"),
+            (tstatic!("app_dialogs.key_type"), request.algorithm.clone(), "ssh-trust-algorithm"),
             ("SHA-256", request.fingerprint.clone(), "ssh-trust-fingerprint"),
         ],
-        outro: format!(
-            "Compare the fingerprint with the one your administrator gave you. If you trust it, the key is recorded in {known_hosts} and checked on every connection; your ~/.ssh/known_hosts is never changed."
-        ),
+        outro: t!("app_dialogs.compare_the_fingerprint_with_the_one", known_hosts = known_hosts).into_owned(),
     }
 }
 
@@ -470,11 +465,7 @@ pub(super) fn ki_texts(prompt: &KiPrompt) -> KiTexts {
     };
     KiTexts {
         title: KI_TITLE,
-        host_line: format!(
-            "{}@{} asks:",
-            ssh_tunnel::plain_text(&prompt.user, 64),
-            host_port_always(&ssh_tunnel::plain_text(&prompt.host, 255), prompt.port)
-        ),
+        host_line: t!("app_dialogs.asks", p1 = ssh_tunnel::plain_text(&prompt.user, 64), p2 = host_port_always(&ssh_tunnel::plain_text(&prompt.host, 255), prompt.port)).into_owned(),
         server_text: [&prompt.name, &prompt.instructions]
             .into_iter()
             .filter(|text| !text.trim().is_empty())
@@ -518,25 +509,28 @@ pub(super) fn route_label(
     shared: bool,
 ) -> String {
     if !settings.enabled {
-        return format!("via {}", settings.proxy.describe());
+        return t!("tunnel_route.via", route = settings.proxy.describe()).into_owned();
     }
-    let mut label = format!("via SSH {}", ssh_label(via));
+    let mut label = t!("tunnel_route.via_ssh", host = ssh_label(via)).into_owned();
     match settings.jumps.len() {
         0 => {}
-        1 => label.push_str(" (1 jump)"),
-        count => label.push_str(&format!(" ({count} jumps)")),
+        1 => label.push_str(&format!(" {}", t!("tunnel_route.jump_one"))),
+        count => label.push_str(&format!(" {}", t!("tunnel_route.jump_other", count = count))),
     }
     if settings.proxy.enabled {
-        label.push_str(&format!(" through {}", settings.proxy.describe()));
+        label.push_str(&format!(" {}", t!("tunnel_route.through", proxy = settings.proxy.describe())));
     }
     // The bastion reaches the database under another name or port than the URI says.
     if !settings.remote_host.is_empty() || !settings.remote_port.is_empty() {
         if let Some(target) = target {
-            label.push_str(&format!(" (forwards to {}:{})", target.host, target.port));
+            label.push_str(&format!(
+                " {}",
+                t!("tunnel_route.forwards", target = format!("{}:{}", target.host, target.port))
+            ));
         }
     }
     if shared {
-        label.push_str(" (one tunnel shared by all sessions)");
+        label.push_str(&format!(" {}", t!("tunnel_route.shared")));
     }
     label
 }
@@ -683,7 +677,7 @@ impl AppRoot {
     /// The sidebar badge: `SSH` when an SSH tunnel is involved, else `Proxy`.
     pub(super) fn route_badge(&self, connection: &str) -> &'static str {
         match self.tunnel_ui.live.get(connection) {
-            Some(live) if !live.access.settings.enabled => "Proxy",
+            Some(live) if !live.access.settings.enabled => tstatic!("app_dialogs.proxy"),
             _ => "SSH",
         }
     }
@@ -701,10 +695,7 @@ impl AppRoot {
     pub(super) fn mark_connection_lost(&mut self, connection: &str) -> bool {
         let tunnel = self.tunnel_failure(connection);
         let reason = match &tunnel {
-            Some((code, message)) => format!(
-                "{} (the SSH tunnel is down: {message} [{code}])",
-                crate::sessions::CONNECTION_LOST_REASON
-            ),
+            Some((code, message)) => t!("app_dialogs.the_ssh_tunnel_is_down", p1 = crate::sessions::CONNECTION_LOST_REASON, message = message, code = code).into_owned(),
             None => crate::sessions::CONNECTION_LOST_REASON.to_string(),
         };
         if !self.sessions.mark_lost_because(connection, reason.clone()) {
@@ -723,7 +714,7 @@ impl AppRoot {
 
     fn known_hosts_label(&self) -> String {
         self.tunnel_ui.known_hosts.as_ref().map_or_else(
-            || "(no app data directory)".to_string(),
+            || t!("app_dialogs.no_app_data_directory").into_owned(),
             |path| path.display().to_string(),
         )
     }
@@ -767,10 +758,7 @@ impl AppRoot {
                     },
                     move |_, cx| {
                         let key = declined_key.clone();
-                        let message = format!(
-                            "The SSH host key of {} was not trusted",
-                            host_port(&declined_request.host, declined_request.port)
-                        );
+                        let message = t!("app_dialogs.the_ssh_host_key_of_was_not_trusted", p1 = host_port(&declined_request.host, declined_request.port)).into_owned();
                         let _ = root.update(cx, |this, cx| {
                             this.fail_driver_connect(
                                 &key,
@@ -787,7 +775,7 @@ impl AppRoot {
                         &key,
                         attempt,
                         ConnectFailure::Message(
-                            "The SSH host key is not trusted yet and there is no window to ask in"
+                            t!("app_dialogs.the_ssh_host_key_is_not_trusted_yet")
                                 .into(),
                         ),
                         cx,
@@ -801,7 +789,7 @@ impl AppRoot {
                         &key,
                         attempt,
                         ConnectFailure::Message(
-                            "An SSH secret is needed and there is no window to ask in".into(),
+                            t!("app_dialogs.an_ssh_secret_is_needed_and_there_is").into(),
                         ),
                         cx,
                     );
@@ -870,7 +858,7 @@ impl AppRoot {
                 window,
                 cx,
                 Decision {
-                    title: "Trust this host?".into(),
+                    title: t!("app_dialogs.trust_this_host").into(),
                     width: 540.0,
                     body: Rc::new(move || {
                         let texts = trust_texts(&body_request, &known_hosts);
@@ -881,8 +869,8 @@ impl AppRoot {
                         children.push(paragraph(texts.outro));
                         column(children)
                     }),
-                    ok: Some(("Trust and continue", "ssh-trust-accept")),
-                    cancel: ("Cancel", "ssh-trust-cancel"),
+                    ok: Some((tstatic!("app_dialogs.trust_and_continue"), "ssh-trust-accept")),
+                    cancel: (tstatic!("app_dialogs.cancel"), "ssh-trust-cancel"),
                     on_ok: Rc::new(on_trust),
                     on_cancel: Rc::new(on_cancel),
                     // Trusting a key takes a deliberate click: Enter declines, like Escape.
@@ -907,33 +895,33 @@ impl AppRoot {
             let (title, host, rows, explanation): (&str, String, Vec<(&'static str, String, &'static str)>, &str) =
                 match problem {
                     HostKeyProblem::Changed { host, port, algorithm, fingerprint, recorded_at } => (
-                        "SSH host key changed",
+                        tstatic!("app_dialogs.ssh_host_key_changed"),
                         host_port(&host, port),
                         vec![
-                            ("Key type", algorithm, "ssh-problem-algorithm"),
+                            (tstatic!("app_dialogs.key_type"), algorithm, "ssh-problem-algorithm"),
                             ("SHA-256", fingerprint, "ssh-problem-fingerprint"),
-                            ("Recorded at", recorded_at, "ssh-problem-recorded"),
+                            (tstatic!("app_dialogs.recorded_at"), recorded_at, "ssh-problem-recorded"),
                         ],
-                        "The server presented a different key than the one recorded for it.",
+                        tstatic!("app_dialogs.the_server_presented_a_different_key"),
                     ),
                     HostKeyProblem::TypeChanged { host, port, presented, fingerprint, recorded, location } => (
-                        "SSH host key type changed",
+                        tstatic!("app_dialogs.ssh_host_key_type_changed"),
                         host_port(&host, port),
                         vec![
-                            ("Presented", format!("{presented} {fingerprint}"), "ssh-problem-fingerprint"),
-                            ("Recorded", recorded.join(", "), "ssh-problem-algorithm"),
-                            ("Recorded at", location, "ssh-problem-recorded"),
+                            (tstatic!("app_dialogs.presented"), format!("{presented} {fingerprint}"), "ssh-problem-fingerprint"),
+                            (tstatic!("app_dialogs.recorded"), recorded.join(", "), "ssh-problem-algorithm"),
+                            (tstatic!("app_dialogs.recorded_at"), location, "ssh-problem-recorded"),
                         ],
-                        "This server is recorded with keys of another type, which is also what a downgrade attack looks like.",
+                        tstatic!("app_dialogs.this_server_is_recorded_with_keys_of"),
                     ),
                     HostKeyProblem::Revoked { host, port, algorithm, fingerprint } => (
-                        "SSH host key revoked",
+                        tstatic!("app_dialogs.ssh_host_key_revoked"),
                         host_port(&host, port),
                         vec![
-                            ("Key type", algorithm, "ssh-problem-algorithm"),
+                            (tstatic!("app_dialogs.key_type"), algorithm, "ssh-problem-algorithm"),
                             ("SHA-256", fingerprint, "ssh-problem-fingerprint"),
                         ],
-                        "This key is marked @revoked in a known_hosts file.",
+                        tstatic!("app_dialogs.this_key_is_marked_revoked_in_a_known"),
                     ),
                 };
             open_decision(
@@ -943,23 +931,19 @@ impl AppRoot {
                     title: title.into(),
                     width: 560.0,
                     body: Rc::new(move || {
-                        let mut children = vec![paragraph(format!(
-                            "The connection to {host} was stopped. {explanation}"
-                        ))];
+                        let mut children = vec![paragraph(t!("app_dialogs.the_connection_to_was_stopped", host = host, explanation = explanation).into_owned())];
                         children.extend(
                             rows.iter()
                                 .map(|(label, value, selector)| fact_row((*label).into(), value.clone(), selector)),
                         );
                         children.push(paragraph(
-                            "This could be a man-in-the-middle attack, or the server was reinstalled. tablex never accepts a changed key by itself and offers no button to do so.",
+                            t!("app_dialogs.this_could_be_a_man_in_the_middle"),
                         ));
-                        children.push(paragraph(format!(
-                            "If the change is expected, ask the server's administrator, then remove the old entry for this host from the known_hosts file named above (tablex's own file is {known_hosts}) and connect again."
-                        )));
+                        children.push(paragraph(t!("app_dialogs.if_the_change_is_expected_ask_the", known_hosts = known_hosts).into_owned()));
                         column(children)
                     }),
                     ok: None,
-                    cancel: ("Close", "ssh-hostkey-close"),
+                    cancel: (tstatic!("app_dialogs.close"), "ssh-hostkey-close"),
                     on_ok: Rc::new(|_, _| {}),
                     on_cancel: Rc::new(|_, _| {}),
                     enter_accepts: false,
@@ -989,25 +973,20 @@ impl AppRoot {
             // user knows which server the secret goes to.
             let (title, label) = match (request.hop, request.need) {
                 (SecretHop::Proxy, _) => (
-                    "Proxy password".to_string(),
-                    format!("Password for {}", request.who),
+                    t!("app_dialogs.proxy_password").into_owned(),
+                    t!("app_dialogs.password_for", p1 = request.who).into_owned(),
                 ),
                 (_, SecretNeed::Password) => (
-                    "SSH password".to_string(),
-                    format!("Password for {}", request.who),
+                    t!("app_dialogs.ssh_password").into_owned(),
+                    t!("app_dialogs.password_for", p1 = request.who).into_owned(),
                 ),
                 (_, SecretNeed::Passphrase) => (
-                    "SSH key passphrase".to_string(),
-                    format!(
-                        "{} for the key {} ({})",
-                        if request.retry {
-                            "Wrong passphrase, try again"
+                    t!("app_dialogs.ssh_key_passphrase").into_owned(),
+                    t!("app_dialogs.for_the_key", p1 = if request.retry {
+                            t!("app_dialogs.wrong_passphrase_try_again")
                         } else {
-                            "Passphrase"
-                        },
-                        request.key_path,
-                        request.who
-                    ),
+                            t!("app_dialogs.passphrase")
+                        }, p2 = request.key_path, p3 = request.who).into_owned(),
                 ),
             };
             let body_input = input.clone();
@@ -1037,11 +1016,11 @@ impl AppRoot {
                                 .debug_selector(|| "ssh-secret-input".into())
                                 .child(Input::new(&body_input).mask_toggle())
                                 .into_any_element(),
-                            paragraph("It is kept in memory only while this connection is open."),
+                            paragraph(t!("app_dialogs.it_is_kept_in_memory_only_while_this")),
                         ])
                     }),
-                    ok: Some(("Connect", "ssh-secret-ok")),
-                    cancel: ("Cancel", "ssh-secret-cancel"),
+                    ok: Some((tstatic!("app_dialogs.connect"), "ssh-secret-ok")),
+                    cancel: (tstatic!("app_dialogs.cancel"), "ssh-secret-cancel"),
                     enter_accepts: true,
                     on_done: {
                         let input = input.clone();
@@ -1056,7 +1035,7 @@ impl AppRoot {
                                 &key,
                                 attempt,
                                 ConnectFailure::Message(
-                                    "Connection cancelled: no SSH secret entered".into(),
+                                    t!("app_dialogs.connection_cancelled_no_ssh_secret").into(),
                                 ),
                                 cx,
                             )
@@ -1085,7 +1064,7 @@ impl AppRoot {
         self.with_ui_window(cx, move |window, cx| {
             let input = cx.new(|cx| InputState::new(window, cx).masked(true));
             let keep = Rc::new(Cell::new(false));
-            let label = format!("Password for {}", saved.name);
+            let label = t!("app_dialogs.password_for", p1 = saved.name).into_owned();
             let (body_input, body_keep) = (input.clone(), keep.clone());
             let (ok_root, cancel_root) = (root.clone(), root);
             let (ok_input, ok_keep) = (input.clone(), keep.clone());
@@ -1093,7 +1072,7 @@ impl AppRoot {
                 window,
                 cx,
                 Decision {
-                    title: "Password required".into(),
+                    title: t!("app_dialogs.password_required").into(),
                     width: 460.0,
                     body: Rc::new(move || {
                         let keep = body_keep.clone();
@@ -1120,8 +1099,8 @@ impl AppRoot {
                                 .into_any_element(),
                         ])
                     }),
-                    ok: Some(("Connect", "password-prompt-ok")),
-                    cancel: ("Cancel", "password-prompt-cancel"),
+                    ok: Some((tstatic!("app_dialogs.connect"), "password-prompt-ok")),
+                    cancel: (tstatic!("app_dialogs.cancel"), "password-prompt-cancel"),
                     enter_accepts: true,
                     on_done: {
                         let input = input.clone();
@@ -1175,12 +1154,12 @@ impl AppRoot {
             }
         };
         let saved_password = engine_storage::connection::upsert_connection(&record)
-            .map_err(|error| format!("Could not save connection: {error}"))
+            .map_err(|error| t!("app_dialogs.could_not_save_connection", error = error).into_owned())
             .and_then(|()| {
                 self.connection_ui
                     .credentials
                     .save(crate::credentials::SecretKind::Database, &record.id, password)
-                    .map_err(|error| format!("Could not save connection password: {error}"))
+                    .map_err(|error| t!("app_dialogs.could_not_save_connection_password", error = error).into_owned())
             });
         if let Err(message) = saved_password {
             self.report_warning(Area::Connect, Some(&key), message);
@@ -1196,7 +1175,7 @@ impl AppRoot {
             return;
         }
         self.sessions.disconnect(key);
-        self.discard_pending_runs(key, attempt, "Connection cancelled: no password entered", cx);
+        self.discard_pending_runs(key, attempt, tstatic!("app_dialogs.connection_cancelled_no_password"), cx);
         self.navigator_ui.pending_loads.remove(key);
         self.navigator_ui.create_database_after_connect.remove(key);
         self.navigator.reset_node(&NavigatorNodeId::Connection { connection: key.to_owned() });
@@ -1337,7 +1316,7 @@ impl AppRoot {
                             .into_any_element()];
                         if !texts.server_text.is_empty() {
                             children.push(paragraph(
-                                "What follows is text the server sent. It is not from tablex.",
+                                t!("app_dialogs.what_follows_is_text_the_server_sent"),
                             ));
                             for (index, quoted) in texts.server_text.iter().enumerate() {
                                 children.push(quoted_box(
@@ -1363,8 +1342,8 @@ impl AppRoot {
                         }
                         column(children)
                     }),
-                    ok: Some(("Continue", "ssh-ki-ok")),
-                    cancel: ("Cancel", "ssh-ki-cancel"),
+                    ok: Some((tstatic!("app_dialogs.continue"), "ssh-ki-ok")),
+                    cancel: (tstatic!("app_dialogs.cancel"), "ssh-ki-cancel"),
                     enter_accepts: true,
                     on_done: Rc::new(move |window, cx| {
                         for input in &cleared {
@@ -1413,7 +1392,7 @@ impl AppRoot {
             self.discard_pending_runs(
                 connection_key,
                 attempt,
-                "Connection changed while connecting; run again",
+                tstatic!("app_dialogs.connection_changed_while_connecting"),
                 cx,
             );
             cx.notify();
@@ -1469,7 +1448,7 @@ impl AppRoot {
             return;
         }
         let Some((ssh, secrets, accounts)) = self.form_tunnel(&form, original.as_ref()) else {
-            *status.borrow_mut() = TestStatus::Failure("Turn the SSH tunnel or the proxy on first".into());
+            *status.borrow_mut() = TestStatus::Failure(t!("app_dialogs.turn_the_ssh_tunnel_or_the_proxy_on").into());
             refresh(cx);
             return;
         };
@@ -1550,10 +1529,7 @@ impl AppRoot {
         again: RootCallback,
         cx: &mut Context<Self>,
     ) {
-        *status.borrow_mut() = TestStatus::Failure(format!(
-            "The SSH host key of {} is not trusted yet",
-            host_port(&request.host, request.port)
-        ));
+        *status.borrow_mut() = TestStatus::Failure(t!("app_dialogs.the_ssh_host_key_of_is_not_trusted", p1 = host_port(&request.host, request.port)).into_owned());
         let root = cx.entity().downgrade();
         let on_trust = {
             let (root, request, status) = (root.clone(), request.clone(), status.clone());
@@ -1615,7 +1591,7 @@ impl AppRoot {
         let mut report = Report::new(
             Severity::Warning,
             Area::Connect,
-            format!("Tunnel test failed: {message}"),
+            t!("app_dialogs.tunnel_test_failed", message = message).into_owned(),
         );
         report.code = failure.code().map(str::to_string);
         self.report_event(None, report);

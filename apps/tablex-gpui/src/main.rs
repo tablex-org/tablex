@@ -11,6 +11,14 @@ macro_rules! t {
         rust_i18n::t!($key, locale = crate::i18n::code() $(, $($args)*)?)
     };
 }
+// `t!` as a `&'static str`, for the code that keeps its labels in `&'static str` fields and tuples: each (language, key) is
+// made once and kept (a few hundred short texts in all).
+#[cfg(feature = "ui")]
+macro_rules! tstatic {
+    ($key:expr) => {
+        crate::i18n::lookup_static($key)
+    };
+}
 // `t!` as a `SharedString`, for the components that take one by `From` and not by `Into` (a checkbox label).
 #[cfg(feature = "ui")]
 macro_rules! ts {
@@ -121,6 +129,8 @@ mod sessions;
 #[cfg(feature = "ui")]
 mod settings;
 mod sidebar_preferences;
+#[cfg(feature = "ui")]
+mod single_instance;
 mod sql_account;
 mod sql_ddl;
 #[cfg(feature = "ui")]
@@ -139,6 +149,8 @@ mod transaction;
 mod ui_fixture;
 #[cfg(feature = "ui")]
 mod ui_fixture_diagram;
+#[cfg(feature = "ui")]
+mod ui_fixture_files;
 #[cfg(feature = "ui")]
 mod ui_fixture_properties;
 mod ui_fixture_redis;
@@ -182,6 +194,16 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // The history scenario stores its runs through the real history store: a data dir of its own
+    // under the temp dir (set while no other thread exists), never the user's.
+    #[cfg(feature = "ui-scenarios")]
+    if scenario.as_ref().is_some_and(|scenario| scenario.kind == ui_scenario::ScenarioKind::QueryHistory) {
+        let temp = std::env::temp_dir();
+        let dir = engine_storage::paths::data_dir_override()
+            .filter(|dir| dir.starts_with(&temp))
+            .unwrap_or_else(|| temp.join(format!("tablex-scenario-data-{}", uuid::Uuid::new_v4())));
+        std::env::set_var(engine_storage::paths::DATA_DIR_ENV, dir);
+    }
     // Without a display GPUI starts headless: no window, nothing printed, and the process stays
     // running in the background (holding the MCP channel). Say why and exit instead.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -189,6 +211,9 @@ fn main() {
         eprintln!("{}", t!("startup.no_display"));
         std::process::exit(1);
     }
+    // One app per data dir: a second launch on the same data says so and exits. A scenario never
+    // takes the lock (captures run next to the installed app). The guard lives until `main` ends.
+    let _instance = if scenario.is_none() { claim_data_dir() } else { None };
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
@@ -213,6 +238,30 @@ fn main() {
             }
             app::open_with_scenario(scenario, cx);
         });
+}
+
+/// Takes the data dir's instance lock; exits 0 with a native message when another tablex holds it.
+/// A data dir that cannot take a lock file (read-only, no data dir) does not keep the app from starting.
+#[cfg(feature = "ui")]
+fn claim_data_dir() -> Option<single_instance::InstanceLock> {
+    // The data dirs are owner-only (0700 on Unix) before anything is written in them.
+    if let Err(error) = engine_connect::platform::ensure_private_dirs() {
+        eprintln!("tablex could not make its data directory private: {error}");
+    }
+    let dir = platform::app_data_dir()?;
+    match single_instance::acquire(&dir) {
+        Ok(single_instance::Acquired::Held(lock)) => Some(lock),
+        Ok(single_instance::Acquired::Taken) => {
+            let message = t!("startup.already_running");
+            eprintln!("{message}");
+            app::show_native_notice(&message);
+            std::process::exit(0)
+        }
+        Err(error) => {
+            eprintln!("tablex could not lock {}: {error}", dir.display());
+            None
+        }
+    }
 }
 
 /// Whether the session names a display server GPUI can open a window on (`ZED_HEADLESS` aside).

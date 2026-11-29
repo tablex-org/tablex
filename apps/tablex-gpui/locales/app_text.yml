@@ -1,0 +1,350 @@
+_version: 2
+app_text:
+  no_connections_were_changed:
+    en: "%{error}; no connections were changed"
+    vi: "%{error}; không có kết nối nào bị thay đổi"
+  none_of_the_selected_connections:
+    en: "None of the selected connections could be imported"
+    vi: "Không nhập được kết nối nào trong số đã chọn"
+  the_selected_connection_already_saved:
+    en: "The selected connection%{p1} %{p2} already saved, nothing imported"
+    vi: "Các kết nối đã chọn đã được lưu sẵn%{p1}%{p2}, không nhập gì"
+  import:
+    en: "Import %{selected}"
+    vi: "Nhập %{selected}"
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  not_supported_by_tablex:
+    en: "Not supported by tablex: %{skipped}"
+    vi: "tablex không hỗ trợ: %{skipped}"
+  of_connections_can_be_imported:
+    en: "%{supported} of %{total} connections can be imported."
+    vi: "Có thể nhập %{supported} trên %{total} kết nối."
+  import_from:
+    en: "Import from %{p1}"
+    vi: "Nhập từ %{p1}"
+  is_not_supported:
+    en: "%{p1} is not supported"
+    vi: "%{p1} không được hỗ trợ"
+  no_connections_found_in_the_selected:
+    en: "No connections found in the selected DBX Config file"
+    vi: "Không tìm thấy kết nối nào trong tệp cấu hình DBX đã chọn"
+  decrypt:
+    en: "Decrypt"
+    vi: "Giải mã"
+  dbx_export_is_encrypted:
+    en: "DBX export is encrypted"
+    vi: "Bản xuất DBX đã được mã hoá"
+  passphrase:
+    en: "Passphrase"
+    vi: "Cụm mật khẩu"
+  no_connections_found_in_the_selected_2:
+    en: "No connections found in the selected %{p1} files"
+    vi: "Không tìm thấy kết nối nào trong các tệp %{p1} đã chọn"
+  import_failed:
+    en: "%{p1} import failed: %{error}"
+    vi: "Nhập từ %{p1} thất bại: %{error}"
+  could_not_open_the_file_picker:
+    en: "Could not open the file picker"
+    vi: "Không mở được hộp chọn tệp"
+  run:
+    en: "Run"
+    vi: "Chạy"
+  parameters:
+    en: "Parameters"
+    vi: "Tham số"
+  could_not_ask_for_parameters_no:
+    en: "Could not ask for parameters: no window to ask in"
+    vi: "Không xin được tham số: không có cửa sổ để hỏi"
+  values_are_written_into_the_statement:
+    en: "Values are written into the statement as literals quoted for this database."
+    vi: "Các giá trị được ghi vào câu lệnh dưới dạng literal đã đặt trong dấu nháy cho cơ sở dữ liệu này."
+  commit:
+    en: "Commit"
+    vi: "Commit"
+  commit_staged_changes:
+    en: "Commit %{staged} staged changes?"
+    vi: "Commit %{staged} thay đổi đang chờ?"
+  staged:
+    en: "%{staged} staged %{p1}"
+    vi: "%{staged} thay đổi đang chờ%{p1}"
+  table:
+    en: "Table %{p1}"
+    vi: "Bảng %{p1}"
+  it_will_run_on:
+    en: "It will run on %{subject}."
+    vi: "Nó sẽ chạy trên %{subject}."
+  run_this_statement:
+    en: "Run this statement?"
+    vi: "Chạy câu lệnh này?"
+  run_this_script:
+    en: "Run this script?"
+    vi: "Chạy script này?"
+  could_not_ask_for_confirmation_no:
+    en: "Could not ask for confirmation: no window to ask in"
+    vi: "Không xin được xác nhận: không có cửa sổ để hỏi"
+  an_empty_command:
+    en: "An empty command"
+    vi: "Một lệnh trống"
+  editing_is:
+    en: "Editing is"
+    vi: "Việc sửa bị"
+  blocked_this_connection_is_read_only:
+    en: "%{what} blocked: this connection is read-only (%{subject}). Change it in Settings › Query & Connections › Connection types."
+    vi: "%{what} bị chặn: kết nối này ở chế độ chỉ đọc (%{subject}). Hãy đổi nó trong Cài đặt › Truy vấn & kết nối › Loại kết nối."
+  this_connection:
+    en: "this connection"
+    vi: "kết nối này"
+  deleted_rows:
+    en: "deleted rows"
+    vi: "dòng đã xoá"
+  deleted_row:
+    en: "deleted row"
+    vi: "dòng đã xoá"
+  inserted_rows:
+    en: "inserted rows"
+    vi: "dòng đã chèn"
+  inserted_row:
+    en: "inserted row"
+    vi: "dòng đã chèn"
+  cell_updates:
+    en: "cell updates"
+    vi: "lần cập nhật ô"
+  cell_update:
+    en: "cell update"
+    vi: "lần cập nhật ô"
+  could_not_reset_the_saved_passwords:
+    en: "Could not reset the saved passwords: %{error}"
+    vi: "Không đặt lại được mật khẩu đã lưu: %{error}"
+  saved_passwords_were_reset_but_older:
+    en: "Saved passwords were reset, but %{p1} older item(s) in the %{p2} could not be removed (%{p3}). \\\n                     Enter the passwords again."
+    vi: "Mật khẩu đã lưu đã được đặt lại, nhưng không gỡ được %{p1} mục cũ trong %{p2} (%{p3}). Hãy nhập lại mật khẩu."
+  saved_passwords_were_reset_enter_the:
+    en: "Saved passwords were reset. Enter the passwords again."
+    vi: "Mật khẩu đã lưu đã được đặt lại. Hãy nhập lại mật khẩu."
+  reset:
+    en: "Reset"
+    vi: "Đặt lại"
+  reset_saved_passwords:
+    en: "Reset saved passwords?"
+    vi: "Đặt lại mật khẩu đã lưu?"
+  could_not_export_connection:
+    en: "Could not export connection configuration: %{error}"
+    vi: "Không xuất được cấu hình kết nối: %{error}"
+  exported_redacted_connection:
+    en: "Exported redacted connection configuration"
+    vi: "Đã xuất cấu hình kết nối đã ẩn thông tin nhạy cảm"
+  could_not_open_connection_export:
+    en: "Could not open connection export picker"
+    vi: "Không mở được hộp xuất cấu hình kết nối"
+  choose_file:
+    en: "Choose File"
+    vi: "Chọn tệp"
+  export_connections_without:
+    en: "Export %{count} connections without credentials? Existing files will not be replaced."
+    vi: "Xuất %{count} kết nối mà không kèm thông tin xác thực? Các tệp đã có sẽ không bị thay thế."
+  export_connection_configurations:
+    en: "Export Connection Configurations"
+    vi: "Xuất cấu hình kết nối"
+  saved_connection_not_found:
+    en: "Saved connection not found"
+    vi: "Không tìm thấy kết nối đã lưu"
+  could_not_read_saved_connection:
+    en: "Could not read saved connection: %{error}"
+    vi: "Không đọc được kết nối đã lưu: %{error}"
+  select_connections_before_exporting:
+    en: "Select connections before exporting configuration"
+    vi: "Hãy chọn kết nối trước khi xuất cấu hình"
+  selection_changed_retry_exporting:
+    en: "Selection changed; retry exporting connection configurations"
+    vi: "Vùng chọn đã đổi; hãy thử xuất lại cấu hình kết nối"
+  could_not_read_configuration:
+    en: "Could not read configuration: %{error}"
+    vi: "Không đọc được cấu hình: %{error}"
+  could_not_open_connection:
+    en: "Could not open connection configuration picker"
+    vi: "Không mở được hộp chọn cấu hình kết nối"
+  import_connection_configurations:
+    en: "Import connection configurations"
+    vi: "Nhập cấu hình kết nối"
+  connection_import_failed_no:
+    en: "Connection import failed; no connections were changed: %{error}"
+    vi: "Nhập kết nối thất bại; không có kết nối nào bị thay đổi: %{error}"
+  imported_connections_re_enter:
+    en: "Imported %{count} connections; re-enter passwords before connecting"
+    vi: "Đã nhập %{count} kết nối; hãy nhập lại mật khẩu trước khi kết nối"
+  import_2:
+    en: "Import"
+    vi: "Nhập"
+  import_saved_connections_credentials:
+    en: "Import %{p1} saved connections: %{summary}. Credentials are omitted; SSH/proxy are disabled until reconfigured."
+    vi: "Nhập %{p1} kết nối đã lưu: %{summary}. Thông tin xác thực bị bỏ qua; SSH/proxy bị tắt cho đến khi cấu hình lại."
+  import_connection_configurations_2:
+    en: "Import Connection Configurations"
+    vi: "Nhập cấu hình kết nối"
+  and_more:
+    en: ", and %{p1} more"
+    vi: ", và %{p1} kết nối nữa"
+  clipboard_has_no_connection:
+    en: "Clipboard has no connection configuration"
+    vi: "Clipboard không có cấu hình kết nối"
+  copied_redacted_connection:
+    en: "Copied redacted connection configuration; passwords were excluded"
+    vi: "Đã sao chép cấu hình kết nối đã ẩn thông tin nhạy cảm; mật khẩu không được đưa vào"
+  could_not_encode_connection:
+    en: "Could not encode connection configuration"
+    vi: "Không mã hoá được cấu hình kết nối"
+  config_export_unavailable_in_a_ui:
+    en: "Config export unavailable in a UI scenario"
+    vi: "Không xuất được cấu hình trong kịch bản giao diện"
+  copied_redacted_connection_2:
+    en: "Copied %{p1} redacted connection configurations"
+    vi: "Đã sao chép %{p1} cấu hình kết nối đã ẩn thông tin nhạy cảm"
+  selection_changed_retry_copying:
+    en: "Selection changed; retry copying connection configurations"
+    vi: "Vùng chọn đã đổi; hãy thử sao chép lại cấu hình kết nối"
+  sidebar_placement_was_not_saved:
+    en: "Sidebar placement was not saved: %{error}"
+    vi: "Vị trí trên thanh bên chưa được lưu: %{error}"
+  could_not_clear_secrets_for:
+    en: "Could not clear %{p1} secrets for %{id}: %{error}"
+    vi: "Không xoá được bí mật %{p1} của %{id}: %{error}"
+  could_not_delete_saved_connections:
+    en: "Could not delete saved connections; none were changed: %{error}"
+    vi: "Không xoá được các kết nối đã lưu; không có gì thay đổi: %{error}"
+  delete:
+    en: "Delete"
+    vi: "Xoá"
+  delete_saved_connection:
+    en: "Delete saved connection configurations: %{summary}? Databases and their data will NOT be deleted."
+    vi: "Xoá cấu hình các kết nối đã lưu: %{summary}? Các cơ sở dữ liệu và dữ liệu của chúng sẽ KHÔNG bị xoá."
+  delete_saved_connections:
+    en: "Delete %{count} Saved Connections"
+    vi: "Xoá %{count} kết nối đã lưu"
+  and_more_2:
+    en: "%{names}, and %{p1} more"
+    vi: "%{names}, và %{p1} nữa"
+  mixed_sidebar_selection_cannot_use:
+    en: "Mixed sidebar selection cannot use connection batch actions"
+    vi: "Vùng chọn hỗn hợp trên thanh bên không dùng được thao tác hàng loạt cho kết nối"
+  drop_target_was_removed:
+    en: "Drop target was removed"
+    vi: "Đích thả đã bị gỡ"
+  drop_target_connection_missing:
+    en: "Drop target connection missing"
+    vi: "Thiếu kết nối đích của thao tác thả"
+  stale_sidebar_placements_were_removed:
+    en: "Stale sidebar placements were removed in memory but not saved: %{error}"
+    vi: "Các vị trí cũ trên thanh bên đã bị gỡ trong bộ nhớ nhưng chưa lưu: %{error}"
+  loading_source:
+    en: "Loading source…"
+    vi: "Đang tải mã nguồn…"
+  refresh:
+    en: "Refresh"
+    vi: "Làm mới"
+  open_in_sql_editor:
+    en: "Open in SQL Editor"
+    vi: "Mở trong trình soạn thảo SQL"
+  copy:
+    en: "Copy"
+    vi: "Sao chép"
+  query:
+    en: "Query"
+    vi: "Truy vấn"
+  connection_changed_while_connecting:
+    en: "Connection changed while connecting; try again"
+    vi: "Kết nối đã đổi trong lúc đang kết nối; hãy thử lại"
+  could_not_connect_check_the:
+    en: "Could not connect; check the connection status"
+    vi: "Không kết nối được; hãy kiểm tra trạng thái kết nối"
+  event:
+    en: "Event"
+    vi: "Event"
+  type:
+    en: "Type"
+    vi: "Kiểu"
+  trigger:
+    en: "Trigger"
+    vi: "Trigger"
+  sequence:
+    en: "Sequence"
+    vi: "Sequence"
+  procedure:
+    en: "Procedure"
+    vi: "Procedure"
+  function:
+    en: "Function"
+    vi: "Hàm"
+  materialized_view:
+    en: "Materialized view"
+    vi: "Materialized view"
+  the_connection_is_not_open:
+    en: "The connection is not open"
+    vi: "Kết nối chưa mở"
+  could_not_open:
+    en: "Could not open %{p1}: %{error}"
+    vi: "Không mở được %{p1}: %{error}"
+  could_not_open_data_file:
+    en: "Could not open %{p1} data file%{p2}: %{message}"
+    vi: "Không mở được %{p1} tệp dữ liệu%{p2}: %{message}"
+  could_not_add_the_files_connection:
+    en: "Could not add the Files connection: the saved connections could not be read"
+    vi: "Không thêm được kết nối Files: không đọc được các kết nối đã lưu"
+  could_not_add_the_files_connection_2:
+    en: "Could not add the Files connection: %{error}"
+    vi: "Không thêm được kết nối Files: %{error}"
+  skipped:
+    en: "%{p1} skipped: %{p2}"
+    vi: "Đã bỏ qua %{p1}: %{p2}"
+  open_data_file:
+    en: "Open data file"
+    vi: "Mở tệp dữ liệu"
+  it_is_not_a_file:
+    en: "it is not a file"
+    vi: "đó không phải một tệp"
+  permission_denied:
+    en: "permission denied"
+    vi: "bị từ chối quyền"
+  the_file_does_not_exist:
+    en: "the file does not exist"
+    vi: "tệp không tồn tại"
+  current_page:
+    en: "Current Page %{label}"
+    vi: "Trang hiện tại %{label}"
+  could_not_list_databases_click_the:
+    en: "Could not list databases (%{error}). Click the database picker to retry."
+    vi: "Không liệt kê được cơ sở dữ liệu (%{error}). Bấm vào bộ chọn cơ sở dữ liệu để thử lại."
+  could_not_save_default_database:
+    en: "Could not save default database: %{error}"
+    vi: "Không lưu được cơ sở dữ liệu mặc định: %{error}"
+  could_not_save:
+    en: "Could not save %{shown}: %{error}"
+    vi: "Không lưu được %{shown}: %{error}"
+  saved:
+    en: "Saved %{shown}"
+    vi: "Đã lưu %{shown}"
+  opened:
+    en: "Opened %{name}"
+    vi: "Đã mở %{name}"
+  the_file_is_not_utf_8_text:
+    en: "The file is not UTF-8 text."
+    vi: "Tệp không phải văn bản UTF-8."
+  the_file_is_larger_than_2_mb:
+    en: "The file is larger than 2 MB."
+    vi: "Tệp lớn hơn 2 MB."
+  could_not_read:
+    en: "Could not read %{p1}: %{error}"
+    vi: "Không đọc được %{p1}: %{error}"
+  open_mongodb_script:
+    en: "Open MongoDB script"
+    vi: "Mở script MongoDB"
+  param_text:
+    en: "Text"
+    vi: "Văn bản"
+  param_number:
+    en: "Number"
+    vi: "Số"
+  param_raw_sql:
+    en: "Raw SQL"
+    vi: "SQL thô"

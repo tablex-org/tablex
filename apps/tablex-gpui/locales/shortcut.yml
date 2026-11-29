@@ -1,0 +1,221 @@
+_version: 2
+shortcut:
+  category_general:
+    en: "General"
+    vi: "Chung"
+  category_editor:
+    en: "Editor"
+    vi: "Trình soạn thảo"
+  category_tabs___panes:
+    en: "Tabs & Panes"
+    vi: "Tab và ngăn"
+  category_results:
+    en: "Results"
+    vi: "Kết quả"
+  category_sidebar:
+    en: "Sidebar"
+    vi: "Thanh bên"
+  category_diagram:
+    en: "Diagram"
+    vi: "Sơ đồ"
+  category_properties:
+    en: "Properties"
+    vi: "Thuộc tính"
+  category_command_palette:
+    en: "Command Palette"
+    vi: "Bảng lệnh"
+  category_tab_picker:
+    en: "Tab Picker"
+    vi: "Chọn tab"
+  category_mongo_query_bar:
+    en: "Mongo Query Bar"
+    vi: "Thanh truy vấn Mongo"
+  category_transactions:
+    en: "Transactions"
+    vi: "Giao dịch"
+  title_workspace_open_command_palette:
+    en: "Open Command Palette"
+    vi: "Mở bảng lệnh"
+  title_workspace_open_settings:
+    en: "Open Settings"
+    vi: "Mở Cài đặt"
+  title_settings_close:
+    en: "Close Settings"
+    vi: "Đóng Cài đặt"
+  title_app_quit:
+    en: "Quit"
+    vi: "Thoát"
+  title_app_hide:
+    en: "Hide tablex"
+    vi: "Ẩn tablex"
+  title_app_hide_others:
+    en: "Hide Other Applications"
+    vi: "Ẩn các ứng dụng khác"
+  title_app_minimize:
+    en: "Minimize Window"
+    vi: "Thu nhỏ cửa sổ"
+  title_editor_save_script:
+    en: "Save Script"
+    vi: "Lưu script"
+  title_editor_save_sql_file_as:
+    en: "Save SQL File As"
+    vi: "Lưu tệp SQL thành"
+  title_editor_open_sql_file:
+    en: "Open SQL File"
+    vi: "Mở tệp SQL"
+  title_editor_format_sql:
+    en: "Format SQL"
+    vi: "Định dạng SQL"
+  title_editor_run:
+    en: "Run Query"
+    vi: "Chạy truy vấn"
+  title_editor_run_script:
+    en: "Run Script"
+    vi: "Chạy script"
+  title_editor_run_from_cursor:
+    en: "Run From Cursor"
+    vi: "Chạy từ con trỏ"
+  title_editor_explain:
+    en: "Explain Plan"
+    vi: "Giải thích kế hoạch"
+  title_editor_explain_analyze:
+    en: "Explain Analyze Plan"
+    vi: "Giải thích kế hoạch (Analyze)"
+  title_workspace_close_tab:
+    en: "Close Tab"
+    vi: "Đóng tab"
+  title_workspace_reopen_closed_tab:
+    en: "Reopen Closed Tab"
+    vi: "Mở lại tab đã đóng"
+  title_workspace_next_tab_group:
+    en: "Next Tab Group"
+    vi: "Nhóm tab kế tiếp"
+  title_workspace_previous_tab_group:
+    en: "Previous Tab Group"
+    vi: "Nhóm tab trước"
+  title_workspace_toggle_error_log:
+    en: "Show Event and Error Log"
+    vi: "Hiện nhật ký sự kiện và lỗi"
+  title_assistant_escape:
+    en: "Stop the Assistant or Leave Its Panel"
+    vi: "Dừng trợ lý hoặc rời khỏi bảng của nó"
+  title_navigation_go_to_object:
+    en: "Go to Object"
+    vi: "Đi tới đối tượng"
+  title_workspace_toggle_assistant:
+    en: "Show AI Assistant"
+    vi: "Hiện trợ lý AI"
+  title_workspace_focus_pane_left:
+    en: "Focus Pane to the Left"
+    vi: "Chuyển tiêu điểm sang ngăn bên trái"
+  title_workspace_focus_pane_right:
+    en: "Focus Pane to the Right"
+    vi: "Chuyển tiêu điểm sang ngăn bên phải"
+  title_workspace_focus_pane_up:
+    en: "Focus Pane Above"
+    vi: "Chuyển tiêu điểm sang ngăn phía trên"
+  title_workspace_focus_pane_down:
+    en: "Focus Pane Below"
+    vi: "Chuyển tiêu điểm sang ngăn phía dưới"
+  title_results_copy_selection:
+    en: "Copy Selection"
+    vi: "Sao chép vùng chọn"
+  title_results_select_all:
+    en: "Select All Cells"
+    vi: "Chọn tất cả ô"
+  title_results_refresh:
+    en: "Refresh Results"
+    vi: "Làm mới kết quả"
+  title_results_edit_cell:
+    en: "Edit Cell"
+    vi: "Sửa ô"
+  title_results_toggle_record_view:
+    en: "Toggle Record View"
+    vi: "Bật/tắt chế độ xem bản ghi"
+  title_results_cancel_cell_edit:
+    en: "Cancel Cell Edit"
+    vi: "Huỷ sửa ô"
+  title_results_find:
+    en: "Find in Results"
+    vi: "Tìm trong kết quả"
+  title_results_toggle:
+    en: "Toggle Results"
+    vi: "Bật/tắt kết quả"
+  title_results_close_find:
+    en: "Close Find Bar"
+    vi: "Đóng thanh tìm kiếm"
+  title_editor_find:
+    en: "Find in Editor"
+    vi: "Tìm trong trình soạn thảo"
+  title_editor_complete:
+    en: "Show Completions"
+    vi: "Hiện gợi ý"
+  title_sidebar_copy_connection_name:
+    en: "Copy Connection Name"
+    vi: "Sao chép tên kết nối"
+  title_sidebar_edit_connection:
+    en: "Edit Connection"
+    vi: "Sửa kết nối"
+  title_sidebar_refresh_connection:
+    en: "Refresh Connection"
+    vi: "Làm mới kết nối"
+  title_sidebar_copy_qualified_name:
+    en: "Copy Qualified Name"
+    vi: "Sao chép tên đầy đủ"
+  title_sidebar_rename_selection:
+    en: "Rename Selected Object"
+    vi: "Đổi tên đối tượng đang chọn"
+  title_sidebar_delete_selection:
+    en: "Delete Selected Object"
+    vi: "Xoá đối tượng đang chọn"
+  title_sidebar_open_selection:
+    en: "Open Selected Object"
+    vi: "Mở đối tượng đang chọn"
+  title_sidebar_paste_tables:
+    en: "Paste Tables"
+    vi: "Dán bảng"
+  title_diagram_find:
+    en: "Find in Diagram"
+    vi: "Tìm trong sơ đồ"
+  title_diagram_clear:
+    en: "Clear Selection and Search"
+    vi: "Xoá vùng chọn và tìm kiếm"
+  title_diagram_undo:
+    en: "Undo Diagram Edit"
+    vi: "Hoàn tác sửa sơ đồ"
+  title_diagram_redo:
+    en: "Redo Diagram Edit"
+    vi: "Làm lại sửa sơ đồ"
+  title_properties_undo:
+    en: "Undo Structure Edit"
+    vi: "Hoàn tác sửa cấu trúc"
+  title_properties_redo:
+    en: "Redo Structure Edit"
+    vi: "Làm lại sửa cấu trúc"
+  title_palette_new_query:
+    en: "New Query for the Highlighted Database"
+    vi: "Truy vấn mới cho cơ sở dữ liệu đang chọn"
+  title_tab_picker_previous:
+    en: "Previous Tab"
+    vi: "Tab trước"
+  title_tab_picker_next:
+    en: "Next Tab"
+    vi: "Tab kế tiếp"
+  title_mongo_run_filter:
+    en: "Run the Filter"
+    vi: "Chạy bộ lọc"
+  title_mongo_run_sort:
+    en: "Apply the Sort"
+    vi: "Áp dụng sắp xếp"
+  title_editor_commit:
+    en: "Commit Transaction"
+    vi: "Commit giao dịch"
+  title_editor_rollback:
+    en: "Roll Back Transaction"
+    vi: "Roll back giao dịch"
+  title_editor_toggle_auto_commit:
+    en: "Toggle Auto-commit / Manual"
+    vi: "Bật/tắt auto-commit / thủ công"
+  title_editor_toggle_vim:
+    en: "Toggle Vim Mode"
+    vi: "Bật/tắt chế độ Vim"

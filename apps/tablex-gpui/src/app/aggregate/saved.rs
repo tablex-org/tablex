@@ -34,13 +34,13 @@ fn now_secs() -> f64 {
 /// Message for a name that cannot be used.
 fn validate_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
-        return Err("Enter a name for the aggregation.".into());
+        return Err(t!("aggregate.name_required").into_owned());
     }
     if name.trim() != name {
-        return Err("The name must not start or end with whitespace.".into());
+        return Err(t!("aggregate.name_space").into_owned());
     }
     if name.chars().count() > 120 {
-        return Err("The name is too long (120 characters at most).".into());
+        return Err(t!("aggregate.name_long").into_owned());
     }
     Ok(())
 }
@@ -133,7 +133,7 @@ impl AppRoot {
             .unwrap_or_else(|| format!("{collection} pipeline"));
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Aggregation name")
+                .placeholder(t!("aggregate.name_placeholder"))
                 .default_value(initial)
         });
         let focus_input = input.clone();
@@ -142,21 +142,21 @@ impl AppRoot {
             let input = input.clone();
             let root = root.clone();
             dialog
-                .title(if as_new { "Save Aggregation As" } else { "Save Aggregation" })
+                .title(if as_new { t!("aggregate.save_as_title") } else { t!("aggregate.save_title") })
                 .child(
                     div()
                         .debug_selector(|| "agg-save-name".into())
                         .child(Input::new(&input)),
                 )
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Save"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("aggregate.save")),
                 )
                 .confirm()
                 .on_ok(move |_, window, cx| {
                     let name = input.read(cx).value().to_string();
                     if let Err(message) = validate_name(&name) {
                         window.open_alert_dialog(cx, move |dialog, _, _| {
-                            dialog.title("Invalid name").child(message.clone())
+                            dialog.title(t!("aggregate.invalid_name")).child(message.clone())
                         });
                         return false;
                     }
@@ -216,9 +216,7 @@ impl AppRoot {
                 .iter()
                 .any(|row| row.id != record.id && row.name.eq_ignore_ascii_case(&wanted))
             {
-                return Err(format!(
-                    "An aggregation named \"{wanted}\" already exists in this database."
-                ));
+                return Err(t!("aggregate.exists", name = wanted).into_owned());
             }
             store.upsert(&record).map_err(|error| error.to_string())?;
             store
@@ -299,7 +297,7 @@ impl AppRoot {
                         );
                     }
                     Ok(None) => {
-                        this.sidebar.notice = Some("That saved aggregation no longer exists.".into())
+                        this.sidebar.notice = Some(t!("aggregate.gone").into_owned())
                     }
                     Err(message) => {
                         this.report_error(Area::Query, Some(&connection), &message);
@@ -330,7 +328,7 @@ impl AppRoot {
             .unwrap_or_default();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Aggregation name")
+                .placeholder(t!("aggregate.name_placeholder"))
                 .default_value(current)
         });
         let focus_input = input.clone();
@@ -340,21 +338,21 @@ impl AppRoot {
             let root = root.clone();
             let (connection, database, id) = (connection.clone(), database.clone(), id.clone());
             dialog
-                .title("Rename Aggregation")
+                .title(t!("aggregate.rename_title"))
                 .child(
                     div()
                         .debug_selector(|| "agg-rename-name".into())
                         .child(Input::new(&input)),
                 )
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Rename"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("aggregate.rename")),
                 )
                 .confirm()
                 .on_ok(move |_, window, cx| {
                     let name = input.read(cx).value().to_string();
                     if let Err(message) = validate_name(&name) {
                         window.open_alert_dialog(cx, move |dialog, _, _| {
-                            dialog.title("Invalid name").child(message.clone())
+                            dialog.title(t!("aggregate.invalid_name")).child(message.clone())
                         });
                         return false;
                     }
@@ -388,14 +386,12 @@ impl AppRoot {
                 .iter()
                 .any(|row| row.id != store_id && row.name.eq_ignore_ascii_case(&store_name))
             {
-                return Err(format!(
-                    "An aggregation named \"{store_name}\" already exists in this database."
-                ));
+                return Err(t!("aggregate.exists", name = store_name).into_owned());
             }
             let mut row = store
                 .get(&store_id)
                 .map_err(|error| error.to_string())?
-                .ok_or("That saved aggregation no longer exists.")?;
+                .ok_or_else(|| t!("aggregate.gone").into_owned())?;
             row.name = store_name;
             row.updated_at = now_secs();
             store.upsert(&row).map_err(|error| error.to_string())?;
@@ -469,17 +465,17 @@ impl AppRoot {
             let root = root.clone();
             let (connection, database, id) = (connection.clone(), database.clone(), id.clone());
             dialog
-                .title("Delete saved aggregation?")
+                .title(t!("aggregate.delete_title"))
                 .child(format!("\"{name}\" will be removed. Open tabs keep their pipeline."))
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Delete"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("aggregate.delete")),
                 )
                 .confirm()
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
                         .child(
                             gpui_component::dialog::DialogClose::new()
-                                .trigger(|button| button.label("Cancel")),
+                                .trigger(|button| button.label(t!("aggregate.cancel"))),
                         )
                         .child(
                             div().debug_selector(|| "agg-delete-confirm".into()).child(
@@ -765,7 +761,7 @@ pub(in crate::app) fn build_saved_aggregate_menu(
     };
     let open = {
         let (root, connection, id) = (root.clone(), connection.clone(), aggregate_id.clone());
-        entry("agg-menu-open", "Open", false).on_click(move |_, _, app| {
+        entry("agg-menu-open", tstatic!("aggregate.open"), false).on_click(move |_, _, app| {
             let _ = root.update(app, |this, cx| this.open_saved_aggregate(&connection, &id, cx));
         })
     };
@@ -776,14 +772,14 @@ pub(in crate::app) fn build_saved_aggregate_menu(
             database.clone(),
             aggregate_id.clone(),
         );
-        entry("agg-menu-rename", "Rename", false).on_click(move |_, window, app| {
+        entry("agg-menu-rename", tstatic!("aggregate.rename"), false).on_click(move |_, window, app| {
             let (connection, database, id) = (connection.clone(), database.clone(), id.clone());
             let _ = root.update(app, |this, cx| {
                 this.open_rename_saved_aggregate_dialog(connection, database, id, window, cx)
             });
         })
     };
-    let delete = entry("agg-menu-delete", "Delete", true).on_click(move |_, window, app| {
+    let delete = entry("agg-menu-delete", tstatic!("aggregate.delete"), true).on_click(move |_, window, app| {
         let (connection, database, id) = (connection.clone(), database.clone(), aggregate_id.clone());
         let _ = root.update(app, |this, cx| {
             this.confirm_delete_saved_aggregate(connection, database, id, window, cx)

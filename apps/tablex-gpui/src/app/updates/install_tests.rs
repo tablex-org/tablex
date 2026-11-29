@@ -585,6 +585,52 @@ fn a_stale_backup_of_the_same_version_does_not_block_the_swap() {
     assert_eq!(version_of(&stale), "old");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn the_swap_exchanges_the_bundles_in_one_step_on_macos() {
+    let scratch = Scratch::new();
+    let (bundle, staged) = swap_fixture(&scratch.0);
+    let backup = swap_with(&bundle, &staged, "0.1.4", &real_rename, Some(exchange_paths)).unwrap();
+    assert_eq!(version_of(&bundle.path), "new");
+    assert_eq!(version_of(&backup), "old");
+    assert!(!staged.staging_dir.exists());
+    // The exchange itself leaves no moment without an app at either path.
+    let (a, b) = (scratch.0.join("a"), scratch.0.join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(a.join("version"), "a").unwrap();
+    std::fs::write(b.join("version"), "b").unwrap();
+    exchange_paths(&a, &b).unwrap();
+    assert_eq!((version_of(&a), version_of(&b)), ("b".into(), "a".into()));
+}
+
+#[test]
+fn an_exchange_that_fails_falls_back_to_the_two_renames() {
+    let scratch = Scratch::new();
+    let (bundle, staged) = swap_fixture(&scratch.0);
+    let unsupported: fn(&Path, &Path) -> io::Result<()> = |_, _| Err(io::Error::other("not supported"));
+    let backup = swap_with(&bundle, &staged, "0.1.4", &real_rename, Some(unsupported)).unwrap();
+    assert_eq!(version_of(&bundle.path), "new");
+    assert_eq!(version_of(&backup), "old");
+}
+
+#[test]
+fn a_failure_to_move_the_old_bundle_aside_after_an_exchange_puts_it_back() {
+    let scratch = Scratch::new();
+    let (bundle, staged) = swap_fixture(&scratch.0);
+    // The "exchange" is a real swap of the two folders' contents by renames through a temp name.
+    let trade: fn(&Path, &Path) -> io::Result<()> = |a, b| {
+        let tmp = a.with_extension("trade");
+        std::fs::rename(a, &tmp)?;
+        std::fs::rename(b, a)?;
+        std::fs::rename(&tmp, b)
+    };
+    let failing = |_: &Path, _: &Path| Err(io::Error::other("disk on fire"));
+    let error = swap_with(&bundle, &staged, "0.1.4", &failing, Some(trade)).unwrap_err();
+    assert!(error.to_string().contains("disk on fire"), "{error}");
+    assert_eq!(version_of(&bundle.path), "old", "the running app is back in place");
+}
+
 #[test]
 fn a_failure_to_move_the_new_bundle_in_puts_the_old_one_back() {
     let scratch = Scratch::new();
@@ -914,6 +960,220 @@ fn the_relaunch_waits_for_the_process_to_exit_then_opens_the_bundle() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "-n /tmp/Some App.app");
+}
+
+// --- Windows: the installer ------------------------------------------------------------------------
+
+const WIN_X64: &str = "x86_64-pc-windows-msvc";
+const WIN_ARM64: &str = "aarch64-pc-windows-msvc";
+const SETUP_X64: &str = "https://github.com/tablex-org/tablex/releases/download/v0.2.0/tablex-0.2.0-windows-x86_64-setup.exe";
+const SETUP_ARM64: &str = "https://github.com/tablex-org/tablex/releases/download/v0.2.0/tablex-0.2.0-windows-aarch64-setup.exe";
+
+#[test]
+fn the_target_is_chosen_by_the_os_and_the_cpu() {
+    for (os, arch, target) in [
+        ("macos", "aarch64", AARCH64),
+        ("macos", "x86_64", X86_64),
+        ("windows", "x86_64", WIN_X64),
+        ("windows", "aarch64", WIN_ARM64),
+        ("linux", "x86_64", ""),
+        ("linux", "aarch64", ""),
+        ("windows", "x86", ""),
+    ] {
+        assert_eq!(target_for(os, arch), target, "{os} {arch}");
+    }
+    assert_eq!(current_target(), target_for(std::env::consts::OS, std::env::consts::ARCH));
+}
+
+#[test]
+fn the_signed_manifest_gives_the_setup_of_this_cpu_and_nothing_for_a_release_without_one() {
+    let mut json = manifest_json("0.2.0");
+    json["artifacts"].as_array_mut().unwrap().extend([
+        serde_json::json!({"target": WIN_X64, "url": SETUP_X64, "size": 11, "sha256": SHA}),
+        serde_json::json!({"target": WIN_ARM64, "url": SETUP_ARM64, "size": 12, "sha256": SHA}),
+    ]);
+    let x64 = verify(&key(1), &json, "0.2.0", "0.1.4", WIN_X64).unwrap();
+    assert_eq!((x64.url.as_str(), x64.size), (SETUP_X64, 11));
+    let arm = verify(&key(1), &json, "0.2.0", "0.1.4", WIN_ARM64).unwrap();
+    assert_eq!((arm.url.as_str(), arm.size), (SETUP_ARM64, 12));
+    // A release made before Windows was in the manifest: no artifact, so the plan is Download.
+    let error = verify(&key(1), &manifest_json("0.2.0"), "0.2.0", "0.1.4", WIN_X64).unwrap_err();
+    assert_eq!(error, ManifestError::NoArtifact(WIN_X64.into()));
+}
+
+#[test]
+fn only_a_copy_the_installer_put_there_is_updated_in_place() {
+    let scratch = Scratch::new();
+    let installed = scratch.0.join("Programs").join("tablex");
+    std::fs::create_dir_all(&installed).unwrap();
+    let exe = installed.join("tablex.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    // The portable zip: no uninstaller beside the program.
+    assert_eq!(locate_installed(Some(&exe)), Err(Unavailable::Portable));
+    assert_eq!(locate_installed(None), Err(Unavailable::Portable));
+    assert_eq!(locate_installed(Some(Path::new("tablex.exe"))), Err(Unavailable::Portable));
+    // A folder named unins000.exe is not the uninstaller.
+    std::fs::create_dir(installed.join("unins000.exe")).unwrap();
+    assert_eq!(locate_installed(Some(&exe)), Err(Unavailable::Portable));
+    std::fs::remove_dir(installed.join("unins000.exe")).unwrap();
+    std::fs::write(installed.join("unins000.exe"), b"x").unwrap();
+    assert_eq!(locate_installed(Some(&exe)), Ok(Bundle { path: installed }));
+
+    let note = Unavailable::Portable.note().unwrap();
+    assert!(note.contains("portable"), "{note}");
+}
+
+fn setup_fixture(body: &[u8]) -> (Artifact, Fake) {
+    let artifact = Artifact { url: SETUP_X64.into(), size: body.len() as u64, sha256: hex::encode(sha2::Sha256::digest(body)) };
+    (artifact, Fake::default())
+}
+
+#[test]
+fn a_verified_setup_is_returned_and_a_tampered_one_never_is() {
+    let scratch = Scratch::new();
+    let downloads = scratch.0.join("downloads");
+    let body = b"MZ the real setup".to_vec();
+    let (artifact, fake) = setup_fixture(&body);
+    let run = |served: Vec<u8>, cancelled: bool| {
+        fake.serve(SETUP_X64, served);
+        download_installer(&fake, &artifact, &v("0.2.0"), &downloads, &Arc::new(AtomicBool::new(cancelled)), &Progress::default())
+    };
+
+    let setup = run(body.clone(), false).unwrap();
+    assert_eq!(std::fs::read(&setup).unwrap(), body);
+    assert_eq!(setup.parent(), Some(downloads.as_path()));
+    assert!(setup.file_name().unwrap().to_string_lossy().ends_with("-setup.exe"));
+    std::fs::remove_file(&setup).unwrap();
+
+    // Same size, other bytes: refused on the SHA-256, and the file is gone.
+    let mut tampered = body.clone();
+    tampered[3] ^= 1;
+    let error = run(tampered, false).unwrap_err();
+    assert!(matches!(error, InstallError::Checksum(_)), "{error}");
+    // Another size, nothing served, cancelled: no file either.
+    assert!(matches!(run(b"short".to_vec(), false).unwrap_err(), InstallError::Download(_)));
+    assert!(matches!(download_installer(&Fake::default(), &artifact, &v("0.2.0"), &downloads, &Arc::new(AtomicBool::new(false)), &Progress::default()), Err(InstallError::Download(_))));
+    assert!(matches!(run(body, true).unwrap_err(), InstallError::Cancelled));
+    assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 0, "no refused or partial setup stays");
+}
+
+#[test]
+fn the_installer_runs_silently_after_the_exit_with_the_paths_in_the_environment() {
+    let setup = Path::new(r"C:\Users\O'Brien\AppData\Roaming\tablex\updates\tablex-0.2.0-1-setup.exe");
+    let command = installer_command(setup, SHA, 4242);
+    let program = command.get_program().to_string_lossy();
+    assert!(program.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"), "{program}");
+    let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    assert_eq!(args[..5], ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"]);
+    assert_eq!(args.len(), 6);
+    let script = &args[5];
+    // The installer's command line: silent, no machine restart, the running tablex closed, relaunch asked for.
+    for flag in ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"] {
+        assert!(script.contains(&format!("'{flag}'")), "{flag} in {script}");
+    }
+    // It waits for the exit of this process before the installer starts, and drops the setup afterwards.
+    let wait = script.find("Wait-Process -Id $p").unwrap();
+    assert!(wait < script.find("Start-Process").unwrap());
+    // It waits for the installer process only: `Start-Process -Wait` would also wait for the relaunched tablex.
+    assert!(script.contains("-PassThru;$i.WaitForExit()") && !script.contains("-Wait"));
+    assert!(script.contains("Remove-Item -LiteralPath $s"));
+    // No path or pid in the script text: they cannot change what it does.
+    assert!(!script.contains("O'Brien") && !script.contains("4242") && !script.contains(SHA));
+    // The file is hashed again by the script, after the wait and before the installer starts.
+    let check = script.find("Get-FileHash").unwrap();
+    assert!(wait < check && check < script.find("Start-Process").unwrap());
+    let env: Vec<_> = command.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_owned()))).collect();
+    assert!(env.contains(&("TABLEX_UPDATE_PID".into(), Some("4242".into()))), "{env:?}");
+    assert!(env.contains(&("TABLEX_UPDATE_SETUP".into(), Some(setup.as_os_str().to_owned()))), "{env:?}");
+    assert!(env.contains(&("TABLEX_UPDATE_SHA256".into(), Some(SHA.into()))), "{env:?}");
+}
+
+#[test]
+fn powershell_comes_from_an_absolute_system_root_or_the_default_one() {
+    let root = std::env::temp_dir();
+    assert!(root.is_absolute());
+    let path = powershell_in(Some(root.clone().into_os_string()));
+    assert!(path.starts_with(&root), "{path:?}");
+    assert!(path.to_string_lossy().ends_with(r"System32\WindowsPowerShell\v1.0\powershell.exe"), "{path:?}");
+    // A relative or missing SystemRoot never resolves through the working folder or the PATH.
+    for root in [None, Some(".".into()), Some("evil".into()), Some("".into())] {
+        let path = powershell_in(root);
+        assert!(path.starts_with(r"C:\Windows"), "{path:?}");
+        assert!(path.to_string_lossy().ends_with("powershell.exe"), "{path:?}");
+    }
+}
+
+#[test]
+fn a_setup_changed_after_the_download_is_refused_and_removed_before_it_can_run() {
+    let scratch = Scratch::new();
+    let body = b"MZ the real setup".to_vec();
+    let (artifact, _) = setup_fixture(&body);
+    let file = scratch.0.join("tablex-0.2.0-setup.exe");
+
+    std::fs::write(&file, &body).unwrap();
+    recheck_setup(&file, &artifact).expect("the file as downloaded is accepted");
+    assert!(file.exists());
+
+    // Same size, one byte flipped (another program wrote to the file while the app was open).
+    let mut flipped = body.clone();
+    flipped[3] ^= 1;
+    std::fs::write(&file, &flipped).unwrap();
+    let error = recheck_setup(&file, &artifact).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+    assert!(!file.exists(), "a changed setup is removed");
+
+    // Another size.
+    std::fs::write(&file, [body.as_slice(), b"+"].concat()).unwrap();
+    assert!(recheck_setup(&file, &artifact).is_err());
+    assert!(!file.exists());
+
+    // Gone: nothing to run either.
+    assert!(recheck_setup(&file, &artifact).is_err());
+}
+
+/// The real spawn refuses the changed file before any process is started (Windows only: elsewhere the
+/// relaunch is `open`, which must not run in a test).
+#[cfg(windows)]
+#[test]
+fn spawn_relaunch_does_not_start_a_changed_setup() {
+    let scratch = Scratch::new();
+    let body = b"MZ the real setup".to_vec();
+    let (artifact, _) = setup_fixture(&body);
+    let file = scratch.0.join("tablex-0.2.0-setup.exe");
+    std::fs::write(&file, b"MZ not the real one").unwrap();
+    assert!(spawn_relaunch(&file, std::process::id(), &artifact).is_err());
+    assert!(!file.exists());
+}
+
+#[test]
+fn a_process_is_alive_until_it_has_exited() {
+    assert!(process_alive(std::process::id()));
+    let mut child = if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "exit 0"]);
+        command
+    } else {
+        Command::new("/usr/bin/true")
+    }
+    .stdin(Stdio::null())
+    .spawn()
+    .unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    assert!(!process_alive(pid), "an exited, reaped process is gone");
+}
+
+/// Hands the installer in `TABLEX_E2E_SETUP` to the real relaunch, waiting for the process `TABLEX_E2E_PID`;
+/// scripts of the Windows check drive it (the app itself cannot be pointed at a local release).
+#[cfg(windows)]
+#[test]
+#[ignore = "driven by a script: needs TABLEX_E2E_SETUP and TABLEX_E2E_PID"]
+fn windows_relaunch_runs_the_installer_after_the_process_has_exited() {
+    let setup = std::env::var_os("TABLEX_E2E_SETUP").expect("TABLEX_E2E_SETUP");
+    let pid: u32 = std::env::var("TABLEX_E2E_PID").unwrap().parse().unwrap();
+    let bytes = std::fs::read(&setup).unwrap();
+    let artifact = Artifact { url: SETUP_X64.into(), size: bytes.len() as u64, sha256: hex::encode(sha2::Sha256::digest(&bytes)) };
+    spawn_relaunch(Path::new(&setup), pid, &artifact).unwrap();
 }
 
 // --- the real release ---------------------------------------------------------------------------

@@ -66,7 +66,7 @@ pub(in crate::app) fn check_sample(sample: &Sample, assignments: &[Option<usize>
         let Some(target) = assignment.and_then(|index| targets.get(index)) else { continue };
         let name = |source: usize| sample.columns.get(source).map_or("", String::as_str);
         if target.generated {
-            notes.push(Note { source: Some(source), message: format!("\"{}\" is a generated column: the server computes it and refuses a value", target.name) });
+            notes.push(Note { source: Some(source), message: t!("data_import.is_a_generated_column_the_server", p1 = target.name).into_owned() });
             continue;
         }
         let converter = Converter::new(&target.data_type);
@@ -86,18 +86,13 @@ pub(in crate::app) fn check_sample(sample: &Sample, assignments: &[Option<usize>
         if let Some((row, text, problem)) = first {
             notes.push(Note {
                 source: Some(source),
-                message: format!(
-                    "{failing} of {} values {problem} for {} \"{}\" (row {row}: \"{text}\")",
-                    sample.rows.len(),
-                    target.data_type,
-                    name(source)
-                ),
+                message: t!("data_import.of_values_for_row", p1 = sample.rows.len(), p2 = target.data_type, p3 = name(source), failing = failing, problem = problem, row = row, text = text).into_owned(),
             });
         }
         if empty > 0 && !target.nullable && !target.filled_by_server {
             notes.push(Note {
                 source: Some(source),
-                message: format!("{empty} of {} values of \"{}\" are empty, and \"{}\" does not accept NULL", sample.rows.len(), name(source), target.name),
+                message: t!("data_import.of_values_of_are_empty_and_does_not", p1 = sample.rows.len(), p2 = name(source), p3 = target.name, empty = empty).into_owned(),
             });
         }
     }
@@ -106,12 +101,12 @@ pub(in crate::app) fn check_sample(sample: &Sample, assignments: &[Option<usize>
         if !mapped && !target.nullable && !target.filled_by_server {
             notes.push(Note {
                 source: None,
-                message: format!("\"{}\" does not accept NULL and has no default, and no column of the file goes to it: every row will be refused", target.name),
+                message: t!("data_import.does_not_accept_null_and_has_no", p1 = target.name).into_owned(),
             });
         }
     }
     if !sample.rows.is_empty() && assignments.iter().all(Option::is_none) {
-        notes.push(Note { source: None, message: "No column of the file is mapped to a column of the table".to_owned() });
+        notes.push(Note { source: None, message: t!("data_import.no_column_of_the_file_is_mapped_to_a").into_owned() });
     }
     notes
 }
@@ -317,27 +312,27 @@ pub(in crate::app) fn create_table_change(
 ) -> Result<Change, String> {
     checked_name(dialect, "table", &table.name).map_err(|error| error.to_string())?;
     if taken.contains(&table.name) {
-        return Err(format!("A table or view named \"{}\" exists already.", table.name));
+        return Err(t!("data_import.a_table_or_view_named_exists_already", p1 = table.name).into_owned());
     }
     let rules = dialect.name_rules();
     let mut specs: Vec<ColumnSpec> = Vec::new();
     for column in columns.iter().filter(|column| column.include) {
-        let label = |problem: String| format!("Column \"{}\": {problem}", column.name);
+        let label = |problem: String| t!("data_import.column", p1 = column.name, problem = problem).into_owned();
         checked_name(dialect, "column", &column.name).map_err(|error| label(error.to_string()))?;
         if column.data_type.trim().is_empty() {
-            return Err(label("needs a type.".to_owned()));
+            return Err(label(t!("data_import.needs_a_type").into_owned()));
         }
         if specs.iter().any(|existing| rules.same(&existing.name, &column.name)) {
-            return Err(label("there is a column with this name already.".to_owned()));
+            return Err(label(t!("data_import.there_is_a_column_with_this_name").into_owned()));
         }
         let nullable = column.nullable && !primary_key.contains(&column.name);
         specs.push(ColumnSpec { name: column.name.clone(), data_type: column.data_type.trim().to_owned(), nullable, ..ColumnSpec::default() });
     }
     if specs.is_empty() {
-        return Err("A table needs at least one column: include one of the file's.".to_owned());
+        return Err(t!("data_import.a_table_needs_at_least_one_column").into_owned());
     }
     if let Some(missing) = primary_key.iter().find(|key| !specs.iter().any(|spec| spec.name == **key)) {
-        return Err(format!("The primary key column \"{missing}\" is left out: include it, or the table has no primary key."));
+        return Err(t!("data_import.the_primary_key_column_is_left_out", missing = missing).into_owned());
     }
     let change = Change::CreateTable { table, columns: specs, primary_key: primary_key.to_vec(), comment: None };
     match plan_with_lock_timeout(dialect, std::slice::from_ref(&change), DEFAULT_LOCK_TIMEOUT_SECS).first_error() {

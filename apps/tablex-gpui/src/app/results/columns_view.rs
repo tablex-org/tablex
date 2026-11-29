@@ -39,7 +39,7 @@ impl AppRoot {
             let filter = runtime.columns_panel.filter.clone();
             let input = cx.new(|cx| {
                 gpui_component::input::InputState::new(window, cx)
-                    .placeholder("Filter fields")
+                    .placeholder(t!("properties.filter_fields"))
                     .default_value(filter)
             });
             let watched = input.clone();
@@ -300,12 +300,12 @@ impl AppRoot {
                 .selected(active)
                 .tooltip(tooltip)
         };
-        let grid_button = button("columns-rail-grid", "icons/table.svg", "Grid", grid_shown)
+        let grid_button = button("columns-rail-grid", "icons/table.svg", tstatic!("properties.rail_grid"), grid_shown)
             .on_click(cx.listener(move |this, _, _, cx| this.show_grid_presentation(tab_id, cx)));
-        let columns_button = button("properties-rail-toggle", "icons/list-ordered.svg", "Properties", open)
+        let columns_button = button("properties-rail-toggle", "icons/list-ordered.svg", tstatic!("properties.rail_properties"), open)
             .on_click(cx.listener(move |this, _, _, cx| this.show_columns_presentation(tab_id, cx)));
         let diagram_button = self.diagram_available(tab_id).then(|| {
-            button("diagram-rail-button", "icons/network.svg", "Diagram", diagram_shown)
+            button("diagram-rail-button", "icons/network.svg", tstatic!("properties.rail_diagram"), diagram_shown)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_diagram_presentation(tab_id, cx)))
         });
         let plan_button = self
@@ -313,7 +313,7 @@ impl AppRoot {
             .runtime(tab_id)
             .is_some_and(|runtime| runtime.plan.is_some())
             .then(|| {
-                button("plan-rail-button", "icons/network.svg", "Explain plan", plan_shown)
+                button("plan-rail-button", "icons/network.svg", tstatic!("properties.rail_plan"), plan_shown)
                     .on_click(cx.listener(move |this, _, _, cx| this.show_plan_presentation(tab_id, cx)))
             });
         let chart_support = self.chart_support(tab_id);
@@ -321,8 +321,8 @@ impl AppRoot {
             "chart-rail-toggle",
             "icons/chart-column-big.svg",
             match chart_support {
-                Ok(()) if chart_shown => "Back to the grid",
-                Ok(()) => "Chart",
+                Ok(()) if chart_shown => tstatic!("properties.rail_back"),
+                Ok(()) => tstatic!("properties.rail_chart"),
                 Err(reason) => reason,
             },
             chart_shown,
@@ -524,9 +524,9 @@ impl AppRoot {
             (panel.has_nullable, panel.has_key, panel.has_default, panel.has_comment);
         let selected = panel.selected;
         let mut title = if filtered.len() == items.len() {
-            format!("Columns ({})", items.len())
+            t!("properties.columns_title", count = items.len()).into_owned()
         } else {
-            format!("Columns ({}/{})", filtered.len(), items.len())
+            t!("properties.columns_title_filtered", shown = filtered.len(), total = items.len()).into_owned()
         };
         // Structure edit mode: the one list draws the rows of the draft instead of the result's
         // columns (the other list below is only built, never drawn).
@@ -670,12 +670,12 @@ impl AppRoot {
             .bg(theme::grid_header())
             .border_b_1()
             .border_color(theme::border())
-            .child(cell(widths.name, true).child("Name"))
-            .child(cell(widths.type_name, true).child("Type"))
-            .when(has_nullable, |this| this.child(cell(widths.nullable, true).child("Nullable")))
-            .when(has_key, |this| this.child(cell(widths.key, true).child("Key")))
-            .when(has_default, |this| this.child(cell(widths.default, true).child("Default")))
-            .when(has_comment, |this| this.child(cell(widths.comment, true).child("Comment")));
+            .child(cell(widths.name, true).child(t!("properties.name")))
+            .child(cell(widths.type_name, true).child(t!("properties.type")))
+            .when(has_nullable, |this| this.child(cell(widths.nullable, true).child(t!("properties.nullable"))))
+            .when(has_key, |this| this.child(cell(widths.key, true).child(t!("properties.key"))))
+            .when(has_default, |this| this.child(cell(widths.default, true).child(t!("properties.default"))))
+            .when(has_comment, |this| this.child(cell(widths.comment, true).child(t!("properties.comment"))));
         let (header, edit_list, empty) = match edit_body {
             Some(body) => (body.header, Some(body.list), body.empty),
             None => (columns_header, None, empty),
@@ -731,12 +731,16 @@ impl AppRoot {
             .child(
                 div()
                     .debug_selector(|| "columns-view-header".into())
-                    .h(px(COLUMNS_TOOLBAR_HEIGHT))
+                    // Too narrow for the title and every control: they wrap onto further lines, none is clipped.
+                    .min_h(px(COLUMNS_TOOLBAR_HEIGHT))
                     .flex_shrink_0()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap_x(px(12.0))
+                    .gap_y(px(4.0))
                     .px(px(12.0))
+                    .py(px(4.0))
                     .border_b_1()
                     .border_color(theme::border())
                     .bg(theme::grid_header())
@@ -767,7 +771,7 @@ impl AppRoot {
                     .justify_center()
                     .text_size(px(11.0))
                     .text_color(theme::text_muted())
-                    .child("No matching fields")
+                    .child(t!("properties.no_match_fields"))
                     .into_any_element()
             } else {
                 edit_list.unwrap_or_else(|| list.into_any_element())

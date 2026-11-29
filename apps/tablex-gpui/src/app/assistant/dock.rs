@@ -195,6 +195,10 @@ impl AppRoot {
         if std::mem::take(&mut self.assistant.scenario_open_history) {
             panel.update(cx, |panel, cx| panel.open_history_for_scenario(cx));
         }
+        #[cfg(any(test, feature = "ui-scenarios"))]
+        if std::mem::take(&mut self.assistant.scenario_open_chooser) {
+            panel.update(cx, |panel, cx| panel.open_chooser_for_scenario(cx));
+        }
         Some(panel)
     }
 
@@ -335,10 +339,9 @@ impl AppRoot {
                 .0
                 .map(|scope| {
                     self.connection_name(&scope.connection_id)
-                        .unwrap_or("this tab's connection")
-                        .to_owned()
+                        .map_or_else(|| t!("assistant.tab_connection").into_owned(), str::to_owned)
                 })
-                .unwrap_or_else(|| "this tab".to_owned())
+                .unwrap_or_else(|| t!("assistant.this_tab").into_owned())
         });
         let history_available =
             self.assistant.store.is_some() && self.connection_name(&scope_id).is_some();

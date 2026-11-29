@@ -1,0 +1,29 @@
+_version: 2
+settings_ai:
+  api_key_optional:
+    en: "API key (optional)"
+    vi: "Khoá API (không bắt buộc)"
+  api_key:
+    en: "API key"
+    vi: "Khoá API"
+  detail_optional:
+    en: "%{provider} works without a key; add one only if your server asks for it. Kept in the system credential store, never in the settings file. Saving does not wait for Apply, and a saved key is never shown again."
+    vi: "%{provider} hoạt động không cần khoá; chỉ thêm khi máy chủ của bạn yêu cầu. Khoá được giữ trong kho thông tin xác thực của hệ thống, không bao giờ nằm trong tệp cài đặt. Lưu không cần chờ Áp dụng, và khoá đã lưu sẽ không được hiển thị lại."
+  detail_required:
+    en: "The %{provider} key. Kept in the system credential store, never in the settings file. Saving does not wait for Apply, and a saved key is never shown again."
+    vi: "Khoá %{provider}. Được giữ trong kho thông tin xác thực của hệ thống, không bao giờ nằm trong tệp cài đặt. Lưu không cần chờ Áp dụng, và khoá đã lưu sẽ không được hiển thị lại."
+  checking:
+    en: "Checking…"
+    vi: "Đang kiểm tra…"
+  saved:
+    en: "Saved"
+    vi: "Đã lưu"
+  not_set_optional:
+    en: "Not set (optional)"
+    vi: "Chưa đặt (không bắt buộc)"
+  not_set:
+    en: "Not set"
+    vi: "Chưa đặt"
+  unavailable:
+    en: "Unavailable"
+    vi: "Không khả dụng"

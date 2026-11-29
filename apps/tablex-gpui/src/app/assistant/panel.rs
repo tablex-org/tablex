@@ -36,7 +36,7 @@ use gpui::{
 use gpui_component::alert::Alert;
 use gpui_component::bubble::{Bubble, BubbleVariant};
 use gpui_component::collapsible::Collapsible;
-use gpui_component::input::{InputEvent, Textarea, TextareaState};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::message::{Message, MessageAlignment, MessageContent};
 use gpui_component::message_scroller::{MessageScroller, MessageScrollerState};
@@ -120,6 +120,8 @@ pub struct AssistantPanel {
     /// Where the transcript is on screen (recorded by a canvas in it): what of the card is
     /// visible is what is inside this.
     transcript_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// The scroll of the access card's text (a short dock cuts it).
+    disclosure_scroll: gpui::ScrollHandle,
     /// The question the transcript was last scrolled to the top of.
     scrolled_to: Option<Arc<Question>>,
     focus: FocusHandle,
@@ -165,6 +167,9 @@ struct Approval {
     /// What the box showed of it when it was last looked at.
     view: StatementView,
     _watch: gpui::Subscription,
+    /// A dangerous statement on a production connection: the field the connection's name is typed
+    /// into before "Run anyway" counts (see `Question::needs_name`), and what watches it.
+    name_input: Option<(Entity<InputState>, gpui::Subscription)>,
 }
 
 impl Approval {
@@ -210,12 +215,49 @@ fn end_in_view(
     inside(&view) && clip.as_ref().is_some_and(inside)
 }
 
-/// The warning line about characters the card spells out.
-fn spelled_sentence(count: usize) -> String {
-    format!("{count} invisible or direction-changing character(s) are shown as <U+XXXX>.")
+/// The name of a tool call as a person reads it ("Run query"); a tool this build has no wording for keeps its id.
+/// The row's tooltip holds the id.
+pub(in crate::app) fn tool_label(name: &str) -> std::borrow::Cow<'_, str> {
+    match name {
+        "list_connections" => t!("assistant.tool_list_connections"),
+        "open_session" => t!("assistant.tool_open_session"),
+        "close_session" => t!("assistant.tool_close_session"),
+        "list_namespaces" => t!("assistant.tool_list_namespaces"),
+        "list_tables" => t!("assistant.tool_list_tables"),
+        "describe_table" => t!("assistant.tool_describe_table"),
+        "get_schema_context" => t!("assistant.tool_get_schema_context"),
+        "execute_query" => t!("assistant.tool_execute_query"),
+        "execute_batch" => t!("assistant.tool_execute_batch"),
+        "explain_query" => t!("assistant.tool_explain_query"),
+        "execute_redis_command" => t!("assistant.tool_execute_redis_command"),
+        "mongo_find" => t!("assistant.tool_mongo_find"),
+        "mongo_aggregate" => t!("assistant.tool_mongo_aggregate"),
+        "mongo_count" => t!("assistant.tool_mongo_count"),
+        "mongo_insert" => t!("assistant.tool_mongo_insert"),
+        "mongo_update" => t!("assistant.tool_mongo_update"),
+        "mongo_delete" => t!("assistant.tool_mongo_delete"),
+        "list_routines" => t!("assistant.tool_list_routines"),
+        "get_routine_source" => t!("assistant.tool_get_routine_source"),
+        "begin_transaction" => t!("assistant.tool_begin_transaction"),
+        "commit_transaction" => t!("assistant.tool_commit_transaction"),
+        "rollback_transaction" => t!("assistant.tool_rollback_transaction"),
+        "open_table" => t!("assistant.tool_open_table"),
+        "execute_and_show" => t!("assistant.tool_execute_and_show"),
+        "add_connection" => t!("assistant.tool_add_connection"),
+        "duplicate_connection" => t!("assistant.tool_duplicate_connection"),
+        "remove_connection" => t!("assistant.tool_remove_connection"),
+        other => std::borrow::Cow::Borrowed(other),
+    }
 }
 
-const RIGHT_TO_LEFT_SENTENCE: &str = "This statement has right-to-left text, which can reorder the quotes and comment marks next to it. Read it with care.";
+/// The warning line about characters the card spells out.
+fn spelled_sentence(count: usize) -> String {
+    t!("assistant.spelled", count = count).into_owned()
+}
+
+fn right_to_left_sentence() -> std::borrow::Cow<'static, str> {
+    t!("assistant.right_to_left")
+}
 
 /// The display rows `text` fills when a row holds `cols` characters: every line is at least one.
 fn wrapped_rows(text: &str, cols: usize) -> usize {
@@ -248,11 +290,22 @@ const CHOOSER_HEIGHT: f32 = 380.0;
 const WRAPPED_REASON_HEIGHT: f32 = 16.0;
 /// The transcript's width before it is known (the narrowest dock, less the panel's padding).
 const NARROW_TRANSCRIPT: f32 = 260.0;
+/// The room right of the access card's scrolling text, for its always-visible scrollbar.
+const DISCLOSURE_SCROLLBAR: f32 = 12.0;
+/// The History menu is as wide as the dock less this (the Close button, its gap and the header's padding)...
+const HISTORY_MENU_INSET: f32 = 56.0;
+/// ...and between these.
+const HISTORY_MENU_MIN: f32 = 220.0;
+const HISTORY_MENU_MAX: f32 = 420.0;
+/// What a row of the menu has around its content: the menu's padding and the check mark's column.
+const HISTORY_ROW_CHROME: f32 = 44.0;
 /// Heights of the optional parts of the card: the alert around a dangerous statement's reason
 /// (its padding and icon, then a line each), and the 11 px warning lines.
 const ALERT_PADDING: f32 = 48.0;
 const ALERT_LINE: f32 = 20.0;
 const WARNING_LINE: f32 = 18.0;
+/// The height of the field a production card asks the connection's name in.
+const NAME_FIELD: f32 = 32.0;
 /// The width of a proportional character of the card's text.
 const GLYPH: f32 = 6.2;
 /// The gap the card puts between its parts.
@@ -317,11 +370,11 @@ fn stale_rows(old: &[RowRef], keep: usize, new: &[RowRef]) -> Vec<std::ops::Rang
 /// The line of the states that Settings → AI resolves, for the provider the assistant uses.
 pub(in crate::app) fn settings_reason(readiness: &Readiness, provider: &str) -> String {
     match readiness {
-        Readiness::NoModel => "Choose a model in Settings \u{2192} AI".to_owned(),
-        Readiness::KeyUnavailable(why) => format!(
-            "The API key could not be read ({why}). Add your {provider} API key in Settings \u{2192} AI"
-        ),
-        _ => format!("Add your {provider} API key in Settings \u{2192} AI"),
+        Readiness::NoModel => t!("assistant.reason_no_model").into_owned(),
+        Readiness::KeyUnavailable(why) => {
+            t!("assistant.reason_key_unavailable", why = why, provider = provider).into_owned()
+        }
+        _ => t!("assistant.reason_no_key", provider = provider).into_owned(),
     }
 }
 
@@ -335,20 +388,20 @@ fn other_connection_label(context: &PanelContext, connection: Option<&str>) -> O
         .iter()
         .find(|(known, _)| known.eq_ignore_ascii_case(id))
         .map_or_else(
-            || "an unknown connection".to_owned(),
+            || t!("assistant.unknown_connection").into_owned(),
             |(_, name)| engine_agent::sanitize::clean_name(name, 80),
         );
-    Some(format!("on {name}"))
+    Some(t!("assistant.on_connection", name = name).into_owned())
 }
 
 /// The one line that says what the assistant may do on a connection.
-pub fn access_sentence(access: engine_agent::AgentAccess) -> &'static str {
+pub fn access_sentence(access: engine_agent::AgentAccess) -> std::borrow::Cow<'static, str> {
     use engine_agent::AgentAccess;
     match access {
-        AgentAccess::Off => "Off: the assistant cannot use this connection",
-        AgentAccess::SchemaOnly => "Schema only: table, column and routine definitions, no row data",
-        AgentAccess::Read => "Read: schema and query results",
-        AgentAccess::ReadWrite => "Read and write: every change asks first",
+        AgentAccess::Off => t!("assistant.access_off"),
+        AgentAccess::SchemaOnly => t!("assistant.access_schema"),
+        AgentAccess::Read => t!("assistant.access_read"),
+        AgentAccess::ReadWrite => t!("assistant.access_read_write"),
     }
 }
 
@@ -373,12 +426,12 @@ fn is_sql_lang(lang: Option<&str>) -> bool {
     })
 }
 
-fn retry_cause_words(cause: RetryCause) -> &'static str {
+fn retry_cause_words(cause: RetryCause) -> std::borrow::Cow<'static, str> {
     match cause {
-        RetryCause::RateLimited => "is limiting requests",
-        RetryCause::Overloaded => "is overloaded",
-        RetryCause::Server => "had an error",
-        RetryCause::Transport => "could not be reached",
+        RetryCause::RateLimited => t!("assistant.retry_rate_limited"),
+        RetryCause::Overloaded => t!("assistant.retry_overloaded"),
+        RetryCause::Server => t!("assistant.retry_server"),
+        RetryCause::Transport => t!("assistant.retry_transport"),
     }
 }
 
@@ -388,55 +441,94 @@ fn notice_text(notice: &ChatNotice) -> String {
             attempt,
             after,
             cause,
-        } => format!(
-            "The provider {}. Retrying in {} s (attempt {attempt}).",
-            retry_cause_words(*cause),
-            after.as_secs().max(1)
-        ),
+        } => t!(
+            "assistant.notice_retrying",
+            cause = retry_cause_words(*cause),
+            seconds = after.as_secs().max(1),
+            attempt = attempt
+        )
+        .into_owned(),
         ChatNotice::Declined { category } => match category {
-            Some(category) => format!(
-                "The model declined to answer ({category}). Try asking in a different way."
-            ),
-            None => "The model declined to answer. Try asking in a different way.".to_owned(),
+            Some(category) => t!("assistant.notice_declined_category", category = category).into_owned(),
+            None => t!("assistant.notice_declined").into_owned(),
         },
-        ChatNotice::CutOff { tool_calls: 0 } => {
-            "The answer was cut off by the length limit.".to_owned()
+        ChatNotice::CutOff { tool_calls: 0 } => t!("assistant.notice_cut_off").into_owned(),
+        ChatNotice::CutOff { tool_calls } => {
+            t!("assistant.notice_cut_off_steps", count = tool_calls).into_owned()
         }
-        ChatNotice::CutOff { tool_calls } => format!(
-            "The answer was cut off by the length limit; {tool_calls} requested step(s) were not run."
-        ),
         ChatNotice::FallbackServed { model } => match model {
-            Some(model) => format!("A fallback model answered ({model})."),
-            None => "A fallback model answered.".to_owned(),
+            Some(model) => t!("assistant.notice_fallback_model", model = model).into_owned(),
+            None => t!("assistant.notice_fallback").into_owned(),
         },
         ChatNotice::ContextUnavailable { reason } => {
-            format!("Working without the schema summary: {reason}")
+            t!("assistant.notice_no_schema", reason = reason).into_owned()
         }
-        ChatNotice::RoundLimit { rounds } => {
-            format!("Stopped after {rounds} rounds of tool calls. Retry continues from here.")
-        }
-        ChatNotice::ContextFull => {
-            "This conversation no longer fits the model. Start a new chat.".to_owned()
-        }
-        ChatNotice::Cancelled => "Stopped.".to_owned(),
-        ChatNotice::AccessLowered => {
-            "Access to this connection was lowered. This chat may hold more than the new level \
-             allows, so it ends here."
-                .to_owned()
-        }
-        ChatNotice::TooLargeToKeep => {
-            "This conversation is too large to keep on this computer any more. It goes on here, \
-             but what is saved stops at the last point it fitted."
-                .to_owned()
-        }
+        ChatNotice::RoundLimit { rounds } => t!("assistant.notice_round_limit", rounds = rounds).into_owned(),
+        ChatNotice::ContextFull => t!("assistant.notice_context_full").into_owned(),
+        ChatNotice::Cancelled => t!("assistant.notice_stopped").into_owned(),
+        ChatNotice::AccessLowered => t!("assistant.notice_access_lowered").into_owned(),
+        ChatNotice::TooLargeToKeep => t!("assistant.notice_too_large_to_keep").into_owned(),
         ChatNotice::EmptyAnswer {
             user_message_taken_back: true,
-        } => "The model gave no answer. Retry sends your message again.".to_owned(),
-        ChatNotice::EmptyAnswer { .. } => {
-            "The model gave no answer after the tool step. Retry asks it to continue.".to_owned()
-        }
+        } => t!("assistant.notice_empty_answer_taken_back").into_owned(),
+        ChatNotice::EmptyAnswer { .. } => t!("assistant.notice_empty_answer").into_owned(),
         ChatNotice::Other(text) => text.clone(),
     }
+}
+
+/// The reason the layer gives for a dangerous statement, in the interface language when it is one of the
+/// layer's own sentences (the layer words them in English); any other text is shown as it is.
+fn danger_text(reason: SharedString) -> SharedString {
+    let key = match reason.as_ref() {
+        "DELETE without WHERE removes every row of the table" => "assistant.danger_delete",
+        "UPDATE without WHERE changes every row of the table" => "assistant.danger_update",
+        "MERGE … WHEN MATCHED THEN DELETE removes rows without a condition" => "assistant.danger_merge",
+        "the filter is empty, so it applies to every document of the collection" => "assistant.danger_filter",
+        "dropping an index makes the queries that use it slow, and it can take a long time to build again" => {
+            "assistant.danger_drop_index"
+        }
+        "dropping a collection deletes all its documents and indexes" => "assistant.danger_drop_collection",
+        _ => return reason,
+    };
+    crate::i18n::lookup(key).into_owned().into()
+}
+
+/// The heading of a block of a composed message in the interface language (the block carries its English one).
+fn block_label(label: &'static str) -> std::borrow::Cow<'static, str> {
+    match label {
+        "Table" => t!("assistant.block_table"),
+        "Error left out" => t!("assistant.block_error_left_out"),
+        "Error" => t!("assistant.block_error"),
+        other => other.into(),
+    }
+}
+
+/// A step's result line: the app's own words for it (`ran`, `not run: declined`, `ok, N bytes`) in the interface
+/// language; anything else (a tool's error, which comes from the layer) as it is.
+fn step_result_text(result: &str) -> String {
+    match result {
+        "ran" => return t!("assistant.step_ran").into_owned(),
+        "ran: 1 row affected" => return t!("assistant.step_ran_one_row").into_owned(),
+        "not run" => return t!("assistant.step_not_run").into_owned(),
+        "not run: declined" => return t!("assistant.step_not_run_declined").into_owned(),
+        "not run: stopped" => return t!("assistant.step_not_run_stopped").into_owned(),
+        _ => {}
+    }
+    if let Some(rows) = result
+        .strip_prefix("ran: ")
+        .and_then(|rest| rest.strip_suffix(" rows affected"))
+        .filter(|rows| rows.chars().all(|c| c.is_ascii_digit()))
+    {
+        return t!("assistant.step_ran_rows", rows = rows).into_owned();
+    }
+    if let Some(bytes) = result
+        .strip_prefix("ok, ")
+        .and_then(|rest| rest.strip_suffix(" bytes"))
+        .filter(|bytes| bytes.chars().all(|c| c.is_ascii_digit()))
+    {
+        return t!("assistant.step_ok_bytes", bytes = bytes).into_owned();
+    }
+    result.to_owned()
 }
 
 impl AssistantPanel {
@@ -450,7 +542,7 @@ impl AssistantPanel {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .soft_wrap(true)
-                .placeholder("Ask about this connection")
+                .placeholder(t!("assistant.composer_placeholder"))
         });
         composer.update(cx, |composer, cx| composer.set_submit_on_enter(true, cx));
         let events = cx.subscribe_in(
@@ -496,6 +588,7 @@ impl AssistantPanel {
             approval: None,
             approval_focus,
             transcript_bounds: Default::default(),
+            disclosure_scroll: gpui::ScrollHandle::new(),
             scrolled_to: None,
             focus: cx.focus_handle(),
             #[cfg(any(test, feature = "ui-scenarios"))]
@@ -695,6 +788,14 @@ impl AssistantPanel {
     #[cfg(test)]
     pub fn held_reason(&self) -> Option<SharedString> {
         self.held.as_ref().map(|held| held.why.clone())
+    }
+
+    /// The interface language changed: the composer's placeholder was made in the old one.
+    pub fn language_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| {
+            composer.set_placeholder(t!("assistant.composer_placeholder"), window, cx)
+        });
+        cx.notify();
     }
 
     pub fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -954,7 +1055,7 @@ impl AssistantPanel {
                         div()
                             .text_size(px(11.0))
                             .text_color(theme::text_muted())
-                            .child(block.label),
+                            .child(block_label(block.label)),
                     )
                     .child(scroll_box(
                         ("assistant-user-box", (ix << 8) | n),
@@ -1033,7 +1134,7 @@ impl AssistantPanel {
                         Button::new(("assistant-code-copy", id))
                             .debug_selector(|| "assistant-code-copy".into())
                             .icon(Icon::default().path("icons/copy.svg").size(px(12.0)))
-                            .label("Copy")
+                            .label(t!("assistant.code_copy"))
                             .xsmall()
                             .ghost()
                             .on_click(move |_, _, cx| {
@@ -1051,8 +1152,8 @@ impl AssistantPanel {
                                         .path("icons/square-terminal.svg")
                                         .size(px(12.0)),
                                 )
-                                .label("Insert")
-                                .tooltip("Put this SQL in the editor. It is not run.")
+                                .label(t!("assistant.code_insert"))
+                                .tooltip(t!("assistant.code_insert_tip"))
                                 .xsmall()
                                 .ghost()
                                 .on_click(move |_, window, cx| {
@@ -1173,7 +1274,9 @@ impl AssistantPanel {
                             .content(
                                 MessageContent::new().bubble(
                                     Bubble::new()
-                                        .with_variant(BubbleVariant::Secondary)
+                                        // The `Secondary` surface is the stock `muted`, near the
+                                        // background in the light theme: the tint of the accent shows.
+                                        .with_variant(BubbleVariant::Tinted)
                                         .child(body),
                                 ),
                             ),
@@ -1184,7 +1287,7 @@ impl AssistantPanel {
                                 .debug_selector(move || format!("assistant-unsent-{ix}"))
                                 .text_size(px(11.0))
                                 .text_color(theme::warning())
-                                .child("Not kept: the model did not get to answer this"),
+                                .child(t!("assistant.not_kept")),
                         )
                     })
                     .into_any_element()
@@ -1213,8 +1316,8 @@ impl AssistantPanel {
                                 Button::new(("assistant-copy-answer", ix))
                                     .debug_selector(move || format!("assistant-copy-answer-{ix}"))
                                     .icon(Icon::default().path("icons/copy.svg").size(px(12.0)))
-                                    .label("Copy answer")
-                                    .tooltip("Copy the whole answer as Markdown")
+                                    .label(t!("assistant.copy_answer"))
+                                    .tooltip(t!("assistant.copy_answer_tip"))
                                     .xsmall()
                                     .ghost()
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1238,9 +1341,9 @@ impl AssistantPanel {
                 // Reasoning: closed unless opened; "Thinking" while it is the row being written.
                 let streaming = running && ix == last;
                 let title = if streaming {
-                    "Thinking\u{2026}"
+                    t!("assistant.thinking")
                 } else {
-                    "Reasoning"
+                    t!("assistant.reasoning")
                 };
                 div()
                     .id(("assistant-row", ix))
@@ -1251,7 +1354,8 @@ impl AssistantPanel {
                             .child(self.disclosure_header(
                                 ("assistant-reasoning-toggle", ix),
                                 ix,
-                                title,
+                                &title,
+                                None,
                                 None,
                                 expanded,
                                 cx,
@@ -1292,18 +1396,19 @@ impl AssistantPanel {
                 let header = self.disclosure_header(
                     ("assistant-step-toggle", ix),
                     ix,
-                    &step.name,
+                    &tool_label(&step.name),
+                    Some(SharedString::from(step.name.clone())),
                     Some((icon, color, step.args.clone())),
                     expanded,
                     cx,
                 );
                 let result = if step.result.is_empty() {
                     match step.state {
-                        StepState::Running => "Running\u{2026}".to_owned(),
-                        _ => "No details".to_owned(),
+                        StepState::Running => t!("assistant.step_running").into_owned(),
+                        _ => t!("assistant.step_no_details").into_owned(),
                     }
                 } else {
-                    step.result.clone()
+                    step_result_text(&step.result)
                 };
                 let mono = cx.theme().mono_font_family.clone();
                 // A step the model aimed at a connection other than the chat's says whose it is.
@@ -1313,7 +1418,7 @@ impl AssistantPanel {
                 let outcome = step
                     .question
                     .is_some()
-                    .then(|| (step.state, SharedString::from(step.result.clone())));
+                    .then(|| (step.state, SharedString::from(step_result_text(&step.result))));
                 div()
                     .id(("assistant-row", ix))
                     .debug_selector(move || format!("assistant-step-{ix}-{state}"))
@@ -1403,7 +1508,7 @@ impl AssistantPanel {
                         this.child(
                             Button::new(("assistant-notice-new-chat", ix))
                                 .debug_selector(|| "assistant-notice-new-chat".into())
-                                .label("New chat")
+                                .label(t!("assistant.new_chat"))
                                 .xsmall()
                                 .ghost()
                                 .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx))),
@@ -1413,7 +1518,7 @@ impl AssistantPanel {
                         this.child(
                             Button::new(("assistant-notice-retry", ix))
                                 .debug_selector(|| "assistant-retry".into())
-                                .label("Retry")
+                                .label(t!("assistant.retry"))
                                 .xsmall()
                                 .ghost()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1447,7 +1552,7 @@ impl AssistantPanel {
                             div()
                                 .text_size(px(11.0))
                                 .text_color(theme::text_faint())
-                                .child(format!("Request id {id}")),
+                                .child(t!("assistant.request_id", id = id).into_owned()),
                         )
                     })
                     .when_some(action, |this, action| {
@@ -1455,7 +1560,7 @@ impl AssistantPanel {
                             ErrorAction::OpenSettings => {
                                 Button::new(("assistant-error-action", ix))
                                     .debug_selector(|| "assistant-open-settings".into())
-                                    .label("Open Settings")
+                                    .label(t!("assistant.open_settings"))
                                     .small()
                                     .primary()
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1464,9 +1569,8 @@ impl AssistantPanel {
                             }
                             ErrorAction::Retry => Button::new(("assistant-error-action", ix))
                                 .debug_selector(|| "assistant-retry".into())
-                                .label("Retry")
+                                .label(t!("assistant.retry"))
                                 .small()
-                                .primary()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.with_root(cx, |root, cx| {
                                         root.assistant_retry(cx);
@@ -1486,6 +1590,7 @@ impl AssistantPanel {
         id: (&'static str, usize),
         ix: usize,
         title: &str,
+        tooltip: Option<SharedString>,
         step: Option<(&'static str, gpui::Rgba, String)>,
         expanded: bool,
         cx: &mut Context<Self>,
@@ -1524,8 +1629,13 @@ impl AssistantPanel {
                     })
                     .child(
                         div()
+                            .id(("assistant-title", ix))
                             .flex_shrink_0()
                             .text_color(theme::text())
+                            // A tool's id, for the reader of an audit or a bug report.
+                            .when_some(tooltip, |this, tip| {
+                                this.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                            })
                             .child(SharedString::from(title.to_owned())),
                     )
                     .when_some(step, |this, (_, _, args)| {
@@ -1580,6 +1690,20 @@ impl AssistantPanel {
                 .default_value(shown.clone())
         });
         let watch = cx.observe(&editor, |this, _, cx| this.refresh_statement_view(cx));
+        let name_input = question.needs_name().then(|| {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(t!("assistant.type_name_placeholder"))
+            });
+            let typed = Arc::clone(question);
+            let watching = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    // The question itself keeps the answer: what is typed here is the gate.
+                    typed.type_name(input.read(cx).value().as_ref());
+                    cx.notify();
+                }
+            });
+            (input, watching)
+        });
         // The card is painted for the first time: the delay counts from here.
         let chat = self.chat.clone();
         cx.defer(move |cx| chat.update(cx, |chat, cx| chat.restart_arming(cx)));
@@ -1591,6 +1715,7 @@ impl AssistantPanel {
             editor: editor.clone(),
             view: StatementView::default(),
             _watch: watch,
+            name_input,
         });
         editor
     }
@@ -1726,12 +1851,16 @@ impl AssistantPanel {
             let rows = rows(reason, inner - 40.0);
             height += CARD_GAP + ALERT_PADDING + rows as f32 * ALERT_LINE;
         }
+        if question.needs_name() {
+            // The sentence (a name may wrap it) and the field under it.
+            height += CARD_GAP + 2.0 * WARNING_LINE + NAME_FIELD;
+        }
         if question.spelled > 0 {
             let rows = rows(&spelled_sentence(question.spelled), inner);
             height += CARD_GAP + rows as f32 * WARNING_LINE;
         }
         if question.right_to_left {
-            let rows = rows(RIGHT_TO_LEFT_SENTENCE, inner);
+            let rows = rows(&right_to_left_sentence(), inner);
             height += CARD_GAP + rows as f32 * WARNING_LINE;
         }
         height
@@ -1749,7 +1878,13 @@ impl AssistantPanel {
         let editor = self.approval_editor(question, window, cx);
         let view = self.statement_view(cx);
         let dangerous = question.dangerous.is_some();
-        let can_run = question.is_armed() && view.end_seen;
+        let name_input = self
+            .approval
+            .as_ref()
+            .and_then(|approval| approval.name_input.as_ref().map(|(input, _)| input.clone()));
+        let name_missing = question.needs_name() && !question.name_confirmed();
+        // "Run" looks off only for a reason the card says (the end of the statement is below: `below`). The short
+        // delay after the card appears (see `APPROVAL_DELAY`) ignores a click without greying the button.
         // The box grows with the statement (a wrapped line counts as the rows it fills at the
         // narrowest dock) up to what the transcript can show of a card, less the parts this card
         // has besides the box, and at most `BOX_MAX_ROWS`; beyond that it scrolls, and says so.
@@ -1779,29 +1914,28 @@ impl AssistantPanel {
                 .child(text)
         };
         let lines = if question.lines == 1 {
-            "1 line".to_owned()
+            t!("assistant.one_line").into_owned()
         } else {
-            format!("{} lines", question.lines)
+            t!("assistant.n_lines", count = question.lines).into_owned()
         };
         let lines = match question.script {
-            Some(1) => format!("1 change in the script, {lines}"),
-            Some(changes) => format!("{changes} changes in the script, {lines}"),
+            Some(1) => t!("assistant.script_one_change", lines = lines).into_owned(),
+            Some(changes) => t!("assistant.script_changes", changes = changes, lines = lines).into_owned(),
             None => lines,
         };
         let title = if dangerous {
-            "Run this dangerous statement?"
+            t!("assistant.run_dangerous_title")
         } else if question.script.is_some() {
-            "Run this script?"
+            t!("assistant.run_script_title")
         } else if question.collection.is_some() {
-            "Run this command?"
+            t!("assistant.run_command_title")
         } else {
-            "Run this statement?"
+            t!("assistant.run_statement_title")
         };
         let below = (!view.end_seen).then(|| match view.below {
-            0 => "The end of the last line is below. Scroll to read it before you run this."
-                .to_owned(),
-            1 => "1 more line below. Scroll to read it before you run this.".to_owned(),
-            more => format!("{more} more lines below. Scroll to read them before you run this."),
+            0 => t!("assistant.below_end").into_owned(),
+            1 => t!("assistant.below_one").into_owned(),
+            more => t!("assistant.below_more", count = more).into_owned(),
         });
         div()
             .id(("assistant-approval", ix))
@@ -1890,16 +2024,18 @@ impl AssistantPanel {
                         this.child(
                             div()
                                 .debug_selector(|| "assistant-approval-database".into())
-                                .child(line(SharedString::from(format!("database {database}")))),
+                                .child(line(SharedString::from(
+                                    t!("assistant.card_database", name = database).into_owned(),
+                                ))),
                         )
                     })
                     .when_some(question.collection.clone(), |this, collection| {
                         this.child(
                             div()
                                 .debug_selector(|| "assistant-approval-collection".into())
-                                .child(line(SharedString::from(format!(
-                                    "collection {collection}"
-                                )))),
+                                .child(line(SharedString::from(
+                                    t!("assistant.card_collection", name = collection).into_owned(),
+                                ))),
                         )
                     }),
             )
@@ -1951,14 +2087,30 @@ impl AssistantPanel {
                         .debug_selector(|| "assistant-approval-rtl".into())
                         .text_size(px(11.0))
                         .text_color(theme::warning())
-                        .child(RIGHT_TO_LEFT_SENTENCE),
+                        .child(right_to_left_sentence()),
                 )
             })
             .when_some(question.dangerous.clone(), |this, reason| {
                 this.child(
                     div()
                         .debug_selector(|| "assistant-approval-danger".into())
-                        .child(Alert::warning(("assistant-approval-danger", ix), reason)),
+                        .child(Alert::warning(("assistant-approval-danger", ix), danger_text(reason))),
+                )
+            })
+            .when_some(name_input, |this, input| {
+                this.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(line(SharedString::from(
+                            t!("assistant.type_name_to_run", name = question.connection).into_owned(),
+                        )))
+                        .child(
+                            div()
+                                .debug_selector(|| "assistant-approval-name".into())
+                                .child(Input::new(&input).appearance(true)),
+                        ),
                 )
             })
             .child(
@@ -1969,7 +2121,7 @@ impl AssistantPanel {
                     .child(
                         Button::new(("assistant-approval-decline", ix))
                             .debug_selector(|| "assistant-approval-decline".into())
-                            .label("Don't run")
+                            .label(t!("assistant.dont_run"))
                             .small()
                             .on_click(cx.listener({
                                 let question = question.clone();
@@ -1987,11 +2139,13 @@ impl AssistantPanel {
                                     "assistant-approval-run".into()
                                 }
                             })
-                            .label(if dangerous { "Run anyway" } else { "Run" })
+                            .label(if dangerous { t!("assistant.run_anyway") } else { t!("assistant.run") })
                             .small()
-                            .when(dangerous, |button| button.danger())
+                            // A solid danger fill: the tinted one of the stock danger button is pale in Light and reads as a
+                            // disabled button, and this one is the irreversible choice of the card.
+                            .when(dangerous, |button| button.custom(solid_danger(cx)).bg(theme::danger()))
                             .when(!dangerous, |button| button.primary())
-                            .disabled(!can_run)
+                            .disabled(!view.end_seen || name_missing)
                             .on_click(cx.listener({
                                 let question = question.clone();
                                 move |this, event: &ClickEvent, window, cx| {
@@ -2040,14 +2194,15 @@ impl AssistantPanel {
             )
             .child(
                 // Never clipped: with the "Waiting" mark the row is too narrow for everything, and
-                // the title was what gave way ("Ass"). "New chat" drops its label then instead.
+                // the title was what gave way ("Ass"). History (off while a statement waits) drops
+                // its label then instead, so "New chat" reads the same in every state.
                 div()
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme::text())
-                    .child("Assistant"),
+                    .child(t!("assistant.title")),
             )
             .when(asking, |this| {
                 // The same mark as the toolbar's, for a card that is out of view.
@@ -2055,28 +2210,28 @@ impl AssistantPanel {
                     div()
                         .debug_selector(|| "assistant-header-waiting".into())
                         .flex_shrink_0()
-                        .child(Tag::warning().small().child("Waiting")),
+                        .child(Tag::warning().small().child(t!("assistant.waiting"))),
                 )
             })
             .child(div().flex_1())
-            .child(self.history_button(cx))
             .child(
                 Button::new("assistant-new-chat")
                     .debug_selector(|| "assistant-new-chat".into())
                     .icon(Icon::default().path("icons/plus.svg").size(px(14.0)))
-                    .when(!asking, |this| this.label("New chat"))
+                    .label(t!("assistant.new_chat"))
                     .compact()
                     .ghost()
-                    .tooltip("Start a chat about the active tab's connection")
+                    .tooltip(t!("assistant.new_chat_tip"))
                     .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx))),
             )
+            .child(self.history_button(!asking, cx))
             .child(
                 Button::new("assistant-close")
                     .debug_selector(|| "assistant-close".into())
                     .icon(Icon::default().path("icons/close.svg").size(px(14.0)))
                     .compact()
                     .ghost()
-                    .tooltip("Close the assistant")
+                    .tooltip(t!("assistant.close_tip"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         // After this click handler: closing updates the panel.
                         let root = this.root.clone();
@@ -2092,13 +2247,20 @@ impl AssistantPanel {
     /// menu (gpui-component's `DropdownMenu` over a `PopupMenu`: arrow keys, Enter, Escape and
     /// click-away come with it; the open conversation carries the menu's check mark). It is off
     /// while an answer is being written or a question waits: a running chat cannot be replaced.
-    fn history_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn history_button(&self, labelled: bool, cx: &mut Context<Self>) -> AnyElement {
         let chat = self.chat.read(cx);
         let enabled = self.context.history_available && !chat.is_running() && !chat.is_asking();
         let rows = self.context.history.clone();
         let open = chat.conversation_id_shared();
         let (root, panel) = (self.root.clone(), cx.entity().downgrade());
         let connection = self.context.history_connection.clone();
+        // The menu opens under the button with its right edge on the button's; History sits next to Close, so a
+        // menu as wide as the dock less that room stays inside the dock and does not spill over the page.
+        let dock = self
+            .transcript_bounds
+            .get()
+            .map_or(NARROW_TRANSCRIPT, |bounds| f32::from(bounds.size.width));
+        let width = history_menu_width(dock);
         let button = Button::new("assistant-history")
             .debug_selector(|| "assistant-history".into())
             .icon(
@@ -2106,17 +2268,17 @@ impl AssistantPanel {
                     .path("icons/calendar-clock.svg")
                     .size(px(14.0)),
             )
-            .label("History")
+            .when(labelled, |this| this.label(t!("assistant.history")))
             .compact()
             .ghost()
             .disabled(!enabled)
             .tooltip(if enabled {
-                "Conversations kept for this connection"
+                t!("assistant.history_tip")
             } else {
-                "Not while an answer is being written or a statement waits"
+                t!("assistant.history_tip_busy")
             })
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, cx| {
-                history_menu(menu, &rows, open.as_deref(), &connection, &root, &panel, cx)
+                history_menu(menu, width, &rows, open.as_deref(), &connection, &root, &panel, cx)
             });
         // (Scenarios and tests learn where the button is, to click it.)
         #[cfg(any(test, feature = "ui-scenarios"))]
@@ -2135,6 +2297,13 @@ impl AssistantPanel {
     #[cfg(any(test, feature = "ui-scenarios"))]
     pub fn open_history_for_scenario(&mut self, cx: &mut Context<Self>) {
         self.scenario_history.open = true;
+        cx.notify();
+    }
+
+    /// A UI scenario asks for the access chooser, as "Change" opens it.
+    #[cfg(any(test, feature = "ui-scenarios"))]
+    pub fn open_chooser_for_scenario(&mut self, cx: &mut Context<Self>) {
+        self.chooser_open = true;
         cx.notify();
     }
 
@@ -2202,11 +2371,11 @@ impl AssistantPanel {
         Some(match elsewhere {
             Some((_, label)) => {
                 let name = if label.is_empty() {
-                    "its connection"
+                    t!("assistant.its_connection").into_owned()
                 } else {
-                    label
+                    label.to_owned()
                 };
-                format!("{} Send starts a new chat for {name}.", held.why).into()
+                t!("assistant.held_elsewhere", why = held.why, name = name).into_owned().into()
             }
             None => held.why.clone(),
         })
@@ -2220,7 +2389,7 @@ impl AssistantPanel {
         // an answer is being written (a change ends the sessions the answer uses).
         let can_change = !self.context.offered.is_empty() && !chat.is_running();
         let scope = if self.context.scope_label.is_empty() {
-            "No connection".to_owned()
+            t!("assistant.no_connection").into_owned()
         } else {
             self.context.scope_label.clone()
         };
@@ -2258,19 +2427,29 @@ impl AssistantPanel {
                             .text_color(theme::text_muted())
                             .child(access_sentence(access)),
                     )
-                    .child(
+                    .child(if can_change {
                         Button::new("assistant-change-access")
                             .debug_selector(|| "assistant-change-access".into())
-                            .label("Change")
+                            .label(t!("assistant.change"))
                             .xsmall()
                             .ghost()
-                            .disabled(!can_change)
-                            .tooltip("Choose what the assistant may do on this connection")
+                            .tooltip(t!("assistant.change_tip"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.chooser_open = true;
                                 cx.notify();
-                            })),
-                    ),
+                            }))
+                            .into_any_element()
+                    } else {
+                        // While an answer is written the level cannot change: a plain label, not the button's
+                        // disabled look (half-transparent grey, under 2:1 in Light).
+                        div()
+                            .debug_selector(|| "assistant-change-access".into())
+                            .px(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(theme::text_faint())
+                            .child(t!("assistant.change"))
+                            .into_any_element()
+                    }),
             )
             .into_any_element()
     }
@@ -2278,7 +2457,7 @@ impl AssistantPanel {
     fn scope_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let other = self.context.active_differs.clone()?;
         let about = if self.context.scope_label.is_empty() {
-            "no connection".to_owned()
+            t!("assistant.scope_none").into_owned()
         } else {
             self.context.scope_label.clone()
         };
@@ -2298,12 +2477,12 @@ impl AssistantPanel {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(SharedString::from(format!("This chat is about {about}."))),
+                        .child(SharedString::from(t!("assistant.scope_about", about = about).into_owned())),
                 )
                 .child(
                     Button::new("assistant-scope-new-chat")
                         .debug_selector(|| "assistant-scope-new-chat".into())
-                        .label(SharedString::from(format!("New chat for {other}")))
+                        .label(SharedString::from(t!("assistant.scope_new_chat", name = other).into_owned()))
                         .xsmall()
                         .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx))),
                 )
@@ -2332,16 +2511,13 @@ impl AssistantPanel {
                 div()
                     .text_size(px(13.0))
                     .text_color(theme::text())
-                    .child("Ask about your data"),
+                    .child(t!("assistant.empty_title")),
             )
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(theme::text_muted())
-                    .child(
-                        "Write a query from a description, explain or fix one, describe a table. \
-                         Generated SQL is inserted into an editor; nothing that changes data runs without your click.",
-                    ),
+                    .child(t!("assistant.empty_body")),
             )
             .into_any_element()
     }
@@ -2400,7 +2576,7 @@ impl AssistantPanel {
                 .child(SharedString::from(text))
         };
         let subject = if context.scope_label.is_empty() {
-            "this connection".to_owned()
+            t!("assistant.this_connection").into_owned()
         } else {
             context.scope_label.clone()
         };
@@ -2423,103 +2599,104 @@ impl AssistantPanel {
             .border_color(theme::border_strong())
             .bg(theme::surface())
             .child(
+                // The text scrolls, with a scrollbar that is always drawn: a line cut by the card's height reads as
+                // "more below", not as a clipping fault.
                 div()
+                    .debug_selector(|| "assistant-disclosure-scroll".into())
+                    .relative()
+                    .flex_shrink(1.0)
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(
+                div()
+                    .debug_selector(|| "assistant-disclosure-text".into())
                     .id("assistant-disclosure-text")
                     .flex_shrink(1.0)
                     .min_h(px(0.0))
                     .overflow_y_scroll()
+                    .track_scroll(&self.disclosure_scroll)
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
+                    .pr(px(DISCLOSURE_SCROLLBAR))
             .child(
                 div()
                     .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme::text())
                     .child(SharedString::from(if first_use {
-                        format!("Let the assistant use {subject}?")
+                        t!("assistant.disclosure_first", subject = subject).into_owned()
                     } else {
-                        format!("What may the assistant do on {subject}?")
+                        t!("assistant.disclosure_change", subject = subject).into_owned()
                     })),
             )
-            .child(line(format!(
-                "To answer, the assistant sends your messages and the data below to {}{}. \
-                 Choose how much it may do:",
-                context.destination,
-                if context.model.is_empty() {
+            .child(line(t!(
+                "assistant.disclosure_sends",
+                destination = context.destination,
+                model = if context.model.is_empty() {
                     String::new()
                 } else {
-                    format!(" (model {})", context.model)
+                    t!("assistant.disclosure_model", model = context.model).into_owned()
                 }
-            )))
-            .child(line(
-                "Schema only: the names and types of the tables and columns of this connection, and the definitions of its functions, procedures and triggers."
-                    .to_owned(),
-            ))
-            .child(line(
-                "Read: also the rows returned by read-only queries the assistant runs. It cannot \
-                 change data."
-                    .to_owned(),
-            ))
+            )
+            .into_owned()))
+            .child(line(t!("assistant.disclosure_schema").into_owned()))
+            .child(line(t!("assistant.disclosure_read").into_owned()))
             .when(writes, |this| {
                 this.child(
                     div()
                         .debug_selector(|| "assistant-write-text".into())
-                        .child(line(
-                        "Read and write: the assistant may also propose statements that change \
-                             data or structure. Every one waits for your click on Run before it \
-                             runs; nothing runs on its own. What a statement returns is sent too."
-                            .to_owned(),
-                    )),
+                        .child(line(t!("assistant.disclosure_write").into_owned())),
                 )
             })
-            .child(line(
-                "Never sent: passwords, connection addresses or keys.".to_owned(),
-            ))
+            .child(line(t!("assistant.disclosure_never").into_owned()))
             .child(
                 div()
                     .debug_selector(|| "assistant-keep-text".into())
                     .child(line(if context.keep_conversations {
-                        "Conversations are kept on this computer so you can reopen them from \
-                         History; they can contain query results. Turn this off in Settings \
-                         \u{2192} AI."
-                            .to_owned()
+                        t!("assistant.disclosure_kept").into_owned()
                     } else {
-                        "Conversations are not kept on this computer (Settings \u{2192} AI)."
-                            .to_owned()
+                        t!("assistant.disclosure_not_kept").into_owned()
                     })),
             )
             .child(
                 div()
                     .debug_selector(|| "assistant-other-connections".into())
-                    .child(line(
-                        "The assistant can also read other connections you have allowed for it, \
-                         each at its own level; its steps then say which connection they are on."
-                            .to_owned(),
-                    )),
+                    .child(line(t!("assistant.disclosure_others").into_owned())),
             )
             .when(!first_use && has_history, |this| {
-                this.child(line(
-                    "Choosing less than now ends this chat (it may hold more than the new level \
-                     allows). Choosing more does not."
-                        .to_owned(),
-                ))
+                this.child(line(t!("assistant.disclosure_lowering").into_owned()))
             })
+            .when(choices.is_empty(), |this| {
+                this.child(line(t!("assistant.disclosure_not_allowed").into_owned()))
+            }),
+                    )
+                    .child(gpui_component::scroll::ScrollableMask::new(gpui::Axis::Vertical, &self.disclosure_scroll).id("assistant-disclosure-mask"))
+                    .child(
+                        div()
+                            .debug_selector(|| "assistant-disclosure-scrollbar".into())
+                            .absolute()
+                            .inset_0()
+                            .child(
+                                gpui_component::scroll::Scrollbar::vertical(&self.disclosure_scroll)
+                                    .id("assistant-disclosure-scrollbar")
+                                    .mode(gpui_component::scroll::ScrollbarMode::Always),
+                            ),
+                    ),
+            )
+            // Outside the scrolling text: a failed change must not be scrolled out of sight, and
+            // the card grows to the whole message.
             .when_some(context.access_error.clone(), |this, error| {
                 this.child(
                     div()
                         .debug_selector(|| "assistant-access-error".into())
+                        .flex_shrink_0()
                         .text_size(px(12.0))
                         .text_color(theme::danger())
                         .child(SharedString::from(error)),
                 )
             })
-            .when(choices.is_empty(), |this| {
-                this.child(line(
-                    "This connection's type does not allow the assistant to use it.".to_owned(),
-                ))
-            }),
-            )
             .child(
                 div()
                     .flex_shrink_0()
@@ -2532,7 +2709,7 @@ impl AssistantPanel {
                         let is_current = level.access() == current;
                         Button::new(SharedString::from(format!("assistant-grant-{id}")))
                             .debug_selector(move || format!("assistant-grant-{id}"))
-                            .label(level.label())
+                            .label(crate::agent_access::level_label(level))
                             .small()
                             .when(first_use && level == AgentLevel::Schema, |button| {
                                 button.primary()
@@ -2549,7 +2726,7 @@ impl AssistantPanel {
                     .child(
                         Button::new("assistant-grant-not-now")
                             .debug_selector(|| "assistant-grant-not-now".into())
-                            .label(if first_use { "Not now" } else { "Cancel" })
+                            .label(if first_use { t!("assistant.not_now") } else { t!("common.cancel") })
                             .small()
                             .ghost()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -2567,7 +2744,7 @@ impl AssistantPanel {
     fn open_settings_button(&self, cx: &mut Context<Self>) -> AnyElement {
         Button::new("assistant-open-ai-settings")
             .debug_selector(|| "assistant-open-ai-settings".into())
-            .label("Open Settings")
+            .label(t!("assistant.open_settings"))
             .xsmall()
             .primary()
             .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
@@ -2578,16 +2755,14 @@ impl AssistantPanel {
     fn reason(&self, readiness: &Readiness, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (text, button): (String, Option<AnyElement>) = match readiness {
             Readiness::Ready => return None,
-            Readiness::NoConnection => ("Open a connection to start".to_owned(), None),
-            Readiness::CheckingKey => ("Checking the API key\u{2026}".to_owned(), None),
+            Readiness::NoConnection => (t!("assistant.reason_no_connection").into_owned(), None),
+            Readiness::CheckingKey => (t!("assistant.reason_checking_key").into_owned(), None),
             Readiness::ReadOnly => (
-                "This conversation ran at a higher access level than this connection has now. \
-                 It is shown for reading only."
-                    .to_owned(),
+                t!("assistant.reason_read_only").into_owned(),
                 Some(
                     Button::new("assistant-reason-new-chat")
                         .debug_selector(|| "assistant-reason-new-chat".into())
-                        .label("New chat")
+                        .label(t!("assistant.new_chat"))
                         .xsmall()
                         .primary()
                         .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx)))
@@ -2595,11 +2770,11 @@ impl AssistantPanel {
                 ),
             ),
             Readiness::AccessLowered => (
-                "Access to this connection changed. Start a new chat.".to_owned(),
+                t!("assistant.reason_access_changed").into_owned(),
                 Some(
                     Button::new("assistant-reason-new-chat")
                         .debug_selector(|| "assistant-reason-new-chat".into())
-                        .label("New chat")
+                        .label(t!("assistant.new_chat"))
                         .xsmall()
                         .primary()
                         .on_click(cx.listener(|this, _, _, cx| this.new_chat(cx)))
@@ -2607,11 +2782,11 @@ impl AssistantPanel {
                 ),
             ),
             Readiness::AccessOff => (
-                "The assistant is off for this connection.".to_owned(),
+                t!("assistant.reason_access_off").into_owned(),
                 Some(
                     Button::new("assistant-choose-access")
                         .debug_selector(|| "assistant-choose-access".into())
-                        .label("Choose access")
+                        .label(t!("assistant.choose_access"))
                         .xsmall()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.disclosure_closed = false;
@@ -2659,7 +2834,7 @@ impl AssistantPanel {
                     .debug_selector(|| "assistant-reason".into())
                     .text_size(px(12.0))
                     .text_color(theme::warning())
-                    .child("A statement is waiting for your answer above. Answer it, or Stop.")
+                    .child(t!("assistant.asking_reason"))
                     .into_any_element(),
             )
         } else {
@@ -2698,7 +2873,7 @@ impl AssistantPanel {
                     .child(if running {
                         Button::new("assistant-stop")
                             .debug_selector(|| "assistant-stop".into())
-                            .label(if stopping { "Stopping\u{2026}" } else { "Stop" })
+                            .label(if stopping { t!("assistant.stopping") } else { t!("assistant.stop") })
                             .small()
                             .disabled(stopping)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2707,7 +2882,7 @@ impl AssistantPanel {
                     } else {
                         Button::new("assistant-send")
                             .debug_selector(|| "assistant-send".into())
-                            .label("Send")
+                            .label(t!("assistant.send"))
                             .small()
                             .primary()
                             .disabled(!ready || empty)
@@ -2726,13 +2901,18 @@ impl AssistantPanel {
         }
         let mut parts = Vec::new();
         if let Some((included, total)) = tables {
-            parts.push(format!("Schema: {included} of {total} tables"));
+            parts.push(t!("assistant.footer_schema", included = included, total = total).into_owned());
         }
         if let Some(usage) = usage {
-            parts.push(format!(
-                "Last turn: {} in \u{00B7} {} out \u{00B7} {} cached",
-                usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens
-            ));
+            parts.push(
+                t!(
+                    "assistant.footer_usage",
+                    input = usage.input_tokens,
+                    output = usage.output_tokens,
+                    cached = usage.cache_read_input_tokens
+                )
+                .into_owned(),
+            );
         }
         Some(
             div()
@@ -2837,10 +3017,28 @@ fn scroll_box(
         .child(gpui_component::scroll::ScrollableMask::new(gpui::Axis::Vertical, &scroll).id(key))
 }
 
+/// The danger button with its fill at full strength (the component's own rests at 20%): the colors of the theme's
+/// `danger` with `danger_foreground` on it; hover and press go a little lighter.
+fn solid_danger(cx: &gpui::App) -> gpui_component::button::ButtonCustomVariant {
+    let danger = theme::danger();
+    gpui_component::button::ButtonCustomVariant::new(cx)
+        .color(danger.into())
+        .foreground(theme::danger_foreground().into())
+        .hover(gpui::Rgba { a: 0.85, ..danger }.into())
+        .active(gpui::Rgba { a: 0.7, ..danger }.into())
+}
+
 /// The items of the History menu: one per stored conversation (title, how long ago, a trash
 /// button), the open one checked, then "Delete all for this connection".
+/// The History menu's width in a dock `dock` px wide: the dock less the room right of the button, between the least
+/// that reads and the most that is useful.
+fn history_menu_width(dock: f32) -> f32 {
+    (dock - HISTORY_MENU_INSET).clamp(HISTORY_MENU_MIN, HISTORY_MENU_MAX)
+}
+
 fn history_menu(
     menu: PopupMenu,
+    width: f32,
     rows: &[HistoryRow],
     open: Option<&str>,
     connection: &SharedString,
@@ -2851,12 +3049,12 @@ fn history_menu(
     let now = super::store::now_ms();
     let this = cx.weak_entity();
     let mut menu = menu
-        .min_w(px(300.0))
-        .max_w(px(420.0))
+        .min_w(px(width))
+        .max_w(px(width))
         .max_h(px(360.0))
         .scrollable(true);
     if rows.is_empty() {
-        return menu.item(PopupMenuItem::label("No saved conversations"));
+        return menu.item(PopupMenuItem::label(t!("assistant.no_saved")));
     }
     for (ix, row) in rows.iter().enumerate() {
         let (title, age) = (
@@ -2875,7 +3073,8 @@ fn history_menu(
                 let (menu_handle, panel) = (menu_handle.clone(), panel.clone());
                 div()
                     .debug_selector(move || format!("assistant-history-row-{ix}"))
-                    .w_full()
+                    // The menu's width less its padding and check mark: a long title is cut, not wider than the menu.
+                    .w(px(width - HISTORY_ROW_CHROME))
                     .min_w_0()
                     .flex()
                     .items_center()
@@ -2910,7 +3109,7 @@ fn history_menu(
                             .icon(Icon::default().path("icons/trash.svg").size(px(12.0)))
                             .ghost()
                             .xsmall()
-                            .tooltip("Delete this conversation")
+                            .tooltip(t!("assistant.delete_conversation_tip"))
                             .on_click(move |_, window, cx| {
                                 // The click is the button's, not the row's: it must not open the
                                 // conversation it deletes.
@@ -2946,14 +3145,11 @@ fn history_menu(
                 window.open_alert_dialog(cx, move |dialog, _, _| {
                     let (root, connection, id) = (root.clone(), connection.clone(), id.clone());
                     dialog
-                        .title("Replace this chat?")
-                        .child(
-                            "This chat has messages that are not saved anywhere. Opening \
-                             another conversation discards them.",
-                        )
+                        .title(t!("assistant.replace_title"))
+                        .child(t!("assistant.replace_body"))
                         .button_props(
                             gpui_component::dialog::DialogButtonProps::default()
-                                .ok_text("Open anyway"),
+                                .ok_text(t!("assistant.open_anyway")),
                         )
                         .confirm()
                         .on_ok(move |_, _, cx| {
@@ -2969,18 +3165,18 @@ fn history_menu(
     }
     let (root, connection) = (root.clone(), connection.to_string());
     menu.separator().item(
-        PopupMenuItem::new("Delete all for this connection\u{2026}").on_click(
+        PopupMenuItem::new(t!("assistant.delete_all_item")).on_click(
             move |_, window, cx| {
                 let (root, connection) = (root.clone(), connection.clone());
                 use gpui_component::WindowExt as _;
                 window.open_alert_dialog(cx, move |dialog, _, _| {
                     let (root, connection) = (root.clone(), connection.clone());
                     dialog
-                        .title("Delete all saved conversations of this connection?")
-                        .child("They are removed from this computer. This cannot be undone.")
+                        .title(t!("assistant.delete_all_title"))
+                        .child(t!("assistant.delete_all_body"))
                         .button_props(
                             gpui_component::dialog::DialogButtonProps::default()
-                                .ok_text("Delete all"),
+                                .ok_text(t!("assistant.delete_all_ok")),
                         )
                         .confirm()
                         .on_ok(move |_, _, cx| {
@@ -3036,10 +3232,9 @@ pub(in crate::app) fn ask_before_opening(
                             div()
                                 .debug_selector(|| "assistant-link-userinfo".into())
                                 .text_color(theme::warning())
-                                .child(SharedString::from(format!(
-                                    "The address starts with \u{201C}{user}@\u{201D}. That is a \
-                                     name given to the site, not the site: this link goes to {site}."
-                                ))),
+                                .child(SharedString::from(
+                                    t!("assistant.link_userinfo", user = user, site = site).into_owned(),
+                                )),
                         )
                     })
                     .child(
@@ -3049,10 +3244,10 @@ pub(in crate::app) fn ask_before_opening(
                             .child(SharedString::from(markup::displayable(url))),
                     );
                 dialog
-                    .title("Open this link?")
+                    .title(t!("assistant.link_title"))
                     .child(body)
                     .button_props(
-                        gpui_component::dialog::DialogButtonProps::default().ok_text("Open"),
+                        gpui_component::dialog::DialogButtonProps::default().ok_text(t!("assistant.link_open")),
                     )
                     .confirm()
                     .on_ok(move |_, _, cx| {
@@ -3061,14 +3256,14 @@ pub(in crate::app) fn ask_before_opening(
                     })
             }
             Destination::Refused { shown } => dialog
-                .title("This link cannot be opened")
+                .title(t!("assistant.link_refused_title"))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
                         .text_size(px(12.0))
-                        .child("Only web and mail links open from here.")
+                        .child(t!("assistant.link_refused_body"))
                         .child(
                             div()
                                 .debug_selector(|| "assistant-link-url".into())
@@ -3083,6 +3278,65 @@ pub(in crate::app) fn ask_before_opening(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_history_menu_is_narrower_than_a_narrow_dock_so_it_stays_inside_it() {
+        // Right-aligned to the button, which has the Close button and the header's padding right of it.
+        for dock in [276.0, 300.0, 380.0, 500.0, 900.0] {
+            let width = history_menu_width(dock);
+            assert!(dock - HISTORY_MENU_INSET + 6.0 >= width, "{dock}: a menu of {width} spills out of the dock");
+            assert!((HISTORY_MENU_MIN..=HISTORY_MENU_MAX).contains(&width));
+        }
+        assert_eq!(history_menu_width(2000.0), HISTORY_MENU_MAX);
+    }
+
+    #[test]
+    fn a_tool_call_reads_as_words_and_an_unknown_one_keeps_its_id() {
+        assert_eq!(tool_label("execute_query"), "Run query");
+        assert_eq!(tool_label("list_tables"), "List tables");
+        assert_eq!(tool_label("a_tool_of_a_newer_build"), "a_tool_of_a_newer_build");
+        crate::i18n::set(crate::i18n::Locale::Vi);
+        let vi = tool_label("execute_query").into_owned();
+        crate::i18n::set(crate::i18n::Locale::En);
+        assert_eq!(vi, "Chạy truy vấn");
+    }
+
+
+    #[test]
+    fn the_panels_own_words_are_vietnamese_in_the_vietnamese_interface_and_english_otherwise() {
+        use engine_agent::AgentAccess;
+        let notice = ChatNotice::Retrying { attempt: 2, after: std::time::Duration::from_secs(3), cause: RetryCause::Overloaded };
+        let en = (
+            notice_text(&notice),
+            access_sentence(AgentAccess::ReadWrite).into_owned(),
+            step_result_text("not run: declined"),
+            step_result_text("ran: 3 rows affected"),
+            step_result_text("ok, 12 bytes"),
+            step_result_text("code: whatever the layer says"),
+        );
+        assert_eq!(en.0, "The provider is overloaded. Retrying in 3 s (attempt 2).");
+        assert_eq!(en.2, "not run: declined");
+        crate::i18n::set(crate::i18n::Locale::Vi);
+        let vi = (
+            notice_text(&notice),
+            access_sentence(AgentAccess::ReadWrite).into_owned(),
+            step_result_text("not run: declined"),
+            step_result_text("ran: 3 rows affected"),
+            step_result_text("ok, 12 bytes"),
+            step_result_text("code: whatever the layer says"),
+            settings_reason(&Readiness::NoApiKey, "OpenAI"),
+            block_label("Error left out").into_owned(),
+        );
+        crate::i18n::set(crate::i18n::Locale::En);
+        assert_eq!(vi.0, "Nhà cung cấp đang quá tải. Thử lại sau 3 giây (lần 2).");
+        assert_eq!(vi.1, "Đọc và ghi: mọi thay đổi đều hỏi trước");
+        assert_eq!(vi.2, "không chạy: đã từ chối");
+        assert_eq!(vi.3, "đã chạy: 3 dòng bị ảnh hưởng");
+        assert_eq!(vi.4, "ok, 12 byte");
+        assert_eq!(vi.5, en.5, "a tool's own error text is not translated");
+        assert_eq!(vi.6, "Hãy thêm khoá API OpenAI của bạn trong Cài đặt → AI");
+        assert_eq!(vi.7, "Lỗi đã bị lược bỏ");
+    }
 
     #[test]
     fn a_step_on_another_connection_says_whose_it_is_and_never_repeats_an_unknown_id() {

@@ -63,7 +63,7 @@ pub struct PropertyTable {
 fn column(header: &'static str, style: CellStyle) -> PropertyColumn {
     let max = match (header, style) {
         (_, CellStyle::Definition) => DEFINITION_MAX,
-        ("Name", _) => NAME_MAX,
+        (_, CellStyle::Name) => NAME_MAX,
         _ => OTHER_MAX,
     };
     PropertyColumn { header, style, max }
@@ -74,7 +74,7 @@ fn join(list: &[String]) -> String {
 }
 
 fn yes_no(value: bool) -> String {
-    if value { "Yes" } else { "No" }.into()
+    if value { tstatic!("properties.yes") } else { tstatic!("properties.no") }.into()
 }
 
 fn opt_bool(value: Option<bool>) -> String {
@@ -100,10 +100,10 @@ fn collapse(text: &str) -> String {
 fn constraint_type(kind: CatalogConstraintKind) -> &'static str {
     match kind {
         CatalogConstraintKind::PrimaryKey => "PK",
-        CatalogConstraintKind::Unique => "Unique",
-        CatalogConstraintKind::Check => "Check",
-        CatalogConstraintKind::Exclusion => "Exclusion",
-        CatalogConstraintKind::Other => "Other",
+        CatalogConstraintKind::Unique => tstatic!("properties.unique"),
+        CatalogConstraintKind::Check => tstatic!("properties.check"),
+        CatalogConstraintKind::Exclusion => tstatic!("properties.exclusion"),
+        CatalogConstraintKind::Other => tstatic!("properties.other"),
     }
 }
 
@@ -127,10 +127,10 @@ fn raw_rows(
     Some(match tab {
         PropertiesTab::Keys => (
             vec![
-                column("Name", Name),
-                column("Type", Plain),
-                column("Columns", Plain),
-                column("Definition", Definition),
+                column(tstatic!("properties.name"), Name),
+                column(tstatic!("properties.type"), Plain),
+                column(tstatic!("properties.columns"), Plain),
+                column(tstatic!("properties.definition"), Definition),
             ],
             props
                 .keys
@@ -151,11 +151,11 @@ fn raw_rows(
         ),
         PropertiesTab::ForeignKeys => (
             vec![
-                column("Name", Name),
-                column("Columns", Plain),
-                column("References", Plain),
-                column("On Update", Plain),
-                column("On Delete", Plain),
+                column(tstatic!("properties.name"), Name),
+                column(tstatic!("properties.columns"), Plain),
+                column(tstatic!("properties.references"), Plain),
+                column(tstatic!("properties.on_update"), Plain),
+                column(tstatic!("properties.on_delete"), Plain),
             ],
             props
                 .foreign_keys
@@ -177,12 +177,12 @@ fn raw_rows(
         ),
         PropertiesTab::Indexes => (
             vec![
-                column("Name", Name),
-                column("Columns", Plain),
-                column("Unique", Plain),
-                column("Primary", Plain),
-                column("Method", Plain),
-                column("Definition", Definition),
+                column(tstatic!("properties.name"), Name),
+                column(tstatic!("properties.columns"), Plain),
+                column(tstatic!("properties.unique"), Plain),
+                column(tstatic!("properties.primary"), Plain),
+                column(tstatic!("properties.method"), Plain),
+                column(tstatic!("properties.definition"), Definition),
             ],
             props
                 .indexes
@@ -205,11 +205,11 @@ fn raw_rows(
         ),
         PropertiesTab::References => (
             vec![
-                column("Name", Name),
-                column("From Table", Plain),
-                column("Columns", Plain),
-                column("To Columns", Plain),
-                column("On Delete", Plain),
+                column(tstatic!("properties.name"), Name),
+                column(tstatic!("properties.from_table"), Plain),
+                column(tstatic!("properties.columns"), Plain),
+                column(tstatic!("properties.to_columns"), Plain),
+                column(tstatic!("properties.on_delete"), Plain),
             ],
             props
                 .references
@@ -231,11 +231,11 @@ fn raw_rows(
         ),
         PropertiesTab::Triggers => (
             vec![
-                column("Name", Name),
-                column("Timing", Plain),
-                column("Events", Plain),
-                column("Enabled", Plain),
-                column("Definition", Definition),
+                column(tstatic!("properties.name"), Name),
+                column(tstatic!("properties.timing"), Plain),
+                column(tstatic!("properties.events"), Plain),
+                column(tstatic!("properties.enabled"), Plain),
+                column(tstatic!("properties.definition"), Definition),
             ],
             props
                 .triggers
@@ -713,5 +713,32 @@ mod tests {
         assert!(!key.covered_by("other", None, None, None));
         assert!(!key.covered_by("c", Some("x"), None, None));
         assert!(!key.covered_by("c", Some("d"), Some("s"), Some("customers")));
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+    use crate::i18n::{current, set, Locale};
+
+    #[test]
+    fn the_tabs_and_the_headers_of_the_lists_follow_the_language() {
+        let before = current();
+        let read = |locale: Locale| {
+            set(locale);
+            let tabs: Vec<&str> = PropertiesTab::ALL.iter().map(|tab| tab.label()).collect();
+            let headers: Vec<&str> = raw_rows(PropertiesTab::ForeignKeys, &TableProperties { foreign_keys: Some(Vec::new()), ..Default::default() })
+                .map(|(columns, _)| columns.iter().map(|column| column.header).collect())
+                .unwrap_or_else(|| vec!["(none)"]);
+            (tabs, headers, yes_no(true))
+        };
+        let (english_tabs, english_headers, english_yes) = read(Locale::En);
+        let (vietnamese_tabs, vietnamese_headers, vietnamese_yes) = read(Locale::Vi);
+        set(before);
+        assert_eq!(english_tabs, ["Columns", "Keys", "Foreign Keys", "Indexes", "References", "Triggers", "DDL"]);
+        assert_eq!(vietnamese_tabs, ["Cột", "Khoá", "Khoá ngoại", "Chỉ mục", "Tham chiếu", "Trigger", "DDL"]);
+        assert_eq!(english_headers, ["Name", "Columns", "References", "On Update", "On Delete"]);
+        assert_eq!(vietnamese_headers, ["Tên", "Cột", "Tham chiếu", "Khi cập nhật", "Khi xoá"]);
+        assert_eq!((english_yes.as_str(), vietnamese_yes.as_str()), ("Yes", "Có"));
     }
 }

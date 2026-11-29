@@ -1,0 +1,65 @@
+_version: 2
+mongo_view:
+  select_doc:
+    en: "Select a document to inspect"
+    vi: "Chọn một tài liệu để xem"
+  fields_note:
+    en: "New fields are added at the end; the order of top-level fields is not changed."
+    vi: "Trường mới được thêm vào cuối; thứ tự các trường cấp cao nhất không đổi."
+  deleted:
+    en: "Deleted"
+    vi: "Đã xoá"
+  documents:
+    en: "%{count} document%{s}"
+    vi: "%{count} tài liệu%{s}"
+  no_id:
+    en: "no _id in this page"
+    vi: "trang này không có _id"
+  loading:
+    en: "Loading document..."
+    vi: "Đang tải tài liệu..."
+  read_only:
+    en: "Read only"
+    vi: "Chỉ đọc"
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  save:
+    en: "Save"
+    vi: "Lưu"
+  edit:
+    en: "Edit"
+    vi: "Sửa"
+  edit_tip:
+    en: "Edit document"
+    vi: "Sửa tài liệu"
+  shell:
+    en: "Shell"
+    vi: "Shell"
+  canonical:
+    en: "Canonical"
+    vi: "Canonical"
+  tree_view:
+    en: "Tree view"
+    vi: "Dạng cây"
+  json_view:
+    en: "JSON view"
+    vi: "Dạng JSON"
+  table_view:
+    en: "Table view"
+    vi: "Dạng bảng"
+  document_view:
+    en: "Document view"
+    vi: "Dạng tài liệu"
+  columns_count:
+    en: "Columns %{visible}/%{total}"
+    vi: "Cột %{visible}/%{total}"
+  columns:
+    en: "Columns"
+    vi: "Cột"
+  n_fields:
+    en: "{%{count} fields}"
+    vi: "{%{count} trường}"
+  n_items:
+    en: "[%{count} items]"
+    vi: "[%{count} phần tử]"

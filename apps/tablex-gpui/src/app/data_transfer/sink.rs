@@ -276,7 +276,7 @@ impl FileSink {
                 Body::Json { out, keys }
             }
             FileFormat::SqlInsert => {
-                let style = sql.ok_or_else(|| SinkError::Refused("A SQL file needs the dialect it is written for.".to_owned()))?;
+                let style = sql.ok_or_else(|| SinkError::Refused(t!("data_transfer.a_sql_file_needs_the_dialect_it_is").into_owned()))?;
                 let quote = |name: &str| style.target.quote(name).map_err(SinkError::Refused);
                 let table = match style.schema.filter(|schema| !schema.is_empty()) {
                     Some(schema) => format!("{}.{}", quote(schema)?, quote(style.table)?),
@@ -287,7 +287,7 @@ impl FileSink {
             }
             FileFormat::Xlsx => {
                 if columns.len() > XLSX_MAX_COLUMNS {
-                    return Err(SinkError::Refused(format!("An XLSX sheet holds at most {XLSX_MAX_COLUMNS} columns.")));
+                    return Err(SinkError::Refused(t!("data_transfer.an_xlsx_sheet_holds_at_most_columns", XLSX_MAX_COLUMNS = XLSX_MAX_COLUMNS).into_owned()));
                 }
                 // Saved to the part file when it is finished, and renamed like the text formats.
                 let exporter = TableExporter::create(&part_file, ExportFormat::Xlsx, ExportDialect::Postgres, String::new(), columns.iter().map(|column| column.name.clone()).collect())
@@ -359,7 +359,7 @@ impl FileSink {
             }
             Body::Xlsx { exporter } => {
                 if self.rows + 1 >= XLSX_MAX_ROWS {
-                    return Err(SinkError::Xlsx(format!("a sheet holds {} rows at most; export to CSV instead", XLSX_MAX_ROWS - 1)));
+                    return Err(SinkError::Xlsx(t!("data_transfer.a_sheet_holds_rows_at_most_export_to", p1 = XLSX_MAX_ROWS - 1).into_owned()));
                 }
                 // A cell holds 32,767 characters: more is cut, and counted, never a reason to lose the workbook.
                 let mut cut = 0;

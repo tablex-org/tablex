@@ -33,7 +33,7 @@ pub(super) use tools::{addon_actions, installable_entry, AddonNeed, FormatterSee
 use tools::ToolsUi;
 #[cfg(test)]
 pub(super) use tools::{
-    client_config_json, code_span, tool_actions, tool_version_lines, ClientTextError, ShellQuoting, MCP_CAPABILITY_NOTE,
+    client_config_json, mcp_capability_note, tool_actions, tool_version_lines, ClientTextError, ShellQuoting,
 };
 #[cfg(all(test, target_os = "macos"))]
 pub(super) use tools::run_keychain_authorization;
@@ -198,6 +198,8 @@ pub(super) struct DriverManagerUi {
     pub(super) developer_mode: bool,
     /// Manifest URL override (tests); else `crate::drivers::manifest_source`.
     pub(super) manifest_source: Option<String>,
+    /// Where the catalog of the last refresh came from; shown when it is not the official one.
+    pub(super) catalog_source: crate::drivers::CatalogSource,
     pub(super) catalog: Vec<DriverCatalogItem>,
     /// The policy `catalog` and the tools list were read under; an install is refused while it is
     /// not the current one (a catalog read in Developer mode must not install in Strict mode).
@@ -245,6 +247,7 @@ impl DriverManagerUi {
             trust_override: None,
             developer_mode,
             manifest_source: None,
+            catalog_source: crate::drivers::CatalogSource::Official,
             catalog: Vec::new(),
             catalog_policy: None,
             trust_epoch: 0,
@@ -518,16 +521,18 @@ fn run_install_job(
             JobError::Failed(InstallFailure::from(&error))
         }
     })?;
-    let result = install_downloaded(store, policy, entry, &downloaded, cancel, sink);
+    let result = install_downloaded(store, policy, entry, &downloaded, None, cancel, sink);
     let _ = std::fs::remove_file(&downloaded.path);
     result
 }
 
+/// `source` is how the record says the driver came (`None`: what the policy implies).
 fn install_downloaded(
     store: &InstalledDriverStore,
     policy: TrustPolicy,
     entry: &DriverManifestEntry,
     downloaded: &engine_driver_host::DownloadedArtifact,
+    source: Option<engine_driver_host::InstallSource>,
     cancel: &AtomicBool,
     sink: &dyn ProgressSink,
 ) -> Result<InstalledOutcome, JobError> {
@@ -536,6 +541,10 @@ fn install_downloaded(
     }
     let installer =
         DriverInstaller::new(crate::drivers::current_target(), store).with_trust_policy(policy);
+    let installer = match source {
+        Some(source) => installer.with_source(source),
+        None => installer,
+    };
     let failed = |error: HostInstallError| JobError::Failed(InstallFailure::from(&error));
     let record = installer
         .install_downloaded(entry, downloaded, sink)
@@ -548,9 +557,46 @@ fn install_downloaded(
     })
 }
 
-/// Import a local dylib: copy it into the download area (hashing as it goes),
-/// verify architecture and signature *before* loading it, read its identity,
-/// then run the same install as a downloaded driver.
+/// Strict mode imports a local file only where a signer is pinned for this OS (a Team ID on macOS, a
+/// publisher on Windows). Linux has no native signature at all and nothing is pinned today, so there
+/// a local file cannot be verified: only Developer mode takes it. Decided before the file is read,
+/// let alone loaded (loading runs its initializers).
+fn import_refusal(
+    policy: TrustPolicy,
+    os: engine_driver_host::TargetOs,
+    signers: &engine_driver_host::SignerConfig,
+) -> Option<InstallFailure> {
+    (policy == TrustPolicy::Strict && signers.pinned(os).is_empty()).then(|| {
+        InstallFailure::new(
+            "driver.import_needs_developer_mode",
+            t!("driver_manager.import_needs_developer_mode").into_owned(),
+            false,
+        )
+    })
+}
+
+/// An import never takes the place of a driver installed from the catalog (or one installed before
+/// the install source was recorded, which came from the catalog too); another import or a developer
+/// build is replaced as usual. The user uninstalls the official driver first to use their own build.
+fn replacement_refusal(existing: Option<&InstalledDriverRecord>, id: &str) -> Option<InstallFailure> {
+    let official = existing.is_some_and(|record| {
+        !matches!(
+            record.source,
+            Some(engine_driver_host::InstallSource::Developer | engine_driver_host::InstallSource::Local)
+        )
+    });
+    official.then(|| {
+        InstallFailure::new(
+            "driver.import_replaces_catalog",
+            t!("driver_manager.import_replaces_official", id = id).into_owned(),
+            false,
+        )
+    })
+}
+
+/// Import a local dylib: refuse it where nothing can vouch for it, copy it into the download area
+/// (hashing as it goes), verify architecture and signature *before* loading it, read its identity,
+/// then run the same install as a downloaded driver, recorded as a local install.
 fn run_import(
     store: &InstalledDriverStore,
     policy: TrustPolicy,
@@ -558,6 +604,13 @@ fn run_import(
     cancel: &AtomicBool,
 ) -> Result<InstalledOutcome, JobError> {
     let target = crate::drivers::current_target();
+    let signers = match policy {
+        TrustPolicy::Developer => engine_driver_host::SignerConfig::default(),
+        TrustPolicy::Strict => crate::drivers::pinned_signers(),
+    };
+    if let Some(failure) = import_refusal(policy, target.os, &signers) {
+        return Err(JobError::Failed(failure));
+    }
     let io_failure = |error: std::io::Error| {
         JobError::Failed(InstallFailure::new("driver.io", error.to_string(), true))
     };
@@ -571,10 +624,6 @@ fn run_import(
         engine_driver_host::stream_to_file(&mut input, &destination, size, cancel, &NoProgress)
             .map_err(|error| JobError::Failed(InstallFailure::from(&error)))?;
     let result = (|| {
-        let signers = match policy {
-            TrustPolicy::Developer => engine_driver_host::SignerConfig::default(),
-            TrustPolicy::Strict => crate::drivers::pinned_signers(),
-        };
         let verifier = DriverVerifier::new(target);
         let verification = |error: engine_driver_host::DriverVerificationError| {
             JobError::Failed(InstallFailure::from(&HostInstallError::from(error)))
@@ -593,6 +642,12 @@ fn run_import(
             })?
             .capabilities()
             .clone();
+        let existing = store
+            .record(&capabilities.driver)
+            .map_err(|error| JobError::Failed(InstallFailure::from(&HostInstallError::from(error))))?;
+        if let Some(failure) = replacement_refusal(existing.as_ref(), &capabilities.driver) {
+            return Err(JobError::Failed(failure));
+        }
         let entry = DriverManifestEntry {
             id: capabilities.driver.clone(),
             display_name: capabilities.display_name.clone(),
@@ -610,7 +665,15 @@ fn run_import(
             }],
             ..Default::default()
         };
-        install_downloaded(store, policy, &entry, &downloaded, cancel, &NoProgress)
+        install_downloaded(
+            store,
+            policy,
+            &entry,
+            &downloaded,
+            Some(engine_driver_host::InstallSource::Local),
+            cancel,
+            &NoProgress,
+        )
     })();
     let _ = std::fs::remove_file(&downloaded.path);
     result
@@ -637,11 +700,13 @@ fn run_uninstall(
 }
 
 fn in_use_message(id: &str, owners: &DriverOwners) -> String {
-    format!(
-        "Driver '{id}' is still in use ({} sessions, {} open results or operations); close them and try again",
-        owners.sessions,
-        owners.total() - owners.sessions
+    t!(
+        "driver_manager.in_use",
+        id = id,
+        sessions = owners.sessions,
+        others = owners.total() - owners.sessions
     )
+    .into_owned()
 }
 
 /// What a finished operation on an installed driver did.
@@ -763,6 +828,7 @@ impl AppRoot {
             self.driver_ui.manifest_trust(),
         );
         let manifest_url = source.clone();
+        self.driver_ui.catalog_source = crate::drivers::catalog_source(&source);
         let task = cx
             .background_executor()
             .spawn(async move {
@@ -787,7 +853,8 @@ impl AppRoot {
                         let fetch_error = snapshot.fetch_error.clone();
                         this.apply_snapshot(snapshot);
                         if let Some(error) = fetch_error.filter(|_| !offline) {
-                            let message = format!("Could not reach {manifest_url}: {error}");
+                            let message =
+                                t!("driver_manager.catalog_unreachable", url = manifest_url, error = error).into_owned();
                             this.report_warning(Area::Driver, None, &message);
                             this.driver_ui.catalog_error = Some(message);
                         }
@@ -815,7 +882,10 @@ impl AppRoot {
     /// Startup: migrate flat installs, read the store and the cached manifest
     /// (all off the UI thread), then check for updates at most once a day.
     pub(super) fn start_driver_startup(&mut self, cx: &mut Context<Self>) {
-        if self.scenario_ui.service.is_some() {
+        if let Some(service) = self.scenario_ui.service.as_ref() {
+            // The fixture connections work without a store: their drivers count as installed, so
+            // the Welcome page does not offer "Install Drivers" next to them.
+            self.driver_ui.installed.extend(service.saved_connections().iter().map(|saved| saved.kind.driver_id().to_owned()));
             self.driver_ui.installed_loaded = true;
             return;
         }
@@ -910,9 +980,9 @@ impl AppRoot {
         }
         self.driver_ui.updates_announced = true;
         let message = if count == 1 {
-            "1 update is available in Driver Manager".to_string()
+            t!("driver_manager.updates_notice_one").into_owned()
         } else {
-            format!("{count} updates are available in Driver Manager")
+            t!("driver_manager.updates_notice_other", count = count).into_owned()
         };
         self.with_driver_window(cx, move |window, cx| window.push_notification(message, cx));
     }
@@ -1192,7 +1262,7 @@ impl AppRoot {
             .collect();
         // Reconnecting closes the tabs' own sessions too: an open transaction is asked about first.
         let again = id.to_owned();
-        if self.guard_connections_deferred(&stale, "Reconnecting ends their sessions.", cx, move |this, _, cx| {
+        if self.guard_connections_deferred(&stale, t!("editor.consequence_reconnect"), cx, move |this, _, cx| {
             this.reconnect_stale_sessions(&again, cx)
         }) {
             return;
@@ -1295,16 +1365,16 @@ impl AppRoot {
             .model
             .row(&id)
             .map_or_else(|| id.clone(), |row| row.name.clone());
-        let verb = if remove { "uninstall" } else { "disable" };
         let mut lines = Vec::new();
         if !sessions.is_empty() {
-            lines.push(format!(
-                "These connections use the {name} driver and will be disconnected before it is {}:",
-                if remove { "removed" } else { "disabled" }
-            ));
+            lines.push(if remove {
+                t!("driver_manager.removal_sessions_removed", name = name).into_owned()
+            } else {
+                t!("driver_manager.removal_sessions_disabled", name = name).into_owned()
+            });
             lines.extend(sessions.into_iter().map(|session| {
                 if session.connecting {
-                    format!("\u{2022} {} (connecting)", session.name)
+                    format!("\u{2022} {} {}", session.name, t!("driver_manager.connecting_suffix"))
                 } else {
                     format!("\u{2022} {}", session.name)
                 }
@@ -1312,22 +1382,29 @@ impl AppRoot {
         }
         let also = (!addons.is_empty()).then(|| {
             let names: Vec<String> = addons.iter().map(|(_, name)| name.clone()).collect();
-            lines.push(format!(
-                "{} needs the {name} driver and will stop working without it.",
-                names.join(", ")
-            ));
-            format!("{} and remove {}", capitalized(verb), names.join(", "))
+            lines.push(t!("driver_manager.removal_needs_driver", names = names.join(", "), name = name).into_owned());
+            if remove {
+                t!("driver_manager.uninstall_and_remove", names = names.join(", ")).into_owned()
+            } else {
+                t!("driver_manager.disable_and_remove", names = names.join(", ")).into_owned()
+            }
         });
         let has_sessions = !self.driver_sessions(&id).is_empty();
         self.open_driver_step_dialog(
             DriverStep::Remove { id, remove, disconnect: has_sessions },
-            format!("{} {name}?", if remove { "Uninstall" } else { "Disable" }),
-            lines,
-            if has_sessions {
-                format!("Disconnect and {verb}")
+            if remove {
+                t!("driver_manager.title_uninstall", name = name).into_owned()
             } else {
-                capitalized(verb)
+                t!("driver_manager.title_disable", name = name).into_owned()
             },
+            lines,
+            match (has_sessions, remove) {
+                (true, true) => t!("driver_manager.disconnect_and_uninstall"),
+                (true, false) => t!("driver_manager.disconnect_and_disable"),
+                (false, true) => t!("driver_manager.action_uninstall"),
+                (false, false) => t!("driver_manager.menu_disable"),
+            }
+            .into_owned(),
             also.map(|label| (label, addons.into_iter().map(|(id, _)| id).collect())),
             window,
             cx,
@@ -1405,7 +1482,7 @@ impl AppRoot {
                         .child(
                             div().debug_selector(|| "driver-confirm-cancel".into()).child(
                                 gpui_component::dialog::DialogClose::new()
-                                    .trigger(|button| button.label("Cancel")),
+                                    .trigger(|button| button.label(t!("common.cancel"))),
                             ),
                         )
                         .children(also_button)
@@ -1440,7 +1517,7 @@ impl AppRoot {
                         .map(|saved| saved.id.to_string())
                         .collect();
                     let (again, addons_again) = (DriverStep::Remove { id: id.clone(), remove, disconnect }, addons.clone());
-                    if self.guard_connections_deferred(&keys, "Removing the driver ends their sessions.", cx, move |this, _, cx| {
+                    if self.guard_connections_deferred(&keys, t!("editor.consequence_remove_driver"), cx, move |this, _, cx| {
                         this.perform_driver_step(again, addons_again, cx)
                     }) {
                         return;
@@ -1493,7 +1570,7 @@ impl AppRoot {
         if remove {
             self.release_driver_results(&id);
             let handle = self.driver_ui.handles.get(&id).cloned();
-            let status = format!("Uninstalling {id}...");
+            let status = t!("driver_manager.status_uninstalling", id = id).into_owned();
             let removed = id.clone();
             let tools = self.driver_ui.tools.store.clone();
             let started = self.run_driver_operation(
@@ -1531,7 +1608,11 @@ impl AppRoot {
     ) {
         let store = self.driver_ui.store.clone();
         let tools = self.driver_ui.tools.store.clone();
-        let status = format!("{} {id}...", if disabled { "Disabling" } else { "Enabling" });
+        let status = if disabled {
+            t!("driver_manager.status_disabling", id = id).into_owned()
+        } else {
+            t!("driver_manager.status_enabling", id = id).into_owned()
+        };
         let toggled = id.clone();
         let started = self.run_driver_operation(
             status,
@@ -1580,18 +1661,20 @@ impl AppRoot {
             .row(&id)
             .map_or_else(|| id.clone(), |row| row.name.clone());
         let names: Vec<String> = addons.iter().map(|(_, name)| name.clone()).collect();
-        let lines = vec![format!(
-            "{} needs a newer {name} driver than {} and will stop working after the rollback.",
-            names.join(", "),
-            previous.as_deref().unwrap_or("the previous version")
-        )];
+        let lines = vec![t!(
+            "driver_manager.rollback_needs_newer",
+            names = names.join(", "),
+            name = name,
+            version = previous.unwrap_or_else(|| t!("driver_manager.previous_version").into_owned())
+        )
+        .into_owned()];
         self.open_driver_step_dialog(
             DriverStep::Rollback { id },
-            format!("Roll back {name}?"),
+            t!("driver_manager.title_rollback", name = name).into_owned(),
             lines,
-            "Roll back".into(),
+            t!("driver_manager.rollback").into_owned(),
             Some((
-                format!("Roll back and remove {}", names.join(", ")),
+                t!("driver_manager.rollback_and_remove", names = names.join(", ")).into_owned(),
                 addons.into_iter().map(|(id, _)| id).collect(),
             )),
             window,
@@ -1603,7 +1686,7 @@ impl AppRoot {
     fn run_driver_rollback(&mut self, id: String, addons: Vec<String>, cx: &mut Context<Self>) {
         let store = self.driver_ui.store.clone();
         let tools = self.driver_ui.tools.store.clone();
-        let status = format!("Rolling back {id}...");
+        let status = t!("driver_manager.status_rolling_back", id = id).into_owned();
         self.run_driver_operation(
             status,
             move || {
@@ -1630,11 +1713,11 @@ impl AppRoot {
         }
         let directory = crate::drivers::downloads_dir(&self.driver_ui.store);
         self.run_driver_operation(
-            "Clearing the download cache...".into(),
+            t!("driver_manager.status_clearing_cache").into_owned(),
             move || match std::fs::remove_dir_all(&directory) {
                 Ok(()) => Ok(OpResult::Cleared),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(OpResult::Cleared),
-                Err(error) => Err(format!("Could not clear the download cache: {error}")),
+                Err(error) => Err(t!("driver_manager.cache_clear_failed", error = error).into_owned()),
             },
             cx,
         );
@@ -1652,7 +1735,7 @@ impl AppRoot {
             let root_ok = root.clone();
             dialog
                 .w(px(480.0))
-                .title("Turn on Developer mode?")
+                .title(t!("driver_manager.developer_dialog_title"))
                 .child(
                     div()
                         .debug_selector(|| "driver-developer-body".into())
@@ -1660,32 +1743,32 @@ impl AppRoot {
                         .flex_col()
                         .gap(px(8.0))
                         .text_size(px(13.0))
+                        .child(t!("driver_manager.developer_dialog_intro"))
                         .child(
-                            "Developer mode turns off the checks that keep untrusted code out of tablex:",
+                            div()
+                                .text_color(theme::text_muted())
+                                .child(t!("driver_manager.developer_dialog_manifests")),
                         )
-                        .child(div().text_color(theme::text_muted()).child(
-                            "\u{2022} driver manifests from local files are accepted without a signature",
-                        ))
-                        .child(div().text_color(theme::text_muted()).child(
-                            "\u{2022} drivers from local files and ad-hoc signed drivers can be installed",
-                        ))
                         .child(
-                            "A driver runs inside tablex with full access to your files and connections. Only turn this on if you build drivers yourself.",
-                        ),
+                            div()
+                                .text_color(theme::text_muted())
+                                .child(t!("driver_manager.developer_dialog_drivers")),
+                        )
+                        .child(t!("driver_manager.developer_dialog_warning")),
                 )
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
                         .child(
                             div().debug_selector(|| "driver-developer-cancel".into()).child(
                                 gpui_component::dialog::DialogClose::new()
-                                    .trigger(|button| button.label("Cancel")),
+                                    .trigger(|button| button.label(t!("common.cancel"))),
                             ),
                         )
                         .child(
                             div().debug_selector(|| "driver-developer-ok".into()).child(
                                 gpui_component::dialog::DialogAction::new().child(
                                     Button::new("driver-developer-ok")
-                                        .label("Turn on Developer mode")
+                                        .label(t!("driver_manager.developer_dialog_ok"))
                                         .danger(),
                                 ),
                             ),
@@ -1718,16 +1801,28 @@ impl AppRoot {
         cx.notify();
     }
 
-    /// "Import local driver…": asks for a dylib, then verifies and installs it.
+    /// "Import local driver…": asks for a dylib, then verifies and installs it. Strict mode refuses
+    /// up front where no signer is pinned; Developer mode asks first, naming the file, because the
+    /// file is loaded and run.
     pub(super) fn import_local_driver(&mut self, cx: &mut Context<Self>) {
         if self.scenario_ui.service.is_some() || self.driver_ui.op_task.is_some() {
+            return;
+        }
+        if let Some(failure) = import_refusal(
+            self.driver_ui.policy,
+            crate::drivers::current_target().os,
+            &crate::drivers::pinned_signers(),
+        ) {
+            self.report_error(Area::Driver, None, &failure.message);
+            self.driver_ui.catalog_error = Some(failure.message);
+            cx.notify();
             return;
         }
         let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import driver".into()),
+            prompt: Some(t!("driver_manager.import_prompt").into_owned().into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = prompt.await else {
@@ -1736,23 +1831,78 @@ impl AppRoot {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| this.import_driver_file(path, cx));
+            let _ = this.update(cx, |this, cx| {
+                if this.driver_ui.policy == TrustPolicy::Developer {
+                    this.confirm_driver_import(path, cx)
+                } else {
+                    this.import_driver_file(path, cx)
+                }
+            });
         })
         .detach();
+    }
+
+    /// Developer mode: nothing is read or loaded until the user has confirmed this very file.
+    pub(super) fn confirm_driver_import(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let root = cx.entity().downgrade();
+        self.with_driver_window(cx, move |window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                let (root_ok, path) = (root.clone(), path.clone());
+                dialog
+                    .w(px(520.0))
+                    .title(t!("driver_manager.import_confirm_title"))
+                    .child(
+                        div()
+                            .debug_selector(|| "driver-import-confirm-body".into())
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .text_size(px(13.0))
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(path.display().to_string()))
+                            .child(t!("driver_manager.import_confirm_body")),
+                    )
+                    .footer(
+                        gpui_component::dialog::DialogFooter::new()
+                            .child(
+                                div().debug_selector(|| "driver-import-cancel".into()).child(
+                                    gpui_component::dialog::DialogClose::new()
+                                        .trigger(|button| button.label(t!("common.cancel"))),
+                                ),
+                            )
+                            .child(
+                                div().debug_selector(|| "driver-import-ok".into()).child(
+                                    gpui_component::dialog::DialogAction::new().child(
+                                        Button::new("driver-import-ok")
+                                            .label(t!("driver_manager.import_confirm_ok"))
+                                            .danger(),
+                                    ),
+                                ),
+                            ),
+                    )
+                    .on_ok(move |_, _, cx| {
+                        let path = path.clone();
+                        let _ = root_ok.update(cx, |this, cx| this.import_driver_file(path, cx));
+                        true
+                    })
+            });
+        });
     }
 
     pub(super) fn import_driver_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let (store, policy) = (self.driver_ui.store.clone(), self.driver_ui.policy);
         self.run_driver_operation(
-            format!("Importing {}...", path.display()),
+            t!("driver_manager.status_importing", path = path.display()).into_owned(),
             move || {
                 run_import(&store, policy, &path, &AtomicBool::new(false))
                     .map(|installed| OpResult::Installed(Box::new(installed)))
                     .map_err(|error| match error {
-                        JobError::Cancelled => "Import cancelled".to_string(),
-                        JobError::Failed(failure) => {
-                            format!("Import failed ({}): {}", failure.code, failure.message)
-                        }
+                        JobError::Cancelled => t!("driver_manager.import_cancelled").into_owned(),
+                        JobError::Failed(failure) => t!(
+                            "driver_manager.import_failed",
+                            code = failure.code,
+                            message = failure.message
+                        )
+                        .into_owned(),
                     })
             },
             cx,
@@ -1864,7 +2014,7 @@ impl AppRoot {
         // an update waiting. Appended, so the fixed indices above and the default counts hold.
         if std::env::var("TABLEX_SEED_EXTRA_DRIVERS").as_deref() == Ok("1") {
             rows.push(("duckdb", "DuckDB", "1.3.0", DriverCategory::Analytics, 18, Some(("1.3.0", "ABCDE12345")), false));
-            rows.push(("sqlserver", "SQL Server", "1.1.0", DriverCategory::Sql, 6, Some(("1.0.0", "ABCDE12345")), false));
+            rows.push(("mssql", "SQL Server", "1.1.0", DriverCategory::Sql, 6, Some(("1.0.0", "ABCDE12345")), false));
         }
         let mut catalog = Vec::new();
         let mut records = BTreeMap::new();
@@ -1983,6 +2133,95 @@ impl AppRoot {
     }
 }
 
+impl AppRoot {
+    /// `--ui-scenario driver-manager-readme`: the catalog as this release ships it, for the README.
+    /// Most drivers installed and current, MongoDB one update behind, SQL Server offered, nothing
+    /// downloading. Nothing touches the disk or the network.
+    pub(super) fn seed_driver_manager_readme_scenario(&mut self) {
+        use engine_driver_host::{DriverArtifact, DriverCatalogState, DriverCategory};
+        let target = crate::drivers::current_target();
+        // `(id, name, latest, category, megabytes, installed version)`.
+        let rows = [
+            ("postgresql", "PostgreSQL", "0.1.5", DriverCategory::Sql, 2, Some("0.1.5")),
+            ("mysql", "MySQL", "0.1.3", DriverCategory::Sql, 3, Some("0.1.3")),
+            ("mariadb", "MariaDB", "0.1.3", DriverCategory::Sql, 3, Some("0.1.3")),
+            ("sqlite", "SQLite", "0.1.3", DriverCategory::Sql, 1, Some("0.1.3")),
+            ("clickhouse", "ClickHouse", "0.1.4", DriverCategory::Analytics, 2, Some("0.1.4")),
+            ("mssql", "SQL Server", "0.1.0", DriverCategory::Sql, 3, None),
+            ("duckdb", "DuckDB", "0.1.0", DriverCategory::Analytics, 18, Some("0.1.0")),
+            ("mongodb", "MongoDB", "0.2.5", DriverCategory::Nosql, 4, Some("0.2.4")),
+            ("redis", "Redis", "0.1.1", DriverCategory::KeyValue, 2, Some("0.1.1")),
+        ];
+        let mut catalog = Vec::new();
+        let mut records = BTreeMap::new();
+        for (id, name, latest, category, megabytes, installed) in rows {
+            let manifest = DriverManifestEntry {
+                id: id.into(),
+                display_name: name.into(),
+                version: latest.into(),
+                app_abi_version: engine_driver_api::ABI_VERSION,
+                uri_schemes: vec![id.into()],
+                features: scenario_features(id),
+                license: "AGPL-3.0-only".into(),
+                source_repo: "https://github.com/tablex-org/tablex".into(),
+                category: Some(category),
+                description: Some(format!("{name} driver for tablex.")),
+                artifacts: vec![DriverArtifact {
+                    target: Some(target.id()),
+                    url: format!("https://example.com/{id}.dylib"),
+                    sha256: "00".into(),
+                    size_bytes: megabytes * 1024 * 1024,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let state = match installed {
+                Some(version) if version == latest => DriverCatalogState::Installed { version: version.into() },
+                Some(version) => DriverCatalogState::UpdateAvailable { installed: version.into(), latest: latest.into() },
+                None => DriverCatalogState::Available,
+            };
+            if let Some(version) = installed {
+                records.insert(
+                    id.to_string(),
+                    InstalledDriverRecord {
+                        id: id.into(),
+                        version: version.into(),
+                        path: PathBuf::from(format!(
+                            "/Users/you/Library/Application Support/tablex/drivers/v2/{id}/{version}/libdbengine_{id}.dylib"
+                        )),
+                        sha256: "ab".repeat(32),
+                        installed_at: "2026-11-20T10:12:00Z".into(),
+                        app_abi_version: engine_driver_api::ABI_VERSION,
+                        uri_schemes: vec![id.into()],
+                        license: "AGPL-3.0-only".into(),
+                        source_repo: "https://github.com/tablex-org/tablex".into(),
+                        ..Default::default()
+                    },
+                );
+            }
+            catalog.push(DriverCatalogItem {
+                id: id.into(),
+                display_name: name.into(),
+                version: latest.into(),
+                state,
+                manifest: Some(manifest),
+                disabled: false,
+            });
+        }
+        let ui = &mut self.driver_ui;
+        ui.installed_loaded = true;
+        ui.storage = StorageStats { installed_bytes: 38_500_000, cache_bytes: 0 };
+        ui.model.rebuild(&catalog, &records, &target);
+        ui.updates_available = ui.model.updatable().count();
+        ui.catalog = catalog;
+        ui.installed = records.keys().cloned().collect();
+        ui.records = records;
+        ui.selected = Some("postgresql".into());
+        self.seed_driver_tools_fixture(true);
+        self.workspace.open_driver_manager_tab();
+    }
+}
+
 /// The features each real driver declares in its manifest.
 fn scenario_features(id: &str) -> Vec<String> {
     let features: &[&str] = match id {
@@ -2043,14 +2282,6 @@ fn scenario_features(id: &str) -> Vec<String> {
 pub(in crate::app) enum DriverStep {
     Remove { id: String, remove: bool, disconnect: bool },
     Rollback { id: String },
-}
-
-fn capitalized(word: &str) -> String {
-    let mut chars = word.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// An add-on that could not be removed with its driver.
@@ -2142,5 +2373,70 @@ mod tests {
         };
         let message = in_use_message("sqlite", &owners);
         assert!(message.contains("'sqlite'") && message.contains("2 sessions") && message.contains("2 open"), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+    use engine_driver_host::{InstallSource, SignerConfig, TargetOs};
+
+    const EVERY_OS: [TargetOs; 4] =
+        [TargetOs::Macos, TargetOs::Windows, TargetOs::Linux, TargetOs::Other("freebsd")];
+
+    #[test]
+    fn strict_mode_imports_only_where_a_signer_is_pinned_for_the_os() {
+        let none = SignerConfig::default();
+        let pinned = SignerConfig {
+            macos_team_id: "TEAM123456".into(),
+            windows_publisher: "Publisher".into(),
+            manifest_attested: false,
+        };
+        for os in EVERY_OS {
+            let refusal = import_refusal(TrustPolicy::Strict, os, &none).expect("nothing pinned");
+            assert_eq!(refusal.code, "driver.import_needs_developer_mode");
+            assert!(refusal.message.contains("Developer mode"), "{}", refusal.message);
+            assert!(import_refusal(TrustPolicy::Developer, os, &none).is_none(), "{os:?}");
+        }
+        // Linux has no native signature, so nothing can be pinned there.
+        assert!(import_refusal(TrustPolicy::Strict, TargetOs::Linux, &pinned).is_some());
+        assert!(import_refusal(TrustPolicy::Strict, TargetOs::Macos, &pinned).is_none());
+        assert!(import_refusal(TrustPolicy::Strict, TargetOs::Windows, &pinned).is_none());
+    }
+
+    #[test]
+    fn a_strict_import_is_refused_before_the_file_is_read_or_loaded() {
+        let target = crate::drivers::current_target();
+        if !crate::drivers::pinned_signers().pinned(target.os).is_empty() {
+            return; // a build that pins a signer here takes the signed path instead
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let store = InstalledDriverStore::new(temp.path());
+        // Not a library at all: were it read or loaded, the failure would be another one.
+        let file = temp.path().join("libdbengine_evil.dylib");
+        std::fs::write(&file, b"not a library").unwrap();
+
+        let Err(JobError::Failed(failure)) = run_import(&store, TrustPolicy::Strict, &file, &AtomicBool::new(false))
+        else {
+            panic!("a strict import with no pinned signer must be refused");
+        };
+
+        assert_eq!(failure.code, "driver.import_needs_developer_mode");
+        assert!(!crate::drivers::downloads_dir(&store).exists(), "the file was not even copied");
+        assert!(store.load_all().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_import_never_replaces_a_catalog_driver_but_replaces_its_own_kind() {
+        let record = |source| InstalledDriverRecord { id: "postgresql".into(), source, ..Default::default() };
+        let refusal = replacement_refusal(Some(&record(Some(InstallSource::Catalog))), "postgresql")
+            .expect("an official driver is not replaced");
+        assert_eq!(refusal.code, "driver.import_replaces_catalog");
+        assert!(refusal.message.contains("'postgresql'"), "{}", refusal.message);
+        // Installed before the source was recorded: it came from the catalog.
+        assert!(replacement_refusal(Some(&record(None)), "postgresql").is_some());
+        assert!(replacement_refusal(Some(&record(Some(InstallSource::Developer))), "postgresql").is_none());
+        assert!(replacement_refusal(Some(&record(Some(InstallSource::Local))), "postgresql").is_none());
+        assert!(replacement_refusal(None, "postgresql").is_none());
     }
 }

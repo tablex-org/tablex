@@ -93,23 +93,23 @@ impl AppRoot {
         let ui = &self.update_ui;
         if ui.install.is_some() {
             return match &ui.center.status {
-                Status::Available(offer) => format!("Installing tablex {}", offer.release.version),
-                _ => "Installing tablex".to_owned(),
+                Status::Available(offer) => t!("updates.installing_version", version = offer.release.version).into_owned(),
+                _ => t!("updates.installing").into_owned(),
             };
         }
         if ui.task.is_some() {
-            return "Checking for updates\u{2026}".to_owned();
+            return t!("updates.checking").into_owned();
         }
         if let Some(version) = &ui.pending_restart {
-            return format!("Installed {version} \u{2014} restart to finish");
+            return t!("updates.installed_restart", version = version).into_owned();
         }
         match &ui.center.status {
-            Status::Idle => "No check has run yet.".to_owned(),
-            Status::UpToDate => format!("tablex is up to date ({})", ui.current),
+            Status::Idle => t!("updates.no_check").into_owned(),
+            Status::UpToDate => t!("updates.up_to_date", version = ui.current).into_owned(),
             Status::Available(Offer { release, .. }) | Status::Skipped(release) => {
-                format!("tablex {} is available", release.version)
+                t!("updates.is_available", version = release.version).into_owned()
             }
-            Status::Failed(_) => "Couldn't check for updates".to_owned(),
+            Status::Failed(_) => t!("updates.check_failed").into_owned(),
         }
     }
 
@@ -123,7 +123,7 @@ impl AppRoot {
                     .icon(Icon::empty().path("icons/cloud-download.svg").size(px(14.0)))
                     .compact()
                     .ghost()
-                    .tooltip("Updates")
+                    .tooltip(t!("updates.title"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_update_center(window, false, cx))),
             )
             .when(self.update_known(), |this| this.child(title_bar_dot("title-updates-dot")))
@@ -261,7 +261,7 @@ fn render_dialog(dialog: Dialog, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::Ap
                 let _ = root.update(cx, |this, cx| this.select_update_tab(index, cx));
             })
             .child(Tab::new().label("tablex").debug_selector(|| "update-tab-release".into()))
-            .child(Tab::new().label("Changelog").debug_selector(|| "update-tab-changelog".into()))
+            .child(Tab::new().label(t!("updates.changelog")).debug_selector(|| "update-tab-changelog".into()))
     };
     let footer = {
         let (open_root, check_root) = (root.clone(), root.clone());
@@ -269,7 +269,7 @@ fn render_dialog(dialog: Dialog, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::Ap
             .child(
                 Button::new("update-open-release")
                     .debug_selector(|| "update-open-release".into())
-                    .label("Open Release")
+                    .label(t!("updates.open_release"))
                     .disabled(this.shown_release_url().is_none())
                     .on_click(move |_, _, cx| {
                         let _ = open_root.update(cx, |this, cx| this.open_shown_release(cx));
@@ -278,7 +278,7 @@ fn render_dialog(dialog: Dialog, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::Ap
             .child(
                 Button::new("update-check-now")
                     .debug_selector(|| "update-check-now".into())
-                    .label("Check Now")
+                    .label(t!("updates.check_now"))
                     .primary()
                     .on_click(move |_, _, cx| {
                         let _ = check_root.update(cx, |this, cx| this.check_now(cx));
@@ -288,7 +288,7 @@ fn render_dialog(dialog: Dialog, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::Ap
     let closed = root.clone();
     dialog
         .w(px(560.0))
-        .title("Updates")
+        .title(t!("updates.title"))
         .overlay_closable(true)
         .child(v_flex().gap_3().child(tabs).child(body))
         .footer(footer)
@@ -327,7 +327,7 @@ fn spinner(label: String, selector: &'static str, cx: &gpui::App) -> AnyElement 
         .into_any_element()
 }
 
-fn action(id: &'static str, label: &'static str, root: &gpui::WeakEntity<AppRoot>, run: fn(&mut AppRoot, &mut Context<AppRoot>)) -> Button {
+fn action(id: &'static str, label: impl Into<SharedString>, root: &gpui::WeakEntity<AppRoot>, run: fn(&mut AppRoot, &mut Context<AppRoot>)) -> Button {
     let root = root.clone();
     Button::new(id)
         .debug_selector(move || id.into())
@@ -347,7 +347,7 @@ fn notes(
     cx: &gpui::App,
 ) -> AnyElement {
     if release.notes.trim().is_empty() {
-        return muted("No release notes.", cx).into_any_element();
+        return muted(t!("updates.no_notes"), cx).into_any_element();
     }
     let root = root.clone();
     markup::view(id, SharedString::from(release.notes.clone()), extensions)
@@ -366,9 +366,11 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
     if let Some(run) = &ui.install {
         use std::sync::atomic::Ordering;
         let label = match run.progress.stage() {
-            install::Stage::Downloading => format!("Downloading {}%", (run.progress.fraction() * 100.0) as u32),
-            install::Stage::Verifying => "Verifying".to_owned(),
-            install::Stage::Installing => "Installing".to_owned(),
+            install::Stage::Downloading => {
+                t!("updates.downloading", percent = (run.progress.fraction() * 100.0) as u32).into_owned()
+            }
+            install::Stage::Verifying => t!("updates.verifying").into_owned(),
+            install::Stage::Installing => t!("updates.installing_stage").into_owned(),
         };
         let cancel = run.cancel.clone();
         let downloading = run.progress.stage() == install::Stage::Downloading;
@@ -383,7 +385,7 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
                     h_flex().child(
                         Button::new("update-cancel")
                             .debug_selector(|| "update-cancel".into())
-                            .label("Cancel")
+                            .label(t!("common.cancel"))
                             .on_click(move |_, _, _| cancel.store(true, Ordering::Release)),
                     ),
                 )
@@ -396,7 +398,7 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
     if ui.pending_restart.is_some() {
         return frame
             .child(heading(line).debug_selector(|| "update-status".into()))
-            .child(h_flex().child(action("update-restart", "Restart", root, |this, cx| (this.update_ui.quit)(cx)).primary()))
+            .child(h_flex().child(action("update-restart", t!("updates.restart"), root, |this, cx| (this.update_ui.quit)(cx)).primary()))
             .into_any_element();
     }
     match &ui.center.status {
@@ -406,23 +408,23 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
             .into_any_element(),
         Status::Skipped(_) => frame
             .child(heading(line).debug_selector(|| "update-status".into()))
-            .child(muted("You chose to skip this version. Check Now offers it again.", cx))
+            .child(muted(t!("updates.skipped"), cx))
             .into_any_element(),
         Status::Failed(reason) => frame
             .child(heading(line).debug_selector(|| "update-status".into()))
             .child(muted(reason.clone(), cx).debug_selector(|| "update-error".into()))
-            .child(h_flex().child(action("update-retry", "Retry", root, |this, cx| this.start_update_check(Mode::Manual, cx))))
+            .child(h_flex().child(action("update-retry", t!("updates.retry"), root, |this, cx| this.start_update_check(Mode::Manual, cx))))
             .into_any_element(),
         Status::Available(offer) => {
             let primary = if offer.install.is_some() {
-                action("update-install", "Install & Restart", root, |this, cx| {
+                action("update-install", t!("updates.install_restart"), root, |this, cx| {
                     if let Status::Available(offer) = &this.update_ui.center.status {
                         let offer = offer.clone();
                         this.start_install(&offer, cx);
                     }
                 })
             } else {
-                action("update-download", "Download", root, |this, cx| {
+                action("update-download", t!("updates.download"), root, |this, cx| {
                     if let Status::Available(offer) = &this.update_ui.center.status {
                         (this.update_ui.opener)(&offer.release.url, cx);
                     }
@@ -434,7 +436,7 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
                 .child(
                     h_flex().gap_2().child(primary.primary()).child(action(
                         "update-skip",
-                        "Skip This Version",
+                        t!("updates.skip"),
                         root,
                         |this, cx| {
                             if let Status::Available(offer) = std::mem::replace(&mut this.update_ui.center.status, Status::Idle) {
@@ -460,15 +462,15 @@ fn changelog_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::Ap
     let frame = body("changelog-body");
     match &center.changelog {
         Changelog::Idle | Changelog::Loading => {
-            frame.child(spinner("Loading releases\u{2026}".to_owned(), "changelog-loading", cx)).into_any_element()
+            frame.child(spinner(t!("updates.loading_releases").into_owned(), "changelog-loading", cx)).into_any_element()
         }
         Changelog::Failed(reason) => frame
-            .child(heading("Couldn't load the releases"))
+            .child(heading(t!("updates.releases_failed")))
             .child(muted(reason.clone(), cx).debug_selector(|| "changelog-error".into()))
-            .child(h_flex().child(action("changelog-retry", "Retry", root, |this, cx| this.load_changelog(cx))))
+            .child(h_flex().child(action("changelog-retry", t!("updates.retry"), root, |this, cx| this.load_changelog(cx))))
             .into_any_element(),
         Changelog::Loaded(releases) if releases.is_empty() => {
-            frame.child(muted("No releases found.", cx)).into_any_element()
+            frame.child(muted(t!("updates.no_releases"), cx)).into_any_element()
         }
         Changelog::Loaded(releases) => {
             let (recent, older) = releases.split_at(releases.len().min(RECENT_RELEASES));
@@ -483,7 +485,7 @@ fn changelog_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::Ap
                                 h_flex().child(
                                     Button::new("changelog-older")
                                         .debug_selector(|| "changelog-older".into())
-                                        .label(format!("Older versions ({})", older.len()))
+                                        .label(t!("app_dialogs.older_versions", p1 = older.len()).into_owned())
                                         .icon(if center.older_open { IconName::ChevronDown } else { IconName::ChevronRight })
                                         .ghost()
                                         .on_click(move |_, _, cx| {
@@ -531,9 +533,9 @@ fn release_list(
                         })
                         .gap_2()
                         .items_baseline()
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!("tablex {version}")))
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(t!("app_dialogs.tablex", version = version).into_owned()))
                         .when_some(release.date.clone(), |this, date| this.child(muted(date, cx)))
-                        .when(current, |this| this.child(muted("(installed)", cx))),
+                        .when(current, |this| this.child(muted(t!("app_dialogs.installed"), cx))),
                 )
                 .when(open, |item| {
                     item.child(div().w_full().child(notes(

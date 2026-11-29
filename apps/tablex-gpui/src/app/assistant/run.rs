@@ -231,7 +231,7 @@ impl Drop for Report {
         let result = self
             .result
             .take()
-            .unwrap_or_else(|| Err(ChatError::internal("The assistant stopped unexpectedly.")));
+            .unwrap_or_else(|| Err(ChatError::internal(t!("assistant.stopped_unexpectedly").into_owned())));
         self.shared.push(Item::Finished(Box::new(Finished {
             conversation,
             result,
@@ -318,10 +318,10 @@ pub(super) fn work(
     report.result = Some(match outcome {
         Ok(Ok(summary)) => Ok(summary),
         Ok(Err(AssistantError::Provider(error))) => Err(ChatError::from_provider(&error)),
-        Ok(Err(other)) => Err(ChatError::internal(format!(
-            "The assistant could not run: {other}."
-        ))),
-        Err(_) => Err(ChatError::internal("The assistant stopped unexpectedly.")),
+        Ok(Err(other)) => Err(ChatError::internal(
+            t!("assistant.could_not_run", error = other).into_owned(),
+        )),
+        Err(_) => Err(ChatError::internal(t!("assistant.stopped_unexpectedly").into_owned())),
     });
 }
 

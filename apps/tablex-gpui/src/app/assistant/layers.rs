@@ -26,15 +26,9 @@ pub(super) enum LayerError {
 impl std::fmt::Display for LayerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoAgent => f.write_str("The assistant has no connections to work with."),
-            Self::Audit(error) => write!(
-                f,
-                "The assistant needs its audit log, which could not be opened: {error}."
-            ),
-            Self::Config(error) => write!(
-                f,
-                "The AI settings cannot be used: {error}. Check Settings \u{2192} AI."
-            ),
+            Self::NoAgent => f.write_str(&t!("assistant.layer_no_agent")),
+            Self::Audit(error) => f.write_str(&t!("assistant.layer_audit", error = error)),
+            Self::Config(error) => f.write_str(&t!("assistant.layer_config", error = error)),
         }
     }
 }

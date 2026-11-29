@@ -9,7 +9,7 @@ use crate::connection_import::{
     ImportedConnection, Loaded,
 };
 use gpui_component::dialog::DialogFooter;
-use gpui_component::scroll::ScrollableMask;
+use gpui_component::scroll::{ScrollableMask, Scrollbar, ScrollbarMode};
 use std::sync::Arc;
 
 /// The selection dialog's state: which of the found connections to import.
@@ -97,6 +97,8 @@ impl ImportSelection {
 }
 
 const ROW_HEIGHT: f32 = 44.0;
+/// Rows the selection list shows at once: a whole number, so the row under the last visible one is not cut at the foot.
+const LIST_ROWS: f32 = 6.0;
 
 impl AppRoot {
     pub(super) fn import_foreign_connections(
@@ -121,7 +123,7 @@ impl AppRoot {
                     let picker_failed = !matches!(other, Ok(Ok(None)));
                     let _ = this.update(cx, |this, cx| {
                         this.sidebar.notice =
-                            picker_failed.then(|| "Could not open the file picker".into());
+                            picker_failed.then(|| t!("app_text.could_not_open_the_file_picker").into());
                         cx.notify();
                     });
                     return;
@@ -143,7 +145,7 @@ impl AppRoot {
     }
 
     fn import_failed(&mut self, source: ImportSource, error: &ImportError, cx: &mut Context<Self>) {
-        let message = format!("{} import failed: {error}", source.title());
+        let message = t!("app_text.import_failed", p1 = source.title(), error = error).into_owned();
         self.report_error(Area::Connect, None, &message);
         self.sidebar.notice = Some(message);
         cx.notify();
@@ -159,7 +161,7 @@ impl AppRoot {
         match loaded {
             Ok(Loaded::Ready(preview)) if preview.connections.is_empty() => {
                 self.sidebar.notice =
-                    Some(format!("No connections found in the selected {} files", source.title()));
+                    Some(t!("app_text.no_connections_found_in_the_selected_2", p1 = source.title()).into_owned());
                 cx.notify();
             }
             Ok(Loaded::Ready(preview)) => self.open_import_selection(preview, window, cx),
@@ -178,7 +180,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         self.sidebar.notice = None;
-        let input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Passphrase"));
+        let input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t!("app_text.passphrase")));
         let root = cx.entity().downgrade();
         let handle = window.window_handle();
         cx.notify();
@@ -189,7 +191,7 @@ impl AppRoot {
             let decrypt_input = input.clone();
             dialog
                 .w(px(420.0))
-                .title("DBX export is encrypted")
+                .title(t!("app_text.dbx_export_is_encrypted"))
                 .child(
                     div()
                         .flex()
@@ -220,7 +222,7 @@ impl AppRoot {
                     DialogFooter::new()
                         .child(
                             Button::new("import-passphrase-cancel")
-                                .label("Cancel")
+                                .label(t!("app_text.cancel"))
                                 .compact()
                                 .ghost()
                                 .debug_selector(|| "import-passphrase-cancel".into())
@@ -228,7 +230,7 @@ impl AppRoot {
                         )
                         .child(
                             Button::new("import-passphrase-ok")
-                                .label("Decrypt")
+                                .label(t!("app_text.decrypt"))
                                 .compact()
                                 .primary()
                                 .debug_selector(|| "import-passphrase-ok".into())
@@ -264,7 +266,7 @@ impl AppRoot {
                 let _ = this.update(cx, |this, cx| match result {
                     Ok(connections) if connections.is_empty() => {
                         this.sidebar.notice =
-                            Some("No connections found in the selected DBX Config file".into());
+                            Some(t!("app_text.no_connections_found_in_the_selected").into());
                         cx.notify();
                     }
                     Ok(connections) => this.open_import_selection(
@@ -332,7 +334,7 @@ impl AppRoot {
                         let detail = if supported {
                             format!("{} · {}", connection.kind.label(), connection.summary())
                         } else {
-                            format!("{} is not supported", connection.kind.label())
+                            t!("app_text.is_not_supported", p1 = connection.kind.label()).into_owned()
                         };
                         let name = connection.name.clone();
                         let tunnel = connection.tunnel_label().filter(|_| supported);
@@ -345,7 +347,9 @@ impl AppRoot {
                             .flex()
                             .flex_col()
                             .justify_center()
-                            .px(px(8.0))
+                            .pl(px(8.0))
+                            // Clear of the scrollbar drawn over the list's right edge.
+                            .pr(px(16.0))
                             .debug_selector(move || format!("import-row-{index}"))
                             .when(supported, |row| {
                                 row.on_click(move |_, _, cx| {
@@ -399,7 +403,7 @@ impl AppRoot {
                     })
                     .collect::<Vec<_>>()
             })
-            .h(px(260.0))
+            .h(px(LIST_ROWS * ROW_HEIGHT))
             .w_full()
             .track_scroll(&list_scroll);
 
@@ -410,7 +414,7 @@ impl AppRoot {
             let cancel_root = root.clone();
             dialog
                 .w(px(520.0))
-                .title(format!("Import from {}", source.title()))
+                .title(t!("app_text.import_from", p1 = source.title()).into_owned())
                 .child(
                     div()
                         .flex()
@@ -421,7 +425,7 @@ impl AppRoot {
                                 .debug_selector(|| "import-selection-summary".into())
                                 .text_size(px(12.0))
                                 .text_color(theme::text_muted())
-                                .child(format!("{supported} of {total} connections can be imported.")),
+                                .child(t!("app_text.of_connections_can_be_imported", supported = supported, total = total).into_owned()),
                         )
                         .when(tunnels > 0, |this| {
                             this.child(
@@ -429,9 +433,7 @@ impl AppRoot {
                                     .debug_selector(|| "import-selection-tunnels".into())
                                     .text_size(px(12.0))
                                     .text_color(theme::text())
-                                    .child(format!(
-                                        "{tunnels} of these connections use an SSH tunnel or a proxy (shown on their rows). It is switched on only where nothing is missing; check every hop before you connect.",
-                                    )),
+                                    .child(t!("tunnel_route.import_note", tunnels = tunnels).into_owned()),
                             )
                         })
                         .when(!skipped.is_empty(), |this| {
@@ -439,7 +441,7 @@ impl AppRoot {
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(theme::text_muted())
-                                    .child(format!("Not supported by tablex: {skipped}")),
+                                    .child(t!("app_text.not_supported_by_tablex", skipped = skipped).into_owned()),
                             )
                         })
                         .when_some(note, |this, note| {
@@ -452,7 +454,7 @@ impl AppRoot {
                         })
                         .child(
                             div()
-                                .h(px(260.0))
+                                .h(px(LIST_ROWS * ROW_HEIGHT + 2.0))
                                 .w_full()
                                 .flex_shrink_0()
                                 .border_1()
@@ -464,7 +466,9 @@ impl AppRoot {
                                 // takes every wheel event over it while the dialog is taller than
                                 // the window. The mask scrolls the list first and hands the wheel
                                 // back to the dialog at the list's end.
-                                .child(ScrollableMask::new(gpui::Axis::Vertical, &list_scroll)),
+                                .child(ScrollableMask::new(gpui::Axis::Vertical, &list_scroll))
+                                // Drawn at rest, so a list cut by its height reads as a list that scrolls.
+                                .child(Scrollbar::vertical(&list_scroll).mode(ScrollbarMode::Always)),
                         ),
                 )
                 .footer(
@@ -497,7 +501,7 @@ impl AppRoot {
                         )
                         .child(
                             Button::new("import-cancel")
-                                .label("Cancel")
+                                .label(t!("app_text.cancel"))
                                 .compact()
                                 .ghost()
                                 .debug_selector(|| "import-cancel".into())
@@ -511,7 +515,7 @@ impl AppRoot {
                         )
                         .child(
                             Button::new("import-confirm")
-                                .label(format!("Import {selected}"))
+                                .label(t!("app_text.import", selected = selected).into_owned())
                                 .compact()
                                 .primary()
                                 .disabled(selected == 0)
@@ -555,13 +559,9 @@ impl AppRoot {
         let already_present = batch.skip_existing(&self.saved_connections);
         if batch.records.is_empty() {
             self.sidebar.notice = Some(if already_present > 0 && invalid == 0 {
-                format!(
-                    "The selected connection{} {} already saved, nothing imported",
-                    if already_present == 1 { "" } else { "s" },
-                    if already_present == 1 { "is" } else { "are" },
-                )
+                t!("app_text.the_selected_connection_already_saved", p1 = crate::i18n::inflect(already_present, "", "s"), p2 = crate::i18n::inflect(already_present, "is", "are")).into_owned()
             } else {
-                "None of the selected connections could be imported".into()
+                t!("app_text.none_of_the_selected_connections").into()
             });
             cx.notify();
             return;
@@ -592,7 +592,7 @@ impl AppRoot {
                         }
                     }
                     Err(error) => {
-                        let message = format!("{error}; no connections were changed");
+                        let message = t!("app_text.no_connections_were_changed", error = error).into_owned();
                         this.report_error(Area::Connect, None, &message);
                         this.sidebar.notice = Some(message);
                     }

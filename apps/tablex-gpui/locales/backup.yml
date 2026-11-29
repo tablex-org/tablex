@@ -1,0 +1,335 @@
+_version: 2
+backup:
+  all_or_nothing_one_transaction_single:
+    en: "All or nothing: one transaction (--single-transaction)"
+    vi: "Tất cả hoặc không gì: một giao dịch (--single-transaction)"
+  do_not_set_owners_no_owner:
+    en: "Do not set owners (--no-owner)"
+    vi: "Không đặt chủ sở hữu (--no-owner)"
+  drop_objects_before_restoring_them:
+    en: "Drop objects before restoring them (--clean --if-exists)"
+    vi: "Xoá đối tượng trước khi khôi phục (--clean --if-exists)"
+  include_create_database_and_use:
+    en: "Include CREATE DATABASE and USE (--databases)"
+    vi: "Kèm CREATE DATABASE và USE (--databases)"
+  several_rows_per_insert_extended:
+    en: "Several rows per INSERT (--extended-insert)"
+    vi: "Nhiều dòng trong mỗi INSERT (--extended-insert)"
+  structure_only_no_rows_no_data:
+    en: "Structure only, no rows (--no-data)"
+    vi: "Chỉ cấu trúc, không có dòng (--no-data)"
+  events_events:
+    en: "Events (--events)"
+    vi: "Event (--events)"
+  triggers_triggers:
+    en: "Triggers (--triggers)"
+    vi: "Trigger (--triggers)"
+  stored_procedures_and_functions:
+    en: "Stored procedures and functions (--routines)"
+    vi: "Stored procedure và hàm (--routines)"
+  one_consistent_transaction_single:
+    en: "One consistent transaction (--single-transaction)"
+    vi: "Một giao dịch nhất quán (--single-transaction)"
+  include_create_database_create:
+    en: "Include CREATE DATABASE (--create)"
+    vi: "Kèm CREATE DATABASE (--create)"
+  drop_objects_first_clean_if_exists:
+    en: "Drop objects first (--clean --if-exists)"
+    vi: "Xoá đối tượng trước (--clean --if-exists)"
+  do_not_dump_privileges_no_privileges:
+    en: "Do not dump privileges (--no-privileges)"
+    vi: "Không dump quyền (--no-privileges)"
+  selected_tables:
+    en: "Selected tables"
+    vi: "Các bảng đã chọn"
+  selected_schemas:
+    en: "Selected schemas"
+    vi: "Các schema đã chọn"
+  the_whole_database:
+    en: "The whole database"
+    vi: "Toàn bộ cơ sở dữ liệu"
+  restore:
+    en: "Restore"
+    vi: "Khôi phục"
+  backup:
+    en: "Backup"
+    vi: "Sao lưu"
+  next:
+    en: "Next"
+    vi: "Tiếp"
+  back:
+    en: "Back"
+    vi: "Quay lại"
+  close:
+    en: "Close"
+    vi: "Đóng"
+  restore_another:
+    en: "Restore another"
+    vi: "Khôi phục cái khác"
+  back_up_again:
+    en: "Back up again"
+    vi: "Sao lưu lại"
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  output_of_the_tool:
+    en: "Output of the tool"
+    vi: "Đầu ra của công cụ"
+  output_of_the_tool_the_last_lines:
+    en: "Output of the tool (the last %{p1} lines; %{p2} earlier ones are not kept)"
+    vi: "Đầu ra của công cụ (%{p1} dòng cuối; %{p2} dòng trước đó không được giữ)"
+  through:
+    en: "through %{via}"
+    vi: "qua %{via}"
+  what_the_tool_had_restored_stays:
+    en: "What the tool had restored stays: check the database before restoring again."
+    vi: "Những gì công cụ đã khôi phục vẫn còn: hãy kiểm tra cơ sở dữ liệu trước khi khôi phục lại."
+  the_unfinished_file_was_removed_an:
+    en: "The unfinished file was removed; an older backup of the same name is untouched."
+    vi: "Tệp dở dang đã bị xoá; bản sao lưu cũ cùng tên không bị đụng đến."
+  warnings_the_tool_printed_are_in_the:
+    en: "Warnings the tool printed are in the log. The navigator is refreshed."
+    vi: "Các cảnh báo mà công cụ in ra nằm trong nhật ký. Trình duyệt đã được làm mới."
+  written_to:
+    en: "Written to %{p1}"
+    vi: "Đã ghi vào %{p1}"
+  failed:
+    en: "Failed: %{message}"
+    vi: "Thất bại: %{message}"
+  cancelled:
+    en: "Cancelled"
+    vi: "Đã huỷ"
+  restore_finished:
+    en: "Restore finished"
+    vi: "Khôi phục xong"
+  backup_complete:
+    en: "Backup complete · %{p1}"
+    vi: "Sao lưu xong · %{p1}"
+  lines_from_the_tool:
+    en: "%{p1} lines from the tool · %{elapsed}"
+    vi: "%{p1} dòng từ công cụ · %{elapsed}"
+  written_s:
+    en: "%{p1} written · %{p2}/s · %{elapsed}"
+    vi: "Đã ghi %{p1} · %{p2}/s · %{elapsed}"
+  restoring:
+    en: "Restoring…"
+    vi: "Đang khôi phục…"
+  backing_up:
+    en: "Backing up…"
+    vi: "Đang sao lưu…"
+  cancelling:
+    en: "Cancelling…"
+    vi: "Đang huỷ…"
+  objects_the_backup_holds_are_created:
+    en: "Objects the backup holds are created in the database, and with the drop option they replace the ones that exist. A restore is not undone by cancelling it."
+    vi: "Các đối tượng mà bản sao lưu chứa sẽ được tạo trong cơ sở dữ liệu, và với tuỳ chọn xoá chúng thay thế những cái đang có. Huỷ việc khôi phục không hoàn tác được nó."
+  the_password_is_given_to_the_tool:
+    en: "The password is given to the tool through a private file that is deleted afterwards, never on the command line."
+    vi: "Mật khẩu được đưa cho công cụ qua một tệp riêng được xoá sau đó, không bao giờ qua dòng lệnh."
+  will_be_restored_into_on:
+    en: "%{p1} will be restored into %{p2} on %{p3}."
+    vi: "%{p1} sẽ được khôi phục vào %{p2} trên %{p3}."
+  a_backup_of_on_will_be_written_to:
+    en: "A backup of %{p1} on %{p2} will be written to %{p3}."
+    vi: "Bản sao lưu %{p1} trên %{p2} sẽ được ghi vào %{p3}."
+  runs:
+    en: "Runs %{p1}"
+    vi: "Chạy %{p1}"
+  looking_for_the_tool:
+    en: "Looking for the tool…"
+    vi: "Đang tìm công cụ…"
+  what_to_restore_every_object_is:
+    en: "What to restore. Every object is selected; clear the ones to leave out. Leaving out a table's definition but not its data makes the restore fail."
+    vi: "Cần khôi phục gì. Mọi đối tượng đều được chọn; hãy bỏ chọn những cái cần bỏ qua. Bỏ định nghĩa của một bảng nhưng giữ dữ liệu của nó sẽ làm việc khôi phục thất bại."
+  reading_what_is_in_the_backup:
+    en: "Reading what is in the backup…"
+    vi: "Đang đọc những gì có trong bản sao lưu…"
+  the_backup_is_written_next_to_the:
+    en: "The backup is written next to the chosen name and moved into place when it is complete, so a failed or cancelled run never leaves a half file there, and never replaces an older backup."
+    vi: "Bản sao lưu được ghi bên cạnh tên đã chọn và chuyển vào đúng chỗ khi hoàn tất, nên một lần chạy thất bại hoặc bị huỷ không bao giờ để lại nửa tệp ở đó, và không bao giờ thay thế bản sao lưu cũ hơn."
+  choose:
+    en: "Choose…"
+    vi: "Chọn…"
+  output_file:
+    en: "Output file"
+    vi: "Tệp đầu ra"
+  output_folder:
+    en: "Output folder"
+    vi: "Thư mục đầu ra"
+  dropping_objects_first_and_create:
+    en: "Dropping objects first and CREATE DATABASE belong to the restore of an archive: choose them there."
+    vi: "Xoá đối tượng trước và CREATE DATABASE thuộc về việc khôi phục archive: hãy chọn chúng ở đó."
+  parallel_jobs:
+    en: "Parallel jobs"
+    vi: "Số tác vụ song song"
+  compression_0_to_9:
+    en: "Compression (0 to 9)"
+    vi: "Nén (0 đến 9)"
+  content:
+    en: "Content"
+    vi: "Nội dung"
+  format:
+    en: "Format"
+    vi: "Định dạng"
+  pg_restore_restores_this_archive_next:
+    en: "pg_restore restores this archive. Next lists what is in it."
+    vi: "pg_restore khôi phục archive này. Bước Tiếp liệt kê những gì có trong đó."
+  this_is_a_pg_dump_archive_it_restores:
+    en: "This is a pg_dump archive: it restores into PostgreSQL only. Choose a PostgreSQL connection, or an SQL script for this one."
+    vi: "Đây là một archive pg_dump: nó chỉ khôi phục vào PostgreSQL. Hãy chọn một kết nối PostgreSQL, hoặc một script SQL cho kết nối này."
+  open_in_run_sql_file:
+    en: "Open in Run SQL File"
+    vi: "Mở trong Chạy tệp SQL"
+  mysql_and_mariadb_backups_are_sql:
+    en: "MySQL and MariaDB backups are SQL scripts."
+    vi: "Bản sao lưu MySQL và MariaDB là script SQL."
+  this_is_an_sql_script:
+    en: "This is an SQL script."
+    vi: "Đây là một script SQL."
+  choose_directory_backup:
+    en: "Choose directory backup…"
+    vi: "Chọn bản sao lưu dạng thư mục…"
+  choose_backup_file:
+    en: "Choose backup file…"
+    vi: "Chọn tệp sao lưu…"
+  looking_at_the_file:
+    en: "Looking at the file…"
+    vi: "Đang xem tệp…"
+  choose_the_backup_to_restore_a_custom:
+    en: "Choose the backup to restore: a custom, tar or directory archive of pg_dump, or an SQL script."
+    vi: "Hãy chọn bản sao lưu cần khôi phục: một archive dạng custom, tar hoặc thư mục của pg_dump, hoặc một script SQL."
+  of_selected:
+    en: "%{p1} of %{p2} selected"
+    vi: "Đã chọn %{p1} trên %{p2}"
+  clear:
+    en: "Clear"
+    vi: "Bỏ chọn"
+  select_all:
+    en: "Select all"
+    vi: "Chọn tất cả"
+  nothing_to_choose_from_here:
+    en: "Nothing to choose from here."
+    vi: "Không có gì để chọn ở đây."
+  reading_the_list:
+    en: "Reading the list…"
+    vi: "Đang đọc danh sách…"
+  the_tables_of_the_schema_chosen_above:
+    en: "The tables of the schema chosen above, as the navigator lists them."
+    vi: "Các bảng của schema đã chọn ở trên, như trình duyệt liệt kê."
+  only_the_schemas_the_navigator_has:
+    en: "Only the schemas the navigator has loaded are listed: expand the database in the navigator to see them all."
+    vi: "Chỉ liệt kê các schema mà trình duyệt đã tải: hãy mở rộng cơ sở dữ liệu trong trình duyệt để thấy tất cả."
+  every_table_view_and_routine_of_the:
+    en: "Every table, view and routine of the database is included."
+    vi: "Mọi bảng, view và routine của cơ sở dữ liệu đều được đưa vào."
+  no_database_is_chosen_expand_the:
+    en: "No database is chosen: expand the connection in the navigator so its databases are listed, then choose one above."
+    vi: "Chưa chọn cơ sở dữ liệu: hãy mở rộng kết nối trong trình duyệt để các cơ sở dữ liệu của nó được liệt kê, rồi chọn một cái ở trên."
+  what_to_back_up:
+    en: "What to back up"
+    vi: "Sao lưu gì"
+  connection:
+    en: "Connection"
+    vi: "Kết nối"
+  restore_into_database:
+    en: "Restore into database"
+    vi: "Khôi phục vào cơ sở dữ liệu"
+  database_or_schema_to_back_up:
+    en: "Database or schema to back up"
+    vi: "Cơ sở dữ liệu hoặc schema cần sao lưu"
+  run:
+    en: "Run"
+    vi: "Chạy"
+  settings:
+    en: "Settings"
+    vi: "Cài đặt"
+  source:
+    en: "Source"
+    vi: "Nguồn"
+  restore_into:
+    en: "Restore into %{p1}"
+    vi: "Khôi phục vào %{p1}"
+  backup_of:
+    en: "Backup of %{p1}"
+    vi: "Sao lưu %{p1}"
+  no_backup_chosen:
+    en: "no backup chosen"
+    vi: "chưa chọn bản sao lưu"
+  now_asks_for_a_confirmation_before_it:
+    en: "%{p1} now asks for a confirmation before it changes anything. Restore again to confirm it."
+    vi: "%{p1} giờ yêu cầu xác nhận trước khi thay đổi bất cứ thứ gì. Hãy khôi phục lại để xác nhận."
+  objects_it_holds_are_created_and_with:
+    en: "%{summary}. Objects it holds are created, and with the drop option replace the ones that exist, on %{p1}."
+    vi: "%{summary}. Các đối tượng nó chứa sẽ được tạo, và với tuỳ chọn xoá thì thay thế những cái đang có, trên %{p1}."
+  restore_this_backup:
+    en: "Restore this backup?"
+    vi: "Khôi phục bản sao lưu này?"
+  the_tool_is_stopped_and_an_unfinished:
+    en: "%{consequence} The tool is stopped and an unfinished backup file is removed; what a restore had already restored stays in the database."
+    vi: "%{consequence} Công cụ bị dừng và tệp sao lưu dở dang bị xoá; những gì một lần khôi phục đã khôi phục vẫn ở lại trong cơ sở dữ liệu."
+  cancel_the_running_backups_and:
+    en: "Cancel the %{count} running backups and restores?"
+    vi: "Huỷ %{count} bản sao lưu và khôi phục đang chạy?"
+  cancel_the_running_backup_or_restore:
+    en: "Cancel the running backup or restore?"
+    vi: "Huỷ bản sao lưu hoặc khôi phục đang chạy?"
+  select_a_connection_a_schema_or_a:
+    en: "Select a connection, a schema or a table in the navigator first."
+    vi: "Hãy chọn một kết nối, schema hoặc bảng trong trình duyệt trước."
+  the_connection_is_not_open:
+    en: "The connection is not open."
+    vi: "Kết nối chưa mở."
+  backup_and_restore_use_the_native:
+    en: "Backup and restore use the native tools of PostgreSQL, MySQL and MariaDB."
+    vi: "Sao lưu và khôi phục dùng công cụ gốc của PostgreSQL, MySQL và MariaDB."
+  backup_uses_the_server_s_own_tools:
+    en: "Backup uses the server's own tools, which DuckDB does not have: copy the database file instead."
+    vi: "Sao lưu dùng công cụ riêng của máy chủ, mà DuckDB không có: hãy sao chép tệp cơ sở dữ liệu."
+  backup_uses_the_server_s_own_tools_2:
+    en: "Backup uses the server's own tools, which SQLite does not have: copy the database file instead."
+    vi: "Sao lưu dùng công cụ riêng của máy chủ, mà SQLite không có: hãy sao chép tệp cơ sở dữ liệu."
+  this_connection_no_longer_exists:
+    en: "This connection no longer exists."
+    vi: "Kết nối này không còn tồn tại."
+  the_backup_restored_into_on:
+    en: "The backup %{p1} restored into %{p2} on %{p3}"
+    vi: "Bản sao lưu %{p1} được khôi phục vào %{p2} trên %{p3}"
+  a_backup_of_on_to:
+    en: "A backup of %{p1} on %{p2} to %{p3}"
+    vi: "Bản sao lưu %{p1} trên %{p2} vào %{p3}"
+  the_number_of_jobs:
+    en: "The number of jobs"
+    vi: "Số tác vụ"
+  the_compression_level:
+    en: "The compression level"
+    vi: "Mức nén"
+  could_not_open_the_save_dialog:
+    en: "Could not open the save dialog."
+    vi: "Không mở được hộp thoại lưu."
+  the_connection:
+    en: "the connection"
+    vi: "kết nối"
+  could_not_open_the_file_picker:
+    en: "Could not open the file picker."
+    vi: "Không mở được hộp chọn tệp."
+  filter:
+    en: "Filter"
+    vi: "Lọc"
+  nothing_is_selected_to_restore_select:
+    en: "Nothing is selected to restore: select at least one entry of the backup."
+    vi: "Chưa chọn gì để khôi phục: hãy chọn ít nhất một mục của bản sao lưu."
+  the_backup_is_still_being_read:
+    en: "The backup is still being read."
+    vi: "Bản sao lưu vẫn đang được đọc."
+  choose_the_backup_to_restore:
+    en: "Choose the backup to restore."
+    vi: "Hãy chọn bản sao lưu cần khôi phục."
+  choose_the_file_to_write_the_backup:
+    en: "Choose the file to write the backup to."
+    vi: "Hãy chọn tệp để ghi bản sao lưu."
+  restoring_a_backup_is:
+    en: "Restoring a backup is"
+    vi: "Khôi phục một bản sao lưu bị"
+  failed_2:
+    en: "failed: %{message}"
+    vi: "thất bại: %{message}"

@@ -76,7 +76,7 @@ fn capture_script_run_screens() {
             app.set_reduce_motion(true);
         });
         let window = cx
-            .open_window(gpui::size(gpui::px(1180.0), gpui::px(620.0)), |window, cx| {
+            .open_window(capture_size((1180.0, 620.0)), |window, cx| {
                 let view = cx.new(|cx| AppRoot::new_for_scenario(scenario, cx));
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
             })
@@ -84,6 +84,7 @@ fn capture_script_run_screens() {
         let handle: gpui::AnyWindowHandle = window.into();
         let root = window.entity(&cx).expect("root");
         let app = cx.update(|app| root.read(app).view().clone().downcast::<AppRoot>().expect("AppRoot"));
+        capture_apply_locale(&mut cx, handle, &app);
         let tab = cx
             .update_window(handle, |_, _, app_cx| {
                 app.update(app_cx, |this, cx| {

@@ -38,14 +38,31 @@ struct Pending {
     ready: Condvar,
     /// The card has been on screen long enough for an approval to count.
     armed: AtomicBool,
+    /// The name of the connection the user has to type before an approval counts (a dangerous
+    /// statement on a production connection), as the card shows it.
+    name: Option<String>,
+    /// What the field holds is exactly `name`.
+    named: AtomicBool,
+}
+
+/// What is typed instead of a connection name that is empty or blank: an empty field must never
+/// count as the name.
+const BLANK_NAME_WORD: &str = "production";
+
+/// `name`, or [`BLANK_NAME_WORD`] when it is blank.
+fn nameable(name: &str) -> &str {
+    if name.trim().is_empty() { BLANK_NAME_WORD } else { name }
 }
 
 impl Pending {
-    fn new() -> Arc<Self> {
+    fn new(name: Option<String>) -> Arc<Self> {
+        let name = name.map(|name| nameable(&name).to_owned());
         Arc::new(Self {
             answer: Mutex::new(None),
             ready: Condvar::new(),
             armed: AtomicBool::new(false),
+            name,
+            named: AtomicBool::new(false),
         })
     }
 
@@ -85,9 +102,29 @@ impl Pending {
 pub struct Reply(Arc<Pending>);
 
 impl Reply {
-    /// Approves, if the card is armed (see [`APPROVAL_DELAY`]) and nothing answered it first.
+    /// Approves, if the card is armed (see [`APPROVAL_DELAY`]), the connection's name has been
+    /// typed when the card asks for it, and nothing answered it first.
     pub fn approve(&self) -> bool {
-        self.0.armed.load(Ordering::Acquire) && self.0.settle(Answer::Approved)
+        self.0.armed.load(Ordering::Acquire)
+            && (self.0.name.is_none() || self.0.named.load(Ordering::Acquire))
+            && self.0.settle(Answer::Approved)
+    }
+
+    /// The card asks for the connection's name before it runs anything.
+    pub fn needs_name(&self) -> bool {
+        self.0.name.is_some()
+    }
+
+    /// The field of the card holds `typed`: the name counts when it is exactly the connection's
+    /// (surrounding blanks aside). Returns whether it does.
+    pub fn type_name(&self, typed: &str) -> bool {
+        let named = self.0.name.as_deref().is_some_and(|name| typed.trim() == name.trim());
+        self.0.named.store(named, Ordering::Release);
+        named
+    }
+
+    pub fn name_confirmed(&self) -> bool {
+        self.0.named.load(Ordering::Acquire)
     }
 
     /// Declining is never delayed.
@@ -171,13 +208,16 @@ impl Question {
     fn new(request: &WriteApproval<'_>, reply: Arc<Reply>) -> Self {
         let (shown, spelled) = spell_out(request.statement, true);
         let label = |text: &str| -> SharedString { spell_out(text, false).0.into() };
+        // The card asks for this name when it has to be typed: never blank (see `Pending::new`).
+        let connection = label(request.connection_name);
+        let connection = if connection.trim().is_empty() { SharedString::from(BLANK_NAME_WORD) } else { connection };
         let connection_type = if request.connection_type.trim().is_empty() {
             SharedString::from("No type")
         } else {
             label(request.connection_type)
         };
         Self {
-            connection: label(request.connection_name),
+            connection,
             connection_type,
             production: request.production,
             database: request.database.map(label),
@@ -203,6 +243,20 @@ impl Question {
 
     pub fn approve(&self) -> bool {
         self.reply.approve()
+    }
+
+    /// A dangerous statement on a production connection: the card asks for the connection's name.
+    pub fn needs_name(&self) -> bool {
+        self.reply.needs_name()
+    }
+
+    /// See [`Reply::type_name`].
+    pub fn type_name(&self, typed: &str) -> bool {
+        self.reply.type_name(typed)
+    }
+
+    pub fn name_confirmed(&self) -> bool {
+        self.reply.name_confirmed()
     }
 
     pub fn decline(&self) -> bool {
@@ -321,7 +375,10 @@ impl WriteApprover for AppApprover {
                 "this chat is about another connection; ask the user to open a chat for it",
             );
         }
-        let pending = Pending::new();
+        // A dangerous statement on a production connection asks for its name on the card.
+        let name = (request.production && request.dangerous.is_some())
+            .then(|| spell_out(request.connection_name, false).0);
+        let pending = Pending::new(name);
         // Registered before the question is shown: a cancel that lands first settles it at once
         // (a token that is cancelled already runs the hook right here).
         let hook = cancel.on_cancel({
@@ -383,7 +440,7 @@ pub(super) mod tests {
 
     /// A question nobody asks a worker about, to put in a transcript.
     pub(in crate::app::assistant) fn question(statement: &str) -> Question {
-        Question::new(&request(statement), Arc::new(Reply(Pending::new())))
+        Question::new(&request(statement), Arc::new(Reply(Pending::new(None))))
     }
 
     fn approver() -> Arc<AppApprover> {
@@ -469,7 +526,7 @@ pub(super) mod tests {
         ask.connection_name = "shop\n\u{202E}evil";
         ask.connection_type = "";
         ask.database = Some("db\u{200B}x");
-        let question = Question::new(&ask, Arc::new(Reply(Pending::new())));
+        let question = Question::new(&ask, Arc::new(Reply(Pending::new(None))));
         assert_eq!(question.connection.as_ref(), "shop<U+000A><U+202E>evil");
         assert_eq!(question.connection_type.as_ref(), "No type");
         assert_eq!(question.database.as_deref(), Some("db<U+200B>x"));
@@ -490,13 +547,13 @@ pub(super) mod tests {
 
     #[test]
     fn the_first_answer_wins_and_a_dropped_reply_stops_the_question() {
-        let pending = Pending::new();
+        let pending = Pending::new(None);
         let reply = Reply(Arc::clone(&pending));
         assert!(reply.decline());
         assert!(!reply.approve(), "a declined question cannot be approved");
         assert_eq!(pending.wait(), Answer::Declined);
 
-        let pending = Pending::new();
+        let pending = Pending::new(None);
         drop(Reply(Arc::clone(&pending)));
         assert_eq!(pending.wait(), Answer::Stopped);
     }
@@ -575,6 +632,100 @@ pub(super) mod tests {
         assert!(approver().allows_dangerous(&info));
     }
 
+    /// Runs `approve` of a worker about connection `c1` with `ask`, and returns what it asks.
+    fn ask_with(
+        cancel: &CancelToken,
+        production: bool,
+        dangerous: Option<&'static str>,
+    ) -> (std::thread::JoinHandle<ApprovalDecision>, Question) {
+        let (shared, _woken) = Shared::new();
+        let (approver, cancel) = (approver(), cancel.clone());
+        let handle = std::thread::spawn({
+            let shared = Arc::clone(&shared);
+            move || {
+                let _scope = RunScope::enter(shared, Some("c1".to_owned()));
+                let mut ask = request("DROP TABLE orders");
+                ask.production = production;
+                ask.dangerous = dangerous;
+                approver.approve(&ask, &cancel)
+            }
+        });
+        (handle, wait_for_question(&shared))
+    }
+
+    #[test]
+    fn a_dangerous_statement_on_production_runs_only_after_the_connection_name_is_typed() {
+        let cancel = CancelToken::new();
+        let (handle, question) = ask_with(&cancel, true, Some("DROP removes the table and its data"));
+        assert!(question.needs_name());
+        question.arm();
+        assert!(!question.approve(), "nothing typed yet");
+        // The name of the connection is `shop`: a part, another case, extra text and nothing do not count.
+        for wrong in ["", "sho", "SHOP", "shop copy", "shopp", "my shop"] {
+            assert!(!question.type_name(wrong), "{wrong:?}");
+            assert!(!question.name_confirmed());
+            assert!(!question.approve(), "{wrong:?} is not the name");
+        }
+        assert!(question.is_waiting());
+        // Typing it right and then changing it again takes the permission back.
+        assert!(question.type_name("shop"));
+        assert!(!question.type_name("shop2"));
+        assert!(!question.approve());
+        // Blanks around the exact name are not part of it.
+        assert!(question.type_name("  shop "));
+        assert!(question.approve());
+        assert_eq!(joined(handle), ApprovalDecision::Approve);
+    }
+
+    #[test]
+    fn a_connection_name_with_blanks_around_it_can_still_be_typed() {
+        // Blanks on both sides are not part of the name, as the card shows it.
+        let reply = Reply(Pending::new(Some("  shop\t".into())));
+        assert!(reply.type_name("shop"));
+        assert!(reply.type_name(" shop  "));
+        assert!(!reply.type_name("sho"));
+        assert!(!reply.type_name("my shop"));
+    }
+
+    #[test]
+    fn a_blank_connection_name_never_lets_a_blank_field_count_as_typed() {
+        for name in ["", "  ", "\t\n"] {
+            let reply = Reply(Pending::new(Some(name.into())));
+            for typed in ["", "   ", name] {
+                assert!(!reply.type_name(typed), "{typed:?} for the blank name {name:?}");
+                assert!(!reply.name_confirmed());
+            }
+            assert!(reply.type_name(" production "), "the fixed word stands in for the name");
+            assert!(reply.name_confirmed());
+        }
+    }
+
+    #[test]
+    fn the_name_does_not_replace_the_arm_delay_and_a_decline_never_needs_it() {
+        let cancel = CancelToken::new();
+        let (handle, question) = ask_with(&cancel, true, Some("DROP removes the table and its data"));
+        assert!(question.type_name("shop"));
+        assert!(!question.approve(), "the right name, but the card is not armed yet");
+        question.arm();
+        question.disarm();
+        assert!(!question.approve(), "the delay starts over");
+        assert!(question.decline(), "declining needs no name");
+        assert!(matches!(joined(handle), ApprovalDecision::Deny { .. }));
+    }
+
+    #[test]
+    fn a_plain_write_on_production_and_a_dangerous_one_elsewhere_keep_today_s_card() {
+        for (production, dangerous) in [(true, None), (false, Some("DROP removes the table")), (false, None)] {
+            let cancel = CancelToken::new();
+            let (handle, question) = ask_with(&cancel, production, dangerous);
+            assert!(!question.needs_name(), "production {production}, dangerous {dangerous:?}");
+            assert!(!question.type_name("shop"), "there is no name to type");
+            question.arm();
+            assert!(question.approve());
+            assert_eq!(joined(handle), ApprovalDecision::Approve);
+        }
+    }
+
     #[test]
     fn the_question_carries_what_the_card_shows_and_a_click_approves() {
         let cancel = CancelToken::new();
@@ -608,7 +759,7 @@ pub(super) mod tests {
         ask.database = Some("sh\u{200B}op");
         ask.collection = Some("orders");
         ask.dangerous = Some("the filter is empty, so it applies to every document of the collection");
-        let question = Question::new(&ask, Arc::new(Reply(Pending::new())));
+        let question = Question::new(&ask, Arc::new(Reply(Pending::new(None))));
         assert_eq!(question.database.as_deref(), Some("sh<U+200B>op"));
         assert_eq!(question.collection.as_deref(), Some("orders"));
         assert_eq!(question.script, None);
@@ -619,7 +770,7 @@ pub(super) mod tests {
 
         let mut script = request("INSERT INTO a VALUES (1);\n\nUPDATE a SET b = 2 WHERE id = 1;");
         script.script = Some(2);
-        let question = Question::new(&script, Arc::new(Reply(Pending::new())));
+        let question = Question::new(&script, Arc::new(Reply(Pending::new(None))));
         assert_eq!((question.script, question.collection.as_deref()), (Some(2), None));
         assert_eq!(question.lines, 3);
     }

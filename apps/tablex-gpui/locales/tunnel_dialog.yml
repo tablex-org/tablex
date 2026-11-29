@@ -1,0 +1,80 @@
+_version: 2
+tunnel_dialog:
+  auth_password:
+    en: "Password"
+    vi: "Mật khẩu"
+  auth_key:
+    en: "Private key"
+    vi: "Khoá riêng"
+  auth_agent:
+    en: "SSH agent"
+    vi: "SSH agent"
+  auth_ki:
+    en: "Keyboard-interactive"
+    vi: "Tương tác bàn phím"
+  config_unreadable:
+    en: "Could not read ~/.ssh/config: %{error}"
+    vi: "Không đọc được ~/.ssh/config: %{error}"
+  config_ignored:
+    en: "Not applied from ~/.ssh/config: %{keywords}"
+    vi: "Không áp dụng từ ~/.ssh/config: %{keywords}"
+  secret_reset:
+    en: "Changing the SSH host, port or user removes the saved password or passphrase when you save: a secret is never sent to a server it was not entered for. Enter it again below."
+    vi: "Đổi máy chủ, cổng hoặc người dùng SSH sẽ xoá mật khẩu hoặc cụm mật khẩu đã lưu khi bạn lưu: một bí mật không bao giờ được gửi tới máy chủ mà nó không được nhập cho. Hãy nhập lại bên dưới."
+  remote_hint:
+    en: "Optional. Leave empty to reach the database host and port of the connection from the SSH server."
+    vi: "Không bắt buộc. Để trống để máy chủ SSH tới máy chủ và cổng cơ sở dữ liệu của kết nối."
+  what_password:
+    en: "password"
+    vi: "mật khẩu"
+  what_passphrase:
+    en: "passphrase"
+    vi: "cụm mật khẩu"
+  what_passwords:
+    en: "passwords"
+    vi: "mật khẩu"
+  what_passphrases:
+    en: "passphrases"
+    vi: "cụm mật khẩu"
+  what_both:
+    en: "passwords and passphrases"
+    vi: "mật khẩu và cụm mật khẩu"
+  save_secrets:
+    en: "Save %{what}"
+    vi: "Lưu %{what}"
+  save_help:
+    en: "The %{what} is stored in the %{store}. Unsaved, you are asked for it when you connect and it is kept in memory only while the connection is open."
+    vi: "Lưu %{what} trong %{store}. Nếu không lưu, bạn sẽ được hỏi khi kết nối và nó chỉ nằm trong bộ nhớ khi kết nối còn mở."
+  save_help_kept:
+    en: " A saved one is kept when this field is left empty."
+    vi: " Giá trị đã lưu được giữ lại khi để trống ô này."
+  jump_host:
+    en: "Jump host %{number} of %{count}"
+    vi: "Máy chủ nhảy %{number}/%{count}"
+  http_note:
+    en: "HTTP proxy Basic credentials are sent to the proxy unencrypted. Use them only on a network you trust, or use a SOCKS5 proxy."
+    vi: "Thông tin xác thực Basic của proxy HTTP được gửi tới proxy mà không mã hoá. Chỉ dùng trên mạng bạn tin cậy, hoặc dùng proxy SOCKS5."
+  proxy_note:
+    en: "With an SSH tunnel the proxy carries the connection to the first SSH server only. Without SSH it carries the connection to the database. Leave the user empty for a proxy without a login."
+    vi: "Khi có đường hầm SSH, proxy chỉ chuyển kết nối tới máy chủ SSH đầu tiên. Khi không có SSH, nó chuyển kết nối tới cơ sở dữ liệu. Để trống người dùng nếu proxy không cần đăng nhập."
+  testing_tunnel:
+    en: "Testing the tunnel..."
+    vi: "Đang kiểm tra đường hầm..."
+  tunnel_works:
+    en: "Tunnel works (%{millis} ms)"
+    vi: "Đường hầm hoạt động (%{millis} ms)"
+  testing:
+    en: "Testing..."
+    vi: "Đang kiểm tra..."
+  test_tunnel:
+    en: "Test tunnel"
+    vi: "Kiểm tra đường hầm"
+  move_up:
+    en: "Move up (dialled earlier)"
+    vi: "Chuyển lên (kết nối sớm hơn)"
+  move_down:
+    en: "Move down (dialled later)"
+    vi: "Chuyển xuống (kết nối muộn hơn)"
+  remove_jump:
+    en: "Remove this jump host"
+    vi: "Gỡ máy chủ nhảy này"

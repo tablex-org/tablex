@@ -722,8 +722,8 @@ fn append_tree_rows(
 
 fn tree_value_summary(value: &serde_json::Value) -> String {
     match value {
-        serde_json::Value::Object(fields) => format!("{{{} fields}}", fields.len()),
-        serde_json::Value::Array(values) => format!("[{} items]", values.len()),
+        serde_json::Value::Object(fields) => t!("mongo_view.n_fields", count = fields.len()).into_owned(),
+        serde_json::Value::Array(values) => t!("mongo_view.n_items", count = values.len()).into_owned(),
         _ => serde_json::to_string(value).unwrap_or_default(),
     }
 }
@@ -854,6 +854,9 @@ pub struct RowFieldsCache {
     requested: Option<(u64, usize, usize)>,
     /// The selection whose failed read was already retried once.
     retried: Option<(u64, usize, usize)>,
+    /// The selection whose retry failed too: nothing reads it again until the
+    /// selection changes, so waiting for its fields is pointless.
+    failed: Option<(u64, usize, usize)>,
 }
 
 impl RowFieldsCache {
@@ -878,6 +881,12 @@ impl RowFieldsCache {
     /// Records that rows `first..=last` of `page_id` are fetched or being fetched.
     pub fn mark_requested(&mut self, page_id: u64, first: usize, last: usize) {
         self.requested = Some((page_id, first, last));
+        self.failed = None;
+    }
+
+    /// Whether the read of exactly this selection failed for good (its retry failed).
+    pub fn has_failed(&self, page_id: u64, first: usize, last: usize) -> bool {
+        self.failed == Some((page_id, first, last))
     }
 
     /// A read of the requested selection left rows unread: forgets the request
@@ -888,6 +897,8 @@ impl RowFieldsCache {
         if self.requested == selection && self.retried != selection {
             self.retried = selection;
             self.requested = None;
+        } else if self.requested == selection {
+            self.failed = selection;
         }
     }
 

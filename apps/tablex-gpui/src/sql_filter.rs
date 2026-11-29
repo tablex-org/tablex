@@ -40,7 +40,7 @@ use crate::sql_table::SqlDialect;
 use serde::{Deserialize, Serialize};
 
 /// Character that escapes `%` and `_` in generated `LIKE` patterns.
-const LIKE_ESCAPE: char = '!';
+pub(crate) const LIKE_ESCAPE: char = '!';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -442,7 +442,7 @@ fn literal_of(dialect: SqlDialect, kind: SqlFilterColumnKind, text: &str) -> Str
 }
 
 /// `%`, `_` and the escape character escaped for use inside a LIKE pattern.
-fn escape_like(text: &str) -> String {
+pub(crate) fn escape_like(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         if matches!(ch, '%' | '_') || ch == LIKE_ESCAPE {

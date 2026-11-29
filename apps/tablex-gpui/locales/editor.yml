@@ -35,7 +35,7 @@ editor:
     vi: Redis
   language_aggregation:
     en: Aggregation
-    vi: Aggregation
+    vi: Tổng hợp
   status_position:
     en: "Ln %{line}, Col %{column}"
     vi: "Dòng %{line}, Cột %{column}"
@@ -312,3 +312,96 @@ editor:
   affected_script_note:
     en: Counted before the script runs; earlier statements of it may change these numbers.
     vi: Được đếm trước khi script chạy; các câu lệnh đứng trước có thể làm các số này thay đổi.
+  statement_one:
+    en: 1 statement
+    vi: 1 câu lệnh
+  statements_many:
+    en: "%{count} statements"
+    vi: "%{count} câu lệnh"
+  tx_state:
+    en: "%{statements} · %{modifying} modifying · %{elapsed}"
+    vi: "%{statements} · %{modifying} thay đổi · %{elapsed}"
+  tx_log_summary:
+    en: "%{statements} · %{modifying} modifying · open for %{elapsed}"
+    vi: "%{statements} · %{modifying} thay đổi · mở được %{elapsed}"
+  tx_committed:
+    en: "Committed %{statements} (%{elapsed})"
+    vi: "Đã commit %{statements} (%{elapsed})"
+  tx_rolled_back:
+    en: "Rolled back %{statements} (%{elapsed})"
+    vi: "Đã roll back %{statements} (%{elapsed})"
+  guard_line:
+    en: "%{tab}: %{statements}, %{modifying} modifying, open for %{open_for}"
+    vi: "%{tab}: %{statements}, %{modifying} thay đổi, mở được %{open_for}"
+  guard_title_one:
+    en: Commit or roll back the open transaction?
+    vi: Commit hay roll back giao dịch đang mở?
+  guard_title_many:
+    en: Commit or roll back the open transactions?
+    vi: Commit hay roll back các giao dịch đang mở?
+  consequence_auto_commit:
+    en: Switching to auto-commit ends the tab's session.
+    vi: Chuyển sang auto-commit sẽ kết thúc phiên của tab.
+  consequence_disconnect:
+    en: Disconnecting ends their sessions.
+    vi: Ngắt kết nối sẽ kết thúc các phiên của chúng.
+  consequence_reconnect:
+    en: Reconnecting ends their sessions.
+    vi: Kết nối lại sẽ kết thúc các phiên của chúng.
+  consequence_settings_saved:
+    en: Saving the new connection settings reopens their sessions.
+    vi: Lưu cài đặt kết nối mới sẽ mở lại các phiên của chúng.
+  consequence_move_tab:
+    en: Moving the tab to another connection ends its session.
+    vi: Chuyển tab sang kết nối khác sẽ kết thúc phiên của nó.
+  consequence_delete_connections:
+    en: Deleting the connections ends their sessions.
+    vi: Xoá các kết nối sẽ kết thúc các phiên của chúng.
+  consequence_close_tab:
+    en: Closing the tab ends its session.
+    vi: Đóng tab sẽ kết thúc phiên của nó.
+  consequence_close_window:
+    en: Closing the window ends their sessions.
+    vi: Đóng cửa sổ sẽ kết thúc các phiên của chúng.
+  consequence_quit:
+    en: Quitting ends their sessions.
+    vi: Thoát sẽ kết thúc các phiên của chúng.
+  consequence_remove_driver:
+    en: Removing the driver ends their sessions.
+    vi: Gỡ driver sẽ kết thúc các phiên của nó.
+  auto_refresh_seconds:
+    en: Seconds
+    vi: Số giây
+  auto_refresh_title:
+    en: Customize auto refresh
+    vi: Tuỳ chỉnh tự động làm mới
+  auto_refresh_hint:
+    en: Enter seconds from 1 to 86400. Frequent refresh increases server load.
+    vi: Nhập số giây từ 1 đến 86400. Làm mới thường xuyên làm tăng tải cho máy chủ.
+  auto_refresh_invalid:
+    en: Invalid refresh interval
+    vi: Chu kỳ làm mới không hợp lệ
+  apply:
+    en: Apply
+    vi: Áp dụng
+  interval_empty:
+    en: Enter an interval in seconds
+    vi: Hãy nhập chu kỳ theo giây
+  interval_not_integer:
+    en: Interval must be a whole number of seconds
+    vi: Chu kỳ phải là một số nguyên giây
+  interval_zero:
+    en: Interval must be greater than zero
+    vi: Chu kỳ phải lớn hơn không
+  interval_too_large:
+    en: Interval cannot exceed 86400 seconds
+    vi: Chu kỳ không được vượt quá 86400 giây
+  tx_log_empty:
+    en: No statement has run in this transaction yet.
+    vi: Chưa có câu lệnh nào chạy trong giao dịch này.
+  pending_transactions_title:
+    en: Pending transactions
+    vi: Giao dịch đang chờ
+  no_transaction_open:
+    en: No transaction is open.
+    vi: Không có giao dịch nào đang mở.

@@ -13,7 +13,7 @@ use crate::catalog::{
 };
 use crate::navigator::{self, KindOfObject, LoadedChild, ObjectGroup};
 use arrow_array::{
-    ArrayRef, BooleanArray, Date32Array, Decimal128Array, Int64Array, RecordBatch,
+    ArrayRef, BooleanArray, Date32Array, Decimal128Array, Float64Array, Int64Array, RecordBatch,
     StringArray, TimestampMicrosecondArray,
 };
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
@@ -532,8 +532,10 @@ pub fn table_properties(connection: &str, schema: &str, object: &str) -> Result<
 // ---- rows --------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Int,
+    /// A double (a data file's decimals).
+    Float,
     Text,
     Money,
     Date,
@@ -556,6 +558,7 @@ impl Kind {
     fn arrow(self) -> DataType {
         match self {
             Self::Int => DataType::Int64,
+            Self::Float => DataType::Float64,
             Self::Text => DataType::Utf8,
             Self::Money => DataType::Decimal128(12, 2),
             Self::Date => DataType::Date32,
@@ -566,8 +569,9 @@ impl Kind {
 }
 
 #[derive(Clone)]
-enum Cell {
+pub(crate) enum Cell {
     Int(i64),
+    Float(f64),
     Text(String),
     /// Hundredths.
     Money(i128),
@@ -578,12 +582,12 @@ enum Cell {
     Bool(bool),
 }
 
-fn text(value: &str) -> Cell {
+pub(crate) fn text(value: &str) -> Cell {
     Cell::Text(value.to_owned())
 }
 
 /// An Arrow batch of `rows` (cells in column order) under `columns` `(name, kind)`.
-fn batch(columns: &[(&str, Kind)], rows: &[Vec<Cell>]) -> Result<RecordBatch, String> {
+pub(crate) fn batch(columns: &[(&str, Kind)], rows: &[Vec<Cell>]) -> Result<RecordBatch, String> {
     let schema = Arc::new(Schema::new(
         columns.iter().map(|(name, kind)| Field::new(*name, kind.arrow(), true)).collect::<Vec<_>>(),
     ));
@@ -595,6 +599,10 @@ fn batch(columns: &[(&str, Kind)], rows: &[Vec<Cell>]) -> Result<RecordBatch, St
             match kind {
                 Kind::Int => Arc::new(Int64Array::from_iter(cells.map(|cell| match cell {
                     Cell::Int(value) => Some(*value),
+                    _ => None,
+                }))),
+                Kind::Float => Arc::new(Float64Array::from_iter(cells.map(|cell| match cell {
+                    Cell::Float(value) => Some(*value),
                     _ => None,
                 }))),
                 Kind::Text => Arc::new(StringArray::from_iter(cells.map(|cell| match cell {
@@ -628,32 +636,32 @@ fn batch(columns: &[(&str, Kind)], rows: &[Vec<Cell>]) -> Result<RecordBatch, St
 }
 
 /// A small deterministic generator: the same rows on every run.
-struct Lcg(u64);
+pub(crate) struct Lcg(pub(crate) u64);
 
 impl Lcg {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         self.0 >> 33
     }
 
-    fn below(&mut self, bound: u64) -> u64 {
+    pub(crate) fn below(&mut self, bound: u64) -> u64 {
         self.next() % bound
     }
 }
 
 /// 2026-01-01 as days since the epoch, and as seconds.
-const DAY_2026: i32 = 20_454;
-const SECONDS_PER_DAY: i64 = 86_400;
+pub(crate) const DAY_2026: i32 = 20_454;
+pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
 
-const FIRST_NAMES: [&str; 20] = [
+pub(crate) const FIRST_NAMES: [&str; 20] = [
     "Alice", "Ben", "Carla", "Dmitri", "Elena", "Farid", "Grace", "Hugo", "Isla", "Jonas", "Kira", "Leon", "Mia", "Noah",
     "Olivia", "Pablo", "Quinn", "Rosa", "Sven", "Tara",
 ];
-const LAST_NAMES: [&str; 20] = [
+pub(crate) const LAST_NAMES: [&str; 20] = [
     "Anders", "Brooks", "Chen", "Duarte", "Eriksen", "Fischer", "Garcia", "Hoang", "Ivanov", "Jensen", "Kowalski",
     "Laurent", "Moreau", "Novak", "Okafor", "Petrov", "Rossi", "Silva", "Tanaka", "Weber",
 ];
-const COUNTRIES: [&str; 10] = [
+pub(crate) const COUNTRIES: [&str; 10] = [
     "United States", "Germany", "France", "Japan", "Brazil", "Canada", "Australia", "United Kingdom", "Spain", "Netherlands",
 ];
 
@@ -731,21 +739,11 @@ pub fn table_page(schema: &str, object: &str, offset: u64, limit: i64) -> Result
 /// The query of the showcase's SQL tab.
 #[cfg(any(test, feature = "ui-scenarios"))]
 pub const TOP_CUSTOMERS_SQL: &str = "\
-SELECT c.name                           AS customer,
-       c.email,
-       c.country,
-       COUNT(DISTINCT o.id)             AS orders,
-       SUM(oi.quantity * oi.unit_price) AS revenue,
-       MAX(o.placed_at)::date           AS last_order,
-       c.status
-FROM customers c
-JOIN orders o       ON o.customer_id = c.id
-JOIN order_items oi ON oi.order_id   = o.id
-WHERE o.placed_at >= DATE '2026-01-01'
-  AND o.status <> 'cancelled'
-GROUP BY c.id, c.name, c.email, c.country, c.status
-ORDER BY revenue DESC
-LIMIT 40;";
+SELECT c.name AS customer, c.email, c.country, COUNT(DISTINCT o.id) AS orders,
+       SUM(oi.quantity * oi.unit_price) AS revenue, MAX(o.placed_at)::date AS last_order, c.status
+FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items oi ON oi.order_id = o.id
+WHERE o.placed_at >= DATE '2026-01-01' AND o.status <> 'cancelled'
+GROUP BY c.id ORDER BY revenue DESC LIMIT 40;";
 
 /// The result of [`TOP_CUSTOMERS_SQL`]: 40 customers, biggest revenue first.
 pub fn top_customers() -> Result<RecordBatch, String> {

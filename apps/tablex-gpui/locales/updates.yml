@@ -1,0 +1,107 @@
+_version: 2
+updates:
+  title:
+    en: Updates
+    vi: Cập nhật
+  installing_version:
+    en: "Installing tablex %{version}"
+    vi: "Đang cài tablex %{version}"
+  installing:
+    en: Installing tablex
+    vi: Đang cài tablex
+  checking:
+    en: Checking for updates…
+    vi: Đang kiểm tra cập nhật…
+  installed_restart:
+    en: "Installed %{version} — restart to finish"
+    vi: "Đã cài %{version} — khởi động lại để hoàn tất"
+  no_check:
+    en: No check has run yet.
+    vi: Chưa kiểm tra lần nào.
+  up_to_date:
+    en: "tablex is up to date (%{version})"
+    vi: "tablex đã là bản mới nhất (%{version})"
+  is_available:
+    en: "tablex %{version} is available"
+    vi: "Đã có tablex %{version}"
+  check_failed:
+    en: Couldn't check for updates
+    vi: Không kiểm tra được cập nhật
+  check_failed_why:
+    en: "Couldn't check for updates: %{error}"
+    vi: "Không kiểm tra được cập nhật: %{error}"
+  you_are_up_to_date:
+    en: "You're up to date (%{version})"
+    vi: "Bạn đang dùng bản mới nhất (%{version})"
+  changelog:
+    en: Changelog
+    vi: Nhật ký thay đổi
+  open_release:
+    en: Open Release
+    vi: Mở bản phát hành
+  check_now:
+    en: Check Now
+    vi: Kiểm tra ngay
+  no_notes:
+    en: No release notes.
+    vi: Không có ghi chú phát hành.
+  downloading:
+    en: "Downloading %{percent}%"
+    vi: "Đang tải %{percent}%"
+  verifying:
+    en: Verifying
+    vi: Đang xác minh
+  installing_stage:
+    en: Installing
+    vi: Đang cài
+  restart:
+    en: Restart
+    vi: Khởi động lại
+  skipped:
+    en: You chose to skip this version. Check Now offers it again.
+    vi: Bạn đã chọn bỏ qua phiên bản này. Kiểm tra ngay sẽ đề xuất lại.
+  retry:
+    en: Retry
+    vi: Thử lại
+  install_restart:
+    en: Install & Restart
+    vi: Cài đặt và khởi động lại
+  download:
+    en: Download
+    vi: Tải về
+  skip:
+    en: Skip This Version
+    vi: Bỏ qua phiên bản này
+  loading_releases:
+    en: Loading releases…
+    vi: Đang tải các bản phát hành…
+  releases_failed:
+    en: Couldn't load the releases
+    vi: Không tải được các bản phát hành
+  no_releases:
+    en: No releases found.
+    vi: Không tìm thấy bản phát hành nào.
+  later:
+    en: Later
+    vi: Để sau
+  is_installed:
+    en: "tablex %{version} is installed"
+    vi: "Đã cài tablex %{version}"
+  restart_to_finish:
+    en: Restart to finish updating.
+    vi: Khởi động lại để hoàn tất cập nhật.
+  tablex_can_t_update_itself_is_not:
+    en: "tablex can't update itself: %{p1} is not writable."
+    vi: "tablex không tự cập nhật được: %{p1} không ghi được."
+  move_tablex_to_applications_to_update:
+    en: "Move tablex to Applications to update it."
+    vi: "Hãy chuyển tablex vào thư mục Applications để cập nhật."
+  portable_copy_cannot_update:
+    en: "This portable copy of tablex can't update itself. Download the new version."
+    vi: "Bản tablex di động này không tự cập nhật được. Hãy tải phiên bản mới."
+  couldn_t_install:
+    en: "Couldn't install: %{reason}"
+    vi: "Không cài được: %{reason}"
+  github_answered:
+    en: "GitHub answered %{p1}"
+    vi: "GitHub phản hồi %{p1}"

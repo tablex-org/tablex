@@ -27,12 +27,12 @@ impl AppRoot {
         let view = self.shell_view(tab_id)?;
         let summary = match (&view.error, &view.value_text) {
             (Some(error), _) => failure_label(error.kind).to_string(),
-            (None, Some(_)) => "Shell result \u{00B7} text".to_string(),
-            (None, None) if view.documents == 1 => "Shell result \u{00B7} 1 document".to_string(),
+            (None, Some(_)) => t!("mongo_shell.shell_result_text").into_owned(),
+            (None, None) if view.documents == 1 => t!("mongo_shell.shell_result_1_document").into_owned(),
             (None, None) if view.documents > 0 => {
-                format!("Shell result \u{00B7} {} documents", view.documents)
+                t!("mongo_shell.shell_result_documents", p1 = view.documents).into_owned()
             }
-            (None, None) => "Shell finished \u{00B7} no result".to_string(),
+            (None, None) => t!("mongo_shell.shell_finished_no_result").into_owned(),
         };
         let database = view.database.clone();
         let more = view.more.is_some();
@@ -81,7 +81,7 @@ impl AppRoot {
                         .children(text_result.then(|| {
                             Button::new(("shell-copy-text", tab_id))
                                 .debug_selector(|| "shell-copy-text".into())
-                                .label("Copy")
+                                .label(t!("mongo_shell.copy"))
                                 .compact()
                                 .ghost()
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -91,7 +91,7 @@ impl AppRoot {
                         .children(more.then(|| {
                             Button::new(("shell-more", tab_id))
                                 .debug_selector(|| "shell-more".into())
-                                .label("More")
+                                .label(t!("mongo_shell.more"))
                                 .compact()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.shell_more(tab_id, cx)
@@ -100,7 +100,7 @@ impl AppRoot {
                         .children((output_lines > 0).then(|| {
                             Button::new(("shell-output-toggle", tab_id))
                                 .debug_selector(|| "shell-output-toggle".into())
-                                .label(format!("Output ({output_lines})"))
+                                .label(t!("mongo_shell.output", output_lines = output_lines).into_owned())
                                 .compact()
                                 .ghost()
                                 .selected(output_open)
@@ -131,14 +131,11 @@ impl AppRoot {
         let tools = &self.driver_ui.tools;
         let (text, fraction) = match tools.job_of(engine_driver_host::MONGO_SHELL_TOOL_ID) {
             Some(job) => (
-                format!(
-                    "Installing the MongoDB Shell plugin\u{2026} {}% \u{00B7} the script runs when it is in",
-                    (job.state.fraction() * 100.0).round() as u32
-                ),
+                t!("mongo_shell.installing_the_mongodb_shell_plugin", p1 = (job.state.fraction() * 100.0).round() as u32).into_owned(),
                 job.state.fraction(),
             ),
             None => (
-                "Installing the MongoDB driver first\u{2026} the plugin and the script follow".to_string(),
+                t!("mongo_shell.installing_the_mongodb_driver_first").into_owned(),
                 self.driver_ui
                     .queue
                     .job(engine_driver_host::MONGODB_DRIVER_ID)
@@ -278,15 +275,11 @@ impl AppRoot {
                         .bg(theme::chrome())
                         .text_size(px(11.0))
                         .text_color(theme::text_muted())
-                        .child(div().flex_1().child(format!(
-                            "Output \u{00B7} {count} line{}{}",
-                            if count == 1 { "" } else { "s" },
-                            if truncated { " \u{00B7} truncated" } else { "" }
-                        )))
+                        .child(div().flex_1().child(t!("mongo_shell.output_line", p1 = crate::i18n::inflect(count, "", "s"), p2 = if truncated { t!("mongo_shell.truncated").into_owned() } else { String::new() }, count = count).into_owned()))
                         .child(
                             Button::new(("shell-output-copy", tab_id))
                                 .debug_selector(|| "shell-output-copy".into())
-                                .label("Copy")
+                                .label(t!("mongo_shell.copy"))
                                 .compact()
                                 .ghost()
                                 .on_click(cx.listener(move |this, _, _, cx| {

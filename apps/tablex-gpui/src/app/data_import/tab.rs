@@ -55,28 +55,25 @@ pub(in crate::app) struct Gate {
 impl AppRoot {
     /// The kind of the connection and what it asks, or why nothing can be imported into it.
     pub(in crate::app) fn import_gate(&self, connection: &str) -> Result<Gate, String> {
-        self.write_gate(connection, "Importing")
+        self.write_gate(connection, tstatic!("data_import.importing_2"))
     }
 
     /// What the connection allows when rows are written to its tables by a load (`activity`: "Importing", "Transferring").
     pub(in crate::app) fn write_gate(&self, connection: &str, activity: &str) -> Result<Gate, String> {
-        let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).ok_or("This connection no longer exists.")?;
+        let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).ok_or(t!("data_import.this_connection_no_longer_exists"))?;
         if crate::sql_ddl::dialect_for(saved.kind).is_none() {
-            return Err("Data can be written to the tables of SQL connections.".to_owned());
+            return Err(t!("data_import.data_can_be_written_to_the_tables_of").into_owned());
         }
-        if let Some(message) = self.read_only_connection_message(connection, &format!("{activity} data is")) {
+        if let Some(message) = self.read_only_connection_message(connection, &t!("data_import.data_is", activity = activity).into_owned()) {
             return Err(message);
         }
         if saved.kind.is_file_database() && super::super::structure_edit::apply::sqlite_is_in_memory(&saved.uri) {
-            return Err(format!(
-                "{activity} is off for an in-memory {} database: the load would run on a second connection that sees a different, empty database.",
-                crate::connection_dialog::kind_label(saved.kind)
-            ));
+            return Err(t!("data_import.is_off_for_an_in_memory_database_the", p1 = crate::connection_dialog::kind_label(saved.kind), activity = activity).into_owned());
         }
         if self.scenario_ui.service.is_none() {
             match self.driver_capabilities(connection, saved.kind.driver_id()) {
                 Some(capabilities) => insert_supported(capabilities).map_err(str::to_owned)?,
-                None => return Err("The connection is not open.".to_owned()),
+                None => return Err(t!("data_import.the_connection_is_not_open").into_owned()),
             }
         }
         let effective = self.effective_for(connection);
@@ -97,7 +94,7 @@ impl AppRoot {
         let Some(dialect) = crate::sql_ddl::dialect_for(gate.kind) else { return };
         let new_table = origin.object.is_empty();
         let namespace = if origin.schema.is_empty() { origin.database.clone() } else { origin.schema.clone() };
-        let title = if new_table { format!("Import into {namespace}") } else { format!("Import into {}", origin.object) };
+        let title = if new_table { t!("data_import.import_into_2", namespace = namespace).into_owned() } else { t!("data_import.import_into", p1 = origin.object).into_owned() };
         let schema = Some(origin.schema.as_str()).filter(|schema| !schema.is_empty());
         let tab_id = self.workspace.open_import_tab(&origin.connection, &origin.database, schema, &title);
         let taken = self.loaded_object_names(&origin);
@@ -203,9 +200,9 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let (root, request) = (root.clone(), request.clone());
             dialog
-                .title("Import this data?")
-                .child(div().debug_selector(|| "import-confirm".into()).child(format!("{summary} will be added on {subject}.")))
-                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Import"))
+                .title(t!("data_import.import_this_data"))
+                .child(div().debug_selector(|| "import-confirm".into()).child(t!("data_import.will_be_added_on", summary = summary, subject = subject).into_owned()))
+                .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text(t!("data_import.import")))
                 .confirm()
                 .on_ok(move |_, _, cx| {
                     if let Some(request) = request.borrow_mut().take() {
@@ -233,13 +230,13 @@ impl AppRoot {
         match self.import_gate(&origin.connection) {
             Err(message) => return self.import_refused(tab_id, message, cx),
             Ok(gate) if gate.confirm && !confirmed => {
-                let message = format!("{} now asks for a confirmation before it changes anything. Start the import again to confirm it.", gate.subject);
+                let message = t!("data_import.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned();
                 return self.import_refused(tab_id, message, cx);
             }
             Ok(_) => {}
         }
         let Some(saved) = self.saved_connections.iter().find(|saved| saved.matches_id(&origin.connection)).cloned() else {
-            return self.import_refused(tab_id, "This connection no longer exists.".to_owned(), cx);
+            return self.import_refused(tab_id, t!("data_import.this_connection_no_longer_exists").into_owned(), cx);
         };
         let spec = match self.secondary_session_spec(&saved, &origin.connection) {
             Ok(spec) => spec,
@@ -271,7 +268,7 @@ impl AppRoot {
                 };
                 let mut writer = match DriverWriter::open(spec, table, kind, worker_control.clone()) {
                     Ok(writer) => writer,
-                    Err(message) => return failed(format!("Could not open a session for the import: {message}")),
+                    Err(message) => return failed(t!("data_import.could_not_open_a_session_for_the", message = message).into_owned()),
                 };
                 let mut reader = match SourceReader::open(&path, &source, &json_columns, worker_progress.bytes.clone()) {
                     Ok(reader) => reader,
@@ -280,11 +277,7 @@ impl AppRoot {
                 // The file is read again from the start: it must be the one the mapping was made for (it may have been
                 // edited since the preview, or another file chosen after the table was created).
                 if !matches!(source.layout, crate::import::source::Layout::Json) && reader.columns() != expected_columns {
-                    return failed(format!(
-                        "The file has changed since it was previewed: its columns are now {} and the mapping was made for {}. Go back, and map it again.",
-                        list_of(reader.columns()),
-                        list_of(&expected_columns)
-                    ));
+                    return failed(t!("data_import.the_file_has_changed_since_it_was", p1 = list_of(reader.columns()), p2 = list_of(&expected_columns)).into_owned());
                 }
                 let cancelled = || worker_control.is_cancelled();
                 let notify = || {
@@ -292,7 +285,7 @@ impl AppRoot {
                 };
                 let load = Load { columns: &plans, extras: &extras, hints: &hints, settings, progress: &worker_progress, cancelled: &cancelled, notify: &notify };
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(&load, &mut reader, &mut writer)))
-                    .unwrap_or_else(|_| failed("The import stopped unexpectedly. Rows may have been added: check the table before trying again.".to_owned()))
+                    .unwrap_or_else(|_| failed(t!("data_import.the_import_stopped_unexpectedly_rows").into_owned()))
             })
             .await
         });
@@ -322,13 +315,13 @@ impl AppRoot {
             Outcome::Completed if report.errors_total > 0 => self.report_warning(
                 Area::Mutation,
                 Some(&origin.connection),
-                format!("Import into {table}: {} rows were added and {} skipped.", report.inserted, report.errors_total),
+                t!("data_import.import_into_rows_were_added_and", p1 = report.inserted, p2 = report.errors_total, table = table).into_owned(),
             ),
             // What was committed before the cancel stays: said, also when the tab is gone by now.
             Outcome::Cancelled if report.inserted > 0 => self.report_warning(
                 Area::Mutation,
                 Some(&origin.connection),
-                format!("Import into {table} was cancelled: {} rows were already added and stay in the table.", report.inserted),
+                t!("data_import.import_into_was_cancelled_rows_were", p1 = report.inserted, table = table).into_owned(),
             ),
             Outcome::Completed | Outcome::Cancelled => {}
         }

@@ -57,10 +57,10 @@ impl FormatChoice {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Csv => "CSV (comma)",
-            Self::Tsv => "TSV (tab)",
-            Self::Custom => "Delimited (custom character)",
-            Self::Json => "JSON (array or one object per line)",
+            Self::Csv => tstatic!("data_import.csv_comma"),
+            Self::Tsv => tstatic!("data_import.tsv_tab"),
+            Self::Custom => tstatic!("data_import.delimited_custom_character"),
+            Self::Json => tstatic!("data_import.json_array_or_one_object_per_line"),
         }
     }
 
@@ -221,12 +221,12 @@ impl ImportView {
             format: FormatChoice::Csv,
             format_select,
             encoding_select,
-            delimiter: input("Delimiter", ";", window, cx),
-            quote: input("Quote", "\"", window, cx),
-            escape: input("= quote", "", window, cx),
+            delimiter: input(tstatic!("data_import.delimiter"), ";", window, cx),
+            quote: input(tstatic!("data_import.quote"), "\"", window, cx),
+            escape: input(tstatic!("data_import.quote_2"), "", window, cx),
             header: true,
             skip_lines: input("0", "0", window, cx),
-            null_text: input("e.g. NULL or \\N", "", window, cx),
+            null_text: input(tstatic!("data_import.e_g_null_or_n"), "", window, cx),
             empty_null: false,
             trim: false,
             decimal_select,
@@ -238,7 +238,7 @@ impl ImportView {
             map_items: Vec::new(),
             engine: None,
             describe_pending: false,
-            new_name: input("Table name", "", window, cx),
+            new_name: input(tstatic!("data_import.table_name"), "", window, cx),
             new_columns: Vec::new(),
             new_inputs: Vec::new(),
             mapped_for: None,
@@ -328,7 +328,7 @@ impl ImportView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import file".into()),
+            prompt: Some(t!("data_import.import_file").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let path = match prompt.await {
@@ -336,7 +336,7 @@ impl ImportView {
                 Ok(Ok(None)) => None,
                 _ => {
                     let _ = this.update(cx, |this, cx| {
-                        this.message = Some("Could not open the file picker.".to_owned());
+                        this.message = Some(t!("data_import.could_not_open_the_file_picker").into_owned());
                         cx.notify();
                     });
                     None
@@ -375,7 +375,7 @@ impl ImportView {
             match (chars.next(), chars.next()) {
                 (None, _) => Ok(None),
                 (Some(only), None) if only.is_ascii() => Ok(Some(only as u8)),
-                _ => Err(format!("The {name} must be a single ASCII character")),
+                _ => Err(t!("data_import.the_must_be_a_single_ascii_character", name = name).into_owned()),
             }
         };
         let encoding = ENCODINGS[self.encoding_select.read(cx).selected_index(cx).map_or(0, |index| index.row).min(ENCODINGS.len() - 1)];
@@ -385,7 +385,7 @@ impl ImportView {
                 let delimiter = match choice {
                     FormatChoice::Csv => b',',
                     FormatChoice::Tsv => b'\t',
-                    _ => character(&self.delimiter, "delimiter")?.ok_or("Enter the delimiter")?,
+                    _ => character(&self.delimiter, "delimiter")?.ok_or(t!("data_import.enter_the_delimiter"))?,
                 };
                 let format = DelimitedFormat { delimiter, quote: character(&self.quote, "quote")?, escape: character(&self.escape, "escape")? };
                 let mut options = SourceOptions::delimited(format.checked().map_err(|error| error.to_string())?);
@@ -394,7 +394,7 @@ impl ImportView {
                 let skip = text(&self.skip_lines);
                 options.skip_lines = match skip.trim() {
                     "" => 0,
-                    digits => digits.parse().map_err(|_| "Lines to skip must be a number".to_owned())?,
+                    digits => digits.parse().map_err(|_| t!("data_import.lines_to_skip_must_be_a_number").into_owned())?,
                 };
                 options
             }
@@ -444,7 +444,7 @@ impl ImportView {
                 }
                 this.sample = match result {
                     Ok(sample) if sample.columns.len() > MAX_COLUMNS => {
-                        SampleState::Failed(format!("The file has {} columns; at most {MAX_COLUMNS} can be mapped.", sample.columns.len()))
+                        SampleState::Failed(t!("data_import.the_file_has_columns_at_most_can_be", p1 = sample.columns.len(), MAX_COLUMNS = MAX_COLUMNS).into_owned())
                     }
                     Ok(sample) => SampleState::Ready(Arc::new(sample)),
                     Err(error) => SampleState::Failed(error.to_string()),
@@ -514,14 +514,14 @@ impl ImportView {
                     // Described before (the table was just created): keep those columns and the mapping, so a later
                     // describe has something to restore; the engine stays unknown, so "One transaction" stays off.
                     (Err(message), TargetsState::Ready(columns)) => {
-                        this.message = Some(format!("Could not read the table again: {message}"));
+                        this.message = Some(t!("data_import.could_not_read_the_table_again", message = message).into_owned());
                         TargetsState::Ready(columns)
                     }
                     (Err(message), _) => TargetsState::Failed(message),
                 };
                 if previous.iter().any(Option::is_some) {
                     this.assignments = mapping::remap_assignments(&previous, this.targets());
-                    this.map_items = std::iter::once("(skip)".into()).chain(this.targets().iter().map(|target| target.name.clone().into())).collect();
+                    this.map_items = std::iter::once(t!("data_import.skip").into()).chain(this.targets().iter().map(|target| target.name.clone().into())).collect();
                     this.map_selects = vec![None; this.assignments.len()];
                     this.mapping_subscriptions.clear();
                 }
@@ -608,7 +608,7 @@ impl ImportView {
     /// (`ensure_map_select`): a file with a thousand columns has widgets for the screenful.
     fn build_map_rows(&mut self, sample: &Sample, _window: &mut Window, _cx: &mut Context<Self>) {
         self.assignments = mapping::auto_map(&sample.columns, self.targets());
-        self.map_items = std::iter::once("(skip)".into()).chain(self.targets().iter().map(|target| target.name.clone().into())).collect();
+        self.map_items = std::iter::once(t!("data_import.skip").into()).chain(self.targets().iter().map(|target| target.name.clone().into())).collect();
         self.mapping_subscriptions.clear();
         self.map_selects = vec![None; self.assignments.len()];
         self.notes.clear();
@@ -749,7 +749,7 @@ impl ImportView {
             assignments[*source] = Some(position);
         }
         let targets: Vec<TargetColumn> = included.into_iter().map(|(_, target)| target).collect();
-        self.map_items = std::iter::once("(skip)".into()).chain(targets.iter().map(|target| target.name.clone().into())).collect();
+        self.map_items = std::iter::once(t!("data_import.skip").into()).chain(targets.iter().map(|target| target.name.clone().into())).collect();
         self.map_selects = vec![None; assignments.len()];
         self.mapping_subscriptions.clear();
         self.assignments = assignments;
@@ -767,9 +767,9 @@ impl ImportView {
     // ---- the load -----------------------------------------------------------------------------------------
 
     fn load_settings(&self, cx: &gpui::App) -> Result<LoadSettings, String> {
-        let batch_size: usize = self.batch_size.read(cx).value().trim().parse().map_err(|_| "The batch size must be a number".to_owned())?;
+        let batch_size: usize = self.batch_size.read(cx).value().trim().parse().map_err(|_| t!("data_import.the_batch_size_must_be_a_number").into_owned())?;
         if !(1..=LoadSettings::MAX_BATCH).contains(&batch_size) {
-            return Err(format!("The batch size must be between 1 and {}", LoadSettings::MAX_BATCH));
+            return Err(t!("data_import.the_batch_size_must_be_between_1_and", p1 = LoadSettings::MAX_BATCH).into_owned());
         }
         let row = |select: &SelectEntity| select.read(cx).selected_index(cx).map_or(0, |index| index.row);
         // Without transactions (ClickHouse) every batch is its own step whatever is chosen.
@@ -794,9 +794,9 @@ impl ImportView {
             return None;
         }
         Some(match (self.kind, self.engine.as_deref()) {
-            (ConnectionKind::Clickhouse, _) => "This database has no transactions: every batch is loaded on its own and stays when the import stops.".to_owned(),
-            (_, Some(engine)) => format!("This table uses the {engine} engine, which has no transactions: every batch is loaded on its own and stays when the import stops."),
-            _ => "The storage engine of this table is not known to have transactions: every batch is loaded on its own and stays when the import stops.".to_owned(),
+            (ConnectionKind::Clickhouse, _) => t!("data_import.this_database_has_no_transactions").into_owned(),
+            (_, Some(engine)) => t!("data_import.this_table_uses_the_engine_which_has", engine = engine).into_owned(),
+            _ => t!("data_import.the_storage_engine_of_this_table_is").into_owned(),
         })
     }
 
@@ -841,14 +841,14 @@ impl ImportView {
         let extras = if matches!(source.layout, Layout::Json) { mapping::extras_for(&self.assignments, self.targets()) } else { Vec::new() };
         let expected_columns = self.mapped_for.as_ref().map(|(columns, _)| columns.clone()).unwrap_or_default();
         if plans.is_empty() {
-            self.message = Some("Map at least one column of the file to a column of the table.".to_owned());
+            self.message = Some(t!("data_import.map_at_least_one_column_of_the_file").into_owned());
             return cx.notify();
         }
         self.message = None;
         self.report = None;
         let size = human_bytes(sample.file_size);
         let table = if self.new_table { self.new_name.read(cx).value().to_string() } else { self.origin.object.clone() };
-        let summary = format!("The rows of {} ({size}) into {table}", path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()));
+        let summary = t!("data_import.the_rows_of_into", p1 = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()), size = size, table = table).into_owned();
         let request = LoadRequest {
             tab_id: self.tab_id,
             origin: self.origin.clone(),

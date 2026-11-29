@@ -496,6 +496,36 @@ impl AppRoot {
         })
     }
 
+    /// Whether the fields of `row` are still to be read from the driver: the next frame starts
+    /// (or has started) that read, so the Value panel waits for it instead of drawing the grid's
+    /// text. `false` when they are cached, cannot be read (no session), lie beyond what a
+    /// selection reads ([`crate::mongo_result::RowFieldsCache::CAPACITY`] rows from its first) or
+    /// the read of the selection failed for good (nothing will land: the panel shows what it can).
+    pub(in crate::app) fn mongo_row_loading(&self, tab_id: u64, row: usize) -> bool {
+        let Ok(MongoRowInspection::Driver { page_id, source_row, .. }) = self.mongo_row_inspection(tab_id, row) else {
+            return false;
+        };
+        let Some(range) = self.view(tab_id).grid_ui.selection.borrow().range.map(|range| range.normalized()) else {
+            return false;
+        };
+        let first = range.start.row;
+        let Some(last) = self.grid(tab_id).row_count().checked_sub(1).map(|last_row| {
+            range
+                .end
+                .row
+                .min(last_row)
+                .min(first.saturating_add(crate::mongo_result::RowFieldsCache::CAPACITY - 1))
+        }) else {
+            return false;
+        };
+        row >= first
+            && row - first < crate::mongo_result::RowFieldsCache::CAPACITY
+            && self.workspace.runtime(tab_id).is_some_and(|runtime| {
+                runtime.mongo.row_fields.get(page_id, source_row).is_none()
+                    && !runtime.mongo.row_fields.has_failed(page_id, first, last)
+            })
+    }
+
     /// The fields of `row` for event handlers and detail builders that need
     /// them right now (start an inline edit, stage a delete, build the cell
     /// detail). They come from the per-selection [`crate::mongo_result::RowFieldsCache`], which
@@ -643,7 +673,7 @@ impl AppRoot {
                     }
                     // The panel was built at the click, before this read: it
                     // showed the grid's text (`<object>` for a document).
-                    this.refresh_cell_detail_after_row_read(tab_id);
+                    this.refresh_cell_detail_after_row_read(tab_id, first..=last);
                 }
                 if current && stale {
                     this.refresh_stale_mongo_page(tab_id, page_id, cx);

@@ -822,11 +822,11 @@ impl AppRoot {
         } else {
             Err(DriverQueryError::Unsupported(match kind {
                 RunKind::Explain(explain) if explain.mode == engine_plan::ExplainMode::Analyze => {
-                    "read-only execution (needed by Explain Analyze)"
+                    tstatic!("app_dialogs.read_only_execution_needed_by_explain")
                 }
-                RunKind::Sql | RunKind::Explain(_) => "SQL queries",
-                RunKind::RedisCommand => "Redis commands",
-                RunKind::RedisKey => "Redis key values",
+                RunKind::Sql | RunKind::Explain(_) => tstatic!("app_dialogs.sql_queries"),
+                RunKind::RedisCommand => tstatic!("app_dialogs.redis_commands"),
+                RunKind::RedisKey => tstatic!("app_dialogs.redis_key_values"),
             }))
         }
     }
@@ -959,35 +959,53 @@ impl AppRoot {
         let preview = (request.kind == RunKind::Sql)
             .then(|| self.affected_preview_for(request.tab_id, &request.sql, super::affected_preview::Chain::Continued, window, cx))
             .flatten();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
+        // The driver's reason often ends with the command itself ("... requires confirmation: DEL key"); the command is
+        // shown once, below, as code.
+        let reason = confirmation_reason(reason, &request.sql);
+        window.open_alert_dialog(cx, move |dialog, _, cx| {
             let root = root.clone();
             let request = request.clone();
+            let mono = gpui_component::theme::Theme::global(cx).mono_font_family.clone();
             dialog
                 .width(px(520.0))
                 .title(if request.kind == RunKind::RedisCommand {
-                    "Run this command?"
+                    t!("app_dialogs.run_this_command")
                 } else {
-                    "Run this statement?"
+                    t!("app_dialogs.run_this_statement")
                 })
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
-                        .child(div().debug_selector(|| "sql-confirm-reason".into()).child(reason.clone()))
+                        // The dialog's own typography: the body is smaller than the title and the command is code.
+                        .child(
+                            div()
+                                .debug_selector(|| "sql-confirm-reason".into())
+                                .text_size(px(13.0))
+                                .text_color(theme::text_muted())
+                                .child(reason.clone()),
+                        )
                         .child(
                             div()
                                 .debug_selector(|| "sql-confirm-statement".into())
                                 .max_h(px(160.0))
                                 .overflow_hidden()
+                                .px(px(8.0))
+                                .py(px(6.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(theme::border())
+                                .bg(theme::surface())
+                                .font_family(mono.clone())
                                 .text_size(px(12.0))
-                                .text_color(theme::text_muted())
+                                .text_color(theme::text())
                                 .child(request.sql.clone()),
                         )
                         .children(preview.clone()),
                 )
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Run anyway"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("app_dialogs.run_anyway")),
                 )
                 .confirm()
                 .footer(
@@ -995,13 +1013,13 @@ impl AppRoot {
                         .child(
                             div().debug_selector(|| "sql-confirm-cancel".into()).child(
                                 gpui_component::dialog::DialogClose::new()
-                                    .trigger(|button| button.label("Cancel")),
+                                    .trigger(|button| button.label(t!("app_dialogs.cancel"))),
                             ),
                         )
                         .child(
                             div().debug_selector(|| "sql-confirm-run".into()).child(
                                 gpui_component::dialog::DialogAction::new().child(
-                                    Button::new("sql-confirm-run").label("Run anyway").danger(),
+                                    Button::new("sql-confirm-run").label(t!("app_dialogs.run_anyway")).danger(),
                                 ),
                             ),
                         ),
@@ -1123,10 +1141,7 @@ impl AppRoot {
         self.query_tasks.tasks.remove(&tab_id);
         self.query_tasks.registry.clear(tab_id, run);
         self.tx_run_cancelled(tab_id, cx);
-        let message = format!(
-            "Query timed out after {} s (change the limit in Settings \u{203A} Query & Connections)",
-            timeout.as_secs()
-        );
+        let message = t!("app_dialogs.query_timed_out_after_s_change_the", p1 = timeout.as_secs()).into_owned();
         // A script's statement fails; the script goes on or stops by its setting.
         if self.is_script_run(tab_id, run) {
             if let Some(operation) = operation {
@@ -1233,5 +1248,23 @@ impl AppRoot {
         }
         self.query_tasks.started_at.remove(&tab_id);
         cx.notify();
+    }
+}
+
+/// The driver's reason for asking, without the command it ends with ("Redis command requires confirmation: DEL key"):
+/// the dialog shows the command once, as code, below it.
+pub(super) fn confirmation_reason(reason: String, statement: &str) -> String {
+    let statement = statement.trim();
+    match reason.trim_end().strip_suffix(statement) {
+        Some(head) if !statement.is_empty() && !head.trim().is_empty() => {
+            let head = head.trim_end().trim_end_matches(':').trim_end();
+            // The Redis driver's own wording, in the app's language.
+            if head == "Redis command requires confirmation" {
+                t!("redis.requires_confirmation").into_owned()
+            } else {
+                head.to_owned()
+            }
+        }
+        _ => reason,
     }
 }

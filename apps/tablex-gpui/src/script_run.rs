@@ -65,9 +65,9 @@ impl StatementReport {
     pub fn rows_text(&self) -> String {
         match (&self.status, self.rows, self.affected) {
             (StatementStatus::Error(message), ..) => one_line(message, 80),
-            (_, Some(rows), _) if self.rows_not_kept => format!("{rows} (rows not kept)"),
+            (_, Some(rows), _) if self.rows_not_kept => t!("script_run.rows_not_kept", rows = rows).into_owned(),
             (_, Some(rows), _) => rows.to_string(),
-            (_, None, Some(affected)) => format!("{affected} affected"),
+            (_, None, Some(affected)) => t!("script_run.affected", affected = affected).into_owned(),
             _ => String::new(),
         }
     }
@@ -83,12 +83,12 @@ fn summarize(reports: &[StatementReport]) -> String {
         .count();
     let skipped = reports.iter().filter(|report| report.status == StatementStatus::Skipped).count();
     let total: Duration = reports.iter().filter_map(|report| report.duration).sum();
-    let mut summary = format!("{} statements", reports.len());
+    let mut summary = t!("script_run.statements", p1 = reports.len()).into_owned();
     if failed > 0 {
-        summary.push_str(&format!(" \u{00B7} {failed} failed"));
+        summary.push_str(&t!("script_run.failed", failed = failed).into_owned());
     }
     if skipped > 0 {
-        summary.push_str(&format!(" \u{00B7} {skipped} skipped"));
+        summary.push_str(&t!("script_run.skipped", skipped = skipped).into_owned());
     }
     summary.push_str(&format!(" \u{00B7} {}", format_duration(total)));
     summary
@@ -100,7 +100,7 @@ pub fn format_duration(duration: Duration) -> String {
     match millis {
         0..=999 => format!("{millis} ms"),
         1000..=59_999 => format!("{:.2} s", duration.as_secs_f64()),
-        _ => format!("{} min {} s", millis / 60_000, (millis % 60_000) / 1000),
+        _ => t!("script_run.min_s", p1 = millis / 60_000, p2 = (millis % 60_000) / 1000).into_owned(),
     }
 }
 
@@ -392,7 +392,7 @@ impl ScriptRun {
             .iter()
             .enumerate()
             .map(|(index, result)| TabLabel {
-                title: format!("Result {}", index + 1).into(),
+                title: t!("script_run.result", p1 = index + 1).into_owned().into(),
                 tooltip: self.reports[result.statement].one_line(TOOLTIP_LINE).into(),
             })
             .collect();

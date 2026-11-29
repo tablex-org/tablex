@@ -619,10 +619,9 @@ fn group_by_driver_renders_a_section_per_type_with_the_user_groups_inside(cx: &m
 #[gpui::test]
 fn the_palette_lists_go_to_object_with_its_shortcut_like_the_other_actions(cx: &mut TestAppContext) {
     let _ = cx;
-    let detail = command_palette::StaticAction::GoToObject.detail(&Default::default()).to_string();
+    let action = command_palette::StaticAction::GoToObject;
     let label = shortcuts::label(&Default::default(), "navigation.go_to_object").expect("a chord");
-    assert!(detail.ends_with(&label), "{detail}");
-    // Short enough for the row to show the whole hint next to the longest hinted action.
-    let longest = command_palette::StaticAction::NextTabGroup.detail(&Default::default()).to_string();
-    assert!(detail.chars().count() <= longest.chars().count(), "{detail} / {longest}");
+    // The chord is the row's own right-hand slot, not the end of the description.
+    assert_eq!(action.hint(&Default::default()).as_deref(), Some(label.as_str()));
+    assert!(!action.detail().ends_with(&label), "{}", action.detail());
 }

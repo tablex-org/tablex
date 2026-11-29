@@ -53,7 +53,7 @@ impl Render for ExplainDialog {
                 .debug_selector(|| "agg-explain-loading".into())
                 .p(px(16.0))
                 .text_color(theme::text_muted())
-                .child("Running explain…")
+                .child(t!("aggregate.running_explain"))
                 .into_any_element(),
             ExplainStatus::Failed(message) => div()
                 .debug_selector(|| "agg-explain-error".into())
@@ -107,7 +107,7 @@ impl AppRoot {
             return;
         }
         if let Some(write) = draft.final_write() {
-            if let Some(message) = self.read_only_message(tab_id, "A pipeline that writes ($out / $merge) is") {
+            if let Some(message) = self.read_only_message(tab_id, tstatic!("aggregate.writes_are")) {
                 self.aggregate_ui.tab_mut(tab_id).notice = Some(message);
                 cx.notify();
                 return;
@@ -140,7 +140,7 @@ impl AppRoot {
         };
         if draft.final_write().is_some() {
             self.aggregate_ui.tab_mut(tab_id).notice =
-                Some("This pipeline writes data: use Run to run it again.".into());
+                Some(t!("aggregate.writes_again").into_owned());
             cx.notify();
             return;
         }
@@ -170,7 +170,7 @@ impl AppRoot {
             return;
         }
         if !self.driver_runtime.sessions.contains_key(&connection) {
-            self.fail_mongo_script(tab_id, "MongoDB connection is not connected", cx);
+            self.fail_mongo_script(tab_id, tstatic!("aggregate.not_connected"), cx);
             return;
         }
         self.run_active_mongo_request(
@@ -223,17 +223,12 @@ impl AppRoot {
             .unwrap_or_default();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
-            let text = format!(
-                "This pipeline ends with {} and writes its output to \"{}\" in \"{}\". \
-                 Existing documents in the target can be replaced or removed. \
-                 Previews and Explain never run this stage.",
-                write.operator, write.target, database
-            );
+            let text = t!("aggregate.write_text", operator = write.operator, target = write.target, database = database).into_owned();
             dialog
-                .title("Run pipeline that writes data?")
+                .title(t!("aggregate.write_title"))
                 .child(div().debug_selector(|| "agg-write-warning".into()).child(text))
                 .button_props(
-                    gpui_component::dialog::DialogButtonProps::default().ok_text("Run and write"),
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("aggregate.run_and_write")),
                 )
                 .confirm()
                 .footer(
@@ -241,13 +236,13 @@ impl AppRoot {
                         .child(
                             div().debug_selector(|| "agg-write-cancel".into()).child(
                                 gpui_component::dialog::DialogClose::new()
-                                    .trigger(|button| button.label("Cancel")),
+                                    .trigger(|button| button.label(t!("aggregate.cancel"))),
                             ),
                         )
                         .child(
                             div().debug_selector(|| "agg-write-confirm".into()).child(
                                 gpui_component::dialog::DialogAction::new().child(
-                                    Button::new("agg-write-run").label("Run and write").danger(),
+                                    Button::new("agg-write-run").label(t!("aggregate.run_and_write")).danger(),
                                 ),
                             ),
                         ),
@@ -315,14 +310,14 @@ impl AppRoot {
         window.open_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
             dialog
-                .title("Explain Plan")
+                .title(t!("aggregate.explain_title"))
                 .w(px(780.0))
                 .child(dialog_view.clone())
                 .footer(
                     gpui_component::dialog::DialogFooter::new().child(
                         div().debug_selector(|| "agg-explain-close".into()).child(
                             gpui_component::dialog::DialogClose::new()
-                                .trigger(|button| button.label("Close")),
+                                .trigger(|button| button.label(t!("aggregate.close"))),
                         ),
                     ),
                 )
@@ -399,22 +394,19 @@ impl AppRoot {
             return;
         };
         if self.aggregate_ui.tab_mut(tab_id).exporting {
-            self.aggregate_ui.tab_mut(tab_id).notice = Some("An export is already running.".into());
+            self.aggregate_ui.tab_mut(tab_id).notice = Some(t!("aggregate.export_running").into_owned());
             cx.notify();
             return;
         }
         let refusal = aggregate_run_blocker(&draft).or_else(|| {
             draft.final_write().map(|write| {
-                format!(
-                    "Export Data cannot run a pipeline that writes ({} to {}).",
-                    write.operator, write.target
-                )
+                t!("aggregate.export_refused", operator = write.operator, target = write.target).into_owned()
             })
         });
         if let Some(message) = refusal {
             self.aggregate_ui.tab_mut(tab_id).notice = Some(message.clone());
             window.open_alert_dialog(cx, move |dialog, _, _| {
-                dialog.title("Export failed").child(message.clone())
+                dialog.title(t!("aggregate.export_failed")).child(message.clone())
             });
             cx.notify();
             return;
@@ -438,7 +430,7 @@ impl AppRoot {
             Err(error) => {
                 let message = error.to_string();
                 window.open_alert_dialog(cx, move |dialog, _, _| {
-                    dialog.title("Export failed").child(message.clone())
+                    dialog.title(t!("aggregate.export_failed")).child(message.clone())
                 });
                 return;
             }
@@ -466,9 +458,9 @@ impl AppRoot {
             .get(&connection)
             .is_some_and(|capabilities| capabilities.has(Capability::ExportMongoAggregate))
         {
-            let message = "This MongoDB driver version cannot export aggregation results.".to_string();
+            let message = t!("aggregate.export_old_driver").into_owned();
             window.open_alert_dialog(cx, move |dialog, _, _| {
-                dialog.title("Export failed").child(message.clone())
+                dialog.title(t!("aggregate.export_failed")).child(message.clone())
             });
             return;
         }
@@ -477,7 +469,7 @@ impl AppRoot {
             Err(error) => {
                 let message = error.to_string();
                 window.open_alert_dialog(cx, move |dialog, _, _| {
-                    dialog.title("Export failed").child(message.clone())
+                    dialog.title(t!("aggregate.export_failed")).child(message.clone())
                 });
                 return;
             }
@@ -505,7 +497,7 @@ impl AppRoot {
             let ui = self.aggregate_ui.tab_mut(tab_id);
             ui.exporting = true;
             ui.export_operation = Some(operation);
-            ui.notice = Some("Exporting…".into());
+            ui.notice = Some(t!("aggregate.exporting").into_owned());
         }
         let task = cx.background_executor().spawn(async move {
             smol::unblock(move || runner.export(&request).map_err(|error| error.to_string())).await
@@ -575,9 +567,9 @@ impl AppRoot {
         let notice = match draft.mongosh_code(&collection) {
             Ok(code) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
-                "Copied mongosh code to the clipboard".to_string()
+                t!("aggregate.code_copied").into_owned()
             }
-            Err(error) => format!("Cannot export code: {error}"),
+            Err(error) => t!("aggregate.code_failed", error = error).into_owned(),
         };
         self.aggregate_ui.tab_mut(tab_id).notice = Some(notice);
         cx.notify();
@@ -597,7 +589,7 @@ fn finish_explain(
                 serde_json::to_string_pretty(&bson::Bson::Document(document).into_relaxed_extjson())
                     .unwrap_or_default(),
             ),
-            None => (ExplainStatus::Failed("The server returned no plan.".into()), String::new()),
+            None => (ExplainStatus::Failed(t!("aggregate.no_plan").into_owned()), String::new()),
         },
         Err(message) => (ExplainStatus::Failed(crate::sessions::redact_secrets(&message)), String::new()),
     };
@@ -617,14 +609,14 @@ fn export_result_dialog(
 ) {
     match result {
         Ok((rows, _bytes)) => window.open_alert_dialog(cx, move |dialog, _, _| {
-            dialog.title("Export complete").child(
+            dialog.title(t!("aggregate.export_complete")).child(
                 div()
                     .debug_selector(|| "agg-export-done".into())
-                    .child(format!("Exported {rows} rows to {}", destination.display())),
+                    .child(t!("aggregate.exported", rows = rows, path = destination.display()).into_owned()),
             )
         }),
         Err(message) => window.open_alert_dialog(cx, move |dialog, _, _| {
-            dialog.title("Export failed").child(
+            dialog.title(t!("aggregate.export_failed")).child(
                 div()
                     .debug_selector(|| "agg-export-error".into())
                     .child(message.clone()),
@@ -633,7 +625,7 @@ fn export_result_dialog(
     }
 }
 
-/// `~/Downloads/TableX/<collection>-<name>-<id>.<ext>` (the folder the other
+/// `~/Downloads/tablex/<collection>-<name>-<id>.<ext>` (the folder the other
 /// exports use); the scenario fixture writes into the temp dir instead.
 fn aggregate_export_path(
     scenario: bool,

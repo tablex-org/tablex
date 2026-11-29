@@ -2758,3 +2758,59 @@ fn the_notice_leaves_out_production_at_read_and_write_and_waits_while_the_connec
     assert!(!said[0].contains(production.1.as_str()), "{}", said[0]);
     assert!(!applied(&app, visual).ai.access_notice_pending);
 }
+
+/// The bounds of a drawn element.
+fn drawn(visual: &mut gpui::VisualTestContext, selector: &str) -> gpui::Bounds<gpui::Pixels> {
+    visual.debug_bounds(leak(selector.to_owned())).unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+#[gpui::test]
+fn in_a_narrow_window_the_api_key_text_keeps_its_width_and_the_field_goes_under_it(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (_app, visual) = context_test_app(cx, "settings-ai", "sample");
+    visual.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        window.activate_window();
+    });
+    for (width, height) in [(1000.0, 700.0), (1360.0, 860.0)] {
+        visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        settle(visual);
+        let (row, text, field) = (drawn(visual, "ai-key-row"), drawn(visual, "ai-key-text"), drawn(visual, "ai-key-input"));
+        assert!(text.size.width >= gpui::px(250.0), "{width}: the text is squeezed to {:?}", text.size.width);
+        assert!(!text.intersects(&field), "{width}: the field {field:?} covers the text {text:?}");
+        assert!(row.contains(&field.origin) && field.right() <= row.right(), "{width}: the field leaves its row");
+    }
+}
+
+#[gpui::test]
+fn in_a_narrow_window_a_shortcut_tag_never_runs_into_its_keys(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (_app, visual) = context_test_app(cx, "settings-shortcuts", "sample");
+    visual.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        window.activate_window();
+    });
+    for (width, height) in [(1000.0, 700.0), (1360.0, 860.0)] {
+        visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        settle(visual);
+        let mut checked = 0;
+        for def in shortcuts::all() {
+            let id = def.id;
+            let (Some(text), Some(tag)) = (
+                visual.debug_bounds(leak(format!("shortcut-text-{id}"))),
+                visual.debug_bounds(leak(format!("shortcut-category-{id}"))),
+            ) else {
+                continue;
+            };
+            let keys = [format!("shortcut-chip-{id}-0"), format!("shortcut-fixed-{id}"), format!("shortcut-record-{id}")];
+            for key in keys {
+                if let Some(keys) = visual.debug_bounds(leak(key)) {
+                    assert!(!tag.intersects(&keys), "{width}: the tag of {id} {tag:?} runs into the keys {keys:?}");
+                    assert!(!text.intersects(&keys), "{width}: the text of {id} {text:?} runs into the keys {keys:?}");
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked >= 3, "{width}: only {checked} shortcut rows were on screen");
+    }
+}

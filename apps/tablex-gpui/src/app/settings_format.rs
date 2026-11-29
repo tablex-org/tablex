@@ -93,19 +93,19 @@ impl AppRoot {
     pub(super) fn render_format_tools_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let scan = self.format_ui.scan.as_ref();
         let status: AnyElement = match scan.map(|scan| &scan.tool) {
-            None => note("format-tool-status", "Looking for SQL Formatter (sqruff) and the formatters on your PATH\u{2026}"),
+            None => note("format-tool-status", t!("app_dialogs.looking_for_sql_formatter_sqruff_and")),
             Some(FormatterToolState::Installed { version }) => {
-                note("format-tool-status", format!("SQL Formatter (sqruff) {version} is installed."))
+                note("format-tool-status", t!("app_dialogs.sql_formatter_sqruff_is_installed", version = version).into_owned())
             }
             Some(FormatterToolState::NotInstalled) => div()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(note("format-tool-status", "SQL Formatter (sqruff) is not installed."))
+                .child(note("format-tool-status", t!("app_dialogs.sql_formatter_sqruff_is_not_installed")))
                 .child(
                     Button::new("format-tool-open-driver-manager")
                         .debug_selector(|| "format-tool-open-driver-manager".into())
-                        .label("Open Driver Manager")
+                        .label(t!("app_dialogs.open_driver_manager"))
                         .compact()
                         .on_click(cx.listener(|this, _, _, cx| {
                             // The formatter is a tool: open the manager on its Tools tab.
@@ -115,14 +115,14 @@ impl AppRoot {
                 )
                 .into_any_element(),
             Some(FormatterToolState::Unusable(message)) => {
-                note("format-tool-status", format!("SQL Formatter (sqruff) cannot be used: {message}"))
+                note("format-tool-status", t!("app_dialogs.sql_formatter_sqruff_cannot_be_used", message = message).into_owned())
             }
         };
         let presets: AnyElement = match scan {
             None => div().into_any_element(),
             Some(scan) if scan.presets.is_empty() => note(
                 "format-presets-none",
-                "None of sqruff, sqlfluff, sql-formatter or pg_format was found on your PATH.",
+                t!("app_dialogs.none_of_sqruff_sqlfluff_sql_formatter"),
             ),
             Some(scan) => div()
                 .debug_selector(|| "format-presets".into())
@@ -130,7 +130,7 @@ impl AppRoot {
                 .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
-                .child(div().text_size(px(12.0)).text_color(theme::text_muted()).child("Found on your PATH:"))
+                .child(div().text_size(px(12.0)).text_color(theme::text_muted()).child(t!("app_dialogs.found_on_your_path")))
                 .children(scan.presets.iter().copied().enumerate().map(|(position, preset)| {
                     Button::new(("format-preset", position))
                         .debug_selector(move || format!("format-preset-{}", preset.id))

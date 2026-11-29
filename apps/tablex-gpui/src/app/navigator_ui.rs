@@ -431,6 +431,21 @@ fn row_label(row: &NavigatorRow) -> String {
         }
         .into_owned(),
         NavigatorNodeId::BookmarkSection => t!("sidebar.bookmarks").into_owned(),
+        NavigatorNodeId::ObjectGroup { group, .. } => {
+            use crate::navigator::ObjectGroup;
+            match group {
+                ObjectGroup::Tables => t!("sidebar.group_tables"),
+                ObjectGroup::Views => t!("sidebar.group_views"),
+                ObjectGroup::MaterializedViews => t!("sidebar.group_materialized_views"),
+                ObjectGroup::Functions => t!("sidebar.group_functions"),
+                ObjectGroup::Procedures => t!("sidebar.group_procedures"),
+                ObjectGroup::Sequences => t!("sidebar.group_sequences"),
+                ObjectGroup::Triggers => t!("sidebar.group_triggers"),
+                ObjectGroup::Types => t!("sidebar.group_types"),
+                ObjectGroup::Events => t!("sidebar.group_events"),
+            }
+            .into_owned()
+        }
         _ => row.label.clone(),
     }
 }
@@ -1619,14 +1634,20 @@ impl AppRoot {
                                                     )
                                             })
                                             .child(
-                                            Switch::new("sidebar-global-search")
-                                                .small()
-                                                .checked(local_search)
+                                            // The same small ghost toggle as `.*` beside it (a 28px
+                                            // switch with no label took the room of the text).
+                                            Button::new("sidebar-global-search")
+                                                .icon(Icon::default().path("icons/zap.svg").size(px(12.0)))
+                                                .ghost()
+                                                .xsmall()
+                                                .compact()
+                                                .selected(local_search)
+                                                .toggled(local_search)
                                                 .disabled(search.regex)
                                                 .accessibility_label(t!("sidebar.local_search"))
                                                 .tooltip(switch_tip)
-                                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                                    this.set_sidebar_local_search(*checked, cx);
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.set_sidebar_local_search(!local_search, cx);
                                                 })),
                                         ),
                                     ),
@@ -1876,14 +1897,11 @@ impl AppRoot {
                 )
             })
             .child(probe_btn(
-                // Active-connection filter button: 24px bordered button with
-                // a centered green dot while any connection is live (a ring
-                // otherwise); pressed = accent text, tint and border.
+                // Active-connection filter button: 24px bordered button whose
+                // centred dot is the state: green while only live connections
+                // are listed, grey while every connection is.
                 {
-                    let live = self.sessions.connected().next().is_some();
                     let pressed = search.connected_only;
-                    // Official outline Button (same family as locate/settings);
-                    // `.selected()` paints the pressed state from the theme.
                     Button::new("sidebar-connected-only")
                         .debug_selector(|| "sidebar-connected-only".into())
                         .w(px(24.0))
@@ -1895,29 +1913,15 @@ impl AppRoot {
                         .toggled(pressed)
                         .accessibility_label(t!("sidebar.show_active_connections_only"))
                         .tooltip(t!("sidebar.show_active_connections_only"))
-                        .child(if live {
+                        .child(
                             div()
                                 .debug_selector(|| "sidebar-connected-dot".into())
                                 .flex_shrink_0()
                                 .w(px(6.0))
                                 .h(px(6.0))
                                 .rounded_full()
-                                .bg(theme::success())
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex_shrink_0()
-                                .w(px(12.0))
-                                .h(px(12.0))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(if pressed {
-                                    theme::accent()
-                                } else {
-                                    theme::text_muted()
-                                })
-                                .into_any_element()
-                        })
+                                .bg(if pressed { theme::success() } else { theme::text_muted() }),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| {
                             let mut options = this.navigator.search_options().clone();
                             options.connected_only = !options.connected_only;
@@ -1946,6 +1950,8 @@ impl AppRoot {
                     .filter(|id| self.object_drag_supported(id))
                     .collect()
             });
+        // "Active connections only" with no live connection leaves nothing to list: say so, and offer the way back.
+        let connected_only_empty = search.connected_only && search.query.is_empty() && self.navigator.visible_row_count() == 0;
         let list = uniform_list(
             "navigator-tree",
             self.navigator.visible_row_count(),
@@ -1984,7 +1990,8 @@ impl AppRoot {
                             tint.map(|color| tinted(color, 0.22))
                                 .unwrap_or_else(theme::selected)
                         } else {
-                            tint.map(|color| tinted(color, 0.08)).unwrap_or(gpui::Rgba {
+                            // A band behind the whole subtree: faint, whatever the colour (a saturated green at 8% read as a highlight).
+                            tint.map(|color| tinted(color, 0.05)).unwrap_or(gpui::Rgba {
                                 r: 0.0,
                                 g: 0.0,
                                 b: 0.0,
@@ -3310,7 +3317,36 @@ impl AppRoot {
                             .child(text.clone())
                     }),
             )
-            .child(list)
+            .child(if connected_only_empty {
+                div()
+                    .debug_selector(|| "sidebar-no-active".into())
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(12.0))
+                    .py(px(24.0))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(theme::text_muted())
+                            .child(t!("sidebar.no_active_connections")),
+                    )
+                    .child(
+                        Button::new("sidebar-show-all-connections")
+                            .debug_selector(|| "sidebar-show-all-connections".into())
+                            .small()
+                            .label(t!("sidebar.show_all_connections"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let mut options = this.navigator.search_options().clone();
+                                options.connected_only = false;
+                                this.update_sidebar_search(options, cx);
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                list.into_any_element()
+            })
             .into_any_element()
     }
 

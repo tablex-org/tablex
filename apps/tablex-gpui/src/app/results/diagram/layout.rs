@@ -23,10 +23,10 @@ impl AttributeMode {
 
     pub(in crate::app) fn label(self) -> &'static str {
         match self {
-            Self::All => "All columns",
-            Self::KeysOnly => "Keys only",
-            Self::PrimaryKeyOnly => "Primary key only",
-            Self::None => "No columns",
+            Self::All => tstatic!("diagram.mode_all"),
+            Self::KeysOnly => tstatic!("diagram.mode_keys"),
+            Self::PrimaryKeyOnly => tstatic!("diagram.mode_pk"),
+            Self::None => tstatic!("diagram.mode_none"),
         }
     }
 
@@ -50,8 +50,16 @@ pub(in crate::app) struct Metrics {
     pub(in crate::app) separator_height: f32,
     pub(in crate::app) min_width: f32,
     pub(in crate::app) max_width: f32,
-    /// Approximate glyph advance used to size boxes from text length.
+    /// Approximate glyph advance of a column name (bold primary keys included) and of the
+    /// table label, used to size boxes from text length.
     pub(in crate::app) char_width: f32,
+    /// The same for the (smaller, upper-case) data type text.
+    pub(in crate::app) type_char_width: f32,
+    /// What a column row spends besides its two texts: padding, type glyph, marker slot, gaps
+    /// and the space between name and type.
+    pub(in crate::app) row_chrome: f32,
+    /// The same for the header: padding, table icon and gaps.
+    pub(in crate::app) header_chrome: f32,
     pub(in crate::app) column_gap: f32,
     pub(in crate::app) row_gap: f32,
 }
@@ -515,7 +523,8 @@ fn visible_rows(columns: &[DiagramColumn], mode: AttributeMode) -> (usize, bool)
     (rows, pk_rows > 0 && rows > pk_rows)
 }
 
-/// Width from the longest of header label / visible `name  type` rows.
+/// Width from the longest of header label / visible `name  type` rows, with what each spends on
+/// glyphs, the key marker and gaps, so the longest name and type both fit whole.
 fn entity_width(
     graph: &DiagramGraph,
     entity: EntityId,
@@ -527,11 +536,14 @@ fn entity_width(
         .columns
         .iter()
         .filter(|c| is_visible(c, mode))
-        .map(|c| c.name.chars().count() + 2 + c.data_type.chars().count())
-        .max()
-        .unwrap_or(0);
-    let chars = longest_row.max(e.label.chars().count());
-    (chars as f32 * metrics.char_width).clamp(metrics.min_width, metrics.max_width)
+        .map(|c| {
+            metrics.row_chrome
+                + c.name.chars().count() as f32 * metrics.char_width
+                + c.data_type.chars().count() as f32 * metrics.type_char_width
+        })
+        .fold(0.0, f32::max);
+    let header = metrics.header_chrome + e.label.chars().count() as f32 * metrics.char_width;
+    longest_row.max(header).clamp(metrics.min_width, metrics.max_width)
 }
 
 /// Offset from the box top to the vertical centre of `column`'s row, `None`

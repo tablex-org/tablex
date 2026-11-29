@@ -14,7 +14,7 @@ use super::session::Wording;
 use super::{EditContext, EditSession, SessionEdit};
 use crate::sql_ddl::{Change, Planned, Severity, Warning};
 use gpui::ClipboardItem;
-use gpui_component::scroll::ScrollableMask;
+use gpui_component::scroll::{ScrollableMask, Scrollbar, ScrollbarMode};
 use gpui_component::ActiveTheme;
 
 /// The most the change list is tall; it scrolls beyond that.
@@ -147,25 +147,25 @@ pub(in crate::app) fn open_review<V: ReviewHost>(host: &mut V, window: &mut Wind
         let cancelling = review.cancelling;
         dialog
             .w(px(720.0))
-            .title(if count == 0 { "Changes".to_string() } else { format!("Changes ({count})") })
+            .title(if count == 0 { t!("changes.title").into_owned() } else { t!("changes.title_count", count = count).into_owned() })
             .child(body)
             .footer(
                 gpui_component::dialog::DialogFooter::new()
                     .child(
                         Button::new("changes-copy")
-                            .label("Copy SQL")
+                            .label(t!("changes.copy_sql"))
                             .compact()
                             .ghost()
                             .disabled(copied.is_empty())
                             .debug_selector(|| "changes-copy".into())
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
-                                copy_view.update(cx, |this, cx| this.show_notice("SQL copied to the clipboard".into(), false, cx));
+                                copy_view.update(cx, |this, cx| this.show_notice(t!("changes.copied").into_owned(), false, cx));
                             }),
                     )
                     .child(
                         Button::new("changes-discard-all")
-                            .label("Discard all")
+                            .label(t!("changes.discard_all"))
                             .compact()
                             .ghost()
                             .disabled(count == 0 || applying)
@@ -176,7 +176,7 @@ pub(in crate::app) fn open_review<V: ReviewHost>(host: &mut V, window: &mut Wind
                     )
                     .children(applying.then(|| {
                         Button::new("changes-cancel")
-                            .label(if cancelling { "Cancelling..." } else { "Cancel" })
+                            .label(if cancelling { t!("changes.cancelling") } else { t!("changes.cancel") })
                             .compact()
                             .ghost()
                             .disabled(cancelling)
@@ -187,7 +187,7 @@ pub(in crate::app) fn open_review<V: ReviewHost>(host: &mut V, window: &mut Wind
                     }))
                     .child(
                         Button::new("changes-close")
-                            .label("Close")
+                            .label(t!("changes.close"))
                             .compact()
                             .ghost()
                             .debug_selector(|| "changes-close".into())
@@ -195,7 +195,7 @@ pub(in crate::app) fn open_review<V: ReviewHost>(host: &mut V, window: &mut Wind
                     )
                     .child(
                         Button::new("changes-apply")
-                            .label(if applying { "Applying..." } else { "Apply" })
+                            .label(if applying { t!("changes.applying") } else { t!("changes.apply") })
                             .compact()
                             .primary()
                             .disabled(!ready)
@@ -229,20 +229,14 @@ fn body<V: ReviewHost>(
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(div().debug_selector(|| "changes-subject".into()).text_size(px(12.0)).text_color(theme::text()).child(format!("On {}", model.subject)))
+        .child(div().debug_selector(|| "changes-subject".into()).text_size(px(12.0)).text_color(theme::text()).child(t!("changes.on", subject = model.subject).into_owned()))
         .child(
             div().debug_selector(|| "changes-mode".into()).child(muted(if model.transactional {
-                format!("{} runs the statements in one transaction: all of them apply, or none.", model.label)
+                t!("changes.mode_transactional", label = model.label).into_owned()
             } else if model.ddl_transactional {
-                format!(
-                    "{} cannot run CREATE DATABASE inside a transaction: the statements run one by one and stop at the first error; what ran stays applied.",
-                    model.label
-                )
+                t!("changes.mode_create_database", label = model.label).into_owned()
             } else {
-                format!(
-                    "{} cannot roll DDL back: the statements run one by one and stop at the first error; what ran stays applied.",
-                    model.label
-                )
+                t!("changes.mode_no_rollback", label = model.label).into_owned()
             })),
         );
     let banner = model.disabled.clone().map(|reason| {
@@ -276,6 +270,7 @@ fn body<V: ReviewHost>(
                     .children((0..count).map(|entry| card(&view, &model, applying, &mono, entry))),
             )
             .child(ScrollableMask::new(gpui::Axis::Vertical, plain_scroll))
+            .child(Scrollbar::vertical(plain_scroll).mode(ScrollbarMode::Always))
             .into_any_element()
     } else {
         let (view, model, applying) = (view.clone(), Rc::clone(model), review.applying);
@@ -288,16 +283,20 @@ fn body<V: ReviewHost>(
             .relative()
             .child(cards)
             .child(ScrollableMask::new(gpui::Axis::Vertical, list))
+            .child(Scrollbar::vertical(list).mode(ScrollbarMode::Always))
             .into_any_element()
     };
     let confirmations = {
         let understood_view = view.clone();
         let confirmed_view = view.clone();
         let applying = review.applying;
+        let any = !options.is_empty() || model.destructive() || model.needs_confirm;
         div()
             .flex()
             .flex_col()
             .gap(px(4.0))
+            // Apart from the list above, whose last visible card may be cut at its edge by the scroll.
+            .when(any, |this| this.pt(px(8.0)))
             .children(options.iter().map(|option| {
                 let (option_view, key) = (view.clone(), option.key);
                 div().debug_selector(move || format!("changes-option-{key}")).child(
@@ -315,7 +314,7 @@ fn body<V: ReviewHost>(
                 div().debug_selector(|| "changes-understood".into()).child(
                     Checkbox::new("changes-understood-box")
                         .checked(review.understood)
-                        .label("I understand that data will be lost")
+                        .label(ts!("changes.understood"))
                         .on_click(move |checked: &bool, _, cx| {
                             let checked = *checked;
                             understood_view.update(cx, |this, cx| {
@@ -329,7 +328,7 @@ fn body<V: ReviewHost>(
                 div().debug_selector(|| "changes-confirm".into()).child(
                     Checkbox::new("changes-confirm-box")
                         .checked(review.confirmed)
-                        .label(format!("Run {} on {}", pluralize(model.statements()), model.subject))
+                        .label(ts!("changes.confirm", statements = pluralize(model.statements()), subject = model.subject))
                         .on_click(move |checked: &bool, _, cx| {
                             let checked = *checked;
                             confirmed_view.update(cx, |this, cx| {
@@ -354,13 +353,11 @@ fn body<V: ReviewHost>(
                 .text_size(px(11.5))
                 .text_color(theme::text())
                 .child(if review.cancelling {
-                    "Cancelling: the running statement is being stopped...".to_string()
+                    t!("changes.cancelling_text").into_owned()
+                } else if model.transactional {
+                    t!("changes.applying_rollback", statements = pluralize(model.statements())).into_owned()
                 } else {
-                    format!(
-                        "Applying {} on a separate session of the connection (your own transaction is not touched). Cancel stops it{}.",
-                        pluralize(model.statements()),
-                        if model.transactional { " and rolls everything back" } else { "; what already ran stays applied" }
-                    )
+                    t!("changes.applying_kept", statements = pluralize(model.statements())).into_owned()
                 })
         }))
         .children(banner)
@@ -370,7 +367,7 @@ fn body<V: ReviewHost>(
                 .py(px(12.0))
                 .text_size(px(12.0))
                 .text_color(theme::text_muted())
-                .child(wording.empty)
+                .child(wording.empty_text())
                 .into_any_element()
         } else {
             cards
@@ -434,9 +431,9 @@ fn card<V: ReviewHost>(
             .debug_selector(move || format!("changes-stale-{change}"))
             .text_size(px(11.5))
             .text_color(theme::danger())
-            .child(format!("Stale: {reason}"))
+            .child(t!("changes.stale", reason = reason).into_owned())
     });
-    let folded = entry.folded_into.map(|host| muted(format!("Part of the CREATE TABLE statement of change {}.", host + 1)));
+    let folded = entry.folded_into.map(|host| muted(t!("changes.folded", change = host + 1).into_owned()));
     div()
         .debug_selector(move || format!("changes-item-{change}"))
         .w_full()
@@ -444,6 +441,8 @@ fn card<V: ReviewHost>(
         .flex_col()
         .gap(px(4.0))
         .py(px(6.0))
+        // A gutter for the list's scrollbar, which stays visible: a card cut at the edge says there is more.
+        .pr(px(12.0))
         .border_b_1()
         .border_color(theme::divider())
         .child(
@@ -463,7 +462,7 @@ fn card<V: ReviewHost>(
                 )
                 .child(
                     Button::new(("changes-discard", change))
-                        .label("Discard")
+                        .label(t!("changes.discard"))
                         .compact()
                         .ghost()
                         .disabled(applying)
@@ -497,5 +496,5 @@ fn card<V: ReviewHost>(
 }
 
 fn pluralize(count: usize) -> String {
-    format!("{count} {}", if count == 1 { "statement" } else { "statements" })
+    t!("changes.statements", count = count, s = crate::i18n::inflect(count, "", "s")).into_owned()
 }

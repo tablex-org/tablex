@@ -91,6 +91,14 @@ impl MySql {
         if let Some(default) = column.default.as_deref().filter(|d| !d.trim().is_empty()) {
             sql.push_str(&format!(" DEFAULT {}", default_sql(self, default)?));
         }
+        // A column read from a server restates what its `EXTRA` says (a column the editor makes has none).
+        let extra = column.attributes.as_ref().and_then(|attributes| parse_extra(&attributes.extra).ok());
+        if let Some(on_update) = extra.as_ref().and_then(|extra| extra.on_update.as_deref()) {
+            sql.push_str(&format!(" ON UPDATE {on_update}"));
+        }
+        if extra.as_ref().is_some_and(|extra| extra.invisible) {
+            sql.push_str(" INVISIBLE");
+        }
         if column.auto_increment {
             sql.push_str(" AUTO_INCREMENT");
         }
@@ -116,7 +124,9 @@ impl MySql {
         let Some(attributes) = from.attributes.as_ref() else {
             return Err(unknown("the driver did not report its character set, collation and extra attributes"));
         };
-        let extra = parse_extra(&attributes.extra).map_err(|text| unknown(&format!("its EXTRA \"{text}\" is not understood")))?;
+        // What `EXTRA` says is the new column's when it carries one (a compare changes ON UPDATE), else the old column's.
+        let wanted_extra = to.attributes.as_ref().map_or(attributes.extra.as_str(), |wanted| wanted.extra.as_str());
+        let extra = parse_extra(wanted_extra).map_err(|text| unknown(&format!("its EXTRA \"{text}\" is not understood")))?;
         // The catalog prints its text with backslashes escaped (`'a\\b'` for `a\b`): restated verbatim under
         // NO_BACKSLASH_ESCAPES the server would read two backslashes, so such text is never restated in that mode.
         let backslashes = |what: &str, text: &str| {
@@ -304,7 +314,8 @@ impl DdlDialect for MySql {
                     || from.nullable != to.nullable
                     || from.default.as_deref().map(str::trim).filter(|d| !d.is_empty())
                         != to.default.as_deref().map(str::trim).filter(|d| !d.is_empty())
-                    || from.comment.as_deref().unwrap_or("") != to.comment.as_deref().unwrap_or("");
+                    || from.comment.as_deref().unwrap_or("") != to.comment.as_deref().unwrap_or("")
+                    || to.attributes.as_ref().is_some_and(|wanted| from.attributes.as_ref().map(|attributes| &attributes.extra) != Some(&wanted.extra));
                 if !changed {
                     return Ok(Vec::new());
                 }

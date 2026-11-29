@@ -356,12 +356,27 @@ pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
     rows
 }
 
+/// The text of a menu row in the interface language (the rows carry their English label).
+fn menu_label(label: &'static str) -> std::borrow::Cow<'static, str> {
+    match label {
+        "Cut" => t!("menu.cut"),
+        "Copy" => t!("menu.copy"),
+        "Paste" => t!("menu.paste"),
+        "Select All" => t!("menu.select_all_2"),
+        "Format SQL" => t!("assistant.menu_format_sql"),
+        "Assistant: Explain" => t!("assistant.menu_explain"),
+        "Assistant: Fix" => t!("assistant.menu_fix"),
+        "Assistant: Optimise" => t!("assistant.menu_optimise"),
+        other => other.into(),
+    }
+}
+
 /// The native menu for `rows`.
 pub fn native_menu(rows: Vec<MenuRow>) -> gpui_component::native_menu::NativeMenu {
     rows.into_iter().fold(
         gpui_component::native_menu::NativeMenu::new(),
         |menu, row| match row.action {
-            Some(action) => menu.menu_with_disabled(row.label, row.disabled, action),
+            Some(action) => menu.menu_with_disabled(menu_label(row.label), row.disabled, action),
             None => menu.separator(),
         },
     )
@@ -371,23 +386,21 @@ pub fn native_menu(rows: Vec<MenuRow>) -> gpui_component::native_menu::NativeMen
 fn why_not_sent(outcome: &SendOutcome, asking: bool) -> Option<String> {
     let why = match outcome {
         SendOutcome::Started | SendOutcome::Empty => return None,
-        SendOutcome::Busy if asking => "a statement is waiting for your answer".to_owned(),
-        SendOutcome::Busy => "an answer is still being written".to_owned(),
-        SendOutcome::SetupFailed => "the assistant could not be set up".to_owned(),
+        SendOutcome::Busy if asking => t!("assistant.why_asking").into_owned(),
+        SendOutcome::Busy => t!("assistant.why_busy").into_owned(),
+        SendOutcome::SetupFailed => t!("assistant.why_setup").into_owned(),
         SendOutcome::NotReady(readiness) => match readiness {
             Readiness::Ready => return None,
-            Readiness::NoConnection => "there is no connection to ask about".to_owned(),
-            Readiness::AccessOff => "the assistant is off for this connection".to_owned(),
-            Readiness::NoApiKey => "no API key is set".to_owned(),
-            Readiness::NoModel => "no model is chosen".to_owned(),
-            Readiness::CheckingKey => "the API key is still being checked".to_owned(),
-            Readiness::KeyUnavailable(_) => "the API key could not be read".to_owned(),
-            Readiness::AccessLowered | Readiness::ReadOnly => {
-                "this chat cannot go on at the connection's present access level".to_owned()
-            }
+            Readiness::NoConnection => t!("assistant.why_no_connection").into_owned(),
+            Readiness::AccessOff => t!("assistant.why_access_off").into_owned(),
+            Readiness::NoApiKey => t!("assistant.why_no_key").into_owned(),
+            Readiness::NoModel => t!("assistant.why_no_model").into_owned(),
+            Readiness::CheckingKey => t!("assistant.why_checking_key").into_owned(),
+            Readiness::KeyUnavailable(_) => t!("assistant.why_key_unavailable").into_owned(),
+            Readiness::AccessLowered | Readiness::ReadOnly => t!("assistant.why_access_level").into_owned(),
         },
     };
-    Some(format!("Not sent: {why}. The message is in the box."))
+    Some(t!("assistant.not_sent", why = why).into_owned())
 }
 
 /// A database's error text as it may go into a message: of the connection's secrets (exact
@@ -497,7 +510,7 @@ impl AppRoot {
             let sql =
                 failed.unwrap_or_else(|| self.editor_text_for_assistant(tab.id, &tab.sql, cx));
             if sql.trim().is_empty() {
-                window.push_notification("The editor is empty: there is nothing to ask about", cx);
+                window.push_notification(t!("assistant.editor_empty"), cx);
                 return;
             }
             let masked = mask_off_thread(
@@ -526,7 +539,7 @@ impl AppRoot {
         }
         let sql = self.editor_text_for_assistant(tab.id, &tab.sql, cx);
         if sql.trim().is_empty() {
-            window.push_notification("The editor is empty: there is nothing to ask about", cx);
+            window.push_notification(t!("assistant.editor_empty"), cx);
             return;
         }
         self.assistant_ask(scope, label, compose(ask, &sql, None), window, cx);
@@ -693,23 +706,20 @@ impl AppRoot {
             self.assistant_sync(cx);
             if had_messages {
                 let old = if old_label.is_empty() {
-                    "its connection".to_owned()
+                    t!("assistant.its_connection").into_owned()
                 } else {
                     old_label
                 };
-                let text = format!(
-                    "New chat for {}. The previous chat, about {old}, {}.",
-                    if label.is_empty() {
-                        "this connection"
-                    } else {
-                        &label
-                    },
-                    if old_kept {
-                        format!("is in the History of {old}")
-                    } else {
-                        "was not kept".to_owned()
-                    }
-                );
+                let new = if label.is_empty() {
+                    t!("assistant.this_connection").into_owned()
+                } else {
+                    label.clone()
+                };
+                let text = if old_kept {
+                    t!("assistant.new_chat_kept", new = new, old = old).into_owned()
+                } else {
+                    t!("assistant.new_chat_not_kept", new = new, old = old).into_owned()
+                };
                 chat.update(cx, |chat, cx| {
                     chat.add_item(ChatItem::Notice(ChatNotice::Other(text)), cx)
                 });

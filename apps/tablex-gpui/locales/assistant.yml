@@ -1,0 +1,701 @@
+_version: 2
+assistant:
+  error_no_key:
+    en: "No API key is set. Add one in Settings → AI."
+    vi: "Chưa có khoá API. Hãy thêm trong Cài đặt → AI."
+  error_key_unavailable:
+    en: "The API key could not be read from the system credential store (%{why})."
+    vi: "Không đọc được khoá API từ kho thông tin xác thực của hệ thống (%{why})."
+  error_authentication:
+    en: "The provider rejected the API key. Check it in Settings → AI."
+    vi: "Nhà cung cấp từ chối khoá API. Hãy kiểm tra trong Cài đặt → AI."
+  error_permission:
+    en: "The API key is not allowed to do this."
+    vi: "Khoá API không có quyền thực hiện việc này."
+  error_not_found:
+    en: "The provider does not know this model or address. Check Settings → AI."
+    vi: "Nhà cung cấp không biết mô hình hoặc địa chỉ này. Hãy kiểm tra Cài đặt → AI."
+  error_bad_request:
+    en: "The provider refused the request."
+    vi: "Nhà cung cấp từ chối yêu cầu."
+  error_too_large:
+    en: "The conversation is too large for the provider. Start a new chat."
+    vi: "Cuộc trò chuyện quá lớn so với nhà cung cấp. Hãy bắt đầu cuộc trò chuyện mới."
+  error_rate_limited:
+    en: "The provider is limiting requests. Try again in a moment."
+    vi: "Nhà cung cấp đang giới hạn số yêu cầu. Hãy thử lại sau giây lát."
+  error_overloaded:
+    en: "The provider is overloaded right now. Try again in a moment."
+    vi: "Nhà cung cấp đang quá tải. Hãy thử lại sau giây lát."
+  error_server:
+    en: "The provider had an error. Try again in a moment."
+    vi: "Nhà cung cấp gặp lỗi. Hãy thử lại sau giây lát."
+  error_rejected:
+    en: "The provider rejected the request."
+    vi: "Nhà cung cấp từ chối yêu cầu."
+  error_network:
+    en: "Could not get an answer from the provider: %{source}."
+    vi: "Không nhận được phản hồi từ nhà cung cấp: %{source}."
+  error_protocol:
+    en: "The provider's answer could not be understood. Try again."
+    vi: "Không hiểu được phản hồi của nhà cung cấp. Hãy thử lại."
+  error_lost_track:
+    en: "The assistant lost track of its request. Try again."
+    vi: "Trợ lý mất dấu yêu cầu của nó. Hãy thử lại."
+  error_serialize:
+    en: "The request could not be put together (%{why})."
+    vi: "Không thể tạo yêu cầu (%{why})."
+  error_cancelled:
+    en: "The request was cancelled."
+    vi: "Yêu cầu đã bị huỷ."
+  tool_list_connections:
+    en: List connections
+    vi: Liệt kê kết nối
+  tool_open_session:
+    en: Open session
+    vi: Mở phiên
+  tool_close_session:
+    en: Close session
+    vi: Đóng phiên
+  tool_list_namespaces:
+    en: List databases
+    vi: Liệt kê cơ sở dữ liệu
+  tool_list_tables:
+    en: List tables
+    vi: Liệt kê bảng
+  tool_describe_table:
+    en: Describe table
+    vi: Mô tả bảng
+  tool_get_schema_context:
+    en: Read schema
+    vi: Đọc schema
+  tool_execute_query:
+    en: Run query
+    vi: Chạy truy vấn
+  tool_execute_batch:
+    en: Run batch
+    vi: Chạy loạt lệnh
+  tool_explain_query:
+    en: Explain query
+    vi: Giải thích truy vấn
+  tool_execute_redis_command:
+    en: Run Redis command
+    vi: Chạy lệnh Redis
+  tool_mongo_find:
+    en: Find documents
+    vi: Tìm tài liệu
+  tool_mongo_aggregate:
+    en: Aggregate documents
+    vi: Tổng hợp tài liệu
+  tool_mongo_count:
+    en: Count documents
+    vi: Đếm tài liệu
+  tool_mongo_insert:
+    en: Insert documents
+    vi: Thêm tài liệu
+  tool_mongo_update:
+    en: Update documents
+    vi: Cập nhật tài liệu
+  tool_mongo_delete:
+    en: Delete documents
+    vi: Xoá tài liệu
+  tool_list_routines:
+    en: List routines
+    vi: Liệt kê hàm và thủ tục
+  tool_get_routine_source:
+    en: Read routine
+    vi: Đọc mã hàm hoặc thủ tục
+  tool_begin_transaction:
+    en: Begin transaction
+    vi: Bắt đầu giao dịch
+  tool_commit_transaction:
+    en: Commit transaction
+    vi: Xác nhận giao dịch
+  tool_rollback_transaction:
+    en: Roll back transaction
+    vi: Hoàn tác giao dịch
+  tool_open_table:
+    en: Open table
+    vi: Mở bảng
+  tool_execute_and_show:
+    en: Run in editor
+    vi: Chạy trong trình soạn thảo
+  tool_add_connection:
+    en: Add connection
+    vi: Thêm kết nối
+  tool_duplicate_connection:
+    en: Duplicate connection
+    vi: Nhân bản kết nối
+  tool_remove_connection:
+    en: Remove connection
+    vi: Xoá kết nối
+  spelled:
+    en: "%{count} invisible or direction-changing character(s) are shown as <U+XXXX>."
+    vi: "%{count} ký tự vô hình hoặc đổi chiều chữ được hiển thị dưới dạng <U+XXXX>."
+  right_to_left:
+    en: "This statement has right-to-left text, which can reorder the quotes and comment marks next to it. Read it with care."
+    vi: "Câu lệnh này có văn bản viết từ phải sang trái, có thể làm đảo thứ tự các dấu nháy và dấu chú thích bên cạnh. Hãy đọc kỹ."
+  reason_no_model:
+    en: "Choose a model in Settings → AI"
+    vi: "Hãy chọn một mô hình trong Cài đặt → AI"
+  reason_key_unavailable:
+    en: "The API key could not be read (%{why}). Add your %{provider} API key in Settings → AI"
+    vi: "Không đọc được khoá API (%{why}). Hãy thêm khoá API %{provider} của bạn trong Cài đặt → AI"
+  reason_no_key:
+    en: "Add your %{provider} API key in Settings → AI"
+    vi: "Hãy thêm khoá API %{provider} của bạn trong Cài đặt → AI"
+  unknown_connection:
+    en: "an unknown connection"
+    vi: "một kết nối không rõ"
+  on_connection:
+    en: "on %{name}"
+    vi: "trên %{name}"
+  access_off:
+    en: "Off: the assistant cannot use this connection"
+    vi: "Tắt: trợ lý không dùng được kết nối này"
+  access_schema:
+    en: "Schema only: table, column and routine definitions, no row data"
+    vi: "Chỉ schema: định nghĩa bảng, cột và routine, không có dữ liệu dòng"
+  access_read:
+    en: "Read: schema and query results"
+    vi: "Đọc: schema và kết quả truy vấn"
+  access_read_write:
+    en: "Read and write: every change asks first"
+    vi: "Đọc và ghi: mọi thay đổi đều hỏi trước"
+  level_off_description:
+    en: "No AI agent can use this connection."
+    vi: "Không agent AI nào dùng được kết nối này."
+  level_schema_description:
+    en: "Agents see table, column and routine definitions, never rows."
+    vi: "Agent thấy định nghĩa bảng, cột và routine, không bao giờ thấy các dòng dữ liệu."
+  level_read_description:
+    en: "Agents may also run statements that only read data."
+    vi: "Agent còn được chạy các câu lệnh chỉ đọc dữ liệu."
+  level_read_write_description:
+    en: "Agents may propose writes; each one is put to you for approval first."
+    vi: "Agent được đề xuất thao tác ghi; mỗi thao tác đều được hỏi bạn duyệt trước."
+  retry_rate_limited:
+    en: "is limiting requests"
+    vi: "đang giới hạn số yêu cầu"
+  retry_overloaded:
+    en: "is overloaded"
+    vi: "đang quá tải"
+  retry_server:
+    en: "had an error"
+    vi: "gặp lỗi"
+  retry_transport:
+    en: "could not be reached"
+    vi: "không kết nối được"
+  notice_retrying:
+    en: "The provider %{cause}. Retrying in %{seconds} s (attempt %{attempt})."
+    vi: "Nhà cung cấp %{cause}. Thử lại sau %{seconds} giây (lần %{attempt})."
+  notice_declined_category:
+    en: "The model declined to answer (%{category}). Try asking in a different way."
+    vi: "Mô hình từ chối trả lời (%{category}). Hãy thử hỏi theo cách khác."
+  notice_declined:
+    en: "The model declined to answer. Try asking in a different way."
+    vi: "Mô hình từ chối trả lời. Hãy thử hỏi theo cách khác."
+  notice_cut_off:
+    en: "The answer was cut off by the length limit."
+    vi: "Câu trả lời bị cắt vì đạt giới hạn độ dài."
+  notice_cut_off_steps:
+    en: "The answer was cut off by the length limit; %{count} requested step(s) were not run."
+    vi: "Câu trả lời bị cắt vì đạt giới hạn độ dài; %{count} bước được yêu cầu đã không chạy."
+  notice_fallback_model:
+    en: "A fallback model answered (%{model})."
+    vi: "Một mô hình dự phòng đã trả lời (%{model})."
+  notice_fallback:
+    en: "A fallback model answered."
+    vi: "Một mô hình dự phòng đã trả lời."
+  notice_no_schema:
+    en: "Working without the schema summary: %{reason}"
+    vi: "Đang làm việc mà không có tóm tắt schema: %{reason}"
+  notice_round_limit:
+    en: "Stopped after %{rounds} rounds of tool calls. Retry continues from here."
+    vi: "Đã dừng sau %{rounds} vòng gọi công cụ. Bấm Thử lại để tiếp tục từ đây."
+  notice_context_full:
+    en: "This conversation no longer fits the model. Start a new chat."
+    vi: "Cuộc trò chuyện này không còn vừa với mô hình. Hãy bắt đầu cuộc trò chuyện mới."
+  notice_stopped:
+    en: "Stopped."
+    vi: "Đã dừng."
+  notice_access_lowered:
+    en: "Access to this connection was lowered. This chat may hold more than the new level allows, so it ends here."
+    vi: "Quyền truy cập vào kết nối này đã bị hạ thấp. Cuộc trò chuyện này có thể chứa nhiều hơn mức mới cho phép nên nó kết thúc tại đây."
+  notice_too_large_to_keep:
+    en: "This conversation is too large to keep on this computer any more. It goes on here, but what is saved stops at the last point it fitted."
+    vi: "Cuộc trò chuyện này đã quá lớn để lưu trên máy tính này. Nó vẫn tiếp tục ở đây, nhưng phần đã lưu dừng ở điểm cuối cùng còn vừa."
+  notice_empty_answer_taken_back:
+    en: "The model gave no answer. Retry sends your message again."
+    vi: "Mô hình không trả lời. Bấm Thử lại để gửi lại tin nhắn của bạn."
+  notice_empty_answer:
+    en: "The model gave no answer after the tool step. Retry asks it to continue."
+    vi: "Mô hình không trả lời sau bước dùng công cụ. Bấm Thử lại để yêu cầu nó tiếp tục."
+  composer_placeholder:
+    en: "Ask about this connection"
+    vi: "Hỏi về kết nối này"
+  code_copy:
+    en: "Copy"
+    vi: "Sao chép"
+  code_insert:
+    en: "Insert"
+    vi: "Chèn"
+  code_insert_tip:
+    en: "Put this SQL in the editor. It is not run."
+    vi: "Đưa SQL này vào trình soạn thảo. SQL không được chạy."
+  not_kept:
+    en: "Not kept: the model did not get to answer this"
+    vi: "Không được lưu: mô hình chưa kịp trả lời tin nhắn này"
+  copy_answer:
+    en: "Copy answer"
+    vi: "Sao chép câu trả lời"
+  copy_answer_tip:
+    en: "Copy the whole answer as Markdown"
+    vi: "Sao chép toàn bộ câu trả lời dạng Markdown"
+  thinking:
+    en: "Thinking…"
+    vi: "Đang suy nghĩ…"
+  reasoning:
+    en: "Reasoning"
+    vi: "Suy luận"
+  step_running:
+    en: "Running…"
+    vi: "Đang chạy…"
+  step_no_details:
+    en: "No details"
+    vi: "Không có chi tiết"
+  step_ran:
+    en: "ran"
+    vi: "đã chạy"
+  step_ran_one_row:
+    en: "ran: 1 row affected"
+    vi: "đã chạy: 1 dòng bị ảnh hưởng"
+  step_ran_rows:
+    en: "ran: %{rows} rows affected"
+    vi: "đã chạy: %{rows} dòng bị ảnh hưởng"
+  step_not_run:
+    en: "not run"
+    vi: "không chạy"
+  step_not_run_declined:
+    en: "not run: declined"
+    vi: "không chạy: đã từ chối"
+  step_not_run_stopped:
+    en: "not run: stopped"
+    vi: "không chạy: đã dừng"
+  step_ok_bytes:
+    en: "ok, %{bytes} bytes"
+    vi: "ok, %{bytes} byte"
+  new_chat:
+    en: "New chat"
+    vi: "Chat mới"
+  retry:
+    en: "Retry"
+    vi: "Thử lại"
+  open_settings:
+    en: "Open Settings"
+    vi: "Mở Cài đặt"
+  request_id:
+    en: "Request id %{id}"
+    vi: "Mã yêu cầu %{id}"
+  one_line:
+    en: "1 line"
+    vi: "1 dòng"
+  n_lines:
+    en: "%{count} lines"
+    vi: "%{count} dòng"
+  script_one_change:
+    en: "1 change in the script, %{lines}"
+    vi: "1 thay đổi trong script, %{lines}"
+  script_changes:
+    en: "%{changes} changes in the script, %{lines}"
+    vi: "%{changes} thay đổi trong script, %{lines}"
+  run_dangerous_title:
+    en: "Run this dangerous statement?"
+    vi: "Chạy câu lệnh nguy hiểm này?"
+  run_script_title:
+    en: "Run this script?"
+    vi: "Chạy script này?"
+  run_command_title:
+    en: "Run this command?"
+    vi: "Chạy lệnh này?"
+  run_statement_title:
+    en: "Run this statement?"
+    vi: "Chạy câu lệnh này?"
+  below_end:
+    en: "The end of the last line is below. Scroll to read it before you run this."
+    vi: "Phần cuối của dòng cuối nằm bên dưới. Hãy cuộn để đọc trước khi chạy."
+  below_one:
+    en: "1 more line below. Scroll to read it before you run this."
+    vi: "Còn 1 dòng bên dưới. Hãy cuộn để đọc trước khi chạy."
+  below_more:
+    en: "%{count} more lines below. Scroll to read them before you run this."
+    vi: "Còn %{count} dòng bên dưới. Hãy cuộn để đọc trước khi chạy."
+  card_database:
+    en: "database %{name}"
+    vi: "cơ sở dữ liệu %{name}"
+  card_collection:
+    en: "collection %{name}"
+    vi: "collection %{name}"
+  dont_run:
+    en: "Don't run"
+    vi: "Không chạy"
+  run_anyway:
+    en: "Run anyway"
+    vi: "Vẫn chạy"
+  type_name_to_run:
+    en: "This is a production connection. To run it, type its name: %{name}"
+    vi: "Đây là kết nối production. Để chạy, hãy gõ tên kết nối: %{name}"
+  type_name_placeholder:
+    en: "Connection name"
+    vi: "Tên kết nối"
+  run:
+    en: "Run"
+    vi: "Chạy"
+  title:
+    en: "Assistant"
+    vi: "Trợ lý"
+  waiting:
+    en: "Waiting"
+    vi: "Đang chờ"
+  new_chat_tip:
+    en: "Start a chat about the active tab's connection"
+    vi: "Bắt đầu cuộc trò chuyện về kết nối của tab đang mở"
+  close_tip:
+    en: "Close the assistant"
+    vi: "Đóng trợ lý"
+  history:
+    en: "History"
+    vi: "Lịch sử"
+  history_tip:
+    en: "Conversations kept for this connection"
+    vi: "Các cuộc trò chuyện được lưu cho kết nối này"
+  history_tip_busy:
+    en: "Not while an answer is being written or a statement waits"
+    vi: "Không dùng được khi câu trả lời đang được viết hoặc có câu lệnh đang chờ"
+  its_connection:
+    en: "its connection"
+    vi: "kết nối của nó"
+  held_elsewhere:
+    en: "%{why} Send starts a new chat for %{name}."
+    vi: "%{why} Gửi sẽ bắt đầu cuộc trò chuyện mới cho %{name}."
+  no_connection:
+    en: "No connection"
+    vi: "Chưa có kết nối"
+  change:
+    en: "Change"
+    vi: "Đổi"
+  change_tip:
+    en: "Choose what the assistant may do on this connection"
+    vi: "Chọn việc trợ lý được làm trên kết nối này"
+  scope_none:
+    en: "no connection"
+    vi: "chưa có kết nối"
+  scope_about:
+    en: "This chat is about %{about}."
+    vi: "Cuộc trò chuyện này về %{about}."
+  scope_new_chat:
+    en: "New chat for %{name}"
+    vi: "Chat mới cho %{name}"
+  empty_title:
+    en: "Ask about your data"
+    vi: "Hỏi về dữ liệu của bạn"
+  empty_body:
+    en: "Write a query from a description, explain or fix one, describe a table. Generated SQL is inserted into an editor; nothing that changes data runs without your click."
+    vi: "Viết truy vấn từ mô tả, giải thích hoặc sửa truy vấn, mô tả một bảng. SQL do trợ lý tạo được chèn vào trình soạn thảo; không có gì thay đổi dữ liệu mà chạy khi bạn chưa bấm."
+  this_connection:
+    en: "this connection"
+    vi: "kết nối này"
+  disclosure_first:
+    en: "Let the assistant use %{subject}?"
+    vi: "Cho phép trợ lý dùng %{subject}?"
+  disclosure_change:
+    en: "What may the assistant do on %{subject}?"
+    vi: "Trợ lý được làm gì trên %{subject}?"
+  disclosure_sends:
+    en: "To answer, the assistant sends your messages and the data below to %{destination}%{model}. Choose how much it may do:"
+    vi: "Để trả lời, trợ lý gửi tin nhắn của bạn và dữ liệu dưới đây tới %{destination}%{model}. Hãy chọn mức nó được làm:"
+  disclosure_model:
+    en: " (model %{model})"
+    vi: " (mô hình %{model})"
+  disclosure_schema:
+    en: "Schema only: the names and types of the tables and columns of this connection, and the definitions of its functions, procedures and triggers."
+    vi: "Chỉ schema: tên và kiểu của các bảng và cột trong kết nối này, cùng định nghĩa của hàm, procedure và trigger."
+  disclosure_read:
+    en: "Read: also the rows returned by read-only queries the assistant runs. It cannot change data."
+    vi: "Đọc: thêm các dòng do truy vấn chỉ đọc mà trợ lý chạy trả về. Nó không thể thay đổi dữ liệu."
+  disclosure_write:
+    en: "Read and write: the assistant may also propose statements that change data or structure. Every one waits for your click on Run before it runs; nothing runs on its own. What a statement returns is sent too."
+    vi: "Đọc và ghi: trợ lý còn được đề xuất các câu lệnh thay đổi dữ liệu hoặc cấu trúc. Mỗi câu lệnh chờ bạn bấm Chạy mới chạy; không có gì tự chạy. Kết quả mà câu lệnh trả về cũng được gửi đi."
+  disclosure_never:
+    en: "Never sent: passwords, connection addresses or keys."
+    vi: "Không bao giờ gửi: mật khẩu, địa chỉ kết nối hay khoá."
+  disclosure_kept:
+    en: "Conversations are kept on this computer so you can reopen them from History; they can contain query results. Turn this off in Settings → AI."
+    vi: "Các cuộc trò chuyện được lưu trên máy tính này để bạn mở lại từ Lịch sử; chúng có thể chứa kết quả truy vấn. Tắt tính năng này trong Cài đặt → AI."
+  disclosure_not_kept:
+    en: "Conversations are not kept on this computer (Settings → AI)."
+    vi: "Các cuộc trò chuyện không được lưu trên máy tính này (Cài đặt → AI)."
+  disclosure_others:
+    en: "The assistant can also read other connections you have allowed for it, each at its own level; its steps then say which connection they are on."
+    vi: "Trợ lý còn đọc được các kết nối khác mà bạn đã cho phép, mỗi kết nối ở mức riêng; các bước của nó khi đó cho biết đang làm trên kết nối nào."
+  disclosure_lowering:
+    en: "Choosing less than now ends this chat (it may hold more than the new level allows). Choosing more does not."
+    vi: "Chọn mức thấp hơn hiện tại sẽ kết thúc cuộc trò chuyện này (nó có thể chứa nhiều hơn mức mới cho phép). Chọn mức cao hơn thì không."
+  disclosure_not_allowed:
+    en: "This connection's type does not allow the assistant to use it."
+    vi: "Loại của kết nối này không cho phép trợ lý dùng nó."
+  not_now:
+    en: "Not now"
+    vi: "Để sau"
+  reason_no_connection:
+    en: "Open a connection to start"
+    vi: "Hãy mở một kết nối để bắt đầu"
+  reason_checking_key:
+    en: "Checking the API key…"
+    vi: "Đang kiểm tra khoá API…"
+  reason_read_only:
+    en: "This conversation ran at a higher access level than this connection has now. It is shown for reading only."
+    vi: "Cuộc trò chuyện này đã chạy ở mức truy cập cao hơn mức hiện tại của kết nối. Nó chỉ hiển thị để đọc."
+  reason_access_changed:
+    en: "Access to this connection changed. Start a new chat."
+    vi: "Quyền truy cập vào kết nối này đã thay đổi. Hãy bắt đầu cuộc trò chuyện mới."
+  reason_access_off:
+    en: "The assistant is off for this connection."
+    vi: "Trợ lý đang tắt cho kết nối này."
+  choose_access:
+    en: "Choose access"
+    vi: "Chọn quyền"
+  asking_reason:
+    en: "A statement is waiting for your answer above. Answer it, or Stop."
+    vi: "Có một câu lệnh đang chờ bạn trả lời ở trên. Hãy trả lời hoặc bấm Dừng."
+  stop:
+    en: "Stop"
+    vi: "Dừng"
+  stopping:
+    en: "Stopping…"
+    vi: "Đang dừng…"
+  send:
+    en: "Send"
+    vi: "Gửi"
+  footer_schema:
+    en: "Schema: %{included} of %{total} tables"
+    vi: "Schema: %{included}/%{total} bảng"
+  footer_usage:
+    en: "Last turn: %{input} in · %{output} out · %{cached} cached"
+    vi: "Lượt gần nhất: %{input} vào · %{output} ra · %{cached} từ bộ nhớ đệm"
+  no_saved:
+    en: "No saved conversations"
+    vi: "Chưa có cuộc trò chuyện nào được lưu"
+  delete_conversation_tip:
+    en: "Delete this conversation"
+    vi: "Xoá cuộc trò chuyện này"
+  replace_title:
+    en: "Replace this chat?"
+    vi: "Thay cuộc trò chuyện này?"
+  replace_body:
+    en: "This chat has messages that are not saved anywhere. Opening another conversation discards them."
+    vi: "Cuộc trò chuyện này có tin nhắn chưa được lưu ở đâu cả. Mở cuộc trò chuyện khác sẽ bỏ chúng đi."
+  open_anyway:
+    en: "Open anyway"
+    vi: "Vẫn mở"
+  delete_all_item:
+    en: "Delete all for this connection…"
+    vi: "Xoá tất cả của kết nối này…"
+  delete_all_title:
+    en: "Delete all saved conversations of this connection?"
+    vi: "Xoá tất cả cuộc trò chuyện đã lưu của kết nối này?"
+  delete_all_body:
+    en: "They are removed from this computer. This cannot be undone."
+    vi: "Chúng sẽ bị xoá khỏi máy tính này. Không thể hoàn tác."
+  delete_all_ok:
+    en: "Delete all"
+    vi: "Xoá tất cả"
+  link_title:
+    en: "Open this link?"
+    vi: "Mở liên kết này?"
+  link_userinfo:
+    en: "The address starts with “%{user}@”. That is a name given to the site, not the site: this link goes to %{site}."
+    vi: "Địa chỉ bắt đầu bằng “%{user}@”. Đó là tên gán cho trang web chứ không phải trang web: liên kết này đi tới %{site}."
+  link_open:
+    en: "Open"
+    vi: "Mở"
+  link_refused_title:
+    en: "This link cannot be opened"
+    vi: "Không mở được liên kết này"
+  link_refused_body:
+    en: "Only web and mail links open from here."
+    vi: "Từ đây chỉ mở được liên kết web và email."
+  level_unavailable:
+    en: "“%{level}” is not available for this connection."
+    vi: "“%{level}” không dùng được cho kết nối này."
+  ago_now:
+    en: "just now"
+    vi: "vừa xong"
+  ago_minutes:
+    en: "%{count} min ago"
+    vi: "%{count} phút trước"
+  ago_hours:
+    en: "%{count} h ago"
+    vi: "%{count} giờ trước"
+  ago_yesterday:
+    en: "yesterday"
+    vi: "hôm qua"
+  ago_days:
+    en: "%{count} days ago"
+    vi: "%{count} ngày trước"
+  open_no_connection:
+    en: "its connection no longer exists"
+    vi: "kết nối của nó không còn tồn tại"
+  open_missing:
+    en: "That conversation is not there any more."
+    vi: "Cuộc trò chuyện đó không còn nữa."
+  open_failed:
+    en: "That conversation could not be opened and is left out."
+    vi: "Không mở được cuộc trò chuyện đó nên nó bị bỏ khỏi danh sách."
+  detach_conversation_deleted:
+    en: "The saved conversation was deleted. This chat will be saved again, as a new conversation, if you continue it."
+    vi: "Cuộc trò chuyện đã lưu đã bị xoá. Cuộc trò chuyện này sẽ được lưu lại thành một cuộc trò chuyện mới nếu bạn tiếp tục."
+  detach_connection_deleted:
+    en: "The saved conversations of this connection were deleted. This chat will be saved again, as a new conversation, if you continue it."
+    vi: "Các cuộc trò chuyện đã lưu của kết nối này đã bị xoá. Cuộc trò chuyện này sẽ được lưu lại thành một cuộc trò chuyện mới nếu bạn tiếp tục."
+  detach_connection_removed:
+    en: "The connection was deleted, and so were its saved conversations. This chat is not kept any more."
+    vi: "Kết nối đã bị xoá, các cuộc trò chuyện đã lưu của nó cũng vậy. Cuộc trò chuyện này không còn được lưu nữa."
+  detach_all_deleted:
+    en: "All saved conversations were deleted. This chat will be saved again, as a new conversation, if you continue it."
+    vi: "Tất cả cuộc trò chuyện đã lưu đã bị xoá. Cuộc trò chuyện này sẽ được lưu lại thành một cuộc trò chuyện mới nếu bạn tiếp tục."
+  not_kept_notice:
+    en: "This conversation could not be kept on this computer (%{why}). It goes on here."
+    vi: "Không lưu được cuộc trò chuyện này trên máy tính (%{why}). Nó vẫn tiếp tục ở đây."
+  stopped_unexpectedly:
+    en: "The assistant stopped unexpectedly."
+    vi: "Trợ lý đã dừng đột ngột."
+  could_not_run:
+    en: "The assistant could not run: %{error}."
+    vi: "Trợ lý không chạy được: %{error}."
+  notice_thinking_dropped:
+    en: "Earlier reasoning no longer matches the conversation and was left out of it."
+    vi: "Phần suy luận trước đó không còn khớp với cuộc trò chuyện nên đã bị bỏ ra."
+  notice_thinking_blocks_dropped:
+    en: "The provider dropped %{count} earlier reasoning block(s) that no longer matched the conversation; the model went on without them."
+    vi: "Nhà cung cấp đã bỏ %{count} khối suy luận trước đó không còn khớp với cuộc trò chuyện; mô hình tiếp tục mà không có chúng."
+  notice_feature_dropped:
+    en: "The provider did not accept %{feature}; continuing without it."
+    vi: "Nhà cung cấp không chấp nhận %{feature}; tiếp tục mà không dùng nó."
+  feature_thinking_binding:
+    en: "the reasoning-binding option"
+    vi: "tuỳ chọn gắn suy luận"
+  feature_server_fallback:
+    en: "the fallback-model option"
+    vi: "tuỳ chọn mô hình dự phòng"
+  notice_notes_in_user_turn:
+    en: "This model takes notes inside the user message; they are sent that way from now on."
+    vi: "Mô hình này nhận ghi chú bên trong tin nhắn của người dùng; từ giờ chúng được gửi theo cách đó."
+  notice_pause_turn:
+    en: "The provider paused the answer before it was complete."
+    vi: "Nhà cung cấp đã tạm dừng câu trả lời trước khi nó hoàn chỉnh."
+  notice_unknown_reason:
+    en: "The answer ended with a reason this version does not know (%{reason})."
+    vi: "Câu trả lời kết thúc với một lý do mà phiên bản này không biết (%{reason})."
+  layer_no_agent:
+    en: "The assistant has no connections to work with."
+    vi: "Trợ lý không có kết nối nào để làm việc."
+  layer_audit:
+    en: "The assistant needs its audit log, which could not be opened: %{error}."
+    vi: "Trợ lý cần nhật ký kiểm toán của nó, nhưng không mở được: %{error}."
+  layer_config:
+    en: "The AI settings cannot be used: %{error}. Check Settings → AI."
+    vi: "Không dùng được cài đặt AI: %{error}. Hãy kiểm tra Cài đặt → AI."
+  tab_connection:
+    en: "this tab's connection"
+    vi: "kết nối của tab này"
+  this_tab:
+    en: "this tab"
+    vi: "tab này"
+  menu_format_sql:
+    en: "Format SQL"
+    vi: "Định dạng SQL"
+  menu_explain:
+    en: "Assistant: Explain"
+    vi: "Trợ lý: Giải thích"
+  menu_fix:
+    en: "Assistant: Fix"
+    vi: "Trợ lý: Sửa"
+  menu_optimise:
+    en: "Assistant: Optimise"
+    vi: "Trợ lý: Tối ưu"
+  why_asking:
+    en: "a statement is waiting for your answer"
+    vi: "có câu lệnh đang chờ bạn trả lời"
+  why_busy:
+    en: "an answer is still being written"
+    vi: "câu trả lời vẫn đang được viết"
+  why_setup:
+    en: "the assistant could not be set up"
+    vi: "không thiết lập được trợ lý"
+  why_no_connection:
+    en: "there is no connection to ask about"
+    vi: "không có kết nối nào để hỏi"
+  why_access_off:
+    en: "the assistant is off for this connection"
+    vi: "trợ lý đang tắt cho kết nối này"
+  why_no_key:
+    en: "no API key is set"
+    vi: "chưa đặt khoá API"
+  why_no_model:
+    en: "no model is chosen"
+    vi: "chưa chọn mô hình"
+  why_checking_key:
+    en: "the API key is still being checked"
+    vi: "khoá API vẫn đang được kiểm tra"
+  why_key_unavailable:
+    en: "the API key could not be read"
+    vi: "không đọc được khoá API"
+  why_access_level:
+    en: "this chat cannot go on at the connection's present access level"
+    vi: "cuộc trò chuyện này không thể tiếp tục ở mức truy cập hiện tại của kết nối"
+  not_sent:
+    en: "Not sent: %{why}. The message is in the box."
+    vi: "Chưa gửi: %{why}. Tin nhắn vẫn còn trong ô nhập."
+  editor_empty:
+    en: "The editor is empty: there is nothing to ask about"
+    vi: "Trình soạn thảo đang trống: không có gì để hỏi"
+  new_chat_kept:
+    en: "New chat for %{new}. The previous chat, about %{old}, is in the History of %{old}."
+    vi: "Cuộc trò chuyện mới cho %{new}. Cuộc trò chuyện trước, về %{old}, nằm trong Lịch sử của %{old}."
+  new_chat_not_kept:
+    en: "New chat for %{new}. The previous chat, about %{old}, was not kept."
+    vi: "Cuộc trò chuyện mới cho %{new}. Cuộc trò chuyện trước, về %{old}, đã không được lưu."
+  block_table:
+    en: "Table"
+    vi: "Bảng"
+  block_error_left_out:
+    en: "Error left out"
+    vi: "Lỗi đã bị lược bỏ"
+  block_error:
+    en: "Error"
+    vi: "Lỗi"
+  danger_delete:
+    en: "DELETE without WHERE removes every row of the table"
+    vi: "DELETE không có WHERE sẽ xoá mọi dòng của bảng"
+  danger_update:
+    en: "UPDATE without WHERE changes every row of the table"
+    vi: "UPDATE không có WHERE sẽ đổi mọi dòng của bảng"
+  danger_merge:
+    en: "MERGE … WHEN MATCHED THEN DELETE removes rows without a condition"
+    vi: "MERGE … WHEN MATCHED THEN DELETE xoá các dòng mà không có điều kiện"
+  danger_filter:
+    en: "the filter is empty, so it applies to every document of the collection"
+    vi: "bộ lọc trống nên áp dụng cho mọi document của collection"
+  danger_drop_index:
+    en: "dropping an index makes the queries that use it slow, and it can take a long time to build again"
+    vi: "xoá một index làm các truy vấn dùng nó chậm đi, và có thể mất nhiều thời gian để tạo lại"
+  danger_drop_collection:
+    en: "dropping a collection deletes all its documents and indexes"
+    vi: "xoá một collection sẽ xoá mọi document và index của nó"
+  log_error:
+    en: "Assistant: %{message}"
+    vi: "Trợ lý: %{message}"
+  log_not_kept:
+    en: "Assistant: the conversation could not be kept (%{why})"
+    vi: "Trợ lý: không lưu được cuộc trò chuyện (%{why})"

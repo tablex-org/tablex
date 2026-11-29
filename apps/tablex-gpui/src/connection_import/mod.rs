@@ -416,25 +416,25 @@ impl ImportedConnection {
         let mut label = match &self.ssh {
             Some(ssh) => {
                 let port = if ssh.port == "22" { String::new() } else { format!(":{}", ssh.port) };
-                let mut label = format!("via SSH {}@{}{port}", ssh.user, ssh.host);
+                let mut label = t!("tunnel_route.via_ssh", host = format!("{}@{}{port}", ssh.user, ssh.host)).into_owned();
                 match ssh.jumps.len() {
                     0 => {}
-                    1 => label.push_str(" (1 jump)"),
-                    count => label.push_str(&format!(" ({count} jumps)")),
+                    1 => label.push_str(&format!(" {}", t!("tunnel_route.jump_one"))),
+                    count => label.push_str(&format!(" {}", t!("tunnel_route.jump_other", count = count))),
                 }
                 if let Some(proxy) = &self.proxy {
-                    label.push_str(&format!(" through {}", proxy.describe()));
+                    label.push_str(&format!(" {}", t!("tunnel_route.through", proxy = proxy.describe())));
                 }
                 label
             }
             None => match &self.proxy {
-                Some(proxy) => format!("via {}", proxy.describe()),
-                None => "no tunnel or proxy imported".to_owned(),
+                Some(proxy) => t!("tunnel_route.via", route = proxy.describe()).into_owned(),
+                None => t!("tunnel_route.none_imported").into_owned(),
             },
         };
         match self.route_off_reason() {
-            Some(reason) => label.push_str(&format!(" (off: {reason})")),
-            None if !self.route_usable() => label.push_str(" (off: a secret is missing)"),
+            Some(reason) => label.push_str(&format!(" {}", t!("tunnel_route.off", reason = reason))),
+            None if !self.route_usable() => label.push_str(&format!(" {}", t!("tunnel_route.off_secret"))),
             None => {}
         }
         Some(label)
@@ -474,6 +474,8 @@ impl ImportedConnection {
             return Err(ImportError::UnsupportedKind);
         };
         let mut form = ConnectionFormState::new(*kind);
+        // An import keeps what the source file says, including saying nothing about TLS.
+        form.tls_secure_default = false;
         form.name = self.name.clone();
         form.password = self
             .password
@@ -926,6 +928,17 @@ mod tests {
         assert!(record.save_password);
         assert!(!serde_json::to_string(&record).unwrap().contains("p@ss"));
         assert_eq!(record.id, record.id.to_ascii_uppercase());
+    }
+
+    #[test]
+    fn an_import_with_no_tls_in_the_source_does_not_get_the_new_connection_default() {
+        for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql] {
+            let mut connection = ImportedConnection::new("legacy".into(), ImportKind::Supported(kind));
+            connection.host = "db.example.com".into();
+            connection.username = "app".into();
+            let uri = connection.to_record(1.0).unwrap().uri;
+            assert!(!uri.contains("ssl"), "the source said nothing about TLS: {uri}");
+        }
     }
 
     #[test]

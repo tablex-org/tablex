@@ -18,14 +18,23 @@ use super::*;
 use crate::app::remote_search::{remote_search_wanted, DEBOUNCE, MAX_IN_FLIGHT};
 use crate::navigator::sql_driver;
 
+/// What the dialog was opened to pick the second one of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) enum CompareFrom {
+    /// Compare DDL With…: the first table or view.
+    Ddl(NavigatorNodeId),
+    /// Compare Schema With…: the first schema (or database).
+    Schema(NavigatorNodeId),
+}
+
 #[derive(Default)]
 pub(super) struct GotoState {
     list: Option<gpui::Entity<ListState<PaletteDelegate>>>,
     catalog: Option<CatalogCache>,
     /// The dialog is open.
     open: bool,
-    /// Compare DDL With…: the first table or view; the object chosen in the dialog is the second one.
-    compare_from: Option<NavigatorNodeId>,
+    /// Compare DDL / Schema With…: the first one; the object chosen in the dialog is the second one.
+    compare_from: Option<CompareFrom>,
     /// The catalog the dialog's remote search loads into (the sidebar's own is never touched);
     /// made when the first search starts, dropped with the dialog.
     nav: Option<NavigatorState>,
@@ -48,7 +57,7 @@ impl AppRoot {
     }
 
     /// The dialog; with `compare_from` it picks the second object of a DDL compare instead of revealing the one chosen.
-    pub(in crate::app) fn open_goto(&mut self, compare_from: Option<NavigatorNodeId>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn open_goto(&mut self, compare_from: Option<CompareFrom>, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.goto.open && window.has_active_dialog(cx) {
             window.close_dialog(cx);
             self.end_goto_search(cx);
@@ -71,6 +80,7 @@ impl AppRoot {
         };
         self.palette.goto.open = true;
         let comparing = compare_from.is_some();
+        let schema_comparing = matches!(compare_from, Some(CompareFrom::Schema(_)));
         self.palette.goto.compare_from = compare_from;
         self.palette.goto.epoch += 1;
         self.palette.goto.catalog = None;
@@ -99,10 +109,12 @@ impl AppRoot {
                             .h(px(height))
                             .child(
                                 List::new(&list)
-                                    .search_placeholder(if comparing {
+                                    .search_placeholder(if schema_comparing {
+                                        t!("schema_compare.pick_placeholder")
+                                    } else if comparing {
                                         t!("menu.compare_pick_placeholder")
                                     } else {
-                                        std::borrow::Cow::Borrowed("Go to table, view, function, collection…")
+                                        t!("command_palette.goto_placeholder")
                                     }),
                             ),
                     )
@@ -387,6 +399,22 @@ impl AppRoot {
         goto.loading = false;
     }
 
+    /// A result of the dialog was chosen: the second schema of Compare Schema With…, else [`Self::goto_object_node`].
+    pub(in crate::app) fn goto_pick(&mut self, node: &NavigatorNodeId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(CompareFrom::Schema(first)) = self.palette.goto.compare_from.clone() {
+            self.end_goto_search(cx);
+            match self.schema_compare_namespace_of(&first).zip(self.schema_compare_namespace_of(node)) {
+                Some((source, target)) => self.open_schema_compare(source, Some(target), window, cx),
+                None => {
+                    self.sidebar.notice = Some(t!("schema_compare.pick_schema").into_owned());
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        self.goto_object_node(node, cx);
+    }
+
     /// Reveals the chosen object in the tree and opens it.
     pub(in crate::app) fn goto_object_node(&mut self, node: &NavigatorNodeId, cx: &mut Context<Self>) {
         // A MongoDB node may be known to the dialog's catalog only: read it before that is dropped.
@@ -401,11 +429,17 @@ impl AppRoot {
         // Compare DDL With…: the choice is the second object, whatever is revealed or opened otherwise.
         if let Some(first) = self.palette.goto.compare_from.take() {
             self.end_goto_search(cx);
-            if matches!(node, NavigatorNodeId::Object { .. }) {
-                self.open_ddl_compare(first, node.clone(), cx);
-            } else {
-                self.sidebar.notice = Some(t!("menu.compare_pick_table").into_owned());
-                cx.notify();
+            match first {
+                CompareFrom::Ddl(first) if matches!(node, NavigatorNodeId::Object { .. }) => self.open_ddl_compare(first, node.clone(), cx),
+                CompareFrom::Ddl(_) => {
+                    self.sidebar.notice = Some(t!("menu.compare_pick_table").into_owned());
+                    cx.notify();
+                }
+                // Compare Schema With… is answered by `goto_pick`, which has the window it opens its tab in.
+                CompareFrom::Schema(_) => {
+                    self.sidebar.notice = Some(t!("schema_compare.pick_schema").into_owned());
+                    cx.notify();
+                }
             }
             return;
         }

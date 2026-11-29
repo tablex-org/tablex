@@ -2,6 +2,14 @@ use super::super::*;
 use super::detail::CellDetailEditor;
 use gpui_component::button::{ButtonCustomVariant, ButtonGroup};
 
+#[cfg(test)]
+thread_local! {
+    /// The cell (position, type, whether it shows the JSON viewer) each drawn frame of the
+    /// Details panel showed (tests only).
+    pub(in crate::app) static DETAIL_FRAMES: std::cell::RefCell<Vec<(CellPosition, String, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The convert preview applies only to the tab and cell it was chosen for
 /// (and only while its kind is still offered for the cell's value).
 pub(in crate::app) fn scoped_convert(
@@ -391,6 +399,7 @@ impl AppRoot {
         tab: CellDetailTab,
         active: bool,
         compact: bool,
+        lone: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (selector, close_selector, icon, label) = match tab {
@@ -413,6 +422,20 @@ impl AppRoot {
                 t!("grid.row"),
             ),
         };
+        // The only open tab is the panel's title: its icon and label, no tab chrome and no close
+        // button of its own (the panel's close button ends the panel).
+        if lone {
+            return super::placement::panel_title(
+                div()
+                    .debug_selector(move || selector.into())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Icon::empty().path(icon).size(px(13.0)))
+                    .child(div().debug_selector(move || format!("{selector}-body")).child(label)),
+            )
+            .into_any_element();
+        }
         let color = if active {
             theme::text()
         } else {
@@ -566,13 +589,7 @@ impl AppRoot {
         geometry.resolved_position_avoiding(area, avoid)
     }
 
-    /// Floating, non-modal panel. gpui-component 0.6.6 only offers modal
-    /// dialogs/sheets and anchored popovers that dismiss on outside click, none
-    /// of which keep the grid interactive or can be dragged, so this composes
-    /// gpui's own `deferred` + `anchored` primitives (window coordinates,
-    /// snapped to the window) with a header drag handle and a corner resize
-    /// grip. A transparent full-window overlay exists only while dragging so
-    /// mouse moves are not lost when the pointer leaves the handle.
+    /// The cell detail panel as a floating, non-modal panel (`placement::floating_popup`).
     pub(in crate::app) fn render_cell_detail_popup(
         &self,
         tab_id: u64,
@@ -582,115 +599,32 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let area = self.cell_detail_popup_area(tab_id, viewport);
-        let geometry = state.popup.clamped(area);
-        let (x, y) = self.cell_detail_popup_position(tab_id, &geometry, area);
+        let geometry = state.popup.geometry.clamped(area);
+        let position = self.cell_detail_popup_position(tab_id, &geometry, area);
         let panel = self.render_cell_detail_panel(tab_id, state, detail, cx);
-        let grip = div()
-            .debug_selector(|| "cell-detail-popup-resize".into())
-            .absolute()
-            .right_0()
-            .bottom_0()
-            .w(px(16.0))
-            .h(px(16.0))
-            .cursor_nwse_resize()
-            .child(
-                Icon::empty()
-                    .path("icons/maximize.svg")
-                    .size(px(10.0))
-                    .text_color(theme::text_faint())
-                    .absolute()
-                    .right(px(3.0))
-                    .bottom(px(3.0)),
-            )
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.begin_cell_detail_popup_drag(
-                        tab_id,
-                        crate::cell_detail::PopupDragKind::Resize,
-                        event.position,
-                        window.viewport_size(),
-                        cx,
-                    );
-                }),
-            );
-        let popup = div()
-            .id("cell-detail-popup")
-            .debug_selector(|| "cell-detail-popup".into())
-            // The popup floats over the grid in a deferred layer; without
-            // occluding, wheel/click events also reach the grid behind it
-            // (scrolling the popup scrolled the table). `occlude` blocks all
-            // mouse interaction, including scroll, for hitboxes behind it.
-            .occlude()
-            .relative()
-            .w(px(geometry.size.0))
-            .h(px(geometry.size.1))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(theme::border_strong())
-            // Visible elevation over the grid: 1px border plus a soft, dark
-            // drop shadow (offset down, wide blur).
-            .shadow(vec![
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.55),
-                    offset: gpui::point(px(0.0), px(10.0)),
-                    blur_radius: px(28.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                },
-                gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.35),
-                    offset: gpui::point(px(0.0), px(2.0)),
-                    blur_radius: px(6.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                },
-            ])
-            .overflow_hidden()
-            .bg(theme::background())
-            .child(panel)
-            .child(grip);
-        let overlay = state.popup_drag.is_some().then(|| {
-            gpui::deferred(
-                gpui::anchored().position(gpui::point(px(0.0), px(0.0))).child(
-                    div()
-                        .debug_selector(|| "cell-detail-popup-drag-overlay".into())
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .on_mouse_move(cx.listener(
-                            move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                                this.update_cell_detail_popup_drag(
-                                    tab_id,
-                                    event.position,
-                                    window.viewport_size(),
-                                    cx,
-                                );
-                            },
-                        ))
-                        .on_mouse_up(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| this.end_cell_detail_popup_drag(tab_id, cx)),
-                        )
-                        .on_mouse_up_out(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| this.end_cell_detail_popup_drag(tab_id, cx)),
-                        ),
-                ),
-            )
-            .with_priority(2)
-        });
-        div()
-            .children(overlay)
-            .child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .position(gpui::point(px(x), px(y)))
-                        .snap_to_window()
-                        .child(popup),
-                )
-                .with_priority(1),
-            )
-            .into_any_element()
+        super::placement::floating_popup(
+            super::placement::FloatingPopup {
+                selector: "cell-detail-popup",
+                geometry,
+                position,
+                viewport,
+                dragging: state.popup.drag.is_some(),
+            },
+            panel,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                this.begin_cell_detail_popup_drag(
+                    tab_id,
+                    crate::cell_detail::PopupDragKind::Resize,
+                    event.position,
+                    window.viewport_size(),
+                    cx,
+                );
+            }),
+            cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                this.update_cell_detail_popup_drag(tab_id, event.position, window.viewport_size(), cx);
+            }),
+            cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| this.end_cell_detail_popup_drag(tab_id, cx)),
+        )
     }
 
     /// The panel in the window of its own: the whole window, following the selection of its tab.
@@ -728,19 +662,19 @@ impl AppRoot {
                 &placeholder
             }
         };
+        #[cfg(test)]
+        if has_detail {
+            DETAIL_FRAMES.with(|frames| {
+                frames.borrow_mut().push((detail.position, detail.type_name.clone(), detail.formatted_json.is_some()))
+            });
+        }
         let panel_is_bottom = state.placement == CellDetailPlacement::Bottom;
         let panel_is_popup = state.placement == CellDetailPlacement::Popup;
         let panel_is_window = state.placement == CellDetailPlacement::Window;
-        let header_height = if panel_is_popup {
-            34.0
-        } else if panel_is_bottom {
-            32.0
-        } else {
-            theme::RESULT_GRID_HEADER_HEIGHT
-        };
         let body_padding = if panel_is_bottom { 6.0 } else { 12.0 };
         let body_gap = if panel_is_bottom { 6.0 } else { 10.0 };
-        let value_min_height = if panel_is_bottom { 40.0 } else { 64.0 };
+        // About three lines of the value and its border, in every placement.
+        let value_min_height = 64.0;
         let is_details = state.tab == CellDetailTab::Details;
         let editing = is_details
             && self
@@ -751,60 +685,28 @@ impl AppRoot {
                 .is_some_and(|edit| edit.position == detail.position);
 
         let placement_root = cx.entity().downgrade();
-        let current_placement = state.placement;
-        // Icon passed as a child, not `.icon()`: gpui-component 0.7.0 sizes an
-        // icon-only Button as a fixed square (`size_6`), which clips the
-        // dropdown caret. With content it uses padded sizing that fits both.
-        let placement = Button::new(("cell-detail-placement", tab_id))
-            .child(placement_icon(current_placement).size(px(13.0)))
-            // XSmall keeps icon + caret narrow so the three labelled tabs still
-            // fit the default-width header.
-            .with_size(Size::XSmall)
-            .compact()
-            .custom(chrome_button_variant(false, cx))
-            .rounded(px(4.0))
-            .dropdown_caret(true)
-            .tooltip(t!("grid.panel_placement"))
-            .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
-                let mut menu = menu.min_w(px(160.0));
-                for (option, label) in [
-                    (CellDetailPlacement::Right, t!("grid.side_right")),
-                    (CellDetailPlacement::Bottom, t!("grid.bottom")),
-                    (CellDetailPlacement::Popup, t!("grid.popup")),
-                    (CellDetailPlacement::Window, t!("grid.panel_in_window")),
-                ] {
-                    let root = placement_root.clone();
-                    // The icon and label of the Results place menu (`place_menu_item`).
-                    menu = menu.item(
-                        PopupMenuItem::element(move |_, _| {
-                            div()
-                                .debug_selector(move || format!("cell-detail-placement-{}", placement_slug(option)))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(placement_icon(option).size(px(13.0)))
-                                .child(label.clone())
-                        })
-                        .checked(current_placement == option)
-                            .on_click(move |_, _, app| {
-                                let _ = root.update(app, |this, cx| {
-                                    this.set_cell_detail_placement(tab_id, option, cx);
-                                });
-                            }),
-                    );
-                }
-                menu
-            });
-        let close = Button::new(("cell-detail-close", tab_id))
-            .icon(Icon::new(IconName::Close).size(px(14.0)))
-            .with_size(Size::Small)
-            .compact()
-            .custom(chrome_button_variant(false, cx))
-            .rounded(px(4.0))
-            .tooltip(t!("grid.close_panel"))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.close_cell_detail_panel(tab_id, cx);
-            }));
+        let placement = super::placement::panel_place_button(
+            ("cell-detail-placement", tab_id),
+            "cell-detail-placement",
+            &CELL_DETAIL_PLACES,
+            panel_place_of(state.placement),
+            t!("grid.panel_placement").into_owned(),
+            cx,
+            move |place, app| {
+                let _ = placement_root.update(app, |this, cx| {
+                    this.set_cell_detail_placement(tab_id, cell_detail_placement_of(place), cx);
+                });
+            },
+        );
+        let close = super::placement::panel_icon_button(
+            ("cell-detail-close", tab_id),
+            Icon::new(IconName::Close),
+            chrome_button_variant(false, cx),
+        )
+        .tooltip(t!("grid.close_panel"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.close_cell_detail_panel(tab_id, cx);
+        }));
 
         let wrap = |selector: &'static str, button: Button| {
             div()
@@ -828,20 +730,12 @@ impl AppRoot {
             .items_center()
             .overflow_hidden()
             .children(state.opened_tabs.iter().map(|tab| {
-                self.render_cell_detail_tab(tab_id, *tab, *tab == state.tab, compact_tabs, cx)
+                self.render_cell_detail_tab(tab_id, *tab, *tab == state.tab, compact_tabs, state.opened_tabs.len() == 1, cx)
             }));
-        let header = div()
-            .debug_selector(|| "cell-detail-header".into())
-            .h(px(header_height))
-            .flex()
-            .items_center()
+        // The tabs need the width: no gaps between them and the buttons, as before.
+        let header = super::placement::panel_header("cell-detail-header", panel_place_of(state.placement))
             .gap(px(0.0))
-            .flex_shrink_0()
-            .pl(px(0.0))
             .pr(px(4.0))
-            .border_b_1()
-            .border_color(theme::border())
-            .bg(theme::chrome())
             .child(tab_strip)
             // Spacer between tabs and controls; in popup mode it is the
             // title-bar drag handle.
@@ -866,12 +760,7 @@ impl AppRoot {
                         )
                     }),
             )
-            .child(
-                div()
-                    .debug_selector(|| "cell-detail-placement".into())
-                    .flex_shrink_0()
-                    .child(placement),
-            )
+            .child(div().flex_shrink_0().child(placement))
             .child(wrap("cell-detail-close", close));
 
         let metadata_label_width = if panel_is_bottom { 44.0 } else { 64.0 };
@@ -1210,22 +1099,18 @@ impl AppRoot {
                 .rounded(px(4.0))
                 .tooltip(label)
         };
-        let value_header = div()
-            .debug_selector(|| "cell-detail-value-header".into())
-            .flex_shrink_0()
+        // The label never shrinks or wraps; when the panel is too narrow for
+        // the label and every control on one line, the controls wrap onto
+        // further right-aligned lines instead of squeezing the label.
+        let value_controls = div()
+            .debug_selector(|| "cell-detail-value-controls".into())
+            .ml_auto()
+            .min_w_0()
             .flex()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap(px(4.0))
-            .min_h(px(22.0))
-            .child(
-                div()
-                    .debug_selector(|| "cell-detail-value-label".into())
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(11.0))
-                    .text_color(theme::text_muted())
-                    .child(t!("grid.value")),
-            )
             .when(json_like && !editing, |this| {
                 this.child(div().debug_selector(|| "cell-detail-value-mode".into()).child(mode_toggle))
             })
@@ -1299,6 +1184,24 @@ impl AppRoot {
                         })),
                 ))
             });
+        let value_header = div()
+            .debug_selector(|| "cell-detail-value-header".into())
+            .flex_shrink_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.0))
+            .min_h(px(22.0))
+            .child(
+                div()
+                    .debug_selector(|| "cell-detail-value-label".into())
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_size(px(11.0))
+                    .text_color(theme::text_muted())
+                    .child(t!("grid.value")),
+            )
+            .child(value_controls);
         let editing_controls = div()
             .flex()
             .justify_end()
@@ -1333,7 +1236,8 @@ impl AppRoot {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h(px(value_min_height))
+            // The header row, the gap and the least box: below this the box would run into what follows.
+            .min_h(px(value_min_height + 22.0 + 4.0))
             .gap(px(4.0))
             .child(value_header)
             .child(value_body)
@@ -1394,8 +1298,7 @@ impl AppRoot {
             .flex_shrink_0()
             .w_full()
             .flex()
-            .when(panel_is_bottom, |this| this.flex_row().justify_end().gap(px(4.0)))
-            .when(!panel_is_bottom, |this| this.flex_col())
+            .flex_col()
             .p(px(4.0))
             .border_t_1()
             .border_color(theme::border())
@@ -1431,25 +1334,44 @@ impl AppRoot {
             CellDetailTab::Details if !has_detail => {
                 cell_detail_empty_state("cell-detail-empty", t!("grid.select_a_cell_in_the_grid"))
             }
-            CellDetailTab::Details => div()
+            // Docked at the bottom the panel is short and wide: the title, the metadata and the actions
+            // sit in a column on the left and the value gets the whole height on the right.
+            CellDetailTab::Details if panel_is_bottom => div()
+                .debug_selector(|| "cell-detail-body-content".into())
                 .w_full()
                 .h_full()
-                .flex()
-                .flex_col()
                 .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .flex_row()
+                .gap(px(12.0))
+                .px(px(12.0))
+                .py(px(body_padding))
                 .child(
                     div()
-                        .debug_selector(|| "cell-detail-body-content".into())
-                        .w_full()
+                        .id(("cell-detail-body-scroll", tab_id))
+                        .debug_selector(|| "cell-detail-body-side".into())
+                        .w(px(300.0))
+                        .flex_shrink_0()
+                        .h_full()
                         .flex()
                         .flex_col()
-                        .flex_1()
-                        .min_h_0()
                         .gap(px(body_gap))
-                        .p(px(body_padding))
-                        .px(px(12.0))
+                        .overflow_y_scrollbar()
                         .child(column_title)
                         .child(metadata)
+                        .child(actions),
+                )
+                .child(
+                    div()
+                        .id(("cell-detail-value-scroll", tab_id))
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(body_gap))
+                        .overflow_y_scrollbar()
                         .child(value)
                         .when_some(self.detail_message(tab_id), |this, error| {
                             this.child(
@@ -1462,7 +1384,40 @@ impl AppRoot {
                             )
                         }),
                 )
-                .child(actions)
+                .into_any_element(),
+            // A panel too short for the title, the metadata, a value box and the actions scrolls them
+            // all in here, so the box is never covered by the actions.
+            CellDetailTab::Details => div()
+                .debug_selector(|| "cell-detail-body-content".into())
+                .w_full()
+                .h_full()
+                .min_h_0()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id(("cell-detail-body-scroll", tab_id))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(body_gap))
+                        .p(px(body_padding))
+                        .px(px(12.0))
+                        .overflow_y_scrollbar()
+                        .child(column_title)
+                        .child(metadata)
+                        .child(value)
+                        .when_some(self.detail_message(tab_id), |this, error| {
+                            this.child(
+                                div()
+                                    .debug_selector(|| "cell-detail-error".into())
+                                    .flex_shrink_0()
+                                    .text_size(px(10.0))
+                                    .text_color(theme::danger())
+                                    .child(error),
+                            )
+                        })
+                        .child(actions),
+                )
                 .into_any_element(),
             CellDetailTab::Column => self.render_cell_detail_column(state.column.as_ref()),
             CellDetailTab::Row if state.target.is_none() => {
@@ -1546,28 +1501,35 @@ pub(in crate::app) fn row_tree_value_color(type_name: &str, container: bool) -> 
     }
 }
 
-fn placement_icon(placement: CellDetailPlacement) -> Icon {
+/// The places the Value panel's menu offers (the order the three side panels share).
+const CELL_DETAIL_PLACES: [super::placement::PanelPlace; 4] = {
+    use super::placement::PanelPlace;
+    [PanelPlace::Right, PanelPlace::Bottom, PanelPlace::Popup, PanelPlace::Window]
+};
+
+fn panel_place_of(placement: CellDetailPlacement) -> super::placement::PanelPlace {
+    use super::placement::PanelPlace;
     match placement {
-        CellDetailPlacement::Right => Icon::new(IconName::PanelRight),
-        CellDetailPlacement::Bottom => Icon::new(IconName::PanelBottom),
-        CellDetailPlacement::Popup => Icon::empty().path("icons/maximize.svg"),
-        // The icon of the Results place menu's window.
-        CellDetailPlacement::Window => Icon::empty().path("icons/maximize-2.svg"),
+        CellDetailPlacement::Right => PanelPlace::Right,
+        CellDetailPlacement::Bottom => PanelPlace::Bottom,
+        CellDetailPlacement::Popup => PanelPlace::Popup,
+        CellDetailPlacement::Window => PanelPlace::Window,
     }
 }
 
-fn placement_slug(placement: CellDetailPlacement) -> &'static str {
-    match placement {
-        CellDetailPlacement::Right => "right",
-        CellDetailPlacement::Bottom => "bottom",
-        CellDetailPlacement::Popup => "popup",
-        CellDetailPlacement::Window => "window",
+fn cell_detail_placement_of(place: super::placement::PanelPlace) -> CellDetailPlacement {
+    use super::placement::PanelPlace;
+    match place {
+        PanelPlace::Right | PanelPlace::Tab => CellDetailPlacement::Right,
+        PanelPlace::Bottom => CellDetailPlacement::Bottom,
+        PanelPlace::Popup => CellDetailPlacement::Popup,
+        PanelPlace::Window => CellDetailPlacement::Window,
     }
 }
 
 /// Ghost-style chrome button colors for the cell-detail rail and header.
 /// `Button::custom` is the official themed-variant hook in gpui-component.
-pub(super) fn chrome_button_variant(active: bool, cx: &gpui::App) -> ButtonCustomVariant {
+pub(in crate::app) fn chrome_button_variant(active: bool, cx: &gpui::App) -> ButtonCustomVariant {
     let (bg, fg) = if active {
         (theme::accent_surface(), theme::accent())
     } else {

@@ -97,6 +97,30 @@ pub fn lookup(key: &str) -> std::borrow::Cow<'static, str> {
         .unwrap_or_else(|| std::borrow::Cow::Owned(key.to_owned()))
 }
 
+/// The English ending of a counted noun (`one` for 1, `many` otherwise); Vietnamese has none, and its texts keep the
+/// placeholder at the place the ending would be.
+pub fn inflect(count: impl TryInto<u64>, one: &'static str, many: &'static str) -> &'static str {
+    if current() == Locale::Vi {
+        ""
+    } else if count.try_into().ok() == Some(1) {
+        one
+    } else {
+        many
+    }
+}
+
+/// The text of a literal key as a `&'static str`, for fields and tuples that hold their labels so: made once for each language
+/// and key, then kept for the life of the process (the keys are literals, so the set is small).
+pub fn lookup_static(key: &'static str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<(&'static str, &'static str), &'static str>>> = OnceLock::new();
+    let mut cache = CACHE.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    *cache
+        .entry((code(), key))
+        .or_insert_with(|| Box::leak(lookup(key).into_owned().into_boxed_str()))
+}
+
 /// [`lookup`] with a text of its own for a key that has none (English labels that are their own source).
 pub fn lookup_or(key: &str, fallback: &str) -> std::borrow::Cow<'static, str> {
     crate::_rust_i18n_try_translate(code(), key)
@@ -253,7 +277,7 @@ mod tests {
 
     #[test]
     fn every_key_the_source_reads_exists() {
-        let literal = regex::Regex::new(r#"\bts?!\(\s*"([^"]+)""#).unwrap();
+        let literal = regex::Regex::new(r#"\b(?:ts?|tstatic)!\(\s*"([^"]+)""#).unwrap();
         let unavailable = regex::Regex::new(r#""(settings\.unavailable\.[a-z_]+)""#).unwrap();
         let en = messages("en");
         let mut used = 0;
@@ -275,7 +299,7 @@ mod tests {
     fn no_key_goes_unused() {
         // Keys read by a name built at run time: the registry (a setting's id, its group, a page) and
         // the ones below, each tested where it is built.
-        const BUILT: &[&str] = &["settings.item.", "settings.group.", "settings.nav.", "menu.tab."];
+        const BUILT: &[&str] = &["settings.item.", "settings.group.", "settings.nav.", "menu.tab.", "shortcut."];
         let sources = sources();
         let unused: Vec<_> = messages("en")
             .keys()

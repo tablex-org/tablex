@@ -81,7 +81,7 @@ impl AppRoot {
     /// "Compare DDL With…" on `id`: asks for the second object with the Go to Object dialog.
     pub(super) fn compare_ddl_with(&mut self, id: &NavigatorNodeId, window: &mut Window, cx: &mut Context<Self>) {
         if self.comparable(id) {
-            self.open_goto(Some(id.clone()), window, cx);
+            self.open_goto(Some(super::command_palette::CompareFrom::Ddl(id.clone())), window, cx);
         }
     }
 
@@ -99,7 +99,7 @@ impl AppRoot {
             return;
         }
         let (NavigatorNodeId::Object { connection, object: left_name, .. }, NavigatorNodeId::Object { object: right_name, .. }) = (&left, &right) else { return };
-        let title = format!("Compare {left_name} \u{2194} {right_name}");
+        let title = t!("schema_compare.title_ddl", left = left_name, right = right_name).into_owned();
         let tab_id = self.workspace.open_compare_tab(connection, &title);
         let state = DdlCompareState {
             left: CompareSide { label: self.compare_label(&left), id: left },
