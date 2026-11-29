@@ -808,21 +808,25 @@ fn a_server_that_does_not_answer_the_rollback_is_dropped_after_a_bounded_wait() 
 
 #[test]
 fn an_idle_transaction_is_rolled_back_and_the_model_is_told_why() {
+    // The real clock runs: the first sweep after `begin` must come before the timeout, which a
+    // loaded machine can only meet with room to spare (it is two cheap calls), and the wait after
+    // it is longer than the timeout, so the second sweep is certain to find it idle.
+    let idle = Duration::from_millis(600);
     let fx = fixture(Options {
-        idle: Some(Duration::from_millis(60)),
+        idle: Some(idle),
         ..Options::default()
     });
     // Cheap with nothing open.
     assert_eq!(fx.layer.expire_idle_transactions(), 0);
     let tx = fx.begin(PG);
     assert_eq!(fx.layer.expire_idle_transactions(), 0, "not idle yet");
-    std::thread::sleep(Duration::from_millis(120));
+    std::thread::sleep(idle + Duration::from_millis(100));
     assert_eq!(fx.layer.expire_idle_transactions(), 1);
     assert_eq!(fx.own(PG).control_calls(), [TxControl::Begin, TxControl::Rollback]);
     assert_eq!(fx.own(PG).disconnects.load(Ordering::SeqCst), 1);
     let gone = fx.run_in(PG, &tx, "SELECT 1");
     assert_eq!(code(&gone), "agent.transaction_gone");
-    assert!(message(&gone).contains("rolled back after 60 ms idle"), "{}", message(&gone));
+    assert!(message(&gone).contains("rolled back after 600 ms idle"), "{}", message(&gone));
     assert_eq!(fx.layer.expire_idle_transactions(), 0);
     // The expiry is in the audit log.
     assert!(fx.audit().iter().any(|entry| entry.tool == "expire_transaction"
@@ -833,12 +837,15 @@ fn an_idle_transaction_is_rolled_back_and_the_model_is_told_why() {
 fn every_tool_call_sweeps_idle_transactions_first_and_a_call_restarts_the_clock() {
     let fx = fixture(Options {
         connections: vec![(PG, ConnectionKind::PostgreSql), (LITE, ConnectionKind::Sqlite)],
-        idle: Some(Duration::from_millis(500)),
+        idle: Some(Duration::from_millis(1500)),
         ..Options::default()
     });
+    // The real clock runs. `kept` is called every 100 ms, so it only expires if the machine stalls
+    // for the whole 1.5 s between two calls; the loop sleeps 1.6 s in all, longer than the timeout,
+    // so `idle` (untouched since its `begin`) is certain to be past it by the end.
     let kept = fx.begin(PG);
     let idle = fx.begin(LITE);
-    for _ in 0..7 {
+    for _ in 0..16 {
         std::thread::sleep(Duration::from_millis(100));
         // Calls on `kept` keep it alive.
         assert!(!fx.run_in(PG, &kept, "SELECT 1").is_error());
@@ -855,8 +862,13 @@ fn every_tool_call_sweeps_idle_transactions_first_and_a_call_restarts_the_clock(
 
 #[test]
 fn a_transaction_with_a_statement_running_is_not_expired() {
+    // Every call sweeps first, so the statement must be in use before the idle clock of the
+    // transaction (started by `begin`) runs out, or it finds the transaction rolled back and never
+    // runs. The timeout is long enough for a loaded machine to start the statement's thread; the
+    // wait below is longer than it, so the statement has been running past the timeout.
+    let idle = Duration::from_secs(1);
     let fx = fixture(Options {
-        idle: Some(Duration::from_millis(50)),
+        idle: Some(idle),
         ..Options::default()
     });
     let tx = fx.begin(PG);
@@ -879,7 +891,7 @@ fn a_transaction_with_a_statement_running_is_not_expired() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
     }
-    std::thread::sleep(Duration::from_millis(120));
+    std::thread::sleep(idle + Duration::from_millis(100));
     assert_eq!(fx.layer.expire_idle_transactions(), 0);
     token.cancel();
     assert_eq!(code(&running.join().unwrap()), "agent.cancelled");
