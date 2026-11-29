@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13"];
 
 fn fixture_db(version: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -300,5 +300,36 @@ fn the_query_history_of_an_earlier_release_loads_and_is_searched_after_the_migra
         let newest = history::search_in(&conn, &HistoryFilter::default(), None, 1).unwrap();
         assert!(newest[0].failed() && newest[0].error.as_deref() == Some("boom"), "{version}");
         assert_eq!(history::search_in(&conn, &HistoryFilter::default(), None, 1000).unwrap().len() as i64, total + 1, "{version}");
+    }
+}
+
+/// The Kind filter of the manager (v0.1.13): a read also finds the rows of the releases before, that
+/// have no kind (before v0.1.12) or filed a Redis command as `redis_command` (v0.1.12), and the Redis
+/// runs of v0.1.13 are a read or a data change like SQL. The v0.1.13 set holds the three forms.
+#[test]
+fn the_kind_filter_finds_the_rows_of_earlier_releases_as_reads() {
+    use engine_storage::history::{self, HistoryFilter, KIND_DATA_CHANGE, KIND_QUERY};
+    let kind_of = |kind: &str| HistoryFilter { kind: Some(kind.into()), ..Default::default() };
+    for version in VERSIONS {
+        let (_dir, path) = copy_of(version);
+        let conn = app_db::open(&path).unwrap();
+        let all = history::search_in(&conn, &HistoryFilter::default(), None, 1000).unwrap();
+        let reads = history::search_in(&conn, &kind_of(KIND_QUERY), None, 1000).unwrap();
+        let changes = history::search_in(&conn, &kind_of(KIND_DATA_CHANGE), None, 1000).unwrap();
+        // Every row of the set is in one of them or in the schema changes: none is lost to the filter.
+        let schema_changes = history::search_in(&conn, &kind_of(history::KIND_SCHEMA_CHANGE), None, 1000).unwrap();
+        assert_eq!(reads.len() + changes.len() + schema_changes.len(), all.len(), "{version}");
+        assert!(reads.iter().any(|entry| entry.filter == r#"{"open":true}"#), "{version}: a Mongo run of the first releases is a read");
+        if VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.12") {
+            let redis = reads.iter().find(|entry| entry.filter == "GET session:abc").unwrap_or_else(|| panic!("{version}: the Redis run of v0.1.12"));
+            assert_eq!(redis.kind.as_deref(), Some(history::KIND_REDIS_COMMAND), "{version}: kept as it was written");
+        }
+        if VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.13") {
+            let kind = |text: &str, rows: &[history::HistoryEntry]| rows.iter().find(|entry| entry.filter == text).map(|entry| entry.kind.clone());
+            assert_eq!(kind("GET session:def", &reads), Some(Some("query".to_owned())), "{version}");
+            assert_eq!(kind("SET session:def 1", &changes), Some(Some("data_change".to_owned())), "{version}");
+            let masked = reads.iter().find(|entry| entry.filter.contains("dblink_connect")).unwrap();
+            assert!(masked.filter.contains("password=***"), "{version}: {}", masked.filter);
+        }
     }
 }

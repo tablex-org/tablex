@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -179,6 +179,11 @@ fn populated_settings() -> Settings {
     // the flag for the one-time notice.
     settings.ai.agent_access = engine_connect::profile::AgentLevel::ReadWrite;
     settings.ai.access_notice_pending = true;
+    // Since v0.1.13: MCP clients are never asked to approve a change, and the place of the details pane of
+    // the Query History is chosen (the Error Log's popup or window, the last option of the registry row
+    // above, is written beside `error_log_place`, which an older release reads).
+    settings.ai.approve_in_app_only = true;
+    settings.appearance.history_detail_place = Some(crate::settings::HistoryDetailPlace::Window);
     settings.ai.mcp_tools = Some(json!(["list_connections", "list_tables", "execute_query"]));
     settings.ai.mcp_databases = Some(json!({"Orders DB": ["shop", "reports"], SHOP: ["analytics"]}));
     settings.connection_types.push(engine_connect::profile::ConnectionType {
@@ -411,6 +416,7 @@ fn generate_fixture_set() {
     super::updates::check::State { last_check: Some(1_700_000_000), skipped: Some("0.1.9".into()) }.save(&db).unwrap();
     generate_conversation(&db);
     generate_diagram(&tablex);
+    generate_audit_log(&tablex.join("audit.jsonl"));
 
     let root = tablex.join("Projects").join("General");
     crate::saved_sql::save_sql(&root, SHOP, "shop", "monthly revenue", "SELECT 1 AS revenue;", 1_700_000_000.0).unwrap();
@@ -427,6 +433,43 @@ fn generate_fixture_set() {
     // One file: fold the write-ahead log in so no `-wal` / `-shm` is left beside it.
     let conn = engine_storage::app_db::open(&db).unwrap();
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+}
+
+/// The audit log `tablex-mcp` appends to (`<data dir>/audit.jsonl`), as the Query History reads it for its
+/// MCP source: calls that worked, one that was refused, one that was approved in the app, one that found
+/// the app not running, one that carried no statement, and a line of the app itself.
+fn audit_entries() -> Vec<engine_agent::audit::AuditEntry> {
+    let entry = |time: &str, front_end: &str, connection: Option<&str>, tool: &str, statement: Option<&str>, outcome: &str, rows: Option<u64>, approval: Option<&str>| {
+        engine_agent::audit::AuditEntry {
+            time: time.into(),
+            front_end: front_end.into(),
+            connection_id: connection.map(str::to_owned),
+            tool: tool.into(),
+            statement: statement.map(str::to_owned),
+            outcome: outcome.into(),
+            rows,
+            duration_ms: 11,
+            approval: approval.map(str::to_owned),
+            session_id: None,
+            transport: (front_end == "mcp").then(|| "stdio".to_owned()),
+            client: (front_end == "mcp").then(|| "example-client".to_owned()),
+        }
+    };
+    vec![
+        entry("2026-11-20T09:00:00.000Z", "mcp", Some(SHOP), "execute_query", Some("SELECT id, total FROM orders LIMIT 5"), "ok", Some(5), None),
+        entry("2026-11-20T09:01:00.000Z", "mcp", Some(SHOP), "execute_query", Some("DELETE FROM orders WHERE id = 7"), "agent.write_refused", None, None),
+        entry("2026-11-20T09:02:00.000Z", "mcp", Some(SHOP), "execute_query", Some("UPDATE orders SET status = 'done' WHERE id = 7"), "ok", Some(1), Some("approved")),
+        entry("2026-11-20T09:03:00.000Z", "mcp", Some(SHOP), "execute_query", Some("UPDATE orders SET status = 'open' WHERE id = 7"), "agent.app_unavailable", None, None),
+        entry("2026-11-20T09:04:00.000Z", "mcp", None, "list_connections", None, "ok", Some(8), None),
+        entry("2026-11-20T09:05:00.000Z", "app", Some(SHOP), "execute_query", Some("SELECT 1"), "ok", Some(1), None),
+    ]
+}
+
+fn generate_audit_log(path: &Path) {
+    let log = engine_agent::audit::AuditLog::open(path, engine_agent::audit::AuditConfig::default()).unwrap();
+    for entry in audit_entries() {
+        log.record_blocking(entry).unwrap();
+    }
 }
 
 const CONVERSATION_ID: &str = "conversation-1";
@@ -945,6 +988,101 @@ fn the_settings_of_v0_1_12_keep_the_agent_access_history_and_preview_settings() 
     assert_eq!(written["ai"]["access_notice_pending"], true, "the flag stays until the app has shown the notice");
     // `tablex-mcp` reads the same file: the key it still honours for an older pair is `true`.
     assert!(engine_connect::profile::mcp_writes_enabled(Some(&path)));
+}
+
+/// What v0.1.13 added to `settings.json`: the switch that sends every MCP approval to the app, the
+/// place of the Query History's details pane, and the Error Log as a popup or a window, which is a key
+/// of its own so that an older release still reads `error_log_place`. The file loads without a notice and
+/// keeps the values through a save; `tablex-mcp` reads the switch from the file; the settings of the
+/// releases before read as the defaults of these.
+#[test]
+fn the_settings_of_v0_1_13_keep_the_approval_switch_the_history_place_and_the_error_log_float() {
+    use crate::settings::{ErrorLogDock, ErrorLogFloat, HistoryDetailPlace};
+    let dir = copy_of("v0.1.13");
+    let tablex = dir.path().join("tablex");
+    let path = tablex.join("settings.json");
+    let old = read_json(&path);
+    assert_eq!(old["schema_version"], 7);
+    assert_eq!(old["ai"]["approve_in_app_only"], true);
+    assert_eq!(old["appearance"]["history_detail_place"], "window");
+    assert_eq!((&old["appearance"]["error_log_place"], &old["appearance"]["error_log_float"]), (&json!("bottom"), &json!("window")));
+
+    let legacy = store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")));
+    let loaded = store::load(&path, &legacy);
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false));
+    let appearance = &loaded.settings.appearance;
+    assert!(loaded.settings.ai.approve_in_app_only);
+    assert_eq!(appearance.history_detail_place, Some(HistoryDetailPlace::Window));
+    assert_eq!(appearance.history_detail(), HistoryDetailPlace::Window);
+    assert_eq!((appearance.error_log_place, appearance.error_log_float), (ErrorLogDock::Bottom, Some(ErrorLogFloat::Window)));
+    assert_eq!(appearance.error_log(), crate::settings::ErrorLogPlace::Window);
+    assert_eq!(appearance.error_log_docked(), crate::settings::ErrorLogPlace::Bottom, "docking again goes back to where it was docked");
+    assert!(engine_connect::profile::read_approve_in_app_only(Some(&path)), "tablex-mcp reads the switch from the file");
+
+    store::save(&path, &loaded.settings).unwrap();
+    let written = read_json(&path);
+    assert_survives("v0.1.13", "settings.json", &old, &written);
+    assert!(engine_connect::profile::read_approve_in_app_only(Some(&path)));
+    let again = store::load(&path, &legacy);
+    assert_eq!((again.notice, again.needs_save), (None, false));
+    assert_eq!(again.settings, loaded.settings);
+
+    // The releases before have none of the three: the defaults, and a save writes none of them.
+    for version in ["v0.1.10", "v0.1.11", "v0.1.12"] {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let path = tablex.join("settings.json");
+        let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+        let appearance = &loaded.settings.appearance;
+        assert!(!loaded.settings.ai.approve_in_app_only, "{version}");
+        assert_eq!((appearance.history_detail_place, appearance.error_log_float), (None, None), "{version}");
+        assert_eq!(appearance.history_detail(), HistoryDetailPlace::Right, "{version}");
+        store::save(&path, &loaded.settings).unwrap();
+        let written = read_json(&path);
+        assert!(written["appearance"].get("history_detail_place").is_none() && written["appearance"].get("error_log_float").is_none(), "{version}");
+        assert!(!engine_connect::profile::read_approve_in_app_only(Some(&path)), "{version}: an older file asks the MCP client as before");
+    }
+}
+
+/// The audit log of `tablex-mcp` in the data dir (v0.1.13 set): the Query History reads its MCP calls,
+/// newest first, with the refusals and the approval as they were written, and does not write to it.
+#[test]
+fn the_audit_log_of_v0_1_13_reads_as_the_mcp_calls_of_the_query_history() {
+    let dir = copy_of("v0.1.13");
+    let path = dir.path().join("tablex").join("audit.jsonl");
+    let before = std::fs::read(&path).unwrap();
+    let (calls, tools) = super::history::read_mcp_for_test(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before, "reading does not write");
+    assert_eq!(tools, ["execute_query", "list_connections"], "the line of the app itself is not an MCP call");
+    let statements: Vec<_> = calls.iter().map(|call| call.statement.as_deref()).collect();
+    assert_eq!(
+        statements,
+        [
+            None,
+            Some("UPDATE orders SET status = 'open' WHERE id = 7"),
+            Some("UPDATE orders SET status = 'done' WHERE id = 7"),
+            Some("DELETE FROM orders WHERE id = 7"),
+            Some("SELECT id, total FROM orders LIMIT 5"),
+        ],
+        "newest first"
+    );
+    let outcomes: Vec<_> = calls.iter().map(|call| (call.outcome.as_str(), call.rows, call.approval.as_deref(), call.kind())).collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("ok", Some(8), None, None),
+            ("agent.app_unavailable", None, None, Some("data_change")),
+            ("ok", Some(1), Some("approved"), Some("data_change")),
+            ("agent.write_refused", None, None, Some("data_change")),
+            ("ok", Some(5), None, Some("query")),
+        ]
+    );
+    for call in &calls {
+        assert!(call.time > 1_700_000_000.0, "{call:?}");
+        assert_eq!(call.ok(), call.outcome == "ok");
+    }
+    assert_eq!(calls[0].connection_id, None);
+    assert_eq!(calls[1].connection_id.as_deref(), Some(SHOP));
 }
 
 // ---- v0.1.9: the files of the release before the rename to tablex --------------------------------------------

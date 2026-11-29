@@ -10,10 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13"];
 
 /// The releases whose records say how the install was accepted (`source`, `previousSource`).
-const WRITES_SOURCE: &[&str] = &["v0.1.12"];
+const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13"];
 
 /// The folder the fixture's absolute record paths are under (a made-up user's data dir); the test
 /// replaces it with its temporary directory.
@@ -150,7 +150,8 @@ fn a_store_of_every_release_at_the_legacy_location_moves_and_keeps_its_records()
         match store.migrate_legacy_location(&legacy_base).unwrap() {
             LegacyMigration::Moved { to, paths_rewritten, .. } => {
                 assert_eq!(to, new_base.join("Drivers"), "{version}");
-                assert_eq!(paths_rewritten, 3, "{version}: two paths of mongodb, one of sqlite");
+                let named = old.as_array().unwrap().iter().flat_map(|record| ["path", "previousPath"].map(|key| &record[key])).filter(|path| path.is_string()).count();
+                assert_eq!(paths_rewritten, named, "{version}: every absolute path of a record (mongodb has two, sqlite one)");
             }
             other => panic!("{version}: {other:?}"),
         }
@@ -266,4 +267,61 @@ fn a_store_written_now_is_read_by_the_0112_reader_and_a_local_source_still_reads
     assert_ne!(written, text);
     fs::write(store.store_path(), written).unwrap();
     assert_eq!(store.record("sqlite").unwrap().unwrap().source, Some(InstallSource::Developer));
+}
+
+/// An imported driver is a developer install in the store (v0.1.13 writes `developer`, never a value of
+/// its own, so 0.1.12 and `tablex-mcp` 0.1.8 still read the whole store). The v0.1.13 set holds one: it
+/// loads with that source and no previous one, a round trip keeps it as written, the store as a whole
+/// is what the 0.1.12 reader takes, and a rollback of another driver leaves it alone.
+#[test]
+fn an_imported_driver_of_v0_1_13_loads_as_a_developer_install_and_stays_one() {
+    let (_temp, base, old) = rig("v0.1.13", |temp| temp.join("tablex"));
+    let store = InstalledDriverStore::new(&base);
+    let records = store.load_all().unwrap();
+    let duckdb = &records["duckdb"];
+    assert_eq!((duckdb.source, duckdb.previous_source, duckdb.disabled), (Some(InstallSource::Developer), None, false));
+    assert_eq!((duckdb.version.as_str(), duckdb.team_id.as_str(), duckdb.uri_schemes.as_slice()), ("0.1.0", "", ["duckdb".to_owned()].as_slice()));
+    assert!(duckdb.path.starts_with(&base) && duckdb.path.is_file());
+
+    // The 0.1.12 reader reads the store the fixture holds, and the one after the store has written it.
+    let text = fs::read_to_string(store.store_path()).unwrap();
+    let read_as_0112 = |text: &str| -> Vec<RecordOf0112> { serde_json::from_str(text).unwrap() };
+    assert_eq!(read_as_0112(&text).len(), 3);
+
+    assert!(store.set_disabled("duckdb", true).unwrap());
+    assert!(store.set_disabled("duckdb", false).unwrap());
+    store.save(records["sqlite"].clone()).unwrap();
+    assert_survives("v0.1.13: installed-drivers.json", "", &old_with_base(&old, &base), &written(&store));
+    let after = fs::read_to_string(store.store_path()).unwrap();
+    assert_eq!(read_as_0112(&after).iter().find(|record| record.id == "duckdb").unwrap().source, Some(SourceOf0112::Developer));
+    assert_eq!(store.load_all().unwrap(), records);
+
+    store.rollback("mongodb").unwrap();
+    assert_eq!(store.record("duckdb").unwrap().unwrap(), *duckdb);
+}
+
+/// The installed tools (`<data dir>/tools/<id>/installed.json` and the executable beside it, v0.1.13 set:
+/// `tablex-mcp` 0.1.9) are read as installed while the executable is the file the record names, and a
+/// changed executable reads as not installed rather than as an error.
+#[test]
+fn the_installed_tool_of_v0_1_13_is_read_and_a_changed_executable_is_not_trusted() {
+    use engine_driver_host::{ToolStore};
+    let temp = tempfile::tempdir().unwrap();
+    let tools = temp.path().join("tablex").join("tools");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/compat/v0.1.13/tablex/tools/tablex-mcp");
+    fs::create_dir_all(tools.join("tablex-mcp")).unwrap();
+    let store = ToolStore::new(&tools);
+    fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
+    // The executable is `tablex-mcp.exe` on Windows: the stub is put where the store looks for it.
+    let executable = store.executable_path("tablex-mcp").unwrap();
+    fs::copy(fixture.join("tablex-mcp"), &executable).unwrap();
+
+    let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.13 is installed");
+    assert_eq!((record.id.as_str(), record.version.as_str(), record.size_bytes), ("tablex-mcp", "0.1.9", 55));
+    assert_eq!(record.installed_at, "2026-11-20T09:20:00Z");
+    assert!(record.requires.is_empty());
+    assert!(store.installed("sql-formatter").unwrap().is_none(), "a tool that was never installed");
+
+    fs::write(&executable, b"another file of another size").unwrap();
+    assert!(store.installed("tablex-mcp").unwrap().is_none(), "the file is not the one the record names");
 }

@@ -365,6 +365,12 @@ pub(in crate::app) fn row_view_for_test(entry: engine_storage::history::HistoryE
     model::RowView::new(Row::Sql(entry), names)
 }
 
+/// The MCP calls of an audit log as the manager reads them, for the tests that read the log of an earlier release.
+#[cfg(test)]
+pub(in crate::app) fn read_mcp_for_test(path: &std::path::Path) -> Result<(Vec<McpCall>, Vec<String>), String> {
+    model::read_mcp(path)
+}
+
 /// Whether running `statement` asks first, for the tests.
 #[cfg(test)]
 pub(in crate::app) fn needs_confirmation_for_test(statement: &str) -> bool {

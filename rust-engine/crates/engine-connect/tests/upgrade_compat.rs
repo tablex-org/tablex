@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 /// The data of a release only grows: change no value below once a fixture set holds it, add new
 /// rows (the checks look each expected row up, so a later set may hold more).
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13"];
 
 /// The master key of the fixtures' secrets: made up, used only here (base64 of 32 bytes `0x24`).
 const FIXTURE_KEY: &str = "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ=";
@@ -114,6 +114,34 @@ const RUNS_V0_1_12: &[RunRow] = &[
     (SHOP, "shop", "", "UPDATE orders SET status = 'done' WHERE id = 7", None, 12, "data_change", 1, 1_700_000_500.0),
     (SHOP, "shop", "", "CREATE INDEX idx_orders_status ON orders (status)", None, 850, "schema_change", 0, 1_700_000_600.0),
     (CACHE, "0", "", "GET session:abc", None, 1, "redis_command", 1, 1_700_000_700.0),
+];
+
+const REPLICA: &str = "AAAAAAAA-0000-4000-8000-00000000000B";
+const MIRROR: &str = "AAAAAAAA-0000-4000-8000-00000000000C";
+const METRICS: &str = "AAAAAAAA-0000-4000-8000-00000000000D";
+const ARCHIVE: &str = "AAAAAAAA-0000-4000-8000-00000000000E";
+const SHOP_COPY: &str = "AAAAAAAA-0000-4000-8000-00000000000F";
+
+/// What v0.1.13 saves that the releases before did not: the TLS option a new connection to a remote
+/// host carries in its URI (`sslmode=require`, `ssl-mode=REQUIRED`, `secure=true`), a MongoDB database
+/// name with an at sign, and the agent access a copy of a connection keeps when its source had less.
+/// Expected in the sets from v0.1.13 on.
+fn connections_v0_1_13() -> Vec<SavedConnectionRecord> {
+    vec![
+        record(REPLICA, "Reports replica", "postgresql://reporting@pg-replica.example.com:5432/reports?sslmode=require", "postgresql", "#10B981", false, "test", "", "{}"),
+        record(MIRROR, "Billing mirror", "mysql://reader@mysql-mirror.example.com:3306/billing?ssl-mode=REQUIRED", "mysql", "", false, "test", "", "{}"),
+        record(METRICS, "Metrics", "clickhouse://default@ch-metrics.example.com:8443/metrics?secure=true", "clickhouse", "#EAB308", false, "development", "", "{}"),
+        record(ARCHIVE, "Orders archive", "mongodb://mongo-archive.example.com:27017/orders@2026", "mongodb", "", false, "development", "", "{}"),
+        record(SHOP_COPY, "Shop (production) copy", "postgresql://shop_app@pg.example.com:5432/shop", "postgresql", "#E11D48", false, "production", r#"{"agent.access":"schema","query.query_timeout_secs":30}"#, "{}"),
+    ]
+}
+
+/// The runs v0.1.13 wrote: Redis commands filed as a read or a data change (v0.1.12 filed them as
+/// `redis_command`), and a statement with its password masked before it was saved.
+const RUNS_V0_1_13: &[RunRow] = &[
+    (CACHE, "0", "", "GET session:def", None, 1, "query", 1, 1_700_000_800.0),
+    (CACHE, "0", "", "SET session:def 1", None, 1, "data_change", 1, 1_700_000_900.0),
+    (SHOP, "shop", "", "SELECT dblink_connect('host=pg2.example.com user=app password=***')", None, 9, "query", 1, 1_700_001_000.0),
 ];
 
 fn projects() -> Vec<ProjectRecord> {
@@ -279,7 +307,10 @@ fn generate_fixture_set() {
     // Since v0.1.12: connections of the new types and the runs with their status, duration and kind.
     connection::upsert_connections_batch(&connections_v0_1_12()).unwrap();
     let history_conn = app_db::open(&db).unwrap();
-    for (conn_uuid, database, collection, filter, error, duration, kind, rows, at) in RUNS_V0_1_12 {
+    // Since v0.1.13: connections with a TLS option or an at sign in the database name, a copy with the
+    // lower agent access of its source, and the runs filed the new way.
+    connection::upsert_connections_batch(&connections_v0_1_13()).unwrap();
+    for (conn_uuid, database, collection, filter, error, duration, kind, rows, at) in RUNS_V0_1_12.iter().chain(RUNS_V0_1_13) {
         let run = history::Record {
             conn_uuid,
             database,
@@ -348,6 +379,26 @@ fn assert_connections(version: &str) {
         let mssql = &by_id[WAREHOUSE];
         assert_eq!((mssql.kind, mssql.disabled), (ConnectionKind::Mssql, false), "{version}");
     }
+    if since(version, "v0.1.13") {
+        for expected in connections_v0_1_13() {
+            let found = loaded.iter().find(|record| record.id == expected.id);
+            assert_eq!(found, Some(&expected), "{version}: saved connection {}", expected.name);
+            // A saved URI is one the validation takes and the saving leaves as it is.
+            let kind = by_id[expected.id.as_str()].kind;
+            assert!(records::validate_uri(kind, &expected.uri).is_ok(), "{version}: {}", expected.uri);
+            assert_eq!(records::sanitized_uri(&expected.uri).unwrap(), expected.uri, "{version}: {}", expected.uri);
+        }
+        assert_eq!(by_id[REPLICA].kind, ConnectionKind::Postgres, "{version}");
+        assert_eq!(by_id[MIRROR].kind, ConnectionKind::Mysql, "{version}");
+        assert_eq!(by_id[METRICS].kind, ConnectionKind::Clickhouse, "{version}");
+        assert_eq!(by_id[ARCHIVE].kind, ConnectionKind::Mongodb, "{version}");
+        // The TLS option is part of the URI the driver gets.
+        assert!(by_id[REPLICA].uri.ends_with("?sslmode=require") && by_id[MIRROR].uri.ends_with("?ssl-mode=REQUIRED") && by_id[METRICS].uri.ends_with("?secure=true"), "{version}");
+        // The copy keeps the lower agent access its source's own level gave it; the others stay.
+        let copy = loaded.iter().find(|record| record.id == SHOP_COPY).unwrap();
+        assert_eq!(copy.overrides_json, r#"{"agent.access":"schema","query.query_timeout_secs":30}"#, "{version}");
+        assert_eq!(engine_connect::profile::ConnectionProfile::from_record(copy).agent_level(), Some(engine_connect::profile::AgentLevel::Schema), "{version}");
+    }
 
     let loaded_projects = connection::list_projects().unwrap();
     for expected in projects() {
@@ -385,7 +436,8 @@ fn assert_other_stores(version: &str, db: &Path) {
     if since(version, "v0.1.12") {
         let conn = app_db::open(db).unwrap();
         let all = history::search_in(&conn, &history::HistoryFilter::default(), None, 1000).unwrap();
-        for (conn_uuid, database, _, filter, error, duration, kind, rows, at) in RUNS_V0_1_12 {
+        let runs = RUNS_V0_1_12.iter().chain(if since(version, "v0.1.13") { RUNS_V0_1_13 } else { &[] });
+        for (conn_uuid, database, _, filter, error, duration, kind, rows, at) in runs {
             let found = all
                 .iter()
                 .find(|entry| entry.conn_uuid == *conn_uuid && entry.database == *database && entry.filter == *filter)

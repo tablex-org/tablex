@@ -32,14 +32,21 @@ duration and kind (`tablex.db`), DuckDB and SQL Server connections, driver recor
 `previousSource`, and settings for Read and write agent access, the one-time notice flag, the query
 history and the affected-rows preview.
 
+From v0.1.13 on they also hold: connections with the TLS option of a remote host in the URI and a MongoDB
+database name with an at sign, history runs of Redis commands filed as a read or a data change and a
+statement with its password masked, `ai.approve_in_app_only`, `appearance.history_detail_place` and
+`appearance.error_log_float` in `settings.json`, an imported driver (`source: developer`) in the driver
+store, `tools/tablex-mcp/` (the installed tool: `installed.json` and a stub executable), and the audit log
+`audit.jsonl` of `tablex-mcp`.
+
 ## What checks them
 
 | test | covers |
 |---|---|
 | `rust-engine/crates/engine-storage/tests/upgrade_compat.rs` | `tablex.db` as a file: every row of every table survives `app_db::open`, the schema of the old release is created the same by this build (a shipped migration was not edited), `min_reader_version` stays low enough for the old release to read the file again (downgrade), a newer or damaged file is refused untouched |
 | `rust-engine/crates/engine-connect/tests/upgrade_compat.rs` | what the stores make of the rows (connections, folders/projects, colors, types, overrides, history, aggregates, pins) and the sealed secrets; the round trip through the stores |
-| `rust-engine/crates/engine-driver-host/tests/upgrade_compat.rs` | driver store records, rollback, the manifest watermark, the legacy-location move |
-| `apps/tablex-gpui/src/app/upgrade_compat.rs` | settings (also as `tablex-mcp` reads them), sidebar preferences, session and tab restore, update check, diagram layouts, assistant conversations, pinned-row keys, saved scripts, error log, small files; the persisted forms of the newest features are pinned there |
+| `rust-engine/crates/engine-driver-host/tests/upgrade_compat.rs` | driver store records, rollback, the manifest watermark, the legacy-location move, the installed tools |
+| `apps/tablex-gpui/src/app/upgrade_compat.rs` | settings (also as `tablex-mcp` reads them), sidebar preferences, session and tab restore, update check, diagram layouts, assistant conversations, pinned-row keys, saved scripts, error log, audit log, small files; the persisted forms of the newest features are pinned there |
 
 Generic checks do most of the work: *every JSON value of the old file must be at the same place in
 what the current code writes back* (a renamed or dropped field, a changed enum name or a new
@@ -88,6 +95,16 @@ The two generators (with the data added for 0.1.12: the history runs, the DuckDB
 connections, `agent_access: read_write` and the notice flag) were run in a checkout of the `v0.1.12`
 tag, so every file is what that build writes. Only `Drivers/v2/installed-drivers.json` is the v0.1.11
 one with the `source` / `previousSource` keys of `InstalledDriverRecord` added by hand.
+
+### v0.1.13 was generated from the v0.1.13 tag
+
+The two generators (with the data added for 0.1.13: the connections with a TLS option, the Redis and
+masked runs, the three settings, the audit log) were run in a checkout of the `v0.1.13` tag, so
+`tablex.db`, the settings, the sidebar preferences, the session and the audit log are what that build
+writes. By hand: `Drivers/v2/installed-drivers.json` is the v0.1.12 one with an imported driver added
+(`source: developer`, the form 0.1.13 writes for an import; the store keeps the records sorted by id) and the two markers moved on, and
+`tools/tablex-mcp/` is an `installed.json` of `InstalledToolRecord` with the hash and size of a 55-byte
+stub executable.
 
 ### v0.1.10 was reconstructed, not generated
 
