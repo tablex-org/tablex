@@ -94,6 +94,13 @@ impl Token {
     }
 }
 
+/// Open a link (a symlink or junction) as itself instead of following it, and the attribute that
+/// says a file is one.
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
 /// The default token file: `<tablex data dir>/mcp-http-token`.
 pub fn default_path() -> Option<PathBuf> {
     engine_connect::platform::app_data_dir().map(|dir| dir.join(TOKEN_FILE))
@@ -101,7 +108,8 @@ pub fn default_path() -> Option<PathBuf> {
 
 /// The token to serve with: `env` (the value of [`TOKEN_ENV`], when set) or else the one in the
 /// file at `path`, created with a fresh random token on first use (`0600` on Unix; on Windows
-/// the file inherits the ACL of the user's profile directory it lives in).
+/// the file is made with an ACL for this user alone, and a file whose ACL lets
+/// in an account besides this user, SYSTEM and Administrators is refused when read).
 pub fn load(
     env: Option<OsString>,
     path: Option<&Path>,
@@ -142,8 +150,9 @@ pub fn load(
 }
 
 /// Opens `path` for reading and checks the file that was opened (not the path, which can change
-/// between a check and the open): a regular file, owned by this user, not open to others. A link is
-/// not followed.
+/// between a check and the open): a regular file, owned by this user, not open to others (Unix: no
+/// group or other permission bits; Windows: an access list for this user, SYSTEM and Administrators
+/// only). A link is not followed.
 fn open_token_file(path: &Path) -> Result<std::fs::File, TokenError> {
     let io_error = |source| TokenError::Io {
         path: path.to_path_buf(),
@@ -158,6 +167,12 @@ fn open_token_file(path: &Path) -> Result<std::fs::File, TokenError> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // A symlink or junction is opened as itself and refused below, never followed.
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = match options.open(path) {
         Ok(file) => file,
@@ -184,9 +199,18 @@ fn open_token_file(path: &Path) -> Result<std::fs::File, TokenError> {
             });
         }
     }
-    #[cfg(not(unix))]
-    if std::fs::symlink_metadata(path).is_ok_and(|link| link.file_type().is_symlink()) {
-        return Err(not_a_file());
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(not_a_file());
+        }
+        // The access list of the file that was opened: this user, SYSTEM and Administrators only.
+        if engine_connect::app_channel::file_open_to_others(&file).is_some() {
+            return Err(TokenError::TooOpen {
+                path: path.to_path_buf(),
+            });
+        }
     }
     Ok(file)
 }
@@ -220,14 +244,22 @@ fn restrict_dir(dir: &Path) -> io::Result<()> {
 }
 
 fn create_file(path: &Path, token: &Token) -> io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
+    // Windows: made with an access list of its own (this user only), so the check made when it is
+    // read (`open_token_file`) never refuses a file this program has just made, whatever the folder
+    // it is in lets in.
+    #[cfg(windows)]
+    let mut file = engine_connect::app_channel::create_new_private_file(path)?;
+    #[cfg(not(windows))]
+    let mut file = {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(path)?
+    };
     file.write_all(token.reveal().as_bytes())?;
     file.write_all(b"\n")?;
     file.sync_all()
@@ -314,6 +346,18 @@ mod tests {
         assert_eq!(mode(path.parent().unwrap()), 0o700);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(matches!(load(None, Some(&path)), Err(TokenError::TooOpen { .. })));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_token_file_made_here_passes_the_access_check_wherever_its_folder_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TOKEN_FILE);
+        let (made, _) = load(None, Some(&path)).unwrap();
+        assert_eq!(engine_connect::app_channel::file_open_to_others(&std::fs::File::open(&path).unwrap()), None);
+        // The next start reads it back, and another start's `create_new` does not replace it.
+        assert_eq!(load(None, Some(&path)).unwrap().0.reveal(), made.reveal());
+        assert!(engine_connect::app_channel::create_new_private_file(&path).is_err());
     }
 
     #[cfg(unix)]

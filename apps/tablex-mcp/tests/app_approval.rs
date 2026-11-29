@@ -1,29 +1,31 @@
 //! A client that cannot ask through MCP elicitation gets its question put to the user in the
 //! tablex app. The real server and tool layer over the real SQLite driver, an rmcp client without
-//! the elicitation capability, and a fake app on a temporary socket: either the real `Listener`
-//! (which authenticates and signs, as the app does) or a hand-written peer that answers wrongly.
-//! Nothing here touches a running tablex, the user's data dir or Keychain.
-
-// The app channel has no Windows implementation yet: there is no app to fake there.
-#![cfg(unix)]
+//! the elicitation capability, and a fake app on a temporary socket (on Windows a named pipe):
+//! either the real `Listener` (which authenticates and signs, as the app does) or, on Unix, a
+//! hand-written peer that answers wrongly. Nothing here touches a running tablex, the user's data
+//! dir or Keychain.
 
 mod support;
 
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
+#[cfg(unix)]
 use std::time::Duration;
 
-use engine_connect::app_channel::{
-    answer_proof, ask_mac, AppClient, ApprovalAnswer, ApprovalAsk, Listener, Reply, Request,
-};
+#[cfg(unix)]
+use engine_connect::app_channel::{answer_proof, ask_mac, ApprovalAnswer};
+use engine_connect::app_channel::{AppClient, ApprovalAsk, Listener, Reply, Request};
 use serde_json::{json, Value};
 use support::*;
-use tablex_mcp::approver::{
-    no_way_to_ask, refusal, switch_off, OUTSIDE_TABLEX, REASON_NOT_DELIVERED, REASON_PRODUCTION,
-};
+#[cfg(unix)]
+use tablex_mcp::approver::REASON_NOT_DELIVERED;
+use tablex_mcp::approver::{no_way_to_ask, refusal, switch_off, OUTSIDE_TABLEX, REASON_PRODUCTION};
 
 const INSERT: &str = "INSERT INTO items(label) VALUES ('written')";
 const COUNT: &str = "SELECT count(*) AS n FROM items WHERE label = 'written'";
@@ -119,11 +121,13 @@ impl App {
 
 /// A hand-written app: a socket and token file like the real one, and a `behaviour` for the
 /// connection that carries a question (given the stream, the question and the token).
+#[cfg(unix)]
 struct Raw {
     _dir: tempfile::TempDir,
     path: PathBuf,
 }
 
+#[cfg(unix)]
 impl Raw {
     fn start(behaviour: impl Fn(&mut UnixStream, ApprovalAsk, &Signer) + Send + 'static) -> Self {
         Self::start_with_token(&"ab".repeat(32), behaviour)
@@ -173,11 +177,13 @@ impl Raw {
 }
 
 /// What a hand-written app signs its answers with.
+#[cfg(unix)]
 struct Signer {
     token: String,
     nonce: String,
 }
 
+#[cfg(unix)]
 impl Signer {
     fn proof(&self, ask: &ApprovalAsk, approve: bool) -> String {
         answer_proof(&self.token, ask, &self.nonce, approve)
@@ -185,10 +191,12 @@ impl Signer {
 }
 
 /// The launch id the real app puts in its answer to a ping (a hash of the token).
+#[cfg(unix)]
 fn launch_of(token: &str) -> String {
     engine_connect::app_channel::launch_id(token)
 }
 
+#[cfg(unix)]
 fn answer_line(id: &str, approve: bool, proof: String) -> Vec<u8> {
     let mut line = serde_json::to_vec(&Reply {
         answer: Some(ApprovalAnswer { id: id.to_owned(), approve, proof }),
@@ -346,8 +354,9 @@ async fn a_decline_in_the_app_runs_nothing() {
     assert_eq!(entry.approval.as_deref(), Some("declined"));
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn an_app_that_closes_the_channel_or_is_not_running_never_approves() {
+async fn an_app_that_closes_the_channel_never_approves() {
     // The channel drops while the question is open: not delivered.
     let gone = Raw::start(|_, _, _| {});
     let rig_gone = rig(Some(gone.client()), false, true, "").await;
@@ -358,6 +367,10 @@ async fn an_app_that_closes_the_channel_or_is_not_running_never_approves() {
         format!("this SQL statement was not run, and the user was not asked: {}", refusal(REASON_NOT_DELIVERED))
     );
     assert_eq!(rig_gone.written().await, 0);
+}
+
+#[tokio::test]
+async fn an_app_that_is_not_running_never_approves() {
     // No app at all: the refusal says what the user can do.
     let dir = tempfile::tempdir().unwrap();
     let nobody = AppClient::new(dir.path().join("app.sock"));
@@ -392,6 +405,7 @@ async fn cancelling_the_call_withdraws_the_question_in_the_app() {
     assert_eq!(entry.approval.as_deref(), Some("cancelled"));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_answer_for_another_id_or_with_a_wrong_proof_is_ignored() {
     // Before the real answer (a decline) come a recorded approval of an earlier question and an
@@ -423,6 +437,7 @@ async fn an_answer_for_another_id_or_with_a_wrong_proof_is_ignored() {
     assert_eq!(rig.written().await, 0);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_app_that_only_sends_answers_it_did_not_sign_never_approves() {
     let app = Raw::start(|stream, ask, _| {
@@ -439,6 +454,7 @@ async fn an_app_that_only_sends_answers_it_did_not_sign_never_approves() {
     assert_eq!(rig.written().await, 0);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_answer_of_a_replayed_connection_cannot_approve_a_new_question() {
     // A first question is approved for real; its answer, recorded, is replayed to the next one.
@@ -540,6 +556,126 @@ async fn the_commit_of_a_transaction_is_put_to_the_app_with_every_change() {
     assert!(OUTSIDE_TABLEX.starts_with("Do not connect"));
 }
 
+/// A server whose client CAN ask (the elicitation capability, answering yes to everything), with
+/// "Approve agent changes only in the tablex app" on, and an open session on a connection that
+/// allows writes.
+async fn app_only_rig(app: Option<AppClient>) -> Rig {
+    let fixture = Fixture::with_notify(app);
+    fixture.write_settings(r#"{"schema_version": 7, "ai": {"mcp_writes": true, "approve_in_app_only": true}}"#);
+    let conn = fixture.typed_connection(Some("read_write"), "");
+    let asker = Asker::answering(true, Ok(accepted(true)));
+    let seen = Arc::clone(&asker.seen);
+    let harness = Harness::start_with(fixture, asker).await;
+    let opened = harness.call("open_session", json!({"connection_id": conn.id})).await;
+    assert_eq!(code(&opened), "ok", "{}", text(&opened));
+    Rig { harness, seen, connection: conn.id }
+}
+
+#[tokio::test]
+async fn approve_in_app_only_skips_the_client_and_asks_the_app_for_every_kind_of_change() {
+    let app = App::listening(Mode::Answer(true));
+    let rig = app_only_rig(Some(app.client())).await;
+    // A statement.
+    let result = rig.insert().await;
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    assert_eq!(rig.written().await, 1);
+    // A script, and a transaction with its commit.
+    let batch = rig
+        .harness
+        .call("execute_batch", json!({"connection_id": rig.connection, "script": format!("{INSERT}; {INSERT}")}))
+        .await;
+    assert_eq!(code(&batch), "ok", "{}", text(&batch));
+    let begun = rig.harness.call("begin_transaction", json!({"connection_id": rig.connection})).await;
+    let transaction = structured(&begun)["transaction_id"].as_str().unwrap().to_owned();
+    let inserted = rig
+        .harness
+        .call("execute_query", json!({"connection_id": rig.connection, "transaction_id": transaction, "statement": INSERT}))
+        .await;
+    assert_eq!(code(&inserted), "ok", "{}", text(&inserted));
+    let committed = rig.harness.call("commit_transaction", json!({"transaction_id": transaction})).await;
+    assert_eq!(code(&committed), "ok", "{}", text(&committed));
+    // A change to the saved connections.
+    let name = format!("app-only-{}", std::process::id());
+    let added = rig
+        .harness
+        .call("add_connection", json!({"name": name, "kind": "mysql", "host": "localhost", "user": "app"}))
+        .await;
+    assert_eq!(code(&added), "ok", "{}", text(&added));
+    let copied = rig
+        .harness
+        .call("duplicate_connection", json!({"connection_id": rig.connection, "name": format!("{name}-copy")}))
+        .await;
+    assert_eq!(code(&copied), "ok", "{}", text(&copied));
+    let removed = rig
+        .harness
+        .call("remove_connection", json!({"connection_id": structured(&copied)["connection_id"]}))
+        .await;
+    assert_eq!(code(&removed), "ok", "{}", text(&removed));
+
+    assert!(rig.seen.asked().is_empty(), "the client was never asked: {:?}", rig.seen.asked());
+    let titles: Vec<String> = app.asked().iter().map(|ask| ask.title.clone()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Run this statement",
+            "Run this script",
+            "Run this statement",
+            "Commit this transaction",
+            "Make this change to your connections",
+            "Make this change to your connections",
+            "Make this change to your connections",
+        ],
+        "statement, script, the statement of the transaction, its commit, add, copy, remove"
+    );
+}
+
+#[tokio::test]
+async fn approve_in_app_only_refuses_when_the_app_is_not_running_even_for_a_client_that_can_ask() {
+    let dir = tempfile::tempdir().unwrap();
+    let rig = app_only_rig(Some(AppClient::new(dir.path().join("app.sock")))).await;
+    let result = rig.insert().await;
+    assert_eq!(code(&result), "agent.write_refused");
+    let message = error_message(&result);
+    assert!(message.contains("Approve agent changes only in the tablex app") && message.contains("not running"), "{message}");
+    assert!(message.ends_with(OUTSIDE_TABLEX), "{message}");
+    assert!(rig.seen.asked().is_empty(), "the client was not asked instead");
+    assert_eq!(rig.written().await, 0);
+    // A change to the connections is refused the same way.
+    let name = format!("app-only-refused-{}", std::process::id());
+    let added = rig
+        .harness
+        .call("add_connection", json!({"name": name, "kind": "mysql", "host": "localhost", "user": "app"}))
+        .await;
+    assert_eq!(code(&added), "agent.write_refused");
+    assert!(error_message(&added).contains("Approve agent changes only in the tablex app"), "{}", error_message(&added));
+    assert!(rig.seen.asked().is_empty());
+    // No app known at all: the same.
+    let alone = app_only_rig(None).await;
+    let result = alone.insert().await;
+    assert!(error_message(&result).contains("Approve agent changes only in the tablex app"), "{}", error_message(&result));
+    assert!(alone.seen.asked().is_empty());
+}
+
+#[tokio::test]
+async fn without_the_setting_a_client_that_can_ask_is_still_asked_first() {
+    // Today's behaviour is the default: the key is absent or false.
+    for settings in [r#"{"schema_version": 7, "ai": {"mcp_writes": true}}"#, r#"{"schema_version": 7, "ai": {"mcp_writes": true, "approve_in_app_only": false}}"#] {
+        let app = App::listening(Mode::Answer(false));
+        let fixture = Fixture::with_notify(Some(app.client()));
+        fixture.write_settings(settings);
+        let conn = fixture.typed_connection(Some("read_write"), "");
+        let asker = Asker::answering(true, Ok(accepted(true)));
+        let seen = Arc::clone(&asker.seen);
+        let harness = Harness::start_with(fixture, asker).await;
+        harness.call("open_session", json!({"connection_id": conn.id})).await;
+        let result = harness.call("execute_query", json!({"connection_id": conn.id, "statement": INSERT})).await;
+        assert_eq!(code(&result), "ok", "{settings}: {}", text(&result));
+        assert_eq!(seen.asked().len(), 1, "{settings}");
+        assert!(app.asked().is_empty(), "{settings}");
+    }
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn a_program_that_only_bound_the_socket_is_never_asked_and_cannot_approve() {
     // It owns a socket where the app's would be, but has no token file: there is nothing to sign

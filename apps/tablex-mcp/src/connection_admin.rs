@@ -27,11 +27,26 @@ use engine_connect::app_channel::{AppClient, ApprovalAsk, Request};
 use engine_connect::connect::{accounts_of, Connector};
 use engine_connect::credentials::{CredentialError, SecretKind};
 use engine_connect::new_connection::{self, NewConnection, Tls};
-use engine_connect::profile::{self, ConnectionType, DEVELOPMENT};
+use engine_connect::profile::{
+    self, AgentLevel, AgentResolution, ConnectionProfile, ConnectionType, OverrideValue, Overrides, AGENT_ACCESS,
+    DEVELOPMENT,
+};
 use engine_connect::records::{self, ConnectionKind};
 use engine_storage::connection::{self, SavedConnectionRecord};
 
 use crate::approver::{code_span, ConnectionQuestion, ElicitingApprover, CONNECTION_TITLE};
+
+/// What a new connection takes from saved connections of the same address (see
+/// [`ConnectionStore::same_address_limits`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Inherited {
+    /// The names of those connections.
+    names: Vec<String>,
+    /// One of them is of a production type: the new connection has that type.
+    production: bool,
+    /// The agent access it is held to, when lower than what its own type would give it.
+    level: Option<AgentLevel>,
+}
 
 /// What a change comes to, found before the user is asked and again when it is made.
 enum Plan {
@@ -40,6 +55,9 @@ enum Plan {
         password: Option<String>,
         type_name: String,
         production: bool,
+        /// The agent access the new connection ends up with, in words.
+        access: String,
+        inherited: Option<Inherited>,
     },
     Duplicate {
         source: Box<SavedConnectionRecord>,
@@ -47,6 +65,8 @@ enum Plan {
         source_name: String,
         type_name: String,
         production: bool,
+        /// The agent access the copy ends up with, in words.
+        access: String,
     },
     Remove {
         record: SavedConnectionRecord,
@@ -206,6 +226,47 @@ impl ConnectionStore {
         }
     }
 
+    /// A new connection to an address that is already saved must not be a way round the old one's
+    /// limits. For every saved connection of the same address (see [`new_connection::address_key`]:
+    /// the server, not the database): when its type is a production one the new connection gets that
+    /// type, and when it gives agents less access than the new one would get, the new one gets that
+    /// lower level as its own. (Refusing would also be safe; this keeps a legitimate second
+    /// connection to the same server possible, held to what the first one allows.)
+    fn same_address_limits(
+        settings: &profile::ProfileSettings,
+        record: &mut SavedConnectionRecord,
+    ) -> Result<Option<Inherited>, AgentError> {
+        let saved = connection::list_connections()
+            .map_err(|error| store_error("the saved connections could not be read", error))?;
+        let key = new_connection::address_key(&record.uri);
+        let (types, globals) = (&settings.connection_types, settings.globals());
+        let mut inherited = Inherited::default();
+        for other in saved.iter().filter(|other| other.id != record.id && new_connection::address_key(&other.uri) == key) {
+            let info = ConnectionType::agent_info_in(types, &other.connection_type, globals.agent_access);
+            let mine = ConnectionType::agent_info_in(types, &record.connection_type, globals.agent_access);
+            let mut limited = false;
+            if info.production && !mine.production {
+                record.connection_type = other.connection_type.clone();
+                inherited.production = true;
+                limited = true;
+            }
+            let theirs = settings.effective(&ConnectionProfile::from_record(other)).agent_access;
+            let own = settings.effective(&ConnectionProfile::from_record(record)).agent_access;
+            if theirs < own {
+                let level = AgentLevel::from_access(theirs);
+                let mut overrides = Overrides::from_json(&record.overrides_json);
+                overrides.set(AGENT_ACCESS, OverrideValue::Text(level.id().to_owned()));
+                record.overrides_json = overrides.to_json();
+                inherited.level = Some(level);
+                limited = true;
+            }
+            if limited || info.production {
+                inherited.names.push(spell_out(&other.name, false).0);
+            }
+        }
+        Ok((!inherited.names.is_empty()).then_some(inherited))
+    }
+
     fn plan(&self, change: &ConnectionChange<'_>) -> Result<Plan, AgentError> {
         match change {
             ConnectionChange::Add(request) => {
@@ -217,6 +278,7 @@ impl ConnectionStore {
                 }
                 let ty = self.resolve_type(request.connection_type.as_deref())?;
                 let name = Self::free_name(&request.name)?;
+                let settings = self.settings()?;
                 let new = NewConnection {
                     name,
                     kind,
@@ -232,11 +294,24 @@ impl ConnectionStore {
                 let mut record = new_connection::build_record(&new, &new_connection::new_id(), now())
                     .map_err(AgentError::invalid)?;
                 record.save_password = request.password.is_some();
+                if kind.is_file_database() {
+                    // Looked at again when the change is made, as everything here is.
+                    let uri = record.uri.clone();
+                    let path = uri.split_once("://").map_or("", |(_, path)| path);
+                    let path = path.strip_suffix("?mode=ro").filter(|_| kind == ConnectionKind::Duckdb).unwrap_or(path);
+                    new_connection::check_database_file(path).map_err(AgentError::invalid)?;
+                }
+                let inherited = Self::same_address_limits(&settings, &mut record)?;
+                let types = &settings.connection_types;
+                let globals = settings.globals();
+                let info = ConnectionType::agent_info_in(types, &record.connection_type, globals.agent_access);
                 Ok(Plan::Add {
-                    record,
                     password: request.password.clone(),
-                    type_name: ty.name.clone(),
-                    production: ty.is_production(),
+                    type_name: profile::find_type(types, &record.connection_type).map_or(info.name.clone(), |ty| ty.name.clone()),
+                    production: info.production,
+                    access: AgentResolution::of(types, globals.agent_access, &ConnectionProfile::from_record(&record)).note,
+                    inherited,
+                    record,
                 })
             }
             ConnectionChange::Duplicate { source, name } => {
@@ -245,12 +320,28 @@ impl ConnectionStore {
                 let mut copy = records::duplicate_record(&record, &new_connection::new_id(), now())
                     .map_err(|error| AgentError::invalid(format!("the connection cannot be copied: {error}")))?;
                 copy.name = name;
+                // Never more agent access than the original had: a lower level of its own stays.
+                let settings = self.settings()?;
+                let globals = settings.globals();
+                copy.overrides_json = profile::duplicate_overrides(
+                    &record.overrides_json,
+                    &settings.connection_types,
+                    globals.agent_access,
+                    &record.connection_type,
+                );
+                let access = AgentResolution::of(
+                    &settings.connection_types,
+                    globals.agent_access,
+                    &ConnectionProfile::from_record(&copy),
+                )
+                .note;
                 Ok(Plan::Duplicate {
                     source: Box::new(record),
                     copy: Box::new(copy),
                     source_name: source.name.clone(),
                     type_name: source.connection_type.name.clone(),
                     production: source.connection_type.production,
+                    access,
                 })
             }
             ConnectionChange::Remove { connection } => Ok(Plan::Remove {
@@ -315,7 +406,7 @@ impl ConnectionStore {
                     label(&record.name),
                     kind_type(record, type_name, *production),
                 );
-                message.push_str(&format!("{}\n\n{}", Self::password_note(plan), Self::footer(plan)));
+                message.push_str(&format!("{}\n\n{}", Self::password_note(plan), Self::footer(plan, true)));
                 (message, vec![&record.name, &record.uri, type_name])
             }
             Plan::Duplicate { copy, source_name, type_name, production, .. } => {
@@ -325,7 +416,7 @@ impl ConnectionStore {
                     label(&copy.name),
                     kind_type(copy, type_name, *production),
                 );
-                message.push_str(&format!("{}\n\n{}", Self::password_note(plan), Self::footer(plan)));
+                message.push_str(&format!("{}\n\n{}", Self::password_note(plan), Self::footer(plan, true)));
                 (message, vec![&copy.name, source_name, &copy.uri, type_name])
             }
             Plan::Remove { record, type_name, production } => {
@@ -334,7 +425,7 @@ impl ConnectionStore {
                     label(&record.name),
                     kind_type(record, type_name, *production),
                 );
-                message.push_str(&Self::footer(plan));
+                message.push_str(&Self::footer(plan, true));
                 (message, vec![&record.name, &record.uri, type_name])
             }
         };
@@ -361,14 +452,38 @@ impl ConnectionStore {
         .to_owned()
     }
 
-    /// The closing sentence of a question.
-    fn footer(plan: &Plan) -> String {
+    /// The closing sentence of a question: what agents may do on the new connection or the copy
+    /// (`markdown`: names are code spans), or what a removal takes with it.
+    fn footer(plan: &Plan, markdown: bool) -> String {
         match plan {
-            Plan::Add { .. } => "The connection has no agent access setting of its own: it follows your settings for its connection type.",
-            Plan::Duplicate { .. } => "The copy has no agent access setting of its own: it follows your settings for its connection type.",
-            Plan::Remove { .. } => "Its saved passwords and pinned objects are removed with it.",
+            Plan::Add { access, inherited, .. } => {
+                let mut text = format!("Agent access on the new connection: {access}.");
+                if let Some(inherited) = inherited {
+                    let names: Vec<String> = inherited
+                        .names
+                        .iter()
+                        .map(|name| if markdown { code_span(name) } else { name.clone() })
+                        .collect();
+                    text.push_str(&format!(
+                        "\n\nThis address (the server by its host name and port, whatever the database; a different name for the same machine does not match) is already saved as {}, so the new connection is held to it:",
+                        names.join(", ")
+                    ));
+                    if inherited.production {
+                        text.push_str(" it takes that PRODUCTION connection type;");
+                    }
+                    if let Some(level) = inherited.level {
+                        text.push_str(&format!(" its agent access is limited to {};", level.label()));
+                    }
+                    text.pop();
+                    text.push('.');
+                }
+                text
+            }
+            Plan::Duplicate { access, .. } => {
+                format!("Agent access on the copy: {access} (never more than the original has).")
+            }
+            Plan::Remove { .. } => "Its saved passwords and pinned objects are removed with it.".to_owned(),
         }
-        .to_owned()
     }
 
     /// What the user can do in the app instead of asking the agent, for a refusal.
@@ -422,7 +537,7 @@ impl ConnectionStore {
         if !password.is_empty() {
             lines.push(password);
         }
-        let mut notes = vec![what.to_owned(), Self::footer(plan)];
+        let mut notes = vec![what.to_owned(), Self::footer(plan, false)];
         let shown = [&record.name, &record.uri, type_name];
         if shown.iter().any(|text| text.chars().any(is_right_to_left)) {
             notes.push("Warning: a name above has right-to-left letters, which can change how the text around it is displayed. Read it with care.".to_owned());
@@ -627,7 +742,14 @@ mod tests {
         let record = new_connection::build_record(&new, "id-1", 0.0).unwrap();
         let remove = Plan::Remove { record: record.clone(), type_name: "Development".into(), production: false };
         assert!(ConnectionStore::app_question(&remove).click_only);
-        let add = Plan::Add { record, password: None, type_name: "Development".into(), production: false };
+        let add = Plan::Add {
+            record,
+            password: None,
+            type_name: "Development".into(),
+            production: false,
+            access: "Off".into(),
+            inherited: None,
+        };
         assert!(!ConnectionStore::app_question(&add).click_only);
     }
 }

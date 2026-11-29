@@ -39,8 +39,14 @@ fn main() -> ExitCode {
     // an older tablex running beside this one keeps one truth (see `engine_storage::legacy`).
     engine_storage::legacy::set_import_allowed(false);
     match Command::parse(std::env::args_os().skip(1)) {
-        Ok(Command::Serve) => serve(None),
-        Ok(Command::ServeHttp(args)) => serve_http(args),
+        Ok(Command::Serve) => {
+            private_dirs();
+            serve(None)
+        }
+        Ok(Command::ServeHttp(args)) => {
+            private_dirs();
+            serve_http(args)
+        }
         Ok(Command::PrintToken) => print_token(),
         Ok(Command::Version) => print_and_exit(&cli::version_line()),
         Ok(Command::Help) => print_and_exit(cli::USAGE),
@@ -54,6 +60,13 @@ fn main() -> ExitCode {
             eprintln!("tablex-mcp: {error}\n\n{}", cli::USAGE);
             ExitCode::from(2)
         }
+    }
+}
+
+/// The data dirs are owner-only (0700 on Unix) before the audit log or the stores write in them.
+fn private_dirs() {
+    if let Err(error) = engine_connect::platform::ensure_private_dirs() {
+        eprintln!("tablex-mcp: could not make the data directory private: {error}");
     }
 }
 

@@ -23,7 +23,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test tests/"
+    "test": "node --test tests/*.test.js"
   },
   "optionalDependencies": {
     "@tablex/mcp-darwin-arm64": "0.1.8",

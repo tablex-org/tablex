@@ -28,8 +28,7 @@ struct FakeApp {
     _dir: tempfile::TempDir,
     path: PathBuf,
     seen: Arc<Mutex<Vec<Request>>>,
-    /// `None` where the app channel has no implementation (Windows): the app is then unreachable.
-    listener: Option<Listener>,
+    _listener: Listener,
 }
 
 impl FakeApp {
@@ -44,28 +43,18 @@ impl FakeApp {
                 log.lock().unwrap().push(request);
                 Reply::ok()
             }),
-        );
-        if cfg!(unix) {
-            listener.as_ref().unwrap();
-        }
-        Self { _dir: dir, path, seen, listener: listener.ok() }
+        )
+        .unwrap();
+        Self { _dir: dir, path, seen, _listener: listener }
     }
 
     fn client(&self) -> AppClient {
         AppClient::new(self.path.clone())
     }
 
-    /// Whether a request can reach this app (and so whether a change is announced to it).
-    fn reachable(&self) -> bool {
-        self.listener.is_some()
-    }
-
-    /// The `ConnectionsChanged` notices received so far must be `expected` (nobody hears them where
-    /// the app is unreachable).
+    /// The `ConnectionsChanged` notices received so far must be `expected`.
     fn expect_changed(&self, expected: usize) {
-        if self.reachable() {
-            assert_eq!(self.changed(), expected);
-        }
+        assert_eq!(self.changed(), expected);
     }
 
     fn changed(&self) -> usize {
@@ -145,7 +134,7 @@ async fn an_approved_add_stores_the_record_and_keeps_the_password_in_the_secret_
     let id = body["connection_id"].as_str().unwrap().to_owned();
     assert_eq!(body["password_saved"], true);
     assert_eq!(body["agent_access"], "off");
-    assert_eq!(body["app_notified"], rig.app.reachable());
+    assert_eq!(body["app_notified"], true);
     // The postgresql driver is not in the test driver store: said as a warning, not a failure.
     assert!(body["warning"].as_str().unwrap().contains("driver is not installed"), "{body}");
     rig.app.expect_changed(1);
@@ -199,8 +188,11 @@ async fn an_approved_add_stores_the_record_and_keeps_the_password_in_the_secret_
 async fn an_add_without_a_password_saves_none_and_sqlite_takes_a_path() {
     let rig = approving().await;
     let name = unique("local-sqlite");
-    // Absolute on every OS (`/tmp/...` has no drive on Windows).
-    let path = std::env::temp_dir().join("shop-orders.db").to_string_lossy().into_owned();
+    // Absolute on every OS (`/tmp/...` has no drive on Windows); a file that exists (an agent may
+    // not make one).
+    let file = std::env::temp_dir().join(format!("shop-orders-{}.db", std::process::id()));
+    std::fs::write(&file, b"").unwrap();
+    let path = file.to_string_lossy().into_owned();
     let result = rig
         .add(json!({"name": name, "kind": "sqlite", "path": path}))
         .await;
@@ -212,6 +204,119 @@ async fn an_add_without_a_password_saves_none_and_sqlite_takes_a_path() {
     assert!(!record.save_password);
     assert_eq!(rig.secret(body["connection_id"].as_str().unwrap()), None);
     assert!(rig.seen.asked()[0].0.contains("none is saved"));
+}
+
+#[tokio::test]
+async fn a_database_file_that_is_missing_or_inside_the_tablex_folders_is_refused_and_nothing_is_created() {
+    let rig = approving().await;
+    let name = unique("missing-file");
+    let missing = std::env::temp_dir().join(format!("never-made-{}.db", std::process::id()));
+    for kind in ["sqlite", "duckdb"] {
+        let result = rig.add(json!({"name": name, "kind": kind, "path": missing.to_string_lossy()})).await;
+        assert_eq!(code(&result), "agent.invalid_arguments", "{kind}");
+        assert!(error_message(&result).contains("does not exist"), "{}", error_message(&result));
+    }
+    assert!(!missing.exists(), "nothing was created");
+    assert!(stored(&name).is_none());
+    // A file inside the data folder of tablex (the connection store, the settings, the token).
+    let data = engine_connect::platform::app_data_dir().expect("a data folder");
+    std::fs::create_dir_all(&data).unwrap();
+    let inside = data.join(format!("copy-{}.db", std::process::id()));
+    std::fs::write(&inside, b"").unwrap();
+    let result = rig.add(json!({"name": name, "kind": "sqlite", "path": inside.to_string_lossy()})).await;
+    assert_eq!(code(&result), "agent.invalid_arguments");
+    assert!(error_message(&result).contains("tablex's own data folder"), "{}", error_message(&result));
+    assert!(stored(&name).is_none());
+    assert!(rig.seen.asked().is_empty(), "refused before the user was asked");
+    let _ = std::fs::remove_file(&inside);
+}
+
+#[tokio::test]
+async fn a_new_connection_to_a_remote_host_defaults_to_tls_and_the_question_shows_it() {
+    let rig = approving().await;
+    let (remote, local) = (unique("tls-remote"), unique("tls-local"));
+    rig.add(json!({"name": remote, "kind": "postgresql", "host": "tls-default.example.test", "user": "app"})).await;
+    rig.add(json!({"name": local, "kind": "postgresql", "host": "localhost", "user": "app"})).await;
+    let uri = stored(&remote).unwrap().uri;
+    assert!(uri.starts_with("postgresql://app@tls-default.example.test") && uri.ends_with("?sslmode=require"), "{uri}");
+    assert!(!stored(&local).unwrap().uri.contains("sslmode"));
+    assert!(rig.seen.asked()[0].0.contains("sslmode=require"), "{}", rig.seen.asked()[0].0);
+}
+
+/// A saved connection to `uri` of the connection type `connection_type` with `overrides`.
+fn save_connection(name: &str, uri: &str, db_type: &str, connection_type: &str, overrides: &str) -> SavedConnectionRecord {
+    let record = SavedConnectionRecord {
+        id: engine_connect::new_connection::new_id().to_uppercase(),
+        name: name.into(),
+        uri: uri.into(),
+        db_type: db_type.into(),
+        color_hex: "#34C759".into(),
+        save_password: false,
+        save_proxy_password: false,
+        network_settings_json: "{}".into(),
+        is_pinned: false,
+        last_connected: None,
+        created_at: 1.0,
+        updated_at: 1.0,
+        connection_type: connection_type.into(),
+        overrides_json: overrides.into(),
+    };
+    engine_storage::connection::upsert_connection(&record).unwrap();
+    record
+}
+
+#[tokio::test]
+async fn a_new_connection_to_the_address_of_a_production_one_becomes_a_production_one_too() {
+    let rig = approving().await;
+    let prod_name = unique("prod-pg");
+    save_connection(&prod_name, "postgresql://reader@prod-addr.example.test:5432/main", "postgresql", "production", "");
+    // Another database of the same server, another user, asked for as a development connection.
+    let name = unique("re-pointed");
+    let result = rig
+        .add(json!({"name": name, "kind": "postgresql", "host": "PROD-ADDR.example.test", "database": "scratch", "user": "admin", "connection_type": "development", "options": {"tls": "require"}}))
+        .await;
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    let record = stored(&name).unwrap();
+    assert_eq!(record.connection_type, "production", "it takes the type of the connection it points at");
+    assert_eq!(structured(&result)["agent_access"], "off");
+    let question = rig.seen.asked().last().unwrap().0.clone();
+    for part in ["PRODUCTION", &prod_name, "already saved", "takes that PRODUCTION connection type"] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+    // The same address with nothing in the way is left alone.
+    let free = unique("free-address");
+    rig.add(json!({"name": free, "kind": "postgresql", "host": "unused-addr.example.test", "user": "app", "connection_type": "development"})).await;
+    assert_eq!(stored(&free).unwrap().connection_type, "development");
+}
+
+#[tokio::test]
+async fn a_new_connection_to_the_address_of_one_with_less_agent_access_gets_that_lower_level() {
+    let rig = approving().await;
+    rig.harness.fixture.set_default_access("read_write");
+    let limited = unique("limited-pg");
+    save_connection(&limited, "postgresql://app@limited-addr.example.test:5432/main", "postgresql", "development", r#"{"agent.access":"schema"}"#);
+    let name = unique("same-server");
+    let result = rig
+        .add(json!({"name": name, "kind": "postgresql", "host": "limited-addr.example.test", "database": "other", "user": "app", "connection_type": "development", "options": {"tls": "require"}}))
+        .await;
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    assert!(stored(&name).unwrap().overrides_json.contains(r#""agent.access":"schema""#), "{}", stored(&name).unwrap().overrides_json);
+    assert_eq!(structured(&result)["agent_access"], "schema_only");
+    let question = rig.seen.asked().last().unwrap().0.clone();
+    assert!(question.contains("limited to Schema only") || question.contains("limited to Schema"), "{question}");
+    assert!(question.contains("Agent access on the new connection"), "{question}");
+}
+
+#[tokio::test]
+async fn a_new_connection_to_the_file_of_a_production_sqlite_one_is_a_production_one() {
+    let rig = approving().await;
+    let production = rig.harness.fixture.typed_connection(Some("read"), "production");
+    let name = unique("same-file");
+    // Through a different spelling of the path.
+    let respelled = production.db_path.parent().unwrap().join(".").join(production.db_path.file_name().unwrap());
+    let result = rig.add(json!({"name": name, "kind": "sqlite", "path": respelled.to_string_lossy(), "connection_type": "development"})).await;
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    assert_eq!(stored(&name).unwrap().connection_type, "production");
 }
 
 #[tokio::test]
@@ -539,6 +644,28 @@ async fn a_copy_does_not_get_the_originals_access_setting() {
 }
 
 #[tokio::test]
+async fn a_copy_of_a_connection_limited_below_the_default_keeps_the_lower_level_and_the_question_says_so() {
+    let rig = approving().await;
+    // Everything of type development gets Read and write by default; this one was set to Off.
+    rig.harness.fixture.set_default_access("read_write");
+    let original = rig.harness.fixture.typed_connection(Some("off"), "development");
+    let name = unique("copy-of-off");
+    let body = structured(&rig.harness.call("duplicate_connection", json!({"connection_id": original.id, "name": name})).await);
+    let copy = stored(&name).unwrap();
+    assert!(copy.overrides_json.contains(r#""agent.access":"off""#), "{}", copy.overrides_json);
+    assert_eq!(body["agent_access"], "off", "never more than the original");
+    let question = rig.seen.asked().last().unwrap().0.clone();
+    assert!(question.contains("Agent access on the copy: Off"), "{question}");
+    // At the default, or above it, the copy follows the default like a new connection.
+    let plain = rig.harness.fixture.typed_connection(Some("read_write"), "development");
+    let name = unique("copy-of-read");
+    let body = structured(&rig.harness.call("duplicate_connection", json!({"connection_id": plain.id, "name": name})).await);
+    assert!(!stored(&name).unwrap().overrides_json.contains("agent.access"));
+    assert_eq!(body["agent_access"], "read_write");
+    assert!(rig.seen.asked().last().unwrap().0.contains("Agent access on the copy: Read and write"));
+}
+
+#[tokio::test]
 async fn a_copy_is_refused_for_a_name_in_use_or_an_unknown_connection_and_asks_nothing() {
     let rig = approving().await;
     let original = rig.harness.fixture.connection(Some("read"));
@@ -583,7 +710,7 @@ async fn a_removal_deletes_the_record_its_secrets_and_pins_and_closes_the_sessio
 
     let result = rig.harness.call("remove_connection", json!({"connection_id": conn.id})).await;
     let body = structured(&result);
-    assert_eq!(body, json!({"connection_id": conn.id, "app_notified": rig.app.reachable()}));
+    assert_eq!(body, json!({"connection_id": conn.id, "app_notified": true}));
     assert!(stored(&record.name).is_none());
     assert!(get_connection(&conn.id).unwrap().is_none());
     for account in [conn.id.to_uppercase(), conn.id.clone()] {

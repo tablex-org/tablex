@@ -62,9 +62,8 @@ impl Said {
 }
 
 /// What a client that cannot ask is told by the layer of `setup::build_layer`, which looks for the
-/// app at its default location: "not running" where that is a socket nobody listens on, "not
-/// available" where the platform has no app channel (Windows). The same lookup as the production
-/// route, so the expected text is never spelled out here.
+/// app at its default location: "not running" where that is a channel nobody listens on. The same
+/// lookup as the production route, so the expected text is never spelled out here.
 fn no_way_to_ask_in_built_layer() -> String {
     let app = AppClient::at_default_location().and_then(|client| client.reachable().err());
     no_way_to_ask(app.as_ref())

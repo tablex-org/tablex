@@ -4,7 +4,7 @@
 //! request gets here, and the app's own rules run when it gets there.
 
 use engine_agent::{AgentError, AppShow};
-use engine_connect::app_channel::{AppClient, ClientError, Request};
+use engine_connect::app_channel::{AppClient, ClientError, Reply, Request};
 
 /// [`AppShow`] over the app's socket.
 pub struct AppChannel {
@@ -27,13 +27,13 @@ impl AppChannel {
         }
     }
 
-    fn send(&self, request: &Request) -> Result<(), AgentError> {
+    fn send(&self, request: &Request) -> Result<Reply, AgentError> {
         let client = self.client.as_ref().ok_or_else(|| {
             AgentError::AppUnavailable(
                 "this platform has no data directory, so there is no channel to tablex".into(),
             )
         })?;
-        client.send(request).map(|_| ()).map_err(|error| match error {
+        client.send(request).map_err(|error| match error {
             ClientError::Refused(reason) => {
                 AgentError::AppRefused(format!("tablex could not do it: {reason}"))
             }
@@ -55,7 +55,10 @@ impl AppShow for AppChannel {
             database: Some(database.to_owned()),
             schema: schema.map(str::to_owned),
             object: object.to_owned(),
+            nonce: String::new(),
+            mac: String::new(),
         })
+        .map(drop)
     }
 
     fn show_query(
@@ -64,12 +67,15 @@ impl AppShow for AppChannel {
         database: Option<&str>,
         text: &str,
         run: bool,
-    ) -> Result<(), AgentError> {
+    ) -> Result<Option<String>, AgentError> {
         self.send(&Request::ShowQuery {
             connection_id: connection_id.to_owned(),
             database: database.map(str::to_owned),
             text: text.to_owned(),
             run,
+            nonce: String::new(),
+            mac: String::new(),
         })
+        .map(|reply| reply.not_run)
     }
 }

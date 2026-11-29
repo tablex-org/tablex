@@ -86,7 +86,7 @@ use engine_agent::{
     WriteApprover,
 };
 use engine_connect::app_channel::{new_request_id, AppClient, ApprovalAsk, ClientError};
-use engine_connect::profile::{mcp_writes_state, McpWrites};
+use engine_connect::profile::{mcp_writes_state, read_approve_in_app_only, McpWrites};
 use rmcp::model::{
     ClientResult, ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction,
     ElicitationSchema, EnumSchema, LegacyEnumSchema, ServerRequest,
@@ -177,6 +177,10 @@ pub const REASON_PRODUCTION: &str = "a production connection can only be changed
 /// it follows, see [`no_way_to_ask`]).
 pub const REASON_NO_ELICITATION: &str =
     "this MCP client cannot show approval questions (it does not support MCP elicitation)";
+/// Refusal: the user allows approvals only in the tablex app ("Approve agent changes only in the
+/// tablex app", Settings \u{2192} AI): the start of the reason, see [`app_only_unreachable`].
+pub const REASON_APP_ONLY: &str = "the user allows approving agent changes only in the tablex app, \
+     which could not be asked";
 /// Refusal: [`MAX_DECLINES`] questions about the connection ended in a no or in no usable answer.
 pub const REASON_DECLINED_OFTEN: &str =
     "declined, or left without a usable answer, several times in this server session; changes \
@@ -754,11 +758,6 @@ pub fn no_way_to_ask(app: Option<&ClientError>) -> String {
             "{REASON_NO_ELICITATION}, and the tablex app is not running to show them. Ask the user \
              to open the tablex app and try again, or to use a client that supports MCP elicitation"
         ),
-        Some(ClientError::Unsupported) => format!(
-            "{REASON_NO_ELICITATION}, and approval in the tablex app is not available on Windows yet. \
-             Ask the user to use a client that supports MCP elicitation, or to run the change in \
-             the tablex app"
-        ),
         Some(error) => format!(
             "{REASON_NO_ELICITATION}, and the tablex app could not be asked ({error}). Ask the user \
              to open the tablex app (or restart it) and try again, or to use a client that supports \
@@ -767,20 +766,43 @@ pub fn no_way_to_ask(app: Option<&ClientError>) -> String {
     }
 }
 
+/// The refusal text when the user allows approvals only in the tablex app and the app cannot be
+/// asked (`app`: why; `None`: this platform has no data directory, so there is no app to look for).
+pub fn app_only_unreachable(app: Option<&ClientError>) -> String {
+    let why = match app {
+        None | Some(ClientError::NotRunning) => "the tablex app is not running".to_owned(),
+        Some(error) => format!("the tablex app could not be asked ({error})"),
+    };
+    format!(
+        "{REASON_APP_ONLY}, and {why}. Ask the user to open the tablex app (or restart it) and try \
+         again, or to turn off \"Approve agent changes only in the tablex app\" in Settings \u{2192} AI"
+    )
+}
+
 impl ElicitingApprover {
     /// Where a question goes: elicitation when the client can ask, else the tablex app when it
     /// answers, else the reason (a refusal's text, without [`OUTSIDE_TABLEX`]) it goes nowhere.
+    ///
+    /// With "Approve agent changes only in the tablex app" on, the client is never asked (it may
+    /// answer for the user without showing the question): the app or nobody.
     fn route(&self) -> Result<Route, String> {
         let caller = Caller::current();
-        if let Some(caller) = caller.clone().filter(Caller::can_ask) {
-            return Ok(Route::Elicit(caller));
+        let app_only = read_approve_in_app_only(self.settings_path.as_deref());
+        if !app_only {
+            if let Some(caller) = caller.clone().filter(Caller::can_ask) {
+                return Ok(Route::Elicit(caller));
+            }
         }
         let Some(client) = self.app.clone() else {
-            return Err(no_way_to_ask(None));
+            return Err(if app_only { app_only_unreachable(None) } else { no_way_to_ask(None) });
         };
-        client
-            .reachable()
-            .map_err(|error| no_way_to_ask(Some(&error)))?;
+        client.reachable().map_err(|error| {
+            if app_only {
+                app_only_unreachable(Some(&error))
+            } else {
+                no_way_to_ask(Some(&error))
+            }
+        })?;
         Ok(Route::App {
             client,
             name: caller.and_then(|caller| caller.client_name()),
@@ -2026,7 +2048,6 @@ mod tests {
             REASON_PRODUCTION.to_owned(),
             no_way_to_ask(None),
             no_way_to_ask(Some(&ClientError::NotRunning)),
-            no_way_to_ask(Some(&ClientError::Unsupported)),
             no_way_to_ask(Some(&ClientError::Failed("the tablex socket is open to other users".into()))),
         ];
         reasons.extend(
@@ -2093,10 +2114,6 @@ mod tests {
             not_running.contains("open the tablex app and try again, or to use a client that supports MCP elicitation"),
             "{not_running}"
         );
-        let windows = no_way_to_ask(Some(&ClientError::Unsupported));
-        assert!(windows.contains("approval in the tablex app is not available on Windows yet"), "{windows}");
-        assert!(windows.contains("client that supports MCP elicitation"), "{windows}");
-        assert!(!windows.contains("open the tablex app and try again"), "{windows}");
         let broken = no_way_to_ask(Some(&ClientError::Failed("the tablex socket is open to other users".into())));
         assert!(broken.contains("the tablex socket is open to other users"), "{broken}");
         assert!(broken.contains("client that supports MCP elicitation"), "{broken}");

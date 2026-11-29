@@ -1,9 +1,6 @@
 //! `open_table` and `execute_and_show` end to end: the real server and tool layer over the real
-//! socket client, against a fake app listening on a temporary socket. Nothing here touches a
-//! running tablex or the user's data dir.
-
-// Windows has no app channel yet: the tests that need a listening fake app are unix only.
-#![cfg_attr(windows, allow(dead_code, unused_imports))]
+//! channel client, against a fake app listening on a temporary socket (on Windows a named pipe).
+//! Nothing here touches a running tablex or the user's data dir.
 
 mod support;
 
@@ -58,8 +55,6 @@ fn error_message(result: &rmcp::model::CallToolResult) -> String {
     body["error"]["message"].as_str().unwrap().to_owned()
 }
 
-// The app channel has no Windows implementation yet (no listener to fake).
-#[cfg(unix)]
 #[tokio::test]
 async fn open_table_sends_the_object_to_the_app_and_reports_its_answer() {
     let app = FakeApp::listening(Reply::ok());
@@ -82,6 +77,7 @@ async fn open_table_sends_the_object_to_the_app_and_reports_its_answer() {
             database,
             schema,
             object,
+            ..
         } => {
             assert!(connection_id.eq_ignore_ascii_case(&conn.id), "{connection_id}");
             assert_eq!(database.as_deref(), Some("main"));
@@ -92,8 +88,6 @@ async fn open_table_sends_the_object_to_the_app_and_reports_its_answer() {
     }
 }
 
-// The app channel has no Windows implementation yet (no listener to fake).
-#[cfg(unix)]
 #[tokio::test]
 async fn execute_and_show_sends_the_query_and_defaults_to_running_it() {
     let app = FakeApp::listening(Reply::ok());
@@ -134,8 +128,23 @@ async fn execute_and_show_sends_the_query_and_defaults_to_running_it() {
     assert_eq!(app.requests().len(), 2);
 }
 
-// The app channel has no Windows implementation yet (no listener to fake).
-#[cfg(unix)]
+#[tokio::test]
+async fn a_query_the_app_only_put_in_the_editor_says_so_to_the_agent() {
+    let app = FakeApp::listening(Reply {
+        not_run: Some("this driver cannot run a query read-only".into()),
+        ..Reply::ok()
+    });
+    let harness = Harness::start(Fixture::with_app(app.channel())).await;
+    let conn = harness.fixture.connection(Some("read"));
+    let result = harness
+        .call("execute_and_show", json!({"connection_id": conn.id, "query": "SELECT 1"}))
+        .await;
+    let shown = structured(&result);
+    assert_eq!((shown["shown"].clone(), shown["run"].clone()), (json!(true), json!(false)), "{shown}");
+    let note = shown["note"].as_str().expect("a note");
+    assert!(note.contains("not run") && note.contains("cannot run a query read-only"), "{note}");
+}
+
 #[tokio::test]
 async fn access_below_the_need_is_refused_before_the_app_is_asked() {
     let app = FakeApp::listening(Reply::ok());
@@ -173,16 +182,10 @@ async fn an_app_that_is_not_running_gives_a_clear_error() {
         assert_eq!(result.is_error, Some(true));
         assert_eq!(code(&result), "agent.app_unavailable");
         let message = error_message(&result);
-        if cfg!(unix) {
-            assert!(message.contains("Open tablex and try again"), "{message}");
-        } else {
-            assert!(message.contains("not on Windows"), "{message}");
-        }
+        assert!(message.contains("Open tablex and try again"), "{message}");
     }
 }
 
-// The app channel has no Windows implementation yet (no listener to fake).
-#[cfg(unix)]
 #[tokio::test]
 async fn what_the_app_refuses_is_reported_with_its_reason() {
     let app = FakeApp::listening(Reply::error("no saved connection `x` in tablex"));
@@ -195,8 +198,6 @@ async fn what_the_app_refuses_is_reported_with_its_reason() {
     assert!(error_message(&result).contains("no saved connection"));
 }
 
-// The app channel has no Windows implementation yet (no listener to fake).
-#[cfg(unix)]
 #[tokio::test]
 async fn the_default_layer_reaches_the_socket_in_the_data_dir() {
     // `build_layer` resolves the socket of `<TABLEX_DATA_DIR>/tablex` (in the data dir, or for a
