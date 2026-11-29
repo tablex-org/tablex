@@ -17,6 +17,10 @@ pub struct DriverManifest {
     kind: CatalogKind,
     #[serde(default)]
     pub generated_at: Option<String>,
+    /// Until when a signed catalog is accepted (RFC 3339). Absent in catalogs published before
+    /// it existed, which never expire; a host that predates it ignores the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
     #[serde(default)]
     pub drivers: Vec<DriverManifestEntry>,
     /// Downloadable tools next to the drivers. Each entry is read on its own:
@@ -66,6 +70,7 @@ impl Default for DriverManifest {
             schema_version: default_schema_version(),
             kind: CatalogKind,
             generated_at: None,
+            expires_at: None,
             drivers: Vec::new(),
             tools: Vec::new(),
         }

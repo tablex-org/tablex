@@ -151,6 +151,53 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(manifest["tools"], [])
         self.assertTrue(manifest["generatedAt"].endswith("Z"))
 
+    def test_expires_at_is_generated_at_plus_the_default_validity(self):
+        manifest = dm.merge_entries([{"id": "a"}], now="2026-10-08T00:00:00Z")
+        self.assertEqual(dm.CATALOG_VALIDITY_DAYS, 365)
+        self.assertEqual(manifest["generatedAt"], "2026-10-08T00:00:00Z")
+        self.assertEqual(manifest["expiresAt"], "2027-10-08T00:00:00Z")
+        custom = dm.merge_entries([{"id": "a"}], now="2026-10-08T00:00:00Z", validity_days=30)
+        self.assertEqual(custom["expiresAt"], "2026-11-07T00:00:00Z")
+        with self.assertRaises(dm.ManifestError):
+            dm.merge_entries([{"id": "a"}], validity_days=0)
+
+    def test_a_bumped_generated_at_moves_expires_at_with_it(self):
+        existing = {"generatedAt": "2999-01-01T00:00:00Z", "expiresAt": "2999-02-01T00:00:00Z"}
+        manifest = dm.merge_entries([{"id": "a"}], existing, now="2026-10-08T00:00:00Z")
+        self.assertEqual(manifest["generatedAt"], "2999-01-01T00:00:01Z")
+        self.assertEqual(manifest["expiresAt"], "3000-01-01T00:00:01Z")
+
+    def test_cli_merge_sets_expires_at_and_takes_a_validity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = Path(tmp) / "a-manifest-entry.json"
+            entry.write_text(json.dumps({"id": "a"}))
+            out = Path(tmp) / "drivers-manifest.json"
+            self.assertEqual(dm.main(["merge", "--out", str(out), "--expires-in-days", "10", str(entry)]), 0)
+            written = json.loads(out.read_text())
+            generated, expires = (dm.parse_timestamp(written[key]) for key in ("generatedAt", "expiresAt"))
+            self.assertEqual((expires - generated).days, 10)
+
+    def test_check_expiry_passes_with_time_to_spare_and_fails_inside_the_warning_window(self):
+        manifest = {"generatedAt": "2026-10-08T00:00:00Z", "expiresAt": "2027-10-08T00:00:00Z"}
+        self.assertIn("365 days left", dm.check_expiry(manifest, now="2026-10-08T00:00:00Z"))
+        self.assertIn("46 days left", dm.check_expiry(manifest, now="2027-08-23T00:00:00Z"))
+        with self.assertRaisesRegex(dm.ManifestError, r"expires on 2027-10-08T00:00:00Z \(44 days left.*Publish a new drivers release"):
+            dm.check_expiry(manifest, now="2027-08-25T00:00:00Z")
+        with self.assertRaisesRegex(dm.ManifestError, "EXPIRED on 2027-10-08"):
+            dm.check_expiry(manifest, now="2027-10-08T00:00:00Z")
+        with self.assertRaisesRegex(dm.ManifestError, "expires on"):
+            dm.check_expiry(manifest, min_days=400, now="2026-10-08T00:00:00Z")
+        self.assertIn("never expires", dm.check_expiry({"generatedAt": "2026-10-08T00:00:00Z"}))
+
+    def test_cli_check_expiry_exit_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "drivers-manifest.json"
+            path.write_text(json.dumps({"expiresAt": "2027-10-08T00:00:00Z"}))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(dm.main(["check-expiry", "--manifest", str(path), "--now", "2026-11-01T00:00:00Z"]), 0)
+                self.assertEqual(dm.main(["check-expiry", "--manifest", str(path), "--now", "2027-09-20T00:00:00Z"]), 1)
+                self.assertEqual(dm.main(["check-expiry", "--manifest", str(path), "--now", "2028-01-01T00:00:00Z"]), 1)
+
     def test_cli_merge_writes_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             first = Path(tmp) / "b-manifest-entry.json"
@@ -400,6 +447,18 @@ class TargetTests(unittest.TestCase):
         with self.assertRaisesRegex(dm.ManifestError, "disagree on version"):
             dm.merge_entries([self.entry(target="linux-x86_64"), self.entry(target="windows-x86_64", version="2.0.0")])
 
+    def test_a_release_catalog_needs_an_expires_at_after_generated_at(self):
+        manifest = dm.merge_entries([self.entry(target="linux-x86_64")], now="2026-10-08T12:00:00Z")
+        dm.validate_release(manifest)
+        for value, message in ((None, "expiresAt is missing"), ("2026-10-08T12:00:00Z", "not after"), ("2026-10-01T00:00:00Z", "not after"), ("soon", "not an RFC 3339")):
+            edited = dict(manifest)
+            if value is None:
+                del edited["expiresAt"]
+            else:
+                edited["expiresAt"] = value
+            with self.assertRaisesRegex(dm.ManifestError, message):
+                dm.validate_release(edited)
+
     def test_release_needs_a_team_id_only_with_a_macos_artifact(self):
         linux_only = dm.merge_entries([self.entry(target="linux-x86_64")], now="2026-10-08T12:00:00Z")
         dm.validate_release(linux_only)
@@ -491,7 +550,7 @@ class ToolEntryTests(unittest.TestCase):
         self.assertEqual(dm.TOOL_META["tablex-sqruff"][0], "sqlFormatter")
         # It passes the release checks like the other tools, and needs no driver.
         driver = self.release_driver()
-        dm.validate_release({"schemaVersion": 2, "generatedAt": "2026-10-14T12:00:00Z", "drivers": [driver], "tools": [entry]})
+        dm.validate_release({"schemaVersion": 2, "generatedAt": "2026-10-14T12:00:00Z", "expiresAt": "2027-01-12T12:00:00Z", "drivers": [driver], "tools": [entry]})
         # Every tool says its licence and source, which the Driver Manager shows.
         for tool_id in dm.TOOL_META:
             license, repo = dm.TOOL_SOURCES[tool_id]
@@ -500,7 +559,7 @@ class ToolEntryTests(unittest.TestCase):
     def test_release_validation_knows_the_plugin_and_its_requirement(self):
         driver = self.release_driver()
         def manifest(tool):
-            return {"schemaVersion": 2, "generatedAt": "2026-10-14T12:00:00Z", "drivers": [driver], "tools": [tool]}
+            return {"schemaVersion": 2, "generatedAt": "2026-10-14T12:00:00Z", "expiresAt": "2027-01-12T12:00:00Z", "drivers": [driver], "tools": [tool]}
         dm.validate_release(manifest(self.shell_tool()))
         broken = self.shell_tool()
         del broken["requires"]
@@ -582,7 +641,7 @@ class ToolEntryTests(unittest.TestCase):
     def test_update_replaces_a_tool_of_the_same_id_and_keeps_everything_else(self):
         future = {"id": "future-tool", "kind": "cliTool", "version": "9", "artifacts": []}
         existing = {
-            "schemaVersion": 2, "generatedAt": "2026-10-14T12:00:00Z",
+            "schemaVersion": 2, "generatedAt": "2026-10-14T12:00:00Z", "expiresAt": "2027-01-12T12:00:00Z",
             "drivers": [{"id": "sqlite", "version": "1.0.0"}],
             "tools": [self.tool(version="0.1.0"), future],
         }
@@ -597,7 +656,7 @@ class ToolEntryTests(unittest.TestCase):
         def manifest_with(edit):
             tool = self.tool()
             edit(tool)
-            return {"schemaVersion": 2, "generatedAt": "2026-10-14T12:00:00Z", "drivers": [self.release_driver()], "tools": [tool]}
+            return {"schemaVersion": 2, "generatedAt": "2026-10-14T12:00:00Z", "expiresAt": "2027-01-12T12:00:00Z", "drivers": [self.release_driver()], "tools": [tool]}
 
         dm.validate_release(manifest_with(lambda t: None))
         for edit, pattern in [
@@ -872,6 +931,62 @@ class AppManifestTests(unittest.TestCase):
         self.assertEqual(catalog[0], str(signer))
         self.assertEqual(catalog_kwargs["env"], {"PATH": "/usr/bin"})
 
+    def run_app_manifest(self, extra, environment):
+        """Runs `app-manifest` with a fake signer; returns (exit code, the signer's calls)."""
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append((command, kwargs))
+            target = command[command.index("sign") + 3] if len(command) > command.index("sign") + 3 else command[-1] + ".sig"
+            Path(target).write_text("sig\n")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(dm.subprocess, "run", fake_run), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return dm.main(self.args(*extra)), calls
+
+    def test_with_both_keys_each_signs_its_own_file_and_each_secret_reaches_only_its_signer(self):
+        legacy, app = "bGVnYWN5LXNlZWQtMzItYnl0ZXMtbGVnYWN5LXNlZWQ=", "YXBwLXVwZGF0ZS1zZWVkLTMyLWJ5dGVzLWFwcC1zZWVk"
+        code, calls = self.run_app_manifest(
+            ["--key-env", "LEGACY_KEY", "--app-key-env", "APP_KEY"], {"LEGACY_KEY": legacy, "APP_KEY": app, "PATH": "/usr/bin"},
+        )
+        self.assertEqual(code, 0)
+        [(first, first_kwargs), (second, second_kwargs)] = calls
+        manifest = str(self.dir / "app-update.json")
+        # The legacy signature keeps the name and the format of 0.1.13 and earlier: `<manifest>.sig`, a single line.
+        self.assertEqual(first[-1], manifest)
+        self.assertEqual(first_kwargs["input"], legacy + "\n")
+        self.assertEqual(second[-2:], [manifest, manifest + ".app-key.sig"])
+        self.assertEqual(second_kwargs["input"], app + "\n")
+        self.assertTrue((self.dir / "app-update.json.sig").exists())
+        self.assertTrue((self.dir / "app-update.json.app-key.sig").exists())
+        for command in (first, second):
+            self.assertFalse(any(secret in part for part in command for secret in (legacy, app)), "no secret on a command line")
+        for kwargs in (first_kwargs, second_kwargs):
+            self.assertNotIn("APP_KEY", kwargs["env"])
+            self.assertNotIn("LEGACY_KEY", kwargs["env"])
+
+    def test_without_an_app_key_only_the_legacy_signature_is_written(self):
+        code, calls = self.run_app_manifest(["--key-env", "LEGACY_KEY"], {"LEGACY_KEY": "a2V5", "PATH": "/usr/bin"})
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0][-1], str(self.dir / "app-update.json"))
+        self.assertTrue((self.dir / "app-update.json.sig").exists())
+        self.assertFalse((self.dir / "app-update.json.app-key.sig").exists())
+
+    def test_with_only_an_app_key_only_the_app_key_signature_is_written(self):
+        code, calls = self.run_app_manifest(["--app-key-env", "APP_KEY"], {"APP_KEY": "a2V5", "PATH": "/usr/bin"})
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse((self.dir / "app-update.json.sig").exists())
+        self.assertTrue((self.dir / "app-update.json.app-key.sig").exists())
+
+    def test_a_key_is_required_and_an_unset_app_key_variable_is_an_error(self):
+        code, calls = self.run_app_manifest([], {"PATH": "/usr/bin"})
+        self.assertEqual((code, calls), (1, []))
+        code, _ = self.run_app_manifest(["--key-env", "LEGACY_KEY", "--app-key-env", "UNSET_APP_KEY"], {"LEGACY_KEY": "a2V5", "PATH": "/usr/bin"})
+        self.assertEqual(code, 1)
+
     def test_a_missing_signer_is_an_error_not_a_fallback_to_cargo(self):
         with contextlib.redirect_stderr(io.StringIO()), mock.patch.dict(os.environ, {"TEST_APP_KEY": "k"}):
             self.assertEqual(dm.main(self.args("--key-env", "TEST_APP_KEY", "--signer", str(self.dir / "nope"))), 1)
@@ -897,6 +1012,16 @@ class AppManifestTests(unittest.TestCase):
         # `sign-manifest sign` verifies the signature it wrote; a second signing of the same bytes is identical.
         before = sig.read_text()
         self.assertEqual(dm.sign_manifest(manifest, key).read_text(), before)
+        # Both keys: two different signatures, the legacy one still at `<manifest>.sig`.
+        app_key = self.dir / "app.key"
+        keygen = subprocess.run(SigningDryRunTests.cargo + ["keygen", str(app_key)], capture_output=True, text=True)
+        self.assertEqual(keygen.returncode, 0, keygen.stderr)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(dm.main(self.args("--key", str(key), "--app-key", str(app_key))), 0)
+        app_sig = self.dir / "app-update.json.app-key.sig"
+        self.assertEqual(dm.sign_manifest(manifest, key).read_text(), sig.read_text())
+        self.assertEqual(len(base64.b64decode(app_sig.read_text().strip())), 64)
+        self.assertNotEqual(app_sig.read_text(), sig.read_text())
         # The prebuilt example (what CI runs, with the key in a variable) gives the same signature.
         built = ROOT / "rust-engine" / "target" / "release" / "examples" / "sign-manifest"
         if built.is_file():

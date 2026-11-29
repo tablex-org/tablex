@@ -1,0 +1,35 @@
+name: Catalog expiry
+
+# Read-only watchdog. The signed driver catalog (drivers-manifest.json, `expiresAt`) is refused by the
+# app after that date, and nothing re-publishes it on its own: releases happen only when the maintainer
+# runs release-drivers.yml. This turns red when the PUBLISHED catalog expires within 45 days, so a
+# re-release happens before fresh installs cannot install drivers. It downloads one public file, signs
+# and publishes nothing, and uses no secret (scripts/driver_manifest.py check-expiry).
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # Forks skip. Not the RELEASE_OWNER variable the release workflows use: unset, it would skip this job
+    # silently and the watchdog would look green for ever. The repository is the one whose catalog the
+    # app fetches (DEFAULT_MANIFEST_SOURCE in rust-engine/crates/engine-connect/src/drivers.rs).
+    if: github.repository == 'tablex-org/tablex'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check the published catalog
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 60 \
+            --output drivers-manifest.json \
+            "https://github.com/tablex-org/tablex/releases/download/drivers-catalog/drivers-manifest.json"
+          python3 scripts/driver_manifest.py check-expiry --manifest drivers-manifest.json --min-days 45

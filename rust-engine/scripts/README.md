@@ -108,6 +108,21 @@ with `--features dev-keys`. A fork that signs its own catalog sets `TABLEX_MANIF
 time, which replaces the official keys. Debug builds also trust the development key. See "Signing keys &
 open source" in `docs/plans/2026-10-08-driver-manager.md`.
 
+The app's own update manifest (`app-update.json`) has its own key, `OFFICIAL_APP_UPDATE_PUBLIC_KEY` in
+`rust-engine/crates/engine-connect/src/drivers.rs` (private half: the `TABLEX_APP_UPDATE_SIGNING_KEY`
+secret). During the transition the app accepts that key and the catalog keys for updates, and the release
+signs with both (`app-update.json.app-key.sig` and `app-update.json.sig`; apps up to 0.1.13 read only
+the latter). The catalog never trusts the app-update key.
+
+The signed catalog carries `expiresAt` (`generatedAt` + 365 days, `driver_manifest.py merge
+--expires-in-days`): the host refuses it after that date and keeps the installed drivers working. Nothing
+re-publishes the catalog by itself (releases happen only when the maintainer decides), so the window is a
+year, and the read-only workflow `.github/workflows/catalog-expiry.yml` (weekly, `contents: read`)
+downloads the published `drivers-manifest.json` and turns red when `expiresAt` is within 45 days
+(`driver_manifest.py check-expiry`): re-run `release-drivers.yml` then. The app shows nothing special as
+the date approaches; after it, the Driver Manager says the catalog expired. A catalog older than the
+newest one the host has accepted (`generatedAt`, kept in the driver store) is refused as a rollback.
+
 ### Trigger and hardening (the repository is public)
 
 - Triggers are only `push` of a `drivers-v*` tag and `workflow_dispatch` (run it with the tag selected

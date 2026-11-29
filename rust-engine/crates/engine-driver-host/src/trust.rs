@@ -20,6 +20,10 @@ pub enum ManifestTrustError {
     MissingGeneratedAt,
     #[error("manifest generatedAt {generated_at} is older than the last accepted manifest")]
     Replayed { generated_at: String },
+    #[error("the driver catalog expired on {expires_at}; the installed drivers keep working (check the date of this computer, or try again later)")]
+    Expired { expires_at: String },
+    #[error("manifest expiresAt {0:?} is not a valid timestamp")]
+    InvalidExpiresAt(String),
     #[error("manifest JSON is invalid: {0}")]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
@@ -109,6 +113,18 @@ impl ManifestTrust {
         manifest: &[u8],
         signature: Option<&[u8]>,
     ) -> Result<DriverManifest, ManifestTrustError> {
+        self.verify_at(store, manifest_source, manifest, signature, unix_now())
+    }
+
+    /// [`Self::verify`] at an explicit time (seconds since the Unix epoch), for `expiresAt`.
+    pub fn verify_at(
+        &self,
+        store: &InstalledDriverStore,
+        manifest_source: &str,
+        manifest: &[u8],
+        signature: Option<&[u8]>,
+        now_unix: i64,
+    ) -> Result<DriverManifest, ManifestTrustError> {
         if !self.requires_signature(manifest_source) {
             return Ok(serde_json::from_slice(manifest)?);
         }
@@ -120,6 +136,16 @@ impl ManifestTrust {
             .ok_or(ManifestTrustError::MissingGeneratedAt)?;
         let seconds =
             parse_unix_seconds(generated_at).ok_or(ManifestTrustError::MissingGeneratedAt)?;
+        // Before the watermark moves: a refused catalog must not advance it.
+        if let Some(expires_at) = parsed.expires_at.as_deref() {
+            let expires = parse_unix_seconds(expires_at)
+                .ok_or_else(|| ManifestTrustError::InvalidExpiresAt(expires_at.to_string()))?;
+            if now_unix >= expires {
+                return Err(ManifestTrustError::Expired {
+                    expires_at: expires_at.to_string(),
+                });
+            }
+        }
         if !store.accept_manifest_time(seconds)? {
             return Err(ManifestTrustError::Replayed {
                 generated_at: generated_at.to_string(),
@@ -159,6 +185,12 @@ impl ManifestTrust {
             Err(ManifestTrustError::SignatureInvalid)
         }
     }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
 }
 
 fn is_file_source(source: &str) -> bool {

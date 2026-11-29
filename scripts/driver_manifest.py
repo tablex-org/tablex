@@ -10,7 +10,9 @@ artifact checksum come from outside the dylib.
 
 Schema v2 = engine-driver-host `DriverManifest` / `DriverManifestEntry` (camelCase).
 Manifest: schemaVersion (2), generatedAt (RFC 3339 UTC, strictly increasing per
-release), drivers, tools. Entry: id, displayName, version, appAbiVersion,
+release), expiresAt (RFC 3339 UTC, generatedAt + 365 days by default: the host refuses a signed
+catalog after it, so a stale or frozen one cannot be served for ever; hosts that predate the
+field ignore it), drivers, tools. Entry: id, displayName, version, appAbiVersion,
 uriSchemes, features, license, sourceRepo, teamId, artifacts[{target, arch,
 url, sha256, sizeBytes}], and the v2 catalog fields category (sql | nosql |
 analytics | key_value), description, minAppVersion, releaseNotesUrl,
@@ -48,13 +50,16 @@ Subcommands:
   tool-entry --binary FILE --version V --url URL [--target T] [--id tablex-mcp]
          [--display-name N] [--description D] [--min-app-version V]
          [--requires-driver ID:MINVERSION]... --out FILE   (an add-on must name its driver)
-  merge  --out MANIFEST [--release] ENTRY.json...   (--release: refuse file://
+  merge  --out MANIFEST [--release] [--expires-in-days N] ENTRY.json...   (--release: refuse file://
          URLs and a missing Team ID on macOS artifacts; entries may be driver
          or tool entries)
+  check-expiry --manifest FILE [--min-days 45] [--now TS]   (exit 1 when the catalog expires within
+         that many days or has expired; run weekly by .github/workflows/catalog-expiry.yml)
   sign   --manifest FILE (--key FILE | --key-env VAR) [--signer BIN]   (release only; writes
          FILE.sig with the engine-driver-host `sign-manifest` example)
   app-manifest --version V --base-url URL --zip TARGET=FILE... --out FILE
-         (--key FILE | --key-env VAR) [--signer BIN]   (release only; the app's own update manifest, see below)
+         [--key FILE | --key-env VAR] [--app-key FILE | --app-key-env VAR] [--signer BIN]
+         (release only; the app's own update manifest, see below; at least one key)
 
 `--signer BIN` runs the already built `sign-manifest` example directly: CI builds it in a step that has
 no secret, and the key (`--key-env`) then reaches only that process, on its standard input, in an
@@ -65,9 +70,17 @@ App update manifest (`app-manifest`, published by release-app.yml as `app-update
 `app-update.json.sig` on the release of the app's tag): {kind: "tablex-app-update", schema: 1, version, generatedAt,
 artifacts: [{target, url, size, sha256}]} with one file per target: `tablex-<version>-macos-<arch>.app.zip`
 (aarch64-apple-darwin | x86_64-apple-darwin) and the Windows installer
-`tablex-<version>-windows-<arch>-setup.exe` (aarch64-pc-windows-msvc | x86_64-pc-windows-msvc). It is signed like the driver catalog: the same key, the
-same `sign-manifest` example, a detached base64 ed25519 signature over the exact bytes. The app
-verifies it with the keys it pins for the driver catalog before it reads a field.
+`tablex-<version>-windows-<arch>-setup.exe` (aarch64-pc-windows-msvc | x86_64-pc-windows-msvc). It is signed with the `sign-manifest` example: a detached
+base64 ed25519 signature over the exact bytes, by up to two keys, each in its own file:
+  app-update.json.sig           the legacy key (`--key` / `--key-env`: the driver catalog's key).
+                                Apps up to 0.1.13 pin only that key and read only this file, so it must
+                                stay while they exist; it keeps the name and format they expect.
+  app-update.json.app-key.sig   the app-update key (`--app-key` / `--app-key-env`), a key that signs
+                                nothing but this manifest, so a leaked catalog key cannot ship an
+                                app update once the legacy file is dropped.
+Without `--app-key*` only the legacy file is written (what a release does before the app-update key
+exists); without `--key*` only the app-key file. The app accepts a manifest when either file verifies
+under the keys it pins for app updates.
 """
 from __future__ import annotations
 
@@ -83,6 +96,14 @@ import sys
 from pathlib import Path
 
 EXPECTED_ABI = 2
+# How long a signed catalog is accepted after it was generated. Nothing re-publishes the catalog on
+# its own (releases happen only when the maintainer decides), so the window must outlast a long
+# quiet period: a year bounds how long a captured or withheld catalog stays usable, while a fresh
+# install keeps working through any realistic gap between driver releases. The weekly
+# `catalog-expiry` workflow turns red 45 days before the date (`check-expiry`), so a re-release
+# happens before anyone is affected.
+CATALOG_VALIDITY_DAYS = 365
+CATALOG_EXPIRY_WARNING_DAYS = 45
 SCHEMA_VERSION = 2
 DEFAULT_SOURCE_REPO = "https://github.com/tablex-org/tablex"
 DEFAULT_MIN_APP_VERSION = "0.1.0"
@@ -395,13 +416,21 @@ def artifact_target(artifact: dict) -> str:
     return artifact.get("target") or LEGACY_ARCH_TO_TARGET.get(artifact.get("arch", ""), "macos-" + artifact.get("arch", ""))
 
 
-def merge_entries(entries: list[dict], existing: dict | None = None, now: str | None = None) -> dict:
+def merge_entries(
+    entries: list[dict],
+    existing: dict | None = None,
+    now: str | None = None,
+    validity_days: int = CATALOG_VALIDITY_DAYS,
+) -> dict:
     """Manifest with `entries` replacing same-id drivers of `existing`, sorted by id.
 
     `generatedAt` is always present and strictly greater than the one of
     `existing` (a manifest must never go backwards or repeat): when the clock
-    has not moved past it, it is `existing`'s plus one second.
+    has not moved past it, it is `existing`'s plus one second. `expiresAt` is `generatedAt` plus
+    `validity_days`.
     """
+    if validity_days < 1:
+        raise ManifestError(f"the catalog must stay valid for at least one day, got {validity_days}")
     manifest = dict(existing or {})
     by_id = {d["id"]: d for d in manifest.get("drivers", [])}
     new_tools = []
@@ -417,6 +446,7 @@ def merge_entries(entries: list[dict], existing: dict | None = None, now: str | 
             stamp = floor + datetime.timedelta(seconds=1)
     manifest["schemaVersion"] = SCHEMA_VERSION
     manifest["generatedAt"] = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+    manifest["expiresAt"] = (stamp + datetime.timedelta(days=validity_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest["drivers"] = [by_id[key] for key in sorted(by_id)]
     # A tool of the same id is replaced; every other entry (including kinds this script does
     # not know) is carried over untouched.
@@ -426,11 +456,39 @@ def merge_entries(entries: list[dict], existing: dict | None = None, now: str | 
     return manifest
 
 
+def check_expiry(manifest: dict, min_days: int = CATALOG_EXPIRY_WARNING_DAYS, now: str | None = None) -> str:
+    """Days left of a published catalog, as a sentence; raises ManifestError when it expires within
+    `min_days` or already has. A catalog without `expiresAt` (published before the field existed)
+    never expires."""
+    expires_at = manifest.get("expiresAt")
+    if not expires_at:
+        return "the catalog has no expiresAt: it never expires (the next drivers release adds one)"
+    expires = parse_timestamp(expires_at)
+    left = expires - (parse_timestamp(now) if now else parse_timestamp(utc_now()))
+    if left <= datetime.timedelta(0):
+        raise ManifestError(f"the driver catalog EXPIRED on {expires_at}: fresh installs cannot install drivers. Publish a new drivers release now.")
+    if left < datetime.timedelta(days=min_days):
+        raise ManifestError(
+            f"the driver catalog expires on {expires_at} ({left.days} days left, warning under {min_days}). "
+            "Publish a new drivers release (release-drivers.yml) before then."
+        )
+    return f"the driver catalog expires on {expires_at} ({left.days} days left)"
+
+
+def _cmd_check_expiry(args: argparse.Namespace) -> int:
+    print(check_expiry(json.loads(Path(args.manifest).read_text()), args.min_days, args.now or None))
+    return 0
+
+
 def validate_release(manifest: dict) -> None:
     """What a signed production manifest must satisfy (the host re-checks all of it)."""
     if manifest.get("schemaVersion") != SCHEMA_VERSION:
         raise ManifestError(f"schemaVersion must be {SCHEMA_VERSION}")
-    parse_timestamp(manifest.get("generatedAt"))
+    generated = parse_timestamp(manifest.get("generatedAt"))
+    if not manifest.get("expiresAt"):
+        raise ManifestError("expiresAt is missing (merge sets it)")
+    if parse_timestamp(manifest["expiresAt"]) <= generated:
+        raise ManifestError(f"expiresAt {manifest['expiresAt']} is not after generatedAt {manifest['generatedAt']}")
     if not manifest.get("drivers"):
         raise ManifestError("the manifest lists no drivers")
     for driver in manifest["drivers"]:
@@ -491,6 +549,7 @@ def sign_manifest(
     key_text: str | None = None,
     signer: Path | None = None,
     env: dict[str, str] | None = None,
+    sig_path: Path | None = None,
 ) -> Path:
     """Writes `<manifest>.sig` with the host's `sign-manifest` example (ed25519 over
     the exact bytes of the file, so call this after the manifest is final). The key is a file
@@ -498,8 +557,11 @@ def sign_manifest(
     never touches the disk. With `signer` (the example, built earlier without the secret) that
     binary is run directly; otherwise it is built and run with `cargo run --locked` (the signing
     build uses exactly the committed lock file). `env` is the environment of that process: a
-    build script or procedural macro compiled by `cargo run` must not be able to read the key."""
+    build script or procedural macro compiled by `cargo run` must not be able to read the key.
+    The signature goes to `<manifest>.sig`, or to `sig_path` when given."""
     sign_args = ["sign", "-" if key_text is not None else str(key_path), str(manifest_path)]
+    if sig_path is not None:
+        sign_args.append(str(sig_path))
     if signer is not None:
         command = [str(signer), *sign_args]
     else:
@@ -510,30 +572,42 @@ def sign_manifest(
     result = subprocess.run(command, capture_output=True, text=True, input=key_text, env=env)
     if result.returncode != 0:
         raise ManifestError(f"sign-manifest failed: {result.stderr.strip() or result.stdout.strip()}")
-    sig = Path(str(manifest_path) + ".sig")
+    sig = sig_path or Path(str(manifest_path) + ".sig")
     if not sig.exists():
         raise ManifestError(f"sign-manifest did not write {sig}")
     return sig
 
 
-def sign_with_args(manifest_path: Path, args: argparse.Namespace) -> Path:
-    """Signs with the key the command line names: a key file, or the variable `--key-env`. The signer
+def sign_with_args(
+    manifest_path: Path,
+    args: argparse.Namespace,
+    key: str | None = None,
+    key_env: str | None = None,
+    sig_path: Path | None = None,
+) -> Path:
+    """Signs with the key the command line names: a key file (`--key`), or the variable `--key-env`
+    (`key` / `key_env` name another pair, e.g. `--app-key`). The signer
     gets the key on its standard input and an environment WITHOUT that variable (and, with `--signer`,
     nothing but PATH), so nothing the signer runs or builds can read the secret."""
+    if key is None and key_env is None:
+        key, key_env = args.key, args.key_env
     signer = Path(args.signer) if args.signer else None
     if signer is not None and not signer.is_file():
         raise ManifestError(f"--signer {signer} is not a file (build the sign-manifest example first)")
-    if args.key:
-        return sign_manifest(manifest_path, Path(args.key), args.cargo, signer=signer)
-    secret = os.environ.get(args.key_env or "")
+    if key:
+        return sign_manifest(manifest_path, Path(key), args.cargo, signer=signer, sig_path=sig_path)
+    secret = os.environ.get(key_env or "")
     if not secret:
-        raise ManifestError(f"environment variable {args.key_env} is empty or unset")
+        raise ManifestError(f"environment variable {key_env} is empty or unset")
     if signer is not None:
         env = {"PATH": os.environ.get("PATH", "")}
     else:
-        env = {name: value for name, value in os.environ.items() if name != args.key_env}
+        # Every key variable of the command line, not only this one: a build run for the first
+        # signature must not see the second secret either.
+        secrets = {getattr(args, name, None) for name in ("key_env", "app_key_env")} | {key_env}
+        env = {name: value for name, value in os.environ.items() if name not in secrets}
     # Standard input of the signing process: never written to disk, never on a command line.
-    return sign_manifest(manifest_path, None, args.cargo, key_text=secret.strip() + "\n", signer=signer, env=env)
+    return sign_manifest(manifest_path, None, args.cargo, key_text=secret.strip() + "\n", signer=signer, env=env, sig_path=sig_path)
 
 
 APP_MANIFEST_KIND = "tablex-app-update"  # the app requires it: a driver catalog is never read as an update
@@ -544,6 +618,7 @@ APP_TARGETS = {
     "aarch64-pc-windows-msvc": "-setup.exe",
     "x86_64-pc-windows-msvc": "-setup.exe",
 }
+APP_KEY_SIG_SUFFIX = ".app-key.sig"  # beside the legacy `.sig`; the app reads both
 APP_VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+")
 
 
@@ -577,11 +652,19 @@ def _cmd_app_manifest(args: argparse.Namespace) -> int:
         if not separator:
             raise ManifestError(f"--zip {item!r}: expected TARGET=FILE")
         zips.append((target, Path(path)))
+    legacy = bool(args.key or args.key_env)
+    app_key = bool(args.app_key or args.app_key_env)
+    if not (legacy or app_key):
+        raise ManifestError("app-manifest needs a key: --key / --key-env (legacy) and/or --app-key / --app-key-env")
     manifest = build_app_manifest(args.version, args.base_url, zips)
     out = Path(args.out)
     out.write_text(json.dumps(manifest, indent=2) + "\n")
-    sig = sign_with_args(out, args)
-    print(f"Wrote and signed {out}: {sig} ({', '.join(target for target, _ in sorted(zips))})")
+    signatures = []
+    if legacy:
+        signatures.append(sign_with_args(out, args))
+    if app_key:
+        signatures.append(sign_with_args(out, args, args.app_key, args.app_key_env, Path(str(out) + APP_KEY_SIG_SUFFIX)))
+    print(f"Wrote and signed {out}: {', '.join(str(sig) for sig in signatures)} ({', '.join(target for target, _ in sorted(zips))})")
     return 0
 
 
@@ -645,7 +728,7 @@ def _cmd_merge(args: argparse.Namespace) -> int:
     # Rebuilt from scratch (stale drivers never linger), but never older than the
     # manifest it replaces.
     previous = json.loads(out.read_text()).get("generatedAt") if out.exists() else None
-    manifest = merge_entries(entries, {"generatedAt": previous} if previous else None)
+    manifest = merge_entries(entries, {"generatedAt": previous} if previous else None, validity_days=args.expires_in_days)
     if args.release:
         validate_release(manifest)
     out.write_text(json.dumps(manifest, indent=2) + "\n")
@@ -734,8 +817,15 @@ def main(argv: list[str] | None = None) -> int:
     merge = sub.add_parser("merge")
     merge.add_argument("--out", required=True)
     merge.add_argument("--release", action="store_true", help="require https URLs and Team IDs")
+    merge.add_argument("--expires-in-days", type=int, default=CATALOG_VALIDITY_DAYS, help=f"how long the host accepts the catalog after generatedAt (default {CATALOG_VALIDITY_DAYS})")
     merge.add_argument("entries", nargs="*")
     merge.set_defaults(func=_cmd_merge)
+
+    expiry = sub.add_parser("check-expiry", help="fail when a published catalog expires soon (read-only)")
+    expiry.add_argument("--manifest", required=True)
+    expiry.add_argument("--min-days", type=int, default=CATALOG_EXPIRY_WARNING_DAYS)
+    expiry.add_argument("--now", default="", help="RFC 3339 UTC time to check at (tests)")
+    expiry.set_defaults(func=_cmd_check_expiry)
 
     sign = sub.add_parser("sign", help="sign the final release manifest (writes <manifest>.sig)")
     sign.add_argument("--manifest", required=True)
@@ -751,9 +841,12 @@ def main(argv: list[str] | None = None) -> int:
     app.add_argument("--base-url", required=True, help="https://github.com/<repo>/releases/download/v<version>")
     app.add_argument("--zip", action="append", default=[], metavar="TARGET=FILE", help="one TARGET=FILE for each of " + ", ".join(APP_TARGETS))
     app.add_argument("--out", required=True)
-    app_key = app.add_mutually_exclusive_group(required=True)
-    app_key.add_argument("--key", help="key file (never commit one)")
-    app_key.add_argument("--key-env", help="environment variable holding the base64 key (a CI secret)")
+    legacy_key = app.add_mutually_exclusive_group()
+    legacy_key.add_argument("--key", help="legacy key file, signs app-update.json.sig (the driver catalog's key; apps up to 0.1.13 read only this)")
+    legacy_key.add_argument("--key-env", help="environment variable holding the legacy base64 key (a CI secret)")
+    app_key = app.add_mutually_exclusive_group()
+    app_key.add_argument("--app-key", help="app-update key file, signs app-update.json.app-key.sig (never commit one)")
+    app_key.add_argument("--app-key-env", help="environment variable holding the base64 app-update key (a CI secret)")
     app.add_argument("--cargo", default=os.environ.get("CARGO", "cargo"))
     app.add_argument("--signer", help="the built sign-manifest example: run directly, with no cargo")
     app.set_defaults(func=_cmd_app_manifest)

@@ -130,6 +130,141 @@ fn replayed_older_manifest_is_rejected_but_same_or_newer_is_accepted() {
     ));
 }
 
+fn manifest_expiring(generated_at: &str, expires_at: &str) -> Vec<u8> {
+    format!(
+        r#"{{"schemaVersion":2,"generatedAt":"{generated_at}","expiresAt":"{expires_at}","drivers":[]}}"#
+    )
+    .into_bytes()
+}
+
+#[test]
+fn an_expired_catalog_is_refused_with_a_clear_message_and_a_live_one_is_accepted() {
+    let (_temp, store) = store();
+    let trust = trust(TrustPolicy::Strict);
+    let key = signing_key(1);
+    let body = manifest_expiring("2026-10-08T12:00:00Z", "2027-01-06T12:00:00Z");
+    let signature = sign(&key, &body);
+    let expires = 1_799_236_800; // 2027-01-06T12:00:00Z
+
+    let accepted = trust
+        .verify_at(&store, HTTPS, &body, Some(&signature), expires - 1)
+        .expect("one second before");
+    assert_eq!(accepted.expires_at.as_deref(), Some("2027-01-06T12:00:00Z"));
+    let error = trust
+        .verify_at(&store, HTTPS, &body, Some(&signature), expires)
+        .unwrap_err();
+    assert!(matches!(error, ManifestTrustError::Expired { .. }), "{error}");
+    let message = error.to_string();
+    assert!(
+        message.contains("expired on 2027-01-06T12:00:00Z") && message.contains("installed drivers keep working"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_catalog_without_expires_at_never_expires_and_the_field_is_signed() {
+    let (_temp, store) = store();
+    let trust = trust(TrustPolicy::Strict);
+    let key = signing_key(1);
+    let body = manifest("2026-10-08T12:00:00Z");
+    trust
+        .verify_at(&store, HTTPS, &body, Some(&sign(&key, &body)), i64::MAX)
+        .expect("catalogs published before expiresAt existed stay valid");
+
+    // Stripping or moving the date breaks the signature.
+    let signed = manifest_expiring("2026-10-08T12:00:00Z", "2026-10-09T12:00:00Z");
+    let signature = sign(&key, &signed);
+    let extended = manifest_expiring("2026-10-08T12:00:00Z", "2030-10-09T12:00:00Z");
+    assert!(matches!(
+        trust.verify_at(&store, HTTPS, &extended, Some(&signature), 0),
+        Err(ManifestTrustError::SignatureInvalid)
+    ));
+}
+
+#[test]
+fn a_malformed_expires_at_is_refused_and_a_refused_catalog_does_not_move_the_watermark() {
+    let (_temp, store) = store();
+    let trust = trust(TrustPolicy::Strict);
+    let key = signing_key(1);
+    let bad = manifest_expiring("2026-10-09T12:00:00Z", "someday");
+    assert!(matches!(
+        trust.verify_at(&store, HTTPS, &bad, Some(&sign(&key, &bad)), 0),
+        Err(ManifestTrustError::InvalidExpiresAt(_))
+    ));
+    let expired = manifest_expiring("2026-10-10T12:00:00Z", "2026-10-11T12:00:00Z");
+    assert!(matches!(
+        trust.verify_at(&store, HTTPS, &expired, Some(&sign(&key, &expired)), i64::MAX),
+        Err(ManifestTrustError::Expired { .. })
+    ));
+    // Neither advanced the replay watermark: an older, live catalog is still accepted.
+    let older = manifest("2026-10-08T12:00:00Z");
+    trust
+        .verify_at(&store, HTTPS, &older, Some(&sign(&key, &older)), 0)
+        .expect("older but live");
+}
+
+#[test]
+fn an_unsigned_developer_file_catalog_is_not_checked_for_expiry() {
+    let (_temp, store) = store();
+    let body = manifest_expiring("2020-01-01T00:00:00Z", "2020-01-02T00:00:00Z");
+    trust(TrustPolicy::Developer)
+        .verify_at(&store, FILE, &body, None, i64::MAX)
+        .expect("dev manifests are rebuilt locally");
+}
+
+#[test]
+fn the_registry_reports_an_expired_catalog() {
+    let (_temp, store) = store();
+    let key = signing_key(1);
+    let body = manifest_expiring("2020-01-01T00:00:00Z", "2020-04-01T00:00:00Z");
+    let fetcher = QueueFetcher::new([Ok(body.clone()), Ok(sign(&key, &body))]);
+    let service = RegistryService::new(HTTPS, &fetcher, &store)
+        .with_manifest_trust(trust(TrustPolicy::Strict));
+    let error = block_on(service.catalog(&MAC_ARM64)).unwrap_err();
+    assert!(
+        matches!(error, RegistryError::Manifest(ManifestTrustError::Expired { .. })),
+        "{error}"
+    );
+    assert!(error.to_string().contains("installed drivers keep working"), "{error}");
+}
+
+#[test]
+fn a_catalog_close_to_its_expiry_still_works() {
+    let (_temp, store) = store();
+    let trust = trust(TrustPolicy::Strict);
+    let body = manifest_expiring("2026-10-08T12:00:00Z", "2027-10-08T12:00:00Z");
+    let signature = sign(&signing_key(1), &body);
+    let expires = 1_822_996_800; // 2027-10-08T12:00:00Z
+    for days_left in [14_i64, 13, 1] {
+        trust
+            .verify_at(&store, HTTPS, &body, Some(&signature), expires - days_left * 86_400)
+            .unwrap_or_else(|error| panic!("{days_left} days left: {error}"));
+    }
+}
+
+#[test]
+fn expires_at_is_written_only_when_there_is_one() {
+    let without = serde_json::to_value(DriverManifest::default()).expect("serialize");
+    assert!(without.get("expiresAt").is_none(), "{without}");
+    let parsed: DriverManifest = serde_json::from_slice(&manifest_expiring(
+        "2026-10-08T12:00:00Z",
+        "2027-10-08T12:00:00Z",
+    ))
+    .expect("parse");
+    let with = serde_json::to_value(parsed).expect("serialize");
+    assert_eq!(with["expiresAt"], "2027-10-08T12:00:00Z");
+}
+
+#[test]
+fn a_catalog_with_fields_this_host_does_not_know_still_parses() {
+    // What an older host does with `expiresAt`: DriverManifest has no deny_unknown_fields.
+    let parsed: DriverManifest = serde_json::from_str(
+        r#"{"schemaVersion":2,"generatedAt":"2026-10-08T12:00:00Z","expiresAt":"2027-01-06T12:00:00Z","somethingNewer":{"a":1},"drivers":[]}"#,
+    )
+    .expect("unknown fields are ignored");
+    assert!(parsed.drivers.is_empty());
+}
+
 #[test]
 fn signed_manifest_without_a_usable_timestamp_is_rejected() {
     let (_temp, store) = store();
