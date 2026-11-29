@@ -330,27 +330,18 @@ impl<S: CredentialStore> KeyHomeStore<S> {
 }
 
 /// `dir/name` with `text`, atomically (a temporary file in the same directory, flushed, then
-/// renamed over) and private: the directory 0700, the file 0600 from its creation on.
+/// renamed over) and private: the directory 0700 (a disk that refuses the chmod of an existing
+/// one of ours that others cannot write in does not fail the write), the file 0600 from its
+/// creation on.
 fn write_private(dir: &Path, name: &str, text: &str) -> Result<(), CredentialError> {
     let at = |what: &str, path: &Path, source: std::io::Error| {
         error(format!("cannot {what} {}: {source}", path.display()))
     };
-    {
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(dir).map_err(|source| at("create", dir, source))?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let meta = std::fs::metadata(dir).map_err(|source| at("inspect", dir, source))?;
-        if meta.permissions().mode() & 0o077 != 0 {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-                .map_err(|source| at("make private", dir, source))?;
-        }
-    }
+    // The folder is made 0700 (an existing one tightened) when the disk lets it; one that only
+    // refuses the chmod is taken when it is ours and nobody else can write in it. One another user
+    // owns, or one group or others can write in, is refused: they could swap the key file. The key
+    // file itself is 0600 from its creation either way.
+    engine_storage::private_fs::ensure_trusted_dir(dir).map_err(|source| at("use", dir, source))?;
     static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
     let tmp = dir.join(format!(
         ".{name}.{}-{}.tmp",
@@ -621,6 +612,46 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(fx.data_dir()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_is_not_tightened_does_not_stop_the_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let fx = Fixture::new();
+        // A folder the code leaves as it is (here a link to one; on a disk without Unix modes the
+        // chmod is refused) still takes the key, which is 0600 from its creation.
+        let target = fx.dir.path().join("elsewhere");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(&target, fx.data_dir()).unwrap();
+        write_private(&fx.data_dir(), KEY_FILE, "a2V5").unwrap();
+        let mode = |path: PathBuf| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(std::fs::read_to_string(target.join(KEY_FILE)).unwrap(), "a2V5");
+        assert_eq!(mode(target.join(KEY_FILE)), 0o600);
+        assert_eq!(mode(target), 0o755);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_others_can_swap_files_in_takes_no_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let fx = Fixture::new();
+        // A link to a folder group can write in (the link hides it): refused, nothing written.
+        let target = fx.dir.path().join("elsewhere");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o775)).unwrap();
+        std::os::unix::fs::symlink(&target, fx.data_dir()).unwrap();
+        let refused = write_private(&fx.data_dir(), KEY_FILE, "a2V5");
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0, "nothing was written");
+        // A folder of another user (`/` is root's), whatever its mode. Root owns it as itself.
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        if unsafe { libc::geteuid() } != 0 {
+            let refused = write_private(Path::new("/"), KEY_FILE, "a2V5");
+            assert!(refused.is_err(), "{refused:?}");
+            assert!(!Path::new("/").join(KEY_FILE).exists());
         }
     }
 

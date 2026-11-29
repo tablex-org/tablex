@@ -40,6 +40,52 @@ fn ensure_private_dir_with(dir: &Path, chmod: impl FnOnce(&Path) -> io::Result<(
     }
 }
 
+/// [`ensure_private_dir`] for a folder that holds a secret others must not be able to swap (a key
+/// file, a token file): after the best-effort tighten the folder must still be one nobody else
+/// can put a file in, or this is `PermissionDenied`. That is a folder (a symlink is followed, and
+/// its target checked) that
+/// * the current user owns, and
+/// * group and others cannot write to, unless it has the sticky bit (they cannot replace what
+///   is ours there).
+///
+/// A folder the user owns that only refused the chmod (a filesystem without Unix modes) passes
+/// when it meets this, and so does any 0755 one: only writers can swap a file. Off Unix the
+/// folder inherits the ACL of the user's profile and this is [`ensure_private_dir`].
+pub fn ensure_trusted_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure_trusted_dir_with(dir, |dir| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)))
+    }
+    #[cfg(not(unix))]
+    {
+        ensure_private_dir(dir)
+    }
+}
+
+/// [`ensure_trusted_dir`] with the chmod of a loose folder given (a test makes it fail).
+#[cfg(unix)]
+fn ensure_trusted_dir_with(dir: &Path, chmod: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    ensure_private_dir_with(dir, chmod)?;
+    let refuse = |why: &str| Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} {why}", dir.display())));
+    // What the folder is, not what a link to it says.
+    let real = std::fs::canonicalize(dir)?;
+    let meta = std::fs::metadata(&real)?;
+    if !meta.is_dir() {
+        return refuse("is not a folder");
+    }
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return refuse("belongs to another user, who could replace the file in it");
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+        return refuse("can be written to by other users, who could replace the file in it, and could not be made private");
+    }
+    Ok(())
+}
+
 /// Whether the current user owns `path` (always true off Unix, where there is no owner check).
 pub fn owned_by_current_user(path: &Path) -> io::Result<bool> {
     #[cfg(unix)]
@@ -141,6 +187,95 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         ensure_private_dir(&link).unwrap();
         assert_eq!(mode(&target), 0o755);
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn refuses_chmod(_: &Path) -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(libc::EPERM))
+    }
+
+    fn is_root() -> bool {
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    #[test]
+    fn a_trusted_dir_is_made_private_and_a_new_one_is_0700() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("a/b");
+        ensure_trusted_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        for loose in [0o755, 0o775, 0o777] {
+            set_mode(&dir, loose);
+            ensure_trusted_dir(&dir).unwrap();
+            assert_eq!(mode(&dir), 0o700, "{loose:o} is tightened");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_refuses_the_chmod_is_taken_only_when_nobody_else_can_write_in_it() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("tablex");
+        std::fs::create_dir(&dir).unwrap();
+        // Ours and readable by others only (an odd filesystem, or an old 0755 folder): fine.
+        for ok in [0o700, 0o750, 0o755, 0o1777, 0o1770] {
+            set_mode(&dir, ok);
+            ensure_trusted_dir_with(&dir, refuses_chmod).unwrap_or_else(|error| panic!("{ok:o}: {error}"));
+        }
+        // Writable by group or others with no sticky bit: somebody else could swap the file.
+        for bad in [0o770, 0o775, 0o702, 0o707, 0o777, 0o720] {
+            set_mode(&dir, bad);
+            let error = ensure_trusted_dir_with(&dir, refuses_chmod).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{bad:o}");
+        }
+        // The same folder, when the chmod works, is simply tightened.
+        set_mode(&dir, 0o777);
+        ensure_trusted_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+    }
+
+    #[test]
+    fn a_folder_of_another_user_is_refused_whatever_its_mode() {
+        if is_root() {
+            return;
+        }
+        // `/` belongs to root and is 0755: nobody but root can swap files there, yet it is not ours.
+        let error = ensure_trusted_dir(Path::new("/")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(error.to_string().contains("another user"), "{error}");
+    }
+
+    #[test]
+    fn a_symlinked_folder_is_judged_by_its_target() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        // A private or merely readable target is fine, and the link is not chmodded through.
+        for ok in [0o700, 0o755] {
+            set_mode(&target, ok);
+            ensure_trusted_dir(&link).unwrap();
+            assert_eq!(mode(&target), ok);
+        }
+        // A target others can write in is refused: the link would hide it.
+        set_mode(&target, 0o775);
+        assert_eq!(ensure_trusted_dir(&link).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(mode(&target), 0o775, "still not tightened through the link");
+        // A link to somebody else's folder, and a link to a file, are refused too.
+        if !is_root() {
+            let to_root = root.path().join("to_root");
+            std::os::unix::fs::symlink("/", &to_root).unwrap();
+            assert_eq!(ensure_trusted_dir(&to_root).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
+        let file = root.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        let to_file = root.path().join("to_file");
+        std::os::unix::fs::symlink(&file, &to_file).unwrap();
+        assert!(ensure_trusted_dir(&to_file).is_err());
     }
 
     #[test]
