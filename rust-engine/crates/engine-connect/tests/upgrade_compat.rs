@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 /// The data of a release only grows: change no value below once a fixture set holds it, add new
 /// rows (the checks look each expected row up, so a later set may hold more).
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12"];
 
 /// The master key of the fixtures' secrets: made up, used only here (base64 of 32 bytes `0x24`).
 const FIXTURE_KEY: &str = "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ=";
@@ -84,6 +84,37 @@ fn connections() -> Vec<SavedConnectionRecord> {
         record(UNKNOWN_TYPE, "Unsupported server", "oracle://app@ora.example.com:1521/xe", "oracle", "#64748B", false, "", "", "{}"),
     ]
 }
+
+/// Whether a set was written by `version` or later: the data of a release is only expected of the
+/// sets from that release on (an earlier set cannot hold what the release introduced).
+fn since(version: &str, first: &str) -> bool {
+    let at = |name: &str| VERSIONS.iter().position(|known| *known == name).unwrap_or_else(|| panic!("{name} is not in VERSIONS"));
+    at(version) >= at(first)
+}
+
+const FILES: &str = "AAAAAAAA-0000-4000-8000-000000000009";
+const WAREHOUSE: &str = "AAAAAAAA-0000-4000-8000-00000000000A";
+
+/// Connections of the types v0.1.12 added (DuckDB, SQL Server), with the agent access of a connection
+/// as an override. Expected in the sets from v0.1.12 on.
+fn connections_v0_1_12() -> Vec<SavedConnectionRecord> {
+    vec![
+        record(FILES, "Scratch files", "duckdb:///home/example/data/scratch.duckdb?mode=ro", "duckdb", "#14B8A6", false, "development", r#"{"agent.access":"read"}"#, "{}"),
+        record(WAREHOUSE, "Warehouse", "sqlserver://reporting@mssql.example.com:1433/warehouse?encrypt=true", "mssql", "#6366F1", false, "test", "", "{}"),
+    ]
+}
+
+/// A run of the query history with what v0.1.12 added: `(connection, database, collection, statement,
+/// error, duration_ms, kind, rows, time)`.
+type RunRow = (&'static str, &'static str, &'static str, &'static str, Option<&'static str>, i64, &'static str, i64, f64);
+
+const RUNS_V0_1_12: &[RunRow] = &[
+    (SHOP, "shop", "", "SELECT id, total FROM orders WHERE status = 'open'", None, 42, "query", 17, 1_700_000_300.0),
+    (SHOP, "shop", "", "SELECT * FROM missing_table", Some("relation \"missing_table\" does not exist"), 3, "query", 0, 1_700_000_400.0),
+    (SHOP, "shop", "", "UPDATE orders SET status = 'done' WHERE id = 7", None, 12, "data_change", 1, 1_700_000_500.0),
+    (SHOP, "shop", "", "CREATE INDEX idx_orders_status ON orders (status)", None, 850, "schema_change", 0, 1_700_000_600.0),
+    (CACHE, "0", "", "GET session:abc", None, 1, "redis_command", 1, 1_700_000_700.0),
+];
 
 fn projects() -> Vec<ProjectRecord> {
     vec![
@@ -245,6 +276,28 @@ fn generate_fixture_set() {
     for (conn, database, collection, filter, project, sort, skip, limit, max_time, count) in HISTORY {
         history::save_entry(conn, database, collection, filter, project, sort, *skip, *limit, *max_time, *count).unwrap();
     }
+    // Since v0.1.12: connections of the new types and the runs with their status, duration and kind.
+    connection::upsert_connections_batch(&connections_v0_1_12()).unwrap();
+    let history_conn = app_db::open(&db).unwrap();
+    for (conn_uuid, database, collection, filter, error, duration, kind, rows, at) in RUNS_V0_1_12 {
+        let run = history::Record {
+            conn_uuid,
+            database,
+            collection,
+            filter,
+            project: "",
+            sort: "",
+            skip: 0,
+            limit: 0,
+            max_time_ms: 0,
+            result_count: *rows,
+            error: *error,
+            duration_ms: Some(*duration),
+            kind,
+        };
+        history::record_in(&history_conn, &run, *at).unwrap();
+    }
+    drop(history_conn);
     for (conn, state) in VIEW_STATE {
         view_state::save_state(conn, state).unwrap();
     }
@@ -286,6 +339,15 @@ fn assert_connections(version: &str) {
     assert!(by_id[UNKNOWN_TYPE].disabled, "an unknown type is listed disabled, not dropped");
     assert!(!by_id[ANALYTICS].ssh_tunnel);
     assert_eq!(records::try_load_saved_records().unwrap(), loaded);
+    if since(version, "v0.1.12") {
+        for expected in connections_v0_1_12() {
+            assert_eq!(loaded.iter().find(|record| record.id == expected.id), Some(&expected), "{version}: saved connection {}", expected.name);
+        }
+        let duckdb = &by_id[FILES];
+        assert_eq!((duckdb.kind, duckdb.disabled, duckdb.expects_password()), (ConnectionKind::Duckdb, false, false), "{version}");
+        let mssql = &by_id[WAREHOUSE];
+        assert_eq!((mssql.kind, mssql.disabled), (ConnectionKind::Mssql, false), "{version}");
+    }
 
     let loaded_projects = connection::list_projects().unwrap();
     for expected in projects() {
@@ -320,6 +382,24 @@ fn assert_other_stores(version: &str, db: &Path) {
         assert!(found.timestamp > 0.0);
     }
 
+    if since(version, "v0.1.12") {
+        let conn = app_db::open(db).unwrap();
+        let all = history::search_in(&conn, &history::HistoryFilter::default(), None, 1000).unwrap();
+        for (conn_uuid, database, _, filter, error, duration, kind, rows, at) in RUNS_V0_1_12 {
+            let found = all
+                .iter()
+                .find(|entry| entry.conn_uuid == *conn_uuid && entry.database == *database && entry.filter == *filter)
+                .unwrap_or_else(|| panic!("{version}: history run {filter}"));
+            assert_eq!(
+                (found.status.as_deref(), found.error.as_deref(), found.duration_ms, found.kind.as_deref(), found.result_count, found.timestamp),
+                (Some(if error.is_some() { "failed" } else { "ok" }), *error, Some(*duration), Some(*kind), *rows, *at),
+                "{version}: history run {filter}"
+            );
+        }
+        // The rows the earlier releases' code writes (no duration, no error) are runs that worked.
+        let carts = all.iter().find(|entry| entry.filter == r#"{"open":true}"#).unwrap();
+        assert_eq!((carts.status.as_deref(), carts.error.as_deref(), carts.duration_ms), (Some("ok"), None, None), "{version}");
+    }
     for (conn, state) in VIEW_STATE {
         assert_eq!(view_state::load_state(conn).unwrap().as_deref(), Some(*state), "{version}: view state");
     }

@@ -27,6 +27,11 @@ v0.1.10/
     grid-copy-default.json, snowflake/worker.json
 ```
 
+From v0.1.12 on the sets also hold what that release added: query history rows with status, error,
+duration and kind (`tablex.db`), DuckDB and SQL Server connections, driver records with `source` /
+`previousSource`, and settings for Read and write agent access, the one-time notice flag, the query
+history and the affected-rows preview.
+
 ## What checks them
 
 | test | covers |
@@ -76,6 +81,13 @@ Then:
 5. If the app database got a migration, `the_release_that_wrote_the_database_can_still_read_it...`
    states the downgrade rule: raising `min_reader_version` above the previous release's schema
    version makes that release refuse the file. Do it only on purpose and say so in the release notes.
+
+### v0.1.12 was generated from the v0.1.12 tag
+
+The two generators (with the data added for 0.1.12: the history runs, the DuckDB and SQL Server
+connections, `agent_access: read_write` and the notice flag) were run in a checkout of the `v0.1.12`
+tag, so every file is what that build writes. Only `Drivers/v2/installed-drivers.json` is the v0.1.11
+one with the `source` / `previousSource` keys of `InstalledDriverRecord` added by hand.
 
 ### v0.1.10 was reconstructed, not generated
 

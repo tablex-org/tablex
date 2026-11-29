@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12"];
 
 fn fixture_db(version: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -253,17 +253,26 @@ fn the_query_history_of_an_earlier_release_loads_and_is_searched_after_the_migra
         let conn = app_db::open(&path).unwrap();
         let all = history::search_in(&conn, &HistoryFilter::default(), None, 1000).unwrap();
         assert_eq!(all.len() as i64, total, "{version}: every row loads");
+        // v0.1.12 on wrote the status, the duration and the kind itself (a failed run keeps its error).
+        let writes_status = VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.12");
         for entry in &all {
+            assert!(entry.kind.is_some(), "{version}: the kind is read from the statement");
+            if writes_status {
+                assert!(matches!(entry.status.as_deref(), Some("ok" | "failed")), "{version}: {entry:?}");
+                assert_eq!(entry.failed(), entry.error.is_some(), "{version}: {entry:?}");
+                continue;
+            }
             assert_eq!(entry.status, None, "{version}: an old row has no status made up");
             assert_eq!((entry.error.as_deref(), entry.duration_ms), (None, None), "{version}");
             assert!(!entry.failed(), "{version}");
-            assert!(entry.kind.is_some(), "{version}: the kind is read from the statement");
         }
-        // An old row counts as a run that worked.
+        // An old row counts as a run that worked; a failed run of a later release does not.
+        let failed_rows = all.iter().filter(|entry| entry.failed()).count() as i64;
+        assert_eq!(failed_rows > 0, writes_status, "{version}");
         let ok = HistoryFilter { status: StatusFilter::Ok, ..Default::default() };
-        assert_eq!(history::search_in(&conn, &ok, None, 1000).unwrap().len() as i64, total, "{version}");
+        assert_eq!(history::search_in(&conn, &ok, None, 1000).unwrap().len() as i64, total - failed_rows, "{version}");
         let failed = HistoryFilter { status: StatusFilter::Failed, ..Default::default() };
-        assert!(history::search_in(&conn, &failed, None, 1000).unwrap().is_empty(), "{version}");
+        assert_eq!(history::search_in(&conn, &failed, None, 1000).unwrap().len() as i64, failed_rows, "{version}");
         // The text search works on the old statements, and a new run lands beside them.
         let word = all[0].filter.split_whitespace().next().unwrap_or("").to_owned();
         let found = history::search_in(&conn, &HistoryFilter { text: word, ..Default::default() }, None, 1000).unwrap();

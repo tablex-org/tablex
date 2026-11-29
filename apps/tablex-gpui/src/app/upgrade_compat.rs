@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -138,6 +138,26 @@ fn other_value(descriptor: &SettingDescriptor) -> SettingValue {
     }
 }
 
+/// Where a setting is in `settings.json`: the places that move when it is changed in the defaults. A
+/// choice is changed to each of its other options, as an option may live under a key of its own (the
+/// Error Log's popup and window do, so that an older release still reads `error_log_place`).
+fn places_of(descriptor: &SettingDescriptor, default_json: &Value) -> Vec<String> {
+    let others = match (&descriptor.kind, &descriptor.default) {
+        (Kind::Choice { options }, SettingValue::Choice(default)) => {
+            options.iter().map(|(id, _)| SettingValue::Choice(id)).filter(|value| value != &SettingValue::Choice(default)).collect()
+        }
+        _ => vec![other_value(descriptor)],
+    };
+    let mut places = Vec::new();
+    for value in others {
+        let mut changed = Settings::default();
+        descriptor.set(&mut changed, value).unwrap();
+        changed_places("", default_json, &serde_json::to_value(&changed).unwrap(), &mut places);
+    }
+    places.dedup();
+    places
+}
+
 /// Settings with every setting of the page away from its default, the AI section, a custom
 /// connection type and shortcut overrides filled in.
 fn populated_settings() -> Settings {
@@ -155,7 +175,10 @@ fn populated_settings() -> Settings {
     settings.ai.fallback = false;
     settings.ai.keep_conversations = false;
     settings.ai.mcp_writes = true;
-    settings.ai.agent_access = engine_connect::profile::AgentLevel::Read;
+    // Since v0.1.12 the default can be Read and write, and a file migrated from the old switch carries
+    // the flag for the one-time notice.
+    settings.ai.agent_access = engine_connect::profile::AgentLevel::ReadWrite;
+    settings.ai.access_notice_pending = true;
     settings.ai.mcp_tools = Some(json!(["list_connections", "list_tables", "execute_query"]));
     settings.ai.mcp_databases = Some(json!({"Orders DB": ["shop", "reports"], SHOP: ["analytics"]}));
     settings.connection_types.push(engine_connect::profile::ConnectionType {
@@ -486,10 +509,7 @@ fn settings_of_every_release_load_with_every_value_and_survive_a_save() {
         // JSON moves. (The AI rows are per provider: left to the checks above.)
         let default_json = serde_json::to_value(Settings::default()).unwrap();
         for descriptor in registry::registry().iter().filter(|descriptor| descriptor.section != registry::Section::Ai) {
-            let mut changed = Settings::default();
-            descriptor.set(&mut changed, other_value(descriptor)).unwrap();
-            let mut places = Vec::new();
-            changed_places("", &default_json, &serde_json::to_value(&changed).unwrap(), &mut places);
+            let places = places_of(descriptor, &default_json);
             assert!(!places.is_empty(), "{}: changing it moves nothing in settings.json", descriptor.id);
             if places.iter().all(|place| lookup(&old, place).is_none()) {
                 assert_eq!(descriptor.get(&loaded.settings), descriptor.default, "{version}: {} is missing from the file and must read as its default", descriptor.id);
@@ -507,7 +527,9 @@ fn settings_of_every_release_load_with_every_value_and_survive_a_save() {
         assert_eq!(profile.connection_types, loaded.settings.connection_types, "{version}");
         // Old files (schema below 7) carry the switch, and these fixtures have it on.
         assert_eq!(engine_connect::profile::read_mcp_writes(&path).unwrap(), engine_connect::profile::McpWrites::Allowed, "{version}");
-        assert!(loaded.settings.ai.mcp_writes && !loaded.settings.ai.access_notice_pending, "{version}");
+        // The one-time notice flag (v0.1.12 on) is what the file says: set in a file that was just migrated.
+        assert!(loaded.settings.ai.mcp_writes, "{version}");
+        assert_eq!(loaded.settings.ai.access_notice_pending, old["ai"]["access_notice_pending"] == json!(true), "{version}");
     }
 }
 
@@ -750,9 +772,17 @@ fn the_query_history_of_every_release_reads_as_rows_of_the_manager() {
         let rows = engine_storage::history::search_in(&conn, &engine_storage::history::HistoryFilter::default(), None, 1000).unwrap();
         assert!(!rows.is_empty(), "{version}");
         let names = HashMap::new();
+        // v0.1.12 wrote the status, the duration and the error of every run itself.
+        let writes_status = VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.12");
+        assert_eq!(rows.iter().any(|entry| entry.failed()), writes_status, "{version}");
         for entry in rows {
             let view = super::history::row_view_for_test(entry.clone(), &names);
             assert!(!view.line.is_empty() && !view.time.is_empty(), "{version}: {entry:?}");
+            if writes_status {
+                assert_eq!(view.failed, entry.failed(), "{version}: {entry:?}");
+                assert_eq!(view.duration.is_empty(), entry.duration_ms.is_none(), "{version}: {entry:?}");
+                continue;
+            }
             assert!(!view.failed, "{version}: an old row is a run that worked");
             assert_eq!(view.duration, "", "{version}: no duration is made up");
             assert_eq!(view.result.is_empty(), entry.result_count == 0 && entry.status.is_none(), "{version}");
@@ -887,6 +917,36 @@ fn the_mcp_tool_and_database_limits_survive_the_app_saving_the_settings() {
     assert_eq!(engine_connect::profile::read_mcp_tools(Some(&path)), None);
 }
 
+/// What v0.1.12 added to `settings.json` (schema 7): the Read and write default, the one-time notice
+/// flag, the query history and the affected-rows preview. The file loads without a notice, keeps these
+/// values through a save, and is the schema of this build, so nothing is migrated.
+#[test]
+fn the_settings_of_v0_1_12_keep_the_agent_access_history_and_preview_settings() {
+    let dir = copy_of("v0.1.12");
+    let tablex = dir.path().join("tablex");
+    let path = tablex.join("settings.json");
+    let old = read_json(&path);
+    assert_eq!(old["schema_version"], 7);
+    assert_eq!((&old["ai"]["agent_access"], &old["ai"]["access_notice_pending"], &old["ai"]["mcp_writes"]), (&json!("read_write"), &json!(true), &json!(true)));
+    assert_eq!((&old["query"]["history_record"], &old["query"]["history_keep_days"], &old["editor"]["preview_affected_rows"]), (&json!(false), &json!(0), &json!(false)));
+
+    let legacy = store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")));
+    let loaded = store::load(&path, &legacy);
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false));
+    let settings = &loaded.settings;
+    assert_eq!(settings.ai.agent_access, engine_connect::profile::AgentLevel::ReadWrite);
+    assert!(settings.ai.access_notice_pending && settings.ai.mcp_writes);
+    assert!(!settings.query.history_record && settings.query.history_keep_days == 0 && !settings.editor.preview_affected_rows);
+    assert_eq!(settings.ai.mcp_tools.as_ref(), Some(&old["ai"]["mcp_tools"]));
+
+    store::save(&path, settings).unwrap();
+    let written = read_json(&path);
+    assert_survives("v0.1.12", "settings.json", &old, &written);
+    assert_eq!(written["ai"]["access_notice_pending"], true, "the flag stays until the app has shown the notice");
+    // `tablex-mcp` reads the same file: the key it still honours for an older pair is `true`.
+    assert!(engine_connect::profile::mcp_writes_enabled(Some(&path)));
+}
+
 // ---- v0.1.9: the files of the release before the rename to tablex --------------------------------------------
 
 /// The fixture set of v0.1.9 holds what that release's own binary wrote: `settings.json` (every value
@@ -920,10 +980,7 @@ fn the_files_of_v0_1_9_load_with_every_value_and_the_settings_added_since_read_a
     let default_json = serde_json::to_value(Settings::default()).unwrap();
     let mut added_since = Vec::new();
     for descriptor in registry::registry().iter().filter(|descriptor| descriptor.section != registry::Section::Ai) {
-        let mut changed = Settings::default();
-        descriptor.set(&mut changed, other_value(descriptor)).unwrap();
-        let mut places = Vec::new();
-        changed_places("", &default_json, &serde_json::to_value(&changed).unwrap(), &mut places);
+        let places = places_of(descriptor, &default_json);
         let value = descriptor.get(&loaded.settings);
         if places.iter().all(|place| lookup(&old, place).is_none()) {
             assert_eq!(value, descriptor.default, "{}: not in the file of {version}: its default", descriptor.id);

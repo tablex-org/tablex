@@ -10,7 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12"];
+
+/// The releases whose records say how the install was accepted (`source`, `previousSource`).
+const WRITES_SOURCE: &[&str] = &["v0.1.12"];
 
 /// The folder the fixture's absolute record paths are under (a made-up user's data dir); the test
 /// replaces it with its temporary directory.
@@ -172,11 +175,22 @@ fn the_install_source_is_new_to_old_records_and_written_in_the_stores_own_style(
         let (_temp, base, old) = rig(version, |temp| temp.join("tablex"));
         let store = InstalledDriverStore::new(&base);
         let records = store.load_all().unwrap();
-        assert!(records.values().all(|record| record.source.is_none() && record.previous_source.is_none()), "{version}");
-        // An untouched round trip does not invent the field.
-        store.save(records["sqlite"].clone()).unwrap();
-        for record in written(&store).as_array().unwrap() {
-            assert!(record.get("source").is_none() && record.get("previousSource").is_none(), "{version}: {record}");
+        let with_source = WRITES_SOURCE.contains(version);
+        if with_source {
+            // As the release wrote them: the install source and, for the one it replaced, the previous one.
+            assert_eq!((records["mongodb"].source, records["mongodb"].previous_source), (Some(InstallSource::Catalog), Some(InstallSource::Developer)), "{version}");
+            assert_eq!((records["sqlite"].source, records["sqlite"].previous_source), (Some(InstallSource::Catalog), None), "{version}");
+            // An untouched round trip keeps what is there and adds nothing.
+            store.save(records["sqlite"].clone()).unwrap();
+            let sqlite = written(&store).as_array().unwrap().iter().find(|record| record["id"] == "sqlite").cloned().unwrap();
+            assert!(sqlite["source"] == "catalog" && sqlite.get("previousSource").is_none(), "{version}: {sqlite}");
+        } else {
+            assert!(records.values().all(|record| record.source.is_none() && record.previous_source.is_none()), "{version}");
+            // An untouched round trip does not invent the field.
+            store.save(records["sqlite"].clone()).unwrap();
+            for record in written(&store).as_array().unwrap() {
+                assert!(record.get("source").is_none() && record.get("previousSource").is_none(), "{version}: {record}");
+            }
         }
 
         // A new install over the old one records its source and the old record's (none): the old
@@ -188,7 +202,11 @@ fn the_install_source_is_new_to_old_records_and_written_in_the_stores_own_style(
         store.save_installed(next).unwrap();
         let sqlite = written(&store).as_array().unwrap().iter().find(|record| record["id"] == "sqlite").cloned().unwrap();
         assert_eq!(sqlite["source"], "catalog", "{version}");
-        assert!(sqlite.get("previousSource").is_none(), "{version}: the previous version had none");
+        if with_source {
+            assert_eq!(sqlite["previousSource"], "catalog", "{version}: the replaced install's source is kept for the rollback");
+        } else {
+            assert!(sqlite.get("previousSource").is_none(), "{version}: the previous version had none");
+        }
         assert_eq!(sqlite["previousVersion"], "0.3.0", "{version}");
         let store_again = InstalledDriverStore::new(&base);
         assert_eq!(store_again.record("sqlite").unwrap().unwrap().source, Some(InstallSource::Catalog), "{version}");
