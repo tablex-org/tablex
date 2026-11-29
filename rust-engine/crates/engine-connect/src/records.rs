@@ -827,7 +827,9 @@ pub const MONGODB_PASSWORD_ENCODING: &str =
 
 /// A MongoDB URI whose password holds a `/` or `#` that ended the authority early: the authority
 /// has no `@`, and one follows before the query (`mongodb://admin:pa/ss@db/app`), so the rest of
-/// the password would be saved, shown and exported as part of the path.
+/// the password would be saved, shown and exported as part of the path. What came first has to
+/// read as `user:password`: not a host list (`h1:27017,h2:27017/my@db`), an IPv6 literal, or a
+/// `host:port` (`h:27017/my@db`, a database name with an `@`), which is a URI of its own.
 pub fn has_unencoded_mongodb_password(uri: &str) -> bool {
     if !is_mongodb_uri(uri) {
         return false;
@@ -840,7 +842,15 @@ pub fn has_unencoded_mongodb_password(uri: &str) -> bool {
     };
     let authority = &uri[authority_start..authority_start + end];
     let rest = &uri[authority_start + end..];
-    !authority.contains('@')
+    let userinfo = authority
+        .split_once(':')
+        .is_some_and(|(user, password)| {
+            !user.starts_with('[')
+                && !authority.contains(',')
+                && !password.bytes().all(|byte| byte.is_ascii_digit())
+        });
+    userinfo
+        && !authority.contains('@')
         && rest.starts_with(['/', '#'])
         && rest.split('?').next().is_some_and(|path| path.contains('@'))
 }
@@ -2165,7 +2175,27 @@ mod tests {
         assert_eq!(sanitized_uri(uri), Err(MONGODB_PASSWORD_ENCODING.to_string()));
         assert_eq!(validate_uri(ConnectionKind::Mongodb, uri), Err(MONGODB_PASSWORD_ENCODING.to_string()));
         assert!(sanitized_uri("mongodb://admin:pa%2Fss@db:27017/app").is_ok());
+        // The `#` and the `/` of a password, also on SRV and with a numeric-looking user.
+        for refused in [
+            "mongodb://u:p/ss@h/db",
+            "mongodb://u:p#ss@h/db",
+            "mongodb+srv://u:p/ss@cluster.example.com/db",
+            "mongodb://u:p/ss@h1:27017/db?replicaSet=rs",
+        ] {
+            assert!(has_unencoded_mongodb_password(refused), "{refused}");
+            assert_eq!(validate_uri(ConnectionKind::Mongodb, refused), Err(MONGODB_PASSWORD_ENCODING.to_string()), "{refused}");
+        }
         for fine in [
+            "mongodb://h:27017/my@db",
+            "mongodb://h:27017/my@db?authSource=admin",
+            "mongodb://h1:27017,h2:27017/my@db",
+            "mongodb://h1,h2:27017/my@db",
+            "mongodb://[::1]:27017/my@db",
+            "mongodb://[::1]/my@db",
+            "mongodb://h/my@db",
+            "mongodb://u:p@h:27017/my@db",
+            "mongodb+srv://cluster.example.com/my@db",
+            "mongodb+srv://u:p@cluster.example.com/my@db",
             "mongodb://db:27017/app?appname=a@b",
             "mongodb://u@db/app?appname=a@b",
             "mongodb://db",
