@@ -37,7 +37,7 @@ impl ImportView {
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tab_id = self.tab_id;
         let detail = match &self.sample {
-            SampleState::Ready(sample) => t!("data_import.columns", p1 = self.file_label(), p2 = human_bytes(sample.file_size), p3 = sample.columns.len(), p4 = if sample.more { t!("data_import.preview_of_the_first", p1 = super::tab::PREVIEW_ROWS).into_owned() } else { t!("data_import.rows", p1 = sample.rows.len()).into_owned() }).into_owned(),
+            SampleState::Ready(sample) => t!("data_import.columns", p1 = self.file_label(), p2 = human_bytes(sample.file_size), p3 = sample.columns.len(), p4 = if sample.more { t!("data_import.preview_of_the_first", p1 = super::tab::PREVIEW_ROWS).into_owned() } else { t!("data_import.rows", p1 = sample.rows.len(), s = crate::i18n::inflect(sample.rows.len(), "", "s")).into_owned() }).into_owned(),
             _ => self.file_label(),
         };
         div()
@@ -332,24 +332,24 @@ impl ImportView {
             .child(div().debug_selector(|| "import-progress-bar".into()).w_full().child(Progress::new(("import-bar", self.tab_id)).value(fraction * 100.0)))
             .child(
                 div().debug_selector(|| "import-progress".into()).flex().flex_col().gap(px(3.0)).text_size(px(12.0)).text_color(theme::text_muted())
-                    .child(t!("data_import.rows_read_inserted_skipped", p1 = grouped(snapshot.rows_read), p2 = grouped(snapshot.inserted), p3 = grouped(snapshot.skipped)).into_owned())
+                    .child(t!("data_import.rows_read_inserted_skipped", p1 = grouped(snapshot.rows_read), s = crate::i18n::inflect(snapshot.rows_read, "", "s"), p2 = grouped(snapshot.inserted), p3 = grouped(snapshot.skipped)).into_owned())
                     .child(t!("data_import.bytes_of_read_rate", p1 = human_bytes(snapshot.bytes), p2 = human_bytes(run.total_bytes), p3 = grouped(rate as u64), p4 = format!("{seconds:.0}")).into_owned()),
             )
     }
 
     fn render_summary(&self, report: &super::run::Report, cx: &mut Context<Self>) -> impl IntoElement {
         let (headline, color) = match &report.outcome {
-            Outcome::Completed if report.errors_total == 0 => (t!("data_import.imported_rows_into", p1 = grouped(report.inserted), p2 = self.target_label()).into_owned(), theme::success()),
-            Outcome::Completed => (t!("data_import.imported_rows_into_skipped", p1 = grouped(report.inserted), p2 = self.target_label(), p3 = grouped(report.errors_total)).into_owned(), theme::warning()),
+            Outcome::Completed if report.errors_total == 0 => (t!("data_import.imported_rows_into", p1 = grouped(report.inserted), s = crate::i18n::inflect(report.inserted, "", "s"), p2 = self.target_label()).into_owned(), theme::success()),
+            Outcome::Completed => (t!("data_import.imported_rows_into_skipped", p1 = grouped(report.inserted), s = crate::i18n::inflect(report.inserted, "", "s"), p2 = self.target_label(), p3 = grouped(report.errors_total)).into_owned(), theme::warning()),
             Outcome::Stopped(reason) => (t!("data_import.stopped", reason = reason).into_owned(), theme::danger()),
             Outcome::Cancelled => (t!("data_import.cancelled").into_owned(), theme::warning()),
             Outcome::Failed(message) => (t!("data_import.failed", message = message).into_owned(), theme::danger()),
         };
         let kept = match (&report.outcome, report.rolled_back) {
-            (_, rolled) if rolled > 0 => t!("data_import.the_transaction_was_rolled_back_none", p1 = grouped(rolled)).into_owned(),
+            (_, rolled) if rolled > 0 => t!("data_import.the_transaction_was_rolled_back_none", p1 = grouped(rolled), s = crate::i18n::inflect(rolled, "", "s"), were = crate::i18n::inflect(rolled, "was", "were")).into_owned(),
             (Outcome::Completed, _) => String::new(),
             _ if report.uncertain > 0 && report.inserted == 0 => String::new(),
-            _ if report.inserted > 0 => t!("data_import.rows_were_already_committed_and_stay", p1 = grouped(report.inserted)).into_owned(),
+            _ if report.inserted > 0 => t!("data_import.rows_were_already_committed_and_stay", p1 = grouped(report.inserted), s = crate::i18n::inflect(report.inserted, "", "s"), were = crate::i18n::inflect(report.inserted, "was", "were"), stay = crate::i18n::inflect(report.inserted, "stays", "stay")).into_owned(),
             _ => t!("data_import.no_rows_were_added").into_owned(),
         };
         let errors = report.errors.clone();
@@ -366,7 +366,7 @@ impl ImportView {
             .children((!kept.is_empty()).then(|| div().debug_selector(|| "import-kept".into()).text_size(px(12.0)).child(kept)))
             .child(div().debug_selector(|| "import-stats".into()).text_size(px(12.0)).text_color(theme::text_muted()).child(stats_line(report)))
             .children((report.uncertain > 0).then(|| {
-                div().debug_selector(|| "import-uncertain".into()).text_size(px(12.0)).text_color(theme::warning()).child(t!("data_import.rows_may_or_may_not_have_been_saved", p1 = grouped(report.uncertain)).into_owned())
+                div().debug_selector(|| "import-uncertain".into()).text_size(px(12.0)).text_color(theme::warning()).child(t!("data_import.rows_may_or_may_not_have_been_saved", p1 = grouped(report.uncertain), s = crate::i18n::inflect(report.uncertain, "", "s")).into_owned())
             }))
             .children((!errors.is_empty()).then(|| {
                 let count = errors.len();

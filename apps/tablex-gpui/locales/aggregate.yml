@@ -217,8 +217,8 @@ aggregate:
     en: "Exporting…"
     vi: "Đang xuất…"
   exported:
-    en: "Exported %{rows} rows to %{path}"
-    vi: "Đã xuất %{rows} dòng ra %{path}"
+    en: "Exported %{rows} row%{s} to %{path}"
+    vi: "Đã xuất %{rows} dòng%{s} ra %{path}"
   code_copied:
     en: "Copied mongosh code to the clipboard"
     vi: "Đã sao chép mã mongosh vào clipboard"

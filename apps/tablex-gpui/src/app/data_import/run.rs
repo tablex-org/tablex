@@ -490,7 +490,7 @@ pub(in crate::app) fn run<W: BatchWriter, S: RowSource>(load: &Load<'_>, source:
             Err(failure) => {
                 runner.uncertain += std::mem::take(&mut runner.inserted);
                 runner.writer.rollback();
-                Outcome::Failed(t!("data_import.the_commit_did_not_answer_the_rows_of", p1 = runner.uncertain, failure = failure).into_owned())
+                Outcome::Failed(t!("data_import.the_commit_did_not_answer_the_rows_of", p1 = runner.uncertain, s = crate::i18n::inflect(runner.uncertain, "", "s"), failure = failure).into_owned())
             }
         },
         Ok(()) => Outcome::Completed,

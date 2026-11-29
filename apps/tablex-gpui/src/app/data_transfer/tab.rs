@@ -591,7 +591,7 @@ impl AppRoot {
                     match &job.outcome {
                         Outcome::Failed(reason) | Outcome::Stopped(reason) => self.report_error(area, Some(&connection), format!("{} was not transferred: {reason}", plan.label)),
                         Outcome::Completed if job.errors_total > 0 => {
-                            self.report_warning(area, Some(&connection), format!("{}: {} rows were written and {} skipped.", plan.label, job.inserted, job.errors_total))
+                            self.report_warning(area, Some(&connection), format!("{}: {} row{} {} written and {} skipped.", plan.label, job.inserted, if job.inserted == 1 { "" } else { "s" }, if job.inserted == 1 { "was" } else { "were" }, job.errors_total))
                         }
                         _ => {}
                     }

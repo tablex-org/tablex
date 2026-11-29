@@ -85,6 +85,53 @@ fn a_text_with_a_count_has_a_form_for_one_and_for_other() {
 }
 
 #[test]
+fn a_count_of_rows_in_the_import_transfer_and_compare_texts_is_singular_for_one() {
+    let (s, were, stay) = (|n: u64| i18n::inflect(n, "", "s"), |n: u64| i18n::inflect(n, "was", "were"), |n: u64| i18n::inflect(n, "stays", "stay"));
+    for (n, rows, verb) in [(1u64, "1 row", "was"), (2, "2 rows", "were")] {
+        // Import.
+        assert_eq!(t!("data_import.imported_rows_into", p1 = n, s = s(n), p2 = "t"), format!("Imported {rows} into t"));
+        assert_eq!(t!("data_import.rows_read_inserted_skipped", p1 = n, s = s(n), p2 = 0, p3 = 0), format!("{rows} read, 0 inserted, 0 skipped"));
+        assert_eq!(t!("data_import.rows", p1 = n, s = s(n)), rows);
+        assert_eq!(t!("data_import.rows_may_or_may_not_have_been_saved", p1 = n, s = s(n)), format!("{rows} may or may not have been saved: check the table before importing again."));
+        assert_eq!(
+            t!("data_import.rows_were_already_committed_and_stay", p1 = n, s = s(n), were = were(n), stay = stay(n)),
+            format!("{rows} {verb} already committed and {} in the table.", stay(n))
+        );
+        assert!(t!("data_import.the_transaction_was_rolled_back_none", p1 = n, s = s(n), were = were(n)).contains(&format!("none of the {rows} loaded before the stop {verb} kept")));
+        assert!(t!("data_import.the_commit_did_not_answer_the_rows_of", p1 = n, s = s(n), failure = "f").contains(&format!("the {rows} of the transaction")));
+        assert_eq!(
+            t!("data_import.import_into_rows_were_added_and", p1 = n, s = s(n), were = were(n), p2 = 0, table = "t"),
+            format!("Import into t: {rows} {verb} added and 0 skipped.")
+        );
+        assert!(t!("data_import.import_into_was_cancelled_rows_were", p1 = n, s = s(n), were = were(n), stay = stay(n), table = "t").contains(&format!("{rows} {verb} already added")));
+        // Transfer.
+        assert_eq!(t!("data_transfer.cancelled_after_rows_written", p1 = n, s = s(n)), format!("cancelled after {rows} written"));
+        assert_eq!(t!("data_transfer.rows_read_written", p1 = n, s = s(n), p2 = 0), format!("{rows} read, 0 written"));
+        assert_eq!(t!("data_transfer.rows_read_written_skipped", p1 = n, s = s(n), p2 = 0, p3 = 0), format!("{rows} read, 0 written, 0 skipped"));
+        assert_eq!(t!("data_transfer.transferred_failed_rows_skipped", p1 = "1 table", p2 = n, s = s(n), failed = 0), format!("Transferred 1 table, 0 failed, {rows} skipped"));
+        assert_eq!(t!("data_transfer.transferred_rows", p1 = "1 table", p2 = n, s = s(n), p3 = "copied"), format!("Transferred 1 table: {rows} copied"));
+        assert!(t!("data_transfer.stats_line", p1 = n, s = s(n), p2 = 0, p3 = 0, p4 = 0, p5 = "0.1").starts_with(&format!("{rows} read")));
+        // Compare, file run, aggregate.
+        assert_eq!(t!("data_compare.warn_deletes", count = n, s = s(n), table = "t"), format!("{rows} of t will be deleted."));
+        assert_eq!(t!("data_compare.counts", checked = 0, shown = n, s = s(n)), format!("0 of {n} shown row{} in the script", s(n)));
+        assert_eq!(t!("data_compare.summary_same", same = n, s = s(n)), format!("{rows} equal"));
+        assert_eq!(
+            t!("data_compare.progress", source = n, s = s(n), target = n, t = s(n), differences = n, d = s(n)),
+            format!("Read {n} source row{0} and {n} target row{0}, {n} difference{0}", s(n))
+        );
+        assert_eq!(t!("file_run.rows_changed", p1 = n, s = s(n)), format!("{rows} changed"));
+        assert_eq!(t!("aggregate.exported", rows = n, s = s(n), path = "p"), format!("Exported {rows} to p"));
+    }
+    // Vietnamese has no plural: the same text for one and for many.
+    i18n::set(Locale::Vi);
+    assert_eq!(t!("data_import.rows", p1 = 1, s = s(1)), "1 dòng");
+    assert_eq!(t!("data_import.rows", p1 = 2, s = s(2)), "2 dòng");
+    assert_eq!(t!("file_run.rows_changed", p1 = 1, s = s(1)), "1 dòng đã đổi");
+    assert_eq!(t!("file_run.rows_changed", p1 = 2, s = s(2)), "2 dòng đã đổi");
+    i18n::set(Locale::En);
+}
+
+#[test]
 fn the_limit_and_the_results_window_error_have_both_languages() {
     assert_eq!(t!("grid.limit", count = 500), "Limit 500");
     assert_eq!(t!("grid.could_not_open_results_window", error = "boom"), "Could not open the results window: boom");

@@ -259,17 +259,17 @@ data_transfer:
     en: "failed: %{reason}"
     vi: "thất bại: %{reason}"
   cancelled_after_rows_written:
-    en: "cancelled after %{p1} rows written"
-    vi: "đã huỷ sau khi ghi %{p1} dòng"
+    en: "cancelled after %{p1} row%{s} written"
+    vi: "đã huỷ sau khi ghi %{p1} dòng%{s}"
   stopped:
     en: "stopped: %{reason}"
     vi: "đã dừng: %{reason}"
   rows_read_written_skipped:
-    en: "%{p1} rows read, %{p2} written, %{p3} skipped"
-    vi: "Đã đọc %{p1} dòng, đã ghi %{p2}, đã bỏ qua %{p3}"
+    en: "%{p1} row%{s} read, %{p2} written, %{p3} skipped"
+    vi: "Đã đọc %{p1} dòng%{s}, đã ghi %{p2}, đã bỏ qua %{p3}"
   rows_read_written:
-    en: "%{p1} rows read, %{p2} written"
-    vi: "Đã đọc %{p1} dòng, đã ghi %{p2}"
+    en: "%{p1} row%{s} read, %{p2} written"
+    vi: "Đã đọc %{p1} dòng%{s}, đã ghi %{p2}"
   the_first_are_listed:
     en: "the first %{ERROR_LOG_CAP} are listed"
     vi: "%{ERROR_LOG_CAP} dòng đầu được liệt kê"
@@ -292,8 +292,8 @@ data_transfer:
     en: "Stopped: %{reason}"
     vi: "Đã dừng: %{reason}"
   transferred_failed_rows_skipped:
-    en: "Transferred %{p1}, %{failed} failed, %{p2} rows skipped"
-    vi: "Đã chuyển %{p1}, %{failed} lỗi, bỏ qua %{p2} dòng"
+    en: "Transferred %{p1}, %{failed} failed, %{p2} row%{s} skipped"
+    vi: "Đã chuyển %{p1}, %{failed} lỗi, bỏ qua %{p2} dòng%{s}"
   written_to_files:
     en: "written to files"
     vi: "đã ghi ra tệp"
@@ -346,8 +346,8 @@ data_transfer:
     en: " — %{p1}, %{p2} in all"
     vi: "— %{p1}, tổng cộng %{p2}"
   transferred_rows:
-    en: "Transferred %{p1}: %{p2} rows %{p3}"
-    vi: "Đã chuyển %{p1}: %{p2} dòng %{p3}"
+    en: "Transferred %{p1}: %{p2} row%{s} %{p3}"
+    vi: "Đã chuyển %{p1}: %{p2} dòng%{s} %{p3}"
   will_be_copied_into:
     en: "%{p1} will be copied into %{p2}%{p3}."
     vi: "%{p1} sẽ được sao chép vào %{p2}%{p3}."
@@ -478,8 +478,8 @@ data_transfer:
     en: " of %{p1} (%{p2}%{p3})"
     vi: " của %{p1} (%{p2}%{p3})"
   stats_line:
-    en: "%{p1} rows read · %{p2} written · %{p3} skipped · %{p4} not started · %{p5} s"
-    vi: "Đã đọc %{p1} dòng · đã ghi %{p2} · đã bỏ qua %{p3} · chưa bắt đầu %{p4} · %{p5} giây"
+    en: "%{p1} row%{s} read · %{p2} written · %{p3} skipped · %{p4} not started · %{p5} s"
+    vi: "Đã đọc %{p1} dòng%{s} · đã ghi %{p2} · đã bỏ qua %{p3} · chưa bắt đầu %{p4} · %{p5} giây"
   only_a_read_can_be_transferred:
     en: "Only a read can be transferred: %{refusal}."
     vi: "Chỉ chuyển được một thao tác đọc: %{refusal}."

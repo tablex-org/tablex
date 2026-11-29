@@ -395,7 +395,7 @@ fn stats_line(report: &Report) -> String {
     }
     parts.push(t!("file_run.last_statement", p1 = grouped(report.last)).into_owned());
     if report.affected > 0 {
-        parts.push(t!("file_run.rows_changed", p1 = grouped(report.affected)).into_owned());
+        parts.push(t!("file_run.rows_changed", p1 = grouped(report.affected), s = crate::i18n::inflect(report.affected, "", "s")).into_owned());
     }
     if report.result_sets > 0 {
         parts.push(t!("file_run.result_sets_discarded", p1 = grouped(report.result_sets)).into_owned());

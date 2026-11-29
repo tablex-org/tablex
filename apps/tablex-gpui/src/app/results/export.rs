@@ -195,7 +195,7 @@ impl AppRoot {
                 return;
             }
         };
-        window.push_notification(format!("Exporting {} rows\u{2026}", job.data.rows.len()), cx);
+        window.push_notification(format!("Exporting {} row{}\u{2026}", job.data.rows.len(), if job.data.rows.len() == 1 { "" } else { "s" }), cx);
         let task = cx.background_executor().spawn(async move {
             let ExportJob { path, data, format, defaults } = job;
             let written = path
@@ -223,7 +223,8 @@ impl AppRoot {
         match result {
             Ok((rows, notice, path)) => window.open_alert_dialog(cx, move |dialog, _, _| {
                 dialog.title("Export complete").child(format!(
-                    "Exported {rows} rows to {}{}",
+                    "Exported {rows} row{} to {}{}",
+                    if rows == 1 { "" } else { "s" },
                     path.display(),
                     notice
                         .as_ref()

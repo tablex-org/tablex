@@ -82,17 +82,17 @@ data_import:
     en: " (the first %{ERROR_LOG_CAP} of %{p1})"
     vi: "(%{ERROR_LOG_CAP} dòng đầu trên %{p1})"
   rows_may_or_may_not_have_been_saved:
-    en: "%{p1} rows may or may not have been saved: check the table before importing again."
-    vi: "%{p1} dòng có thể đã hoặc chưa được lưu: hãy kiểm tra bảng trước khi nhập lại."
+    en: "%{p1} row%{s} may or may not have been saved: check the table before importing again."
+    vi: "%{p1} dòng%{s} có thể đã hoặc chưa được lưu: hãy kiểm tra bảng trước khi nhập lại."
   no_rows_were_added:
     en: "No rows were added."
     vi: "Không có dòng nào được thêm."
   rows_were_already_committed_and_stay:
-    en: "%{p1} rows were already committed and stay in the table."
-    vi: "%{p1} dòng đã được commit và vẫn ở trong bảng."
+    en: "%{p1} row%{s} %{were} already committed and %{stay} in the table."
+    vi: "%{p1} dòng%{s}%{were}%{stay} đã được commit và vẫn ở trong bảng."
   the_transaction_was_rolled_back_none:
-    en: "The transaction was rolled back: none of the %{p1} rows loaded before the stop were kept."
-    vi: "Giao dịch đã được roll back: không giữ lại dòng nào trong %{p1} dòng đã nạp trước khi dừng."
+    en: "The transaction was rolled back: none of the %{p1} row%{s} loaded before the stop %{were} kept."
+    vi: "Giao dịch đã được roll back: không giữ lại dòng nào trong %{p1} dòng%{s}%{were} đã nạp trước khi dừng."
   failed:
     en: "Failed: %{message}"
     vi: "Thất bại: %{message}"
@@ -103,14 +103,14 @@ data_import:
     en: "Stopped: %{reason}"
     vi: "Đã dừng: %{reason}"
   imported_rows_into_skipped:
-    en: "Imported %{p1} rows into %{p2}, skipped %{p3}"
-    vi: "Đã nhập %{p1} dòng vào %{p2}, bỏ qua %{p3}"
+    en: "Imported %{p1} row%{s} into %{p2}, skipped %{p3}"
+    vi: "Đã nhập %{p1} dòng%{s} vào %{p2}, bỏ qua %{p3}"
   imported_rows_into:
-    en: "Imported %{p1} rows into %{p2}"
-    vi: "Đã nhập %{p1} dòng vào %{p2}"
+    en: "Imported %{p1} row%{s} into %{p2}"
+    vi: "Đã nhập %{p1} dòng%{s} vào %{p2}"
   rows_read_inserted_skipped:
-    en: "%{p1} rows read, %{p2} inserted, %{p3} skipped"
-    vi: "Đã đọc %{p1} dòng, đã chèn %{p2}, đã bỏ qua %{p3}"
+    en: "%{p1} row%{s} read, %{p2} inserted, %{p3} skipped"
+    vi: "Đã đọc %{p1} dòng%{s}, đã chèn %{p2}, đã bỏ qua %{p3}"
   importing:
     en: "Importing…"
     vi: "Đang nhập…"
@@ -223,8 +223,8 @@ data_import:
     en: "Import data into %{p1}"
     vi: "Nhập dữ liệu vào %{p1}"
   rows:
-    en: "%{p1} rows"
-    vi: "%{p1} dòng"
+    en: "%{p1} row%{s}"
+    vi: "%{p1} dòng%{s}"
   preview_of_the_first:
     en: "preview of the first %{p1}"
     vi: "xem trước %{p1} dòng đầu"
@@ -247,8 +247,8 @@ data_import:
     en: "A batch was only partly applied and the table cannot undo it: %{message}"
     vi: "Một lô chỉ được áp dụng một phần và bảng không hoàn tác được: %{message}"
   the_commit_did_not_answer_the_rows_of:
-    en: "The COMMIT did not answer (%{failure}): the %{p1} rows of the transaction may or may not have been saved. Check the table before importing again."
-    vi: "COMMIT không có phản hồi (%{failure}): %{p1} dòng của giao dịch có thể đã hoặc chưa được lưu. Hãy kiểm tra bảng trước khi nhập lại."
+    en: "The COMMIT did not answer (%{failure}): the %{p1} row%{s} of the transaction may or may not have been saved. Check the table before importing again."
+    vi: "COMMIT không có phản hồi (%{failure}): %{p1} dòng%{s} của giao dịch có thể đã hoặc chưa được lưu. Hãy kiểm tra bảng trước khi nhập lại."
   the_transaction_was_not_committed_and:
     en: "The transaction was not committed and was rolled back: %{message}"
     vi: "Giao dịch không được commit và đã roll back: %{message}"
@@ -262,11 +262,11 @@ data_import:
     en: "has the key \"%{key}\", which is no column of the preview or of the table"
     vi: "có khoá \"%{key}\", không phải cột của bản xem trước hay của bảng"
   import_into_was_cancelled_rows_were:
-    en: "Import into %{table} was cancelled: %{p1} rows were already added and stay in the table."
-    vi: "Việc nhập vào %{table} đã bị huỷ: %{p1} dòng đã được thêm và vẫn ở trong bảng."
+    en: "Import into %{table} was cancelled: %{p1} row%{s} %{were} already added and %{stay} in the table."
+    vi: "Việc nhập vào %{table} đã bị huỷ: %{p1} dòng%{s}%{were}%{stay} đã được thêm và vẫn ở trong bảng."
   import_into_rows_were_added_and:
-    en: "Import into %{table}: %{p1} rows were added and %{p2} skipped."
-    vi: "Nhập vào %{table}: đã thêm %{p1} dòng và bỏ qua %{p2}."
+    en: "Import into %{table}: %{p1} row%{s} %{were} added and %{p2} skipped."
+    vi: "Nhập vào %{table}: đã thêm %{p1} dòng%{s}%{were} và bỏ qua %{p2}."
   the_import_stopped_unexpectedly_rows:
     en: "The import stopped unexpectedly. Rows may have been added: check the table before trying again."
     vi: "Việc nhập đã dừng bất ngờ. Có thể đã có dòng được thêm: hãy kiểm tra bảng trước khi thử lại."

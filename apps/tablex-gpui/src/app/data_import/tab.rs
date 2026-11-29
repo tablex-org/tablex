@@ -315,13 +315,13 @@ impl AppRoot {
             Outcome::Completed if report.errors_total > 0 => self.report_warning(
                 Area::Mutation,
                 Some(&origin.connection),
-                t!("data_import.import_into_rows_were_added_and", p1 = report.inserted, p2 = report.errors_total, table = table).into_owned(),
+                t!("data_import.import_into_rows_were_added_and", p1 = report.inserted, s = crate::i18n::inflect(report.inserted, "", "s"), were = crate::i18n::inflect(report.inserted, "was", "were"), p2 = report.errors_total, table = table).into_owned(),
             ),
             // What was committed before the cancel stays: said, also when the tab is gone by now.
             Outcome::Cancelled if report.inserted > 0 => self.report_warning(
                 Area::Mutation,
                 Some(&origin.connection),
-                t!("data_import.import_into_was_cancelled_rows_were", p1 = report.inserted, table = table).into_owned(),
+                t!("data_import.import_into_was_cancelled_rows_were", p1 = report.inserted, s = crate::i18n::inflect(report.inserted, "", "s"), were = crate::i18n::inflect(report.inserted, "was", "were"), stay = crate::i18n::inflect(report.inserted, "stays", "stay"), table = table).into_owned(),
             ),
             Outcome::Completed | Outcome::Cancelled => {}
         }

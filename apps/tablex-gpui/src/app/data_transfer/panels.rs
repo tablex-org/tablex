@@ -582,7 +582,7 @@ impl TransferView {
                     .gap(px(3.0))
                     .text_size(px(12.0))
                     .text_color(theme::text_muted())
-                    .child(t!("data_transfer.rows_read_written_skipped", p1 = grouped(read), p2 = grouped(written), p3 = grouped(skipped)).into_owned())
+                    .child(t!("data_transfer.rows_read_written_skipped", p1 = grouped(read), s = crate::i18n::inflect(read, "", "s"), p2 = grouped(written), p3 = grouped(skipped)).into_owned())
                     .child(t!("data_transfer.bytes_read_rate", p1 = human_bytes(bytes), p2 = grouped(rate as u64), p3 = format!("{seconds:.0}")).into_owned()),
             )
             .child(div().flex_1().min_h_0().border_1().border_color(theme::border()).rounded(px(4.0)).child(
@@ -604,7 +604,7 @@ impl TransferView {
         let snapshot = run.progress.jobs.get(index)?.snapshot();
         let (text, color) = match finished.get(index).and_then(Option::as_ref) {
             Some(line) => outcome_line(line),
-            None if index == current => (t!("data_transfer.rows_read_written", p1 = grouped(snapshot.rows_read), p2 = grouped(snapshot.inserted)).into_owned(), theme::accent()),
+            None if index == current => (t!("data_transfer.rows_read_written", p1 = grouped(snapshot.rows_read), s = crate::i18n::inflect(snapshot.rows_read, "", "s"), p2 = grouped(snapshot.inserted)).into_owned(), theme::accent()),
             None => ("waiting".to_owned(), theme::text_faint()),
         };
         Some(
@@ -634,8 +634,8 @@ impl TransferView {
         let ran = report.jobs.iter().flatten().count();
         let files = self.target_kind == TargetKind::File;
         let (headline, color) = match &report.outcome {
-            TransferOutcome::Completed if failed == 0 && skipped == 0 => (t!("data_transfer.transferred_rows", p1 = plural(ran, "table"), p2 = grouped(written), p3 = if files { t!("data_transfer.written_to_files") } else { t!("data_transfer.copied") }).into_owned(), theme::success()),
-            TransferOutcome::Completed => (t!("data_transfer.transferred_failed_rows_skipped", p1 = plural(ran - failed, "table"), p2 = grouped(skipped), failed = failed).into_owned(), theme::warning()),
+            TransferOutcome::Completed if failed == 0 && skipped == 0 => (t!("data_transfer.transferred_rows", p1 = plural(ran, "table"), p2 = grouped(written), s = crate::i18n::inflect(written, "", "s"), p3 = if files { t!("data_transfer.written_to_files") } else { t!("data_transfer.copied") }).into_owned(), theme::success()),
+            TransferOutcome::Completed => (t!("data_transfer.transferred_failed_rows_skipped", p1 = plural(ran - failed, "table"), p2 = grouped(skipped), s = crate::i18n::inflect(skipped, "", "s"), failed = failed).into_owned(), theme::warning()),
             TransferOutcome::Stopped(reason) => (t!("data_transfer.stopped_2", reason = reason).into_owned(), theme::danger()),
             TransferOutcome::Cancelled => (t!("data_transfer.cancelled").into_owned(), theme::warning()),
             TransferOutcome::Failed(message) => (t!("data_transfer.failed_2", message = message).into_owned(), theme::danger()),
@@ -675,6 +675,7 @@ impl TransferView {
                 t!(
                     "data_transfer.stats_line",
                     p1 = grouped(read),
+                    s = crate::i18n::inflect(read, "", "s"),
                     p2 = grouped(written),
                     p3 = grouped(skipped),
                     p4 = not_run,
@@ -889,10 +890,10 @@ fn progress_label(labels: &[SharedString], index: usize) -> SharedString {
 /// How a table ended, in words and the color of them.
 fn outcome_line(line: &FinishedLine) -> (String, gpui::Rgba) {
     match &line.outcome {
-        Outcome::Completed if line.skipped == 0 => (t!("data_transfer.rows_read_written", p1 = grouped(line.rows_read), p2 = grouped(line.written)).into_owned(), theme::success()),
-        Outcome::Completed => (t!("data_transfer.rows_read_written_skipped", p1 = grouped(line.rows_read), p2 = grouped(line.written), p3 = grouped(line.skipped)).into_owned(), theme::warning()),
+        Outcome::Completed if line.skipped == 0 => (t!("data_transfer.rows_read_written", p1 = grouped(line.rows_read), s = crate::i18n::inflect(line.rows_read, "", "s"), p2 = grouped(line.written)).into_owned(), theme::success()),
+        Outcome::Completed => (t!("data_transfer.rows_read_written_skipped", p1 = grouped(line.rows_read), s = crate::i18n::inflect(line.rows_read, "", "s"), p2 = grouped(line.written), p3 = grouped(line.skipped)).into_owned(), theme::warning()),
         Outcome::Stopped(reason) => (t!("data_transfer.stopped", reason = reason).into_owned(), theme::danger()),
-        Outcome::Cancelled => (t!("data_transfer.cancelled_after_rows_written", p1 = grouped(line.written)).into_owned(), theme::warning()),
+        Outcome::Cancelled => (t!("data_transfer.cancelled_after_rows_written", p1 = grouped(line.written), s = crate::i18n::inflect(line.written, "", "s")).into_owned(), theme::warning()),
         Outcome::Failed(reason) => (t!("data_transfer.failed", reason = reason).into_owned(), theme::danger()),
     }
 }

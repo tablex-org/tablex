@@ -49,8 +49,8 @@ file_run:
     en: "%{p1} result sets discarded"
     vi: "%{p1} tập kết quả bị bỏ"
   rows_changed:
-    en: "%{p1} rows changed"
-    vi: "%{p1} dòng đã đổi"
+    en: "%{p1} row%{s} changed"
+    vi: "%{p1} dòng%{s} đã đổi"
   last_statement:
     en: "last statement #%{p1}"
     vi: "câu lệnh cuối #%{p1}"

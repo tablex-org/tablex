@@ -612,7 +612,7 @@ fn export_result_dialog(
             dialog.title(t!("aggregate.export_complete")).child(
                 div()
                     .debug_selector(|| "agg-export-done".into())
-                    .child(t!("aggregate.exported", rows = rows, path = destination.display()).into_owned()),
+                    .child(t!("aggregate.exported", rows = rows, s = crate::i18n::inflect(rows, "", "s"), path = destination.display()).into_owned()),
             )
         }),
         Err(message) => window.open_alert_dialog(cx, move |dialog, _, _| {
