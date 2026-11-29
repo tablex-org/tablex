@@ -1050,7 +1050,7 @@ fn recheck_setup(file: &Path, artifact: &Artifact) -> io::Result<()> {
 }
 
 /// Windows: once `pid` has exited, runs the installer `setup` silently, which relaunches tablex (the
-/// `/RELAUNCH=1` task of scripts/windows/tablex.iss); a hidden window, detached from this process. The file is
+/// `/RELAUNCH=1` task of scripts/windows/tablex.iss, or this program again when the install does not happen); a hidden window, detached from this process. The file is
 /// checked against the signed manifest here and again by the script just before it starts it; neither
 /// run happens for a file that changed.
 #[cfg(windows)]
@@ -1059,7 +1059,7 @@ fn spawn_installer(setup: &Path, pid: u32, artifact: &Artifact) -> io::Result<()
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     recheck_setup(setup, artifact)?;
-    installer_command(setup, &artifact.sha256, pid)
+    installer_command(setup, &artifact.sha256, pid, &std::env::current_exe()?)
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map(drop)
@@ -1074,17 +1074,21 @@ const INSTALLER_ARGS: [&str; 5] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTA
 /// the script; the script clears them before it starts the installer, after it has checked the file once more
 /// (PowerShell compares hex digits without regard to case). It waits for the installer itself, not for
 /// `-Wait`, which in Windows PowerShell also waits for every process the installer started (tablex). It waits at most 120 seconds for the exit of this process.
+/// When the update does not happen (this process did not exit in time, the file changed, the installer
+/// could not start or exited with an error) it starts the app at `TABLEX_UPDATE_APP` again, so
+/// tablex does not just disappear; on success the installer relaunches it (`/RELAUNCH=1`).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn installer_script() -> String {
     let args = INSTALLER_ARGS.map(|arg| format!("'{arg}'")).join(",");
     format!(
-        "$p=$env:TABLEX_UPDATE_PID;$s=$env:TABLEX_UPDATE_SETUP;$h=$env:TABLEX_UPDATE_SHA256;\
-         Remove-Item Env:TABLEX_UPDATE_PID,Env:TABLEX_UPDATE_SETUP,Env:TABLEX_UPDATE_SHA256;\
+        "$p=$env:TABLEX_UPDATE_PID;$s=$env:TABLEX_UPDATE_SETUP;$h=$env:TABLEX_UPDATE_SHA256;$a=$env:TABLEX_UPDATE_APP;\
+         Remove-Item Env:TABLEX_UPDATE_PID,Env:TABLEX_UPDATE_SETUP,Env:TABLEX_UPDATE_SHA256,Env:TABLEX_UPDATE_APP;\
          Wait-Process -Id $p -Timeout 120 -ErrorAction SilentlyContinue;\
-         if (Get-Process -Id $p -ErrorAction SilentlyContinue) {{ exit 1 }};\
-         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $s).Hash -ne $h) {{ Remove-Item -LiteralPath $s -Force; exit 2 }};\
-         $i=Start-Process -FilePath $s -ArgumentList {args} -PassThru;$i.WaitForExit();\
-         Remove-Item -LiteralPath $s -Force -ErrorAction SilentlyContinue"
+         if (Get-Process -Id $p -ErrorAction SilentlyContinue) {{ Start-Process -FilePath $a; exit 1 }};\
+         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $s).Hash -ne $h) {{ Remove-Item -LiteralPath $s -Force; Start-Process -FilePath $a; exit 2 }};\
+         $ok=$false;try {{ $i=Start-Process -FilePath $s -ArgumentList {args} -PassThru;$i.WaitForExit();$ok=($i.ExitCode -eq 0) }} catch {{ }};\
+         Remove-Item -LiteralPath $s -Force -ErrorAction SilentlyContinue;\
+         if (-not $ok) {{ Start-Process -FilePath $a; exit 3 }}"
     )
 }
 
@@ -1101,9 +1105,10 @@ fn powershell_in(system_root: Option<std::ffi::OsString>) -> PathBuf {
 }
 
 /// The command that waits for `pid` and then runs the installer `setup`, by the Windows PowerShell of this
-/// machine (an absolute path, not a search of the PATH).
+/// machine (an absolute path, not a search of the PATH); `app` is this program, started again if the
+/// update does not happen.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn installer_command(setup: &Path, sha256: &str, pid: u32) -> Command {
+fn installer_command(setup: &Path, sha256: &str, pid: u32, app: &Path) -> Command {
     let mut command = Command::new(powershell_in(std::env::var_os("SystemRoot")));
     command
         .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"])
@@ -1111,6 +1116,7 @@ fn installer_command(setup: &Path, sha256: &str, pid: u32) -> Command {
         .env("TABLEX_UPDATE_PID", pid.to_string())
         .env("TABLEX_UPDATE_SETUP", setup)
         .env("TABLEX_UPDATE_SHA256", sha256)
+        .env("TABLEX_UPDATE_APP", app)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

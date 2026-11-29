@@ -1060,7 +1060,8 @@ fn a_verified_setup_is_returned_and_a_tampered_one_never_is() {
 #[test]
 fn the_installer_runs_silently_after_the_exit_with_the_paths_in_the_environment() {
     let setup = Path::new(r"C:\Users\O'Brien\AppData\Roaming\tablex\updates\tablex-0.2.0-1-setup.exe");
-    let command = installer_command(setup, SHA, 4242);
+    let app = Path::new(r"C:\Users\O'Brien\AppData\Local\Programs\tablex\tablex.exe");
+    let command = installer_command(setup, SHA, 4242, app);
     let program = command.get_program().to_string_lossy();
     assert!(program.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"), "{program}");
     let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -1079,13 +1080,29 @@ fn the_installer_runs_silently_after_the_exit_with_the_paths_in_the_environment(
     assert!(script.contains("Remove-Item -LiteralPath $s"));
     // No path or pid in the script text: they cannot change what it does.
     assert!(!script.contains("O'Brien") && !script.contains("4242") && !script.contains(SHA));
+    // The environment is cleared before anything runs, the app's path included.
+    assert!(script.find("Remove-Item Env:").unwrap() < wait && script.contains("Env:TABLEX_UPDATE_APP"));
+    // tablex starts again from every way the update can fail: the wait times out, the hash differs,
+    // the installer cannot start or exits with a code other than 0. A success leaves that to the installer.
+    let relaunch = "Start-Process -FilePath $a";
+    assert_eq!(script.matches(relaunch).count(), 3, "{script}");
+    let first = script.find(relaunch).unwrap();
+    let hash = script.find("Get-FileHash").unwrap();
+    let setup_run = script.find("Start-Process -FilePath $s").unwrap();
+    let last = script.rfind(relaunch).unwrap();
+    // After the wait times out; after the hash differs, before the setup starts; after the setup failed.
+    let mismatch = hash + script[hash..].find(relaunch).unwrap();
+    assert!(wait < first && first < hash && mismatch < setup_run);
+    assert!(script.contains("$ok=($i.ExitCode -eq 0)") && script.contains("catch { }"), "{script}");
+    assert!(script.find("$i.WaitForExit()").unwrap() < last && script.contains("if (-not $ok) { Start-Process -FilePath $a"), "{script}");
     // The file is hashed again by the script, after the wait and before the installer starts.
     let check = script.find("Get-FileHash").unwrap();
-    assert!(wait < check && check < script.find("Start-Process").unwrap());
+    assert!(wait < check && check < script.find("Start-Process -FilePath $s").unwrap());
     let env: Vec<_> = command.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_owned()))).collect();
     assert!(env.contains(&("TABLEX_UPDATE_PID".into(), Some("4242".into()))), "{env:?}");
     assert!(env.contains(&("TABLEX_UPDATE_SETUP".into(), Some(setup.as_os_str().to_owned()))), "{env:?}");
     assert!(env.contains(&("TABLEX_UPDATE_SHA256".into(), Some(SHA.into()))), "{env:?}");
+    assert!(env.contains(&("TABLEX_UPDATE_APP".into(), Some(app.as_os_str().to_owned()))), "{env:?}");
 }
 
 #[test]
