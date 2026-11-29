@@ -8,7 +8,7 @@
 //! DuckDB reads as anything but one.
 //!
 //! The parse needs a connection but reads no data, so it runs on a private in-memory instance of
-//! its own (one thread, no file or network access), made on first use and kept for the process.
+//! its own (one thread and one for remote reads that never come, no file or network access), made on first use and kept for the process.
 //! That instance has DuckDB's default grammar: a parser extension or parser setting loaded on the
 //! user's own (unlocked) instance is not mirrored in it. A text that only such an extension reads
 //! differently is a gap, accepted: the agent tools refuse every statement on an instance that is
@@ -20,6 +20,7 @@ use std::ptr;
 use std::sync::{Mutex, PoisonError};
 
 struct Parser {
+    database: ffi::duckdb_database,
     connection: ffi::duckdb_connection,
 }
 
@@ -31,7 +32,7 @@ unsafe impl Send for Parser {}
 /// so every query would pay for it again to fail the same way).
 static PARSER: Mutex<Option<Result<Parser, String>>> = Mutex::new(None);
 
-/// Opens the parse-only instance. It is never closed: it lives as long as the process.
+/// Opens the parse-only instance. [`close`] ends it (at `dbengine_shutdown`).
 fn open() -> Result<Parser, String> {
     // SAFETY: plain C API calls on handles made here; every handle is checked and freed on failure.
     unsafe {
@@ -41,6 +42,9 @@ fn open() -> Result<Parser, String> {
         }
         for (name, value) in [
             (c"threads", c"1"),
+            // The pool for remote reads is 4 threads per core by default (128 on 32 cores), idle for the life of the process; a
+            // parse reads nothing.
+            (c"async_threads", c"1"),
             (c"enable_external_access", c"false"),
             (c"autoinstall_known_extensions", c"false"),
         ] {
@@ -65,7 +69,21 @@ fn open() -> Result<Parser, String> {
             ffi::duckdb_close(&mut database);
             return Err("could not connect the statement splitter".into());
         }
-        Ok(Parser { connection })
+        Ok(Parser { database, connection })
+    }
+}
+
+/// Closes the parse-only instance, if one was made: it has threads of its own, and a driver library
+/// with a thread still running in it cannot be unloaded. The next use opens it again.
+pub(crate) fn close() {
+    let parser = PARSER.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(Ok(mut parser)) = parser {
+        // SAFETY: both handles came from `open`, and the parser is gone from the static, so nothing
+        // else uses them; each is closed once.
+        unsafe {
+            ffi::duckdb_disconnect(&mut parser.connection);
+            ffi::duckdb_close(&mut parser.database);
+        }
     }
 }
 
@@ -121,5 +139,15 @@ mod tests {
         assert_eq!(count("SELECT 'a;b' -- c; d\n"), Count::Statements(1));
         assert!(matches!(count("SELEC 1"), Count::ParseError(_)));
         assert!(matches!(count("SELECT 1\0; SELECT 2"), Count::ParseError(_)));
+    }
+
+    /// The parse-only instance costs a handful of threads, not DuckDB's default of 4 per core for remote reads.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_splitter_instance_starts_few_threads() {
+        assert_eq!(statement_count("SELECT 1").unwrap(), Count::Statements(1));
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let threads: usize = status.lines().find(|line| line.starts_with("Threads:")).and_then(|line| line.split_whitespace().nth(1)).and_then(|n| n.parse().ok()).unwrap();
+        assert!(threads <= 12, "{threads} threads for a parse-only instance");
     }
 }

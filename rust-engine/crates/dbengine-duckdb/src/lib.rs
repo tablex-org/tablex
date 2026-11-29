@@ -342,6 +342,11 @@ impl DriverBackend for DuckBackend {
     type PageContext = ();
     type Canceller = DuckCanceller;
 
+    /// The statement splitter's own instance has threads that would keep the library mapped.
+    fn shutdown() {
+        split::close();
+    }
+
     fn capabilities() -> DriverCapabilities {
         let mut capabilities = DriverCapabilities::new(
             DRIVER,
@@ -708,12 +713,22 @@ fn duck_failure(error: &duckdb::Error) -> String {
     }
 }
 
+/// DuckDB's `async_threads` for an instance (see [`config`]).
+const ASYNC_THREADS: &str = "4";
+
 fn config(access: Access) -> Result<Config, BackendError> {
     let fail = |error: duckdb::Error| BackendError::new(duck_failure(&error));
     // A desktop client does not fetch code from the network on its own: no extension is installed
     // behind the user's back (an installed one still loads when a query needs it).
     let mut config = Config::default()
         .with("autoinstall_known_extensions", "false")
+        .map_err(fail)?;
+    // DuckDB keeps `async_threads` idle threads per instance for remote file reads (HTTP, object stores): 4 per core, up to 256
+    // (128 on a 32-core machine, 40 on 10 cores), asleep for as long as the instance lives. A client's files are local; the few
+    // remote reads one asks for run on four. Without this a connection costs hundreds of threads and an address space and arena
+    // per thread.
+    config = config
+        .with("async_threads", ASYNC_THREADS)
         .map_err(fail)?;
     if access.read_only {
         config = config.access_mode(AccessMode::ReadOnly).map_err(fail)?;
@@ -1246,6 +1261,24 @@ mod tests {
 
     fn numbers(batch: &RecordBatch) -> Vec<i32> {
         batch.column(0).as_primitive::<Int32Type>().values().to_vec()
+    }
+
+    /// An instance starts a bounded number of threads: its query workers (one per core) and a few for remote reads. DuckDB's own default
+    /// adds 4 per core more (128 on 32 cores), which a desktop client with local files never uses.
+    #[test]
+    fn an_instance_keeps_only_a_few_threads_for_remote_reads() {
+        let access = super::Access { read_only: false, no_external_access: false };
+        let conn = super::open_instance(None, access).expect("an in-memory instance opens");
+        let setting: String = conn.query_row("SELECT current_setting('async_threads')::VARCHAR", [], |row| row.get(0)).unwrap();
+        assert_eq!(setting, super::ASYNC_THREADS);
+        #[cfg(target_os = "linux")]
+        {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let threads: usize = status.lines().find(|line| line.starts_with("Threads:")).and_then(|line| line.split_whitespace().nth(1)).and_then(|n| n.parse().ok()).unwrap();
+            let cores = std::thread::available_parallelism().map_or(1, usize::from);
+            // The test's own threads, the workers and the async ones: nowhere near the 5 per core DuckDB starts by default.
+            assert!(threads <= 2 * cores + 16, "{threads} threads on {cores} cores");
+        }
     }
 
     #[test]
