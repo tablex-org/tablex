@@ -7,9 +7,12 @@
 //! downloaded and checked by the same code; "Restart" then quits, and a hidden PowerShell waits for the
 //! exit, runs the verified installer silently (which relaunches tablex) and removes it.
 //!
-//! Trust: `app-update.json` is signed (a detached base64 ed25519 signature in `app-update.json.sig`,
-//! over the exact bytes) with the key that signs the driver catalog; the app verifies it with the
-//! keys already pinned for that catalog (`crate::drivers::manifest_trust`) before it reads a field.
+//! Trust: `app-update.json` is signed (a detached base64 ed25519 signature over the exact bytes) in
+//! up to two files: `app-update.json.app-key.sig` by the app-update key, and `app-update.json.sig` by
+//! the key that signs the driver catalog (the only one apps up to 0.1.13 know). The app verifies
+//! them with the keys pinned for app updates (`crate::drivers::app_update_trust`: the app-update key
+//! and, for the transition, the catalog keys) and accepts the manifest when either file verifies,
+//! before it reads a field.
 //! The manifest names the zip of the bundle by size and SHA-256. Nothing here removes or adds a
 //! quarantine attribute, and nothing calls `spctl` or `xattr`: the zip never goes through a browser
 //! and the bundle is checked by `codesign` and by its own Info.plist.
@@ -31,6 +34,8 @@ pub(in crate::app) const MANIFEST_NAME: &str = "app-update.json";
 /// The manifest is a few hundred bytes of JSON; the signature is 88 characters of base64.
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 1024;
+/// Suffixes of the two signature files beside the manifest, the app-update key's first.
+const SIGNATURE_SUFFIXES: [&str; 2] = [".app-key.sig", ".sig"];
 /// A zipped app is tens of MiB; the manifest cannot ask for more than this.
 const MAX_ARTIFACT_BYTES: u64 = 1024 * 1024 * 1024;
 const SCHEMA: u64 = 1;
@@ -182,11 +187,26 @@ pub(in crate::app) fn manifest_url(version: &Version) -> String {
 }
 
 /// Checks the signature first, then reads `body`: the schema, the version (the release's, and newer
-/// than `current`) and the artifact of `target`.
+/// than `current`) and the artifact of `target`. The app itself checks both signature files
+/// ([`verify_manifest_signed_by_any`]); this one-file form is for the tests.
+#[cfg(test)]
 pub(in crate::app) fn verify_manifest(
     trust: &ManifestTrust,
     body: &[u8],
     signature: &[u8],
+    release: &Version,
+    current: &Version,
+    target: &str,
+) -> Result<Artifact, ManifestError> {
+    verify_manifest_signed_by_any(trust, body, &[signature], release, current, target)
+}
+
+/// [`verify_manifest`] with several signature files: the manifest is read when at least one of them
+/// verifies under `trust`.
+pub(in crate::app) fn verify_manifest_signed_by_any(
+    trust: &ManifestTrust,
+    body: &[u8],
+    signatures: &[&[u8]],
     release: &Version,
     current: &Version,
     target: &str,
@@ -206,9 +226,18 @@ pub(in crate::app) fn verify_manifest(
         size: u64,
         sha256: String,
     }
-    trust
-        .verify_signature(body, Some(signature))
-        .map_err(|error| ManifestError::Signature(error.to_string()))?;
+    let mut failure = None;
+    let verified = signatures.iter().any(|signature| match trust.verify_signature(body, Some(signature)) {
+        Ok(()) => true,
+        Err(error) => {
+            failure.get_or_insert(error);
+            false
+        }
+    });
+    if !verified {
+        let error = failure.unwrap_or(engine_driver_host::ManifestTrustError::SignatureMissing);
+        return Err(ManifestError::Signature(error.to_string()));
+    }
     let wire: Wire =
         serde_json::from_slice(body).map_err(|error| ManifestError::Malformed(error.to_string()))?;
     if wire.kind != KIND {
@@ -264,10 +293,23 @@ pub(in crate::app) fn fetch_artifact(
 ) -> Result<Artifact, ManifestError> {
     let url = manifest_url(release);
     let body = source.fetch(&url, MAX_MANIFEST_BYTES).map_err(ManifestError::Fetch)?;
-    let signature = source
-        .fetch(&format!("{url}.sig"), MAX_SIGNATURE_BYTES)
-        .map_err(ManifestError::Fetch)?;
-    verify_manifest(trust, &body, &signature, release, current, target)
+    // A signature file that is not there (a release signed by one key only) is not an error by
+    // itself: the manifest is refused when no file at all verifies.
+    let mut signatures = Vec::with_capacity(SIGNATURE_SUFFIXES.len());
+    let mut missing = None;
+    for suffix in SIGNATURE_SUFFIXES {
+        match source.fetch(&format!("{url}{suffix}"), MAX_SIGNATURE_BYTES) {
+            Ok(signature) => signatures.push(signature),
+            Err(error) => {
+                missing.get_or_insert(error);
+            }
+        }
+    }
+    if let (true, Some(error)) = (signatures.is_empty(), missing) {
+        return Err(ManifestError::Fetch(error));
+    }
+    let signatures: Vec<&[u8]> = signatures.iter().map(Vec::as_slice).collect();
+    verify_manifest_signed_by_any(trust, &body, &signatures, release, current, target)
 }
 
 // --- the running bundle ---------------------------------------------------------------------

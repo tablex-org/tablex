@@ -35,10 +35,13 @@ name: Release App
 # release and opens its page (apps/tablex-gpui/src/app/updates). Windows updates in place from the installer.
 #
 # In-app update: each macOS build also packs the bundle as `tablex-<version>-macos-<arch>.app.zip`, and the
-# publish job writes `app-update.json` (version, size and SHA-256 of both zips and both Windows setups) and signs it with the
-# driver catalog's key (`DRIVER_MANIFEST_SIGNING_KEY`, a secret of the `release` environment, which the
-# publish job alone uses; the environment must allow `v*` tags). The app verifies that signature with
-# the keys it pins for the driver catalog before it offers "Install & Restart".
+# publish job writes `app-update.json` (version, size and SHA-256 of both zips and both Windows setups) and signs it
+# twice (secrets of the `release` environment, which the publish job alone uses; the environment must allow `v*` tags):
+# `app-update.json.app-key.sig` with the app-update key (`TABLEX_APP_UPDATE_SIGNING_KEY`, which signs nothing else) and
+# `app-update.json.sig` with the driver catalog's key (`DRIVER_MANIFEST_SIGNING_KEY`), the only one apps up to
+# 0.1.13 know, so it stays while they should still be able to update. Without the app-update secret only the
+# catalog-key file is written (with a warning), so a release never fails for the missing secret. The app verifies
+# either file with the keys it pins for app updates before it offers "Install & Restart".
 #
 # The build jobs use no secrets. Never add pull_request / pull_request_target here.
 
@@ -441,11 +444,40 @@ jobs:
       - name: Write and sign the update manifest
         env:
           DRIVER_MANIFEST_SIGNING_KEY: ${{ secrets.DRIVER_MANIFEST_SIGNING_KEY }}
+          TABLEX_APP_UPDATE_SIGNING_KEY: ${{ secrets.TABLEX_APP_UPDATE_SIGNING_KEY }}
           GITHUB_REPOSITORY_NAME: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           version="${TAG#v}"
+          signer=rust-engine/target/release/examples/sign-manifest
+          # The app-update public key this build pins (empty until it is filled in).
+          pinned="$(sed -n 's/^const OFFICIAL_APP_UPDATE_PUBLIC_KEY: &str = "\(.*\)";$/\1/p' rust-engine/crates/engine-connect/src/drivers.rs)"
+          app_key=()
+          if [ -n "${TABLEX_APP_UPDATE_SIGNING_KEY:-}" ]; then
+            if [ -z "${pinned}" ]; then
+              echo "::error::TABLEX_APP_UPDATE_SIGNING_KEY is set but OFFICIAL_APP_UPDATE_PUBLIC_KEY (rust-engine/crates/engine-connect/src/drivers.rs) is still empty: no app would trust this signature. Put the public key of the secret there, commit and tag again."
+              exit 1
+            fi
+            # The signer reads the key from its standard input only (printf is a shell builtin: the key is on no command line).
+            derived="$(printf '%s\n' "${TABLEX_APP_UPDATE_SIGNING_KEY}" | env -i PATH="${PATH}" "${signer}" pubkey -)"
+            catalog="$(printf '%s\n' "${DRIVER_MANIFEST_SIGNING_KEY}" | env -i PATH="${PATH}" "${signer}" pubkey -)"
+            if [ "${derived}" != "${pinned}" ]; then
+              echo "::error::TABLEX_APP_UPDATE_SIGNING_KEY is not the key whose public half is pinned in OFFICIAL_APP_UPDATE_PUBLIC_KEY (${pinned}); the signature would not verify in the app."
+              exit 1
+            fi
+            if [ "${derived}" = "${catalog}" ]; then
+              echo "::error::TABLEX_APP_UPDATE_SIGNING_KEY and DRIVER_MANIFEST_SIGNING_KEY are the same key: the app-update key must be a different one."
+              exit 1
+            fi
+            app_key=(--app-key-env TABLEX_APP_UPDATE_SIGNING_KEY)
+            echo "::notice::app-update.json is signed with the app-update key and the driver catalog key (for apps up to 0.1.13)."
+          elif [ -n "${pinned}" ]; then
+            echo "::error::OFFICIAL_APP_UPDATE_PUBLIC_KEY is pinned (${pinned}) but the TABLEX_APP_UPDATE_SIGNING_KEY secret is not set in the release environment: add it, then run this job again."
+            exit 1
+          else
+            echo "::warning::TABLEX_APP_UPDATE_SIGNING_KEY is not set: app-update.json is signed with the driver catalog key only. Apps still update; add the secret (and pin its public key) to separate the two keys."
+          fi
           python3 scripts/driver_manifest.py app-manifest \
             --version "${version}" \
             --base-url "https://github.com/${GITHUB_REPOSITORY_NAME}/releases/download/${TAG}" \
@@ -455,7 +487,8 @@ jobs:
             --zip "x86_64-pc-windows-msvc=dist/tablex-${version}-windows-x86_64-setup.exe" \
             --out dist/app-update.json \
             --key-env DRIVER_MANIFEST_SIGNING_KEY \
-            --signer rust-engine/target/release/examples/sign-manifest
+            ${app_key[@]+"${app_key[@]}"} \
+            --signer "${signer}"
           test -s dist/app-update.json.sig
 
       # Every file of the release but this list itself, signature included: what `shasum -a 256 -c` checks.
@@ -466,7 +499,7 @@ jobs:
           set -euo pipefail
           version="${TAG#v}"
           cd dist
-          shasum -a 256 "tablex-${version}-"* app-update.json app-update.json.sig > SHA256SUMS
+          shasum -a 256 "tablex-${version}-"* app-update.json app-update.json.*sig > SHA256SUMS
           cat SHA256SUMS
           # The twelve files of the six builds (two .dmg, two .app.zip, two .tar.gz, two .AppImage, two .zip, two
           # -setup.exe) must all be in it.
@@ -519,7 +552,7 @@ jobs:
           { cat "release-notes/${TAG}.md"; printf '\n---\n\n'; cat notes.md; } > release-notes.md
           gh release create "${TAG}" --title "tablex ${version}" --notes-file release-notes.md --latest \
             dist/*.dmg dist/*.app.zip dist/*.tar.gz dist/*.AppImage dist/*-windows-*.zip dist/*-setup.exe \
-            dist/SHA256SUMS dist/app-update.json dist/app-update.json.sig
+            dist/SHA256SUMS dist/app-update.json dist/app-update.json.*sig
 
   # Optional and OFF by default: runs after the release is published and uploads the files for the package
   # managers (Homebrew cask, winget manifests, AUR PKGBUILD and .SRCINFO, scripts/package_managers.py) as a

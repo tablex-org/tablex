@@ -62,6 +62,47 @@ pub fn trusted_manifest_keys(
     Ok(keys)
 }
 
+/// Public key (base64) of the key that signs the app's update manifest, and nothing else: a leaked
+/// driver-catalog key cannot ship an app update once the catalog keys are dropped from
+/// [`app_update_trust`]. Public, so it lives in the source; the private half is the
+/// `TABLEX_APP_UPDATE_SIGNING_KEY` secret of the `release` environment.
+///
+/// release-app.yml refuses to publish when the secret does not belong to this key.
+const OFFICIAL_APP_UPDATE_PUBLIC_KEY: &str = "elgipzdE3nwdZ1L6UTnUDxgeEgqkrYJchQLw+U0WEc8=";
+
+/// The app-update key of this build. A fork that replaced the catalog keys with its own
+/// (`TABLEX_MANIFEST_PUBLIC_KEYS`) must not trust the official app-update key.
+const RELEASE_APP_UPDATE_PUBLIC_KEY: Option<&str> = match option_env!("TABLEX_MANIFEST_PUBLIC_KEYS") {
+    Some(_) => None,
+    None => Some(OFFICIAL_APP_UPDATE_PUBLIC_KEY),
+};
+
+/// The keys that may sign an app update: the app-update key first, then (the transition, so that a
+/// release signed only by the catalog key, or by both, still installs) every catalog key. Dropping
+/// the catalog keys here ends the transition; apps up to 0.1.13 pin only the catalog key, so the
+/// release keeps signing with it for as long as they should still update.
+pub fn trusted_app_update_keys(
+    release_keys: Option<&str>,
+    dev_key: Option<&str>,
+    app_update_key: Option<&str>,
+) -> Result<Vec<[u8; 32]>, ManifestTrustError> {
+    let mut keys = trusted_manifest_keys(release_keys, dev_key)?;
+    if let Some(key) = app_update_key.map(str::trim).filter(|key| !key.is_empty()) {
+        keys.insert(0, engine_driver_host::public_key_from_base64(key)?);
+    }
+    Ok(keys)
+}
+
+/// Verification of the app's update manifest against the keys compiled into this build.
+pub fn app_update_trust(policy: TrustPolicy) -> Result<ManifestTrust, ManifestTrustError> {
+    let keys = trusted_app_update_keys(
+        RELEASE_MANIFEST_PUBLIC_KEYS,
+        DEV_MANIFEST_PUBLIC_KEY,
+        RELEASE_APP_UPDATE_PUBLIC_KEY,
+    )?;
+    ManifestTrust::new(&keys, policy)
+}
+
 /// Team ID that "Import local driver" accepts outside developer mode.
 /// TODO(release): set to the tablex signing Team ID; empty means no local
 /// import is possible in strict mode (the verifier refuses an unpinned team).
@@ -741,6 +782,44 @@ mod tests {
         assert!(trusted_manifest_keys(Some("  "), None)
             .expect("blank")
             .is_empty());
+    }
+
+    #[test]
+    fn the_app_update_key_is_tried_first_and_the_catalog_keys_stay_for_the_transition() {
+        let without = trusted_app_update_keys(Some(KEY_1), None, None).expect("keys");
+        assert_eq!(without, vec![[1; 32]], "no app-update key yet: the catalog keys only");
+        for blank in [Some(""), Some("  ")] {
+            assert_eq!(trusted_app_update_keys(Some(KEY_1), None, blank).expect("keys"), without);
+        }
+        let with = trusted_app_update_keys(Some(KEY_1), None, Some(KEY_2)).expect("keys");
+        assert_eq!(with, vec![[2; 32], [1; 32]]);
+        assert!(matches!(
+            trusted_app_update_keys(Some(KEY_1), None, Some("nope")),
+            Err(ManifestTrustError::InvalidKey(_))
+        ));
+    }
+
+    #[test]
+    fn the_catalog_trust_never_includes_the_app_update_key() {
+        let official = RELEASE_APP_UPDATE_PUBLIC_KEY.unwrap_or_default();
+        if official.is_empty() {
+            return;
+        }
+        let app_key = engine_driver_host::public_key_from_base64(official).expect("app-update key");
+        let catalog = trusted_manifest_keys(RELEASE_MANIFEST_PUBLIC_KEYS, DEV_MANIFEST_PUBLIC_KEY).expect("catalog");
+        assert!(!catalog.contains(&app_key), "one key must not sign both documents");
+        assert!(trusted_app_update_keys(RELEASE_MANIFEST_PUBLIC_KEYS, DEV_MANIFEST_PUBLIC_KEY, Some(official))
+            .expect("keys")
+            .contains(&app_key));
+    }
+
+    #[test]
+    fn the_compiled_in_app_update_trust_is_valid_and_a_fork_does_not_inherit_the_official_key() {
+        assert!(app_update_trust(TrustPolicy::Strict).is_ok());
+        assert_eq!(
+            RELEASE_APP_UPDATE_PUBLIC_KEY.is_none(),
+            option_env!("TABLEX_MANIFEST_PUBLIC_KEYS").is_some()
+        );
     }
 
     #[test]

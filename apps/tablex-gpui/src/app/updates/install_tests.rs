@@ -235,11 +235,96 @@ fn the_manifest_and_its_signature_are_fetched_from_the_release_of_that_version()
         *fake.asked.lock().unwrap(),
         [
             "https://github.com/tablex-org/tablex/releases/download/v0.2.0/app-update.json",
+            "https://github.com/tablex-org/tablex/releases/download/v0.2.0/app-update.json.app-key.sig",
             "https://github.com/tablex-org/tablex/releases/download/v0.2.0/app-update.json.sig",
         ]
     );
     let error = fetch_artifact(&Fake::default(), &trust(&key(1)), &v("0.2.0"), &v("0.1.4"), AARCH64).unwrap_err();
     assert!(matches!(error, ManifestError::Fetch(_)), "{error}");
+}
+
+// --- the two signing keys -----------------------------------------------------------------------
+
+/// Trust of an app that pins `keys` for updates.
+fn trust_of(keys: &[&SigningKey]) -> ManifestTrust {
+    let keys: Vec<[u8; 32]> = keys.iter().map(|key| key.verifying_key().to_bytes()).collect();
+    ManifestTrust::new(&keys, TrustPolicy::Strict).unwrap()
+}
+
+/// Publishes the manifest with the signature files named: `legacy` (the catalog key, the only file
+/// apps up to 0.1.13 read) and/or `app` (the app-update key).
+fn publish_signed(fake: &Fake, legacy: Option<&SigningKey>, app: Option<&SigningKey>) {
+    let url = manifest_url(&v("0.2.0"));
+    let body = manifest_json("0.2.0").to_string().into_bytes();
+    if let Some(key) = legacy {
+        fake.serve(&format!("{url}.sig"), sign(key, &body));
+    }
+    if let Some(key) = app {
+        fake.serve(&format!("{url}.app-key.sig"), sign(key, &body));
+    }
+    fake.serve(&url, body);
+}
+
+fn fetch(fake: &Fake, trust: &ManifestTrust) -> Result<Artifact, ManifestError> {
+    fetch_artifact(fake, trust, &v("0.2.0"), &v("0.1.4"), AARCH64)
+}
+
+#[test]
+fn during_the_transition_either_signature_file_installs_the_update() {
+    let (catalog, app) = (key(1), key(2));
+    let pinned = trust_of(&[&app, &catalog]);
+    for (legacy, app_key, what) in [
+        (Some(&catalog), Some(&app), "both files"),
+        (Some(&catalog), None, "a release signed by the catalog key only (before the app-update key exists)"),
+        (None, Some(&app), "a release signed by the app-update key only"),
+    ] {
+        let fake = Fake::default();
+        publish_signed(&fake, legacy, app_key);
+        assert_eq!(fetch(&fake, &pinned).unwrap().size, 1234, "{what}");
+    }
+}
+
+#[test]
+fn an_app_that_pins_only_the_catalog_key_reads_the_legacy_file_and_ignores_the_new_one() {
+    // 0.1.13: one key, one file. The release's dual-signed manifest must still verify for it.
+    let (catalog, app) = (key(1), key(2));
+    let fake = Fake::default();
+    publish_signed(&fake, Some(&catalog), Some(&app));
+    let url = manifest_url(&v("0.2.0"));
+    let body = fake.fetch(&url, 1 << 20).unwrap();
+    let legacy_file = fake.fetch(&format!("{url}.sig"), 1 << 20).unwrap();
+    assert_eq!(legacy_file.iter().filter(|byte| **byte == b'\n').count(), 1, "one base64 line, as before");
+    assert!(verify_manifest(&trust_of(&[&catalog]), &body, &legacy_file, &v("0.2.0"), &v("0.1.4"), AARCH64).is_ok());
+}
+
+#[test]
+fn once_the_catalog_key_is_dropped_it_can_no_longer_ship_an_update() {
+    let (catalog, app) = (key(1), key(2));
+    let after_transition = trust_of(&[&app]);
+    let fake = Fake::default();
+    publish_signed(&fake, Some(&catalog), None);
+    let error = fetch(&fake, &after_transition).unwrap_err();
+    assert!(matches!(error, ManifestError::Signature(_)), "{error}");
+    publish_signed(&fake, Some(&catalog), Some(&app));
+    assert!(fetch(&fake, &after_transition).is_ok(), "the app-update key alone is enough");
+}
+
+#[test]
+fn a_manifest_no_signature_file_vouches_for_is_refused_and_none_at_all_is_a_fetch_error() {
+    let (catalog, app, stranger) = (key(1), key(2), key(9));
+    let pinned = trust_of(&[&app, &catalog]);
+    let fake = Fake::default();
+    publish_signed(&fake, Some(&stranger), Some(&stranger));
+    assert!(matches!(fetch(&fake, &pinned).unwrap_err(), ManifestError::Signature(_)));
+    // A valid file does not rescue a manifest whose bytes differ from what was signed.
+    let fake = Fake::default();
+    publish_signed(&fake, Some(&catalog), Some(&app));
+    let url = manifest_url(&v("0.2.0"));
+    fake.serve(&url, manifest_json("0.2.1").to_string().into_bytes());
+    assert!(matches!(fetch(&fake, &pinned).unwrap_err(), ManifestError::Signature(_)));
+    let fake = Fake::default();
+    fake.serve(&url, manifest_json("0.2.0").to_string().into_bytes());
+    assert!(matches!(fetch(&fake, &pinned).unwrap_err(), ManifestError::Fetch(_)));
 }
 
 // --- where the app runs -------------------------------------------------------------------------
@@ -1204,7 +1289,7 @@ fn live_latest_release_manifest_verifies_with_the_pinned_keys() {
     use super::super::check::{parse_latest, ReleaseFetcher as _};
     let body = super::super::check::HttpReleaseFetcher.fetch().expect("the latest release");
     let release = parse_latest(&body).unwrap().expect("an app release");
-    let trust = crate::drivers::manifest_trust(TrustPolicy::Strict).expect("pinned keys");
+    let trust = crate::drivers::app_update_trust(TrustPolicy::Strict).expect("pinned keys");
     match fetch_artifact(&HttpSource, &trust, &release.version, &v("0.0.0"), current_target()) {
         Ok(artifact) => println!("{}: {} bytes, sha256 {}", release.version, artifact.size, artifact.sha256),
         Err(error @ ManifestError::Fetch(_)) => println!("SKIPPED: {} has no app-update.json yet ({error})", release.version),

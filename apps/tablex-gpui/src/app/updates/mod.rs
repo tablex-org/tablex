@@ -59,7 +59,8 @@ pub(super) struct UpdateUi {
     pub(in crate::app) opener: PageOpener,
     /// Where the manifest and the zip come from.
     pub(in crate::app) source: Arc<dyn install::UpdateSource>,
-    /// The keys that verify the update manifest: the ones that verify the driver catalog.
+    /// The keys that verify the update manifest: the app-update key and, for the transition, the
+    /// ones that verify the driver catalog.
     pub(in crate::app) trust: Option<engine_driver_host::ManifestTrust>,
     /// The running executable (none in a scenario); an update replaces the `.app` it is in.
     pub(in crate::app) exe: Option<std::path::PathBuf>,
@@ -104,7 +105,7 @@ impl UpdateUi {
             task: None,
             opener: Box::new(|url, cx| cx.open_url(url)),
             source: if isolated { Arc::new(install::OfflineSource) } else { Arc::new(install::HttpSource) },
-            trust: crate::drivers::manifest_trust(engine_driver_host::TrustPolicy::Strict).ok(),
+            trust: crate::drivers::app_update_trust(engine_driver_host::TrustPolicy::Strict).ok(),
             exe: (!isolated).then(|| std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok())).flatten(),
             target: install::current_target(),
             restart: Box::new(|cx, bundle, offer| {
