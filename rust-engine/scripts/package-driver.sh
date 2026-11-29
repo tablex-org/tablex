@@ -103,6 +103,10 @@ if [[ "${TARGET_OS}" == "macos" ]]; then
         codesign --force --sign - "${DYLIB}"
         TEAM_ID=""
     fi
+    if [[ -n "${SIGNING_IDENTITY}" || "${TABLEX_AD_HOC_SIGNING:-0}" == "1" ]]; then
+        # The release job never loads the signed file: check the signature without loading it.
+        /usr/bin/codesign --verify --strict "${DYLIB}"
+    fi
 
     if [[ -z "${TEAM_ID}" ]]; then
         TEAM_ID=$(codesign -dv --verbose=4 "${DYLIB}" 2>&1 | awk -F= '/TeamIdentifier=/ {print $2; exit}')
