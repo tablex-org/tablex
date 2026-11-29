@@ -25,11 +25,7 @@ impl SchemaCache {
         self.mongo_fields.insert(collection.to_string(), fields);
     }
 
-    pub fn set_sql_schema(&mut self, tables: Vec<String>, columns: HashMap<String, Vec<String>>) {
-        self.sql_tables = tables;
-        self.sql_columns = columns;
-    }
-
+    #[cfg(test)]
     pub fn init_redis_commands(&mut self) {
         self.redis_commands = vec![
             "GET",

@@ -58,8 +58,6 @@ pub async fn execute_compiled_plan(
     plan: CompiledPlan,
     max_time_ms: i64,
 ) -> Result<ArrowCDataResult, DbEngineError> {
-    use futures::StreamExt;
-
     let cancel_flag = {
         let engine = crate::ENGINE
             .read()

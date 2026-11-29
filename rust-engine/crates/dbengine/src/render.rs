@@ -24,7 +24,6 @@ pub const CELL_FLAG_MISSING: u32 = 1 << 2;
 pub const CELL_FLAG_LARGE: u32 = 1 << 3;
 pub const CELL_FLAG_BINARY: u32 = 1 << 4;
 
-pub const DEFAULT_MAX_BYTES_PER_CELL: usize = 4096;
 pub const LARGE_CELL_THRESHOLD: usize = 8192;
 
 /// Per-cell metadata for a rendered batch. Offsets and lengths index into the
@@ -187,6 +186,9 @@ pub fn render_cell_text_batch(
 
     RenderedCellBatch { cells, text_buffer }
 }
+
+#[cfg(test)]
+pub const DEFAULT_MAX_BYTES_PER_CELL: usize = 4096;
 
 #[cfg(test)]
 mod tests {

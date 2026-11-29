@@ -2308,7 +2308,7 @@ pub extern "C" fn dbengine_execute_aggregate_arrow(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_cancel_operation(conn_id: u64) -> bool {
+pub extern "C" fn dbengine_cancel_operation(_conn_id: u64) -> bool {
     if let Ok(engine) = ENGINE.read() {
         engine.cancel_flag.store(true, Ordering::Relaxed);
         true

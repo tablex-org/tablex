@@ -2099,34 +2099,11 @@ impl PostgresConn {
             .collect::<Result<_, String>>()?;
         let columns: Vec<SqlColumn> = column_rows
             .iter()
-            .map(|row| {
-                let name: String = catalog_cell(row, 0)?;
-                let comment = column_comments
-                    .iter()
-                    .find(|(column, _)| *column == name)
-                    .map(|(_, comment)| comment.clone());
-                Ok(SqlColumn {
-                    name,
-                    data_type: catalog_cell(row, 1)?,
-                    nullable: catalog_cell(row, 2)?,
-                    primary_key: catalog_cell(row, 7)?,
-                    default_expression: catalog_cell(row, 3)?,
-                    is_generated: Some(catalog_cell(row, 5)?),
-                    auto_increment: Some(catalog_cell(row, 6)?),
-                    comment,
-                })
-            })
+            .map(|row| postgres_column_from_row(row, &column_comments))
             .collect::<Result<_, String>>()?;
         let constraints: Vec<SqlConstraint> = constraint_rows
             .iter()
-            .map(|row| {
-                Ok(SqlConstraint {
-                    name: catalog_cell(row, 0)?,
-                    kind_code: catalog_cell(row, 1)?,
-                    columns: catalog_cell(row, 2)?,
-                    definition: catalog_cell(row, 3)?,
-                })
-            })
+            .map(postgres_constraint_from_row)
             .collect::<Result<_, String>>()?;
         let foreign_keys: Vec<SqlForeignKey> = foreign_key_rows
             .iter()
@@ -2138,17 +2115,7 @@ impl PostgresConn {
             .collect::<Result<_, String>>()?;
         let indexes: Vec<SqlIndex> = index_rows
             .iter()
-            .map(|row| {
-                Ok(SqlIndex {
-                    name: catalog_cell(row, 0)?,
-                    definition: catalog_cell(row, 1)?,
-                    unique: catalog_cell(row, 2)?,
-                    primary: catalog_cell(row, 3)?,
-                    method: catalog_cell(row, 4)?,
-                    columns: catalog_cell(row, 5)?,
-                    backs_constraint: catalog_cell(row, 6)?,
-                })
-            })
+            .map(postgres_index_from_row)
             .collect::<Result<_, String>>()?;
         let triggers: Vec<SqlTrigger> = trigger_rows
             .iter()
@@ -2200,6 +2167,51 @@ impl PostgresConn {
             ddl,
         })
     }
+}
+
+/// A [`POSTGRES_TABLE_COLUMNS_SQL`] row (columns 0 to 7) with its comment from `column_comments`.
+fn postgres_column_from_row(
+    row: &tokio_postgres::Row,
+    column_comments: &[(String, String)],
+) -> Result<SqlColumn, String> {
+    let name: String = catalog_cell(row, 0)?;
+    let comment = column_comments
+        .iter()
+        .find(|(column, _)| *column == name)
+        .map(|(_, comment)| comment.clone());
+    Ok(SqlColumn {
+        name,
+        data_type: catalog_cell(row, 1)?,
+        nullable: catalog_cell(row, 2)?,
+        primary_key: catalog_cell(row, 7)?,
+        default_expression: catalog_cell(row, 3)?,
+        is_generated: Some(catalog_cell(row, 5)?),
+        auto_increment: Some(catalog_cell(row, 6)?),
+        comment,
+    })
+}
+
+/// A [`POSTGRES_PROPS_CONSTRAINTS_SQL`] row (columns 0 to 3).
+fn postgres_constraint_from_row(row: &tokio_postgres::Row) -> Result<SqlConstraint, String> {
+    Ok(SqlConstraint {
+        name: catalog_cell(row, 0)?,
+        kind_code: catalog_cell(row, 1)?,
+        columns: catalog_cell(row, 2)?,
+        definition: catalog_cell(row, 3)?,
+    })
+}
+
+/// A [`POSTGRES_PROPS_INDEXES_SQL`] row (columns 0 to 6).
+fn postgres_index_from_row(row: &tokio_postgres::Row) -> Result<SqlIndex, String> {
+    Ok(SqlIndex {
+        name: catalog_cell(row, 0)?,
+        definition: catalog_cell(row, 1)?,
+        unique: catalog_cell(row, 2)?,
+        primary: catalog_cell(row, 3)?,
+        method: catalog_cell(row, 4)?,
+        columns: catalog_cell(row, 5)?,
+        backs_constraint: catalog_cell(row, 6)?,
+    })
 }
 
 fn postgres_foreign_key_from_row(row: &tokio_postgres::Row) -> Result<SqlForeignKey, String> {

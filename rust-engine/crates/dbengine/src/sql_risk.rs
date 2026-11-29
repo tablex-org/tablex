@@ -3,12 +3,12 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SqlRiskCategory {
-    read = 0,
-    low_risk_write = 1,
-    write = 2,
-    schema_change = 3,
-    unknown = 4,
-    dangerous = 5,
+    Read = 0,
+    LowRiskWrite = 1,
+    Write = 2,
+    SchemaChange = 3,
+    Unknown = 4,
+    Dangerous = 5,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,12 +26,12 @@ pub struct SqlRiskReport {
 
 fn category_rank(c: SqlRiskCategory) -> u8 {
     match c {
-        SqlRiskCategory::read => 0,
-        SqlRiskCategory::low_risk_write => 1,
-        SqlRiskCategory::write => 2,
-        SqlRiskCategory::schema_change => 3,
-        SqlRiskCategory::unknown => 4,
-        SqlRiskCategory::dangerous => 5,
+        SqlRiskCategory::Read => 0,
+        SqlRiskCategory::LowRiskWrite => 1,
+        SqlRiskCategory::Write => 2,
+        SqlRiskCategory::SchemaChange => 3,
+        SqlRiskCategory::Unknown => 4,
+        SqlRiskCategory::Dangerous => 5,
     }
 }
 
@@ -226,41 +226,41 @@ fn classify_do_block(stmt: &str) -> SqlRiskCategory {
     let inner = extract_do_block_body(stmt);
     let inner = match inner {
         Some(s) => s,
-        None => return SqlRiskCategory::dangerous,
+        None => return SqlRiskCategory::Dangerous,
     };
 
     let upper = inner.to_uppercase();
 
     if contains_dangerous_keyword(&upper) {
-        return SqlRiskCategory::dangerous;
+        return SqlRiskCategory::Dangerous;
     }
 
     if upper.contains("CREATE") {
-        return SqlRiskCategory::schema_change;
+        return SqlRiskCategory::SchemaChange;
     }
 
-    let mut result = SqlRiskCategory::low_risk_write;
+    let mut result = SqlRiskCategory::LowRiskWrite;
 
     if contains_unscoped_update(&inner) {
-        return SqlRiskCategory::dangerous;
+        return SqlRiskCategory::Dangerous;
     }
 
     if upper.contains("DELETE") || upper.contains("MERGE") || upper.contains("REPLACE") {
-        result = SqlRiskCategory::write;
+        result = SqlRiskCategory::Write;
     }
 
     if upper.contains("INSERT") || upper.contains("UPDATE") {
-        result = max_category(result, SqlRiskCategory::low_risk_write);
+        result = max_category(result, SqlRiskCategory::LowRiskWrite);
     }
 
-    if result == SqlRiskCategory::low_risk_write
+    if result == SqlRiskCategory::LowRiskWrite
         && !upper.contains("INSERT")
         && !upper.contains("UPDATE")
         && !upper.contains("DELETE")
         && !upper.contains("MERGE")
         && !upper.contains("REPLACE")
     {
-        result = SqlRiskCategory::unknown;
+        result = SqlRiskCategory::Unknown;
     }
 
     result
@@ -352,19 +352,19 @@ fn classify_statement(stmt: &str) -> SqlStatementInfo {
 
     let keyword = extract_leading_keyword(stmt);
     let category = match keyword.as_str() {
-        "SELECT" | "WITH" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" => SqlRiskCategory::read,
-        "DROP" | "TRUNCATE" | "ALTER" | "RENAME" => SqlRiskCategory::dangerous,
-        "CREATE" => SqlRiskCategory::schema_change,
-        "INSERT" => SqlRiskCategory::low_risk_write,
+        "SELECT" | "WITH" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" => SqlRiskCategory::Read,
+        "DROP" | "TRUNCATE" | "ALTER" | "RENAME" => SqlRiskCategory::Dangerous,
+        "CREATE" => SqlRiskCategory::SchemaChange,
+        "INSERT" => SqlRiskCategory::LowRiskWrite,
         "UPDATE" => {
             if is_scoped_where(stmt) {
-                SqlRiskCategory::low_risk_write
+                SqlRiskCategory::LowRiskWrite
             } else {
-                SqlRiskCategory::dangerous
+                SqlRiskCategory::Dangerous
             }
         }
-        "DELETE" | "MERGE" | "REPLACE" => SqlRiskCategory::write,
-        _ => SqlRiskCategory::unknown,
+        "DELETE" | "MERGE" | "REPLACE" => SqlRiskCategory::Write,
+        _ => SqlRiskCategory::Unknown,
     };
 
     SqlStatementInfo { category, keyword }
@@ -382,7 +382,7 @@ pub fn classify_sql_risk(sql: &str) -> SqlRiskReport {
     }
 
     let mut infos: Vec<SqlStatementInfo> = Vec::new();
-    let mut aggregate = SqlRiskCategory::read;
+    let mut aggregate = SqlRiskCategory::Read;
 
     for stmt in &statements {
         let info = classify_statement(stmt);

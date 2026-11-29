@@ -1,5 +1,4 @@
 use bson::Bson;
-use std::collections::BTreeMap;
 
 /// MongoDB field types for UI display.
 #[derive(Debug, Clone, PartialEq)]

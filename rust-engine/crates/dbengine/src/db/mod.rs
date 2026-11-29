@@ -2,15 +2,19 @@ use arrow_array::RecordBatch;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-pub mod mongo;
-pub mod mysql;
-pub mod mysql_arrow;
 mod pg_transport;
+// These files are verbatim shared sources (dbengine-postgres, -mysql and -mariadb compile the same
+// files, and `DbType` and `DatabaseConnection` are what `postgres.rs` implements); what one build
+// does not call is not dead code of this crate.
+#[allow(dead_code)]
 pub mod postgres;
+#[allow(dead_code)]
 pub mod postgres_arrow;
+#[allow(dead_code)]
 pub mod sql_builder;
 pub mod sqlite;
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DbType {
     Mongo,
@@ -35,6 +39,7 @@ pub struct QueryResult {
     pub cursor: Option<CursorState>,
 }
 
+#[allow(dead_code)]
 #[async_trait]
 pub trait DatabaseConnection: Send + Sync {
     fn db_type(&self) -> DbType;

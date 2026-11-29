@@ -213,14 +213,6 @@ impl SQLiteConn {
         .map_err(|e| e.to_string())?
     }
 
-    fn with_connection<T>(
-        &self,
-        f: impl FnOnce(&mut rusqlite::Connection) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
-        f(&mut conn)
-    }
-
     pub async fn catalog(&self) -> Result<SQLiteCatalog, String> {
         let conn = self.conn.clone();
         tokio::task::spawn_blocking(move || {
