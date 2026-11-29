@@ -2162,6 +2162,7 @@ dependencies = [
  "thiserror 2.0.20",
  "url",
  "uuid 0.8.2",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -2279,6 +2280,7 @@ version = "0.1.0"
 dependencies = [
  "dirs",
  "lazy_static",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
@@ -8463,7 +8465,7 @@ dependencies = [
 
 [[package]]
 name = "tablex-gpui"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -8519,12 +8521,13 @@ dependencies = [
  "tree-sitter-sequel",
  "url",
  "uuid 0.8.2",
+ "windows-sys 0.61.2",
  "zed-reqwest",
 ]
 
 [[package]]
 name = "tablex-mcp"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bytes",
  "engine-agent",

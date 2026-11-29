@@ -1,6 +1,6 @@
 [package]
 name = "tablex-gpui"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2021"
 publish = false
 
@@ -99,6 +99,10 @@ icu_normalizer = "2"
 # Cancelling a native backup tool stops its whole process group (a parallel pg_dump has workers).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# process_alive (updates/install.rs); already in the tree through engine-driver-host.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 # Linux windowing backends: the platform crate pulls `gpui_linux` without default
 # features, so Wayland and X11 have to be requested here.
