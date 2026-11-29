@@ -437,7 +437,7 @@ impl AppRoot {
             TabKind::Restore => TabIcon::Plain("icons/upload.svg"),
             TabKind::Accounts => TabIcon::Plain("icons/key-round.svg"),
             TabKind::ProcessList => TabIcon::Plain("icons/list-checks.svg"),
-            TabKind::Compare | TabKind::SchemaCompare => TabIcon::Plain("icons/git-compare.svg"),
+            TabKind::Compare | TabKind::SchemaCompare | TabKind::DataCompare => TabIcon::Plain("icons/git-compare.svg"),
             TabKind::FindData => TabIcon::Plain("icons/search.svg"),
             TabKind::Results => TabIcon::Plain("icons/rows-3.svg"),
             TabKind::ErrorLog => TabIcon::Plain("icons/triangle-alert.svg"),
@@ -499,7 +499,7 @@ fn tab_width(tab: &Tab, compact: bool) -> f32 {
         TabKind::Settings => 140.0,
         TabKind::Diagram => 200.0,
         TabKind::Source => 220.0,
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Results | TabKind::ErrorLog | TabKind::History => 220.0,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::DataCompare | TabKind::Results | TabKind::ErrorLog | TabKind::History => 220.0,
     };
     if compact {
         (full - 40.0f32).max(120.0)
@@ -2061,8 +2061,14 @@ impl AppRoot {
                 )
             })
             .when_some(indicator_left, |tab, left| tab.child(indicator(left)))
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                // Coming to the Driver Manager tab from another tab while updates wait (its dot):
+                // land on Updates, as the title bar button does. Already in it, keep the filter.
+                let arriving = driver_updates && this.workspace.active_tab().map(|tab| tab.id) != Some(tab_id);
                 this.activate_tab_ui(tab_id, cx);
+                if arriving {
+                    this.show_driver_updates(window, cx);
+                }
                 // Double-click: show the tab's pane alone, or restore.
                 if event.click_count() >= 2 {
                     if let Some(pane) = this.workspace.pane_of(tab_id) {
@@ -2212,15 +2218,15 @@ impl AppRoot {
             return input;
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("tab_bar.search_tabs")));
-        let input_for_events = input.clone();
+        // The handler gets the input it listens to: a clone captured here would keep it alive as long as the subscription.
         cx.subscribe(
             &input,
             move |this: &mut Self,
-                  _: gpui::Entity<InputState>,
+                  input: gpui::Entity<InputState>,
                   event: &gpui_component::input::InputEvent,
                   cx: &mut Context<Self>| match event {
                 gpui_component::input::InputEvent::Change => {
-                    this.shell.tab_bar.picker.query = input_for_events.read(cx).value().to_string();
+                    this.shell.tab_bar.picker.query = input.read(cx).value().to_string();
                     this.shell.tab_bar.picker.selected = 0;
                     cx.notify();
                 }

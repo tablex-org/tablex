@@ -15,6 +15,7 @@ use engine_driver_host::{
     DriverVerifier, InstallError as HostInstallError, InstallProgress, InstalledDriverRecord,
     InstalledDriverStore, NoProgress, ProgressSink, TrustPolicy, UninstallOutcome,
 };
+use gpui_component::notification::{Notification, NotificationType};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -37,6 +38,9 @@ pub(super) use tools::{
 };
 #[cfg(all(test, target_os = "macos"))]
 pub(super) use tools::run_keychain_authorization;
+
+/// Id of the one-per-run update notice (its button removes it).
+struct DriverUpdatesNotice;
 
 /// How long an uninstall waits for sessions that were just disconnected to
 /// let go of the driver (their disconnect runs on a blocking thread).
@@ -194,6 +198,9 @@ pub(super) struct DriverManagerUi {
     /// (the private halves of those are not in the repository).
     #[cfg(test)]
     pub(super) trust_override: Option<engine_driver_host::ManifestTrust>,
+    /// Tests: the texts of the update notices pushed so far.
+    #[cfg(test)]
+    pub(super) update_notices: Vec<String>,
     /// The user's persisted Developer mode choice (the toggle in the ⋯ menu).
     pub(super) developer_mode: bool,
     /// Manifest URL override (tests); else `crate::drivers::manifest_source`.
@@ -245,6 +252,8 @@ impl DriverManagerUi {
             policy: crate::drivers::effective_trust_policy(developer_mode),
             #[cfg(test)]
             trust_override: None,
+            #[cfg(test)]
+            update_notices: Vec::new(),
             developer_mode,
             manifest_source: None,
             catalog_source: crate::drivers::CatalogSource::Official,
@@ -384,6 +393,49 @@ impl DriverManagerUi {
         self.updates_available + self.tools.updates_available()
     }
 
+    /// What waits, as "Name version": the drivers, then the tools (add-ons included).
+    pub(super) fn pending_update_names(&self) -> Vec<String> {
+        let drivers = self
+            .model
+            .updatable()
+            .map(|row| format!("{} {}", row.name, row.latest_version.as_deref().unwrap_or("")));
+        let tools = self.tools.updatable().filter_map(|item| match &item.state {
+            engine_driver_host::ToolCatalogState::UpdateAvailable { latest, .. } => {
+                Some(format!("{} {latest}", item.display_name))
+            }
+            _ => None,
+        });
+        drivers.chain(tools).collect()
+    }
+
+    /// The banner's line over the lists: everything that waits, drivers then tools, uncut.
+    pub(super) fn updates_banner(&self) -> Option<String> {
+        let count = self.pending_updates();
+        let names = self.pending_update_names().join(", ");
+        match count {
+            0 => None,
+            1 => Some(t!("driver_manager.updates_available_one", names = names).into_owned()),
+            _ => Some(t!("driver_manager.updates_available_other", count = count, names = names).into_owned()),
+        }
+    }
+
+    /// The one-per-run notice: the name of the one update, or the count and the first names.
+    pub(super) fn updates_notice(&self) -> Option<String> {
+        const NAMES_SHOWN: usize = 3;
+        let names = self.pending_update_names();
+        match names.len() {
+            0 => None,
+            1 => Some(t!("driver_manager.updates_notice_one", name = names[0]).into_owned()),
+            count => {
+                let mut list = names.iter().take(NAMES_SHOWN).cloned().collect::<Vec<_>>().join(", ");
+                if count > NAMES_SHOWN {
+                    list = t!("driver_manager.updates_names_more", names = list, count = count - NAMES_SHOWN).into_owned();
+                }
+                Some(t!("driver_manager.updates_available_other", count = count, names = list).into_owned())
+            }
+        }
+    }
+
     pub(super) fn catalog_is_current(&self) -> bool {
         self.catalog_policy == Some(self.policy)
     }
@@ -395,6 +447,7 @@ impl DriverManagerUi {
     pub(super) fn distrust_catalog(&mut self) {
         use engine_driver_host::{DriverCatalogState, ToolCatalogState};
         self.catalog_policy = None;
+        self.tools.update_queue.clear();
         // Jobs made from the old lists neither start nor are adopted; a running one is told to stop.
         self.trust_epoch += 1;
         self.queue.retire_all();
@@ -760,6 +813,26 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// Driver Manager on the Updates filter, with the search cleared, when anything waits (the
+    /// title bar's button, the update notice); else as `open_driver_manager`. Drivers and tools
+    /// with an update are both listed there.
+    pub(super) fn open_driver_manager_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_driver_manager(cx);
+        self.show_driver_updates(window, cx);
+    }
+
+    /// The Updates filter with the search cleared, when anything waits.
+    pub(super) fn show_driver_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.driver_ui.pending_updates() == 0 {
+            return;
+        }
+        self.driver_ui.model.set_filter(DriverFilter::Updates);
+        self.driver_ui.model.set_query("");
+        if let Some(search) = self.driver_ui.search.clone() {
+            search.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
     fn apply_snapshot(&mut self, snapshot: Snapshot) {
         let ui = &mut self.driver_ui;
         ui.model.rebuild(
@@ -966,19 +1039,36 @@ impl AppRoot {
         }));
     }
 
-    /// One info toast per run when the catalog has updates (drivers or tools).
-    fn announce_driver_updates(&mut self, cx: &mut Context<Self>) {
-        let count = self.driver_ui.pending_updates();
-        if count == 0 || self.driver_ui.updates_announced {
+    /// One info toast per run when the catalog has updates (drivers or tools): it names them and
+    /// its button opens Driver Manager on the Updates filter, where they all are.
+    pub(super) fn announce_driver_updates(&mut self, cx: &mut Context<Self>) {
+        if self.driver_ui.updates_announced {
             return;
         }
-        self.driver_ui.updates_announced = true;
-        let message = if count == 1 {
-            t!("driver_manager.updates_notice_one").into_owned()
-        } else {
-            t!("driver_manager.updates_notice_other", count = count).into_owned()
+        let Some(message) = self.driver_ui.updates_notice() else {
+            return;
         };
-        self.with_driver_window(cx, move |window, cx| window.push_notification(message, cx));
+        self.driver_ui.updates_announced = true;
+        #[cfg(test)]
+        self.driver_ui.update_notices.push(message.clone());
+        let root = cx.entity().downgrade();
+        self.with_driver_window(cx, move |window, cx| {
+            let notice = Notification::new()
+                .id::<DriverUpdatesNotice>()
+                .with_type(NotificationType::Info)
+                .message(message)
+                .action(move |_, _, _| {
+                    let root = root.clone();
+                    Button::new("driver-updates-open")
+                        .debug_selector(|| "driver-updates-open".into())
+                        .label(t!("driver_manager.updates_show"))
+                        .on_click(move |_, window, cx| {
+                            window.remove_notification::<DriverUpdatesNotice>(cx);
+                            let _ = root.update(cx, |this, cx| this.open_driver_manager_for_updates(window, cx));
+                        })
+                });
+            window.push_notification(notice, cx);
+        });
     }
 
     // --- installs ------------------------------------------------------------------
@@ -1022,7 +1112,10 @@ impl AppRoot {
         }
     }
 
-    pub(super) fn update_all_drivers(&mut self, cx: &mut Context<Self>) {
+    /// "Update all": the drivers with an update, queued as one batch, then the tools with an
+    /// update one after another ([`Self::pump_tool_updates`]). A tool whose driver is too old goes
+    /// last, once the drivers are done.
+    pub(super) fn update_all(&mut self, cx: &mut Context<Self>) {
         if self.scenario_ui.service.is_some() || !self.driver_ui.catalog_is_current() {
             return;
         }
@@ -1035,7 +1128,14 @@ impl AppRoot {
         let origin = self.driver_ui.current_origin();
         self.driver_ui.queue.set_origin(origin);
         self.driver_ui.queue.enqueue_batch(entries);
+        self.driver_ui.tools.update_queue = self
+            .driver_ui
+            .tools
+            .updatable()
+            .map(|item| item.id.clone())
+            .collect();
         self.pump_install_queue(cx);
+        self.pump_tool_updates(cx);
         cx.notify();
     }
 
@@ -1043,12 +1143,14 @@ impl AppRoot {
         if self.driver_ui.queue.cancel(id) != CancelEffect::Nothing {
             // A queued job that leaves the queue never ends through `on_install_finished`.
             self.drop_addon_wait_for_missing_driver(cx);
+            self.pump_tool_updates(cx);
             cx.notify();
         }
     }
 
     pub(super) fn cancel_all_driver_installs(&mut self, cx: &mut Context<Self>) {
         self.driver_ui.queue.cancel_all();
+        self.driver_ui.tools.update_queue.clear();
         self.drop_addon_wait_for_missing_driver(cx);
         cx.notify();
     }
@@ -1171,6 +1273,7 @@ impl AppRoot {
         self.on_driver_install_for_addon(id, &outcome, cx);
         self.on_prompt_install_finished(id, outcome, cx);
         self.pump_install_queue(cx);
+        self.pump_tool_updates(cx);
         cx.notify();
     }
 
@@ -1302,6 +1405,8 @@ impl AppRoot {
                         this.driver_ui.catalog_error = Some(error);
                     }
                 }
+                // Tool updates of "Update all" waited for the operation.
+                this.pump_tool_updates(cx);
                 cx.notify();
             });
         }));
@@ -1701,7 +1806,7 @@ impl AppRoot {
     }
 
     /// Empties the download area (leftovers of interrupted installs).
-    pub(super) fn clear_driver_download_cache(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn clear_driver_download_cache(&mut self, cx: &mut Context<Self>) {
         if self.driver_ui.queue.active_count() > 0 {
             return;
         }
@@ -2122,7 +2227,31 @@ impl AppRoot {
             }
         }
         self.seed_driver_tools_fixture(false);
+        // Capture-only `TABLEX_SEED_TOOL_UPDATE=1`: the MCP server installed one version behind, SQL
+        // Formatter offered. `TABLEX_SEED_DM_FILTER=<updates|tools>`: the tab the manager opens on.
+        if std::env::var("TABLEX_SEED_TOOL_UPDATE").as_deref() == Ok("1") {
+            self.seed_driver_tools_fixture(true);
+            self.seed_sql_formatter_fixture(FormatterSeed::Available);
+            if let Some(item) = self.driver_ui.tools.items.iter_mut().find(|item| item.id == engine_driver_host::MCP_TOOL_ID) {
+                item.state = engine_driver_host::ToolCatalogState::UpdateAvailable {
+                    installed: "0.1.0".into(),
+                    latest: item.version.clone(),
+                };
+                if let Some(record) = item.installed.as_mut() {
+                    record.version = "0.1.0".into();
+                }
+            }
+        }
         self.seed_shell_addon_fixture(ShellAddonSeed::from_environment());
+        match std::env::var("TABLEX_SEED_DM_FILTER").as_deref() {
+            Ok("updates") => self.driver_ui.model.set_filter(DriverFilter::Updates),
+            Ok("tools") => self.driver_ui.model.set_filter(DriverFilter::Tools),
+            _ => {}
+        }
+        // Capture-only `TABLEX_SEED_DM_QUERY=<text>`: the search narrows the list (tools included).
+        if let Ok(query) = std::env::var("TABLEX_SEED_DM_QUERY") {
+            self.driver_ui.model.set_query(&query);
+        }
         self.workspace.open_driver_manager_tab();
     }
 }

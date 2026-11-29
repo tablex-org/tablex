@@ -45,12 +45,6 @@ driver_manager:
   filter_tools:
     en: "Tools"
     vi: "Công cụ"
-  tools_chip_one_update:
-    en: "%{label} %{total} · 1 update"
-    vi: "%{label} %{total} · 1 bản cập nhật"
-  tools_chip_updates:
-    en: "%{label} %{total} · %{updates} updates"
-    vi: "%{label} %{total} · %{updates} bản cập nhật"
   search_placeholder:
     en: "Search drivers, schemes, capabilities…"
     vi: "Tìm driver, scheme, tính năng…"
@@ -382,11 +376,17 @@ driver_manager:
     en: "Driver '%{id}' is still in use (%{sessions} sessions, %{others} open results or operations); close them and try again"
     vi: "Driver '%{id}' vẫn đang được dùng (%{sessions} phiên, %{others} kết quả hoặc thao tác đang mở); hãy đóng chúng rồi thử lại"
   updates_notice_one:
-    en: "1 update is available in Driver Manager"
-    vi: "Có 1 bản cập nhật trong Quản lý driver"
-  updates_notice_other:
-    en: "%{count} updates are available in Driver Manager"
-    vi: "Có %{count} bản cập nhật trong Quản lý driver"
+    en: "%{name} is available"
+    vi: "Có bản cập nhật %{name}"
+  updates_names_more:
+    en: "%{names} and %{count} more"
+    vi: "%{names} và %{count} mục khác"
+  updates_show:
+    en: "View updates"
+    vi: "Xem cập nhật"
+  updates_none:
+    en: "Everything is up to date"
+    vi: "Mọi thứ đã được cập nhật"
   removal_sessions_removed:
     en: "These connections use the %{name} driver and will be disconnected before it is removed:"
     vi: "Các kết nối này dùng driver %{name} và sẽ bị ngắt trước khi driver được gỡ:"

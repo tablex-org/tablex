@@ -582,6 +582,13 @@ impl DriverRow {
         self.status == RowStatus::UpdateAvailable
     }
 
+    /// An update "Update all" can install: one that is not disabled and has a manifest entry. The
+    /// Updates tab, the banner, the dots and the notice all count exactly these; a disabled driver
+    /// with an update stays in the other tabs with its Disabled badge.
+    pub(in crate::app) fn is_updatable(&self) -> bool {
+        self.has_update() && !self.disabled && self.entry.is_some()
+    }
+
     pub(in crate::app) fn is_installed(&self) -> bool {
         self.installed_version.is_some()
     }
@@ -647,7 +654,7 @@ impl DriverFilter {
         match self {
             Self::All => true,
             Self::Installed => row.is_installed(),
-            Self::Updates => row.has_update(),
+            Self::Updates => row.is_updatable(),
             Self::Category(category) => row.category == Some(category),
             Self::Tools => false,
         }
@@ -734,12 +741,9 @@ impl CatalogModel {
         self.rows.iter().filter(|row| filter.admits(row)).count()
     }
 
-    /// Rows "Update all" would update: an update with a manifest entry that is
-    /// not disabled.
+    /// Rows "Update all" would update ([`DriverRow::is_updatable`]).
     pub(in crate::app) fn updatable(&self) -> impl Iterator<Item = &DriverRow> {
-        self.rows
-            .iter()
-            .filter(|row| row.has_update() && !row.disabled && row.entry.is_some())
+        self.rows.iter().filter(|row| row.is_updatable())
     }
 }
 

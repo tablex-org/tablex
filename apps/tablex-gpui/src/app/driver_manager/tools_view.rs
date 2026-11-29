@@ -1,4 +1,4 @@
-//! The Tools tab of the Driver Manager (a filter chip beside the driver ones): one row per free-standing tool of the catalog (the
+//! The Tools tab of the Driver Manager (a filter tab beside the driver ones): one row per free-standing tool of the catalog (the
 //! MCP server, the SQL formatter; an add-on of a driver has its own row under that driver): name,
 //! what it is, installed / available version, Install / Update / Uninstall with the same progress,
 //! cancel and error presentation as a driver row, the licence and source when the catalog names them,
@@ -11,20 +11,28 @@ use super::tools::{
     ToolAction, ToolJob, keychain_note,
 };
 use super::view::{
-    addon_action_width, badge_element, ACTION_GAP, ACTION_WIDTH,
+    addon_action_width, badge_element, tool_logo, ACTION_GAP, ACTION_WIDTH,
     LIST_MIN_WIDTH_FOR_STATE_COLUMN, MORE_WIDTH, ROW_HEIGHT, ROW_PAD,
 };
-use engine_driver_host::MONGO_SHELL_TOOL_ID;
 use super::*;
 use engine_driver_host::{ToolCatalogItem, ToolCatalogState, ToolKind};
 use gpui_component::progress::Progress;
 use gpui_component::scroll::ScrollableElement;
 
 /// Whether the search text (trimmed, lower-cased) is in the tool's name or description.
-fn tool_matches(item: &ToolCatalogItem, query: &str) -> bool {
+pub(super) fn tool_matches(item: &ToolCatalogItem, query: &str) -> bool {
     query.is_empty()
         || item.display_name.to_lowercase().contains(query)
         || tool_description(item).to_lowercase().contains(query)
+}
+
+/// The selector of a part of a tool's row in the driver list.
+fn list_selector(part: &str, id: &str, addon: bool) -> String {
+    if addon {
+        format!("addon-{part}")
+    } else {
+        format!("tool-list-{part}:{id}")
+    }
 }
 
 impl AppRoot {
@@ -399,19 +407,26 @@ impl AppRoot {
 }
 
 impl AppRoot {
-    /// The MongoDB Shell add-on, as one fixed-height row of the driver list right under the
-    /// MongoDB driver: version, size, state, progress, Install / Update / Retry / cancel, and
-    /// Remove in its menu. While its driver is missing or too old the row says what it needs and
-    /// the button installs (or updates) the driver first.
-    pub(super) fn render_addon_row(
+    /// A tool as one fixed-height row of the driver list: the MongoDB Shell add-on right under the
+    /// MongoDB driver, a free-standing tool in the list's Tools section. Version, size, state,
+    /// progress, Install / Update / Retry / cancel, and Remove in its menu. While the driver of an
+    /// add-on is missing or too old the row says what it needs and the button installs (or
+    /// updates) the driver first. Selectors: `addon-<part>` for the add-on, `tool-list-<part>:<id>`.
+    pub(super) fn render_tool_row(
         &self,
         position: usize,
+        item: &ToolCatalogItem,
         root: &gpui::WeakEntity<Self>,
-    ) -> Option<AnyElement> {
-        let item = self.driver_ui.tools.shell_item()?;
+    ) -> AnyElement {
         let tools = &self.driver_ui.tools;
         let job = tools.job_of(&item.id);
-        let need = self.addon_need(item);
+        let addon = item.kind.is_addon();
+        let need = if addon { self.addon_need(item) } else { None };
+        let tool_id: gpui::SharedString = item.id.clone().into();
+        let sel = |part: &'static str| {
+            let id = tool_id.clone();
+            move || list_selector(part, &id, addon)
+        };
         let installed = item.installed.is_some();
         let state_column = self.driver_ui.list_width >= LIST_MIN_WIDTH_FOR_STATE_COLUMN;
         let size = item
@@ -431,7 +446,7 @@ impl AppRoot {
         let failure = tools.row_failure(&item.id);
         let sub = match (failure, &need) {
             (Some(failure), _) => div()
-                .debug_selector(|| "addon-error".into())
+                .debug_selector(sel("error"))
                 .truncate()
                 .text_size(px(11.0))
                 .text_color(theme::danger())
@@ -440,7 +455,11 @@ impl AppRoot {
                 .truncate()
                 .text_size(px(11.0))
                 .text_color(theme::text_muted())
-                .child(t!("driver_manager.addon_of_driver")),
+                .child(if addon {
+                    t!("driver_manager.addon_of_driver").into_owned()
+                } else {
+                    tool_description(item).into_owned()
+                }),
         };
 
         let middle = match job.map(|job| &job.state) {
@@ -456,7 +475,7 @@ impl AppRoot {
                     state.step_label()
                 };
                 div()
-                    .debug_selector(|| "addon-progress".into())
+                    .debug_selector(sel("progress"))
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -493,7 +512,7 @@ impl AppRoot {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .debug_selector(|| "addon-version".into())
+                            .debug_selector(sel("version"))
                             .w(px(112.0))
                             .flex_shrink_0()
                             .whitespace_nowrap()
@@ -507,7 +526,7 @@ impl AppRoot {
                     )
                     .child(
                         div()
-                            .debug_selector(|| "addon-size".into())
+                            .debug_selector(sel("size"))
                             .w(px(52.0))
                             .flex_shrink_0()
                             .text_size(px(12.0))
@@ -522,7 +541,7 @@ impl AppRoot {
                                 .flex()
                                 .overflow_hidden()
                                 .children(badge.as_ref().map(|badge| {
-                                    badge_element(badge).debug_selector(|| "addon-badge".into())
+                                    badge_element(badge).debug_selector(sel("badge"))
                                 })),
                         )
                     })
@@ -531,7 +550,7 @@ impl AppRoot {
                         let full = need.reason();
                         div()
                             .id("addon-reason")
-                            .debug_selector(|| "addon-reason".into())
+                            .debug_selector(sel("reason"))
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -569,7 +588,7 @@ impl AppRoot {
                     ToolAction::Uninstall => button.label(t!("driver_manager.action_remove")),
                 };
                 div()
-                    .debug_selector(|| "addon-action".into())
+                    .debug_selector(sel("action"))
                     .w(px(action_width))
                     .flex_shrink_0()
                     .flex()
@@ -581,29 +600,25 @@ impl AppRoot {
         };
         let can_remove = installed && actions.contains(&ToolAction::Uninstall);
         let more = if installed {
-            let root = root.clone();
+            let (root, id) = (root.clone(), item.id.clone());
             div()
                 .w(px(MORE_WIDTH))
                 .flex_shrink_0()
                 .child(
                     Button::new(("addon-more", position))
-                        .debug_selector(|| "addon-more".into())
+                        .debug_selector(sel("more"))
                         .label("\u{22EF}")
                         .compact()
                         .ghost()
                         .w(px(MORE_WIDTH))
                         .dropdown_menu(move |menu, _, _| {
-                            let root = root.clone();
+                            let (root, id) = (root.clone(), id.clone());
                             menu.item(
                                 PopupMenuItem::new(t!("driver_manager.action_remove"))
                                     .disabled(!can_remove)
                                     .on_click(move |_, _, app| {
                                         let _ = root.update(app, |this, cx| {
-                                            this.run_tool_action_of(
-                                                MONGO_SHELL_TOOL_ID,
-                                                ToolAction::Uninstall,
-                                                cx,
-                                            )
+                                            this.run_tool_action_of(&id, ToolAction::Uninstall, cx)
                                         });
                                     }),
                             )
@@ -613,54 +628,54 @@ impl AppRoot {
         } else {
             div().w(px(MORE_WIDTH)).flex_shrink_0().into_any_element()
         };
-        Some(
-            div()
-                .debug_selector(|| "addon-row".into())
-                .w_full()
-                .h(px(ROW_HEIGHT))
-                .px(px(ROW_PAD))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .border_b_1()
-                .border_color(theme::border())
-                .bg(theme::surface())
-                // Under the MongoDB row, indented past its logo.
-                .child(
-                    div()
-                        .w(px(28.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_end()
-                        .text_color(theme::text_faint())
-                        .child("\u{21B3}"),
-                )
-                .child(
-                    div()
-                        .w(px(140.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(13.0))
-                                .text_color(theme::text())
-                                .child(item.display_name.clone()),
-                        )
-                        .child(sub),
-                )
-                .child(middle)
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(ACTION_GAP))
-                        .child(action)
-                        .child(more),
-                )
-                .into_any_element(),
-        )
+        div()
+            .debug_selector(sel("row"))
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .px(px(ROW_PAD))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .border_b_1()
+            .border_color(theme::border())
+            // The add-on is under the MongoDB row, indented past its logo; a tool has its own icon.
+            .child(if addon {
+                div()
+                    .w(px(28.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .text_color(theme::text_faint())
+                    .child("\u{21B3}")
+                    .into_any_element()
+            } else {
+                tool_logo(item.kind)
+            })
+            .child(
+                div()
+                    .w(px(140.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.0))
+                            .text_color(theme::text())
+                            .child(item.display_name.clone()),
+                    )
+                    .child(sub),
+            )
+            .child(middle)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(ACTION_GAP))
+                    .child(action)
+                    .child(more),
+            )
+            .into_any_element()
     }
 }

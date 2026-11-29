@@ -374,7 +374,7 @@ impl Render for AppRoot {
                                 }
                                 .into_owned(),
                             ))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_driver_manager(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.open_driver_manager_for_updates(window, cx))),
                     )
                     .when(self.driver_ui.pending_updates() > 0, |this| {
                         this.child(super::updates::center::title_bar_dot("global-driver-manager-dot"))
@@ -898,6 +898,10 @@ pub(crate) fn open_with_scenario(scenario: Option<UiScenario>, cx: &mut gpui::Ap
             let root = cx.new(|cx| gpui_component::Root::new(view.clone(), window, cx));
             AppRoot::follow_system_appearance(&view, window, cx);
             seed_scenario_window(&view, scenario.as_ref(), window);
+            #[cfg(feature = "soak")]
+            if scenario.is_none() {
+                super::soak::start(&view, window, cx);
+            }
             root
         },
     );

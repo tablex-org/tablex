@@ -30,11 +30,51 @@ const ROW_FIXED_WIDTH: f32 = 640.0;
 /// Less room than this and the chips column stays empty.
 const MIN_CHIP_BUDGET: f32 = 70.0;
 
-/// A row of the list: a driver (index among the visible rows) or the MongoDB Shell add-on.
+/// A row of the list: a driver (index among the visible rows), the MongoDB Shell add-on, the
+/// header of the Tools section, or a tool (index in the tools list).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ListEntry {
     Driver(usize),
     Addon,
+    ToolsHeader,
+    Tool(usize),
+}
+
+/// What the list shows, in order: the visible drivers (the MongoDB Shell add-on right under the
+/// MongoDB row), then the Tools section (header and tools). Built once per render and per event.
+struct ListLayout {
+    /// Visible drivers.
+    drivers: usize,
+    /// Position of the add-on row, when it is listed.
+    addon_slot: Option<usize>,
+    /// Indexes in `ToolsUi::items` of the tools the Tools section lists.
+    tools: Vec<usize>,
+}
+
+impl ListLayout {
+    fn drivers_end(&self) -> usize {
+        self.drivers + usize::from(self.addon_slot.is_some())
+    }
+
+    fn len(&self) -> usize {
+        self.drivers_end() + if self.tools.is_empty() { 0 } else { 1 + self.tools.len() }
+    }
+
+    fn entry(&self, position: usize) -> Option<ListEntry> {
+        let end = self.drivers_end();
+        if position >= end {
+            return match position - end {
+                _ if self.tools.is_empty() => None,
+                0 => Some(ListEntry::ToolsHeader),
+                n => self.tools.get(n - 1).map(|index| ListEntry::Tool(*index)),
+            };
+        }
+        match self.addon_slot {
+            Some(slot) if position == slot => Some(ListEntry::Addon),
+            Some(slot) if position > slot => Some(ListEntry::Driver(position - 1)),
+            _ => Some(ListEntry::Driver(position)),
+        }
+    }
 }
 
 /// Width of the add-on row's primary button: the driver-first labels are long.
@@ -106,6 +146,25 @@ fn driver_icon(id: &str) -> Option<&'static str> {
         .and_then(crate::app::navigator_ui::connection_brand_asset)
 }
 
+/// The art of a tool's row, in the slot and size of a driver's: the icon of what the tool is.
+pub(super) fn tool_logo(kind: engine_driver_host::ToolKind) -> AnyElement {
+    use engine_driver_host::ToolKind;
+    let path = match kind {
+        ToolKind::McpServer => "icons/plug.svg",
+        ToolKind::SqlFormatter => "icons/wand-sparkles.svg",
+        ToolKind::MongoShell => "icons/square-terminal.svg",
+    };
+    div()
+        .debug_selector(|| "tool-list-logo".into())
+        .w(px(28.0))
+        .h(px(28.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(Icon::empty().path(path).size(px(22.0)).text_color(theme::text_muted()))
+        .into_any_element()
+}
+
 fn driver_logo(row: &DriverRow) -> AnyElement {
     if let Some(asset) = driver_icon(&row.id) {
         return gpui::img(asset).w(px(28.0)).h(px(28.0)).into_any_element();
@@ -148,6 +207,24 @@ pub(super) fn chip(text: impl Into<gpui::SharedString>) -> Div {
         .child(text.into())
 }
 
+/// The header row of the list's Tools section (a list row high, like the rows it heads).
+fn tools_header() -> AnyElement {
+    div()
+        .debug_selector(|| "driver-tools-header".into())
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .px(px(ROW_PAD))
+        .flex()
+        .items_end()
+        .pb(px(6.0))
+        .border_b_1()
+        .border_color(theme::border())
+        .text_size(px(12.0))
+        .text_color(theme::text_muted())
+        .child(DriverFilter::Tools.label())
+        .into_any_element()
+}
+
 pub(super) fn badge_element(badge: &Badge) -> Div {
     let (text, color) = match badge {
         Badge::Queued => (t!("driver_manager.badge_queued").into_owned(), theme::text_muted()),
@@ -165,19 +242,6 @@ pub(super) fn badge_element(badge: &Badge) -> Div {
         .text_size(px(11.0))
         .text_color(color)
         .child(text)
-}
-
-/// `Tools 2`, with `· 1 update` when a tool has one (the Updates chip's count is the drivers').
-fn tools_chip_label<'a>(tools: impl Iterator<Item = &'a engine_driver_host::ToolCatalogItem>) -> String {
-    let (total, updates) = tools.fold((0, 0), |(total, updates), item| {
-        (total + 1, updates + usize::from(matches!(item.state, engine_driver_host::ToolCatalogState::UpdateAvailable { .. })))
-    });
-    let label = DriverFilter::Tools.label();
-    match updates {
-        0 => format!("{label} {total}"),
-        1 => t!("driver_manager.tools_chip_one_update", label = label, total = total).into_owned(),
-        _ => t!("driver_manager.tools_chip_updates", label = label, total = total, updates = updates).into_owned(),
-    }
 }
 
 impl AppRoot {
@@ -206,9 +270,21 @@ impl AppRoot {
         self.driver_ui.search = Some(input);
     }
 
+    /// The number a filter tab shows: the drivers it admits plus the tools its list holds (the free-standing
+    /// ones under All and Tools, the ones with an update under Updates).
+    pub(in crate::app) fn driver_filter_count(&self, filter: DriverFilter) -> usize {
+        let ui = &self.driver_ui;
+        match filter {
+            DriverFilter::All => ui.model.count(filter) + ui.tools.standalone().count(),
+            DriverFilter::Updates => ui.model.count(filter) + ui.tools.updates_available(),
+            DriverFilter::Tools => ui.tools.standalone().count(),
+            _ => ui.model.count(filter),
+        }
+    }
+
     /// Row and part under a window-space point, from the painted list bounds
     /// plus its scroll offset (the scheme of `grid_cell_at`).
-    fn driver_row_at(&self, point: gpui::Point<gpui::Pixels>) -> Option<(usize, RowHit)> {
+    fn driver_row_at(&self, layout: &ListLayout, point: gpui::Point<gpui::Pixels>) -> Option<(usize, RowHit)> {
         let (bounds, offset) = {
             let state = self.driver_ui.list_scroll.0.borrow();
             (state.base_handle.bounds(), state.base_handle.offset())
@@ -218,16 +294,19 @@ impl AppRoot {
         }
         let y = f32::from(point.y - bounds.origin.y - offset.y);
         let position = (y / ROW_HEIGHT) as usize;
-        let slot = self.addon_slot();
-        if y < 0.0 || position >= self.driver_list_len(slot) {
+        if y < 0.0 || position >= layout.len() {
             return None;
         }
         let x = f32::from(point.x - bounds.origin.x);
         // The add-on's button may be wider than a driver's (it can say "Install MongoDB driver first").
-        let action_width = match self.driver_list_entry(slot, position) {
-            Some(ListEntry::Addon) => self.addon_primary().map_or(ACTION_WIDTH, addon_action_width),
-            _ => ACTION_WIDTH,
+        let tool = match layout.entry(position) {
+            Some(ListEntry::Addon) => Some(self.driver_ui.tools.shell_item()?),
+            Some(ListEntry::Tool(index)) => self.driver_ui.tools.items.get(index),
+            _ => None,
         };
+        let action_width = tool
+            .and_then(|item| self.tool_primary(item))
+            .map_or(ACTION_WIDTH, addon_action_width);
         Some((
             position,
             row_hit(
@@ -253,24 +332,35 @@ impl AppRoot {
             .map(|position| position + 1)
     }
 
-    fn driver_list_len(&self, slot: Option<usize>) -> usize {
-        self.driver_ui.model.visible_len() + usize::from(slot.is_some())
-    }
-
-    /// What the list shows at `position`: a driver (its index in the model's visible rows) or the
-    /// add-on. `slot` is [`Self::addon_slot`], found once by the caller (per render, per event).
-    fn driver_list_entry(&self, slot: Option<usize>, position: usize) -> Option<ListEntry> {
-        match slot {
-            Some(slot) if position == slot => Some(ListEntry::Addon),
-            Some(slot) if position > slot => Some(ListEntry::Driver(position - 1)),
-            _ => (position < self.driver_ui.model.visible_len()).then_some(ListEntry::Driver(position)),
+    /// The rows of the list for the filter in force: the Tools section holds the free-standing
+    /// tools under All, the tools with an update (add-ons too, so no add-on update is hidden)
+    /// under Updates, and the add-on sits under the MongoDB row except under Updates.
+    fn list_layout(&self) -> ListLayout {
+        let ui = &self.driver_ui;
+        let filter = ui.model.filter();
+        let query = ui.model.query();
+        let listed = |item: &engine_driver_host::ToolCatalogItem| match filter {
+            DriverFilter::All => !item.kind.is_addon(),
+            DriverFilter::Updates => ToolsUi::is_updatable(item),
+            _ => false,
+        };
+        ListLayout {
+            drivers: ui.model.visible_len(),
+            addon_slot: if filter == DriverFilter::Updates { None } else { self.addon_slot() },
+            tools: ui
+                .tools
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| listed(item) && super::tools_view::tool_matches(item, query))
+                .map(|(index, _)| index)
+                .collect(),
         }
     }
 
-    /// The button the add-on row shows, if any (Remove is in its menu).
-    fn addon_primary(&self) -> Option<ToolAction> {
-        let item = self.driver_ui.tools.shell_item()?;
-        let need = self.addon_need(item);
+    /// The button a tool's row of the list shows, if any (Remove is in its menu).
+    fn tool_primary(&self, item: &engine_driver_host::ToolCatalogItem) -> Option<ToolAction> {
+        let need = if item.kind.is_addon() { self.addon_need(item) } else { None };
         addon_actions(item, self.driver_ui.tools.job_of(item.id.as_str()), need.as_ref())
             .into_iter()
             .find(|action| *action != ToolAction::Uninstall)
@@ -399,11 +489,7 @@ impl AppRoot {
         let source_banner = self.render_catalog_source_banner();
         let chips = div().flex().flex_wrap().gap(px(6.0)).children(DriverFilter::CHIPS.map(|filter| {
             let active = ui.model.filter() == filter;
-            let label = if filter == DriverFilter::Tools {
-                tools_chip_label(ui.tools.standalone())
-            } else {
-                format!("{} {}", filter.label(), ui.model.count(filter))
-            };
+            let label = format!("{} {}", filter.label(), self.driver_filter_count(filter));
             Button::new(filter.selector())
                 .debug_selector(move || filter.selector().into())
                 .label(label)
@@ -425,7 +511,7 @@ impl AppRoot {
         });
         let body: AnyElement = if tools_tab {
             self.render_driver_tools(cx)
-        } else if ui.model.visible_len() == 0 {
+        } else if self.list_layout().len() == 0 {
             div()
                 .debug_selector(|| "driver-empty".into())
                 .text_color(theme::text_muted())
@@ -433,6 +519,8 @@ impl AppRoot {
                     t!("driver_manager.loading")
                 } else if ui.model.rows().is_empty() {
                     t!("driver_manager.none_available")
+                } else if ui.model.filter() == DriverFilter::Updates && ui.model.query().is_empty() {
+                    t!("driver_manager.updates_none")
                 } else {
                     t!("driver_manager.none_match")
                 })
@@ -549,29 +637,16 @@ impl AppRoot {
                     .compact()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_all_driver_installs(cx))),
             )
-        } else if ui.updates_available > 0 {
-            let names: Vec<String> = ui
-                .model
-                .updatable()
-                .map(|row| format!("{} {}", row.name, row.latest_version.as_deref().unwrap_or("")))
-                .collect();
+        } else if ui.pending_updates() > 0 {
+            // Drivers and tools, as the Updates tab and the notice count them.
             (
-                if ui.updates_available == 1 {
-                    t!("driver_manager.updates_available_one", names = names.join(", ")).into_owned()
-                } else {
-                    t!(
-                        "driver_manager.updates_available_other",
-                        count = ui.updates_available,
-                        names = names.join(", ")
-                    )
-                    .into_owned()
-                },
+                ui.updates_banner().unwrap_or_default(),
                 Button::new("driver-update-all")
                     .debug_selector(|| "driver-update-all".into())
                     .label(t!("driver_manager.update_all"))
                     .compact()
                     .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.update_all_drivers(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.update_all(cx))),
             )
         } else {
             return None;
@@ -593,19 +668,27 @@ impl AppRoot {
     }
 
     fn render_driver_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let slot = self.addon_slot();
         let rows = uniform_list(
             "driver-rows",
-            self.driver_list_len(slot),
+            self.list_layout().len(),
             cx.processor(move |this, range: Range<usize>, _window, cx| {
                 let root = cx.entity().downgrade();
+                let layout = this.list_layout();
                 range
-                    .filter_map(|position| match this.driver_list_entry(slot, position)? {
+                    .filter_map(|position| match layout.entry(position)? {
                         ListEntry::Driver(index) => {
                             let row = this.driver_ui.model.visible_row(index)?;
                             Some(this.render_driver_row(index, row, &root))
                         }
-                        ListEntry::Addon => this.render_addon_row(position, &root),
+                        ListEntry::Addon => {
+                            let item = this.driver_ui.tools.shell_item()?;
+                            Some(this.render_tool_row(position, item, &root))
+                        }
+                        ListEntry::ToolsHeader => Some(tools_header()),
+                        ListEntry::Tool(index) => {
+                            let item = this.driver_ui.tools.items.get(index)?;
+                            Some(this.render_tool_row(position, item, &root))
+                        }
                     })
                     .collect::<Vec<_>>()
             }),
@@ -627,25 +710,27 @@ impl AppRoot {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    let Some((position, hit)) = this.driver_row_at(event.position) else {
+                    let layout = this.list_layout();
+                    let Some((position, hit)) = this.driver_row_at(&layout, event.position) else {
                         return;
                     };
-                    let index = match this.driver_list_entry(this.addon_slot(), position) {
+                    let index = match layout.entry(position) {
                         Some(ListEntry::Driver(index)) => index,
-                        Some(ListEntry::Addon) => {
-                            if hit == RowHit::Primary {
-                                if let Some(action) = this.addon_primary() {
-                                    this.run_tool_action_of(
-                                        engine_driver_host::MONGO_SHELL_TOOL_ID,
-                                        action,
-                                        cx,
-                                    );
+                        Some(entry @ (ListEntry::Addon | ListEntry::Tool(_))) => {
+                            let item = match entry {
+                                ListEntry::Tool(index) => this.driver_ui.tools.items.get(index),
+                                _ => this.driver_ui.tools.shell_item(),
+                            };
+                            if let Some(item) = item.filter(|_| hit == RowHit::Primary) {
+                                if let Some(action) = this.tool_primary(item) {
+                                    let id = item.id.clone();
+                                    this.run_tool_action_of(&id, action, cx);
                                 }
                             }
                             cx.notify();
                             return;
                         }
-                        None => return,
+                        Some(ListEntry::ToolsHeader) | None => return,
                     };
                     let Some(id) = this
                         .driver_ui
@@ -1195,28 +1280,28 @@ mod tests {
     }
 
     #[test]
-    fn the_tools_chip_counts_the_tools_and_names_their_updates() {
-        use engine_driver_host::{ToolCatalogItem, ToolCatalogState, ToolKind};
-        let tool = |state| ToolCatalogItem {
-            id: "t".into(),
-            kind: ToolKind::SqlFormatter,
-            display_name: "T".into(),
-            version: String::new(),
-            description: None,
-            state,
-            entry: None,
-            installed: None,
-            path: PathBuf::new(),
-            problem: None,
-        };
-        let update = || ToolCatalogState::UpdateAvailable { installed: "1".into(), latest: "2".into() };
-        assert_eq!(tools_chip_label([].iter()), "Tools 0");
-        let plain = [tool(ToolCatalogState::Available), tool(ToolCatalogState::Installed { version: "1".into() })];
-        assert_eq!(tools_chip_label(plain.iter()), "Tools 2");
-        let one = [tool(update()), tool(ToolCatalogState::Available)];
-        assert_eq!(tools_chip_label(one.iter()), "Tools 2 \u{00B7} 1 update");
-        let two = [tool(update()), tool(update())];
-        assert_eq!(tools_chip_label(two.iter()), "Tools 2 \u{00B7} 2 updates");
+    fn the_list_runs_drivers_then_the_add_on_under_mongodb_then_the_tools_section() {
+        let layout = ListLayout { drivers: 3, addon_slot: Some(2), tools: vec![4, 1] };
+        assert_eq!(layout.len(), 4 + 3);
+        let entries: Vec<_> = (0..8).map(|position| layout.entry(position)).collect();
+        assert_eq!(
+            entries,
+            [
+                Some(ListEntry::Driver(0)),
+                Some(ListEntry::Driver(1)),
+                Some(ListEntry::Addon),
+                Some(ListEntry::Driver(2)),
+                Some(ListEntry::ToolsHeader),
+                Some(ListEntry::Tool(4)),
+                Some(ListEntry::Tool(1)),
+                None,
+            ]
+        );
+        // No tools: no header; no add-on: the drivers are the whole list.
+        let bare = ListLayout { drivers: 2, addon_slot: None, tools: Vec::new() };
+        assert_eq!((bare.len(), bare.entry(1), bare.entry(2)), (2, Some(ListEntry::Driver(1)), None));
+        let only_tools = ListLayout { drivers: 0, addon_slot: None, tools: vec![0] };
+        assert_eq!((only_tools.entry(0), only_tools.entry(1)), (Some(ListEntry::ToolsHeader), Some(ListEntry::Tool(0))));
     }
 
     #[test]

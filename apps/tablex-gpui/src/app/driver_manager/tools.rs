@@ -72,6 +72,8 @@ pub(in crate::app) struct ToolsUi {
     /// An add-on waits for its driver's install: "Install MongoDB driver first" queued both, and
     /// the add-on installs when the driver is in.
     pub after_driver: Option<String>,
+    /// Tools "Update all" still has to update, in order (one install runs at a time).
+    pub update_queue: Vec<String>,
     /// The "Allow Keychain access" run (see [`authorize_keychain`]): one at a time.
     pub keychain_task: Option<Task<()>>,
     /// What the run does with the installed tool's path; the answer is the text to show. Tests put
@@ -94,6 +96,7 @@ impl ToolsUi {
             task: None,
             failure: None,
             after_driver: None,
+            update_queue: Vec::new(),
             keychain_task: None,
             keychain_runner: if cfg!(test) {
                 Arc::new(|_| "Keychain authorization skipped in a test build".to_string())
@@ -110,12 +113,19 @@ impl ToolsUi {
         self.keychain_task.is_some()
     }
 
-    /// Installed tools (add-ons included) the catalog has a newer version of.
+    /// Whether "Update all" can install a newer version of `item`: the catalog has one and its
+    /// build is installable here. Every count and list of updates goes by this.
+    pub(in crate::app) fn is_updatable(item: &ToolCatalogItem) -> bool {
+        matches!(item.state, ToolCatalogState::UpdateAvailable { .. }) && installable_entry(item).is_some()
+    }
+
+    /// Installed tools (add-ons included) with an update to install.
+    pub(in crate::app) fn updatable(&self) -> impl Iterator<Item = &ToolCatalogItem> {
+        self.items.iter().filter(|item| Self::is_updatable(item))
+    }
+
     pub(in crate::app) fn updates_available(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|item| matches!(item.state, engine_driver_host::ToolCatalogState::UpdateAvailable { .. }))
-            .count()
+        self.updatable().count()
     }
 
     /// The MCP server's row.
@@ -778,6 +788,55 @@ impl AppRoot {
         }
     }
 
+    /// Starts the next tool of "Update all" when no tool install or operation is running. A tool
+    /// whose driver is too old waits for the driver installs to finish, and is given up when the
+    /// driver is still not enough then. A failed or cancelled tool update ends the run.
+    pub(in crate::app) fn pump_tool_updates(&mut self, cx: &mut Context<Self>) {
+        let ui = &self.driver_ui;
+        if ui.tools.update_queue.is_empty()
+            || ui.op_task.is_some()
+            || ui.tools.job.as_ref().is_some_and(|job| job.state.is_active())
+        {
+            return;
+        }
+        let drivers_busy = ui.queue.active_count() > 0;
+        let mut next = None;
+        let mut waiting = Vec::new();
+        for id in &ui.tools.update_queue {
+            let Some(item) = ui.tools.item_of(id) else {
+                continue;
+            };
+            if !matches!(item.state, ToolCatalogState::UpdateAvailable { .. }) {
+                continue;
+            }
+            if self.addon_need(item).is_some() {
+                if drivers_busy {
+                    waiting.push(id.clone());
+                }
+                continue;
+            }
+            if next.is_none() {
+                next = Some(id.clone());
+            } else {
+                waiting.push(id.clone());
+            }
+        }
+        self.driver_ui.tools.update_queue = waiting;
+        if let Some(id) = next {
+            self.run_tool_action_of(&id, ToolAction::Update, cx);
+            // It did not start (no data folder, a catalog no longer trusted): the rest of the run
+            // would wait for ever, so it is dropped, and the log says so.
+            if self.driver_ui.tools.job_of(&id).is_none() {
+                self.driver_ui.tools.update_queue.clear();
+                self.report_warning(
+                    Area::Driver,
+                    None,
+                    format!("The update of {id} did not start; the other updates of Update all were dropped"),
+                );
+            }
+        }
+    }
+
     fn start_tool_install(
         &mut self,
         entry: ToolManifestEntry,
@@ -899,6 +958,7 @@ impl AppRoot {
                 // Settings › Editor can choose SQL Formatter (sqruff) the moment it is installed.
                 self.rescan_format_tools_if_seen(cx);
                 self.on_addon_install_ended(&tool_id, Ok(()), cx);
+                self.pump_tool_updates(cx);
                 // A new build of the MCP server is a new Keychain client: authorise it now, while
                 // the user is here, not when an agent starts it.
                 if cfg!(target_os = "macos") && tool_id == MCP_TOOL_ID {
@@ -911,6 +971,7 @@ impl AppRoot {
             }
             Err(JobError::Cancelled) => {
                 tools.job = None;
+                tools.update_queue.clear();
                 self.on_addon_install_ended(&tool_id, Err(AddonInstallError::Cancelled), cx);
             }
             Err(JobError::Failed(failure)) => {
@@ -922,6 +983,7 @@ impl AppRoot {
                 report.code = Some(failure.code.to_string());
                 report.retryable = failure.retryable;
                 let message = failure.message.clone();
+                tools.update_queue.clear();
                 if let Some(job) = tools.job.as_mut() {
                     job.state = InstallState::Failed(failure);
                 }

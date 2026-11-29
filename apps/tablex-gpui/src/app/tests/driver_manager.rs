@@ -71,11 +71,26 @@ struct DmRig<'a> {
     dylib: std::path::PathBuf,
     sha: String,
     size: u64,
+    /// Last: removes `root` once the app is gone.
+    _retire: RigRoot,
+}
+
+/// The folder of a rig, removed after its app (and the drivers the app loaded from it) are gone.
+struct RigRoot {
+    root: std::path::PathBuf,
+    cx: Option<TestAppContext>,
+}
+
+impl Drop for RigRoot {
+    fn drop(&mut self) {
+        retire_rig_paths(self.cx.take(), &[self.root.as_path()]);
+    }
 }
 
 impl<'a> DmRig<'a> {
     fn new(cx: &'a mut TestAppContext, policy: TrustPolicy) -> Self {
         let dylib = built_driver("dbengine-sqlite", "");
+        let test_cx = cx.clone();
         cx.dispatcher.allow_parking();
         cx.update(|cx| cx.set_reduce_motion(true));
         let (app, visual) = sidebar_test_app(cx);
@@ -99,7 +114,7 @@ impl<'a> DmRig<'a> {
         });
         settle(visual);
         let size = std::fs::metadata(&dylib).unwrap().len();
-        Self { app, visual, root, store_dir, tools_dir, sha: driver_sha256(&dylib), dylib, size }
+        Self { app, visual, _retire: RigRoot { root: root.clone(), cx: Some(test_cx) }, root, store_dir, tools_dir, sha: driver_sha256(&dylib), dylib, size }
     }
 
     /// Publishes `version` of the SQLite driver at `url` (default: a copy of
@@ -306,12 +321,6 @@ impl<'a> DmRig<'a> {
             .record("sqlite")
             .unwrap()
             .map(|record| record.version)
-    }
-}
-
-impl Drop for DmRig<'_> {
-    fn drop(&mut self) {
-        remove_rig_path(&self.root);
     }
 }
 
@@ -2137,6 +2146,535 @@ fn the_tools_tab_hides_the_driver_update_banner_and_the_drivers_tabs_keep_it(cx:
     assert!(rig.rendered("driver-banner"));
 }
 
+impl DmRig<'_> {
+    /// Installs the current SQLite driver and the MCP tool (from the lists' own buttons), then
+    /// leaves the manifest with nothing newer.
+    fn install_driver_and_tool(&mut self) {
+        self.rig_publish_all("1.0.0", "0.1.0");
+        self.open_manager();
+        self.wait("the tool row", |this| this.driver_ui.tools.item().is_some());
+        self.install_current();
+        self.click("tool-list-action:tablex-mcp");
+        self.wait("the tool install", |this| {
+            this.driver_ui.tools.job.is_none() && this.driver_ui.tools.item().is_some_and(|item| item.installed.is_some())
+        });
+    }
+
+    /// Publishes driver `driver` and MCP tool `tool` (a driver publish rewrites the manifest, so it comes first).
+    fn rig_publish_all(&self, driver: &str, tool: &str) {
+        self.publish(driver);
+        self.publish_tool(tool, &tool_bytes(3));
+    }
+
+    fn notice(&self) -> Option<String> {
+        self.read(|this| this.driver_ui.updates_notice())
+    }
+
+    /// The Driver Manager tab is the active tab, on `filter`.
+    fn manager_on(&self, filter: DriverFilter) -> bool {
+        self.read(|this| {
+            this.workspace.active_tab().is_some_and(|tab| tab.kind == crate::workspace::TabKind::DriverManager)
+                && this.driver_ui.model.filter() == filter
+        })
+    }
+
+    /// A real click on a button of a toast (`click` clears the toasts first).
+    fn click_toast(&mut self, selector: &'static str) {
+        let bounds = self.visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is rendered"));
+        self.visual.simulate_click(bounds.center(), Default::default());
+        settle(self.visual);
+    }
+
+    /// The next check finds what the manifest now offers.
+    fn start_check_and_announce(&mut self) {
+        let _ = std::fs::remove_file(self.store_dir.join("Drivers/v2/last-update-check"));
+        self.update(|this, cx| {
+            this.driver_ui.updates_announced = false;
+            this.start_driver_startup(cx);
+        });
+        self.wait("the startup check", |this| this.driver_ui.catalog_task.is_none());
+    }
+}
+
+#[gpui::test]
+fn the_update_notice_names_what_waits_drivers_and_tools(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    assert_eq!(rig.notice(), None, "nothing waits");
+
+    // One tool: its own name, not a count that points at a list without it.
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+    assert_eq!(rig.notice().as_deref(), Some("tablex MCP server 0.2.0 is available"));
+
+    // Two tools: the count and both names.
+    rig.publish_formatter("0.1.0", &tool_bytes(4));
+    rig.check_for_updates();
+    rig.update(|this, _| {
+        let formatter = this.driver_ui.tools.items.iter_mut().find(|item| item.id == "tablex-sqruff").unwrap();
+        formatter.state = engine_driver_host::ToolCatalogState::UpdateAvailable { installed: "0.1.0".into(), latest: "0.2.0".into() };
+    });
+    assert_eq!(
+        rig.notice().as_deref(),
+        Some("2 updates available \u{00B7} tablex MCP server 0.2.0, SQL Formatter (sqruff) 0.2.0")
+    );
+
+    // One driver (the manifest lists no tools now).
+    rig.publish("2.0.0");
+    rig.check_for_updates();
+    assert_eq!(rig.notice().as_deref(), Some("SQLite 2.0.0 is available"));
+
+    // One of each: the driver first.
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+    assert_eq!(
+        rig.notice().as_deref(),
+        Some("2 updates available \u{00B7} SQLite 2.0.0, tablex MCP server 0.2.0")
+    );
+    assert_eq!(rig.read(|this| this.driver_ui.pending_updates()), 2, "the dot counts what the notice names");
+
+    // A long list is cut after three names.
+    rig.update(|this, _| {
+        for (index, item) in this.driver_ui.tools.items.iter_mut().enumerate() {
+            item.state = engine_driver_host::ToolCatalogState::UpdateAvailable { installed: "0".into(), latest: format!("{index}") };
+        }
+        let mut extra = this.driver_ui.tools.items[0].clone();
+        extra.id = "extra".into();
+        extra.display_name = "Extra".into();
+        let mut more = extra.clone();
+        more.id = "more".into();
+        more.display_name = "More".into();
+        this.driver_ui.tools.items.extend([extra, more]);
+    });
+    let notice = rig.notice().unwrap();
+    assert!(notice.starts_with("4 updates available \u{00B7} SQLite 2.0.0, ") && notice.ends_with(" and 1 more"), "{notice}");
+}
+
+#[gpui::test]
+fn the_update_notice_button_opens_the_updates_filter_listing_the_driver_and_the_tool(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    rig.publish("2.0.0");
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+    rig.click(DriverFilter::Tools.selector());
+    rig.update(|this, _| this.driver_ui.model.set_query("zzz"));
+
+    rig.start_check_and_announce();
+    assert_eq!(rig.read(|this| this.driver_ui.update_notices.clone()), ["2 updates available \u{00B7} SQLite 2.0.0, tablex MCP server 0.2.0"]);
+    assert!(rig.rendered("driver-updates-open"), "the toast has a button");
+
+    // One notice per run: a second check says nothing more.
+    rig.update(|this, cx| this.announce_driver_updates(cx));
+    settle(rig.visual);
+    assert_eq!(rig.read(|this| this.driver_ui.update_notices.len()), 1);
+
+    rig.click_toast("driver-updates-open");
+    assert!(rig.manager_on(DriverFilter::Updates), "on Updates");
+    assert_eq!(rig.read(|this| this.driver_ui.model.query().to_string()), "", "a search left over would hide what the notice counts");
+    for selector in ["driver-row-sqlite", "driver-tools-header", "tool-list-row:tablex-mcp", "tool-list-action:tablex-mcp"] {
+        rig.assert_on_screen(selector);
+    }
+    rig.visual.cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    settle(rig.visual);
+    // This notice is gone (other toasts, which may be up on some platforms, are not ours to count).
+    assert!(!rig.rendered("driver-updates-open"), "the button took the toast away");
+}
+
+#[gpui::test]
+fn a_tool_update_alone_is_found_through_the_notice_and_the_title_bar_button(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+    assert_eq!(rig.read(|this| (this.driver_ui.updates_available, this.driver_ui.pending_updates())), (0, 1));
+
+    // The notice and its button.
+    rig.click(DriverFilter::Installed.selector());
+    rig.start_check_and_announce();
+    assert_eq!(rig.read(|this| this.driver_ui.update_notices.clone()), ["tablex MCP server 0.2.0 is available"]);
+    rig.click_toast("driver-updates-open");
+    assert!(rig.manager_on(DriverFilter::Updates));
+    rig.assert_on_screen("tool-list-row:tablex-mcp");
+    assert!(!rig.rendered("driver-row-sqlite"), "the up-to-date driver is not an update");
+    assert!(!rig.rendered("driver-empty"));
+
+    // The title bar button (it carries the dot) goes to the same place from anywhere.
+    rig.click(DriverFilter::All.selector());
+    assert!(rig.rendered("global-driver-manager-dot"));
+    rig.click("global-driver-manager");
+    assert!(rig.manager_on(DriverFilter::Updates));
+    rig.assert_on_screen("tool-list-row:tablex-mcp");
+
+    // With nothing waiting it opens the manager as before, without moving the filter.
+    rig.click("tool-list-action:tablex-mcp");
+    rig.wait("the update", |this| this.driver_ui.tools.job.is_none() && this.driver_ui.tools.updates_available() == 0);
+    assert!(rig.rendered("driver-empty") && !rig.rendered("tool-list-row:tablex-mcp"), "nothing is left under Updates");
+    rig.click(DriverFilter::Installed.selector());
+    assert!(!rig.rendered("global-driver-manager-dot"));
+    rig.click("global-driver-manager");
+    assert!(rig.manager_on(DriverFilter::Installed));
+}
+
+#[gpui::test]
+fn the_all_updates_and_tools_tabs_list_the_tools_and_the_list_acts_on_them(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.publish("1.0.0");
+    rig.publish_tool("0.1.0", &tool_bytes(3));
+    rig.publish_formatter("0.1.0", &tool_bytes(4));
+    rig.open_manager();
+    rig.wait("both tools", |this| this.driver_ui.tools.item().is_some() && this.driver_ui.tools.item_of("tablex-sqruff").is_some());
+
+    // All: the drivers, then the Tools section, in the same list; the tab says "Tools 2" like the
+    // others say their count, and no other chip is left.
+    let top = |rig: &mut DmRig, selector: &'static str| rig.visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is rendered")).top();
+    assert!(rig.manager_on(DriverFilter::All));
+    for selector in ["driver-row-sqlite", "driver-tools-header", "tool-list-row:tablex-mcp", "tool-list-row:tablex-sqruff"] {
+        rig.assert_on_screen(selector);
+    }
+    assert!(top(&mut rig, "driver-row-sqlite") < top(&mut rig, "driver-tools-header"));
+    assert!(top(&mut rig, "driver-tools-header") < top(&mut rig, "tool-list-row:tablex-mcp"));
+    assert!(!rig.rendered("tool-row:tablex-mcp") && !rig.rendered("driver-tools"), "the cards are the Tools tab's");
+    assert!(rig.rendered(DriverFilter::Tools.selector()));
+
+    // Install from the list row: a real click on its button.
+    rig.click("tool-list-action:tablex-mcp");
+    rig.wait("the tool install", |this| {
+        this.driver_ui.tools.job.is_none() && this.driver_ui.tools.item().is_some_and(|item| item.installed.is_some())
+    });
+    assert!(rig.tool_file().exists(), "installed from the All list");
+    assert!(rig.rendered("tool-list-more:tablex-mcp"), "an installed tool has its menu");
+    assert!(!rig.rendered("tool-list-more:tablex-sqruff"));
+
+    // The search narrows the tools too.
+    rig.update(|this, _| this.driver_ui.model.set_query("sqruff"));
+    settle(rig.visual);
+    assert!(rig.rendered("tool-list-row:tablex-sqruff") && !rig.rendered("tool-list-row:tablex-mcp") && !rig.rendered("driver-row-sqlite"));
+    rig.update(|this, _| this.driver_ui.model.set_query("nothing-matches"));
+    settle(rig.visual);
+    assert!(rig.rendered("driver-empty") && !rig.rendered("driver-tools-header"));
+    rig.update(|this, _| this.driver_ui.model.set_query(""));
+    settle(rig.visual);
+
+    // Updates with nothing waiting: said so.
+    rig.click(DriverFilter::Updates.selector());
+    assert!(rig.rendered("driver-empty") && !rig.rendered("driver-tools-header") && !rig.rendered("tool-list-row:tablex-mcp"));
+
+    // A newer tool: it is under Updates (the tool alone), and an update there is a real click too.
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+    assert!(!rig.rendered("driver-empty"));
+    for selector in ["driver-tools-header", "tool-list-row:tablex-mcp"] {
+        rig.assert_on_screen(selector);
+    }
+    assert!(!rig.rendered("tool-list-row:tablex-sqruff") && !rig.rendered("driver-row-sqlite"));
+    rig.click("tool-list-action:tablex-mcp");
+    rig.wait("the update", |this| {
+        this.driver_ui.tools.job.is_none()
+            && this.driver_ui.tools.item().is_some_and(|item| matches!(&item.state, engine_driver_host::ToolCatalogState::Installed { version } if version == "0.2.0"))
+    });
+    assert!(rig.rendered("driver-empty"), "nothing waits any more");
+
+    // Tools: the cards, the same tools.
+    rig.click(DriverFilter::Tools.selector());
+    for selector in ["driver-tools", "tool-row:tablex-mcp"] {
+        rig.assert_on_screen(selector);
+    }
+    assert!(!rig.rendered("driver-list") && !rig.rendered("tool-list-row:tablex-mcp"));
+    rig.click(DriverFilter::All.selector());
+    assert!(rig.rendered("tool-list-row:tablex-mcp") && !rig.rendered("tool-row:tablex-mcp"));
+}
+
+#[gpui::test]
+fn update_all_covers_the_drivers_and_the_tools_the_tabs_and_the_banner_count(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    rig.publish("2.0.0");
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+
+    // The banner, the Updates tab and the dot say the same: both updates, by name.
+    assert_eq!(
+        rig.read(|this| this.driver_ui.updates_banner()).as_deref(),
+        Some("2 updates available \u{00B7} SQLite 2.0.0, tablex MCP server 0.2.0")
+    );
+    assert_eq!(rig.read(|this| this.driver_filter_count(DriverFilter::Updates)), 2);
+    assert_eq!(rig.read(|this| this.driver_ui.pending_updates()), 2);
+    assert!(rig.rendered("driver-banner") && rig.rendered("global-driver-manager-dot"));
+
+    // One click: the driver and the tool both update.
+    rig.click("driver-update-all");
+    rig.wait("both updates", |this| {
+        this.driver_ui.queue.active_count() == 0
+            && this.driver_ui.tools.job.is_none()
+            && this.driver_ui.tools.update_queue.is_empty()
+            && this.driver_ui.tools.item().is_some_and(|item| {
+                matches!(&item.state, engine_driver_host::ToolCatalogState::Installed { version } if version == "0.2.0")
+            })
+    });
+    assert_eq!(rig.stored_version().as_deref(), Some("2.0.0"));
+    assert_eq!(rig.read(|this| this.driver_ui.pending_updates()), 0);
+    assert!(!rig.rendered("driver-banner"), "nothing waits any more");
+}
+
+impl DmRig<'_> {
+    /// Lists a MongoDB driver `driver` (the SQLite test dylib under that id, which the installer
+    /// accepts: it checks the file's hash and size) and the MongoDB Shell add-on `version`, asking
+    /// for that driver, built from `bytes`. After `publish_tool` (it rewrites the tools).
+    fn publish_shell(&self, version: &str, driver: &str, bytes: &[u8]) {
+        let artifact = self.root.join(format!("tablex-shell-{version}.bin"));
+        std::fs::write(&artifact, bytes).unwrap();
+        let driver_artifact = self.root.join(format!("mongodb-{driver}.dylib"));
+        std::fs::copy(&self.dylib, &driver_artifact).unwrap();
+        let target = crate::drivers::current_target().id();
+        let path = self.root.join("manifest.json");
+        let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let drivers = manifest["drivers"].as_array_mut().unwrap();
+        drivers.retain(|entry| entry["id"] != "mongodb");
+        drivers.push(serde_json::json!({
+            "id": "mongodb", "displayName": "MongoDB", "version": driver,
+            "appAbiVersion": 2, "uriSchemes": ["mongodb"],
+            "features": ["navigator", "query.mongo_script", "mongo.command"],
+            "license": "MIT", "sourceRepo": "https://example.com/tablex", "teamId": "",
+            "artifacts": [{"target": target, "url": file_url(&driver_artifact), "sha256": self.sha, "sizeBytes": self.size}],
+            "category": "nosql", "description": "MongoDB test driver",
+        }));
+        manifest["tools"].as_array_mut().unwrap().push(serde_json::json!({
+            "id": engine_driver_host::MONGO_SHELL_TOOL_ID, "kind": "mongoShell", "displayName": "MongoDB Shell",
+            "version": version, "description": "mongosh-style scripts",
+            "requires": [{"driver": "mongodb", "minVersion": driver}],
+            "artifacts": [{"target": target, "url": file_url(&artifact), "sha256": tool_sha256(bytes), "sizeBytes": bytes.len()}],
+        }));
+        std::fs::write(path, manifest.to_string()).unwrap();
+    }
+
+    /// A stand-in add-on build the installer accepts as an executable.
+    fn shell_bytes(seed: u8) -> Vec<u8> {
+        let mut bytes = b"#!/bin/sh\nexit 0\n".to_vec();
+        bytes.resize(100_000, seed);
+        bytes
+    }
+
+    fn mongodb_version(&self) -> Option<String> {
+        engine_driver_host::InstalledDriverStore::new(&self.store_dir).record("mongodb").unwrap().map(|record| record.version)
+    }
+}
+
+#[gpui::test]
+fn update_all_runs_tools_one_by_one_and_a_tool_needing_a_driver_update_waits_for_it(cx: &mut TestAppContext) {
+    use engine_driver_host::{ToolCatalogState, MONGO_SHELL_TOOL_ID};
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.publish("1.0.0");
+    rig.publish_tool("0.1.0", &tool_bytes(3));
+    rig.publish_shell("0.1.0", "1.0.0", &DmRig::shell_bytes(5));
+    rig.open_manager();
+    rig.wait("the add-on", |this| this.driver_ui.tools.shell_item().is_some() && this.driver_ui.model.row("mongodb").is_some());
+    // Everything installed from the list's own buttons: the driver, the add-on under it, the tool.
+    rig.click("driver-action-mongodb");
+    rig.wait("the driver", |this| this.driver_ui.queue.job("mongodb").is_none() && this.driver_ui.handles.contains_key("mongodb"));
+    rig.click("addon-action");
+    rig.wait("the add-on", |this| this.driver_ui.tools.job.is_none() && this.driver_ui.tools.shell_item().is_some_and(|item| item.installed.is_some()));
+    rig.click("tool-list-action:tablex-mcp");
+    rig.wait("the tool", |this| this.driver_ui.tools.job.is_none() && this.driver_ui.tools.item().is_some_and(|item| item.installed.is_some()));
+
+    // Newer builds of all three; the add-on's now needs MongoDB 2.0.0 (installed: 1.0.0).
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.publish_shell("0.2.0", "2.0.0", &DmRig::shell_bytes(7));
+    rig.check_for_updates();
+    assert_eq!(rig.read(|this| this.driver_ui.pending_updates()), 3);
+    assert!(rig.read(|this| this.addon_need(this.driver_ui.tools.shell_item().unwrap()).is_some()), "the add-on needs the driver update first");
+
+    rig.update(|this, cx| this.update_all(cx));
+    // At once: the driver and the MCP server update (one tool at a time); the add-on waits for its driver.
+    assert!(rig.read(|this| this.driver_ui.queue.active_count() == 1 && this.driver_ui.tools.job_of("tablex-mcp").is_some()));
+    assert_eq!(rig.read(|this| this.driver_ui.tools.update_queue.clone()), [MONGO_SHELL_TOOL_ID]);
+    assert!(rig.read(|this| matches!(this.driver_ui.tools.shell_item().unwrap().state, ToolCatalogState::UpdateAvailable { .. })));
+
+    // Then the add-on gets its turn, which the installer would refuse before the driver update.
+    rig.wait("every update", |this| {
+        this.driver_ui.queue.active_count() == 0
+            && this.driver_ui.tools.job.is_none()
+            && this.driver_ui.tools.update_queue.is_empty()
+            && this.driver_ui.tools.shell_item().is_some_and(|item| matches!(&item.state, ToolCatalogState::Installed { version } if version == "0.2.0"))
+    });
+    assert_eq!(rig.mongodb_version().as_deref(), Some("2.0.0"));
+    assert!(rig.read(|this| matches!(&this.driver_ui.tools.item().unwrap().state, ToolCatalogState::Installed { version } if version == "0.2.0")));
+    assert_eq!(rig.driver_errors(), 0);
+    assert_eq!(rig.read(|this| this.driver_ui.pending_updates()), 0);
+}
+
+impl DmRig<'_> {
+    /// MongoDB (a stand-in), its Shell add-on and the MCP server installed from the lists' own buttons, then
+    /// newer builds of all three offered (the add-on's needs MongoDB 2.0.0) and read: three updates wait.
+    fn mongo_shell_and_tool_with_updates(&mut self) {
+        self.publish("1.0.0");
+        self.publish_tool("0.1.0", &tool_bytes(3));
+        self.publish_shell("0.1.0", "1.0.0", &DmRig::shell_bytes(5));
+        self.open_manager();
+        self.wait("the add-on", |this| this.driver_ui.tools.shell_item().is_some() && this.driver_ui.model.row("mongodb").is_some());
+        self.click("driver-action-mongodb");
+        self.wait("the driver", |this| this.driver_ui.queue.job("mongodb").is_none() && this.driver_ui.handles.contains_key("mongodb"));
+        self.click("addon-action");
+        self.wait("the add-on", |this| this.driver_ui.tools.job.is_none() && this.driver_ui.tools.shell_item().is_some_and(|item| item.installed.is_some()));
+        self.click("tool-list-action:tablex-mcp");
+        self.wait("the tool", |this| this.driver_ui.tools.job.is_none() && this.driver_ui.tools.item().is_some_and(|item| item.installed.is_some()));
+        self.publish_tool("0.2.0", &tool_bytes(9));
+        self.publish_shell("0.2.0", "2.0.0", &DmRig::shell_bytes(7));
+        self.check_for_updates();
+        assert_eq!(self.read(|this| this.driver_ui.pending_updates()), 3);
+    }
+}
+
+#[gpui::test]
+fn the_add_on_row_under_updates_is_clickable_across_its_long_button(cx: &mut TestAppContext) {
+    use engine_driver_host::MONGO_SHELL_TOOL_ID;
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.mongo_shell_and_tool_with_updates();
+    rig.click(DriverFilter::Updates.selector());
+    // Listed as a tool row here (not under MongoDB), its button says "Update driver first": wider than a driver's.
+    let button = rig.visual.debug_bounds("addon-action").expect("the add-on's button");
+    assert!(button.size.width > gpui::px(100.0), "{button:?}");
+    assert!(rig.read(|this| this.driver_ui.queue.job("mongodb").is_none() && this.driver_ui.tools.after_driver.is_none()));
+    // A click near the button's LEFT edge (outside the 84 px of a plain button) presses it.
+    rig.visual.simulate_click(gpui::point(button.left() + gpui::px(6.0), button.center().y), Default::default());
+    settle(rig.visual);
+    assert!(rig.read(|this| this.driver_ui.queue.job("mongodb").is_some()), "the driver update was queued");
+    assert_eq!(rig.read(|this| this.driver_ui.tools.after_driver.clone()).as_deref(), Some(MONGO_SHELL_TOOL_ID), "the add-on follows it");
+}
+
+#[gpui::test]
+fn one_predicate_counts_updates_on_every_surface_a_disabled_driver_is_kept_out(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    rig.publish("2.0.0");
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+    let surfaces = |rig: &DmRig| rig.read(|this| {
+        (
+            this.driver_filter_count(DriverFilter::Updates),
+            this.driver_ui.pending_updates(),
+            this.driver_ui.pending_update_names().len(),
+            this.driver_ui.model.updatable().count() + this.driver_ui.tools.updatable().count(),
+        )
+    });
+    assert_eq!(surfaces(&rig), (2, 2, 2, 2));
+
+    // Disabled, SQLite cannot be updated by "Update all": no surface counts it; its row stays in All, Disabled.
+    rig.pick_menu("sqlite", 0);
+    rig.wait("the disable", |this| this.driver_ui.op_task.is_none() && this.driver_ui.model.row("sqlite").is_some_and(|row| row.disabled));
+    assert!(rig.read(|this| this.driver_ui.model.row("sqlite").unwrap().has_update()), "it still has a newer build");
+    assert_eq!(surfaces(&rig), (1, 1, 1, 1));
+    assert_eq!(rig.notice().as_deref(), Some("tablex MCP server 0.2.0 is available"));
+    assert_eq!(rig.read(|this| this.driver_ui.updates_banner()).as_deref(), Some("1 update available \u{00B7} tablex MCP server 0.2.0"));
+    rig.click(DriverFilter::Updates.selector());
+    assert!(rig.rendered("tool-list-row:tablex-mcp") && !rig.rendered("driver-row-sqlite"));
+    rig.click(DriverFilter::All.selector());
+    assert!(rig.rendered("driver-row-sqlite"), "still listed with its own state");
+
+    // A tool with an update but nothing installable is not counted either (Update all would skip it).
+    rig.update(|this, _| this.driver_ui.tools.items.iter_mut().for_each(|item| item.entry = None));
+    assert_eq!(surfaces(&rig), (0, 0, 0, 0));
+    assert_eq!(rig.notice(), None);
+    settle(rig.visual);
+    assert!(!rig.rendered("global-driver-manager-dot"), "and no dot");
+}
+
+#[gpui::test]
+fn update_all_waits_for_a_running_operation_and_a_start_that_fails_drops_the_rest(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+
+    // "Clear download cache" is running when "Update all" is pressed: the tool waits, then runs.
+    rig.update(|this, cx| {
+        this.clear_driver_download_cache(cx);
+        assert!(this.driver_ui.op_task.is_some());
+        this.update_all(cx);
+        assert!(this.driver_ui.tools.job.is_none(), "not while the operation runs");
+        assert_eq!(this.driver_ui.tools.update_queue, ["tablex-mcp"], "kept for when it ends");
+    });
+    // (The check button ignores a click while the catalog reloads after an install: wait for that too.)
+    rig.wait("the tool update", |this| {
+        this.driver_ui.tools.update_queue.is_empty()
+            && this.driver_ui.tools.job.is_none()
+            && this.driver_ui.catalog_task.is_none()
+            && this.driver_ui.tools.item().is_some_and(|item| {
+                matches!(&item.state, engine_driver_host::ToolCatalogState::Installed { version } if version == "0.2.0")
+            })
+    });
+
+    // Without a data folder the first start fails: the other updates of the run are dropped, with the log's word.
+    rig.publish_tool("0.3.0", &tool_bytes(11));
+    // Not through the button: on macOS the Keychain toast of the install can sit over it.
+    rig.update(|this, cx| this.refresh_driver_catalog(cx));
+    rig.wait("a settled, trusted catalog", |this| this.driver_ui.catalog_task.is_none() && this.driver_ui.catalog_is_current() && this.driver_ui.tools.updates_available() == 1);
+    let logged = rig.read(|this| this.error_log.log.len());
+    rig.update(|this, cx| {
+        let mut second = this.driver_ui.tools.items[0].clone();
+        second.id = "tablex-sqruff".into();
+        this.driver_ui.tools.items.push(second);
+        this.driver_ui.tools.store = None;
+        this.update_all(cx);
+        assert!(this.driver_ui.tools.job.is_none());
+        assert!(this.driver_ui.tools.update_queue.is_empty(), "nothing is left waiting for ever");
+        assert!(this.driver_ui.catalog_error.is_some(), "the view says why");
+    });
+    assert!(rig.read(|this| this.error_log.log.len()) > logged, "and the log keeps it");
+}
+
+#[gpui::test]
+fn clicking_the_driver_manager_tab_with_updates_waiting_lands_on_updates_unless_already_in_it(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+    let manager = rig.read(|this| this.workspace.active_tab().unwrap().id);
+    let other = rig.read(|this| this.workspace.tabs().iter().find(|tab| tab.id != manager).map(|tab| tab.id)).expect("another tab");
+    assert!(rig.rendered(leak(format!("workspace-tab-{manager}"))));
+
+    // In the manager on Installed: clicking its own tab changes nothing.
+    rig.click(DriverFilter::Installed.selector());
+    rig.click(leak(format!("workspace-tab-{manager}")));
+    assert!(rig.manager_on(DriverFilter::Installed), "already in it: just activate");
+
+    // From another tab: Updates, with the tool listed.
+    rig.click(leak(format!("workspace-tab-{other}")));
+    assert!(!rig.manager_on(DriverFilter::Installed));
+    rig.click(leak(format!("workspace-tab-{manager}")));
+    assert!(rig.manager_on(DriverFilter::Updates));
+    rig.assert_on_screen("tool-list-row:tablex-mcp");
+
+    // Nothing waiting: the tab opens as it was left.
+    rig.click("tool-list-action:tablex-mcp");
+    rig.wait("the update", |this| this.driver_ui.tools.job.is_none() && this.driver_ui.tools.updates_available() == 0);
+    rig.click(DriverFilter::Installed.selector());
+    rig.click(leak(format!("workspace-tab-{other}")));
+    rig.click(leak(format!("workspace-tab-{manager}")));
+    assert!(rig.manager_on(DriverFilter::Installed));
+}
+
+#[gpui::test]
+fn a_tool_row_has_an_icon_in_the_art_slot_and_the_badge_of_a_driver_row(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    rig.publish("2.0.0");
+    rig.publish_tool("0.2.0", &tool_bytes(9));
+    rig.check_for_updates();
+    rig.click(DriverFilter::Updates.selector());
+    // The icon sits in the 28 px slot of the driver art, left of the name.
+    let (row, badge, driver_badge) = (
+        rig.visual.debug_bounds("tool-list-row:tablex-mcp").expect("the tool row"),
+        rig.visual.debug_bounds("tool-list-badge:tablex-mcp").expect("the tool's badge"),
+        rig.visual.debug_bounds("driver-badge-sqlite").expect("the driver's badge"),
+    );
+    assert_eq!(badge.size, driver_badge.size, "the same badge, same size");
+    assert!(badge.left() > row.left() && row.contains(&badge.center()));
+    let logo = rig.visual.debug_bounds("tool-list-logo").expect("the tool's icon");
+    assert_eq!((logo.size.width, logo.size.height), (gpui::px(28.0), gpui::px(28.0)), "the slot of a driver's art");
+    assert!(logo.left() < rig.visual.debug_bounds("tool-list-action:tablex-mcp").unwrap().left());
+}
+
 // Pure texts of the two copy buttons.
 
 #[test]
@@ -2574,7 +3112,7 @@ fn turning_developer_mode_off_withdraws_what_an_unsigned_manifest_offered(cx: &m
         assert!(this.driver_ui.tools.job.is_none());
         assert_eq!(this.enqueue_driver_install(sqlite.clone(), driver_manager::JobKind::Install, cx), driver_manager::Enqueued::Stale);
         assert!(this.driver_ui.queue.job("sqlite").is_none());
-        this.update_all_drivers(cx);
+        this.update_all(cx);
     });
     settle(rig.visual);
     assert!(rig.tool_dir_files().is_empty() && rig.version_dirs().is_empty());
