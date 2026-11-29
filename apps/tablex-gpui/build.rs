@@ -2,8 +2,21 @@
 // an edit of a locale file would not rebuild the crate.
 fn main() {
     println!("cargo:rerun-if-changed=locales");
+    windows_main_stack();
     #[cfg(windows)]
     windows_resources();
+}
+
+// The main thread of a Windows exe gets the 1 MiB the linker reserves by default (`RUST_MIN_STACK` only
+// covers threads Rust spawns), and a debug build of the window render needs more than that: it overflowed
+// the stack. 16 MiB is reserved, not committed, so a release build pays nothing for it either.
+fn windows_main_stack() {
+    const MAIN_STACK_BYTES: u32 = 16 * 1024 * 1024;
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc")
+    {
+        println!("cargo:rustc-link-arg-bins=/STACK:{MAIN_STACK_BYTES}");
+    }
 }
 
 // The icon of tablex.exe (Explorer, taskbar, Alt-Tab) and its version info (the Details tab of its properties),
