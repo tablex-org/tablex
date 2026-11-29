@@ -67,7 +67,7 @@ macOS 12 or later: the `.dmg` for your Mac (Apple silicon or Intel) from the [la
 
 **Windows (preview)**: for Windows 10 or 11 on x86_64, or Windows 11 on Arm (`aarch64`), from the same release. Run `tablex-<version>-windows-x86_64-setup.exe` (`-windows-aarch64-setup.exe` on Arm): it installs tablex for your user (no administrator rights, nothing else to install), adds it to the Start menu and Apps > Installed apps, and a newer installer upgrades it in place; uninstalling keeps your connections and settings. Or take the portable `tablex-<version>-windows-x86_64.zip`, unzip it and run `tablex.exe`. Neither is code signed yet, so SmartScreen asks for a confirmation the first time: **More info** > **Run anyway**.
 
-The Linux and Windows builds do not update themselves: the app tells you about a new release and opens its page.
+The Windows installer build updates itself from the app (**Install & Restart**). The portable zip and the Linux builds do not: the app tells you about a new release and opens its page.
 
 ## Building from source
 
