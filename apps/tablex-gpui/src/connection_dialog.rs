@@ -290,11 +290,11 @@ impl ConnectionDialogInputs {
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("menu.search_databases")));
         let picker_filter = Rc::new(RefCell::new(String::new()));
         let picker_filter_for_events = picker_filter.clone();
-        let picker_search_for_events = picker_search.clone();
-        let picker_subscription = cx.subscribe(&picker_search, move |_, event: &InputEvent, cx| {
+        // The handler gets the input it listens to; a clone captured in it would be a reference cycle.
+        let picker_subscription = cx.subscribe(&picker_search, move |picker_search, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 *picker_filter_for_events.borrow_mut() =
-                    picker_search_for_events.read(cx).value().to_string();
+                    picker_search.read(cx).value().to_string();
                 cx.refresh_windows();
             }
         });
@@ -313,10 +313,9 @@ impl ConnectionDialogInputs {
                 .or_else(|| form.id.is_none().then(String::new)),
         ));
         let color_for_events = color.clone();
-        let custom_for_events = custom_color.clone();
-        let color_subscription = cx.subscribe(&custom_color, move |_, event: &InputEvent, cx| {
+        let color_subscription = cx.subscribe(&custom_color, move |custom_color, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                let text = custom_for_events.read(cx).value().trim().to_string();
+                let text = custom_color.read(cx).value().trim().to_string();
                 let text = if text.starts_with('#') { text } else { format!("#{text}") };
                 if is_hex_color(&text) {
                     *color_for_events.borrow_mut() = Some(text.to_ascii_lowercase());

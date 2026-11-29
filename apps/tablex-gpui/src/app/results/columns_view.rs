@@ -42,11 +42,11 @@ impl AppRoot {
                     .placeholder(t!("properties.filter_fields"))
                     .default_value(filter)
             });
-            let watched = input.clone();
+            // The handler gets the input it listens to: a clone captured here would keep it alive as long as the subscription.
             cx.subscribe(
                 &input,
                 move |this: &mut Self,
-                      _: gpui::Entity<gpui_component::input::InputState>,
+                      watched: gpui::Entity<gpui_component::input::InputState>,
                       event: &gpui_component::input::InputEvent,
                       cx: &mut Context<Self>| {
                     if !matches!(event, gpui_component::input::InputEvent::Change) {

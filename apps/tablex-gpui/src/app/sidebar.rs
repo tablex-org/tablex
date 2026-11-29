@@ -944,10 +944,9 @@ impl AppRoot {
             return input.clone();
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("sidebar.search")));
-        let observed = input.clone();
         cx.subscribe(
             &input,
-            move |this: &mut Self, _, event: &gpui_component::input::InputEvent, cx| {
+            move |this: &mut Self, observed: gpui::Entity<InputState>, event: &gpui_component::input::InputEvent, cx| {
                 if matches!(event, gpui_component::input::InputEvent::Change) {
                     let mut options = this.navigator.search_options().clone();
                     options.query = observed.read(cx).value().to_string();

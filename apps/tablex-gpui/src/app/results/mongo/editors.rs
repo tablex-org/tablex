@@ -166,11 +166,10 @@ impl AppRoot {
         // never a newline), see `single_line_editor`.
         let completion = TabCompletion::for_tab(cx, tab_id, CompletionRole::Filter);
         let editor = cx.new(|cx| single_line_editor(window, cx, "json", value, completion));
-        let editor_for_events = editor.clone();
         cx.subscribe(
             &editor,
             move |this: &mut Self,
-                  _: gpui::Entity<EditorState>,
+                  editor: gpui::Entity<EditorState>,
                   event: &gpui_component::input::InputEvent,
                   cx: &mut Context<Self>| {
                 if !matches!(event, gpui_component::input::InputEvent::Change) {
@@ -183,7 +182,7 @@ impl AppRoot {
                 {
                     return;
                 }
-                let value = editor_for_events.read(cx).value().to_string();
+                let value = editor.read(cx).value().to_string();
                 if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
                     runtime.mongo.filter = value;
                     runtime.mongo.mark_filter_draft();
@@ -213,17 +212,16 @@ impl AppRoot {
             .unwrap_or_else(|| r#"{"_id":1}"#.into());
         let completion = TabCompletion::for_tab(cx, tab_id, CompletionRole::Sort);
         let editor = cx.new(|cx| single_line_editor(window, cx, "json", value, completion));
-        let editor_for_events = editor.clone();
         cx.subscribe(
             &editor,
             move |this: &mut Self,
-                  _: gpui::Entity<EditorState>,
+                  editor: gpui::Entity<EditorState>,
                   event: &gpui_component::input::InputEvent,
                   cx: &mut Context<Self>| {
                 if !matches!(event, gpui_component::input::InputEvent::Change) {
                     return;
                 }
-                let value = editor_for_events.read(cx).value().to_string();
+                let value = editor.read(cx).value().to_string();
                 if this
                     .workspace
                     .runtime(tab_id)
@@ -266,12 +264,11 @@ impl AppRoot {
                 .default_value(value)
                 .completion(completion, window, cx)
         });
-        let editor_for_events = editor.clone();
         cx.subscribe_in(
             &editor,
             window,
             move |this: &mut Self,
-                  _: &gpui::Entity<EditorState>,
+                  editor: &gpui::Entity<EditorState>,
                   event: &gpui_component::input::InputEvent,
                   window: &mut Window,
                   cx: &mut Context<Self>| {
@@ -282,7 +279,7 @@ impl AppRoot {
                 if !matches!(event, gpui_component::input::InputEvent::Change) {
                     return;
                 }
-                let value = editor_for_events.read(cx).value().to_string();
+                let value = editor.read(cx).value().to_string();
                 if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
                     runtime.mongo.filter = value.clone();
                     runtime.mongo.mark_filter_draft();
@@ -327,12 +324,11 @@ impl AppRoot {
                 .default_value(value)
                 .completion(completion, window, cx)
         });
-        let editor_for_events = editor.clone();
         cx.subscribe_in(
             &editor,
             window,
             move |this: &mut Self,
-                  _: &gpui::Entity<EditorState>,
+                  editor: &gpui::Entity<EditorState>,
                   event: &gpui_component::input::InputEvent,
                   window: &mut Window,
                   cx: &mut Context<Self>| {
@@ -343,7 +339,7 @@ impl AppRoot {
                 if !matches!(event, gpui_component::input::InputEvent::Change) {
                     return;
                 }
-                let value = editor_for_events.read(cx).value().to_string();
+                let value = editor.read(cx).value().to_string();
                 if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
                     runtime.mongo.sort = value.clone();
                     runtime.mongo.inspector.error = None;
@@ -407,17 +403,16 @@ impl AppRoot {
             return editor.clone();
         }
         let editor = cx.new(|cx| InputState::new(window, cx).default_value(value));
-        let editor_for_events = editor.clone();
         cx.subscribe(
             &editor,
             move |this: &mut Self,
-                  _: gpui::Entity<InputState>,
+                  editor: gpui::Entity<InputState>,
                   event: &gpui_component::input::InputEvent,
                   cx: &mut Context<Self>| {
                 if !matches!(event, gpui_component::input::InputEvent::Change) {
                     return;
                 }
-                let value = editor_for_events.read(cx).value().to_string();
+                let value = editor.read(cx).value().to_string();
                 if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
                     if let Some(rule) = runtime
                         .mongo

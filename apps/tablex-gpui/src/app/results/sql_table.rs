@@ -339,11 +339,12 @@ impl AppRoot {
         let completion = TabCompletion::for_tab(cx, tab_id, field.completion_role());
         let input =
             cx.new(|cx| single_line_editor(window, cx, "sql", value, completion));
-        let input_for_events = input.clone();
+        // The handler gets the editor it listens to: a clone captured here would keep the editor alive for as long as the
+        // subscription lives, which is as long as the editor.
         cx.subscribe(
             &input,
             move |this: &mut Self,
-                  _: gpui::Entity<EditorState>,
+                  input: gpui::Entity<EditorState>,
                   event: &gpui_component::input::InputEvent,
                   cx: &mut Context<Self>| {
                 if !matches!(event, gpui_component::input::InputEvent::Change) {
@@ -358,7 +359,7 @@ impl AppRoot {
                 if expanded {
                     return;
                 }
-                let value = input_for_events.read(cx).value().to_string();
+                let value = input.read(cx).value().to_string();
                 this.set_sql_table_field_text(tab_id, field, value);
                 this.notify_tab(tab_id, cx);
             },
@@ -419,12 +420,11 @@ impl AppRoot {
                 .default_value(value)
                 .completion(completion, window, cx)
         });
-        let editor_for_events = editor.clone();
         cx.subscribe_in(
             &editor,
             window,
             move |this: &mut Self,
-                  _: &gpui::Entity<EditorState>,
+                  editor: &gpui::Entity<EditorState>,
                   event: &gpui_component::input::InputEvent,
                   window: &mut Window,
                   cx: &mut Context<Self>| {
@@ -435,7 +435,7 @@ impl AppRoot {
                 if !matches!(event, gpui_component::input::InputEvent::Change) {
                     return;
                 }
-                let value = editor_for_events.read(cx).value().to_string();
+                let value = editor.read(cx).value().to_string();
                 this.set_sql_table_field_text(tab_id, field, value.clone());
                 if let Some(compact) = this
                     .sql_table_ui

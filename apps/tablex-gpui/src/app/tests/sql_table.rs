@@ -731,3 +731,50 @@ fn a_clickhouse_table_name_with_a_backslash_is_refused_in_the_tab_and_nothing_ru
     });
     assert!(visual.debug_bounds("sql-query-error").is_some(), "danger state in the bar");
 }
+
+// A closed tab's editors are freed. The handler of an editor's events used to hold a clone of the editor it listens to (the bar's
+// fields, the column search and filter inputs), and the SQL editor's right-click menu builder (kept by the editor itself) held one
+// too, so the editor (and its syntax parser) outlived its tab; a soak of the real app counted the bytes.
+#[gpui::test]
+fn closing_a_tab_frees_the_editors_it_made(cx: &mut TestAppContext) {
+    use results::sql_table::SqlField;
+    let (app, visual, tab_id) = sql_table_app(cx);
+    // A SQL tab (its editor is made when the pane renders it) and the table tab's inputs.
+    let sql_tab = app.update(visual, |this, cx| {
+        let id = this.workspace.open_query_tab_with_metadata("SQL", Default::default());
+        cx.notify();
+        id
+    });
+    settle(visual);
+    let mut editors: Vec<(&str, gpui::AnyWeakEntity)> = Vec::new();
+    visual.update(|window, cx| {
+        app.update(cx, |this, cx| {
+            editors.push(("the SQL tab's editor", this.editor_for_tab(sql_tab, window, cx).downgrade().into()));
+            for (name, field) in [("the Where input", SqlField::Where), ("the Order By input", SqlField::OrderBy)] {
+                editors.push((name, this.sql_table_input(tab_id, field, window, cx).downgrade().into()));
+            }
+            // Kept by the app until the tab closes, as it keeps its own.
+            let search = AppRoot::new_column_search_input(tab_id, String::new(), window, cx, |_, _, _| {});
+            editors.push(("the column search input", search.downgrade().into()));
+            this.sql_table_ui.column_search.insert(tab_id, search);
+            // The Properties columns list has an input of its own.
+            if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
+                runtime.columns_panel.presentation = crate::columns_panel::Presentation::Columns;
+            }
+            this.sync_columns_panel(tab_id, window, cx);
+            let filter = this.columns_filter_inputs.get(&tab_id).expect("the columns filter input is made").downgrade();
+            editors.push(("the columns filter input", filter.into()));
+        });
+    });
+    assert!(editors.iter().all(|(_, editor)| editor.upgrade().is_some()), "the editors to follow");
+    app.update(visual, |this, cx| {
+        this.close_tab(tab_id, cx);
+        this.close_tab(sql_tab, cx);
+    });
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        assert!(this.workspace.tab(tab_id).is_none() && this.workspace.tab(sql_tab).is_none(), "the tabs are closed");
+    });
+    let alive: Vec<&str> = editors.iter().filter(|(_, editor)| editor.upgrade().is_some()).map(|(name, _)| *name).collect();
+    assert!(alive.is_empty(), "still alive after their tabs closed: {alive:?}");
+}

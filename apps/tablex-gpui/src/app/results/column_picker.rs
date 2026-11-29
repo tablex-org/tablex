@@ -272,11 +272,11 @@ impl AppRoot {
         on_change: fn(&mut AppRoot, u64, String),
     ) -> gpui::Entity<InputState> {
         let editor = cx.new(|cx| InputState::new(window, cx).default_value(initial));
-        let source = editor.clone();
+        // The handler gets the editor it listens to: a clone captured here would keep it alive as long as the subscription.
         cx.subscribe(
             &editor,
             move |this: &mut Self,
-                  _: gpui::Entity<InputState>,
+                  source: gpui::Entity<InputState>,
                   event: &gpui_component::input::InputEvent,
                   cx: &mut Context<Self>| {
                 if matches!(event, gpui_component::input::InputEvent::Change) {

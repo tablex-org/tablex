@@ -378,16 +378,17 @@ impl AppRoot {
                 .default_value(sql.clone())
                 .completion(completion, window, cx)
         });
-        let editor_for_events = editor.clone();
+        // The handler gets the editor it listens to: a clone captured here would keep the editor alive for as long as the
+        // subscription lives, which is as long as the editor (a closed tab's editor, and its syntax parser, stayed).
         cx.subscribe(
             &editor,
             move |this: &mut Self,
-                  _: gpui::Entity<EditorState>,
+                  editor: gpui::Entity<EditorState>,
                   event: &gpui_component::input::InputEvent,
                   cx: &mut Context<Self>| {
                 match event {
                     gpui_component::input::InputEvent::Change => {
-                        let text = editor_for_events.read(cx).value().to_string();
+                        let text = editor.read(cx).value().to_string();
                         // By id, not "the active tab": the editor of a tab in an
                         // unfocused pane saves its text too.
                         if let Some(tab) = this.workspace.tab_mut(tab_id_for_events) {
@@ -468,6 +469,7 @@ impl AppRoot {
         self.process_lists.remove(&tab_id);
         self.schema_compares.remove(&tab_id);
         self.find_datas.remove(&tab_id);
+        self.data_compares.remove(&tab_id);
         self.cancel_backup_of_tab(tab_id);
         self.transfer_create.remove(&tab_id);
         self.mongo_ui.expanded_find_editors.remove(&tab_id);
