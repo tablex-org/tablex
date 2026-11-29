@@ -113,6 +113,7 @@ pub fn capabilities<F: Flavor>() -> DriverCapabilities {
             Capability::DatabaseCreate,
             Capability::MetadataTableProperties,
             Capability::MetadataSchemaColumns,
+            Capability::MetadataSchemaProperties,
             Capability::QueryReadOnly,
             Capability::QueryRunToEnd,
         ]
@@ -155,6 +156,10 @@ impl<F: Flavor> DriverBackend for Backend<F> {
 
     fn capabilities() -> DriverCapabilities {
         capabilities::<F>()
+    }
+
+    fn shutdown() {
+        conn::stop_runtime();
     }
 
     fn connect(request: &ConnectRequest) -> Result<MyConnection, BackendError> {
@@ -270,6 +275,7 @@ mod tests {
             Capability::DatabaseCreate,
             Capability::MetadataTableProperties,
             Capability::MetadataSchemaColumns,
+            Capability::MetadataSchemaProperties,
             Capability::QueryReadOnly,
         ] {
             assert!(capabilities.has(capability), "{capability}");

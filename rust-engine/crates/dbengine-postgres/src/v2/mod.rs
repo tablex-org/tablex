@@ -111,6 +111,7 @@ impl DriverBackend for PostgresBackend {
                 Capability::DatabaseCreate,
                 Capability::MetadataTableProperties,
                 Capability::MetadataSchemaColumns,
+                Capability::MetadataSchemaProperties,
                 Capability::QueryReadOnly,
                 Capability::QueryRunToEnd,
             ]
@@ -246,6 +247,7 @@ mod tests {
             Capability::DatabaseCreate,
             Capability::MetadataTableProperties,
             Capability::MetadataSchemaColumns,
+            Capability::MetadataSchemaProperties,
             Capability::QueryReadOnly,
         ] {
             assert!(parsed.has(capability), "{capability}");

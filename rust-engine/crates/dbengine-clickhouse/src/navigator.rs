@@ -18,6 +18,11 @@
 //!   columns of every table and view of the database in one `system.columns` statement per page,
 //!   keyset-paged by `engine_driver_api::sql::schema_columns_cursor` (table name, then `position`),
 //!   with the same [`ColumnRow`] details as the per-table request.
+//! * `payload.properties == true` (with a database, capability `metadata.schema_properties`) lists
+//!   the objects of the database as `properties` nodes (`SqlObjectProperties`), keyset-paged by
+//!   `engine_driver_api::sql::schema_properties_cursor` (the name): four statements a page (the
+//!   names, then the columns, data-skipping indices and parts of the whole page), see
+//!   [`crate::describe::schema_properties_page`].
 //! * The catalog runs on the catalog pool, never behind a running user
 //!   statement. `payload.filter` is a case-insensitive literal substring
 //!   (`positionCaseInsensitiveUTF8`, so `_` and `%` are not wildcards); `limit`
@@ -28,7 +33,9 @@ use crate::sql::escape_param;
 use crate::types::ChType;
 use crate::ChConnection;
 use engine_driver_kit::api::sql::{
-    parse_schema_columns_cursor, schema_columns_cursor, SqlColumnNode, SqlObjectRef, TableColumn,
+    parse_schema_columns_cursor, parse_schema_properties_cursor, schema_columns_cursor,
+    schema_properties_cursor, SqlColumnNode, SqlObjectKind, SqlObjectProperties, SqlObjectRef,
+    TableColumn, TableProperties,
 };
 use engine_driver_kit::api::{NavigatorNode, NavigatorPage, NavigatorRequest};
 use engine_driver_kit::BackendError;
@@ -182,6 +189,74 @@ fn schema_columns_page(
     })
 }
 
+/// `payload.properties == true` with a database and no `object`: the schema-wide properties listing.
+fn schema_properties_database(request: &NavigatorRequest) -> Option<String> {
+    let payload = request.payload.as_ref()?;
+    if payload.get("properties") != Some(&Value::Bool(true)) || text(Some(payload), "object").is_some() {
+        return None;
+    }
+    text(Some(payload), "database")
+        .map(str::to_owned)
+        .or_else(|| request.database.clone().filter(|database| !database.is_empty()))
+}
+
+/// Objects of a schema-properties page when the request says `limit: 0`, and the most it gets: a
+/// page holds the whole description of each.
+const DEFAULT_PROPERTIES_ROWS: u64 = 50;
+const MAX_PROPERTIES_ROWS: u64 = 200;
+
+fn schema_properties_page(
+    connection: &ChConnection,
+    database: String,
+    request: &NavigatorRequest,
+) -> Result<NavigatorPage, BackendError> {
+    let after = match request.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
+        None => None,
+        Some(cursor) => Some(parse_schema_properties_cursor(cursor).ok_or_else(|| {
+            BackendError::with_code("navigator.bad_request", "invalid navigator cursor")
+        })?),
+    };
+    let limit = match request.limit {
+        0 => DEFAULT_PROPERTIES_ROWS,
+        limit => limit.min(MAX_PROPERTIES_ROWS),
+    };
+    let (objects, more) = crate::describe::schema_properties_page(connection, &database, after, limit)?;
+    let next_cursor = more
+        .then(|| objects.last().map(|(name, ..)| schema_properties_cursor(name)))
+        .flatten();
+    Ok(NavigatorPage {
+        nodes: objects
+            .into_iter()
+            .map(|(name, kind, properties)| properties_node(&database, name, kind, properties))
+            .collect(),
+        next_cursor,
+    })
+}
+
+/// A `properties` node: the object and what `describe_object` says of it, less what the contract
+/// leaves out of the listing.
+fn properties_node(database: &str, name: String, kind: &str, properties: TableProperties) -> NavigatorNode {
+    let payload = SqlObjectProperties {
+        object: object_ref(database, &name),
+        object_kind: match kind {
+            "view" => SqlObjectKind::View,
+            "materialized_view" => SqlObjectKind::MaterializedView,
+            _ => SqlObjectKind::Table,
+        },
+        properties,
+    };
+    NavigatorNode {
+        id: format!("properties:{database}:{name}"),
+        kind: "properties".into(),
+        label: name,
+        subtitle: None,
+        icon: Some(kind.into()),
+        has_children: false,
+        payload: serde_json::to_value(&payload).unwrap_or(Value::Null),
+        actions: Vec::new(),
+    }
+}
+
 pub(crate) fn list_nav_nodes(
     connection: &ChConnection,
     request: &NavigatorRequest,
@@ -189,6 +264,9 @@ pub(crate) fn list_nav_nodes(
     connection.check_open(Area::Navigator)?;
     if let Some(database) = schema_columns_database(request) {
         return schema_columns_page(connection, database, request);
+    }
+    if let Some(database) = schema_properties_database(request) {
+        return schema_properties_page(connection, database, request);
     }
     let offset = match request.cursor.as_deref() {
         None | Some("") => 0,

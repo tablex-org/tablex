@@ -792,6 +792,93 @@ fn schema_columns_equal_the_per_table_columns() {
     session.disconnect().unwrap();
 }
 
+/// `metadata.schema_properties`: the schema-wide listing gives each table and view what
+/// `describe_object` gives for the fields a `properties` node carries, also at page sizes that cut
+/// the schema in several pages and for two tables whose names differ only by case.
+#[test]
+#[ignore = "needs a live server (see module docs)"]
+fn schema_properties_equal_describe_object() {
+    use engine_driver_api::sql::{SqlObjectKind, SqlObjectProperties};
+    let database = database_name();
+    let tables = [unique("spA"), unique("spa"), unique("spb"), unique("spchild")];
+    let view = unique("spview");
+    let (fk, check_name) = (unique("fk"), unique("chk"));
+    // The table with the foreign key goes first: the one it points at cannot be dropped before.
+    let _cleanup = Cleanup([tables[3].clone(), view.clone()].into_iter().chain(tables[..3].iter().cloned()).collect());
+    admin_exec(&[
+        &format!(
+            "CREATE TABLE `{database}`.`{}` (id INT NOT NULL AUTO_INCREMENT, code VARCHAR(20) NOT NULL DEFAULT 'abc' COMMENT 'the code', qty INT DEFAULT NULL,
+               price DECIMAL(10,2) DEFAULT 1.50, created DATETIME DEFAULT CURRENT_TIMESTAMP, doubled INT AS (qty * 2) STORED,
+               PRIMARY KEY (id), UNIQUE KEY uq_code (code), KEY idx_qty_code (qty, code),
+               CONSTRAINT `{check_name}` CHECK (qty IS NULL OR qty >= 0)) ENGINE=InnoDB",
+            tables[0]
+        ),
+        &format!("CREATE TABLE `{database}`.`{}` (z TEXT, y DECIMAL(10,2) NOT NULL, x INT, PRIMARY KEY (y, x), KEY idx_x (x DESC))", tables[1]),
+        &format!("CREATE TABLE `{database}`.`{}` (only_one BIGINT UNSIGNED)", tables[2]),
+        &format!(
+            "CREATE TABLE `{database}`.`{}` (cid INT PRIMARY KEY, pid INT,
+               CONSTRAINT `{fk}` FOREIGN KEY (pid) REFERENCES `{}`(id) ON DELETE CASCADE ON UPDATE RESTRICT)",
+            tables[3], tables[0]
+        ),
+        &format!("CREATE VIEW `{database}`.`{view}` AS SELECT id, code FROM `{database}`.`{}`", tables[0]),
+    ]);
+    let mut session = connect();
+    assert!(env().handle.capabilities().has(Capability::MetadataSchemaProperties));
+    let mine: Vec<String> = tables.iter().cloned().chain([view.clone()]).collect();
+    let mut expected: Vec<(String, SqlObjectKind, TableProperties)> = Vec::new();
+    for name in &mine {
+        let described = session
+            .describe_object(&serde_json::to_value(SqlObjectRef { database: Some(database.clone()), schema: None, object: name.clone() }).unwrap())
+            .expect("describe");
+        let mut properties: TableProperties = serde_json::from_value(described).unwrap();
+        // What a properties node leaves out.
+        properties.references = None;
+        properties.triggers = None;
+        properties.ddl = None;
+        let kind = if *name == view { SqlObjectKind::View } else { SqlObjectKind::Table };
+        expected.push((name.clone(), kind, properties));
+    }
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert!(expected.iter().any(|(_, _, p)| p.foreign_keys.as_ref().is_some_and(|fks| !fks.is_empty())));
+    for limit in [1u64, 2, 3, 0] {
+        let mut got: Vec<(String, SqlObjectKind, TableProperties)> = Vec::new();
+        let mut every: Vec<String> = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = nav(
+                &mut session,
+                Some(json!({ "database": database, "properties": true })),
+                None,
+                cursor.as_deref(),
+                limit,
+            );
+            if limit > 0 {
+                assert!(page.nodes.len() as u64 <= limit);
+            }
+            for node in page.nodes {
+                assert_eq!(node.kind, "properties");
+                let payload: SqlObjectProperties = serde_json::from_value(node.payload).unwrap();
+                every.push(payload.object.object.clone());
+                if mine.contains(&payload.object.object) {
+                    got.push((payload.object.object, payload.object_kind, payload.properties));
+                }
+            }
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        // Binary name order, every object once.
+        assert!(every.windows(2).all(|pair| pair[0].as_bytes() < pair[1].as_bytes()), "limit {limit}: {every:?}");
+        assert_eq!(got, expected, "limit {limit}");
+    }
+    let bad = session
+        .list_nav_nodes(&json!({"parent": null, "database": database, "payload": {"database": database, "properties": true}, "cursor": "nonsense", "limit": 10}).to_string())
+        .unwrap_err();
+    assert!(format!("{bad:?}").contains("navigator.bad_request"), "{bad:?}");
+    session.disconnect().unwrap();
+}
+
 /// `run`, with `payload.run_to_end` (capability `query.run_to_end`).
 fn run_to_end(session: &mut DriverSession, sql: &str, limit: u64) -> Result<QueryPage, LoaderError> {
     let operation = session.begin_operation()?;

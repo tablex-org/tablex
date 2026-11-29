@@ -144,7 +144,7 @@ pub(crate) fn column_details(source: SqlColumn) -> TableColumn {
     column(source)
 }
 
-fn to_document(properties: SqlTableProperties) -> TableProperties {
+pub(super) fn to_document(properties: SqlTableProperties) -> TableProperties {
     let foreign_key = |fk: SqlForeignKey| TableForeignKey {
         name: fk.name,
         table: fk.table,

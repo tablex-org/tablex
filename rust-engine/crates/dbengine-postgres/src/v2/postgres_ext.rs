@@ -48,6 +48,109 @@ const POSTGRES_V2_SCHEMA_COLUMNS_SQL: &str = "SELECT c.relname::text, a.attnum::
      ORDER BY c.relname::text COLLATE \"C\", a.attnum
      LIMIT $4";
 
+// ---- schema properties (capability `metadata.schema_properties`) ------------------------------
+//
+// One page of a schema's tables is the page of objects below, then the statements of
+// `table_properties` once for the whole page: the same expressions, with the table name an
+// `ANY($2)` instead of an `= $2` and ordered by it first. The rows of a statement are mapped by
+// the functions `table_properties` maps them with (`postgres_column_from_row` and friends).
+
+/// One page of the objects [`POSTGRES_V2_OBJECTS_PAGE_SQL`] lists, in binary name order after
+/// `$2` (NULL: from the first), `$3` at most, each with what [`POSTGRES_PROPS_OBJECT_SQL`] reads.
+const POSTGRES_V2_PROPS_OBJECTS_SQL: &str = "SELECT c.relname::text, c.relkind::text,
+            pg_catalog.obj_description(c.oid, 'pg_class') AS comment,
+            CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true) END AS view_definition
+     FROM pg_class c
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = $1
+       AND c.relkind IN ('r', 'p', 'v', 'm')
+       AND has_table_privilege(c.oid, 'SELECT')
+       AND ($2::text IS NULL OR c.relname::text COLLATE \"C\" > $2::text)
+     ORDER BY c.relname::text COLLATE \"C\"
+     LIMIT $3";
+
+/// [`POSTGRES_TABLE_COLUMNS_SQL`] for the tables `$2` (a text array); the table is column 8.
+const POSTGRES_V2_PROPS_COLUMNS_SQL: &str = "SELECT a.attname,
+            pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+            NOT a.attnotnull AS nullable,
+            pg_get_expr(ad.adbin, ad.adrelid) AS default_value,
+             a.attnum,
+             a.attgenerated <> '' AS is_generated,
+             a.attidentity <> '' OR COALESCE(pg_get_expr(ad.adbin, ad.adrelid) LIKE 'nextval(%', false) AS auto_increment,
+             EXISTS (
+                 SELECT 1 FROM pg_index idx
+                 WHERE idx.indrelid = c.oid AND idx.indisprimary AND a.attnum = ANY(idx.indkey)
+             ) AS is_primary_key,
+             c.relname::text
+     FROM pg_attribute a
+     JOIN pg_class c ON c.oid = a.attrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+     WHERE n.nspname = $1
+       AND c.relname::text = ANY($2::text[])
+       AND c.relkind IN ('r', 'p', 'v', 'm')
+       AND a.attnum > 0
+       AND NOT a.attisdropped
+      ORDER BY c.relname::text COLLATE \"C\", a.attnum";
+
+/// [`POSTGRES_PROPS_CONSTRAINTS_SQL`] for the tables `$2`; the table is column 4.
+const POSTGRES_V2_PROPS_CONSTRAINTS_SQL: &str = "SELECT con.conname::text,
+            con.contype::text,
+            ARRAY(SELECT att.attname::text
+                  FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+                  JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.attnum
+                  ORDER BY k.ord) AS columns,
+            pg_get_constraintdef(con.oid, true) AS definition,
+            c.relname::text
+     FROM pg_constraint con
+     JOIN pg_class c ON c.oid = con.conrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = $1
+       AND c.relname::text = ANY($2::text[])
+       AND con.contype IN ('p', 'u', 'c', 'x')
+     ORDER BY c.relname::text COLLATE \"C\", con.contype <> 'p', con.conname";
+
+/// [`POSTGRES_PROPS_FOREIGN_KEYS_SQL`] for the tables `$2`; the table is column 2.
+const POSTGRES_V2_PROPS_FOREIGN_KEYS_SQL: &str = postgres_props_foreign_keys_sql!(
+    "local_ns.nspname = $1 AND local_table.relname::text = ANY($2::text[])",
+    "ORDER BY local_table.relname::text COLLATE \"C\", con.conname"
+);
+
+/// [`POSTGRES_PROPS_INDEXES_SQL`] for the tables `$2`; the table is column 7.
+const POSTGRES_V2_PROPS_INDEXES_SQL: &str = "SELECT index_class.relname::text AS index_name,
+            pg_get_indexdef(index_class.oid) AS definition,
+            idx.indisunique AS is_unique,
+            idx.indisprimary AS is_primary,
+            am.amname::text AS method,
+            ARRAY(SELECT pg_get_indexdef(idx.indexrelid, k, true)
+                  FROM generate_series(1, idx.indnkeyatts::int) AS k
+                  ORDER BY k) AS columns,
+            EXISTS (SELECT 1 FROM pg_constraint pc
+                    WHERE pc.conindid = idx.indexrelid AND pc.contype IN ('p', 'u', 'x')) AS backs_constraint,
+            table_class.relname::text
+     FROM pg_index idx
+     JOIN pg_class table_class ON table_class.oid = idx.indrelid
+     JOIN pg_namespace n ON n.oid = table_class.relnamespace
+     JOIN pg_class index_class ON index_class.oid = idx.indexrelid
+     JOIN pg_am am ON am.oid = index_class.relam
+     WHERE n.nspname = $1
+       AND table_class.relname::text = ANY($2::text[])
+     ORDER BY table_class.relname::text COLLATE \"C\", index_class.relname";
+
+/// [`POSTGRES_PROPS_COLUMN_COMMENTS_SQL`] for the tables `$2`; the table is column 2.
+const POSTGRES_V2_PROPS_COLUMN_COMMENTS_SQL: &str = "SELECT a.attname::text,
+            pg_catalog.col_description(a.attrelid, a.attnum) AS comment,
+            c.relname::text
+     FROM pg_attribute a
+     JOIN pg_class c ON c.oid = a.attrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = $1
+       AND c.relname::text = ANY($2::text[])
+       AND a.attnum > 0
+       AND NOT a.attisdropped
+       AND pg_catalog.col_description(a.attrelid, a.attnum) IS NOT NULL
+     ORDER BY c.relname::text COLLATE \"C\", a.attnum";
+
 /// The session settings every connection of the v2 driver gets, sent as `SET`s
 /// right after the connection opens and before anything else runs on it (not as
 /// startup `options`: poolers such as PgBouncer refuse that startup parameter; a
@@ -186,6 +289,121 @@ impl PostgresConn {
                 ))
             })
             .collect()
+    }
+
+    /// One page of the properties of the tables, views and materialized views of `schema`, in binary
+    /// name order after `after` (see [`POSTGRES_V2_PROPS_OBJECTS_SQL`]): `(name, kind, properties)`
+    /// of at most `limit` of them, and whether more follow. Six statements for the page, whatever
+    /// its size. `references` and `triggers` are not read; a table's `ddl` is empty (it needs the
+    /// triggers), a view's is what `table_properties` gives.
+    pub(crate) async fn v2_schema_properties_page(
+        &self,
+        db: &str,
+        schema: &str,
+        after: Option<&str>,
+        limit: i64,
+    ) -> Result<(Vec<(String, SqlObjectKind, SqlTableProperties)>, bool), String> {
+        let client = self.client_for_database(db).await?;
+        let fail = |error: tokio_postgres::Error| postgres_error_detail(&error);
+        let mut objects = client
+            .query(
+                POSTGRES_V2_PROPS_OBJECTS_SQL,
+                &[&schema, &after, &limit.saturating_add(1)],
+            )
+            .await
+            .map_err(fail)?;
+        let more = objects.len() as i64 > limit;
+        objects.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        if objects.is_empty() {
+            return Ok((Vec::new(), false));
+        }
+        let names: Vec<String> = objects
+            .iter()
+            .map(|row| catalog_cell(row, 0))
+            .collect::<Result<_, String>>()?;
+        let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&schema, &names];
+        let (column_rows, constraint_rows, foreign_key_rows, index_rows, comment_rows) = tokio::try_join!(
+            client.query(POSTGRES_V2_PROPS_COLUMNS_SQL, params),
+            client.query(POSTGRES_V2_PROPS_CONSTRAINTS_SQL, params),
+            client.query(POSTGRES_V2_PROPS_FOREIGN_KEYS_SQL, params),
+            client.query(POSTGRES_V2_PROPS_INDEXES_SQL, params),
+            client.query(POSTGRES_V2_PROPS_COLUMN_COMMENTS_SQL, params),
+        )
+        .map_err(fail)?;
+
+        // The rows of each statement are in name order: one pass each would do, a map is simpler.
+        let mut comments: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for row in &comment_rows {
+            comments
+                .entry(catalog_cell(row, 2)?)
+                .or_default()
+                .push((catalog_cell(row, 0)?, catalog_cell(row, 1)?));
+        }
+        let mut found: HashMap<String, SqlTableProperties> = names
+            .iter()
+            .map(|name| {
+                let empty = SqlTableProperties {
+                    columns: Vec::new(),
+                    constraints: Vec::new(),
+                    foreign_keys: Vec::new(),
+                    indexes: Vec::new(),
+                    references: Vec::new(),
+                    triggers: Vec::new(),
+                    ddl: String::new(),
+                };
+                (name.clone(), empty)
+            })
+            .collect();
+        let none = Vec::new();
+        for row in &column_rows {
+            let table: String = catalog_cell(row, 8)?;
+            let column = postgres_column_from_row(row, comments.get(&table).unwrap_or(&none))?;
+            if let Some(properties) = found.get_mut(&table) {
+                properties.columns.push(column);
+            }
+        }
+        for row in &constraint_rows {
+            let table: String = catalog_cell(row, 4)?;
+            if let Some(properties) = found.get_mut(&table) {
+                properties.constraints.push(postgres_constraint_from_row(row)?);
+            }
+        }
+        for row in &foreign_key_rows {
+            let table: String = catalog_cell(row, 2)?;
+            if let Some(properties) = found.get_mut(&table) {
+                properties.foreign_keys.push(postgres_foreign_key_from_row(row)?);
+            }
+        }
+        for row in &index_rows {
+            let table: String = catalog_cell(row, 7)?;
+            if let Some(properties) = found.get_mut(&table) {
+                properties.indexes.push(postgres_index_from_row(row)?);
+            }
+        }
+        let mut page = Vec::with_capacity(objects.len());
+        for row in &objects {
+            let name: String = catalog_cell(row, 0)?;
+            let relkind: String = catalog_cell(row, 1)?;
+            let table_comment: Option<String> = catalog_cell(row, 2)?;
+            let view_definition: Option<String> = catalog_cell(row, 3)?;
+            let (Some(kind), Some(mut properties)) =
+                (SqlObjectKind::from_postgres_relkind(&relkind), found.remove(&name))
+            else {
+                continue;
+            };
+            if matches!(relkind.as_str(), "v" | "m") {
+                properties.ddl = build_postgres_view_ddl(
+                    schema,
+                    &name,
+                    relkind == "m",
+                    view_definition.as_deref().unwrap_or_default(),
+                    &properties.indexes,
+                    table_comment.as_deref(),
+                );
+            }
+            page.push((name, kind, properties));
+        }
+        Ok((page, more))
     }
 
     pub(crate) async fn v2_list_objects_page(

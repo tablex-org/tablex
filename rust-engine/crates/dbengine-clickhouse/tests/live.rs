@@ -477,6 +477,67 @@ fn navigator_describe_create_database_and_batch_edit() {
     );
 }
 
+/// `metadata.schema_properties`: the schema-wide listing gives each object what `describe_object`
+/// gives for the fields a `properties` node carries (all but `references` and `triggers`), at page
+/// sizes that cut the database in several pages.
+#[test]
+#[ignore = "needs TABLEX_TEST_CLICKHOUSE_URI"]
+fn schema_properties_equal_describe_object() {
+    use engine_driver_api::sql::{SqlObjectProperties, TableProperties};
+    let uri = uri();
+    let ctx = load(&uri);
+    let mut conn = ok(ctx.connect());
+    let name = format!("cf_live_{}", ctx.unique());
+    let _drop = scopeguard::Drop(&ctx, ctx.fixture.drop_database(&name));
+    ok(conn.exec(&format!("CREATE DATABASE {name}")));
+    for sql in [
+        format!("CREATE TABLE {name}.events (day Date, tenant Int32, id Int32, label String COMMENT 'the label', note Nullable(String), \
+                 INDEX idx_label label TYPE bloom_filter GRANULARITY 4, INDEX idx_note note TYPE minmax GRANULARITY 1) \
+                 ENGINE = MergeTree PARTITION BY toYYYYMM(day) ORDER BY (tenant, id) TTL day + INTERVAL 100 YEAR"),
+        format!("INSERT INTO {name}.events VALUES ('2024-01-01', 1, 1, 'a', NULL), ('2024-02-01', 1, 2, 'b', 'x')"),
+        format!("CREATE TABLE {name}.mem (id Int32, v Int32 DEFAULT 7, w Int32 MATERIALIZED v + 1) ENGINE = Memory"),
+        format!("CREATE VIEW {name}.v AS SELECT id FROM {name}.events"),
+        format!("CREATE TABLE {name}.sink (id Int32) ENGINE = MergeTree ORDER BY id"),
+        format!("CREATE MATERIALIZED VIEW {name}.mv TO {name}.sink AS SELECT id FROM {name}.events"),
+    ] {
+        ok(conn.exec(&sql));
+    }
+    let listed = conn
+        .nav(&json!({"parent": null, "database": name, "payload": {"database": name}, "cursor": null, "limit": 0}))
+        .unwrap();
+    let mut expected: Vec<(String, TableProperties)> = Vec::new();
+    for node in &listed.nodes {
+        let described = conn.describe(&json!({"database": name, "object": node.label})).unwrap();
+        let mut properties: TableProperties = serde_json::from_value(described).unwrap();
+        properties.references = None;
+        properties.triggers = None;
+        expected.push((node.label.clone(), properties));
+    }
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(expected.len(), 5);
+    for limit in [1u64, 2, 0] {
+        let mut got = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = conn
+                .nav(&json!({"parent": null, "database": name, "payload": {"database": name, "properties": true}, "cursor": cursor, "limit": limit}))
+                .unwrap();
+            for node in page.nodes {
+                assert_eq!(node.kind, "properties");
+                let payload: SqlObjectProperties = serde_json::from_value(node.payload).unwrap();
+                got.push((payload.object.object, payload.properties));
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(got, expected, "limit {limit}");
+    }
+    let (rejected, ..) = code(conn.nav(&json!({"parent": null, "database": name, "payload": {"database": name, "properties": true}, "cursor": "nonsense", "limit": 5})));
+    assert_eq!(rejected, "navigator.bad_request");
+}
+
 mod scopeguard {
     use super::Ctx;
     /// Runs cleanup statements when dropped, even if the test panics.

@@ -24,6 +24,19 @@
 //!   details the per-table request gives. A table-like object the per-table request would list
 //!   but the driver leaves out is simply absent: a host asks for it on its own. Paged by the
 //!   keyset `cursor` of [`schema_columns_cursor`], never by offset.
+//! * Schema properties (capability `metadata.schema_properties`): a navigator request on a schema (a
+//!   database for drivers without schemas) whose `payload` has `"properties": true` (and no
+//!   `object`) lists the tables, views and materialized views of the schema as `properties`
+//!   nodes, each with a [`SqlObjectProperties`] payload: the object's [`TableProperties`] as
+//!   `describe_object` gives them for the same object, for the fields the node carries. Always
+//!   there: `columns`, `keys`, `foreign_keys` and `indexes`. `references` and `triggers` are
+//!   left out (`None`); `ddl` is there where the driver has it without a statement per object
+//!   (PostgreSQL's for a view, ClickHouse's for every object) and left out where it would need
+//!   one (MySQL and MariaDB): a host that needs a field the node does not have asks
+//!   `describe_object`. Ordered by object name (binary order) and paged by the keyset `cursor`
+//!   of [`schema_properties_cursor`] (`limit` objects a page, never by offset), so a page is
+//!   bounded however large the schema is. An object the per-object request would describe but
+//!   the driver leaves out is simply absent: a host asks for it on its own.
 //! * Schema objects: a navigator request on a schema (a database for drivers
 //!   without schemas) with `payload.kind` set to a [`SchemaObjectKind`] lists only
 //!   the objects of that kind. `materialized_view` answers table-like nodes
@@ -278,6 +291,35 @@ pub fn parse_schema_columns_cursor(cursor: &str) -> Option<(&str, i64)> {
     Some((table, ordinal.parse().ok()?))
 }
 
+/// Cursor of a schema-properties page: the last object sent, so the next page continues after
+/// it. Opaque to the host.
+pub fn schema_properties_cursor(object: &str) -> String {
+    format!("o:{object}")
+}
+
+/// The object a [`schema_properties_cursor`] holds; `None` when it is not one.
+pub fn parse_schema_properties_cursor(cursor: &str) -> Option<&str> {
+    cursor.strip_prefix("o:")
+}
+
+/// What kind of table-like object a [`SqlObjectProperties`] describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SqlObjectKind {
+    Table,
+    View,
+    MaterializedView,
+}
+
+/// Payload of a navigator `properties` node (see the schema properties request above).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlObjectProperties {
+    #[serde(flatten)]
+    pub object: SqlObjectRef,
+    pub object_kind: SqlObjectKind,
+    pub properties: TableProperties,
+}
+
 /// Payload of a navigator `column` node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SqlColumnNode {
@@ -465,6 +507,28 @@ pub struct TableTrigger {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn schema_properties_cursor_round_trips_any_name() {
+        for name in ["orders", "a:b", "", "o:x"] {
+            assert_eq!(parse_schema_properties_cursor(&schema_properties_cursor(name)), Some(name));
+        }
+        assert_eq!(parse_schema_properties_cursor("orders"), None);
+    }
+
+    #[test]
+    fn a_properties_payload_carries_the_object_and_its_properties() {
+        let payload = SqlObjectProperties {
+            object: SqlObjectRef { database: Some("app".into()), schema: None, object: "t".into() },
+            object_kind: SqlObjectKind::View,
+            properties: TableProperties { ddl: Some("CREATE VIEW t AS SELECT 1".into()), ..TableProperties::default() },
+        };
+        let value = serde_json::to_value(&payload).unwrap();
+        assert_eq!(value["object"], "t");
+        assert_eq!(value["object_kind"], "view");
+        assert_eq!(value["properties"]["ddl"], "CREATE VIEW t AS SELECT 1");
+        assert_eq!(serde_json::from_value::<SqlObjectProperties>(value).unwrap(), payload);
+    }
 
     #[test]
     fn schema_columns_cursor_round_trips_a_table_with_colons() {

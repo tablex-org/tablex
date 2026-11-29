@@ -4534,3 +4534,106 @@ fn a_cancel_inside_a_joined_insert_rolls_the_whole_batch_back_and_the_session_st
     h.exec("INSERT INTO {s}.slow(id) VALUES (5000)");
 }
 
+
+/// `metadata.schema_properties`: the schema-wide listing gives, object by object, what
+/// `describe_object` gives for the fields it carries (columns with their comments, keys, foreign
+/// keys, indexes, a view's source), at page sizes that cut the schema in several pages.
+#[test]
+#[ignore = "needs TABLEX_TEST_PG_URI (dedicated PostgreSQL test server)"]
+fn schema_properties_equal_describe_object() {
+    use engine_driver_kit::api::sql::{SqlObjectKind, SqlObjectProperties};
+    let uri = pg_uri();
+    let mut h = Harness::new(&uri);
+    h.exec("CREATE TABLE {s}.parent (id bigint PRIMARY KEY, label text UNIQUE NOT NULL)");
+    h.exec(
+        "CREATE TABLE {s}.child (id serial PRIMARY KEY, parent_id bigint NOT NULL REFERENCES {s}.parent(id) ON DELETE CASCADE ON UPDATE SET NULL,
+            qty int CHECK (qty > 0), note text DEFAULT 'n', \"Mixed\" text, g int GENERATED ALWAYS AS (qty * 2) STORED)",
+    );
+    h.exec("CREATE INDEX child_note_idx ON {s}.child USING btree (note, \"Mixed\")");
+    h.exec("CREATE INDEX child_expr_idx ON {s}.child (lower(note)) WHERE qty > 1");
+    h.exec("COMMENT ON TABLE {s}.child IS 'a child'");
+    h.exec("COMMENT ON COLUMN {s}.child.note IS 'free text'");
+    h.exec("CREATE TABLE {s}.\"Beta:T\" (a int, b varchar(20), PRIMARY KEY (b, a), FOREIGN KEY (a) REFERENCES {s}.parent(id))");
+    h.exec("CREATE TABLE {s}.zed (z int, y text, x text)");
+    h.exec("ALTER TABLE {s}.zed DROP COLUMN y");
+    h.exec("CREATE VIEW {s}.child_v AS SELECT id, note FROM {s}.child");
+    h.exec("COMMENT ON VIEW {s}.child_v IS 'a view'");
+    h.exec("CREATE MATERIALIZED VIEW {s}.child_m AS SELECT id FROM {s}.child");
+    h.exec("CREATE UNIQUE INDEX child_m_id ON {s}.child_m (id)");
+    h.exec("CREATE TABLE {s}.part (k int, v text) PARTITION BY RANGE (k)");
+    h.exec("CREATE TABLE {s}.part_1 PARTITION OF {s}.part FOR VALUES FROM (0) TO (10)");
+    h.exec("CREATE SEQUENCE {s}.seq_not_a_table");
+    let schema = h.schema.clone();
+    let database = h.scalar("SELECT current_database()");
+    assert!(h.handle.capabilities().has(Capability::MetadataSchemaProperties));
+
+    // The objects the per-object request lists, described one by one.
+    let listed = h.nav(json!({
+        "parent": null, "database": database,
+        "payload": {"database": database, "schema": schema}, "cursor": null, "limit": 100
+    }));
+    let mut expected: Vec<(String, SqlObjectKind, TableProperties)> = Vec::new();
+    for node in &listed.nodes {
+        let described = h.session.describe_object(&node.payload).expect("describe");
+        let mut properties: TableProperties = serde_json::from_value(described).unwrap();
+        let kind = match node.kind.as_str() {
+            "view" => SqlObjectKind::View,
+            "materialized_view" => SqlObjectKind::MaterializedView,
+            _ => SqlObjectKind::Table,
+        };
+        // What a properties node leaves out.
+        properties.references = None;
+        properties.triggers = None;
+        if kind == SqlObjectKind::Table {
+            properties.ddl = None;
+        }
+        expected.push((node.label.clone(), kind, properties));
+    }
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert!(expected.len() >= 7, "{}", expected.len());
+    assert!(expected.iter().any(|(_, kind, p)| *kind == SqlObjectKind::View && p.ddl.is_some()));
+
+    for limit in [1u64, 2, 3, 0] {
+        let mut got = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let page = h.nav(json!({
+                "parent": null, "database": database,
+                "payload": {"database": database, "schema": schema, "properties": true},
+                "cursor": cursor, "limit": limit
+            }));
+            pages += 1;
+            if limit > 0 {
+                assert!(page.nodes.len() as u64 <= limit);
+            }
+            for node in page.nodes {
+                assert_eq!(node.kind, "properties");
+                let payload: SqlObjectProperties = serde_json::from_value(node.payload).unwrap();
+                got.push((payload.object.object, payload.object_kind, payload.properties));
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        if limit == 1 {
+            assert_eq!(pages, expected.len(), "one object a page");
+        }
+        let names: Vec<&String> = got.iter().map(|(name, ..)| name).collect();
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]), "binary name order: {names:?}");
+        assert_eq!(got, expected, "limit {limit}");
+    }
+    let bad = h
+        .session
+        .list_nav_nodes(
+            &json!({
+                "parent": null, "database": database,
+                "payload": {"database": database, "schema": schema, "properties": true},
+                "cursor": "nonsense", "limit": 10
+            })
+            .to_string(),
+        )
+        .unwrap_err();
+    assert_eq!(rejected_code(&bad), "navigator.bad_request");
+}

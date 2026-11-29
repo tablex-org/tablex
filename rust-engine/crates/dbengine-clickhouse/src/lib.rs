@@ -418,6 +418,7 @@ fn capabilities() -> DriverCapabilities {
             Capability::DatabaseCreate,
             Capability::MetadataTableProperties,
             Capability::MetadataSchemaColumns,
+            Capability::MetadataSchemaProperties,
             Capability::QueryReadOnly,
         ]
         .map(|capability| capability.as_str().to_owned())
@@ -572,6 +573,7 @@ mod tests {
             Capability::DatabaseCreate,
             Capability::MetadataTableProperties,
             Capability::MetadataSchemaColumns,
+            Capability::MetadataSchemaProperties,
             Capability::QueryReadOnly,
         ] {
             assert!(capabilities.has(capability), "{capability}");

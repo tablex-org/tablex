@@ -12,6 +12,7 @@
 //! | `database` + `schema` + `kind`       | the objects of one `SchemaObjectKind` |
 //! | `database` + `schema` + `object`     | columns of that object             |
 //! | `database` + `schema` + `columns: true` | the columns of every table-like object of the schema |
+//! | `database` + `schema` + `properties: true` | the properties of every table-like object of the schema |
 //!
 //! The databases level lists every database that accepts connections, also those the user holds
 //! no CONNECT privilege on: their nodes carry `"can_connect": false` in the payload (absent =
@@ -19,6 +20,10 @@
 //!
 //! `columns: true` (capability `metadata.schema_columns`) pages by the keyset cursor of
 //! `engine_driver_api::sql::schema_columns_cursor`, in SQL, one statement per page.
+//!
+//! `properties: true` (capability `metadata.schema_properties`) pages by the keyset cursor of
+//! `engine_driver_api::sql::schema_properties_cursor`: six statements per page of `limit`
+//! objects, each page a `properties` node per object (`SqlObjectProperties`).
 //!
 //! Extra payload key `filter`: case-insensitive literal substring on object
 //! names (object level only), pushed into SQL with bound parameters.
@@ -50,7 +55,8 @@ use super::connection::PgConnection;
 use super::schema_objects;
 use crate::db::postgres::SqlObjectKind;
 use engine_driver_kit::api::sql::{
-    parse_schema_columns_cursor, schema_columns_cursor, SchemaObjectKind, SqlColumnNode, SqlObjectRef,
+    parse_schema_columns_cursor, parse_schema_properties_cursor, schema_columns_cursor,
+    schema_properties_cursor, SchemaObjectKind, SqlColumnNode, SqlObjectProperties, SqlObjectRef,
 };
 use engine_driver_kit::api::{NavigatorNode, NavigatorPage, NavigatorRequest};
 use engine_driver_kit::BackendError;
@@ -72,6 +78,9 @@ pub(crate) const NAVIGATOR_KINDS: [&str; 11] = [
 
 const DEFAULT_PAGE: u64 = 500;
 const MAX_PAGE: u64 = 5000;
+/// Objects of a schema-properties page (a page holds the whole description of each).
+const DEFAULT_PROPERTIES_PAGE: u64 = 50;
+const MAX_PROPERTIES_PAGE: u64 = 200;
 
 /// Where in the tree a request points.
 #[derive(Debug, PartialEq, Eq)]
@@ -93,6 +102,11 @@ enum Level<'a> {
     },
     /// The columns of every table-like object of the schema.
     SchemaColumns {
+        database: &'a str,
+        schema: &'a str,
+    },
+    /// The properties of every table-like object of the schema.
+    SchemaProperties {
         database: &'a str,
         schema: &'a str,
     },
@@ -132,6 +146,15 @@ fn level(request: &NavigatorRequest) -> Result<Level<'_>, BackendError> {
                 == Some(&Value::Bool(true)) =>
         {
             Level::SchemaColumns { database, schema }
+        }
+        (Some(database), Some(schema), None)
+            if request
+                .payload
+                .as_ref()
+                .and_then(|payload| payload.get("properties"))
+                == Some(&Value::Bool(true)) =>
+        {
+            Level::SchemaProperties { database, schema }
         }
         (Some(database), Some(schema), None) => Level::Objects {
             database,
@@ -201,6 +224,9 @@ pub(crate) fn list(
     if let Level::SchemaColumns { database, schema } = level {
         return schema_columns(connection, request, database, schema);
     }
+    if let Level::SchemaProperties { database, schema } = level {
+        return schema_properties(connection, request, database, schema);
+    }
     let (offset, limit) = window(request)?;
     // On the metadata connection: never behind a running user query.
     connection.with_metadata(
@@ -261,7 +287,9 @@ pub(crate) fn list(
                     nodes.truncate(limit);
                     Ok(NavigatorPage { nodes, next_cursor })
                 }
-                Level::SchemaColumns { .. } => Err("schema columns are answered before the page window".into()),
+                Level::SchemaColumns { .. } | Level::SchemaProperties { .. } => {
+                    Err("schema columns and properties are answered before the page window".into())
+                }
                 Level::Columns {
                     database,
                     schema,
@@ -329,6 +357,82 @@ fn schema_columns(
             })
         },
     )
+}
+
+/// One page of the schema's properties, keyset-paged by object name: `limit` objects at most.
+fn schema_properties(
+    connection: &PgConnection,
+    request: &NavigatorRequest,
+    database: &str,
+    schema: &str,
+) -> Result<NavigatorPage, BackendError> {
+    let limit = match request.limit {
+        0 => DEFAULT_PROPERTIES_PAGE,
+        limit => limit.min(MAX_PROPERTIES_PAGE),
+    };
+    let after = match request.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
+        None => None,
+        Some(cursor) => Some(parse_schema_properties_cursor(cursor).ok_or_else(|| {
+            BackendError::with_code("navigator.bad_request", "invalid navigator cursor")
+        })?),
+    };
+    connection.with_metadata(
+        "navigator",
+        "navigator request",
+        |_| false,
+        |inner| async move {
+            let (objects, more) = inner
+                .v2_schema_properties_page(database, schema, after, i64::try_from(limit).unwrap_or(i64::MAX))
+                .await?;
+            let next_cursor = more
+                .then(|| objects.last().map(|(name, ..)| schema_properties_cursor(name)))
+                .flatten();
+            Ok(NavigatorPage {
+                nodes: objects
+                    .into_iter()
+                    .map(|(name, kind, properties)| properties_node(database, schema, &name, kind, properties))
+                    .collect(),
+                next_cursor,
+            })
+        },
+    )
+}
+
+/// What a `properties` node carries of `describe_object`: no references, no triggers, and a DDL
+/// for a view only (a table's needs the triggers).
+fn properties_node(
+    database: &str,
+    schema: &str,
+    object: &str,
+    kind: SqlObjectKind,
+    properties: crate::db::postgres::SqlTableProperties,
+) -> NavigatorNode {
+    let is_table = kind == SqlObjectKind::Table;
+    let mut properties = super::describe::to_document(properties);
+    properties.references = None;
+    properties.triggers = None;
+    if is_table {
+        properties.ddl = None;
+    }
+    let payload = SqlObjectProperties {
+        object: object_ref(database, schema, object),
+        object_kind: match kind {
+            SqlObjectKind::Table => engine_driver_kit::api::sql::SqlObjectKind::Table,
+            SqlObjectKind::View => engine_driver_kit::api::sql::SqlObjectKind::View,
+            SqlObjectKind::MaterializedView => engine_driver_kit::api::sql::SqlObjectKind::MaterializedView,
+        },
+        properties,
+    };
+    NavigatorNode {
+        id: format!("properties:{database}:{schema}:{object}"),
+        kind: "properties".into(),
+        label: object.into(),
+        subtitle: None,
+        icon: Some(kind_name(kind).into()),
+        has_children: false,
+        payload: payload_of(&payload),
+        actions: Vec::new(),
+    }
 }
 
 /// `can_connect` is in the payload only when it is `false`: a database without the key is one

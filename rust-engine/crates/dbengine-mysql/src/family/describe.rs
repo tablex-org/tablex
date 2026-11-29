@@ -20,6 +20,7 @@ use engine_driver_kit::BackendError;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Row};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fmt::Write;
 
 pub(super) fn describe_object(
@@ -107,6 +108,218 @@ async fn load(
     })
 }
 
+/// One page of the properties of the tables and views of `database`, in binary name order after
+/// `after`: `(name, is_view, properties)` of at most `limit` of them, and whether more follow. The
+/// page is one statement for the names and one each for the columns, keys, indexes and foreign
+/// keys of all its tables, whatever its size; the rows of each table go through the builders
+/// [`load`] uses. As the contract says, `references`, `triggers` and `ddl` are left out (`None`).
+pub(super) async fn schema_properties_page(
+    conn: &mut Conn,
+    dialect: Dialect,
+    database: &str,
+    after: Option<&str>,
+    limit: u64,
+) -> Result<(Vec<(String, bool, TableProperties)>, bool), BackendError> {
+    let mut sql = String::from(
+        "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE <> 'SEQUENCE'",
+    );
+    let mut params: Vec<mysql_async::Value> = vec![database.into()];
+    if let Some(after) = after {
+        sql.push_str(" AND CAST(TABLE_NAME AS BINARY) > CAST(? AS BINARY)");
+        params.push(after.into());
+    }
+    let _ = write!(sql, " ORDER BY CAST(TABLE_NAME AS BINARY) LIMIT {}", limit.saturating_add(1));
+    let mut objects: Vec<(String, String)> = conn.exec(sql, params).await.map_err(failed)?;
+    let more = objects.len() as u64 > limit;
+    objects.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    if objects.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+
+    // `TABLE_NAME` compares case-insensitively here, so a table whose name differs from a page
+    // table's by case only is also read; its rows are dropped when they are grouped.
+    let marks = vec!["?"; objects.len()].join(", ");
+    let params = || -> Vec<mysql_async::Value> {
+        let mut params: Vec<mysql_async::Value> = vec![database.into()];
+        params.extend(objects.iter().map(|(name, _)| mysql_async::Value::from(name.as_str())));
+        params
+    };
+    let column_rows: Vec<BulkColumnRow> = conn
+        .exec(
+            format!(
+                "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_KEY, \
+                 COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT, \
+                 CHARACTER_SET_NAME, COLLATION_NAME, TABLE_NAME \
+                 FROM information_schema.COLUMNS \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) \
+                 ORDER BY TABLE_NAME, ORDINAL_POSITION"
+            ),
+            params(),
+        )
+        .await
+        .map_err(failed)?;
+    let declared: Vec<(String, String, String)> = conn
+        .exec(
+            format!(
+                "SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE, TABLE_NAME \
+                 FROM information_schema.TABLE_CONSTRAINTS \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) \
+                 AND CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE')"
+            ),
+            params(),
+        )
+        .await
+        .map_err(failed)?;
+    let members: Vec<(String, String, String)> = conn
+        .exec(
+            format!(
+                "SELECT CONSTRAINT_NAME, COLUMN_NAME, TABLE_NAME \
+                 FROM information_schema.KEY_COLUMN_USAGE \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) AND REFERENCED_TABLE_NAME IS NULL \
+                 ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
+            ),
+            params(),
+        )
+        .await
+        .map_err(failed)?;
+    let table_match = match dialect {
+        Dialect::MariaDb => " AND cc.TABLE_NAME = tc.TABLE_NAME",
+        Dialect::MySql => "",
+    };
+    let checks: Vec<(String, String, String)> = conn
+        .exec(
+            format!(
+                "SELECT cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE, tc.TABLE_NAME \
+                 FROM information_schema.TABLE_CONSTRAINTS tc \
+                 JOIN information_schema.CHECK_CONSTRAINTS cc \
+                   ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA \
+                  AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME{table_match} \
+                 WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME IN ({marks}) AND tc.CONSTRAINT_TYPE = 'CHECK' \
+                 ORDER BY tc.TABLE_NAME, cc.CONSTRAINT_NAME"
+            ),
+            params(),
+        )
+        .await
+        .map_err(failed)?;
+    let expression = match dialect {
+        Dialect::MySql => "EXPRESSION",
+        Dialect::MariaDb => "NULL",
+    };
+    let index_rows: Vec<BulkIndexRow> = conn
+        .exec(
+            format!(
+                "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, {expression}, INDEX_TYPE, TABLE_NAME \
+                 FROM information_schema.STATISTICS \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) \
+                 ORDER BY TABLE_NAME, INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX"
+            ),
+            params(),
+        )
+        .await
+        .map_err(failed)?;
+    let foreign_key_rows: Vec<ForeignKeyRow> = conn
+        .exec(
+            format!(
+                "SELECT kcu.CONSTRAINT_NAME, kcu.TABLE_SCHEMA, kcu.TABLE_NAME, kcu.COLUMN_NAME, \
+                        kcu.REFERENCED_TABLE_SCHEMA, kcu.REFERENCED_TABLE_NAME, \
+                        kcu.REFERENCED_COLUMN_NAME, rc.UPDATE_RULE, rc.DELETE_RULE \
+                 FROM information_schema.KEY_COLUMN_USAGE kcu \
+                 JOIN information_schema.REFERENTIAL_CONSTRAINTS rc \
+                   ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA \
+                  AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME \
+                  AND rc.TABLE_NAME = kcu.TABLE_NAME \
+                 WHERE kcu.REFERENCED_TABLE_NAME IS NOT NULL \
+                   AND kcu.TABLE_SCHEMA = ? AND kcu.TABLE_NAME IN ({marks}) \
+                 ORDER BY kcu.TABLE_SCHEMA, kcu.TABLE_NAME, kcu.CONSTRAINT_NAME, kcu.ORDINAL_POSITION"
+            ),
+            params(),
+        )
+        .await
+        .map_err(failed)?;
+
+    // Rows of each table, in the order the statements gave them.
+    fn by_table<R>(rows: Vec<R>, table: impl Fn(&R) -> &str) -> HashMap<String, Vec<R>> {
+        let mut grouped: HashMap<String, Vec<R>> = HashMap::new();
+        for row in rows {
+            match grouped.get_mut(table(&row)) {
+                Some(rows) => rows.push(row),
+                None => {
+                    grouped.insert(table(&row).to_owned(), vec![row]);
+                }
+            }
+        }
+        grouped
+    }
+    let mut column_rows = by_table(column_rows, |row| row.11.as_str());
+    let mut declared = by_table(declared, |row| row.2.as_str());
+    let mut members = by_table(members, |row| row.2.as_str());
+    let mut checks = by_table(checks, |row| row.2.as_str());
+    let mut index_rows = by_table(index_rows, |row| row.5.as_str());
+    let mut foreign_key_rows = by_table(foreign_key_rows, |row| row.2.as_str());
+    let two = |rows: Option<Vec<(String, String, String)>>| -> Vec<(String, String)> {
+        rows.into_iter().flatten().map(|(a, b, _)| (a, b)).collect()
+    };
+    Ok((
+        objects
+            .into_iter()
+            .map(|(name, table_type)| {
+                let columns = column_rows
+                    .remove(&name)
+                    .into_iter()
+                    .flatten()
+                    .map(|(a, b, c, d, e, f, g, h, i, j, k, _)| column_of(dialect, (a, b, c, d, e, f, g, h, i, j, k)))
+                    .collect();
+                let is_view = table_type.contains("VIEW");
+                // A view has no keys, indexes or foreign keys, whatever the catalog holds.
+                let properties = if is_view {
+                    TableProperties {
+                        columns,
+                        keys: Some(Vec::new()),
+                        foreign_keys: Some(Vec::new()),
+                        indexes: Some(Vec::new()),
+                        ..TableProperties::default()
+                    }
+                } else {
+                    let indexes = index_rows
+                        .remove(&name)
+                        .into_iter()
+                        .flatten()
+                        .map(|(index, non_unique, column, expression, method, _)| (index, non_unique, column, expression, method))
+                        .collect();
+                    TableProperties {
+                        columns,
+                        keys: Some(build_keys(two(declared.remove(&name)), two(members.remove(&name)), two(checks.remove(&name)))),
+                        foreign_keys: Some(build_foreign_keys(foreign_key_rows.remove(&name).unwrap_or_default(), database)),
+                        indexes: Some(build_indexes(indexes)),
+                        ..TableProperties::default()
+                    }
+                };
+                (name, is_view, properties)
+            })
+            .collect(),
+        more,
+    ))
+}
+
+/// `INDEX_NAME, NON_UNIQUE, COLUMN_NAME, EXPRESSION, INDEX_TYPE, TABLE_NAME`.
+type BulkIndexRow = (String, i64, Option<String>, Option<String>, String, String);
+
+type BulkColumnRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+);
+
 type ColumnRow = (
     String,
     String,
@@ -138,50 +351,38 @@ async fn columns(
         )
         .await
         .map_err(failed)?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(
-                name,
-                column_type,
-                data_type,
-                nullable,
-                key,
-                default,
-                extra,
-                generation,
-                comment,
-                character_set,
-                collation,
-            )| {
-                let extra_lower = extra.to_ascii_lowercase();
-                let generated =
-                    extra_lower.contains("generated") && !extra_lower.contains("default_generated");
-                let generation = generation.filter(|expression| !expression.is_empty());
-                let default_expression = if generated {
-                    generation.clone()
-                } else {
-                    default_expression(dialect, default, &data_type, &extra_lower)
-                };
-                TableColumn {
-                    name,
-                    data_type: column_type,
-                    nullable: nullable.eq_ignore_ascii_case("YES"),
-                    primary_key: key == "PRI",
-                    is_generated: Some(generated),
-                    default_expression,
-                    auto_increment: Some(extra_lower.contains("auto_increment")),
-                    comment: Some(comment).filter(|comment| !comment.is_empty()),
-                    attributes: Some(ColumnAttributes {
-                        character_set: character_set.filter(|set| !set.is_empty()),
-                        collation: collation.filter(|collation| !collation.is_empty()),
-                        extra,
-                        generation_expression: generation,
-                    }),
-                }
-            },
-        )
-        .collect())
+    Ok(rows.into_iter().map(|row| column_of(dialect, row)).collect())
+}
+
+/// What `information_schema.COLUMNS` says of one column, as the contract has it.
+fn column_of(
+    dialect: Dialect,
+    (name, column_type, data_type, nullable, key, default, extra, generation, comment, character_set, collation): ColumnRow,
+) -> TableColumn {
+    let extra_lower = extra.to_ascii_lowercase();
+    let generated = extra_lower.contains("generated") && !extra_lower.contains("default_generated");
+    let generation = generation.filter(|expression| !expression.is_empty());
+    let default_expression = if generated {
+        generation.clone()
+    } else {
+        default_expression(dialect, default, &data_type, &extra_lower)
+    };
+    TableColumn {
+        name,
+        data_type: column_type,
+        nullable: nullable.eq_ignore_ascii_case("YES"),
+        primary_key: key == "PRI",
+        is_generated: Some(generated),
+        default_expression,
+        auto_increment: Some(extra_lower.contains("auto_increment")),
+        comment: Some(comment).filter(|comment| !comment.is_empty()),
+        attributes: Some(ColumnAttributes {
+            character_set: character_set.filter(|set| !set.is_empty()),
+            collation: collation.filter(|collation| !collation.is_empty()),
+            extra,
+            generation_expression: generation,
+        }),
+    }
 }
 
 /// `COLUMN_DEFAULT` as SQL text. The two servers differ here:

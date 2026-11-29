@@ -19,14 +19,21 @@
 //! (`engine_driver_api::sql::schema_columns_cursor`). Binary, because the case-insensitive
 //! collation of the name column would interleave the columns of `T` and `t`.
 //!
+//! `payload.properties == true` (capability `metadata.schema_properties`) lists the tables and views of
+//! the database as `properties` nodes (`SqlObjectProperties`), in the same binary name order and
+//! by a keyset cursor (`engine_driver_api::sql::schema_properties_cursor`): five statements a page
+//! (the names, then the columns, keys, indexes and foreign keys of the whole page), see
+//! [`describe::schema_properties_page`].
+//!
 //! The other listings use an offset cursor, not a keyset one: `information_schema` name columns use
 //! case-insensitive collations on MariaDB, where a `name > ?` keyset would skip
 //! tables that differ only by case.
 
 use super::conn::describe_error;
-use super::{schema_objects, Dialect, MyConnection};
+use super::{describe, schema_objects, Dialect, MyConnection};
 use engine_driver_kit::api::sql::{
-    parse_schema_columns_cursor, schema_columns_cursor, SchemaObjectKind, SqlColumnNode, SqlObjectRef, TableColumn,
+    parse_schema_columns_cursor, parse_schema_properties_cursor, schema_columns_cursor, schema_properties_cursor,
+    SchemaObjectKind, SqlColumnNode, SqlObjectKind, SqlObjectProperties, SqlObjectRef, TableColumn, TableProperties,
 };
 use engine_driver_kit::api::{NavigatorNode, NavigatorPage, NavigatorRequest};
 use engine_driver_kit::BackendError;
@@ -192,6 +199,75 @@ fn schema_columns_page(
     })
 }
 
+/// `payload.properties == true` with a database: the schema-wide properties listing.
+fn schema_properties_database(request: &NavigatorRequest) -> Option<String> {
+    let payload = request.payload.as_ref()?;
+    if payload.get("properties") != Some(&Value::Bool(true)) || text(Some(payload), "object").is_some() {
+        return None;
+    }
+    text(Some(payload), "database")
+        .map(str::to_owned)
+        .or_else(|| request.database.clone().filter(|database| !database.is_empty()))
+}
+
+/// Objects of a schema-properties page when the request says `limit: 0`, and the most it gets: a
+/// page holds the whole description of each.
+const DEFAULT_PROPERTIES_ROWS: u64 = 50;
+const MAX_PROPERTIES_ROWS: u64 = 200;
+
+/// One page of [`schema_properties_database`]: `limit` objects after the one of the keyset cursor.
+fn schema_properties_page(
+    connection: &MyConnection,
+    dialect: Dialect,
+    database: String,
+    request: &NavigatorRequest,
+) -> Result<NavigatorPage, BackendError> {
+    let after = match request.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
+        None => None,
+        Some(cursor) => Some(parse_schema_properties_cursor(cursor).ok_or_else(|| {
+            BackendError::with_code("navigator.bad_request", "invalid navigator cursor")
+        })?),
+    };
+    let limit = match request.limit {
+        0 => DEFAULT_PROPERTIES_ROWS,
+        limit => limit.min(MAX_PROPERTIES_ROWS),
+    };
+    let (objects, more) = connection.with_meta("navigator.not_connected", async |conn| {
+        describe::schema_properties_page(conn, dialect, &database, after, limit).await
+    })?;
+    let next_cursor = more
+        .then(|| objects.last().map(|(name, ..)| schema_properties_cursor(name)))
+        .flatten();
+    Ok(NavigatorPage {
+        nodes: objects
+            .into_iter()
+            .map(|(name, is_view, properties)| properties_node(&database, &name, is_view, properties))
+            .collect(),
+        next_cursor,
+    })
+}
+
+/// A `properties` node: the object and what `describe_object` says of it, less what the contract
+/// leaves out of the listing.
+fn properties_node(database: &str, name: &str, is_view: bool, properties: TableProperties) -> NavigatorNode {
+    let kind = if is_view { "view" } else { "table" };
+    let payload = SqlObjectProperties {
+        object: SqlObjectRef { database: Some(database.to_owned()), schema: None, object: name.to_owned() },
+        object_kind: if is_view { SqlObjectKind::View } else { SqlObjectKind::Table },
+        properties,
+    };
+    NavigatorNode {
+        id: format!("properties:{database}:{name}"),
+        kind: "properties".into(),
+        label: name.to_owned(),
+        subtitle: None,
+        icon: Some(kind.into()),
+        has_children: false,
+        payload: serde_json::to_value(&payload).unwrap_or(Value::Null),
+        actions: Vec::new(),
+    }
+}
+
 pub(super) fn list_nav_nodes(
     connection: &MyConnection,
     dialect: Dialect,
@@ -199,6 +275,9 @@ pub(super) fn list_nav_nodes(
 ) -> Result<NavigatorPage, BackendError> {
     if let Some(database) = schema_columns_database(request) {
         return schema_columns_page(connection, database, request);
+    }
+    if let Some(database) = schema_properties_database(request) {
+        return schema_properties_page(connection, dialect, database, request);
     }
     if let Some(name) = text(request.payload.as_ref(), "kind") {
         let Some(kind) = SchemaObjectKind::parse(name) else {
