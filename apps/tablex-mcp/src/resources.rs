@@ -5,7 +5,9 @@
 //! |---|---|---|
 //! | `tablex://connections` | the saved connections with their access | `list_connections` |
 //! | `tablex://<connection_id>/schema` | the schema digest of the connection's only database (or `?database=` and `&schema=`) | `get_schema_context` |
+//! | `tablex://<connection_id>/databases` | the databases of the connection (`?cursor=`) | `list_namespaces` |
 //! | `tablex://<connection_id>/<database>/tables` | the tables and views of a database (`?schema=`, `?cursor=`) | `list_tables` |
+//! | `tablex://<connection_id>/<database>/<table>/schema` | the columns, keys and indexes of one table (`?schema=`) | `describe_table` |
 //!
 //! A resource decides nothing: reading one is that tool, called through the same layer, so the
 //! access of the connection, the user's tool allowlist, the connection's allowed databases and
@@ -43,7 +45,8 @@ pub fn list(layer: &ToolLayer, owner: &str) -> Vec<Resource> {
         .with_title("Saved connections")
         .with_description("The saved connections with the access the user gave the agent on each.")
         .with_mime_type(JSON)];
-    if !layer.tool_allowed("get_schema_context") {
+    let (schema, databases) = (layer.tool_allowed("get_schema_context"), layer.tool_allowed("list_namespaces"));
+    if !schema && !databases {
         return resources;
     }
     let outcome = layer.call_as(owner, "list_connections", json!({}), &CancelToken::new());
@@ -56,12 +59,22 @@ pub fn list(layer: &ToolLayer, owner: &str) -> Vec<Resource> {
             if connection["access"].as_str().is_none_or(|access| access == "off") {
                 continue;
             }
-            resources.push(
-                Resource::new(format!("{SCHEME}{}/schema", encode(id)), format!("{name} schema"))
-                    .with_title(format!("Schema of {name}"))
-                    .with_description("A compact digest of the tables, columns and keys.")
-                    .with_mime_type(TEXT),
-            );
+            if schema {
+                resources.push(
+                    Resource::new(format!("{SCHEME}{}/schema", encode(id)), format!("{name} schema"))
+                        .with_title(format!("Schema of {name}"))
+                        .with_description("A compact digest of the tables, columns and keys.")
+                        .with_mime_type(TEXT),
+                );
+            }
+            if databases {
+                resources.push(
+                    Resource::new(format!("{SCHEME}{}/databases", encode(id)), format!("{name} databases"))
+                        .with_title(format!("Databases of {name}"))
+                        .with_description("The databases of the connection.")
+                        .with_mime_type(JSON),
+                );
+            }
         }
     }
     resources
@@ -72,8 +85,14 @@ pub fn templates() -> Vec<ResourceTemplate> {
         ResourceTemplate::new("tablex://{connection_id}/schema{?database,schema}", "schema")
             .with_description("The schema digest of a connection (the database is needed when it has several).")
             .with_mime_type(TEXT),
+        ResourceTemplate::new("tablex://{connection_id}/databases{?cursor}", "databases")
+            .with_description("The databases of a connection.")
+            .with_mime_type(JSON),
         ResourceTemplate::new("tablex://{connection_id}/{database}/tables{?schema,cursor}", "tables")
             .with_description("The tables and views of a database.")
+            .with_mime_type(JSON),
+        ResourceTemplate::new("tablex://{connection_id}/{database}/{table}/schema{?schema}", "table schema")
+            .with_description("The columns, keys and indexes of one table or collection.")
             .with_mime_type(JSON),
     ]
 }
@@ -105,6 +124,16 @@ pub fn read(layer: &ToolLayer, owner: &str, uri: &str, cancel: &CancelToken) -> 
             let outcome = run("get_schema_context", arguments)?;
             finish(uri, TEXT, &outcome, true)
         }
+        [id, "databases"] => {
+            let id = segment(id).ok_or_else(not_found)?;
+            open(layer, owner, &id, cancel)?;
+            let mut arguments = json!({"connection_id": id});
+            if let Some(value) = param(&params, "cursor") {
+                arguments["cursor"] = json!(value);
+            }
+            let outcome = run("list_namespaces", arguments)?;
+            finish(uri, JSON, &outcome, false)
+        }
         [id, database, "tables"] => {
             let (id, database) = (segment(id).ok_or_else(not_found)?, segment(database).ok_or_else(not_found)?);
             open(layer, owner, &id, cancel)?;
@@ -115,6 +144,20 @@ pub fn read(layer: &ToolLayer, owner: &str, uri: &str, cancel: &CancelToken) -> 
                 }
             }
             let outcome = run("list_tables", arguments)?;
+            finish(uri, JSON, &outcome, false)
+        }
+        [id, database, table, "schema"] => {
+            let (id, database, table) = (
+                segment(id).ok_or_else(not_found)?,
+                segment(database).ok_or_else(not_found)?,
+                segment(table).ok_or_else(not_found)?,
+            );
+            open(layer, owner, &id, cancel)?;
+            let mut arguments = json!({"connection_id": id, "database": database, "table": table});
+            if let Some(value) = param(&params, "schema") {
+                arguments["schema"] = json!(value);
+            }
+            let outcome = run("describe_table", arguments)?;
             finish(uri, JSON, &outcome, false)
         }
         _ => Err(not_found()),

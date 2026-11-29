@@ -202,8 +202,10 @@ test('a launcher that cannot find a binary says why on stderr and exits 1, with 
 });
 
 test('a binary that cannot be started is an error and exit 1', () => {
+  // A folder: a text file is no good here, because the launcher gives it the executable bit and
+  // glibc's execvp then runs it with /bin/sh (exit 127) instead of failing.
   const notExecutable = path.join(tmp(), process.platform === 'win32' ? 'x.exe' : 'x');
-  fs.writeFileSync(notExecutable, 'not a program', { mode: 0o644 });
+  fs.mkdirSync(notExecutable);
   const result = spawnSync(NODE, [BIN], {
     encoding: 'utf8',
     env: { PATH: process.env.PATH, TABLEX_MCP_BIN: notExecutable },

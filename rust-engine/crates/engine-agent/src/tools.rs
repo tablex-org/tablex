@@ -223,6 +223,68 @@ impl ToolName {
     }
 }
 
+/// What a client may assume about a tool before it calls it: the four MCP tool annotations.
+/// They are hints for the client's own prompts and approvals; the layer enforces access, never
+/// these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolHints {
+    /// The tool changes nothing, in the database or in tablex.
+    pub read_only: bool,
+    /// The tool may destroy or overwrite what exists (meaningful when not read-only).
+    pub destructive: bool,
+    /// Calling it again with the same arguments changes nothing more (meaningful when not
+    /// read-only).
+    pub idempotent: bool,
+    /// The tool talks to a database server, whose answer is not the user's or tablex's own text.
+    /// False for what stays inside tablex: the saved connections and what is shown in the app.
+    pub open_world: bool,
+}
+
+impl ToolName {
+    /// The annotations of the tool, for the worst case it allows: `execute_query` is not
+    /// read-only because it may run a write (when the connection's access and the user's
+    /// approval let it), even though a `SELECT` is.
+    pub const fn hints(self) -> ToolHints {
+        const fn hints(read_only: bool, destructive: bool, idempotent: bool, open_world: bool) -> ToolHints {
+            ToolHints { read_only, destructive, idempotent, open_world }
+        }
+        match self {
+            // Local reads: the saved connections.
+            Self::ListConnections => hints(true, false, true, false),
+            // Read the database server.
+            Self::ListNamespaces
+            | Self::ListTables
+            | Self::DescribeTable
+            | Self::GetSchemaContext
+            | Self::ExplainQuery
+            | Self::MongoFind
+            | Self::MongoAggregate
+            | Self::MongoCount
+            | Self::ListRoutines
+            | Self::GetRoutineSource => hints(true, false, true, true),
+            // Open a connection to the server; a pinned session is a new one every time.
+            Self::OpenSession => hints(false, false, false, true),
+            Self::CloseSession => hints(false, false, true, false),
+            // A statement may be a DROP, a DELETE or an UPDATE.
+            Self::ExecuteQuery | Self::ExecuteBatch | Self::ExecuteRedisCommand => hints(false, true, false, true),
+            Self::MongoInsert => hints(false, false, false, true),
+            Self::MongoUpdate => hints(false, true, false, true),
+            Self::MongoDelete => hints(false, true, true, true),
+            Self::BeginTransaction => hints(false, false, false, true),
+            // Makes the changes final.
+            Self::CommitTransaction => hints(false, true, false, true),
+            // Throws away changes that were never final; asking again finds nothing to undo.
+            Self::RollbackTransaction => hints(false, false, true, true),
+            // They show something to the user in the app and return no data; each execute_and_show
+            // opens an editor tab of its own.
+            Self::OpenTable => hints(false, false, true, false),
+            Self::ExecuteAndShow => hints(false, false, false, false),
+            Self::AddConnection | Self::DuplicateConnection => hints(false, false, false, false),
+            Self::RemoveConnection => hints(false, true, true, false),
+        }
+    }
+}
+
 /// The kinds of schema object `list_routines` and `get_routine_source` cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -952,4 +1014,48 @@ pub struct ConnectionChangeResult {
     /// Something that went wrong after the change was made (a secret that could not be cleared).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+
+    #[test]
+    fn the_hints_agree_with_what_each_tool_needs() {
+        for tool in ToolName::ALL {
+            let hints = tool.hints();
+            let name = tool.as_str();
+            if hints.read_only {
+                assert!(!hints.destructive, "{name}: a read-only tool destroys nothing");
+                assert!(hints.idempotent, "{name}: reading again changes nothing more");
+            }
+            // Whatever can change data is not read-only.
+            if tool.is_mongo_write() || tool.required_access() == AgentAccess::ReadWrite {
+                assert!(!hints.read_only, "{name}");
+            }
+            // The tools that stay in tablex never reach a server.
+            if tool.is_app_tool() || tool.is_admin_tool() || tool == ToolName::ListConnections {
+                assert!(!hints.open_world, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_known_tools_are_annotated_as_they_behave() {
+        let hints = |name: &str| ToolName::parse(name).unwrap().hints();
+        let read = |name: &str| (hints(name).read_only, hints(name).open_world);
+        assert_eq!(read("list_connections"), (true, false));
+        for name in ["list_tables", "describe_table", "get_schema_context", "explain_query", "mongo_find", "mongo_aggregate", "mongo_count"] {
+            assert_eq!(read(name), (true, true), "{name}");
+        }
+        // A statement may be anything, so the SQL tools are the worst case.
+        for name in ["execute_query", "execute_batch", "execute_redis_command", "mongo_update", "mongo_delete", "commit_transaction", "remove_connection"] {
+            let hint = hints(name);
+            assert!(!hint.read_only && hint.destructive, "{name}");
+        }
+        assert!(!hints("mongo_insert").destructive, "an insert only adds");
+        assert!(!hints("open_session").idempotent, "a pinned session is a new one each time");
+        assert!(hints("rollback_transaction").idempotent && !hints("rollback_transaction").destructive);
+        assert!(!hints("add_connection").open_world && !hints("add_connection").read_only);
+    }
 }

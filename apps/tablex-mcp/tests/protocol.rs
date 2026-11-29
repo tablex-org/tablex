@@ -376,6 +376,29 @@ async fn a_failing_open_does_not_say_where_the_database_is() {
 }
 
 #[tokio::test]
+async fn every_tool_states_its_four_annotations() {
+    let harness = Harness::start(Fixture::new()).await;
+    let listed = harness.peer().list_all_tools().await.unwrap();
+    assert!(!listed.is_empty());
+    for tool in &listed {
+        let hints = engine_agent::ToolName::parse(&tool.name).unwrap().hints();
+        // On the wire: the camel-case names of the MCP schema, all four present.
+        let wire = serde_json::to_value(tool).unwrap();
+        let annotations = &wire["annotations"];
+        assert_eq!(annotations["readOnlyHint"], hints.read_only, "{}", tool.name);
+        assert_eq!(annotations["destructiveHint"], hints.destructive, "{}", tool.name);
+        assert_eq!(annotations["idempotentHint"], hints.idempotent, "{}", tool.name);
+        assert_eq!(annotations["openWorldHint"], hints.open_world, "{}", tool.name);
+    }
+    let hint = |name: &str| listed.iter().find(|tool| tool.name == name).unwrap().annotations.clone().unwrap();
+    assert_eq!(hint("list_tables").read_only_hint, Some(true));
+    assert_eq!(hint("execute_query").read_only_hint, Some(false));
+    assert_eq!(hint("execute_query").destructive_hint, Some(true));
+    assert_eq!(hint("mongo_insert").destructive_hint, Some(false));
+    assert_eq!(hint("list_connections").open_world_hint, Some(false));
+}
+
+#[tokio::test]
 async fn tools_call_without_arguments_is_accepted() {
     let harness = Harness::start(Fixture::new()).await;
     // `params` leaves `arguments` out for a non-object.

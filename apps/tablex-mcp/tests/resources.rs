@@ -46,6 +46,9 @@ async fn the_server_offers_the_connections_and_each_schema_as_resources() {
     let templates: Vec<&str> = templates.iter().map(|template| template.uri_template.as_str()).collect();
     assert!(templates.iter().any(|template| template.starts_with("tablex://{connection_id}/schema")), "{templates:?}");
     assert!(templates.iter().any(|template| template.contains("{database}/tables")), "{templates:?}");
+    assert!(templates.iter().any(|template| template.starts_with("tablex://{connection_id}/databases")), "{templates:?}");
+    assert!(templates.iter().any(|template| template.contains("{database}/{table}/schema")), "{templates:?}");
+    assert!(uris.contains(&format!("tablex://{}/databases", readable.id).as_str()), "{uris:?}");
 }
 
 #[tokio::test]
@@ -80,6 +83,54 @@ async fn reading_a_resource_is_calling_its_tool() {
     for uri in ["tablex://", "tablex://nope", "tablex://a/b/c/d", "file:///etc/passwd", "tablex://%zz/schema"] {
         assert!(read(&harness, uri).await.is_err(), "{uri}");
     }
+}
+
+#[tokio::test]
+async fn a_table_and_the_databases_read_as_their_tools_do() {
+    let fixture = Fixture::new();
+    let readable = fixture.connection(Some("read"));
+    let hidden = fixture.connection(None);
+    let harness = Harness::start(fixture).await;
+    // The databases: the JSON of `list_namespaces`.
+    let (text, mime) = read(&harness, &format!("tablex://{}/databases", readable.id)).await.unwrap();
+    assert_eq!(mime, "application/json");
+    let databases: Value = serde_json::from_str(&text).unwrap();
+    harness.call("open_session", json!({"connection_id": readable.id})).await;
+    let tool = structured(&harness.call("list_namespaces", json!({"connection_id": readable.id})).await);
+    assert_eq!(databases, tool);
+    // One table: the JSON of `describe_table`, the name percent-decoded like every segment.
+    let (text, mime) = read(&harness, &format!("tablex://{}/main/items/schema", readable.id)).await.unwrap();
+    assert_eq!(mime, "application/json");
+    let table: Value = serde_json::from_str(&text).unwrap();
+    let tool = structured(&harness.call("describe_table", json!({"connection_id": readable.id, "database": "main", "table": "items"})).await);
+    assert_eq!(table, tool);
+    assert!(!table["columns"].as_array().unwrap().is_empty(), "{table}");
+    // A table that does not exist is the tool's error, not an empty answer.
+    assert!(read(&harness, &format!("tablex://{}/main/nope/schema", readable.id)).await.is_err());
+    // A connection the agent may not see is refused, as for the tools.
+    for uri in [format!("tablex://{}/databases", hidden.id), format!("tablex://{}/main/items/schema", hidden.id)] {
+        let refused = read(&harness, &uri).await.unwrap_err();
+        assert!(refused.contains("access"), "{uri}: {refused}");
+    }
+    // A path that is none of the shapes is not a resource.
+    for uri in ["tablex://a/b/c/tables", "tablex://a/databases/x", "tablex://a//items/schema"] {
+        assert!(read(&harness, uri).await.is_err(), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn the_new_resources_answer_to_the_tool_allowlist() {
+    let fixture = Fixture::new();
+    let readable = fixture.connection(Some("read"));
+    fixture.write_settings(&json!({"schema_version": 4, "ai": {"mcp_tools": ["list_connections", "open_session", "describe_table"]}}).to_string());
+    let harness = Harness::start(fixture).await;
+    // `describe_table` is allowed, `list_namespaces` is not: the table reads, the databases do not
+    // and are not offered.
+    assert!(read(&harness, &format!("tablex://{}/main/items/schema", readable.id)).await.is_ok());
+    let refused = read(&harness, &format!("tablex://{}/databases", readable.id)).await.unwrap_err();
+    assert!(refused.contains("ai.mcp_tools"), "{refused}");
+    let resources = harness.peer().list_all_resources().await.unwrap();
+    assert!(resources.iter().all(|resource| !resource.uri.ends_with("/databases")), "{resources:?}");
 }
 
 #[tokio::test]

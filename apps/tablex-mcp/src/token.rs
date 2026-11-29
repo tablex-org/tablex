@@ -123,18 +123,19 @@ pub fn load(
         path: path.to_path_buf(),
         source,
     };
-    #[cfg(unix)]
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        restrict_dir(parent).map_err(io_error)?;
+    // The folder is made 0700 (an existing one tightened) when the disk lets it; one that only
+    // refuses the chmod is taken when it is ours and nobody else can write in it. One another user
+    // owns, or one group or others can write in, is refused: they could swap the token file.
+    // `open_token_file` also refuses a token file that is not private.
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    if let Some(parent) = parent {
+        engine_storage::private_fs::ensure_trusted_dir(parent).map_err(io_error)?;
     }
     match read_file(path) {
         Err(TokenError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {}
         found => return found.map(|token| (token, TokenSource::File(path.to_path_buf()))),
     }
     let token = Token::generate()?;
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        create_private_dir(parent).map_err(io_error)?;
-    }
     match create_file(path, &token) {
         Ok(()) => {}
         // Another start made it first: use theirs.
@@ -228,21 +229,6 @@ fn read_file(path: &Path) -> Result<Token, TokenError> {
     Token::parse(text.trim())
 }
 
-/// The directory of the token file is for this user only: one that exists with wider permissions
-/// (a directory made by another program, or by an older version) is set to `0700`, so a token
-/// file that is replaced cannot be read or swapped by others. (Not on Windows: the directory
-/// inherits the ACL of the user's profile.)
-#[cfg(unix)]
-fn restrict_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    match std::fs::metadata(dir) {
-        Ok(metadata) if metadata.is_dir() && metadata.permissions().mode() & 0o077 != 0 => {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-        }
-        _ => Ok(()),
-    }
-}
-
 fn create_file(path: &Path, token: &Token) -> io::Result<()> {
     // Windows: made with an access list of its own (this user only), so the check made when it is
     // read (`open_token_file`) never refuses a file this program has just made, whatever the folder
@@ -263,17 +249,6 @@ fn create_file(path: &Path, token: &Token) -> io::Result<()> {
     file.write_all(token.reveal().as_bytes())?;
     file.write_all(b"\n")?;
     file.sync_all()
-}
-
-fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(dir)
 }
 
 #[cfg(test)]
@@ -375,6 +350,52 @@ mod tests {
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
         load(None, Some(&path)).unwrap();
         assert_eq!(mode(dir.path()), 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_is_not_tightened_does_not_stop_the_server_but_the_file_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        // A folder the code leaves as it is (here a link to one; on a disk without Unix modes the
+        // chmod is refused) still gets a token file, and it is 0600.
+        let target = root.path().join("elsewhere");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let path = link.join(TOKEN_FILE);
+        let (made, _) = load(None, Some(&path)).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&target), 0o755);
+        assert_eq!(mode(&path), 0o600);
+        // A token file that is readable by others is still refused there.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(load(None, Some(&path)), Err(TokenError::TooOpen { .. })));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(load(None, Some(&path)).unwrap().0.reveal(), made.reveal());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_others_can_swap_files_in_is_refused_and_no_token_is_made() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("elsewhere");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o775)).unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let path = link.join(TOKEN_FILE);
+        assert!(matches!(load(None, Some(&path)), Err(TokenError::Io { .. })));
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0, "no token file was made");
+        // A folder of another user (`/` is root's). Root owns it as itself.
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        if unsafe { libc::geteuid() } != 0 {
+            let refused = load(None, Some(&Path::new("/").join(TOKEN_FILE)));
+            assert!(matches!(refused, Err(TokenError::Io { .. })), "{refused:?}");
+            assert!(!Path::new("/").join(TOKEN_FILE).exists());
+        }
     }
 
     #[cfg(unix)]

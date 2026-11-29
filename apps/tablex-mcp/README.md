@@ -116,7 +116,7 @@ edit `settings.json` (the app keeps these two keys as they are when it saves its
 * A list of tool names: only those are offered in `tools/list` and run. Any other call is refused
   with `agent.access_denied`, whatever the connection's access. Resources follow the tool they
   stand for (`tablex://connections` is `list_connections`, a schema is `get_schema_context`, a
-  table list is `list_tables`).
+  table list is `list_tables`, a database list is `list_namespaces`, one table is `describe_table`).
 * An empty list allows no tool. A value that is not a list of strings allows no tool either: a typo
   narrows the agent, it never widens it.
 

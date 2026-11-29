@@ -76,4 +76,4 @@ pub use ports::{
 };
 pub use schema::ToolSpec;
 pub use secret::SecretText;
-pub use tools::ToolName;
+pub use tools::{ToolHints, ToolName};

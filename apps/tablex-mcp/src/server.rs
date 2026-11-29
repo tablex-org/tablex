@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use engine_agent::{CallOrigin, CancelToken, ToolError, ToolLayer, ToolOutcome, ToolSpec};
+use engine_agent::{CallOrigin, CancelToken, ToolError, ToolLayer, ToolName, ToolOutcome, ToolSpec};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, InitializeRequestParams, InitializeResult, ListResourceTemplatesResult,
     ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
     ReadResourceResponse, ReadResourceResult, ResourceContents, ServerCapabilities, ServerConfig,
-    Tool,
+    Tool, ToolAnnotations,
 };
 use rmcp::service::{Peer, RequestContext, RoleServer};
 use rmcp::ServerHandler;
@@ -27,7 +27,7 @@ use crate::approver::Caller;
 const INSTRUCTIONS: &str = "tablex database access for AI agents. Tools list the user's saved \
 connections and open sessions on them; access is off by default; the user sets a default for all connections in tablex (Settings \u{2192} AI \u{2192} \
 Default agent access) and can set it per connection (connection > Overrides > Agent access). Start with \
-list_connections (the same list is the resource tablex://connections; tablex://<id>/schema and tablex://<id>/<database>/tables read a connection's schema). Query with execute_query on a SQL connection (execute_batch runs several statements in \
+list_connections (the same list is the resource tablex://connections; tablex://<id>/schema, tablex://<id>/databases, tablex://<id>/<database>/tables and tablex://<id>/<database>/<table>/schema read a connection's schema). Query with execute_query on a SQL connection (execute_batch runs several statements in \
 one call, with the changes in it approved once), execute_redis_command on Redis, and on MongoDB \
 execute_query with a mongosh-style command such as db.orders.find({}) or db.orders.getIndexes() (or \
 mongo_find, mongo_aggregate and mongo_count; mongo_insert, mongo_update and mongo_delete change documents). A statement or command that changes data may be put to the user for approval, \
@@ -251,7 +251,8 @@ impl McpServer {
         self.shutdown_deadline
     }
 
-    /// The layer's spec as an MCP tool: name, description and both schemas as the layer has them.
+    /// The layer's spec as an MCP tool: name, description and both schemas as the layer has them,
+    /// and the annotations the layer states for the tool.
     fn describe(spec: &ToolSpec) -> Result<Tool, ServerError> {
         let input = spec
             .input_schema
@@ -260,6 +261,16 @@ impl McpServer {
         let mut tool = Tool::new(spec.name, spec.description, input.clone());
         if let Some(output) = spec.output_schema.as_object() {
             tool = tool.with_raw_output_schema(Arc::new(output.clone()));
+        }
+        if let Some(name) = ToolName::parse(spec.name) {
+            let hints = name.hints();
+            tool = tool.with_annotations(ToolAnnotations::from_raw(
+                None,
+                Some(hints.read_only),
+                Some(hints.destructive),
+                Some(hints.idempotent),
+                Some(hints.open_world),
+            ));
         }
         Ok(tool)
     }

@@ -1,6 +1,6 @@
 [package]
 name = "tablex-mcp"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 publish = false
 description = "Standalone MCP server (stdio, or Streamable HTTP) for tablex: the engine-agent tool layer over the saved connections, shipped as a separate download"
