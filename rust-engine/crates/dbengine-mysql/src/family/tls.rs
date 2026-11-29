@@ -30,7 +30,10 @@
 //!   failed handshake or certificate is an error, never a downgrade.
 //!   **`PREFERRED` (the default) protects against passive eavesdropping only**: an
 //!   active attacker can strip the TLS capability from the server's greeting and
-//!   read the password. Use `REQUIRED` or stronger when that matters.
+//!   read the password. Use `REQUIRED` or stronger when that matters. (This driver's default
+//!   does not change, so a saved connection without `ssl-mode` behaves as before; the tablex
+//!   app and `add_connection` write `ssl-mode=REQUIRED` for a *new* connection to a host
+//!   that is not this machine.)
 //! * `REQUIRED`: TLS or error.
 //! * `PREFERRED` and `REQUIRED` check the certificate chain (not the name) only
 //!   when `ssl-ca` is given, as `sslmode=prefer` / `require` do in PostgreSQL.

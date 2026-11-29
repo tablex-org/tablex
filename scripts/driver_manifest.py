@@ -63,8 +63,9 @@ environment without the key variable.
 
 App update manifest (`app-manifest`, published by release-app.yml as `app-update.json` +
 `app-update.json.sig` on the release of the app's tag): {kind: "tablex-app-update", schema: 1, version, generatedAt,
-artifacts: [{target, url, size, sha256}]} with one `tablex-<version>-macos-<arch>.app.zip` per target
-(aarch64-apple-darwin | x86_64-apple-darwin). It is signed like the driver catalog: the same key, the
+artifacts: [{target, url, size, sha256}]} with one file per target: `tablex-<version>-macos-<arch>.app.zip`
+(aarch64-apple-darwin | x86_64-apple-darwin) and the Windows installer
+`tablex-<version>-windows-<arch>-setup.exe` (aarch64-pc-windows-msvc | x86_64-pc-windows-msvc). It is signed like the driver catalog: the same key, the
 same `sign-manifest` example, a detached base64 ed25519 signature over the exact bytes. The app
 verifies it with the keys it pins for the driver catalog before it reads a field.
 """
@@ -536,12 +537,19 @@ def sign_with_args(manifest_path: Path, args: argparse.Namespace) -> Path:
 
 
 APP_MANIFEST_KIND = "tablex-app-update"  # the app requires it: a driver catalog is never read as an update
-APP_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
+# The file name each target's artifact must end with.
+APP_TARGETS = {
+    "aarch64-apple-darwin": ".app.zip",
+    "x86_64-apple-darwin": ".app.zip",
+    "aarch64-pc-windows-msvc": "-setup.exe",
+    "x86_64-pc-windows-msvc": "-setup.exe",
+}
 APP_VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+")
 
 
 def build_app_manifest(version: str, base_url: str, zips: list[tuple[str, Path]], now: str | None = None) -> dict:
-    """The update manifest of one app release: one artifact per target, each a `.app.zip` named in
+    """The update manifest of one app release: one artifact per target, each a `.app.zip` (macOS) or a
+    `-setup.exe` (Windows) named in
     `base_url` (the release's download address). Every target must be there: a release that cannot
     update one architecture must not publish a manifest that looks complete."""
     if not APP_VERSION_PATTERN.fullmatch(version):
@@ -553,8 +561,8 @@ def build_app_manifest(version: str, base_url: str, zips: list[tuple[str, Path]]
         raise ManifestError(f"expected one zip for each of {', '.join(APP_TARGETS)}, got {targets or 'none'}")
     artifacts = []
     for target, path in sorted(zips):
-        if not path.name.endswith(".app.zip"):
-            raise ManifestError(f"{path.name}: an app zip is named <something>.app.zip")
+        if not path.name.endswith(APP_TARGETS[target]):
+            raise ManifestError(f"{path.name}: the file of {target} is named <something>{APP_TARGETS[target]}")
         size = path.stat().st_size
         if size == 0:
             raise ManifestError(f"{path}: empty")
@@ -741,7 +749,7 @@ def main(argv: list[str] | None = None) -> int:
     app = sub.add_parser("app-manifest", help="write and sign the app's update manifest (app-update.json + .sig)")
     app.add_argument("--version", required=True, help="the app version the tag names")
     app.add_argument("--base-url", required=True, help="https://github.com/<repo>/releases/download/v<version>")
-    app.add_argument("--zip", action="append", default=[], metavar="TARGET=FILE", help="aarch64-apple-darwin=FILE and x86_64-apple-darwin=FILE")
+    app.add_argument("--zip", action="append", default=[], metavar="TARGET=FILE", help="one TARGET=FILE for each of " + ", ".join(APP_TARGETS))
     app.add_argument("--out", required=True)
     app_key = app.add_mutually_exclusive_group(required=True)
     app_key.add_argument("--key", help="key file (never commit one)")

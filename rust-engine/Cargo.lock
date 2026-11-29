@@ -2043,6 +2043,7 @@ dependencies = [
  "thiserror 2.0.18",
  "url",
  "uuid 0.8.2",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -2160,6 +2161,7 @@ version = "0.1.0"
 dependencies = [
  "dirs",
  "lazy_static",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

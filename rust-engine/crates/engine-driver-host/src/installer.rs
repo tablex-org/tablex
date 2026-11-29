@@ -29,6 +29,8 @@ pub struct DriverInstaller<'a> {
     verify_signature: bool,
     policy: TrustPolicy,
     windows_publisher: String,
+    /// What the record says about how the driver came: the policy's own unless set.
+    source: Option<InstallSource>,
 }
 
 /// Result of [`DriverInstaller::try_uninstall`].
@@ -60,7 +62,15 @@ impl<'a> DriverInstaller<'a> {
             verify_signature: true,
             policy: TrustPolicy::Strict,
             windows_publisher: String::new(),
+            source: None,
         }
+    }
+
+    /// Record installs as `source` instead of what the trust policy implies. A file the user
+    /// picked is [`InstallSource::Local`], never [`InstallSource::Catalog`].
+    pub fn with_source(mut self, source: InstallSource) -> Self {
+        self.source = Some(source);
+        self
     }
 
     /// Pin the Authenticode publisher Windows libraries must carry. The macOS
@@ -377,7 +387,8 @@ impl<'a> DriverInstaller<'a> {
             let signers = SignerConfig {
                 macos_team_id: entry.team_id.clone(),
                 windows_publisher: self.windows_publisher.clone(),
-                manifest_attested: true,
+                // A file the user picked has no signed manifest behind it.
+                manifest_attested: self.source != Some(InstallSource::Local),
             };
             self.verifier
                 .verify_native_signature(artifact, &signers, self.policy)?;
@@ -404,10 +415,10 @@ impl<'a> DriverInstaller<'a> {
             uri_schemes: entry.uri_schemes.clone(),
             license: entry.license.clone(),
             source_repo: entry.source_repo.clone(),
-            source: Some(match self.policy {
+            source: Some(self.source.unwrap_or(match self.policy {
                 TrustPolicy::Strict => InstallSource::Catalog,
                 TrustPolicy::Developer => InstallSource::Developer,
-            }),
+            })),
             ..Default::default()
         };
         self.store.save_installed(record.clone())?;
@@ -470,6 +481,8 @@ impl<'a> DriverInstaller<'a> {
                 ),
             )));
         }
+        // Before anything is extracted: no name that leaves the target folder, no link, bounded size.
+        check_zip_listing(artifact)?;
         let directory = std::env::temp_dir().join(format!(
             "tablex-driver-unpack-{}-{}",
             std::process::id(),
@@ -496,12 +509,8 @@ impl<'a> DriverInstaller<'a> {
             )));
         }
         let dylib = find_library(&directory, self.verifier.target().os.library_extension())
-            .ok_or_else(|| {
+            .inspect_err(|_| {
                 let _ = std::fs::remove_dir_all(&directory);
-                InstallError::Io(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "driver archive did not contain a driver library",
-                ))
             })?;
         Ok((dylib, Some(directory)))
     }
@@ -542,18 +551,141 @@ impl<'a> DriverInstaller<'a> {
     }
 }
 
-fn find_library(directory: &Path, extension: &str) -> Option<PathBuf> {
-    for entry in std::fs::read_dir(directory).ok()? {
-        let path = entry.ok()?.path();
-        if path.is_dir() {
-            if let Some(library) = find_library(&path, extension) {
-                return Some(library);
+/// Most entries an extracted driver archive may hold (a library, its resource forks, folders).
+const MAX_ARCHIVE_ENTRIES: usize = 256;
+/// Most bytes an extracted driver archive may hold.
+const MAX_UNPACKED_BYTES: u64 = 1 << 30;
+const MAX_TREE_DEPTH: usize = 8;
+
+fn unsafe_archive(reason: impl std::fmt::Display) -> InstallError {
+    InstallError::Io(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("unsafe driver archive: {reason}"),
+    ))
+}
+
+/// The one regular library file of an extracted archive. Nothing is followed: a symbolic link
+/// anywhere in the tree (a loop, or a way out to a library elsewhere) refuses the archive, as do too
+/// many entries, too many bytes, a folder tree that is too deep and more or less than one library.
+/// AppleDouble `._*` files (resource forks) are not libraries.
+fn find_library(directory: &Path, extension: &str) -> Result<PathBuf, InstallError> {
+    let mut found = Vec::new();
+    let (mut entries, mut bytes) = (0usize, 0u64);
+    let mut pending = vec![(directory.to_path_buf(), 0usize)];
+    while let Some((folder, depth)) = pending.pop() {
+        if depth > MAX_TREE_DEPTH {
+            return Err(unsafe_archive("folders nested too deep"));
+        }
+        for entry in std::fs::read_dir(&folder)? {
+            let entry = entry?;
+            entries += 1;
+            if entries > MAX_ARCHIVE_ENTRIES {
+                return Err(unsafe_archive("too many entries"));
             }
-        } else if path.extension().and_then(|found| found.to_str()) == Some(extension) {
-            return Some(path);
+            let path = entry.path();
+            let metadata = std::fs::symlink_metadata(&path)?;
+            let kind = metadata.file_type();
+            if kind.is_symlink() {
+                return Err(unsafe_archive(format!("{} is a symbolic link", path.display())));
+            }
+            if kind.is_dir() {
+                pending.push((path, depth + 1));
+                continue;
+            }
+            if !kind.is_file() {
+                return Err(unsafe_archive(format!("{} is not a regular file", path.display())));
+            }
+            bytes = bytes.saturating_add(metadata.len());
+            if bytes > MAX_UNPACKED_BYTES {
+                return Err(unsafe_archive("unpacked size is too large"));
+            }
+            let resource_fork = entry.file_name().to_string_lossy().starts_with("._");
+            if !resource_fork && path.extension().and_then(|found| found.to_str()) == Some(extension)
+            {
+                found.push(path);
+            }
         }
     }
-    None
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(InstallError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "driver archive did not contain a driver library",
+        ))),
+        _ => Err(unsafe_archive("more than one library file")),
+    }
+}
+
+/// Reads the central directory of the zip at `path` (without extracting) and refuses an archive
+/// with an entry that is absolute or climbs out of the folder it is extracted into (`..`), a
+/// symbolic link, too many entries or too many unpacked bytes. Zip64 archives are refused: a driver
+/// is far below 4 GiB.
+fn check_zip_listing(path: &Path) -> Result<(), InstallError> {
+    use std::io::{Read, Seek, SeekFrom};
+    const EOCD: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+    const CENTRAL: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
+    let le16 = |bytes: &[u8], at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let le32 = |bytes: &[u8], at: usize| {
+        u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    };
+
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    let tail_length = length.min(22 + 0xFFFF);
+    file.seek(SeekFrom::Start(length - tail_length))?;
+    let mut tail = vec![0u8; tail_length as usize];
+    file.read_exact(&mut tail)?;
+    let eocd = tail
+        .windows(4)
+        .rposition(|window| window == EOCD)
+        .filter(|at| tail.len() - at >= 22)
+        .ok_or_else(|| unsafe_archive("not a zip file"))?;
+    let (count, size, offset) = (le16(&tail, eocd + 10), le32(&tail, eocd + 12), le32(&tail, eocd + 16));
+    if count == 0xFFFF || size == u32::MAX || offset == u32::MAX {
+        return Err(unsafe_archive("zip64 archives are not supported"));
+    }
+    if count > MAX_ARCHIVE_ENTRIES {
+        return Err(unsafe_archive("too many entries"));
+    }
+    if u64::from(offset) + u64::from(size) > length {
+        return Err(unsafe_archive("the central directory is out of range"));
+    }
+    file.seek(SeekFrom::Start(u64::from(offset)))?;
+    let mut directory = vec![0u8; size as usize];
+    file.read_exact(&mut directory)?;
+
+    let (mut at, mut unpacked) = (0usize, 0u64);
+    for _ in 0..count {
+        if directory.len() < at + 46 || directory[at..at + 4] != CENTRAL {
+            return Err(unsafe_archive("the central directory is damaged"));
+        }
+        let (made_by, name_length) = (le16(&directory, at + 4), le16(&directory, at + 28));
+        let (extra_length, comment_length) = (le16(&directory, at + 30), le16(&directory, at + 32));
+        let (external, uncompressed) = (le32(&directory, at + 38), le32(&directory, at + 24));
+        let name_end = at + 46 + name_length;
+        if directory.len() < name_end + extra_length + comment_length {
+            return Err(unsafe_archive("the central directory is damaged"));
+        }
+        let name = String::from_utf8_lossy(&directory[at + 46..name_end]);
+        // Unix host (3): the high half of the external attributes is st_mode; 0o120000 is a link.
+        if made_by >> 8 == 3 && (external >> 16) & 0o170000 == 0o120000 {
+            return Err(unsafe_archive(format!("{name} is a symbolic link")));
+        }
+        let escapes = name.is_empty()
+            || name.contains('\0')
+            || name.starts_with(['/', '\\'])
+            || name.as_bytes().get(1) == Some(&b':')
+            || name.split(['/', '\\']).any(|part| part == "..");
+        if escapes {
+            return Err(unsafe_archive(format!("{name} leaves the extraction folder")));
+        }
+        unpacked += u64::from(uncompressed);
+        if unpacked > MAX_UNPACKED_BYTES {
+            return Err(unsafe_archive("unpacked size is too large"));
+        }
+        at = name_end + extra_length + comment_length;
+    }
+    Ok(())
 }
 
 impl From<crate::StoreError> for InstallError {
@@ -612,6 +744,135 @@ pub(crate) fn debug_paths(base: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A zip of stored (uncompressed) entries `(name, unix mode, bytes)`, written by hand so a name
+    /// or a link no archiver would produce can be put in.
+    fn zip_of(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, mode, data) in entries {
+            let offset = out.len() as u32;
+            let size = data.len() as u32;
+            out.extend([0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            out.extend(0u32.to_le_bytes());
+            out.extend(size.to_le_bytes());
+            out.extend(size.to_le_bytes());
+            out.extend((name.len() as u16).to_le_bytes());
+            out.extend(0u16.to_le_bytes());
+            out.extend(name.as_bytes());
+            out.extend(*data);
+            central.extend([0x50, 0x4b, 0x01, 0x02, 20, 3, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            central.extend(0u32.to_le_bytes());
+            central.extend(size.to_le_bytes());
+            central.extend(size.to_le_bytes());
+            central.extend((name.len() as u16).to_le_bytes());
+            central.extend([0u8; 8]);
+            central.extend((mode << 16).to_le_bytes());
+            central.extend(offset.to_le_bytes());
+            central.extend(name.as_bytes());
+        }
+        let (start, count) = (out.len() as u32, entries.len() as u16);
+        out.extend(&central);
+        out.extend([0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0]);
+        out.extend(count.to_le_bytes());
+        out.extend(count.to_le_bytes());
+        out.extend((central.len() as u32).to_le_bytes());
+        out.extend(start.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        out
+    }
+
+    fn listing_error(entries: &[(&str, u32, &[u8])]) -> Option<String> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("driver.zip");
+        std::fs::write(&path, zip_of(entries)).unwrap();
+        check_zip_listing(&path).err().map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_zip_listing_refuses_escapes_links_and_floods() {
+        const FILE: u32 = 0o100644;
+        assert_eq!(listing_error(&[("libdbengine_x.dylib", FILE, b"lib")]), None);
+        assert_eq!(
+            listing_error(&[("__MACOSX/._libdbengine_x.dylib", FILE, b"fork"), ("libdbengine_x.dylib", FILE, b"lib")]),
+            None
+        );
+        for name in ["../evil.dylib", "a/../../evil.dylib", "/etc/evil.dylib", "..\\evil.dylib", "C:evil.dylib", ""] {
+            let error = listing_error(&[(name, FILE, b"lib")]).unwrap_or_default();
+            assert!(error.contains("leaves the extraction folder"), "{name:?}: {error}");
+        }
+        let error = listing_error(&[("lib.dylib", 0o120755, b"/etc/passwd")]).unwrap_or_default();
+        assert!(error.contains("symbolic link"), "{error}");
+        let many: Vec<(String, u32, &[u8])> =
+            (0..=MAX_ARCHIVE_ENTRIES).map(|index| (format!("f{index}"), FILE, &b""[..])).collect();
+        let many: Vec<(&str, u32, &[u8])> = many.iter().map(|(name, mode, data)| (name.as_str(), *mode, *data)).collect();
+        assert!(listing_error(&many).unwrap_or_default().contains("too many entries"));
+        // Not a zip at all.
+        assert!(listing_error(&[]).is_none());
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("x.zip"), b"plain bytes, no central directory").unwrap();
+        assert!(check_zip_listing(&temp.path().join("x.zip")).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_crafted_zip_is_refused_before_anything_is_extracted() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = InstalledDriverStore::new(temp.path());
+        let artifact = temp.path().join("libdbengine_evil.dylib.zip");
+        std::fs::write(&artifact, zip_of(&[("../escaped.dylib", 0o100644, b"lib")])).unwrap();
+        let target = DriverTarget::current();
+        let entry = DriverManifestEntry {
+            id: "evil".into(),
+            version: "1.0.0".into(),
+            artifacts: vec![crate::DriverArtifact {
+                target: Some(target.id()),
+                sha256: crate::verifier::sha256_file(&artifact).unwrap(),
+                size_bytes: std::fs::metadata(&artifact).unwrap().len(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let error = DriverInstaller::new(target, &store)
+            .with_signature_verification(false)
+            .install_from_file(&entry, &artifact)
+            .unwrap_err();
+        assert!(error.to_string().contains("leaves the extraction folder"), "{error}");
+        assert!(!temp.path().join("escaped.dylib").exists());
+        assert!(store.record("evil").unwrap().is_none());
+    }
+
+    #[test]
+    fn find_library_wants_exactly_one_regular_library_and_follows_no_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("tree");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let error = |root: &Path| find_library(root, "dylib").unwrap_err().to_string();
+        assert!(error(&root).contains("did not contain"), "{}", error(&root));
+
+        std::fs::write(root.join("sub").join("libdbengine_x.dylib"), b"lib").unwrap();
+        std::fs::write(root.join("sub").join("._libdbengine_x.dylib"), b"fork").unwrap();
+        assert_eq!(find_library(&root, "dylib").unwrap(), root.join("sub").join("libdbengine_x.dylib"));
+
+        std::fs::write(root.join("other.dylib"), b"lib").unwrap();
+        assert!(error(&root).contains("more than one"), "{}", error(&root));
+        std::fs::remove_file(root.join("other.dylib")).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            // A loop back to the root: refused, not followed until the stack overflows.
+            symlink(&root, root.join("sub").join("loop")).unwrap();
+            assert!(error(&root).contains("symbolic link"), "{}", error(&root));
+            std::fs::remove_file(root.join("sub").join("loop")).unwrap();
+            // A link to a library outside the tree.
+            let outside = temp.path().join("foreign.dylib");
+            std::fs::write(&outside, b"foreign").unwrap();
+            std::fs::remove_file(root.join("sub").join("libdbengine_x.dylib")).unwrap();
+            symlink(&outside, root.join("libdbengine_x.dylib")).unwrap();
+            assert!(error(&root).contains("symbolic link"), "{}", error(&root));
+        }
+    }
 
     #[test]
     fn an_uninstall_holds_the_park_lock_until_the_record_is_gone() {

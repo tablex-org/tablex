@@ -2,7 +2,7 @@
 # Package one driver library and emit its manifest entry.
 #
 # The library is loaded through the real host (verify-driver.sh) BEFORE anything
-# is written; the manifest entry's id / displayName / uriSchemes / appAbiVersion
+# is written (unless --inspect hands in the result of a load done elsewhere); the manifest entry's id / displayName / uriSchemes / appAbiVersion
 # / features are copied from what the library reports, never hand-listed.
 #
 # Usage:
@@ -17,7 +17,8 @@
 #                   (default: this host). Forwarded to driver_manifest.py entry.
 #   --inspect FILE  the JSON `verify-driver.sh --json` wrote on a runner of the
 #                   target. Required when the target is not this host (a library
-#                   cannot be loaded here); then no load check runs in this script.
+#                   cannot be loaded here), or DRIVER_SKIP_LOAD=1; then no load check
+#                   runs in this script.
 #
 # Output (macOS: zipped and codesigned; Linux / Windows: the bare library):
 #   dist/drivers/libdbengine_<id>-<arch>.dylib.zip       (macOS)
@@ -27,6 +28,10 @@
 # Env:
 #   PACKAGE_OUT_DIR       output directory (default: dist/drivers)
 #   ARTIFACT_BASE_URL     https URL prefix for the zip (default: file:// URL of dist/drivers)
+#   DRIVER_SKIP_LOAD      1 = never load the library (the release job: it holds the signing keychain and
+#                         the manifest key, and the library comes from a build job; a dependency's
+#                         constructor would run with them). --inspect is then required for every target,
+#                         this host's too; the build job wrote it by loading the very file, with no secrets.
 #   ALLOW_UNSIGNED_LOCAL  1 = accept an ad-hoc/unsigned dylib (teamId "" in the entry; file:// URLs only)
 #   TABLEX_AD_HOC_SIGNING 1 = a release without a Developer ID: ad-hoc sign on macOS, teamId ""
 #                         (https URLs allowed; driver_manifest.py reads the same variable)
@@ -67,6 +72,10 @@ esac
 TARGET_OS="$(target_os "${TARGET}")"
 if [[ "${TARGET}" != "${HOST_TARGET}" && -z "${INSPECT_GIVEN}" ]]; then
     echo "Cannot load a ${TARGET} library on ${HOST_TARGET}: pass --inspect FILE (verify-driver.sh --json from a ${TARGET} runner)" >&2
+    exit 2
+fi
+if [[ "${DRIVER_SKIP_LOAD:-0}" == "1" && -z "${INSPECT_GIVEN}" ]]; then
+    echo "DRIVER_SKIP_LOAD=1: this script must not load the library, so pass --inspect FILE (verify-driver.sh --json from the build job)" >&2
     exit 2
 fi
 if [[ -n "${INSPECT_GIVEN}" && ! -f "${INSPECT_GIVEN}" ]]; then

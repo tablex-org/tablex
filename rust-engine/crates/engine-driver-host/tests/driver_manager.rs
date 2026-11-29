@@ -269,6 +269,22 @@ fn versioned_install_rollback_and_gc_keep_generations_with_owners() {
 }
 
 #[test]
+fn an_imported_file_is_recorded_as_local_never_as_a_catalog_install() {
+    let temp = TempDir::new().expect("temp");
+    let store = InstalledDriverStore::new(temp.path());
+    let dylib = mock_dylib();
+    for policy in [TrustPolicy::Strict, TrustPolicy::Developer] {
+        let local = installer(&store)
+            .with_trust_policy(policy)
+            .with_source(InstallSource::Local);
+        let record = local.install_from_file(&mock_entry("local-1a2b3c4d", ""), dylib).expect("import");
+        assert_eq!(record.source, Some(InstallSource::Local), "{policy:?}");
+    }
+    let catalog = installer(&store).install_from_file(&mock_entry("1.0.0", ""), dylib).expect("catalog");
+    assert_eq!((catalog.source, catalog.previous_source), (Some(InstallSource::Catalog), Some(InstallSource::Local)));
+}
+
+#[test]
 fn an_install_records_how_it_was_accepted_and_a_rollback_restores_that_of_the_version_it_returns_to() {
     let temp = TempDir::new().expect("temp");
     let store = InstalledDriverStore::new(temp.path());

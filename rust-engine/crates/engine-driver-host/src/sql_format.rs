@@ -123,7 +123,7 @@ pub fn kill_process_tree(child: &mut Child) {
         use std::os::windows::process::CommandExt;
         // No process groups: ask Windows to end the whole tree (a `.cmd` shim starts node, which
         // `Child::kill` alone would leave running). Best effort: `taskkill` itself may be missing.
-        let _ = Command::new("taskkill")
+        let _ = Command::new(windows_taskkill())
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .creation_flags(0x0800_0000)
             .stdin(Stdio::null())
@@ -132,6 +132,23 @@ pub fn kill_process_tree(child: &mut Child) {
             .status();
     }
     let _ = child.kill();
+}
+
+/// The system's own `taskkill`, by absolute path: never one found first on the PATH or in the
+/// working folder.
+#[cfg(windows)]
+fn windows_taskkill() -> std::path::PathBuf {
+    taskkill_in(std::env::var_os("SystemRoot"))
+}
+
+#[cfg(any(windows, test))]
+fn taskkill_in(system_root: Option<std::ffi::OsString>) -> std::path::PathBuf {
+    system_root
+        .map(std::path::PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+        .join("System32")
+        .join("taskkill.exe")
 }
 
 /// What a `work` closure may do to the child: end it (before it joins a thread that waits on it).
@@ -517,4 +534,24 @@ fn spawn_stderr_reader(
             let _ = done.send(());
         });
     finished
+}
+
+#[cfg(test)]
+mod tests {
+    use super::taskkill_in;
+
+    #[test]
+    fn taskkill_is_the_absolute_system_one() {
+        // An absolute root of this platform (`/sysroot` is not one on Windows).
+        let root = std::env::temp_dir();
+        assert!(root.is_absolute());
+        let path = taskkill_in(Some(root.clone().into_os_string()));
+        assert!(path.starts_with(&root) && path.ends_with("System32/taskkill.exe"));
+        // A relative or missing SystemRoot never resolves through the working folder or the PATH.
+        for root in [None, Some(".".into()), Some("evil".into())] {
+            let path = taskkill_in(root);
+            assert!(path.starts_with(r"C:\Windows"), "{path:?}");
+            assert!(path.ends_with("taskkill.exe"));
+        }
+    }
 }

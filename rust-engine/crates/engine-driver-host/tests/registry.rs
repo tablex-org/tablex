@@ -181,6 +181,51 @@ fn catalog_reports_available_update_and_incompatible_states() {
 }
 
 #[test]
+fn catalog_never_offers_a_downgrade_or_an_update_to_the_same_version() {
+    for installed in ["2.0.0", "2.1.0", "10.0.0"] {
+        let temp = TempDir::new().expect("temp directory");
+        let store = InstalledDriverStore::new(temp.path());
+        store
+            .save(installed_record("mongodb", installed))
+            .expect("save installed mongodb");
+        let fetcher = StubFetcher::new([Ok(MANIFEST.as_bytes().to_vec())]);
+        let registry = RegistryService::new("https://example.com/manifest.json", &fetcher, &store);
+
+        let catalog = block_on(registry.catalog(&MAC_ARM64)).expect("catalog");
+
+        assert_eq!(
+            catalog
+                .iter()
+                .find(|item| item.id == "mongodb")
+                .expect("mongodb catalog item")
+                .state,
+            DriverCatalogState::Installed {
+                version: installed.into()
+            },
+            "installed {installed}, catalog lists 2.0.0"
+        );
+    }
+}
+
+#[test]
+fn catalog_offers_the_official_driver_over_an_imported_build() {
+    let temp = TempDir::new().expect("temp directory");
+    let store = InstalledDriverStore::new(temp.path());
+    store
+        .save(installed_record("mongodb", "local-1a2b3c4d"))
+        .expect("save imported mongodb");
+    let fetcher = StubFetcher::new([Ok(MANIFEST.as_bytes().to_vec())]);
+    let registry = RegistryService::new("https://example.com/manifest.json", &fetcher, &store);
+
+    let catalog = block_on(registry.catalog(&MAC_ARM64)).expect("catalog");
+
+    assert!(matches!(
+        catalog.iter().find(|item| item.id == "mongodb").expect("mongodb").state,
+        DriverCatalogState::UpdateAvailable { .. }
+    ));
+}
+
+#[test]
 fn catalog_names_the_platform_without_a_build() {
     let temp = TempDir::new().expect("temp directory");
     let store = InstalledDriverStore::new(temp.path());

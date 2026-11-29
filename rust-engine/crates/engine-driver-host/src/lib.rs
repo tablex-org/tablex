@@ -54,7 +54,7 @@ pub use store::{
 };
 pub use target::{DriverTarget, TargetArch, TargetOs};
 pub use tools::{
-    InstalledToolRecord, ToolCatalogItem, ToolCatalogState, ToolError, ToolInstaller, ToolStore,
+    check_private_folder, InstalledToolRecord, ToolCatalogItem, ToolCatalogState, ToolError, ToolInstaller, ToolStore,
 };
 pub use trust::{
     public_key_from_base64, public_keys_from_list, signature_source, ManifestTrust,

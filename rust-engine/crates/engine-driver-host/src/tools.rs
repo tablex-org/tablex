@@ -285,6 +285,16 @@ impl ToolStore {
     }
 }
 
+/// [`check_folder`] for a folder somebody else chose (an environment variable): a real folder, not
+/// a link, owned by this user and not writable by group or others on Unix. A path that does not
+/// exist yet passes (it is created by this user).
+pub fn check_private_folder(path: &Path) -> Result<(), ToolError> {
+    match inspect(path)? {
+        None => Ok(()),
+        Some(meta) => check_folder(path, &meta),
+    }
+}
+
 /// A real folder, not writable by group or others.
 fn check_folder(path: &Path, meta: &fs::Metadata) -> Result<(), ToolError> {
     if !meta.is_dir() {

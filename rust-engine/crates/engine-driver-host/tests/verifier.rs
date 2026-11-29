@@ -292,8 +292,21 @@ fn native_signature_policy_is_per_os() {
         DriverVerifier::new(target).verify_native_signature(&path, signers, policy)
     };
 
-    assert!(verify(LINUX_X86_64, &none, TrustPolicy::Strict).is_ok());
-    assert!(verify(WINDOWS_ARM64, &none, TrustPolicy::Strict).is_ok());
+    // A signed manifest vouches for the file where the OS has no native check.
+    let attested = SignerConfig {
+        manifest_attested: true,
+        ..Default::default()
+    };
+    assert!(verify(LINUX_X86_64, &attested, TrustPolicy::Strict).is_ok());
+    assert!(verify(WINDOWS_ARM64, &attested, TrustPolicy::Strict).is_ok());
+    // A local file (nothing attested, nothing pinned) is refused under Strict, accepted in Developer mode.
+    for target in [LINUX_X86_64, WINDOWS_ARM64] {
+        assert!(matches!(
+            verify(target, &none, TrustPolicy::Strict),
+            Err(DriverVerificationError::InvalidSignature(_))
+        ));
+        assert!(verify(target, &none, TrustPolicy::Developer).is_ok());
+    }
     assert!(matches!(
         verify(MAC_ARM64, &none, TrustPolicy::Strict),
         Err(DriverVerificationError::InvalidSignature(_))
@@ -306,5 +319,9 @@ fn native_signature_policy_is_per_os() {
         verify(WINDOWS_ARM64, &pinned, TrustPolicy::Strict),
         Err(DriverVerificationError::SignatureUnsupported(_))
     ));
-    assert!(verify(LINUX_X86_64, &pinned, TrustPolicy::Strict).is_ok());
+    // A Windows publisher does not vouch for a Linux file.
+    assert!(matches!(
+        verify(LINUX_X86_64, &pinned, TrustPolicy::Strict),
+        Err(DriverVerificationError::InvalidSignature(_))
+    ));
 }

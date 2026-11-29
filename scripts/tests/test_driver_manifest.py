@@ -750,9 +750,16 @@ class AppManifestTests(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         self.arm = self.dir / "tablex-0.2.0-macos-apple-silicon.app.zip"
         self.intel = self.dir / "tablex-0.2.0-macos-intel.app.zip"
+        self.win_arm = self.dir / "tablex-0.2.0-windows-aarch64-setup.exe"
+        self.win_x64 = self.dir / "tablex-0.2.0-windows-x86_64-setup.exe"
         self.arm.write_bytes(b"arm zip")
         self.intel.write_bytes(b"intel zip bytes")
-        self.zips = [("x86_64-apple-darwin", self.intel), ("aarch64-apple-darwin", self.arm)]
+        self.win_arm.write_bytes(b"arm setup")
+        self.win_x64.write_bytes(b"x64 setup")
+        self.zips = [
+            ("x86_64-apple-darwin", self.intel), ("aarch64-apple-darwin", self.arm),
+            ("x86_64-pc-windows-msvc", self.win_x64), ("aarch64-pc-windows-msvc", self.win_arm),
+        ]
 
     def test_the_manifest_lists_one_zip_per_target_by_size_and_sha256(self):
         manifest = dm.build_app_manifest("0.2.0", self.BASE + "/", self.zips, now="2026-11-11T00:00:00Z")
@@ -764,8 +771,12 @@ class AppManifestTests(unittest.TestCase):
             "artifacts": [
                 {"target": "aarch64-apple-darwin", "url": f"{self.BASE}/{self.arm.name}", "size": 7,
                  "sha256": hashlib.sha256(b"arm zip").hexdigest()},
+                {"target": "aarch64-pc-windows-msvc", "url": f"{self.BASE}/{self.win_arm.name}", "size": 9,
+                 "sha256": hashlib.sha256(b"arm setup").hexdigest()},
                 {"target": "x86_64-apple-darwin", "url": f"{self.BASE}/{self.intel.name}", "size": 15,
                  "sha256": hashlib.sha256(b"intel zip bytes").hexdigest()},
+                {"target": "x86_64-pc-windows-msvc", "url": f"{self.BASE}/{self.win_x64.name}", "size": 9,
+                 "sha256": hashlib.sha256(b"x64 setup").hexdigest()},
             ],
         })
 
@@ -776,7 +787,7 @@ class AppManifestTests(unittest.TestCase):
         with self.assertRaises(dm.ManifestError):
             build("0.2.0", self.BASE, self.zips + self.zips[:1])
         with self.assertRaises(dm.ManifestError):
-            build("0.2.0", self.BASE, [("aarch64-apple-darwin", self.arm), ("x86_64-unknown-linux-gnu", self.intel)])
+            build("0.2.0", self.BASE, self.zips[:3] + [("x86_64-unknown-linux-gnu", self.intel)])
         with self.assertRaises(dm.ManifestError):
             build("v0.2", self.BASE, self.zips)
         with self.assertRaises(dm.ManifestError):
@@ -784,7 +795,12 @@ class AppManifestTests(unittest.TestCase):
         dmg = self.dir / "tablex.dmg"
         dmg.write_bytes(b"x")
         with self.assertRaises(dm.ManifestError):
-            build("0.2.0", self.BASE, [("aarch64-apple-darwin", dmg), ("x86_64-apple-darwin", self.intel)])
+            build("0.2.0", self.BASE, [("aarch64-apple-darwin", dmg)] + self.zips[:1] + self.zips[2:])
+        # A Windows target takes a setup program, a macOS target a zip: not the other way round.
+        with self.assertRaises(dm.ManifestError):
+            build("0.2.0", self.BASE, self.zips[:2] + [("x86_64-pc-windows-msvc", self.arm), self.zips[3]])
+        with self.assertRaises(dm.ManifestError):
+            build("0.2.0", self.BASE, [("aarch64-apple-darwin", self.win_arm)] + self.zips[1:])
         self.arm.write_bytes(b"")
         with self.assertRaises(dm.ManifestError):
             build("0.2.0", self.BASE, self.zips)
@@ -792,7 +808,8 @@ class AppManifestTests(unittest.TestCase):
     def args(self, *extra):
         return [
             "app-manifest", "--version", "0.2.0", "--base-url", self.BASE, "--out", str(self.dir / "app-update.json"),
-            "--zip", f"aarch64-apple-darwin={self.arm}", "--zip", f"x86_64-apple-darwin={self.intel}", *extra,
+            "--zip", f"aarch64-apple-darwin={self.arm}", "--zip", f"x86_64-apple-darwin={self.intel}",
+            "--zip", f"aarch64-pc-windows-msvc={self.win_arm}", "--zip", f"x86_64-pc-windows-msvc={self.win_x64}", *extra,
         ]
 
     def test_the_secret_reaches_the_signer_on_stdin_only_and_the_build_is_locked(self):
@@ -815,7 +832,7 @@ class AppManifestTests(unittest.TestCase):
         self.assertFalse(any(secret in part for part in command), "no secret on a command line")
         written = json.loads((self.dir / "app-update.json").read_text())
         self.assertEqual(written["version"], "0.2.0")
-        self.assertEqual([a["target"] for a in written["artifacts"]], ["aarch64-apple-darwin", "x86_64-apple-darwin"])
+        self.assertEqual([a["target"] for a in written["artifacts"]], ["aarch64-apple-darwin", "aarch64-pc-windows-msvc", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"])
 
     def test_the_signer_never_has_the_key_in_its_environment_but_on_stdin(self):
         secret = "c2VjcmV0LXNlZWQtZm9yLXRlc3RzLW9ubHktMzItYnl0ZXM="

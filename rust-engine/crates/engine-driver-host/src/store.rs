@@ -26,6 +26,9 @@ pub enum InstallSource {
     /// Installed under the developer policy (an unsigned or local manifest, an ad-hoc signed
     /// library, an imported file).
     Developer,
+    /// A file the user picked ("Import local driver"), never a catalog entry: it is never listed as
+    /// an official driver, whatever id it reports.
+    Local,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

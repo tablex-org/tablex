@@ -341,8 +341,16 @@ pub unsafe extern "C" fn dbengine_inspect_row(page_id: u64, row_index: u64) -> *
             r#"{"ok":false,"error":{"code":"inspect.internal","message":"mock inspect failure","retryable":false}}"#,
         );
     }
+    // Fixture: a page read from the object `array_rows` has an `items` array per row.
+    let items = if PAGE_OBJECTS.lock().unwrap().iter().any(|(page, object)| *page == page_id && object == "array_rows") {
+        format!(
+            r#",{{"name":"items","native_type":"array","display_text":"[2 elements]","value":[{{"n":{row_index}}},{{"n":2}}],"editable":true}}"#
+        )
+    } else {
+        String::new()
+    };
     alloc_string(&format!(
-        r#"{{"ok":true,"value":{{"page_id":{page_id},"row_index":{row_index},"fields":[{{"name":"_id","native_type":"object_id","display_text":"1","value":{{"$oid":"1"}},"editable":false}}],"mutation_identity":{{"_id":{{"$oid":"1"}}}}}}}}"#
+        r#"{{"ok":true,"value":{{"page_id":{page_id},"row_index":{row_index},"fields":[{{"name":"_id","native_type":"object_id","display_text":"1","value":{{"$oid":"1"}},"editable":false}}{items}],"mutation_identity":{{"_id":{{"$oid":"1"}}}}}}}}"#
     ))
 }
 

@@ -163,14 +163,21 @@ impl<'a, F: ManifestFetcher> RegistryService<'a, F> {
                         reason: format!("No build for {target}"),
                     }
                 } else if let Some(record) = installed.get(&entry.id) {
-                    if record.version == entry.version {
-                        DriverCatalogState::Installed {
-                            version: record.version.clone(),
-                        }
-                    } else {
+                    // Only a strictly newer listing is an update: a catalog that lists an older
+                    // version must not offer a downgrade. A version that is not a number list (an
+                    // imported `local-…` build) cannot be ordered, so any other listing is offered.
+                    let newer = match compare_versions(&entry.version, &record.version) {
+                        Some(order) => order == std::cmp::Ordering::Greater,
+                        None => entry.version != record.version,
+                    };
+                    if newer {
                         DriverCatalogState::UpdateAvailable {
                             installed: record.version.clone(),
                             latest: entry.version.clone(),
+                        }
+                    } else {
+                        DriverCatalogState::Installed {
+                            version: record.version.clone(),
                         }
                     }
                 } else {

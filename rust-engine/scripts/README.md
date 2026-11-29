@@ -87,8 +87,9 @@ an unloadable driver. Release signing in `package-driver.sh` re-signs the stripp
    its temporary file out of a variable named `TMP`: on Windows that is the environment variable
    `link.exe` writes its temporary files to (a file there fails every build script link with LNK1104).
 2. **`release` job (secrets, `release` environment, `macos-15`).** Imports the Developer ID certificate
-   into a temporary keychain, runs `package-driver.sh --target <matrix target>` per target and driver (the
-   host target is dlopen-verified; the others are packaged from their runner's `--inspect` JSON; `SIGNING_IDENTITY` / `TEAM_ID`,
+   into a temporary keychain, runs `package-driver.sh --target <matrix target>` per target and driver (with
+   `DRIVER_SKIP_LOAD=1`: no library is ever loaded in this job, which holds the keychain and the manifest key; every target, this
+   host's included, is packaged from the `--inspect` JSON its build job wrote; `SIGNING_IDENTITY` / `TEAM_ID`,
    `ARTIFACT_BASE_URL=https://github.com/<repo>/releases/download/<tag>`, version = the driver crate's
    version), `driver_manifest.py merge --release`, then `driver_manifest.py sign ... --key-env
    DRIVER_MANIFEST_SIGNING_KEY` **last**, and uploads the zips / bare libraries, `drivers-manifest.json` and

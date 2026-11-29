@@ -63,6 +63,20 @@ impl NativeSignature {
         attested: bool,
         policy: TrustPolicy,
     ) -> Result<(), DriverVerificationError> {
+        // Without a signed manifest behind the file (a local import) nothing vouches for it where
+        // there is no native check to make: no check at all (`None`, whatever is pinned: a pin
+        // there is never looked at) or no publisher pinned (Authenticode). Strict refuses it,
+        // before anything is loaded. Only Developer mode accepts such a file.
+        let nothing_vouches = match self {
+            Self::Codesign => false,
+            Self::Authenticode => pinned.is_empty(),
+            Self::None => true,
+        };
+        if nothing_vouches && !attested && policy == TrustPolicy::Strict {
+            return Err(DriverVerificationError::InvalidSignature(
+                "no signer is pinned for this OS, so a local driver cannot be verified; turn on Developer mode to import unsigned drivers".into(),
+            ));
+        }
         match self {
             Self::Codesign => verify_codesign(path, pinned, attested, policy),
             Self::Authenticode if pinned.is_empty() => Ok(()),
@@ -76,6 +90,9 @@ impl NativeSignature {
         }
     }
 }
+
+/// Fixed location of the system tool: a `codesign` found through `PATH` could be a planted one.
+const CODESIGN: &str = "/usr/bin/codesign";
 
 fn verify_codesign(
     path: &Path,
@@ -93,7 +110,7 @@ fn verify_codesign(
         ));
     }
 
-    let status = std::process::Command::new("codesign")
+    let status = std::process::Command::new(CODESIGN)
         .arg("--verify")
         .arg("--strict")
         .arg(path)
@@ -104,7 +121,7 @@ fn verify_codesign(
         ));
     }
 
-    let output = std::process::Command::new("codesign")
+    let output = std::process::Command::new(CODESIGN)
         .arg("-dv")
         .arg("--verbose=4")
         .arg(path)
@@ -139,6 +156,14 @@ mod tests {
         policy: TrustPolicy,
     ) -> Result<(), DriverVerificationError> {
         NativeSignature::for_os(os).verify(Path::new(FILE), pinned, false, policy)
+    }
+
+    fn verify_attested(
+        os: TargetOs,
+        pinned: &str,
+        policy: TrustPolicy,
+    ) -> Result<(), DriverVerificationError> {
+        NativeSignature::for_os(os).verify(Path::new(FILE), pinned, true, policy)
     }
 
     #[test]
@@ -178,7 +203,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("driver");
         std::fs::copy("/usr/bin/true", &path).unwrap();
-        let signed = std::process::Command::new("codesign")
+        let signed = std::process::Command::new(CODESIGN)
             .args(["--force", "--sign", "-"])
             .arg(&path)
             .status()
@@ -223,13 +248,37 @@ mod tests {
 
     #[test]
     fn linux_strict_passes_on_the_manifest_checksum_alone() {
-        assert!(verify(TargetOs::Linux, "", TrustPolicy::Strict).is_ok());
-        assert!(verify(TargetOs::Other("freebsd"), "", TrustPolicy::Strict).is_ok());
+        assert!(verify_attested(TargetOs::Linux, "", TrustPolicy::Strict).is_ok());
+        assert!(verify_attested(TargetOs::Other("freebsd"), "", TrustPolicy::Strict).is_ok());
     }
 
     #[test]
-    fn windows_without_a_pinned_publisher_passes() {
-        assert!(verify(TargetOs::Windows, "", TrustPolicy::Strict).is_ok());
+    fn a_local_import_with_no_pinned_signer_is_refused_in_strict_mode_only() {
+        for os in [TargetOs::Linux, TargetOs::Other("freebsd"), TargetOs::Windows] {
+            let error = verify(os, "", TrustPolicy::Strict).unwrap_err();
+            assert!(
+                matches!(error, DriverVerificationError::InvalidSignature(_)),
+                "{os:?}: {error}"
+            );
+            assert!(error.to_string().contains("Developer mode"), "{error}");
+            assert!(verify(os, "", TrustPolicy::Developer).is_ok(), "{os:?}");
+        }
+    }
+
+    #[test]
+    fn where_there_is_no_native_check_a_pin_does_not_vouch_for_an_unattested_file() {
+        // A pin is never looked at on such an OS, so it must not stand in for the check.
+        for os in [TargetOs::Linux, TargetOs::Other("freebsd")] {
+            let error = verify(os, "SOME-PIN", TrustPolicy::Strict).unwrap_err();
+            assert!(matches!(error, DriverVerificationError::InvalidSignature(_)), "{os:?}: {error}");
+            assert!(verify(os, "SOME-PIN", TrustPolicy::Developer).is_ok(), "{os:?}");
+            assert!(verify_attested(os, "SOME-PIN", TrustPolicy::Strict).is_ok(), "{os:?}");
+        }
+    }
+
+    #[test]
+    fn windows_with_a_signed_manifest_and_no_publisher_passes() {
+        assert!(verify_attested(TargetOs::Windows, "", TrustPolicy::Strict).is_ok());
     }
 
     #[test]
