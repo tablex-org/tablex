@@ -3,6 +3,9 @@ use super::super::super::*;
 pub(in crate::app) const STALE_MONGO_PAGE: &str =
     "This result is out of date. Run the query again to open documents.";
 
+/// Height of a row of the Document view's list.
+pub(super) const MONGO_DOCUMENT_ROW_HEIGHT: f32 = 36.0;
+
 impl AppRoot {
     /// `true` (and says why in the status row) while the Document view's
     /// editor is open: its text must leave through Save or Cancel, so nothing
@@ -414,7 +417,7 @@ impl AppRoot {
 
     /// Applies an inspected row to the inspector, unless the user selected
     /// another document (or the tab went away) while it was being read.
-    fn finish_mongo_inspection(
+    pub(in crate::app) fn finish_mongo_inspection(
         &mut self,
         tab_id: u64,
         key: crate::mongo_result::MongoDocumentKey,
@@ -857,6 +860,59 @@ impl AppRoot {
             .mongo_detail_scroll
             .scroll_to_item(next, gpui::ScrollStrategy::Nearest);
         self.notify_tab(tab_id, cx);
+    }
+
+    /// Up / Down / PageUp / PageDown / Home / End on the Document view's list: the
+    /// neighbouring document (the first when none is selected), scrolled into view.
+    /// `true` when the key was one of those (it is then not passed on).
+    pub(in crate::app) fn move_mongo_document(
+        &mut self,
+        tab_id: u64,
+        key: &str,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ends = matches!(key, "home" | "end");
+        if !matches!(key, "up" | "down" | "pageup" | "pagedown" | "home" | "end")
+            || modifiers.alt
+            || modifiers.shift
+            || (modifiers.modified() && !(ends && (modifiers.platform || modifiers.control)))
+        {
+            return false;
+        }
+        if self.refuse_while_editing_mongo_document(tab_id, cx) {
+            return true;
+        }
+        let count = self.grid(tab_id).row_count();
+        let current = self
+            .workspace
+            .runtime(tab_id)
+            .and_then(|runtime| runtime.mongo.inspector.selected)
+            .map(|key| key.row_index as usize);
+        if count == 0 {
+            return true;
+        }
+        let last = count - 1;
+        let page = {
+            let height = f32::from(self.view(tab_id).mongo_document_scroll.0.borrow().base_handle.bounds().size.height);
+            ((height / MONGO_DOCUMENT_ROW_HEIGHT) as usize).saturating_sub(1).max(1)
+        };
+        let next = match (key, current) {
+            (_, None) => 0,
+            ("up", Some(row)) => row.saturating_sub(1),
+            ("down", Some(row)) => (row + 1).min(last),
+            ("pageup", Some(row)) => row.saturating_sub(page),
+            ("pagedown", Some(row)) => (row + page).min(last),
+            ("home", _) => 0,
+            _ => last,
+        };
+        if current != Some(next) {
+            self.select_mongo_document(tab_id, next, cx);
+        }
+        self.view(tab_id)
+            .mongo_document_scroll
+            .scroll_to_item(next, gpui::ScrollStrategy::Nearest);
+        true
     }
 
     /// The text `what` copies for the selected Tree view row.

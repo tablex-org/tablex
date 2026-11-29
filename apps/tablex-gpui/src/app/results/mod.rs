@@ -223,6 +223,8 @@ pub(super) struct TabView {
     /// The painted widths of the result footer's action strip.
     pub(super) footer_fit: footer::SharedFooterFit,
     pub(super) mongo_document_scroll: UniformListScrollHandle,
+    /// The Document view's widest `_id` row, found once per page: `(page_id, rows, row)`.
+    pub(super) mongo_widest_id: std::cell::Cell<Option<(Option<u64>, usize, usize)>>,
     pub(super) mongo_detail_scroll: UniformListScrollHandle,
     pub(super) cell_detail_row_scroll: UniformListScrollHandle,
     pub(super) column_picker_scroll: UniformListScrollHandle,
@@ -235,6 +237,8 @@ pub(super) struct TabView {
     pub(super) shell_text_scroll: UniformListScrollHandle,
     plan_focus: Option<FocusHandle>,
     grid_focus: Option<FocusHandle>,
+    /// Focus target of the Mongo Document view's document list (its Up / Down / paging keys).
+    mongo_list_focus: Option<FocusHandle>,
     columns_focus: Option<FocusHandle>,
     /// The Statistics table of the tab's script run (see `script_run`).
     pub(super) script_stats: Option<gpui::Entity<gpui_component::table::TableState<super::script_run::StatsDelegate>>>,
@@ -264,6 +268,7 @@ impl Default for TabView {
             grid_horizontal_scroll: ScrollHandle::new(),
             footer_fit: Default::default(),
             mongo_document_scroll: UniformListScrollHandle::new(),
+            mongo_widest_id: Default::default(),
             mongo_detail_scroll: UniformListScrollHandle::new(),
             cell_detail_row_scroll: UniformListScrollHandle::new(),
             column_picker_scroll: UniformListScrollHandle::new(),
@@ -274,6 +279,7 @@ impl Default for TabView {
             shell_text_scroll: UniformListScrollHandle::new(),
             plan_focus: None,
             grid_focus: None,
+            mongo_list_focus: None,
             columns_focus: None,
             script_stats: None,
             surface: None,
@@ -319,6 +325,11 @@ impl TabView {
     /// Focus target of the grid (created on first use: a handle needs `App`).
     pub(super) fn grid_focus(&mut self, cx: &gpui::App) -> FocusHandle {
         self.grid_focus.get_or_insert_with(|| cx.focus_handle()).clone()
+    }
+
+    /// Focus target of the Mongo Document view's document list.
+    pub(super) fn mongo_list_focus(&mut self, cx: &gpui::App) -> FocusHandle {
+        self.mongo_list_focus.get_or_insert_with(|| cx.focus_handle()).clone()
     }
 
     /// Focus target of the Explain plan view.

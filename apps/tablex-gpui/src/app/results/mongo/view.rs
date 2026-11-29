@@ -310,6 +310,21 @@ impl AppRoot {
         };
         let grid = &runtime.grid;
         let id_column = (0..grid.column_count()).find(|column| grid.column_name(*column) == Some("_id"));
+        // Rows scan once per page (a page holds at most 200); the raw text's length stands in for the width.
+        let page_key = (runtime.driver_page_id, grid.row_count());
+        let widest_id = match view.mongo_widest_id.get() {
+            Some((page, rows, row)) if (page, rows) == page_key => row,
+            _ => {
+                let id_len = |row: usize| {
+                    id_column
+                        .and_then(|column| grid.cell_text(crate::grid::CellPosition { row, column }))
+                        .map_or(0, |text| text.len())
+                };
+                let row = (0..grid.row_count()).max_by_key(|row| id_len(*row)).unwrap_or(0);
+                view.mongo_widest_id.set(Some((page_key.0, page_key.1, row)));
+                row
+            }
+        };
         let document_list = uniform_list(
             "mongo-document-list",
             grid.row_count(),
@@ -332,7 +347,10 @@ impl AppRoot {
                         let mut item = div()
                             .id(("mongo-document-row", row))
                             .debug_selector(|| format!("mongo-document-row-{row}"))
-                            .h(px(36.0))
+                            .h(px(super::controls::MONGO_DOCUMENT_ROW_HEIGHT))
+                            // The list scrolls sideways (Unconstrained) so a row would be as wide
+                            // as its text: at least the list's width keeps the stripes even.
+                            .min_w_full()
                             .px(px(12.0))
                             .flex()
                             .items_center()
@@ -355,9 +373,11 @@ impl AppRoot {
                         if is_deleted {
                             item = item.child(t!("mongo_view.deleted"));
                         }
-                        item.on_click(cx.listener(move |this, _, _, cx| {
+                        item.on_click(cx.listener(move |this, _, window, cx| {
                             if !this.refuse_while_editing_mongo_document(tab_id, cx) {
                                 this.select_mongo_document(tab_id, row, cx);
+                                // Up / Down / paging now walk the list.
+                                this.view_mut(tab_id).mongo_list_focus(cx).focus(window, cx);
                             }
                         }))
                         .into_any_element()
@@ -366,11 +386,21 @@ impl AppRoot {
             }),
         )
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        // The list's scroll width is that of the item it measures: the widest `_id`.
+        .with_width_from_item(Some(widest_id))
         .flex_1()
         .h_full()
         .min_h_0()
+        .debug_selector(|| "mongo-document-list".into())
         .track_scroll(&view.mongo_document_scroll);
         let left = div()
+            .debug_selector(|| "mongo-document-list-pane".into())
+            .when_some(view.mongo_list_focus.clone(), |this, focus| this.track_focus(&focus))
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                if this.move_mongo_document(tab_id, event.keystroke.key.as_str(), event.keystroke.modifiers, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .w(px(300.0))
             .min_w(px(240.0))
             .max_w(px(420.0))
