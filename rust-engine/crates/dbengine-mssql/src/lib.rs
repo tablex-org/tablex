@@ -96,6 +96,10 @@ impl DriverBackend for SqlServer {
         capabilities()
     }
 
+    fn shutdown() {
+        conn::stop_runtime();
+    }
+
     fn connect(request: &ConnectRequest) -> Result<MsConnection, BackendError> {
         MsConnection::connect(&request.uri)
     }

@@ -81,14 +81,16 @@ fn query_perf_logs_enabled() -> bool {
         .unwrap_or(false)
 }
 
-lazy_static::lazy_static! {
-    static ref RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .worker_threads(4)
-        .thread_name("dbengine-mongo-worker")
-        .build()
-        .expect("Failed to create MongoDB driver tokio runtime");
+/// The id the next connection gets (ABI 1 `dbengine_connect`).
+#[cfg(not(feature = "abi-v2"))]
+static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// The driver's runtime. `dbengine_shutdown` stops it (threads joined) so the host can unload the
+/// library; the next call builds a new one.
+static RUNTIME: engine_ffi_util::DriverRuntime =
+    engine_ffi_util::DriverRuntime::new("dbengine-mongo-worker", 4);
+
+lazy_static::lazy_static! {
     static ref ENGINE: RwLock<EngineState> = RwLock::new(EngineState::new());
 }
 
@@ -472,7 +474,8 @@ pub unsafe extern "C" fn dbengine_connect(uri: *const c_char, name: *const c_cha
 
     match ENGINE.write() {
         Ok(mut engine) => {
-            let id = engine.manager.insert_client(uri_str, name_str, client);
+            let id = NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
+            engine.manager.insert_client_with_id(id, uri_str, name_str, client);
             success_json(&serde_json::json!({ "id": id }))
         }
         Err(error) => error_json(&format!("Engine lock poisoned: {error}")),

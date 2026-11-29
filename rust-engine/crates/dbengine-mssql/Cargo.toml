@@ -1,6 +1,6 @@
 [package]
 name = "dbengine-mssql"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 
 [lib]
@@ -11,6 +11,7 @@ name = "dbengine_mssql"
 arrow-array = { version = "60", features = ["ffi"] }
 arrow-schema = "60"
 engine-driver-kit = { path = "../engine-driver-kit" }
+engine-ffi-util = { path = "../engine-ffi-util", features = ["runtime"] }
 futures-util = { version = "0.3", default-features = false }
 percent-encoding = "2"
 serde = "1.0"

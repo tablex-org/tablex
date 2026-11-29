@@ -1,6 +1,6 @@
 [package]
 name = "dbengine-mariadb"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 
 [lib]
@@ -15,7 +15,7 @@ abi-v2 = ["dep:engine-driver-kit"]
 
 [dependencies]
 engine-driver-kit = { path = "../engine-driver-kit", optional = true }
-engine-ffi-util = { path = "../engine-ffi-util" }
+engine-ffi-util = { path = "../engine-ffi-util", features = ["runtime"] }
 arrow = { version = "60", features = ["ffi"] }
 arrow-array = "60"
 # TLS: rustls on the `ring` provider (one TLS stack for every driver; no OpenSSL,

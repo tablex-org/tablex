@@ -1,6 +1,6 @@
 [package]
 name = "dbengine-mongo"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 
 [lib]
@@ -13,7 +13,7 @@ abi-v2 = []
 
 [dependencies]
 engine-driver-api = { path = "../engine-driver-api" }
-engine-ffi-util = { path = "../engine-ffi-util" }
+engine-ffi-util = { path = "../engine-ffi-util", features = ["runtime"] }
 mongodb = "3.1"
 bson = "2.13"
 arrow = { version = "60", features = ["ffi"] }

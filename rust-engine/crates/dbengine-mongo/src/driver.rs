@@ -1,7 +1,7 @@
 use bson::Document;
 use engine_driver_api::{MutationRequest, NavigatorNode, NavigatorPage, NavigatorRequest};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 const CONNECTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -701,10 +701,13 @@ impl MongoBackend for MongoClientBackend {
     fn kill_operation(&self, comment: &str) {
         let client = self.client.clone();
         let comment = comment.to_string();
+        let pending = PendingKill::start();
         // Detached: cancel must return immediately. Failures (missing
         // privileges, op already finished) are irrelevant: the client side
-        // already stopped waiting and dropped its connection.
+        // already stopped waiting and dropped its connection. `dbengine_shutdown` waits
+        // (bounded) for these before it stops the runtime ([`wait_for_kills`]).
         crate::RUNTIME.spawn(async move {
+            let _pending = pending;
             let admin = client.database("admin");
             let Ok(cursor) = admin
                 .aggregate(vec![
@@ -728,6 +731,39 @@ impl MongoBackend for MongoClientBackend {
             }
         });
     }
+}
+
+/// `killOp` tasks that were started and have not ended.
+static PENDING_KILLS: AtomicUsize = AtomicUsize::new(0);
+
+/// One `killOp` task in flight: counted from its start until it ends, or is dropped unrun when the
+/// runtime stops.
+struct PendingKill;
+
+impl PendingKill {
+    fn start() -> Self {
+        PENDING_KILLS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for PendingKill {
+    fn drop(&mut self) {
+        PENDING_KILLS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Waits until no `killOp` task is in flight, at most `limit`: the runtime must not stop under
+/// them, or a cancel would never reach the server. Returns whether all of them ended.
+pub(crate) fn wait_for_kills(limit: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    while PENDING_KILLS.load(Ordering::SeqCst) > 0 {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    true
 }
 
 /// Kills what the logical session `session_id` is running (`$currentOp` by
@@ -1316,6 +1352,24 @@ fn mutation_identity(value: &serde_json::Value) -> Result<Document, String> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn shutdown_waits_for_the_kill_tasks_it_started_but_not_for_ever() {
+        use std::time::{Duration, Instant};
+        assert!(wait_for_kills(Duration::ZERO), "nothing in flight");
+        let pending = PendingKill::start();
+        let started = Instant::now();
+        assert!(!wait_for_kills(Duration::from_millis(50)), "a task still in flight is waited for, to the limit");
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        let ender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(pending);
+        });
+        let started = Instant::now();
+        assert!(wait_for_kills(Duration::from_secs(10)), "it ended");
+        assert!(started.elapsed() >= Duration::from_millis(50) && started.elapsed() < Duration::from_secs(5));
+        ender.join().unwrap();
+    }
 
     struct MockBackend {
         databases: Vec<String>,

@@ -31,14 +31,10 @@ engine_driver_kit::export_driver!(v2::RedisBackend; mutate);
 const CONNECTION_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_REDIS_DATABASES: u32 = 16;
 
-lazy_static::lazy_static! {
-    static ref RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .worker_threads(4)
-        .thread_name("dbengine-redis-worker")
-        .build()
-        .expect("Failed to create Redis driver tokio runtime");
-}
+/// The driver's runtime. `dbengine_shutdown` stops it (threads joined) so the host can unload the
+/// library; the next call builds a new one.
+static RUNTIME: engine_ffi_util::DriverRuntime =
+    engine_ffi_util::DriverRuntime::new("dbengine-redis-worker", 4);
 
 struct RedisConn {
     pub(crate) connection: Mutex<redis::aio::MultiplexedConnection>,

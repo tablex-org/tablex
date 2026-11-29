@@ -12,7 +12,7 @@ use engine_driver_kit::api::OperationId;
 use engine_driver_kit::BackendError;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 use tiberius::error::Error as TdsError;
 use tiberius::{AuthMethod, EncryptionLevel};
@@ -43,18 +43,18 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// How long `disconnect` waits for a statement it just asked to stop.
 const DISCONNECT_WAIT: Duration = Duration::from_secs(3);
 
-/// One runtime per loaded driver image (`dbengine_shutdown` must not tear down process-wide
-/// statics: the host may `init` again in the same image).
-pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .worker_threads(2)
-            .thread_name("tablex-mssql-driver")
-            .build()
-            .expect("failed to create the SQL Server driver runtime")
-    })
+/// One runtime per loaded driver image, stopped (its threads joined) by `dbengine_shutdown` so the host
+/// can unload the library; the next call builds a new one.
+static RUNTIME: engine_ffi_util::DriverRuntime =
+    engine_ffi_util::DriverRuntime::new("tablex-mssql-driver", 2);
+
+pub(crate) fn runtime() -> tokio::runtime::Handle {
+    RUNTIME.handle()
+}
+
+/// Stops the runtime (see [`RUNTIME`]); every connection is closed already.
+pub(crate) fn stop_runtime() {
+    RUNTIME.stop();
 }
 
 pub(crate) fn block_on<T>(future: impl Future<Output = T>) -> T {
@@ -293,7 +293,8 @@ impl ConnState {
     /// `<area>.not_connected`.
     pub(crate) fn mark_broken(&mut self) {
         self.broken.store(true, Ordering::SeqCst);
-        let _runtime = runtime().enter();
+        let _handle = runtime();
+        let _runtime = _handle.enter();
         self.client = None;
     }
 }
@@ -477,7 +478,8 @@ impl MsConnection {
 
 impl Drop for MsConnection {
     fn drop(&mut self) {
-        let _runtime = runtime().enter();
+        let _handle = runtime();
+        let _runtime = _handle.enter();
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         state.client = None;
         if let Ok(meta) = self.meta.get_mut() {

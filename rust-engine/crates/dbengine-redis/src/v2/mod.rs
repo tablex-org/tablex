@@ -131,6 +131,10 @@ impl DriverBackend for RedisBackend {
     type PageContext = RedisPage;
     type Canceller = ();
 
+    fn shutdown() {
+        RUNTIME.stop();
+    }
+
     fn capabilities() -> DriverCapabilities {
         let mut features = vec![
             Capability::Navigator,

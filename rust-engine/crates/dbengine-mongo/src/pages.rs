@@ -5,8 +5,8 @@ use engine_driver_api::{
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 
-use crate::models::document_row_fields;
-use crate::render::{render_cell_text_batch, DEFAULT_MAX_BYTES_PER_CELL};
+use crate::models::{document_row_fields, DEFAULT_MAX_BYTES_PER_CELL};
+use crate::render::render_cell_text_batch;
 
 pub(crate) struct RenderedCellBatch {
     pub cells: Vec<CCellText>,

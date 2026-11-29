@@ -1,6 +1,9 @@
 use bson::{Bson, Document};
 use engine_driver_api::RowField;
 
+/// The longest text of a cell in the inspector and in a page of rendered cells.
+pub(crate) const DEFAULT_MAX_BYTES_PER_CELL: usize = 4096;
+
 /// The fields of one document for the inspector. `RowField::value` is canonical
 /// Extended JSON v2 (`Bson::into_canonical_extjson`): lossless for every BSON
 /// type (Int32 / Int64 / Double incl. NaN and infinities / Decimal128 / Date /
@@ -19,7 +22,7 @@ pub(crate) fn document_row_fields(document: &Document) -> Vec<RowField> {
             native_type: bson_native_type(value).into(),
             display_text: crate::render::format_cell_display_value(
                 Some(value),
-                crate::render::DEFAULT_MAX_BYTES_PER_CELL,
+                DEFAULT_MAX_BYTES_PER_CELL,
             )
             .0,
             value: bson_canonical(value),

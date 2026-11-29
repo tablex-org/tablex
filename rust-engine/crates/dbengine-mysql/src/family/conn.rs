@@ -12,7 +12,7 @@ use mysql_async::{Conn, Opts, OptsBuilder};
 use std::cell::Cell;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
@@ -51,19 +51,32 @@ pub(super) const GATE_WAIT: Duration = Duration::from_secs(30);
 /// Upper bound of one catalog call (navigator, describe), connect included.
 const META_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One runtime per loaded driver image. `dbengine_shutdown` must not tear down
-/// process-wide statics (the host may `init` again in the same image), so it is
-/// built once and lives for the process.
-pub(super) fn runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .worker_threads(2)
-            .thread_name("tablex-mysql-driver")
-            .build()
-            .expect("failed to create the MySQL driver runtime")
-    })
+/// One runtime per loaded driver image, stopped (its threads joined) by `dbengine_shutdown` so the host
+/// can unload the library; the next call builds a new one.
+static RUNTIME: engine_ffi_util::DriverRuntime =
+    engine_ffi_util::DriverRuntime::new("tablex-mysql-driver", 2);
+
+pub(super) fn runtime() -> tokio::runtime::Handle {
+    RUNTIME.handle()
+}
+
+/// Drops a connection. `Conn::drop` spawns the close handshake and needs a runtime context; after
+/// `dbengine_shutdown` the runtime is stopped and a drop must not build a new one (its threads would
+/// keep the library mapped), so the handshake is skipped and the connection is leaked: its socket
+/// closes with the process.
+fn drop_conn(conn: Conn) {
+    match RUNTIME.running() {
+        Some(handle) => {
+            let _runtime = handle.enter();
+            drop(conn);
+        }
+        None => std::mem::forget(conn),
+    }
+}
+
+/// Stops the runtime (see [`RUNTIME`]); every connection is closed already.
+pub(super) fn stop_runtime() {
+    RUNTIME.stop();
 }
 
 pub(super) fn block_on<T>(future: impl Future<Output = T>) -> T {
@@ -255,9 +268,7 @@ impl ConnState {
     pub(super) fn mark_broken(&mut self) {
         self.broken.store(true, Ordering::SeqCst);
         if let Some(conn) = self.conn.take() {
-            // `Conn::drop` spawns the close handshake and needs a runtime context.
-            let _runtime = runtime().enter();
-            drop(conn);
+            drop_conn(conn);
         }
     }
 }
@@ -813,8 +824,9 @@ impl MyConnection {
         // either: the session is gone as far as the host is concerned.
         if self.closed.load(Ordering::SeqCst) || self.broken.load(Ordering::SeqCst) {
             if let Ok(mut meta) = self.meta.try_lock() {
-                let _runtime = runtime().enter();
-                meta.conn = None;
+                if let Some(conn) = meta.conn.take() {
+                    drop_conn(conn);
+                }
             }
             return Err(closed());
         }
@@ -844,8 +856,9 @@ impl MyConnection {
             || self.broken.load(Ordering::SeqCst)
         {
             // The statement may have left the connection mid-protocol.
-            let _runtime = runtime().enter();
-            meta.conn = None;
+            if let Some(conn) = meta.conn.take() {
+                drop_conn(conn);
+            }
         }
         result
     }
@@ -884,15 +897,12 @@ impl Drop for MyConnection {
     fn drop(&mut self) {
         if let Ok(meta) = self.meta.get_mut() {
             if let Some(conn) = meta.conn.take() {
-                let _runtime = runtime().enter();
-                drop(conn);
+                drop_conn(conn);
             }
         }
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         if let Some(conn) = state.conn.take() {
-            // `Conn::drop` spawns the close handshake and needs a runtime context.
-            let _runtime = runtime().enter();
-            drop(conn);
+            drop_conn(conn);
         }
     }
 }

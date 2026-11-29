@@ -195,6 +195,11 @@ fn shutdown_unguarded() -> *mut c_char {
         session.revisions.clear();
         session.pages.clear();
     }
+    // The `killOp` of the cancels above must reach the server before the runtime goes (bounded: a
+    // server that does not answer must not hold the shutdown), and the clients are dropped by now:
+    // their drop needs the runtime to close their connections.
+    crate::driver::wait_for_kills(std::time::Duration::from_secs(3));
+    crate::RUNTIME.stop();
     string_to_c_ptr(r#"{"ok":true,"value":{}}"#)
 }
 
