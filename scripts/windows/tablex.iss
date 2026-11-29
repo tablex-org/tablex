@@ -50,7 +50,8 @@ DisableProgramGroupPage=yes
 ArchitecturesAllowed={#SetupArch}
 ArchitecturesInstallIn64BitMode={#SetupArch}
 MinVersion=10.0
-; A running tablex is closed (Restart Manager) before its files are replaced or removed.
+; A running tablex is closed (Restart Manager) before its files are replaced or removed (a silent run needs
+; /CLOSEAPPLICATIONS, which the in-app update passes).
 CloseApplications=yes
 RestartApplications=no
 SetupIconFile={#IconFile}
@@ -77,3 +78,12 @@ Name: "{autodesktop}\tablex"; Filename: "{app}\tablex.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\tablex.exe"; Description: "{cm:LaunchProgram,tablex}"; Flags: nowait postinstall skipifsilent
+; The in-app update (apps/tablex-gpui/src/app/updates/install.rs) runs this installer silently with /RELAUNCH=1
+; once tablex has quit, and tablex starts again here. Any other silent install (winget, scripts) does not start it.
+Filename: "{app}\tablex.exe"; Flags: nowait skipifnotsilent; Check: RelaunchRequested
+
+[Code]
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
