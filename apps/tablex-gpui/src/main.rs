@@ -126,6 +126,12 @@ mod script_run;
 mod selection_stats;
 mod session;
 mod sessions;
+#[cfg(all(feature = "ui", feature = "soak"))]
+mod soak_report;
+// A soak counts what Rust allocates (live bytes), to tell a leak from a heap that keeps what it freed.
+#[cfg(all(feature = "ui", feature = "soak", not(test)))]
+#[global_allocator]
+static ALLOCATOR: soak_report::Counting = soak_report::Counting;
 #[cfg(feature = "ui")]
 mod settings;
 mod sidebar_preferences;
@@ -169,8 +175,28 @@ mod theme;
 #[cfg(feature = "ui")]
 mod ui;
 
+/// glibc gives every thread that allocates its own arena (up to 8 per core) and keeps what that thread freed for that thread's next
+/// allocation, so a large result a worker thread built (100k rows) stays mapped long after it is gone, and a long session grows
+/// steadily. Measured on a 32-core Linux box with `scripts/soak.sh` (30 min of opening, scrolling and closing 100k-row results,
+/// iteration-end private memory): no cap +143 MB/h (+-26), median 275 MB; 4 arenas +31 MB/h (+-16, noise), median 107 MB; 2 arenas
+/// +29 MB/h (+-14, noise), median 74 MB. The cap costs nothing measurable (medians of 30 iterations, noise about 7% on the loads and
+/// 0.5-2% elsewhere): a 100k-row load 135 ms with either 256 or 4, a 50k-row DuckDB query +0.8%, a 100k-row CSV export +1.8%, frames
+/// drawn while scrolling and CPU seconds per iteration the same, start-up 112 ms; only context switches rise (+23%: more threads share an
+/// arena). 2 arenas rose context switches +57% and the 100k-row load +7% (noise level), so 4. `MALLOC_ARENA_MAX` set by the user wins
+/// (glibc reads it at start; it is not overridden here). It runs before any thread exists: it only affects arenas made after the call.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn limit_malloc_arenas() {
+    const ARENAS: libc::c_int = 4;
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        // SAFETY: `mallopt` only sets a tuning parameter; nothing else runs yet.
+        unsafe { libc::mallopt(libc::M_ARENA_MAX, ARENAS) };
+    }
+}
+
 #[cfg(feature = "ui")]
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    limit_malloc_arenas();
     let scenario = match ui_scenario::UiScenario::from_args(std::env::args()) {
         Ok(scenario) => scenario,
         Err(error) => {
@@ -210,6 +236,16 @@ fn main() {
     if scenario.is_none() && !has_display(&gpui::GraphicalEnvironment::detect()) {
         eprintln!("{}", t!("startup.no_display"));
         std::process::exit(1);
+    }
+    // A soak run (`TABLEX_SOAK=<minutes>`, feature `soak`): the drivers, the in-memory secrets and the scratch data dir are
+    // set up before the window opens.
+    #[cfg(feature = "soak")]
+    match app::soak::prepare() {
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("tablex soak: {error}");
+            std::process::exit(2);
+        }
     }
     // One app per data dir: a second launch on the same data says so and exits. A scenario never
     // takes the lock (captures run next to the installed app). The guard lives until `main` ends.
