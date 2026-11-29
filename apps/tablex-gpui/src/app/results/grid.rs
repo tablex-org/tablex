@@ -1383,16 +1383,21 @@ impl AppRoot {
         } else {
             2560.0
         };
-        let scroll_left = (-f32::from(view.grid_horizontal_scroll.offset().x))
+        // The real scroll offset (`scroll_left` is clamped to the window-wide culling viewport). The
+        // wheel adds its delta to the offset without a limit and the container clamps it only when it
+        // is laid out, after this frame was built: a flick against the end of the grid leaves the
+        // offset hundreds of px past it here. The largest offset of the last layout limits it, so the
+        // column under the sticky block is the one the container draws at that limit.
+        let max_scroll = f32::from(view.grid_horizontal_scroll.max_offset().x);
+        let rendered_offset = view.grid_horizontal_scroll.offset().x.clamp(px(-max_scroll), px(0.0));
+        let live_scroll = -f32::from(rendered_offset);
+        let scroll_left = live_scroll
             .clamp(0.0, (content_width - viewport_width).max(0.0));
         let editing_column = view
             .grid_ui
             .inline_edit
             .as_ref()
             .map(|edit| edit.position.column);
-        // The real scroll offset (`scroll_left` is clamped to the window-wide culling viewport).
-        let rendered_offset = view.grid_horizontal_scroll.offset().x;
-        let live_scroll = (-f32::from(rendered_offset)).max(0.0);
         let mut columns = layout.column_window(scroll_left, viewport_width, editing_column, frozen);
         columns.hidden_left = layout.hidden_left(live_scroll, frozen);
         // Table-data tabs sort by clicking a header (ASC -> DESC -> default),

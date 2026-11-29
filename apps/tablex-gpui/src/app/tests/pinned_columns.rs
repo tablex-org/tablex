@@ -888,3 +888,44 @@ fn a_column_under_the_sticky_block_follows_the_offset_the_grid_is_clamped_to(cx:
     assert!(assert_hidden_column_starts_at_the_visible_edge(visual, columns, 0, "after the panel closed"));
     assert_header_matches_body(visual, columns, "after the panel closed");
 }
+
+/// A flick against the end of the grid: the wheel adds its delta to the offset without a limit, and
+/// the container clamps it when it lays out, after the frame was built. The very frame the event draws
+/// has to put the column under the sticky block where the container draws it (the test looks at the
+/// state right after the event, before any frame the app asks for).
+#[gpui::test]
+fn a_wheel_flick_past_the_end_of_the_grid_never_draws_the_padding_on_the_wrong_column(cx: &mut TestAppContext) {
+    let (app, visual, columns) = mongo_grid_with_value_panel(cx);
+    let (_, max_x) = current_scroll(&app, visual);
+    let area = visual.debug_bounds("grid-scroll-area").expect("the grid is painted");
+    let wheel = |visual: &mut gpui::VisualTestContext, dx: f32| {
+        visual.simulate_event(gpui::ScrollEvent {
+            position: area.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(dx), gpui::px(0.0))),
+            touch_phase: gpui::TouchPhase::Moved,
+            modifiers: Default::default(),
+            source: gpui::ScrollSource::Pointer,
+        });
+        // The frames this event draws, and none the app asked for by itself.
+        visual.run_until_parked();
+    };
+    let mut seen = 0;
+    // Past the right end by 40 to 900 px (what the offset is when the frame is built), and back.
+    for (start, deltas) in [(max_x - 60.0, [-60.0, -40.0, -300.0, -120.0, -900.0]), (max_x - 130.0, [-130.0, -250.0, 80.0, -500.0, -60.0])] {
+        scroll_wide_grid(&app, visual, Some(start), Some(0.0));
+        for dx in deltas {
+            wheel(visual, dx);
+            let label = format!("from {start}px, wheel {dx}");
+            seen += assert_hidden_column_starts_at_the_visible_edge(visual, columns, 0, &label) as usize;
+            assert_header_matches_body(visual, columns, &label);
+        }
+    }
+    assert!(seen > 0, "some step leaves a column partly under the block");
+    // Past the left end: the same.
+    scroll_wide_grid(&app, visual, Some(30.0), Some(0.0));
+    for dx in [20.0, 400.0, -10.0] {
+        wheel(visual, dx);
+        assert_hidden_column_starts_at_the_visible_edge(visual, columns, 0, &format!("left, wheel {dx}"));
+        assert_header_matches_body(visual, columns, &format!("left, wheel {dx}"));
+    }
+}
