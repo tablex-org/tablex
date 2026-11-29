@@ -430,22 +430,35 @@ impl ColumnLayout {
         self.widths.iter().take(count).sum()
     }
 
-    /// The scrolling column whose left part is under the sticky block when the grid is scrolled
-    /// `scroll` px (the real offset), and how many px of it are hidden. The column keeps at least
-    /// 24 px of its width past the hidden part. `None` when a column edge is at the block's edge.
-    pub fn hidden_left(&self, scroll: f32, frozen: usize) -> Option<(usize, f32)> {
+    /// The scrolling columns that can sit at the sticky block's edge: from the first one of the
+    /// materialised run (`starts` are the first columns of the runs, the inline-edit column being
+    /// a run of its own) that holds the edge, to the column at the edge when the grid is scrolled
+    /// `scroll` px (the offset the frame is built for; the real one, known only at prepaint, is
+    /// never further right). Each column's gap is worked out here, once per frame, so a cell
+    /// reads its own in O(1) however far the runs are apart. `None` when there is none.
+    pub fn edge_columns(&self, scroll: f32, frozen: usize, starts: impl IntoIterator<Item = usize>) -> Option<EdgeColumns> {
         let frozen = frozen.min(self.widths.len());
-        let mut left = self.gutter_width + self.leading_width(frozen);
-        let edge = left + scroll;
+        let block = self.gutter_width + self.leading_width(frozen);
+        let edge = block + scroll;
+        let mut left = block;
+        // The column at the edge, or the last one when scrolled past every column.
+        let mut at_edge = self.widths.len().checked_sub(1)?;
         for (column, width) in self.widths.iter().enumerate().skip(frozen) {
-            let right = left + width;
-            if right > edge {
-                let hidden = (edge - left).clamp(0.0, (width - 24.0).max(0.0));
-                return (hidden > 0.0).then_some((column, hidden));
+            left += width;
+            if left > edge {
+                at_edge = column;
+                break;
             }
-            left = right;
         }
-        None
+        let first = starts.into_iter().filter(|start| (frozen..=at_edge).contains(start)).max()?;
+        // How far right of the block the first column starts, then each column after it.
+        let mut gap: f32 = self.widths[frozen..first].iter().sum();
+        let mut gaps = Vec::with_capacity(at_edge + 1 - first);
+        for width in &self.widths[first..=at_edge] {
+            gaps.push(gap);
+            gap += width;
+        }
+        Some(EdgeColumns { first, gaps, scroll })
     }
 
     /// Columns to materialise for the horizontal viewport
@@ -529,7 +542,7 @@ impl ColumnLayout {
         ColumnWindow {
             segments,
             total_width: total,
-            hidden_left: None,
+            edge: None,
         }
     }
 }
@@ -551,9 +564,59 @@ pub struct ColumnWindow {
     /// Full content width, gutter included, so culling never moves the
     /// scrollbar or header alignment.
     pub total_width: f32,
-    /// The column partly under the sticky block and the px of it hidden there
-    /// ([`ColumnLayout::hidden_left`]); its header name and cell text start at the visible edge.
-    pub hidden_left: Option<(usize, f32)>,
+    /// The columns that can sit at the sticky block's edge ([`ColumnLayout::edge_columns`]).
+    pub edge: Option<EdgeColumns>,
+}
+
+/// The scrolling columns from `first` that can be partly under the sticky block (the last is the
+/// one at the edge for the offset the frame is built for).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgeColumns {
+    first: usize,
+    /// For each column from `first`: how far right of the sticky block's edge it starts at scroll 0.
+    gaps: Vec<f32>,
+    scroll: f32,
+}
+
+impl EdgeColumns {
+    /// Where `column` sits relative to the block, when it is one of the columns; `widths` are the
+    /// column widths. O(1).
+    pub fn shift(&self, widths: &[f32], column: usize) -> Option<EdgeShift> {
+        Some(EdgeShift {
+            gap: *self.gaps.get(column.checked_sub(self.first)?)?,
+            width: *widths.get(column)?,
+            built_for: self.scroll,
+        })
+    }
+}
+
+/// A scrolling column and the sticky block it can slide under. When the grid is scrolled `s` px
+/// the column's first [`EdgeShift::hidden`] px are under the block: its text starts at the block's
+/// visible edge instead (always keeping [`EdgeShift::KEEP`] px of the column).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgeShift {
+    /// How far right of the block's edge the column starts at scroll 0.
+    pub gap: f32,
+    pub width: f32,
+    /// The scroll offset the frame was built for.
+    pub built_for: f32,
+}
+
+impl EdgeShift {
+    pub const KEEP: f32 = 24.0;
+
+    /// Whole px of the column under the block at scroll `scroll` (positive to the right). Whole
+    /// px, so the header name and every body text start at exactly the same place (a fractional
+    /// shift is snapped to the device pixel grid per element, and two could snap apart).
+    pub fn hidden(&self, scroll: f32) -> f32 {
+        (scroll - self.gap).clamp(0.0, (self.width - Self::KEEP).max(0.0)).round()
+    }
+
+    /// The same for the offset the frame was built for: the room the layout leaves at the cell's
+    /// right so the text still ends in its ellipsis where it is shifted to.
+    pub fn reserve(&self) -> f32 {
+        self.hidden(self.built_for)
+    }
 }
 
 impl ColumnWindow {
@@ -1743,6 +1806,58 @@ mod tests {
         let adjacent = layout.column_window(0.0, 800.0, Some(7), 0);
         assert_eq!(adjacent.segments[0].columns, 0..8);
         assert!(adjacent.segments[1].columns.is_empty());
+    }
+
+    #[test]
+    fn the_edge_columns_run_from_the_first_materialised_to_the_one_at_the_block() {
+        let mut layout = ColumnLayout::new(10);
+        for (column, width) in [96.0, 160.0, 224.0, 128.0, 288.0].iter().cycle().take(10).enumerate() {
+            layout.set_width(column, *width);
+        }
+        // Block of 48 px (gutter) + 96 px (one frozen column): column 1 starts at it at scroll 0.
+        let edge = layout.edge_columns(300.0, 1, [1]).expect("columns at the edge");
+        // 300 px in: 160 (column 1) + 224 (column 2) = 384 > 300, so column 2 is at the edge.
+        assert_eq!(edge.shift(&layout.widths, 0), None);
+        let first = edge.shift(&layout.widths, 1).unwrap();
+        let at_edge = edge.shift(&layout.widths, 2).unwrap();
+        assert_eq!((first.gap, at_edge.gap), (0.0, 160.0));
+        assert_eq!(edge.shift(&layout.widths, 3), None);
+        // 140 px of column 2 are under the block, and the column keeps 24 px of its 224.
+        assert_eq!(at_edge.hidden(300.0), 140.0);
+        assert_eq!(at_edge.reserve(), 140.0);
+        assert_eq!(at_edge.hidden(1000.0), 200.0);
+        assert_eq!(at_edge.hidden(100.0), 0.0, "scrolled back: nothing is hidden");
+        // A fractional scroll hides whole px.
+        assert_eq!(at_edge.hidden(300.4), 140.0);
+        // Past the last column the last one is at the edge.
+        let end = layout.edge_columns(1.0e6, 1, [1]).unwrap();
+        assert!(end.shift(&layout.widths, 9).is_some());
+        // Nothing materialised at or before the edge column: no edge.
+        assert!(layout.edge_columns(0.0, 1, [5]).is_none());
+    }
+
+    #[test]
+    fn an_edit_column_far_left_of_the_window_does_not_stretch_the_edge_columns() {
+        let mut layout = ColumnLayout::new(400);
+        for (column, width) in [96.0, 160.0, 224.0, 128.0, 288.0].iter().cycle().take(400).enumerate() {
+            layout.set_width(column, *width);
+        }
+        let scroll = 30_000.0;
+        let plain = layout.column_window(scroll, 1200.0, None, 1);
+        let editing = layout.column_window(scroll, 1200.0, Some(2), 1);
+        assert_eq!(editing.segments[0].columns, 2..3, "the edit column is a run of its own");
+        assert!(editing.segments[1].columns.start > 100);
+        let starts = |window: &ColumnWindow| window.iter().map(|segment| segment.columns.start).collect::<Vec<_>>();
+        let plain_edge = layout.edge_columns(scroll, 1, starts(&plain)).expect("edge");
+        let edit_edge = layout.edge_columns(scroll, 1, starts(&editing)).expect("edge with an edit column");
+        // The same columns, the same gaps: the edit column far left adds nothing to them.
+        assert_eq!(edit_edge, plain_edge);
+        assert!(edit_edge.gaps.len() <= ColumnLayout::COLUMN_OVERSCAN * 2 + 2, "{}", edit_edge.gaps.len());
+        assert_eq!(edit_edge.shift(&layout.widths, 2), None);
+        // The gap of a column is what the widths between the block and it add up to.
+        let at_edge = edit_edge.first + edit_edge.gaps.len() - 1;
+        let want: f32 = layout.widths[1..at_edge].iter().sum();
+        assert_eq!(edit_edge.shift(&layout.widths, at_edge).unwrap().gap, want);
     }
 
     #[test]

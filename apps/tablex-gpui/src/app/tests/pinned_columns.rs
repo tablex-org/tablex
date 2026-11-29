@@ -929,3 +929,47 @@ fn a_wheel_flick_past_the_end_of_the_grid_never_draws_the_padding_on_the_wrong_c
         assert_header_matches_body(visual, columns, &format!("left, wheel {dx}"));
     }
 }
+
+/// The very frame drawn after a change that moves the largest offset (a resize of the window, the
+/// Value panel closing) puts the column under the sticky block right: the checks run right after the
+/// change, before any frame the app asks for by itself (`run_requested_frames` is called only after
+/// them), so a render for a stale offset followed by a corrective frame cannot pass.
+#[gpui::test]
+fn the_first_frame_after_a_resize_or_a_closing_panel_already_places_the_text(cx: &mut TestAppContext) {
+    let (app, visual, columns) = mongo_grid_with_value_panel(cx);
+    let (_, narrow_max) = current_scroll(&app, visual);
+    let mut seen = 0;
+    for width in [1450.0, 1500.0, 1600.0, 1700.0, 2000.0] {
+        visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+        run_requested_frames(visual);
+        scroll_wide_grid(&app, visual, Some(narrow_max), Some(0.0));
+        run_requested_frames(visual);
+        visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.0)));
+        visual.run_until_parked();
+        let label = format!("first frame after the window got {width}px wide");
+        let (offset, max_x) = current_scroll(&app, visual);
+        assert!(max_x < narrow_max, "{label}: a wider window leaves less to scroll ({narrow_max} -> {max_x})");
+        assert_eq!(offset, max_x, "{label}: the offset was clamped by that frame");
+        seen += assert_hidden_column_starts_at_the_visible_edge(visual, columns, 0, &label) as usize;
+        assert_header_matches_body(visual, columns, &label);
+        // What the app asks for afterwards changes nothing.
+        run_requested_frames(visual);
+        assert_hidden_column_starts_at_the_visible_edge(visual, columns, 0, &format!("{label}, settled"));
+    }
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    run_requested_frames(visual);
+    let (_, max_x) = current_scroll(&app, visual);
+    scroll_wide_grid(&app, visual, Some(max_x), Some(0.0));
+    run_requested_frames(visual);
+
+    // The panel closes: the same.
+    click_debug_button(visual, "cell-detail-rail-details");
+    visual.run_until_parked();
+    let (offset, wider_max) = current_scroll(&app, visual);
+    assert!(wider_max < max_x, "closing the panel leaves less to scroll ({max_x} -> {wider_max})");
+    assert_eq!(offset, wider_max, "the first frame after the panel closed clamped the offset");
+    seen += assert_hidden_column_starts_at_the_visible_edge(visual, columns, 0, "first frame after the panel closed") as usize;
+    assert_header_matches_body(visual, columns, "first frame after the panel closed");
+    run_requested_frames(visual);
+    assert!(seen > 0, "some step leaves a column partly under the block");
+}

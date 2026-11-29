@@ -1,5 +1,7 @@
 use super::super::*;
 use super::find::FindTarget;
+use super::sticky::under_sticky;
+use gpui::ScrollHandle;
 
 /// Bytes of a staged value a cell lays out: a staged hex literal loaded from a
 /// file can be megabytes long, and one text line that long is never shaped.
@@ -78,6 +80,29 @@ impl HeaderPinMenu {
         }
         menu
     }
+}
+
+/// The text of body cell (`row`, `column`); of a column that can slide under the sticky block it is
+/// shifted at prepaint to the block's visible edge.
+fn cell_text(
+    scroll: &ScrollHandle,
+    shift: Option<crate::grid::EdgeShift>,
+    row: usize,
+    column: usize,
+    text: gpui::SharedString,
+) -> gpui::AnyElement {
+    #[cfg(test)]
+    let text = match shift {
+        // Marks where the text starts (the left of the element it sits in).
+        Some(_) => div()
+            .debug_selector(move || format!("grid-body-text-{row}-{column}"))
+            .child(text)
+            .into_any_element(),
+        None => text.into_any_element(),
+    };
+    #[cfg(not(test))]
+    let _ = (row, column);
+    under_sticky(scroll, shift, text)
 }
 
 /// The line closing the sticky block, over the cells that scroll under it.
@@ -357,6 +382,7 @@ impl AppRoot {
 
         let active_range = selection.range.map(|range| range.normalized());
         let display_column_count = view.display_column_count(source_columns);
+        let scroll = &view.grid_horizontal_scroll;
         // Find-bar highlights: this row's matches (a sub-slice of the sorted
         // match list, found by binary search) and the current match; both are
         // allocation-free and empty when no search is active.
@@ -418,18 +444,15 @@ impl AppRoot {
                     .text_color(theme::text())
                     .debug_selector(move || format!("grid-body-cell-{row}-{column}"));
                 // The column partly under the sticky block starts its text at the visible edge,
-                // where its header puts the name.
-                if let Some((_, hidden)) = columns.hidden_left.filter(|(hidden, _)| *hidden == column) {
-                    if !editing {
-                        cell = cell.pl(px(8.0 + hidden));
-                        // Marks where the text starts (padding does not show in the bounds).
-                        #[cfg(test)]
-                        {
-                            cell = cell.child(div().absolute().size_0().debug_selector(move || {
-                                format!("grid-body-text-{row}-{column}")
-                            }));
-                        }
-                    }
+                // where its header puts the name (shifted at prepaint; the room it needs is kept
+                // at the right).
+                let edge_shift = columns
+                    .edge
+                    .as_ref()
+                    .and_then(|edge| edge.shift(&layout.widths, column))
+                    .filter(|_| !editing);
+                if let Some(reserve) = edge_shift.map(|shift| shift.reserve()).filter(|r| *r > 0.0) {
+                    cell = cell.pr(px(8.0 + reserve));
                 }
                 if editing {
                     cell = self.inline_editor_cell(
@@ -453,9 +476,9 @@ impl AppRoot {
                     if staged_null {
                         cell = cell
                             .text_color(grid_cell_text_color(true))
-                            .child(display.null_text.clone());
+                            .child(cell_text(scroll, edge_shift, row, column, display.null_text.clone()));
                     } else {
-                        cell = cell.child(text);
+                        cell = cell.child(cell_text(scroll, edge_shift, row, column, text));
                     }
                 } else {
                     let position = CellPosition {
@@ -468,7 +491,7 @@ impl AppRoot {
                     if is_null {
                         cell = cell.text_color(grid_cell_text_color(true));
                     }
-                    cell = cell.child(text);
+                    cell = cell.child(cell_text(scroll, edge_shift, row, column, text));
                 }
                 // `text_right` is a no-op on a flex cell (the text node only
                 // spans its content), so numeric cells switch to block layout:
@@ -1399,7 +1422,8 @@ impl AppRoot {
             .as_ref()
             .map(|edit| edit.position.column);
         let mut columns = layout.column_window(scroll_left, viewport_width, editing_column, frozen);
-        columns.hidden_left = layout.hidden_left(live_scroll, frozen);
+        // The columns that can slide under the sticky block (see `sticky::UnderSticky`).
+        columns.edge = layout.edge_columns(live_scroll, frozen, columns.iter().map(|segment| segment.columns.start));
         // Table-data tabs sort by clicking a header (ASC -> DESC -> default),
         // mirrored in ORDER BY; every header's sort button shows the active sort.
         let table_data = self
@@ -1467,10 +1491,10 @@ impl AppRoot {
                         .get(column)
                         .copied()
                         .unwrap_or(crate::grid::ColumnLayout::DEFAULT_WIDTH);
-                    let hidden_left = columns
-                        .hidden_left
-                        .filter(|(hidden, _)| *hidden == column)
-                        .map_or(0.0, |(_, hidden)| hidden);
+                    let edge_shift = columns
+                        .edge
+                        .as_ref()
+                        .and_then(|edge| edge.shift(&layout.widths, column));
                     let column_type = view.header_column_type(source_column);
                     let type_color = grid_column_type_color(&column_type);
                     let resize_handle = div()
@@ -1543,8 +1567,11 @@ impl AppRoot {
                         .flex_shrink_0()
                         .px(px(8.0))
                         // A column partly under the sticky block keeps its name (clipped) at the
-                        // visible edge, so the sort button is never left there without it.
-                        .when(hidden_left > 0.0, |this| this.pl(px(8.0 + hidden_left)))
+                        // visible edge, so the sort button is never left there without it: the
+                        // content is shifted at prepaint, the room it needs is kept at the right.
+                        .when_some(edge_shift.map(|shift| shift.reserve()).filter(|r| *r > 0.0), |this, reserve| {
+                            this.pr(px(8.0 + reserve))
+                        })
                         .flex()
                         .flex_col()
                         .justify_center()
@@ -1554,7 +1581,9 @@ impl AppRoot {
                         .text_ellipsis()
                         .border_r_1()
                         .border_color(theme::border())
-                        .child(
+                        .child(under_sticky(
+                            &view.grid_horizontal_scroll,
+                            edge_shift,
                             div()
                                 .flex()
                                 .items_center()
@@ -1585,13 +1614,13 @@ impl AppRoot {
                                     column_sort,
                                     pin_menu.root.clone(),
                                 )),
-                        )
+                        ))
                         .child({
                             // Long native names (`timestamp(3) with time zone`)
                             // truncate and reveal the full name in a tooltip.
                             let long_type = column_type.len() > 10;
                             let tooltip_text = column_type.clone();
-                            div()
+                            under_sticky(&view.grid_horizontal_scroll, edge_shift, div()
                                 .id(("grid-header-type", column))
                                 .min_w_0()
                                 .overflow_hidden()
@@ -1605,7 +1634,7 @@ impl AppRoot {
                                             .build(window, cx)
                                     })
                                 })
-                                .child(column_type)
+                                .child(column_type))
                         })
                         .child(resize_handle)
                         .debug_selector(move || format!("grid-header-cell-{column}"));
@@ -1655,8 +1684,7 @@ impl AppRoot {
                         .bg(theme::grid_header())
                         .child(cells)
                         .when(frozen > 0, |this| this.child(sticky_divider())),
-                )
-                .rendered_at(rendered_offset),
+                ),
             ),
             None => header,
         };
@@ -1987,6 +2015,7 @@ impl AppRoot {
         }
         if !self.columns_presentation_active(tab_id) && self.mongo_documents_view_active(tab_id) {
             self.view_mut(tab_id).grid_focus(cx);
+            self.view_mut(tab_id).mongo_list_focus(cx);
             return self.render_mongo_documents(tab_id, cx);
         }
         let grid_pane = if self.diagram_presentation_active(tab_id) {
