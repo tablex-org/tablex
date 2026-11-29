@@ -552,10 +552,15 @@ impl DriverHandle {
     }
 
     /// Mark this generation closed. Subsequent calls fail with `Shutdown`.
-    /// The library stays mapped until the last Arc owner drops: drivers keep
-    /// runtime threads that run driver code after `dbengine_shutdown` returns,
-    /// so unmapping earlier would crash them. A caller that must delete the
-    /// file while it is mapped (Windows) moves it aside instead.
+    /// The library stays mapped until the last Arc owner drops: a driver may
+    /// still run code of its own after `dbengine_shutdown` returns, so
+    /// unmapping earlier could crash it. Current drivers stop and join their
+    /// runtime in `dbengine_shutdown`; for an older one whose threads outlive
+    /// it, the last drop leaves the image mapped on Windows (see `dynlib.rs`;
+    /// that sees only the threads Rust started in the image, not C runtime or
+    /// thread-pool ones).
+    /// A caller that must delete the file while it is mapped moves it aside
+    /// instead.
     pub fn shutdown(&self) -> Result<(), LoaderError> {
         let entry = Arc::clone(&self.entry);
         let cached_handle = {

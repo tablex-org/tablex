@@ -8,6 +8,7 @@ name: CI
 #       cargo test -p tablex-gpui
 #   engine      (ubuntu / windows / macos-15)
 #       cargo test --manifest-path rust-engine/Cargo.toml --workspace
+#       cargo test -p engine-driver-host --test unload -- --ignored   (ubuntu / windows only)
 #   (the shipped size is checked by release-app.yml / release-drivers.yml on the
 #    builds they make anyway, dry runs included: no extra fat-LTO build here)
 #   audit       (ubuntu, pushes to main only, report-only)
@@ -142,6 +143,16 @@ jobs:
       - name: cargo test (rust-engine workspace)
         continue-on-error: ${{ matrix.experimental }}
         run: cargo test --manifest-path rust-engine/Cargo.toml --workspace
+
+      # Release-builds every driver (one shared target dir), then loads, uses, shuts down and unloads
+      # each one: the process must keep working and, on Windows, the library must really be gone. It
+      # is #[ignore]d so the step above does not run it. macOS never unloads a Rust cdylib.
+      - name: cargo test (driver unload)
+        if: runner.os != 'macOS'
+        continue-on-error: ${{ matrix.experimental }}
+        env:
+          TABLEX_TEST_DRIVER_UNLOAD: "1"
+        run: cargo test --manifest-path rust-engine/Cargo.toml -p engine-driver-host --test unload -- --ignored
 
   scripts:
     name: scripts (${{ matrix.os }})

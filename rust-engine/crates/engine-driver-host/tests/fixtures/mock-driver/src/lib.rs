@@ -363,7 +363,7 @@ pub unsafe extern "C" fn dbengine_release_page(page_id: u64) -> *mut c_char {
 #[no_mangle]
 #[cfg(feature = "full")]
 pub unsafe extern "C" fn dbengine_mutate(
-    _connection_id: u64,
+    connection_id: u64,
     request_json: *const c_char,
 ) -> *mut c_char {
     // SAFETY: the host passes a valid NUL-terminated JSON string.
@@ -373,7 +373,7 @@ pub unsafe extern "C" fn dbengine_mutate(
     if request.contains(r#""block_until_cancelled":true"#) {
         let operation_id = json_u64_after(&request, r#""operation_id":"#);
         for _ in 0..10_000 {
-            if CANCELLED_OPERATIONS.lock().unwrap().contains(&operation_id) {
+            if CANCELLED_OPERATIONS.lock().unwrap().contains(&(connection_id, operation_id)) {
                 return alloc_string(
                     r#"{"ok":false,"error":{"code":"operation.cancelled","message":"cancelled","retryable":false}}"#,
                 );
@@ -404,7 +404,9 @@ pub unsafe extern "C" fn dbengine_mutate(
 }
 
 #[cfg(feature = "full")]
-static CANCELLED_OPERATIONS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+// Keyed by connection as well: operation ids restart at 1 for every host that loads this library,
+// so an id cancelled by an earlier test in the same process must not cancel a later one.
+static CANCELLED_OPERATIONS: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(feature = "full")]
 fn json_u64_after(json: &str, key: &str) -> u64 {
@@ -431,7 +433,7 @@ pub unsafe extern "C" fn dbengine_describe_object(
 #[no_mangle]
 #[cfg(feature = "full")]
 pub unsafe extern "C" fn dbengine_cancel_operation(
-    _connection_id: u64,
+    connection_id: u64,
     request_json: *const c_char,
 ) -> *mut c_char {
     // SAFETY: the host passes a valid NUL-terminated JSON string.
@@ -439,7 +441,7 @@ pub unsafe extern "C" fn dbengine_cancel_operation(
     CANCELLED_OPERATIONS
         .lock()
         .unwrap()
-        .push(json_u64_after(&request, r#""operation_id":"#));
+        .push((connection_id, json_u64_after(&request, r#""operation_id":"#)));
     alloc_string(r#"{"ok":true,"value":{}}"#)
 }
 
