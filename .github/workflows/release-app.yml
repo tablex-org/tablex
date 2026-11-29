@@ -505,8 +505,8 @@ jobs:
           it to the Start menu and to Apps > Installed apps, and a later version's installer upgrades it in
           place; uninstalling keeps your connections and settings. The zip is the portable build: unzip and run
           \`tablex.exe\`. The programs are not code signed yet, so SmartScreen asks for a confirmation:
-          **More info**, then **Run anyway**. Linux and Windows builds do not update themselves: the app tells
-          you about a new release and opens this page.
+          **More info**, then **Run anyway**. The Windows installer build updates itself from the app; the
+          portable zip and the Linux builds do not: the app tells you about a new release and opens this page.
 
           \`SHA256SUMS\` lists the SHA-256 of every file: \`sha256sum -c SHA256SUMS --ignore-missing\`.
 
