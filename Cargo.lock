@@ -1777,7 +1777,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "dbengine-redis"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -2196,6 +2196,7 @@ dependencies = [
  "base64 0.22.1",
  "ed25519-dalek 2.2.0",
  "engine-driver-api",
+ "engine-driver-conformance",
  "futures",
  "libc",
  "serde",
@@ -2235,6 +2236,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3401,8 +3403,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-macros"
 version = "0.3.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "280f44b036dea7d3bcdb6bd89ab8dc3d8a568fa760c4e699d2aeecf8a9646efc"
 dependencies = [
  "heck 0.5.0",
  "proc-macro-crate",
@@ -7753,7 +7753,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8050abb251097357e24aff63ba2c52a6309ecb7d23a5474023df960a02694d8"
 dependencies = [
  "annotate-snippets",
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
@@ -8465,7 +8465,7 @@ dependencies = [
 
 [[package]]
 name = "tablex-gpui"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -8527,7 +8527,7 @@ dependencies = [
 
 [[package]]
 name = "tablex-mcp"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "bytes",
  "engine-agent",
