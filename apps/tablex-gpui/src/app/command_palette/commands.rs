@@ -25,6 +25,7 @@ pub(in crate::app) enum StaticAction {
     ProcessList,
     SchemaCompare,
     FindData,
+    CompareData,
     FormatSql,
     ExplainPlan,
     ExplainPlanAnalyze,
@@ -67,7 +68,7 @@ pub(in crate::app) enum StaticAction {
 }
 
 impl StaticAction {
-    pub(super) const ALL: [Self; 52] = [
+    pub(super) const ALL: [Self; 53] = [
         Self::NewQuery,
         Self::NewConnection,
         Self::SaveQuery,
@@ -81,6 +82,7 @@ impl StaticAction {
         Self::ProcessList,
         Self::SchemaCompare,
         Self::FindData,
+        Self::CompareData,
         Self::FormatSql,
         Self::ExplainPlan,
         Self::ExplainPlanAnalyze,
@@ -143,6 +145,7 @@ impl StaticAction {
             Self::ProcessList => rust_i18n::t!("command_palette.process_list.title", locale = locale),
             Self::SchemaCompare => rust_i18n::t!("command_palette.schema_compare.title", locale = locale),
             Self::FindData => rust_i18n::t!("command_palette.find_data.title", locale = locale),
+            Self::CompareData => rust_i18n::t!("command_palette.compare_data.title", locale = locale),
             Self::FormatSql => rust_i18n::t!("command_palette.format_sql.title", locale = locale),
             Self::ExplainPlan => rust_i18n::t!("command_palette.explain_plan.title", locale = locale),
             Self::ExplainPlanAnalyze => rust_i18n::t!("command_palette.explain_plan_analyze.title", locale = locale),
@@ -231,6 +234,7 @@ impl StaticAction {
             Self::ProcessList => rust_i18n::t!("command_palette.process_list.detail", locale = locale),
             Self::SchemaCompare => rust_i18n::t!("command_palette.schema_compare.detail", locale = locale),
             Self::FindData => rust_i18n::t!("command_palette.find_data.detail", locale = locale),
+            Self::CompareData => rust_i18n::t!("command_palette.compare_data.detail", locale = locale),
             Self::FormatSql => rust_i18n::t!("command_palette.format_sql.detail", locale = locale),
             Self::ExplainPlan => rust_i18n::t!("command_palette.explain_plan.detail", locale = locale),
             Self::ExplainPlanAnalyze => rust_i18n::t!("command_palette.explain_plan_analyze.detail", locale = locale),
@@ -286,6 +290,7 @@ impl StaticAction {
             Self::BackupDatabase => "dump export pg_dump mysqldump mariadb-dump save copy archive",
             Self::RestoreDatabase => "import load pg_restore archive dump recover",
             Self::FindData => "find search data database value text everywhere all tables grep content lookup regex",
+            Self::CompareData => "data compare diff rows difference sync synchronize table records target source script merge",
             Self::SchemaCompare => "schema compare diff sync synchronize structure migration ddl difference target source script",
             Self::ProcessList => "processes sessions connections running queries activity kill cancel terminate processlist pg_stat_activity slow long blocking",
             Self::UsersAndPrivileges => "users roles accounts permissions privileges grant revoke password create user create role drop user security access",
@@ -346,6 +351,7 @@ impl StaticAction {
             Self::ProcessList => "icons/list-checks.svg",
             Self::SchemaCompare => "icons/git-compare.svg",
             Self::FindData => "icons/search.svg",
+            Self::CompareData => "icons/git-compare.svg",
             Self::FormatSql => "icons/braces.svg",
             Self::ExplainPlan | Self::ExplainPlanAnalyze => "icons/network.svg",
             Self::CommitTransaction => "icons/check.svg",
@@ -406,6 +412,7 @@ impl StaticAction {
             Self::ProcessList => app.open_process_list_from_context(window, cx),
             Self::SchemaCompare => app.open_schema_compare_from_context(window, cx),
             Self::FindData => app.open_find_data_from_context(window, cx),
+            Self::CompareData => app.open_data_compare_from_context(window, cx),
             Self::FormatSql => app.format_sql(window, cx),
             Self::ExplainPlan => app.explain_active_tab(engine_plan::ExplainMode::Estimate, cx),
             Self::ExplainPlanAnalyze => app.explain_active_tab(engine_plan::ExplainMode::Analyze, cx),

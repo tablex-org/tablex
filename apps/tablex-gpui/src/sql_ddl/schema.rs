@@ -376,7 +376,7 @@ fn table_step(live: &mut LiveTable, keyed: &[(&TableId, &String)], change: &Chan
             reason.map(Finding::gone)
         }
         // Truncating changes no structure: the table has to be there, which `step` checked.
-        Change::TruncateTable { .. } => None,
+        Change::TruncateTable { .. } | Change::SyncRows { .. } => None,
         Change::CreateTable { .. }
         | Change::DropTable { .. }
         | Change::RenameTable { .. }
@@ -425,7 +425,7 @@ fn applied(changes: &[Change], change: &Change, live: &LiveSchema) -> bool {
         Change::CreateTable { table, .. } => present(table).is_some(),
         Change::DropTable { table, .. } | Change::DropView { table, .. } => matches!(live.get(table), Lookup::Absent),
         // Rows that are gone leave no trace in a catalog of structures.
-        Change::TruncateTable { .. } | Change::CreateNamespace { .. } => false,
+        Change::TruncateTable { .. } | Change::CreateNamespace { .. } | Change::SyncRows { .. } => false,
         // A catalog of tables says nothing of the server's accounts.
         Change::Account(_) => false,
         Change::RenameTable { table: from, to } | Change::RenameView { table: from, to, .. } => {

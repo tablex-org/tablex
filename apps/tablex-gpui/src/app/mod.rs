@@ -63,6 +63,7 @@ mod connection_overview;
 mod another_user;
 mod connection_policy;
 mod connection_ui;
+mod data_compare;
 mod data_files;
 mod data_import;
 mod ddl_compare;
@@ -120,6 +121,8 @@ mod sidebar_names;
 mod sidebar_pins;
 mod sidebar_watch;
 mod smart_commit;
+#[cfg(feature = "soak")]
+pub(crate) mod soak;
 mod source_tab;
 mod sql_editor;
 mod structure_edit;
@@ -249,6 +252,12 @@ pub struct AppRoot {
     schema_compare_options: crate::sql_ddl::compare::CompareOptions,
     /// The view of each Find Data tab.
     find_datas: find_data::FindDataViews,
+    /// The view of each Data Compare tab, and the options of the last compare (kept for the next one).
+    data_compares: data_compare::DataCompareViews,
+    data_compare_options: data_compare::RememberedOptions,
+    /// Test double: where Data Compare tabs get their pages from.
+    #[cfg(test)]
+    data_compare_injected: Option<Arc<data_compare::InjectedFeeds>>,
     /// Test double: where Find Data tabs get their sessions from.
     #[cfg(test)]
     find_data_injected: Option<Arc<find_data::InjectedFind>>,
@@ -423,7 +432,13 @@ impl AppRoot {
     #[cfg(test)]
     pub fn new_isolated(cx: &mut Context<Self>) -> Self {
         test_data::opt_in_real_mode();
-        Self::new_with_scenario(None, cx)
+        let mut app = Self::new_with_scenario(None, cx);
+        // What it writes to the sidebar preferences (the assistant dock's layout is written when the app
+        // quits) goes to a file of its own: the one of the data dir is the start state of every other app.
+        if app.sidebar.path.is_some() {
+            app.sidebar.path = Some(test_data::private_file("sidebar-preferences.json"));
+        }
+        app
     }
 
     fn new_with_scenario(scenario: Option<UiScenario>, cx: &mut Context<Self>) -> Self {
@@ -556,6 +571,10 @@ impl AppRoot {
             schema_compares: HashMap::new(),
             schema_compare_options: Default::default(),
             find_datas: HashMap::new(),
+            data_compares: HashMap::new(),
+            data_compare_options: Default::default(),
+            #[cfg(test)]
+            data_compare_injected: None,
             #[cfg(test)]
             find_data_injected: None,
             #[cfg(test)]
@@ -890,6 +909,7 @@ mod tests {
     include!("tests/mongo_value_panel.rs");
     include!("tests/mongo_document_edit.rs");
     include!("tests/mongo_tree_copy.rs");
+    include!("tests/mongo_document_keys.rs");
     include!("tests/mongo_tree_perf.rs");
     include!("tests/mongo_admin.rs");
     include!("tests/results.rs");
@@ -954,6 +974,10 @@ mod tests {
     mod find_data_ui {
         use super::*;
         include!("tests/find_data.rs");
+    }
+    mod data_compare_ui {
+        use super::*;
+        include!("tests/data_compare.rs");
     }
     include!("tests/properties_perf.rs");
     include!("tests/diagram.rs");

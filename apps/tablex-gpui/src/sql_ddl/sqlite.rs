@@ -196,6 +196,7 @@ impl DdlDialect for Sqlite {
                     "SQLite cannot drop the foreign key {name} of {table} {REBUILD}."
                 )))
             }
+            Change::SyncRows { statements, .. } => return Ok(statements.clone()),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
         })
     }

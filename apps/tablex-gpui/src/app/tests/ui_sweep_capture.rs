@@ -116,6 +116,13 @@ impl SweepCapture {
             .expect("the window is open")
     }
 
+    /// `f` on the Data Compare tab, inside its window. Not through `with_app`: the tab reads the app (its `access`), which
+    /// must not be mid-update.
+    fn data_compare_view(&mut self, f: impl FnOnce(&mut crate::app::data_compare::DataCompareView, &mut gpui::Window, &mut gpui::Context<crate::app::data_compare::DataCompareView>)) {
+        let view = self.with_app(|this, _, _| this.data_compares.values().next().cloned().expect("a Data Compare tab"));
+        self.cx.update_window(self.handle, |_, window, app| view.update(app, |view, cx| f(view, window, cx))).expect("the window is open");
+    }
+
     /// Types `text` into what has the focus, a character at a time.
     fn type_text(&mut self, text: &str) {
         let os = self.cx.update(|app| app.platform_info().os);
@@ -199,6 +206,10 @@ const SWEEP_SEEDS: &[(&str, &str, &[(&str, &str)])] = &[
     ("shell-addon-installed", "driver-manager", &[("TABLEX_SEED_SHELL_ADDON", "installed")]),
     ("shell-addon-update", "driver-manager", &[("TABLEX_SEED_SHELL_ADDON", "update")]),
     ("shell-addon-needs-driver", "driver-manager", &[("TABLEX_SEED_SHELL_ADDON", "needs-driver")]),
+    ("dm-all-tool-update", "driver-manager", &[("TABLEX_SEED_TOOL_UPDATE", "1")]),
+    ("dm-all-search-tool", "driver-manager", &[("TABLEX_SEED_TOOL_UPDATE", "1"), ("TABLEX_SEED_DM_QUERY", "mcp")]),
+    ("dm-updates-tool-update", "driver-manager", &[("TABLEX_SEED_TOOL_UPDATE", "1"), ("TABLEX_SEED_DM_FILTER", "updates")]),
+    ("dm-tools-tool-update", "driver-manager", &[("TABLEX_SEED_TOOL_UPDATE", "1"), ("TABLEX_SEED_DM_FILTER", "tools")]),
 ];
 
 /// The scripted interactions: the cases that broke lately. `(name, scenario, fixture, script)`.
@@ -220,6 +231,9 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("mongo-view-switch", "mongo-grid", "sample", sweep_mongo_view_switch),
     ("grid-hscroll-mongo", "mongo-grid", "populated", sweep_grid_hscroll),
     ("grid-hscroll-sql", "result-grid", "populated", sweep_grid_hscroll),
+    ("grid-pinned-hscroll-resize", "result-grid", "populated", sweep_grid_pinned_resize),
+    ("data-compare", "connection-tree", "sample", |c| sweep_data_compare(c, true)),
+    ("data-compare-options", "connection-tree", "sample", |c| sweep_data_compare(c, false)),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -357,6 +371,75 @@ fn sweep_grid_hscroll(c: &mut SweepCapture) -> Result<(), String> {
         c.shot(&format!("{name}-{tag}"), c.handle)?;
     }
     Ok(())
+}
+
+/// A pinned column and the grid scrolled so the next column sits partly under the sticky row-number and pinned block, as is
+/// and after the window got wider: the header cells stay over their body cells and the hidden part starts at the block's edge.
+fn sweep_grid_pinned_resize(c: &mut SweepCapture) -> Result<(), String> {
+    let name = c.name.clone();
+    c.settle();
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        this.pin_column(tab, 0, cx);
+        let layout = &mut this.av_mut().grid_ui.layout;
+        for column in 0..layout.widths.len() {
+            layout.set_width(column, [96.0, 160.0, 224.0, 128.0, 288.0][column % 5]);
+        }
+        cx.notify();
+    });
+    c.settle();
+    let scrolled = c.with_app(|this, _, cx| {
+        let scroll = this.av().grid_horizontal_scroll.clone();
+        scroll.set_offset(gpui::point(gpui::px(-70.0), scroll.offset().y));
+        cx.notify();
+        f32::from(scroll.max_offset().x) > 70.0
+    });
+    if !scrolled {
+        return Err("the grid does not scroll sideways".into());
+    }
+    c.settle();
+    c.shot(&format!("{name}-as-is"), c.handle)?;
+    let size = c.with_app(|_, window, _| window.viewport_size());
+    c.cx
+        .update_window(c.handle, |_, window, app| {
+            window.resize(gpui::size(size.width * 1.2, size.height));
+            window.bounds_changed(app);
+        })
+        .map_err(|error| error.to_string())?;
+    c.settle();
+    c.shot(&format!("{name}-wider"), c.handle)
+}
+
+/// Runs the tasks until `done` holds for the Data Compare tab (its reads and its compare run on worker threads).
+fn sweep_data_compare_wait(c: &mut SweepCapture, what: &str, done: impl Fn(&crate::app::data_compare::Snapshot) -> bool) -> Result<(), String> {
+    for _ in 0..40 {
+        if c.with_app(|this, _, cx| this.data_compares.values().next().is_some_and(|view| done(&view.read(cx).snapshot(cx)))) {
+            return Ok(());
+        }
+        c.settle();
+    }
+    Err(format!("Data Compare: timed out waiting for {what}"))
+}
+
+/// The Data Compare tab over in-memory tables: `compared`, after a finished compare with some rows checked and the script
+/// shown; else the options and the target before a run.
+fn sweep_data_compare(c: &mut SweepCapture, compared: bool) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| this.open_scenario_data_compare(window, cx));
+    sweep_data_compare_wait(c, "the source to be read", |snapshot| snapshot.source_ready && !snapshot.tables_loading)?;
+    c.data_compare_view(|view, window, cx| view.scenario_pick_target(window, cx));
+    sweep_data_compare_wait(c, "the target to be read", |snapshot| snapshot.target_ready && !snapshot.tables_loading)?;
+    if !compared {
+        c.data_compare_view(|view, window, cx| view.scenario_options(window, cx));
+        c.settle();
+        return c.shot_all(&name);
+    }
+    c.data_compare_view(|view, window, cx| view.scenario_compare(window, cx));
+    sweep_data_compare_wait(c, "the compare to end", |snapshot| snapshot.ready)?;
+    c.data_compare_view(|view, _, cx| view.scenario_script(cx));
+    sweep_data_compare_wait(c, "the script to be built", |snapshot| snapshot.script.is_some())?;
+    c.settle();
+    c.shot_all(&name)
 }
 
 fn sweep_mongo_view_switch(c: &mut SweepCapture) -> Result<(), String> {

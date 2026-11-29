@@ -198,6 +198,7 @@ impl DdlDialect for DuckDb {
                     "DuckDB cannot drop the foreign key {name} of {table}: the table would have to be created again."
                 )))
             }
+            Change::SyncRows { statements, .. } => return Ok(statements.clone()),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
         })
     }

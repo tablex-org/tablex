@@ -491,6 +491,14 @@ impl PageReader {
         Ok(reader)
     }
 
+    /// A reader over a session that is open already (the live tests of the compare).
+    #[cfg(test)]
+    pub(in crate::app) fn from_session(session: DriverSession, handle: Arc<DriverHandle>, control: Arc<ApplyControl>, read_only: bool, kind: ConnectionKind, database: Option<String>) -> Result<Self, OpenError> {
+        let mut reader = Self { session, handle, control, read_only, kind, database, snapshot: SnapshotState::Unavailable("not asked for"), stale: false, held: None, _tunnel: None };
+        reader.pin_utc()?;
+        Ok(reader)
+    }
+
     fn pin_utc(&mut self) -> Result<(), OpenError> {
         if !pins_session_zone(self.kind) {
             return Ok(());

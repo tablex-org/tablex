@@ -291,6 +291,7 @@ impl AppRoot {
         let process_list = (tab.kind == TabKind::ProcessList).then(|| self.process_lists.get(&tab_id).cloned()).flatten();
         let schema_compare = (tab.kind == TabKind::SchemaCompare).then(|| self.schema_compares.get(&tab_id).cloned()).flatten();
         let find_data = (tab.kind == TabKind::FindData).then(|| self.find_datas.get(&tab_id).cloned()).flatten();
+        let data_compare = (tab.kind == TabKind::DataCompare).then(|| self.data_compares.get(&tab_id).cloned()).flatten();
         let connection_tab = (tab.kind == TabKind::Connection).then(|| tab.clone());
         let layout = self.results_layout(tab_id);
         // An aggregate tab has no output before its first run; any tab can hide its results.
@@ -392,13 +393,17 @@ impl AppRoot {
                         // The right-click menu of a SQL editor carries the assistant's actions
                         // (a native menu, built when it is opened: what the tab offers then).
                         .when(is_sql_editor_tab, |this| {
-                            let (root, editor) = (cx.entity().downgrade(), editor.clone());
+                            // The editor keeps this builder: a strong handle to the editor in it is a cycle that keeps the
+                            // editor (and its syntax parser) alive after its tab is closed.
+                            let (root, editor) = (cx.entity().downgrade(), editor.downgrade());
                             this.context_menu(move |_, _, cx| {
                                 let asks = root
                                     .read_with(cx, |this, _| this.assistant_editor_asks())
                                     .unwrap_or_default();
                                 // The component's own rules for its default menu.
-                                let capabilities = editor.read(cx).context_menu_capabilities();
+                                let Some(capabilities) = editor.read_with(cx, |editor, _| editor.context_menu_capabilities()).ok() else {
+                                    return assistant::native_menu(Vec::new());
+                                };
                                 let editable =
                                     !capabilities.is_disabled() && !capabilities.is_readonly();
                                 let editing = assistant::Editing {
@@ -445,6 +450,7 @@ impl AppRoot {
         let process_list = process_list.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let schema_compare = schema_compare.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let find_data = find_data.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let data_compare = data_compare.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let error_log = is_error_log.then(|| self.render_error_log_tab(window, cx));
         let history = history.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let driver_manager = if is_driver_manager {
@@ -541,6 +547,7 @@ impl AppRoot {
             .children(process_list)
             .children(schema_compare)
             .children(find_data)
+            .children(data_compare)
             .children(error_log)
             .children(history)
             .children(result_content)

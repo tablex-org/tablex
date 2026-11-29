@@ -72,7 +72,7 @@ impl Draft {
             Change::DropTable { table, cascade } => self.push_drop_table(table, cascade),
             Change::RenameTable { table, to } => self.push_rename_table(table, to),
             // Object actions of the navigator: one action is one change, asking twice is asking once.
-            Change::DropView { .. } | Change::RenameView { .. } | Change::TruncateTable { .. } | Change::CreateNamespace { .. } | Change::Account(_) => {
+            Change::DropView { .. } | Change::RenameView { .. } | Change::TruncateTable { .. } | Change::CreateNamespace { .. } | Change::Account(_) | Change::SyncRows { .. } => {
                 if !self.changes.contains(&change) {
                     self.changes.push(change);
                 }

@@ -91,6 +91,13 @@ command_palette:
     detail:
       en: "Search every table of the schema selected in the navigator for a value, with the hits grouped by table (SQL connections)"
       vi: "Tìm một giá trị trong mọi bảng của schema đang chọn trong trình duyệt, kết quả nhóm theo bảng (kết nối SQL)"
+  compare_data:
+    title:
+      en: "Compare Data"
+      vi: "So sánh dữ liệu"
+    detail:
+      en: "Compare the rows of the table selected in the navigator with the rows of another table, see what differs and make a script that makes the target like the source (SQL connections)"
+      vi: "So sánh các dòng của bảng đang chọn trong trình duyệt với các dòng của bảng khác, xem điểm khác nhau và tạo script đưa đích về giống nguồn (kết nối SQL)"
   format_sql:
     title:
       en: "Format SQL"

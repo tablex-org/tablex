@@ -133,6 +133,10 @@ impl DdlDialect for SqlServer {
         ]
     }
 
+    fn begin_sql(&self) -> &'static str {
+        "BEGIN TRANSACTION"
+    }
+
     fn session_setup(&self, lock_timeout_secs: u32) -> super::SessionSetup {
         super::SessionSetup { before: vec![format!("SET LOCK_TIMEOUT {}", lock_timeout_secs.saturating_mul(1000))], in_transaction: Vec::new() }
     }
@@ -242,6 +246,7 @@ impl DdlDialect for SqlServer {
             Change::DropForeignKey { table, name } => {
                 vec![format!("ALTER TABLE {} DROP CONSTRAINT {}", table_sql(self, table)?, ident(self, "foreign key", name)?)]
             }
+            Change::SyncRows { statements, .. } => return Ok(statements.clone()),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
         })
     }

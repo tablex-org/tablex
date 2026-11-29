@@ -209,6 +209,25 @@ pub enum Change {
     DropForeignKey { table: TableId, name: String },
     /// A role, user or privilege of the server (PostgreSQL, MySQL, MariaDB): see [`crate::sql_account`]. It belongs to no table.
     Account(AccountChange),
+    /// Rows of `table` written to make it like another (Data Compare): `statements` are the `DELETE`, `UPDATE` and `INSERT`s,
+    /// complete, in the dialect of the table's connection. They run in one transaction after any structure change. `expected[i]` is
+    /// the rows `statements[i]` must change (`0`: no count to hold it to): a statement that changes another number makes the whole apply
+    /// roll back (the rows are not as they were compared), and the report says which.
+    /// `overrides_identity`: an insert writes an identity column of PostgreSQL, whose sequence it does not advance.
+    SyncRows {
+        table: TableId,
+        statements: Vec<String>,
+        #[serde(default)]
+        expected: Vec<u64>,
+        deletes: u64,
+        updates: u64,
+        inserts: u64,
+        #[serde(default)]
+        overrides_identity: bool,
+        /// The table's storage engine cannot roll back (MyISAM …): the rows run without a transaction, and the review says so.
+        #[serde(default)]
+        no_rollback: Option<String>,
+    },
 }
 
 /// What a [`Change::CreateNamespace`] creates.
@@ -245,6 +264,8 @@ pub enum Phase {
     SetPrimaryKey,
     CreateIndex,
     AddForeignKey,
+    /// Rows written by a data compare, after every structure change.
+    Rows,
     /// The changes of users and privileges run after every structure change, in [`AccountPhase`] order.
     Account(AccountPhase),
 }
@@ -266,6 +287,7 @@ impl Change {
             Self::SetPrimaryKey { .. } => Phase::SetPrimaryKey,
             Self::CreateIndex { .. } => Phase::CreateIndex,
             Self::AddForeignKey { .. } => Phase::AddForeignKey,
+            Self::SyncRows { .. } => Phase::Rows,
             Self::Account(account) => Phase::Account(account.phase()),
         }
     }
@@ -287,6 +309,7 @@ impl Change {
             | Self::CreateIndex { table, .. }
             | Self::DropIndex { table, .. }
             | Self::AddForeignKey { table, .. }
+            | Self::SyncRows { table, .. }
             | Self::DropForeignKey { table, .. } => Some(table),
             Self::CreateNamespace { .. } | Self::Account(_) => None,
         }
@@ -308,6 +331,7 @@ impl Change {
             | Self::CreateIndex { table, .. }
             | Self::DropIndex { table, .. }
             | Self::AddForeignKey { table, .. }
+            | Self::SyncRows { table, .. }
             | Self::DropForeignKey { table, .. } => Some(table),
             Self::CreateNamespace { .. } | Self::Account(_) => None,
         }
@@ -360,6 +384,18 @@ impl Change {
                 t!("ddl.title_add_foreign_key", name = foreign_key.name, table = table).into_owned()
             }
             Self::DropForeignKey { table, name } => t!("ddl.title_drop_foreign_key", name = name, table = table).into_owned(),
+            Self::SyncRows { table, deletes, updates, inserts, .. } => {
+                t!(
+                    "data_compare.title_sync_rows",
+                    table = table,
+                    deletes = deletes,
+                    d = crate::i18n::inflect(*deletes, "", "s"),
+                    updates = updates,
+                    u = crate::i18n::inflect(*updates, "", "s"),
+                    inserts = inserts,
+                    i = crate::i18n::inflect(*inserts, "", "s")
+                ).into_owned()
+            }
             Self::Account(account) => account.title(),
         }
     }
@@ -506,6 +542,11 @@ pub trait DdlDialect: Send + Sync {
     fn session_setup(&self, _lock_timeout_secs: u32) -> SessionSetup {
         SessionSetup::default()
     }
+    /// The statement that opens the transaction of an apply (`COMMIT` and `ROLLBACK` are the same everywhere). T-SQL's bare `BEGIN`
+    /// starts a `BEGIN … END` block, not a transaction.
+    fn begin_sql(&self) -> &'static str {
+        "BEGIN"
+    }
     /// Statements run inside the apply's transaction, right after its session
     /// setup, that stop other sessions from changing `tables` while the batch
     /// re-reads and checks them (PostgreSQL: `SHARE UPDATE EXCLUSIVE` conflicts
@@ -623,6 +664,9 @@ impl DdlDialect for Delegate {
     }
     fn session_setup(&self, lock_timeout_secs: u32) -> SessionSetup {
         self.inner().session_setup(lock_timeout_secs)
+    }
+    fn begin_sql(&self) -> &'static str {
+        self.inner().begin_sql()
     }
     fn null_to_not_null_rewrites(&self) -> bool {
         self.inner().null_to_not_null_rewrites()
@@ -810,6 +854,8 @@ pub struct Entry {
     /// Index into the change-set.
     pub change: usize,
     pub statements: Result<Vec<String>, DdlError>,
+    /// The rows each statement must change (a [`Change::SyncRows`]'s; empty for the others).
+    pub expected: Vec<u64>,
     /// The change is part of another change's statement (a foreign key inside
     /// the `CREATE TABLE` of a table of the same change-set); the index of that change.
     pub folded_into: Option<usize>,
@@ -820,6 +866,8 @@ pub struct Entry {
 pub struct Planned {
     pub entries: Vec<Entry>,
     pub transactional: bool,
+    /// What opens the transaction when there is one (see [`DdlDialect::begin_sql`]).
+    pub begin: &'static str,
     /// Run on the apply session around the batch.
     pub setup: SessionSetup,
 }
@@ -924,7 +972,7 @@ fn plan_clashing(dialect: &dyn DdlDialect, changes: &[Change], clashes: &[(usize
         .map(|index| {
             let change = &changes[index];
             if let Some(host) = host_of(change) {
-                return Entry { change: index, statements: Ok(Vec::new()), folded_into: Some(host) };
+                return Entry { change: index, statements: Ok(Vec::new()), expected: Vec::new(), folded_into: Some(host) };
             }
             let inline: Vec<ForeignKeySpec> = match change {
                 Change::CreateTable { table, .. } if dialect.inline_foreign_keys() => changes
@@ -946,7 +994,11 @@ fn plan_clashing(dialect: &dyn DdlDialect, changes: &[Change], clashes: &[(usize
                     }
                 }),
             };
-            Entry { change: index, statements, folded_into: None }
+            let expected = match change {
+                Change::SyncRows { expected, .. } => expected.clone(),
+                _ => Vec::new(),
+            };
+            Entry { change: index, statements, expected, folded_into: None }
         })
         .collect();
     // `CREATE DATABASE` cannot run inside a transaction block (PostgreSQL), so a change-set that is
@@ -954,7 +1006,11 @@ fn plan_clashing(dialect: &dyn DdlDialect, changes: &[Change], clashes: &[(usize
     // has another change next to it is refused above: it would run without its transaction and
     // session setup.)
     let creates_database = changes.iter().any(creates_database_in);
-    Planned { entries, transactional: dialect.transactional() && !creates_database, setup: dialect.session_setup(lock_timeout_secs) }
+    // Rows written by a data compare run in one transaction on every server that has them (all of them but ClickHouse, which cannot compare).
+    let writes_rows = changes.iter().any(|change| matches!(change, Change::SyncRows { .. }));
+    // A `BEGIN` on a table that cannot roll back would only say the rows could be taken back: they run as they are, and say so.
+    let unprotected = changes.iter().any(|change| matches!(change, Change::SyncRows { no_rollback: Some(_), .. }));
+    Planned { entries, transactional: (dialect.transactional() || writes_rows) && !creates_database && !unprotected, begin: dialect.begin_sql(), setup: dialect.session_setup(lock_timeout_secs) }
 }
 
 // ---- warnings ------------------------------------------------------------------------------
@@ -1086,6 +1142,17 @@ pub fn warnings(dialect: &dyn DdlDialect, changes: &[Change]) -> Vec<Warning> {
             }
             Change::DropForeignKey { table, name } => {
                 warn(index, Severity::Caution, t!("ddl.warn_drop_foreign_key", name = name, table = table).into_owned());
+            }
+            Change::SyncRows { table, deletes, overrides_identity, no_rollback, .. } => {
+                if let Some(engine) = no_rollback {
+                    warn(index, Severity::Caution, t!("data_compare.warn_no_rollback", table = table, engine = engine).into_owned());
+                }
+                if *deletes > 0 {
+                    warn(index, Severity::Destructive, t!("data_compare.warn_deletes", count = deletes, s = crate::i18n::inflect(*deletes, "", "s"), table = table).into_owned());
+                }
+                if *overrides_identity {
+                    warn(index, Severity::Caution, t!("data_compare.warn_identity", table = table).into_owned());
+                }
             }
             Change::Account(account) => {
                 for (severity, message) in account.warnings(dialect.account_engine().is_some_and(AccountEngine::is_mysql)) {

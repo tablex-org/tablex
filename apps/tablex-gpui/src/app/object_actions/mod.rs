@@ -103,6 +103,11 @@ impl AppRoot {
                     self.open_find_data(namespace, window, cx);
                 }
             }
+            ObjectMenuItem::CompareData => {
+                if let Some((namespace, table)) = self.data_compare_table_of(id) {
+                    self.open_data_compare(namespace, table, window, cx);
+                }
+            }
             ObjectMenuItem::AddBookmark => self.open_add_bookmark_dialog(id, window, cx),
             ObjectMenuItem::NewTable => {
                 self.open_new_table_dialog(origin, window, cx);

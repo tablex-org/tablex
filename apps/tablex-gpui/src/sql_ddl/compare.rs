@@ -1184,7 +1184,7 @@ impl Assembly {
         lines.push(String::new());
         let wrap = dialect.transactional() && statements > 0;
         if wrap {
-            lines.push("BEGIN;".to_owned());
+            lines.push(format!("{};", dialect.begin_sql()));
         }
         lines.extend(body);
         if wrap {

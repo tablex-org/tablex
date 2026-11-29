@@ -1,0 +1,251 @@
+_version: 2
+data_compare:
+  source:
+    en: Source
+    vi: Nguồn
+  target:
+    en: Target
+    vi: Đích
+  cancelled:
+    en: Cancelled.
+    vi: Đã huỷ.
+  err_no_key:
+    en: The compare needs the columns that identify a row (a primary key).
+    vi: Cần cột xác định một dòng (khoá chính) để so sánh.
+  err_key_missing:
+    en: "The key column %{column} is not in both tables."
+    vi: "Cột khoá %{column} không có ở cả hai bảng."
+  err_only_key:
+    en: The tables share no column besides the key.
+    vi: Hai bảng không có cột chung nào ngoài khoá.
+  err_order:
+    en: "The %{side} did not come in the order of its key as bytes (the server sorts the key by a collation)."
+    vi: "%{side} không theo thứ tự byte của khoá (máy chủ sắp xếp khoá theo collation)."
+  err_duplicate:
+    en: "The key (%{key}) appears twice in the %{side}: it does not identify a row."
+    vi: "Khoá (%{key}) xuất hiện hai lần ở %{side}: nó không xác định một dòng."
+  err_key_null:
+    en: "The %{side} has a row whose key column %{column} is NULL."
+    vi: "%{side} có dòng mà cột khoá %{column} là NULL."
+  err_missing_column:
+    en: "The %{side} did not return the column %{column}."
+    vi: "%{side} không trả về cột %{column}."
+  err_spill:
+    en: "Could not use a temporary file: %{error}"
+    vi: "Không dùng được tệp tạm: %{error}"
+  err_partition_big:
+    en: A part of the table is too big to compare in memory. Compare a narrower set of columns.
+    vi: Một phần của bảng quá lớn để so sánh trong bộ nhớ. Hãy so sánh ít cột hơn.
+  skip_generated:
+    en: Only generated columns differ.
+    vi: Chỉ các cột được sinh tự động khác nhau.
+  err_open:
+    en: "Could not open a session to read the %{side}: %{error}"
+    vi: "Không mở được phiên để đọc %{side}: %{error}"
+  title_sync_rows:
+    en: "Write rows to %{table}: %{deletes} delete%{d}, %{updates} update%{u}, %{inserts} insert%{i}"
+    vi: "Ghi dòng vào %{table}: xoá %{deletes}, cập nhật %{updates}, thêm %{inserts}%{d}%{u}%{i}"
+  warn_deletes:
+    en: "%{count} row%{s} of %{table} will be deleted."
+    vi: "%{count} dòng%{s} của %{table} sẽ bị xoá."
+  menu:
+    en: Compare Data…
+    vi: So sánh dữ liệu…
+  tab_title:
+    en: "Compare %{name}"
+    vi: "So sánh %{name}"
+  not_supported:
+    en: Data compare works on SQL connections (not ClickHouse, MongoDB or Redis).
+    vi: So sánh dữ liệu dùng được với kết nối SQL (không gồm ClickHouse, MongoDB, Redis).
+  open_first:
+    en: Open the connection first.
+    vi: Hãy mở kết nối trước.
+  pick_table:
+    en: Select a table in the navigator first.
+    vi: Hãy chọn một bảng trong trình duyệt trước.
+  closed:
+    en: The connection is closed.
+    vi: Kết nối đã đóng.
+  closing:
+    en: The window is closing.
+    vi: Cửa sổ đang đóng.
+  gone:
+    en: This connection no longer exists.
+    vi: Kết nối này không còn tồn tại.
+  table_gone:
+    en: The table does not exist any more.
+    vi: Bảng này không còn tồn tại.
+  compare:
+    en: Compare
+    vi: So sánh
+  cancel:
+    en: Cancel
+    vi: Huỷ
+  key:
+    en: Key
+    vi: Khoá
+  key_placeholder:
+    en: Key columns, comma separated
+    vi: Các cột khoá, ngăn cách bằng dấu phẩy
+  ignore:
+    en: Leave out
+    vi: Bỏ qua
+  ignore_placeholder:
+    en: Columns not compared
+    vi: Các cột không so sánh
+  tolerance:
+    en: Tolerance
+    vi: Sai số
+  mode:
+    en: Mode
+    vi: Chế độ
+  mode_auto:
+    en: Automatic
+    vi: Tự động
+  mode_merge:
+    en: Merge (sorted by key)
+    vi: Trộn (theo thứ tự khoá)
+  mode_partition:
+    en: Partition (any order)
+    vi: Chia phần (mọi thứ tự)
+  guard:
+    en: Update only rows still as compared
+    vi: Chỉ cập nhật dòng còn như lúc so sánh
+  different:
+    en: Different
+    vi: Khác nhau
+  only_source:
+    en: Only in source
+    vi: Chỉ ở nguồn
+  only_target:
+    en: Only in target
+    vi: Chỉ ở đích
+  column_status:
+    en: Status
+    vi: Trạng thái
+  not_compared:
+    en: Pick the target table and press Compare.
+    vi: Chọn bảng đích rồi bấm So sánh.
+  press_compare:
+    en: Press Compare.
+    vi: Bấm So sánh.
+  failed:
+    en: The compare failed.
+    vi: So sánh không thành công.
+  no_differences:
+    en: The tables hold the same rows.
+    vi: Hai bảng có các dòng giống nhau.
+  nothing_shown:
+    en: No difference of the kinds checked above.
+    vi: Không có khác biệt thuộc loại đã chọn ở trên.
+  progress:
+    en: "Read %{source} source row%{s} and %{target} target row%{t}, %{differences} difference%{d}"
+    vi: "Đã đọc %{source} dòng%{s} nguồn và %{target} dòng%{t} đích, %{differences} khác biệt%{d}"
+  stale:
+    en: The tables or options changed since the last compare. Compare again.
+    vi: Bảng hoặc tuỳ chọn đã đổi từ lần so sánh trước. Hãy so sánh lại.
+  counts:
+    en: "%{checked} of %{shown} shown row%{s} in the script"
+    vi: "%{checked} trong %{shown} dòng%{s} đang hiện nằm trong script"
+  select_all:
+    en: Select all
+    vi: Chọn tất cả
+  select_none:
+    en: Select none
+    vi: Bỏ chọn
+  summary_same:
+    en: "%{same} row%{s} equal"
+    vi: "%{same} dòng%{s} giống nhau"
+  summary_mode:
+    en: "mode: %{mode}"
+    vi: "chế độ: %{mode}"
+  summary_fell_back:
+    en: a side was not in key order, so the rows were compared by partition
+    vi: một phía không theo thứ tự khoá nên các dòng được so sánh theo phân vùng
+  summary_truncated:
+    en: "%{kept} of %{total} difference%{s} kept (%{cause}); the rest are only counted. Save writes the whole script; Execute is not available."
+    vi: "Giữ %{kept} trong %{total} khác biệt%{s} (%{cause}); phần còn lại chỉ được đếm. Lưu ghi toàn bộ script; không dùng được Thực thi."
+  cut_rows:
+    en: the limit on rows
+    vi: giới hạn số dòng
+  cut_bytes:
+    en: the limit on the text they hold
+    vi: giới hạn dung lượng văn bản
+  err_truncated:
+    en: "Only some of the differences are kept, so Execute would run part of the script. Use Save: it writes the whole script, and it can be run as a file."
+    vi: "Chỉ một phần khác biệt được giữ lại nên Thực thi sẽ chạy một phần script. Hãy dùng Lưu: nó ghi toàn bộ script và có thể chạy như một tệp."
+  warn_identity:
+    en: "The inserts into %{table} write its identity columns with OVERRIDING SYSTEM VALUE: their sequences are not advanced, so set them past the largest value if rows are added later."
+    vi: "Các lệnh thêm vào %{table} ghi cả cột identity bằng OVERRIDING SYSTEM VALUE: sequence của chúng không tăng, hãy đặt lại qua giá trị lớn nhất nếu sau này còn thêm dòng."
+  summary_columns:
+    en: "%{count} columns exist on one side only and are not compared"
+    vi: "%{count} cột chỉ có ở một phía nên không được so sánh"
+  summary_no_snapshot:
+    en: "the %{side} was read without a snapshot (%{reason})"
+    vi: "%{side} được đọc không có snapshot (%{reason})"
+  preview:
+    en: Preview script
+    vi: Xem trước script
+  execute:
+    en: Execute…
+    vi: Thực thi…
+  open_editor:
+    en: Open in editor
+    vi: Mở trong trình soạn thảo
+  copy:
+    en: Copy
+    vi: Sao chép
+  save:
+    en: Save…
+    vi: Lưu…
+  copied:
+    en: Script copied.
+    vi: Đã sao chép script.
+  saving:
+    en: Writing the script…
+    vi: Đang ghi script…
+  saved:
+    en: "Saved %{path}"
+    vi: "Đã lưu %{path}"
+  not_saved:
+    en: "Could not save %{path}: %{error}"
+    vi: "Không lưu được %{path}: %{error}"
+  nothing_to_run:
+    en: Nothing is checked, or the checked rows need no statement.
+    vi: Chưa chọn dòng nào, hoặc các dòng đã chọn không cần câu lệnh.
+  too_many:
+    en: "Execute handles at most %{limit} row%{s}. Save the script and run it as a file."
+    vi: "Thực thi tối đa %{limit} dòng%{s}. Hãy lưu script rồi chạy như một tệp."
+  script_counts:
+    en: "%{deletes} delete%{d}, %{updates} update%{u}, %{inserts} insert%{i}, %{skipped} skipped"
+    vi: "xoá %{deletes}, cập nhật %{updates}, thêm %{inserts}, bỏ qua %{skipped}%{d}%{u}%{i}"
+  script_cut:
+    en: "the first %{lines} lines are shown; Copy and Save have it all"
+    vi: "hiện %{lines} dòng đầu; Sao chép và Lưu có đầy đủ"
+  confirm_title:
+    en: Compare data on this connection?
+    vi: So sánh dữ liệu trên kết nối này?
+  confirm_body:
+    en: "%{subject} asks for confirmation. The compare reads every row of both tables (read only) and can take a while."
+    vi: "%{subject} yêu cầu xác nhận. So sánh sẽ đọc mọi dòng của cả hai bảng (chỉ đọc) và có thể mất thời gian."
+  confirm_run:
+    en: Compare
+    vi: So sánh
+  confirm_cancel:
+    en: Cancel
+    vi: Huỷ
+  err_not_loaded:
+    en: The columns of the tables are still being read.
+    vi: Các cột của bảng vẫn đang được đọc.
+  err_no_target:
+    en: Pick the target table.
+    vi: Hãy chọn bảng đích.
+  err_same_table:
+    en: The source and the target are the same table.
+    vi: Nguồn và đích là cùng một bảng.
+  err_tolerance:
+    en: The tolerance must be a number that is not negative.
+    vi: Sai số phải là một số không âm.
+  warn_no_rollback:
+    en: "%{table} is stored by %{engine}, an engine that cannot roll back: a failed or stale sync keeps the statements that ran."
+    vi: "%{table} được lưu bởi %{engine}, engine không thể hoàn tác: một lần đồng bộ lỗi hoặc đã cũ sẽ giữ lại các câu lệnh đã chạy."

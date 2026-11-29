@@ -266,6 +266,7 @@ impl DiagramGraph {
             | Change::RenameView { .. }
             | Change::TruncateTable { .. }
             | Change::CreateNamespace { .. }
+            | Change::SyncRows { .. }
             | Change::Account(_) => {}
         }
     }

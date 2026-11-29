@@ -63,6 +63,9 @@ pub enum TabKind {
     /// A value searched for in the tables of a schema (Find Data): the connection is in the tab's identity fields; the view is a
     /// `FindDataView` entity of the app. Never persisted: it is a read of the server.
     FindData,
+    /// The rows of two tables compared (Data Compare): the source's connection is in the tab's identity fields; the view is a
+    /// `DataCompareView` entity of the app. Never persisted: it is a read of two servers.
+    DataCompare,
     /// The result area of a query tab, shown in a tab of its own (the query tab shows a note in
     /// its place): the source tab is kept by the app. Never persisted: it is a view of another
     /// tab's result.
@@ -625,7 +628,7 @@ fn session_tab(tab: &Tab) -> Option<crate::gpui_session::SessionTab> {
         // Singleton utility tab; reopened on demand.
         TabKind::DriverManager | TabKind::Settings => return None,
         // A wizard over a file and a load in flight: nothing to restore.
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Results | TabKind::ErrorLog | TabKind::History => return None,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::DataCompare | TabKind::Results | TabKind::ErrorLog | TabKind::History => return None,
     };
     Some(SessionTab {
         kind: kind.into(),
@@ -1326,6 +1329,16 @@ impl WorkspaceState {
     /// Opens a Find Data tab (the searched connection is the tab's).
     pub fn open_find_data_tab(&mut self, connection_id: &str, title: &str) -> u64 {
         let id = self.open_tab_with_kind(TabKind::FindData, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens a Data Compare tab (the source's connection is the tab's).
+    pub fn open_data_compare_tab(&mut self, connection_id: &str, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::DataCompare, title.to_string());
         if let Some(tab) = self.active_tab_mut() {
             tab.connection_id = connection_id.to_string();
         }

@@ -13,6 +13,11 @@ use super::{Planned, Step};
 pub trait StatementRunner {
     fn run(&mut self, sql: &str) -> Result<(), String>;
 
+    /// [`Self::run`] of a statement whose rows are counted: the rows the server says it changed (`None`: it does not say).
+    fn run_counted(&mut self, sql: &str) -> Result<Option<u64>, String> {
+        self.run(sql).map(|()| None)
+    }
+
     /// Runs `COMMIT` / `ROLLBACK`: unlike [`Self::run`] it is not refused after a cancel.
     fn finish(&mut self, sql: &str) -> Result<(), String> {
         self.run(sql)
@@ -44,6 +49,22 @@ pub struct Outcome {
     pub rollback_error: Option<String>,
     /// The run was stopped by the user.
     pub cancelled: bool,
+    /// Statements that changed another number of rows than they must (an update guarded by the old values that found its row
+    /// changed, a delete of a row that went). Any makes the whole run fail and roll back: the target ends up as the source or as it was.
+    pub short: Vec<Short>,
+}
+
+/// Statements of a row sync that are listed in a report, and after which a run stops looking for more.
+const SHORT_SHOWN: usize = 5;
+
+/// A statement of a row sync that changed another number of rows than it must (fewer: a row went or is not as compared; more: a key
+/// that is not unique).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Short {
+    /// Index into the steps.
+    pub step: usize,
+    pub expected: u64,
+    pub changed: u64,
 }
 
 impl Outcome {
@@ -102,6 +123,36 @@ impl Outcome {
         let Some(failure) = &self.failed else {
             return format!("Applied {total} {}.", if total == 1 { "statement" } else { "statements" });
         };
+        // A row sync that found rows not as they were compared writes nothing: the rows to run are the ones that were compared.
+        if !self.short.is_empty() && !self.cancelled {
+            let lines: Vec<String> = self
+                .short
+                .iter()
+                .take(SHORT_SHOWN)
+                .map(|short| format!("  {}. changed {} of {} {}: {}", short.step + 1, short.changed, short.expected, if short.expected == 1 { "row" } else { "rows" }, steps.get(short.step).map_or("", |step| step.sql.as_str()).lines().next().unwrap_or("")))
+                .collect();
+            let tail = if let (true, Some(error)) = (self.transactional, &self.rollback_error) {
+                format!("The rollback failed ({error}): the transaction may still be open on the server, so what ran is not known. Check the connection before trying again.")
+            } else if self.transactional {
+                "The transaction was rolled back: nothing was written, the target is as it was.".to_owned()
+            } else {
+                format!("This table cannot roll back: the {} statement(s) that ran stay applied.", self.applied.len())
+            };
+            // A real error of the server after a stale statement is told first: it is what stopped the run.
+            let error = if self.short.iter().any(|short| short.step == failure.step) {
+                String::new()
+            } else {
+                format!("Statement {} of {total} failed: {}\n{}\n", failure.step + 1, failure.message, steps.get(failure.step).map_or("", |step| step.sql.as_str()))
+            };
+            // The run stops looking after the fifth: there may be more.
+            let count = if self.short.len() >= SHORT_SHOWN { format!("At least {SHORT_SHOWN}") } else { self.short.len().to_string() };
+            return format!(
+                "{error}{count} statement{} changed a different number of rows than {} should have: the rows are no longer as they were compared (or went). {tail} Compare again.\n{}",
+                if self.short.len() == 1 { "" } else { "s" },
+                if self.short.len() == 1 { "it" } else { "they" },
+                lines.join("\n")
+            );
+        }
         if self.cancelled {
             let ran = if let (true, Some(error)) = (self.transactional, &self.rollback_error) {
                 format!("The rollback failed ({error}): the transaction may still be open on the server, so what ran is not known. Check the connection before trying again.")
@@ -167,9 +218,11 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
 ) -> Result<Outcome, E> {
     // The statements are only borrowed: a statement that carries a password is not copied here.
     let steps: Vec<&str> = planned.entries.iter().flat_map(|entry| entry.statements.iter().flatten().map(String::as_str)).collect();
+    // The rows each statement must change (0: no count to hold it to).
+    let expected: Vec<u64> = planned.entries.iter().flat_map(|entry| (0..entry.statements.iter().flatten().count()).map(|at| entry.expected.get(at).copied().unwrap_or(0))).collect();
     let transactional = planned.transactional;
     let mut outcome =
-        Outcome { applied: Vec::new(), failed: None, transactional, rolled_back: false, rollback_error: None, cancelled: false };
+        Outcome { applied: Vec::new(), failed: None, transactional, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new() };
     if !planned.executable() {
         outcome.failed = Some(Failure { step: 0, message: "The change-set has changes that cannot be turned into SQL.".into() });
         return Ok(outcome);
@@ -187,7 +240,7 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
         }
     }
     if transactional {
-        if let Err(message) = runner.run("BEGIN") {
+        if let Err(message) = runner.run(planned.begin) {
             outcome.failed = Some(Failure { step: 0, message: format!("could not start a transaction: {message}") });
             outcome.cancelled = runner.cancelled();
             return Ok(outcome);
@@ -209,13 +262,30 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
         return Err(error);
     }
     for (index, sql) in steps.iter().enumerate() {
-        match runner.run(sql) {
-            Ok(()) => outcome.applied.push(index),
+        match runner.run_counted(sql) {
+            Ok(changed) => {
+                outcome.applied.push(index);
+                if let (Some(changed), expected) = (changed, expected[index]) {
+                    if expected > 0 && changed != expected {
+                        outcome.short.push(Short { step: index, expected, changed });
+                        // In a transaction the first few are enough to say what is stale: nothing is written either way. Where
+                        // the statements cannot be taken back, every one that runs is a row written to a table that is not as
+                        // compared: stop at the first.
+                        if outcome.short.len() >= if transactional { SHORT_SHOWN } else { 1 } {
+                            break;
+                        }
+                    }
+                }
+            }
             Err(message) => {
                 outcome.failed = Some(Failure { step: index, message });
                 break;
             }
         }
+    }
+    if let (None, Some(first)) = (&outcome.failed, outcome.short.first()) {
+        let message = format!("changed {} of {} {}: the rows are no longer as they were compared", first.changed, first.expected, if first.expected == 1 { "row" } else { "rows" });
+        outcome.failed = Some(Failure { step: first.step, message });
     }
     outcome.cancelled = outcome.failed.is_some() && runner.cancelled();
     if transactional {

@@ -462,6 +462,17 @@ impl DriverApplySession {
 }
 
 impl StatementRunner for DriverApplySession {
+    fn run_counted(&mut self, sql: &str) -> Result<Option<u64>, String> {
+        if self.control.is_cancelled() {
+            return Err(CANCELLED.into());
+        }
+        let page = self.send(sql, true)?;
+        // A statement that writes answers the rows it changed as the exact total of a page with no columns.
+        let changed = page.total_count.filter(|_| page.total_is_exact && page.columns.is_empty());
+        let _ = self.session.release_page(page.page_id);
+        Ok(changed)
+    }
+
     fn run(&mut self, sql: &str) -> Result<(), String> {
         if self.control.is_cancelled() {
             return Err(CANCELLED.into());

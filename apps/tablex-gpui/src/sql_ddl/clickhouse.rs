@@ -207,6 +207,7 @@ impl DdlDialect for ClickHouse {
             }
             Change::CreateIndex { .. } | Change::DropIndex { .. } => return Err(Self::refuse("secondary indexes")),
             Change::AddForeignKey { .. } | Change::DropForeignKey { .. } => return Err(Self::refuse("foreign keys")),
+            Change::SyncRows { statements, .. } => return Ok(statements.clone()),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
         })
     }

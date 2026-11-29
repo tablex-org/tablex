@@ -120,6 +120,11 @@ pub(in crate::app) fn is_transactional_engine(engine: &str) -> bool {
 /// column list are read, and quoted text in them (a `COMMENT 'engine=InnoDB'`) is skipped, so nothing but the
 /// real `ENGINE=` clause can answer.
 pub(in crate::app) fn engine_of_ddl(ddl: &str) -> Option<String> {
+    table_option(ddl, "engine")
+}
+
+/// The value of the table option `name` (`ENGINE`, `TRANSACTIONAL` …) a `SHOW CREATE TABLE` text gives, read as [`engine_of_ddl`] reads the engine.
+fn table_option(ddl: &str, name: &str) -> Option<String> {
     let options = table_options(ddl)?;
     let mut rest = options;
     while let Some(character) = rest.chars().next() {
@@ -128,7 +133,7 @@ pub(in crate::app) fn engine_of_ddl(ddl: &str) -> Option<String> {
             c if c.is_ascii_alphabetic() => {
                 let word_end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
                 let (word, tail) = rest.split_at(word_end);
-                if word.eq_ignore_ascii_case("engine") {
+                if word.eq_ignore_ascii_case(name) {
                     if let Some(value) = tail.trim_start().strip_prefix('=') {
                         let name: String = value.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
                         return Some(name).filter(|name| !name.is_empty());

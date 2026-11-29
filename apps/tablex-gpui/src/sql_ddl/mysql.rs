@@ -353,6 +353,7 @@ impl DdlDialect for MySql {
             Change::DropForeignKey { table, name } => {
                 vec![format!("ALTER TABLE {} DROP FOREIGN KEY {}", table_sql(self, table)?, ident(self, "foreign key", name)?)]
             }
+            Change::SyncRows { statements, .. } => return Ok(statements.clone()),
             Change::Account(account) => return self.account_statements(account, Reveal::Redacted),
         })
     }
