@@ -6,3 +6,11 @@ edition = "2021"
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+tokio = { version = "1.42", default-features = false, features = ["rt-multi-thread"], optional = true }
+
+[features]
+# `runtime::DriverRuntime`, for the drivers that run a tokio runtime.
+runtime = ["dep:tokio"]
+
+[dev-dependencies]
+tokio = { version = "1.42", features = ["rt-multi-thread", "net", "time", "io-util"] }

@@ -1,3 +1,8 @@
+#[cfg(feature = "runtime")]
+mod runtime;
+#[cfg(feature = "runtime")]
+pub use runtime::DriverRuntime;
+
 use std::ffi::CString;
 use std::os::raw::c_char;
 
