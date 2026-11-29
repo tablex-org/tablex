@@ -622,32 +622,26 @@ impl FindDataView {
             }).collect(),
             input_error: self.input_error.clone(),
             tables_loading: matches!(self.tables, Tables::Loading),
-            tables_failed: match &self.tables {
-                Tables::Failed(message) => Some(message.clone()),
-                _ => None,
-            },
             modes: self.modes.clone(),
             mode: self.mode,
             namespace: self.current_namespace().cloned(),
-            namespaces: self.namespaces.iter().map(|namespace| namespace.label().to_string()).collect(),
             connection: self.connections.get(self.connection).map(|connection| connection.name.to_string()).unwrap_or_default(),
             text: self.text.read(cx).value().to_string(),
             sql_shown: self.sql_shown.as_ref().map(|(_, sql)| sql.clone()),
             notice: self.notice.clone(),
             case_sensitive: self.case_sensitive,
-            json: self.json,
             lanes: self.controls.len(),
         }
     }
 
     /// Captures: the table filter's panel open.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "bench"))]
     pub(in crate::app) fn open_tables_panel_for_test(&mut self, cx: &mut Context<Self>) {
         self.tables_open = true;
         cx.notify();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "bench"))]
     pub(in crate::app) fn close_tables_panel_for_test(&mut self, cx: &mut Context<Self>) {
         self.tables_open = false;
         cx.notify();
@@ -694,17 +688,14 @@ pub(in crate::app) struct Snapshot {
     /// The names the table filter lets through.
     pub(in crate::app) tables_shown: Vec<String>,
     pub(in crate::app) input_error: Option<String>,
-    pub(in crate::app) tables_failed: Option<String>,
     pub(in crate::app) modes: Vec<MatchMode>,
     pub(in crate::app) mode: MatchMode,
     pub(in crate::app) namespace: Option<Namespace>,
-    pub(in crate::app) namespaces: Vec<String>,
     pub(in crate::app) connection: String,
     pub(in crate::app) text: String,
     pub(in crate::app) sql_shown: Option<String>,
     pub(in crate::app) notice: Option<(String, bool)>,
     pub(in crate::app) case_sensitive: bool,
-    pub(in crate::app) json: bool,
     pub(in crate::app) lanes: usize,
 }
 
@@ -1051,4 +1042,29 @@ impl Render for FindDataView {
 
 fn progress_text(counts: &Counts) -> String {
     t!("find_data.progress", done = counts.searched, total = counts.total, hits = counts.hits).into_owned()
+}
+
+/// The hooks of the soak driver (`--features soak`): the same Find button the user presses.
+#[cfg(feature = "soak")]
+impl FindDataView {
+    /// Types `text` and presses Find; `false` while the tables are not read yet.
+    pub(in crate::app) fn soak_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !matches!(self.tables, Tables::Ready { .. }) {
+            return false;
+        }
+        self.text.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        self.request(window, cx);
+        true
+    }
+
+    /// `loading`, `ready`, `searching`, `done`, or the failure.
+    pub(in crate::app) fn soak_phase(&self) -> String {
+        match (&self.tables, &self.phase) {
+            (Tables::Failed(message), _) | (_, Phase::Failed(message)) => format!("failed: {message}"),
+            (Tables::Loading, _) => "loading".into(),
+            (_, Phase::Searching) => "searching".into(),
+            (_, Phase::Done) => "done".into(),
+            _ => "ready".into(),
+        }
+    }
 }

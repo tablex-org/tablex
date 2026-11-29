@@ -403,6 +403,10 @@ impl SystemStore {
 
 impl CredentialStore for SystemStore {
     fn load(&self, kind: SecretKind, account: &str) -> Result<Option<String>, CredentialError> {
+        #[cfg(feature = "testing")]
+        if let Some(items) = memory::items() {
+            return Ok(items.get(&(kind, account.to_owned())).cloned());
+        }
         match self.entry(kind, account)?.get_password() {
             Ok(password) => Ok(Some(password)),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -418,6 +422,11 @@ impl CredentialStore for SystemStore {
         account: &str,
         password: &str,
     ) -> Result<(), CredentialError> {
+        #[cfg(feature = "testing")]
+        if let Some(mut items) = memory::items() {
+            items.insert((kind, account.to_owned()), password.to_owned());
+            return Ok(());
+        }
         Ok(self.entry(kind, account)?.set_password(password)?)
     }
 
@@ -425,6 +434,10 @@ impl CredentialStore for SystemStore {
     /// build is not on the item's access list, as with an item an earlier version saved.
     #[cfg(target_os = "macos")]
     fn contains(&self, kind: SecretKind, account: &str) -> Result<bool, CredentialError> {
+        #[cfg(feature = "testing")]
+        if let Some(items) = memory::items() {
+            return Ok(items.contains_key(&(kind, account.to_owned())));
+        }
         use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
         /// `errSecItemNotFound`.
         const NOT_FOUND: i32 = -25300;
@@ -446,10 +459,19 @@ impl CredentialStore for SystemStore {
     /// Whether a Secret Service (Linux), the Keychain or the Credential Manager is there: the
     /// store was initialised (once per process: a provider started later needs a restart).
     fn available(&self) -> bool {
+        #[cfg(feature = "testing")]
+        if memory::items().is_some() {
+            return true;
+        }
         keyring::Entry::store_status().is_ok()
     }
 
     fn delete(&self, kind: SecretKind, account: &str) -> Result<(), CredentialError> {
+        #[cfg(feature = "testing")]
+        if let Some(mut items) = memory::items() {
+            items.remove(&(kind, account.to_owned()));
+            return Ok(());
+        }
         match self.entry(kind, account) {
             // No store running: nothing was ever saved here.
             Err(CredentialError::NoKeyring) => Ok(()),
@@ -460,6 +482,32 @@ impl CredentialStore for SystemStore {
             },
         }
     }
+}
+
+/// A soak run (`tablex-gpui --features soak`) must never touch the OS credential store: after
+/// [`keep_secrets_in_memory`] every [`SystemStore`] of the process reads and writes a map instead.
+#[cfg(feature = "testing")]
+mod memory {
+    use super::SecretKind;
+    use std::collections::HashMap;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    type Items = Mutex<HashMap<(SecretKind, String), String>>;
+    static ITEMS: OnceLock<Items> = OnceLock::new();
+
+    pub(super) fn on() {
+        ITEMS.get_or_init(Items::default);
+    }
+
+    pub(super) fn items() -> Option<MutexGuard<'static, HashMap<(SecretKind, String), String>>> {
+        ITEMS.get().map(|items| items.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+}
+
+/// Keeps every secret of this process in memory (call it before anything reads the credential store).
+#[cfg(feature = "testing")]
+pub fn keep_secrets_in_memory() {
+    memory::on();
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -520,6 +568,21 @@ pub mod fake {
 mod tests {
     use super::fake::MemoryStore;
     use super::*;
+
+    /// The OS store is never reached once a soak run keeps secrets in memory (the test would hang or prompt on a
+    /// machine whose store is locked if it were).
+    #[cfg(feature = "testing")]
+    #[test]
+    fn the_system_store_keeps_secrets_in_memory_when_asked() {
+        keep_secrets_in_memory();
+        let store = SystemStore::new();
+        assert!(store.available());
+        assert_eq!(store.load(SecretKind::Database, "soak-id").unwrap(), None);
+        store.write(SecretKind::Database, "soak-id", "pw").unwrap();
+        assert_eq!(store.load(SecretKind::Database, "soak-id").unwrap().as_deref(), Some("pw"));
+        store.delete(SecretKind::Database, "soak-id").unwrap();
+        assert_eq!(store.load(SecretKind::Database, "soak-id").unwrap(), None);
+    }
 
     #[test]
     fn save_load_and_clear_round_trip_per_kind() {
