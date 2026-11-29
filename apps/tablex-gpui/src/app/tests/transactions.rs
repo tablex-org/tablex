@@ -1822,8 +1822,10 @@ fn live_postgresql_a_setting_in_a_manual_tab_does_not_leave_the_next_write_autoc
 /// driver is shared by every test of the process, so its session count is not this test's alone).
 fn private_driver(rig: &mut SqlRig<'_>) -> std::sync::Arc<engine_driver_host::DriverHandle> {
     let dylib = built_driver("dbengine-sqlite", "");
-    let copy = std::env::temp_dir().join(format!("tablex-driver-private-{}{}", uuid::Uuid::new_v4(), std::env::consts::DLL_SUFFIX));
+    let copy = std::env::temp_dir().join(format!("{DRIVER_PRIVATE_PREFIX}{}{}", uuid::Uuid::new_v4(), std::env::consts::DLL_SUFFIX));
     std::fs::copy(&dylib, &copy).unwrap();
+    // Removed with the rig, once its app is gone.
+    rig._driver_copy.extra.push(copy.clone());
     let private = engine_driver_host::DriverLoader.load_verified(&copy, &driver_sha256(&copy)).expect("a private generation loads");
     let (key, handle) = (rig.key.clone(), private.clone());
     rig.app.update(rig.visual, |this, _| {

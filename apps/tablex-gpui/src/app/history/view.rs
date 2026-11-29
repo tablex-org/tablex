@@ -769,11 +769,6 @@ impl HistoryView {
         self.place
     }
 
-    #[cfg(test)]
-    pub(in crate::app) fn pane_hidden(&self) -> bool {
-        self.hidden
-    }
-
     /// The font size the list draws in.
     #[cfg(test)]
     pub(in crate::app) fn table_font_size(&self, cx: &gpui::App) -> f32 {

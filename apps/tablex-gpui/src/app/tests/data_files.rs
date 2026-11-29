@@ -95,9 +95,10 @@ fn df_write(rig: &DmRig<'_>, name: &str, text: &str) -> std::path::PathBuf {
 fn df_parquet(rig: &DmRig<'_>, name: &str, select: &str) -> std::path::PathBuf {
     let path = df_dir(rig).join(name);
     let copy = DriverCopy::of(&rig.dylib);
-    let handle = engine_driver_host::DriverLoader.load_verified(&copy.0, &driver_sha256(&copy.0)).expect("the driver loads");
+    let handle = engine_driver_host::DriverLoader.load_verified(&copy.path, &driver_sha256(&copy.path)).expect("the driver loads");
     let session = handle.connect(&serde_json::json!({ "uri": "duckdb://:memory:" }).to_string()).expect("the driver connects");
     let session = std::sync::Arc::new(engine_driver_host::SharedDriverSession::new(session));
+    assert!(try_exec(&session, "SET threads = 1"), "the DuckDB test instance runs on one thread");
     let sql = format!("COPY ({select}) TO '{}' (FORMAT parquet)", path.display().to_string().replace('\'', "''"));
     assert!(try_exec(&session, &sql), "{sql}");
     path
@@ -423,7 +424,7 @@ fn the_view_pages_sorts_and_filters_like_a_table_and_sql_runs_against_it(cx: &mu
     rig.update(|this, cx| this.activate_tab_ui(tab, cx));
     settle(rig.visual);
     {
-        let mut table = SqlRig { app: rig.app.clone(), visual: &mut *rig.visual, tab, key, session, handle, _driver_copy: DriverCopy(std::path::PathBuf::new()) };
+        let mut table = SqlRig { app: rig.app.clone(), visual: &mut *rig.visual, tab, key, session, handle, _driver_copy: DriverCopy::borrowed() };
         table.set_page_size(100);
         table.rerun_table("", "");
         assert_eq!(table.rows(), 100, "one page of the 250 rows");

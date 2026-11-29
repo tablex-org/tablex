@@ -135,16 +135,77 @@ const LONG_QUERY: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 
 /// too: a test that ends with an operation still in flight (the rerun after an Apply, whose
 /// result nobody collects) would keep every other test's `wait_driver_idle` above 0 for as long
 /// as the process lives. A handle of its own makes the count this rig's alone.
-struct DriverCopy(std::path::PathBuf);
+struct DriverCopy {
+    path: std::path::PathBuf,
+    /// The test's context, when the copy belongs to a rig's app: the app is closed first, so its
+    /// sessions and handles release the library before the file is deleted (see
+    /// [`retire_rig_paths`]). `None`: nothing of an app holds the copy.
+    cx: Option<TestAppContext>,
+    /// More copies the rig loaded (a private generation), removed with it.
+    extra: Vec<std::path::PathBuf>,
+}
 
 const DRIVER_COPY_PREFIX: &str = "tablex-rig-driver-";
 const DRIVER_STORE_PREFIX: &str = "tablex-dm-";
 
-/// Removes a rig's file or folder of the temp folder when the rig ends. Windows refuses while the
-/// library is loaded, and it stays loaded for the rest of the process: the app of a finished test is
-/// not dropped, and its session holds the driver. [`remove_earlier_rigs`] removes what is left.
-fn remove_rig_path(path: &std::path::Path) {
-    let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+/// Removes a rig's file or folder of the temp folder.
+fn remove_rig_path(path: &std::path::Path) -> std::io::Result<()> {
+    match if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) } {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+fn rig_files(path: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+    if path.is_dir() {
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            rig_files(&entry.path(), files);
+        }
+    } else {
+        files.push(path.to_path_buf());
+    }
+}
+
+/// Ends a rig's use of driver files: closes the windows of the test (the app and everything it holds, the
+/// sessions and driver handles, drop with them; the rig's own fields were dropped before this runs), waits
+/// until the host has none of the files loaded (Windows refuses to delete a loaded library, and a library
+/// that stays loaded also keeps its thread pools), then removes them. Without a context nothing of an app
+/// holds the files and only the wait runs. A file still loaded after the wait is left to
+/// [`remove_earlier_rigs`], which removes it in a later run.
+fn retire_rig_paths(mut cx: Option<TestAppContext>, paths: &[&std::path::Path]) {
+    let mut files = Vec::new();
+    for path in paths {
+        rig_files(path, &mut files);
+    }
+    if let Some(cx) = cx.as_mut().filter(|_| !std::thread::panicking()) {
+        cx.update(|app| {
+            for window in app.windows() {
+                let _ = window.update(app, |_, window, _| window.remove_window());
+            }
+        });
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while files.iter().any(|file| engine_driver_host::DriverLoader.is_loaded(file)) && std::time::Instant::now() < deadline {
+        if let Some(cx) = cx.as_ref() {
+            cx.run_until_parked();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if let Some(file) = files.iter().find(|file| engine_driver_host::DriverLoader.is_loaded(file)) {
+        eprintln!("rig driver still loaded after the wait: {}", file.display());
+    }
+    // Windows can keep a file a moment longer than the host knows (a scanner reading the copy), and the host
+    // never unloads the image of a driver that still has threads running in it.
+    let retry_until = std::time::Instant::now() + Duration::from_secs(3);
+    for path in paths {
+        while let Err(error) = remove_rig_path(path) {
+            if std::time::Instant::now() >= retry_until {
+                eprintln!("rig driver files not removed: {}: {error}", path.display());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 /// Windows only, once per process: removes what the rigs of earlier runs left in the temp folder (about
@@ -161,26 +222,44 @@ fn remove_earlier_rigs() {
         for entry in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            let ours = name.starts_with(DRIVER_COPY_PREFIX) || name.starts_with(DRIVER_STORE_PREFIX);
+            let ours = name.starts_with(DRIVER_COPY_PREFIX) || name.starts_with(DRIVER_STORE_PREFIX) || name.starts_with(DRIVER_PRIVATE_PREFIX);
             if ours && entry.metadata().and_then(|meta| meta.created()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > old) {
-                remove_rig_path(&entry.path());
+                let _ = remove_rig_path(&entry.path());
             }
         }
     });
 }
+
+const DRIVER_PRIVATE_PREFIX: &str = "tablex-driver-private-";
 
 impl DriverCopy {
     fn of(dylib: &std::path::Path) -> Self {
         remove_earlier_rigs();
         let copy = std::env::temp_dir().join(format!("{DRIVER_COPY_PREFIX}{}{}", uuid::Uuid::new_v4(), std::env::consts::DLL_SUFFIX));
         std::fs::copy(dylib, &copy).expect("the rig's own copy of the driver");
-        Self(copy)
+        Self { path: copy, cx: None, extra: Vec::new() }
+    }
+
+    /// A stand-in for a view of a rig that another rig owns the files of.
+    fn borrowed() -> Self {
+        Self { path: std::path::PathBuf::new(), cx: None, extra: Vec::new() }
+    }
+
+    /// The copy of a rig whose app lives in `cx`.
+    fn of_app(dylib: &std::path::Path, cx: &TestAppContext) -> Self {
+        let mut copy = Self::of(dylib);
+        copy.cx = Some(cx.clone());
+        copy
     }
 }
 
 impl Drop for DriverCopy {
     fn drop(&mut self) {
-        remove_rig_path(&self.0);
+        if self.path.as_os_str().is_empty() {
+            return;
+        }
+        let paths: Vec<&std::path::Path> = std::iter::once(self.path.as_path()).chain(self.extra.iter().map(|path| path.as_path())).collect();
+        retire_rig_paths(self.cx.take(), &paths);
     }
 }
 
@@ -223,8 +302,8 @@ impl<'a> SqlRig<'a> {
         (package, features): (&'static str, &'static str),
         uri: &str,
     ) -> Self {
-        let driver_copy = DriverCopy::of(&built_driver(package, features));
-        let dylib = driver_copy.0.clone();
+        let driver_copy = DriverCopy::of_app(&built_driver(package, features), cx);
+        let dylib = driver_copy.path.clone();
         cx.dispatcher.allow_parking();
         // Dialog open animations run on wall-clock time.
         cx.update(|cx| cx.set_reduce_motion(true));
@@ -261,6 +340,11 @@ impl<'a> SqlRig<'a> {
                 this.driver_runtime.server_versions.insert(key.clone(), version);
             }
             let session = std::sync::Arc::new(engine_driver_host::SharedDriverSession::new(session));
+            // DuckDB sizes its thread pool to the machine; a test needs one thread, and many test
+            // instances at once would run thousands (the product default is untouched).
+            if matches!(kind, ConnectionKind::Duckdb) {
+                assert!(try_exec(&session, "SET threads = 1"), "the DuckDB test instance runs on one thread");
+            }
             this.driver_runtime.sessions.insert(key.clone(), session.clone());
             this.driver_runtime.connection_ids.insert(key.clone(), engine_id);
             this.driver_runtime.capabilities.insert(
@@ -403,6 +487,49 @@ impl<'a> SqlRig<'a> {
             handle.active_operation_count() == 0
         });
     }
+}
+
+/// The teardown of `#[gpui::test]` must quit the test context: when it did not (it quit the `App`, which
+/// does nothing on the test platform), the boxed context of every window kept the whole app alive, with
+/// its entities, its driver handles and their thread pools, for the rest of the process. Runs a test of
+/// its own to its end (the macro's function, called here), then looks at what it left.
+#[test]
+#[allow(unnameable_test_items)]
+fn a_finished_test_does_not_keep_its_app_alive() {
+    thread_local! {
+        static LEFT: std::cell::RefCell<Option<gpui::WeakEntity<AppRoot>>> = Default::default();
+    }
+    #[gpui::test]
+    fn finishes(cx: &mut TestAppContext) {
+        let (app, visual) = sidebar_test_app(cx);
+        settle(visual);
+        LEFT.with(|left| *left.borrow_mut() = Some(app.downgrade()));
+    }
+    finishes();
+    let app = LEFT.with(|left| left.borrow_mut().take()).expect("the test ran");
+    assert!(app.upgrade().is_none(), "the app of a finished test is dropped");
+}
+
+/// A rig's copy of the driver is unloaded and deleted when the rig ends, after its app (and the sessions
+/// and handles the app holds) are gone: Windows refuses to delete a loaded library.
+#[test]
+#[allow(unnameable_test_items)]
+fn a_finished_rig_leaves_no_driver_loaded_and_no_copy() {
+    thread_local! {
+        static LEFT: std::cell::RefCell<Option<std::path::PathBuf>> = Default::default();
+    }
+    #[gpui::test]
+    fn finishes(cx: &mut TestAppContext) {
+        let db = SqliteDb::new(ITEMS_SEED);
+        let mut rig = SqlRig::sqlite(cx, &db);
+        rig.run("SELECT id FROM items ORDER BY id");
+        rig.wait_status("the SELECT", |status| matches!(status, crate::query::QueryStatus::Ready { rows: 5 }));
+        LEFT.with(|left| *left.borrow_mut() = Some(rig._driver_copy.path.clone()));
+    }
+    finishes();
+    let driver = LEFT.with(|left| left.borrow_mut().take()).expect("the test ran");
+    assert!(!engine_driver_host::DriverLoader.is_loaded(&driver), "its driver is unloaded");
+    assert!(!driver.exists(), "and its copy of the driver is deleted");
 }
 
 #[gpui::test]

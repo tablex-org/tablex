@@ -142,6 +142,7 @@ fn live_catalog_is_fetched_and_verified_with_the_production_key() {
 
 /// A `DmRig` on an empty temp store, Strict, the published catalog and the official key only.
 fn live_rig(cx: &mut TestAppContext) -> DmRig<'_> {
+    let test_cx = cx.clone();
     cx.dispatcher.allow_parking();
     cx.update(|cx| cx.set_reduce_motion(true));
     let (app, visual) = sidebar_test_app(cx);
@@ -163,7 +164,7 @@ fn live_rig(cx: &mut TestAppContext) -> DmRig<'_> {
         cx.notify();
     });
     settle(visual);
-    DmRig { app, visual, root, store_dir, tools_dir, dylib: std::path::PathBuf::new(), sha: String::new(), size: 0 }
+    DmRig { app, visual, _retire: RigRoot { root: root.clone(), cx: Some(test_cx) }, root, store_dir, tools_dir, dylib: std::path::PathBuf::new(), sha: String::new(), size: 0 }
 }
 
 impl DmRig<'_> {

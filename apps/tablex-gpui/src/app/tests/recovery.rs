@@ -24,7 +24,7 @@ fn recovery_rig_of<'a>(
 
 /// Installs the rig's driver in a driver store of its own, so a reconnect finds it.
 fn install_store<'a>(rig: SqlRig<'a>, kind: ConnectionKind, schemes: &[&str]) -> SqlRig<'a> {
-    let dylib = rig._driver_copy.0.clone();
+    let dylib = rig._driver_copy.path.clone();
     let store_dir = std::env::temp_dir().join(format!("tablex-recovery-store-{}", uuid::Uuid::new_v4()));
     let store = engine_driver_host::InstalledDriverStore::new(&store_dir);
     store

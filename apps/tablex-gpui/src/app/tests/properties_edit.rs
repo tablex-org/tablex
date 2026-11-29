@@ -3003,7 +3003,7 @@ fn the_last_card_of_a_long_change_list_scrolls_whole_into_the_list(cx: &mut Test
     let list = visual.debug_bounds("changes-list").expect("the change list");
     let dialog = visual.debug_bounds("dialog-0").expect("the dialog");
     assert!(dialog.bottom() <= gpui::px(700.0 - 16.0 + 0.5), "the dialog is inside the window: {dialog:?}");
-    let before = visual.debug_bounds(last.clone()).expect("the last card is built");
+    let before = visual.debug_bounds(last).expect("the last card is built");
     assert!(before.bottom() > list.bottom(), "the last card is past the list's end: {before:?} in {list:?}");
 
     co_wheel(visual, list.center(), -10_000.0);

@@ -41,6 +41,14 @@ fn isolate_before_any_test() {
     isolate();
 }
 
+/// A path for a file of one app's own, in the temporary data dir.
+pub(super) fn private_file(name: &str) -> PathBuf {
+    isolate();
+    let dir = DATA_DIR.get().expect("set by isolate").join("private").join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&dir).expect("create the private dir");
+    dir.join(name)
+}
+
 /// The next real-mode `AppRoot` built on this thread is deliberate (see `assert_real_mode_isolated`).
 pub(super) fn opt_in_real_mode() {
     isolate();

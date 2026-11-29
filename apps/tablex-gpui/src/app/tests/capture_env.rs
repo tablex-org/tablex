@@ -2,6 +2,7 @@
 // the language (`en` by default); a fresh app applies the language of its settings (English in tests), so the capture applies it again
 // once the app is built, the way a language switch reaches open views.
 
+#[cfg(feature = "bench")]
 fn capture_size(default: (f32, f32)) -> gpui::Size<gpui::Pixels> {
     let (width, height) = std::env::var("TABLEX_CAPTURE_SIZE")
         .ok()
@@ -13,6 +14,7 @@ fn capture_size(default: (f32, f32)) -> gpui::Size<gpui::Pixels> {
     gpui::size(gpui::px(width), gpui::px(height))
 }
 
+#[cfg(feature = "bench")]
 fn capture_apply_locale(cx: &mut gpui::HeadlessAppContext, handle: gpui::AnyWindowHandle, app: &gpui::Entity<AppRoot>) {
     if std::env::var("TABLEX_CAPTURE_LOCALE").as_deref() == Ok("vi") {
         crate::i18n::set(crate::i18n::Locale::Vi);
