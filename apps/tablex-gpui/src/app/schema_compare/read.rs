@@ -4,19 +4,22 @@
 //! SSH tunnel), never the user's: a driver keeps one metadata connection per session, and a read of thousands of tables must not
 //! queue behind (or in front of) what the user runs. The session goes when the read ends, fails or is cancelled.
 //!
-//! The objects are listed with the navigator's own request (a page at a time) and described one after the other with the driver's
-//! `describe_object`; Cancel is a flag looked at between two calls, and the session is dropped on the way out. The source is read
-//! whole; of the target only the tables the source also has are described (the rest are names, which is all a drop needs).
+//! The objects are listed with the navigator's own request (a page at a time) and described with the driver's `describe_object`, one
+//! call each, unless the driver has `metadata.schema_properties`: then a few requests give the columns, keys, indexes and foreign keys
+//! of a page of tables at once (see [`SchemaReader::describe_all`]), and only what that left out (a view's source on some drivers, an
+//! object that came in no page) is described one by one. Cancel is a flag looked at between two calls (and two pages), and the session
+//! is dropped on the way out. The source is read whole; of the target only the tables the source also has are described (the rest are
+//! names, which is all a drop needs).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use engine_driver_api::sql::TableProperties;
+use engine_driver_api::sql::{SqlObjectKind, SqlObjectProperties, TableProperties};
 use engine_driver_host::DriverSession;
 
 use super::super::data_transfer::Namespace;
 use super::super::structure_edit::apply::SessionSpec;
 use crate::connections::ConnectionKind;
-use crate::navigator::{sql_driver, LoadRequest, ObjectGroup};
+use crate::navigator::{schema_columns, sql_driver, LoadRequest, ObjectGroup};
 use crate::sql_ddl::compare::{CompareOptions, SchemaSnapshot, SnapObject};
 use crate::sql_ddl::NameRules;
 
@@ -26,7 +29,19 @@ pub(in crate::app) trait SchemaReader: Send {
     fn list(&mut self) -> Result<Vec<(String, bool)>, String>;
     /// `None`: the object is gone (dropped since the list was read).
     fn describe(&mut self, name: &str) -> Result<Option<TableProperties>, String>;
+    /// The properties of the tables and views of the namespace in as few requests as the reader can, a page at a time: `page` gets
+    /// each page (an object may be missing from it, or come without what a view needs: it is then described on its own) and says
+    /// whether to go on. The default reads nothing. An error stops the pages; what came before is kept and the rest is described
+    /// one by one, so the read fails only where a plain describe would.
+    fn describe_all(&mut self, _page: &mut dyn FnMut(Vec<(String, TableProperties)>) -> bool) -> Result<(), String> {
+        Ok(())
+    }
 }
+
+/// Fewest objects to describe for the pages of `describe_all` to be worth asking: a few objects cost less one by one.
+const BULK_MIN: usize = 8;
+/// Objects a page of `describe_all` holds: each comes with its whole description, so a page stays small.
+const BULK_PAGE: u64 = 50;
 
 #[cfg(test)]
 pub(in crate::app) type InjectedReader = dyn Fn(&Namespace) -> Box<dyn SchemaReader> + Send + Sync;
@@ -125,15 +140,41 @@ pub(in crate::app) fn read_side(
     progress(0, total);
     let mut objects = std::collections::BTreeMap::new();
     let mut done = 0;
+    // A page at a time, when it is worth it (the target of a small source in a large schema is not). `fetched` keeps only the objects
+    // that are wanted, so it never outgrows the snapshot.
+    let mut fetched: std::collections::HashMap<String, TableProperties> = std::collections::HashMap::new();
+    if total >= BULK_MIN && total.saturating_mul(4) >= listed.len() {
+        let wanted: std::collections::HashSet<&str> = listed.iter().filter(|(name, _)| describes(name)).map(|(name, _)| name.as_str()).collect();
+        // An error here is not the read's: the objects not fetched are described one by one below, and fail there if the server does.
+        let _ = reader.describe_all(&mut |page| {
+            if check().is_err() {
+                return false;
+            }
+            for (name, properties) in page {
+                if wanted.contains(name.as_str()) && fetched.insert(name, properties).is_none() {
+                    done += 1;
+                }
+            }
+            progress(done, total);
+            true
+        });
+        check()?;
+    }
     for (name, view) in listed {
         check()?;
         if !describes(&name) {
             objects.insert(name, SnapObject { view, properties: None });
             continue;
         }
-        let properties = reader.describe(&name).map_err(|error| ReadFail::Failed(format!("{name}: {error}")))?;
-        done += 1;
-        progress(done, total);
+        let properties = match fetched.remove(&name) {
+            Some(properties) => Some(properties),
+            None => {
+                let properties = reader.describe(&name).map_err(|error| ReadFail::Failed(format!("{name}: {error}")))?;
+                done += 1;
+                progress(done, total);
+                properties
+            }
+        };
         // Gone since it was listed: not part of the snapshot.
         if let Some(properties) = properties {
             objects.insert(name, SnapObject { view, properties: Some(properties) });
@@ -156,6 +197,8 @@ struct DriverReader {
     session: DriverSession,
     namespace: Namespace,
     supports_schemas: bool,
+    /// The driver has `metadata.schema_properties`.
+    bulk: bool,
     /// This session's own SSH tunnel; declared last, it goes after the session has disconnected through it.
     _tunnel: Option<engine_connect::connect::LiveTunnel>,
 }
@@ -164,7 +207,8 @@ impl DriverReader {
     fn open(spec: SessionSpec, namespace: Namespace, kind: ConnectionKind) -> Result<Self, String> {
         let (session, tunnel) = spec.open()?;
         let supports_schemas = supports_schemas(&session, kind);
-        Ok(Self { session, namespace, supports_schemas, _tunnel: tunnel })
+        let bulk = session.capabilities().has(engine_driver_api::Capability::MetadataSchemaProperties);
+        Ok(Self { session, namespace, supports_schemas, bulk, _tunnel: tunnel })
     }
 }
 
@@ -223,10 +267,96 @@ impl SchemaReader for DriverReader {
     fn describe(&mut self, name: &str) -> Result<Option<TableProperties>, String> {
         describe_one(&self.session, &self.namespace, self.supports_schemas, name)
     }
+
+    fn describe_all(&mut self, page: &mut dyn FnMut(Vec<(String, TableProperties)>) -> bool) -> Result<(), String> {
+        if self.bulk {
+            describe_pages(&mut self.session, &self.namespace, self.supports_schemas, page)?;
+        }
+        Ok(())
+    }
+}
+
+/// The objects of a page of `properties` nodes. A node that is not one, and a view without its source (the compare shows that
+/// text, and some drivers have it only per view), is left out: it is described on its own.
+fn objects_of(nodes: Vec<engine_driver_api::NavigatorNode>) -> Vec<(String, TableProperties)> {
+    nodes
+        .into_iter()
+        .filter(|node| node.kind == "properties")
+        .filter_map(|node| serde_json::from_value::<SqlObjectProperties>(node.payload).ok())
+        .filter(|object| object.object_kind == SqlObjectKind::Table || object.properties.ddl.is_some())
+        .map(|object| (object.object.object, object.properties))
+        .collect()
+}
+
+/// The pages of the driver's schema-wide properties listing, each handed to `page` (see [`SchemaReader::describe_all`]).
+pub(in crate::app) fn describe_pages(
+    session: &mut DriverSession,
+    namespace: &Namespace,
+    supports_schemas: bool,
+    page: &mut dyn FnMut(Vec<(String, TableProperties)>) -> bool,
+) -> Result<(), String> {
+    let mut request = schema_columns::properties_request(&namespace.database, &namespace.schema, supports_schemas, BULK_PAGE);
+    let mut last_cursor: Option<String> = None;
+    loop {
+        let json = serde_json::to_string(&request).map_err(|error| error.to_string())?;
+        let reply = session.list_nav_nodes(&json).map_err(|error| crate::sessions::redact_secrets(&error.to_string()))?;
+        let objects = objects_of(reply.nodes);
+        if !page(objects) {
+            return Ok(());
+        }
+        match reply.next_cursor {
+            Some(cursor) if last_cursor.as_deref() != Some(&cursor) => {
+                request.cursor = Some(cursor.clone());
+                last_cursor = Some(cursor);
+            }
+            Some(_) => return Err("the driver repeated a page cursor".to_owned()),
+            None => return Ok(()),
+        }
+    }
 }
 
 impl Drop for DriverReader {
     fn drop(&mut self) {
         let _ = self.session.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_driver_api::NavigatorNode;
+
+    fn node(kind: &str, name: &str, object_kind: SqlObjectKind, ddl: Option<&str>) -> NavigatorNode {
+        let payload = SqlObjectProperties {
+            object: engine_driver_api::sql::SqlObjectRef { database: Some("app".into()), schema: Some("public".into()), object: name.into() },
+            object_kind,
+            properties: TableProperties { ddl: ddl.map(str::to_owned), ..TableProperties::default() },
+        };
+        NavigatorNode {
+            id: format!("properties:{name}"),
+            kind: kind.into(),
+            label: name.into(),
+            subtitle: None,
+            icon: None,
+            has_children: false,
+            payload: serde_json::to_value(payload).unwrap(),
+            actions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_page_of_properties_keeps_tables_and_views_with_their_source_and_nothing_else() {
+        let names = |nodes| objects_of(nodes).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let page = vec![
+            node("properties", "t", SqlObjectKind::Table, None),
+            node("properties", "v_source", SqlObjectKind::View, Some("CREATE VIEW v_source AS SELECT 1")),
+            // The driver has the source of this one only per view: it is described on its own.
+            node("properties", "v_bare", SqlObjectKind::View, None),
+            node("column", "not_a_properties_node", SqlObjectKind::Table, None),
+        ];
+        assert_eq!(names(page), ["t", "v_source"]);
+        let mut broken = node("properties", "x", SqlObjectKind::Table, None);
+        broken.payload = serde_json::json!({ "object": 3 });
+        assert!(names(vec![broken]).is_empty(), "a payload that is not one is left to describe");
     }
 }

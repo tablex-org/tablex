@@ -20,6 +20,18 @@ struct ScServer {
     fail_on: Option<String>,
     /// A description waits here until it is cleared.
     hold: bool,
+    /// The reader has the schema-wide properties listing, `bulk_page` objects a page (3 when 0).
+    bulk: bool,
+    bulk_page: usize,
+    /// Pages asked for.
+    bulk_pages: usize,
+    /// Fails the page with this index; leaves these objects out of the pages.
+    bulk_fail_at: Option<usize>,
+    bulk_leave_out: Vec<String>,
+    /// Sets this flag when the page with the index is asked for.
+    cancel_at_page: Option<(usize, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// Slept per request: a description is one, a page two (the names, then the rest at once).
+    latency: std::time::Duration,
 }
 
 type ScState = std::sync::Arc<std::sync::Mutex<ScServer>>;
@@ -36,7 +48,40 @@ impl SchemaReader for ScReader {
         Ok(state.schemas.get(&self.schema).map(|objects| objects.iter().map(|(name, view, _)| (name.clone(), *view)).collect()).unwrap_or_default())
     }
 
+    fn describe_all(&mut self, page: &mut dyn FnMut(Vec<(String, TableProperties)>) -> bool) -> Result<(), String> {
+        let (mut objects, size, latency) = {
+            let state = self.state.lock().unwrap();
+            if !state.bulk {
+                return Ok(());
+            }
+            (state.schemas.get(&self.schema).cloned().unwrap_or_default(), if state.bulk_page == 0 { 3 } else { state.bulk_page }, state.latency)
+        };
+        // Binary name order, as the contract says.
+        objects.sort_by(|a, b| a.0.cmp(&b.0));
+        for (index, chunk) in objects.chunks(size).enumerate() {
+            let items = {
+                let mut state = self.state.lock().unwrap();
+                if state.bulk_fail_at == Some(index) {
+                    return Err("the page failed".into());
+                }
+                if let Some((at, flag)) = &state.cancel_at_page {
+                    if *at == index {
+                        flag.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                }
+                state.bulk_pages += 1;
+                chunk.iter().filter(|(name, ..)| !state.bulk_leave_out.contains(name)).map(|(name, _, properties)| (name.clone(), properties.clone())).collect()
+            };
+            std::thread::sleep(latency * 2);
+            if !page(items) {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
     fn describe(&mut self, name: &str) -> Result<Option<TableProperties>, String> {
+        std::thread::sleep(self.state.lock().unwrap().latency);
         loop {
             let mut state = self.state.lock().unwrap();
             if state.hold {
@@ -696,4 +741,160 @@ fn the_filter_row_keeps_select_all_and_none_inside_the_window_in_vietnamese(cx: 
         assert!(bounds.right() <= window.width && bounds.bottom() <= window.height, "{selector} stays in the window: {bounds:?} in {window:?}");
     }
     crate::i18n::set(crate::i18n::Locale::En);
+}
+
+// ---- the schema-wide read ----------------------------------------------------------------------------------------------------
+
+/// `public` with `tables` tables (each with columns, an index and a foreign key) and `views` views; `analytics` is empty.
+fn sc_wide(tables: usize, views: usize) -> ScState {
+    let state = sc_server();
+    {
+        let mut server = state.lock().unwrap();
+        let mut objects: Vec<(String, bool, TableProperties)> = (0..tables)
+            .map(|n| {
+                let columns = vec![sc_serial("id", &format!("t{n}_seq")), sc_column("name", "text", true), sc_column(&format!("c{n}"), "integer", n % 2 == 0)];
+                (format!("table_{n:04}"), false, sc_table(columns, vec![sc_index(&format!("t{n}_name"), "name")], vec![sc_fk(&format!("t{n}_fk"), "name", "public.table_0000")]))
+            })
+            .collect();
+        objects.extend((0..views).map(|n| (format!("view_{n:02}"), true, sc_view(&format!("SELECT {n}")))));
+        server.schemas.insert("public".into(), objects);
+        server.schemas.insert("analytics".into(), Vec::new());
+    }
+    state
+}
+
+type ScRead = Result<crate::sql_ddl::compare::SchemaSnapshot, crate::app::schema_compare::read::ReadFail>;
+
+/// One side as a tab reads it: the snapshot and the `(done, total)` it reported.
+fn sc_read_side(state: &ScState, only: Option<&[&str]>, cancel: &std::sync::atomic::AtomicBool) -> (ScRead, Vec<(usize, usize)>) {
+    let namespace = crate::app::data_transfer::Namespace { connection: OA_PG.into(), database: "warehouse".into(), schema: "public".into() };
+    let rules = crate::sql_ddl::NameRules { ignore_case: false };
+    let mut reader = ScReader { state: state.clone(), schema: "public".into() };
+    let mut progress = Vec::new();
+    let result = crate::app::schema_compare::read::read_side(
+        &mut reader,
+        crate::connections::ConnectionKind::Postgres,
+        &namespace,
+        only.map(|names| (names, rules)),
+        rules,
+        &crate::sql_ddl::compare::CompareOptions::default(),
+        cancel,
+        &mut |done, total| progress.push((done, total)),
+    );
+    (result, progress)
+}
+
+fn sc_reset(state: &ScState, bulk: bool) {
+    let mut server = state.lock().unwrap();
+    server.described.clear();
+    server.bulk_pages = 0;
+    server.bulk = bulk;
+}
+
+#[test]
+fn a_bulk_read_gives_the_snapshot_the_per_table_reads_give_in_a_few_requests() {
+    let state = sc_wide(120, 3);
+    let idle = std::sync::atomic::AtomicBool::new(false);
+    state.lock().unwrap().bulk_page = 50;
+    sc_reset(&state, false);
+    let (one_by_one, one_progress) = sc_read_side(&state, None, &idle);
+    let (single, single_progress) = (one_by_one.expect("per-table read"), one_progress);
+    assert_eq!(state.lock().unwrap().described.len(), 123, "a description per object");
+    assert_eq!(single.objects.len(), 123);
+
+    sc_reset(&state, true);
+    let (bulk, progress) = sc_read_side(&state, None, &idle);
+    assert_eq!(bulk.expect("bulk read"), single, "the same snapshot");
+    {
+        let server = state.lock().unwrap();
+        assert!(server.described.is_empty(), "nothing is described on its own: {:?}", server.described);
+        assert_eq!(server.bulk_pages, 3, "123 objects, 50 a page");
+    }
+    // Progress starts at 0 of the total, never goes back and ends at the total, as the per-table read's does.
+    assert_eq!(progress.first(), Some(&(0, 123)));
+    assert_eq!(progress.last(), Some(&(123, 123)));
+    assert!(progress.windows(2).all(|pair| pair[0].0 <= pair[1].0 && pair[0].1 == pair[1].1), "{progress:?}");
+    assert_eq!(single_progress.last(), Some(&(123, 123)));
+
+    // The target of a few tables in a large schema is described one by one; of many, a page at a time.
+    let few: Vec<String> = (0..4).map(|n| format!("table_{n:04}")).collect();
+    let few: Vec<&str> = few.iter().map(String::as_str).collect();
+    sc_reset(&state, true);
+    let (target, _) = sc_read_side(&state, Some(&few), &idle);
+    let target = target.expect("target read");
+    assert_eq!(state.lock().unwrap().described.len(), 4);
+    assert_eq!(state.lock().unwrap().bulk_pages, 0);
+    assert_eq!(target.objects.values().filter(|object| object.properties.is_some()).count(), 4);
+    let many: Vec<String> = (0..40).map(|n| format!("table_{n:04}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    sc_reset(&state, true);
+    let (target, _) = sc_read_side(&state, Some(&many), &idle);
+    assert_eq!(target.expect("target read").objects.values().filter(|object| object.properties.is_some()).count(), 40);
+    assert!(state.lock().unwrap().described.is_empty());
+    assert_eq!(state.lock().unwrap().bulk_pages, 3, "the pages are read whole, the others dropped");
+}
+
+#[test]
+fn what_no_page_had_is_described_one_by_one_and_a_failed_page_only_costs_the_requests_it_saved() {
+    let state = sc_wide(30, 2);
+    let idle = std::sync::atomic::AtomicBool::new(false);
+    sc_reset(&state, false);
+    let (expected, _) = sc_read_side(&state, None, &idle);
+    let expected = expected.expect("per-table read");
+
+    {
+        let mut server = state.lock().unwrap();
+        server.bulk_leave_out = vec!["table_0004".into(), "view_01".into()];
+    }
+    sc_reset(&state, true);
+    let (got, _) = sc_read_side(&state, None, &idle);
+    assert_eq!(got.expect("bulk read"), expected);
+    assert_eq!(state.lock().unwrap().described, ["public.table_0004", "public.view_01"], "only what the pages left out");
+
+    // The fourth page fails: its objects and the later ones are described one by one, and the result is the same.
+    {
+        let mut server = state.lock().unwrap();
+        server.bulk_leave_out.clear();
+        server.bulk_fail_at = Some(3);
+    }
+    sc_reset(&state, true);
+    let (got, _) = sc_read_side(&state, None, &idle);
+    assert_eq!(got.expect("bulk read with a failed page"), expected);
+    let server = state.lock().unwrap();
+    assert_eq!(server.bulk_pages, 3);
+    assert_eq!(server.described.len(), 32 - 9, "the objects of pages 3 and on");
+}
+
+#[test]
+fn cancelling_between_two_pages_stops_a_bulk_read() {
+    let state = sc_wide(60, 0);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    state.lock().unwrap().cancel_at_page = Some((2, cancel.clone()));
+    sc_reset(&state, true);
+    let (result, _) = sc_read_side(&state, None, &cancel);
+    assert_eq!(result.unwrap_err(), crate::app::schema_compare::read::ReadFail::Cancelled);
+    let server = state.lock().unwrap();
+    assert_eq!(server.bulk_pages, 3, "no page after the one that was cancelled");
+    assert!(server.described.is_empty(), "and nothing one by one: {:?}", server.described);
+}
+
+/// Round trips and wall time for a schema of 200 tables and 5 views at 4 ms a request: the numbers of the 0.1.14 notes. On demand:
+/// `cargo test -p tablex-gpui schema_wide_read_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, on demand"]
+fn schema_wide_read_cost() {
+    let state = sc_wide(200, 5);
+    state.lock().unwrap().latency = std::time::Duration::from_millis(4);
+    state.lock().unwrap().bulk_page = 50;
+    let idle = std::sync::atomic::AtomicBool::new(false);
+    for bulk in [false, true] {
+        sc_reset(&state, bulk);
+        let started = std::time::Instant::now();
+        let (result, _) = sc_read_side(&state, None, &idle);
+        let elapsed = started.elapsed();
+        result.expect("read");
+        let server = state.lock().unwrap();
+        let requests = server.described.len() + 2 * server.bulk_pages;
+        eprintln!("bulk={bulk}: {} descriptions, {} pages, {requests} requests, {elapsed:?}", server.described.len(), server.bulk_pages);
+    }
 }

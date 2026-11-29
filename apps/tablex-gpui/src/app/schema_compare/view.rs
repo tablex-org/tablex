@@ -158,6 +158,11 @@ impl TableDelegate for CompareDelegate {
                 let view = self.view.clone();
                 div()
                     .debug_selector(move || format!("schema-compare-include-{row_ix}"))
+                    // Centred in its cell, as the cell of the data compare grid is (it sat a few pixels high).
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .child(Checkbox::new(("schema-compare-include-box", index)).checked(self.included.get(index).copied().unwrap_or(false)).on_click(move |checked: &bool, _, cx| {
                         let checked = *checked;
                         let _ = view.update(cx, |this, cx| this.set_included(&[index], checked, cx));
@@ -981,5 +986,23 @@ impl Render for SchemaCompareView {
             .child(div().debug_selector(|| "schema-compare-table".into()).flex_1().min_h_0().child(DataTable::new(&self.table).stripe(false)))
             .child(div().flex_1().min_h_0().flex().border_t_1().border_color(theme::border()).children(items).child(right))
             .child(actions)
+    }
+}
+
+/// The hooks of the soak driver (`--features soak`): the same Compare button the user presses.
+#[cfg(feature = "soak")]
+impl SchemaCompareView {
+    pub(in crate::app) fn soak_compare(&mut self, cx: &mut Context<Self>) {
+        self.compare(cx);
+    }
+
+    /// `idle`, `reading`, `ready`, or the failure.
+    pub(in crate::app) fn soak_phase(&self) -> String {
+        match &self.phase {
+            Phase::Idle => "idle".into(),
+            Phase::Reading(_) => "reading".into(),
+            Phase::Ready => "ready".into(),
+            Phase::Failed(message) => format!("failed: {message}"),
+        }
     }
 }

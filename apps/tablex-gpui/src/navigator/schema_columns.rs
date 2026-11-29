@@ -136,7 +136,19 @@ impl Builder {
 /// The request for the schema-wide column listing: the schema's own node as parent (the database's
 /// for a driver without schemas) and `payload.columns`.
 pub fn request(database: &str, schema: &str, supports_schemas: bool) -> NavigatorRequest {
-    let mut payload = serde_json::json!({ "database": database, "columns": true });
+    schema_request(database, schema, supports_schemas, "columns", super::sql_driver::PAGE_LIMIT)
+}
+
+/// The request for the schema-wide properties listing (`metadata.schema_properties`): the same
+/// parent with `payload.properties`, `limit` objects a page (each page holds the whole description
+/// of every object in it, so it is a small page).
+pub fn properties_request(database: &str, schema: &str, supports_schemas: bool, limit: u64) -> NavigatorRequest {
+    schema_request(database, schema, supports_schemas, "properties", limit)
+}
+
+fn schema_request(database: &str, schema: &str, supports_schemas: bool, flag: &str, limit: u64) -> NavigatorRequest {
+    let mut payload = serde_json::json!({ "database": database });
+    payload[flag] = true.into();
     let parent = if supports_schemas {
         payload["schema"] = schema.into();
         format!("schema:{database}:{schema}")
@@ -148,7 +160,7 @@ pub fn request(database: &str, schema: &str, supports_schemas: bool) -> Navigato
         database: Some(database.to_owned()),
         payload: Some(payload),
         cursor: None,
-        limit: super::sql_driver::PAGE_LIMIT,
+        limit,
     }
 }
 
