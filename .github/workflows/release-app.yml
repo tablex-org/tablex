@@ -31,11 +31,11 @@ name: Release App
 # update zip. Its designated requirement is the same in every release, so what a user allowed in the
 # Keychain survives an update. It is not notarized: macOS asks the user to confirm the first launch
 # (the release notes say how). Drivers are not in the app: it installs them from the signed driver
-# catalog (release-drivers.yml). Linux and Windows builds do not update in place: the app tells the user
-# about the new release and opens its page (apps/tablex-gpui/src/app/updates).
+# catalog (release-drivers.yml). Linux builds do not update in place: the app tells the user about the new
+# release and opens its page (apps/tablex-gpui/src/app/updates). Windows updates in place from the installer.
 #
-# In-app update: each build also packs the bundle as `tablex-<version>-macos-<arch>.app.zip`, and the
-# publish job writes `app-update.json` (version, size and SHA-256 of both zips) and signs it with the
+# In-app update: each macOS build also packs the bundle as `tablex-<version>-macos-<arch>.app.zip`, and the
+# publish job writes `app-update.json` (version, size and SHA-256 of both zips and both Windows setups) and signs it with the
 # driver catalog's key (`DRIVER_MANIFEST_SIGNING_KEY`, a secret of the `release` environment, which the
 # publish job alone uses; the environment must allow `v*` tags). The app verifies that signature with
 # the keys it pins for the driver catalog before it offers "Install & Restart".
@@ -451,6 +451,8 @@ jobs:
             --base-url "https://github.com/${GITHUB_REPOSITORY_NAME}/releases/download/${TAG}" \
             --zip "aarch64-apple-darwin=dist/tablex-${version}-macos-apple-silicon.app.zip" \
             --zip "x86_64-apple-darwin=dist/tablex-${version}-macos-intel.app.zip" \
+            --zip "aarch64-pc-windows-msvc=dist/tablex-${version}-windows-aarch64-setup.exe" \
+            --zip "x86_64-pc-windows-msvc=dist/tablex-${version}-windows-x86_64-setup.exe" \
             --out dist/app-update.json \
             --key-env DRIVER_MANIFEST_SIGNING_KEY \
             --signer rust-engine/target/release/examples/sign-manifest

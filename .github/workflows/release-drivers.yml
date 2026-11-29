@@ -16,9 +16,9 @@ name: Release Drivers
 #                                      (hello-frame smoke on the runner's own build)
 #   release job (secrets, `release` environment, one runner)
 #                                   -> package-driver.sh --target <matrix target>
-#                                      (macOS: codesign + zip + dlopen verify;
-#                                       Linux / Windows: the bare library, the
-#                                       inspect JSON of its own runner)
+#                                      (macOS: codesign + zip; Linux / Windows: the bare
+#                                       library; every target from the inspect JSON its
+#                                       own build job wrote: this job never loads a library)
 #                                   -> tablex-mcp: codesign (macOS), then
 #                                      driver_manifest.py tool-entry (size + SHA-256
 #                                      of the final file)
@@ -367,9 +367,13 @@ jobs:
           echo "KEYCHAIN_PATH=${keychain}" >> "${GITHUB_ENV}"
           echo "SIGNING_IDENTITY=${identity}" >> "${GITHUB_ENV}"
 
-      - name: Package drivers (codesign, dlopen verify, manifest entries)
+      - name: Package drivers (codesign, manifest entries; never loads a library)
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # This job holds the unlocked signing keychain (and, later, the manifest key): it never
+          # dlopens a library built elsewhere, the host target's included. The build job loaded
+          # every library through the host with no secrets and wrote the inspect JSON used here.
+          DRIVER_SKIP_LOAD: "1"
         run: |
           set -euo pipefail
           source rust-engine/scripts/driver-registry.sh
@@ -380,14 +384,11 @@ jobs:
               resolve_driver "${id}"
               version="$(crate_version rust-engine "${CRATE}")"
               library="${dir}/$(library_file_name "${CRATE}" "${target}")"
-              # Only the host target can be dlopen-verified here; every other
-              # target is packaged from the inspect JSON its own runner wrote.
-              inspect=()
-              if [[ "${target}" != "$(host_target)" ]]; then
-                inspect=(--inspect "${dir}/${DRIVER_ID}.inspect.json")
-              fi
+              # Every target (this runner's too) is packaged from the inspect JSON its own
+              # build job wrote after loading the library there: nothing is loaded here.
+              test -f "${dir}/${DRIVER_ID}.inspect.json"
               rust-engine/scripts/package-driver.sh --target "${target}" \
-                ${inspect[@]+"${inspect[@]}"} "${DRIVER_ID}" "${version}" "${library}"
+                --inspect "${dir}/${DRIVER_ID}.inspect.json" "${DRIVER_ID}" "${version}" "${library}"
             done
           done
           # TODO: notarization is not implemented by the scripts; not faked here.
@@ -618,7 +619,7 @@ jobs:
       - name: Test the launcher and the assembly
         run: |
           set -euo pipefail
-          node --test packages/mcp-server/tests/
+          node --test packages/mcp-server/tests/*.test.js
           python3 scripts/tests/test_build_npm_packages.py
       # --require: the release target must be in the packages; the experimental targets are
       # packaged when they built.
