@@ -210,6 +210,10 @@ const SWEEP_SEEDS: &[(&str, &str, &[(&str, &str)])] = &[
     ("dm-all-search-tool", "driver-manager", &[("TABLEX_SEED_TOOL_UPDATE", "1"), ("TABLEX_SEED_DM_QUERY", "mcp")]),
     ("dm-updates-tool-update", "driver-manager", &[("TABLEX_SEED_TOOL_UPDATE", "1"), ("TABLEX_SEED_DM_FILTER", "updates")]),
     ("dm-tools-tool-update", "driver-manager", &[("TABLEX_SEED_TOOL_UPDATE", "1"), ("TABLEX_SEED_DM_FILTER", "tools")]),
+    ("updates-install-available", "updates", &[("TABLEX_SEED_UPDATE", "available")]),
+    ("updates-install-downloading", "updates", &[("TABLEX_SEED_UPDATE", "downloading")]),
+    ("updates-install-ready", "updates", &[("TABLEX_SEED_UPDATE", "ready")]),
+    ("updates-install-ready-toast", "updates", &[("TABLEX_SEED_UPDATE", "toast")]),
 ];
 
 /// The scripted interactions: the cases that broke lately. `(name, scenario, fixture, script)`.

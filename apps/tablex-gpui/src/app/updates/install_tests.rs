@@ -342,8 +342,8 @@ pub(in crate::app) fn fake_app_layout(root: &Path, name: &str) -> PathBuf {
 #[test]
 fn the_bundle_is_found_from_the_executable_and_dev_runs_and_debug_builds_are_not_installable() {
     let scratch = Scratch::new();
-    let exe = fake_app_layout(&scratch.0, "TableX.app");
-    assert_eq!(locate_bundle(Some(&exe), false), Ok(Bundle { path: scratch.0.join("TableX.app") }));
+    let exe = fake_app_layout(&scratch.0, "tablex.app");
+    assert_eq!(locate_bundle(Some(&exe), false), Ok(Bundle { path: scratch.0.join("tablex.app") }));
     assert_eq!(locate_bundle(Some(&exe), true), Err(Unavailable::DebugBuild));
     assert_eq!(locate_bundle(Some(Path::new("/repo/target/debug/tablex-gpui")), false), Err(Unavailable::NotBundle));
     assert_eq!(locate_bundle(Some(&fake_app_layout(&scratch.0, "Folder")), false), Err(Unavailable::NotBundle));
@@ -355,7 +355,7 @@ fn the_bundle_is_found_from_the_executable_and_dev_runs_and_debug_builds_are_not
 fn a_folder_that_cannot_be_written_is_not_installable_and_says_so() {
     use std::os::unix::fs::PermissionsExt as _;
     let scratch = Scratch::new();
-    let exe = fake_app_layout(&scratch.0, "TableX.app");
+    let exe = fake_app_layout(&scratch.0, "tablex.app");
     std::fs::set_permissions(&scratch.0, std::fs::Permissions::from_mode(0o555)).unwrap();
     let result = locate_bundle(Some(&exe), false);
     // Root writes anywhere.
@@ -382,7 +382,7 @@ fn a_disk_image_or_a_translocated_launch_is_told_to_move_the_app() {
 #[test]
 fn the_plan_is_install_only_with_a_verified_manifest_and_a_bundle_and_download_otherwise() {
     let scratch = Scratch::new();
-    let exe = fake_app_layout(&scratch.0, "TableX.app");
+    let exe = fake_app_layout(&scratch.0, "tablex.app");
     let fake = Fake::default();
     let trust_key = trust(&key(1));
     let plan = |fake: &Fake, trust: Option<&ManifestTrust>, exe: Option<&Path>, debug: bool| {
@@ -404,7 +404,7 @@ fn the_plan_is_install_only_with_a_verified_manifest_and_a_bundle_and_download_o
     match plan(&fake, Some(&trust_key), Some(&exe), false) {
         Plan::Install { artifact, bundle } => {
             assert_eq!(artifact.size, 1234);
-            assert_eq!(bundle.path, scratch.0.join("TableX.app"));
+            assert_eq!(bundle.path, scratch.0.join("tablex.app"));
         }
         other => panic!("{other:?}"),
     }
@@ -491,7 +491,7 @@ pub(in crate::app) fn zip_of(app: &Path, zip: &Path) {
 
 #[cfg(target_os = "macos")]
 pub(in crate::app) fn running(root: &Path) -> Bundle {
-    Bundle { path: make_bundle(root, "TableX.app", "org.tablex.TableX", "0.1.4") }
+    Bundle { path: make_bundle(root, "tablex.app", "org.tablex.TableX", "0.1.4") }
 }
 
 #[cfg(target_os = "macos")]
@@ -500,7 +500,7 @@ fn a_bundle_of_this_app_at_the_manifest_version_verifies() {
     let scratch = Scratch::new();
     let running = running(&scratch.0);
     let other = scratch.0.join("new");
-    let new = make_bundle(&other, "TableX.app", "org.tablex.TableX", "0.2.0");
+    let new = make_bundle(&other, "tablex.app", "org.tablex.TableX", "0.2.0");
     verify_bundle(&new, &running, &v("0.2.0"), AARCH64).unwrap();
     verify_bundle(&new, &running, &v("0.2.0"), X86_64).unwrap();
 }
@@ -516,21 +516,21 @@ fn a_bundle_with_another_identifier_or_version_or_cpu_or_a_broken_signature_is_r
         other => panic!("{other}"),
     };
 
-    let wrong_id = make_bundle(&dir("a"), "TableX.app", "com.example.Other", "0.2.0");
+    let wrong_id = make_bundle(&dir("a"), "tablex.app", "com.example.Other", "0.2.0");
     let text = message(verify_bundle(&wrong_id, &running, &v("0.2.0"), AARCH64));
     assert!(text.contains("com.example.Other") && text.contains("org.tablex.TableX"), "{text}");
 
-    let wrong_version = make_bundle(&dir("b"), "TableX.app", "org.tablex.TableX", "0.9.0");
+    let wrong_version = make_bundle(&dir("b"), "tablex.app", "org.tablex.TableX", "0.9.0");
     let text = message(verify_bundle(&wrong_version, &running, &v("0.2.0"), AARCH64));
     assert!(text.contains("0.9.0") && text.contains("0.2.0"), "{text}");
 
-    let wrong_cpu = make_bundle(&dir("c"), "TableX.app", "org.tablex.TableX", "0.2.0");
+    let wrong_cpu = make_bundle(&dir("c"), "tablex.app", "org.tablex.TableX", "0.2.0");
     std::fs::write(wrong_cpu.join("Contents/MacOS/TableX"), macho(&[0x0100_0007], false)).unwrap();
     let text = message(verify_bundle(&wrong_cpu, &running, &v("0.2.0"), AARCH64));
     assert!(text.contains("not built for"), "{text}");
 
     // Changed after it was signed.
-    let tampered = make_bundle(&dir("d"), "TableX.app", "org.tablex.TableX", "0.2.0");
+    let tampered = make_bundle(&dir("d"), "tablex.app", "org.tablex.TableX", "0.2.0");
     std::fs::write(tampered.join("Contents/Resources-extra"), b"added").unwrap();
     let text = message(verify_bundle(&tampered, &running, &v("0.2.0"), AARCH64));
     assert!(text.contains("code signature"), "{text}");
@@ -552,19 +552,33 @@ fn a_download_is_checked_unpacked_and_verified_beside_the_running_bundle() {
     let downloads = scratch.0.join("downloads");
     let (cancel, progress) = (Arc::new(AtomicBool::new(false)), Progress::default());
 
-    let staged = download_and_stage(&fake, &artifact, &running, &v("0.2.0"), AARCH64, &downloads, &cancel, &progress).unwrap();
+    // The download only downloads: the checked zip waits in the updates folder, nothing is unpacked.
+    let before_download = std::fs::read_dir(&scratch.0).unwrap().count();
+    let file = download_update(&fake, &artifact, &v("0.2.0"), &downloads, &cancel, &progress).unwrap();
+    assert_eq!(file, downloads.join("tablex-0.2.0.zip"));
+    assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 1, "the zip, and no partial file");
+    assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), before_download + 1, "only the downloads folder is new: nothing was unpacked");
+    assert!((progress.fraction() - 1.0).abs() < f32::EPSILON);
+    assert_eq!(downloaded_update(&downloads, &artifact, &v("0.2.0")), Some(file.clone()), "a later launch finds it again");
+
+    let staged = stage_downloaded(&file, &artifact, &running, &v("0.2.0"), AARCH64, &progress).unwrap();
     assert_eq!(staged.bundle.parent().unwrap(), staged.staging_dir);
     assert_eq!(staged.staging_dir.parent().unwrap(), scratch.0, "next to the running bundle: one volume");
     assert!(staged.bundle.join("Contents/Info.plist").is_file());
-    assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 0, "the zip is removed");
+    assert!(file.is_file(), "the zip stays until the swap has happened");
     assert_eq!(progress.stage(), Stage::Installing);
-    assert!((progress.fraction() - 1.0).abs() < f32::EPSILON);
 
     // The same file offered as a different version is not installed, and nothing is left behind.
     let before = std::fs::read_dir(&scratch.0).unwrap().count();
-    let error = download_and_stage(&fake, &artifact, &running, &v("0.3.0"), AARCH64, &downloads, &cancel, &progress).unwrap_err();
+    let error = stage_downloaded(&file, &artifact, &running, &v("0.3.0"), AARCH64, &progress).unwrap_err();
     assert!(matches!(error, InstallError::Bundle(_)), "{error}");
     assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), before, "the staging directory is removed");
+
+    // The zip changed on disk after the download: refused before anything is unpacked, and removed.
+    std::fs::write(&file, b"changed").unwrap();
+    let error = stage_downloaded(&file, &artifact, &running, &v("0.2.0"), AARCH64, &progress).unwrap_err();
+    assert!(matches!(error, InstallError::Checksum(_)), "{error}");
+    assert!(!file.exists());
 }
 
 #[cfg(target_os = "macos")]
@@ -588,7 +602,6 @@ fn an_archive_without_exactly_one_app_is_refused() {
 #[test]
 fn a_download_that_is_not_the_signed_file_is_refused_and_removed() {
     let scratch = Scratch::new();
-    let running = Bundle { path: scratch.0.join("TableX.app") };
     let body = b"the update".to_vec();
     let artifact = Artifact { url: URL.into(), size: body.len() as u64, sha256: hex::encode(sha2::Sha256::digest(&body)) };
     let downloads = scratch.0.join("downloads");
@@ -596,7 +609,7 @@ fn a_download_that_is_not_the_signed_file_is_refused_and_removed() {
         let fake = Fake::default();
         fake.serve(URL, served);
         let (cancel, progress) = (Arc::new(AtomicBool::new(cancel)), Progress::default());
-        download_and_stage(&fake, &artifact, &running, &v("0.2.0"), AARCH64, &downloads, &cancel, &progress)
+        download_update(&fake, &artifact, &v("0.2.0"), &downloads, &cancel, &progress)
     };
 
     // Same size, other bytes: the SHA-256 differs.
@@ -608,12 +621,10 @@ fn a_download_that_is_not_the_signed_file_is_refused_and_removed() {
     let error = run(b"short".to_vec(), false).unwrap_err();
     assert!(matches!(error, InstallError::Download(_)), "{error}");
     // Nothing is served.
-    let error = download_and_stage(
+    let error = download_update(
         &Fake::default(),
         &artifact,
-        &running,
         &v("0.2.0"),
-        AARCH64,
         &downloads,
         &Arc::new(AtomicBool::new(false)),
         &Progress::default(),
@@ -630,15 +641,15 @@ fn a_download_that_is_not_the_signed_file_is_refused_and_removed() {
 
 // --- the swap -----------------------------------------------------------------------------------
 
-/// `TableX.app` holding `old` and a staged bundle holding `new`, in one folder.
+/// `tablex.app` holding `old` and a staged bundle holding `new`, in one folder.
 fn swap_fixture(root: &Path) -> (Bundle, Staged) {
-    let bundle = Bundle { path: root.join("TableX.app") };
+    let bundle = Bundle { path: root.join("tablex.app") };
     std::fs::create_dir_all(&bundle.path).unwrap();
     std::fs::write(bundle.path.join("version"), "old").unwrap();
     let staging_dir = root.join(format!("{STAGING_PREFIX}1"));
-    std::fs::create_dir_all(staging_dir.join("TableX.app")).unwrap();
-    std::fs::write(staging_dir.join("TableX.app/version"), "new").unwrap();
-    (bundle, Staged { bundle: staging_dir.join("TableX.app"), staging_dir })
+    std::fs::create_dir_all(staging_dir.join("tablex.app")).unwrap();
+    std::fs::write(staging_dir.join("tablex.app/version"), "new").unwrap();
+    (bundle, Staged { bundle: staging_dir.join("tablex.app"), staging_dir })
 }
 
 fn version_of(app: &Path) -> String {
@@ -654,17 +665,34 @@ fn the_swap_moves_the_running_bundle_aside_and_the_new_one_into_place() {
     let scratch = Scratch::new();
     let (bundle, staged) = swap_fixture(&scratch.0);
     let backup = swap(&bundle, &staged, "0.1.4", &real_rename).unwrap();
-    assert_eq!(backup, scratch.0.join("TableX.app.old-0.1.4"));
+    assert_eq!(backup, scratch.0.join("tablex.app.old-0.1.4"));
     assert_eq!(version_of(&bundle.path), "new");
     assert_eq!(version_of(&backup), "old");
     assert!(!staged.staging_dir.exists());
 }
 
 #[test]
+fn a_bundle_with_another_name_is_swapped_and_backed_up_under_its_own_name() {
+    // An older install may have called its app TableX.app.
+    let scratch = Scratch::new();
+    let bundle = Bundle { path: scratch.0.join("TableX.app") };
+    std::fs::create_dir_all(&bundle.path).unwrap();
+    std::fs::write(bundle.path.join("version"), "old").unwrap();
+    let staging_dir = scratch.0.join(format!("{STAGING_PREFIX}1"));
+    std::fs::create_dir_all(staging_dir.join("tablex.app")).unwrap();
+    std::fs::write(staging_dir.join("tablex.app/version"), "new").unwrap();
+    let staged = Staged { bundle: staging_dir.join("tablex.app"), staging_dir };
+    let backup = swap(&bundle, &staged, "0.1.4", &real_rename).unwrap();
+    assert_eq!(backup, scratch.0.join("TableX.app.old-0.1.4"));
+    assert_eq!(version_of(&bundle.path), "new", "the new one is at the old name");
+    assert_eq!(version_of(&backup), "old");
+}
+
+#[test]
 fn a_stale_backup_of_the_same_version_does_not_block_the_swap() {
     let scratch = Scratch::new();
     let (bundle, staged) = swap_fixture(&scratch.0);
-    let stale = scratch.0.join("TableX.app.old-0.1.4");
+    let stale = scratch.0.join("tablex.app.old-0.1.4");
     std::fs::create_dir_all(stale.join("deep")).unwrap();
     swap(&bundle, &staged, "0.1.4", &real_rename).unwrap();
     assert_eq!(version_of(&stale), "old");
@@ -733,7 +761,7 @@ fn a_failure_to_move_the_new_bundle_in_puts_the_old_one_back() {
     assert!(matches!(&error, InstallError::Swap(text) if text.contains("disk on fire")), "{error}");
     assert_eq!(*calls.lock().unwrap(), 3, "aside, in (failed), back");
     assert_eq!(version_of(&bundle.path), "old", "the running app is where it was");
-    assert!(!scratch.0.join("TableX.app.old-0.1.4").exists());
+    assert!(!scratch.0.join("tablex.app.old-0.1.4").exists());
     assert_eq!(version_of(&staged.bundle), "new", "the staged bundle is untouched");
 }
 
@@ -751,7 +779,7 @@ fn when_the_old_bundle_cannot_be_put_back_the_error_names_the_backup() {
         std::fs::rename(from, to)
     };
     let error = swap(&bundle, &staged, "0.1.4", &failing).unwrap_err().to_string();
-    assert!(error.contains("could not be put back") && error.contains("TableX.app.old-0.1.4"), "{error}");
+    assert!(error.contains("could not be put back") && error.contains("tablex.app.old-0.1.4"), "{error}");
 }
 
 #[test]
@@ -770,25 +798,66 @@ fn a_failure_to_move_the_old_bundle_aside_changes_nothing() {
 #[test]
 fn a_launch_removes_old_leftovers_but_never_a_backup() {
     let scratch = Scratch::new();
-    let bundle = Bundle { path: scratch.0.join("TableX.app") };
+    let bundle = Bundle { path: scratch.0.join("tablex.app") };
     let downloads = scratch.0.join("updates");
-    for dir in ["TableX.app", "TableX.app.old-0.1.4", ".TableX-update-abc", "Other.app", "Other.app.old-1.0.0", "notes"] {
+    for dir in ["tablex.app", "tablex.app.old-0.1.4", ".tablex-update-abc", ".TableX-update-old", "Other.app", "Other.app.old-1.0.0", "notes"] {
         std::fs::create_dir_all(scratch.0.join(dir)).unwrap();
     }
     std::fs::create_dir_all(&downloads).unwrap();
-    std::fs::write(downloads.join("TableX-0.2.0-x.zip"), b"partial").unwrap();
+    // An unfinished download, a download of the running version and of an older one, and one of a newer one.
+    // Names of earlier releases (`<version>-<uuid>`) read as prerelease versions: they are not finished downloads.
+    // Capitalised names are earlier releases' (and a dev build's `TableX-<version>.zip`): not finished downloads either.
+    let old_scheme = [
+        "tablex-0.3.0-8f14e45f-ceea-4f2b-9d57-1c1a5b2f3d4e.zip",
+        "tablex-0.3.0-8f14e45f-ceea-4f2b-9d57-1c1a5b2f3d4e-setup.exe",
+        "TableX-0.5.0-8f14e45f-ceea-4f2b-9d57-1c1a5b2f3d4e.zip",
+        "TableX-0.5.0.zip",
+    ];
+    for name in old_scheme.iter().copied().chain(["0.2.0-x.part", "tablex-0.1.9.zip", "tablex-0.2.0.zip", "tablex-0.1.0-setup.exe", "tablex-0.3.0.zip", "tablex-0.3.1-setup.exe", "tablex-0.4.0-rc.1.zip"]) {
+        std::fs::write(downloads.join(name), b"x").unwrap();
+    }
     let left = |name: &str| scratch.0.join(name).exists();
+    let kept = |name: &str| downloads.join(name).exists();
     let hour = Duration::from_secs(3600);
+    let current = v("0.2.0");
 
-    // Just made: a staging directory and a download may belong to an install that runs.
+    // Just made: a staging directory and an unfinished download may belong to an install that runs. A
+    // download of a version that is installed already goes at once; a newer one waits for its restart.
     let now = SystemTime::now();
-    clean_up(&bundle, Some(&downloads), hour, now);
-    assert!(left(".TableX-update-abc") && downloads.join("TableX-0.2.0-x.zip").exists());
+    clean_up(&bundle, Some(&downloads), Some(&current), hour, now);
+    assert!(left(".tablex-update-abc") && left(".TableX-update-old") && kept("0.2.0-x.part") && old_scheme.iter().all(|name| kept(name)), "too young to go");
+    assert!(!kept("tablex-0.1.9.zip") && !kept("tablex-0.2.0.zip") && !kept("tablex-0.1.0-setup.exe"));
+    assert!(kept("tablex-0.3.0.zip") && kept("tablex-0.3.1-setup.exe"));
 
-    clean_up(&bundle, Some(&downloads), hour, now + 2 * hour);
-    assert!(!left(".TableX-update-abc") && !downloads.join("TableX-0.2.0-x.zip").exists(), "old ones go");
+    clean_up(&bundle, Some(&downloads), Some(&current), hour, now + 2 * hour);
+    assert!(!left(".tablex-update-abc") && !left(".TableX-update-old") && !kept("0.2.0-x.part"), "old ones go");
+    assert!(old_scheme.iter().all(|name| !kept(name)) && !kept("tablex-0.4.0-rc.1.zip"), "names that are not a finished download go by age");
+    assert!(kept("tablex-0.3.0.zip") && kept("tablex-0.3.1-setup.exe"), "however old, a newer download is kept");
     // The backup is the way back until this version has started: the clean-up of a launch keeps it.
-    assert!(left("TableX.app") && left("TableX.app.old-0.1.4") && left("Other.app") && left("Other.app.old-1.0.0") && left("notes"));
+    assert!(left("tablex.app") && left("tablex.app.old-0.1.4") && left("Other.app") && left("Other.app.old-1.0.0") && left("notes"));
+}
+
+#[test]
+fn only_a_newer_finished_download_counts_and_the_others_can_be_removed() {
+    let scratch = Scratch::new();
+    let downloads = scratch.0.join("updates");
+    assert!(!has_newer_download(&downloads, &v("0.1.0")), "no folder, nothing waits");
+    std::fs::create_dir_all(&downloads).unwrap();
+    for name in ["tablex-0.1.9.zip", "tablex-0.2.0-x.zip", "0.3.0-x.part", "tablex-0.3.0-uuid-setup.exe", "notes.txt"] {
+        std::fs::write(downloads.join(name), b"x").unwrap();
+    }
+    assert!(!has_newer_download(&downloads, &v("0.1.9")), "not newer, or not a finished download");
+    std::fs::write(downloads.join("tablex-0.2.0-setup.exe"), b"x").unwrap();
+    assert!(has_newer_download(&downloads, &v("0.1.9")));
+    assert!(!has_newer_download(&downloads, &v("0.2.0")));
+
+    // The release just found is 0.2.0: the other finished downloads go, the rest is left alone.
+    remove_downloads_except(&downloads, Some(&v("0.2.0")));
+    let left = |name: &str| downloads.join(name).exists();
+    assert!(left("tablex-0.2.0-setup.exe") && !left("tablex-0.1.9.zip"));
+    assert!(left("tablex-0.2.0-x.zip") && left("0.3.0-x.part") && left("notes.txt"));
+    remove_downloads_except(&downloads, None);
+    assert!(!left("tablex-0.2.0-setup.exe"));
 }
 
 /// A bundle directory that has only an Info.plist with `identifier`.
@@ -814,28 +883,28 @@ fn the_backup_stays_until_the_new_version_has_started_and_then_only_backups_of_t
     let scratch = Scratch::new();
     let root = &scratch.0;
     // The update: swap, then the new version's launch clean-up (which keeps the backup).
-    let running = plist_only_bundle(root, "TableX.app", "org.tablex.TableX");
+    let running = plist_only_bundle(root, "tablex.app", "org.tablex.TableX");
     std::fs::write(running.join("version"), "old").unwrap();
     let staging = root.join(format!("{STAGING_PREFIX}1"));
-    plist_only_bundle(&staging, "TableX.app", "org.tablex.TableX");
-    std::fs::write(staging.join("TableX.app/version"), "new").unwrap();
+    plist_only_bundle(&staging, "tablex.app", "org.tablex.TableX");
+    std::fs::write(staging.join("tablex.app/version"), "new").unwrap();
     let bundle = Bundle { path: running };
-    let staged = Staged { bundle: staging.join("TableX.app"), staging_dir: staging };
+    let staged = Staged { bundle: staging.join("tablex.app"), staging_dir: staging };
     let backup = swap(&bundle, &staged, "0.1.4", &real_rename).unwrap();
     // An older backup, one of another app, one that is not a bundle, a file and a symlink of the same name.
-    let older = plist_only_bundle(root, "TableX.app.old-0.1.3", "org.tablex.TableX");
-    let other_app = plist_only_bundle(root, "TableX.app.old-0.0.1", "com.example.Other");
-    let no_plist = root.join("TableX.app.old-notes");
+    let older = plist_only_bundle(root, "tablex.app.old-0.1.3", "org.tablex.TableX");
+    let other_app = plist_only_bundle(root, "tablex.app.old-0.0.1", "com.example.Other");
+    let no_plist = root.join("tablex.app.old-notes");
     std::fs::create_dir_all(&no_plist).unwrap();
-    std::fs::write(root.join("TableX.app.old-file"), b"x").unwrap();
+    std::fs::write(root.join("tablex.app.old-file"), b"x").unwrap();
     let elsewhere = plist_only_bundle(&root.join("elsewhere"), "Target.app", "org.tablex.TableX");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&elsewhere, root.join("TableX.app.old-link")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, root.join("tablex.app.old-link")).unwrap();
     let unrelated = plist_only_bundle(root, "Other.app.old-1.0.0", "org.tablex.TableX");
     std::fs::create_dir_all(root.join("notes")).unwrap();
 
     // Before the new version has started: the way back is intact.
-    clean_up(&bundle, None, Duration::from_secs(3600), SystemTime::now() + Duration::from_secs(86_400));
+    clean_up(&bundle, None, None, Duration::from_secs(3600), SystemTime::now() + Duration::from_secs(86_400));
     assert_eq!(version_of(&backup), "old");
     assert_eq!(version_of(&bundle.path), "new");
     std::fs::rename(&bundle.path, root.join("failed")).unwrap();
@@ -852,20 +921,20 @@ fn the_backup_stays_until_the_new_version_has_started_and_then_only_backups_of_t
     assert!(!backup.exists() && !older.exists(), "the backups of this app go");
     assert_eq!(version_of(&bundle.path), "new");
     assert!(other_app.exists() && no_plist.exists() && unrelated.exists(), "nothing else is touched");
-    assert!(root.join("TableX.app.old-file").exists() && root.join("notes").exists());
+    assert!(root.join("tablex.app.old-file").exists() && root.join("notes").exists());
     assert!(elsewhere.exists(), "a link is not followed");
     #[cfg(unix)]
-    assert!(root.join("TableX.app.old-link").symlink_metadata().is_ok());
+    assert!(root.join("tablex.app.old-link").symlink_metadata().is_ok());
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn a_backup_with_the_executable_of_a_live_process_stays_and_so_does_everything_when_the_list_fails() {
     let scratch = Scratch::new();
-    let bundle = Bundle { path: plist_only_bundle(&scratch.0, "TableX.app", "org.tablex.TableX") };
-    let running = plist_only_bundle(&scratch.0, "TableX.app.old-0.1.4", "org.tablex.TableX");
-    let idle = plist_only_bundle(&scratch.0, "TableX.app.old-0.1.3", "org.tablex.TableX");
-    let sibling = plist_only_bundle(&scratch.0, "TableX.app.old-0.1.4-extra", "org.tablex.TableX");
+    let bundle = Bundle { path: plist_only_bundle(&scratch.0, "tablex.app", "org.tablex.TableX") };
+    let running = plist_only_bundle(&scratch.0, "tablex.app.old-0.1.4", "org.tablex.TableX");
+    let idle = plist_only_bundle(&scratch.0, "tablex.app.old-0.1.3", "org.tablex.TableX");
+    let sibling = plist_only_bundle(&scratch.0, "tablex.app.old-0.1.4-extra", "org.tablex.TableX");
 
     // The list cannot be made: nothing is removed.
     remove_backups(&bundle, &|| None);
@@ -907,9 +976,9 @@ fn lsregister_is_killed_when_it_overruns_its_time() {
 #[test]
 fn a_backup_that_a_live_process_runs_from_is_never_removed() {
     let scratch = Scratch::new();
-    let bundle = Bundle { path: plist_only_bundle(&scratch.0, "TableX.app", "org.tablex.TableX") };
-    let live = plist_only_bundle(&scratch.0, "TableX.app.old-0.1.4", "org.tablex.TableX");
-    let dead = plist_only_bundle(&scratch.0, "TableX.app.old-0.1.3", "org.tablex.TableX");
+    let bundle = Bundle { path: plist_only_bundle(&scratch.0, "tablex.app", "org.tablex.TableX") };
+    let live = plist_only_bundle(&scratch.0, "tablex.app.old-0.1.4", "org.tablex.TableX");
+    let dead = plist_only_bundle(&scratch.0, "tablex.app.old-0.1.3", "org.tablex.TableX");
     std::fs::write(live.join(BACKUP_MARKER), std::process::id().to_string()).unwrap();
     // The pid of a process that has exited.
     let mut child = Command::new("/usr/bin/true").spawn().unwrap();
@@ -937,7 +1006,7 @@ fn the_swap_leaves_a_marker_naming_the_process_that_runs_from_the_backup() {
 fn the_swap_does_not_replace_a_backup_that_a_live_process_runs_from() {
     let scratch = Scratch::new();
     let (bundle, staged) = swap_fixture(&scratch.0);
-    let backup = scratch.0.join("TableX.app.old-0.1.4");
+    let backup = scratch.0.join("tablex.app.old-0.1.4");
     std::fs::create_dir_all(&backup).unwrap();
     std::fs::write(backup.join(BACKUP_MARKER), std::process::id().to_string()).unwrap();
     let error = swap(&bundle, &staged, "0.1.4", &real_rename).unwrap_err();
@@ -970,8 +1039,8 @@ fn the_last_step_swaps_unless_cancelled_and_never_leaves_the_staging_directory_b
     // directory still goes.
     let (_, staged) = swap_fixture(&scratch.0);
     let staging = staged.staging_dir.clone();
-    std::fs::create_dir_all(scratch.0.join("TableX.app.old-9.9.9")).unwrap();
-    std::fs::write(scratch.0.join("TableX.app.old-9.9.9").join(BACKUP_MARKER), std::process::id().to_string()).unwrap();
+    std::fs::create_dir_all(scratch.0.join("tablex.app.old-9.9.9")).unwrap();
+    std::fs::write(scratch.0.join("tablex.app.old-9.9.9").join(BACKUP_MARKER), std::process::id().to_string()).unwrap();
     let error = install_staged(&bundle, staged, "9.9.9", &AtomicBool::new(false), &|_| panic!("the swap failed")).unwrap_err();
     assert!(matches!(error, InstallError::Swap(_)), "{error}");
     assert!(!staging.exists());
@@ -984,7 +1053,7 @@ fn the_last_step_swaps_unless_cancelled_and_never_leaves_the_staging_directory_b
 #[test]
 fn touching_a_bundle_moves_its_modification_time_to_now() {
     let scratch = Scratch::new();
-    let app = scratch.0.join("TableX.app");
+    let app = scratch.0.join("tablex.app");
     std::fs::create_dir_all(&app).unwrap();
     let long_ago = SystemTime::now() - Duration::from_secs(30 * 86_400);
     std::fs::File::open(&app).unwrap().set_modified(long_ago).unwrap();
@@ -1121,14 +1190,16 @@ fn a_verified_setup_is_returned_and_a_tampered_one_never_is() {
     let (artifact, fake) = setup_fixture(&body);
     let run = |served: Vec<u8>, cancelled: bool| {
         fake.serve(SETUP_X64, served);
-        download_installer(&fake, &artifact, &v("0.2.0"), &downloads, &Arc::new(AtomicBool::new(cancelled)), &Progress::default())
+        download_update(&fake, &artifact, &v("0.2.0"), &downloads, &Arc::new(AtomicBool::new(cancelled)), &Progress::default())
     };
 
     let setup = run(body.clone(), false).unwrap();
     assert_eq!(std::fs::read(&setup).unwrap(), body);
-    assert_eq!(setup.parent(), Some(downloads.as_path()));
-    assert!(setup.file_name().unwrap().to_string_lossy().ends_with("-setup.exe"));
-    std::fs::remove_file(&setup).unwrap();
+    assert_eq!(setup, downloads.join("tablex-0.2.0-setup.exe"));
+    // A newer download replaces it.
+    let newer = download_update(&fake, &artifact, &v("0.2.1"), &downloads, &Arc::new(AtomicBool::new(false)), &Progress::default()).unwrap();
+    assert!(!setup.exists() && newer.is_file());
+    std::fs::remove_file(&newer).unwrap();
 
     // Same size, other bytes: refused on the SHA-256, and the file is gone.
     let mut tampered = body.clone();
@@ -1137,7 +1208,7 @@ fn a_verified_setup_is_returned_and_a_tampered_one_never_is() {
     assert!(matches!(error, InstallError::Checksum(_)), "{error}");
     // Another size, nothing served, cancelled: no file either.
     assert!(matches!(run(b"short".to_vec(), false).unwrap_err(), InstallError::Download(_)));
-    assert!(matches!(download_installer(&Fake::default(), &artifact, &v("0.2.0"), &downloads, &Arc::new(AtomicBool::new(false)), &Progress::default()), Err(InstallError::Download(_))));
+    assert!(matches!(download_update(&Fake::default(), &artifact, &v("0.2.0"), &downloads, &Arc::new(AtomicBool::new(false)), &Progress::default()), Err(InstallError::Download(_))));
     assert!(matches!(run(body, true).unwrap_err(), InstallError::Cancelled));
     assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 0, "no refused or partial setup stays");
 }

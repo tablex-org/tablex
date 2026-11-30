@@ -6,6 +6,9 @@ updates:
   installing_version:
     en: "Installing tablex %{version}"
     vi: "Đang cài tablex %{version}"
+  downloading_version:
+    en: "Downloading tablex %{version}"
+    vi: "Đang tải tablex %{version}"
   installing:
     en: Installing tablex
     vi: Đang cài tablex
@@ -55,17 +58,20 @@ updates:
     en: Installing
     vi: Đang cài
   restart:
-    en: Restart
-    vi: Khởi động lại
+    en: Restart & Update
+    vi: Khởi động lại và cập nhật
   skipped:
     en: You chose to skip this version. Check Now offers it again.
     vi: Bạn đã chọn bỏ qua phiên bản này. Kiểm tra ngay sẽ đề xuất lại.
   retry:
     en: Retry
     vi: Thử lại
-  install_restart:
-    en: Install & Restart
-    vi: Cài đặt và khởi động lại
+  download_background:
+    en: Download in Background
+    vi: Tải về trong nền
+  downloaded_restart:
+    en: "New version v%{version} is downloaded. Restart to update."
+    vi: "Đã tải phiên bản mới v%{version}. Khởi động lại để cập nhật."
   download:
     en: Download
     vi: Tải về
@@ -87,6 +93,9 @@ updates:
   is_installed:
     en: "tablex %{version} is installed"
     vi: "Đã cài tablex %{version}"
+  ready_to_install:
+    en: "tablex %{version} is ready to install. Restart to finish."
+    vi: "tablex %{version} đã sẵn sàng để cài. Khởi động lại để hoàn tất."
   restart_to_finish:
     en: Restart to finish updating.
     vi: Khởi động lại để hoàn tất cập nhật.

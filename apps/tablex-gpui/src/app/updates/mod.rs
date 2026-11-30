@@ -32,16 +32,24 @@ pub(in crate::app) type Quitter = Box<dyn Fn(&mut gpui::App)>;
 #[derive(Clone)]
 pub(in crate::app) struct Offer {
     release: Release,
-    /// A verified artifact and the bundle to replace: Install & Restart. Without: Download.
+    /// A verified artifact and the bundle to replace: Download in Background. Without: Download.
     install: Option<(Artifact, Bundle)>,
     /// A line under the title (why Install is not offered, why an install failed).
     note: Option<String>,
 }
 
-/// An install in flight.
-struct InstallRun {
-    progress: Arc<install::Progress>,
-    cancel: Arc<std::sync::atomic::AtomicBool>,
+/// A download that is verified and waits for Restart & Update: nothing of it is installed yet.
+#[derive(Clone)]
+pub(in crate::app) struct Ready {
+    offer: Offer,
+    /// The checked file in the updates folder.
+    file: std::path::PathBuf,
+}
+
+/// A download, or the install of a downloaded update, in flight.
+pub(in crate::app) struct InstallRun {
+    pub(in crate::app) progress: Arc<install::Progress>,
+    pub(in crate::app) cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub(super) struct UpdateUi {
@@ -53,6 +61,8 @@ pub(super) struct UpdateUi {
     /// The app database (`<app data dir>/tablex.db`, which keeps the update-check state); none in a
     /// scenario (nothing is written there).
     pub(in crate::app) state_path: Option<std::path::PathBuf>,
+    /// Where downloaded updates wait (see [`install::default_downloads_dir`]); none in a scenario.
+    pub(in crate::app) downloads: Option<std::path::PathBuf>,
     /// The check in flight; a newer request replaces it.
     pub(in crate::app) task: Option<gpui::Task<()>>,
     /// Opens a web page; tests observe it instead of starting a browser.
@@ -74,7 +84,10 @@ pub(super) struct UpdateUi {
     /// The version that is installed and waits for a restart. This process runs from the previous
     /// bundle, which is moved aside: no further check or install until it has been restarted.
     pending_restart: Option<check::Version>,
-    install: Option<InstallRun>,
+    /// The update that is downloaded and verified, and waits for Restart & Update. Quitting without it
+    /// installs nothing and relaunches nothing: the file stays for the next launch to find.
+    pub(in crate::app) ready: Option<Ready>,
+    pub(in crate::app) install: Option<InstallRun>,
     /// The Update Center: what the dialog shows, besides the above.
     pub(in crate::app) center: center::UpdateCenter,
     pub(in crate::app) install_task: Option<gpui::Task<()>>,
@@ -86,9 +99,9 @@ pub(super) struct UpdateUi {
 }
 
 impl UpdateUi {
-    /// `<app data dir>/updates`: where a zip is downloaded to. None in a scenario.
+    /// Where a download waits. None in a scenario.
     fn downloads_dir(&self) -> Option<std::path::PathBuf> {
-        Some(self.state_path.as_ref()?.parent()?.join("updates"))
+        self.downloads.clone()
     }
 
     /// `isolated`: a scenario or a test, which must reach neither the network nor the user's files.
@@ -102,6 +115,7 @@ impl UpdateUi {
             current: env!("CARGO_PKG_VERSION").to_owned(),
             debug_build: cfg!(debug_assertions),
             state_path: (!isolated).then(engine_storage::app_db::default_path),
+            downloads: (!isolated).then(install::default_downloads_dir),
             task: None,
             opener: Box::new(|url, cx| cx.open_url(url)),
             source: if isolated { Arc::new(install::OfflineSource) } else { Arc::new(install::HttpSource) },
@@ -131,6 +145,7 @@ impl UpdateUi {
             quit: Box::new(|cx| cx.dispatch_action(&super::menus::Quit)),
             refresh: Arc::new(install::refresh_launch_services),
             pending_restart: None,
+            ready: None,
             install: None,
             center: center::UpdateCenter::new(),
             install_task: None,
@@ -146,11 +161,14 @@ impl AppRoot {
     /// unless a newer version exists.
     pub(super) fn start_launch_update_check(&mut self, cx: &mut Context<Self>) {
         self.clean_up_after_update(cx);
-        if check::auto_check_wanted(
-            self.settings.updates.check_automatically,
-            self.update_ui.debug_build,
-            &self.update_ui.current,
-        ) {
+        let ui = &self.update_ui;
+        // A download that waits for its restart is offered again at once (the manifest is fetched to verify
+        // it), whatever the throttle and the preference say.
+        let waiting = check::auto_check_wanted(true, ui.debug_build, &ui.current)
+            && ui.downloads.as_deref().zip(check::Version::parse(&ui.current)).is_some_and(|(dir, current)| install::has_newer_download(dir, &current));
+        if waiting {
+            self.start_update_check(Mode::Resume, cx);
+        } else if check::auto_check_wanted(self.settings.updates.check_automatically, ui.debug_build, &ui.current) {
             self.start_update_check(Mode::Auto, cx);
         }
     }
@@ -174,10 +192,16 @@ impl AppRoot {
             return;
         };
         let downloads = self.update_ui.downloads_dir();
+        let roaming = downloads.as_ref().and_then(|_| install::roaming_downloads_dir());
+        let current = self.update_ui.current.clone();
         let executor = cx.background_executor().clone();
         cx.background_executor()
             .spawn(async move {
-                install::clean_up(&bundle, downloads.as_deref(), Duration::from_secs(60 * 60), SystemTime::now());
+                let current = check::Version::parse(&current);
+                let age = Duration::from_secs(60 * 60);
+                install::clean_up(&bundle, downloads.as_deref(), current.as_ref(), age, SystemTime::now());
+                // Windows: what earlier releases left in the roaming folder.
+                install::clean_up(&bundle, roaming.as_deref(), current.as_ref(), age, SystemTime::now());
                 executor.timer(install::STARTED_OK_AFTER).await;
                 install::remove_backups(&bundle, &install::running_executables);
             })
@@ -200,6 +224,7 @@ impl AppRoot {
         let (debug_build, target) = (self.update_ui.debug_build, self.update_ui.target);
         let state_path = self.update_ui.state_path.clone();
         let current = self.update_ui.current.clone();
+        let downloads = self.update_ui.downloads_dir();
         let work = cx.background_executor().spawn(smol::unblock(move || {
             let outcome = check::run(&*fetcher, state_path.as_deref(), &current, mode, SystemTime::now());
             // A newer release: what can be offered for it (this fetches the signed manifest).
@@ -215,18 +240,40 @@ impl AppRoot {
                 )),
                 _ => None,
             };
-            (outcome, plan)
+            // Another release than the one downloaded earlier: that download is of no use any more.
+            if let (Outcome::Available(release), Some(downloads)) = (&outcome, &downloads) {
+                install::remove_downloads_except(downloads, Some(&release.version));
+            }
+            // A download of an earlier run that is still the signed file: ready, nothing to download again.
+            let ready = match (&outcome, &plan, &downloads) {
+                (Outcome::Available(release), Some(Plan::Install { artifact, .. }), Some(downloads)) => {
+                    install::downloaded_update(downloads, artifact, &release.version)
+                }
+                _ => None,
+            };
+            (outcome, plan, ready)
         }));
         self.update_ui.task = Some(cx.spawn(async move |this, cx| {
-            let (outcome, plan) = work.await;
+            let (outcome, plan, ready) = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.update_ui.task = None;
-                this.finish_update_check(mode, outcome, plan, cx);
+                this.finish_update_check(mode, outcome, plan, ready, cx);
             });
         }));
     }
 
-    fn finish_update_check(&mut self, mode: Mode, outcome: Outcome, plan: Option<Plan>, cx: &mut Context<Self>) {
+    fn finish_update_check(
+        &mut self,
+        mode: Mode,
+        outcome: Outcome,
+        plan: Option<Plan>,
+        ready: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        // Installed already: nothing else is offered, whatever the check found.
+        if self.update_ui.pending_restart.is_some() {
+            return;
+        }
         match (outcome, mode) {
             // An install in flight keeps its own notice.
             (Outcome::Available(_), _) if self.update_ui.install.is_some() => {}
@@ -248,9 +295,17 @@ impl AppRoot {
                     }
                     None => Offer { release, install: None, note: None },
                 };
+                // A newer release than the one downloaded replaces it (the check removed the old file). A download
+                // that finished while this check ran stays ready.
+                let finished = self.update_ui.ready.as_ref().is_some_and(|ready| {
+                    ready.offer.release.version == offer.release.version && ready.file.is_file()
+                });
+                if !finished {
+                    self.update_ui.ready = ready.map(|file| Ready { offer: offer.clone(), file });
+                }
                 self.show_update_notice(offer, cx)
             }
-            (Outcome::Failed(error), Mode::Auto) => {
+            (Outcome::Failed(error), Mode::Auto | Mode::Resume) => {
                 self.update_ui.center.status = center::Status::Failed(error.clone());
                 // Silent for the user; the Error Log keeps an Info entry.
                 let report = crate::error_log::Report::new(
@@ -274,6 +329,10 @@ impl AppRoot {
             }
             (Outcome::NotDue, _) => {}
         }
+        // A download that is ready stays what the Update Center shows, whatever this check found.
+        if let Some(ready) = &self.update_ui.ready {
+            self.update_ui.center.status = center::Status::Available(ready.offer.clone());
+        }
         cx.notify();
     }
 
@@ -289,13 +348,16 @@ impl AppRoot {
         });
     }
 
-    /// The notice: "tablex <v> is available" with Install & Restart (a verified update this app can
+    /// The notice: "tablex <v> is available" with Download in Background (a verified update this app can
     /// install) or Download, then Later and Skip This Version. It stays until one of them (or its
-    /// close button) is used.
+    /// close button) is used. An update that is downloaded already gets the restart notice instead.
     fn show_update_notice(&mut self, offer: Offer, cx: &mut Context<Self>) {
         self.update_ui.center.status = center::Status::Available(offer.clone());
         if self.update_ui.center.open {
             return;
+        }
+        if self.update_ui.ready.is_some() {
+            return self.show_restart_notice(&offer.release.version, cx);
         }
         let title = t!("updates.is_available", version = offer.release.version).into_owned();
         #[cfg(test)]
@@ -320,7 +382,7 @@ impl AppRoot {
                             })
                     };
                     let primary = if offer.install.is_some() {
-                        button("update-install", t!("updates.install_restart"), |this, offer, cx| this.start_install(offer, cx))
+                        button("update-install", t!("updates.download_background"), |this, offer, cx| this.start_download(offer, cx))
                     } else {
                         button("update-download", t!("updates.download"), |this, offer, cx| (this.update_ui.opener)(&offer.release.url, cx))
                     };
@@ -344,36 +406,74 @@ impl AppRoot {
         });
     }
 
-    /// Install & Restart: downloads and checks the update off the UI thread (the notice shows where it
-    /// is and offers Cancel), then swaps the bundle and restarts.
-    fn start_install(&mut self, offer: &Offer, cx: &mut Context<Self>) {
-        let (Some((artifact, bundle)), Some(downloads)) = (offer.install.clone(), self.update_ui.downloads_dir()) else {
+    /// Download in Background: downloads and checks the update off the UI thread (the notice shows where it
+    /// is and offers Cancel). Nothing is installed: Restart & Update does that.
+    fn start_download(&mut self, offer: &Offer, cx: &mut Context<Self>) {
+        let (Some((artifact, _)), Some(downloads)) = (offer.install.clone(), self.update_ui.downloads_dir()) else {
             return self.install_failed(offer, "there is nowhere to download to".into(), cx);
         };
+        let source = Arc::clone(&self.update_ui.source);
+        let version = offer.release.version.clone();
+        self.run_install(offer, false, cx, move |cancel, progress| {
+            install::download_update(&*source, &artifact, &version, &downloads, &cancel, &progress)
+        });
+    }
+
+    /// Restart & Update: installs the downloaded update and quits (the way Quit does, which may ask about
+    /// open work), and the new version starts. Once installed, only the quit is left.
+    pub(in crate::app) fn restart_and_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_ui.pending_restart.is_some() {
+            return (self.update_ui.quit)(cx);
+        }
+        let Some(ready) = self.update_ui.ready.clone().filter(|_| self.update_ui.install.is_none()) else {
+            return;
+        };
+        let Some((artifact, bundle)) = ready.offer.install.clone() else {
+            return;
+        };
+        let refresh = Arc::clone(&self.update_ui.refresh);
+        let (version, target, current) = (ready.offer.release.version.clone(), self.update_ui.target, self.update_ui.current.clone());
+        let file = ready.file.clone();
+        self.run_install(&ready.offer, true, cx, move |cancel, progress| {
+            // Windows: the installer runs after the exit (and is checked again then); nothing is installed here.
+            if cfg!(windows) {
+                install::recheck_download(&file, &artifact, &progress)?;
+                return Ok(file);
+            }
+            let staged = install::stage_downloaded(&file, &artifact, &bundle, &version, target, &progress)?;
+            install::install_staged(&bundle, staged, &current, &cancel, &*refresh)?;
+            let _ = std::fs::remove_file(&file);
+            Ok(bundle.path)
+        });
+    }
+
+    /// Runs `work` off the UI thread with its progress shown (in the Update Center, or a notice with
+    /// Cancel), then finishes the download (`applying` false) or the install.
+    fn run_install(
+        &mut self,
+        offer: &Offer,
+        applying: bool,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(Arc<std::sync::atomic::AtomicBool>, Arc<install::Progress>) -> Result<std::path::PathBuf, install::InstallError>
+            + Send
+            + 'static,
+    ) {
         if self.update_ui.install.is_some() || self.update_ui.pending_restart.is_some() {
             return;
         }
         let run = InstallRun { progress: Arc::default(), cancel: Arc::default() };
         let (progress, cancel) = (Arc::clone(&run.progress), Arc::clone(&run.cancel));
+        if applying {
+            // Nothing is downloaded: no 0% and no Cancel flash.
+            progress.enter(install::Stage::Installing);
+        }
         self.update_ui.install = Some(run);
         // The Update Center shows the progress itself.
         if !self.update_ui.center.open {
             self.show_install_progress(&offer.release.version, Arc::clone(&progress), Arc::clone(&cancel), cx);
         }
-
-        let source = Arc::clone(&self.update_ui.source);
-        let refresh = Arc::clone(&self.update_ui.refresh);
-        let (version, target, current) = (offer.release.version.clone(), self.update_ui.target, self.update_ui.current.clone());
-        // Everything, the swap of the bundles included, runs off the UI thread. What it returns is what
-        // the restart starts: the new bundle (macOS) or the verified installer (Windows, which installs
-        // once this process has exited).
-        let work = cx.background_executor().spawn(smol::unblock(move || {
-            if cfg!(windows) {
-                return install::download_installer(&*source, &artifact, &version, &downloads, &cancel, &progress);
-            }
-            let staged = install::download_and_stage(&*source, &artifact, &bundle, &version, target, &downloads, &cancel, &progress)?;
-            install::install_staged(&bundle, staged, &current, &cancel, &*refresh).map(|()| bundle.path)
-        }));
+        // Everything, the swap of the bundles included, runs off the UI thread.
+        let work = cx.background_executor().spawn(smol::unblock(move || work(cancel, progress)));
         let offer = offer.clone();
         self.update_ui.install_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -381,7 +481,12 @@ impl AppRoot {
                 this.update_ui.install_task = None;
                 this.update_ui.install = None;
                 this.update_ui.ticker = None;
-                this.finish_install(&offer, result, cx);
+                if applying {
+                    this.finish_apply(&offer, result, cx);
+                } else {
+                    this.finish_download(&offer, result, cx);
+                }
+                cx.notify();
             });
         }));
         // The progress notice is repainted a few times a second while the install lasts.
@@ -407,7 +512,11 @@ impl AppRoot {
         cancel: Arc<std::sync::atomic::AtomicBool>,
         cx: &mut Context<Self>,
     ) {
-        let title = t!("updates.installing_version", version = version).into_owned();
+        let title = if progress.stage() == install::Stage::Installing {
+            t!("updates.installing_version", version = version).into_owned()
+        } else {
+            t!("updates.downloading_version", version = version).into_owned()
+        };
         #[cfg(test)]
         self.update_ui.shown.push(title.clone());
         self.with_ui_window(cx, move |window, cx| {
@@ -458,17 +567,13 @@ impl AppRoot {
         });
     }
 
-    /// The install is over: restart into the new bundle, or fall back to Download with the reason.
-    fn finish_install(&mut self, offer: &Offer, result: Result<std::path::PathBuf, install::InstallError>, cx: &mut Context<Self>) {
+    /// The download is over: the update is ready (the notice says so and offers Restart & Update), or
+    /// the notice falls back to Download with the reason.
+    fn finish_download(&mut self, offer: &Offer, result: Result<std::path::PathBuf, install::InstallError>, cx: &mut Context<Self>) {
         match result {
-            Ok(start) => {
-                // This process now runs from the moved-aside bundle (on Windows the installer is yet to
-                // run): nothing else is checked or installed, the relaunch is armed once, and quitting
-                // (asked for now, or later if the user cancels the prompt) starts the new version.
-                self.update_ui.pending_restart = Some(offer.release.version.clone());
-                (self.update_ui.restart)(cx, &start, offer);
-                self.show_restart_notice(&offer.release.version, cx);
-                (self.update_ui.quit)(cx);
+            Ok(file) => {
+                self.update_ui.ready = Some(Ready { offer: offer.clone(), file });
+                self.show_update_notice(offer.clone(), cx);
             }
             Err(install::InstallError::Cancelled) => {
                 self.with_ui_window(cx, |window, cx| window.remove_notification::<UpdateNotice>(cx));
@@ -477,13 +582,54 @@ impl AppRoot {
         }
     }
 
-    /// "Restart to finish updating": the new version is in place. Restart quits (asking first about
-    /// open work, as Quit does) and the new version starts.
+    /// The install is over (macOS: the new bundle is in place; Windows: `start` is the installer): quit,
+    /// and the new version starts, or fall back to Download with the reason.
+    fn finish_apply(&mut self, offer: &Offer, result: Result<std::path::PathBuf, install::InstallError>, cx: &mut Context<Self>) {
+        match result {
+            Ok(start) => {
+                // This process now runs from the moved-aside bundle (on Windows the installer is yet to
+                // run): nothing else is checked or installed, the relaunch is armed once, and quitting
+                // (asked for now, or later if the user cancels the prompt) starts the new version.
+                self.update_ui.pending_restart = Some(offer.release.version.clone());
+                self.update_ui.ready = None;
+                (self.update_ui.restart)(cx, &start, offer);
+                self.show_restart_notice(&offer.release.version, cx);
+                (self.update_ui.quit)(cx);
+            }
+            // The download stays: Restart & Update can be tried again.
+            Err(install::InstallError::Cancelled) => {
+                self.with_ui_window(cx, |window, cx| window.remove_notification::<UpdateNotice>(cx));
+            }
+            Err(error) => {
+                // A download that does not unpack or verify is not kept.
+                if let (Some(ready), true) = (
+                    self.update_ui.ready.take(),
+                    matches!(error, install::InstallError::Checksum(_) | install::InstallError::Unpack(_) | install::InstallError::Bundle(_)),
+                ) {
+                    let _ = std::fs::remove_file(&ready.file);
+                }
+                self.update_ui.ready = None;
+                self.install_failed(offer, error.to_string(), cx);
+            }
+        }
+    }
+
+    /// "Restart to update": a download that is ready (Restart & Update installs it and restarts), or an
+    /// update that is installed (Restart & Update quits, asking first about open work, as Quit does, and
+    /// the new version starts). Later leaves it for the Update Center.
     fn show_restart_notice(&mut self, version: &check::Version, cx: &mut Context<Self>) {
         if self.update_ui.center.open {
             return;
         }
-        let title = t!("updates.is_installed", version = version).into_owned();
+        let installed = self.update_ui.pending_restart.is_some();
+        let title = if installed && cfg!(windows) {
+            // Nothing is installed yet: the installer runs once this app has quit.
+            t!("updates.ready_to_install", version = version).into_owned()
+        } else if installed {
+            t!("updates.is_installed", version = version).into_owned()
+        } else {
+            t!("updates.downloaded_restart", version = version).into_owned()
+        };
         #[cfg(test)]
         self.update_ui.shown.push(title.clone());
         let root = cx.entity().downgrade();
@@ -496,7 +642,9 @@ impl AppRoot {
                 .content(move |_, _, cx| {
                     let root = root.clone();
                     gpui_component::v_flex()
-                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(t!("updates.restart_to_finish")))
+                        .when(installed && !cfg!(windows), |this| {
+                            this.child(div().text_sm().text_color(cx.theme().muted_foreground).child(t!("updates.restart_to_finish")))
+                        })
                         .child(
                             gpui_component::h_flex()
                                 .gap_2()
@@ -509,7 +657,7 @@ impl AppRoot {
                                         .primary()
                                         .on_click(move |_, window, cx| {
                                             window.remove_notification::<UpdateNotice>(cx);
-                                            let _ = root.update(cx, |this, cx| (this.update_ui.quit)(cx));
+                                            let _ = root.update(cx, |this, cx| this.restart_and_update(cx));
                                         }),
                                 )
                                 .child(
@@ -536,12 +684,17 @@ impl AppRoot {
 
     /// Skip This Version: remembered across restarts, off the UI thread.
     fn skip_update(&mut self, release: &Release, cx: &mut Context<Self>) {
+        // A skipped version's download is of no use: it goes.
+        let downloaded = self.update_ui.ready.take().map(|ready| ready.file);
         let Some(path) = self.update_ui.state_path.clone() else {
             return;
         };
         let version = release.version.clone();
         cx.background_executor()
             .spawn(async move {
+                if let Some(file) = downloaded {
+                    let _ = std::fs::remove_file(file);
+                }
                 // Not being able to write only means the notice comes back next time.
                 let _ = check::skip_version(&path, &version);
             })

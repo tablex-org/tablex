@@ -4,7 +4,7 @@
 
 const GRADIENT_PNG: &[u8] = include_bytes!("fixtures/gradient.png");
 const GRADIENT_JPEG: &[u8] = include_bytes!("fixtures/gradient.jpg");
-const HELLO_BYTES: &[u8] = b"Hello, TableX!\x00\x01\xfe\xff";
+const HELLO_BYTES: &[u8] = b"Hello, tablex!\x00\x01\xfe\xff";
 
 /// A query tab whose `data` column holds: 0 a PNG, 1 a JPEG, 2 `HELLO_BYTES`, 3 NULL, 4 a value one
 /// byte over the preview cap, 5 UTF-8 text with accents, 6 a megabyte of a counting pattern.
@@ -90,7 +90,7 @@ fn a_binary_cell_reads_as_a_short_hex_prefix_and_size_in_the_grid(cx: &mut TestA
     app.read_with(visual, |this, _| {
         let grid = this.active_grid();
         let text = |row| grid.cell_text(CellPosition { row, column: 1 }).unwrap().to_string();
-        assert_eq!(text(2), "0x48656c6c6f2c205461626c6558210001feff", "a short value is whole");
+        assert_eq!(text(2), "0x48656c6c6f2c207461626c6578210001feff", "a short value is whole");
         let png = text(0);
         assert!(png.starts_with("0x89504e470d0a1a0a"), "{png}");
         assert!(png.ends_with(&format!("… ({})", crate::binary_value::format_size(GRADIENT_PNG.len()))), "{png}");
@@ -128,7 +128,7 @@ fn the_hex_view_shows_offset_hex_and_ascii_rows_of_the_selected_value(cx: &mut T
     click_selector(visual, "cell-detail-copy-value");
     assert_eq!(
         visual.read_from_clipboard().and_then(|item| item.text()).as_deref(),
-        Some("0x48656c6c6f2c205461626c6558210001feff")
+        Some("0x48656c6c6f2c207461626c6578210001feff")
     );
 }
 

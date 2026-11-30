@@ -4,8 +4,9 @@
 //!
 //! Windows: the release ships a per-user Inno Setup installer (scripts/windows/tablex.iss) that upgrades in
 //! place. The signed manifest names it like the macOS zip (a target of `*-pc-windows-msvc`), so it is
-//! downloaded and checked by the same code; "Restart" then quits, and a hidden PowerShell waits for the
-//! exit, runs the verified installer silently (which relaunches tablex) and removes it.
+//! downloaded and checked by the same code. "Download in Background" only downloads and checks it; nothing
+//! is installed until "Restart & Update", which quits, and a hidden PowerShell waits for the exit, runs the
+//! verified installer silently (which relaunches tablex) and removes it.
 //!
 //! Trust: `app-update.json` is signed (a detached base64 ed25519 signature over the exact bytes) in
 //! up to two files: `app-update.json.app-key.sig` by the app-update key, and `app-update.json.sig` by
@@ -52,7 +53,9 @@ const LSREGISTER: &str =
 /// The suffix of the previous bundle, kept beside the new one until the new version has launched.
 const BACKUP_INFIX: &str = ".old-";
 /// Prefix of the directory next to the bundle the new bundle is unpacked into.
-const STAGING_PREFIX: &str = ".TableX-update-";
+const STAGING_PREFIX: &str = ".tablex-update-";
+/// What earlier releases called it; a launch removes what they left.
+const LEGACY_STAGING_PREFIX: &str = ".TableX-update-";
 
 /// The target triple of this build, as the manifest names it; empty where the app cannot update itself.
 pub(in crate::app) fn current_target() -> &'static str {
@@ -420,7 +423,7 @@ fn directory_writable(_: &Path) -> bool {
 /// What an available release lets the notice offer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Plan {
-    /// A verified artifact and a bundle that can be replaced: Install & Restart.
+    /// A verified artifact and a bundle that can be replaced: Download in Background.
     Install { artifact: Artifact, bundle: Bundle },
     /// Download (the release page). `note` is shown to the user; `problem` only goes to the log.
     Download { note: Option<String>, problem: Option<String> },
@@ -493,7 +496,17 @@ pub(in crate::app) enum Stage {
 }
 
 impl Progress {
-    fn enter(&self, stage: Stage) {
+    /// A download that is `fraction` done, for the capture scenarios.
+    #[cfg(any(test, feature = "ui-scenarios"))]
+    pub(in crate::app) fn seeded(stage: Stage, fraction: f32) -> Self {
+        let progress = Self::default();
+        progress.enter(stage);
+        progress.total.store(1000, Ordering::Relaxed);
+        progress.done.store((fraction * 1000.0) as u64, Ordering::Relaxed);
+        progress
+    }
+
+    pub(in crate::app) fn enter(&self, stage: Stage) {
         self.stage.store(stage as u8, Ordering::Release);
     }
 
@@ -531,27 +544,126 @@ pub(in crate::app) struct Staged {
     pub(in crate::app) staging_dir: PathBuf,
 }
 
-/// Downloads `artifact` into `downloads`, checks it against the manifest, unpacks it next to
-/// `bundle` and verifies the new bundle. The zip is gone when this returns.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::app) fn download_and_stage(
+/// `<data dir>/updates`: where downloads wait. Windows: under the local app data (a download is a cache,
+/// not roaming data), see [`roaming_downloads_dir`] for where earlier releases put them.
+pub(in crate::app) fn default_downloads_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(local) = engine_storage::paths::data_dir_override().or_else(dirs::data_local_dir) {
+        return local.join("tablex").join("updates");
+    }
+    engine_storage::app_db::default_path().parent().unwrap_or(Path::new(".")).join("updates")
+}
+
+/// Windows: the roaming `updates` folder earlier releases downloaded to, cleaned on a launch; none when it
+/// is the folder in use.
+pub(in crate::app) fn roaming_downloads_dir() -> Option<PathBuf> {
+    let roaming = engine_storage::app_db::default_path().parent()?.join("updates");
+    (cfg!(windows) && roaming != default_downloads_dir()).then_some(roaming)
+}
+
+/// Suffix of a download that is not finished (or not yet checked): removed by the next launch's clean-up.
+const PART_SUFFIX: &str = ".part";
+
+/// Where the checked download of `version` stays until it is installed (or replaced by a newer one):
+/// the zip of a bundle (macOS), or the setup program (Windows; the manifest's address ends in `.exe`).
+pub(in crate::app) fn update_file(downloads: &Path, artifact: &Artifact, version: &Version) -> PathBuf {
+    downloads.join(if artifact.url.ends_with(".exe") {
+        format!("tablex-{version}-setup.exe")
+    } else {
+        format!("tablex-{version}.zip")
+    })
+}
+
+/// The version a finished download in the updates folder is for, from its name.
+/// Only the exact names [`update_file`] makes, for a release version: anything else (a `.part` file, the
+/// `<version>-<uuid>` names of earlier releases, which read as prerelease versions) is not one.
+fn downloaded_version(name: &str) -> Option<Version> {
+    let stem = name
+        .strip_prefix("tablex-")
+        .and_then(|rest| rest.strip_suffix(".zip"))
+        .or_else(|| name.strip_prefix("tablex-").and_then(|rest| rest.strip_suffix("-setup.exe")))?;
+    let version = Version::parse(stem).filter(|version| !version.is_prerelease())?;
+    let exact = name == format!("tablex-{version}.zip") || name == format!("tablex-{version}-setup.exe");
+    exact.then_some(version)
+}
+
+/// Whether the updates folder holds a finished download of a version newer than `current`.
+pub(in crate::app) fn has_newer_download(downloads: &Path, current: &Version) -> bool {
+    std::fs::read_dir(downloads)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| downloaded_version(&entry.file_name().to_string_lossy()).is_some_and(|version| version > *current))
+}
+
+/// Removes the finished downloads of every version but `keep` (a newer release has come out, or the
+/// version was skipped). Unfinished ones are left: another download may be writing them.
+pub(in crate::app) fn remove_downloads_except(downloads: &Path, keep: Option<&Version>) {
+    for entry in std::fs::read_dir(downloads).into_iter().flatten().flatten() {
+        let finished = downloaded_version(&entry.file_name().to_string_lossy());
+        if finished.is_some_and(|version| keep != Some(&version)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Downloads `artifact` into `downloads`, checks it against the signed manifest and keeps it as
+/// [`update_file`], replacing any earlier download. Nothing is unpacked or installed. A file that fails
+/// the check (or a cancel) leaves nothing behind.
+pub(in crate::app) fn download_update(
     source: &dyn UpdateSource,
+    artifact: &Artifact,
+    version: &Version,
+    downloads: &Path,
+    cancel: &Arc<AtomicBool>,
+    progress: &Progress,
+) -> Result<PathBuf, InstallError> {
+    std::fs::create_dir_all(downloads).map_err(|error| InstallError::Download(error.to_string()))?;
+    let part = downloads.join(format!("{version}-{}{PART_SUFFIX}", uuid::Uuid::new_v4()));
+    if let Err(error) = download_checked(source, artifact, &part, cancel, progress) {
+        let _ = std::fs::remove_file(&part);
+        return Err(error);
+    }
+    // Only the newest download is kept (another one in flight is a `.part` file and is left alone).
+    for entry in std::fs::read_dir(downloads).into_iter().flatten().flatten() {
+        if !entry.file_name().to_string_lossy().ends_with(PART_SUFFIX) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let file = update_file(downloads, artifact, version);
+    std::fs::rename(&part, &file).map_err(|error| {
+        let _ = std::fs::remove_file(&part);
+        InstallError::Download(error.to_string())
+    })?;
+    Ok(file)
+}
+
+/// The download of `version` that an earlier run left, when it is still, byte for byte, the file
+/// `artifact` describes; a file that is not is removed.
+pub(in crate::app) fn downloaded_update(downloads: &Path, artifact: &Artifact, version: &Version) -> Option<PathBuf> {
+    let file = update_file(downloads, artifact, version);
+    recheck_setup(&file, artifact).ok().map(|()| file)
+}
+
+/// Checks the download again against the manifest (it waited on disk): a file that differs is removed.
+pub(in crate::app) fn recheck_download(file: &Path, artifact: &Artifact, progress: &Progress) -> Result<(), InstallError> {
+    progress.enter(Stage::Installing);
+    recheck_setup(file, artifact).map_err(|error| InstallError::Checksum(error.to_string()))
+}
+
+/// macOS: checks the download again against the manifest (it waited on disk), unpacks it next to
+/// `bundle` and verifies the new bundle. The download is left in place; the caller removes it once the
+/// bundle is swapped in.
+pub(in crate::app) fn stage_downloaded(
+    file: &Path,
     artifact: &Artifact,
     bundle: &Bundle,
     version: &Version,
     target: &str,
-    downloads: &Path,
-    cancel: &Arc<AtomicBool>,
     progress: &Progress,
 ) -> Result<Staged, InstallError> {
-    std::fs::create_dir_all(downloads).map_err(|error| InstallError::Download(error.to_string()))?;
-    let zip = downloads.join(format!("TableX-{version}-{}.zip", uuid::Uuid::new_v4()));
-    let result = download_checked(source, artifact, &zip, cancel, progress).and_then(|()| {
-        progress.enter(Stage::Installing);
-        stage(&zip, bundle, version, target)
-    });
-    let _ = std::fs::remove_file(&zip);
-    result
+    recheck_download(file, artifact, progress)?;
+    stage(file, bundle, version, target)
 }
 
 /// Downloads `artifact` to the new file `file` and checks size and SHA-256 against the signed manifest.
@@ -577,27 +689,6 @@ fn download_checked(
         return Err(InstallError::Cancelled);
     }
     Ok(())
-}
-
-/// Windows: downloads the setup program into `downloads` and returns its path only when it is the file the
-/// signed manifest describes; a file that is not is removed and never returned, so it is never run.
-pub(in crate::app) fn download_installer(
-    source: &dyn UpdateSource,
-    artifact: &Artifact,
-    version: &Version,
-    downloads: &Path,
-    cancel: &Arc<AtomicBool>,
-    progress: &Progress,
-) -> Result<PathBuf, InstallError> {
-    std::fs::create_dir_all(downloads).map_err(|error| InstallError::Download(error.to_string()))?;
-    let setup = downloads.join(format!("tablex-{version}-{}-setup.exe", uuid::Uuid::new_v4()));
-    match download_checked(source, artifact, &setup, cancel, progress) {
-        Ok(()) => Ok(setup),
-        Err(error) => {
-            let _ = std::fs::remove_file(&setup);
-            Err(error)
-        }
-    }
 }
 
 fn check_download(downloaded: &DownloadedArtifact, artifact: &Artifact) -> Result<(), InstallError> {
@@ -993,10 +1084,18 @@ fn register_with(bundle: &Path, lsregister: &str, timeout: Duration) -> io::Resu
     }
 }
 
-/// Removes what an update leaves behind, on a launch: staging directories beside the running bundle and
-/// downloads older than `min_age` (an install in another instance is younger). Best effort. The
-/// previous bundle is not touched here, see [`remove_backups`].
-pub(in crate::app) fn clean_up(bundle: &Bundle, downloads: Option<&Path>, min_age: Duration, now: SystemTime) {
+/// Removes what an update leaves behind, on a launch: staging directories beside the running bundle,
+/// unfinished downloads and other files in the updates folder older than `min_age` (an install in another
+/// instance is younger), and a finished download of a version that is not newer than `current` (this one is
+/// installed already). A finished download of a newer version stays: the next check offers it as ready.
+/// Best effort. The previous bundle is not touched here, see [`remove_backups`].
+pub(in crate::app) fn clean_up(
+    bundle: &Bundle,
+    downloads: Option<&Path>,
+    current: Option<&Version>,
+    min_age: Duration,
+    now: SystemTime,
+) {
     let age_at_least = |path: &Path, age: Duration| {
         std::fs::metadata(path)
             .and_then(|metadata| metadata.modified())
@@ -1004,13 +1103,21 @@ pub(in crate::app) fn clean_up(bundle: &Bundle, downloads: Option<&Path>, min_ag
     };
     for entry in std::fs::read_dir(bundle.parent()).into_iter().flatten().flatten() {
         let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with(STAGING_PREFIX) && age_at_least(&path, min_age) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if (name.starts_with(STAGING_PREFIX) || name.starts_with(LEGACY_STAGING_PREFIX)) && age_at_least(&path, min_age) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }
     for entry in downloads.and_then(|dir| std::fs::read_dir(dir).ok()).into_iter().flatten().flatten() {
         let path = entry.path();
-        if age_at_least(&path, min_age) {
+        let finished = downloaded_version(&entry.file_name().to_string_lossy());
+        let remove = match (finished, current) {
+            (Some(version), Some(current)) => version <= *current,
+            (Some(_), None) => false,
+            (None, _) => age_at_least(&path, min_age),
+        };
+        if remove {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -1072,7 +1179,6 @@ pub(in crate::app) fn spawn_relaunch(path: &Path, pid: u32, artifact: &Artifact)
 /// Fails unless `file` is, byte for byte, the file `artifact` describes (size and SHA-256 of the signed
 /// manifest). The setup program waits on disk until the app quits, so it is checked again right before it
 /// is run; a file that fails is removed.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn recheck_setup(file: &Path, artifact: &Artifact) -> io::Result<()> {
     use sha2::{Digest, Sha256};
     let refuse = |why: &str| {

@@ -92,8 +92,10 @@ impl AppRoot {
     pub(in crate::app) fn update_status_line(&self) -> String {
         let ui = &self.update_ui;
         if ui.install.is_some() {
+            let installing = ui.install.as_ref().is_some_and(|run| run.progress.stage() == install::Stage::Installing);
             return match &ui.center.status {
-                Status::Available(offer) => t!("updates.installing_version", version = offer.release.version).into_owned(),
+                Status::Available(offer) if installing => t!("updates.installing_version", version = offer.release.version).into_owned(),
+                Status::Available(offer) => t!("updates.downloading_version", version = offer.release.version).into_owned(),
                 _ => t!("updates.installing").into_owned(),
             };
         }
@@ -101,6 +103,10 @@ impl AppRoot {
             return t!("updates.checking").into_owned();
         }
         if let Some(version) = &ui.pending_restart {
+            // Windows: the installer is still to run, once this app has quit.
+            if cfg!(windows) {
+                return t!("updates.ready_to_install", version = version).into_owned();
+            }
             return t!("updates.installed_restart", version = version).into_owned();
         }
         match &ui.center.status {
@@ -398,7 +404,7 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
     if ui.pending_restart.is_some() {
         return frame
             .child(heading(line).debug_selector(|| "update-status".into()))
-            .child(h_flex().child(action("update-restart", t!("updates.restart"), root, |this, cx| (this.update_ui.quit)(cx)).primary()))
+            .child(h_flex().child(action("update-restart", t!("updates.restart"), root, |this, cx| this.restart_and_update(cx)).primary()))
             .into_any_element();
     }
     match &ui.center.status {
@@ -416,11 +422,14 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
             .child(h_flex().child(action("update-retry", t!("updates.retry"), root, |this, cx| this.start_update_check(Mode::Manual, cx))))
             .into_any_element(),
         Status::Available(offer) => {
-            let primary = if offer.install.is_some() {
-                action("update-install", t!("updates.install_restart"), root, |this, cx| {
+            let ready = ui.ready.as_ref().is_some_and(|ready| ready.offer.release.version == offer.release.version);
+            let primary = if ready {
+                action("update-restart", t!("updates.restart"), root, |this, cx| this.restart_and_update(cx))
+            } else if offer.install.is_some() {
+                action("update-install", t!("updates.download_background"), root, |this, cx| {
                     if let Status::Available(offer) = &this.update_ui.center.status {
                         let offer = offer.clone();
-                        this.start_install(&offer, cx);
+                        this.start_download(&offer, cx);
                     }
                 })
             } else {
@@ -452,6 +461,12 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
                         .debug_selector(|| "update-notes".into())
                         .child(notes(format!("update-notes-{}", offer.release.version), &offer.release, root, &ui.center.extensions, cx)),
                 )
+                .when(ready, |this| {
+                    this.child(
+                        muted(t!("updates.downloaded_restart", version = offer.release.version).into_owned(), cx)
+                            .debug_selector(|| "update-ready".into()),
+                    )
+                })
                 .into_any_element()
         }
     }
@@ -590,13 +605,52 @@ mod scenario {
     }
 
     impl AppRoot {
+        /// The Update Center (or the toast) over a release this build could install.
+        fn seed_update_state(&mut self, state: &str, cx: &mut Context<Self>) {
+            let release = check::parse_latest(&Releases.fetch().unwrap_or_default()).ok().flatten().expect("a canned release");
+            let artifact = install::Artifact {
+                url: "https://github.com/tablex-org/tablex/releases/download/v0.1.7/tablex.zip".into(),
+                size: 48_000_000,
+                sha256: "ab".repeat(32),
+            };
+            let offer = Offer { release, install: Some((artifact, install::Bundle { path: "/Applications/tablex.app".into() })), note: None };
+            let ui = &mut self.update_ui;
+            ui.center.status = Status::Available(offer.clone());
+            ui.center.checking_started();
+            match state {
+                "downloading" => {
+                    ui.install = Some(InstallRun {
+                        progress: Arc::new(install::Progress::seeded(install::Stage::Downloading, 0.42)),
+                        cancel: Arc::default(),
+                    });
+                }
+                "ready" | "toast" => ui.ready = Some(Ready { offer: offer.clone(), file: std::path::PathBuf::new() }),
+                _ => {}
+            }
+            if state == "toast" {
+                self.show_restart_notice(&offer.release.version, cx);
+                return;
+            }
+            let root = cx.entity().downgrade();
+            self.with_ui_window(cx, move |window, cx| {
+                let _ = root.update(cx, |this, cx| this.open_update_center(window, false, cx));
+            });
+        }
+
         pub(in crate::app) fn seed_updates_scenario(&mut self, changelog: bool, cx: &mut Context<Self>) {
             self.update_ui.fetcher = Arc::new(Releases);
             self.update_ui.current = "0.1.6".to_owned();
+            // Capture-only `TABLEX_SEED_UPDATE=available|downloading|ready|toast`: the state of a verified
+            // update this app could install, without a download.
+            let seeded = std::env::var("TABLEX_SEED_UPDATE").ok();
             // The window exists after the first frame.
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(800)).await;
                 let _ = this.update(cx, |this, cx| {
+                    if let Some(state) = seeded.as_deref() {
+                        this.seed_update_state(state, cx);
+                        return;
+                    }
                     let root = cx.entity().downgrade();
                     this.with_ui_window(cx, move |window, cx| {
                         let _ = root.update(cx, |this, cx| {

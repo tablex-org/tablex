@@ -329,6 +329,9 @@ pub(in crate::app) fn skip_version(path: &Path, version: &Version) -> std::io::R
 pub(in crate::app) enum Mode {
     /// On launch: throttled, honours the skipped version, silent about everything but news.
     Auto,
+    /// On launch, when a downloaded update waits in the updates folder: like `Auto`, without the throttle
+    /// (the signed manifest is fetched again to verify the file).
+    Resume,
     /// On demand: always checks and always reports.
     Manual,
 }
@@ -378,7 +381,7 @@ pub(in crate::app) fn run(
         Err(error) => Outcome::Failed(error),
         Ok(Some(release)) if release.version > current => {
             let skipped = state.skipped.as_deref() == Some(release.version.to_string().as_str());
-            if skipped && mode == Mode::Auto {
+            if skipped && mode != Mode::Manual {
                 Outcome::UpToDate
             } else {
                 Outcome::Available(release)

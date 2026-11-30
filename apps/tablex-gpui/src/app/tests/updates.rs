@@ -28,6 +28,11 @@ impl FakeReleases {
         releases
     }
 
+    /// The next checks fail.
+    fn fail(&self, reason: &str) {
+        *self.answer.lock().unwrap() = Err(reason.into());
+    }
+
     fn set_tag(&self, tag: &str) {
         self.set_release(tag, "");
     }
@@ -97,6 +102,7 @@ impl<'a> UpdateRig<'a> {
             this.update_ui.fetcher = fetcher;
             this.update_ui.current = current;
             this.update_ui.debug_build = false;
+            this.update_ui.downloads = path.parent().map(|dir| dir.join("updates"));
             this.update_ui.state_path = Some(path);
             this.update_ui.opener = Box::new(move |url, _| seen.borrow_mut().push(url.to_owned()));
         });
@@ -317,9 +323,9 @@ fn the_launch_check_does_not_fetch_when_the_preference_is_off_the_build_is_debug
     assert_eq!(rig.shown(), ["tablex 0.2.0 is available"]);
 }
 
-// --- Install & Restart ---------------------------------------------------------------------------
-// The signed manifest decides what the notice offers; the install itself runs against a fake source
-// (canned manifest and zip), a real bundle in a temp folder and a recorder in place of the restart.
+// --- Download in Background, Restart & Update --------------------------------------------------------
+// The signed manifest decides what the notice offers; the download and the install run against a fake
+// source (canned manifest and zip), a real bundle in a temp folder and a recorder in place of the restart.
 
 use updates::install::tests as fixtures;
 
@@ -390,10 +396,10 @@ impl UpdateRig<'_> {
 // Installing in place is macOS-only: directory_writable is false on Windows, so no Install is ever offered there.
 #[cfg(unix)]
 #[gpui::test]
-fn install_and_restart_is_offered_only_with_a_verified_manifest_and_an_installable_app(cx: &mut TestAppContext) {
+fn download_in_background_is_offered_only_with_a_verified_manifest_and_an_installable_app(cx: &mut TestAppContext) {
     let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
     let scratch = fixtures::Scratch::new();
-    let exe = fixtures::fake_app_layout(&scratch.0, "TableX.app");
+    let exe = fixtures::fake_app_layout(&scratch.0, "tablex.app");
     let (fake, _) = rig.install_env(Some(exe));
 
     // No manifest on the release: Download.
@@ -407,7 +413,7 @@ fn install_and_restart_is_offered_only_with_a_verified_manifest_and_an_installab
     assert!(rig.shows("update-download") && !rig.shows("update-install"));
     rig.click("update-later");
 
-    // Signed by the pinned key: Install & Restart, Later and Skip, and no Download.
+    // Signed by the pinned key: Download in Background, Later and Skip, and no Download.
     fake.publish(&fixtures::key(1), &app_manifest(10, &"ab".repeat(32)));
     rig.check_again();
     assert!(rig.shows("update-install") && rig.shows("update-later") && rig.shows("update-skip"));
@@ -422,14 +428,111 @@ fn install_and_restart_is_offered_only_with_a_verified_manifest_and_an_installab
     assert!(rig.shows("update-download") && !rig.shows("update-install"));
 }
 
-#[cfg(target_os = "macos")]
-#[gpui::test]
-fn install_and_restart_downloads_verifies_swaps_the_bundle_and_restarts(cx: &mut TestAppContext) {
+/// A release 0.2.0 whose zip is three bytes (nothing is unpacked): enough to download, check and keep.
+#[cfg(unix)]
+fn unix_download(rig: &mut UpdateRig, scratch: &fixtures::Scratch) -> (Restarts, std::path::PathBuf) {
     use sha2::Digest as _;
+    let exe = fixtures::fake_app_layout(&scratch.0, "tablex.app");
+    let (fake, restarts) = rig.install_env(Some(exe));
+    fake.serve(ZIP_URL, b"zip".to_vec());
+    fake.publish(&fixtures::key(1), &app_manifest(3, &hex::encode(sha2::Sha256::digest(b"zip"))));
+    (restarts, rig.state.parent().unwrap().join("updates").join("tablex-0.2.0.zip"))
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn skipping_a_ready_update_deletes_its_download(cx: &mut TestAppContext) {
     let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
     let scratch = fixtures::Scratch::new();
-    let running = scratch.0.join("TableX.app");
-    fixtures::make_bundle(&scratch.0, "TableX.app", "org.tablex.TableX", "0.1.0");
+    let (restarts, file) = unix_download(&mut rig, &scratch);
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    assert!(file.is_file() && rig.shows("update-restart"));
+
+    rig.open_center();
+    rig.click("update-skip");
+    wait_until(rig.visual, "the download to be removed", |_| !file.exists());
+    assert_eq!(rig.state().skipped.as_deref(), Some("0.2.0"));
+    assert!(!rig.shows("update-restart") && !rig.shows("title-updates-dot"));
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_launch_within_a_day_or_with_checks_off_still_offers_a_download_that_waits(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (restarts, file) = unix_download(&mut rig, &scratch);
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    rig.click("update-restart-later");
+    assert_eq!(rig.releases.calls(), 1);
+
+    // The same day: the throttle keeps the launch quiet when nothing waits; a finished download is offered.
+    rig.launch_check();
+    assert_eq!(rig.releases.calls(), 2, "the check is not throttled while a download waits");
+    assert_eq!(rig.shown().last().map(String::as_str), Some(DOWNLOADED));
+    assert!(rig.shows("update-restart") && !rig.shows("update-install") && file.is_file());
+    rig.click("update-restart-later");
+
+    // The preference off: the same.
+    rig.app.update(rig.visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.updates.check_automatically = false;
+        *this.settings = std::sync::Arc::new(settings);
+    });
+    rig.launch_check();
+    assert_eq!(rig.releases.calls(), 3);
+    assert!(rig.shows("update-restart"));
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0, "still nothing installed");
+
+    // A file that is not the signed one: deleted by that check, and with nothing waiting the throttle is back.
+    std::fs::write(&file, b"zap").unwrap();
+    rig.launch_check();
+    assert!(!file.exists() && rig.shows("update-install") && !rig.shows("update-restart"));
+    rig.launch_check();
+    assert_eq!(rig.releases.calls(), 4, "no download waits and the preference is off: no check");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_failed_or_up_to_date_check_keeps_the_ready_update_on_screen(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (_, file) = unix_download(&mut rig, &scratch);
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    rig.click("update-restart-later");
+
+    rig.releases.fail("connection refused");
+    rig.palette_check();
+    assert!(rig.center_open());
+    assert_eq!(rig.status_line(), "tablex 0.2.0 is available");
+    assert!(rig.shows("update-ready") && rig.shows("update-restart") && rig.shows("title-updates-dot"));
+    assert!(!rig.shows("update-retry") && file.is_file());
+
+    rig.releases.set_tag("v0.1.0");
+    rig.click("update-check-now");
+    rig.finish();
+    assert!(rig.shows("update-restart") && rig.shows("title-updates-dot"), "an up-to-date answer does not hide it either");
+}
+
+/// A release 0.2.0 that is a real bundle over a running 0.1.0 one, served by the fake source: what the
+/// macOS tests update. Returns the running bundle and the zip's bytes.
+#[cfg(target_os = "macos")]
+fn macos_update(rig: &mut UpdateRig, scratch: &fixtures::Scratch) -> (std::path::PathBuf, Restarts, Vec<u8>, std::sync::Arc<fixtures::Fake>) {
+    macos_update_named(rig, scratch, "tablex.app")
+}
+
+/// [`macos_update`] with the running bundle called `name` (an older install may have it as `TableX.app`).
+#[cfg(target_os = "macos")]
+fn macos_update_named(rig: &mut UpdateRig, scratch: &fixtures::Scratch, name: &str) -> (std::path::PathBuf, Restarts, Vec<u8>, std::sync::Arc<fixtures::Fake>) {
+    use sha2::Digest as _;
+    let running = scratch.0.join(name);
+    fixtures::make_bundle(&scratch.0, name, "org.tablex.TableX", "0.1.0");
     let new = fixtures::make_bundle(&scratch.0.join("packed"), "tablex.app", "org.tablex.TableX", "0.2.0");
     let zip = scratch.0.join("release.zip");
     fixtures::zip_of(&new, &zip);
@@ -437,47 +540,327 @@ fn install_and_restart_downloads_verifies_swaps_the_bundle_and_restarts(cx: &mut
     let (fake, restarts) = rig.install_env(Some(running.join("Contents/MacOS/TableX")));
     fake.serve(ZIP_URL, bytes.clone());
     fake.publish(&fixtures::key(1), &app_manifest(bytes.len() as u64, &hex::encode(sha2::Sha256::digest(&bytes))));
+    (running, restarts, bytes, fake)
+}
+
+#[cfg(target_os = "macos")]
+fn installed_version(bundle: &std::path::Path) -> String {
+    let version = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
+        .arg(bundle.join("Contents/Info.plist"))
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&version.stdout).trim().to_owned()
+}
+
+#[cfg(unix)]
+const DOWNLOADED: &str = "New version v0.2.0 is downloaded. Restart to update.";
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_download_installs_nothing_and_restart_and_update_swaps_the_bundle_quits_and_relaunches(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (running, restarts, bytes, _) = macos_update(&mut rig, &scratch);
+    let downloads = rig.state.parent().unwrap().join("updates");
 
     rig.launch_check();
+    assert!(rig.shows("update-install"), "Download in Background is offered");
     rig.click("update-install");
     rig.wait_install();
 
+    // Downloaded and checked, and that is all: no install, no quit, no relaunch armed.
+    assert_eq!(std::fs::read(downloads.join("tablex-0.2.0.zip")).unwrap(), bytes, "the checked zip waits in the updates folder");
+    assert_eq!(installed_version(&running), "0.1.0", "the running bundle is untouched");
+    assert!(!scratch.0.join("tablex.app.old-0.1.0").exists());
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0 && restarts.refreshed.lock().unwrap().is_empty());
+    assert_eq!(rig.shown().last().map(String::as_str), Some(DOWNLOADED));
+    assert_eq!(rig.notifications(), 1);
+    assert!(rig.shows("update-restart") && rig.shows("update-restart-later"));
+    assert!(!rig.shows("update-install") && !rig.shows("update-download"));
+
+    // Later, and the user quits on their own: still nothing is installed or relaunched (the quit hook is
+    // not armed at all; quitting here would end the test, so the state stands in for it).
+    rig.click("update-restart-later");
+    assert_eq!(rig.notifications(), 0);
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0);
+    assert_eq!(installed_version(&running), "0.1.0");
+
+    // The Update Center shows it as long as it is pending: the line under the notes, and the button.
+    rig.open_center();
+    assert_eq!(rig.status_line(), "tablex 0.2.0 is available");
+    assert!(rig.shows("update-ready") && rig.shows("update-restart") && rig.shows("update-skip"));
+    assert!(!rig.shows("update-install") && !rig.shows("update-download"));
+    assert_eq!(restarts.quits.get(), 0);
+
+    // Restart & Update: install, arm the relaunch once, then quit.
+    rig.click("update-restart");
+    rig.wait_install();
     assert_eq!(*restarts.armed.borrow(), std::slice::from_ref(&running), "the app restarts into the bundle it has just been replaced by");
-    let version = std::process::Command::new("/usr/bin/plutil")
-        .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
-        .arg(running.join("Contents/Info.plist"))
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "0.2.0");
-    assert!(scratch.0.join("TableX.app.old-0.1.0/Contents/Info.plist").is_file(), "the old app waits beside it");
+    assert_eq!(restarts.quits.get(), 1, "the app is asked to quit once, as Quit does");
+    assert_eq!(installed_version(&running), "0.2.0");
+    assert!(scratch.0.join("tablex.app.old-0.1.0/Contents/Info.plist").is_file(), "the old app waits beside it");
     assert_eq!(*restarts.refreshed.lock().unwrap(), std::slice::from_ref(&running), "the new bundle is registered once, after the swap");
+    assert!(!downloads.join("tablex-0.2.0.zip").exists(), "the zip goes once it is installed");
     let leftovers: Vec<_> = std::fs::read_dir(&scratch.0)
         .unwrap()
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with(".TableX-update-"))
+        .filter(|name| name.starts_with(".tablex-update-"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
-    assert_eq!(restarts.quits.get(), 1, "the app is asked to quit once, as Quit does");
 
-    // The new version waits for the restart: this process runs from the moved-aside bundle, so it is
-    // neither checked nor installed again; the notice offers Restart, and a check shows it again.
-    assert_eq!(rig.notifications(), 1);
-    assert!(rig.shows("update-restart") && !rig.shows("update-install") && !rig.shows("update-download"));
+    // The quit was asked but the user may have cancelled it: the installed update waits for a restart,
+    // and nothing is checked or installed again.
+    assert_eq!(rig.status_line(), "Installed 0.2.0 \u{2014} restart to finish");
+    assert!(rig.shows("update-restart") && !rig.shows("update-install") && rig.shows("title-updates-dot"));
     let checks = rig.releases.calls();
-    rig.click("update-restart-later");
-    assert_eq!(rig.notifications(), 0);
     rig.forget_last_check();
     rig.launch_check();
     assert_eq!(rig.releases.calls(), checks, "no check while a restart is pending");
+    rig.click("update-restart");
+    assert_eq!(restarts.quits.get(), 2, "a later Restart & Update only quits");
+    assert_eq!(restarts.armed.borrow().len(), 1, "the relaunch is armed once");
+    assert!(rig.opened.borrow().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_app_with_another_name_updates_in_place_and_leaves_its_backup_under_that_name(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (running, restarts, _, _) = macos_update_named(&mut rig, &scratch, "TableX.app");
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    rig.click("update-restart");
+    rig.wait_install();
+    assert_eq!(installed_version(&running), "0.2.0");
+    assert!(scratch.0.join("TableX.app.old-0.1.0/Contents/Info.plist").is_file(), "the backup keeps the name");
+    assert_eq!(*restarts.armed.borrow(), std::slice::from_ref(&running));
+    assert_eq!(restarts.quits.get(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn restart_and_update_from_the_notice_installs_and_the_installed_notice_offers_it_again(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (running, restarts, _, _) = macos_update(&mut rig, &scratch);
+
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    assert!(rig.shows("update-restart"));
+    rig.click("update-restart");
+    rig.wait_install();
+    assert_eq!(installed_version(&running), "0.2.0");
+    assert_eq!((restarts.armed.borrow().len(), restarts.quits.get()), (1, 1));
+
+    // The quit prompt was cancelled: the notice stays on screen with Restart & Update and Later, and a
+    // manual check shows it again instead of checking.
+    assert_eq!(rig.shown().last().map(String::as_str), Some("tablex 0.2.0 is installed"));
+    let checks = rig.releases.calls();
     rig.palette_check();
     assert_eq!(rig.releases.calls(), checks);
-    assert!(rig.shows("update-restart"), "Check for Updates shows the pending restart again");
-    assert_eq!(restarts.armed.borrow().len(), 1, "the relaunch is armed once");
+    assert!(rig.shows("update-restart"));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_launch_finds_a_valid_download_ready_without_downloading_again_and_a_tampered_one_is_deleted(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (running, restarts, bytes, fake) = macos_update(&mut rig, &scratch);
+    let downloads = rig.state.parent().unwrap().join("updates");
+
+    // An earlier run downloaded it: the next launch's check offers it as ready at once.
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join("tablex-0.2.0.zip"), &bytes).unwrap();
+    // Held: a download here would never finish, so none is made.
+    fake.hold.store(true, std::sync::atomic::Ordering::Release);
+    rig.launch_check();
+    assert_eq!(rig.shown().last().map(String::as_str), Some(DOWNLOADED));
+    assert!(rig.shows("update-restart") && !rig.shows("update-install"));
+    assert!(rig.app.read_with(rig.visual, |this, _| this.update_ui.install_task.is_none()), "nothing is downloading");
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0);
+    assert_eq!(installed_version(&running), "0.1.0");
+    rig.click("update-restart-later");
+
+    // The same size, other bytes (it changed on disk): deleted, and Download in Background is offered.
+    let mut tampered = bytes.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    std::fs::write(downloads.join("tablex-0.2.0.zip"), &tampered).unwrap();
+    rig.check_again();
+    assert!(!downloads.join("tablex-0.2.0.zip").exists(), "a file that fails the check is deleted");
+    assert!(rig.shows("update-install") && !rig.shows("update-restart"));
+    assert_eq!(rig.shown().last().map(String::as_str), Some("tablex 0.2.0 is available"));
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_download_that_fails_when_unpacked_is_deleted_and_nothing_is_installed(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (running, restarts, _, fake) = macos_update(&mut rig, &scratch);
+    let downloads = rig.state.parent().unwrap().join("updates");
+    // Signed and the right size, but not a zip: it downloads and verifies, and cannot be unpacked.
+    let junk = b"not a zip, but the signed file".to_vec();
+    fake.serve(ZIP_URL, junk.clone());
+    {
+        use sha2::Digest as _;
+        fake.publish(&fixtures::key(1), &app_manifest(junk.len() as u64, &hex::encode(sha2::Sha256::digest(&junk))));
+    }
+
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    assert!(rig.shows("update-restart"), "downloaded and checked");
     rig.click("update-restart");
-    assert_eq!(restarts.quits.get(), 2, "Restart quits");
-    assert_eq!(rig.notifications(), 0);
-    assert!(rig.opened.borrow().is_empty());
+    rig.wait_install();
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0, "no relaunch, no quit");
+    assert_eq!(installed_version(&running), "0.1.0");
+    assert!(!downloads.join("tablex-0.2.0.zip").exists());
+    assert!(rig.shows("update-download") && !rig.shows("update-restart"), "Download is offered with the reason");
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_newer_release_replaces_the_download_of_the_older_one(cx: &mut TestAppContext) {
+    use sha2::Digest as _;
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (_, _, _, fake) = macos_update(&mut rig, &scratch);
+    let downloads = rig.state.parent().unwrap().join("updates");
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    assert!(downloads.join("tablex-0.2.0.zip").is_file());
+
+    // 0.3.0 comes out: its manifest is for it, the ready state is gone, and its download removes the old file.
+    let body = b"the next zip".to_vec();
+    let url = ZIP_URL.replace("0.2.0", "0.3.0");
+    fake.serve(&url, body.clone());
+    let manifest = serde_json::json!({
+        "kind": "tablex-app-update", "schema": 1, "version": "0.3.0", "generatedAt": "2026-11-12T00:00:00Z",
+        "artifacts": [{"target": INSTALL_TARGET, "url": url, "size": body.len(), "sha256": hex::encode(sha2::Sha256::digest(&body))}],
+    });
+    let manifest_url = updates::install::manifest_url(&updates::check::Version::parse("0.3.0").unwrap());
+    let signed = manifest.to_string().into_bytes();
+    fake.serve(&format!("{manifest_url}.sig"), fixtures::sign(&fixtures::key(1), &signed));
+    fake.serve(&manifest_url, signed);
+    rig.releases.set_tag("v0.3.0");
+    rig.check_again();
+    assert!(!downloads.join("tablex-0.2.0.zip").exists(), "a check that finds another release removes the old download");
+    assert!(rig.shows("update-install") && !rig.shows("update-restart"), "the older download is not offered for the newer release");
+    rig.click("update-install");
+    rig.wait_install();
+    assert!(downloads.join("tablex-0.3.0.zip").is_file() && !downloads.join("tablex-0.2.0.zip").exists());
+    assert!(rig.shows("update-restart"));
+}
+
+// Cancelling while Restart & Update installs keeps the download ready: nothing is swapped, armed or quit.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn cancelling_the_install_of_a_ready_update_keeps_it_ready(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (running, restarts, bytes, _) = macos_update(&mut rig, &scratch);
+    let file = rig.state.parent().unwrap().join("updates").join("tablex-0.2.0.zip");
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    assert!(file.is_file());
+
+    // Cancelled before the swap (the unpack and the checks take far longer than these two lines).
+    rig.app.update(rig.visual, |this, cx| {
+        this.restart_and_update(cx);
+        let run = this.update_ui.install.as_ref().expect("the install runs");
+        assert_eq!(run.progress.stage(), updates::install::Stage::Installing, "no download is shown");
+        run.cancel.store(true, std::sync::atomic::Ordering::Release);
+    });
+    rig.wait_install();
+    assert_eq!(installed_version(&running), "0.1.0");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "the download stays");
+    assert!(rig.app.read_with(rig.visual, |this, _| this.update_ui.ready.is_some()));
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0);
+    assert!(!scratch.0.join("tablex.app.old-0.1.0").exists());
+    rig.open_center();
+    assert!(rig.shows("update-restart"), "Restart & Update can be tried again");
+}
+
+/// What the Windows tests update: an installer-managed folder, a release whose setup is `tablex-0.2.0-setup.exe`.
+#[cfg(windows)]
+fn windows_update(rig: &mut UpdateRig, scratch: &fixtures::Scratch) -> (Restarts, std::path::PathBuf, Vec<u8>) {
+    use sha2::Digest as _;
+    const SETUP_URL: &str = "https://github.com/tablex-org/tablex/releases/download/v0.2.0/tablex-0.2.0-x64-setup.exe";
+    let installed = scratch.0.join("Programs").join("tablex");
+    std::fs::create_dir_all(&installed).unwrap();
+    std::fs::write(installed.join("unins000.exe"), b"x").unwrap();
+    let exe = installed.join("tablex.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    let (fake, restarts) = rig.install_env(Some(exe));
+    let setup = b"MZ the setup".to_vec();
+    fake.serve(SETUP_URL, setup.clone());
+    let manifest = serde_json::json!({
+        "kind": "tablex-app-update", "schema": 1, "version": "0.2.0", "generatedAt": "2026-11-11T00:00:00Z",
+        "artifacts": [{"target": INSTALL_TARGET, "url": SETUP_URL, "size": setup.len(), "sha256": hex::encode(sha2::Sha256::digest(&setup))}],
+    });
+    fake.publish(&fixtures::key(1), &manifest);
+    (restarts, rig.state.parent().unwrap().join("updates").join("tablex-0.2.0-setup.exe"), setup)
+}
+
+// Windows: the setup program is downloaded and checked; Restart & Update checks it again, arms the installer
+// (which runs once this process has exited) and quits. Nothing is installed before.
+#[cfg(windows)]
+#[gpui::test]
+fn on_windows_restart_and_update_arms_the_downloaded_installer_and_quits(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (restarts, file, setup) = windows_update(&mut rig, &scratch);
+
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    assert_eq!(std::fs::read(&file).unwrap(), setup);
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0, "no installer armed, no quit");
+    assert!(rig.shows("update-restart"));
+    rig.click("update-restart-later");
+    assert!(restarts.armed.borrow().is_empty());
+
+    rig.open_center();
+    rig.click("update-restart");
+    rig.wait_install();
+    assert_eq!(*restarts.armed.borrow(), std::slice::from_ref(&file), "the installer is what is armed");
+    assert_eq!(restarts.quits.get(), 1);
+    assert!(file.is_file(), "the installer stays for the script, which removes it after the run");
+    // Nothing is installed yet: the line says the update is ready to install, not that it is installed.
+    assert_eq!(rig.status_line(), "tablex 0.2.0 is ready to install. Restart to finish.");
+    assert!(rig.shows("update-restart"));
+    rig.click("update-restart");
+    assert_eq!(restarts.quits.get(), 2, "a later Restart & Update only quits");
+    assert_eq!(restarts.armed.borrow().len(), 1);
+}
+
+// Windows: a setup that changed since the download is refused and removed before anything is armed.
+#[cfg(windows)]
+#[gpui::test]
+fn on_windows_a_setup_that_changed_is_not_armed(cx: &mut TestAppContext) {
+    let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
+    let scratch = fixtures::Scratch::new();
+    let (restarts, file, _) = windows_update(&mut rig, &scratch);
+    rig.launch_check();
+    rig.click("update-install");
+    rig.wait_install();
+    std::fs::write(&file, b"MZ another setup").unwrap();
+
+    rig.click("update-restart");
+    rig.wait_install();
+    assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0, "nothing is armed, nothing quits");
+    assert!(!file.exists(), "the changed file is removed");
+    assert!(rig.shows("update-download") && !rig.shows("update-restart"));
 }
 
 #[cfg(target_os = "macos")]
@@ -485,8 +868,8 @@ fn install_and_restart_downloads_verifies_swaps_the_bundle_and_restarts(cx: &mut
 fn a_download_that_does_not_match_the_manifest_falls_back_to_download_and_changes_nothing(cx: &mut TestAppContext) {
     let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
     let scratch = fixtures::Scratch::new();
-    let running = scratch.0.join("TableX.app");
-    fixtures::make_bundle(&scratch.0, "TableX.app", "org.tablex.TableX", "0.1.0");
+    let running = scratch.0.join("tablex.app");
+    fixtures::make_bundle(&scratch.0, "tablex.app", "org.tablex.TableX", "0.1.0");
     let (fake, restarts) = rig.install_env(Some(running.join("Contents/MacOS/TableX")));
     fake.serve(ZIP_URL, b"not the signed file".to_vec());
     fake.publish(&fixtures::key(1), &app_manifest(19, &"ab".repeat(32)));
@@ -510,7 +893,7 @@ fn a_download_that_does_not_match_the_manifest_falls_back_to_download_and_change
 fn the_install_shows_its_progress_and_cancel_stops_it_quietly(cx: &mut TestAppContext) {
     let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
     let scratch = fixtures::Scratch::new();
-    let exe = fixtures::fake_app_layout(&scratch.0, "TableX.app");
+    let exe = fixtures::fake_app_layout(&scratch.0, "tablex.app");
     let (fake, restarts) = rig.install_env(Some(exe));
     fake.serve(ZIP_URL, b"zip".to_vec());
     fake.publish(&fixtures::key(1), &app_manifest(3, &"ab".repeat(32)));
@@ -518,7 +901,7 @@ fn the_install_shows_its_progress_and_cancel_stops_it_quietly(cx: &mut TestAppCo
 
     rig.launch_check();
     rig.click("update-install");
-    assert_eq!(rig.shown().last().map(String::as_str), Some("Installing tablex 0.2.0"));
+    assert_eq!(rig.shown().last().map(String::as_str), Some("Downloading tablex 0.2.0"));
     assert_eq!(rig.notifications(), 1);
     assert!(rig.shows("update-progress") && rig.shows("update-cancel"));
     assert!(!rig.shows("update-install"), "the notice is the progress now");
@@ -536,7 +919,7 @@ fn the_install_shows_its_progress_and_cancel_stops_it_quietly(cx: &mut TestAppCo
 fn closing_the_progress_notice_cancels_the_install(cx: &mut TestAppContext) {
     let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
     let scratch = fixtures::Scratch::new();
-    let exe = fixtures::fake_app_layout(&scratch.0, "TableX.app");
+    let exe = fixtures::fake_app_layout(&scratch.0, "tablex.app");
     let (fake, restarts) = rig.install_env(Some(exe));
     fake.serve(ZIP_URL, b"zip".to_vec());
     fake.publish(&fixtures::key(1), &app_manifest(3, &"ab".repeat(32)));
@@ -689,7 +1072,7 @@ fn a_newer_release_puts_a_dot_on_the_button_and_the_center_shows_its_notes_and_i
     releases.set_release("v0.2.0", "Fixed the crash on exit.");
     let mut rig = UpdateRig::new(cx, releases, "0.1.0");
     let scratch = fixtures::Scratch::new();
-    let exe = fixtures::fake_app_layout(&scratch.0, "TableX.app");
+    let exe = fixtures::fake_app_layout(&scratch.0, "tablex.app");
     let (fake, restarts) = rig.install_env(Some(exe));
     fake.serve(ZIP_URL, b"zip".to_vec());
     fake.publish(&fixtures::key(1), &app_manifest(3, &"ab".repeat(32)));
@@ -715,9 +1098,9 @@ fn a_newer_release_puts_a_dot_on_the_button_and_the_center_shows_its_notes_and_i
     assert!(rig.shows("update-install") && rig.shows("update-skip") && !rig.shows("update-download"));
     assert_eq!(rig.releases.calls(), 1, "the check of the launch is recent");
 
-    // Install & Restart is the notice's install: the progress is in the dialog, with Cancel.
+    // Download in Background is the notice's download: the progress is in the dialog, with Cancel.
     rig.click("update-install");
-    assert_eq!(rig.status_line(), "Installing tablex 0.2.0");
+    assert_eq!(rig.status_line(), "Downloading tablex 0.2.0");
     assert!(rig.shows("update-progress") && rig.shows("update-cancel") && !rig.shows("update-install"));
     assert_eq!(rig.notifications(), 0, "no second progress notice");
     rig.click("update-cancel");
@@ -748,22 +1131,21 @@ fn without_an_installable_app_the_center_offers_download_and_skip_is_remembered(
 
 #[cfg(target_os = "macos")]
 #[gpui::test]
-fn a_finished_install_asks_for_a_restart_in_the_center(cx: &mut TestAppContext) {
-    use sha2::Digest as _;
+fn a_finished_download_asks_for_a_restart_in_the_center_and_the_install_keeps_asking(cx: &mut TestAppContext) {
     let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
     let scratch = fixtures::Scratch::new();
-    let running = scratch.0.join("TableX.app");
-    fixtures::make_bundle(&scratch.0, "TableX.app", "org.tablex.TableX", "0.1.0");
-    let new = fixtures::make_bundle(&scratch.0.join("packed"), "tablex.app", "org.tablex.TableX", "0.2.0");
-    let zip = scratch.0.join("release.zip");
-    fixtures::zip_of(&new, &zip);
-    let bytes = std::fs::read(&zip).unwrap();
-    let (fake, restarts) = rig.install_env(Some(running.join("Contents/MacOS/TableX")));
-    fake.serve(ZIP_URL, bytes.clone());
-    fake.publish(&fixtures::key(1), &app_manifest(bytes.len() as u64, &hex::encode(sha2::Sha256::digest(&bytes))));
+    let (_, restarts, _, _) = macos_update(&mut rig, &scratch);
 
     rig.open_center();
     rig.click("update-install");
+    rig.wait_install();
+    assert_eq!(rig.status_line(), "tablex 0.2.0 is available");
+    assert_eq!(rig.notifications(), 0, "the dialog shows it, no notice");
+    assert!(rig.shows("update-ready") && rig.shows("update-restart") && rig.shows("title-updates-dot"));
+    assert!(!rig.shows("update-install"));
+    assert_eq!(restarts.quits.get(), 0);
+
+    rig.click("update-restart");
     rig.wait_install();
     assert_eq!(rig.status_line(), "Installed 0.2.0 \u{2014} restart to finish");
     assert_eq!(rig.notifications(), 0);
