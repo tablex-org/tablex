@@ -367,8 +367,14 @@ impl AppRoot {
                             .child(label);
                         if is_selected {
                             item = item.bg(theme::accent_surface());
-                        } else if row % 2 == 1 {
-                            item = item.bg(theme::surface());
+                        } else {
+                            if row % 2 == 1 {
+                                item = item.bg(theme::surface());
+                            }
+                            // The same hover as a grid row's cells (not on a row marked deleted).
+                            if !is_deleted {
+                                item = item.hover(|style| style.bg(theme::hover()));
+                            }
                         }
                         if is_deleted {
                             item = item.child(t!("mongo_view.deleted"));
