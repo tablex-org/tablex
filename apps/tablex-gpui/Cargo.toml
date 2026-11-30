@@ -129,7 +129,7 @@ ctor = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
 # Signs the test manifests of the Strict-policy Driver Manager tests (already in the tree through
 # `engine-driver-host`, which verifies with it).
-ed25519-dalek = { version = "2.2", default-features = false }
+ed25519-dalek = { version = "3", default-features = false }
 # The credential, tunnel and record test doubles of the connect crate.
 engine-connect = { path = "../../rust-engine/crates/engine-connect", features = ["testing"] }
 
