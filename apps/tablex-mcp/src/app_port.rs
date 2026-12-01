@@ -6,25 +6,40 @@
 use engine_agent::{AgentError, AppShow};
 use engine_connect::app_channel::{AppClient, ClientError, Reply, Request};
 
+use crate::app_launch::{AppOpener, OpenError};
+use crate::approver::Caller;
+
 /// [`AppShow`] over the app's socket.
 pub struct AppChannel {
     /// `None`: this platform has no data directory, so no socket path.
     client: Option<AppClient>,
+    /// Starts the app when a request finds it closed (see [`crate::app_launch`]).
+    opener: AppOpener,
 }
 
 impl AppChannel {
-    /// The socket in the app data dir (`TABLEX_DATA_DIR` moves it).
+    /// The socket in the app data dir (`TABLEX_DATA_DIR` moves it). The app is opened when it is
+    /// closed.
     pub fn at_default_location() -> Self {
         Self {
             client: AppClient::at_default_location(),
+            opener: AppOpener::system(),
         }
     }
 
-    /// A channel to another socket (tests).
+    /// A channel to another socket (tests); it never opens the app.
     pub fn at(client: AppClient) -> Self {
         Self {
             client: Some(client),
+            opener: AppOpener::none(),
         }
+    }
+
+    /// Opens the app with `opener` when it is closed.
+    #[must_use]
+    pub fn with_opener(mut self, opener: AppOpener) -> Self {
+        self.opener = opener;
+        self
     }
 
     fn send(&self, request: &Request) -> Result<Reply, AgentError> {
@@ -33,7 +48,18 @@ impl AppChannel {
                 "this platform has no data directory, so there is no channel to tablex".into(),
             )
         })?;
-        client.send(request).map_err(|error| match error {
+        let sent = match client.send(request) {
+            // Closed: open it (once, waiting for its channel) and send again. Nothing else
+            // restarts an app.
+            Err(ClientError::NotRunning) => match self.opener.reach(client, &Caller::current_cancelled) {
+                Ok(_) => client.send(request),
+                Err(OpenError::Unreachable(error)) => Err(error),
+                Err(OpenError::Cancelled) => return Err(AgentError::Cancelled),
+                Err(error) => return Err(AgentError::AppUnavailable(error.to_string())),
+            },
+            other => other,
+        };
+        sent.map_err(|error| match error {
             ClientError::Refused(reason) => {
                 AgentError::AppRefused(format!("tablex could not do it: {reason}"))
             }

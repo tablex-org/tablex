@@ -174,7 +174,7 @@ impl ToolName {
         }
     }
 
-    /// The MongoDB tools that change data (always put to the user).
+    /// The MongoDB tools that change data (a dangerous one is put to the user; a plain one runs where the front end's policy lets it).
     pub const fn is_mongo_write(self) -> bool {
         matches!(
             self,

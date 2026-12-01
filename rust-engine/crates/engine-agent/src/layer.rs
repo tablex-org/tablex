@@ -278,6 +278,8 @@ struct TxState {
     /// A COMMIT question for this transaction is open (or its COMMIT is being sent): no statement
     /// runs meanwhile, so the list the user approves is the list that is committed.
     committing: bool,
+    /// A write in this transaction was put to a person: its commit is put to them too.
+    asked: bool,
 }
 
 /// Why a transaction is not open any more.
@@ -1308,7 +1310,7 @@ impl ToolLayer {
         trace: &mut Trace,
     ) -> Result<(), AgentError> {
         let refuse = |trace: &mut Trace, why: &str, error: AgentError| {
-            trace.approval = Some(format!("approved, then refused: {why}"));
+            trace.approval = Some(format!("{}, then refused: {why}", Self::decided(trace)));
             Err(error)
         };
         let Some(now) = self.catalog.get(&asked.id) else {
@@ -1339,7 +1341,7 @@ impl ToolLayer {
             );
         }
         if cancel.is_cancelled() {
-            trace.approval = Some("approved, then cancelled".into());
+            trace.approval = Some(format!("{}, then cancelled", Self::decided(trace)));
             return Err(AgentError::Cancelled);
         }
         // Whatever the front end itself needs to hold after a yes (the MCP server's switch).
@@ -1631,6 +1633,7 @@ impl ToolLayer {
                 write_bytes: 0,
                 aborted: false,
                 committing: false,
+                asked: false,
             }),
             in_use: AtomicUsize::new(0),
         });
@@ -2361,10 +2364,9 @@ impl ToolLayer {
             .ok_or_else(|| AgentError::Internal("a SQL session without lexer settings".into()))?;
         // The statements, split the way the drivers split them; each is then classified on its own
         // and must be exactly one statement.
-        let parts: Vec<&str> = engine_driver_kit::sql::classify(&request.script, &lex)
-            .statements
+        let parts: Vec<&str> = crate::routines::statement_ranges(&request.script, slot.info.kind, &lex)
             .iter()
-            .map(|statement| request.script[statement.range.clone()].trim())
+            .map(|range| request.script[range.clone()].trim())
             .filter(|text| !text.is_empty())
             .collect();
         if parts.is_empty() {
@@ -2405,6 +2407,12 @@ impl ToolLayer {
             }
             // Flagged as dangerous so that a dangerous statement comes back as `Approval` with its
             // reason: a script never runs one, whatever the front end allows.
+            let mut classified = classified;
+            if classified.class == StatementClass::Write && !classified.session_state && classified.danger.is_none() {
+                if let Some(reason) = Self::system_database(&info, request.database.as_deref(), self.used_database(trace)) {
+                    classified.danger = Some(reason);
+                }
+            }
             let need = check_statement(access, &classified, true, "SQL statement")
                 .map_err(|error| Self::in_script(error, number))?;
             let is_write = match need {
@@ -2469,6 +2477,7 @@ impl ToolLayer {
             transaction: existing.as_ref().map(|used| TransactionApproval {
                 id: &used.tx.id,
                 commit: None,
+                asked_writes: lock(&used.tx.state).asked,
             }),
         });
         if let Some(approval) = &approval {
@@ -2479,9 +2488,9 @@ impl ToolLayer {
             if let Some(used) = &existing {
                 // The commit question has to show every write: they must all fit, and the approver
                 // must still be able to put the whole list to the user.
-                let (held, held_bytes, mut all) = {
+                let (held, held_bytes, mut all, asked) = {
                     let state = lock(&used.tx.state);
-                    (state.writes.len(), state.write_bytes, state.writes.clone())
+                    (state.writes.len(), state.write_bytes, state.writes.clone(), state.asked)
                 };
                 let added: usize = writes.iter().map(|text| text.len()).sum();
                 let reviewable = if held + writes.len() > MAX_TRANSACTION_WRITES
@@ -2490,7 +2499,7 @@ impl ToolLayer {
                     Err(String::new())
                 } else {
                     all.extend(writes.iter().map(|text| (*text).to_owned()));
-                    self.approver.commit_reviewable(&all)
+                    self.approver.commit_reviewable(&all, asked)
                 };
                 if let Err(reason) = reviewable {
                     return Err(AgentError::Limit(format!(
@@ -2505,7 +2514,7 @@ impl ToolLayer {
                 None if own_transaction => "approved (one transaction, committed if all succeed)".into(),
                 None => "approved".into(),
             };
-            self.ask_approval(
+            let asked = self.ask_approval(
                 ToolName::ExecuteBatch,
                 &info,
                 approval,
@@ -2514,6 +2523,9 @@ impl ToolLayer {
                 cancel,
                 trace,
             )?;
+            if let (true, Some(used)) = (asked, &existing) {
+                lock(&used.tx.state).asked = true;
+            }
         }
         // The transaction of the script itself: begun only now that the user said yes.
         let own = if own_transaction {
@@ -3131,7 +3143,7 @@ impl ToolLayer {
             dangerous: call.dangerous,
             transaction: None,
         };
-        self.ask_approval(call.tool, info, &request, WHAT, "approved", cancel, trace)
+        self.ask_approval(call.tool, info, &request, WHAT, "approved", cancel, trace).map(drop)
     }
 
     /// The refusal of a dangerous statement on a connection where the front end does not run
@@ -3272,6 +3284,23 @@ impl ToolLayer {
             && classified.statements == 1
             && access >= AgentAccess::Read;
         let mut used_database = None;
+        // A write in a database of the server itself is dangerous, whatever its text says.
+        let system = (!session_statement
+            && classified.class == StatementClass::Write
+            && !classified.session_state
+            && classified.danger.is_none())
+        .then(|| Self::system_database(info, database, self.used_database(trace)))
+        .flatten();
+        let adjusted;
+        let classified = match system {
+            Some(reason) => {
+                let mut changed = classified.clone();
+                changed.danger = Some(reason);
+                adjusted = changed;
+                &adjusted
+            }
+            None => classified,
+        };
         let need = if session_statement {
             used_database = self.allow_session_statement(info, slot, text, classified)?;
             Need::Nothing
@@ -3305,9 +3334,9 @@ impl ToolLayer {
                 if let Some(used) = transaction {
                     // The commit question has to show every write: one more must still fit, and
                     // the approver must still be able to put the whole list to the user.
-                    let (held, held_bytes, mut all) = {
+                    let (held, held_bytes, mut all, asked) = {
                         let state = lock(&used.tx.state);
-                        (state.writes.len(), state.write_bytes, state.writes.clone())
+                        (state.writes.len(), state.write_bytes, state.writes.clone(), state.asked)
                     };
                     let reviewable = if held >= MAX_TRANSACTION_WRITES
                         || held_bytes + text.len() > MAX_TRANSACTION_WRITE_BYTES
@@ -3316,7 +3345,7 @@ impl ToolLayer {
                     } else {
                         // The hook runs without the transaction's lock held.
                         all.push(text.to_owned());
-                        self.approver.commit_reviewable(&all)
+                        self.approver.commit_reviewable(&all, asked || dangerous.is_some())
                     };
                     if let Err(reason) = reviewable {
                         return Err(AgentError::Limit(format!(
@@ -3351,6 +3380,7 @@ impl ToolLayer {
                     transaction: transaction.map(|used| TransactionApproval {
                         id: &used.tx.id,
                         commit: None,
+                        asked_writes: lock(&used.tx.state).asked,
                     }),
                 };
                 // SQL: only a dangerous statement is sent as `confirmed`, so the driver's own check
@@ -3362,7 +3392,10 @@ impl ToolLayer {
                     }
                     None => "approved".into(),
                 };
-                self.ask_approval(tool, info, &request, what, &approved, cancel, trace)?;
+                let asked = self.ask_approval(tool, info, &request, what, &approved, cancel, trace)?;
+                if let (true, Some(used)) = (asked, transaction) {
+                    lock(&used.tx.state).asked = true;
+                }
                 dangerous.is_some() || language == Language::Redis
             }
         };
@@ -3390,6 +3423,31 @@ impl ToolLayer {
             }
         }
         result
+    }
+
+    /// The reason a write is dangerous when it runs in a database of the server itself: the
+    /// `database` argument of the call, else the one a pinned session switched to with `USE`, else
+    /// the connection's own (the `/database` of its endpoint) is `mysql`, `sys`, `performance_schema`
+    /// or `information_schema` (MySQL and MariaDB: an unqualified `UPDATE user SET ...` there writes
+    /// the privilege tables). PostgreSQL has no such context an agent can change: it cannot `SET`
+    /// the search path, and an unqualified `pg_...` name is judged by the statement itself.
+    fn system_database(info: &ConnectionInfo, database: Option<&str>, used: Option<String>) -> Option<String> {
+        if !matches!(info.kind, ConnectionKind::MySql | ConnectionKind::MariaDb) {
+            return None;
+        }
+        let current = database
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .or(used)
+            .or_else(|| {
+                // `host/db?ssl=true`: the query is not part of the database name.
+                let endpoint = info.endpoint.as_deref()?;
+                let path = endpoint.split(['?', '#']).next().unwrap_or(endpoint);
+                path.rsplit_once('/').map(|(_, name)| name.to_owned())
+            })?;
+        ["mysql", "sys", "performance_schema", "information_schema"]
+            .contains(&current.to_ascii_lowercase().as_str())
+            .then(|| format!("it runs in `{}`, a database of the server itself", clean_name(&current, MAX_NAME_CHARS)))
     }
 
     /// The database the pinned session of the call switched to with `USE`, if it did.
@@ -3639,6 +3697,25 @@ impl ToolLayer {
         }
     }
 
+    /// How the audit note of a write that was let through starts: `approved` after a yes, `not
+    /// asked` when the policy asked nobody.
+    fn decided(trace: &Trace) -> &'static str {
+        if trace.approval.as_deref().is_some_and(|note| note.starts_with("not asked")) {
+            "not asked"
+        } else {
+            "approved"
+        }
+    }
+
+    /// The audit note of a write that ran without a question: `approved` (the note of a yes,
+    /// possibly with a detail in brackets) with the facts of a policy that asked nobody.
+    fn not_asked(approved: &str) -> String {
+        format!(
+            "not asked (access read_write){}",
+            approved.strip_prefix("approved").unwrap_or_default()
+        )
+    }
+
     /// Puts `request` to the approver. On a yes the audit note is `approved` and the connection
     /// is checked again (it may have changed while the question was open); anything else is the
     /// error to give the model.
@@ -3652,11 +3729,15 @@ impl ToolLayer {
         approved: &str,
         cancel: &CancelToken,
         trace: &mut Trace,
-    ) -> Result<(), AgentError> {
+    ) -> Result<bool, AgentError> {
         match self.approver.approve(request, cancel) {
             ApprovalDecision::Approve => {
                 trace.approval = Some(approved.to_owned());
-                self.recheck_after_approval(tool, info, request, cancel, trace)
+                self.recheck_after_approval(tool, info, request, cancel, trace).map(|()| true)
+            }
+            ApprovalDecision::NotAsked => {
+                trace.approval = Some(Self::not_asked(approved));
+                self.recheck_after_approval(tool, info, request, cancel, trace).map(|()| false)
             }
             declined => Err(Self::declined(declined, what, cancel, trace)),
         }
@@ -3703,7 +3784,7 @@ impl ToolLayer {
         trace: &mut Trace,
     ) -> AgentError {
         match decision {
-            ApprovalDecision::Approve => {
+            ApprovalDecision::Approve | ApprovalDecision::NotAsked => {
                 AgentError::Internal("an approval was treated as a refusal".into())
             }
             ApprovalDecision::Refuse { reason } => {
@@ -4056,7 +4137,7 @@ impl ToolLayer {
         match check_statement(access, &classified, false, "query")? {
             Need::Nothing => Ok(()),
             Need::Approval { .. } => Err(AgentError::WriteRefused(format!(
-                "this query changes data (`{}`); execute_and_show runs reads only. Call with run false to put it in the editor and let the user run it, or use execute_query, which asks the user to approve it",
+                "this query changes data (`{}`); execute_and_show runs reads only. Call with run false to put it in the editor and let the user run it, or use execute_query (a dangerous change is put to the user for approval)",
                 classified.verb
             ))),
         }
@@ -4330,6 +4411,7 @@ impl ToolLayer {
                 write_bytes: 0,
                 aborted: false,
                 committing: false,
+                asked: false,
             }),
             in_use: AtomicUsize::new(0),
         });
@@ -4420,7 +4502,7 @@ impl ToolLayer {
         // The list the user approves is taken now, and no statement runs on the transaction until
         // this commit is decided (a refusal or decline lets them run again): otherwise a write
         // approved while the question is open would be committed without being on the list.
-        let (_committing, writes) = {
+        let (_committing, writes, asked_writes) = {
             let mut state = lock(&tx.state);
             if state.aborted {
                 return Err(Self::aborted(&tx.id));
@@ -4433,7 +4515,7 @@ impl ToolLayer {
             }
             let writes = state.writes.clone();
             state.committing = true;
-            (Committing(&tx), writes)
+            (Committing(&tx), writes, state.asked)
         };
         let changes = writes.len();
         let still_open = "The transaction is still open and nothing is committed: roll it back with rollback_transaction.";
@@ -4456,6 +4538,7 @@ impl ToolLayer {
                 transaction: Some(TransactionApproval {
                     id: &tx.id,
                     commit: Some(&writes),
+                    asked_writes,
                 }),
             };
             match self.approver.approve(&request, cancel) {
@@ -4477,6 +4560,7 @@ impl ToolLayer {
                         });
                     }
                 }
+                ApprovalDecision::NotAsked => trace.approval = Some(Self::not_asked("approved")),
                 declined => {
                     return Err(Self::annotate(
                         Self::declined(declined, "commit", cancel, trace),

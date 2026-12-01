@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.tablex-org/tablex-mcp",
   "title": "tablex",
-  "description": "Governed AI agent access to your saved database connections: off until enabled, writes ask you.",
+  "description": "Governed AI agent access to your saved database connections: off until enabled, dangerous changes ask you.",
   "websiteUrl": "https://github.com/tablex-org/tablex/tree/main/apps/tablex-mcp",
   "repository": {
     "url": "https://github.com/tablex-org/tablex",

@@ -561,7 +561,9 @@ async fn the_commit_of_a_transaction_is_put_to_the_app_with_every_change() {
 /// allows writes.
 async fn app_only_rig(app: Option<AppClient>) -> Rig {
     let fixture = Fixture::with_notify(app);
-    fixture.write_settings(r#"{"schema_version": 7, "ai": {"mcp_writes": true, "approve_in_app_only": true}}"#);
+    // No word about `ask_every_change` (a file of an older tablex): approving only in the app means
+    // every change is asked about there.
+    fixture.write_settings_exact(r#"{"schema_version": 7, "ai": {"mcp_writes": true, "approve_in_app_only": true}}"#);
     let conn = fixture.typed_connection(Some("read_write"), "");
     let asker = Asker::answering(true, Ok(accepted(true)));
     let seen = Arc::clone(&asker.seen);
@@ -708,4 +710,24 @@ async fn a_program_that_only_bound_the_socket_is_never_asked_and_cannot_approve(
     assert!(message.contains("could not be asked") && message.contains("no approval token"), "{message}");
     assert!(!saw_a_question.load(std::sync::atomic::Ordering::SeqCst), "the question never reached it");
     assert_eq!(rig.written().await, 0);
+}
+
+#[tokio::test]
+async fn approving_only_in_the_app_asks_about_a_plain_change_unless_the_file_says_not_to_ask() {
+    // Said so: nobody is asked about a plain change.
+    let app = App::listening(Mode::Answer(true));
+    let fixture = Fixture::with_notify(Some(app.client()));
+    fixture.write_settings_exact(
+        r#"{"schema_version": 7, "ai": {"mcp_writes": true, "approve_in_app_only": true, "ask_every_change": false}}"#,
+    );
+    let conn = fixture.typed_connection(Some("read_write"), "");
+    let asker = Asker::answering(true, Ok(accepted(true)));
+    let seen = Arc::clone(&asker.seen);
+    let harness = Harness::start_with(fixture, asker).await;
+    harness.call("open_session", json!({"connection_id": conn.id})).await;
+    let result = harness.call("execute_query", json!({"connection_id": conn.id, "statement": INSERT})).await;
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    assert!(app.asked().is_empty() && seen.asked().is_empty(), "nobody was asked");
+    harness.client.cancel().await.unwrap();
+    harness.server.await.unwrap().unwrap();
 }

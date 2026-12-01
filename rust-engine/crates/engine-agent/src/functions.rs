@@ -476,6 +476,19 @@ pub fn blocked_function(
             return Some(routine);
         }
     }
+    if matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb) {
+        if let Some(routine) = mysql_dynamic_sql(sql, options) {
+            return Some(routine);
+        }
+        if let Some(native) = mysql_native_code(sql, options) {
+            return Some(native);
+        }
+    }
+    if kind == ConnectionKind::PostgreSql {
+        if let Some(found) = pg_object_options_issue(sql, options) {
+            return Some(found);
+        }
+    }
     let patterns = table(kind);
     if patterns.is_empty() {
         return None;
@@ -552,44 +565,56 @@ fn file_statement(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> O
         return None;
     }
     let scan = tokens(sql, options);
-    for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
-        let words: Vec<Option<String>> = statement
-            .iter()
-            .map(|token| (token.kind == SqlTokenKind::Word).then(|| sql[token.range.clone()].to_ascii_uppercase()))
-            .collect();
-        match (kind, words.first().and_then(|word| word.as_deref())) {
-            (ConnectionKind::Sqlite, Some("ATTACH")) => return Some("ATTACH DATABASE".to_owned()),
-            (ConnectionKind::Sqlite, Some("VACUUM")) if words.iter().any(|word| word.as_deref() == Some("INTO")) => {
-                return Some("VACUUM INTO".to_owned());
-            }
-            (ConnectionKind::PostgreSql, Some("COPY")) => {
-                // The first TO or FROM outside parentheses (`COPY (SELECT ... FROM t)` has its own).
-                let mut depth = 0usize;
-                for (at, token) in statement.iter().enumerate() {
-                    match token.kind {
-                        SqlTokenKind::Open => depth += 1,
-                        SqlTokenKind::Close => depth = depth.saturating_sub(1),
-                        _ if depth == 0 => {
-                            let Some(direction) = words[at].as_deref().filter(|word| matches!(*word, "TO" | "FROM")) else {
-                                continue;
-                            };
-                            let target = words.get(at + 1).and_then(|word| word.as_deref());
-                            if !matches!(target, Some("STDIN" | "STDOUT")) {
-                                return Some(format!("COPY {direction} a file or program"));
-                            }
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            (ConnectionKind::PostgreSql, Some("CREATE" | "ALTER")) => {
-                if let Some(found) = file_fdw_statement(sql, statement, &words) {
-                    return Some(found);
-                }
-            }
-            _ => {}
+    scan.tokens
+        .split(|token| token.kind == SqlTokenKind::Semicolon)
+        .find_map(|statement| file_statement_of(sql, kind, statement))
+}
+
+/// [`file_statement`] for the tokens of one statement.
+fn file_statement_of(
+    sql: &str,
+    kind: ConnectionKind,
+    statement: &[engine_driver_kit::sql::SqlToken],
+) -> Option<String> {
+    use engine_driver_kit::sql::SqlTokenKind;
+    let words: Vec<Option<String>> = statement
+        .iter()
+        .map(|token| (token.kind == SqlTokenKind::Word).then(|| sql[token.range.clone()].to_ascii_uppercase()))
+        .collect();
+    match (kind, words.first().and_then(|word| word.as_deref())) {
+        (ConnectionKind::Sqlite, Some("ATTACH")) => return Some("ATTACH DATABASE".to_owned()),
+        (ConnectionKind::Sqlite, Some("VACUUM")) if words.iter().any(|word| word.as_deref() == Some("INTO")) => {
+            return Some("VACUUM INTO".to_owned());
         }
+        (ConnectionKind::PostgreSql, Some("COPY")) => {
+            // The first TO or FROM outside parentheses (`COPY (SELECT ... FROM t)` has its own).
+            let mut depth = 0usize;
+            for (at, token) in statement.iter().enumerate() {
+                match token.kind {
+                    SqlTokenKind::Open => depth += 1,
+                    SqlTokenKind::Close => depth = depth.saturating_sub(1),
+                    _ if depth == 0 => {
+                        let Some(direction) = words[at].as_deref().filter(|word| matches!(*word, "TO" | "FROM")) else {
+                            continue;
+                        };
+                        let target = words.get(at + 1).and_then(|word| word.as_deref());
+                        if !matches!(target, Some("STDIN" | "STDOUT")) {
+                            return Some(format!("COPY {direction} a file or program"));
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Loads a shared library into the server's process.
+        (ConnectionKind::PostgreSql, Some("LOAD")) => return Some("LOAD of a shared library".to_owned()),
+        (ConnectionKind::PostgreSql, Some("CREATE" | "ALTER")) => {
+            if let Some(found) = file_fdw_statement(sql, statement, &words) {
+                return Some(found);
+            }
+        }
+        _ => {}
     }
     None
 }
@@ -653,13 +678,38 @@ fn file_fdw_statement(
 
 /// PostgreSQL `CREATE [OR REPLACE] FUNCTION|PROCEDURE`: the body is a string, so the scans of the
 /// token stream never see inside it (`... AS $$ COPY t TO PROGRAM 'id' $$ LANGUAGE plpgsql`).
-/// A routine in a language other than plain `sql` is refused (its body is code we do not read); the
-/// body of an `sql` one is scanned with [`blocked_function`] itself, so what is refused outside a
-/// function is refused inside one. (MySQL and MariaDB bodies are tokens, not a string: the scans of
-/// `blocked_function` already see them. SQLite has no stored routines.)
+/// Only the languages whose body is SQL text the scans can read are allowed: `sql`, and `plpgsql`
+/// (a trigger function, `RETURNS trigger LANGUAGE plpgsql`, is the usual one). Any other language
+/// (`plpython3u`, `plperlu`, `c`, `internal`, ...) is code we do not read and is refused. The body
+/// (a `'...'`, `E'...'` or `$tag$...$tag$` literal) is scanned with [`blocked_function`] itself, so
+/// what is refused outside a function is refused inside one; a `plpgsql` body also has its `COPY`
+/// and `file_fdw` statements looked for after `BEGIN`, `THEN` and the like (not only at the start of
+/// a statement), and `EXECUTE` of anything but a plain string literal is refused: dynamic SQL is
+/// built when the function runs, so no scan can see it. (MySQL and MariaDB bodies are tokens, not a
+/// string: the scans of `blocked_function` already see them. SQLite has no stored routines.)
 fn routine_issue(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    let routines = match routines(sql, options) {
+        Ok(routines) => routines,
+        Err(issue) => return Some(issue),
+    };
+    for (plpgsql, body) in routines {
+        if let Some(found) = blocked_function(&body, ConnectionKind::PostgreSql, options) {
+            return Some(found);
+        }
+        if let Some(found) = routine_body_issue(&body, plpgsql, options) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// The bodies of the `CREATE [OR REPLACE] FUNCTION|PROCEDURE` statements of `sql`, each with whether
+/// its language is `plpgsql` (else `sql`); `Err` is what makes one unusable (a language that is not
+/// read, a body this check cannot read).
+fn routines(sql: &str, options: &SqlLexOptions) -> Result<Vec<(bool, String)>, String> {
     use engine_driver_kit::sql::{tokens, SqlTokenKind};
     let scan = tokens(sql, options);
+    let mut found = Vec::new();
     for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
         let text = |at: usize| statement.get(at).map(|token| &sql[token.range.clone()]);
         let word = |at: usize| {
@@ -679,6 +729,7 @@ fn routine_issue(sql: &str, options: &SqlLexOptions) -> Option<String> {
         };
         let mut depth = 0usize;
         let mut bodies = Vec::new();
+        let mut plpgsql = false;
         for (index, token) in statement.iter().enumerate() {
             match token.kind {
                 SqlTokenKind::Open => depth += 1,
@@ -687,19 +738,21 @@ fn routine_issue(sql: &str, options: &SqlLexOptions) -> Option<String> {
                 SqlTokenKind::Word if depth == 0 => match word(index).as_deref() {
                     Some("LANGUAGE") => {
                         let language = text(index + 1).unwrap_or_default();
-                        if !language.trim_matches(['\'', '"']).eq_ignore_ascii_case("sql")
-                            || language.starts_with(['e', 'E'])
-                        {
-                            return Some(format!(
-                                "CREATE {routine} in a language other than sql ({})",
+                        let name = language.trim_matches(['\'', '"']);
+                        let allowed = !language.starts_with(['e', 'E'])
+                            && (name.eq_ignore_ascii_case("sql") || name.eq_ignore_ascii_case("plpgsql"));
+                        if !allowed {
+                            return Err(format!(
+                                "CREATE {routine} in a language other than sql or plpgsql ({})",
                                 crate::sanitize::clean_name(language, crate::sanitize::MAX_NAME_CHARS)
                             ));
                         }
+                        plpgsql = name.eq_ignore_ascii_case("plpgsql");
                     }
                     Some("AS") => {
                         if let Some(quoted) = statement.get(index + 1).filter(|next| next.kind == SqlTokenKind::Quoted) {
                             let Some(body) = string_body(&sql[quoted.range.clone()]) else {
-                                return Some(format!("CREATE {routine} with a body this check cannot read"));
+                                return Err(format!("CREATE {routine} with a body this check cannot read"));
                             };
                             bodies.push(body);
                         }
@@ -709,8 +762,176 @@ fn routine_issue(sql: &str, options: &SqlLexOptions) -> Option<String> {
                 _ => {}
             }
         }
-        for body in bodies {
-            if let Some(found) = blocked_function(&body, ConnectionKind::PostgreSql, options) {
+        found.extend(bodies.into_iter().map(|body| (plpgsql, body)));
+    }
+    Ok(found)
+}
+
+/// The first dangerous statement inside the body of a PostgreSQL routine. A routine runs when it is
+/// called or its trigger fires, with no question asked then, so creating one that holds such a
+/// statement is as dangerous as running the statement. The statements of the body are judged by
+/// [`crate::routines::text_danger`] (the top-level rule: `DROP`, `TRUNCATE`, an `ALTER` that is not
+/// additive, `GRANT`, `REVOKE`, `REASSIGN`, a `DELETE` or `UPDATE` without `WHERE`, ... found after
+/// `BEGIN`, `THEN` and the like as well), and the string of an `EXECUTE '...'` is judged as the
+/// statement it is.
+pub fn routine_danger(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    use engine_driver_kit::sql::{tokens, SqlTokenKind};
+    // Everything looked at is a body this check can read; an unreadable one is refused elsewhere.
+    for (_, body) in routines(sql, options).ok()? {
+        if let Some(reason) = crate::routines::text_danger(&body, ConnectionKind::PostgreSql, options, 0, None) {
+            return Some(crate::routines::in_body("routine", reason));
+        }
+        let scan = tokens(&body, options);
+        for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
+            for at in 0..statement.len() {
+                let is = |index: usize, name: &str| {
+                    statement.get(index).is_some_and(|token| {
+                        token.kind == SqlTokenKind::Word && body[token.range.clone()].eq_ignore_ascii_case(name)
+                    })
+                };
+                if !is(at, "EXECUTE") || is(at + 1, "FUNCTION") || is(at + 1, "PROCEDURE") {
+                    continue;
+                }
+                let command = statement
+                    .get(at + 1)
+                    .filter(|next| next.kind == SqlTokenKind::Quoted)
+                    .and_then(|next| string_body(&body[next.range.clone()]));
+                if let Some(reason) = command
+                    .and_then(|command| crate::classify::classify_sql(&command, ConnectionKind::PostgreSql, options).danger)
+                {
+                    return Some(crate::routines::in_body("routine", reason));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// MySQL / MariaDB: `PREPARE` and `EXECUTE` in the body of a `CREATE PROCEDURE|FUNCTION|TRIGGER|EVENT`
+/// run a statement built when the routine runs, which no scan of the text can see. (The body itself
+/// is tokens, so the other scans of [`blocked_function`] already read it.)
+fn mysql_dynamic_sql(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    use engine_driver_kit::sql::{tokens, SqlTokenKind};
+    let scan = tokens(sql, options);
+    let word = |at: usize| {
+        scan.tokens
+            .get(at)
+            .filter(|token| token.kind == SqlTokenKind::Word)
+            .map(|token| sql[token.range.clone()].to_ascii_uppercase())
+    };
+    // The header must be where a statement starts (a table with a column named `event` is no routine).
+    let mut start = 0;
+    let routine = loop {
+        let end = scan.tokens[start..]
+            .iter()
+            .position(|token| token.kind == SqlTokenKind::Semicolon)
+            .map_or(scan.tokens.len(), |position| start + position);
+        if crate::routines::mysql_header(sql, &scan.tokens[start..end]).is_some() {
+            break start;
+        }
+        if end >= scan.tokens.len() {
+            return None;
+        }
+        start = end + 1;
+    };
+    if let Some(found) = crate::routines::forbidden_in_body(sql, options) {
+        return Some(found);
+    }
+    for at in routine..scan.tokens.len() {
+        match word(at).as_deref() {
+            Some("PREPARE" | "EXECUTE") => return Some("PREPARE or EXECUTE of dynamic SQL in a routine body".to_owned()),
+            // `SET GLOBAL|PERSIST|PERSIST_ONLY x = ...` and `SET @@global.x = ...` change the server for
+            // everybody; a statement at the top level is refused for being a `SET`, and so is this
+            // one. (A plain `SET v = ...`, `SET NEW.x = ...` and `SET @x = ...` are allowed.)
+            Some("GLOBAL" | "PERSIST" | "PERSIST_ONLY") => {
+                let previous = at.checked_sub(1);
+                let named = previous.is_some_and(|prev| {
+                    word(prev).as_deref() == Some("SET") || scan.tokens[prev].kind == SqlTokenKind::Comma
+                });
+                let at_at = at >= 2
+                    && [at - 1, at - 2].iter().all(|&index| {
+                        scan.tokens[index].kind == SqlTokenKind::Other && sql.as_bytes()[scan.tokens[index].range.start] == b'@'
+                    });
+                let in_set = (routine..at)
+                    .rev()
+                    .take_while(|&index| scan.tokens[index].kind != SqlTokenKind::Semicolon)
+                    .any(|index| word(index).as_deref() == Some("SET"));
+                if (named || at_at) && in_set {
+                    return Some("SET GLOBAL or PERSIST (a setting of the whole server) in a routine body".to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// MySQL / MariaDB: what loads native code or reads a file by a clause of its own: `CREATE
+/// [AGGREGATE] FUNCTION f RETURNS type SONAME 'lib.so'` (a library of the server's machine, run in
+/// its process) and `CREATE|ALTER TABLE ... ENGINE = CONNECT ... FILE_NAME = '...'` (a table over a
+/// file, as `file_fdw` is on PostgreSQL).
+fn mysql_native_code(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    use engine_driver_kit::sql::{tokens, SqlTokenKind};
+    let scan = tokens(sql, options);
+    for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
+        let word = |at: usize| {
+            statement
+                .get(at)
+                .filter(|token| token.kind == SqlTokenKind::Word)
+                .map(|token| sql[token.range.clone()].to_ascii_uppercase())
+        };
+        let has = |name: &str| (0..statement.len()).any(|at| word(at).as_deref() == Some(name));
+        if matches!(crate::routines::mysql_header(sql, statement), Some((crate::routines::Routine::Function, _))) && has("SONAME") {
+            return Some("CREATE FUNCTION ... SONAME (loads a library into the server)".to_owned());
+        }
+        if matches!(word(0).as_deref(), Some("CREATE" | "ALTER"))
+            && has("FILE_NAME")
+            && crate::routines::engine_value(sql, statement).as_deref() == Some("CONNECT")
+        {
+            return Some("CREATE TABLE with ENGINE = CONNECT and FILE_NAME (reads a file)".to_owned());
+        }
+    }
+    None
+}
+
+/// PostgreSQL `CREATE OPERATOR|AGGREGATE|TYPE|CAST|TRANSFORM ...`: the options name functions
+/// (`FUNCTION = f`, `SFUNC = f`, `INPUT = f`, `SUBTYPE_DIFF = f`) that the server calls with its own
+/// rights, so a blocked function named there (`pg_read_file`, `dblink_exec`, ...) is as blocked as a
+/// call to it.
+fn pg_object_options_issue(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    use engine_driver_kit::sql::{tokens, SqlTokenKind};
+    let scan = tokens(sql, options);
+    for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
+        let word = |at: usize| {
+            statement
+                .get(at)
+                .filter(|token| token.kind == SqlTokenKind::Word)
+                .map(|token| sql[token.range.clone()].to_ascii_uppercase())
+        };
+        let object = if word(1).as_deref() == Some("OR") { 3 } else { 1 };
+        if word(0).as_deref() != Some("CREATE")
+            || !matches!(word(object).as_deref(), Some("OPERATOR" | "AGGREGATE" | "TYPE" | "CAST" | "TRANSFORM" | "ACCESS" | "TEXT"))
+        {
+            continue;
+        }
+        for at in 0..statement.len() {
+            let equals = statement[at].kind == SqlTokenKind::Other && sql.as_bytes()[statement[at].range.start] == b'=';
+            if !equals {
+                continue;
+            }
+            // The name after `=`, qualified or not: its last part is the function.
+            let mut last = at + 1;
+            while statement.get(last + 1).is_some_and(|token| token.kind == SqlTokenKind::Other && sql.as_bytes()[token.range.start] == b'.')
+                && statement.get(last + 2).is_some()
+            {
+                last += 2;
+            }
+            let Some(token) = statement.get(last) else { continue };
+            let text = sql[token.range.clone()].trim_matches('"');
+            if token.kind == SqlTokenKind::Quoted && !sql[token.range.clone()].starts_with('"') {
+                continue;
+            }
+            if let Some(found) = blocked_function(&format!("{text}()"), ConnectionKind::PostgreSql, options) {
                 return Some(found);
             }
         }
@@ -718,9 +939,114 @@ fn routine_issue(sql: &str, options: &SqlLexOptions) -> Option<String> {
     None
 }
 
-/// The text inside a plain `'...'` or `$tag$...$tag$` literal (`''` undoubled); `None` for any other
-/// form (an `E'...'` string with backslash escapes) or a literal that is not closed.
+/// What a PostgreSQL routine body does that [`blocked_function`] cannot see by reading it as a
+/// script: a file or program statement that does not start a statement of the text (in plpgsql it
+/// follows `BEGIN`, `THEN`, `ELSE`, `LOOP`, a label), and dynamic SQL.
+fn routine_body_issue(body: &str, plpgsql: bool, options: &SqlLexOptions) -> Option<String> {
+    use engine_driver_kit::sql::{tokens, SqlTokenKind};
+    let scan = tokens(body, options);
+    for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
+        let word = |at: usize| {
+            statement
+                .get(at)
+                .filter(|token| token.kind == SqlTokenKind::Word)
+                .map(|token| body[token.range.clone()].to_ascii_uppercase())
+        };
+        for at in 0..statement.len() {
+            match word(at).as_deref() {
+                // Session state in a body is as refused as at the top level.
+                Some("SET" | "RESET" | "DISCARD")
+                    if at == 0 || matches!(word(at - 1).as_deref(), Some("BEGIN" | "THEN" | "ELSE" | "LOOP")) =>
+                {
+                    return Some("SET, RESET or DISCARD (it changes the session) in a routine body".to_owned());
+                }
+                // A routine made inside a routine: its body is not read here.
+                Some("CREATE")
+                    if at > 0
+                        && matches!(
+                            (word(at + 1).as_deref(), word(at + 2).as_deref(), word(at + 3).as_deref()),
+                            (Some("FUNCTION" | "PROCEDURE"), _, _) | (Some("OR"), Some("REPLACE"), Some("FUNCTION" | "PROCEDURE"))
+                        ) =>
+                {
+                    return Some("CREATE FUNCTION or PROCEDURE inside a routine body".to_owned());
+                }
+                // The same statements the script scan looks for, from this word on.
+                // `LOAD` of a library, after `BEGIN`, `THEN`, `ELSE`, `LOOP`.
+                Some("LOAD") if at > 0 && matches!(word(at - 1).as_deref(), Some("BEGIN" | "THEN" | "ELSE" | "LOOP")) => {
+                    return Some("LOAD of a shared library".to_owned());
+                }
+                Some("COPY" | "CREATE" | "ALTER") if plpgsql && at > 0 => {
+                    if let Some(found) = file_statement_of(body, ConnectionKind::PostgreSql, &statement[at..]) {
+                        return Some(found);
+                    }
+                }
+                // `EXECUTE FUNCTION f()` is the trigger syntax; any other `EXECUTE` runs text.
+                Some("EXECUTE") if !matches!(word(at + 1).as_deref(), Some("FUNCTION" | "PROCEDURE")) => {
+                    let literal = statement
+                        .get(at + 1)
+                        .filter(|next| next.kind == SqlTokenKind::Quoted)
+                        .and_then(|next| string_body(&body[next.range.clone()]));
+                    let ends = |at: usize| match statement.get(at) {
+                        None => true,
+                        Some(_) => matches!(word(at).as_deref(), Some("INTO" | "USING" | "STRICT")),
+                    };
+                    match literal {
+                        // A string that is the whole command: it is a statement, judged as one.
+                        Some(command) if ends(at + 2) => {
+                            let judged = crate::classify::classify_sql(&command, ConnectionKind::PostgreSql, options);
+                            if let Some(found) = judged.blocked_function {
+                                return Some(found);
+                            }
+                            if let Some(clause) = judged.unsupported_clause {
+                                return Some(format!("{clause} in dynamic SQL"));
+                            }
+                            if judged.session_state || judged.statements != 1 {
+                                return Some("EXECUTE of a session statement or of more than one statement".to_owned());
+                            }
+                            if let Some(found) = routine_body_issue(&command, plpgsql, options) {
+                                return Some(found);
+                            }
+                        }
+                        _ => return Some("EXECUTE of dynamic SQL in a routine body".to_owned()),
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// The text inside a `'...'`, `E'...'` or `$tag$...$tag$` literal (`''` undoubled; in an `E` string
+/// also `\\`, `\'`, `\n`, `\t` and `\r`); `None` for any other form (an `E` string with an octal,
+/// hex or Unicode escape, whose text this check does not rebuild) or a literal that is not closed.
 fn string_body(literal: &str) -> Option<String> {
+    if let Some(rest) = literal.strip_prefix(['e', 'E']) {
+        let inner = rest.strip_prefix('\'')?.strip_suffix('\'')?;
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => out.push(match chars.next()? {
+                    '\\' => '\\',
+                    '\'' => '\'',
+                    'n' => '\n',
+                    't' => '\t',
+                    'r' => '\r',
+                    _ => return None,
+                }),
+                '\'' => {
+                    // A doubled quote is one quote; a lone one ended the string early.
+                    if chars.next()? != '\'' {
+                        return None;
+                    }
+                    out.push('\'');
+                }
+                c => out.push(c),
+            }
+        }
+        return Some(out);
+    }
     if let Some(rest) = literal.strip_prefix('\'') {
         return Some(rest.strip_suffix('\'')?.replace("''", "'"));
     }
@@ -965,21 +1291,63 @@ mod tests {
         }
     }
 
+    /// The `updated_at` trigger migration: a column, its trigger function and the trigger.
+    pub(crate) const UPDATED_AT_MIGRATION: &str = "ALTER TABLE items ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();\n\
+CREATE OR REPLACE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$\n\
+BEGIN\n  NEW.updated_at = now();\n  RETURN NEW;\nEND\n$$;\n\
+CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW EXECUTE FUNCTION set_updated_at();";
+
     #[test]
     fn a_routine_body_cannot_hide_a_file_or_program_statement_or_a_blocked_function() {
-        // A language that is not plain sql: its body is code that is not read here.
+        // A language that is not sql or plpgsql: its body is code that is not read here.
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void LANGUAGE 'plpython3u' AS $$ import os $$",
+            "CREATE FUNCTION f() RETURNS void AS $$ import os $$ LANGUAGE plpython3u",
+            "CREATE FUNCTION f() RETURNS void AS $$ my $x = 1 $$ LANGUAGE plperlu",
+            "CREATE FUNCTION f() RETURNS void AS 'x', 'y' LANGUAGE C",
+            "CREATE FUNCTION f() RETURNS void AS 'x' LANGUAGE internal",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE E'sql' AS $$ SELECT 1 $$",
+            "SELECT 1; CREATE FUNCTION f() RETURNS void AS $$ SELECT 1 $$ LANGUAGE plperl",
+            "CREATE PROCEDURE p() LANGUAGE plv8 AS $$ 1 $$",
+        ] {
+            let found = hit(PostgreSql, sql).unwrap_or_default();
+            assert!(found.contains("language other than sql or plpgsql"), "{sql}: {found}");
+        }
+        // A plpgsql body is read: a file or program statement is found after BEGIN, THEN and the like.
         for sql in [
             "CREATE FUNCTION f() RETURNS void AS $$ BEGIN COPY t TO PROGRAM 'id'; END $$ LANGUAGE plpgsql",
             "create or replace function f() returns void as 'begin copy t to program ''id''; end;' language plpgsql",
             "CREATE PROCEDURE p() LANGUAGE plpgsql AS $body$ BEGIN COPY t FROM PROGRAM 'id'; END $body$",
-            "CREATE FUNCTION f() RETURNS void LANGUAGE 'plpython3u' AS $$ import os $$",
-            "CREATE FUNCTION f() RETURNS void AS 'x', 'y' LANGUAGE C",
-            "CREATE FUNCTION f() RETURNS void LANGUAGE E'sql' AS $$ SELECT 1 $$",
-            "SELECT 1; CREATE FUNCTION f() RETURNS void AS $$ SELECT 1 $$ LANGUAGE plperl",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF true THEN COPY t TO '/tmp/x'; END IF; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS E'BEGIN COPY t TO PROGRAM \\'id\\'; END'",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN CREATE EXTENSION file_fdw; END $$",
         ] {
             let found = hit(PostgreSql, sql).unwrap_or_default();
-            assert!(found.contains("language other than sql"), "{sql}: {found}");
+            assert!(found.contains("file or program") || found.contains("file_fdw"), "{sql}: {found}");
         }
+        for (sql, name) in [
+            ("CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_read_file('/etc/passwd'); END $$", "pg_read_file"),
+            ("CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM lo_import('/etc/passwd'); END $$", "lo_import"),
+            ("CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM dblink_exec('x', 'y'); END $$", "dblink_exec"),
+        ] {
+            assert_eq!(hit(PostgreSql, sql).as_deref(), Some(name), "{sql}");
+        }
+        // Dynamic SQL cannot be read: refused, unless it is one plain string, which is scanned.
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE format('DROP TABLE %I', 't'); END $$",
+            "CREATE FUNCTION f(q text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; END $$",
+            "CREATE FUNCTION f(q text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'SELECT ' || q; END $$",
+        ] {
+            assert_eq!(hit(PostgreSql, sql).as_deref(), Some("EXECUTE of dynamic SQL in a routine body"), "{sql}");
+        }
+        assert_eq!(
+            hit(PostgreSql, "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'COPY t TO PROGRAM ''id'''; END $$").as_deref(),
+            Some("COPY TO a file or program")
+        );
+        assert_eq!(
+            hit(PostgreSql, "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'SELECT 1' INTO x; END $$"),
+            None
+        );
         // An sql body is scanned like the text outside a function: a file or program statement, a blocked call.
         for (sql, name) in [
             ("CREATE FUNCTION f() RETURNS void AS $$ COPY t TO PROGRAM 'id' $$ LANGUAGE sql", "COPY TO a file or program"),
@@ -994,6 +1362,10 @@ mod tests {
         }
         // Plain sql functions, and the same words as names, strings or comments, are fine.
         for sql in [
+            UPDATED_AT_MIGRATION,
+            "CREATE FUNCTION f() RETURNS trigger AS $$ BEGIN INSERT INTO log(a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 2; RETURN NEW; END $$ LANGUAGE plpgsql",
+            "CREATE FUNCTION f() RETURNS trigger AS E'BEGIN NEW.a = ''x''; RETURN NEW; END' LANGUAGE plpgsql",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN COPY t TO STDOUT; END $$",
             "CREATE FUNCTION f(a int) RETURNS int AS $$ SELECT a + 1 $$ LANGUAGE sql",
             "CREATE OR REPLACE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT a + 1'",
             "CREATE FUNCTION f(language text) RETURNS text AS $$ SELECT language $$ LANGUAGE 'sql' IMMUTABLE",
@@ -1004,6 +1376,30 @@ mod tests {
             assert_eq!(hit(PostgreSql, sql), None, "{sql}");
         }
     }
+
+    #[test]
+    fn a_mysql_routine_body_cannot_run_dynamic_sql() {
+        for kind in [MySql, MariaDb] {
+            for sql in [
+                "CREATE PROCEDURE p() BEGIN PREPARE s FROM 'SELECT 1'; EXECUTE s; END",
+                "CREATE DEFINER = 'u'@'h' PROCEDURE p(q text) BEGIN SET @q = q; PREPARE s FROM @q; END",
+                "ALTER TABLE t ADD c int; CREATE TRIGGER g BEFORE INSERT ON t FOR EACH ROW BEGIN EXECUTE s; END",
+            ] {
+                assert_eq!(
+                    hit(kind, sql).as_deref(),
+                    Some("PREPARE or EXECUTE of dynamic SQL in a routine body"),
+                    "{kind:?} {sql}"
+                );
+            }
+            // The same words outside a routine are not this check's (they are refused as statements).
+            assert_eq!(hit(kind, "PREPARE s FROM 'SELECT 1'"), None);
+            assert_eq!(hit(kind, UPDATED_AT_TRIGGER), None, "{kind:?}");
+        }
+    }
+
+    /// A MySQL trigger with a body.
+    pub(crate) const UPDATED_AT_TRIGGER: &str =
+        "CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW BEGIN SET NEW.updated_at = NOW(); END";
 
     #[test]
     fn a_mysql_routine_body_is_scanned_like_any_statement() {

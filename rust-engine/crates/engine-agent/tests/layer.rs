@@ -1441,7 +1441,8 @@ fn the_schema_context_tool_is_deterministic_and_respects_the_budget() {
 #[test]
 fn every_call_is_audited_without_secrets_or_data() {
     let secret = "Zq7-s3cr3t-pw".to_owned();
-    let approver = ScriptedApprover::new(ApprovalDecision::Approve, false);
+    // A role is a dangerous change (flagged below); the front end allows those.
+    let approver = ScriptedApprover::new(ApprovalDecision::Approve, true);
     let fx = fixture_with(
         Some(AgentAccess::ReadWrite),
         false,
@@ -1459,7 +1460,7 @@ fn every_call_is_audited_without_secrets_or_data() {
     );
     fx.call(
         "execute_query",
-        json!({"connection_id": SQL, "statement": "CREATE ROLE bob PASSWORD 'hunter2hunter2'"}),
+        json!({"connection_id": SQL, "statement": "CREATE ROLE bob PASSWORD 'hunter2hunter2'", "dangerous": true}),
     );
     fx.call(
         "execute_query",
@@ -2152,6 +2153,30 @@ fn a_level_lowered_or_a_connection_edited_while_the_question_waited_refuses_the_
             "{edit}"
         );
     }
+}
+
+#[test]
+fn a_write_the_approver_did_not_ask_about_runs_and_the_audit_says_so() {
+    let (fx, _) = with_probe(
+        AgentAccess::ReadWrite,
+        false,
+        Probe::new(|_| ApprovalDecision::NotAsked),
+    );
+    fx.open_all();
+    fx.sql.set_behavior(Behavior::Affected(1));
+    fx.ok(
+        "execute_query",
+        json!({"connection_id": SQL, "statement": "UPDATE t SET a = 1 WHERE id = 3"}),
+    );
+    assert_eq!(fx.sql.run_count(), 1, "the write ran");
+    let notes: Vec<_> = fx
+        .audit()
+        .iter()
+        .filter(|e| e.tool == "execute_query")
+        .map(|e| (e.outcome.clone(), e.approval.clone()))
+        .collect();
+    let note = Some("not asked (access read_write)".to_owned());
+    assert_eq!(notes, [("ok".to_owned(), note.clone()), ("started".to_owned(), note)]);
 }
 
 #[test]

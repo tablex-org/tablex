@@ -7,7 +7,13 @@
 //! | off         | access_denied | access_denied            | access_denied                         | access_denied    |
 //! | schema_only | access_denied | access_denied            | access_denied                         | access_denied    |
 //! | read        | run           | write_refused            | write_refused                         | see below        |
-//! | read_write  | run           | ask the approver         | dangerous_refused unless flagged, then ask (if the approver allows it) | see below |
+//! | read_write  | run           | the approver decides     | dangerous_refused unless flagged, then ask (if the approver allows it) | see below |
+//!
+//! "The approver decides" ([`Need::Approval`]): the front end's [`WriteApprover`](crate::WriteApprover)
+//! either asks a person (a yes runs it, a no or no answer does not) or, by policy, lets a plain write
+//! run without a question ([`ApprovalDecision::NotAsked`](crate::ApprovalDecision::NotAsked), audited
+//! as `not asked (access read_write)`). A dangerous write is always put to a person, and the
+//! connection tools too.
 //!
 //! Additive DDL (`CREATE ...`, `ALTER TABLE ... ADD ...`, `COMMENT ON`) is a plain write in the
 //! table, not a dangerous one: see [`crate::classify`]. A multi-statement script is `multi_statement`; transaction / session state

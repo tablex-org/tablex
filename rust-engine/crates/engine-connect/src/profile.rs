@@ -43,7 +43,7 @@ pub const MCP_WRITES_KEY: &str = "ai.mcp_writes";
 pub const MCP_WRITES_SCHEMA_VERSION: u64 = 4;
 
 /// The first `schema_version` of `settings.json` for which a missing or `true` `ai.mcp_writes` is
-/// ignored: from there on every write is put to the user per statement and no switch gates it. An
+/// ignored: from there on no switch gates a write (the access level decides, and the user's "Ask before every agent change" says whether a plain change is asked about). An
 /// explicit `false` still blocks (see [`read_mcp_writes`]).
 pub const MCP_WRITES_IGNORED_FROM_SCHEMA: u64 = 7;
 
@@ -192,6 +192,70 @@ pub fn read_approve_in_app_only(path: Option<&Path>) -> bool {
         None => false,
         Some(serde_json::Value::Bool(on)) => *on,
         Some(_) => true,
+    }
+}
+
+/// "Ask before every agent change": `{"ai": {"ask_every_change": true}}`. Off (the default): on a
+/// connection whose access is `read_write`, `tablex-mcp` runs a plain change (an insert, an update or
+/// delete with a filter, additive DDL, a transaction, a Redis or MongoDB write) without a question; a
+/// dangerous one (`DROP`, `TRUNCATE`, a `DELETE` without a filter, a routine that holds one, ...) and a
+/// change to the saved connections are always put to the user. On: every change is put to the user.
+/// (Calling an existing routine, and a trigger on an existing function, are plain changes: what they
+/// do inside is not checked.)
+pub const ASK_EVERY_CHANGE_KEY: &str = "ai.ask_every_change";
+
+/// What the file says about one boolean of its `ai` section.
+enum Flag {
+    /// No file, no `ai` section, or no such key: the file of an older app.
+    Absent,
+    Set(bool),
+    /// Unreadable, not JSON, `ai` that is not an object, or a value that is not a boolean.
+    Unusable,
+}
+
+fn ai_flag(path: Option<&Path>, key: &str) -> Flag {
+    let Some(path) = path else { return Flag::Absent };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Flag::Absent,
+        Err(_) => return Flag::Unusable,
+    };
+    let Ok(serde_json::Value::Object(root)) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Flag::Unusable;
+    };
+    match root.get("ai") {
+        None => Flag::Absent,
+        Some(serde_json::Value::Object(ai)) => match ai.get(key) {
+            None => Flag::Absent,
+            Some(serde_json::Value::Bool(on)) => Flag::Set(*on),
+            Some(_) => Flag::Unusable,
+        },
+        Some(_) => Flag::Unusable,
+    }
+}
+
+/// [`ASK_EVERY_CHANGE_KEY`] as the file says it, read at the time of each change. Off when there is
+/// no file, no `ai` section or no key, so a file of an older app loads as before. **Fails closed**:
+/// a file that cannot be read or parsed, an `ai` that is not an object, or a value that is not a
+/// boolean reads as on (asking is the safe side; the changes are refused anyway while the file is
+/// unusable).
+pub fn read_ask_every_change(path: Option<&Path>) -> bool {
+    match ai_flag(path, "ask_every_change") {
+        Flag::Absent => false,
+        Flag::Set(on) => on,
+        Flag::Unusable => true,
+    }
+}
+
+/// Whether every change is put to the user: [`read_ask_every_change`], except that a file that does
+/// not say (no `ask_every_change` key) and has [`APPROVE_IN_APP_ONLY_KEY`] on means yes. A user who
+/// does not trust their client enough to let it answer for them keeps being asked until they say
+/// otherwise.
+pub fn ask_every_change_in_effect(path: Option<&Path>) -> bool {
+    match ai_flag(path, "ask_every_change") {
+        Flag::Absent => read_approve_in_app_only(path),
+        Flag::Set(on) => on,
+        Flag::Unusable => true,
     }
 }
 
@@ -2099,6 +2163,46 @@ mod tests {
         assert!(!read(r#"{"ai": {"approve_in_app_only": false}}"#));
         assert!(read(r#"{"ai": {"approve_in_app_only": true}}"#));
         assert!(read(r#"{"ai": {"approve_in_app_only": "yes"}}"#), "not a boolean");
+        assert!(read("{ not json"));
+    }
+
+    #[test]
+    fn ask_every_change_is_off_unless_the_file_says_so_and_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert!(!read_ask_every_change(None));
+        assert!(!read_ask_every_change(Some(&path)), "no file");
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            read_ask_every_change(Some(&path))
+        };
+        // A file of an older app has no such key.
+        assert!(!read(r#"{"schema_version": 7, "ai": {"agent_access": "read_write", "approve_in_app_only": true}}"#));
+        assert!(!read(r#"{"schema_version": 7}"#));
+        assert!(!read(r#"{"ai": {"ask_every_change": false}}"#));
+        assert!(read(r#"{"ai": {"ask_every_change": true}}"#));
+        assert!(read(r#"{"ai": {"ask_every_change": "yes"}}"#), "not a boolean");
+        assert!(read(r#"{"ai": "on"}"#), "an ai section that is not an object");
+        assert!(read(r#"{"ai": null}"#));
+        assert!(read("{ not json"));
+    }
+
+    #[test]
+    fn approving_only_in_the_app_asks_about_every_change_unless_the_file_says_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert!(!ask_every_change_in_effect(None));
+        assert!(!ask_every_change_in_effect(Some(&path)), "no file");
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            ask_every_change_in_effect(Some(&path))
+        };
+        assert!(!read(r#"{"schema_version": 7, "ai": {"agent_access": "read_write"}}"#));
+        assert!(read(r#"{"schema_version": 7, "ai": {"approve_in_app_only": true}}"#), "the file of an older tablex");
+        assert!(!read(r#"{"ai": {"approve_in_app_only": true, "ask_every_change": false}}"#), "said so");
+        assert!(read(r#"{"ai": {"approve_in_app_only": false, "ask_every_change": true}}"#));
+        assert!(!read(r#"{"ai": {"approve_in_app_only": false}}"#));
+        assert!(read(r#"{"ai": "on"}"#));
         assert!(read("{ not json"));
     }
 

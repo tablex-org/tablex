@@ -1159,7 +1159,7 @@ impl WriteApprover for ShowsTwo {
         ApprovalDecision::Approve
     }
 
-    fn commit_reviewable(&self, statements: &[String]) -> Result<(), String> {
+    fn commit_reviewable(&self, statements: &[String], _asked_writes: bool) -> Result<(), String> {
         if statements.len() > 2 {
             Err("more than two changes cannot be shown".into())
         } else {

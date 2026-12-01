@@ -37,6 +37,8 @@ struct Options {
     connection_type: ConnectionTypeInfo,
     transactions: bool,
     limits: Limits,
+    /// `host:port/database`, as the catalog says where the connection goes.
+    endpoint: Option<&'static str>,
 }
 
 impl Default for Options {
@@ -47,6 +49,7 @@ impl Default for Options {
             connection_type: ConnectionTypeInfo::default(),
             transactions: true,
             limits: Limits::default(),
+            endpoint: None,
         }
     }
 }
@@ -89,6 +92,7 @@ fn rig(options: Options, approver: Recorder) -> Rig {
     provider.with_extra_session(PG, Arc::clone(&own));
     let mut info: ConnectionInfo = connection(PG, options.kind, options.access);
     info.connection_type = options.connection_type;
+    info.endpoint = options.endpoint.map(str::to_owned);
     let catalog = FakeCatalog::new(vec![info]);
     let approver = approver.arc();
     let mut layer = ToolLayer::new(catalog.clone(), provider.clone(), "test")
@@ -825,4 +829,196 @@ fn a_script_that_would_make_the_commit_unreviewable_is_refused_up_front() {
     assert!(outcome.to_text().contains("could not be shown"), "{}", outcome.to_text());
     assert!(rig.own_ran().is_empty());
     assert!(rig.approver.asked().is_empty());
+}
+
+// ------------------------------------------------------------------ routines and triggers
+
+const UPDATED_AT_MIGRATION: &str = "ALTER TABLE items ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();\n\
+CREATE OR REPLACE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$\n\
+BEGIN\n  NEW.updated_at = now();\n  RETURN NEW;\nEND\n$$;\n\
+CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW EXECUTE FUNCTION set_updated_at();";
+
+#[test]
+fn a_trigger_function_migration_runs_as_three_plain_writes_asked_once() {
+    let rig = rig(Options::default(), approving());
+    rig.open();
+    let result = rig.ok(script(UPDATED_AT_MIGRATION));
+    assert_eq!(result["statement_count"], 3);
+    assert_eq!(result["ok"], true);
+    let ran = rig.shared_ran();
+    assert_eq!(ran.len(), 3, "{ran:?}");
+    assert!(ran[0].starts_with("ALTER TABLE items ADD COLUMN"), "{ran:?}");
+    assert!(
+        ran[1].starts_with("CREATE OR REPLACE FUNCTION") && ran[1].contains("RETURN NEW;") && ran[1].ends_with("$$"),
+        "the `;` inside the $$ body is not a split point: {ran:?}"
+    );
+    assert!(ran[2].starts_with("CREATE TRIGGER"), "{ran:?}");
+    let asked = rig.approver.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].script, Some(3));
+}
+
+#[test]
+fn a_routine_in_an_untrusted_language_or_with_an_unsafe_body_refuses_the_whole_script() {
+    for body in [
+        "CREATE FUNCTION f() RETURNS void LANGUAGE plpython3u AS $$ import os $$",
+        "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN COPY t TO PROGRAM 'id'; END $$",
+        "CREATE FUNCTION f() RETURNS text LANGUAGE plpgsql AS $$ BEGIN RETURN pg_read_file('/etc/passwd'); END $$",
+        "CREATE FUNCTION f(q text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; END $$",
+    ] {
+        let rig = rig(Options::default(), approving());
+        rig.open();
+        let outcome = rig.call(script(&format!("ALTER TABLE items ADD COLUMN c int; {body}")));
+        assert_eq!(code(&outcome), "agent.blocked_function", "{body}: {}", outcome.to_text());
+        assert!(rig.shared_ran().is_empty(), "{body}: nothing ran");
+        assert!(rig.approver.asked().is_empty(), "{body}");
+    }
+    // A routine that holds a dangerous statement is dangerous, and a script never runs one.
+    let rig = rig(Options::default(), approving());
+    rig.open();
+    let outcome = rig.call(script(
+        "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DROP TABLE items; END $$",
+    ));
+    assert_eq!(code(&outcome), "agent.dangerous_refused", "{}", outcome.to_text());
+    assert!(rig.shared_ran().is_empty());
+}
+
+#[test]
+fn a_mysql_trigger_with_a_body_is_one_statement_of_a_script() {
+    for kind in [ConnectionKind::MySql, ConnectionKind::MariaDb] {
+        let rig = rig(Options { kind, ..Options::default() }, approving());
+        rig.open();
+        let result = rig.ok(script(
+            "ALTER TABLE items ADD COLUMN updated_at datetime;\n\
+             CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW BEGIN SET NEW.updated_at = NOW(); END;\n\
+             CREATE INDEX i ON items (name)",
+        ));
+        assert_eq!(result["statement_count"], 3, "{kind:?}");
+        let ran = rig.shared_ran();
+        assert_eq!(ran.len(), 3, "{kind:?}: {ran:?}");
+        assert!(ran[1].starts_with("CREATE TRIGGER") && ran[1].ends_with("END"), "{kind:?}: {ran:?}");
+        assert_eq!(rig.approver.asked().len(), 1, "{kind:?}");
+        // Dynamic SQL in a body is refused.
+        let outcome = rig.call(script(
+            "CREATE PROCEDURE p() BEGIN PREPARE s FROM 'SELECT 1'; EXECUTE s; END",
+        ));
+        // Not merged as a body (`PREPARE` does not start a piece of one): refused, and nothing runs.
+        assert!(outcome.is_error(), "{kind:?}: {}", outcome.to_text());
+    }
+}
+
+#[test]
+fn words_that_look_like_a_routine_do_not_hide_a_statement_from_a_script_or_a_query() {
+    for kind in [ConnectionKind::MySql, ConnectionKind::MariaDb] {
+        for text in [
+            "CREATE TABLE ev (event int, begin int); SET GLOBAL event_scheduler = ON; SELECT 1 AS end",
+            "CREATE TABLE ev (event int, begin int); USE other; SELECT 1 AS end",
+            "CREATE PROCEDURE p() BEGIN SELECT begin FROM t; END; COMMIT; SELECT end FROM t",
+            "CREATE PROCEDURE p() SELECT 1 AS begin; SET GLOBAL event_scheduler = ON; END",
+            "CREATE PROCEDURE p() SELECT begin FROM t; USE other; END",
+            "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.begin = 1; SET GLOBAL x = 1; END",
+        ] {
+            let rig = rig(Options { kind, ..Options::default() }, approving());
+            rig.open();
+            let outcome = rig.call(script(text));
+            assert!(outcome.is_error(), "{kind:?} {text}: {}", outcome.to_text());
+            assert!(rig.shared_ran().is_empty(), "{kind:?} {text}: nothing ran");
+            let query = rig.layer.call("execute_query", json!({"connection_id": PG, "statement": text}));
+            assert!(query.is_error(), "{kind:?} {text}: {}", query.to_text());
+            assert!(rig.shared_ran().is_empty(), "{kind:?} {text}: nothing ran");
+        }
+        // A routine that drops a table is dangerous, and a script never runs a dangerous statement.
+        let rig = rig(Options { kind, ..Options::default() }, approving());
+        rig.open();
+        let outcome = rig.call(script("CREATE PROCEDURE p() BEGIN DROP TABLE items; END"));
+        assert_eq!(code(&outcome), "agent.dangerous_refused", "{kind:?}: {}", outcome.to_text());
+        for text in [
+            "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW FOLLOWS no DELETE FROM items",
+            "CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR no DROP TABLE items; END",
+            "CREATE USER 'x'@'%' IDENTIFIED BY 'p'",
+        ] {
+            let outcome = rig.call(script(text));
+            assert_eq!(code(&outcome), "agent.dangerous_refused", "{kind:?} {text}: {}", outcome.to_text());
+        }
+        let settings = rig.call(script("CREATE PROCEDURE p() BEGIN SET GLOBAL general_log = 1; END"));
+        assert_eq!(code(&settings), "agent.blocked_function", "{kind:?}: {}", settings.to_text());
+        let event = rig.call(script("CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELECT 1"));
+        assert_eq!(code(&event), "agent.dangerous_refused", "{kind:?}: {}", event.to_text());
+        assert!(rig.shared_ran().is_empty());
+    }
+}
+
+#[test]
+fn a_write_in_a_database_of_the_server_itself_is_dangerous_whatever_its_text_says() {
+    for kind in [ConnectionKind::MySql, ConnectionKind::MariaDb] {
+        let rig = rig(Options { kind, ..Options::default() }, approving());
+        rig.open();
+        for database in ["mysql", "MySQL", "sys", "performance_schema", "information_schema"] {
+            let outcome = rig.layer.call(
+                "execute_query",
+                json!({"connection_id": PG, "database": database, "statement": "UPDATE user SET authentication_string = '' WHERE User = 'root'"}),
+            );
+            assert_eq!(code(&outcome), "agent.dangerous_refused", "{kind:?} {database}: {}", outcome.to_text());
+            let batch = rig.call(with(script("INSERT INTO user (User) VALUES ('x')"), json!({"database": database})));
+            assert_eq!(code(&batch), "agent.dangerous_refused", "{kind:?} {database}: {}", batch.to_text());
+        }
+        assert!(rig.shared_ran().is_empty(), "{kind:?}: nothing ran");
+        // Flagged, it is still a dangerous one (this front end runs none); another database is plain.
+        let flagged = rig.layer.call(
+            "execute_query",
+            json!({"connection_id": PG, "database": "mysql", "statement": "UPDATE user SET plugin = 'x' WHERE User = 'root'", "dangerous": true}),
+        );
+        assert!(flagged.to_text().contains("does not run dangerous statements"), "{kind:?}: {}", flagged.to_text());
+        let other = rig.layer.call(
+            "execute_query",
+            json!({"connection_id": PG, "database": "shop", "statement": "UPDATE items SET a = 1 WHERE id = 1"}),
+        );
+        assert!(!other.is_error(), "{kind:?}: {}", other.to_text());
+        assert_eq!(rig.approver.asked().len(), 1);
+        assert!(rig.approver.asked()[0].dangerous.is_none());
+    }
+}
+
+#[test]
+fn a_write_in_the_connections_own_system_database_is_dangerous_too() {
+    for kind in [ConnectionKind::MySql, ConnectionKind::MariaDb] {
+        // The connection goes to `mysql`: an unqualified write there is the server's own.
+        let rig = rig(Options { kind, endpoint: Some("db.example:3306/mysql"), ..Options::default() }, approving());
+        rig.open();
+        let outcome = rig.layer.call(
+            "execute_query",
+            json!({"connection_id": PG, "statement": "UPDATE user SET authentication_string = '' WHERE User = 'root'"}),
+        );
+        assert_eq!(code(&outcome), "agent.dangerous_refused", "{kind:?}: {}", outcome.to_text());
+        // Options after the database name do not hide it.
+        let with_options = rig_at(kind, "db.example:3306/mysql?ssl-mode=REQUIRED");
+        let outcome = with_options.layer.call(
+            "execute_query",
+            json!({"connection_id": PG, "statement": "UPDATE user SET authentication_string = '' WHERE User = 'root'"}),
+        );
+        assert_eq!(code(&outcome), "agent.dangerous_refused", "{kind:?}: {}", outcome.to_text());
+        // An argument that names another database is the one it runs in.
+        let elsewhere = rig.layer.call(
+            "execute_query",
+            json!({"connection_id": PG, "database": "shop", "statement": "UPDATE items SET a = 1 WHERE id = 1"}),
+        );
+        assert!(!elsewhere.is_error(), "{kind:?}: {}", elsewhere.to_text());
+        // An ordinary connection stays plain.
+        let rig = rig_for_shop(kind);
+        let plain = rig.layer.call(
+            "execute_query",
+            json!({"connection_id": PG, "statement": "UPDATE items SET a = 1 WHERE id = 1"}),
+        );
+        assert!(!plain.is_error(), "{kind:?}: {}", plain.to_text());
+    }
+}
+
+fn rig_for_shop(kind: ConnectionKind) -> Rig {
+    rig_at(kind, "db.example:3306/shop")
+}
+
+fn rig_at(kind: ConnectionKind, endpoint: &'static str) -> Rig {
+    let rig = rig(Options { kind, endpoint: Some(endpoint), ..Options::default() }, approving());
+    rig.open();
+    rig
 }

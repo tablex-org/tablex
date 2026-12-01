@@ -389,7 +389,7 @@ fn the_real_binary_reads_the_switch_from_the_apps_settings_file_and_asks_the_cli
     // asked: the reason is the client.
     std::fs::write(
         &settings,
-        r#"{"schema_version": 7, "ai": {"mcp_writes": true}}"#,
+        r#"{"schema_version": 7, "ai": {"mcp_writes": true, "ask_every_change": true}}"#,
     )
     .unwrap();
     let mut session = start();
@@ -421,7 +421,7 @@ fn the_real_binary_reads_the_switch_from_the_apps_settings_file_and_asks_the_cli
     // A client that declares elicitation is asked, and a yes runs the statement.
     std::fs::write(
         &settings,
-        r#"{"schema_version": 7, "ai": {"mcp_writes": true}}"#,
+        r#"{"schema_version": 7, "ai": {"mcp_writes": true, "ask_every_change": true}}"#,
     )
     .unwrap();
     let mut session = start();

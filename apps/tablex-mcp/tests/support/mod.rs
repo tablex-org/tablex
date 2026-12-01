@@ -246,7 +246,22 @@ impl Fixture {
         );
     }
 
+    /// Writes `text` as the settings file, with "Ask before every agent change" on unless the text
+    /// says otherwise: the tests of the questions (which are most of them) are about a user who
+    /// asked to be asked. [`write_settings_exact`](Self::write_settings_exact) is the file as it is.
     pub fn write_settings(&self, text: &str) {
+        let mut file: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        match file.get_mut("ai").and_then(Value::as_object_mut) {
+            Some(ai) => {
+                ai.entry("ask_every_change").or_insert(json!(true));
+                self.write_settings_exact(&file.to_string());
+            }
+            None => self.write_settings_exact(text),
+        }
+    }
+
+    /// The settings file exactly as given.
+    pub fn write_settings_exact(&self, text: &str) {
         std::fs::write(self.settings_path(), text).unwrap();
     }
 

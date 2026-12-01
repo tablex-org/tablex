@@ -8,9 +8,9 @@
 //!   to the user: `add_connection`, `duplicate_connection`, `remove_connection`): `list_connections`, `open_session`,
 //!   `close_session`, `list_namespaces`, `list_tables`, `describe_table`,
 //!   `get_schema_context`, `execute_query`, `execute_batch` (a script of SQL statements, approved
-//!   once), `explain_query`, `execute_redis_command`, `mongo_find`, `mongo_aggregate`,
+//!   once when it is asked), `explain_query`, `execute_redis_command`, `mongo_find`, `mongo_aggregate`,
 //!   `mongo_count` (MongoDB reads), `mongo_insert`, `mongo_update`, `mongo_delete` (MongoDB
-//!   writes, each put to the user), `list_routines`, `get_routine_source`. Typed requests and results live in [`tools`],
+//!   writes, put to the user where the front end asks), `list_routines`, `get_routine_source`. Typed requests and results live in [`tools`],
 //!   their JSON Schemas in [`schema`].
 //! * **One entry**: [`ToolLayer::call`] takes a tool name and JSON arguments
 //!   and returns a [`ToolOutcome`] (a result, or a typed error whose
@@ -50,6 +50,7 @@ mod session_sql;
 #[path = "../../engine-mongo-script/src/shell_value.rs"]
 mod shell_value;
 pub mod policy;
+pub mod routines;
 pub mod ports;
 pub mod redact;
 pub mod result;

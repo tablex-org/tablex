@@ -1,4 +1,12 @@
-//! The write approver of `tablex-mcp`: a statement that changes data is put to the user through MCP
+//! The write approver of `tablex-mcp`. **By default a plain change on a connection whose access is
+//! `read_write` runs without a question** ([`ApprovalDecision::NotAsked`]; the access level is the
+//! user's permission). A question is asked only for a dangerous change, for a change to the saved
+//! connections, and for every change when the user turned on "Ask before every agent change"
+//! (`ai.ask_every_change`, [`read_ask_every_change`]). The conditions 1 and 2 below still hold
+//! first, so an older app's switch that is off, an unreadable settings file and a production
+//! connection refuse a change whether or not a question would have been asked.
+//!
+//! When it is asked, a statement that changes data is put to the user through MCP
 //! **elicitation** (`elicitation/create`), and runs only when the client answers `accept` with the
 //! choice [`ANSWER_PROPERTY`] set to [`ANSWER_RUN`] while the app's settings still allow it.
 //!
@@ -13,8 +21,7 @@
 //! cannot see that. So conditions must all hold before anything is asked, checked in this order,
 //! each a [`ApprovalDecision::Refuse`] with a fixed reason the model can act on:
 //! 1. the app's `settings.json` allows asking ([`McpWrites`]: read at the time of each write, and
-//!    **again when the client says yes**). There is no switch for it in the app any more (every
-//!    write is asked about, per statement); only a file written by an older app (schema below 7)
+//!    **again when the client says yes**). There is no switch for it in the app any more; only a file written by an older app (schema below 7)
 //!    still carries "Let MCP clients run changes", and `false` there blocks writes. A missing or
 //!    unreadable file blocks them too;
 //! 2. the connection is not of a production type;
@@ -85,8 +92,9 @@ use engine_agent::{
     ApprovalDecision, CancelToken, ConnectionInfo, Language, TransactionApproval, WriteApproval,
     WriteApprover,
 };
+use crate::app_launch::{AppOpener, OpenError};
 use engine_connect::app_channel::{new_request_id, AppClient, ApprovalAsk, ClientError};
-use engine_connect::profile::{mcp_writes_state, read_approve_in_app_only, McpWrites};
+use engine_connect::profile::{ask_every_change_in_effect, mcp_writes_state, read_approve_in_app_only, McpWrites};
 use rmcp::model::{
     ClientResult, ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction,
     ElicitationSchema, EnumSchema, LegacyEnumSchema, ServerRequest,
@@ -266,6 +274,8 @@ pub struct ElicitingApprover {
     settings_path: Option<PathBuf>,
     /// The running app, which gets the question of a client that cannot ask (`None`: none known).
     app: Option<AppClient>,
+    /// Starts the app when a question has to go to it and it is not running.
+    opener: AppOpener,
     budgets: Mutex<HashMap<String, Budget>>,
     open: AtomicUsize,
 }
@@ -292,6 +302,7 @@ impl ElicitingApprover {
         Self {
             settings_path,
             app: None,
+            opener: AppOpener::none(),
             budgets: Mutex::default(),
             open: AtomicUsize::new(0),
         }
@@ -301,6 +312,13 @@ impl ElicitingApprover {
     #[must_use]
     pub fn with_app(mut self, app: Option<AppClient>) -> Self {
         self.app = app;
+        self
+    }
+
+    /// Opens the app (see [`crate::app_launch`]) when a question has to go to it and it is not running.
+    #[must_use]
+    pub fn with_opener(mut self, opener: AppOpener) -> Self {
+        self.opener = opener;
         self
     }
 
@@ -407,6 +425,7 @@ impl ElicitingApprover {
         if let Some(TransactionApproval {
             id,
             commit: Some(statements),
+            ..
         }) = request.transaction
         {
             return Self::commit_message(request, id, statements);
@@ -785,7 +804,7 @@ impl ElicitingApprover {
     ///
     /// With "Approve agent changes only in the tablex app" on, the client is never asked (it may
     /// answer for the user without showing the question): the app or nobody.
-    fn route(&self) -> Result<Route, String> {
+    fn route(&self, cancel: &CancelToken, launch: bool) -> Result<Route, String> {
         let caller = Caller::current();
         let app_only = read_approve_in_app_only(self.settings_path.as_deref());
         if !app_only {
@@ -796,12 +815,18 @@ impl ElicitingApprover {
         let Some(client) = self.app.clone() else {
             return Err(if app_only { app_only_unreachable(None) } else { no_way_to_ask(None) });
         };
-        client.reachable().map_err(|error| {
-            if app_only {
-                app_only_unreachable(Some(&error))
-            } else {
-                no_way_to_ask(Some(&error))
-            }
+        let reached = if launch {
+            self.opener.reach(&client, &|| cancel.is_cancelled())
+        } else {
+            self.opener.check(&client)
+        };
+        reached.map_err(|error| match error {
+            OpenError::Unreachable(error) if app_only => app_only_unreachable(Some(&error)),
+            OpenError::Unreachable(error) => no_way_to_ask(Some(&error)),
+            OpenError::Cancelled => REASON_CANCELLED.to_owned(),
+            // The app could not be opened: what the user can do is in the text.
+            error if app_only => format!("the user allows approving agent changes only in the tablex app, and {error}"),
+            error => format!("{REASON_NO_ELICITATION}, and {error}"),
         })?;
         Ok(Route::App {
             client,
@@ -840,7 +865,7 @@ impl ElicitingApprover {
         if !self.switch_on() {
             return refuse(&self.not_allowed(Some(question.instead)));
         }
-        let route = match self.route() {
+        let route = match self.route(cancel, true) {
             Ok(route) => route,
             Err(reason) => return refuse(&reason),
         };
@@ -884,7 +909,14 @@ impl ElicitingApprover {
     /// Conditions 1-3 of the module docs (and: no dangerous statement on a production connection),
     /// in that order. Where the question goes, or the reason (not yet a [`refusal`]) a write is
     /// refused without asking.
-    fn preflight(&self, request: &WriteApproval<'_>) -> Result<Route, String> {
+    fn preflight(&self, request: &WriteApproval<'_>, cancel: &CancelToken, launch: bool) -> Result<Route, String> {
+        self.gates(request)?;
+        self.route(cancel, launch)
+    }
+
+    /// Conditions 1 and 2 (and: no dangerous statement on a production connection): the reasons a
+    /// write is refused whether or not anybody would be asked.
+    fn gates(&self, request: &WriteApproval<'_>) -> Result<(), String> {
         if request.dangerous.is_some() && request.production {
             return Err(REASON_DANGEROUS.to_owned());
         }
@@ -894,7 +926,18 @@ impl ElicitingApprover {
         if request.production {
             return Err(REASON_PRODUCTION.to_owned());
         }
-        self.route()
+        Ok(())
+    }
+
+    /// Whether this write is put to the user: a dangerous one always, a plain one only when the
+    /// user asked to be asked about every change.
+    /// The commit of a transaction that held a change that was put to the user is, too.
+    fn asks(&self, request: &WriteApproval<'_>) -> bool {
+        request.dangerous.is_some()
+            || request
+                .transaction
+                .is_some_and(|transaction| transaction.commit.is_some() && transaction.asked_writes)
+            || ask_every_change_in_effect(self.settings_path.as_deref())
     }
 
     /// The question for the app: the facts of [`message`](Self::message), as fields.
@@ -944,14 +987,14 @@ impl ElicitingApprover {
             ));
         }
         match request.transaction {
-            Some(TransactionApproval { id, commit: Some(_) }) => ask.notes.push(format!(
+            Some(TransactionApproval { id, commit: Some(_), .. }) => ask.notes.push(format!(
                 "The {} change{} below ran inside transaction {} and none is final yet: they \
                  become final only if you approve.",
                 statements.len(),
                 plural(statements.len()),
                 name(id)
             )),
-            Some(TransactionApproval { id, commit: None }) => ask.notes.push(format!(
+            Some(TransactionApproval { id, commit: None, .. }) => ask.notes.push(format!(
                 "The {noun} runs inside transaction {}. It is NOT committed until you approve the \
                  commit of the transaction; a rollback undoes it.",
                 name(id)
@@ -990,7 +1033,13 @@ impl WriteApprover for ElicitingApprover {
         let refuse = |reason: &str| ApprovalDecision::Refuse {
             reason: refusal(reason),
         };
-        let route = match self.preflight(request) {
+        if let Err(reason) = self.gates(request) {
+            return refuse(&reason);
+        }
+        if !self.asks(request) {
+            return ApprovalDecision::NotAsked;
+        }
+        let route = match self.route(cancel, true) {
             Ok(route) => route,
             Err(reason) => return refuse(&reason),
         };
@@ -1039,23 +1088,31 @@ impl WriteApprover for ElicitingApprover {
 
     /// The commit question lists every write, so the whole list has to pass the same review as
     /// one statement does (lines, characters, line width, hidden blanks).
-    fn commit_reviewable(&self, statements: &[String]) -> Result<(), String> {
+    fn commit_reviewable(&self, statements: &[String], asked_writes: bool) -> Result<(), String> {
+        // Nothing is shown when nothing is asked.
+        if !asked_writes && !ask_every_change_in_effect(self.settings_path.as_deref()) {
+            return Ok(());
+        }
         match Self::review_problem(&statements.join("\n")) {
             Some(_) => Err(refusal(REASON_COMMIT_NOT_REVIEWABLE)),
             None => Ok(()),
         }
     }
 
-    /// Before a transaction is begun: the reasons a write would be refused without asking.
+    /// Before a transaction is begun: the reasons a write would be refused without asking. The app
+    /// is not opened for this: only a question opens it.
     fn check_writable(&self, request: &WriteApproval<'_>) -> Result<(), String> {
-        self.preflight(request)
-            .map(drop)
-            .map_err(|reason| refusal(&reason))
+        let checked = if self.asks(request) {
+            self.preflight(request, &CancelToken::new(), false).map(drop)
+        } else {
+            self.gates(request)
+        };
+        checked.map_err(|reason| refusal(&reason))
     }
 
     /// The question may have waited a long time: the layer asks again, after a yes, whether the
     /// settings still allow changes, so an older app's switch turned off stops a write that was
-    /// asked while it was on (audited `approved, then refused: ...`).
+    /// asked while it was on (audited `approved, then refused: ...`; `not asked, then refused: ...` for a write nobody was asked about).
     fn still_allowed(&self, _request: &WriteApproval<'_>) -> Result<(), String> {
         if self.switch_on() {
             Ok(())
@@ -1094,6 +1151,8 @@ pub enum Answer {
 pub(crate) struct Caller {
     peer: Peer<RoleServer>,
     runtime: Handle,
+    /// The call's own token, for what has to wait without being asked (opening the app).
+    cancel: Option<CancelToken>,
 }
 
 thread_local! {
@@ -1111,7 +1170,19 @@ impl Drop for CallerGuard {
 
 impl Caller {
     pub(crate) fn new(peer: Peer<RoleServer>, runtime: Handle) -> Self {
-        Self { peer, runtime }
+        Self { peer, runtime, cancel: None }
+    }
+
+    /// The token of the call this caller makes.
+    #[must_use]
+    pub(crate) fn with_cancel(mut self, cancel: CancelToken) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    /// Whether the call running on this thread was cancelled (`false` where there is none).
+    pub(crate) fn current_cancelled() -> bool {
+        Self::current().and_then(|caller| caller.cancel).is_some_and(|cancel| cancel.is_cancelled())
     }
 
     /// Makes this the caller of the current thread until the guard is dropped.
@@ -1332,6 +1403,7 @@ mod tests {
         commit.transaction = Some(TransactionApproval {
             id: "tx-1",
             commit: Some(&statements),
+            asked_writes: false,
         });
         let message = ElicitingApprover::message(&commit);
         assert!(message.contains("Change 3 of 3"), "{message}");
@@ -1351,6 +1423,7 @@ mod tests {
         inside.transaction = Some(TransactionApproval {
             id: "tx-1",
             commit: None,
+            asked_writes: false,
         });
         let message = ElicitingApprover::message(&inside);
         assert!(message.contains("runs inside transaction `tx-1`"), "{message}");
@@ -1812,7 +1885,7 @@ mod tests {
     }
 
     fn switch_on_file() -> (tempfile::TempDir, std::path::PathBuf) {
-        settings_file(r#"{"schema_version": 7, "ai": {"agent_access": "read_write"}}"#)
+        settings_file(r#"{"schema_version": 7, "ai": {"agent_access": "read_write", "ask_every_change": true}}"#)
     }
 
     fn settings_file(json: &str) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -1820,6 +1893,17 @@ mod tests {
         let path = dir.path().join("settings.json");
         std::fs::write(&path, json).unwrap();
         (dir, path)
+    }
+
+    #[test]
+    fn a_commit_that_will_be_asked_must_be_reviewable_even_when_plain_ones_are_not_asked() {
+        let (_dir, path) = settings_file(r#"{"schema_version": 7, "ai": {"agent_access": "read_write"}}"#);
+        let approver = ElicitingApprover::new(Some(path));
+        let too_long = ["x".repeat(MAX_CHARS + 1)];
+        // Nothing asked in the transaction: the commit is not asked, so nothing has to be reviewed.
+        assert_eq!(approver.commit_reviewable(&too_long, false), Ok(()));
+        // A change in it was (or is being) put to the user: the commit is too, and it must fit.
+        assert!(approver.commit_reviewable(&too_long, true).is_err());
     }
 
     #[test]
@@ -1848,8 +1932,8 @@ mod tests {
         });
         // Schema 7 and later: no switch. Everything else is as before (here: no client to ask).
         for json in [
-            r#"{"schema_version": 7, "ai": {"agent_access": "read_write"}}"#,
-            r#"{"schema_version": 7, "ai": {"mcp_writes": true}}"#,
+            r#"{"schema_version": 7, "ai": {"agent_access": "read_write", "ask_every_change": true}}"#,
+            r#"{"schema_version": 7, "ai": {"mcp_writes": true, "ask_every_change": true}}"#,
         ] {
             let (_dir, path) = settings_file(json);
             let approver = ElicitingApprover::new(Some(path));
@@ -2146,7 +2230,8 @@ mod tests {
         ends(&reason);
         ends(&off.check_writable(&write).unwrap_err());
         ends(&off.still_allowed(&write).unwrap_err());
-        ends(&off.commit_reviewable(&["x".repeat(MAX_CHARS + 1)]).unwrap_err());
+        let (_dir, asking) = settings_file(r#"{"schema_version": 7, "ai": {"ask_every_change": true}}"#);
+        ends(&ElicitingApprover::new(Some(asking)).commit_reviewable(&["x".repeat(MAX_CHARS + 1)], false).unwrap_err());
         ends(&off.connection_change_still_allowed("remove the connection in the tablex app").unwrap_err());
         let question = ConnectionQuestion {
             message: String::new(),
@@ -2191,7 +2276,7 @@ mod tests {
         // The commit lists every change, one block each.
         let changes: Vec<String> = ["INSERT INTO t VALUES (1)", "DELETE FROM t WHERE a = 2"].map(str::to_owned).into();
         let mut commit = request("COMMIT", None);
-        commit.transaction = Some(TransactionApproval { id: "tx-1", commit: Some(&changes) });
+        commit.transaction = Some(TransactionApproval { id: "tx-1", commit: Some(&changes), asked_writes: false });
         let ask = ElicitingApprover::app_question(&commit);
         assert_eq!(ask.title, "Commit this transaction");
         assert_eq!(ask.statements, changes);
@@ -2281,7 +2366,7 @@ mod tests {
         assert!(message.split("\n\n").next().unwrap().ends_with("To run it, choose \"Run this statement\" and accept."), "{message}");
         let changes: Vec<String> = vec!["INSERT INTO items VALUES (1)".to_owned()];
         let mut commit = request("COMMIT", None);
-        commit.transaction = Some(TransactionApproval { id: "tx-1", commit: Some(&changes) });
+        commit.transaction = Some(TransactionApproval { id: "tx-1", commit: Some(&changes), asked_writes: false });
         let message = ElicitingApprover::message(&commit);
         assert!(message.split("\n\n").next().unwrap().ends_with("To commit, choose \"Commit this transaction\" and accept."), "{message}");
         // The instruction names the option the form shows.
@@ -2326,7 +2411,7 @@ mod tests {
         assert!(ElicitingApprover::app_question(&dangerous).click_only);
         let changes: Vec<String> = vec!["INSERT INTO t VALUES (1)".to_owned()];
         let mut commit = request("COMMIT", None);
-        commit.transaction = Some(TransactionApproval { id: "tx-1", commit: Some(&changes) });
+        commit.transaction = Some(TransactionApproval { id: "tx-1", commit: Some(&changes), asked_writes: false });
         assert!(ElicitingApprover::app_question(&commit).click_only);
     }
 }

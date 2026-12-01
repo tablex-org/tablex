@@ -931,7 +931,7 @@ async fn the_settings_are_read_at_the_time_of_each_write_and_fail_closed() {
     // Garbage and the wrong type read as unavailable; a file with no (or no usable) version and no
     // switch is an old app's, with the switch off.
     for (bad, reason) in [
-        ("{ not json", REASON_SETTINGS_UNAVAILABLE),
+        (r#"{"schema_version": 7, "ai": {"mcp_writes": 1}}"#, REASON_SETTINGS_UNAVAILABLE),
         ("", REASON_SETTINGS_UNAVAILABLE),
         (r#"{"ai": {"mcp_writes": "true"}}"#, REASON_SETTINGS_UNAVAILABLE),
         (r#"{"schema_version": 7, "ai": {"mcp_writes": 1}}"#, REASON_SETTINGS_UNAVAILABLE),
@@ -1223,6 +1223,9 @@ async fn the_instructions_and_tool_descriptions_say_a_write_may_be_asked_and_a_r
         "{instructions}"
     );
     assert!(instructions.contains("final"), "{instructions}");
+    for phrase in ["runs without a question", "Ask before every agent change", "what it does inside is not checked"] {
+        assert!(instructions.contains(phrase), "{phrase}: {instructions}");
+    }
     assert!(
         instructions.contains("Settings \u{2192} AI") && !instructions.contains("Settings >"),
         "{instructions}"
@@ -1563,7 +1566,7 @@ async fn a_switch_turned_off_while_the_question_waits_stops_the_write() {
     for (turned_off, reason) in [
         (r#"{"schema_version": 4, "ai": {"mcp_writes": false}}"#, REASON_SWITCH_OFF),
         (r#"{"schema_version": 6, "ai": {"mcp_writes": false}}"#, REASON_SWITCH_OFF),
-        ("{ not json", REASON_SETTINGS_UNAVAILABLE),
+        (r#"{"schema_version": 7, "ai": {"mcp_writes": 1}}"#, REASON_SETTINGS_UNAVAILABLE),
         (r#"{"schema_version": 4, "ai": {"mcp_writes": "true"}}"#, REASON_SETTINGS_UNAVAILABLE),
         (r#"{"ai": {"mcp_writes": true}}"#, REASON_SWITCH_OFF),
     ] {
@@ -1941,4 +1944,205 @@ async fn questions_open_at_once_on_one_connection_cannot_get_past_the_limit_toge
         MAX_DECLINES as usize
     );
     rig.finish().await;
+}
+
+// ---- the default: no question for a plain change -----------------------------------------------------
+
+const DEFAULT_SETTINGS: &str = r#"{"schema_version": 7, "ai": {"mcp_writes": true}}"#;
+const ASKING_SETTINGS: &str = r#"{"schema_version": 7, "ai": {"mcp_writes": true, "ask_every_change": true}}"#;
+
+/// A harness on a SQLite `read_write` connection (or `production` one) with `settings` as the app's
+/// file written as they are, and a client that `capability` says can be asked.
+async fn on_a_connection(settings: &str, production: bool, capability: bool) -> (Harness<Asker>, Conn) {
+    let fixture = Fixture::new();
+    fixture.write_settings_exact(settings);
+    let conn = fixture.typed_connection(Some("read_write"), if production { "production" } else { "" });
+    let harness = Harness::start_with(fixture, Asker::answering(capability, Ok(accepted(true)))).await;
+    let opened = harness.call("open_session", json!({"connection_id": conn.id})).await;
+    assert_eq!(code(&opened), "ok", "{}", text(&opened));
+    (harness, conn)
+}
+
+async fn finish(harness: Harness<Asker>) {
+    harness.client.cancel().await.unwrap();
+    harness.server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_plain_change_runs_without_a_question_for_a_client_that_cannot_ask_and_a_closed_app() {
+    for capability in [false, true] {
+        let (harness, conn) = on_a_connection(DEFAULT_SETTINGS, false, capability).await;
+        let result = harness
+            .call("execute_query", json!({"connection_id": conn.id, "statement": INSERT}))
+            .await;
+        assert_eq!(code(&result), "ok", "{capability}: {}", text(&result));
+        let counted = harness.call("execute_query", json!({"connection_id": conn.id, "statement": COUNT})).await;
+        assert_eq!(rows_written(&counted), 1, "{capability}");
+        assert!(harness.client.service().seen.asked().is_empty(), "{capability}: nobody is asked");
+        let approvals: Vec<_> = harness
+            .fixture
+            .audit_entries()
+            .into_iter()
+            .filter(|entry| entry.tool == "execute_query")
+            .filter(|entry| entry.statement.as_deref().is_some_and(|text| text.starts_with("INSERT")))
+            .map(|entry| entry.approval)
+            .collect();
+        assert!(!approvals.is_empty());
+        assert!(approvals.iter().all(|approval| approval.as_deref() == Some("not asked (access read_write)")), "{approvals:?}");
+        // Additive DDL and a script are plain changes too; a transaction is begun and committed.
+        for statement in ["CREATE TABLE extra (a int)", "ALTER TABLE extra ADD COLUMN b int"] {
+            let result = harness
+                .call("execute_query", json!({"connection_id": conn.id, "statement": statement}))
+                .await;
+            assert_eq!(code(&result), "ok", "{statement}: {}", text(&result));
+        }
+        let batch = harness
+            .call(
+                "execute_batch",
+                json!({"connection_id": conn.id, "script": "INSERT INTO extra(a) VALUES (1); INSERT INTO extra(a) VALUES (2)"}),
+            )
+            .await;
+        assert_eq!(code(&batch), "ok", "{}", text(&batch));
+        let begun = harness.call("begin_transaction", json!({"connection_id": conn.id})).await;
+        assert_eq!(code(&begun), "ok", "{}", text(&begun));
+        let tx = structured(&begun)["transaction_id"].as_str().unwrap().to_owned();
+        let inside = harness
+            .call(
+                "execute_query",
+                json!({"connection_id": conn.id, "transaction_id": tx, "statement": "INSERT INTO extra(a) VALUES (3)"}),
+            )
+            .await;
+        assert_eq!(code(&inside), "ok", "{}", text(&inside));
+        let committed = harness.call("commit_transaction", json!({"transaction_id": tx})).await;
+        assert_eq!(code(&committed), "ok", "{}", text(&committed));
+        assert!(harness.client.service().seen.asked().is_empty(), "{capability}: still nobody is asked");
+        finish(harness).await;
+    }
+}
+
+#[tokio::test]
+async fn a_dangerous_change_is_still_refused_or_asked_as_before() {
+    // Not flagged: refused with the way to ask. Flagged, a client that cannot ask and a closed app:
+    // refused, the user was not asked.
+    let (harness, conn) = on_a_connection(DEFAULT_SETTINGS, false, false).await;
+    let result = harness
+        .call("execute_query", json!({"connection_id": conn.id, "statement": "DROP TABLE items"}))
+        .await;
+    assert_eq!(code(&result), "agent.dangerous_refused", "{}", text(&result));
+    let flagged = harness
+        .call(
+            "execute_query",
+            json!({"connection_id": conn.id, "statement": "DROP TABLE items", "dangerous": true}),
+        )
+        .await;
+    assert_eq!(code(&flagged), "agent.write_refused", "{}", text(&flagged));
+    assert_eq!(error_message(&flagged), not_asked(&no_way_to_ask_in_built_layer()));
+    finish(harness).await;
+    // A client that can ask is asked, and a yes runs it.
+    let (harness, conn) = on_a_connection(DEFAULT_SETTINGS, false, true).await;
+    let flagged = harness
+        .call(
+            "execute_query",
+            json!({"connection_id": conn.id, "statement": "DROP TABLE items", "dangerous": true}),
+        )
+        .await;
+    assert_eq!(code(&flagged), "ok", "{}", text(&flagged));
+    assert_eq!(harness.client.service().seen.asked().len(), 1);
+    finish(harness).await;
+}
+
+#[tokio::test]
+async fn with_ask_before_every_change_on_a_plain_change_is_asked_as_before() {
+    let (harness, conn) = on_a_connection(ASKING_SETTINGS, false, false).await;
+    let result = harness
+        .call("execute_query", json!({"connection_id": conn.id, "statement": INSERT}))
+        .await;
+    assert_eq!(code(&result), "agent.write_refused", "{}", text(&result));
+    assert_eq!(error_message(&result), not_asked(&no_way_to_ask_in_built_layer()));
+    finish(harness).await;
+    let (harness, conn) = on_a_connection(ASKING_SETTINGS, false, true).await;
+    let result = harness
+        .call("execute_query", json!({"connection_id": conn.id, "statement": INSERT}))
+        .await;
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    assert_eq!(harness.client.service().seen.asked().len(), 1);
+    finish(harness).await;
+}
+
+#[tokio::test]
+async fn production_and_an_older_apps_switch_still_refuse_a_change_that_would_not_be_asked() {
+    let (harness, conn) = on_a_connection(DEFAULT_SETTINGS, true, true).await;
+    let result = harness
+        .call("execute_query", json!({"connection_id": conn.id, "statement": INSERT}))
+        .await;
+    assert_eq!(code(&result), "agent.write_refused", "{}", text(&result));
+    assert_eq!(error_message(&result), not_asked(REASON_PRODUCTION));
+    finish(harness).await;
+    for (settings, reason) in [
+        (r#"{"schema_version": 6, "ai": {"mcp_writes": false}}"#, REASON_SWITCH_OFF),
+        (r#"{"schema_version": 7, "ai": {"mcp_writes": 1}}"#, REASON_SETTINGS_UNAVAILABLE),
+    ] {
+        let (harness, conn) = on_a_connection(settings, false, true).await;
+        let result = harness
+            .call("execute_query", json!({"connection_id": conn.id, "statement": INSERT}))
+            .await;
+        assert_eq!(code(&result), "agent.write_refused", "{settings}: {}", text(&result));
+        assert_eq!(error_message(&result), not_asked(reason), "{settings}");
+        finish(harness).await;
+    }
+}
+
+#[tokio::test]
+async fn the_commit_is_asked_when_a_change_in_the_transaction_was() {
+    let (harness, conn) = on_a_connection(DEFAULT_SETTINGS, false, true).await;
+    let begun = harness.call("begin_transaction", json!({"connection_id": conn.id})).await;
+    let tx = structured(&begun)["transaction_id"].as_str().unwrap().to_owned();
+    let plain = harness
+        .call("execute_query", json!({"connection_id": conn.id, "transaction_id": tx, "statement": INSERT}))
+        .await;
+    assert_eq!(code(&plain), "ok", "{}", text(&plain));
+    assert!(harness.client.service().seen.asked().is_empty(), "a plain change is not asked");
+    // A dangerous change is asked, and the user is told the commit is theirs to approve.
+    let dangerous = harness
+        .call(
+            "execute_query",
+            json!({"connection_id": conn.id, "transaction_id": tx, "statement": "DELETE FROM items", "dangerous": true}),
+        )
+        .await;
+    assert_eq!(code(&dangerous), "ok", "{}", text(&dangerous));
+    let asked = harness.client.service().seen.asked();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].0.contains("NOT committed until you approve the commit"), "{}", asked[0].0);
+    // So the commit is asked too, with the list of what it makes final.
+    let committed = harness.call("commit_transaction", json!({"transaction_id": tx})).await;
+    assert_eq!(code(&committed), "ok", "{}", text(&committed));
+    let asked = harness.client.service().seen.asked();
+    assert_eq!(asked.len(), 2, "the commit was asked");
+    assert!(asked[1].0.contains("COMMIT"), "{}", asked[1].0);
+    finish(harness).await;
+
+    // Nothing was asked in the transaction: the commit is not asked either, and cannot be where
+    // nobody can be asked.
+    let (harness, conn) = on_a_connection(DEFAULT_SETTINGS, false, false).await;
+    let begun = harness.call("begin_transaction", json!({"connection_id": conn.id})).await;
+    let tx = structured(&begun)["transaction_id"].as_str().unwrap().to_owned();
+    harness
+        .call("execute_query", json!({"connection_id": conn.id, "transaction_id": tx, "statement": INSERT}))
+        .await;
+    let committed = harness.call("commit_transaction", json!({"transaction_id": tx})).await;
+    assert_eq!(code(&committed), "ok", "{}", text(&committed));
+    finish(harness).await;
+
+    // A dangerous change that cannot be asked about is refused, and so nothing is left to commit.
+    let (harness, conn) = on_a_connection(DEFAULT_SETTINGS, false, false).await;
+    let begun = harness.call("begin_transaction", json!({"connection_id": conn.id})).await;
+    let tx = structured(&begun)["transaction_id"].as_str().unwrap().to_owned();
+    let refused = harness
+        .call(
+            "execute_query",
+            json!({"connection_id": conn.id, "transaction_id": tx, "statement": "DELETE FROM items", "dangerous": true}),
+        )
+        .await;
+    assert_eq!(code(&refused), "agent.write_refused", "{}", text(&refused));
+    finish(harness).await;
 }

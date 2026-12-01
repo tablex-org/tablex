@@ -30,18 +30,17 @@ Default agent access) and can set it per connection (connection > Overrides > Ag
 list_connections (the same list is the resource tablex://connections; tablex://<id>/schema, tablex://<id>/databases, tablex://<id>/<database>/tables and tablex://<id>/<database>/<table>/schema read a connection's schema). Query with execute_query on a SQL connection (execute_batch runs several statements in \
 one call, with the changes in it approved once), execute_redis_command on Redis, and on MongoDB \
 execute_query with a mongosh-style command such as db.orders.find({}) or db.orders.getIndexes() (or \
-mongo_find, mongo_aggregate and mongo_count; mongo_insert, mongo_update and mongo_delete change documents). A statement or command that changes data may be put to the user for approval, \
-through your client, or in the tablex app when your client cannot ask, when the connection's access is read_write (the user sets it in tablex: Settings \u{2192} AI, or per connection); it is never allowed on a connection of a production type. A refusal or a \
+mongo_find, mongo_aggregate and mongo_count; mongo_insert, mongo_update and mongo_delete change documents). A statement or command that changes data runs without a question when the connection's access is read_write (the user sets it in tablex: Settings \u{2192} AI, or per connection); it is never allowed on a connection of a production type. A dangerous change (DROP, TRUNCATE, a DELETE or UPDATE without WHERE, ...) needs dangerous=true and may be put to the user for approval, through your client, or in the tablex app (opened for you when it is not running) when your client cannot ask; so may every change, when the user turned on \"Ask before every agent change\". Creating a routine, trigger or rule whose body holds such a change is dangerous too; calling an existing routine (CALL p()) or creating a trigger on an existing function runs as a plain change, and what it does inside is not checked. A refusal or a \
 decline is final for that request: do not retry the statement or reword it to get around it, \
 tell the user instead. On a PostgreSQL, MySQL, MariaDB, SQLite or DuckDB connection with read_write access, \
-begin_transaction opens a transaction: each change in it is approved one by one and is not final until \
-commit_transaction, which the user approves with the list of changes; roll back (rollback_transaction) \
+begin_transaction opens a transaction: its changes are not final until \
+commit_transaction (which the user approves with the list of changes, when they are asked); roll back (rollback_transaction) \
 what you do not need. execute_batch with use_transaction runs a whole script as one transaction that \
-is committed, or rolled back when a statement fails, after a single approval. An unused transaction is \
+is committed, or rolled back when a statement fails, after a single approval (when one is asked). An unused transaction is \
 rolled back after 5 minutes. MongoDB writes are not part of transactions. On DuckDB, SQL cannot read or write files or URLs for you \
 (read_csv, read_parquet, COPY, ATTACH, INSTALL, LOAD and the like are refused at every access level): \
 ask the user to open a file in tablex. To keep a `USE` or a harmless `SET` between calls (a database, a search_path, a time zone), open_session with pinned true returns a session_id for execute_query and the other statement tools; close_session ends it, and everything it held is gone. To show something to the \
-user in the tablex app (which has to be running), open_table opens a table, view or collection in its \
+user in the tablex app (opened for you when it is not running), open_table opens a table, view or collection in its \
 sidebar and a data tab, and execute_and_show puts a query in an editor tab and runs it there, under \
 the app's own rules: it runs a single read only; for a query that changes data, or one the user \
 should review first, pass run false and tell the user to run it; on DuckDB it never runs, the \
@@ -331,7 +330,7 @@ impl McpServer {
         let owner = Arc::clone(&self.owner);
         let call_token = token.clone();
         // The approver asks the user through this call's client; it runs on the blocking thread.
-        let caller = Caller::new(client.clone(), tokio::runtime::Handle::current());
+        let caller = Caller::new(client.clone(), tokio::runtime::Handle::current()).with_cancel(token.clone());
         let mut call = tokio::task::spawn_blocking(move || {
             let _caller = caller.enter();
             let outcome = layer.call_as_from(&owner, &name, arguments, &call_token, &origin);

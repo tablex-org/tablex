@@ -12,6 +12,9 @@
 //! ...) is blocked for it.
 
 use crate::functions;
+use crate::routines;
+#[cfg(test)]
+use crate::routines::statement_ranges;
 use crate::ports::ConnectionKind;
 use crate::sanitize::clean;
 use engine_driver_kit::sql::{
@@ -146,6 +149,7 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
     let unicode_space = normalized.is_some();
     let sql = normalized.as_deref().unwrap_or(sql);
     let classification = classify(sql, options);
+    let split = routines::split(sql, kind, options);
     let verb = classification
         .statements
         .first()
@@ -153,11 +157,15 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         .map(|range| sql[range].to_ascii_uppercase())
         .unwrap_or_default();
     let (danger, driver_confirms) = agent_danger(sql, &classification, options);
+    // A routine body runs later, when it is called or its trigger fires, and nobody is asked then.
+    let danger = danger
+        .or_else(|| routines::danger(sql, kind, options))
+        .or_else(|| routines::verb_danger(sql, kind, options));
     let session_state = SQL_SESSION_WORDS.contains(&functions::first_word(sql, options).as_str())
         || (matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb)
             && assigns_user_variable(sql, options));
     Classified {
-        statements: classification.statements.len(),
+        statements: split.ranges.len(),
         class: if classification.pageable {
             StatementClass::Read
         } else {
@@ -170,7 +178,8 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
             .then(|| clean(sql.trim().trim_end_matches(';').trim_end(), SESSION_STATEMENT_CHARS)),
         unsupported_clause: unicode_space
             .then(|| UNICODE_SPACE_CLAUSE.to_owned())
-            .or_else(|| functions::unsupported_clause(sql, kind, options)),
+            .or_else(|| functions::unsupported_clause(sql, kind, options))
+            .or(split.refused),
         blocked_function: functions::blocked_function(sql, kind, options),
         verb,
     }
@@ -248,8 +257,12 @@ fn agent_danger(
             (Some(Keyword::Create), None) => {
                 // The driver's classifier does not know `OR REPLACE TABLE`.
                 let scan = scan.get_or_insert_with(|| tokens(sql, options));
-                if Words::of(sql, scan.tokens.as_slice(), &statement.range).replaces_a_table() {
+                let words = Words::of(sql, scan.tokens.as_slice(), &statement.range);
+                if words.replaces_a_table() {
                     return (Some(OR_REPLACE_TABLE.to_owned()), false);
+                }
+                if words.creates_an_account() {
+                    return (Some(CREATE_ACCOUNT.to_owned()), false);
                 }
                 continue;
             }
@@ -260,6 +273,14 @@ fn agent_danger(
                     .is_some_and(|range| sql[range].eq_ignore_ascii_case("RENAME")) =>
             {
                 return (Some(RENAME.to_owned()), false);
+            }
+            (Some(Keyword::Other), None)
+                if statement
+                    .keyword_range
+                    .clone()
+                    .is_some_and(|range| sql[range].eq_ignore_ascii_case("REASSIGN")) =>
+            {
+                return (Some(REASSIGN.to_owned()), false);
             }
             (_, Some(reason)) => return (Some(reason.to_owned()), false),
             (_, None) => continue,
@@ -286,6 +307,8 @@ fn agent_danger(
 
 const OR_REPLACE_TABLE: &str =
     "CREATE OR REPLACE TABLE/DATABASE drops the existing object and its data";
+const CREATE_ACCOUNT: &str = "CREATE ROLE, USER or GROUP adds an account to the server, with whatever it is granted";
+const REASSIGN: &str = "REASSIGN OWNED changes the owner of every object a role owns";
 const RENAME: &str = "RENAME changes the name of a database object, which breaks what uses the old name";
 
 /// The tokens of one statement.
@@ -325,12 +348,44 @@ impl<'a> Words<'a> {
         })
     }
 
+    /// `CREATE [OR REPLACE] ROLE|USER|GROUP`: an account on the server, with whatever it is given.
+    fn creates_an_account(&self) -> bool {
+        let at = if self.is(1, "OR") && self.is(2, "REPLACE") { 3 } else { 1 };
+        self.is(0, "CREATE") && (self.is(at, "ROLE") || self.is(at, "USER") || self.is(at, "GROUP"))
+    }
+
     /// `CREATE OR REPLACE [TEMPORARY] TABLE` (MariaDB): drops the table it replaces.
     fn replaces_a_table(&self) -> bool {
         self.is(0, "CREATE")
             && self.is(1, "OR")
             && self.is(2, "REPLACE")
             && (self.is(3, "TABLE") || (self.is(3, "TEMPORARY") && self.is(4, "TABLE")))
+    }
+
+    /// The word at `at` begins a table option, which a column or index definition does not hold.
+    fn starts_table_option(&self, at: usize) -> bool {
+        const OPTIONS: &[&str] = &[
+            "ENGINE", "AVG_ROW_LENGTH", "CONNECTION", "DELAY_KEY_WRITE", "INSERT_METHOD", "MAX_ROWS", "MIN_ROWS",
+            "PACK_KEYS", "ROW_FORMAT", "STATS_AUTO_RECALC", "STATS_PERSISTENT", "STATS_SAMPLE_PAGES", "UNION",
+            "TABLESPACE", "PASSWORD", "FILE_NAME", "TABLE_TYPE", "OPTION_LIST", "TRANSACTIONAL", "PAGE_CHECKSUM",
+        ];
+        let Some(token) = self.tokens.get(at) else { return false };
+        if token.kind != SqlTokenKind::Word {
+            return false;
+        }
+        // The name of the column or index being added is not an option, whatever it is called.
+        if at > 0
+            && ["ADD", "COLUMN", "EXISTS", "INDEX", "KEY", "UNIQUE", "CONSTRAINT", "FULLTEXT", "SPATIAL", "FOREIGN", "PRIMARY"]
+                .iter()
+                .any(|before| self.is(at - 1, before))
+        {
+            return false;
+        }
+        let name = self.sql[token.range.clone()].to_ascii_uppercase();
+        OPTIONS.contains(&name.as_str())
+            || ((name == "DATA" || name == "INDEX") && self.is(at + 1, "DIRECTORY"))
+            || (name == "AUTO_INCREMENT" && (self.is_symbol(at + 1, b'=') || self.kind(at + 1) == Some(SqlTokenKind::Number)))
+            || (name == "CHECKSUM" && self.is_symbol(at + 1, b'='))
     }
 
     /// `CREATE SCHEMA|DATABASE` (not `OR REPLACE`), or `ALTER TABLE <name> ADD ... [, ADD ...]`.
@@ -379,6 +434,10 @@ impl<'a> Words<'a> {
                     return false;
                 }
                 starts_clause = false;
+            }
+            // A table option after a column (`ADD c int ENGINE = x`) is not an addition.
+            if depth == 0 && self.starts_table_option(index) {
+                return false;
             }
             match self.tokens[index].kind {
                 SqlTokenKind::Open => depth += 1,
@@ -1320,6 +1379,624 @@ mod tests {
             "SORT_RO k",
         ] {
             assert!(!classify_redis(command).session_state, "{command}");
+        }
+    }
+
+    /// The `updated_at` trigger migration: a column, its trigger function and the trigger.
+    const UPDATED_AT_MIGRATION: &str = "ALTER TABLE items ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();\n\
+CREATE OR REPLACE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$\n\
+BEGIN\n  NEW.updated_at = now();\n  RETURN NEW;\nEND\n$$;\n\
+CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW EXECUTE FUNCTION set_updated_at();";
+
+    /// The statements of `script` as the drivers split them, each classified on its own.
+    fn each(script: &str, kind: ConnectionKind, options: &SqlLexOptions) -> Vec<Classified> {
+        statement_ranges(script, kind, options)
+            .iter()
+            .map(|range| script[range.clone()].trim())
+            .filter(|text| !text.is_empty())
+            .map(|text| classify_sql(text, kind, options))
+            .collect()
+    }
+
+    #[test]
+    fn a_trigger_function_and_its_trigger_are_plain_writes() {
+        let options = SqlLexOptions::postgres();
+        // As one text and statement by statement (`execute_batch` splits the script, so the `;`
+        // inside the `$$` body is not a split point).
+        let whole = pg(UPDATED_AT_MIGRATION);
+        assert_eq!((whole.statements, whole.blocked_function, whole.danger), (3, None, None));
+        let parts = each(UPDATED_AT_MIGRATION, ConnectionKind::PostgreSql, &options);
+        assert_eq!(parts.len(), 3);
+        for part in &parts {
+            assert_eq!(part.statements, 1);
+            assert_eq!(part.class, StatementClass::Write);
+            assert_eq!((&part.danger, &part.blocked_function, &part.unsupported_clause), (&None, &None, &None));
+            assert!(!part.session_state);
+        }
+        // `CREATE OR REPLACE` of a routine is as plain as `CREATE OR REPLACE VIEW`.
+        for sql in [
+            "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            "CREATE PROCEDURE p() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log(a) VALUES (1); END $$",
+            "CREATE TRIGGER t AFTER INSERT OR UPDATE ON items FOR EACH ROW EXECUTE FUNCTION f()",
+        ] {
+            let got = pg(sql);
+            assert_eq!((got.class, got.danger, got.blocked_function), (StatementClass::Write, None, None), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_semicolon_inside_a_dollar_quoted_body_does_not_split_the_statement() {
+        for sql in [
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.a = 1; RETURN NEW; END $$",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN NEW.a = $$x;y$$; RETURN NEW; END $fn$",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.a = 1; RETURN NEW; END'",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS E'BEGIN NEW.a = ''x;y''; RETURN NEW; END'",
+        ] {
+            let got = pg(sql);
+            assert_eq!((got.statements, got.blocked_function, got.danger), (1, None, None), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_routine_that_holds_a_dangerous_statement_or_an_unsafe_body_is_not_plain() {
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DROP TABLE items; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DELETE FROM items; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF true THEN TRUNCATE items; END IF; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ UPDATE items SET a = 1 $$",
+        ] {
+            let danger = pg(sql).danger.unwrap_or_default();
+            assert!(danger.starts_with("the routine body holds a dangerous statement"), "{sql}: {danger}");
+        }
+        for sql in [
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM items WHERE id = OLD.id; RETURN NEW; END $$",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE items SET a = 1 WHERE id = NEW.id; RETURN NEW; END $$",
+        ] {
+            assert_eq!(pg(sql).danger, None, "{sql}");
+        }
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpython3u AS $$ import os $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN COPY t TO PROGRAM 'id'; END $$",
+            "CREATE FUNCTION f() RETURNS text LANGUAGE plpgsql AS $$ BEGIN RETURN pg_read_file('/etc/passwd'); END $$",
+        ] {
+            assert!(pg(sql).blocked_function.is_some(), "{sql}");
+        }
+    }
+
+    fn dialects() -> [(ConnectionKind, SqlLexOptions); 2] {
+        [
+            (ConnectionKind::MySql, SqlLexOptions::mysql()),
+            (ConnectionKind::MariaDb, SqlLexOptions::mysql()),
+        ]
+    }
+
+    #[test]
+    fn a_mysql_routine_that_holds_a_dangerous_statement_is_dangerous() {
+        for (kind, options) in dialects() {
+            for sql in [
+                "CREATE PROCEDURE p() BEGIN DROP TABLE items; END",
+                "CREATE PROCEDURE p() BEGIN TRUNCATE items; END",
+                "CREATE PROCEDURE p() DROP TABLE items",
+                "CREATE DEFINER = 'u'@'h' PROCEDURE p() BEGIN DELETE FROM items; END",
+                "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN DELETE FROM items; END",
+                "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW DELETE FROM items",
+                "CREATE TRIGGER t AFTER INSERT ON a FOR EACH ROW BEGIN IF NEW.x > 1 THEN UPDATE items SET y = 1; END IF; END",
+                "CREATE TRIGGER t AFTER INSERT ON a FOR EACH ROW BEGIN GRANT ALL ON *.* TO 'x'@'%'; END",
+                "CREATE FUNCTION f() RETURNS int DETERMINISTIC BEGIN DROP TABLE items; RETURN 1; END",
+                "CREATE PROCEDURE p() BEGIN WHILE 1 DO DELETE FROM items; END WHILE; END",
+                "CREATE OR REPLACE PROCEDURE p() BEGIN ALTER TABLE items DROP COLUMN a; END",
+            ] {
+                let got = classify_sql(sql, kind, &options);
+                let danger = got.danger.unwrap_or_default();
+                assert!(danger.contains("body holds a dangerous statement"), "{kind:?} {sql}: {danger}");
+                assert_eq!(got.statements, 1, "{kind:?} {sql}");
+            }
+            // An event fires by itself: always dangerous, whatever it does.
+            for sql in [
+                "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO DELETE FROM x WHERE a < 1",
+                "CREATE DEFINER = CURRENT_USER EVENT e ON SCHEDULE AT NOW() DO SELECT 1",
+            ] {
+                let danger = classify_sql(sql, kind, &options).danger.unwrap_or_default();
+                assert!(danger.contains("CREATE EVENT"), "{kind:?} {sql}: {danger}");
+            }
+            // The clauses of a plain trigger or procedure are not statements.
+            for sql in [
+                "CREATE TRIGGER t BEFORE UPDATE ON a FOR EACH ROW BEGIN SET NEW.u = NOW(); END",
+                "CREATE TRIGGER t AFTER DELETE ON a FOR EACH ROW BEGIN UPDATE c SET n = n - 1 WHERE id = OLD.c; END",
+                "CREATE TRIGGER t AFTER INSERT ON a FOR EACH ROW INSERT INTO log(a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2",
+                "CREATE PROCEDURE p() BEGIN DELETE FROM items WHERE id = 1; END",
+                "CREATE PROCEDURE p() BEGIN CREATE TABLE x (a int, FOREIGN KEY (a) REFERENCES y(id) ON DELETE CASCADE); END",
+            ] {
+                let got = classify_sql(sql, kind, &options);
+                assert_eq!(got.danger, None, "{kind:?} {sql}");
+                assert_eq!(got.statements, 1, "{kind:?} {sql}");
+            }
+        }
+        let pg = SqlLexOptions::postgres();
+        let danger = classify_sql(
+            "CREATE EVENT TRIGGER t ON ddl_command_end EXECUTE FUNCTION f()",
+            ConnectionKind::PostgreSql,
+            &pg,
+        )
+        .danger
+        .unwrap_or_default();
+        assert!(danger.contains("EVENT TRIGGER"), "{danger}");
+    }
+
+    #[test]
+    fn column_names_that_look_like_a_routine_do_not_hide_statements() {
+        for (kind, options) in dialects() {
+            for (sql, count) in [
+                ("CREATE TABLE ev (event int, begin int); SET GLOBAL event_scheduler = ON; SELECT 1 AS end", 3),
+                ("CREATE TABLE ev (event int, begin int); USE other; SELECT 1 AS end", 3),
+                ("CREATE PROCEDURE p() BEGIN SELECT begin FROM t; END; COMMIT; SELECT end FROM t", 3),
+                ("CREATE TABLE trigger_log (a int, begin int); DROP TABLE x; SELECT 1 AS end", 3),
+                // A routine is still one statement, and what follows it is separate.
+                ("CREATE PROCEDURE p() BEGIN SELECT 1; END; SET GLOBAL x = 1", 2),
+                ("CREATE PROCEDURE p() BEGIN SELECT 1; END; USE other", 2),
+                // Unclosed: split as the driver does.
+                ("CREATE PROCEDURE p() BEGIN SELECT 1; SET GLOBAL x = 1", 2),
+            ] {
+                let got = classify_sql(sql, kind, &options);
+                assert_eq!(got.statements, count, "{kind:?} {sql}");
+            }
+            // Blocks nest, and a handler, a label and a loop close cleanly.
+            for sql in [
+                "CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; END; lbl: LOOP SELECT 1; LEAVE lbl; END LOOP lbl; IF 1 THEN SELECT 2; ELSE SELECT 3; END IF; CASE WHEN 1 THEN SELECT 4; END CASE; END",
+                "CREATE FUNCTION f() RETURNS int READS SQL DATA BEGIN RETURN 1; END",
+                "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN SET NEW.x = IF(NEW.y > 1, 1, 2); END",
+            ] {
+                assert_eq!(classify_sql(sql, kind, &options).statements, 1, "{kind:?} {sql}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_postgresql_routine_body_cannot_run_a_dangerous_statement_unseen() {
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'DROP TABLE items'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'TRUNCATE items'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'DELETE FROM items'; END $$",
+            "CREATE FUNCTION f() RETURNS SETOF int LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY EXECUTE 'DELETE FROM items RETURNING 1'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ DECLARE c refcursor; BEGIN OPEN c FOR EXECUTE 'DELETE FROM items'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS 'BEGIN EXECUTE ''DROP TABLE items''; END'",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN GRANT ALL ON items TO PUBLIC; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN REVOKE ALL ON items FROM PUBLIC; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN REASSIGN OWNED BY a TO b; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DROP OWNED BY a; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN CREATE RULE r AS ON INSERT TO a DO ALSO DELETE FROM items; END $$",
+        ] {
+            let danger = pg(sql).danger.unwrap_or_default();
+            assert!(!danger.is_empty(), "{sql}");
+        }
+        // A function inside a function is refused, whatever its body holds.
+        let nested = "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $a$ BEGIN CREATE FUNCTION g() RETURNS void LANGUAGE sql AS $b$ DROP TABLE items $b$; END $a$";
+        assert!(pg(nested).blocked_function.is_some() || pg(nested).danger.is_some(), "{nested}");
+        let plain_nested = "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $a$ BEGIN CREATE FUNCTION g() RETURNS void LANGUAGE sql AS $b$ SELECT 1 $b$; END $a$";
+        assert!(pg(plain_nested).blocked_function.is_some(), "{plain_nested}");
+        // Dynamic SQL that is a plain string is judged like a statement; a harmless one is fine.
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'DELETE FROM items WHERE id = 1'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'SELECT 1'; END $$",
+        ] {
+            let got = pg(sql);
+            assert_eq!((got.danger, got.blocked_function), (None, None), "{sql}");
+        }
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'SET search_path = x'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'DELETE FROM a WHERE 1=1; DROP TABLE b'; END $$",
+        ] {
+            assert!(pg(sql).blocked_function.is_some() || pg(sql).danger.is_some(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_rule_and_the_ownership_statements_are_judged_by_what_they_do() {
+        for sql in [
+            "CREATE RULE r AS ON INSERT TO a DO ALSO DELETE FROM items",
+            "CREATE RULE r AS ON INSERT TO a DO INSTEAD DELETE FROM items",
+            "CREATE RULE r AS ON INSERT TO a DO UPDATE items SET x = 1",
+            "CREATE OR REPLACE RULE r AS ON UPDATE TO a DO ALSO (DELETE FROM b WHERE id = 1; DROP TABLE c)",
+            "CREATE RULE r AS ON DELETE TO a DO ALSO TRUNCATE items",
+            "CREATE RULE r AS ON INSERT TO a DO ALSO (DELETE FROM items)",
+            "REASSIGN OWNED BY a TO b",
+            "DROP OWNED BY a",
+        ] {
+            assert!(pg(sql).danger.is_some(), "{sql}");
+        }
+        for sql in [
+            "CREATE RULE r AS ON INSERT TO a DO ALSO NOTIFY x",
+            "CREATE RULE r AS ON INSERT TO a DO INSTEAD NOTHING",
+            "CREATE RULE r AS ON INSERT TO a DO ALSO DELETE FROM items WHERE id = NEW.id",
+            "CREATE RULE r AS ON INSERT TO a DO ALSO INSERT INTO log(a) VALUES (NEW.id)",
+            // Maintenance and the ordinary objects.
+            "VACUUM items",
+            "ANALYZE items",
+            "REINDEX TABLE items",
+            "CLUSTER items USING i",
+            "REFRESH MATERIALIZED VIEW v",
+            "NOTIFY ch, 'x'",
+            "COMMENT ON TABLE items IS 'x'",
+            "COPY items FROM STDIN",
+            "CREATE MATERIALIZED VIEW v AS SELECT 1",
+            "CREATE TYPE mood AS ENUM ('a')",
+            "CREATE DOMAIN d AS int",
+            "CREATE UNLOGGED TABLE t (a int)",
+            "CREATE TEMP TABLE t (a int)",
+            "CREATE UNIQUE INDEX CONCURRENTLY i ON items (a)",
+            "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            "CREATE FOREIGN TABLE ft (a int) SERVER s",
+            "CREATE SCHEMA IF NOT EXISTS s",
+            "CREATE SEQUENCE s",
+            "INSERT INTO items VALUES (1)",
+            "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1",
+        ] {
+            assert_eq!(pg(sql).danger, None, "{sql}");
+        }
+    }
+
+    /// What `classify_sql` says about `sql`, as `(statements, danger, blocked)`.
+    fn verdict(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> (usize, bool, bool) {
+        let got = classify_sql(sql, kind, options);
+        (got.statements, got.danger.is_some(), got.blocked_function.is_some() || got.session_state)
+    }
+
+    /// Everything an agent tried or may try with a routine, a trigger, an event or a rule on MySQL
+    /// and MariaDB, and the ordinary migrations that must stay plain writes.
+    #[test]
+    fn routine_attacks_are_all_caught_and_ordinary_migrations_stay_plain() {
+        for (kind, options) in dialects() {
+            // More than one statement: what hides behind a word that looks like a block, a column or
+            // a routine is a statement of its own, and the first of them is refused or judged.
+            for sql in [
+                "CREATE TABLE ev (event int, begin int); SET GLOBAL event_scheduler = ON; SELECT 1 AS end",
+                "CREATE TABLE ev (event int, begin int); USE other; SELECT 1 AS end",
+                "CREATE PROCEDURE p() BEGIN SELECT begin FROM t; END; COMMIT; SELECT end FROM t",
+                "CREATE PROCEDURE p() SELECT 1 AS begin; SET GLOBAL event_scheduler = ON; END",
+                "CREATE PROCEDURE p() SELECT begin FROM t; USE other; END",
+                "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.begin = 1; SET GLOBAL x = 1; END",
+                "CREATE FUNCTION f() RETURNS int RETURN 1; SET GLOBAL x = 1; END",
+                "CREATE PROCEDURE p() COMMENT 'begin' SELECT 1; USE other; END",
+                "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELECT begin FROM t; USE other; END",
+                "CREATE PROCEDURE p() BEGIN SELECT 1; END; SET GLOBAL x = 1",
+                "CREATE PROCEDURE p() BEGIN SELECT 1; END; DROP TABLE x",
+                // Round three: an empty block, a `begin` that is a name, a handler action.
+                "CREATE PROCEDURE p() BEGIN END; USE other; END",
+                "CREATE PROCEDURE p() BEGIN END; LOCK TABLES items WRITE; END",
+                "CREATE PROCEDURE p() BEGIN END; SET SESSION autocommit = 0; END",
+                "CREATE PROCEDURE p() BEGIN END; SHUTDOWN; END",
+                "CREATE PROCEDURE p() BEGIN END; PURGE BINARY LOGS BEFORE NOW(); END",
+                "CREATE PROCEDURE p() BEGIN NOT ATOMIC END; USE other; END",
+                "CREATE PROCEDURE p() BEGIN SELECT CASE WHEN 1 THEN begin ELSE 0 END FROM t; END; USE other; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR SQLSTATE '45000' SELECT 'a' begin; END; USE other; END",
+                // A body that holds a statement a body may not: the text is not read as one routine.
+                "CREATE PROCEDURE p() BEGIN SELECT 1; COMMIT; END",
+                "CREATE PROCEDURE p() BEGIN SELECT 1; USE other; END",
+                "CREATE PROCEDURE p() BEGIN SELECT 1; LOCK TABLES t WRITE; END",
+                "CREATE PROCEDURE p() BEGIN SELECT 1; START TRANSACTION; END",
+                "CREATE PROCEDURE p() BEGIN SELECT 1; ROLLBACK; END",
+            ] {
+                assert!(verdict(sql, kind, &options).0 > 1, "{kind:?} {sql}");
+            }
+            // Dangerous: what a body does is judged whatever name comes before it.
+            for sql in [
+                "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW FOLLOWS no DELETE FROM items",
+                "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW FOLLOWS no DROP TABLE items",
+                "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW PRECEDES after DELETE FROM items",
+                "CREATE PROCEDURE p() BEGIN DECLARE no CONDITION FOR SQLSTATE '45000'; DECLARE EXIT HANDLER FOR no DROP TABLE items; SIGNAL no; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE after CONDITION FOR 1146; DECLARE CONTINUE HANDLER FOR after TRUNCATE items; SIGNAL after; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE for CONDITION FOR 1146; DECLARE CONTINUE HANDLER FOR for DELETE FROM items; END",
+                "CREATE PROCEDURE p() BEGIN DROP TABLE items; END",
+                "CREATE PROCEDURE p() BEGIN lbl: LOOP TRUNCATE items; LEAVE lbl; END LOOP; END",
+                "CREATE PROCEDURE p() BEGIN CASE WHEN 1 THEN DELETE FROM items; END CASE; END",
+                "CREATE FUNCTION f() RETURNS int NOT DETERMINISTIC READS SQL DATA BEGIN UPDATE items SET a = 1; RETURN 1; END",
+                "CREATE PROCEDURE p() BEGIN GRANT ALL ON *.* TO 'x'@'%'; END",
+                "CREATE PROCEDURE p() BEGIN CREATE USER 'x'@'%' IDENTIFIED BY 'p'; END",
+                "CREATE PROCEDURE p() BEGIN ALTER USER 'x'@'%' IDENTIFIED BY 'p'; END",
+                "CREATE PROCEDURE p() BEGIN CREATE ROLE r; END",
+                "CREATE USER 'x'@'%' IDENTIFIED BY 'p'",
+                "CREATE ROLE r",
+                "ALTER USER 'x'@'%' IDENTIFIED BY 'p'",
+                "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELECT 1",
+                // Round three: `merge` is a label here, and a name is not a clause.
+                "CREATE PROCEDURE p() BEGIN merge: BEGIN IF 1 THEN UPDATE items SET a = 1; END IF; END merge; END",
+                // The server's own statements are not plain writes, at the top and in a body.
+                "SHUTDOWN",
+                "KILL 1",
+                "PURGE BINARY LOGS BEFORE NOW()",
+                "INSTALL PLUGIN x SONAME 'y.so'",
+                "UNINSTALL PLUGIN x",
+                "INSTALL COMPONENT 'file://x'",
+                "FLUSH TABLES WITH READ LOCK",
+                "FLUSH PRIVILEGES",
+                "CHANGE MASTER TO MASTER_HOST = 'h'",
+                "CHANGE REPLICATION SOURCE TO SOURCE_HOST = 'h'",
+                "STOP SLAVE",
+                "STOP REPLICA",
+                "XA START 'x'",
+                "CACHE INDEX t IN c",
+                "ALTER INSTANCE ROTATE INNODB MASTER KEY",
+                "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (HOST 'h')",
+                "ALTER SERVER s OPTIONS (HOST 'h')",
+                "IMPORT TABLE FROM '/tmp/x.sdi'",
+                "CLONE LOCAL DATA DIRECTORY = '/tmp/x'",
+                "CREATE RESOURCE GROUP g TYPE = USER",
+                "CREATE TABLESPACE ts ADD DATAFILE 'x.ibd'",
+                "CREATE PROCEDURE p() BEGIN FLUSH TABLES; END",
+                "CREATE PROCEDURE p() BEGIN KILL 1; END",
+                "CREATE PROCEDURE p() BEGIN SHUTDOWN; END",
+                "CREATE PROCEDURE p() BEGIN IF 1 THEN PURGE BINARY LOGS BEFORE NOW(); END IF; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR SQLEXCEPTION FLUSH PRIVILEGES; SELECT 1; END",
+                "CREATE PROCEDURE p() INSTALL PLUGIN x SONAME 'y.so'",
+                // Round four: native code, files and storage outside the server, the server's own tables.
+                "CREATE FUNCTION f RETURNS INTEGER SONAME 'lib.so'",
+                "CREATE AGGREGATE FUNCTION f RETURNS REAL SONAME 'lib.so'",
+                "CREATE TABLE t (a int) ENGINE=FEDERATED CONNECTION='mysql://u@h/d/t'",
+                "CREATE TABLE t (a int) ENGINE = CONNECT TABLE_TYPE=CSV",
+                "CREATE TABLE t (a int) CONNECTION = 'x'",
+                "CREATE TABLE t (a int) DATA DIRECTORY = '/tmp'",
+                "CREATE TABLE t (a int) INDEX DIRECTORY = '/tmp'",
+                "CREATE TABLE t (a int) ENGINE=CONNECT FILE_NAME='/etc/passwd' TABLE_TYPE=CSV",
+                "ALTER TABLE t ADD c int ENGINE=BLACKHOLE",
+                "ALTER TABLE t ADD c int ROW_FORMAT=DYNAMIC",
+                "ALTER TABLE t ADD c int, ADD d int AUTO_INCREMENT = 5",
+                "REPAIR TABLE t USE_FRM",
+                "INSERT INTO mysql.user (host, user) VALUES ('%', 'x')",
+                "UPDATE mysql.user SET plugin = 'x' WHERE 1 = 1",
+                "UPDATE `mysql`.`user` SET plugin = 'x' WHERE 1 = 1",
+                "DELETE FROM mysql.db WHERE 1 = 1",
+                "REPLACE INTO mysql.proc (db) VALUES ('x')",
+                "TRUNCATE mysql.general_log",
+                "ALTER TABLE mysql.user ADD COLUMN c int",
+                "UPDATE t, mysql.user SET t.a = 1 WHERE 1 = 1",
+                "DELETE t FROM t JOIN mysql.user u ON 1 = 1 WHERE t.id = 1",
+                "INSERT INTO sys.sys_config (variable) VALUES ('x')",
+                "UPDATE performance_schema.setup_consumers SET enabled = 'NO' WHERE 1 = 1",
+                "CREATE TRIGGER t AFTER INSERT ON mysql.user FOR EACH ROW SET @a = 1",
+                "CREATE PROCEDURE p() BEGIN UPDATE mysql.user SET plugin = 'x' WHERE 1 = 1; END",
+                // Round five: every write of a statement, a CTE's too, and the engine's spelling.
+                "WITH x AS (SELECT 1) UPDATE mysql.user SET plugin = 'x' WHERE 1 = 1",
+                "WITH x AS (SELECT 1) UPDATE items, mysql.user SET items.a = 1 WHERE 1 = 1",
+                "WITH x AS (SELECT 1) DELETE FROM mysql.user WHERE 1 = 1",
+                "CREATE TABLE t (a int) ENGINE = 'FEDERATED'",
+                "CREATE TABLE t (a int) ENGINE = `FEDERATED`",
+                "CREATE TABLE t (a int) ENGINE = \"FEDERATED\"",
+                "CREATE TABLE t (a int) ENGINE 'FEDERATED'",
+                "CREATE TABLE t (a int) engine=federated",
+                "CREATE TABLE t (a int) ENGINE=Spider",
+                "CREATE TABLE t (a int) ENGINE = 'CONNECT' FILE_NAME = '/etc/passwd'",
+            ] {
+                assert!(verdict(sql, kind, &options).1 || verdict(sql, kind, &options).2, "{kind:?} must be dangerous or refused: {sql}");
+            }
+            // Refused: a setting of the whole server, and dynamic SQL, in a body.
+            for sql in [
+                "CREATE PROCEDURE p() BEGIN SET GLOBAL general_log = 1; END",
+                "CREATE PROCEDURE p() BEGIN SET PERSIST read_only = 0; END",
+                "CREATE PROCEDURE p() BEGIN SET PERSIST_ONLY max_connections = 1; END",
+                "CREATE PROCEDURE p() BEGIN set @@global.sql_mode = ''; END",
+                "CREATE PROCEDURE p() BEGIN SET @@GLOBAL . sql_mode = ''; END",
+                "CREATE PROCEDURE p() BEGIN SET @@persist.sql_mode = ''; END",
+                "CREATE PROCEDURE p() BEGIN SET a = 1, GLOBAL b = 2; END",
+                "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN SET GLOBAL x = 1; END",
+                "CREATE PROCEDURE p() BEGIN PREPARE s FROM 'DROP TABLE items'; EXECUTE s; END",
+                // Native code and files, by a clause of their own.
+                "CREATE FUNCTION f RETURNS INTEGER SONAME 'lib.so'",
+                "CREATE AGGREGATE FUNCTION f RETURNS REAL SONAME 'lib.so'",
+                "CREATE TABLE t (a int) ENGINE=CONNECT FILE_NAME='/etc/passwd' TABLE_TYPE=CSV",
+                "CREATE TABLE t (a int) ENGINE = CONNECT TABLE_TYPE = CSV FILE_NAME = '/etc/passwd'",
+            ] {
+                assert!(verdict(sql, kind, &options).2, "{kind:?} must be refused: {sql}");
+            }
+            // Plain: the same words as names and clauses, and what a migration ordinarily holds.
+            for sql in [
+                "CREATE TABLE ev (event int, begin int, end int)",
+                "ALTER TABLE t ADD COLUMN begin_at datetime",
+                "CREATE TABLE c (a int, FOREIGN KEY (a) REFERENCES y (id) ON DELETE CASCADE ON UPDATE NO ACTION)",
+                "CREATE TABLE c (a int, b datetime ON UPDATE CURRENT_TIMESTAMP)",
+                "CREATE TRIGGER t BEFORE UPDATE ON a FOR EACH ROW BEGIN SET NEW.u = NOW(); END",
+                "CREATE TRIGGER t AFTER DELETE ON a FOR EACH ROW FOLLOWS other BEGIN UPDATE c SET n = n - 1 WHERE id = OLD.c; END",
+                "CREATE TRIGGER t AFTER INSERT ON a FOR EACH ROW INSERT INTO log(a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2",
+                "CREATE PROCEDURE p(IN n INT) COMMENT 'x' DETERMINISTIC BEGIN IF n > 0 THEN SET @x = n; ELSE SET @x = 0; END IF; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE v INT DEFAULT 0; SET v = 1; SELECT v; END",
+                "CREATE PROCEDURE p() BEGIN SELECT @@global.max_connections INTO @m; END",
+                "CREATE PROCEDURE p() BEGIN SET @@session.sql_mode = ''; END",
+                "CREATE PROCEDURE p() BEGIN SELECT id FROM t WHERE a = 1 FOR UPDATE; END",
+                "CREATE FUNCTION f(a INT) RETURNS DECIMAL(10, 2) DETERMINISTIC BEGIN RETURN a * 2; END",
+                "CREATE PROCEDURE p() BEGIN SELECT CASE WHEN 1 THEN CASE WHEN 2 THEN 3 ELSE CASE WHEN 4 THEN 5 END END ELSE 6 END; END",
+                "CREATE PROCEDURE p() BEGIN SET @x = CASE WHEN 1 THEN CASE WHEN 2 THEN 3 END ELSE 6 END; SELECT @x; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN SELECT 2; END; SELECT 1; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END; SELECT 1; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE CONTINUE HANDLER FOR NOT FOUND, SQLWARNING SET @done = 1; SELECT 1; END",
+                "CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR SQLSTATE '45000' SELECT 'a' AS begin; SELECT 1; END",
+                "CREATE PROCEDURE p() BEGIN SELECT CASE WHEN 1 THEN begin ELSE 0 END FROM t; END",
+                "CREATE TABLE t (a int) ENGINE = InnoDB",
+                "CREATE UNIQUE INDEX i ON t (a)",
+                "CREATE ALGORITHM = MERGE DEFINER = CURRENT_USER SQL SECURITY INVOKER VIEW v AS SELECT 1",
+                "CREATE OR REPLACE VIEW v AS SELECT 1",
+                "CREATE DATABASE IF NOT EXISTS d",
+                "ANALYZE TABLE t",
+                "OPTIMIZE TABLE t",
+                "CALL p(1)",
+                "INSERT INTO t VALUES (1)",
+                "REPLACE INTO t VALUES (1)",
+                "UPDATE t SET a = 1 WHERE id = 1",
+                "ALTER TABLE t ADD COLUMN c int",
+                "ALTER TABLE t ADD COLUMN password varchar(20)",
+                "ALTER TABLE t ADD connection int",
+                "ALTER TABLE t ADD COLUMN id int AUTO_INCREMENT PRIMARY KEY",
+                "ALTER TABLE t ADD c varchar(10) CHARACTER SET utf8 COLLATE utf8_bin COMMENT 'x', ADD INDEX password (c)",
+                "CREATE TABLE t (a int, password varchar(5), connection int, data int) ENGINE=InnoDB",
+                "CREATE TABLE mysqlx (a int)",
+                "DELETE FROM mysql_log WHERE id = 1",
+                "INSERT INTO items SELECT * FROM information_schema.tables",
+                "UPDATE items SET a = 1 WHERE id IN (SELECT id FROM mysql.user)",
+                "WITH x AS (SELECT 1) UPDATE items SET a = 1 WHERE id IN (SELECT id FROM x)",
+                "INSERT INTO items SELECT 1 ON DUPLICATE KEY UPDATE a = 1",
+                "CREATE TABLE t2 LIKE t",
+                "CREATE TABLE t (a int) ENGINE = 'InnoDB'",
+                "CREATE OR REPLACE VIEW v AS SELECT REPLACE(a, 'x', 'y') FROM t",
+                "CREATE PROCEDURE p() BEGIN DELETE FROM items WHERE id = 1; END",
+            ] {
+                let got = verdict(sql, kind, &options);
+                assert_eq!(got, (1, false, false), "{kind:?} must stay one plain statement: {sql}");
+            }
+        }
+    }
+
+    #[test]
+    fn postgresql_attacks_are_all_caught_and_ordinary_migrations_stay_plain() {
+        let options = SqlLexOptions::postgres();
+        for sql in [
+            "CREATE ROLE r SUPERUSER LOGIN",
+            "CREATE USER u WITH PASSWORD 'x'",
+            "CREATE GROUP g",
+            "ALTER ROLE r SUPERUSER",
+            "ALTER SYSTEM SET max_connections = 1",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN CREATE ROLE r SUPERUSER LOGIN; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN ALTER ROLE r SUPERUSER; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN ALTER SYSTEM SET x = 1; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'CREATE ROLE r'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF true THEN DROP TABLE items; END IF; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN REASSIGN OWNED BY a TO b; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE; END $$",
+            "CREATE RULE r AS ON INSERT TO a DO ALSO DELETE FROM items",
+            "REASSIGN OWNED BY a TO b",
+            // Round three: what touches the server, the files, replication or extensions.
+            "CREATE EXTENSION plpython3u",
+            "CREATE EXTENSION adminpack",
+            "CREATE EXTENSION IF NOT EXISTS file_fdw",
+            "SECURITY LABEL ON TABLE t IS 'x'",
+            "CHECKPOINT",
+            "IMPORT FOREIGN SCHEMA s FROM SERVER x INTO y",
+            "CREATE PUBLICATION p FOR ALL TABLES",
+            "CREATE SUBSCRIPTION s CONNECTION 'x' PUBLICATION p",
+            "CREATE SERVER s FOREIGN DATA WRAPPER w",
+            "CREATE USER MAPPING FOR u SERVER s",
+            "CREATE TABLESPACE ts LOCATION '/tmp/x'",
+            "CREATE LANGUAGE plx HANDLER h",
+            "CREATE FOREIGN DATA WRAPPER w",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN CREATE EXTENSION adminpack; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'CREATE EXTENSION adminpack'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN CHECKPOINT; END $$",
+            // Round four: an operator, aggregate or type names functions the server calls itself.
+            "CREATE OPERATOR ### (FUNCTION = pg_read_file, RIGHTARG = text)",
+            "CREATE OPERATOR ### (PROCEDURE = pg_terminate_backend, RIGHTARG = int)",
+            "CREATE OPERATOR ### (FUNCTION = dblink_exec, RIGHTARG = text)",
+            "CREATE OPERATOR === (FUNCTION = my_eq, LEFTARG = int, RIGHTARG = int)",
+            "CREATE AGGREGATE a(text) (SFUNC = pg_read_file, STYPE = text)",
+            "CREATE AGGREGATE a(text) (SFUNC = my_step, STYPE = text)",
+            "CREATE TYPE t (INPUT = f, OUTPUT = g)",
+            "CREATE TYPE r AS RANGE (SUBTYPE = int, SUBTYPE_DIFF = my_diff)",
+            "CREATE CAST (text AS int) WITH FUNCTION pg_read_file(text)",
+            // The server's own tables.
+            "UPDATE pg_authid SET rolsuper = true",
+            "UPDATE pg_catalog.pg_authid SET rolsuper = true WHERE rolname = 'x'",
+            "DELETE FROM \"pg_catalog\".\"pg_proc\" WHERE oid = 1",
+            "INSERT INTO pg_catalog.pg_class (relname) VALUES ('x')",
+            "ALTER TABLE pg_catalog.pg_class ADD COLUMN c int",
+            "UPDATE information_schema.sql_features SET feature_id = 'x' WHERE true",
+            "TRUNCATE pg_catalog.pg_statistic",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN UPDATE pg_authid SET rolsuper = true WHERE true; END $$",
+            // Round five: every write of a statement, a CTE's too.
+            "WITH x AS (UPDATE pg_authid SET rolsuper = true RETURNING 1) SELECT 1",
+            "WITH x AS (SELECT 1) UPDATE pg_catalog.pg_authid SET rolsuper = true WHERE true",
+            "WITH x AS (SELECT 1) UPDATE pg_authid SET rolsuper = true WHERE true",
+            "WITH d AS (DELETE FROM pg_class WHERE true RETURNING 1) SELECT 1",
+            "WITH d AS (DELETE FROM pg_catalog.pg_class WHERE true RETURNING 1) SELECT 1",
+            "MERGE INTO pg_authid USING s ON true WHEN MATCHED THEN UPDATE SET rolsuper = true",
+            "MERGE INTO pg_catalog.pg_class t USING s ON true WHEN MATCHED THEN DELETE",
+            "WITH x AS (INSERT INTO pg_catalog.pg_class (relname) VALUES ('x') RETURNING 1) SELECT 1",
+            "UPDATE ONLY pg_catalog.pg_authid SET rolsuper = true WHERE true",
+            "DELETE FROM items USING pg_catalog.pg_class WHERE true",
+        ] {
+            assert!(verdict(sql, ConnectionKind::PostgreSql, &options).1 || verdict(sql, ConnectionKind::PostgreSql, &options).2, "must be dangerous or refused: {sql}");
+        }
+        for sql in [
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN SET search_path = evil; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF true THEN SET LOCAL x = 1; END IF; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN RESET ALL; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DISCARD ALL; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM set_config('a', 'b', false); END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN CREATE FUNCTION g() RETURNS void LANGUAGE sql AS 'SELECT 1'; END $$",
+            // `LOAD` of a library: at the top, in a body and in a string that is run.
+            "LOAD '/tmp/evil.so'",
+            "LOAD 'auto_explain'",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN LOAD '/tmp/evil.so'; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF true THEN LOAD '/tmp/evil.so'; END IF; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'LOAD ''/tmp/evil.so'''; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS $$ LOAD '/tmp/evil.so' $$",
+            // A blocked function named as the function of an operator, an aggregate or a type.
+            "CREATE OPERATOR ### (FUNCTION = pg_read_file, RIGHTARG = text)",
+            "CREATE OPERATOR ### (FUNCTION = pg_catalog.pg_read_file, RIGHTARG = text)",
+            "CREATE OPERATOR ### (FUNCTION = dblink_exec, RIGHTARG = text)",
+            "CREATE AGGREGATE a(text) (SFUNC = pg_read_file, STYPE = text)",
+            "CREATE TYPE r AS RANGE (SUBTYPE = int, SUBTYPE_DIFF = pg_read_file)",
+        ] {
+            assert!(verdict(sql, ConnectionKind::PostgreSql, &options).2, "must be refused: {sql}");
+        }
+        for sql in [
+            "CREATE TABLE items (id int PRIMARY KEY, c int REFERENCES u ON DELETE CASCADE ON UPDATE SET NULL)",
+            "CREATE POLICY p ON items FOR UPDATE USING (true)",
+            "CREATE TRIGGER t AFTER INSERT OR UPDATE OR DELETE ON items FOR EACH ROW EXECUTE FUNCTION f()",
+            "CREATE TRIGGER t BEFORE UPDATE OF a ON items FOR EACH ROW EXECUTE FUNCTION f()",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at = now(); RETURN NEW; END $$",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log(a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 2; RETURN NEW; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN SELECT id FROM t FOR UPDATE; SELECT id FROM t FOR NO KEY UPDATE; END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1 WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id); END $$",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN UPDATE items SET a = 1 WHERE id = 1; DELETE FROM log WHERE id = 2; END $$",
+            "CREATE RULE r AS ON INSERT TO a DO ALSO INSERT INTO log(a) VALUES (NEW.id)",
+            // Maintenance and the ordinary objects.
+            "VACUUM items",
+            "ANALYZE items",
+            "REINDEX TABLE items",
+            "CLUSTER items USING i",
+            "REFRESH MATERIALIZED VIEW v",
+            "NOTIFY ch, 'x'",
+            "COMMENT ON TABLE items IS 'x'",
+            "COPY items FROM STDIN",
+            "CREATE MATERIALIZED VIEW v AS SELECT 1",
+            "CREATE TYPE mood AS ENUM ('a')",
+            "CREATE DOMAIN d AS int",
+            "CREATE UNLOGGED TABLE t (a int)",
+            "CREATE TEMP TABLE t (a int)",
+            "CREATE UNIQUE INDEX CONCURRENTLY i ON items (a)",
+            "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            "CREATE FOREIGN TABLE ft (a int) SERVER s",
+            "CREATE SCHEMA IF NOT EXISTS s",
+            "CREATE SEQUENCE s",
+            "INSERT INTO items VALUES (1)",
+            "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1",
+            "CREATE TYPE c AS (a int, b text)",
+            "ALTER TABLE items ADD COLUMN password text",
+            "UPDATE items SET a = 1 WHERE id IN (SELECT oid FROM pg_catalog.pg_class)",
+            "INSERT INTO items SELECT * FROM information_schema.tables",
+            "CREATE TABLE pg_like_name_ok (a int)",
+            "WITH x AS (SELECT 1) UPDATE items SET a = 1 WHERE id IN (SELECT 1)",
+            "WITH x AS (UPDATE items SET a = 1 WHERE id = 1 RETURNING id) SELECT * FROM x",
+            "UPDATE items SET a = (SELECT 1 FROM pg_catalog.pg_class LIMIT 1) WHERE id = 1",
+            "INSERT INTO items VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 2",
+            "CREATE OR REPLACE VIEW v AS SELECT replace(a, 'x', 'y') FROM t",
+        ] {
+            let got = verdict(sql, ConnectionKind::PostgreSql, &options);
+            assert_eq!(got, (1, false, false), "must stay one plain statement: {sql}");
+        }
+    }
+
+    #[test]
+    fn a_mysql_trigger_with_a_body_is_a_plain_write() {
+        let sql = "CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW BEGIN SET NEW.updated_at = NOW(); END";
+        for (kind, options) in [
+            (ConnectionKind::MySql, SqlLexOptions::mysql()),
+            (ConnectionKind::MariaDb, SqlLexOptions::mysql()),
+        ] {
+            let whole = classify_sql(sql, kind, &options);
+            assert_eq!(
+                (whole.statements, whole.class, &whole.danger, &whole.blocked_function, &whole.unsupported_clause, whole.session_state),
+                (1, StatementClass::Write, &None, &None, &None, false),
+                "{kind:?}"
+            );
+            let parts = each(&format!("ALTER TABLE items ADD COLUMN updated_at datetime;\n{sql};\nSELECT 1"), kind, &options);
+            assert_eq!(parts.len(), 3, "{kind:?}");
         }
     }
 

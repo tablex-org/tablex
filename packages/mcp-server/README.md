@@ -1,6 +1,6 @@
 # @tablex/mcp-server
 
-`tablex-mcp` for npm: the [tablex](https://github.com/tablex-org/tablex) MCP server, which lets an AI agent use the database connections you saved in tablex under tablex's access rules (off until you enable it; a change to your data asks you first).
+`tablex-mcp` for npm: the [tablex](https://github.com/tablex-org/tablex) MCP server, which lets an AI agent use the database connections you saved in tablex under tablex's access rules (off until you enable it; dropping, truncating or deleting without a filter asks you first, and every change does when you turn that on).
 
 This package is a small launcher (no dependencies). The server itself is a native binary that npm installs from one optional package for your machine (`@tablex/mcp-darwin-arm64`, `-darwin-x64`, `-linux-x64-gnu`, `-linux-arm64-gnu`, `-win32-x64`, `-win32-arm64`): the same signed binary that tablex's Driver Manager installs.
 

@@ -15,6 +15,7 @@ use engine_connect::platform::audit_log_path;
 use engine_driver_host::InstalledDriverStore;
 use engine_storage::paths::{data_dir_override, DATA_DIR_ENV};
 
+use crate::app_launch::AppOpener;
 use crate::app_port::AppChannel;
 use crate::approver::ElicitingApprover;
 use crate::connection_admin::ConnectionStore;
@@ -95,7 +96,7 @@ pub fn build_layer_with_channel(
     // questions.
     // A client that cannot ask through MCP gets its questions in the running app (`notify` is the
     // channel to it, or `None` where there is none).
-    let approver = Arc::new(ElicitingApprover::new(settings_path).with_app(notify.clone()));
+    let approver = Arc::new(ElicitingApprover::new(settings_path).with_app(notify.clone()).with_opener(AppOpener::system()));
     let admin = ConnectionStore::new(admin_connector, approver.clone(), notify);
     ToolLayer::new(connections.clone(), connections, FRONT_END)
         // Explicit transactions (PostgreSQL, MySQL, MariaDB, SQLite): every write and the commit are put to the
