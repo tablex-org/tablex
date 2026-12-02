@@ -2,7 +2,7 @@
 
 # tablex
 
-A fast, native, cross-platform database client written in Rust with [GPUI](https://www.gpui.rs/).
+A fast, native, cross-platform database client written in Rust with [GPUI](https://www.gpui.rs/) and [GPUI Kit](https://gpui-kit.com/).
 
 - One native app for macOS, Linux and Windows. It is developed on macOS; the Linux and Windows builds are previews.
 - Database support comes from driver plugins that the app downloads, verifies and loads at run time.
