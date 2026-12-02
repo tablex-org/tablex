@@ -99,7 +99,7 @@ jobs:
     # Forks skip: RELEASE_OWNER is a repository variable (Settings > Variables).
     if: needs.find-dry-run.outputs.run_id == '' && github.repository_owner == vars.RELEASE_OWNER && (github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')))
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
