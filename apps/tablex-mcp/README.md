@@ -7,7 +7,7 @@ It speaks MCP over **stdio** (the client starts it) or, with `--http`, over **St
 ## Install
 
 - **Driver Manager** (recommended): tablex > Driver Manager > Tools > tablex-mcp. On macOS run `tablex-mcp --authorize-keychain` once so it can read saved passwords.
-- **npm** (not live yet: `@tablex/mcp-server` is prepared in `packages/mcp-server` but has not been published, so `npx` cannot find it until a maintainer publishes it): `npx -y @tablex/mcp-server` runs the same signed binary. See [npm](#npm-not-live-until-published).
+- **npm**: `npx -y @tablex/mcp-server` runs the same signed binary. See [npm](#npm).
 
 `tablex-mcp --print-config` prints a ready-to-paste stdio client configuration for the copy you are running.
 
@@ -155,9 +155,7 @@ never a user, password or file path) is read from the saved address.
 few `SET`s between calls (see the tool description). At most 4 are open, one nobody calls for ten
 minutes is closed, and only the MCP client that opened it can use or close it.
 
-## npm (not live until published)
-
-> **Not published yet.** Nothing below works until a maintainer has published `@tablex/mcp-server` (see `packages/mcp-server` and the `npm-packages` job of `.github/workflows/release-drivers.yml`).
+## npm
 
 `@tablex/mcp-server` is a small Node launcher with no dependencies. npm installs the native binary from one optional package for your machine (`@tablex/mcp-darwin-arm64`, `-darwin-x64`, `-linux-x64-gnu`, `-linux-arm64-gnu`, `-win32-x64`, `-win32-arm64`): the same bytes as the signed release, checked against a SHA-256 baked into the launcher package.
 
