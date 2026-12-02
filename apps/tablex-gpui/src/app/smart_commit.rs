@@ -375,10 +375,11 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_millis(20), "{:?}", started.elapsed());
         // A read is read to its end (a write word could be anywhere): one pass, no allocation per word.
         // The best of a few runs of each size, interleaved: a loaded shared runner only ever makes a
-        // run slower, so the minimum is the run it left alone. Twice the text is twice the time when
-        // linear and four times when quadratic; the bound sits between.
+        // run slower, so the minimum is the run it left alone. Eight times the text is eight times the
+        // time when linear and 64 times when quadratic; the bound sits well between, so a runner that
+        // slows one size more than the other (seen: 1.85x on a macOS runner) does not fail it.
         let (small, large) = (
-            format!("SELECT {} 1", "a, ".repeat(1_500_000)),
+            format!("SELECT {} 1", "a, ".repeat(375_000)),
             format!("SELECT {} 1", "a, ".repeat(3_000_000)),
         );
         let time = |text: &str| {
@@ -392,6 +393,6 @@ mod tests {
             two = two.min(time(&large));
         }
         assert!(one < std::time::Duration::from_secs(10), "{one:?}");
-        assert!(two.as_secs_f64() < one.as_secs_f64() * 3.0, "twice the text took {two:?} against {one:?}: not linear");
+        assert!(two.as_secs_f64() < one.as_secs_f64() * 20.0, "eight times the text took {two:?} against {one:?}: not linear");
     }
 }

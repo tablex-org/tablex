@@ -1014,11 +1014,16 @@ fn with_the_setting_on_tiles_come_after_the_view_settles_with_attribution(cx: &m
             )
         });
     }
+    let moved = std::time::Instant::now();
     set_osm(&app, visual, true);
     // Degrees on Web Mercator now; the layer is on, but the view has only just moved: no request yet.
     assert_eq!(map.read_with(visual, |map, _| map.space_for_test()), results::map::Space::Mercator);
     assert!(visual.debug_bounds("map-attribution").is_some(), "the required attribution is shown");
-    assert_eq!(map.read_with(visual, |map, _| map.tile_counts_for_test().0), 0, "nothing is asked of the server while the view moves");
+    // The wait is wall-clock time: a runner that took longer than it to draw that frame was rightly still.
+    let requests = map.read_with(visual, |map, _| map.tile_counts_for_test().0);
+    if moved.elapsed() < crate::geo::tiles::SETTLE {
+        assert_eq!(requests, 0, "nothing is asked of the server while the view moves");
+    }
     // Still for a moment: the tiles under the view are asked for, at most two at a time, from one zoom level.
     map_wait(visual, "tiles are fetched and drawn", |visual| {
         map.read_with(visual, |map, _| map.tile_counts_for_test().2 > 0)
