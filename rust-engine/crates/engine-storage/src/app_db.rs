@@ -204,7 +204,18 @@ const MIGRATIONS: &[&str] = &[
           OR ltrim(filter, ' ' || char(9, 10, 13)) LIKE 'replace%' OR ltrim(filter, ' ' || char(9, 10, 13)) LIKE 'truncate%'
             THEN 'data_change'
         ELSE 'query' END",
+    // 8: the name the connection of a run of the query history had when the run was made, so that
+    // the run still says which connection it was after the connection is deleted. Additive and
+    // nullable: `min_reader_version` stays at 5, an older build ignores the column (its inserts and
+    // selects name their columns) and a row it wrote has none.
+    "ALTER TABLE query_history ADD COLUMN conn_name TEXT",
 ];
+
+/// The schema steps, for the tests of a store that start from an earlier schema.
+#[cfg(test)]
+pub(crate) fn migration_steps() -> &'static [&'static str] {
+    MIGRATIONS
+}
 
 /// The `user_version` this build writes and understands.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;

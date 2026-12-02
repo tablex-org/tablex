@@ -35,6 +35,8 @@ pub struct HistoryEntry {
     pub duration_ms: Option<i64>,
     /// [`KIND_QUERY`], [`KIND_DATA_CHANGE`], [`KIND_SCHEMA_CHANGE`] or [`KIND_REDIS_COMMAND`].
     pub kind: Option<String>,
+    /// The name the connection had when the run was made; `None` in a row an older build wrote.
+    pub conn_name: Option<String>,
 }
 
 impl HistoryEntry {
@@ -236,8 +238,8 @@ fn open_legacy_file(path: &Path) -> Result<Connection> {
             result_count INTEGER DEFAULT 0, timestamp REAL NOT NULL)",
         [],
     )?;
-    // The columns of schema step 7, so that the same queries work on this file.
-    for (column, ty) in [("status", "TEXT"), ("error", "TEXT"), ("duration_ms", "INTEGER"), ("kind", "TEXT")] {
+    // The columns of schema steps 7 and 8, so that the same queries work on this file.
+    for (column, ty) in [("status", "TEXT"), ("error", "TEXT"), ("duration_ms", "INTEGER"), ("kind", "TEXT"), ("conn_name", "TEXT")] {
         let has = conn.query_row(
             "SELECT COUNT(*) FROM pragma_table_info('query_history') WHERE name = ?1",
             [column],
@@ -298,6 +300,7 @@ pub fn save_entry(
         error: None,
         duration_ms: None,
         kind: classify_sql(filter),
+        conn_name: None,
     })
 }
 
@@ -318,6 +321,8 @@ pub struct Record<'a> {
     pub duration_ms: Option<i64>,
     /// One of the `KIND_*` names.
     pub kind: &'a str,
+    /// The connection's name now, kept with the run (see [`HistoryEntry::conn_name`]).
+    pub conn_name: Option<&'a str>,
 }
 
 /// The longest error kept for a failed run, in characters.
@@ -353,12 +358,13 @@ pub fn record_in(conn: &Connection, run: &Record<'_>, now: f64) -> Result<()> {
     conn.execute(
         "INSERT INTO query_history
          (conn_uuid, database, collection, filter, project, sort,
-          skip, \"limit\", max_time_ms, result_count, timestamp, status, error, duration_ms, kind)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+          skip, \"limit\", max_time_ms, result_count, timestamp, status, error, duration_ms, kind, conn_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT (conn_uuid, database, collection, filter, project, sort, skip, \"limit\", max_time_ms)
          DO UPDATE SET result_count = excluded.result_count, timestamp = excluded.timestamp,
                        status = excluded.status, error = excluded.error,
-                       duration_ms = excluded.duration_ms, kind = excluded.kind",
+                       duration_ms = excluded.duration_ms, kind = excluded.kind,
+                       conn_name = COALESCE(excluded.conn_name, conn_name)",
         params![
             run.conn_uuid,
             run.database,
@@ -374,7 +380,8 @@ pub fn record_in(conn: &Connection, run: &Record<'_>, now: f64) -> Result<()> {
             status,
             error,
             run.duration_ms,
-            run.kind
+            run.kind,
+            run.conn_name
         ],
     )?;
     conn.execute(
@@ -391,7 +398,7 @@ pub fn record_in(conn: &Connection, run: &Record<'_>, now: f64) -> Result<()> {
 }
 
 const COLUMNS: &str = "id, conn_uuid, database, collection, filter, project, sort,
-                skip, \"limit\", max_time_ms, result_count, timestamp, status, error, duration_ms, kind";
+                skip, \"limit\", max_time_ms, result_count, timestamp, status, error, duration_ms, kind, conn_name";
 
 fn entry_of(row: &rusqlite::Row<'_>) -> Result<HistoryEntry> {
     Ok(HistoryEntry {
@@ -411,6 +418,7 @@ fn entry_of(row: &rusqlite::Row<'_>) -> Result<HistoryEntry> {
         error: row.get(13)?,
         duration_ms: row.get(14)?,
         kind: row.get(15)?,
+        conn_name: row.get(16)?,
     })
 }
 
@@ -620,6 +628,28 @@ pub fn scope_options() -> Result<Vec<(String, Vec<String>)>> {
     Ok(out)
 }
 
+/// The name the connection `conn_uuid` had at its latest run that kept one: what the manager shows
+/// for a connection that was deleted since. Reads only that connection's rows (the id as written,
+/// or in the other case a name of the audit log may use).
+pub fn stored_connection_name(conn_uuid: &str) -> Result<Option<String>> {
+    ensure_db()?;
+    let db = HISTORY_DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    stored_connection_name_in(db.as_ref().unwrap(), conn_uuid)
+}
+
+/// [`stored_connection_name`] on `conn`.
+pub fn stored_connection_name_in(conn: &Connection, conn_uuid: &str) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT conn_name FROM query_history
+         WHERE conn_uuid IN (?1, upper(?1), lower(?1)) AND conn_name IS NOT NULL AND conn_name <> ''
+         ORDER BY timestamp DESC, id DESC LIMIT 1",
+        params![conn_uuid],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
 /// Deletes the runs older than `cutoff` (epoch seconds), `batch` rows per statement and the lock
 /// let go between statements, so that the app's own writes never wait for a long delete. Returns
 /// how many went.
@@ -742,7 +772,81 @@ mod tests {
             error: None,
             duration_ms: Some(12),
             kind: classify_sql(sql),
+            conn_name: None,
         }
+    }
+
+    /// A database of the schema before the `conn_name` column (step 7), with a run an older build wrote.
+    fn conn_at_step_7() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        for step in &app_db::migration_steps()[..7] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 7).unwrap();
+        conn.execute(
+            "INSERT INTO query_history (conn_uuid, database, collection, filter, timestamp, status, kind)
+             VALUES ('gone-1', 'app', '', 'SELECT 1', 100.0, 'ok', 'query')",
+            [],
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn the_connection_name_is_kept_with_a_run_and_an_old_row_has_none() {
+        let conn = conn_at_step_7();
+        // What the next release does on open: the column comes in, the old row keeps its values.
+        conn.execute_batch(app_db::migration_steps()[7]).unwrap();
+        let old = search_in(&conn, &HistoryFilter::default(), None, 10).unwrap();
+        assert_eq!((old.len(), old[0].conn_name.as_deref(), old[0].filter.as_str()), (1, None, "SELECT 1"));
+        assert_eq!(stored_connection_name_in(&conn, "gone-1").unwrap(), None);
+
+        record_in(&conn, &Record { conn_uuid: "gone-1", conn_name: Some("Shop"), ..run("SELECT 2") }, 200.0).unwrap();
+        // The same run again after a rename: the newer name is the one kept; a run that has none keeps it.
+        record_in(&conn, &Record { conn_uuid: "gone-1", conn_name: Some("Shop (eu)"), ..run("SELECT 2") }, 300.0).unwrap();
+        record_in(&conn, &Record { conn_uuid: "gone-1", conn_name: None, ..run("SELECT 2") }, 400.0).unwrap();
+        let rows = search_in(&conn, &HistoryFilter::default(), None, 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].filter.as_str(), rows[0].conn_name.as_deref()), ("SELECT 2", Some("Shop (eu)")));
+        assert_eq!(stored_connection_name_in(&conn, "gone-1").unwrap().as_deref(), Some("Shop (eu)"));
+        assert_eq!(stored_connection_name_in(&conn, "GONE-1").unwrap().as_deref(), Some("Shop (eu)"), "the other case of the id");
+        assert_eq!(stored_connection_name_in(&conn, "other").unwrap(), None);
+    }
+
+    #[test]
+    fn an_older_build_still_writes_and_reads_the_database_with_the_column() {
+        let conn = conn_at_step_7();
+        conn.execute_batch(app_db::migration_steps()[7]).unwrap();
+        // The statements of the step 7 build: they name their columns, so the extra one is left empty.
+        conn.execute(
+            "INSERT INTO query_history
+             (conn_uuid, database, collection, filter, project, sort, skip, \"limit\", max_time_ms, result_count,
+              timestamp, status, error, duration_ms, kind)
+             VALUES ('c', 'd', '', 'SELECT 3', '', '', 0, 0, 0, 1, 500.0, 'ok', NULL, 2, 'query')",
+            [],
+        )
+        .unwrap();
+        let (filter, name): (String, Option<String>) = conn
+            .query_row(
+                "SELECT filter, conn_name FROM query_history WHERE conn_uuid = 'c'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((filter.as_str(), name), ("SELECT 3", None));
+    }
+
+    #[test]
+    fn the_history_file_of_the_fallback_gets_the_column_too() {
+        let dir = std::env::temp_dir().join(format!("tablex-history-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("history.db");
+        let _ = std::fs::remove_file(&file);
+        let conn = open_legacy_file(&file).unwrap();
+        record_in(&conn, &Record { conn_name: Some("Shop"), ..run("SELECT 1") }, 1.0).unwrap();
+        assert_eq!(stored_connection_name_in(&conn, "c1").unwrap().as_deref(), Some("Shop"));
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
