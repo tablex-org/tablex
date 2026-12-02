@@ -1,5 +1,5 @@
 use crate::tds::stream::ReceivedToken;
-use crate::{row::ColumnType, Column, Row};
+use crate::{Column, Row};
 use crate::{ColumnData, CommandResult, ResultMetadata};
 use futures_util::{
     ready,
@@ -286,10 +286,7 @@ impl<'a> Stream for CommandStream<'a> {
                     let column_meta = meta
                         .columns
                         .iter()
-                        .map(|x| Column {
-                            name: x.col_name.to_string(),
-                            column_type: ColumnType::from(&x.base.ty),
-                        })
+                        .map(|x| Column::from_type_info(x.col_name.to_string(), &x.base.ty))
                         .collect::<Vec<_>>();
 
                     let column_meta = Arc::new(column_meta);

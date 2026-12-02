@@ -25,4 +25,8 @@ workspace uses it through `[patch.crates-io]` in `rust-engine/Cargo.toml`.
    column's length tells them apart, so they now say `Money4`, `Datetime4` or `Datetime`
    (`src/row.rs`).
 
-All four are small and could go upstream; drop this directory and the `[patch]` entry when they do.
+5. **Name of a CLR type.** A `Udt` column (`geometry`, `geography`, `hierarchyid`, ...) said only
+   `ColumnType::Udt`; the type name the server sends with it is now kept
+   (`Column::udt_type_name()`, `src/row.rs`).
+
+All five are small and could go upstream; drop this directory and the `[patch]` entry when they do.

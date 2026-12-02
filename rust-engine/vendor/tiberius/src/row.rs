@@ -11,12 +11,41 @@ use std::{fmt::Display, sync::Arc};
 pub struct Column {
     pub(crate) name: String,
     pub(crate) column_type: ColumnType,
+    /// The name of the CLR type of a `Udt` column (`geometry`, `geography`, `hierarchyid`, ...).
+    pub(crate) udt_type_name: Option<String>,
 }
 
 impl Column {
     /// Construct a new Column.
     pub fn new(name: String, column_type: ColumnType) -> Self {
-        Self { name, column_type }
+        Self {
+            name,
+            column_type,
+            udt_type_name: None,
+        }
+    }
+
+    /// Construct a column from the type the server described: a CLR type also keeps its name.
+    pub(crate) fn from_type_info(name: String, ty: &TypeInfo) -> Self {
+        Self {
+            name,
+            column_type: ColumnType::from(ty),
+            udt_type_name: match ty {
+                TypeInfo::Udt(udt) => Some(udt.type_name.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// The same column, with the name of its CLR type (a [`ColumnType::Udt`] column; for tests and builders).
+    pub fn with_udt_type_name(mut self, type_name: impl Into<String>) -> Self {
+        self.udt_type_name = Some(type_name.into());
+        self
+    }
+
+    /// The name of the CLR user-defined type of a [`ColumnType::Udt`] column.
+    pub fn udt_type_name(&self) -> Option<&str> {
+        self.udt_type_name.as_deref()
     }
 
     /// The name of the column.

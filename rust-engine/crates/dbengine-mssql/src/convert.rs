@@ -74,6 +74,23 @@ pub(crate) fn type_label(column_type: ColumnType) -> &'static str {
     }
 }
 
+/// The type name shown for a result column: `geometry` and `geography` by their own name, any other CLR type as
+/// `udt:<name>` (so a user type called `point` or `path` is not taken for a spatial type by the app, which reads
+/// `udt:*` like `udt`), the wire type's name for any other column.
+pub(crate) fn column_label(column: &Column) -> String {
+    match column.udt_type_name().filter(|name| !name.is_empty()) {
+        Some(name) => {
+            let name = name.to_ascii_lowercase();
+            if matches!(name.as_str(), "geometry" | "geography") {
+                name
+            } else {
+                format!("udt:{name}")
+            }
+        }
+        None => type_label(column.column_type()).to_owned(),
+    }
+}
+
 enum Sink {
     Int(Int64Builder),
     F32(Float32Builder),
@@ -358,7 +375,7 @@ fn text_of(cell: &ColumnData<'_>) -> Option<String> {
 /// One result set being collected into Arrow.
 pub(crate) struct Collector {
     names: Vec<String>,
-    labels: Vec<&'static str>,
+    labels: Vec<String>,
     sinks: Vec<Sink>,
     rows: usize,
 }
@@ -377,7 +394,7 @@ impl Collector {
                     }
                 })
                 .collect(),
-            labels: columns.iter().map(|column| type_label(column.column_type())).collect(),
+            labels: columns.iter().map(column_label).collect(),
             sinks: columns
                 .iter()
                 .map(|column| Sink::new(column.column_type(), capacity))
@@ -432,7 +449,7 @@ impl Collector {
             .zip(&self.labels)
             .map(|((sink, name), label)| {
                 Field::new(name, sink.data_type(), true)
-                    .with_metadata(HashMap::from([(NATIVE_TYPE_KEY.to_owned(), (*label).to_owned())]))
+                    .with_metadata(HashMap::from([(NATIVE_TYPE_KEY.to_owned(), label.clone())]))
             })
             .collect();
         let columns: Vec<PageColumn> = self
@@ -443,7 +460,7 @@ impl Collector {
             .map(|(index, (name, label))| PageColumn {
                 id: index.to_string(),
                 name: name.clone(),
-                data_type: (*label).to_owned(),
+                data_type: label.clone(),
                 nullable: true,
             })
             .collect();
@@ -584,6 +601,29 @@ mod tests {
         );
         assert_eq!(batch.column(0).null_count(), 1);
         assert_eq!(batch.column(2).data_type(), &DataType::Binary);
+    }
+
+    #[test]
+    fn a_clr_type_column_is_labelled_by_the_name_of_its_type() {
+        let columns = vec![
+            Column::new("g".into(), ColumnType::Udt).with_udt_type_name("geometry"),
+            Column::new("a".into(), ColumnType::Udt).with_udt_type_name("Geography"),
+            Column::new("h".into(), ColumnType::Udt).with_udt_type_name("hierarchyid"),
+            // A user's CLR type that happens to carry a spatial-looking name.
+            Column::new("p".into(), ColumnType::Udt).with_udt_type_name("Point"),
+            // A server that names no type: the wire type's own label.
+            Column::new("u".into(), ColumnType::Udt),
+            Column::new("n".into(), ColumnType::Udt).with_udt_type_name(""),
+            Column::new("v".into(), ColumnType::BigVarBin),
+        ];
+        let collector = Collector::new(&columns, 1);
+        let labels: Vec<&str> = collector.labels.iter().map(String::as_str).collect();
+        assert_eq!(labels, ["geometry", "geography", "udt:hierarchyid", "udt:point", "udt", "udt", "varbinary"]);
+        let (batch, page) = collector.finish().unwrap();
+        assert_eq!(page[0].data_type, "geometry");
+        assert_eq!(batch.schema().field(1).metadata().get(NATIVE_TYPE_KEY).map(String::as_str), Some("geography"));
+        // Still bytes, as before.
+        assert_eq!(batch.column(0).data_type(), &DataType::Binary);
     }
 
     #[test]
