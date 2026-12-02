@@ -304,7 +304,7 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
     }
     if let Some(user) = &new.user {
         let user = check_text("user", user, FIELD_MAX_CHARS)?;
-        url.set_username(&user).map_err(|()| "`user` cannot be used with this host".to_owned())?;
+        url.set_username(&crate::records::url_userinfo(&user)).map_err(|()| "`user` cannot be used with this host".to_owned())?;
     }
     if let Some(port) = new.port {
         let port = u16::try_from(port).ok().filter(|port| *port != 0).ok_or("`port` must be between 1 and 65535")?;
@@ -312,7 +312,7 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
     }
     if let Some(database) = &new.database {
         let database = check_text("database", database, FIELD_MAX_CHARS)?;
-        url.set_path(&format!("/{database}"));
+        url.set_path(&format!("/{}", crate::records::url_userinfo(&database)));
     }
     if let Some(tls) = tls {
         let pair = match (new.kind, tls) {
@@ -698,5 +698,17 @@ mod tests {
         assert!(check_password("a\0b").is_err());
         assert!(check_password(&"x".repeat(1025)).is_err());
         assert!(check_password("p@ss/w0rd:Zq81").is_ok());
+    }
+
+    #[test]
+    fn a_user_and_a_database_with_a_percent_sign_are_written_so_they_read_back_as_typed() {
+        let uri = from_fields(&NewConnection {
+            user: Some("a%41".into()),
+            database: Some("d%42".into()),
+            tls: Some(Tls::Disable),
+            ..fields(ConnectionKind::Postgres)
+        })
+        .unwrap();
+        assert!(uri.starts_with("postgresql://a%2541@db.local:5432/d%2542"), "{uri}");
     }
 }

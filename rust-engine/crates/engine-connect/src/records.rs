@@ -313,11 +313,16 @@ pub fn sanitized_uri(uri: &str) -> Result<String, String> {
         let Some(at) = authority.rfind('@') else {
             return Ok(without_password_option(&uri));
         };
-        let username = authority[..at].split(':').next().unwrap_or_default();
+        let userinfo = &authority[..at];
+        let username = userinfo.split(':').next().unwrap_or_default();
         let mut sanitized = String::with_capacity(uri.len());
         sanitized.push_str(&uri[..authority_start]);
-        sanitized.push_str(username);
-        sanitized.push('@');
+        // A password with no user name leaves no user info at all (`mongodb://:pw@h` -> `mongodb://h`);
+        // an address saved with an empty one (`mongodb://@h`) stays as it is.
+        if !(username.is_empty() && userinfo.contains(':')) {
+            sanitized.push_str(username);
+            sanitized.push('@');
+        }
         sanitized.push_str(&authority[at + 1..]);
         sanitized.push_str(&uri[authority_end..]);
         return Ok(without_password_option(&sanitized));
@@ -712,6 +717,17 @@ fn canonicalize_mongodb_query(uri: &str) -> String {
     canonical
 }
 
+/// `text` (a user name or a password) as `url::Url::set_username` / `set_password` must be given it
+/// to write it back unchanged: their user-info encoding leaves `%` as it is, so `x%41y` would read
+/// back as `xAy`.
+pub fn url_userinfo(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('%') {
+        std::borrow::Cow::Owned(text.replace('%', "%25"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 /// Rebuilds the runtime URI with the Keychain password placed into the
 /// userinfo section. The `url` crate percent-encodes userinfo automatically,
 /// matching Swift `ConnectionCredentialResolver.runtimeURI` behavior.
@@ -743,7 +759,7 @@ pub fn runtime_uri(uri: &str, password: &str) -> Result<String, String> {
         return Ok(runtime);
     }
     let mut url = url::Url::parse(&uri).map_err(|_| "Invalid connection URI".to_string())?;
-    url.set_password(Some(password))
+    url.set_password(Some(&url_userinfo(password)))
         .map_err(|_| "Invalid connection URI".to_string())?;
     Ok(url.to_string())
 }
@@ -858,7 +874,7 @@ pub fn has_unencoded_mongodb_password(uri: &str) -> bool {
 fn encode_mongodb_password(password: &str) -> Result<String, String> {
     let mut url = url::Url::parse("mongodb://tablex@host.invalid")
         .map_err(|_| "Invalid connection URI".to_string())?;
-    url.set_password(Some(password))
+    url.set_password(Some(&url_userinfo(password)))
         .map_err(|_| "Invalid connection URI".to_string())?;
     let authority = url
         .as_str()
@@ -2242,5 +2258,32 @@ mod tests {
         assert_eq!(redact_secrets("password authentication failed"), "password authentication failed");
         let masked = redact_secrets_with("auth failed with s3cret and s3%20cret", &["s3 cret", "s3cret"]);
         assert_eq!(masked, "auth failed with *** and ***");
+    }
+
+    #[test]
+    fn a_password_with_a_percent_sign_survives_the_runtime_uri() {
+        for template in ["postgresql://u@h/d", "mongodb://u@h/d"] {
+            for password in ["a%41b", "100%", "%", "p%2Fq", "a@b:c%40"] {
+                let uri = runtime_uri(template, password).unwrap();
+                let (_, rest) = uri.split_once("://").unwrap();
+                let userinfo = rest.rsplit_once('@').unwrap().0;
+                let written = userinfo.split_once(':').unwrap().1;
+                let read = percent_encoding::percent_decode_str(written).decode_utf8_lossy().into_owned();
+                assert_eq!(read, password, "{template}: {uri}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mongodb_password_without_a_user_leaves_no_stray_at_sign() {
+        for (uri, expected) in [
+            ("mongodb+srv://:pw@cluster0.example.com/app", "mongodb+srv://cluster0.example.com/app"),
+            ("mongodb://:pw@h:27017/db?x=1", "mongodb://h:27017/db?x=1"),
+            ("mongodb://u:pw@h/db", "mongodb://u@h/db"),
+            // Saved before: left as it was.
+            ("mongodb://@h/db", "mongodb://@h/db"),
+        ] {
+            assert_eq!(sanitized_uri(uri).unwrap(), expected, "{uri}");
+        }
     }
 }
