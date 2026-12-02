@@ -106,6 +106,18 @@ writes. By hand: `Drivers/v2/installed-drivers.json` is the v0.1.12 one with an 
 `tools/tablex-mcp/` is an `installed.json` of `InstalledToolRecord` with the hash and size of a 55-byte
 stub executable.
 
+### v0.1.14 was generated from the v0.1.14 tag
+
+0.1.14 changed no stored format (the `v0.1.13..v0.1.14` diff touches no setting, no sidebar field, no
+migration), so its generators hold the data of 0.1.13 and the set is the same data as the v0.1.13 one,
+written by the 0.1.14 build: the two generators were run in a checkout of the `v0.1.14` tag. Only the
+order of the keys in `sidebar-preferences.json` and `resource-metadata.json` differs (hash maps). By hand:
+`Drivers/v2/` and `tools/tablex-mcp/` are the v0.1.13 ones, unchanged. The tag has no fixtures of its own;
+this set is what makes 0.1.15 check the files of 0.1.14 (`ai.ask_every_change`, `link_with_editor` and
+`query_history.conn_name` are new in 0.1.15 and read as empty or default in it; a 0.1.14 reader still
+opens the migrated database, `min_reader_version` stays at 5; the config dir `TableX/` is adopted under the
+lowercase name, see `platform.rs`).
+
 ### v0.1.10 was reconstructed, not generated
 
 The generators did not exist at v0.1.10. `tablex.db` is made by `engine-storage` code that is

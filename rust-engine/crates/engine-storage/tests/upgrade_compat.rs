@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14"];
 
 fn fixture_db(version: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -256,6 +256,7 @@ fn the_query_history_of_an_earlier_release_loads_and_is_searched_after_the_migra
         // v0.1.12 on wrote the status, the duration and the kind itself (a failed run keeps its error).
         let writes_status = VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.12");
         for entry in &all {
+            assert_eq!(entry.conn_name, None, "{version}: no connection name is made up for an old row");
             assert!(entry.kind.is_some(), "{version}: the kind is read from the statement");
             if writes_status {
                 assert!(matches!(entry.status.as_deref(), Some("ok" | "failed")), "{version}: {entry:?}");
@@ -293,14 +294,51 @@ fn the_query_history_of_an_earlier_release_loads_and_is_searched_after_the_migra
                 error: Some("boom"),
                 duration_ms: Some(3),
                 kind: history::KIND_QUERY,
+                conn_name: Some("Shop"),
             },
             4_000_000_000.0,
         )
         .unwrap();
         let newest = history::search_in(&conn, &HistoryFilter::default(), None, 1).unwrap();
         assert!(newest[0].failed() && newest[0].error.as_deref() == Some("boom"), "{version}");
+        assert_eq!(history::stored_connection_name_in(&conn, "c").unwrap().as_deref(), Some("Shop"), "{version}: the name a new run keeps");
         assert_eq!(history::search_in(&conn, &HistoryFilter::default(), None, 1000).unwrap().len() as i64, total + 1, "{version}");
     }
+}
+
+/// What 0.1.15 adds to the database (migration 8): `query_history.conn_name`, nullable, at the end of the
+/// table. The v0.1.14 set is at schema 7 and keeps its `min_reader_version`, so 0.1.14 still opens the
+/// file 0.1.15 migrated, and its statements (which name their columns) read and write the table as before.
+#[test]
+fn the_history_connection_name_of_0_1_15_is_an_empty_last_column_that_0_1_14_ignores() {
+    let (_dir, path) = copy_of("v0.1.14");
+    assert_eq!(user_version(&path), 7);
+    let before = columns(&path)["query_history"].clone();
+    assert!(!before.iter().any(|name| name == "conn_name"));
+    let minimum = min_reader_version(&path);
+
+    drop(app_db::open(&path).unwrap());
+
+    assert_eq!(user_version(&path), 8);
+    assert_eq!(min_reader_version(&path), minimum, "0.1.14 reads the file: the minimum stays at its own schema or below");
+    assert!(minimum <= 7);
+    let after = columns(&path)["query_history"].clone();
+    assert_eq!(after.last().map(String::as_str), Some("conn_name"));
+    assert_eq!(&after[..after.len() - 1], &before[..]);
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+    let named: i64 = conn.query_row("SELECT COUNT(*) FROM query_history WHERE conn_name IS NOT NULL", [], |row| row.get(0)).unwrap();
+    assert_eq!(named, 0, "no name is made up for the rows 0.1.14 wrote");
+    // What 0.1.14 does to the table: its insert and select name the columns it knows.
+    conn.execute(
+        "INSERT INTO query_history (conn_uuid, database, collection, filter, project, sort, skip, \"limit\", max_time_ms, result_count, timestamp, status, error, duration_ms, kind) \
+         VALUES ('c', 'd', 'x', 'SELECT 1', '', '', 0, 0, 0, 1, 4000000000.0, 'ok', NULL, 2, 'query')",
+        [],
+    )
+    .unwrap();
+    let filter: String = conn
+        .query_row("SELECT filter FROM query_history WHERE conn_uuid = 'c' AND timestamp = 4000000000.0", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(filter, "SELECT 1");
 }
 
 /// The Kind filter of the manager (v0.1.13): a read also finds the rows of the releases before, that
