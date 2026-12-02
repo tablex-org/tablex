@@ -111,6 +111,18 @@ history:
   unknown_connection:
     en: Unknown connection
     vi: Kết nối không xác định
+  deleted_name:
+    en: "%{name} (deleted)"
+    vi: "%{name} (đã xoá)"
+  deleted_name_id:
+    en: "%{name} (deleted · %{id})"
+    vi: "%{name} (đã xoá · %{id})"
+  deleted_unnamed:
+    en: "Deleted connection (%{id})"
+    vi: "Kết nối đã xoá (%{id})"
+  deleted_note:
+    en: "(deleted)"
+    vi: "(đã xoá)"
   loading:
     en: Loading…
     vi: Đang tải…

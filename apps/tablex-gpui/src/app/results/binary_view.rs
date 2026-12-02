@@ -20,6 +20,8 @@ pub(in crate::app) enum BinaryMode {
     Hex,
     Text,
     Image,
+    /// The value is geometry, drawn on a map (see `map::value`).
+    Map,
 }
 
 /// How an image is scaled.
@@ -250,6 +252,7 @@ impl AppRoot {
             .map(|(_, mode)| mode);
         match chosen {
             Some(BinaryMode::Image) if binary.picture.is_none() => BinaryMode::Hex,
+            Some(BinaryMode::Map) if detail.geo.is_none() => BinaryMode::Hex,
             Some(mode) => mode,
             None if binary.picture.is_some() => BinaryMode::Image,
             None => BinaryMode::Hex,
@@ -279,6 +282,9 @@ impl AppRoot {
         let mut options = vec![(BinaryMode::Hex, "Hex"), (BinaryMode::Text, "Text")];
         if binary.picture.is_some() {
             options.push((BinaryMode::Image, "Image"));
+        }
+        if detail.geo.is_some() {
+            options.push((BinaryMode::Map, tstatic!("map.mode_map")));
         }
         let position = detail.position;
         let root = cx.entity().downgrade();
@@ -378,7 +384,7 @@ impl AppRoot {
                         .into_any_element(),
                 )
             }
-            BinaryMode::Hex => None,
+            BinaryMode::Hex | BinaryMode::Map => None,
         };
         div()
             .debug_selector(|| "cell-detail-binary-subbar".into())
@@ -433,6 +439,7 @@ impl AppRoot {
         }
         match self.binary_mode(tab_id, detail, binary) {
             BinaryMode::Hex => self.render_binary_hex(tab_id, binary.len, panel_width, cx),
+            BinaryMode::Map => self.render_geo_value(tab_id),
             BinaryMode::Text => {
                 let bytes = self.cell_detail_bytes(tab_id, detail).unwrap_or_default();
                 let (text, truncated) = self

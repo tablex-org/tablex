@@ -150,9 +150,6 @@ grid:
   configure_dsv:
     en: Configure DSV…
     vi: Cấu hình DSV…
-  sql_copy_needs:
-    en: SQL copy needs
-    vi: Sao chép SQL cần
   a_connected_table:
     en: a connected table.
     vi: một bảng đã kết nối.
@@ -471,6 +468,12 @@ grid:
   copy_column_names:
     en: Copy Column Names
     vi: Sao chép tên cột
+  copy_as:
+    en: Copy As
+    vi: Sao chép dạng
+  copy_as_sql:
+    en: Copy As SQL
+    vi: Sao chép dạng SQL
   configure_default:
     en: Configure Default
     vi: Cấu hình mặc định

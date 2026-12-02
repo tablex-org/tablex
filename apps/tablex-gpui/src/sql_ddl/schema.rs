@@ -268,7 +268,7 @@ fn step(replay: &mut Replay<'_>, keyed: &[(&TableId, &String)], change: &Change,
             reason.map(Finding::gone)
         }
         // A namespace is not a table: nothing of the replayed catalog decides it. Nor is an account.
-        Change::CreateNamespace { .. } | Change::Account(_) => None,
+        Change::CreateNamespace { .. } | Change::DropNamespace { .. } | Change::RenameNamespace { .. } | Change::Account(_) => None,
         other => {
             let table = other.table()?;
             match replay.get(table) {
@@ -376,13 +376,15 @@ fn table_step(live: &mut LiveTable, keyed: &[(&TableId, &String)], change: &Chan
             reason.map(Finding::gone)
         }
         // Truncating changes no structure: the table has to be there, which `step` checked.
-        Change::TruncateTable { .. } | Change::SyncRows { .. } => None,
+        Change::TruncateTable { .. } | Change::SyncRows { .. } | Change::CopyRows { .. } => None,
         Change::CreateTable { .. }
         | Change::DropTable { .. }
         | Change::RenameTable { .. }
         | Change::DropView { .. }
         | Change::RenameView { .. }
         | Change::CreateNamespace { .. }
+        | Change::DropNamespace { .. }
+        | Change::RenameNamespace { .. }
         | Change::Account(_) => None,
     }
 }
@@ -425,7 +427,7 @@ fn applied(changes: &[Change], change: &Change, live: &LiveSchema) -> bool {
         Change::CreateTable { table, .. } => present(table).is_some(),
         Change::DropTable { table, .. } | Change::DropView { table, .. } => matches!(live.get(table), Lookup::Absent),
         // Rows that are gone leave no trace in a catalog of structures.
-        Change::TruncateTable { .. } | Change::CreateNamespace { .. } | Change::SyncRows { .. } => false,
+        Change::TruncateTable { .. } | Change::CreateNamespace { .. } | Change::DropNamespace { .. } | Change::RenameNamespace { .. } | Change::SyncRows { .. } | Change::CopyRows { .. } => false,
         // A catalog of tables says nothing of the server's accounts.
         Change::Account(_) => false,
         Change::RenameTable { table: from, to } | Change::RenameView { table: from, to, .. } => {

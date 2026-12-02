@@ -9,8 +9,9 @@ use super::super::mongo_admin_view::{entry_item, glyph, Entry};
 use super::super::navigator_ui::SidebarGlyph;
 use super::super::*;
 use super::create_templates::CreateKind;
+use super::super::structure_edit::apply::TableOrigin;
 use crate::navigator::KindOfObject;
-use crate::sql_ddl::{dialect_for, NamespaceKind};
+use crate::sql_ddl::{dialect_for, MaintenanceOp, MaintenanceScope, NamespaceKind};
 
 /// What a table-like navigator row is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,8 +86,16 @@ pub(in crate::app) enum ObjectMenuItem {
     Restore,
     NewNamespace(NamespaceKind),
     Truncate,
+    /// A copy of the table under another name, with its indexes and keys (and its rows when asked).
+    DuplicateTable,
     Rename(ObjectKind),
     Drop(ObjectKind),
+    /// Rename the schema or the database (PostgreSQL, ClickHouse, SQL Server: where the dialect has it).
+    RenameNamespace(NamespaceKind),
+    /// Drop the schema or the database.
+    DropNamespace(NamespaceKind),
+    RenameColumn,
+    DropColumn,
 }
 
 impl ObjectMenuItem {
@@ -94,6 +103,10 @@ impl ObjectMenuItem {
     pub(in crate::app) fn label_for(self, several: bool) -> std::borrow::Cow<'static, str> {
         match self {
             Self::CopyObjects if several => t!("menu.copy_tables"),
+            Self::Truncate if several => t!("menu.truncate_tables"),
+            Self::Drop(ObjectKind::Table) if several => t!("menu.drop_tables"),
+            Self::Drop(ObjectKind::View) if several => t!("menu.drop_views"),
+            Self::Drop(ObjectKind::MaterializedView) if several => t!("menu.drop_materialized_views"),
             _ => self.label(),
         }
     }
@@ -119,12 +132,19 @@ impl ObjectMenuItem {
             Self::NewNamespace(NamespaceKind::Schema) => t!("menu.new_schema"),
             Self::NewNamespace(NamespaceKind::Database) => t!("menu.new_database"),
             Self::Truncate => t!("menu.truncate_table"),
+            Self::DuplicateTable => t!("menu.duplicate_table"),
             Self::Rename(ObjectKind::Table) => t!("menu.rename_table"),
             Self::Rename(ObjectKind::View) => t!("menu.rename_view"),
             Self::Rename(ObjectKind::MaterializedView) => t!("menu.rename_materialized_view"),
             Self::Drop(ObjectKind::Table) => t!("menu.drop_table"),
             Self::Drop(ObjectKind::View) => t!("menu.drop_view"),
             Self::Drop(ObjectKind::MaterializedView) => t!("menu.drop_materialized_view"),
+            Self::RenameNamespace(NamespaceKind::Schema) => t!("menu.rename_schema"),
+            Self::RenameNamespace(NamespaceKind::Database) => t!("menu.rename_database"),
+            Self::DropNamespace(NamespaceKind::Schema) => t!("menu.drop_schema"),
+            Self::DropNamespace(NamespaceKind::Database) => t!("menu.drop_database_item"),
+            Self::RenameColumn => t!("menu.rename_column"),
+            Self::DropColumn => t!("menu.drop_column"),
         }
     }
 
@@ -149,8 +169,9 @@ impl ObjectMenuItem {
             Self::NewNamespace(NamespaceKind::Schema) => "object-menu-new-schema",
             Self::NewNamespace(NamespaceKind::Database) => "object-menu-new-database",
             Self::Truncate => "object-menu-truncate",
-            Self::Rename(_) => "object-menu-rename",
-            Self::Drop(_) => "object-menu-drop",
+            Self::DuplicateTable => "object-menu-duplicate",
+            Self::Rename(_) | Self::RenameNamespace(_) | Self::RenameColumn => "object-menu-rename",
+            Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn => "object-menu-drop",
         }
     }
 
@@ -170,13 +191,14 @@ impl ObjectMenuItem {
             Self::Restore => Icon::empty().path("icons/upload.svg").size(px(12.0)),
             Self::NewNamespace(_) => glyph(SidebarGlyph::Database),
             Self::Truncate => Icon::empty().path("icons/eraser.svg").size(px(12.0)),
-            Self::Rename(_) => glyph(SidebarGlyph::Edit),
-            Self::Drop(_) => glyph(SidebarGlyph::Trash),
+            Self::DuplicateTable => glyph(SidebarGlyph::CopyPlus),
+            Self::Rename(_) | Self::RenameNamespace(_) | Self::RenameColumn => glyph(SidebarGlyph::Edit),
+            Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn => glyph(SidebarGlyph::Trash),
         }
     }
 
     fn destructive(self) -> bool {
-        matches!(self, Self::Truncate | Self::Drop(_))
+        matches!(self, Self::Truncate | Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn)
     }
 }
 
@@ -193,7 +215,8 @@ pub(in crate::app) fn append_object_items(
     let items = root.update(cx, |this, _| this.object_menu_items(id)).unwrap_or_default();
     let generate = root.update(cx, |this, _| this.generate_sql_kinds(id)).unwrap_or_default();
     let creates = root.update(cx, |this, _| this.create_menu_kinds(id)).unwrap_or_default();
-    if items.is_empty() && generate.is_empty() && creates.is_empty() {
+    let maintenance = root.update(cx, |this, _| this.maintenance_ops_of(id)).unwrap_or_default();
+    if items.is_empty() && generate.is_empty() && creates.is_empty() && maintenance.is_empty() {
         return menu;
     }
     let menu = if after_entries { menu.separator() } else { menu };
@@ -229,6 +252,23 @@ pub(in crate::app) fn append_object_items(
             },
         ))
     });
+    // Maintenance: VACUUM, ANALYZE, OPTIMIZE, ... of the row (or of the tables selected with it), run in a SQL tab.
+    let menu = if maintenance.is_empty() {
+        menu
+    } else {
+        let (maintenance_root, maintenance_id) = (root.clone(), id.clone());
+        menu.submenu(t!("menu.maintenance"), window, cx, move |submenu, _, _| {
+            maintenance.iter().fold(submenu, |submenu, &op| {
+                let (root, id) = (maintenance_root.clone(), maintenance_id.clone());
+                submenu.item(entry_item(
+                    Entry { selector: op.selector(), label: op.label(), icon: Icon::empty().path("icons/settings-2.svg").size(px(12.0)), disabled: None, destructive: false },
+                    move |_, app| {
+                        let _ = root.update(app, |this, cx| this.run_maintenance(op, &id, cx));
+                    },
+                ))
+            })
+        })
+    };
     // New view, function, index, ...: a template in a new SQL tab. A folder or a table's folder offers
     // its own entry; a schema, a database or a table row the lot, in a submenu.
     if creates.is_empty() {
@@ -257,6 +297,7 @@ impl AppRoot {
             NavigatorNodeId::Database { connection, .. }
             | NavigatorNodeId::Schema { connection, .. }
             | NavigatorNodeId::ObjectGroup { connection, .. }
+            | NavigatorNodeId::Column { connection, .. }
             | NavigatorNodeId::Object { connection, .. } => connection,
             _ => return Vec::new(),
         };
@@ -272,14 +313,47 @@ impl AppRoot {
         // A schema (or a database, where the engine has no schemas) compares with another one.
         let find_data = self.find_data_namespace_of(id).map(|_| ObjectMenuItem::FindData);
         let compare_schema = self.schema_compare_namespace_of(id).map(|_| if self.schema_compare_pair(id).is_some() { ObjectMenuItem::CompareSchemas } else { ObjectMenuItem::CompareSchemaWith });
+        // The namespace's own Rename and Drop, where the dialect has them for this kind of row.
+        let namespace_kind = match id {
+            NavigatorNodeId::Schema { .. } => Some(NamespaceKind::Schema),
+            NavigatorNodeId::Database { .. } => Some(NamespaceKind::Database),
+            _ => None,
+        };
+        let rename_namespace = namespace_kind.filter(|kind| caps.rename_namespace.contains(kind)).map(ObjectMenuItem::RenameNamespace);
+        let drop_namespace = namespace_kind.filter(|kind| caps.drop_namespace.contains(kind)).map(ObjectMenuItem::DropNamespace);
+        // Several rows selected: the actions that take them all, only when they are the same kind of object in one namespace.
+        let selected_several = self.navigator.selected_ids().len() > 1 && self.navigator.selected_ids().contains(id);
+        let bulk = self.bulk_selection(id);
+        if selected_several && matches!(id, NavigatorNodeId::Object { .. }) {
+            let pair = self.compare_pair(id).map(|_| ObjectMenuItem::CompareDdl);
+            return match bulk {
+                Some((_, ObjectKind::Table, _)) => [ObjectMenuItem::CopyObjects]
+                    .into_iter()
+                    .chain(pair)
+                    .chain([ObjectMenuItem::ExportData, ObjectMenuItem::TransferData, ObjectMenuItem::Truncate, ObjectMenuItem::Drop(ObjectKind::Table)])
+                    .collect(),
+                Some((_, kind, _)) => [ObjectMenuItem::CopyObjects].into_iter().chain(pair).chain([ObjectMenuItem::Drop(kind)]).collect(),
+                // Mixed kinds or namespaces: nothing destructive acts on one row of a selection of several.
+                None => [ObjectMenuItem::CopyObjects].into_iter().chain(pair).collect(),
+            };
+        }
         match id {
+            NavigatorNodeId::Column { database, schema, object, .. } => {
+                let table = NavigatorNodeId::Object { connection: connection.clone(), database: database.clone(), schema: schema.clone(), object: object.clone() };
+                // A view's columns are not edited with ALTER TABLE.
+                if matches!(ObjectKind::of(self.navigator.object_kind(&table)), Some(ObjectKind::Table)) {
+                    vec![ObjectMenuItem::RenameColumn, ObjectMenuItem::DropColumn]
+                } else {
+                    Vec::new()
+                }
+            }
             NavigatorNodeId::Object { .. } => match ObjectKind::of(self.navigator.object_kind(id)) {
                 Some(ObjectKind::Table) => [ObjectMenuItem::CopyObjects, compare]
                     .into_iter()
                     .chain(self.data_compare_table_of(id).map(|_| ObjectMenuItem::CompareData))
                     .chain([ObjectMenuItem::AddBookmark, ObjectMenuItem::ExportData, ObjectMenuItem::TransferData, ObjectMenuItem::ImportData])
                     .chain(backup.then_some(ObjectMenuItem::Backup))
-                    .chain([ObjectMenuItem::Truncate, ObjectMenuItem::Rename(ObjectKind::Table), ObjectMenuItem::Drop(ObjectKind::Table)])
+                    .chain([ObjectMenuItem::DuplicateTable, ObjectMenuItem::Truncate, ObjectMenuItem::Rename(ObjectKind::Table), ObjectMenuItem::Drop(ObjectKind::Table)])
                     .collect(),
                 Some(kind) => [ObjectMenuItem::CopyObjects, compare, ObjectMenuItem::AddBookmark]
                     .into_iter()
@@ -299,7 +373,63 @@ impl AppRoot {
                 .chain(find_data)
                 .chain(backup.then_some([ObjectMenuItem::Backup, ObjectMenuItem::Restore]).into_iter().flatten())
                 .chain(namespaces)
+                .chain(rename_namespace)
+                .chain(drop_namespace)
                 .collect(),
         }
+    }
+
+    /// The rows an object action on `id` takes together: when `id` is one of several selected objects of one kind
+    /// (tables, views or materialized views) of one namespace, the namespace as an origin (its `object` is the first
+    /// row's), that kind and the names in the order the tree shows them. `None`: a single row, or a selection that
+    /// mixes kinds, namespaces or connections (the apply session is one database's).
+    pub(in crate::app) fn bulk_selection(&self, id: &NavigatorNodeId) -> Option<(TableOrigin, ObjectKind, Vec<String>)> {
+        let selected = self.navigator.selected_ids();
+        if selected.len() < 2 || !selected.contains(id) {
+            return None;
+        }
+        let rows = self.navigator.selection_in_visible_order();
+        let NavigatorNodeId::Object { connection, database, schema, .. } = id else { return None };
+        let kind = ObjectKind::of(self.navigator.object_kind(id))?;
+        let mut names = Vec::with_capacity(rows.len());
+        for row in &rows {
+            match row {
+                NavigatorNodeId::Object { connection: c, database: d, schema: s, object }
+                    if c == connection && d == database && s == schema && ObjectKind::of(self.navigator.object_kind(row)) == Some(kind) =>
+                {
+                    names.push(object.clone());
+                }
+                _ => return None,
+            }
+        }
+        let origin = TableOrigin { connection: connection.clone(), database: database.clone(), schema: schema.clone(), object: names.first().cloned().unwrap_or_default() };
+        Some((origin, kind, names))
+    }
+
+    /// The Maintenance operations the row `id` offers (the tables selected with it count as one run): its dialect's
+    /// for a table, a schema or a database. Nothing for a view, a connection that is not SQL, or a dialect without any.
+    pub(in crate::app) fn maintenance_ops_of(&self, id: &NavigatorNodeId) -> Vec<MaintenanceOp> {
+        let Some((connection, scope)) = (match id {
+            NavigatorNodeId::Object { connection, .. } => Some((connection, MaintenanceScope::Table)),
+            NavigatorNodeId::Schema { connection, .. } => Some((connection, MaintenanceScope::Schema)),
+            NavigatorNodeId::Database { connection, .. } => Some((connection, MaintenanceScope::Database)),
+            _ => None,
+        }) else {
+            return Vec::new();
+        };
+        if scope == MaintenanceScope::Table {
+            let table = ObjectKind::of(self.navigator.object_kind(id)) == Some(ObjectKind::Table);
+            let selected_several = self.navigator.selected_ids().len() > 1 && self.navigator.selected_ids().contains(id);
+            // A selection of several that is not tables of one namespace has nothing to run it on.
+            if !table || (selected_several && self.bulk_selection(id).is_none()) {
+                return Vec::new();
+            }
+        }
+        self.saved_connections
+            .iter()
+            .find(|saved| saved.matches_id(connection))
+            .and_then(|saved| dialect_for(saved.kind))
+            .map(|dialect| dialect.maintenance_ops(scope).to_vec())
+            .unwrap_or_default()
     }
 }

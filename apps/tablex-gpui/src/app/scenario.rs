@@ -677,7 +677,11 @@ impl AppRoot {
         let Some(service) = self.scenario_ui.service.as_mut() else {
             return Err("UI scenario fixture is not enabled".to_string());
         };
-        let mut form = inputs.read_form(cx, initial_form);
+        let mut form = if require_password {
+            inputs.read_form_keeping_password(cx, initial_form)
+        } else {
+            inputs.read_form(cx, initial_form)
+        };
         if require_password {
             form.validate_recovery()?;
         } else {
@@ -1197,33 +1201,45 @@ impl AppRoot {
         // The row counts and sizes of the tables (Settings > Sidebar > Show table sizes) are on in the shot.
         Arc::make_mut(&mut self.settings).navigation.show_table_stats = true;
 
-        // The tree: Production > shop > public > Tables, with `orders` open on its Columns.
-        let root = NavigatorNodeId::Connection { connection: POSTGRES_ID.into() };
-        self.apply_scenario_expansion(&root);
-        let shop = NavigatorNodeId::Database { connection: POSTGRES_ID.into(), database: database.into() };
-        self.apply_scenario_expansion(&shop);
-        let public = NavigatorNodeId::Schema {
-            connection: POSTGRES_ID.into(),
-            database: database.into(),
-            schema: "public".into(),
-        };
-        // Expanding a schema lists its groups without a load.
-        self.navigator.toggle_expansion(&public);
-        let tables = navigator::object_group_id(POSTGRES_ID, database, "public", ObjectGroup::Tables);
-        self.apply_scenario_expansion(&tables);
-        let orders = NavigatorNodeId::Object {
-            connection: POSTGRES_ID.into(),
-            database: database.into(),
-            schema: "public".into(),
-            object: "orders".into(),
-        };
-        // A table lists its folders at once; the Columns folder loads when opened.
-        self.navigator.toggle_expansion(&orders);
-        if let Some(columns) = orders.table_folder(crate::navigator::TableFolder::Columns) {
-            self.apply_scenario_expansion(&columns);
+        // The tree: Production > shop > public > Tables, with `orders` open on its Columns; for the MongoDB shot
+        // (`TABLEX_SEED_SHOWCASE=mongodb`) Production stays closed and Orders > shop lists its collections.
+        let mongodb_shot = std::env::var("TABLEX_SEED_SHOWCASE").as_deref() == Ok("mongodb");
+        if mongodb_shot {
+            self.apply_scenario_expansion(&NavigatorNodeId::Connection { connection: MONGO_ID.into() });
+            // MongoDB's tree is a provider's: a database is `database:<name>`, its collection `<database>:collection:<name>`.
+            let node = |node: String| NavigatorNodeId::Provider { connection: MONGO_ID.into(), node };
+            self.apply_scenario_expansion(&node(format!("database:{database}")));
+            let collection = node(format!("database:{database}:collection:orders"));
+            self.navigator.select_visible(&collection, false, false);
+            self.navigator_ui.generation = self.navigator.generation();
+        } else {
+            let root = NavigatorNodeId::Connection { connection: POSTGRES_ID.into() };
+            self.apply_scenario_expansion(&root);
+            let shop = NavigatorNodeId::Database { connection: POSTGRES_ID.into(), database: database.into() };
+            self.apply_scenario_expansion(&shop);
+            let public = NavigatorNodeId::Schema {
+                connection: POSTGRES_ID.into(),
+                database: database.into(),
+                schema: "public".into(),
+            };
+            // Expanding a schema lists its groups without a load.
+            self.navigator.toggle_expansion(&public);
+            let tables = navigator::object_group_id(POSTGRES_ID, database, "public", ObjectGroup::Tables);
+            self.apply_scenario_expansion(&tables);
+            let orders = NavigatorNodeId::Object {
+                connection: POSTGRES_ID.into(),
+                database: database.into(),
+                schema: "public".into(),
+                object: "orders".into(),
+            };
+            // A table lists its folders at once; the Columns folder loads when opened.
+            self.navigator.toggle_expansion(&orders);
+            if let Some(columns) = orders.table_folder(crate::navigator::TableFolder::Columns) {
+                self.apply_scenario_expansion(&columns);
+            }
+            self.navigator.select_visible(&orders, false, false);
+            self.navigator_ui.generation = self.navigator.generation();
         }
-        self.navigator.select_visible(&orders, false, false);
-        self.navigator_ui.generation = self.navigator.generation();
 
         // Tabs: no Welcome page; the SQL tab with its result, the Mongo collection, the table;
         // the SQL tab on top.
@@ -1298,7 +1314,19 @@ impl AppRoot {
         if let (Some(run), Some(result)) = (run, result) {
             self.apply_query_result(customers, run, result);
         }
-        self.workspace.activate_tab(query);
+        // Capture-only `TABLEX_SEED_SHOWCASE`: the tab on top for the README shots (`mongodb`, `diagram`);
+        // `assistant` is seeded by the caller, anything else leaves the SQL tab.
+        match std::env::var("TABLEX_SEED_SHOWCASE").as_deref() {
+            Ok("mongodb") => {
+                self.workspace.activate_tab(mongo);
+            }
+            Ok("diagram") => {
+                self.workspace.open_or_activate_diagram_tab(POSTGRES_ID, database, Some("public"));
+            }
+            _ => {
+                self.workspace.activate_tab(query);
+            }
+        }
     }
 
     /// `connection-overview`: the Postgres fixture's Connection tab. `sample`
@@ -1453,6 +1481,9 @@ impl AppRoot {
                 .apply_provider_page(&request, generation, Ok(page));
             self.navigator_ui.generation = self.navigator.generation();
             self.continue_sidebar_locate(cx);
+            return;
+        }
+        if self.load_mongo_index_folder(&request, generation, cx) {
             return;
         }
         let Some(service) = self.scenario_ui.service.as_ref() else {
@@ -1807,6 +1838,7 @@ fn seed_scenario_history() -> Result<(), String> {
                 error,
                 duration_ms: Some(milliseconds),
                 kind,
+                conn_name: None,
             },
             now - minutes * 60.0,
         )

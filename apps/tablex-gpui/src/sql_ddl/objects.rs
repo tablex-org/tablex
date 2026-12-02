@@ -31,10 +31,31 @@ pub fn checked_name(d: &dyn DdlDialect, what: &str, name: &str) -> Result<String
 
 /// `DROP <what> <table> [CASCADE]`: CASCADE only where the dialect has it.
 pub(super) fn drop_statement(d: &dyn DdlDialect, what: &str, table: &TableId, cascade: bool) -> Result<String, DdlError> {
+    drop_list_statement(d, what, &[table], cascade)
+}
+
+/// `DROP TABLE a, b [CASCADE]`: the tables (or views) of `tables` in one statement.
+pub(super) fn drop_list_statement(d: &dyn DdlDialect, what: &str, tables: &[&TableId], cascade: bool) -> Result<String, DdlError> {
     if cascade && !d.object_capabilities().drop_cascade {
         return Err(DdlError::Unsupported(format!("{} has no DROP ... CASCADE; drop what depends on it first.", d.label())));
     }
-    Ok(format!("DROP {what} {}{}", table_sql(d, table)?, if cascade { " CASCADE" } else { "" }))
+    Ok(format!("DROP {what} {}{}", table_list(d, tables)?, if cascade { " CASCADE" } else { "" }))
+}
+
+fn table_list(d: &dyn DdlDialect, tables: &[&TableId]) -> Result<String, DdlError> {
+    Ok(tables.iter().map(|table| table_sql(d, table)).collect::<Result<Vec<_>, _>>()?.join(", "))
+}
+
+/// `TRUNCATE TABLE a, b [RESTART IDENTITY] [CASCADE]`, for a dialect whose `TRUNCATE` takes a list.
+pub(super) fn truncate_list_statement(d: &dyn DdlDialect, tables: &[&TableId], restart_identity: bool, cascade: bool) -> Result<String, DdlError> {
+    let mut sql = format!("TRUNCATE TABLE {}", table_list(d, tables)?);
+    if restart_identity {
+        sql.push_str(" RESTART IDENTITY");
+    }
+    if cascade {
+        sql.push_str(" CASCADE");
+    }
+    Ok(sql)
 }
 
 /// The keyword of dropping a view: `VIEW`, or `MATERIALIZED VIEW` where the dialect has them.
@@ -52,18 +73,26 @@ pub(super) fn truncate_statements(d: &dyn DdlDialect, table: &TableId, restart_i
     if (restart_identity || cascade) && !caps.truncate_options {
         return Err(DdlError::Unsupported(format!("{} has no RESTART IDENTITY or CASCADE for TRUNCATE.", d.label())));
     }
-    let table = table_sql(d, table)?;
     if !caps.truncate_statement {
-        return Ok(vec![format!("DELETE FROM {table}")]);
+        return Ok(vec![format!("DELETE FROM {}", table_sql(d, table)?)]);
     }
-    let mut sql = format!("TRUNCATE TABLE {table}");
-    if restart_identity {
-        sql.push_str(" RESTART IDENTITY");
+    Ok(vec![truncate_list_statement(d, &[table], restart_identity, cascade)?])
+}
+
+/// `names` with the tables that reference another table of the list before the tables they reference, so each can be
+/// dropped or emptied without a foreign key still pointing at it. `references` maps a table to the tables it references.
+/// The order of `names` is kept as far as the keys allow; a cycle (or a table that references itself) keeps its order.
+pub fn children_first(names: &[String], references: &std::collections::HashMap<String, Vec<String>>) -> Vec<String> {
+    let referenced_by_other = |name: &String, left: &[String]| {
+        left.iter().any(|other| other != name && references.get(other).is_some_and(|targets| targets.contains(name)))
+    };
+    let mut left: Vec<String> = names.to_vec();
+    let mut ordered = Vec::with_capacity(names.len());
+    while !left.is_empty() {
+        let at = left.iter().position(|name| !referenced_by_other(name, &left)).unwrap_or(0);
+        ordered.push(left.remove(at));
     }
-    if cascade {
-        sql.push_str(" CASCADE");
-    }
-    Ok(vec![sql])
+    ordered
 }
 
 /// `CREATE SCHEMA` / `CREATE DATABASE`, for the kind the dialect creates.
@@ -82,6 +111,42 @@ pub(super) fn create_namespace(d: &dyn DdlDialect, kind: NamespaceKind, name: &s
             Err(DdlError::Unsupported(format!("{} creates {}s, not {}s.", d.label(), kinds.join(" and "), kind.noun())))
         }
     }
+}
+
+fn keyword(kind: NamespaceKind) -> &'static str {
+    if kind == NamespaceKind::Schema {
+        "SCHEMA"
+    } else {
+        "DATABASE"
+    }
+}
+
+/// `DROP SCHEMA` / `DROP DATABASE`, for the kinds the dialect drops. CASCADE only on a schema of a dialect that has it
+/// (`DROP DATABASE` has no CASCADE anywhere).
+pub(super) fn drop_namespace(d: &dyn DdlDialect, kind: NamespaceKind, name: &str, cascade: bool) -> Result<Vec<String>, DdlError> {
+    let caps = d.object_capabilities();
+    if !caps.drop_namespace.contains(&kind) {
+        return Err(DdlError::Unsupported(format!("{} has no {} to drop here.", d.label(), kind.noun())));
+    }
+    if cascade && (kind == NamespaceKind::Database || !caps.drop_cascade) {
+        return Err(DdlError::Unsupported(format!("{} has no DROP {} ... CASCADE; drop what is in it first.", d.label(), keyword(kind))));
+    }
+    Ok(vec![format!("DROP {} {}{}", keyword(kind), ident(d, kind.noun(), name)?, if cascade { " CASCADE" } else { "" })])
+}
+
+/// The statement that renames a schema or database: `form(keyword, from, to)` words it the way the dialect does (`ALTER SCHEMA x
+/// RENAME TO y`, `RENAME DATABASE x TO y`), for the kinds the dialect renames.
+pub(super) fn rename_namespace(
+    d: &dyn DdlDialect,
+    kind: NamespaceKind,
+    name: &str,
+    to: &str,
+    form: fn(&str, &str, &str) -> String,
+) -> Result<Vec<String>, DdlError> {
+    if !d.object_capabilities().rename_namespace.contains(&kind) {
+        return Err(DdlError::Unsupported(format!("{} cannot rename a {}.", d.label(), kind.noun())));
+    }
+    Ok(vec![form(keyword(kind), &ident(d, kind.noun(), name)?, &checked_name(d, kind.noun(), to)?)])
 }
 
 #[cfg(test)]
@@ -168,6 +233,134 @@ mod tests {
         assert!(refused(Sqlite, drop_table(t.clone(), true)).contains("no DROP ... CASCADE"));
         assert!(refused(Sqlite, Change::RenameView { table: t, to: "x".into(), materialized: false }).contains("cannot rename the view"));
         assert!(refused(Sqlite, Change::CreateNamespace { kind: NamespaceKind::Schema, name: "x".into() }).contains("no schemas or databases to create"));
+    }
+
+    fn drop_ns(kind: NamespaceKind, name: &str, cascade: bool) -> Change {
+        Change::DropNamespace { kind, name: name.into(), cascade }
+    }
+
+    fn rename_ns(kind: NamespaceKind, name: &str, to: &str) -> Change {
+        Change::RenameNamespace { kind, name: name.into(), to: to.into() }
+    }
+
+    #[test]
+    fn each_dialect_drops_and_renames_the_namespaces_it_has() {
+        use NamespaceKind::{Database, Schema};
+        use ConnectionKind::{Clickhouse, Duckdb, Mssql};
+        // PostgreSQL: both, CASCADE on a schema only.
+        assert_eq!(sql(Postgres, drop_ns(Schema, "reports", false)), ["DROP SCHEMA \"reports\""]);
+        assert_eq!(sql(Postgres, drop_ns(Schema, "reports", true)), ["DROP SCHEMA \"reports\" CASCADE"]);
+        assert_eq!(sql(Postgres, drop_ns(Database, "reports", false)), ["DROP DATABASE \"reports\""]);
+        assert!(refused(Postgres, drop_ns(Database, "reports", true)).contains("no DROP DATABASE ... CASCADE"));
+        assert_eq!(sql(Postgres, rename_ns(Schema, "reports", "sales")), ["ALTER SCHEMA \"reports\" RENAME TO \"sales\""]);
+        assert_eq!(sql(Postgres, rename_ns(Database, "reports", "sales")), ["ALTER DATABASE \"reports\" RENAME TO \"sales\""]);
+        // MySQL and MariaDB: DROP DATABASE only; no schema, no rename.
+        for kind in [Mysql, Mariadb] {
+            assert_eq!(sql(kind, drop_ns(Database, "reports", false)), ["DROP DATABASE `reports`"]);
+            assert!(refused(kind, drop_ns(Schema, "reports", false)).contains("no schema to drop"));
+            assert!(refused(kind, drop_ns(Database, "reports", true)).contains("no DROP DATABASE ... CASCADE"));
+            assert!(refused(kind, rename_ns(Database, "reports", "sales")).contains("cannot rename a database"));
+        }
+        // SQLite has neither.
+        assert!(refused(Sqlite, drop_ns(Schema, "main", false)).contains("no schema to drop"));
+        assert!(refused(Sqlite, rename_ns(Schema, "main", "x")).contains("cannot rename a schema"));
+        // DuckDB: DROP SCHEMA [CASCADE], no rename, no database.
+        assert_eq!(sql(Duckdb, drop_ns(Schema, "reports", true)), ["DROP SCHEMA \"reports\" CASCADE"]);
+        assert!(refused(Duckdb, drop_ns(Database, "reports", false)).contains("no database to drop"));
+        assert!(refused(Duckdb, rename_ns(Schema, "reports", "x")).contains("cannot rename a schema"));
+        // ClickHouse: DROP DATABASE and RENAME DATABASE.
+        assert_eq!(sql(Clickhouse, drop_ns(Database, "reports", false)), ["DROP DATABASE `reports`"]);
+        assert_eq!(sql(Clickhouse, rename_ns(Database, "reports", "sales")), ["RENAME DATABASE `reports` TO `sales`"]);
+        assert!(refused(Clickhouse, rename_ns(Schema, "reports", "sales")).contains("cannot rename a schema"));
+        // SQL Server: both drops, a database rename with MODIFY NAME, no schema rename.
+        assert_eq!(sql(Mssql, drop_ns(Schema, "sales", false)), ["DROP SCHEMA [sales]"]);
+        assert_eq!(sql(Mssql, drop_ns(Database, "sales", false)), ["DROP DATABASE [sales]"]);
+        assert_eq!(sql(Mssql, rename_ns(Database, "sales", "crm")), ["ALTER DATABASE [sales] MODIFY NAME = [crm]"]);
+        assert!(refused(Mssql, rename_ns(Schema, "sales", "crm")).contains("cannot rename a schema"));
+    }
+
+    #[test]
+    fn a_namespace_rename_checks_the_new_name_and_quotes_both() {
+        use NamespaceKind::Schema;
+        assert!(refused(Postgres, rename_ns(Schema, "a", "")).contains("empty"));
+        assert!(refused(Postgres, rename_ns(Schema, "a", " padded")).contains("starts or ends with a space"));
+        assert_eq!(sql(Postgres, rename_ns(Schema, "we\"ird", "x\"; DROP SCHEMA y; --")), ["ALTER SCHEMA \"we\"\"ird\" RENAME TO \"x\"\"; DROP SCHEMA y; --\""]);
+    }
+
+    #[test]
+    fn dropping_or_renaming_a_database_cannot_share_a_transaction_and_warns() {
+        use NamespaceKind::{Database, Schema};
+        let alone = plan(dialect(Postgres), &[drop_ns(Database, "reports", false)]);
+        assert!(!alone.transactional, "DROP DATABASE runs outside a transaction");
+        let rename = plan(dialect(Postgres), &[rename_ns(Database, "a", "b")]);
+        assert!(!rename.transactional);
+        let schema = plan(dialect(Postgres), &[drop_ns(Schema, "reports", true)]);
+        assert!(schema.transactional, "a schema drop is transactional on PostgreSQL");
+        let together = plan(dialect(Postgres), &[drop_ns(Database, "reports", false), drop_ns(Schema, "x", false)]);
+        assert_eq!(together.first_error().map(|(_, error)| error.clone()), Some(DdlError::CreateDatabaseNotAlone));
+        let warnings = warnings(dialect(Postgres), &[drop_ns(Database, "reports", false)]);
+        assert!(warnings.iter().any(|warning| warning.severity == Severity::Destructive && warning.message.contains("reports")));
+        assert!(warnings.iter().any(|warning| warning.severity == Severity::Caution && warning.message.contains("connected")));
+        let cascade = super::super::warnings(dialect(Postgres), &[drop_ns(Schema, "reports", true)]);
+        assert_eq!(cascade.len(), 2, "{cascade:?}");
+        assert_eq!(Change::DropNamespace { kind: Schema, name: "r".into(), cascade: false }.title(), "Drop schema r");
+        assert_eq!(rename_ns(Database, "a", "b").title(), "Rename database a to b");
+    }
+
+    /// Logs what runs; the statements that contain `fail_on` fail.
+    struct Runner {
+        ran: Vec<String>,
+        fail_on: Option<&'static str>,
+    }
+
+    impl apply::StatementRunner for Runner {
+        fn run(&mut self, sql: &str) -> Result<(), String> {
+            if self.fail_on.is_some_and(|needle| sql.contains(needle)) {
+                return Err("boom".into());
+            }
+            self.ran.push(sql.to_owned());
+            Ok(())
+        }
+    }
+
+    /// Several tables dropped together: one transaction where the dialect has transactional DDL (all or none), else one by one,
+    /// stopping at the first error with a report of the ones that ran.
+    #[test]
+    fn dropping_several_tables_is_one_transaction_or_stops_at_the_first_error_and_says_what_ran() {
+        use ConnectionKind::{Clickhouse, Duckdb, Mssql};
+        let changes = |kind: ConnectionKind| -> Vec<Change> {
+            let schema = if kind == Postgres { "shop" } else { "main" };
+            ["a", "b", "c"].iter().map(|name| drop_table(table(schema, name), false)).collect()
+        };
+        for kind in [Postgres, Sqlite, Duckdb, Mssql] {
+            let planned = plan(dialect(kind), &changes(kind));
+            assert!(planned.transactional, "{kind:?}");
+            let mut runner = Runner { ran: Vec::new(), fail_on: Some(if kind == Mssql { "[b]" } else { "\"b\"" }) };
+            let outcome = apply::apply(&planned, &mut runner);
+            assert!(!outcome.succeeded() && outcome.rolled_back && outcome.applied.is_empty(), "{kind:?}: nothing stays applied");
+            assert_eq!(runner.ran.last().map(String::as_str), Some(planned.rollback), "{kind:?}");
+            assert!(outcome.report(&planned.steps()).contains("rolled back"), "{kind:?}");
+            // Without a failure: BEGIN, the drops, COMMIT.
+            let mut runner = Runner { ran: Vec::new(), fail_on: None };
+            assert!(apply::apply(&planned, &mut runner).succeeded());
+            // PostgreSQL and SQL Server take the list in one statement.
+            let one_statement = matches!(kind, Postgres | Mssql);
+            assert_eq!(runner.ran.iter().filter(|sql| sql.starts_with("DROP TABLE")).count(), if one_statement { 1 } else { 3 }, "{kind:?}: {:?}", runner.ran);
+            assert!(runner.ran.iter().any(|sql| sql.contains("BEGIN")) && runner.ran.last().map(String::as_str) == Some("COMMIT"), "{kind:?}: {:?}", runner.ran);
+        }
+        for kind in [Mysql, Mariadb, Clickhouse] {
+            let planned = plan(dialect(kind), &changes(kind));
+            assert!(!planned.transactional, "{kind:?}");
+            let mut runner = Runner { ran: Vec::new(), fail_on: Some("`b`") };
+            let outcome = apply::apply(&planned, &mut runner);
+            assert_eq!(outcome.applied, [0], "{kind:?}: the first ran and stays applied");
+            assert_eq!(outcome.completed_changes(&planned), [0]);
+            let drops: Vec<&String> = runner.ran.iter().filter(|sql| sql.starts_with("DROP")).collect();
+            assert_eq!(drops, ["DROP TABLE `main`.`a`"], "{kind:?}: it stopped at the first error");
+            let report = outcome.report(&planned.steps());
+            assert!(report.contains("Statement 2 of 3 failed") && report.contains("ran and stay applied") && report.contains("DROP TABLE `main`.`a`"), "{kind:?}: {report}");
+            assert!(report.contains("The remaining statements were not run."), "{report}");
+        }
     }
 
     #[test]

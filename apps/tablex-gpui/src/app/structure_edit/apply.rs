@@ -238,7 +238,7 @@ fn touched_tables(changes: &[Change]) -> Vec<TableId> {
         let table = match change {
             Change::CreateTable { .. } => continue,
             // A namespace is no table; a view is left to the server (no catalog check describes views).
-            Change::CreateNamespace { .. } | Change::DropView { .. } | Change::RenameView { .. } => continue,
+            Change::CreateNamespace { .. } | Change::DropNamespace { .. } | Change::RenameNamespace { .. } | Change::DropView { .. } | Change::RenameView { .. } => continue,
             Change::RenameTable { table, .. } => table.clone(),
             other => match other.table() {
                 Some(table) => crate::sql_ddl::schema::original_table(changes, table),

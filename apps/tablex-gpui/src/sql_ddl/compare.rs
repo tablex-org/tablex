@@ -464,16 +464,23 @@ fn plain_key_list(definition: &str) -> bool {
     let Some(open) = definition.find('(') else { return true };
     let mut depth = 0;
     let mut part = String::new();
+    // The closing character of the quote being read: `"` and `` ` `` close themselves, SQL Server's `[` closes with `]`.
     let mut quote: Option<char> = None;
-    for c in definition[open..].chars() {
+    let mut chars = definition[open..].chars().peekable();
+    while let Some(c) = chars.next() {
         match (quote, c) {
+            // `]]` is a `]` inside a bracketed name.
+            (Some(']'), ']') if chars.peek() == Some(&']') => {
+                part.push(c);
+                part.extend(chars.next());
+            }
             (Some(q), c) if c == q => {
                 quote = None;
                 part.push(c);
             }
             (Some(_), c) => part.push(c),
-            (None, '"' | '`') => {
-                quote = Some(c);
+            (None, '"' | '`' | '[') => {
+                quote = Some(if c == '[' { ']' } else { c });
                 part.push(c);
             }
             (None, '(') => {
@@ -503,15 +510,24 @@ fn plain_key_list(definition: &str) -> bool {
 
 fn key_part_is_plain(part: &str) -> bool {
     let part = part.trim();
-    if let Some(quote) = part.chars().next().filter(|c| matches!(c, '"' | '`')) {
-        return part.len() >= 2 && part.ends_with(quote) && !part[1..part.len() - 1].replace(&format!("{quote}{quote}"), "").contains(quote);
+    if let Some(quote) = part.chars().next().filter(|c| matches!(c, '"' | '`' | '[')) {
+        let close = if quote == '[' { ']' } else { quote };
+        return part.len() >= 2 && part.ends_with(close) && !part[1..part.len() - 1].replace(&format!("{close}{close}"), "").contains(close);
     }
     !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
 
 /// An index a `CreateIndex` can write: a btree over plain columns of the table, without a predicate.
 fn is_plain(index: &TableIndex, properties: &TableProperties, ctx: &Ctx<'_>) -> bool {
-    let method_ok = index.method.as_deref().is_none_or(|method| method.is_empty() || method.eq_ignore_ascii_case("btree"));
+    // `art` is DuckDB's only index type (its btree). SQL Server describes its btree as `NONCLUSTERED` (what `CREATE INDEX` writes);
+    // a `CLUSTERED` one is left out: the copy's primary key is clustered already and a table has one clustered index. Columnstore,
+    // XML, spatial and hash indexes stay out too. Other dialects never use these words, so they are read for SQL Server only.
+    let method_ok = index.method.as_deref().is_none_or(|method| {
+        method.is_empty()
+            || method.eq_ignore_ascii_case("btree")
+            || method.eq_ignore_ascii_case("art")
+            || (ctx.flavor == Flavor::SqlServer && method.eq_ignore_ascii_case("nonclustered"))
+    });
     let predicate = index.definition.as_deref().is_some_and(|definition| definition.to_ascii_uppercase().contains(" WHERE "));
     !index.primary
         && method_ok
@@ -608,6 +624,15 @@ fn create_changes(ctx: &Ctx<'_>, table: &TableId, properties: &TableProperties, 
         }
     }
     (changes, notes)
+}
+
+/// The changes that make a copy of `properties` (a table read from `namespace`) as `table` in the same namespace: the table, its
+/// plain indexes and its foreign keys, written the way a compare writes a table the target lacks, and a note for everything it cannot
+/// write (a generated column, an index that is not a plain btree, ...). Names of indexes and foreign keys are the source's.
+pub fn copy_table_changes(dialect: &dyn DdlDialect, properties: &TableProperties, namespace: Option<&str>, table: &TableId) -> (Vec<Change>, Vec<String>) {
+    let opts = CompareOptions::default();
+    let ctx = Ctx { flavor: dialect.flavor(), rules: dialect.name_rules(), opts: &opts, source_ns: namespace, target_ns: namespace };
+    create_changes(&ctx, table, properties, table.schema.as_deref(), false)
 }
 
 // ---- diffing a table -----------------------------------------------------------------------------------

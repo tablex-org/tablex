@@ -211,6 +211,7 @@ impl Render for AppRoot {
         self.show_storage_warnings(super::error_log_view::RENDER_WARNINGS.take());
         self.flush_error_log(cx);
         let active_tab_id = self.workspace.active_tab().map(|tab| tab.id);
+        self.link_sidebar_to_active_tab(active_tab_id, cx);
         #[cfg(feature = "ui-scenarios")]
         self.emit_render_state();
         let active_runtime = active_tab_id.and_then(|id| self.workspace.runtime(id));

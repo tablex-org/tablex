@@ -132,8 +132,9 @@ impl AppRoot {
 
     /// What the tab reads from the app: the connections' names (ids in lowercase) and the audit log.
     pub(in crate::app) fn history_read_context(&self) -> (Names, Option<PathBuf>) {
-        let names = self.saved_connections.iter().map(|saved| (saved.id.to_string().to_lowercase(), saved.name.clone())).collect();
-        (names, self.history.audit_path.clone())
+        let names: std::collections::HashMap<String, String> =
+            self.saved_connections.iter().map(|saved| (saved.id.to_string().to_lowercase(), saved.name.clone())).collect();
+        (names.into(), self.history.audit_path.clone())
     }
 
     /// The assistant can take a question about a run of `connection` (it is set up, and allowed there).
@@ -203,11 +204,8 @@ impl AppRoot {
             self.history_run_now(entry.clone(), cx);
             return;
         }
-        let name = self
-            .saved_connections
-            .iter()
-            .find(|saved| saved.matches_id(&entry.conn_uuid))
-            .map_or_else(|| t!("history.unknown_connection").into_owned(), |saved| saved.name.clone());
+        let (names, _) = self.history_read_context();
+        let name = model::connection_label(&names, &entry.conn_uuid, entry.conn_name.as_deref()).text();
         let preview: String = entry.filter.chars().take(600).collect();
         let root = cx.entity().downgrade();
         let entry = entry.clone();
@@ -291,6 +289,8 @@ impl AppRoot {
         if !self.settings.query.history_record || run.statement.trim().is_empty() {
             return;
         }
+        // The name the connection has now: the run keeps it, for when the connection is deleted.
+        let connection_name = self.connection_name(&run.connection).map(str::to_owned);
         #[cfg(test)]
         {
             let _ = &cx;
@@ -304,12 +304,13 @@ impl AppRoot {
                 error: run.error,
                 duration_ms: run.duration_ms,
                 kind: run.kind.to_owned(),
+                connection_name,
             });
         }
         #[cfg(not(test))]
         cx.background_executor()
             .spawn(async move {
-                let _ = write_history(&run);
+                let _ = write_history(&run, connection_name.as_deref());
             })
             .detach();
     }
@@ -334,7 +335,7 @@ impl AppRoot {
 }
 
 /// The history row of a recorded run.
-pub(super) fn write_history(run: &Recorded) -> engine_storage::history::Result<()> {
+pub(super) fn write_history(run: &Recorded, connection_name: Option<&str>) -> engine_storage::history::Result<()> {
     // The history keeps plain text: a password literal of the statement never reaches it.
     let statement = mask::mask_statement(&run.statement);
     engine_storage::history::record(&engine_storage::history::Record {
@@ -351,6 +352,7 @@ pub(super) fn write_history(run: &Recorded) -> engine_storage::history::Result<(
         error: run.error.as_deref(),
         duration_ms: run.duration_ms,
         kind: run.kind,
+        conn_name: connection_name,
     })
 }
 
@@ -361,8 +363,8 @@ pub(in crate::app) fn clip_error(error: &str) -> String {
 
 /// A row of the manager as it reads, for the tests that read a database of an earlier release.
 #[cfg(test)]
-pub(in crate::app) fn row_view_for_test(entry: engine_storage::history::HistoryEntry, names: &Names) -> model::RowView {
-    model::RowView::new(Row::Sql(entry), names)
+pub(in crate::app) fn row_view_for_test(entry: engine_storage::history::HistoryEntry, names: &std::collections::HashMap<String, String>) -> model::RowView {
+    model::RowView::new(Row::Sql(entry), &names.clone().into())
 }
 
 /// The MCP calls of an audit log as the manager reads them, for the tests that read the log of an earlier release.
@@ -379,12 +381,12 @@ pub(in crate::app) fn needs_confirmation_for_test(statement: &str) -> bool {
 
 /// An MCP call as its row reads.
 #[cfg(test)]
-pub(in crate::app) fn mcp_row_view_for_test(call: McpCall, names: &Names) -> model::RowView {
-    model::RowView::new(Row::Mcp(call), names)
+pub(in crate::app) fn mcp_row_view_for_test(call: McpCall, names: &std::collections::HashMap<String, String>) -> model::RowView {
+    model::RowView::new(Row::Mcp(call), &names.clone().into())
 }
 
 /// The fields of an MCP call's detail pane.
 #[cfg(test)]
-pub(in crate::app) fn mcp_details_for_test(call: McpCall, names: &Names) -> Vec<view::Field> {
-    view::detail_fields(&Row::Mcp(call), names)
+pub(in crate::app) fn mcp_details_for_test(call: McpCall, names: &std::collections::HashMap<String, String>) -> Vec<view::Field> {
+    view::detail_fields(&Row::Mcp(call), &names.clone().into())
 }

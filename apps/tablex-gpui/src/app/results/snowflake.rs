@@ -334,8 +334,7 @@ pub(in crate::app) struct SnowflakeStore;
 
 impl SnowflakeStore {
     pub(in crate::app) fn default_directory() -> Result<std::path::PathBuf, String> {
-        dirs::config_dir()
-            .map(|dir| dir.join("TableX/snowflake"))
+        crate::platform::config_item("snowflake", true)
             .ok_or("Application configuration directory is unavailable".into())
     }
 

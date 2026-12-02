@@ -30,13 +30,13 @@ impl AppRoot {
             && self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| dialect_for(saved.kind).is_some())
     }
 
-    /// Cmd+C / Copy on `ids`: when they are all tables or views of a SQL connection, the tree clipboard takes them (those of the namespace
-    /// of the first) and their qualified names go to the system clipboard. `false`: they are not, nothing was copied here.
-    pub(super) fn copy_tree_objects(&mut self, ids: &[NavigatorNodeId], cx: &mut Context<Self>) -> bool {
+    /// The tables of the namespace of the first of `ids` (the rest is counted as left out), when they are all tables or views of a SQL
+    /// connection: the rows that are kept, what they make as a clip, and how many were left out. One transfer has one source namespace.
+    fn tree_clip_of(&self, ids: &[NavigatorNodeId]) -> Option<(Vec<NavigatorNodeId>, TreeClip, usize)> {
         if ids.is_empty() || !ids.iter().all(|id| self.tree_copyable(id)) {
-            return false;
+            return None;
         }
-        let Some(origin) = self.object_origin(&ids[0]) else { return false };
+        let origin = self.object_origin(&ids[0])?;
         let source = Namespace { connection: origin.connection, database: origin.database, schema: origin.schema };
         let (kept, left_out): (Vec<&NavigatorNodeId>, Vec<&NavigatorNodeId>) = ids
             .iter()
@@ -49,10 +49,17 @@ impl AppRoot {
             })
             .collect();
         let kept: Vec<NavigatorNodeId> = kept.into_iter().cloned().collect();
+        Some((kept, TreeClip { source, tables }, left_out.len()))
+    }
+
+    /// Cmd+C / Copy on `ids`: when they are all tables or views of a SQL connection, the tree clipboard takes them (those of the namespace
+    /// of the first) and their qualified names go to the system clipboard. `false`: they are not, nothing was copied here.
+    pub(super) fn copy_tree_objects(&mut self, ids: &[NavigatorNodeId], cx: &mut Context<Self>) -> bool {
+        let Some((kept, clip, left_out)) = self.tree_clip_of(ids) else { return false };
         self.copy_navigator_names(&kept, NameStyle::Qualified, cx);
-        self.navigator_ui.clipboard = Some(TreeClip { source, tables });
-        if !left_out.is_empty() {
-            self.sidebar.notice = Some(t!("sidebar.tree_copy_left_out", count = left_out.len()).into_owned());
+        self.navigator_ui.clipboard = Some(clip);
+        if left_out > 0 {
+            self.sidebar.notice = Some(t!("sidebar.tree_copy_left_out", count = left_out).into_owned());
         }
         cx.notify();
         true
@@ -98,6 +105,42 @@ impl AppRoot {
     /// Paste on the row `id`: opens the Data Transfer tab with the copied tables as its sources and the row's namespace as its target.
     pub(super) fn paste_tree_objects(&mut self, id: &NavigatorNodeId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(clip) = self.navigator_ui.clipboard.clone().filter(|clip| !clip.tables.is_empty()) else { return };
+        self.transfer_clip_to(clip, id, window, cx);
+    }
+
+    /// Whether a row can take tables dropped on it: a connection, database, schema or Tables folder of a SQL connection. Cheap (asked
+    /// for every row that is drawn); whether the tables being dragged fit is [`Self::dragged_tables_fit_row`].
+    pub(super) fn object_drop_row_supported(&self, id: &NavigatorNodeId) -> bool {
+        let connection = match id {
+            NavigatorNodeId::Connection { connection } | NavigatorNodeId::Database { connection, .. } | NavigatorNodeId::Schema { connection, .. } => connection,
+            NavigatorNodeId::ObjectGroup { connection, group: ObjectGroup::Tables, .. } => connection,
+            _ => return false,
+        };
+        self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| !saved.disabled && dialect_for(saved.kind).is_some())
+    }
+
+    /// Whether the rows `ids` being dragged can be dropped on the row `row`: tables or views of a SQL connection, dropped on another
+    /// connection (a transfer to the connection they come from is not what a drop asks for).
+    pub(super) fn dragged_tables_fit_row(&self, ids: &[NavigatorNodeId], row: &NavigatorNodeId) -> bool {
+        let Some(target) = navigator_ui::row_connection_id(row) else { return false };
+        self.tree_clip_of(ids).is_some_and(|(_, clip, _)| clip.source.connection != target)
+    }
+
+    /// Tables dropped on the row `id` (another connection, or a database or schema of it): the Data Transfer tab opens with them as its
+    /// sources and the row's namespace as its target, as Paste does. Nothing is copied until the wizard is run.
+    pub(super) fn drop_tables_on_row(&mut self, ids: &[NavigatorNodeId], id: &NavigatorNodeId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.dragged_tables_fit_row(ids, id) {
+            return;
+        }
+        let Some((_, clip, left_out)) = self.tree_clip_of(ids) else { return };
+        if left_out > 0 {
+            self.sidebar.notice = Some(t!("sidebar.tree_copy_left_out", count = left_out).into_owned());
+        }
+        self.transfer_clip_to(clip, id, window, cx);
+    }
+
+    /// Opens the Data Transfer tab with the tables of `clip` as its sources and the namespace of the row `id` as its target.
+    fn transfer_clip_to(&mut self, clip: TreeClip, id: &NavigatorNodeId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.paste_target(id) else { return };
         // The wizard writes to the open connections only: a connection that is not open opens first.
         if self.scenario_ui.service.is_none() && !self.driver_runtime.sessions.contains_key(&target.connection) {

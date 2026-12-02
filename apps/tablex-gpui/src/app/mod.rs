@@ -81,6 +81,7 @@ mod explain;
 mod menus;
 mod mongo_admin;
 mod mongo_admin_view;
+mod mongo_index_tree;
 mod mongo_script;
 mod mongo_shell;
 mod navigator_status;
@@ -119,6 +120,7 @@ mod sidebar_config;
 mod sidebar_import;
 mod sidebar_names;
 mod sidebar_pins;
+mod sidebar_typeahead;
 mod sidebar_watch;
 mod smart_commit;
 #[cfg(feature = "soak")]
@@ -127,6 +129,7 @@ mod source_tab;
 mod sql_editor;
 mod structure_edit;
 mod tab_bar;
+mod pg_extensions;
 mod table_stats;
 #[cfg(test)]
 mod test_data;
@@ -783,7 +786,21 @@ impl AppRoot {
             Some(crate::ui_scenario::ScenarioKind::DataFiles) => app.seed_data_files_scenario(),
             Some(crate::ui_scenario::ScenarioKind::Redis) => app.seed_redis_scenario(cx),
             #[cfg(any(test, feature = "ui-scenarios"))]
-            Some(crate::ui_scenario::ScenarioKind::Showcase) => app.seed_showcase_scenario(),
+            Some(crate::ui_scenario::ScenarioKind::Showcase) => {
+                app.seed_showcase_scenario();
+                // Capture-only: the assistant over the showcase workspace, asking about a dangerous statement.
+                if std::env::var("TABLEX_SEED_SHOWCASE").as_deref() == Ok("assistant") {
+                    // A read-only Production type would cap the assistant at Read: this shot is about a write.
+                    if let Some(ty) = Arc::make_mut(&mut app.settings)
+                        .connection_types
+                        .iter_mut()
+                        .find(|ty| ty.id == crate::settings::connection::PRODUCTION)
+                    {
+                        ty.read_only = false;
+                    }
+                    app.seed_assistant_scenario(crate::ui_scenario::ScenarioKind::AssistantApprovalDangerous, cx);
+                }
+            }
             Some(crate::ui_scenario::ScenarioKind::ConnectionOverview) => {
                 app.seed_connection_overview_scenario();
             }
@@ -893,13 +910,17 @@ impl AppRoot {
 
 #[cfg(test)]
 mod tests {
-    use super::object_actions::ObjectActionHost;
+    use super::object_actions::{ObjectActionHost, ObjectMenuItem};
     use super::results::mongo::mongo_value_from_input;
     use super::*;
     use gpui::{KeyBinding, ScrollDelta, ScrollEvent, TestAppContext};
     use gpui_component::WindowExt;
 
     include!("tests/aggregate.rs");
+    include!("tests/navigator_batch.rs");
+    include!("tests/navigator_batch2.rs");
+    include!("tests/navigator_batch3.rs");
+    include!("tests/navigator_fixes.rs");
     include!("tests/capture_env.rs");
     include!("tests/completion.rs");
     include!("tests/auto_refresh.rs");
@@ -916,6 +937,7 @@ mod tests {
     include!("tests/results_big.rs");
     include!("tests/value_correctness.rs");
     include!("tests/value_copy.rs");
+    include!("tests/copy_menu.rs");
     include!("tests/grid_render_perf.rs");
     include!("tests/grid_find.rs");
     include!("tests/tab_views.rs");
@@ -944,6 +966,9 @@ mod tests {
     include!("tests/header_sort.rs");
     include!("tests/record_view.rs");
     include!("tests/chart.rs");
+    include!("tests/map.rs");
+    include!("tests/live_verify_b.rs");
+    include!("tests/live_verify_c.rs");
     include!("tests/sql_table.rs");
     include!("tests/sql_filter.rs");
     include!("tests/sql_columns.rs");

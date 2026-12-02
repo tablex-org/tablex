@@ -1002,6 +1002,18 @@ impl AppRoot {
                 }))
     }
 
+    /// The tab's connection speaks SQL: Copy As SQL is offered (disabled unless the result is a
+    /// connected table). MongoDB and Redis never are.
+    pub(in crate::app) fn sql_copy_offered(&self, tab_id: u64) -> bool {
+        let Some(tab) = self.workspace.tab(tab_id) else {
+            return false;
+        };
+        match self.saved_connections.iter().find(|saved| saved.matches_id(&tab.connection_id)) {
+            Some(saved) => crate::navigator::sql_driver::is_sql_kind(saved.kind),
+            None => self.scenario_ui.service.is_some() && !tab.query_mode.is_mongo() && !tab.query_mode.is_redis(),
+        }
+    }
+
     /// A SQL table result that a database sort can re-read. The connection may be closed or
     /// lost: the sorted query opens it again first, as Run does.
     pub(in crate::app) fn sql_table_sortable(&self, tab_id: u64) -> bool {

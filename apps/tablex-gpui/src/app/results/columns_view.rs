@@ -281,10 +281,11 @@ impl AppRoot {
         let diagram_shown = self.diagram_presentation_active(tab_id);
         let plan_shown = self.plan_presentation_active(tab_id);
         let chart_shown = self.chart_presentation_active(tab_id);
+        let map_shown = self.map_presentation_active(tab_id);
         // Exclusive presentations: Grid = table grid, Columns = columns table,
         // Diagram = ER diagram (SQL table tabs), Plan = the last Explain plan,
         // Chart = the result drawn as a chart.
-        let grid_shown = !columns_shown && !diagram_shown && !plan_shown && !chart_shown && !document_view;
+        let grid_shown = !columns_shown && !diagram_shown && !plan_shown && !chart_shown && !map_shown && !document_view;
         // An Explain run can come first: the rail then has no grid to describe.
         let has_grid = self.grid(tab_id).column_count() > 0;
         let open = columns_shown;
@@ -329,6 +330,16 @@ impl AppRoot {
         )
         .disabled(chart_support.is_err())
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_chart_presentation(tab_id, cx)));
+        // Geometry in the result: the map shows it.
+        let map_button = self.map_available(tab_id).then(|| {
+            button(
+                "map-rail-toggle",
+                "icons/map.svg",
+                if map_shown { tstatic!("properties.rail_back") } else { tstatic!("map.rail_map") },
+                map_shown,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_map_presentation(tab_id, cx)))
+        });
         let cell = |height: f32, active: bool, selector: &'static str, button: Button| {
             div()
                 .relative()
@@ -384,6 +395,7 @@ impl AppRoot {
                     .flex_col()
                     .items_center()
                     .children(has_grid.then(|| cell(32.0, chart_shown, "chart-rail-button", chart_button)))
+                    .children(map_button.map(|button| cell(32.0, map_shown, "map-rail-button", button)))
                     .children(has_grid.then(|| cell(32.0, open, "properties-rail-button", columns_button)))
                     .children(diagram_button.map(|button| {
                         cell(32.0, diagram_shown, "diagram-rail-toggle", button)

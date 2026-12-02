@@ -19,6 +19,7 @@
 
 mod create;
 mod create_templates;
+mod duplicate_dialog;
 mod generate_sql;
 mod host;
 mod menu;
@@ -30,12 +31,17 @@ pub(in crate::app) use host::{ObjectActionEvent, ObjectActionHost};
 pub(in crate::app) use table_form::NewTableForm;
 #[cfg(test)]
 pub(in crate::app) use create_templates::CreateKind;
+#[cfg(test)]
+pub(in crate::app) use name_dialog::session_database;
 pub(in crate::app) use menu::{append_object_items, ObjectKind, ObjectMenuItem};
 
 use std::collections::HashSet;
 
 use super::structure_edit::{self, apply::TableOrigin, ApplyTarget, EditContext};
 use super::*;
+use crate::ddl_refresh::{DdlScope, DdlTarget};
+use crate::navigator::TableFolder;
+use crate::properties_model::PropertiesKey;
 use crate::sql_ddl::{Change, NamespaceKind, TableId};
 use engine_driver_api::sql::SchemaObjectKind;
 
@@ -74,11 +80,24 @@ impl AppRoot {
     pub(in crate::app) fn open_new_database_dialog(&mut self, connection: &str, window: &mut Window, cx: &mut Context<Self>) {
         let database = self.navigator.openable_databases(connection).next().unwrap_or_default().to_owned();
         let origin = TableOrigin { connection: connection.to_owned(), database, schema: String::new(), object: String::new() };
-        self.open_name_dialog(name_dialog::NameFlow::Namespace(NamespaceKind::Database), origin, window, cx);
+        self.open_name_dialog(name_dialog::NameFlow::Namespace(NamespaceKind::Database), String::new(), origin, window, cx);
     }
 
     /// A menu entry was chosen on the row `id`.
     pub(in crate::app) fn run_object_menu_item(&mut self, item: ObjectMenuItem, id: &NavigatorNodeId, window: &mut Window, cx: &mut Context<Self>) {
+        // A column row: its table is the origin, its own name what the action is about.
+        if let NavigatorNodeId::Column { connection, database, schema, object, column } = id {
+            let origin = TableOrigin { connection: connection.clone(), database: database.clone(), schema: schema.clone(), object: object.clone() };
+            match item {
+                ObjectMenuItem::RenameColumn => self.open_name_dialog(name_dialog::NameFlow::RenameColumn, column.clone(), origin, window, cx),
+                ObjectMenuItem::DropColumn => {
+                    let column = column.clone();
+                    self.open_object_review(origin, move |context, origin| vec![Change::DropColumn { table: object_table(context, origin), column }], window, cx);
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(origin) = self.object_origin(id) else { return };
         match item {
             ObjectMenuItem::CopyObjects => {
@@ -126,31 +145,169 @@ impl AppRoot {
             }
             ObjectMenuItem::Backup => self.open_backup_for_node(super::backup::Mode::Backup, id, window, cx),
             ObjectMenuItem::Restore => self.open_backup_for_node(super::backup::Mode::Restore, id, window, cx),
-            ObjectMenuItem::NewNamespace(kind) => self.open_name_dialog(name_dialog::NameFlow::Namespace(kind), origin, window, cx),
-            ObjectMenuItem::Rename(kind) => self.open_name_dialog(name_dialog::NameFlow::Rename(kind), origin, window, cx),
+            ObjectMenuItem::NewNamespace(kind) => self.open_name_dialog(name_dialog::NameFlow::Namespace(kind), String::new(), origin, window, cx),
+            ObjectMenuItem::DuplicateTable => self.open_duplicate_table(origin, cx),
+            ObjectMenuItem::Rename(kind) => self.open_name_dialog(name_dialog::NameFlow::Rename(kind), origin.object.clone(), origin, window, cx),
+            ObjectMenuItem::RenameNamespace(kind) => {
+                let (current, origin) = self.namespace_origin(kind, origin);
+                self.open_name_dialog(name_dialog::NameFlow::RenameNamespace(kind), current, origin, window, cx);
+            }
+            ObjectMenuItem::DropNamespace(kind) => {
+                let (name, origin) = self.namespace_origin(kind, origin);
+                // The server refuses it for the database this connection's own session is in.
+                if kind == NamespaceKind::Database && self.session_is_in_database(&origin.connection, &name) {
+                    self.sidebar.notice = Some(t!("menu.drop_database_connected", name = name).into_owned());
+                    return cx.notify();
+                }
+                self.open_object_review(origin, move |_, _| vec![Change::DropNamespace { kind, name, cascade: false }], window, cx);
+            }
+            // Several tables or views selected with the row go together, in the order the tree shows them (the tables that
+            // reference another one of them first).
             ObjectMenuItem::Drop(kind) => {
-                self.open_object_review(
-                origin,
-                move |context, origin| {
-                    let table = object_table(context, origin);
-                    vec![match kind {
+                let names = self.bulk_selection(id).map_or_else(|| vec![origin.object.clone()], |(_, _, names)| names);
+                self.open_bulk_review(
+                    origin,
+                    names,
+                    kind == ObjectKind::Table,
+                    move |table| match kind {
                         ObjectKind::Table => Change::DropTable { table, cascade: false },
                         view => Change::DropView { table, materialized: view == ObjectKind::MaterializedView, cascade: false },
-                    }]
-                },
-                window,
-                cx,
+                    },
+                    window,
+                    cx,
                 );
             }
             ObjectMenuItem::Truncate => {
-                self.open_object_review(
+                let names = self.bulk_selection(id).map_or_else(|| vec![origin.object.clone()], |(_, _, names)| names);
+                self.open_bulk_review(origin, names, true, |table| Change::TruncateTable { table, restart_identity: false, cascade: false }, window, cx);
+            }
+            ObjectMenuItem::RenameColumn | ObjectMenuItem::DropColumn => {}
+        }
+    }
+
+    /// The review of `change` for each of `names`, tables of the namespace of `origin`. Where the statements stay one per table
+    /// (SQLite, DuckDB, SQL Server, MySQL's TRUNCATE) a table that references another of the list must go first, or the server
+    /// refuses the second statement: when `by_keys`, the foreign keys of the tables are read (off the UI thread) and the review
+    /// opens when they are in. A catalog that cannot be read leaves the order of the tree, and the server reports.
+    fn open_bulk_review(
+        &mut self,
+        origin: TableOrigin,
+        names: Vec<String>,
+        by_keys: bool,
+        change: impl Fn(TableId) -> Change + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let reads_keys = by_keys
+            && names.len() > 1
+            && self.scenario_ui.service.is_none()
+            && self.driver_runtime.sessions.contains_key(&origin.connection)
+            && self.driver_describes_tables(&origin.connection)
+            && self.object_action_context(&origin).is_ok_and(|context| !context.dialect().object_capabilities().truncate_list);
+        let session = self.driver_runtime.connection_ids.get(&origin.connection).copied().unwrap_or(0);
+        let works: Option<Vec<_>> = reads_keys
+            .then(|| {
+                names
+                    .iter()
+                    .map(|object| {
+                        let key = PropertiesKey {
+                            connection: origin.connection.clone(),
+                            database: origin.database.clone(),
+                            schema: origin.schema.clone(),
+                            object: object.clone(),
+                            session,
+                        };
+                        self.spawn_describe(&key, cx).ok()
+                    })
+                    .collect()
+            })
+            .filter(|works: &Vec<_>| works.iter().all(Option::is_some));
+        let open = move |this: &mut Self, names: Vec<String>, window: &mut Window, cx: &mut Context<Self>| {
+            this.open_object_review(
                 origin,
-                |context, origin| vec![Change::TruncateTable { table: object_table(context, origin), restart_identity: false, cascade: false }],
+                move |context, origin| {
+                    names.into_iter().map(|object| change(object_table(context, &TableOrigin { object, ..origin.clone() }))).collect()
+                },
                 window,
                 cx,
-                );
+            );
+        };
+        let Some(works) = works else {
+            return open(self, names, window, cx);
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let mut references = std::collections::HashMap::new();
+            for (name, work) in names.iter().zip(works.into_iter().flatten()) {
+                if let Ok(properties) = work.await {
+                    let targets = properties.foreign_keys.iter().flatten().map(|key| super::completion::bare_name(&key.referenced_table).to_owned());
+                    references.insert(name.clone(), targets.collect());
+                }
+            }
+            let names = crate::sql_ddl::children_first(&names, &references);
+            let _ = this.update_in(cx, |this, window, cx| open(this, names, window, cx));
+        })
+        .detach();
+    }
+
+    /// The name of the schema or database a namespace row stands for, and the origin its change is applied from. A database
+    /// is applied from another database of the connection when there is one (PostgreSQL and SQL Server refuse to drop or
+    /// rename the database the session is in): the one the connection itself connects to, else the first the tree lists.
+    fn namespace_origin(&self, kind: NamespaceKind, origin: TableOrigin) -> (String, TableOrigin) {
+        match kind {
+            NamespaceKind::Schema => (origin.schema.clone(), TableOrigin { object: String::new(), ..origin }),
+            NamespaceKind::Database => {
+                let name = origin.database.clone();
+                let default = self.connection_database(&origin.connection).filter(|default| *default != name && self.navigator.openable_databases(&origin.connection).any(|database| database == default));
+                let session = default
+                    .or_else(|| self.navigator.openable_databases(&origin.connection).find(|database| *database != name).map(str::to_owned))
+                    .unwrap_or_else(|| name.clone());
+                (name, TableOrigin { database: session, schema: String::new(), object: String::new(), ..origin })
             }
         }
+    }
+
+    /// Maintenance (`VACUUM`, `OPTIMIZE TABLE`, ...) of the row `id`, or of the tables selected with it: the statements open in
+    /// a new SQL tab of the row's namespace and run there, in autocommit, on the connection's own session (PostgreSQL refuses a
+    /// `VACUUM` in a transaction). What the server answers (`CHECK TABLE` returns rows) lands in the tab's result area. A
+    /// read-only connection is refused before a tab opens, a Production one asks first, like any run.
+    pub(in crate::app) fn run_maintenance(&mut self, op: crate::sql_ddl::MaintenanceOp, id: &NavigatorNodeId, cx: &mut Context<Self>) {
+        use crate::sql_ddl::MaintenanceTarget;
+        let Some(origin) = self.object_origin(id) else { return };
+        let Some(dialect) = self.saved_connections.iter().find(|saved| saved.matches_id(&origin.connection)).and_then(|saved| crate::sql_ddl::dialect_for(saved.kind)) else { return };
+        if let Some(message) = self.read_only_connection_message(&origin.connection, "Maintenance is") {
+            self.sidebar.notice = Some(message);
+            return cx.notify();
+        }
+        let target = match id {
+            NavigatorNodeId::Object { .. } => {
+                let Ok(context) = self.object_action_context(&origin) else { return };
+                let names = self.bulk_selection(id).map_or_else(|| vec![origin.object.clone()], |(_, _, names)| names);
+                MaintenanceTarget::Tables(names.into_iter().map(|object| object_table(&context, &TableOrigin { object, ..origin.clone() })).collect())
+            }
+            NavigatorNodeId::Schema { .. } => MaintenanceTarget::Schema(origin.schema.clone()),
+            NavigatorNodeId::Database { .. } => MaintenanceTarget::Database(origin.database.clone()),
+            _ => return,
+        };
+        let script = match dialect.maintenance_statements(op, &target) {
+            Ok(statements) => statements.iter().map(|statement| format!("{statement};")).collect::<Vec<_>>().join("\n"),
+            Err(error) => {
+                self.sidebar.notice = Some(error.to_string());
+                return cx.notify();
+            }
+        };
+        if !self.open_new_query_for_node(id, cx) {
+            return;
+        }
+        let Some(tab_id) = self.workspace.active_tab_mut().map(|tab| {
+            tab.sql = script.clone();
+            tab.id
+        }) else {
+            return;
+        };
+        // VACUUM, REINDEX SCHEMA|DATABASE and the like are refused inside a transaction: whatever the connection type
+        // says (manual commit, smart commit), this tab runs them in plain auto-commit.
+        self.force_autocommit(tab_id);
+        self.run_typed_sql(tab_id, script, true, cx);
     }
 
     /// What the structure editor allows on `origin`'s connection and namespace, or why the action
@@ -259,6 +416,9 @@ impl AppRoot {
                 object(name),
             ]
         };
+        // A bulk drop reloads each group once.
+        let mut reloaded_groups: HashSet<ObjectGroup> = HashSet::new();
+        let mut kept_tabs: Vec<(String, usize)> = Vec::new();
         for change in changes {
             match change {
                 Change::CreateTable { table, .. } => {
@@ -273,16 +433,16 @@ impl AppRoot {
                         _ => ObjectKind::Table,
                     };
                     let list = group(kind.group());
-                    self.reload_navigator_node(&list, cx);
-                    if *cascade {
-                        self.reload_dependent_groups(origin, kind, cx);
+                    if reloaded_groups.insert(kind.group()) {
+                        self.reload_navigator_node(&list, cx);
+                        if *cascade {
+                            self.reload_dependent_groups(origin, kind, cx);
+                        }
                     }
                     self.invalidate_table_properties(&object(&table.name));
                     let kept = self.close_tabs_of_object(origin, &table.name, cx);
+                    kept_tabs.push((table.name.clone(), kept));
                     self.navigator.select_visible(&list, false, false);
-                    self.sidebar.notice = (kept > 0).then(|| {
-                        format!("{} open tab(s) showing {} have unsaved work and stay open; close them when you are done.", kept, table.name)
-                    });
                 }
                 Change::RenameTable { table, to } | Change::RenameView { table, to, .. } => {
                     let kind = match change {
@@ -307,8 +467,39 @@ impl AppRoot {
                     }
                 }
                 Change::CreateNamespace { kind, name } => self.refresh_after_namespace_created(origin, *kind, name, cx),
+                Change::RenameNamespace { kind, name: old, to } => {
+                    self.refresh_after_namespace_created(origin, *kind, to, cx);
+                    self.namespace_gone(origin, *kind, old, true);
+                }
+                Change::DropNamespace { kind, name, .. } => {
+                    self.refresh_after_namespace_dropped(origin, *kind, cx);
+                    self.namespace_gone(origin, *kind, name, false);
+                }
+                Change::DropColumn { .. } | Change::RenameColumn { .. } => {
+                    let folder = NavigatorNodeId::TableFolder {
+                        connection: connection.clone(),
+                        database: database.clone(),
+                        schema: schema.clone(),
+                        object: origin.object.clone(),
+                        folder: TableFolder::Columns,
+                    };
+                    // What the table's columns are is read again: the cached description first, then the folder that lists them.
+                    self.invalidate_table_properties(&object(&origin.object));
+                    self.schema_columns.forget(|key| key.connection == *connection && key.database == *database && key.schema == *schema, None);
+                    self.reload_navigator_node(&folder, cx);
+                    self.refresh_table_tabs_after_apply(origin, cx);
+                }
                 _ => {}
             }
+        }
+        // Dropping tables closed their tabs; those with unsaved work stay, and the status says so.
+        if !kept_tabs.is_empty() {
+            let kept: Vec<&(String, usize)> = kept_tabs.iter().filter(|(_, kept)| *kept > 0).collect();
+            let count: usize = kept.iter().map(|(_, kept)| kept).sum();
+            self.sidebar.notice = (count > 0).then(|| {
+                let names: Vec<&str> = kept.iter().map(|(name, _)| name.as_str()).collect();
+                t!("menu.tabs_kept_with_unsaved_work", count = count, names = names.join(", ")).into_owned()
+            });
         }
         // The server's users and privileges changed: the tabs that list them read again, once for the whole change-set.
         if changes.iter().any(|change| matches!(change, Change::Account(_))) {
@@ -403,10 +594,11 @@ impl AppRoot {
         }
     }
 
-    /// The groups that statements run from the tab `tab_id` changed are loaded again where they stand (nothing
-    /// collapses): once for a whole script, at its end. Only groups already loaded are reloaded; this never
+    /// The folders that statements run from the tab `tab_id` changed are loaded again where they stand (nothing
+    /// collapses): once for a whole script, at its end. Only folders already loaded are reloaded; this never
     /// connects or loads what was not listed. The tab's namespace is where an unqualified name lands; a name
-    /// qualified by a schema (or MySQL database) lands there.
+    /// qualified by a schema (or MySQL database) lands there. A tab whose namespace is not known reloads the
+    /// loaded folders of its connection that the statements touch, wherever they are.
     pub(in crate::app) fn refresh_navigator_after_ddl(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let targets = self.workspace.runtime_mut(tab_id).map(|runtime| std::mem::take(&mut runtime.pending_ddl)).unwrap_or_default();
         if targets.is_empty() {
@@ -416,30 +608,26 @@ impl AppRoot {
         // What a statement created, dropped or altered is not what the stored columns of its schema say, listed
         // in the navigator or not.
         let (connection, database, schema) = (namespace.connection.as_str(), namespace.database.as_str(), namespace.schema.as_str());
+        let group_of = |target: &DdlTarget| match target.scope {
+            DdlScope::Group(group) => Some(group),
+            _ => None,
+        };
         self.schema_columns.forget(
             |key| {
                 key.connection == connection
-                    && targets.iter().filter(|target| target.group.has_data(None) || target.group == ObjectGroup::Sequences).any(|target| match &target.qualifier {
-                        Some(qualifier) => (key.database == database && key.schema.eq_ignore_ascii_case(qualifier)) || key.database.eq_ignore_ascii_case(qualifier),
-                        None => key.database == database && (schema.is_empty() || key.schema == schema),
+                    && targets.iter().filter_map(|target| group_of(target).map(|group| (group, target))).filter(|(group, _)| group.has_data(None) || *group == ObjectGroup::Sequences).any(|(_, target)| {
+                        lands_in(database, schema, &key.database, &key.schema, target.qualifier.as_ref())
                     })
             },
             None,
         );
-        let nodes: Vec<NavigatorNodeId> = self
+        // A schema is a database for the dialects that cannot create one (MySQL lists its databases under the connection).
+        let schema_level = self
             .navigator
-            .loaded_object_groups(&namespace.connection, |node| {
-                let NavigatorNodeId::ObjectGroup { database, schema, group, .. } = node else { return false };
-                targets.iter().any(|target| {
-                    target.group == *group
-                        && match &target.qualifier {
-                            Some(qualifier) => {
-                                (*database == namespace.database && schema.eq_ignore_ascii_case(qualifier)) || database.eq_ignore_ascii_case(qualifier)
-                            }
-                            None => *database == namespace.database && (namespace.schema.is_empty() || *schema == namespace.schema),
-                        }
-                })
-            });
+            .connection(connection)
+            .and_then(|saved| crate::sql_ddl::dialect_for(saved.kind))
+            .is_some_and(|dialect| dialect.object_capabilities().create_namespace.contains(&NamespaceKind::Schema));
+        let nodes = ddl_reload_nodes(&self.navigator, &namespace, &targets, schema_level);
         for node in &nodes {
             self.invalidate_table_properties(node);
         }
@@ -533,6 +721,35 @@ impl AppRoot {
         self.reveal_path_in_sidebar(path, cx);
     }
 
+    /// A dropped schema (PostgreSQL, DuckDB, SQL Server) leaves its database's list, a dropped database its connection's.
+    fn refresh_after_namespace_dropped(&mut self, origin: &TableOrigin, kind: NamespaceKind, cx: &mut Context<Self>) {
+        let TableOrigin { connection, database, .. } = origin;
+        let parent = match kind {
+            NamespaceKind::Schema => NavigatorNodeId::Database { connection: connection.clone(), database: database.clone() },
+            NamespaceKind::Database => NavigatorNodeId::Connection { connection: connection.clone() },
+        };
+        self.reload_navigator_node(&parent, cx);
+        self.navigator.select_visible(&parent, false, false);
+    }
+
+    /// The schema or database `name` of `origin`'s connection is dropped, or renamed (`renamed`): what is cached under the old
+    /// name is forgotten, and the tabs open on it stay (they may hold work) with a notice that says so.
+    fn namespace_gone(&mut self, origin: &TableOrigin, kind: NamespaceKind, name: &str, renamed: bool) {
+        let TableOrigin { connection, database, .. } = origin;
+        let in_it = |tab_connection: &str, tab_database: &str, tab_schema: Option<&str>| {
+            tab_connection == connection && if kind == NamespaceKind::Database { tab_database == name } else { tab_database == database && tab_schema == Some(name) }
+        };
+        self.schema_columns.forget(|key| in_it(&key.connection, &key.database, Some(&key.schema)), None);
+        let open = self.workspace.tabs().iter().filter(|tab| in_it(&tab.connection_id, &tab.database, tab.schema.as_deref())).count();
+        if open > 0 {
+            self.sidebar.notice = Some(if renamed {
+                t!("menu.tabs_of_renamed_namespace", count = open, name = name).into_owned()
+            } else {
+                t!("menu.tabs_of_dropped_namespace", count = open, name = name).into_owned()
+            });
+        }
+    }
+
     /// The table-data (and materialized view source) tabs that show `object` of `origin`'s namespace.
     fn tabs_of_object(&self, origin: &TableOrigin, object: &str) -> Vec<u64> {
         self.workspace
@@ -601,4 +818,38 @@ fn group_node(connection: &str, database: &str, schema: &str, group: ObjectGroup
 /// The table or view `origin` names, as a change names it.
 fn object_table(context: &EditContext, origin: &TableOrigin) -> TableId {
     context.scope.table_id(&origin.database, Some(origin.schema.as_str()).filter(|schema| !schema.is_empty()), &origin.object)
+}
+
+/// Where a name lands: the schema (or database) its qualifier names, else the namespace of the tab
+/// (`database`, `schema`; anywhere when the tab's database is not known) against `node_database`, `node_schema`.
+fn lands_in(database: &str, schema: &str, node_database: &str, node_schema: &str, qualifier: Option<&String>) -> bool {
+    match qualifier {
+        Some(qualifier) => (node_database == database && node_schema.eq_ignore_ascii_case(qualifier)) || node_database.eq_ignore_ascii_case(qualifier),
+        None => database.is_empty() || (node_database == database && (schema.is_empty() || node_schema == schema)),
+    }
+}
+
+/// The loaded folders of the connection of `namespace` that statements with `targets` changed: the groups of
+/// objects they name, the Indexes folders for an index, the schemas of the database for a schema (`schema_level`: the
+/// dialect lists schemas under a database; else a schema is a database) and the databases of the connection.
+/// Only folders that are loaded (or loading) are named, so nothing that was not listed is loaded.
+pub(in crate::app) fn ddl_reload_nodes(navigator: &crate::navigator::NavigatorState, namespace: &super::data_transfer::Namespace, targets: &[DdlTarget], schema_level: bool) -> Vec<NavigatorNodeId> {
+    let (database, schema) = (namespace.database.as_str(), namespace.schema.as_str());
+    navigator.loaded_nodes(|node| {
+        if super::navigator_ui::row_connection_id(node) != Some(namespace.connection.as_str()) {
+            return false;
+        }
+        targets.iter().any(|target| match (node, target.scope) {
+            (NavigatorNodeId::ObjectGroup { database: node_database, schema: node_schema, group, .. }, DdlScope::Group(wanted)) => {
+                wanted == *group && lands_in(database, schema, node_database, node_schema, target.qualifier.as_ref())
+            }
+            (NavigatorNodeId::TableFolder { database: node_database, schema: node_schema, folder: TableFolder::Indexes, .. }, DdlScope::Indexes) => {
+                lands_in(database, schema, node_database, node_schema, target.qualifier.as_ref())
+            }
+            (NavigatorNodeId::Database { database: node_database, .. }, DdlScope::Schema) => schema_level && (database.is_empty() || node_database == database),
+            (NavigatorNodeId::Connection { .. }, DdlScope::Database) => true,
+            (NavigatorNodeId::Connection { .. }, DdlScope::Schema) => !schema_level,
+            _ => false,
+        })
+    })
 }

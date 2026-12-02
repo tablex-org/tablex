@@ -1590,9 +1590,9 @@ fn the_ai_page_has_no_mcp_switch_and_its_default_agent_access_offers_read_and_wr
     let help = descriptor.description_text();
     for phrase in [
         "not Production",
-        "put to you for approval",
-        "auto-approve",
-        "only use clients you trust",
+        "to you for approval",
+        "without a question",
+        "Ask before every agent change",
     ] {
         assert!(help.contains(phrase), "{phrase}: {help}");
     }
@@ -2813,4 +2813,33 @@ fn in_a_narrow_window_a_shortcut_tag_never_runs_into_its_keys(cx: &mut TestAppCo
         }
         assert!(checked >= 3, "{width}: only {checked} shortcut rows were on screen");
     }
+}
+
+#[gpui::test]
+fn turning_on_approve_only_in_the_app_turns_on_ask_before_every_change_and_the_user_can_turn_it_off(
+    cx: &mut TestAppContext,
+) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = settings_app(cx);
+    open_settings_page(&app, visual);
+    settings_nav(visual, "ai");
+    assert!(rendered(visual, "setting-control-ai.approve_in_app_only".into()));
+    assert!(rendered(visual, "setting-control-ai.ask_every_change".into()));
+    let draft = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        let ai = draft_of(app, visual).ai;
+        (ai.approve_in_app_only, ai.ask_every_change)
+    };
+    assert_eq!(draft(&app, visual), (false, false));
+    // The switch of the app-only approval, through the page.
+    click(visual, "setting-control-ai.approve_in_app_only".into());
+    settle(visual);
+    assert_eq!(draft(&app, visual), (true, true), "asking about every change comes with it");
+    // And the user can still turn the other one off.
+    click(visual, "setting-control-ai.ask_every_change".into());
+    settle(visual);
+    assert_eq!(draft(&app, visual), (true, false));
+    // Turning the first off does not touch the second.
+    click(visual, "setting-control-ai.approve_in_app_only".into());
+    settle(visual);
+    assert_eq!(draft(&app, visual), (false, false));
 }

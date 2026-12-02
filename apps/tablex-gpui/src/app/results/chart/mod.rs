@@ -181,8 +181,8 @@ impl ChartTabState {
         self.controls = None;
     }
 
-    /// Leaving Chart: the settings stay, the data does not.
-    fn release(&mut self) {
+    /// Leaving Chart, or the driver that holds the page going away: the settings stay, the data does not.
+    pub(in crate::app) fn release(&mut self) {
         self.cancel_pending();
         self.page = None;
         self.source = None;

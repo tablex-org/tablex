@@ -15,8 +15,12 @@ fn capture_query_history_screens() {
     let dir = std::path::PathBuf::from(dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (shop, analytics) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    // Two connections deleted since their runs: one whose runs kept the name, one from an older release that did not.
+    let (billing, unnamed) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
     let ago = |minutes: f64| minutes;
     let runs: Vec<(String, &str, &str, f64, Option<&str>, i64, i64)> = vec![
+        (billing.to_string(), "invoices", "SELECT id, total FROM invoices WHERE paid = false ORDER BY due_on", ago(4.0), None, 12, 21),
+        (unnamed.to_string(), "legacy", "SELECT count(*) FROM audit_log", ago(6.0), None, 1, 7),
         (shop.to_string(), "shop", "SELECT o.id, c.name, o.total\n  FROM orders o\n  JOIN customers c ON c.id = o.customer_id\n WHERE o.created_at > now() - interval '7 days'\n ORDER BY o.total DESC\n LIMIT 100", ago(2.0), None, 100, 38),
         (shop.to_string(), "shop", "UPDATE orders SET status = 'shipped' WHERE id IN (1041, 1042, 1043)", ago(9.0), None, 3, 12),
         (shop.to_string(), "shop", "SELECT * FROM order_items WHERE order_id = 99999", ago(15.0), Some("relation \"order_items\" does not exist"), 0, 4),
@@ -30,6 +34,7 @@ fn capture_query_history_screens() {
         let conn = engine_storage::app_db::open(&engine_storage::app_db::default_path()).unwrap();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
         for (connection, database, sql, minutes, error, rows, duration) in &runs {
+            let conn_name = (*connection == billing.to_string()).then_some("Billing");
             engine_storage::history::record_in(
                 &conn,
                 &engine_storage::history::Record {
@@ -46,6 +51,7 @@ fn capture_query_history_screens() {
                     error: *error,
                     duration_ms: Some(*duration),
                     kind: engine_storage::history::classify_sql(sql),
+                    conn_name,
                 },
                 now - minutes * 60.0,
             )
@@ -132,6 +138,19 @@ fn capture_query_history_screens() {
         settle(&mut cx);
         let image = cx.capture_screenshot(handle).expect("the headless renderer draws the window");
         let path = dir.join(format!("query-history-{theme_name}.png"));
+        image.save(&path).expect("write the PNG");
+        eprintln!("wrote {}", path.display());
+        // The Connections and Databases picker, with the deleted connections after the saved ones.
+        cx.update_window(handle, |_, _, app_cx| {
+            app.update(app_cx, |this, cx| {
+                let view = this.history.view.clone().expect("the tab");
+                view.update(cx, |view, cx| view.open_scope_for_test(cx));
+            })
+        })
+        .unwrap();
+        settle(&mut cx);
+        let image = cx.capture_screenshot(handle).expect("the headless renderer draws the window");
+        let path = dir.join(format!("query-history-scope-{theme_name}.png"));
         image.save(&path).expect("write the PNG");
         eprintln!("wrote {}", path.display());
     }

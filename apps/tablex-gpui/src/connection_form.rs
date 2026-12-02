@@ -206,6 +206,26 @@ impl ConnectionFormState {
         self.effective_uri()
     }
 
+    /// The URL of the fields carries a TLS choice only because the connection is a new one to a
+    /// remote host (`tls_secure_default`): `sslmode=require` for PostgreSQL / MySQL, `secure=true`
+    /// for ClickHouse. The user made no such choice.
+    pub fn tls_default_applied(&self) -> bool {
+        if !self.tls_secure_default {
+            return false;
+        }
+        let without = Self { tls_secure_default: false, ..self.clone() };
+        without.fields_uri() != self.fields_uri()
+    }
+
+    /// The URL the fields spell, for the URL box of the dialog: `None` while the fields cannot
+    /// make one (a file database, a URL used as entered, no host, a port that is not a number).
+    pub fn fields_uri(&self) -> Option<String> {
+        if self.use_uri || self.kind.is_file_database() || self.host.trim().is_empty() {
+            return None;
+        }
+        self.effective_uri().ok()
+    }
+
     #[allow(clippy::wrong_self_convention)] // fills the password from the URI while it builds the record
     pub fn to_record(
         &mut self,
@@ -506,11 +526,11 @@ impl ConnectionFormState {
         let mut url = url::Url::parse(&format!("{scheme}://{host}"))
             .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         if !self.username.trim().is_empty() {
-            url.set_username(self.username.trim())
+            url.set_username(&connections::url_userinfo(self.username.trim()))
                 .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         }
         if !self.password.is_empty() {
-            url.set_password(Some(&self.password))
+            url.set_password(Some(&connections::url_userinfo(&self.password)))
                 .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         }
         if !self.port.trim().is_empty() {
@@ -526,7 +546,7 @@ impl ConnectionFormState {
                 .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         }
         if !self.database.trim().is_empty() {
-            url.set_path(&format!("/{}", self.database.trim()));
+            url.set_path(&format!("/{}", connections::url_userinfo(self.database.trim())));
         }
         let tls = self.tls_in_fields();
         let mut options = match &tls {
@@ -563,7 +583,7 @@ impl ConnectionFormState {
         Ok(url.to_string())
     }
 
-    fn userinfo_password(&self) -> Option<String> {
+    pub(crate) fn userinfo_password(&self) -> Option<String> {
         let uri = self.effective_uri().ok()?;
         if self.kind == ConnectionKind::Mongodb {
             let authority_start = uri.find("://")? + 3;
@@ -1653,5 +1673,39 @@ mod tests {
         assert!(!other.tls_secure_default);
         // (The user is the one thing it does not copy.)
         assert_eq!(other.persisted_uri().unwrap(), "postgresql://db.example.com/shop", "no TLS option is added to it");
+    }
+
+    #[test]
+    fn a_user_name_with_a_percent_sign_survives_the_uri() {
+        let mut form = ConnectionFormState::new(ConnectionKind::Postgres);
+        form.tls_secure_default = false;
+        form.host = "db.example.com".into();
+        form.username = "a%41".into();
+        let uri = form.generated_uri().unwrap();
+        assert_eq!(uri, "postgresql://a%2541@db.example.com");
+        let mut parsed = ConnectionFormState { kind: ConnectionKind::Postgres, uri, ..Default::default() };
+        parsed.parse_uri_fields();
+        assert_eq!(parsed.username, "a%41");
+        // A URI saved before the fix (the `%` written as it was typed) reads as it always did.
+        let mut old = ConnectionFormState { kind: ConnectionKind::Postgres, uri: "postgresql://a%41@db.example.com".into(), ..Default::default() };
+        old.parse_uri_fields();
+        assert_eq!(old.username, "aA");
+    }
+
+    #[test]
+    fn a_database_name_with_a_percent_sign_survives_the_uri() {
+        let mut form = ConnectionFormState::new(ConnectionKind::Postgres);
+        form.tls_secure_default = false;
+        form.host = "db.example.com".into();
+        form.database = "d%42".into();
+        let uri = form.generated_uri().unwrap();
+        assert_eq!(uri, "postgresql://db.example.com/d%2542");
+        let mut parsed = ConnectionFormState { kind: ConnectionKind::Postgres, uri, ..Default::default() };
+        parsed.parse_uri_fields();
+        assert_eq!(parsed.database, "d%42");
+        // A URI saved before the fix reads as it always did.
+        let mut old = ConnectionFormState { kind: ConnectionKind::Postgres, uri: "postgresql://db.example.com/d%42".into(), ..Default::default() };
+        old.parse_uri_fields();
+        assert_eq!(old.database, "dB");
     }
 }

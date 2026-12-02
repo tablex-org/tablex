@@ -297,6 +297,9 @@ pub struct SidebarPreferences {
     /// Per-connection default database chosen from the sidebar ("Set as
     /// Default Database"). Overrides the URI path database for new queries.
     pub default_databases: HashMap<String, String>,
+    /// "Link with editor": the tree reveals the active tab's object whenever the active tab changes
+    /// (off when missing).
+    pub link_with_editor: bool,
 }
 
 /// Sidebar geometry: default 260px, drag clamped to 180–800px, persisted on
@@ -860,6 +863,10 @@ impl SidebarPreferences {
 
     pub fn set_compact_tab_titles(&mut self, compact: bool) {
         self.compact_tab_titles = compact;
+    }
+
+    pub fn set_link_with_editor(&mut self, link: bool) {
+        self.link_with_editor = link;
     }
 
     pub fn set_tab_rows(&mut self, rows: bool) {

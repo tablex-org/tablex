@@ -428,7 +428,7 @@ impl AppRoot {
 
     /// Where the estimates of `connection` are read from: a second session of it (opened from its profile, off the UI thread).
     /// An error: the connection is not open.
-    fn table_stats_source(&self, connection: &str, database: Option<String>) -> Result<StatsSource, String> {
+    pub(super) fn table_stats_source(&self, connection: &str, database: Option<String>) -> Result<StatsSource, String> {
         #[cfg(test)]
         if let Some(make) = &self.table_stats_injected {
             return Ok(StatsSource::Injected(Arc::clone(make), database));
@@ -444,14 +444,14 @@ impl AppRoot {
 }
 
 /// How a read of estimates opens its session.
-enum StatsSource {
+pub(super) enum StatsSource {
     Driver(Box<super::structure_edit::apply::SessionSpec>, Option<String>),
     #[cfg(test)]
     Injected(Arc<accounts::InjectedCatalog>, Option<String>),
 }
 
 impl StatsSource {
-    fn open(self) -> Result<Box<dyn CatalogSession>, ReadError> {
+    pub(super) fn open(self) -> Result<Box<dyn CatalogSession>, ReadError> {
         match self {
             Self::Driver(spec, database) => Ok(Box::new(accounts::DriverCatalog::open_in(*spec, database)?)),
             #[cfg(test)]

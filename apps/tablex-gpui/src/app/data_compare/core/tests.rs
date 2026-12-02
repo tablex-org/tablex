@@ -732,7 +732,7 @@ fn a_sync_in_which_a_statement_changes_another_number_of_rows_is_rolled_back_who
         assert!(!outcome.succeeded(), "{kind:?}: a stale row fails the whole sync");
         assert!(outcome.transactional && outcome.rolled_back && outcome.applied.is_empty(), "{kind:?}: nothing stays applied");
         assert_eq!(outcome.short.iter().map(|short| (short.step, short.expected, short.changed)).collect::<Vec<_>>(), [(0, 1, 0), (2, 1, 2), (3, 1, 0)]);
-        assert_eq!(server.ran.last().map(String::as_str), Some("ROLLBACK"), "{kind:?}");
+        assert_eq!(server.ran.last().map(String::as_str), Some(planned.rollback), "{kind:?}");
         assert!(!server.ran.iter().any(|sql| sql == "COMMIT"));
         let report = outcome.report(&planned.steps());
         assert!(
@@ -1030,7 +1030,7 @@ fn an_insert_that_fails_after_identity_insert_on_leaves_it_to_the_session_that_t
     // The OFF is not sent after the failure, and the transaction is rolled back (`SET IDENTITY_INSERT` is not part of it: it belongs to
     // the session). What keeps it from outliving the apply is that the apply's session is its own and is disconnected when the apply
     // ends, which is checked below.
-    assert_eq!(log.0.iter().map(String::as_str).collect::<Vec<_>>(), ["SET LOCK_TIMEOUT 10000", "BEGIN TRANSACTION", "SET IDENTITY_INSERT [t] ON", "INSERT INTO [t] (id) VALUES (1)", "ROLLBACK"]);
+    assert_eq!(log.0.iter().map(String::as_str).collect::<Vec<_>>(), ["SET LOCK_TIMEOUT 10000", "BEGIN TRANSACTION", "SET IDENTITY_INSERT [t] ON", "INSERT INTO [t] (id) VALUES (1)", "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"]);
     let source = include_str!("../../structure_edit/apply.rs");
     let drop_impl = source.split("impl Drop for DriverApplySession").nth(1).expect("the apply session has a Drop");
     assert!(drop_impl.trim_start().starts_with("{\n    fn drop(&mut self) {\n        let _ = self.session.disconnect();"), "the apply session is disconnected when it goes");

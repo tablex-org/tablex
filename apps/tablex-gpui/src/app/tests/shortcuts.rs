@@ -70,7 +70,8 @@ fn old_binding_table(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
         shortcuts::key_binding(cx, "secondary-shift-c", CopyNavigatorQualifiedName, Some("sidebar")),
         shortcuts::key_binding(cx, "f2", RenameNavigatorSelection, Some("sidebar")),
         shortcuts::key_binding(cx, "delete", DeleteNavigatorSelection, Some("sidebar")),
-        shortcuts::key_binding(cx, "backspace", DeleteNavigatorSelection, Some("sidebar")),
+        // Plain Backspace edits a type-ahead prefix first, then deletes (it was Delete's action before).
+        shortcuts::key_binding(cx, "backspace", NavigatorBackspace, Some("sidebar")),
         shortcuts::key_binding(cx, "f4", OpenNavigatorSelection, Some("sidebar")),
         shortcuts::key_binding(cx, "secondary-s", SaveActiveSql, None),
         shortcuts::key_binding(cx, "secondary-shift-e", ExplainPlan, None),

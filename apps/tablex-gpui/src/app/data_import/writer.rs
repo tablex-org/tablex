@@ -182,16 +182,35 @@ pub(in crate::app) fn first_cell(session: &mut DriverSession, database: Option<S
     text
 }
 
+/// The statement that opens the transaction of a load. MySQL and MariaDB spell it `START TRANSACTION` (`BEGIN`
+/// would also work, but only that is a transaction in every mode of the server); in SQL Server a bare `BEGIN`
+/// opens a block, not a transaction.
+fn begin_statement(kind: ConnectionKind) -> &'static str {
+    match kind {
+        ConnectionKind::Mysql | ConnectionKind::Mariadb => "START TRANSACTION",
+        ConnectionKind::Mssql => "BEGIN TRANSACTION",
+        _ => "BEGIN",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn each_database_gets_a_begin_it_understands() {
+    assert_eq!(begin_statement(ConnectionKind::Mssql), "BEGIN TRANSACTION");
+    assert_eq!(begin_statement(ConnectionKind::Mysql), "START TRANSACTION");
+    assert_eq!(begin_statement(ConnectionKind::Mariadb), "START TRANSACTION");
+    assert_eq!(begin_statement(ConnectionKind::Postgres), "BEGIN");
+    assert_eq!(begin_statement(ConnectionKind::Sqlite), "BEGIN");
+    assert_eq!(begin_statement(ConnectionKind::Duckdb), "BEGIN");
+}
+
 impl BatchWriter for DriverWriter {
     fn batch_bytes_cap(&self) -> usize {
         self.packet_cap.unwrap_or(super::run::BATCH_BYTES_CAP)
     }
 
     fn begin(&mut self) -> Result<(), WriteFailure> {
-        // MySQL and MariaDB spell it START TRANSACTION; BEGIN would also work, but only that is a transaction
-        // in every mode of the server.
-        let sql = if matches!(self.kind, ConnectionKind::Mysql | ConnectionKind::Mariadb) { "START TRANSACTION" } else { "BEGIN" };
-        self.statement(sql, true)
+        self.statement(begin_statement(self.kind), true)
     }
 
     fn insert(&mut self, rows: Vec<Map<String, Value>>) -> (Vec<Map<String, Value>>, Result<u64, WriteFailure>) {

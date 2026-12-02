@@ -139,6 +139,35 @@ impl TlsInputs {
         self.parts.settings(cx)
     }
 
+    /// Calls `on_change` when the user edits a TLS field or picks a mode (not when `fill` does).
+    pub fn subscribe_changes(
+        &self,
+        cx: &mut App,
+        on_change: impl Fn(&mut App) + Clone + 'static,
+    ) -> Vec<gpui::Subscription> {
+        let mut subscriptions = Vec::new();
+        for input in [&self.parts.ca, &self.parts.cert, &self.parts.key, &self.parts.server_name] {
+            let on_change = on_change.clone();
+            subscriptions.push(cx.subscribe(input, move |_, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    on_change(cx);
+                }
+            }));
+        }
+        for (_, select) in self.selects.iter() {
+            let on_change = on_change.clone();
+            subscriptions.push(cx.subscribe(
+                select,
+                move |_, event: &SelectEvent<Vec<SharedString>>, cx| {
+                    if matches!(event, SelectEvent::Confirm(Some(_))) {
+                        on_change(cx);
+                    }
+                },
+            ));
+        }
+        subscriptions
+    }
+
     /// Shows `settings` (parsing a URL into the fields, or opening a saved connection).
     pub fn fill(&self, settings: &TlsSettings, window: &mut Window, cx: &mut App) {
         for (input, value) in [

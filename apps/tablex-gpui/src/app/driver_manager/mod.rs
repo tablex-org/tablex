@@ -1660,6 +1660,8 @@ impl AppRoot {
             let grid_ui = &mut self.view_mut(tab).grid_ui;
             grid_ui.column_types = None;
             grid_ui.find.forget_scanned_grid();
+            self.view_mut(tab).map.forget_pages();
+            self.view_mut(tab).chart.release();
             self.reset_tab_view(tab);
         }
     }
@@ -2341,6 +2343,11 @@ impl AppRoot {
         ui.records = records;
         ui.selected = Some("postgresql".into());
         self.seed_driver_tools_fixture(true);
+        // The README shot is of the Driver Manager alone: no Welcome tab beside it.
+        let welcome: Vec<u64> = self.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::Welcome).map(|tab| tab.id).collect();
+        for id in welcome {
+            self.workspace.close_tab(id);
+        }
         self.workspace.open_driver_manager_tab();
     }
 }

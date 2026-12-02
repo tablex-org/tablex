@@ -101,7 +101,7 @@ impl NewTableForm {
         let name = text(&self.name);
         checked_name(self.dialect, "table", &name).map_err(|error| error.to_string())?;
         if self.taken.contains(&name) {
-            return Err(format!("A table or view named \"{name}\" exists already."));
+            return Err(t!("menu.name_exists_table_or_view", name = name).into_owned());
         }
         let rules = self.dialect.name_rules();
         let mut columns: Vec<ColumnSpec> = Vec::new();

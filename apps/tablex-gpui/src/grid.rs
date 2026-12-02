@@ -640,6 +640,32 @@ pub struct GridState<S> {
     page_sort: Option<(usize, bool)>,
 }
 
+/// Which page a cache was made for, without holding it: the buffers of a page replaced by a new result are freed
+/// when its last owner lets go, not when the cache is next looked at. (The allocation of a `Weak` stays while
+/// the key lives, so another page can never take the address of the one it names.)
+pub struct PageKey<S> {
+    source: std::sync::Weak<S>,
+    page_order: Option<std::sync::Weak<Vec<usize>>>,
+}
+
+impl<S> PageKey<S> {
+    /// Whether `grid` is the page this key names ([`GridState::same_page`]).
+    pub fn is(&self, grid: &GridState<S>) -> bool {
+        std::ptr::eq(self.source.as_ptr(), Arc::as_ptr(&grid.source))
+            && match (&self.page_order, &grid.page_order) {
+                (None, None) => true,
+                (Some(key), Some(order)) => std::ptr::eq(key.as_ptr(), Arc::as_ptr(order)),
+                _ => false,
+            }
+    }
+
+    /// How many `GridState` clones of the page are alive (tests).
+    #[cfg(test)]
+    pub fn owners(&self) -> usize {
+        self.source.strong_count()
+    }
+}
+
 impl<S> Clone for GridState<S> {
     fn clone(&self) -> Self {
         Self {
@@ -661,6 +687,11 @@ impl<S: GridSource> GridState<S> {
 
     pub fn source(&self) -> &S {
         self.source.as_ref()
+    }
+
+    /// The identity of this page, which keeps none of it alive (see [`PageKey`]).
+    pub fn page_key(&self) -> PageKey<S> {
+        PageKey { source: Arc::downgrade(&self.source), page_order: self.page_order.as_ref().map(Arc::downgrade) }
     }
 
     pub fn same_page(&self, other: &Self) -> bool {

@@ -205,6 +205,7 @@ impl AppRoot {
             && !self.diagram_presentation_active(tab_id)
             && !self.plan_presentation_active(tab_id)
             && !self.chart_presentation_active(tab_id)
+            && !self.map_presentation_active(tab_id)
             && !self.mongo_documents_view_active(tab_id)
     }
 

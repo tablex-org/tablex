@@ -983,6 +983,12 @@ fn build_registry() -> Vec<SettingDescriptor> {
             |s, v| s.results.export.folder = v,
             d,
         ),
+        toggle(
+            place!("results.map_osm_tiles", Results, "Map", "OpenStreetMap tiles", "Draw OpenStreetMap tiles under a map of geometry in SRID 4326 or 3857. Off by default: the map is drawn offline and sends nothing. When on, the tiles of the area shown are fetched from tile.openstreetmap.org and kept on disk."),
+            |s| s.results.map_osm_tiles,
+            |s, v| s.results.map_osm_tiles = v,
+            d,
+        ),
         // ---- Query & Connections ---------------------------------------------
         number::<u32>(
             place!("query.query_timeout_secs", Query, "Timeouts", "Query timeout", "Seconds a query may run before it is cancelled. 0 means no limit.")
@@ -1190,15 +1196,28 @@ fn build_registry() -> Vec<SettingDescriptor> {
             d,
         ),
         choice::<AgentLevel>(
-            place!("ai.agent_access", Ai, "Agent access", "Default agent access", "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production; each change is still put to you for approval. A client set to auto-approve can run changes without you seeing them, so only use clients you trust."),
+            place!("ai.agent_access", Ai, "Agent access", "Default agent access", "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production: the assistant puts each change to you for approval, and an MCP client runs a plain change (an insert, an update, a new table or column) without a question. Dropping, truncating and deleting without a filter, and a routine, trigger or rule that holds one, are still put to you; calling an existing routine runs as a plain change, and what it does inside is not checked. Turn on Ask before every agent change to be asked about all of them."),
             |s| s.ai.agent_access,
             |s, v| s.ai.agent_access = v,
             d,
         ),
         toggle(
-            place!("ai.approve_in_app_only", Ai, "Agent access", "Approve agent changes only in the tablex app", "When on, MCP clients are never asked to approve a change: every change they ask for (statements, commands, transactions, and adding, copying or removing a connection) is put to you in this app, and refused while the app is not running. A client can answer a question without showing it to you, so turn this on when you do not fully trust yours. Off by default."),
+            place!("ai.ask_every_change", Ai, "Agent access", "Ask before every agent change", "When on, every change an MCP client makes (statements, commands and transactions, not only dropping, truncating and deleting without a filter) is put to you for approval first. Off by default: with Read and write access, plain changes run without a question. Adding, copying and removing a connection are always put to you. Calling an existing routine runs as a plain change: what it does inside is not checked."),
+            |s| s.ai.ask_every_change,
+            |s, v| s.ai.ask_every_change = v,
+            d,
+        ),
+        toggle(
+            place!("ai.approve_in_app_only", Ai, "Agent access", "Approve agent changes only in the tablex app", "When on, MCP clients are never asked to approve a change: every change they ask for (statements, commands, transactions, and adding, copying or removing a connection) is put to you in this app, and refused while the app is not running. A client can answer a question without showing it to you, so turn this on when you do not fully trust yours. Turning this on also turns on Ask before every agent change, so every change (not only dangerous ones) is put to you here; turn that off after if only dangerous ones should be. Off by default."),
             |s| s.ai.approve_in_app_only,
-            |s, v| s.ai.approve_in_app_only = v,
+            |s, v| {
+                s.ai.approve_in_app_only = v;
+                // Whoever does not trust their client with a question does not trust it with a plain
+                // change either: the user can turn the other switch off afterwards.
+                if v {
+                    s.ai.ask_every_change = true;
+                }
+            },
             d,
         ),
         text(
@@ -1385,6 +1404,9 @@ mod tests {
             // The provider choice moves the rows of the selected provider's entry with it.
             let expected = if descriptor.id == "ai.provider" {
                 vec!["ai.provider", "ai.model", "ai.base_url"]
+            } else if descriptor.id == "ai.approve_in_app_only" {
+                // Approving only in the app also asks about every change.
+                vec!["ai.ask_every_change", "ai.approve_in_app_only"]
             } else {
                 vec![descriptor.id]
             };
@@ -1396,6 +1418,9 @@ mod tests {
             );
             assert!(!descriptor.is_default(&settings));
             descriptor.reset(&mut settings);
+            if descriptor.id == "ai.approve_in_app_only" {
+                find("ai.ask_every_change").unwrap().reset(&mut settings);
+            }
             assert_eq!(settings, Settings::default(), "{}", descriptor.id);
         }
     }

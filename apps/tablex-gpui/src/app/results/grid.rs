@@ -262,6 +262,8 @@ struct GridRowActions {
     /// A database sort can run: it reopens a closed or lost connection first.
     can_sql_sort: bool,
     can_sql_clone: bool,
+    /// The connection speaks SQL (so Copy As SQL is offered, disabled when the result is no table).
+    sql_connection: bool,
 }
 
 impl AppRoot {
@@ -707,6 +709,7 @@ impl AppRoot {
             can_sql_database_sort,
             can_sql_sort,
             can_sql_clone,
+            sql_connection,
         } = actions;
         let can_database_sort = can_stage_row || can_sql_sort;
         let menu_root = cx.entity().downgrade();
@@ -886,6 +889,7 @@ impl AppRoot {
                 {
                     return menu;
                 }
+                let menu = crate::ui::fit_menu_to_window(menu, window);
                 let snapshot_root = snapshot_root.clone();
                 // Database sort stays visible but disabled when
                 // the active result cannot run a table sort, so capability
@@ -969,83 +973,93 @@ impl AppRoot {
                         let dsv_root = copy_root.clone();
                         let sql_available = can_sql_database_sort;
                         move |submenu, window, cx| {
-                            let submenu = crate::app::results::copy::CopyFormat::ALL.iter().fold(
-                                submenu,
-                                |submenu, (format, label)| {
-                                    // SQL formats truly cannot work without
-                                    // a connected, unambiguous table
-                                    // result; keep them visible but
-                                    // disabled instead of deleting them.
-                                    if !sql_available
-                                        && matches!(
-                                            format,
-                                            crate::app::results::copy::CopyFormat::SqlIn
-                                                | crate::app::results::copy::CopyFormat::SqlInsert
-                                                | crate::app::results::copy::CopyFormat::SqlInsertNoPk
-                                                | crate::app::results::copy::CopyFormat::SqlUpdate
-                                                | crate::app::results::copy::CopyFormat::SqlSelect
-                                                | crate::app::results::copy::CopyFormat::SqlWhere
-                                        )
-                                    {
-                                        return submenu.item(
-                                            PopupMenuItem::new(*label)
-                                                .icon(cell_menu_icon("icons/database.svg"))
-                                                .disabled(true),
-                                        );
-                                    }
-                                    let root = copy_root.clone();
-                                    let format = *format;
-                                    submenu.item(PopupMenuItem::new(*label).on_click(move |_, _, app| {
-                                        let _ = root.update(app, |this, cx| this.copy_scope_to_clipboard(tab_id, crate::app::results::copy::CopyScope::Selected, format, cx));
-                                    }))
-                                },
-                            );
-                            let submenu = submenu.separator();
+                            use crate::app::results::copy::{CopyFormat, CopyScope};
                             let submenu = [
-                                (t!("grid.copy_cell"), crate::app::results::copy::CopyScope::Cell),
-                                (t!("grid.copy_selected_rows"), crate::app::results::copy::CopyScope::Rows),
-                                (t!("grid.copy_all_current_page"), crate::app::results::copy::CopyScope::Page),
-                                (t!("grid.copy_column_names"), crate::app::results::copy::CopyScope::ColumnNames),
-                            ].into_iter().fold(submenu, |submenu, (label, scope)| {
+                                (t!("grid.copy_cell"), CopyScope::Cell),
+                                (t!("grid.copy_selected_rows"), CopyScope::Rows),
+                                (t!("grid.copy_all_current_page"), CopyScope::Page),
+                                (t!("grid.copy_column_names"), CopyScope::ColumnNames),
+                            ].into_iter().fold(submenu.scrollable(true), |submenu, (label, scope)| {
                                 let root = copy_root.clone();
                                 submenu.item(PopupMenuItem::new(label).on_click(move |_, _, app| {
-                                    let _ = root.update(app, |this, cx| this.copy_scope_to_clipboard(tab_id, scope, crate::app::results::copy::CopyFormat::Smart, cx));
+                                    let _ = root.update(app, |this, cx| this.copy_scope_to_clipboard(tab_id, scope, CopyFormat::Smart, cx));
                                 }))
                             });
-                            let submenu = submenu.separator().item(
-                                PopupMenuItem::new(t!("grid.configure_dsv"))
-                                    .icon(cell_menu_icon("icons/sliders-horizontal.svg"))
-                                    .on_click({
-                                        let root = dsv_root.clone();
-                                        move |_, window, app| {
-                                            let _ = root.update(app, |this, cx| this.open_copy_dsv_dialog(tab_id, window, cx));
-                                        }
-                                    }),
-                            );
-                            let default_root = default_root.clone();
-                            let submenu = submenu.when(!sql_available, |submenu| {
-                                submenu
-                                    .separator()
-                                    .label(t!("grid.sql_copy_needs"))
-                                    .label(t!("grid.a_connected_table"))
-                            });
-                            submenu.separator().submenu_with_icon(
-                                Some(cell_menu_icon("icons/settings-2.svg")),
-                                t!("grid.configure_default"),
+                            // The formats apply to the selection; the list is long, so
+                            // text and SQL formats each get a scrolling submenu.
+                            let format_menu = {
+                                let copy_root = copy_root.clone();
+                                move |submenu: gpui_component::menu::PopupMenu, sql: bool| {
+                                    CopyFormat::ALL.iter().filter(|(format, _)| format.is_sql() == sql).fold(
+                                        submenu.scrollable(true),
+                                        |submenu, (format, label)| {
+                                            let root = copy_root.clone();
+                                            let format = *format;
+                                            submenu.item(PopupMenuItem::new(*label).on_click(move |_, _, app| {
+                                                let _ = root.update(app, |this, cx| this.copy_scope_to_clipboard(tab_id, CopyScope::Selected, format, cx));
+                                            }))
+                                        },
+                                    )
+                                }
+                            };
+                            let submenu = submenu.separator().submenu_with_icon(
+                                Some(cell_menu_icon("icons/copy.svg")),
+                                t!("grid.copy_as"),
                                 window,
                                 cx,
-                                move |submenu, _, _| {
-                                    std::iter::once(&(crate::app::results::copy::CopyFormat::Smart, "Smart"))
-                                        .chain(crate::app::results::copy::CopyFormat::ALL.iter())
-                                        .fold(submenu, |submenu, (format, label)| {
-                                        let root = default_root.clone();
-                                        let format = *format;
-                                        submenu.item(PopupMenuItem::new(*label).checked(copy_default == format).on_click(move |_, _, app| {
-                                            let _ = root.update(app, |this, cx| this.set_copy_default(format, cx));
-                                        }))
-                                    })
+                                {
+                                    let format_menu = format_menu.clone();
+                                    move |submenu, _, _| format_menu(submenu, false)
                                 },
-                            )
+                            );
+                            // SQL formats need a connected, unambiguous table result:
+                            // a disabled row on any other SQL result, none on a
+                            // connection that never speaks SQL (MongoDB, Redis).
+                            let submenu = if !sql_connection {
+                                submenu
+                            } else if sql_available {
+                                submenu.submenu_with_icon(
+                                    Some(cell_menu_icon("icons/database.svg")),
+                                    t!("grid.copy_as_sql"),
+                                    window,
+                                    cx,
+                                    move |submenu, _, _| format_menu(submenu, true),
+                                )
+                            } else {
+                                submenu.item(
+                                    PopupMenuItem::new(t!("grid.copy_as_sql"))
+                                        .icon(cell_menu_icon("icons/database.svg"))
+                                        .disabled(true),
+                                )
+                            };
+                            let dsv_root = dsv_root.clone();
+                            let default_root = default_root.clone();
+                            submenu
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new(t!("grid.configure_dsv"))
+                                        .icon(cell_menu_icon("icons/sliders-horizontal.svg"))
+                                        .on_click(move |_, window, app| {
+                                            let _ = dsv_root.update(app, |this, cx| this.open_copy_dsv_dialog(tab_id, window, cx));
+                                        }),
+                                )
+                                .submenu_with_icon(
+                                    Some(cell_menu_icon("icons/settings-2.svg")),
+                                    t!("grid.configure_default"),
+                                    window,
+                                    cx,
+                                    move |submenu, _, _| {
+                                        std::iter::once(&(CopyFormat::Smart, "Smart"))
+                                            .chain(CopyFormat::ALL.iter())
+                                            .fold(submenu.scrollable(true), |submenu, (format, label)| {
+                                                let root = default_root.clone();
+                                                let format = *format;
+                                                submenu.item(PopupMenuItem::new(*label).checked(copy_default == format).on_click(move |_, _, app| {
+                                                    let _ = root.update(app, |this, cx| this.set_copy_default(format, cx));
+                                                }))
+                                            })
+                                    },
+                                )
                         }
                     },
                 )
@@ -1725,6 +1739,7 @@ impl AppRoot {
                 can_sql_database_sort,
                 can_sql_sort,
                 can_sql_clone,
+                sql_connection: self.sql_copy_offered(tab_id),
             },
             cx,
         );
@@ -2024,6 +2039,8 @@ impl AppRoot {
             self.render_columns_view(tab_id, cx)
         } else if self.chart_presentation_active(tab_id) {
             self.render_chart_pane(tab_id, cx)
+        } else if self.map_presentation_active(tab_id) {
+            self.render_map_pane(tab_id, cx)
         } else if self.record_view_active(tab_id) {
             self.render_record_pane(tab_id, cx)
         } else {

@@ -242,10 +242,23 @@ impl DdlDialect for MySql {
             drop_cascade: false,
             truncate_statement: true,
             truncate_options: false,
+            // `DROP TABLE a, b` exists, but DDL does not roll back here: a failing list could not say which tables went.
+            drop_list: false,
+            truncate_list: false,
             rename_view: true,
             materialized_views: false,
             create_namespace: &[NamespaceKind::Database],
+            drop_namespace: &[NamespaceKind::Database],
+            rename_namespace: &[],
         }
+    }
+
+    fn maintenance_ops(&self, scope: super::MaintenanceScope) -> &'static [super::MaintenanceOp] {
+        super::maintenance::mysql_ops(scope)
+    }
+
+    fn maintenance_statements(&self, op: super::MaintenanceOp, target: &super::MaintenanceTarget) -> Result<Vec<String>, DdlError> {
+        super::maintenance::mysql_statements(self, op, target)
     }
 
     fn common_types(&self) -> &'static [&'static str] {
@@ -297,6 +310,8 @@ impl DdlDialect for MySql {
                 objects::truncate_statements(self, table, *restart_identity, *cascade)?
             }
             Change::CreateNamespace { kind, name } => objects::create_namespace(self, *kind, name)?,
+            Change::DropNamespace { kind, name, cascade } => objects::drop_namespace(self, *kind, name, *cascade)?,
+            Change::RenameNamespace { kind, name, to } => objects::rename_namespace(self, *kind, name, to, |keyword, from, to| format!("ALTER {keyword} {from} RENAME TO {to}"))?,
             Change::AddColumn { table, column } => {
                 vec![format!("ALTER TABLE {} ADD COLUMN {}", table_sql(self, table)?, self.column_definition(column)?)]
             }
@@ -354,6 +369,7 @@ impl DdlDialect for MySql {
                 vec![format!("ALTER TABLE {} DROP FOREIGN KEY {}", table_sql(self, table)?, ident(self, "foreign key", name)?)]
             }
             Change::SyncRows { statements, .. } => return Ok(statements.clone()),
+            Change::CopyRows { .. } => return super::duplicate::copy_rows_statements(self, change),
             Change::Account(account) => return self.account_statements(account, Reveal::Redacted),
         })
     }

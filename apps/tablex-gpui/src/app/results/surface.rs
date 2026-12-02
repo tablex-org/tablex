@@ -229,6 +229,8 @@ impl AppRoot {
         self.sync_mongo_row_fields(tab_id, cx);
         self.sync_redis_string(tab_id, window, cx);
         self.sync_chart(tab_id, window, cx);
+        self.sync_map(tab_id, window, cx);
+        self.sync_geo_value(tab_id, cx);
         match self.results_layout(tab_id) {
             ResultsLayout::None => div().into_any_element(),
             ResultsLayout::EditorOnly => self.render_history_panel(tab_id, cx),

@@ -17,6 +17,13 @@ pub fn icon_button(
         .tooltip(tooltip)
 }
 
+/// A long context menu that stays inside the window: it scrolls past the window height less the 8 pt margin the popup keeps
+/// to each edge (and its border), and `snap_to_window` of the popup then places it, so it never ends half off screen. A menu
+/// that fits is unchanged.
+pub fn fit_menu_to_window(menu: gpui_component::menu::PopupMenu, window: &gpui::Window) -> gpui_component::menu::PopupMenu {
+    menu.scrollable(true).max_h(window.viewport_size().height - px(20.0))
+}
+
 pub fn action_button(id_prefix: &'static str, tab_id: u64, label: impl Into<gpui::SharedString>) -> Button {
     Button::new((id_prefix, tab_id))
         .label(label)

@@ -12,6 +12,7 @@ gpui::actions!(
         PasteNavigatorSelection,
         RenameNavigatorSelection,
         DeleteNavigatorSelection,
+        NavigatorBackspace,
         OpenNavigatorSelection,
         CopyConnectionUrl,
         CopyConnectionUrlWithPassword,

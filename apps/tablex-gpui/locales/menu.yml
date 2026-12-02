@@ -307,6 +307,36 @@ menu:
   truncate_table:
     en: Truncate Table…
     vi: Làm rỗng bảng…
+  duplicate_table:
+    en: Duplicate Table…
+    vi: Nhân bản bảng…
+  duplicate_title:
+    en: Duplicate table
+    vi: Nhân bản bảng
+  duplicate_prompt:
+    en: "Name of the copy of %{name}"
+    vi: "Tên bản sao của %{name}"
+  duplicate_placeholder:
+    en: "Name of the new table"
+    vi: "Tên bảng mới"
+  duplicate_copy_rows:
+    en: "Copy rows"
+    vi: "Chép cả các dòng"
+  duplicate_not_copied:
+    en: "Not copied:"
+    vi: "Không chép được:"
+  duplicate_more:
+    en: "and %{count} more"
+    vi: "và %{count} mục nữa"
+  duplicate_hint:
+    en: "Columns, primary key, indexes and foreign keys are copied. The SQL is shown next, and nothing runs until you apply it."
+    vi: "Cột, khoá chính, chỉ mục và khoá ngoại được chép. SQL được hiện ở bước sau, và không có gì chạy cho tới khi bạn áp dụng."
+  duplicate_no_window:
+    en: "The window is not ready to ask for the name of the copy."
+    vi: "Cửa sổ chưa sẵn sàng để hỏi tên bản sao."
+  duplicate_describe_failed:
+    en: "Could not read the table to copy it: %{error}"
+    vi: "Không đọc được bảng để nhân bản: %{error}"
   rename_table:
     en: Rename Table…
     vi: Đổi tên bảng…
@@ -571,3 +601,111 @@ menu:
   go_to_bookmark_placeholder:
     en: Go to bookmark…
     vi: Đi tới dấu trang…
+  rename_schema:
+    en: "Rename Schema…"
+    vi: "Đổi tên schema…"
+  rename_database:
+    en: "Rename Database…"
+    vi: "Đổi tên cơ sở dữ liệu…"
+  drop_schema:
+    en: "Drop Schema…"
+    vi: "Xoá schema…"
+  drop_database_item:
+    en: "Drop Database…"
+    vi: "Xoá cơ sở dữ liệu…"
+  rename_column:
+    en: "Rename Column…"
+    vi: "Đổi tên cột…"
+  drop_column:
+    en: "Drop Column…"
+    vi: "Xoá cột…"
+  truncate_tables:
+    en: "Truncate Tables…"
+    vi: "Làm rỗng các bảng…"
+  drop_tables:
+    en: "Drop Tables…"
+    vi: "Xoá các bảng…"
+  drop_views:
+    en: "Drop Views…"
+    vi: "Xoá các view…"
+  drop_materialized_views:
+    en: "Drop Materialized Views…"
+    vi: "Xoá các materialized view…"
+  maintenance:
+    en: "Maintenance"
+    vi: "Bảo trì"
+  maintenance_vacuum:
+    en: "Vacuum"
+    vi: "Vacuum"
+  maintenance_vacuum_analyze:
+    en: "Vacuum Analyze"
+    vi: "Vacuum Analyze"
+  maintenance_analyze:
+    en: "Analyze"
+    vi: "Analyze"
+  maintenance_reindex:
+    en: "Reindex"
+    vi: "Reindex"
+  maintenance_optimize:
+    en: "Optimize"
+    vi: "Optimize"
+  maintenance_check:
+    en: "Check"
+    vi: "Check"
+  maintenance_repair:
+    en: "Repair"
+    vi: "Repair"
+  maintenance_checkpoint:
+    en: "Checkpoint"
+    vi: "Checkpoint"
+  rename_title:
+    en: "Rename %{what}"
+    vi: "Đổi tên %{what}"
+  rename_prompt:
+    en: "New name for the %{what} %{name}"
+    vi: "Tên mới cho %{what} %{name}"
+  rename_database_note:
+    en: "The server refuses to rename a database while any session is connected to it, tablex's own included."
+    vi: "Máy chủ từ chối đổi tên cơ sở dữ liệu khi còn phiên nào kết nối tới nó, kể cả phiên của tablex."
+  rename_database_connected:
+    en: "tablex is connected to %{name} through this connection, so the server would refuse. Connect through another database (or edit the connection), then rename it."
+    vi: "tablex đang kết nối tới %{name} qua kết nối này nên máy chủ sẽ từ chối. Hãy kết nối qua cơ sở dữ liệu khác (hoặc sửa kết nối) rồi đổi tên."
+  drop_database_connected:
+    en: "tablex is connected to %{name} through this connection, so the server would refuse to drop it. Connect through another database (or edit the connection), then drop it."
+    vi: "tablex đang kết nối tới %{name} qua kết nối này nên máy chủ sẽ từ chối xoá. Hãy kết nối qua cơ sở dữ liệu khác (hoặc sửa kết nối) rồi xoá."
+  name_exists:
+    en: "A %{what} named \"%{name}\" exists already."
+    vi: "Đã có %{what} tên \"%{name}\"."
+  name_is_current:
+    en: "That is the current name."
+    vi: "Đó là tên hiện tại."
+  name_exists_table_or_view:
+    en: "A table or view named \"%{name}\" exists already."
+    vi: "Đã có bảng hoặc khung nhìn tên \"%{name}\"."
+  option_restart_identity:
+    en: "Restart the identity (sequence) columns (RESTART IDENTITY)"
+    vi: "Đặt lại các cột định danh (sequence) (RESTART IDENTITY)"
+  tabs_kept_with_unsaved_work:
+    en: "%{count} open tab(s) showing %{names} have unsaved work and stay open; close them when you are done."
+    vi: "%{count} tab đang mở của %{names} có thay đổi chưa lưu nên được giữ lại; hãy đóng khi xong việc."
+  tabs_of_dropped_namespace:
+    en: "%{count} open tab(s) of %{name} stay open, but it no longer exists; close them when you are done."
+    vi: "%{count} tab đang mở của %{name} được giữ lại, nhưng nó không còn tồn tại; hãy đóng khi xong việc."
+  tabs_of_renamed_namespace:
+    en: "%{count} open tab(s) of %{name} stay open under the old name; open the object again from the tree to see it under the new one."
+    vi: "%{count} tab đang mở của %{name} được giữ lại với tên cũ; hãy mở lại đối tượng từ cây để thấy nó dưới tên mới."
+  option_cascade_many:
+    en: "Also drop everything that depends on these %{count} objects (CASCADE)"
+    vi: "Xoá luôn mọi thứ phụ thuộc vào %{count} đối tượng này (CASCADE)"
+  option_cascade_truncate_many:
+    en: "Also empty the tables that reference these %{count} tables (CASCADE)"
+    vi: "Làm rỗng luôn các bảng tham chiếu tới %{count} bảng này (CASCADE)"
+  option_cascade_table:
+    en: "Also drop everything that depends on %{table} (CASCADE)"
+    vi: "Xoá luôn mọi thứ phụ thuộc vào %{table} (CASCADE)"
+  option_cascade_truncate_table:
+    en: "Also empty the tables that reference %{table} (CASCADE)"
+    vi: "Làm rỗng luôn các bảng tham chiếu tới %{table} (CASCADE)"
+  option_cascade_schema:
+    en: "Also drop everything in the schema %{name} (CASCADE)"
+    vi: "Xoá luôn mọi thứ trong schema %{name} (CASCADE)"

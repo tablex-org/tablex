@@ -1952,10 +1952,12 @@ fn live_mongo_find_tab(
         this.run_tab_query(tab_id, cx);
         (tab_id, cleanup)
     });
-    for _ in 0..100 {
+    // The scenario's own page already has an id: wait for the live find itself to land (a slow link takes a while).
+    for _ in 0..600 {
         settle(visual);
         let loaded = app.read_with(visual, |this, _| {
-            this.workspace.runtime(tab_id).unwrap().driver_page_id.is_some()
+            let runtime = this.workspace.runtime(tab_id).unwrap();
+            runtime.driver_page_id.is_some() && matches!(runtime.query.status(), crate::query::QueryStatus::Ready { .. })
         });
         if loaded {
             break;

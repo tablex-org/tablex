@@ -510,6 +510,70 @@ fn an_index_with_a_sort_order_an_include_list_or_an_operator_class_is_not_a_plai
 }
 
 #[test]
+fn a_sql_server_nonclustered_index_is_a_plain_index_unless_it_has_more_than_columns() {
+    let mssql_index = |method: &str, definition: &str| TableIndex { method: Some(method.into()), definition: Some(definition.into()), ..index("ix", &["a"], false) };
+    for (method, definition, plain) in [
+        ("NONCLUSTERED", "CREATE NONCLUSTERED INDEX [ix] ON [dbo].[t] ([a])", true),
+        ("NONCLUSTERED", "CREATE UNIQUE NONCLUSTERED INDEX [ix] ON [dbo].[t] ([a])", true),
+        ("nonclustered", "CREATE NONCLUSTERED INDEX [ix] ON [dbo].[t] ([a])", true),
+        ("NONCLUSTERED", "CREATE NONCLUSTERED INDEX [ix] ON [dbo].[t] ([a] DESC)", false),
+        ("NONCLUSTERED", "CREATE NONCLUSTERED INDEX [ix] ON [dbo].[t] ([a]) INCLUDE ([b])", false),
+        ("NONCLUSTERED", "CREATE NONCLUSTERED INDEX [ix] ON [dbo].[t] ([a]) WHERE ([a] IS NOT NULL)", false),
+        ("NONCLUSTERED", "CREATE NONCLUSTERED INDEX [ix] ON [dbo].[t] (lower([a]))", false),
+        ("CLUSTERED", "CREATE CLUSTERED INDEX [ix] ON [dbo].[t] ([a])", false),
+        ("NONCLUSTERED COLUMNSTORE", "CREATE NONCLUSTERED COLUMNSTORE INDEX [ix] ON [dbo].[t] ([a])", false),
+        ("CLUSTERED COLUMNSTORE", "CREATE CLUSTERED COLUMNSTORE INDEX [ix] ON [dbo].[t] ([a])", false),
+        ("XML", "CREATE XML INDEX [ix] ON [dbo].[t] ([a])", false),
+        ("SPATIAL", "CREATE SPATIAL INDEX [ix] ON [dbo].[t] ([a])", false),
+        ("NONCLUSTERED HASH", "CREATE NONCLUSTERED HASH INDEX [ix] ON [dbo].[t] ([a])", false),
+    ] {
+        let source = snapshot(ConnectionKind::Mssql, "dbo", vec![("t", tbl(vec![column("a", "int", true)], vec![mssql_index(method, definition)], vec![]))]);
+        let target = snapshot(ConnectionKind::Mssql, "dbo2", vec![("t", tbl(vec![column("a", "int", true)], vec![], vec![]))]);
+        let result = run(&source, &target, &CompareOptions::default());
+        let object = &result.objects[0];
+        assert_eq!(object.changes.iter().any(|c| matches!(c, Change::CreateIndex { .. })), plain, "{method}: {definition}");
+        assert_eq!(object.notes.iter().any(|note| note.contains("not a plain index")), !plain, "{method}: {definition}: {:?}", object.notes);
+    }
+    // A bracketed name that holds a `]`, a `,` or a `(` is still one plain column.
+    for name in ["we]]ird", "a,b", "(x)"] {
+        let definition = format!("CREATE NONCLUSTERED INDEX [ix] ON [dbo].[t] ([{}])", name.replace(']', "]]"));
+        let source = snapshot(ConnectionKind::Mssql, "dbo", vec![("t", tbl(vec![column("a", "int", true)], vec![TableIndex { columns: vec!["a".into()], ..mssql_index("NONCLUSTERED", &definition) }], vec![]))]);
+        let target = snapshot(ConnectionKind::Mssql, "dbo2", vec![("t", tbl(vec![column("a", "int", true)], vec![], vec![]))]);
+        assert!(run(&source, &target, &CompareOptions::default()).objects[0].changes.iter().any(|c| matches!(c, Change::CreateIndex { .. })), "{definition}");
+    }
+    // The word is SQL Server's: another dialect's index called NONCLUSTERED is not a btree it can write.
+    let source = pg("s", vec![("t", tbl(vec![column("a", "int", true)], vec![mssql_index("NONCLUSTERED", "CREATE INDEX i ON s.t (a)")], vec![]))]);
+    let target = pg("t", vec![("t", tbl(vec![column("a", "int", true)], vec![], vec![]))]);
+    assert!(run(&source, &target, &CompareOptions::default()).objects[0].notes.iter().any(|note| note.contains("not a plain index")));
+}
+
+#[test]
+fn the_other_dialects_index_methods_keep_their_meaning() {
+    for (kind, method, plain) in [
+        (ConnectionKind::Postgres, "btree", true),
+        (ConnectionKind::Postgres, "hash", false),
+        (ConnectionKind::Postgres, "gin", false),
+        (ConnectionKind::Postgres, "gist", false),
+        (ConnectionKind::Mysql, "btree", true),
+        (ConnectionKind::Mysql, "hash", false),
+        (ConnectionKind::Mysql, "fulltext", false),
+        (ConnectionKind::Mysql, "spatial", false),
+        (ConnectionKind::Sqlite, "btree", true),
+        (ConnectionKind::Duckdb, "art", true),
+        (ConnectionKind::Clickhouse, "minmax", false),
+    ] {
+        let source = snapshot(kind, "s", vec![("t", tbl(vec![column("a", "int", true)], vec![TableIndex { method: Some(method.into()), ..index("ix", &["a"], false) }], vec![]))]);
+        let mut target = snapshot(kind, "t", vec![("t", tbl(vec![column("a", "int", true)], vec![], vec![]))]);
+        target.qualifier = Some("t".into());
+        let result = run(&source, &target, &CompareOptions::default());
+        let object = &result.objects[0];
+        let created = object.changes.iter().any(|c| matches!(c, Change::CreateIndex { .. }));
+        // ClickHouse cannot write an index at all; the rest write one exactly when it is a btree.
+        assert_eq!(created, plain && kind != ConnectionKind::Clickhouse, "{kind:?} {method}: {:?}", object.notes);
+    }
+}
+
+#[test]
 fn narrowing_a_column_is_marked_may_lose_data_and_not_checked_by_default() {
     let source = pg("s", vec![("t", tbl(vec![column("a", "character varying(50)", true), column("b", "integer", true), column("c", "integer", false)], vec![], vec![])), ("w", tbl(vec![column("a", "bigint", true)], vec![], vec![]))]);
     let target = pg("t", vec![("t", tbl(vec![column("a", "character varying(255)", true), column("b", "text", true), column("c", "integer", true)], vec![], vec![])), ("w", tbl(vec![column("a", "integer", true)], vec![], vec![]))]);

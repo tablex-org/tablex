@@ -12,6 +12,9 @@ ddl:
   database:
     en: "database"
     vi: "cơ sở dữ liệu"
+  column:
+    en: "column"
+    vi: "cột"
   title_create_table:
     en: "Create table %{table}"
     vi: "Tạo bảng %{table}"
@@ -30,9 +33,18 @@ ddl:
   title_truncate_table:
     en: "Truncate table %{table}"
     vi: "Làm rỗng bảng %{table}"
+  title_copy_rows:
+    en: "Copy the rows of %{from} into %{table}"
+    vi: "Chép các dòng của %{from} vào %{table}"
   title_create_namespace:
     en: "Create %{kind} %{name}"
     vi: "Tạo %{kind} %{name}"
+  title_drop_namespace:
+    en: "Drop %{kind} %{name}"
+    vi: "Xoá %{kind} %{name}"
+  title_rename_namespace:
+    en: "Rename %{kind} %{name} to %{to}"
+    vi: "Đổi tên %{kind} %{name} thành %{to}"
   title_add_column:
     en: "Add column %{table}.%{column}"
     vi: "Thêm cột %{table}.%{column}"
@@ -129,3 +141,27 @@ ddl:
   warn_drop_foreign_key:
     en: "Drops foreign key %{name} of %{table}; the database stops checking it."
     vi: "Xoá khoá ngoại %{name} của %{table}; cơ sở dữ liệu sẽ không kiểm tra nó nữa."
+  warn_drop_schema:
+    en: "Drops schema %{name}; it must be empty unless CASCADE is ticked."
+    vi: "Xoá schema %{name}; schema phải rỗng trừ khi tick CASCADE."
+  warn_drop_database:
+    en: "Drops database %{name} with every table and row in it."
+    vi: "Xoá cơ sở dữ liệu %{name} cùng mọi bảng và dòng trong đó."
+  warn_cascade_schema:
+    en: "CASCADE also drops every table, view and other object in schema %{name}."
+    vi: "CASCADE xoá luôn mọi bảng, khung nhìn và đối tượng khác trong schema %{name}."
+  warn_rename_namespace:
+    en: "Queries, views and code that use the %{kind} name %{name} break; the new name is %{to}."
+    vi: "Các truy vấn, khung nhìn và mã dùng tên %{kind} %{name} sẽ hỏng; tên mới là %{to}."
+  warn_database_in_use:
+    en: "%{label} refuses this while any session is connected to %{name}, tablex's own sessions included; disconnect them first if the server refuses."
+    vi: "%{label} từ chối thao tác này khi còn phiên nào kết nối tới %{name}, kể cả phiên của tablex; hãy ngắt chúng trước nếu máy chủ từ chối."
+  duplicate_note_indexes:
+    en: "%{count} index(es) are not copied: %{label} has none to create from here."
+    vi: "%{count} chỉ mục không được sao chép: %{label} không có chỉ mục nào để tạo từ đây."
+  duplicate_note_foreign_keys:
+    en: "%{count} foreign key(s) are not copied: %{label} has none to create from here."
+    vi: "%{count} khoá ngoại không được sao chép: %{label} không có khoá ngoại nào để tạo từ đây."
+  duplicate_note_clickhouse:
+    en: "The engine, partitioning and TTL of the table are not copied: the copy is a MergeTree table ordered by the same key."
+    vi: "Engine, phân vùng và TTL của bảng không được sao chép: bản sao là bảng MergeTree sắp xếp theo cùng khoá."

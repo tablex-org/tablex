@@ -12,7 +12,7 @@ use super::super::structure_edit::{
 };
 use crate::sql_account::Password;
 use crate::sql_ddl::draft::Draft;
-use crate::sql_ddl::Change;
+use crate::sql_ddl::{Change, NamespaceKind};
 
 /// What the host asks AppRoot to do.
 pub(in crate::app) enum ObjectActionEvent {
@@ -180,17 +180,35 @@ impl ReviewHost for ObjectActionHost {
         (!passwords.is_empty()).then(|| std::rc::Rc::new(WipeOnDrop(passwords)) as std::rc::Rc<dyn std::any::Any>)
     }
 
-    /// CASCADE of a drop, RESTART IDENTITY and CASCADE of a truncate, where the dialect has them.
+    /// CASCADE of a drop, RESTART IDENTITY and CASCADE of a truncate, where the dialect has them. Several tables dropped or
+    /// emptied together share one box each.
     fn options(&self) -> Vec<ReviewOption> {
         let caps = self.context.dialect().object_capabilities();
         let option = |key, label: String, checked| ReviewOption { key, label, checked };
-        match self.session.draft.changes.as_slice() {
+        let changes = self.session.draft.changes.as_slice();
+        let count = changes.len();
+        let drops = !changes.is_empty() && changes.iter().all(|change| matches!(change, Change::DropTable { .. } | Change::DropView { .. }));
+        let truncates = !changes.is_empty() && changes.iter().all(|change| matches!(change, Change::TruncateTable { .. }));
+        let all_cascade = |changes: &[Change]| changes.iter().all(|change| matches!(change, Change::DropTable { cascade: true, .. } | Change::DropView { cascade: true, .. } | Change::TruncateTable { cascade: true, .. }));
+        match changes {
             [Change::DropTable { table, cascade }] | [Change::DropView { table, cascade, .. }] if caps.drop_cascade => {
-                vec![option("cascade", format!("Also drop everything that depends on {table} (CASCADE)"), *cascade)]
+                vec![option("cascade", t!("menu.option_cascade_table", table = table).into_owned(), *cascade)]
             }
+            [Change::DropNamespace { kind: NamespaceKind::Schema, name, cascade }] if caps.drop_cascade => {
+                vec![option("cascade", t!("menu.option_cascade_schema", name = name).into_owned(), *cascade)]
+            }
+            _ if drops && caps.drop_cascade => vec![option("cascade", t!("menu.option_cascade_many", count = count).into_owned(), all_cascade(changes))],
             [Change::TruncateTable { table, restart_identity, cascade }] if caps.truncate_options => vec![
-                option("restart_identity", "Restart the identity (sequence) columns (RESTART IDENTITY)".to_owned(), *restart_identity),
-                option("cascade", format!("Also empty the tables that reference {table} (CASCADE)"), *cascade),
+                option("restart_identity", t!("menu.option_restart_identity").into_owned(), *restart_identity),
+                option("cascade", t!("menu.option_cascade_truncate_table", table = table).into_owned(), *cascade),
+            ],
+            _ if truncates && caps.truncate_options => vec![
+                option(
+                    "restart_identity",
+                    t!("menu.option_restart_identity").into_owned(),
+                    changes.iter().all(|change| matches!(change, Change::TruncateTable { restart_identity: true, .. })),
+                ),
+                option("cascade", t!("menu.option_cascade_truncate_many", count = count).into_owned(), all_cascade(changes)),
             ],
             _ => Vec::new(),
         }
@@ -200,9 +218,10 @@ impl ReviewHost for ObjectActionHost {
         let edited = self.session.edit(|draft| {
             for change in &mut draft.changes {
                 match (key, change) {
-                    ("cascade", Change::DropTable { cascade, .. } | Change::DropView { cascade, .. } | Change::TruncateTable { cascade, .. }) => {
-                        *cascade = on
-                    }
+                    (
+                        "cascade",
+                        Change::DropTable { cascade, .. } | Change::DropView { cascade, .. } | Change::TruncateTable { cascade, .. } | Change::DropNamespace { cascade, .. },
+                    ) => *cascade = on,
                     ("restart_identity", Change::TruncateTable { restart_identity, .. }) => *restart_identity = on,
                     _ => {}
                 }

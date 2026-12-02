@@ -91,9 +91,13 @@ impl DdlDialect for ClickHouse {
             drop_cascade: false,
             truncate_statement: true,
             truncate_options: false,
+            drop_list: false,
+            truncate_list: false,
             rename_view: true,
             materialized_views: false,
             create_namespace: &[NamespaceKind::Database],
+            drop_namespace: &[NamespaceKind::Database],
+            rename_namespace: &[NamespaceKind::Database],
         }
     }
 
@@ -149,6 +153,8 @@ impl DdlDialect for ClickHouse {
                 objects::truncate_statements(self, table, *restart_identity, *cascade)?
             }
             Change::CreateNamespace { kind, name } => objects::create_namespace(self, *kind, name)?,
+            Change::DropNamespace { kind, name, cascade } => objects::drop_namespace(self, *kind, name, *cascade)?,
+            Change::RenameNamespace { kind, name, to } => objects::rename_namespace(self, *kind, name, to, |keyword, from, to| format!("RENAME {keyword} {from} TO {to}"))?,
             Change::AddColumn { table, column } => {
                 vec![format!("ALTER TABLE {} ADD COLUMN {}", table_sql(self, table)?, self.column_definition(column)?)]
             }
@@ -208,6 +214,7 @@ impl DdlDialect for ClickHouse {
             Change::CreateIndex { .. } | Change::DropIndex { .. } => return Err(Self::refuse("secondary indexes")),
             Change::AddForeignKey { .. } | Change::DropForeignKey { .. } => return Err(Self::refuse("foreign keys")),
             Change::SyncRows { statements, .. } => return Ok(statements.clone()),
+            Change::CopyRows { .. } => return super::duplicate::copy_rows_statements(self, change),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
         })
     }

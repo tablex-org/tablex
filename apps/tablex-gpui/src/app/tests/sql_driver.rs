@@ -704,6 +704,7 @@ fn run_select_fills_the_grid_and_records_history(cx: &mut TestAppContext) {
                 error: None,
                 duration_ms: this.recorded_history[0].duration_ms,
                 kind: "query".into(),
+                connection_name: Some("driver-test".into()),
             }],
             "a successful driver run lands in the query history like a native one"
         );

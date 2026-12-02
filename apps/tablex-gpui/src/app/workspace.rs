@@ -28,6 +28,7 @@ pub(super) struct RecordedHistory {
     pub(super) error: Option<String>,
     pub(super) duration_ms: Option<i64>,
     pub(super) kind: String,
+    pub(super) connection_name: Option<String>,
 }
 
 /// Restores Swift workspace SQL tabs whose connections this shell can drive.

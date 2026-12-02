@@ -636,6 +636,8 @@ pub struct Results {
     pub mongo_json_mode: MongoJsonMode,
     pub default_copy_format: CopyDefault,
     pub export: ExportDefaults,
+    /// Draw OpenStreetMap tiles under a map of geometry in SRID 4326 / 3857. Off: the map never touches the network.
+    pub map_osm_tiles: bool,
 }
 
 impl Default for Results {
@@ -656,6 +658,7 @@ impl Default for Results {
             mongo_json_mode: MongoJsonMode::Relaxed,
             default_copy_format: CopyDefault::Smart,
             export: ExportDefaults::default(),
+            map_osm_tiles: false,
         }
     }
 }
@@ -842,11 +845,11 @@ pub struct AiSettings {
     /// results. Off stops writing; it deletes nothing.
     pub keep_conversations: bool,
     /// **Deprecated**, no control in the app. It was the switch "Let MCP clients run changes"; from
-    /// schema 7 the access level alone decides and every change is asked about one by one. The app
-    /// keeps writing `true` so that an older `tablex-mcp` paired with this app still allows writes
-    /// on a connection set to Read and write; a new `tablex-mcp` ignores it in a file of schema 7
-    /// or later. A file without the key reads `false` (what the switch's default was), so the
-    /// 6 -> 7 migration can tell "was off" from "was on".
+    /// schema 7 the access level alone decides (and `ask_every_change` says whether a plain change
+    /// is asked about). The app keeps writing `true` so that an older `tablex-mcp` paired with this
+    /// app still allows writes on a connection set to Read and write; a new `tablex-mcp` ignores it
+    /// in a file of schema 7 or later. A file without the key reads `false` (what the switch's
+    /// default was), so the 6 -> 7 migration can tell "was off" from "was on".
     #[serde(default = "switch_was_off")]
     pub mcp_writes: bool,
     /// "Default agent access": the level of every connection that sets none itself and is not of a
@@ -857,6 +860,12 @@ pub struct AiSettings {
     /// the user in this app, and refused when the app is not running. Off by default; a file
     /// without the key reads off. `tablex-mcp` reads it from this file.
     pub approve_in_app_only: bool,
+    /// "Ask before every agent change": on a connection with Read and write access, `tablex-mcp`
+    /// runs a plain change without a question (the access level is the permission) and asks only
+    /// about a dangerous one and about changes to the saved connections; with this on it asks about
+    /// every change. Off by default; a file without the key reads off. `tablex-mcp` reads it from
+    /// this file. The in-app assistant always asks.
+    pub ask_every_change: bool,
     /// Set by the 6 -> 7 migration when the old switch was off: the next start tells the user, once,
     /// which connections MCP clients may now ask to change (`app/access_notice`), and clears it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -889,6 +898,7 @@ impl Default for AiSettings {
             mcp_writes: true,
             agent_access: AgentLevel::Off,
             approve_in_app_only: false,
+            ask_every_change: false,
             access_notice_pending: false,
             mcp_tools: None,
             mcp_databases: None,

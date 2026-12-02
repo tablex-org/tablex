@@ -174,6 +174,12 @@ impl AppRoot {
     ) {
         let id = crate::ui_fixture::POSTGRES_ID;
         let name = self.connection_name(id).unwrap_or("warehouse").to_owned();
+        // Over the showcase workspace (`TABLEX_SEED_SHOWCASE=assistant`) the database is the shop's.
+        let database = if self.scenario_ui.service.as_ref().is_some_and(|service| service.scenario().kind == ScenarioKind::Showcase) {
+            crate::ui_fixture_showcase::DATABASE
+        } else {
+            "warehouse"
+        };
         // A key, unless the scenario is about the missing one; the connection's own agent
         // access, unless it is about the disclosure.
         let key = kind != ScenarioKind::AssistantNoKey;
@@ -259,7 +265,7 @@ impl AppRoot {
                 "Order 1042 is the one to cancel; mark it cancelled and nothing else.",
                 json!({
                     "connection_id": id,
-                    "database": "warehouse",
+                    "database": database,
                     "statement": "UPDATE public.orders\nSET status = 'cancelled'\nWHERE id = 1042"
                 }),
             )],
@@ -267,7 +273,7 @@ impl AppRoot {
                 "A status for every order that is older than the cut-off, as listed.",
                 json!({
                     "connection_id": id,
-                    "database": "warehouse",
+                    "database": database,
                     "statement": long_update()
                 }),
             )],
@@ -275,7 +281,7 @@ impl AppRoot {
                 "You asked to clear the table, so every row has to go.",
                 json!({
                     "connection_id": id,
-                    "database": "warehouse",
+                    "database": database,
                     "statement": "DELETE FROM public.orders",
                     "dangerous": true
                 }),
@@ -302,7 +308,7 @@ impl AppRoot {
         let chat = self.assistant_chat(cx);
         let scope = engine_ai::Scope {
             connection_id: id.to_owned(),
-            database: Some("warehouse".into()),
+            database: Some(database.into()),
             schema: Some("public".into()),
         };
         chat.update(cx, |chat, cx| chat.new_chat(Some(scope), name.clone(), cx));

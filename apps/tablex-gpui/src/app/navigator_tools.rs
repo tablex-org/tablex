@@ -19,6 +19,14 @@ pub(super) enum DisconnectScope {
     Group(String),
 }
 
+/// A Reconnect All that waits for its connections: how many it started, which have not answered, which failed (and why).
+#[derive(Debug, Default)]
+pub(super) struct ReconnectAll {
+    total: usize,
+    pending: Vec<String>,
+    failed: Vec<(String, String)>,
+}
+
 impl AppRoot {
     /// The connected connections `scope` reaches, in saved order.
     pub(super) fn connected_in_scope(&self, scope: &DisconnectScope) -> Vec<String> {
@@ -61,6 +69,57 @@ impl AppRoot {
             }
         }
         count
+    }
+
+    /// Reconnect All: asks first (once) when a tab of any connected connection has a transaction open, as Reconnect on one does,
+    /// then reconnects each through the per-connection path (the tree of each keeps what was open). One notice says how it
+    /// ended, naming each connection that did not come back. Returns how many connections it was asked for.
+    pub(super) fn request_reconnect_all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        let ids: Vec<String> = self.connected_in_scope(&DisconnectScope::All).into_iter().filter(|id| self.can_reconnect(id)).collect();
+        if ids.is_empty() {
+            return 0;
+        }
+        let count = ids.len();
+        let tabs = self.tabs_of_connections(&ids);
+        let later = ids.clone();
+        let asked = self.guard_transactions(tabs, t!("editor.consequence_reconnect"), window, cx, move |this, _, cx| this.reconnect_all(&later, cx));
+        if !asked {
+            self.reconnect_all(&ids, cx);
+        }
+        count
+    }
+
+    fn reconnect_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let ids: Vec<String> = ids.iter().filter(|id| self.can_reconnect(id)).cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.navigator_ui.reconnect_all = Some(ReconnectAll { total: ids.len(), pending: ids.clone(), failed: Vec::new() });
+        for id in &ids {
+            self.reconnect_connection(id, cx);
+        }
+    }
+
+    /// One connection of a Reconnect All came up (`failure`: `None`) or did not. The last one to answer sets the notice.
+    pub(super) fn reconnect_all_progress(&mut self, connection: &str, failure: Option<&str>, cx: &mut Context<Self>) {
+        let Some(run) = self.navigator_ui.reconnect_all.as_mut() else { return };
+        let Some(at) = run.pending.iter().position(|id| id == connection) else { return };
+        run.pending.remove(at);
+        if let Some(message) = failure {
+            run.failed.push((connection.to_owned(), crate::sessions::redact_secrets(message)));
+        }
+        if !run.pending.is_empty() {
+            return;
+        }
+        let Some(run) = self.navigator_ui.reconnect_all.take() else { return };
+        let name = |id: &str| self.saved_connections.iter().find(|saved| saved.matches_id(id)).map_or_else(|| id.to_owned(), |saved| saved.name.clone());
+        self.sidebar.notice = Some(if run.failed.is_empty() {
+            t!("sidebar.reconnect_all_done", count = run.total).into_owned()
+        } else {
+            let failures: Vec<String> = run.failed.iter().map(|(id, reason)| format!("{}: {reason}", name(id))).collect();
+            t!("sidebar.reconnect_all_failed", ok = run.total - run.failed.len(), total = run.total, failures = failures.join("; ")).into_owned()
+        });
+        cx.notify();
     }
 
     /// Reconnect is offered on a connection with a live session that nothing is replacing.
@@ -124,6 +183,7 @@ impl AppRoot {
     /// "Expand on connect" on) and starts reopening the nodes the tree had open.
     pub(super) fn connection_came_up(&mut self, connection: &str, cx: &mut Context<Self>) {
         self.welcome_note_connected(connection, cx);
+        self.reconnect_all_progress(connection, None, cx);
         let by_hand = self.navigator_ui.expand_after_connect.remove(connection);
         if by_hand && self.settings.navigation.expand_on_connect {
             let id = NavigatorNodeId::Connection { connection: connection.to_string() };

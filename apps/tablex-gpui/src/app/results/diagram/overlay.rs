@@ -266,7 +266,10 @@ impl DiagramGraph {
             | Change::RenameView { .. }
             | Change::TruncateTable { .. }
             | Change::CreateNamespace { .. }
+            | Change::DropNamespace { .. }
+            | Change::RenameNamespace { .. }
             | Change::SyncRows { .. }
+            | Change::CopyRows { .. }
             | Change::Account(_) => {}
         }
     }

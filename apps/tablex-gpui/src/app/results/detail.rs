@@ -13,6 +13,8 @@ pub(in crate::app) struct DetailUiState {
     pub(in crate::app) convert: Option<(u64, CellPosition, crate::cell_value::ConvertKind)>,
     /// Hex / Text / Image view of a binary value (see `binary_view`).
     pub(in crate::app) binary: super::binary_view::BinaryViewState,
+    /// The Map view of a geometry value (see `map::value`).
+    pub(in crate::app) geo: super::map::GeoValueState,
 }
 
 /// Plain text values use a textarea; JSON-like values use the code editor so
@@ -867,6 +869,7 @@ impl AppRoot {
         detail.binary = self.binary_detail(tab, position, source_column, detail.is_null);
         detail.binary_form =
             self.binary_column_form(tab, position.row, source_column, grid.cell_bytes(source_position).is_some());
+        detail.geo = self.cell_geo_hint(tab, position.row, source_column);
         if let Some(binary) = &detail.binary {
             detail.length = binary.len;
         }

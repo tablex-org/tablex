@@ -406,7 +406,12 @@ fn read_and_save_dialog_form(
     store: &Arc<dyn CredentialStore + Send + Sync>,
     cx: &gpui::App,
 ) -> Result<ConnectionFormState, String> {
-    let mut form = inputs.read_form(cx, initial_form);
+    let mut form = if require_password {
+        // The recovery card needs a password: the saved one in the field is it.
+        inputs.read_form_keeping_password(cx, initial_form)
+    } else {
+        inputs.read_form(cx, initial_form)
+    };
     if require_password {
         form.validate_recovery()?;
     }
@@ -1813,6 +1818,25 @@ impl AppRoot {
                 .set(crate::connection_dialog::ConfigTab::Overrides);
         }
         inputs.set_driver_availability(self.driver_availability());
+        // The saved password goes into the Password field, read off the UI thread like the copy
+        // of a connection URL with its password reads it (a failed read leaves the field empty).
+        if let Some(record) = original_record.as_ref().filter(|record| {
+            editing && record.save_password && engine_connect::key_home::passwords_saved()
+        }) {
+            let (store, id) = (Arc::clone(&self.connection_ui.credentials), record.id.clone());
+            let (handle, dialog) = (window.window_handle(), inputs.clone());
+            dialog.begin_saved_password_load(window, cx);
+            let read = cx.background_executor().spawn(async move {
+                smol::unblock(move || crate::connection_dialog::read_saved_password(store.as_ref(), &id)).await
+            });
+            cx.spawn(async move |_, cx| {
+                let result = read.await;
+                cx.update(|cx| {
+                    let _ = handle.update(cx, |_, window, cx| dialog.finish_saved_password_load(result, window, cx));
+                });
+            })
+            .detach();
+        }
         self.connection_ui.dialog_open = true;
         #[cfg(test)]
         {
@@ -1822,11 +1846,7 @@ impl AppRoot {
         let ok_text = if require_password { ts!("connection_dialog.save_connect") } else { ts!("menu.save") };
         let scenario_enabled = self.scenario_ui.service.is_some();
         #[cfg(feature = "ui-scenarios")]
-        let inputs = {
-            let mut inputs = inputs;
-            inputs.set_scenario_enabled(scenario_enabled);
-            inputs
-        };
+        inputs.set_scenario_enabled(scenario_enabled);
         let inputs_for_focus = inputs.clone();
         let another_user_asked = another_user.is_some();
         let root = cx.entity().downgrade();
@@ -1839,13 +1859,18 @@ impl AppRoot {
         }
         {
             // The tab's "Test tunnel" button.
+            // Weakly: the handler lives in the dialog's own inputs, and a strong copy would keep
+            // them (the password they hold) alive after the dialog closed.
             let (tab_inputs, initial_form, record, root) = (
-                inputs.clone(),
+                inputs.downgrade(),
                 form.clone(),
                 original_record.clone(),
                 root.clone(),
             );
             inputs.ssh.set_test_handler(move |window, cx| {
+                let Some(tab_inputs) = tab_inputs.upgrade() else {
+                    return;
+                };
                 let form = tab_inputs.read_form(cx, initial_form.clone());
                 let status = tab_inputs.ssh.test_status.clone();
                 if let Err(error) = form.validate() {
@@ -2264,6 +2289,8 @@ impl AppRoot {
                     move |_, window, cx| {
                         // The typed SSH password and passphrase do not outlive the dialog.
                         inputs_for_close.ssh.clear_secrets(window, cx);
+                        // Nor does the password the dialog read from the store.
+                        inputs_for_close.clear_secrets(window, cx);
                         if scenario_enabled {
                             #[cfg(feature = "ui-scenarios")]
                             crate::ui_scenario::emit_ui_dialog_closed(dialog_id, window);

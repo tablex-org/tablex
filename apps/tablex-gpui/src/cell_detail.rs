@@ -268,6 +268,8 @@ pub struct CellDetail {
     /// Set when the column holds binary values (also on a NULL cell, which can
     /// be given a value from a file): how they are written as text.
     pub binary_form: Option<crate::binary_value::HexForm>,
+    /// Set when the value is geometry the panel can draw (offers the Map view): how its form is told apart.
+    pub geo: Option<crate::geo::Hint>,
 }
 
 impl CellDetail {
@@ -294,6 +296,7 @@ impl CellDetail {
             cell_class: None,
             binary: None,
             binary_form: None,
+            geo: None,
         }
     }
 }
@@ -641,6 +644,7 @@ pub fn build_cell_detail(
         cell_class: None,
         binary: None,
         binary_form: None,
+        geo: None,
     }
 }
 

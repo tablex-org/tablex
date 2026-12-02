@@ -69,6 +69,8 @@ mod drivers;
 #[cfg(feature = "ui")]
 mod error_log;
 #[cfg(feature = "ui")]
+mod geo;
+#[cfg(feature = "ui")]
 mod gpui_session;
 #[cfg(feature = "ui")]
 mod grid;

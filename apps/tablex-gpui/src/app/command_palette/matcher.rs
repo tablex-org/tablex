@@ -2,7 +2,7 @@
 //! allocation-free top-K selection.
 //!
 //! Tiers (a higher tier always beats a lower one; the penalties inside a tier
-//! only order its members): exact 500, prefix 400, initials 350, word prefix
+//! only order its members): exact 500, prefix 400, initials 350 (all word starts, or the first few of a title's), word prefix
 //! 300, substring 200, subsequence 100. A title hit is worth +100 over a hit in
 //! the scope text (connection / database / keywords), which is never matched
 //! as a scattered subsequence. Several
@@ -20,6 +20,9 @@ const TIER_EXACT: i32 = 500;
 const TIER_PREFIX: i32 = 400;
 const TIER_INITIALS: i32 = 350;
 const TIER_WORD_PREFIX: i32 = 300;
+/// The token spells the FIRST word starts of a longer title ("ua" finds "users_archive_16"): below a word
+/// that starts with the token ("or" finds "user_orders" before "outbound_receipts_log"), above a substring.
+const TIER_INITIALS_PREFIX: i32 = 250;
 const TIER_SUBSTRING: i32 = 200;
 const TIER_SUBSEQUENCE: i32 = 100;
 /// Bonus of matching the title instead of the scope text: one tier step, so a
@@ -109,15 +112,30 @@ fn field_score(
         mark(&mut ranges, 0..query.len());
         return Some(TIER_PREFIX - excess);
     }
-    if token.chars >= 2 && starts.count() == token.chars && initials_match(hay, starts, query) {
+    // Initials: the word starts spell the token. A title also matches when the token spells only its
+    // FIRST word starts ("ua" finds "users_archive_16"), in a tier of its own below the word prefixes;
+    // scope text is long, so there only the exact spelling counts. A word that starts with the token
+    // can still score higher, so this is only remembered until the word scan below has been made.
+    let mut initials = None;
+    if token.chars >= 2 {
+        let words = starts.count();
+        let exact = words == token.chars;
+        if (exact || (allow_subsequence && words > token.chars)) && initials_match(hay, starts, query) {
+            initials = Some(if exact {
+                TIER_INITIALS - excess.min(MAX_PENALTY - 1)
+            } else {
+                TIER_INITIALS_PREFIX - excess
+            });
+        }
+    }
+    let mark_initials = |ranges: &mut Option<&mut Vec<Range<usize>>>| {
         if ranges.is_some() {
-            for offset in starts.offsets() {
+            for offset in starts.offsets().take(token.chars) {
                 let len = hay[offset..].chars().next().map_or(1, char::len_utf8);
-                mark(&mut ranges, offset..offset + len);
+                mark(ranges, offset..offset + len);
             }
         }
-        return Some(TIER_INITIALS - excess);
-    }
+    };
     // Substring: prefer an occurrence that starts a word.
     let mut inside = None;
     let mut from = 0;
@@ -125,12 +143,21 @@ fn field_score(
         let position = from + relative;
         if hay[position..].starts_with(query) {
             if starts.contains(position) {
+                let word = TIER_WORD_PREFIX - excess;
+                if initials.is_some_and(|score| score > word) {
+                    break;
+                }
                 mark(&mut ranges, position..position + query.len());
-                return Some(TIER_WORD_PREFIX - excess);
+                return Some(word);
             }
             inside.get_or_insert(position);
         }
         from = position + token.first.len_utf8();
+    }
+    // Initials beat any substring or subsequence (the lowest initials score is above the highest substring one).
+    if let Some(score) = initials {
+        mark_initials(&mut ranges);
+        return Some(score);
     }
     if let Some(position) = inside {
         mark(&mut ranges, position..position + query.len());
@@ -154,14 +181,15 @@ fn field_score(
     Some(TIER_SUBSEQUENCE - gap)
 }
 
-/// Whether the word-start chars of `hay` spell exactly `query`.
+/// Whether the first word-start chars of `hay` spell `query` (all of them, or `query` is shorter than the
+/// word count and spells a prefix of them: the caller has checked there are at least as many words).
 fn initials_match(hay: &str, starts: &WordStarts, query: &str) -> bool {
     let mut wanted = query.chars();
     for offset in starts.offsets() {
-        let Some(c) = hay.get(offset..).and_then(|rest| rest.chars().next()) else {
-            return false;
+        let Some(want) = wanted.next() else {
+            return true;
         };
-        if wanted.next() != Some(c) {
+        if hay.get(offset..).and_then(|rest| rest.chars().next()) != Some(want) {
             return false;
         }
     }
@@ -424,6 +452,123 @@ mod tests {
     }
 
     #[test]
+    fn initials_of_the_first_words_find_a_longer_title() {
+        let index = index_of(&[("users_archive_16", "pg"), ("orders", "pg")]);
+        assert_eq!(rank(&index, "ua", 10), vec!["users_archive_16"]);
+        assert_eq!(rank(&index, "ua1", 10), vec!["users_archive_16"]);
+        // Not the first words: "ar" skips "users", and "uu" does not spell them.
+        assert!(rank(&index, "uz", 10).is_empty());
+        let entry = &index.segments[0].entries[0];
+        let marked: Vec<_> = highlight_ranges(entry, &Query::parse("ua")).into_iter().map(|range| &entry.title[range]).collect();
+        assert_eq!(marked, ["u", "a"]);
+    }
+
+    #[test]
+    fn all_initials_rank_above_the_first_initials() {
+        let index = index_of(&[("users_archive_16", "pg"), ("user_audit", "pg"), ("ux_alpha_beta", "pg")]);
+        let mut hits = Vec::new();
+        Ranker::default().top(&index, &Query::parse("ua"), 10, &mut hits);
+        let score = |title: &str| {
+            hits.iter()
+                .find(|hit| &*index.segments[0].entries[hit.entry as usize].title == title)
+                .unwrap_or_else(|| panic!("{title} is a hit"))
+                .score
+        };
+        // "user_audit" spells "ua" with all its words; the others only with the first two.
+        let exact = score("user_audit");
+        for title in ["users_archive_16", "ux_alpha_beta"] {
+            let gap = exact - score(title);
+            assert!(gap > 0, "{title}: exact initials must rank first ({gap})");
+        }
+        assert_eq!(rank(&index, "ua", 10)[0], "user_audit");
+    }
+
+    /// Title score of `title` for one token (no scope, no kind bias).
+    fn fold_scores(query: &str, title: &str) -> i32 {
+        let index = index_of(&[(title, "pg")]);
+        let entry = &index.segments[0].entries[0];
+        let token = &Query::parse(query).tokens[0];
+        field_score(entry.folded(), entry.word_starts(), token, None, true).unwrap()
+    }
+
+    #[test]
+    fn the_exact_initials_stay_above_the_prefix_ones_at_every_length() {
+        // Same length, so the same length penalty: "u_azzz" has two words, "u_a_zz" three.
+        for extra in [0, 10, 47, 48, 49, 80] {
+            let exact = fold_scores("ua", &format!("u_a{}", "z".repeat(extra + 2)));
+            let prefix = fold_scores("ua", &format!("u_a_{}", "z".repeat(extra + 1)));
+            assert!(exact > TIER_WORD_PREFIX, "extra {extra}: {exact}");
+            // The first initials sit between the word prefixes (at worst 251) and the substrings (at best 200).
+            assert!(prefix < TIER_WORD_PREFIX - MAX_PENALTY && prefix > TIER_SUBSTRING, "extra {extra}: {prefix}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_starts_with_the_token_beats_the_first_initials() {
+        let index = index_of(&[
+            ("outbound_receipts_log", "pg"),
+            ("user_orders", "pg"),
+            ("order_x_y_z", "pg"),
+            ("item_detail_log", "pg"),
+            ("user_id", "pg"),
+            ("users_archive_16", "pg"),
+            ("uzazz", "pg"),
+        ]);
+        let ranked = rank(&index, "or", 10);
+        let at = |title: &str| ranked.iter().position(|t| t == title).unwrap_or_else(|| panic!("{title} in {ranked:?}"));
+        assert!(at("user_orders") < at("outbound_receipts_log"), "{ranked:?}");
+        assert!(at("order_x_y_z") < at("outbound_receipts_log"), "{ranked:?}");
+        let ranked = rank(&index, "id", 10);
+        let at = |title: &str| ranked.iter().position(|t| t == title).unwrap_or_else(|| panic!("{title} in {ranked:?}"));
+        assert!(at("user_id") < at("item_detail_log"), "{ranked:?}");
+        // "ua" still finds the title that starts with those words, above a scattered match.
+        let ranked = rank(&index, "ua", 10);
+        assert_eq!(ranked[0], "users_archive_16", "{ranked:?}");
+        assert!(ranked.iter().position(|t| t == "users_archive_16") < ranked.iter().position(|t| t == "uzazz"));
+    }
+
+    #[test]
+    fn a_title_with_both_the_first_initials_and_a_word_prefix_scores_as_the_word_prefix() {
+        // "or" spells the first two word starts of both, but "orders" starts with it in the first only.
+        let both = fold_scores("or", "outbound_receipts_orders");
+        let initials_only = fold_scores("or", "outbound_receipts_logs");
+        assert_eq!(both, TIER_WORD_PREFIX - ("outbound_receipts_orders".len() - 2) as i32);
+        assert!(both > initials_only + 40, "{both} vs {initials_only}");
+        let index = index_of(&[("outbound_receipts_logs", "pg"), ("outbound_receipts_orders", "pg")]);
+        assert_eq!(rank(&index, "or", 10), vec!["outbound_receipts_orders", "outbound_receipts_logs"]);
+        // The highlight is the word that made the score, not the initials.
+        let entry = &index.segments[0].entries[1];
+        let ranges = highlight_ranges(entry, &Query::parse("or"));
+        assert_eq!(ranges.len(), 1);
+        assert_eq!((&entry.title[ranges[0].clone()], ranges[0].start), ("or", "outbound_receipts_".len()));
+        // Exact initials still beat a word prefix.
+        assert!(fold_scores("or", "o_r") > TIER_WORD_PREFIX);
+    }
+
+    #[test]
+    fn prefix_initials_are_only_for_titles_not_scope_text() {
+        // The scope "Shop Archive Daily" starts words S, A, D: "sa" is its first initials.
+        let mut builder = SegmentBuilder::new();
+        let scope = builder.scope("Shop Archive Daily", "", "c", "", "");
+        builder.push(Kind::Table, ICON, scope, "zzz", None);
+        builder.push(Kind::Table, ICON, scope, "stats_archive_1", None);
+        let index = Index { segments: vec![Arc::new(builder.finish())] };
+        assert_eq!(rank(&index, "sa", 10), vec!["stats_archive_1"]);
+    }
+
+    #[test]
+    fn prefix_initials_fold_diacritics() {
+        let index = index_of(&[("Đóng tất cả", "pg"), ("Mở tệp", "pg")]);
+        // "dt": the first two word starts of "Đóng tất cả" (Đ, t) once folded; "dtc" spells all three.
+        assert_eq!(rank(&index, "dt", 10), vec!["Đóng tất cả"]);
+        assert_eq!(rank(&index, "dtc", 10), vec!["Đóng tất cả"]);
+        assert_eq!(rank(&index, "ĐT", 10), vec!["Đóng tất cả"]);
+        let entry = &index.segments[0].entries[0];
+        let marked: Vec<_> = highlight_ranges(entry, &Query::parse("dt")).into_iter().map(|range| &entry.title[range]).collect();
+        assert_eq!(marked, ["Đ", "t"]);
+    }
+
+    #[test]
     fn camel_case_boundaries_are_word_starts() {
         let index = index_of(&[("userAccounts", "pg"), ("superaccount", "pg")]);
         assert_eq!(rank(&index, "acc", 10), vec!["userAccounts", "superaccount"]);
@@ -679,7 +824,7 @@ mod tests {
         assert!(index.len() >= 50_000);
         let mut ranker = Ranker::default();
         let mut hits = Vec::new();
-        for query in ["u", "us", "usr", "user", "user_ord", "pay ledger", "xq", "ois"] {
+        for query in ["u", "us", "usr", "user", "user_ord", "pay ledger", "xq", "ois", "ua"] {
             let parsed = Query::parse(query);
             ranker.top(&index, &parsed, 64, &mut hits); // warm the scratch buffer
             // Min and median of many runs: a loaded CI/dev machine inflates

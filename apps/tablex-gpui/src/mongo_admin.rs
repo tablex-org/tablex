@@ -358,7 +358,21 @@ pub struct MongoIndexInfo {
     pub unique: bool,
     pub sparse: bool,
     pub ttl_seconds: Option<i64>,
-    pub partial_filter: Option<String>,
+    /// The filter as the driver reports it (extended JSON), so it can be written back as JSON.
+    pub partial_filter: Option<serde_json::Value>,
+}
+
+/// A whole number as the driver reports it: a plain JSON number, or the canonical extended JSON of a BSON one
+/// (`{"$numberInt": "1"}`, `{"$numberLong": "3600"}`, `{"$numberDouble": "1.0"}`).
+fn plain_number(value: &serde_json::Value) -> Option<i64> {
+    match value {
+        serde_json::Value::Number(number) => number.as_i64().or_else(|| number.as_f64().filter(|float| float.fract() == 0.0).map(|float| float as i64)),
+        serde_json::Value::Object(map) => ["$numberInt", "$numberLong", "$numberDouble"].into_iter().find_map(|key| {
+            let text = map.get(key)?.as_str()?;
+            text.parse::<i64>().ok().or_else(|| text.parse::<f64>().ok().filter(|float| float.fract() == 0.0).map(|float| float as i64))
+        }),
+        _ => None,
+    }
 }
 
 impl MongoIndexInfo {
@@ -388,7 +402,7 @@ impl MongoIndexInfo {
                 let field = entry.get("field")?.as_str()?.to_string();
                 let key_type = match entry.get("type")? {
                     serde_json::Value::String(kind) => kind.clone(),
-                    number => number.to_string(),
+                    number => plain_number(number).map_or_else(|| number.to_string(), |number| number.to_string()),
                 };
                 Some((field, key_type))
             })
@@ -403,9 +417,8 @@ impl MongoIndexInfo {
             keys,
             unique: flag("unique"),
             sparse: flag("sparse"),
-            ttl_seconds: value("expireAfterSeconds").and_then(|field| field.value.as_i64()),
-            partial_filter: value("partialFilterExpression")
-                .map(|field| field.display_text.clone()),
+            ttl_seconds: value("expireAfterSeconds").and_then(|field| plain_number(&field.value)),
+            partial_filter: value("partialFilterExpression").map(|field| field.value.clone()),
         })
     }
 }
@@ -581,7 +594,23 @@ mod tests {
         assert_eq!(info.keys_label(), "zeta:1, alpha:-1");
         assert!(info.unique && !info.sparse && !info.is_id());
         assert_eq!(info.ttl_seconds, Some(3600));
-        assert!(info.partial_filter.is_some());
+        assert_eq!(info.partial_filter, Some(serde_json::json!({"status": "active"})));
         assert!(MongoIndexInfo::from_fields(&[field("name", serde_json::json!("x"))]).is_none());
+    }
+
+    /// A live driver reports numbers as canonical extended JSON: the key direction and the TTL read as numbers all the same.
+    #[test]
+    fn index_info_reads_extended_json_numbers() {
+        let info = MongoIndexInfo::from_fields(&[
+            field("name", serde_json::json!("a_1_b_-1")),
+            field(
+                "keyFields",
+                serde_json::json!([{"field": "a", "type": {"$numberInt": "1"}}, {"field": "b", "type": {"$numberLong": "-1"}}, {"field": "c", "type": {"$numberDouble": "1.0"}}, {"field": "d", "type": "text"}]),
+            ),
+            field("expireAfterSeconds", serde_json::json!({"$numberInt": "3600"})),
+        ])
+        .unwrap();
+        assert_eq!(info.keys_label(), "a:1, b:-1, c:1, d:text");
+        assert_eq!(info.ttl_seconds, Some(3600));
     }
 }

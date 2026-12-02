@@ -92,6 +92,10 @@ impl DdlDialect for Postgres {
         true
     }
 
+    fn has_column_sequences(&self) -> bool {
+        true
+    }
+
     fn schema_is_database(&self) -> bool {
         false
     }
@@ -118,10 +122,22 @@ impl DdlDialect for Postgres {
             drop_cascade: true,
             truncate_statement: true,
             truncate_options: true,
+            drop_list: true,
+            truncate_list: true,
             rename_view: true,
             materialized_views: true,
             create_namespace: &[NamespaceKind::Schema, NamespaceKind::Database],
+            drop_namespace: &[NamespaceKind::Schema, NamespaceKind::Database],
+            rename_namespace: &[NamespaceKind::Schema, NamespaceKind::Database],
         }
+    }
+
+    fn maintenance_ops(&self, scope: super::MaintenanceScope) -> &'static [super::MaintenanceOp] {
+        super::maintenance::postgres_ops(scope)
+    }
+
+    fn maintenance_statements(&self, op: super::MaintenanceOp, target: &super::MaintenanceTarget) -> Result<Vec<String>, DdlError> {
+        super::maintenance::postgres_statements(self, op, target)
     }
 
     fn common_types(&self) -> &'static [&'static str] {
@@ -195,6 +211,8 @@ impl DdlDialect for Postgres {
                 objects::truncate_statements(self, table, *restart_identity, *cascade)?
             }
             Change::CreateNamespace { kind, name } => objects::create_namespace(self, *kind, name)?,
+            Change::DropNamespace { kind, name, cascade } => objects::drop_namespace(self, *kind, name, *cascade)?,
+            Change::RenameNamespace { kind, name, to } => objects::rename_namespace(self, *kind, name, to, |keyword, from, to| format!("ALTER {keyword} {from} RENAME TO {to}"))?,
             Change::AddColumn { table, column } => {
                 let mut statements =
                     vec![format!("ALTER TABLE {} ADD COLUMN {}", table_sql(self, table)?, self.column_definition(column)?)];
@@ -251,6 +269,7 @@ impl DdlDialect for Postgres {
                 vec![format!("ALTER TABLE {} DROP CONSTRAINT {}", table_sql(self, table)?, ident(self, "foreign key", name)?)]
             }
             Change::SyncRows { statements, .. } => return Ok(statements.clone()),
+            Change::CopyRows { .. } => return super::duplicate::copy_rows_statements(self, change),
             Change::Account(account) => return self.account_statements(account, Reveal::Redacted),
         })
     }

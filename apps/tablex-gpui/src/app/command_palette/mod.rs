@@ -19,6 +19,7 @@ mod commands;
 mod delegate;
 mod goto;
 mod index;
+pub(in crate::app) use index::fold_char;
 mod matcher;
 
 pub(super) use commands::StaticAction;

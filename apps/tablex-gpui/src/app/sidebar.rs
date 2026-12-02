@@ -15,6 +15,11 @@ pub(super) struct SidebarState {
     pub(super) search_error: Option<String>,
     pub(super) notice: Option<String>,
     pub(super) locate_error: Option<String>,
+    /// The locate in progress came from "Link with editor": it reports nothing (a tab with no object in the tree is no error).
+    pub(super) locate_quiet: bool,
+    /// The active tab the tree was last linked to (read each frame, so only a change does anything).
+    linked_tab: Option<u64>,
+    typeahead: super::sidebar_typeahead::TypeAhead,
     pending_locate: Option<PendingLocate>,
     pub(super) remote: super::remote_search::RemoteSearch,
     pub(super) scroll: UniformListScrollHandle,
@@ -38,6 +43,9 @@ impl SidebarState {
             search_error: None,
             notice: None,
             locate_error: None,
+            locate_quiet: false,
+            linked_tab: None,
+            typeahead: Default::default(),
             pending_locate: None,
             remote: Default::default(),
             scroll: UniformListScrollHandle::new(),
@@ -269,6 +277,7 @@ impl AppRoot {
     ) -> Result<(), String> {
         self.sidebar.pending_locate = None;
         self.sidebar.locate_error = None;
+        self.sidebar.locate_quiet = false;
         self.shell.sidebar_collapsed = false;
         self.sidebar.pending_locate = Some(PendingLocate {
             tab_id: None,
@@ -289,8 +298,53 @@ impl AppRoot {
     }
 
     pub(super) fn locate_active_sidebar_tab(&mut self, cx: &mut Context<Self>) {
+        self.locate_active_tab(false, cx);
+    }
+
+    /// "Link with editor" is on: the tree reveals the active tab's object when the active tab changes
+    /// (`active` is the tab now; called each frame, so it compares first). Only a tab of a connected
+    /// connection is revealed: switching tabs never connects, and a tab with nothing in the tree says nothing.
+    pub(super) fn link_sidebar_to_active_tab(&mut self, active: Option<u64>, cx: &mut Context<Self>) {
+        if self.sidebar.linked_tab == active {
+            return;
+        }
+        self.sidebar.linked_tab = active;
+        if active.is_some() && self.navigator.preferences().link_with_editor {
+            let root = cx.entity();
+            // After this frame: the reveal changes the tree the frame is drawing.
+            cx.defer(move |app| root.update(app, |this, cx| this.reveal_linked_tab(cx)));
+        }
+    }
+
+    fn reveal_linked_tab(&mut self, cx: &mut Context<Self>) {
+        let connected = self
+            .workspace
+            .active_tab()
+            .is_some_and(|tab| matches!(self.sessions.status(&tab.connection_id), ConnectionStatus::Connected));
+        if connected {
+            self.locate_active_tab(true, cx);
+        }
+    }
+
+    /// Turns "Link with editor" on or off (kept with the sidebar preferences). Turning it on reveals the active tab.
+    pub(super) fn set_link_with_editor(&mut self, link: bool, cx: &mut Context<Self>) {
+        let saved = self.change_sidebar_preferences(
+            |prefs| {
+                prefs.set_link_with_editor(link);
+                Ok(())
+            },
+            cx,
+        );
+        if saved.is_ok() && link {
+            self.reveal_linked_tab(cx);
+        }
+    }
+
+    /// Reveals the active tab's object in the tree; `quiet` for the automatic reveal ("Link with editor"), which reports nothing.
+    fn locate_active_tab(&mut self, quiet: bool, cx: &mut Context<Self>) {
         self.sidebar.pending_locate = None;
         self.sidebar.locate_error = None;
+        self.sidebar.locate_quiet = quiet;
         let Some(tab) = self.workspace.active_tab() else {
             return;
         };
@@ -371,6 +425,7 @@ impl AppRoot {
     pub(super) fn reveal_node_in_sidebar(&mut self, id: &NavigatorNodeId, cx: &mut Context<Self>) {
         self.sidebar.pending_locate = None;
         self.sidebar.locate_error = None;
+        self.sidebar.locate_quiet = false;
         let (connection, path, mongo) = match id {
             NavigatorNodeId::Database { connection, .. } => (
                 connection,
@@ -983,6 +1038,12 @@ impl AppRoot {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         // Off macOS Ctrl is the primary modifier (`secondary()` below).
+        // AltGr is Ctrl+Alt off macOS: when it made a printable character, that is typing.
+        if !cfg!(target_os = "macos") && modifiers.alt && modifiers.control && !modifiers.platform {
+            if let Some(typed) = event.keystroke.key_char.as_deref().filter(|typed| typed.chars().all(|ch| !ch.is_control())) {
+                return self.type_ahead(typed, cx);
+            }
+        }
         if modifiers.alt || (cfg!(target_os = "macos") && modifiers.control) {
             return false;
         }
@@ -1067,24 +1128,74 @@ impl AppRoot {
                 }
                 true
             }
-            _ => return false,
+            "backspace" => return self.typeahead_backspace(cx),
+            // Plain printable keys (the search box and the rename editors have their own focus, and
+            // shortcuts carry a modifier): they make the prefix. A space only goes on a prefix.
+            _ => {
+                let Some(typed) = event
+                    .keystroke
+                    .key_char
+                    .as_deref()
+                    .filter(|typed| !modifiers.platform && !modifiers.control && typed.chars().all(|ch| !ch.is_control()))
+                else {
+                    return false;
+                };
+                return self.type_ahead(typed, cx);
+            }
         };
         if changed {
-            if let Some(id) = self.navigator.selected() {
-                if let Some(index) = self
-                    .navigator
-                    .visible_rows()
-                    .iter()
-                    .position(|row| &row.id == id)
-                {
-                    self.sidebar
-                        .scroll
-                        .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
-                }
-            }
-            self.notify_chrome(cx);
+            self.reveal_selection(cx);
         }
         changed
+    }
+
+    /// A typed character joins the type-ahead prefix and the selection follows it. A space only goes on a prefix.
+    fn type_ahead(&mut self, typed: &str, cx: &mut Context<Self>) -> bool {
+        let prefix = self.sidebar.typeahead.push(typed, std::time::Instant::now());
+        if prefix.is_empty() {
+            return false;
+        }
+        let prefix = prefix.to_owned();
+        // The row the selection is on keeps it while the prefix still matches it; the first character goes to the next row.
+        self.select_by_prefix(&prefix, prefix.chars().nth(1).is_some());
+        self.reveal_selection(cx);
+        // The key is the tree's even when nothing matches.
+        true
+    }
+
+    /// Backspace in the tree: takes the last character off a type-ahead prefix being typed and follows it.
+    /// False when there is none (the key then deletes, as Delete does).
+    pub(super) fn typeahead_backspace(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(prefix) = self.sidebar.typeahead.backspace(std::time::Instant::now()).map(str::to_owned) else {
+            return false;
+        };
+        self.select_by_prefix(&prefix, true);
+        self.reveal_selection(cx);
+        true
+    }
+
+    /// Scrolls the selected row into view and redraws what shows it.
+    fn reveal_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.navigator.selected() {
+            if let Some(index) = self.navigator.visible_rows().iter().position(|row| &row.id == id) {
+                self.sidebar.scroll.scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+            }
+        }
+        self.notify_chrome(cx);
+    }
+
+    /// Selects the next visible row whose label (as the row shows it) starts with `prefix`.
+    fn select_by_prefix(&mut self, prefix: &str, include_current: bool) -> bool {
+        use super::sidebar_typeahead::starts_with_ignore_case;
+        self.navigator.select_next_matching(include_current, |row| {
+            let shown = match row.id {
+                NavigatorNodeId::TableFolder { .. } | NavigatorNodeId::ObjectGroup { .. } | NavigatorNodeId::BookmarkSection => {
+                    std::borrow::Cow::Owned(super::navigator_ui::row_label(row))
+                }
+                _ => std::borrow::Cow::Borrowed(row.label.as_str()),
+            };
+            starts_with_ignore_case(&shown, prefix)
+        })
     }
 
     pub(super) fn new_query_for_sidebar_node(

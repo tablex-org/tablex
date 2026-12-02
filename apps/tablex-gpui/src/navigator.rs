@@ -114,10 +114,12 @@ pub enum ObjectGroup {
     Triggers,
     Types,
     Events,
+    /// The extensions installed in a PostgreSQL schema (read from `pg_extension`; no driver kind of their own).
+    Extensions,
 }
 
 impl ObjectGroup {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Tables,
         Self::Views,
         Self::MaterializedViews,
@@ -127,6 +129,7 @@ impl ObjectGroup {
         Self::Triggers,
         Self::Types,
         Self::Events,
+        Self::Extensions,
     ];
 
     pub fn title(self) -> &'static str {
@@ -140,6 +143,7 @@ impl ObjectGroup {
             Self::Triggers => "Triggers",
             Self::Types => "Types",
             Self::Events => "Events",
+            Self::Extensions => "Extensions",
         }
     }
 
@@ -148,7 +152,7 @@ impl ObjectGroup {
     /// answers.
     pub fn schema_object_kind(self) -> Option<SchemaObjectKind> {
         match self {
-            Self::Tables | Self::Views => None,
+            Self::Tables | Self::Views | Self::Extensions => None,
             Self::MaterializedViews => Some(SchemaObjectKind::MaterializedView),
             Self::Functions => Some(SchemaObjectKind::Function),
             Self::Procedures => Some(SchemaObjectKind::Procedure),
@@ -188,7 +192,7 @@ impl ObjectGroup {
         use ObjectGroup::*;
         match kind {
             Some(ConnectionKind::Postgres) => &[
-                Tables, Views, MaterializedViews, Functions, Procedures, Sequences, Triggers, Types,
+                Tables, Views, MaterializedViews, Functions, Procedures, Sequences, Triggers, Types, Extensions,
             ],
             Some(ConnectionKind::Mysql) => &[Tables, Views, Functions, Procedures, Triggers, Events],
             Some(ConnectionKind::Mariadb) => {
@@ -1436,16 +1440,12 @@ impl NavigatorState {
         self.children.get(id)?.as_deref()
     }
 
-    /// The object groups of `connection` that are loaded (or loading) and that `wanted` accepts: what a
-    /// soft refresh may reload without loading anything that was not listed yet. Only those are cloned.
-    pub fn loaded_object_groups(&self, connection: &str, mut wanted: impl FnMut(&NavigatorNodeId) -> bool) -> Vec<NavigatorNodeId> {
+    /// The nodes that are loaded (or loading) and that `wanted` accepts: what a soft refresh may
+    /// reload without loading anything that was not listed yet. Only those are cloned.
+    pub fn loaded_nodes(&self, mut wanted: impl FnMut(&NavigatorNodeId) -> bool) -> Vec<NavigatorNodeId> {
         self.load_states
             .iter()
-            .filter(|(id, state)| {
-                matches!(id, NavigatorNodeId::ObjectGroup { connection: owner, .. } if owner == connection)
-                    && matches!(state, NodeLoadState::Loaded | NodeLoadState::Loading)
-                    && wanted(id)
-            })
+            .filter(|(id, state)| matches!(state, NodeLoadState::Loaded | NodeLoadState::Loading) && wanted(id))
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -2309,6 +2309,20 @@ pub fn schema_object_child(
         schema_object: Some(reference),
         no_connect: false,
         item: None,
+    }
+}
+
+/// An extension of a PostgreSQL schema: a row of its Extensions group that says its version beside the name. It has no source to
+/// open: [`NavigatorState::schema_object`] knows nothing of it.
+pub fn extension_child(connection: &str, database: &str, schema: &str, name: &str, version: &str) -> LoadedChild {
+    LoadedChild {
+        id: schema_object_id(connection, database, schema, ObjectGroup::Extensions, name),
+        label: name.to_string(),
+        object_kind: None,
+        provider: None,
+        schema_object: None,
+        no_connect: false,
+        item: Some(TableItemInfo { detail: version.to_string(), definition: None }),
     }
 }
 
@@ -4105,7 +4119,7 @@ mod tests {
         };
         assert_eq!(
             titles(ConnectionKind::Postgres),
-            ["Tables", "Views", "Materialized Views", "Functions", "Procedures", "Sequences", "Triggers", "Types"]
+            ["Tables", "Views", "Materialized Views", "Functions", "Procedures", "Sequences", "Triggers", "Types", "Extensions"]
         );
         assert_eq!(
             titles(ConnectionKind::Mysql),
@@ -4129,7 +4143,8 @@ mod tests {
         assert_eq!(ObjectGroup::for_kind(None), [Tables, Views]);
         // Only the table-like groups have columns; every other group asks for its own kind.
         assert!([Tables, Views, MaterializedViews].iter().all(|group| group.is_table_like()));
-        assert!([Functions, Procedures, Sequences, Triggers, Types, Events].iter().all(|group| !group.is_table_like()));
+        assert!([Functions, Procedures, Sequences, Triggers, Types, Events, Extensions].iter().all(|group| !group.is_table_like()));
+        assert_eq!(Extensions.schema_object_kind(), None, "the driver has no kind for them: the app reads pg_extension");
         assert_eq!(Tables.schema_object_kind(), None);
         assert_eq!(Functions.schema_object_kind(), Some(SchemaObjectKind::Function));
     }
@@ -4246,13 +4261,14 @@ mod tests {
         let mut state = NavigatorState::new(vec![postgres_conn()]);
         state.set_driver_kinds(CONN, kinds(&["database", "schema", "table", "view", "materialized_view", "column"]));
         postgres_schema(&mut state);
-        assert_eq!(titles(&state), ["Tables", "Views", "Materialized Views"]);
+        // The Extensions folder is read from the catalog by the app: no driver kind decides it.
+        assert_eq!(titles(&state), ["Tables", "Views", "Materialized Views", "Extensions"]);
         // A driver that advertises no object kind at all: tables and views, and the schema
         // issues no listing of its own.
         let mut state = NavigatorState::new(vec![postgres_conn()]);
         state.set_driver_kinds(CONN, kinds(&["database", "table", "column"]));
         postgres_schema(&mut state);
-        assert_eq!(titles(&state), ["Tables", "Views"]);
+        assert_eq!(titles(&state), ["Tables", "Views", "Extensions"]);
         assert_eq!(state.loading_count(), 0);
         // A current driver gets every group of its dialect.
         let mut state = NavigatorState::new(vec![postgres_conn()]);
@@ -4261,13 +4277,13 @@ mod tests {
             kinds(&["table", "view", "materialized_view", "function", "procedure", "sequence", "trigger", "type"]),
         );
         postgres_schema(&mut state);
-        assert_eq!(titles(&state).len(), 8);
+        assert_eq!(titles(&state).len(), 9);
         // Forgetting the kinds falls back to the dialect's groups; an empty list is "unknown".
         let mut state = NavigatorState::new(vec![postgres_conn()]);
         state.set_driver_kinds(CONN, kinds(&["table"]));
         state.set_driver_kinds(CONN, Some(Vec::new()));
         postgres_schema(&mut state);
-        assert_eq!(titles(&state).len(), 8);
+        assert_eq!(titles(&state).len(), 9);
     }
 
     #[test]
@@ -4948,7 +4964,7 @@ mod tests {
             state.apply_load(&request, state.generation(), Ok(names.iter().map(|name| object_child(CONN, "app", "public", name, kind)).collect()));
         }
         let all = labels(&state);
-        assert_eq!(all.len(), 3 + 1 + 4 + 1 + 4 + 6, "{all:?}");
+        assert_eq!(all.len(), 3 + 1 + 4 + 1 + 4 + 7, "{all:?}");
         let key = folder_key(&tables).unwrap();
         let mut prefs = SidebarPreferences::default();
         // Include and exclude, wildcards and case do not matter: `Orders_old` is an `*_OLD` too.

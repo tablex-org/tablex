@@ -343,6 +343,7 @@ fn row_glyph(
                         ObjectGroup::Sequences => ("icons/hash.svg", theme::icon_bucket()),
                         ObjectGroup::Triggers => ("icons/crosshair.svg", theme::icon_folder()),
                         ObjectGroup::Types => ("icons/type.svg", theme::icon_collection()),
+                        ObjectGroup::Extensions => ("icons/plug.svg", theme::icon_bucket()),
                         _ => ("icons/calendar-clock.svg", theme::icon_bucket()),
                     };
                     Icon::empty()
@@ -386,6 +387,12 @@ fn row_glyph(
                 .size(px(theme::SIDEBAR_ICON_SIZE))
                 .text_color(theme::icon_schema())
                 .into_any_element(),
+            // A collection's Indexes folder and its rows wear the icon of a table's Indexes folder.
+            Some(mongo_index_tree::FOLDER_KIND) | Some(mongo_index_tree::ITEM_KIND) => Icon::empty()
+                .path(table_folder_icon(crate::navigator::TableFolder::Indexes))
+                .size(px(theme::SIDEBAR_ICON_SIZE))
+                .text_color(if provider_kind == Some(mongo_index_tree::FOLDER_KIND) { theme::icon_folder() } else { theme::text_muted() })
+                .into_any_element(),
             Some("bucket") | Some("gridfs") => icon(SidebarGlyph::Table, theme::icon_bucket()),
             // Redis: a key wears the color of its type, a namespace is a folder.
             Some(crate::navigator::redis_tree::KEY) => Icon::empty()
@@ -419,7 +426,7 @@ fn table_folder_icon(folder: crate::navigator::TableFolder) -> &'static str {
 }
 
 /// The text of a sidebar row: a table folder's title in the interface language, the model's label otherwise.
-fn row_label(row: &NavigatorRow) -> String {
+pub(super) fn row_label(row: &NavigatorRow) -> String {
     use crate::navigator::TableFolder;
     match &row.id {
         NavigatorNodeId::TableFolder { folder, .. } => match folder {
@@ -443,6 +450,7 @@ fn row_label(row: &NavigatorRow) -> String {
                 ObjectGroup::Triggers => t!("sidebar.group_triggers"),
                 ObjectGroup::Types => t!("sidebar.group_types"),
                 ObjectGroup::Events => t!("sidebar.group_events"),
+                ObjectGroup::Extensions => t!("sidebar.group_extensions"),
             }
             .into_owned()
         }
@@ -592,6 +600,8 @@ pub(super) struct NavigatorUiState {
     pub(super) problem_open: Option<NavigatorNodeId>,
     /// The tables Copy remembered for Paste (see `tree_clipboard`).
     pub(super) clipboard: Option<super::tree_clipboard::TreeClip>,
+    /// The Reconnect All that is waiting for its connections to come back (see `navigator_tools`).
+    pub(super) reconnect_all: Option<super::navigator_tools::ReconnectAll>,
 }
 
 impl AppRoot {
@@ -699,7 +709,8 @@ impl AppRoot {
 
         if let NavigatorNodeId::Connection { connection } = &row.id {
             self.open_connection_target(connection, cx);
-        } else if row.expandable {
+        } else if row.expandable && !self.is_mongo_collection_row(&row.id) {
+            // A collection opens on a click (its arrow lists its indexes and saved pipelines).
             self.handle_navigator_disclosure(row, cx);
         } else if self.open_redis_key_node(&row.id, cx) {
             // A Redis key opens its value tab.
@@ -1671,6 +1682,29 @@ impl AppRoot {
                 "locate",
             ))
             .child({
+                // "Link with editor": the tree follows the active tab. The button keeps its look; the icon says on or off.
+                let linked = self.navigator.preferences().link_with_editor;
+                probe_btn(
+                    Button::new("sidebar-link-editor")
+                        .debug_selector(|| "sidebar-link-editor".into())
+                        .icon(Icon::empty().path("icons/link.svg").size(px(12.0)).text_color(if linked { theme::accent() } else { theme::text_muted() }))
+                        .w(px(24.0))
+                        .small()
+                        .compact()
+                        .secondary()
+                        .outline()
+                        .selected(linked)
+                        .toggled(linked)
+                        .accessibility_label(t!("sidebar.link_with_editor"))
+                        .tooltip(t!("sidebar.link_with_editor"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_link_with_editor(!linked, cx);
+                        }))
+                        .into_any_element(),
+                    "link-editor",
+                )
+            })
+            .child({
                 let has_scope_filter = search.scope != navigator::SearchScope::All;
                 let settings_active =
                     has_scope_filter || sort != ConnectionSort::Manual || search.show_hidden;
@@ -1873,6 +1907,20 @@ impl AppRoot {
                             {
                                 let item_root = settings_root.clone();
                                 built = built.separator().item(
+                                    PopupMenuItem::element(|_, _| {
+                                        div().debug_selector(|| "sidebar-menu-reconnect-all".to_string()).child(t!("sidebar.reconnect_all"))
+                                    })
+                                    .disabled(!any_connected)
+                                    .on_click(move |_, window, app| {
+                                        let _ = item_root.update(app, |this, cx| {
+                                            this.request_reconnect_all(window, cx);
+                                        });
+                                    }),
+                                );
+                            }
+                            {
+                                let item_root = settings_root.clone();
+                                built = built.item(
                                     PopupMenuItem::new(t!("sidebar.disconnect_all"))
                                         .disabled(!any_connected)
                                         .on_click(move |_, window, app| {
@@ -2094,6 +2142,20 @@ impl AppRoot {
                                         row_label(&row)
                                     }),
                             );
+                        // A connection with a colour wears it as a thin bar on its left edge (out of the flow: nothing moves).
+                        if let (NavigatorNodeId::Connection { .. }, Some(color)) = (&row.id, tint) {
+                            element = element.relative().child(
+                                div()
+                                    .debug_selector(move || format!("sidebar-color-bar-{index}"))
+                                    .absolute()
+                                    .left_0()
+                                    .top(px(3.0))
+                                    .bottom(px(3.0))
+                                    .w(px(3.0))
+                                    .rounded_r(px(2.0))
+                                    .bg(tinted(color, 0.9)),
+                            );
+                        }
                         // A pinned row carries a small pin after its name.
                         if this.navigator.is_pinned(&row.id) {
                             element = element.child(
@@ -2206,6 +2268,19 @@ impl AppRoot {
                                         .text_color(theme::text_faint())
                                         .child(type_name),
                                 );
+                            }
+                        }
+                        // An index of a MongoDB collection: its keys and flags, in the place a table's index has its detail.
+                        if provider_kind == Some(mongo_index_tree::ITEM_KIND) {
+                            if let Some(text) = this.navigator.provider_node(&row.id).and_then(|node| node.subtitle.clone()) {
+                                let mut detail = div()
+                                    .debug_selector(move || format!("sidebar-detail-{index}"))
+                                    .min_w_0()
+                                    .max_w(px(220.0))
+                                    .overflow_hidden()
+                                    .child(div().px(px(8.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(10.0)).text_color(theme::text_faint()).child(text));
+                                detail.style().flex_shrink = Some(DETAIL_SHRINK);
+                                element = element.child(detail);
                             }
                         }
                         // An index, constraint, foreign key or trigger: its columns, type or target.
@@ -2382,6 +2457,23 @@ impl AppRoot {
                             });
                         }
 
+                        // Tables dragged from another connection drop on a connection, database or schema: the Data Transfer
+                        // opens with them (nothing moves until it is run). The frame and the drop are gpui's `drag_over` and
+                        // `can_drop`: only a drag that fits the row lights it up and lands.
+                        if this.object_drop_row_supported(&row_id) {
+                            let (fit_root, fit_row) = (menu_root.clone(), row_id.clone());
+                            let (drop_root, drop_row) = (menu_root.clone(), row_id.clone());
+                            base = base
+                                .drag_over::<ObjectDrag>(|style, _, _, _| style.border_1().border_color(theme::accent()))
+                                .can_drop(move |value, _, cx| match value.downcast_ref::<ObjectDrag>() {
+                                    Some(drag) => fit_root.read_with(&*cx, |this, _| this.dragged_tables_fit_row(&drag.ids, &fit_row)).unwrap_or(false),
+                                    None => true,
+                                })
+                                .on_drop(move |drag: &ObjectDrag, window, app| {
+                                    let _ = drop_root.update(app, |this, cx| this.drop_tables_on_row(&drag.ids, &drop_row, window, cx));
+                                });
+                        }
+
                         // Group rows: subgroup creation, rename, move, delete.
                         if let NavigatorNodeId::Group { id } = &row_id {
                             let row_group = id.clone();
@@ -2390,6 +2482,7 @@ impl AppRoot {
                             let delete_group = id.clone();
                             return base
                                 .context_menu(move |menu, window, cx| {
+                                    let menu = crate::ui::fit_menu_to_window(menu, window);
                                     let groups: Vec<(String, String)> = menu_root
                                         .update(cx, |this, _| {
                                             this.navigator
@@ -2559,6 +2652,16 @@ impl AppRoot {
                                 .into_any_element();
                         }
 
+                        // An installed extension has nothing to open: its name is all it gives.
+                        if let NavigatorNodeId::SchemaObject { group: ObjectGroup::Extensions, .. } = &row_id {
+                            let (copy_root, copy_id) = (menu_root.clone(), row_id.clone());
+                            return base
+                                .context_menu(move |menu, _, _| {
+                                    sidebar_names::append_copy_name_items(menu, copy_root.clone(), &copy_id, &[NameStyle::Plain])
+                                })
+                                .into_any_element();
+                        }
+
                         // Functions, triggers, sequences, types, events: View Source.
                         if let NavigatorNodeId::SchemaObject { .. } = &row_id {
                             let (source_root, source_row) = (menu_root.clone(), row.clone());
@@ -2591,6 +2694,7 @@ impl AppRoot {
                             let (group_root, group_id) = (menu_root.clone(), row_id.clone());
                             return base
                                 .context_menu(move |menu, window, cx| {
+                                    let menu = crate::ui::fit_menu_to_window(menu, window);
                                     let entries = group_root.update(cx, |this, _| this.has_object_entries(&group_id)).unwrap_or(false);
                                     let menu = append_object_items(menu, group_root.clone(), &group_id, false, window, cx);
                                     super::folder_filter::append_filter_items(menu, group_root.clone(), &group_id, entries, cx)
@@ -2607,6 +2711,7 @@ impl AppRoot {
                             }
                             return base
                                 .context_menu(move |menu, window, cx| {
+                                    let menu = crate::ui::fit_menu_to_window(menu, window);
                                     append_object_items(menu, folder_root.clone(), &folder_id, false, window, cx)
                                 })
                                 .into_any_element();
@@ -2651,13 +2756,16 @@ impl AppRoot {
                         if let NavigatorNodeId::Column { .. } = &row_id {
                             let (copy_root, copy_id) = (menu_root.clone(), row_id.clone());
                             return base
-                                .context_menu(move |menu, _, _| {
-                                    sidebar_names::append_copy_name_items(
+                                .context_menu(move |menu, window, cx| {
+                                    let menu = crate::ui::fit_menu_to_window(menu, window);
+                                    let menu = sidebar_names::append_copy_name_items(
                                         menu,
                                         copy_root.clone(),
                                         &copy_id,
                                         &[NameStyle::Plain, NameStyle::Qualified],
-                                    )
+                                    );
+                                    // Rename and Drop of a column of a table.
+                                    append_object_items(menu, copy_root.clone(), &copy_id, true, window, cx)
                                 })
                                 .into_any_element();
                         }
@@ -2718,6 +2826,7 @@ impl AppRoot {
                                         },
                                     ))
                                     .context_menu(move |menu, window, cx| {
+                                        let menu = crate::ui::fit_menu_to_window(menu, window);
                                         let (ask_root, ask_id) = (ask_root.clone(), ask_id.clone());
                                         let menu = super::sidebar_pins::pin_menu_head(
                                             menu, &ask_root, &ask_id, cx,
@@ -2805,6 +2914,27 @@ impl AppRoot {
                                         })
                                         .into_any_element();
                                 }
+                                // An index of a collection, or the folder that lists them.
+                                if let Some(target) = this.mongo_index_target(&row_id) {
+                                    let target_root = menu_root.clone();
+                                    return base
+                                        .context_menu(move |menu, _, _| {
+                                            super::mongo_index_tree::build_mongo_index_menu(menu, target_root.clone(), target.clone())
+                                        })
+                                        .into_any_element();
+                                }
+                                if provider_kind == Some(mongo_index_tree::FOLDER_KIND) {
+                                    if let Some(node) = this.navigator.provider_node(&row_id) {
+                                        let text = |key: &str| node.payload.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+                                        let (connection, database, collection) = (row_connection_id(&row_id).unwrap_or_default().to_owned(), text("database"), text("collection"));
+                                        let folder_root = menu_root.clone();
+                                        return base
+                                            .context_menu(move |menu, _, _| {
+                                                super::mongo_index_tree::build_mongo_index_folder_menu(menu, folder_root.clone(), connection.clone(), database.clone(), collection.clone())
+                                            })
+                                            .into_any_element();
+                                    }
+                                }
                                 if let Some(target) = this.mongo_node_target(&row_id) {
                                     let target_root = menu_root.clone();
                                     let pin_id = row_id.clone();
@@ -2886,6 +3016,7 @@ impl AppRoot {
                             };
                             return base
                                 .context_menu(move |menu, window, cx| {
+                                    let menu = crate::ui::fit_menu_to_window(menu, window);
                                     let menu = super::sidebar_pins::pin_menu_head(
                                         menu, &diagram_root, &object_id, cx,
                                     );
@@ -3054,6 +3185,7 @@ impl AppRoot {
                                 },
                             ));
                         base.context_menu(move |menu, window, cx| {
+                            let menu = crate::ui::fit_menu_to_window(menu, window);
                             let batch = menu_root
                                 .update(cx, |this, _| {
                                     let id = NavigatorNodeId::Connection {
@@ -3221,6 +3353,15 @@ impl AppRoot {
                 }
                 this.delete_selected_sidebar_node(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &NavigatorBackspace, window, cx| {
+                if !this.sidebar.focus.is_focused(window) {
+                    cx.propagate();
+                    return;
+                }
+                if !this.typeahead_backspace(cx) {
+                    this.delete_selected_sidebar_node(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenNavigatorSelection, window, cx| {
                 if !this.sidebar.focus.is_focused(window) {
                     cx.propagate();
@@ -3289,6 +3430,7 @@ impl AppRoot {
                         self.sidebar
                             .locate_error
                             .iter()
+                            .filter(|_| !self.sidebar.locate_quiet)
                             .map(|error| (error, theme::danger())),
                     )
                     .chain(
@@ -3393,11 +3535,15 @@ impl AppRoot {
             Some(generation) => generation,
             None => return,
         };
-        // Collections list their saved aggregations from local storage.
+        // Collections list their saved aggregations from local storage, and their Indexes folder.
         if let Some(page) = self.local_aggregation_page(&request) {
             self.navigator.apply_provider_page(&request, generation, Ok(page));
             self.navigator_ui.generation = self.navigator.generation();
             cx.notify();
+            return;
+        }
+        // An Indexes folder lists the collection's indexes from the server.
+        if self.load_mongo_index_folder(&request, generation, cx) {
             return;
         }
         let Some(session) = self.driver_runtime.sessions.get(&connection).cloned() else {
@@ -3458,6 +3604,10 @@ impl AppRoot {
         let Some(generation) = self.navigator.load_generation(&request) else {
             return;
         };
+        // The extensions of a PostgreSQL schema are read from its catalog (the driver has no kind for them).
+        if self.dispatch_extensions_load(&request, generation, cx) {
+            return;
+        }
         if let LoadRequest::TableFolder { database, schema, object, .. } = &request {
             // Indexes, constraints, foreign keys and triggers: what the Properties view describes,
             // once per table for all of its folders (`FolderDescribes`).

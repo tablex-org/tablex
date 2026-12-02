@@ -189,9 +189,21 @@ connection_dialog:
   database_index_defaults_to_0:
     en: "Database index, defaults to 0"
     vi: "Chỉ số cơ sở dữ liệu, mặc định là 0"
-  parse_the_url_into_the_fields_below:
-    en: Parse the URL into the fields below
-    vi: Tách URL vào các trường bên dưới
+  loading_the_saved_password:
+    en: Loading the saved password...
+    vi: Đang tải mật khẩu đã lưu...
+  saved_password_unreadable:
+    en: The saved password could not be read.
+    vi: Không đọc được mật khẩu đã lưu.
+  show_the_password_in_the_url:
+    en: Show the password in the URL
+    vi: Hiện mật khẩu trong URL
+  hide_the_password_in_the_url:
+    en: Hide the password in the URL
+    vi: Ẩn mật khẩu trong URL
+  cluster_url_note:
+    en: This URL uses a cluster format (mongodb+srv or several hosts) and is used as entered.
+    vi: URL này dùng định dạng cụm (mongodb+srv hoặc nhiều máy chủ) và được dùng nguyên như đã nhập.
   url:
     en: URL
     vi: URL

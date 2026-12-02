@@ -5,11 +5,19 @@
 
 /// A thread-safe credential store of the test's own.
 #[derive(Default)]
-struct TestKeys(std::sync::Mutex<std::collections::HashMap<(crate::credentials::SecretKind, String), String>>);
+struct TestKeys(
+    std::sync::Mutex<std::collections::HashMap<(crate::credentials::SecretKind, String), String>>,
+    std::sync::atomic::AtomicUsize,
+);
 
 impl TestKeys {
     fn saved(&self) -> usize {
         self.0.lock().unwrap().len()
+    }
+
+    /// How many secrets were written.
+    fn writes(&self) -> usize {
+        self.1.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn password_of(&self, id: &str) -> Option<String> {
@@ -22,6 +30,7 @@ impl crate::credentials::CredentialStore for TestKeys {
         Ok(self.0.lock().unwrap().get(&(kind, account.to_owned())).cloned())
     }
     fn write(&self, kind: crate::credentials::SecretKind, account: &str, password: &str) -> Result<(), crate::credentials::CredentialError> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.0.lock().unwrap().insert((kind, account.to_owned()), password.to_owned());
         Ok(())
     }
@@ -211,8 +220,7 @@ fn a_password_typed_in_the_new_connection_dialog_and_not_saved_is_used_to_connec
     rig.click("connection-picker-redis");
     rig.click("connection-picker-next");
     let inputs = rig.app.read_with(rig.visual, |this, _| this.connection_ui.last_inputs.clone().expect("the dialog opened"));
-    rig.visual.update(|window, cx| inputs.uri.update(cx, |state, cx| state.set_value(url.clone(), window, cx)));
-    rig.click("apply-connection-url");
+    tls_type(rig.visual, "connection-config-url", &url);
     tls_type(rig.visual, "connection-config-name", &name);
     tls_type(rig.visual, "connection-config-password", SERVER_PASSWORD);
     // "Save password" is on for a new connection: untick it with a real click.
@@ -500,4 +508,191 @@ fn testing_a_stored_connection_with_a_typed_password_keeps_it_for_this_run_only(
     rig.connect();
     rig.wait_connected();
     assert_eq!(rig.prompts(), 0);
+}
+
+/// A credential store that cannot be read.
+struct UnreadableKeys;
+
+impl crate::credentials::CredentialStore for UnreadableKeys {
+    fn load(&self, _: crate::credentials::SecretKind, _: &str) -> Result<Option<String>, crate::credentials::CredentialError> {
+        Err(crate::credentials::CredentialError::NoKeyring)
+    }
+    fn write(&self, _: crate::credentials::SecretKind, _: &str, _: &str) -> Result<(), crate::credentials::CredentialError> {
+        Ok(())
+    }
+    fn delete(&self, _: crate::credentials::SecretKind, _: &str) -> Result<(), crate::credentials::CredentialError> {
+        Ok(())
+    }
+}
+
+/// An app with a stored PostgreSQL connection that has `password` saved in `store`, and its edit
+/// dialog open. Returns the app, the inputs and the record as stored.
+fn edit_saved_postgres<'a>(
+    cx: &'a mut TestAppContext,
+    store: std::sync::Arc<dyn crate::credentials::CredentialStore + Send + Sync>,
+    password: &str,
+) -> (
+    gpui::Entity<AppRoot>,
+    &'a mut gpui::VisualTestContext,
+    ConnectionDialogInputs,
+    engine_storage::connection::SavedConnectionRecord,
+) {
+    cx.dispatcher.allow_parking();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (app, visual) = sidebar_test_app(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    settle(visual);
+    let mut first = ConnectionFormState {
+        id: Some(uuid::Uuid::new_v4()),
+        name: format!("Orders {}", uuid::Uuid::new_v4()),
+        kind: ConnectionKind::Postgres,
+        host: "db.example.com".into(),
+        username: "alice".into(),
+        database: "shop".into(),
+        password: password.into(),
+        use_uri: false,
+        ..Default::default()
+    };
+    let record = first.to_record(1.0, None).unwrap();
+    assert!(record.save_password);
+    engine_storage::connection::upsert_connection(&record).unwrap();
+    store.write(crate::credentials::SecretKind::Database, &record.id, password).unwrap();
+    let saved = SavedConnection::from_record(&record);
+    let for_app = saved.clone();
+    app.update(visual, |this, cx| {
+        this.scenario_ui.service = None;
+        this.connection_ui.credentials = store;
+        this.saved_connections.push(for_app);
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+    });
+    app.update_in(visual, |this, window, cx| this.open_connection_dialog(Some(saved), window, cx));
+    settle(visual);
+    let inputs = app.read_with(visual, |this, _| this.connection_ui.last_inputs.clone().expect("the dialog opened"));
+    (app, visual, inputs, record)
+}
+
+fn value_of(visual: &mut gpui::VisualTestContext, input: &gpui::Entity<gpui_component::input::InputState>) -> String {
+    visual.read(|cx| input.read(cx).value().to_string())
+}
+
+#[gpui::test]
+fn editing_a_connection_loads_its_saved_password_and_an_untouched_save_leaves_the_secret_alone(cx: &mut TestAppContext) {
+    let keys = std::sync::Arc::new(TestKeys::default());
+    let (app, visual, inputs, record) = edit_saved_postgres(cx, keys.clone(), "s3cret");
+    let mask = "\u{2022}".repeat(6);
+    // The field holds the saved password, masked like any password; the URL shows the mask.
+    wait_until(visual, "the saved password", |visual| !value_of(visual, &inputs.password).is_empty());
+    assert_eq!(value_of(visual, &inputs.password), "s3cret");
+    assert!(inputs.password.read_with(visual, |state, _| state.presentation().is_masked()));
+    assert_eq!(value_of(visual, &inputs.uri), format!("postgresql://alice:{mask}@db.example.com/shop"));
+    assert!(!visual.debug_bounds("connection-config-saved-password-error").is_some());
+    // The Password field's own eye reveals it.
+    let field = visual.debug_bounds("connection-config-password").unwrap();
+    visual.simulate_click(gpui::point(field.right() - gpui::px(16.0), field.center().y), Default::default());
+    settle(visual);
+    assert!(!inputs.password.read_with(visual, |state, _| state.presentation().is_masked()));
+    // The eye of the URL shows it there too.
+    click_debug_button(visual, "connection-config-url-reveal");
+    assert_eq!(value_of(visual, &inputs.uri), "postgresql://alice:s3cret@db.example.com/shop");
+    click_debug_button(visual, "connection-config-url-reveal");
+    assert_eq!(value_of(visual, &inputs.uri), format!("postgresql://alice:{mask}@db.example.com/shop"));
+    // Saved as it is: the secret is not written again, the record keeps its flag.
+    let writes = keys.writes();
+    tls_type(visual, "connection-config-name", "Renamed");
+    let form = visual.read(|cx| inputs.read_form(cx, ConnectionFormState::default()));
+    assert_eq!(form.password, "", "nothing typed: the form leaves the secret to the store");
+    click_debug_button(visual, "connection-save");
+    settle(visual);
+    assert!(!visual.debug_bounds("connection-save").is_some(), "the dialog closed");
+    let stored = engine_storage::connection::get_connection(&record.id).unwrap().unwrap();
+    assert_eq!((stored.name.as_str(), stored.save_password, stored.uri.as_str()), ("Renamed", true, record.uri.as_str()));
+    assert_eq!(keys.writes(), writes, "the secret was not written again");
+    assert_eq!(keys.password_of(&record.id).as_deref(), Some("s3cret"));
+    let _ = app;
+}
+
+#[gpui::test]
+fn a_changed_saved_password_is_saved_and_a_moved_server_takes_the_password_along(cx: &mut TestAppContext) {
+    let keys = std::sync::Arc::new(TestKeys::default());
+    let (_app, visual, inputs, record) = edit_saved_postgres(cx, keys.clone(), "s3cret");
+    wait_until(visual, "the saved password", |visual| !value_of(visual, &inputs.password).is_empty());
+    tls_type(visual, "connection-config-password", "n3w-secret");
+    click_debug_button(visual, "connection-save");
+    settle(visual);
+    assert_eq!(keys.password_of(&record.id).as_deref(), Some("n3w-secret"));
+
+    // Another server with the password in the field as loaded: it is saved for the new address.
+    let (store, mut record) = (keys.clone(), engine_storage::connection::get_connection(&record.id).unwrap().unwrap());
+    let saved = SavedConnection::from_record(&record);
+    _app.update_in(visual, |this, window, cx| {
+        this.saved_connections.retain(|other| !other.matches_id(&saved.id.to_string()));
+        this.saved_connections.push(saved.clone());
+        this.open_connection_dialog(Some(saved), window, cx);
+    });
+    settle(visual);
+    let inputs = _app.read_with(visual, |this, _| this.connection_ui.last_inputs.clone().unwrap());
+    wait_until(visual, "the saved password", |visual| !value_of(visual, &inputs.password).is_empty());
+    assert_eq!(value_of(visual, &inputs.password), "n3w-secret");
+    let writes = store.writes();
+    tls_type(visual, "connection-config-host", "other.example.com");
+    click_debug_button(visual, "connection-save");
+    settle(visual);
+    record = engine_storage::connection::get_connection(&record.id).unwrap().unwrap();
+    assert!(record.uri.contains("other.example.com") && !record.uri.contains("n3w-secret"), "{}", record.uri);
+    assert!(record.save_password);
+    assert_eq!(store.writes(), writes + 1, "the password was saved for the new address");
+    assert_eq!(store.password_of(&record.id).as_deref(), Some("n3w-secret"));
+}
+
+#[gpui::test]
+fn emptying_the_loaded_password_keeps_the_saved_one_as_it_always_did(cx: &mut TestAppContext) {
+    let keys = std::sync::Arc::new(TestKeys::default());
+    let (_app, visual, inputs, record) = edit_saved_postgres(cx, keys.clone(), "s3cret");
+    wait_until(visual, "the saved password", |visual| !value_of(visual, &inputs.password).is_empty());
+    let bounds = visual.debug_bounds("connection-config-password").unwrap();
+    visual.simulate_click(gpui::point(bounds.origin.x + gpui::px(200.0), bounds.origin.y + gpui::px(16.0)), Default::default());
+    visual.simulate_keystrokes("secondary-a backspace");
+    settle(visual);
+    assert_eq!(value_of(visual, &inputs.password), "");
+    assert_eq!(value_of(visual, &inputs.uri), "postgresql://alice@db.example.com/shop", "no password, no mask");
+    click_debug_button(visual, "connection-save");
+    settle(visual);
+    let stored = engine_storage::connection::get_connection(&record.id).unwrap().unwrap();
+    assert!(stored.save_password, "an empty field keeps the saved password");
+    assert_eq!(keys.password_of(&record.id).as_deref(), Some("s3cret"));
+}
+
+#[gpui::test]
+fn a_saved_password_that_cannot_be_read_leaves_the_field_empty_with_a_note_and_a_save_keeps_it(cx: &mut TestAppContext) {
+    let (_app, visual, inputs, record) = edit_saved_postgres(cx, std::sync::Arc::new(UnreadableKeys), "s3cret");
+    wait_until(visual, "the note", |visual| {
+        settle(visual);
+        visual.debug_bounds("connection-config-saved-password-error").is_some()
+    });
+    assert_eq!(value_of(visual, &inputs.password), "");
+    assert_eq!(value_of(visual, &inputs.uri), "postgresql://alice@db.example.com/shop");
+    tls_type(visual, "connection-config-name", "Renamed");
+    click_debug_button(visual, "connection-save");
+    settle(visual);
+    let stored = engine_storage::connection::get_connection(&record.id).unwrap().unwrap();
+    assert!(stored.save_password, "the saved password is kept");
+    assert_eq!(stored.name, "Renamed");
+}
+
+#[gpui::test]
+fn closing_the_edit_dialog_clears_the_loaded_password_and_frees_its_inputs(cx: &mut TestAppContext) {
+    let keys = std::sync::Arc::new(TestKeys::default());
+    let (app, visual, inputs, _record) = edit_saved_postgres(cx, keys, "s3cret");
+    wait_until(visual, "the saved password", |visual| !value_of(visual, &inputs.password).is_empty());
+    let password = inputs.password.clone();
+    let weak = inputs.downgrade();
+    assert!(weak.upgrade().is_some());
+    app.update(visual, |this, _| this.connection_ui.last_inputs = None);
+    drop(inputs);
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    assert!(visual.debug_bounds("connection-save").is_none(), "the dialog closed");
+    assert_eq!(value_of(visual, &password), "", "the password does not stay in the closed dialog");
+    assert!(weak.upgrade().is_none(), "nothing keeps the dialog's inputs (and the password) alive");
 }

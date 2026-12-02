@@ -1399,6 +1399,7 @@ impl AppRoot {
             return;
         }
         self.data_files_connect_failed(connection_key, &message, cx);
+        self.reconnect_all_progress(connection_key, Some(&message), cx);
         self.sync_sidebar_connections(cx);
         match failure.code() {
             Some(code) => {

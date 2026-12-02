@@ -597,6 +597,9 @@ pub struct TabTx {
     /// MySQL / MariaDB: smart commit returned the tab to auto-commit but its session still has
     /// autocommit off: the next request on it starts with `SET autocommit = 1`, in order with it.
     pub autocommit_restore: bool,
+    /// The tab runs in plain auto-commit whatever its connection type says (no `BEGIN`, no smart commit):
+    /// the statements of Maintenance, which servers refuse inside a transaction.
+    pub autocommit_only: bool,
 }
 
 impl TabTx {
@@ -617,6 +620,7 @@ impl TabTx {
             auto_own: false,
             autocommit_pending: false,
             autocommit_restore: false,
+            autocommit_only: false,
         }
     }
 

@@ -121,7 +121,7 @@ pub(in crate::app) enum CopyFormat {
 }
 
 pub(super) fn copy_default_path() -> Option<std::path::PathBuf> {
-    dirs::config_dir().map(|directory| directory.join("TableX/grid-copy-default.json"))
+    crate::platform::config_item("grid-copy-default.json", false)
 }
 
 /// The old file's choice; `None` when there is no such file (a `.migrated` one is another name
@@ -178,6 +178,14 @@ impl CopyFormat {
             Self::Markdown => Choice::Markdown,
             _ => return None,
         })
+    }
+
+    /// The formats that write SQL and so need a connected table result.
+    pub(in crate::app) fn is_sql(self) -> bool {
+        matches!(
+            self,
+            Self::SqlIn | Self::SqlInsert | Self::SqlInsertNoPk | Self::SqlUpdate | Self::SqlSelect | Self::SqlWhere
+        )
     }
 
     pub(in crate::app) const ALL: &'static [(Self, &'static str)] = &[
@@ -606,15 +614,7 @@ impl CopyData {
         } else {
             format
         };
-        if matches!(
-            format,
-            CopyFormat::SqlIn
-                | CopyFormat::SqlInsert
-                | CopyFormat::SqlInsertNoPk
-                | CopyFormat::SqlUpdate
-                | CopyFormat::SqlSelect
-                | CopyFormat::SqlWhere
-        ) {
+        if format.is_sql() {
             self.qualified_sql_table()?;
         }
         let target = self.target;
@@ -996,15 +996,7 @@ impl AppRoot {
         } else {
             format
         };
-        let sql_format = matches!(
-            format,
-            CopyFormat::SqlIn
-                | CopyFormat::SqlInsert
-                | CopyFormat::SqlInsertNoPk
-                | CopyFormat::SqlUpdate
-                | CopyFormat::SqlWhere
-                | CopyFormat::SqlSelect
-        );
+        let sql_format = format.is_sql();
         if sql_format {
             let column = self
                 .source_column_for_display(tab_id, range.start.column)

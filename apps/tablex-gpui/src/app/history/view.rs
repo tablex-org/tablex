@@ -10,6 +10,7 @@
 //! is `AppRoot`'s, in `mod.rs`.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -46,8 +47,10 @@ pub(in crate::app) enum Act {
 struct ScopeOption {
     /// The id as the history stores it (what the filter compares).
     id: String,
+    /// How the connection reads in the filter; "<name> (deleted)" when it is not saved any more.
     name: String,
     databases: Vec<String>,
+    deleted: bool,
 }
 
 /// What a read of the first page brings back.
@@ -56,11 +59,17 @@ struct Loaded {
     pager: Result<Pager, String>,
     rows: Vec<RowView>,
     options: Vec<ScopeOption>,
+    /// What the rows were read with: the saved names and those the history kept for deleted connections.
+    names: Names,
     mcp: Option<Arc<(Vec<McpCall>, Vec<String>)>>,
     error: Option<String>,
 }
 
-const COLUMNS: [(&str, f32); 5] = [("time", 104.0), ("duration", 66.0), ("result", 100.0), ("connection", 124.0), ("statement", 640.0)];
+/// The columns and their widths; the Time width here is what a column gets before the font is measured
+/// (see [`time_column_width`]).
+const COLUMNS: [(&str, f32); 5] = [("time", 104.0), ("duration", 66.0), ("result", 100.0), ("connection", 200.0), ("statement", 640.0)];
+/// The cell's padding on both sides and a little to spare, added to the measured text of a time.
+const TIME_CELL_PADDING: f32 = 20.0;
 /// The Statement column takes the width the other columns leave, down to this (the table scrolls
 /// sideways past it).
 const STATEMENT_MIN_WIDTH: f32 = 160.0;
@@ -80,6 +89,9 @@ struct HistoryDelegate {
     /// The Statement column's width: what the table has beside the other columns, so its text ends in
     /// an ellipsis at the table's edge instead of running off it.
     statement_width: f32,
+    /// The Time column, wide enough for the widest `MM-DD HH:MM:SS` in the font the list draws in.
+    /// `None` until the font has been measured (the column then has its width in `COLUMNS`).
+    time_width: Option<f32>,
 }
 
 impl TableDelegate for HistoryDelegate {
@@ -93,7 +105,11 @@ impl TableDelegate for HistoryDelegate {
 
     fn column(&self, ix: usize, _: &gpui::App) -> Column {
         let (key, width) = COLUMNS[ix];
-        let width = if ix + 1 == COLUMNS.len() { self.statement_width } else { width };
+        let width = match ix {
+            0 => self.time_width.unwrap_or(width),
+            _ if ix + 1 == COLUMNS.len() => self.statement_width,
+            _ => width,
+        };
         let title = match ix {
             0 => t!("history.col_time"),
             1 => t!("history.col_duration"),
@@ -129,12 +145,14 @@ impl TableDelegate for HistoryDelegate {
             0 => (row.time.clone(), theme::text_muted()),
             1 => (row.duration.clone(), theme::text_muted()),
             2 => (row.result.clone(), if row.failed { theme::danger() } else { theme::text_muted() }),
-            3 => (row.place.clone(), theme::text_muted()),
+            // A deleted connection is fainter and slanted: the row is kept, the connection is gone.
+            3 => (row.place.clone(), if row.place_deleted { theme::text_faint() } else { theme::text_muted() }),
             _ => (row.line.clone(), theme::text()),
         };
         div()
             .size_full()
             .truncate()
+            .when(col_ix == 3 && row.place_deleted, |cell| cell.italic())
             .text_size(px(self.font_size))
             .when_some(self.font_family.clone(), |cell, family| cell.font_family(family))
             .text_color(color)
@@ -320,7 +338,7 @@ pub(in crate::app) struct HistoryView {
 impl HistoryView {
     pub(super) fn new(root: WeakEntity<AppRoot>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let view = cx.entity().downgrade();
-        let delegate = HistoryDelegate { view, root: root.clone(), rows: Vec::new(), empty: t!("history.loading").into_owned().into(), more: false, font_size: 12.0, font_family: None, statement_width: COLUMNS[COLUMNS.len() - 1].1 };
+        let delegate = HistoryDelegate { view, root: root.clone(), rows: Vec::new(), empty: t!("history.loading").into_owned().into(), more: false, font_size: 12.0, font_family: None, statement_width: COLUMNS[COLUMNS.len() - 1].1, time_width: None };
         let table = cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true).col_movable(false).sortable(false).row_header(false));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("history.search_placeholder").into_owned()));
         let scope_search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("history.scope_search").into_owned()));
@@ -400,7 +418,7 @@ impl HistoryView {
             #[cfg(test)]
             clear_asked: None,
             current: None,
-            context: (Arc::new(Names::new()), None),
+            context: (Arc::new(Names::default()), None),
             _subscriptions: subscriptions,
         }
     }
@@ -409,9 +427,9 @@ impl HistoryView {
 
     /// The connection of the tab the user came from, and what the app knows (the view cannot ask
     /// while the app is being updated, which is when this is called).
-    pub(in crate::app) fn set_context(&mut self, current: Option<String>, names: Names, audit: Option<std::path::PathBuf>) {
+    pub(in crate::app) fn set_context(&mut self, current: Option<String>, names: impl Into<Names>, audit: Option<std::path::PathBuf>) {
         self.current = current;
-        self.context = (Arc::new(names), audit);
+        self.context = (Arc::new(names.into()), audit);
     }
 
     /// Reads the first page again, and the audit log.
@@ -451,6 +469,7 @@ impl HistoryView {
         self.loading = false;
         self.loaded = true;
         self.options = loaded.options;
+        self.context.0 = Arc::new(loaded.names);
         if let Some(mcp) = loaded.mcp {
             self.sync_tools(&mcp.1);
             self.mcp = Some(mcp);
@@ -742,18 +761,22 @@ impl HistoryView {
     }
 
     /// The list draws in the result grid's font: read from the app when it changed.
-    fn sync_grid_font(&mut self, cx: &mut Context<Self>) {
+    fn sync_grid_font(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some((size, family)) = self.root.read_with(cx, |root, _| (root.grid_display.font_size, root.grid_display.font_family.clone())).ok() else {
             return;
         };
         let delegate = self.table.read(cx).delegate();
-        if delegate.font_size != size || delegate.font_family != family {
+        if delegate.time_width.is_none() || delegate.font_size != size || delegate.font_family != family {
+            let time_width = time_column_width(window, cx, size, family.as_ref());
             self.table.update(cx, |table, cx| {
                 let delegate = table.delegate_mut();
                 delegate.font_size = size;
                 delegate.font_family = family;
-                cx.notify();
+                delegate.time_width = Some(time_width);
+                table.refresh(cx);
             });
+            // The Statement column is refitted to what the others leave, at the next paint.
+            self.table_width.set(0.0);
         }
     }
 
@@ -851,6 +874,13 @@ impl HistoryView {
         let picked = self.table.read(cx).delegate().rows.get(ix).cloned();
         self.table.update(cx, |table, cx| table.set_selected_row(ix, cx));
         self.select(picked, window, cx);
+    }
+
+    /// Opens the Connections and Databases picker (the captures).
+    #[cfg(all(test, feature = "bench"))]
+    pub(in crate::app) fn open_scope_for_test(&mut self, cx: &mut Context<Self>) {
+        self.scope_open = true;
+        cx.notify();
     }
 
     /// The names of the connections the scope picker offers.
@@ -1172,7 +1202,8 @@ pub(super) fn detail_fields(row: &Row, names: &Names) -> Vec<Field> {
     match row {
         Row::Sql(entry) => {
             add_noted("history.d_kind", kind_name(row).to_owned(), String::new());
-            add_noted("history.d_connection", model::connection_name(names, &entry.conn_uuid), String::new());
+            let label = model::connection_label(names, &entry.conn_uuid, entry.conn_name.as_deref());
+            add_noted("history.d_connection", label.name.clone(), deleted_note(&label));
             add_noted("history.d_database", entry.database.clone(), String::new());
             add_noted("history.d_table", entry.collection.clone(), String::new());
             add_noted("history.d_time", model::format_full_time(entry.timestamp), String::new());
@@ -1185,7 +1216,8 @@ pub(super) fn detail_fields(row: &Row, names: &Names) -> Vec<Field> {
         Row::Mcp(call) => {
             add_noted("history.d_tool", call.tool.clone(), String::new());
             add_noted("history.d_kind", kind_name(row).to_owned(), String::new());
-            add_noted("history.d_connection", call.connection_id.as_deref().map(|id| model::connection_name(names, id)).unwrap_or_default(), String::new());
+            let label = call.connection_id.as_deref().map(|id| model::connection_label(names, id, None));
+            add_noted("history.d_connection", label.as_ref().map(|label| label.name.clone()).unwrap_or_default(), label.as_ref().map(deleted_note).unwrap_or_default());
             add_noted("history.d_time", model::format_full_time(call.time), String::new());
             add_noted("history.d_duration", model::format_duration(call.duration_ms), String::new());
             add_noted("history.d_status", status(!call.ok()), String::new());
@@ -1199,6 +1231,11 @@ pub(super) fn detail_fields(row: &Row, names: &Names) -> Vec<Field> {
         }
     }
     fields
+}
+
+/// The muted note after a connection's name in the detail pane: "(deleted)" when it is gone.
+fn deleted_note(label: &model::ConnectionLabel) -> String {
+    if label.deleted && label.named { t!("history.deleted_note").into_owned() } else { String::new() }
 }
 
 fn kind_name(row: &Row) -> String {
@@ -1237,16 +1274,58 @@ fn read_first_page(
     let empty = (Vec::new(), Vec::new());
     let calls = mcp.as_deref().unwrap_or(&empty);
     let mut pager = Pager::new(&query, &calls.0, model::storage_fetch());
-    let options = history::scope_options()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(id, databases)| ScopeOption { name: model::connection_name(&names, &id), id, databases })
-        .collect();
+    let stored = history::scope_options().unwrap_or_default();
+    // A connection that is not saved any more is named from what its runs kept.
+    let ids = stored.iter().map(|(id, _)| id.as_str()).chain(calls.0.iter().filter_map(|call| call.connection_id.as_deref()));
+    let names = Arc::new(names.with_gone(model::stored_names(&names, ids)));
+    let options = scope_options(&names, stored);
     let (pager, rows) = match pager.next(PAGE as usize) {
         Ok(rows) => (Ok(pager), rows.into_iter().map(|row| RowView::new(row, &names)).collect()),
         Err(why) => (Err(why.to_string()), Vec::new()),
     };
-    Loaded { generation, pager, rows, options, mcp, error }
+    Loaded { generation, pager, rows, options, names: Names::clone(&names), mcp, error }
+}
+
+/// The Time column's width: the widest `MM-DD HH:MM:SS` the font can make (the digits are not all as wide
+/// in a proportional font, so each digit is tried) and the cell's padding.
+fn time_column_width(window: &Window, cx: &gpui::App, size: f32, family: Option<&SharedString>) -> f32 {
+    let family = family.cloned().unwrap_or_else(|| gpui_component::theme::Theme::global(cx).font_family.clone());
+    let widest = ('0'..='9')
+        .map(|digit| {
+            let text: String = "00-00 00:00:00".chars().map(|ch| if ch == '0' { digit } else { ch }).collect();
+            let run = gpui::TextRun {
+                len: text.len(),
+                font: gpui::font(family.clone()),
+                color: theme::text().into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(window.text_system().layout_line(&text, px(size), &[run], None).width)
+        })
+        .fold(0.0_f32, f32::max);
+    (widest + TIME_CELL_PADDING).ceil()
+}
+
+/// The filter's connections: the saved ones first (as the storage lists them), then the deleted ones
+/// by name. Two deleted connections of one name show their ids' start to be told apart.
+fn scope_options(names: &Names, stored: Vec<(String, Vec<String>)>) -> Vec<ScopeOption> {
+    let mut labelled: Vec<(String, Vec<String>, model::ConnectionLabel)> =
+        stored.into_iter().map(|(id, databases)| { let label = model::connection_label(names, &id, None); (id, databases, label) }).collect();
+    labelled.sort_by(|a, b| {
+        a.2.deleted.cmp(&b.2.deleted).then_with(|| if a.2.deleted { a.2.name.to_lowercase().cmp(&b.2.name.to_lowercase()) } else { std::cmp::Ordering::Equal })
+    });
+    let mut taken: HashMap<String, usize> = HashMap::new();
+    for (.., label) in labelled.iter().filter(|(.., label)| label.deleted) {
+        *taken.entry(label.text()).or_default() += 1;
+    }
+    labelled
+        .into_iter()
+        .map(|(id, databases, label)| {
+            let name = if label.deleted && taken.get(&label.text()).is_some_and(|count| *count > 1) { label.text_with_id(&id) } else { label.text() };
+            ScopeOption { name, id, databases, deleted: label.deleted }
+        })
+        .collect()
 }
 
 // ---- drawing -------------------------------------------------------------------------------------------
@@ -1300,6 +1379,15 @@ impl HistoryView {
         let mut connections = div().flex().flex_col().gap(px(2.0));
         let mut databases = div().flex().flex_col().gap(px(2.0));
         let any_selected = !self.query.scopes.is_empty();
+        // A deleted connection reads fainter and slanted, as in the list; its label is the name still.
+        let checkbox = |id: (&'static str, usize), text: String, deleted: bool| {
+            let checkbox = Checkbox::new(id);
+            if deleted {
+                checkbox.accessibility_label(text.clone()).child(div().italic().text_color(theme::text_faint()).child(text))
+            } else {
+                checkbox.label(text)
+            }
+        };
         let mut shown = 0;
         for (index, option) in self.options.iter().enumerate() {
             let matches = wanted(&option.name) || option.databases.iter().any(|database| wanted(database));
@@ -1311,8 +1399,7 @@ impl HistoryView {
             let scope = selected(&option.id);
             connections = connections.child(
                 div().debug_selector(move || format!("history-scope-connection-{index}")).self_start().child(
-                    Checkbox::new(("history-scope-connection", index))
-                        .label(option.name.clone())
+                    checkbox(("history-scope-connection", index), option.name.clone(), option.deleted)
                         .checked(scope.is_some())
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_connection(&id, cx))),
                 ),
@@ -1326,8 +1413,7 @@ impl HistoryView {
                     let on = scope.is_some_and(|scope| scope.databases.contains(database));
                     databases = databases.child(
                         div().debug_selector(move || format!("history-scope-database-{index}-{at}")).self_start().child(
-                            Checkbox::new(("history-scope-database", index * 1000 + at))
-                                .label(format!("{} \u{b7} {}", option.name, database))
+                            checkbox(("history-scope-database", index * 1000 + at), format!("{} \u{b7} {}", option.name, database), option.deleted)
                                 .checked(on)
                                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_database(&id, &name, cx))),
                         ),
@@ -1654,7 +1740,7 @@ impl Render for HistoryView {
         if let Some(tools) = self.pending_tools.take() {
             cx.defer_in(window, move |this, window, cx| this.apply_tools(tools, window, cx));
         }
-        self.sync_grid_font(cx);
+        self.sync_grid_font(window, cx);
         let source = self.query.source;
         let rows = self.row_count(cx);
         let more = self.pager.as_ref().is_some_and(|pager| !pager.exhausted());
@@ -1792,8 +1878,9 @@ impl Render for HistoryView {
                 let table = table.clone();
                 window.defer(cx, move |_, cx| {
                     table.update(cx, |table, cx| {
-                        let others: f32 = COLUMNS[..COLUMNS.len() - 1].iter().map(|(_, width)| width).sum();
-                        table.delegate_mut().statement_width = (width - TABLE_SCROLLBAR_WIDTH - others).max(STATEMENT_MIN_WIDTH);
+                        let delegate = table.delegate_mut();
+                        let others: f32 = delegate.time_width.unwrap_or(COLUMNS[0].1) + COLUMNS[1..COLUMNS.len() - 1].iter().map(|(_, width)| width).sum::<f32>();
+                        delegate.statement_width = (width - TABLE_SCROLLBAR_WIDTH - others).max(STATEMENT_MIN_WIDTH);
                         table.refresh(cx);
                     });
                 });

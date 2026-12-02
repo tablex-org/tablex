@@ -1032,6 +1032,56 @@ fn a_transactional_dialect_rolls_everything_back_on_the_first_error() {
     assert!(report.contains("rolled back: nothing was applied"), "{report}");
 }
 
+/// SQL Server as far as a rollback goes: an error of some statements (a refused `DROP SCHEMA`) ends the transaction itself, and then
+/// a bare `ROLLBACK` is Msg 3903; `IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION` is not an error either way.
+struct SqlServerLike {
+    ran: Vec<String>,
+    open: bool,
+    ends_the_transaction_on_error: bool,
+}
+
+impl StatementRunner for SqlServerLike {
+    fn run(&mut self, sql: &str) -> Result<(), String> {
+        self.ran.push(sql.to_owned());
+        match sql {
+            "BEGIN TRANSACTION" => self.open = true,
+            "ROLLBACK" | "ROLLBACK TRANSACTION" if !self.open => {
+                return Err("Msg 3903: The ROLLBACK TRANSACTION request has no corresponding BEGIN TRANSACTION.".into());
+            }
+            "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION" | "ROLLBACK" | "ROLLBACK TRANSACTION" => self.open = false,
+            _ if sql.contains("[b]") => {
+                self.open &= !self.ends_the_transaction_on_error;
+                return Err("Msg 3729: Cannot drop because it is being referenced.".into());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn sql_server_rolls_back_with_a_guard_so_a_transaction_the_server_ended_is_still_reported_rolled_back() {
+    for ends_the_transaction_on_error in [true, false] {
+        let planned = plan(dialect(ConnectionKind::Mssql), &three_drops());
+        assert!(planned.transactional);
+        let mut runner = SqlServerLike { ran: Vec::new(), open: false, ends_the_transaction_on_error };
+        let outcome = apply(&planned, &mut runner);
+        assert_eq!(runner.ran.last().map(String::as_str), Some("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"), "{:?}", runner.ran);
+        assert!(!runner.open, "nothing is left open");
+        assert!(outcome.rolled_back && outcome.rollback_error.is_none() && outcome.applied.is_empty(), "{outcome:?}");
+        let report = outcome.report(&planned.steps());
+        assert!(report.contains("Statement 2 of 3 failed") && report.contains("rolled back: nothing was applied"), "{report}");
+        assert!(!report.contains("rollback failed"), "{report}");
+    }
+    // The same runner answers a bare ROLLBACK after the server ended the transaction with Msg 3903: what the guard avoids.
+    let mut runner = SqlServerLike { ran: Vec::new(), open: false, ends_the_transaction_on_error: true };
+    assert!(runner.run("ROLLBACK").unwrap_err().contains("3903"));
+    // The other dialects keep their plain ROLLBACK.
+    for kind in [ConnectionKind::Postgres, ConnectionKind::Sqlite, ConnectionKind::Duckdb] {
+        assert_eq!(plan(dialect(kind), &three_drops()).rollback, "ROLLBACK", "{kind:?}");
+    }
+}
+
 #[test]
 fn a_transactional_dialect_commits_when_everything_ran() {
     let planned = plan(dialect(ConnectionKind::Sqlite), &three_drops());
@@ -1897,4 +1947,99 @@ fn the_titles_and_warnings_of_the_review_follow_the_language() {
     assert!(english_warnings.iter().all(|w| w.is_ascii()), "{english_warnings:?}");
     assert!(vietnamese_warnings.iter().all(|w| !w.contains("Drops ") && !w.contains("break")), "{vietnamese_warnings:?}");
     assert!(vietnamese_warnings[0].starts_with("Xoá cột note của "), "{vietnamese_warnings:?}");
+}
+
+// ---- several tables dropped or emptied together ----------------------------------------------
+
+fn drops(names: &[&str], cascade: bool) -> Vec<Change> {
+    names.iter().map(|name| Change::DropTable { table: table(name), cascade }).collect()
+}
+
+fn truncates(names: &[&str], restart_identity: bool, cascade: bool) -> Vec<Change> {
+    names.iter().map(|name| Change::TruncateTable { table: table(name), restart_identity, cascade }).collect()
+}
+
+fn script_steps(kind: ConnectionKind, changes: &[Change]) -> Vec<String> {
+    let planned = plan(dialect(kind), changes);
+    assert!(planned.executable(), "{:?}", planned.first_error());
+    planned.steps().into_iter().map(|step| step.sql).collect()
+}
+
+#[test]
+fn postgres_empties_and_drops_several_tables_in_one_statement_so_a_foreign_key_between_them_is_no_obstacle() {
+    use ConnectionKind::Postgres;
+    assert_eq!(script_steps(Postgres, &truncates(&["customers", "orders"], false, false)), ["TRUNCATE TABLE \"shop\".\"customers\", \"shop\".\"orders\""]);
+    assert_eq!(
+        script_steps(Postgres, &truncates(&["customers", "orders"], true, true)),
+        ["TRUNCATE TABLE \"shop\".\"customers\", \"shop\".\"orders\" RESTART IDENTITY CASCADE"]
+    );
+    assert_eq!(script_steps(Postgres, &drops(&["orders", "customers", "items"], false)), ["DROP TABLE \"shop\".\"orders\", \"shop\".\"customers\", \"shop\".\"items\""]);
+    assert_eq!(script_steps(Postgres, &drops(&["orders", "customers"], true)), ["DROP TABLE \"shop\".\"orders\", \"shop\".\"customers\" CASCADE"]);
+    let views = ["a", "b"].map(|name| Change::DropView { table: table(name), materialized: true, cascade: false });
+    assert_eq!(script_steps(Postgres, &views), ["DROP MATERIALIZED VIEW \"shop\".\"a\", \"shop\".\"b\""]);
+    // One change keeps its own statement.
+    assert_eq!(script_steps(Postgres, &drops(&["orders"], false)), ["DROP TABLE \"shop\".\"orders\""]);
+}
+
+#[test]
+fn the_changes_folded_into_a_list_statement_stay_in_the_review_with_their_warnings_and_complete_with_it() {
+    let changes = truncates(&["a", "b", "c"], false, false);
+    let pg = dialect(ConnectionKind::Postgres);
+    let planned = plan(pg, &changes);
+    assert_eq!(planned.entries.iter().map(|entry| entry.folded_into).collect::<Vec<_>>(), [None, Some(0), Some(0)]);
+    assert_eq!(planned.entry(1).and_then(|entry| entry.statements.clone().ok()), Some(Vec::new()));
+    assert_eq!(planned.steps().len(), 1);
+    assert_eq!(planned.steps()[0].change, 0);
+    assert_eq!(warnings(pg, &changes).iter().filter(|warning| warning.severity == Severity::Destructive).count(), 3, "a warning for each table");
+    // The one statement ran: the three changes are done.
+    let outcome = apply::Outcome { applied: vec![0], failed: None, transactional: true, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new() };
+    assert_eq!(outcome.completed_changes(&planned), [0, 1, 2]);
+}
+
+#[test]
+fn only_neighbours_with_the_same_options_become_one_statement() {
+    use ConnectionKind::Postgres;
+    // Another option, or another change between them, keeps the statements apart.
+    let mut changes = truncates(&["a"], false, false);
+    changes.extend(truncates(&["b"], true, false));
+    assert_eq!(script_steps(Postgres, &changes), ["TRUNCATE TABLE \"shop\".\"a\"", "TRUNCATE TABLE \"shop\".\"b\" RESTART IDENTITY"]);
+    let changes = vec![
+        Change::DropTable { table: table("a"), cascade: false },
+        Change::DropView { table: table("v"), materialized: false, cascade: false },
+        Change::DropTable { table: table("b"), cascade: false },
+    ];
+    assert_eq!(script_steps(Postgres, &changes).len(), 3);
+}
+
+#[test]
+fn the_other_dialects_take_a_list_to_drop_where_ddl_rolls_back_and_empty_one_table_at_a_time() {
+    use ConnectionKind::{Duckdb, Mariadb, Mssql, Mysql, Sqlite};
+    // MySQL and MariaDB do not roll DDL back: one statement per table says which ones went when a later one fails.
+    assert_eq!(script_steps(Mysql, &drops(&["a", "b"], false)), ["DROP TABLE `shop`.`a`", "DROP TABLE `shop`.`b`"]);
+    assert_eq!(script_steps(Mariadb, &drops(&["a", "b"], false)).len(), 2);
+    assert_eq!(script_steps(Mssql, &drops(&["a", "b"], false)), ["DROP TABLE [shop].[a], [shop].[b]"]);
+    // DuckDB: "Can only drop one object at a time".
+    assert_eq!(script_steps(Duckdb, &drops(&["a", "b"], false)), ["DROP TABLE \"shop\".\"a\"", "DROP TABLE \"shop\".\"b\""]);
+    // MySQL, MariaDB, SQL Server and DuckDB take one table in a TRUNCATE; SQLite has none.
+    for kind in [Mysql, Mariadb, Mssql, Duckdb] {
+        assert_eq!(script_steps(kind, &truncates(&["a", "b"], false, false)).len(), 2, "{kind:?}");
+    }
+    assert_eq!(script_steps(Sqlite, &truncates(&["a", "b"], false, false)), ["DELETE FROM \"shop\".\"a\"", "DELETE FROM \"shop\".\"b\""]);
+    assert_eq!(script_steps(Sqlite, &drops(&["a", "b"], false)), ["DROP TABLE \"shop\".\"a\"", "DROP TABLE \"shop\".\"b\""]);
+    assert_eq!(script_steps(ConnectionKind::Clickhouse, &drops(&["a", "b"], false)).len(), 2);
+}
+
+#[test]
+fn tables_that_reference_another_one_of_the_list_come_first() {
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    let references = |pairs: &[(&str, &[&str])]| pairs.iter().map(|(name, targets)| ((*name).to_owned(), names(targets))).collect::<std::collections::HashMap<_, _>>();
+    // The tree order is the parent first; the child goes before it.
+    assert_eq!(children_first(&names(&["customers", "orders"]), &references(&[("orders", &["customers"])])), names(&["orders", "customers"]));
+    // A chain, and tables with no key keep their place.
+    let chain = references(&[("c", &["b"]), ("b", &["a"])]);
+    assert_eq!(children_first(&names(&["a", "b", "x", "c"]), &chain), names(&["x", "c", "b", "a"]));
+    // Keys to tables outside the list, self references and cycles change nothing they cannot.
+    assert_eq!(children_first(&names(&["a", "b"]), &references(&[("a", &["outside", "a"])])), names(&["a", "b"]));
+    assert_eq!(children_first(&names(&["a", "b"]), &references(&[("a", &["b"]), ("b", &["a"])])), names(&["a", "b"]));
+    assert!(children_first(&[], &references(&[])).is_empty());
 }

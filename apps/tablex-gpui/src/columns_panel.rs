@@ -17,6 +17,8 @@ pub enum Presentation {
     Plan,
     /// The result as a bar / line / area / scatter / pie chart (see `app::results::chart`).
     Chart,
+    /// The geometry of the result drawn on a map (see `app::results::map`).
+    Map,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

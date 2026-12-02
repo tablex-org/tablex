@@ -1,4 +1,5 @@
 use crate::connection_form::ConnectionFormState;
+use crate::connection_tls::{TlsFamily, TlsMode, TlsSettings};
 use crate::connections::ConnectionKind;
 use crate::agent_access::{agent_select, AgentChoice};
 use crate::settings::connection::{
@@ -22,7 +23,7 @@ pub use tls_tab::TlsInputs;
 use connection_picker_catalog::{PickerCategory, PickerEntry};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, px, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement,
+    div, img, px, AnyElement, App, AppContext, Entity, Focusable as _, InteractiveElement, IntoElement,
     ParentElement, Pixels, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
@@ -33,7 +34,7 @@ use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::switch::Switch;
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{Disableable, Icon, Selectable, StyledExt};
+use gpui_component::{Disableable, Icon, IconName, Selectable, Sizable as _, StyledExt};
 #[cfg(test)]
 use gpui_component::WindowExt;
 use std::cell::Cell;
@@ -197,10 +198,30 @@ pub struct ConnectionDialogInputs {
     download_handler: Rc<RefCell<Option<OnDriverDownload>>>,
     _picker_subscription: Rc<gpui::Subscription>,
     _color_subscription: Rc<gpui::Subscription>,
+    /// The URL box shows the real password (the eye toggle), not [`URL_PASSWORD_MASK`].
+    url_revealed: Rc<Cell<bool>>,
+    /// The URL box, as it was last read or written, has a password in it (the mask or the text).
+    /// Taking it out of the URL then clears the Password field; a URL that never had one does not.
+    url_has_secret: Rc<Cell<bool>>,
+    /// The connection being edited has a saved password (read into the Password field by
+    /// `finish_saved_password_load`). `None` for a new connection, one without a saved password,
+    /// and a file database.
+    saved_password: Option<Rc<SavedPassword>>,
+    /// URL edits fill the fields, field edits rewrite the URL (see `sync_url_from_fields`).
+    _sync_subscriptions: Rc<Vec<gpui::Subscription>>,
+    /// What those handlers run on: a copy of the dialog that owns no handlers (they hold it only
+    /// weakly, so no handler is the last owner of anything that unsubscribes when it drops).
+    _sync_handler: Option<Rc<ConnectionDialogInputs>>,
+    /// A new connection: TLS left on "Default" is `require` for a remote host (see
+    /// `ConnectionFormState::tls_secure_default`), and the URL box shows what a save writes.
+    tls_secure_default: bool,
+    /// The URL box says `sslmode=require` / `secure=true` only as that default (see
+    /// `ConnectionFormState::tls_default_applied`): editing the URL does not make it a choice.
+    url_default_tls: Rc<Cell<bool>>,
     #[cfg(feature = "ui-scenarios")]
     scenario_id: u64,
     #[cfg(feature = "ui-scenarios")]
-    scenario_enabled: bool,
+    scenario_enabled: Rc<Cell<bool>>,
 }
 
 impl ConnectionDialogInputs {
@@ -331,6 +352,10 @@ impl ConnectionDialogInputs {
         ));
         let only_database_touched = Rc::new(Cell::new(false));
         let database = input(window, cx, &form.database, false);
+        // The - / + buttons step by 1 within the valid ports (a blank port steps from 0, so to 1).
+        let port = cx.new(|cx| {
+            InputState::new(window, cx).default_value(form.port.clone()).min(1.0).max(65535.0)
+        });
         let database_subscription = {
             let (only, touched) = (only_database.clone(), only_database_touched.clone());
             cx.subscribe(&database, move |database, event: &InputEvent, cx| {
@@ -340,7 +365,23 @@ impl ConnectionDialogInputs {
                 }
             })
         };
-        let this = Self {
+        let saved_password = (form.id.is_some() && form.save_password && !form.kind.is_file_database())
+            .then(|| Rc::new(SavedPassword::new(form.kind, &form.uri)));
+        // What the box shows of a password: the mask, for one the saved URL still carries (an old save).
+        let url_text = match password_range(&form.uri) {
+            Some(range) if !form.password.is_empty() && !range.is_empty() => {
+                format!("{}{URL_PASSWORD_MASK}{}", &form.uri[..range.start], &form.uri[range.end..])
+            }
+            _ => form.uri.clone(),
+        };
+        let mut this = Self {
+            url_revealed: Rc::new(Cell::new(false)),
+            url_has_secret: Rc::new(Cell::new(password_range(&url_text).is_some_and(|range| !range.is_empty()))),
+            saved_password,
+            _sync_subscriptions: Rc::new(Vec::new()),
+            _sync_handler: None,
+            tls_secure_default: form.tls_secure_default,
+            url_default_tls: Rc::new(Cell::new(false)),
             connect_timeout: input(window, cx, &form.connect_timeout, false),
             ca_cert: input(window, cx, &form.ca_cert, false),
             secure: Rc::new(Cell::new(form.secure)),
@@ -370,10 +411,10 @@ impl ConnectionDialogInputs {
             _type_subscription: Rc::new(type_subscription),
             _color_subscription: Rc::new(color_subscription),
             name: input(window, cx, &form.name, false),
-            uri: input(window, cx, &form.uri, false),
+            uri: input(window, cx, &url_text, false),
             password: input(window, cx, &form.password, true),
             host: input(window, cx, &form.host, false),
-            port: input(window, cx, &form.port, false),
+            port,
             username: input(window, cx, &form.username, false),
             database,
             auth_database: input(window, cx, &form.auth_database, false),
@@ -398,9 +439,12 @@ impl ConnectionDialogInputs {
             #[cfg(feature = "ui-scenarios")]
             scenario_id: NEXT_SCENARIO_DIALOG_ID.fetch_add(1, Ordering::Relaxed),
             #[cfg(feature = "ui-scenarios")]
-            scenario_enabled: false,
+            scenario_enabled: Rc::new(Cell::new(false)),
         };
         this.apply_kind_placeholders(form.kind, window, cx);
+        let (subscriptions, handler) = this.subscribe_sync(window, cx);
+        this._sync_subscriptions = Rc::new(subscriptions);
+        this._sync_handler = Some(handler);
         // `~/.ssh/config` is read off the UI thread; the picker fills when it is ready.
         // (Unit tests are single-threaded and deterministic: they feed the picker themselves.)
         #[cfg(not(test))]
@@ -549,8 +593,8 @@ impl ConnectionDialogInputs {
     }
 
     #[cfg(feature = "ui-scenarios")]
-    pub fn set_scenario_enabled(&mut self, enabled: bool) {
-        self.scenario_enabled = enabled;
+    pub fn set_scenario_enabled(&self, enabled: bool) {
+        self.scenario_enabled.set(enabled);
     }
 
     #[cfg(feature = "ui-scenarios")]
@@ -596,10 +640,27 @@ impl ConnectionDialogInputs {
         cx.refresh_windows();
     }
 
-    pub fn read_form(&self, cx: &App, mut form: ConnectionFormState) -> ConnectionFormState {
+    pub fn read_form(&self, cx: &App, form: ConnectionFormState) -> ConnectionFormState {
+        self.read_form_with(cx, form, false)
+    }
+
+    /// [`Self::read_form`] for a save that needs a password in the form (the recovery card's
+    /// "Save & Connect"): the saved password in the field counts as the one typed.
+    pub fn read_form_keeping_password(&self, cx: &App, form: ConnectionFormState) -> ConnectionFormState {
+        self.read_form_with(cx, form, true)
+    }
+
+    fn read_form_with(&self, cx: &App, mut form: ConnectionFormState, keep_password: bool) -> ConnectionFormState {
         form.name = self.name.read(cx).value().to_string();
-        form.uri = self.uri.read(cx).value().to_string();
+        form.uri = self.unmasked_uri(cx);
         form.password = self.password.read(cx).value().to_string();
+        // The saved password still in the field, for the server it was saved for: nothing was
+        // typed, so a save leaves the secret alone (the form keeps it, see `to_record_saving`).
+        if let Some(saved) = self.saved_password.as_ref().filter(|_| !keep_password) {
+            if saved.loaded.borrow().as_deref() == Some(form.password.as_str()) && self.same_server(saved, cx) {
+                form.password.clear();
+            }
+        }
         form.host = self.host.read(cx).value().to_string();
         form.port = self.port.read(cx).value().to_string();
         form.username = self.username.read(cx).value().to_string();
@@ -852,31 +913,32 @@ impl ConnectionDialogInputs {
     fn connection_tab(&self, kind: ConnectionKind) -> AnyElement {
         let mut body = div().flex().flex_col().gap(px(14.0));
         if !kind.is_file_database() {
-            let inputs_for_url = self.clone();
+            // The eye is the one of the Password field; Copy / Cut never carry the mask out.
+            let revealed = self.url_revealed.get();
+            let inputs_for_eye = self.clone();
+            let eye = Button::new("url-reveal-password")
+                .debug_selector(|| "connection-config-url-reveal".into())
+                .icon(if revealed { IconName::EyeOff } else { IconName::Eye })
+                .xsmall()
+                .text()
+                .tab_stop(false)
+                .tooltip(if revealed {
+                    t!("connection_dialog.hide_the_password_in_the_url")
+                } else {
+                    t!("connection_dialog.show_the_password_in_the_url")
+                })
+                .on_click(move |_, window, cx| inputs_for_eye.toggle_url_reveal(window, cx));
+            let (uri_for_copy, revealed_for_copy) = (self.uri.clone(), self.url_revealed.clone());
+            let (uri_for_cut, revealed_for_cut) = (self.uri.clone(), self.url_revealed.clone());
             let url_control = div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(Input::new(&self.uri).appearance(true)),
-                )
-                .child(
-                    Button::new("apply-connection-url")
-                        .debug_selector(|| "apply-connection-url".into())
-                        .icon(Icon::empty().path("icons/link.svg").size(px(14.0)))
-                        .outline()
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .tooltip(t!("connection_dialog.parse_the_url_into_the_fields_below"))
-                        .on_click(move |_, window, cx| {
-                            let result = inputs_for_url.apply_uri_to_fields(window, cx);
-                            *inputs_for_url.url_error.borrow_mut() = result.err();
-                            cx.refresh_windows();
-                        }),
-                );
+                .min_w(px(0.0))
+                .capture_action(move |_: &gpui_component::input::Copy, window, cx| {
+                    copy_url_selection(&uri_for_copy, &revealed_for_copy, false, window, cx)
+                })
+                .capture_action(move |_: &gpui_component::input::Cut, window, cx| {
+                    copy_url_selection(&uri_for_cut, &revealed_for_cut, true, window, cx)
+                })
+                .child(Input::new(&self.uri).appearance(true).suffix(eye));
             let url_error = self.url_error.borrow().clone();
             body = body.child(config_row(
                 t!("connection_dialog.url"),
@@ -911,7 +973,7 @@ impl ConnectionDialogInputs {
                 #[cfg(not(feature = "ui-scenarios"))]
                 0,
                 #[cfg(feature = "ui-scenarios")]
-                self.scenario_enabled,
+                self.scenario_enabled.get(),
                 #[cfg(not(feature = "ui-scenarios"))]
                 false,
             ),
@@ -937,10 +999,7 @@ impl ConnectionDialogInputs {
                     .debug_selector(|| "connection-config-cluster-url".into())
                     .text_size(px(12.0))
                     .text_color(theme::text_muted())
-                    .child(
-                        "This URL uses a cluster format (mongodb+srv or several hosts) and is \
-                         used as entered.",
-                    ),
+                    .child(t!("connection_dialog.cluster_url_note")),
             );
             body = body.child(self.password_rows());
         } else {
@@ -1050,6 +1109,7 @@ impl ConnectionDialogInputs {
                     {
                         replace_input(&inputs.port, next, window, cx);
                     }
+                    inputs.sync_url_from_fields(window, cx);
                     cx.refresh_windows();
                 }
             });
@@ -1073,8 +1133,9 @@ impl ConnectionDialogInputs {
             .checked(self.secure.get())
             .on_click({
                 let inputs = self.clone();
-                move |checked, _, cx| {
+                move |checked, window, cx| {
                     inputs.secure.set(*checked);
+                    inputs.sync_url_from_fields(window, cx);
                     cx.refresh_windows();
                 }
             });
@@ -1134,6 +1195,14 @@ impl ConnectionDialogInputs {
                             }),
                     ),
             )
+            .children(self.saved_password.as_ref().filter(|saved| saved.read_failed.get()).map(|_| {
+                div()
+                    .debug_selector(|| "connection-config-saved-password-error".into())
+                    .pl(px(LABEL_WIDTH + 12.0))
+                    .text_size(px(11.0))
+                    .text_color(theme::danger())
+                    .child(t!("connection_dialog.saved_password_unreadable"))
+            }))
             .into_any_element()
     }
 
@@ -1616,44 +1685,468 @@ impl ConnectionDialogInputs {
             .into_any_element()
     }
 
-    pub fn apply_uri_to_fields(&self, window: &mut Window, cx: &mut App) -> Result<(), String> {
-        let current_password = self.password.read(cx).value().to_string();
-        let mut form = ConnectionFormState {
-            kind: self.kind.get(),
-            uri: self.uri.read(cx).value().to_string(),
-            use_uri: true,
+    /// Wires both directions of the URL box and the fields: an edit of the URL fills the fields,
+    /// an edit of a field rewrites the URL. `set_value` (what fills a box) emits no event, so
+    /// neither direction wakes the other. The handlers need the window, so they run right after
+    /// the event, on a copy of the dialog that owns no subscriptions (the dialog drops them).
+    fn subscribe_sync(&self, window: &mut Window, cx: &mut App) -> (Vec<gpui::Subscription>, Rc<Self>) {
+        let handle = window.window_handle();
+        let owner = Rc::new(Self { _sync_subscriptions: Rc::new(Vec::new()), _sync_handler: None, ..self.clone() });
+        let handler = Rc::downgrade(&owner);
+        let mut subscriptions = Vec::new();
+        let url_handler = handler.clone();
+        subscriptions.push(cx.subscribe(&self.uri, move |_, event: &InputEvent, cx| match event {
+            InputEvent::Change => defer_sync(handle, &url_handler, cx, Self::on_url_edit),
+            InputEvent::Blur => defer_sync(handle, &url_handler, cx, Self::on_url_blur),
+            _ => {}
+        }));
+        for input in [
+            &self.host,
+            &self.port,
+            &self.username,
+            &self.password,
+            &self.database,
+            &self.auth_database,
+            &self.uri_options,
+            &self.connect_timeout,
+            &self.ca_cert,
+        ] {
+            let field_handler = handler.clone();
+            subscriptions.push(cx.subscribe(input, move |_, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    defer_sync(handle, &field_handler, cx, Self::sync_url_from_fields);
+                }
+            }));
+        }
+        // The tunnel's switch decides whether a remote host gets TLS by default.
+        let ssh_handler = handler.clone();
+        self.ssh.set_changed_handler(move |window, cx| {
+            if let Some(handler) = ssh_handler.upgrade() {
+                handler.sync_url_from_fields(window, cx);
+            }
+        });
+        let tls_handler = handler;
+        subscriptions.extend(self.tls.subscribe_changes(cx, move |cx| {
+            defer_sync(handle, &tls_handler, cx, Self::sync_url_from_fields)
+        }));
+        (subscriptions, owner)
+    }
+
+    /// The user edited the URL: a complete URL for a database type fills the fields. An unfinished
+    /// one changes nothing and says nothing (the error waits for the box to lose focus).
+    fn on_url_edit(&self, window: &mut Window, cx: &mut App) {
+        self.url_error.borrow_mut().take();
+        if !self.kind.get().is_file_database() {
+            let _ = self.apply_url(window, cx);
+        }
+        cx.refresh_windows();
+    }
+
+    /// The URL box lost focus: a URL that is not one gets its error line.
+    fn on_url_blur(&self, _: &mut Window, cx: &mut App) {
+        let text = self.uri.read(cx).value();
+        let uri = text.trim();
+        let kind = self.kind.get();
+        *self.url_error.borrow_mut() = if uri.is_empty() || kind.is_file_database() {
+            None
+        } else {
+            parse_url(kind, uri).err()
+        };
+        cx.refresh_windows();
+    }
+
+    /// A field changed: the URL box spells the fields again (the password as the mask, or as it
+    /// is while the eye is open). Not while the fields cannot make a URL (no host, a bad port),
+    /// nor for a cluster URL, which the fields do not show.
+    fn sync_url_from_fields(&self, window: &mut Window, cx: &mut App) {
+        let kind = self.kind.get();
+        if kind.is_file_database() {
+            return;
+        }
+        if self.use_uri.get() {
+            self.sync_url_userinfo(window, cx);
+            return;
+        }
+        let form = ConnectionFormState {
+            kind,
+            host: self.host.read(cx).value().to_string(),
+            port: self.port.read(cx).value().to_string(),
+            username: self.username.read(cx).value().to_string(),
+            database: self.database.read(cx).value().to_string(),
+            auth_database: self.auth_database.read(cx).value().to_string(),
+            uri_options: self.uri_options.read(cx).value().to_string(),
+            connect_timeout: self.connect_timeout.read(cx).value().trim().to_string(),
+            ca_cert: self.ca_cert.read(cx).value().to_string(),
+            secure: self.secure.get(),
+            tls: self.tls.read(cx),
+            tls_secure_default: self.tls_secure_default,
+            ssh: Some(crate::ssh_tunnel::SshSettings { enabled: self.ssh.enabled.get(), ..Default::default() }),
+            use_uri: false,
             ..Default::default()
         };
-        crate::connections::validate_uri(form.kind, &form.uri)?;
-        form.parse_uri_fields();
-        if form.use_uri {
-            return Err(t!("connection_dialog.cluster_url_keep_url_mode").into_owned());
+        // No URL from the fields: the box is not rewritten, so what it shows (a default included)
+        // stands, and so does `url_default_tls`.
+        let Some(mut uri) = form.fields_uri() else {
+            return;
+        };
+        // The URL says `sslmode=require` (or `secure=true`) only because the host is a remote one.
+        self.url_default_tls.set(form.tls_default_applied());
+        let password = self.password.read(cx).value();
+        let has_password = !password.is_empty();
+        if has_password {
+            uri = insert_password(&uri, &self.shown_password(&password));
         }
-        replace_input(&self.host, &form.host, window, cx);
-        replace_input(&self.port, &form.port, window, cx);
-        replace_input(&self.username, &form.username, window, cx);
-        replace_input(&self.database, &form.database, window, cx);
-        replace_input(&self.auth_database, &form.auth_database, window, cx);
-        replace_input(&self.uri_options, &form.uri_options, window, cx);
-        replace_input(&self.connect_timeout, &form.connect_timeout, window, cx);
-        replace_input(&self.ca_cert, &form.ca_cert, window, cx);
-        self.secure.set(form.secure);
-        self.read_only.set(form.read_only);
-        self.tls.fill(&form.tls, window, cx);
-        replace_input(&self.file_path, &form.file_path, window, cx);
-        replace_input(
-            &self.password,
-            if form.password.is_empty() {
-                &current_password
-            } else {
-                &form.password
-            },
-            window,
-            cx,
-        );
-        self.use_uri.set(false);
+        self.url_has_secret.set(has_password);
+        self.url_error.borrow_mut().take();
+        if self.uri.read(cx).value().as_ref() != uri.as_str() {
+            replace_input(&self.uri, &uri, window, cx);
+        }
         cx.refresh_windows();
-        Ok(())
+    }
+
+    /// A URL used as entered has no fields to spell again, but its password is the Password
+    /// field's: the field changed, so the password part of the URL says the new one (the mask,
+    /// or the password itself while the eye is open; nothing for an empty field).
+    fn sync_url_userinfo(&self, window: &mut Window, cx: &mut App) {
+        let password = self.password.read(cx).value();
+        let shown = (!password.is_empty()).then(|| self.shown_password(&password));
+        let text = self.uri.read(cx).value().to_string();
+        let new = set_password_text(&text, shown.as_deref());
+        self.url_has_secret.set(password_range(&new).is_some_and(|range| !range.is_empty()));
+        if new != text {
+            replace_input(&self.uri, &new, window, cx);
+        }
+        cx.refresh_windows();
+    }
+
+    /// What the URL box shows for `password`.
+    fn shown_password(&self, password: &str) -> String {
+        if self.url_revealed.get() {
+            encode_password(password)
+        } else {
+            URL_PASSWORD_MASK.to_owned()
+        }
+    }
+
+    /// The URL box as it is saved and tested: the mask is never a password, the Password field is.
+    /// A password part with bullets in it (the mask, or the mask with something typed next to it)
+    /// is read the way `apply_url` reads it, so no bullet is ever part of a password.
+    fn unmasked_uri(&self, cx: &App) -> String {
+        let text = self.uri.read(cx).value().to_string();
+        let Some(range) = password_range(&text)
+            .filter(|range| {
+                let part = &text[range.clone()];
+                part == URL_PASSWORD_MASK || (!self.url_revealed.get() && part.contains(MASK_CHAR))
+            })
+        else {
+            return text;
+        };
+        let typed = crate::connection_form::decode_uri_component(&text[range.clone()]);
+        let password = merge_into_masked_password(&typed, &self.password.read(cx).value());
+        set_password_text(&text, (!password.is_empty()).then(|| encode_password(&password)).as_deref())
+    }
+
+    /// The eye of the URL box: shows the password in its place, or the mask again.
+    pub fn toggle_url_reveal(&self, window: &mut Window, cx: &mut App) {
+        let revealed = !self.url_revealed.get();
+        self.url_revealed.set(revealed);
+        if revealed {
+            // The mask gives way to the password; with no password there is nothing to show, and
+            // the mask goes (it would be taken for text typed next to it).
+            let password = self.password.read(cx).value();
+            let text = self.uri.read(cx).value().to_string();
+            let mut new = text.clone();
+            if password_range(&text).is_some_and(|range| text[range].contains(MASK_CHAR)) {
+                let shown = (!password.is_empty()).then(|| encode_password(&password));
+                new = set_password_text(&text, shown.as_deref());
+                self.url_has_secret.set(shown.is_some());
+            }
+            // A mask anywhere else (a URL being edited that has no `@` yet) goes too: once the
+            // box shows the password, bullets in it would be taken for characters.
+            if new.contains(URL_PASSWORD_MASK) {
+                new = new.replace(&format!(":{URL_PASSWORD_MASK}"), "").replace(URL_PASSWORD_MASK, "");
+                self.url_has_secret.set(false);
+            }
+            if new != text {
+                replace_input(&self.uri, &new, window, cx);
+            }
+        } else {
+            // What was typed over the open password is read first (its bullets are characters),
+            // then the mask goes back.
+            let _ = self.apply_url_with(false, window, cx);
+        }
+        cx.refresh_windows();
+    }
+
+    /// Reads the URL box into the fields. `Ok(true)`: the fields were filled; `Ok(false)`: a
+    /// cluster URL (`mongodb+srv`, several hosts) the fields cannot show, kept as entered.
+    fn apply_url(&self, window: &mut Window, cx: &mut App) -> Result<bool, String> {
+        self.apply_url_with(!self.url_revealed.get(), window, cx)
+    }
+
+    /// [`Self::apply_url`]; `mask_in_box`: the box showed the mask before this edit, so bullets in
+    /// its password part are the mask. With the password shown a bullet is a character the user
+    /// typed or pasted (the mask never is in a box that shows the password).
+    fn apply_url_with(&self, mask_in_box: bool, window: &mut Window, cx: &mut App) -> Result<bool, String> {
+        let text = self.uri.read(cx).value().to_string();
+        let uri = text.trim();
+        if uri.is_empty() {
+            // The URL was emptied: what it said about a password goes with it.
+            self.use_uri.set(false);
+            if self.url_has_secret.replace(false) {
+                replace_input(&self.password, "", window, cx);
+            }
+            return Err(t!("connection_form.invalid_uri").into_owned());
+        }
+        let mut kind = self.kind.get();
+        let mut parsed = parse_url(kind, uri);
+        if parsed.is_err() {
+            // A URL of another database type than the selected one switches the type.
+            let other = kind_named_by(uri).filter(|other| *other != kind && self.is_available(*other));
+            if let Some((other, found)) = other.and_then(|other| Some((other, parse_url(other, uri).ok()?))) {
+                self.switch_kind(other, window, cx);
+                (kind, parsed) = (other, Ok(found));
+            }
+        }
+        let mut parsed = parsed?;
+        let url_password = match &parsed {
+            Some(form) => form.password.clone(),
+            None => ConnectionFormState { kind, uri: uri.to_owned(), ..Default::default() }
+                .userinfo_password()
+                .unwrap_or_default(),
+        };
+        let had_password = self.url_has_secret.replace(!url_password.is_empty());
+        // The Password field is the truth. A password part with bullets in it is the mask (open
+        // or not: the eye may have been opened over one): what was typed around or inside it is
+        // put into the password where it was typed, the bullets themselves are never part of
+        // it. A URL without a password clears the field only when the URL had one; anything
+        // else is a password typed in the URL and replaces it.
+        // The mask exactly is the mask, shown password or not (nobody types it by hand).
+        let has_bullets = password_range(&text).is_some_and(|range| {
+            let part = &text[range];
+            part == URL_PASSWORD_MASK || (mask_in_box && part.contains(MASK_CHAR))
+        });
+        let password = if url_password.is_empty() {
+            had_password.then(String::new)
+        } else if has_bullets {
+            let current = self.password.read(cx).value();
+            let merged = merge_into_masked_password(&url_password, &current);
+            (merged != current.as_ref()).then_some(merged)
+        } else {
+            Some(url_password)
+        };
+        // What the box showed only as the automatic default for a remote host (a new connection)
+        // is not a choice of the user's: it stays "Default" in the fields.
+        // Only when the address the URL names would get that default anyway: a mode typed for a
+        // host that gets none is the user's, and stays.
+        let default_shown = self.url_default_tls.get();
+        let mut default_kept = false;
+        if let Some(form) = parsed.as_mut().filter(|_| default_shown) {
+            let mut as_default = ConnectionFormState {
+                tls_secure_default: self.tls_secure_default,
+                ssh: Some(crate::ssh_tunnel::SshSettings { enabled: self.ssh.enabled.get(), ..Default::default() }),
+                use_uri: false,
+                ..form.clone()
+            };
+            let automatic = TlsSettings { mode: TlsMode::Require, ..TlsSettings::default() };
+            if matches!(TlsFamily::of(kind), Some(TlsFamily::Postgres | TlsFamily::MySql)) && form.tls == automatic {
+                as_default.tls.mode = TlsMode::Default;
+                if as_default.tls_default_applied() {
+                    form.tls.mode = TlsMode::Default;
+                    default_kept = true;
+                }
+            }
+            if kind == ConnectionKind::Clickhouse && form.secure && !self.secure.get() {
+                as_default.secure = false;
+                if as_default.tls_default_applied() {
+                    form.secure = false;
+                    default_kept = true;
+                }
+            }
+        }
+        self.url_default_tls.set(default_kept);
+        let filled = parsed.is_some();
+        match parsed {
+            Some(form) => {
+                replace_input(&self.host, &form.host, window, cx);
+                replace_input(&self.port, &form.port, window, cx);
+                replace_input(&self.username, &form.username, window, cx);
+                replace_input(&self.database, &form.database, window, cx);
+                replace_input(&self.auth_database, &form.auth_database, window, cx);
+                replace_input(&self.uri_options, &form.uri_options, window, cx);
+                replace_input(&self.connect_timeout, &form.connect_timeout, window, cx);
+                replace_input(&self.ca_cert, &form.ca_cert, window, cx);
+                self.secure.set(form.secure);
+                self.read_only.set(form.read_only);
+                self.tls.fill(&form.tls, window, cx);
+                replace_input(&self.file_path, &form.file_path, window, cx);
+                self.use_uri.set(false);
+            }
+            None => self.use_uri.set(true),
+        }
+        if let Some(password) = password {
+            replace_input(&self.password, &password, window, cx);
+        }
+        // The box says the password the way it is shown: the mask (or the password, with the eye
+        // open) where the user typed one, nothing for an empty field.
+        let password = self.password.read(cx).value();
+        if has_bullets || (self.url_has_secret.get() && !self.url_revealed.get()) {
+            self.url_has_secret.set(!password.is_empty());
+            let shown = (!password.is_empty()).then(|| self.shown_password(&password));
+            self.rewrite_url_userinfo(&text, shown.as_deref(), window, cx);
+        }
+        cx.refresh_windows();
+        Ok(filled)
+    }
+
+    /// Sets the password part of `text` (the URL box) to `shown` (`None`: takes it out), keeping the
+    /// caret where it was in the text around it. The one rewrite of a box that has focus.
+    fn rewrite_url_userinfo(&self, text: &str, shown: Option<&str>, window: &mut Window, cx: &mut App) {
+        let Some(range) = password_range(text) else {
+            return;
+        };
+        let (cut, insert) = match shown {
+            Some(shown) => (range.clone(), shown),
+            None => (range.start.saturating_sub(1)..range.end, ""),
+        };
+        if &text[cut.clone()] == insert {
+            return;
+        }
+        let rewritten = format!("{}{insert}{}", &text[..cut.start], &text[cut.end..]);
+        let cursor = self.uri.read(cx).cursor();
+        let cursor = if cursor >= cut.end {
+            cursor - cut.len() + insert.len()
+        } else if cursor > cut.start {
+            cut.start + insert.len()
+        } else {
+            cursor
+        };
+        self.uri.update(cx, |state, cx| {
+            state.set_value(rewritten, window, cx);
+            state.set_selected_range(cursor..cursor, cx);
+        });
+    }
+
+    /// What the fields say is still the address (and type) the connection was saved with.
+    fn same_server(&self, saved: &SavedPassword, cx: &App) -> bool {
+        self.kind.get() == saved.kind
+            && self
+                .current_persisted_uri(cx)
+                .is_some_and(|uri| crate::connections::persisted_uris_match(saved.kind, &saved.uri, &uri))
+    }
+
+    /// The address the fields (or a URL used as entered) would be saved with, no password in it.
+    fn current_persisted_uri(&self, cx: &App) -> Option<String> {
+        let uri = if self.use_uri.get() {
+            crate::connections::normalize_uri_scheme(self.unmasked_uri(cx).trim())
+        } else {
+            ConnectionFormState {
+                kind: self.kind.get(),
+                host: self.host.read(cx).value().to_string(),
+                port: self.port.read(cx).value().to_string(),
+                username: self.username.read(cx).value().to_string(),
+                database: self.database.read(cx).value().to_string(),
+                auth_database: self.auth_database.read(cx).value().to_string(),
+                uri_options: self.uri_options.read(cx).value().to_string(),
+                connect_timeout: self.connect_timeout.read(cx).value().trim().to_string(),
+                ca_cert: self.ca_cert.read(cx).value().to_string(),
+                secure: self.secure.get(),
+                tls: self.tls.read(cx),
+                use_uri: false,
+                ..Default::default()
+            }
+            .fields_uri()?
+        };
+        crate::connections::sanitized_uri(&uri).ok()
+    }
+
+    /// The app is reading the saved password off the UI thread: the field says so until
+    /// `finish_saved_password_load`.
+    pub fn begin_saved_password_load(&self, window: &mut Window, cx: &mut App) {
+        if self.saved_password.is_some() {
+            let text = t!("connection_dialog.loading_the_saved_password").into_owned();
+            self.password.update(cx, |state, cx| state.set_placeholder(text, window, cx));
+        }
+    }
+
+    /// The saved password was read (`Ok(None)`: the store has none). It fills the Password field,
+    /// unless the user typed one meanwhile, and the URL box shows its mask. A failed read leaves
+    /// the field empty (a save then keeps the saved password, as it always did) with a note.
+    pub fn finish_saved_password_load(
+        &self,
+        result: Result<Option<String>, String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(saved) = self.saved_password.as_ref().filter(|saved| !saved.released.get()) else {
+            return;
+        };
+        self.password.update(cx, |state, cx| state.set_placeholder("", window, cx));
+        match result {
+            Ok(Some(password)) if !password.is_empty() => {
+                // What the user typed meanwhile wins.
+                if self.password.read(cx).value().is_empty() {
+                    replace_input(&self.password, &password, window, cx);
+                    // The URL box shows the mask too, a cluster URL as well: the box and the fields
+                    // read the same, so editing either leaves the password where it is.
+                    let text = self.uri.read(cx).value().to_string();
+                    if password_range(&text).is_none() && text.contains("://") {
+                        let shown = insert_password(&text, &self.shown_password(&password));
+                        replace_input(&self.uri, &shown, window, cx);
+                        self.url_has_secret.set(true);
+                    }
+                }
+                *saved.loaded.borrow_mut() = Some(password);
+            }
+            Ok(_) => {}
+            Err(_) => saved.read_failed.set(true),
+        }
+        cx.refresh_windows();
+    }
+
+    /// The dialog is closing: the password it read from the store does not outlive it, and a read
+    /// that is still running finds nothing to fill.
+    pub fn clear_secrets(&self, window: &mut Window, cx: &mut App) {
+        if let Some(saved) = &self.saved_password {
+            saved.released.set(true);
+            saved.loaded.borrow_mut().take();
+        }
+        replace_input(&self.password, "", window, cx);
+        // And the box no longer has one in it, hidden or shown.
+        self.url_revealed.set(false);
+        let text = self.uri.read(cx).value().to_string();
+        let bare = set_password_text(&text, None);
+        self.url_has_secret.set(false);
+        if bare != text {
+            replace_input(&self.uri, &bare, window, cx);
+        }
+    }
+
+    /// A handle that does not keep the dialog's inputs alive (for a handler the dialog itself
+    /// stores: holding the inputs there would make a cycle that outlives the dialog).
+    pub fn downgrade(&self) -> std::rc::Weak<ConnectionDialogInputs> {
+        self._sync_handler.as_ref().map_or_else(std::rc::Weak::new, Rc::downgrade)
+    }
+
+    fn is_available(&self, kind: ConnectionKind) -> bool {
+        connection_picker_catalog::entry_for_kind(kind).is_some_and(|entry| entry.is_available(&self.drivers.borrow()))
+    }
+
+    /// The chosen type changes (a URL of another database was typed).
+    fn switch_kind(&self, kind: ConnectionKind, window: &mut Window, cx: &mut App) {
+        self.kind.set(kind);
+        self.picker_category.set(category_for_kind(kind));
+        self.apply_kind_placeholders(kind, window, cx);
+    }
+
+    /// Reads the URL box into the fields; a cluster URL is an error here (the box is used as
+    /// entered, see `use_uri`).
+    #[cfg(test)]
+    pub fn apply_uri_to_fields(&self, window: &mut Window, cx: &mut App) -> Result<(), String> {
+        match self.apply_url(window, cx)? {
+            true => Ok(()),
+            false => Err(t!("connection_dialog.cluster_url_keep_url_mode").into_owned()),
+        }
     }
 
     #[cfg(test)]
@@ -1681,6 +2174,182 @@ impl ConnectionDialogInputs {
     }
 }
 
+/// Runs `work` on the dialog after the current event, with the window of the dialog.
+fn defer_sync(
+    handle: gpui::AnyWindowHandle,
+    handler: &std::rc::Weak<ConnectionDialogInputs>,
+    cx: &mut App,
+    work: fn(&ConnectionDialogInputs, &mut Window, &mut App),
+) {
+    let Some(handler) = handler.upgrade() else {
+        return;
+    };
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, cx| work(&handler, window, cx));
+    });
+}
+
+/// The password saved for a connection, read the way "copy URL with password" reads it (the
+/// record's id in capitals, else in lowercase). An error is a store that could not be read.
+pub fn read_saved_password(
+    store: &(dyn crate::credentials::CredentialStore + Send + Sync),
+    id: &str,
+) -> Result<Option<String>, String> {
+    let load = |account: &str| store.load(crate::credentials::SecretKind::Database, account);
+    match load(&id.to_uppercase()).map_err(|error| error.to_string())? {
+        Some(password) => Ok(Some(password)),
+        None => load(&id.to_lowercase()).map_err(|error| error.to_string()),
+    }
+}
+
+/// The saved password of the connection being edited: what it was saved for and, once read, what it was.
+struct SavedPassword {
+    kind: ConnectionKind,
+    uri: String,
+    /// The password the store held when the dialog opened (`None` until read, or when it has none).
+    loaded: RefCell<Option<String>>,
+    /// The store could not be read.
+    read_failed: Cell<bool>,
+    /// The dialog closed: nothing is read into it any more.
+    released: Cell<bool>,
+}
+
+impl SavedPassword {
+    fn new(kind: ConnectionKind, uri: &str) -> Self {
+        Self { kind, uri: uri.to_owned(), loaded: RefCell::new(None), read_failed: Cell::new(false), released: Cell::new(false) }
+    }
+}
+
+/// The character of the mask.
+const MASK_CHAR: char = '\u{2022}';
+
+/// What the URL box shows in place of a password. Fixed, so it tells nothing of the password.
+const URL_PASSWORD_MASK: &str = "••••••";
+
+/// The password after the user typed in the URL box next to (or inside) the mask: `typed` is the
+/// password segment as the box now has it (the bullets of the mask, and what was typed among
+/// them), `current` the password the mask stands for. Every typed character goes into `current`
+/// at the place the caret was, taking the mask for as wide as the password.
+fn merge_into_masked_password(typed: &str, current: &str) -> String {
+    let mask_width = URL_PASSWORD_MASK.chars().count();
+    let mut password: Vec<char> = current.chars().collect();
+    let base = password.len();
+    let (mut bullets, mut added) = (0, 0);
+    for character in typed.chars() {
+        if character == MASK_CHAR {
+            bullets += 1;
+        } else {
+            let at = (base * bullets.min(mask_width) + mask_width / 2) / mask_width + added;
+            password.insert(at, character);
+            added += 1;
+        }
+    }
+    password.into_iter().collect()
+}
+
+/// Where the password of the URL `uri` is in its text (after the first `:` of the user info).
+fn password_range(uri: &str) -> Option<std::ops::Range<usize>> {
+    let start = uri.find("://")? + 3;
+    let end = uri[start..].find(['/', '?', '#']).map_or(uri.len(), |at| start + at);
+    let at = start + uri[start..end].rfind('@')?;
+    let colon = start + uri[start..at].find(':')?;
+    Some(colon + 1..at)
+}
+
+/// `text` (a URL) with the part after the first `:` of its user info set to `shown` (as it is
+/// written); `None` takes the password out, `:` and all. Text with no password part gets one.
+fn set_password_text(text: &str, shown: Option<&str>) -> String {
+    match (password_range(text), shown) {
+        (Some(range), Some(shown)) => format!("{}{shown}{}", &text[..range.start], &text[range.end..]),
+        (Some(range), None) => format!("{}{}", &text[..range.start.saturating_sub(1)], &text[range.end..]),
+        (None, Some(shown)) => insert_password(text, shown),
+        (None, None) => text.to_owned(),
+    }
+}
+
+/// `uri` (a URL without a password) with `password` (as it is written) after its user.
+fn insert_password(uri: &str, password: &str) -> String {
+    let Some(start) = uri.find("://").map(|at| at + 3) else {
+        return uri.to_owned();
+    };
+    let end = uri[start..].find(['/', '?', '#']).map_or(uri.len(), |at| start + at);
+    match uri[start..end].rfind('@') {
+        Some(at) => format!("{}:{password}{}", &uri[..start + at], &uri[start + at..]),
+        None => format!("{}:{password}@{}", &uri[..start], &uri[start..]),
+    }
+}
+
+/// `password` as a URL writes it (percent-encoded where the user info needs it).
+fn encode_password(password: &str) -> String {
+    let mut url = url::Url::parse("a://h").expect("a constant URL");
+    let _ = url.set_password(Some(&crate::connections::url_userinfo(password)));
+    url.password().unwrap_or_default().to_owned()
+}
+
+/// A text copied out of the URL box without the mask: the `:` and the mask go, so what is left
+/// is the URL without a password (a half-selected mask goes bullet by bullet).
+fn without_mask(text: &str) -> String {
+    text.replace(&format!(":{URL_PASSWORD_MASK}"), "").replace('•', "")
+}
+
+/// Copy / Cut in the URL box while the password is hidden: the clipboard gets the selection
+/// without the mask. A selection without it is left to the box.
+fn copy_url_selection(
+    uri: &Entity<InputState>,
+    revealed: &Cell<bool>,
+    cut: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if revealed.get() || !uri.read(cx).focus_handle(cx).is_focused(window) {
+        return;
+    }
+    let selected = uri.read(cx).selected_text().to_string();
+    if !selected.contains('•') {
+        return;
+    }
+    cx.stop_propagation();
+    let text = without_mask(&selected);
+    if !text.is_empty() {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    }
+    if cut {
+        window.dispatch_action(Box::new(gpui_component::input::Backspace), cx);
+    }
+}
+
+/// What a URL says: `Ok(Some(form))` the fields of a URL for `kind`, `Ok(None)` a cluster URL
+/// (`mongodb+srv`, several hosts) that has no fields, `Err` what is wrong with it.
+fn parse_url(kind: ConnectionKind, uri: &str) -> Result<Option<ConnectionFormState>, String> {
+    crate::connections::validate_uri(kind, uri)?;
+    if kind == ConnectionKind::Mongodb && is_mongodb_cluster_uri(uri) {
+        return Ok(None);
+    }
+    let mut form = ConnectionFormState { kind, uri: uri.to_owned(), use_uri: true, ..Default::default() };
+    form.parse_uri_fields();
+    if form.use_uri {
+        return Err(t!("connection_form.invalid_uri").into_owned());
+    }
+    Ok(Some(form))
+}
+
+/// The database type a URL's scheme names (`http(s)` is ClickHouse's too, but names no database).
+fn kind_named_by(uri: &str) -> Option<ConnectionKind> {
+    let (scheme, rest) = uri.split_once("://")?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some(match scheme.to_ascii_lowercase().as_str() {
+        "postgres" | "postgresql" => ConnectionKind::Postgres,
+        "mysql" => ConnectionKind::Mysql,
+        "mariadb" => ConnectionKind::Mariadb,
+        "mongodb" | "mongodb+srv" => ConnectionKind::Mongodb,
+        "redis" | "rediss" => ConnectionKind::Redis,
+        "clickhouse" => ConnectionKind::Clickhouse,
+        "sqlserver" | "mssql" => ConnectionKind::Mssql,
+        _ => return None,
+    })
+}
 
 /// One overridable setting on the Overrides tab.
 #[derive(Clone)]
@@ -2321,7 +2990,6 @@ fn uri_for_url_mode(form: &ConnectionFormState) -> Result<String, String> {
     form.generated_uri()
 }
 
-#[cfg(test)]
 fn is_mongodb_cluster_uri(uri: &str) -> bool {
     let uri = uri.trim();
     if uri
@@ -3103,6 +3771,16 @@ mod tests {
         cx: &mut TestAppContext,
         kind: ConnectionKind,
     ) -> (&mut gpui::VisualTestContext, ConnectionDialogInputs) {
+        let mut form = ConnectionFormState::new(kind);
+        form.id = Some(uuid::Uuid::nil());
+        open_form(cx, form)
+    }
+
+    /// Opens the config step of a dialog made from `form`.
+    fn open_form(
+        cx: &mut TestAppContext,
+        form: ConnectionFormState,
+    ) -> (&mut gpui::VisualTestContext, ConnectionDialogInputs) {
         cx.update(|app| {
             gpui_component::init(app);
             crate::theme::init(app);
@@ -3115,14 +3793,15 @@ mod tests {
         let holder = Rc::new(RefCell::new(None));
         let holder_for_test = holder.clone();
         cx.update(|window, app| {
-            let mut form = ConnectionFormState::new(kind);
-            form.id = Some(uuid::Uuid::nil());
             let inputs = ConnectionDialogInputs::new(window, app, &form, &Arc::new(Settings::default()));
+            inputs.step.set(ConnectionDialogStep::Config);
             holder_for_test.borrow_mut().replace(inputs.clone());
             window.open_dialog(app, move |dialog, _, _| {
                 dialog.w(px(560.0)).title("Edit Connection").child(inputs.render())
             });
         });
+        // A window that is not the active one never reports a box losing focus.
+        cx.update(|window, _| window.activate_window());
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         let inputs = holder.borrow().clone().expect("inputs");
@@ -3626,4 +4305,960 @@ mod tests {
         assert!(cx.debug_bounds("connection-picker-selected").is_some());
         assert!(cx.debug_bounds("connection-picker-hint").is_none());
     }
+
+    // ---- the URL box and the fields stay in step ----
+
+    const MASK: &str = URL_PASSWORD_MASK;
+
+    /// A new connection whose TLS "Default" stays as it is (the URL box shows only what is typed).
+    fn plain_form(kind: ConnectionKind) -> ConnectionFormState {
+        ConnectionFormState { tls_secure_default: false, ..ConnectionFormState::new(kind) }
+    }
+
+    /// The form of a saved connection (a first save of `first`, read back), and its record.
+    fn saved_form(first: ConnectionFormState) -> (ConnectionFormState, engine_storage::connection::SavedConnectionRecord) {
+        let mut first = first;
+        first.id = Some(uuid::Uuid::new_v4());
+        first.name = "Saved".into();
+        let record = first.to_record_saving(1.0, None, true).unwrap();
+        (ConnectionFormState::from_saved(&crate::connections::SavedConnection::from_record(&record)), record)
+    }
+
+    fn put_caret(cx: &mut gpui::VisualTestContext, input: &Entity<InputState>, at: usize) {
+        cx.update(|window, app| {
+            input.update(app, |state, cx| {
+                state.focus(window, cx);
+                state.set_selected_range(at..at, cx);
+            })
+        });
+    }
+
+    fn text_of(cx: &mut gpui::VisualTestContext, input: &Entity<InputState>) -> String {
+        cx.read(|app| input.read(app).value().to_string())
+    }
+
+    fn settle_dialog(cx: &mut gpui::VisualTestContext) {
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+    }
+
+    /// Focuses the input, selects what it holds and types `text` with the keyboard (an empty
+    /// `text` deletes the selection).
+    fn type_in(cx: &mut gpui::VisualTestContext, input: &Entity<InputState>, text: &str) {
+        settle_dialog(cx);
+        cx.update(|window, app| input.update(app, |state, cx| state.focus(window, cx)));
+        cx.simulate_keystrokes("secondary-a");
+        if text.is_empty() {
+            cx.simulate_keystrokes("backspace");
+        } else {
+            cx.simulate_input(text);
+        }
+        settle_dialog(cx);
+    }
+
+    /// The same with one paste: the box changes once, to the whole text.
+    fn paste_in(cx: &mut gpui::VisualTestContext, input: &Entity<InputState>, text: &str) {
+        settle_dialog(cx);
+        cx.update(|window, app| {
+            app.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+            input.update(app, |state, cx| state.focus(window, cx))
+        });
+        cx.simulate_keystrokes("secondary-a secondary-v");
+        settle_dialog(cx);
+    }
+
+    fn clipboard_text(cx: &mut gpui::VisualTestContext) -> Option<String> {
+        cx.update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
+    }
+
+    fn masked(url: &str) -> String {
+        url.replace("@@", &format!(":{MASK}@"))
+    }
+
+    #[gpui::test]
+    fn typing_a_url_fills_the_fields_of_each_database(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        let value = |cx: &mut gpui::VisualTestContext, input: &Entity<InputState>| text_of(cx, input);
+
+        paste_in(cx, &inputs.uri, "postgresql://alice:p%40ss@db.example.com:6543/shop?application_name=x");
+        assert_eq!(value(cx, &inputs.host), "db.example.com");
+        assert_eq!(value(cx, &inputs.port), "6543");
+        assert_eq!(value(cx, &inputs.username), "alice");
+        assert_eq!(value(cx, &inputs.password), "p@ss");
+        assert_eq!(value(cx, &inputs.database), "shop");
+        assert_eq!(value(cx, &inputs.uri_options), "application_name=x");
+        assert!(!inputs.use_uri.get());
+        // The URL box shows the mask at once, never the password.
+        assert_eq!(
+            value(cx, &inputs.uri),
+            masked("postgresql://alice@@db.example.com:6543/shop?application_name=x")
+        );
+        assert_eq!(cx.read(|app| inputs.uri.read(app).cursor()), value(cx, &inputs.uri).len(), "the caret stays at the end");
+
+        // Another database type than the selected one: the type follows the URL.
+        paste_in(cx, &inputs.uri, "mongodb://root:pw@mongo.example.com:27018/app?authSource=admin&retryWrites=true&connectTimeoutMS=5000");
+        assert_eq!(inputs.selected_kind(), ConnectionKind::Mongodb);
+        assert_eq!(value(cx, &inputs.host), "mongo.example.com");
+        assert_eq!(value(cx, &inputs.port), "27018");
+        assert_eq!(value(cx, &inputs.username), "root");
+        assert_eq!(value(cx, &inputs.password), "pw");
+        assert_eq!(value(cx, &inputs.database), "app");
+        assert_eq!(value(cx, &inputs.auth_database), "admin");
+        assert_eq!(value(cx, &inputs.uri_options), "retryWrites=true");
+        assert_eq!(value(cx, &inputs.connect_timeout), "5");
+
+        paste_in(cx, &inputs.uri, "mysql://u:pw@my.example.com:3307/db?charset=utf8");
+        assert_eq!(inputs.selected_kind(), ConnectionKind::Mysql);
+        assert_eq!(value(cx, &inputs.host), "my.example.com");
+        assert_eq!(value(cx, &inputs.port), "3307");
+        assert_eq!(value(cx, &inputs.database), "db");
+        assert_eq!(value(cx, &inputs.uri_options), "charset=utf8");
+
+        paste_in(cx, &inputs.uri, "rediss://:secret@cache.example.com:6380/4");
+        assert_eq!(inputs.selected_kind(), ConnectionKind::Redis);
+        assert_eq!(value(cx, &inputs.host), "cache.example.com");
+        assert_eq!(value(cx, &inputs.port), "6380");
+        assert_eq!(value(cx, &inputs.username), "");
+        assert_eq!(value(cx, &inputs.password), "secret");
+        assert_eq!(value(cx, &inputs.database), "4");
+        assert!(inputs.secure.get());
+    }
+
+    #[gpui::test]
+    fn typing_an_https_url_fills_the_clickhouse_fields(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_config(cx, ConnectionKind::Clickhouse);
+        type_in(cx, &inputs.uri, "https://ana:pw@ch.example.com:8443/logs?async_insert=1&ca_cert=%2Fetc%2Fca.pem");
+        assert_eq!(inputs.selected_kind(), ConnectionKind::Clickhouse);
+        assert_eq!(text_of(cx, &inputs.host), "ch.example.com");
+        assert_eq!(text_of(cx, &inputs.port), "8443");
+        assert_eq!(text_of(cx, &inputs.username), "ana");
+        assert_eq!(text_of(cx, &inputs.database), "logs");
+        assert_eq!(text_of(cx, &inputs.uri_options), "async_insert=1");
+        assert_eq!(text_of(cx, &inputs.ca_cert), "/etc/ca.pem");
+        assert!(inputs.secure.get());
+    }
+
+    #[gpui::test]
+    fn an_unfinished_url_changes_nothing_and_says_nothing(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        paste_in(cx, &inputs.uri, "postgresql://alice@db.example.com/shop");
+        let before: Vec<String> = [&inputs.host, &inputs.username, &inputs.database]
+            .iter()
+            .map(|input| text_of(cx, input))
+            .collect();
+        for unfinished in ["post", "postgresql:/", "postgresql://", "postgresql://alice:pw@", "postgresql://al ice"] {
+            paste_in(cx, &inputs.uri, unfinished);
+            let after: Vec<String> = [&inputs.host, &inputs.username, &inputs.database]
+                .iter()
+                .map(|input| text_of(cx, input))
+                .collect();
+            assert_eq!(after, before, "{unfinished:?} left the fields alone");
+            assert!(cx.debug_bounds("connection-config-url-error").is_none(), "no error while typing {unfinished:?}");
+        }
+        // The error waits for the box to lose focus.
+        type_in(cx, &inputs.name, "x");
+        assert!(cx.debug_bounds("connection-config-url-error").is_some());
+        // And goes when the URL is right again.
+        paste_in(cx, &inputs.uri, "postgresql://alice@db.example.com/shop");
+        assert!(cx.debug_bounds("connection-config-url-error").is_none());
+        type_in(cx, &inputs.name, "x");
+        assert!(cx.debug_bounds("connection-config-url-error").is_none());
+    }
+
+    #[gpui::test]
+    fn a_cluster_url_is_kept_as_entered_with_a_hint_and_no_error(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Mongodb));
+        paste_in(cx, &inputs.uri, "mongodb://root:pw@mongo.example.com:27018/app");
+        assert_eq!(text_of(cx, &inputs.host), "mongo.example.com");
+        for cluster in ["mongodb+srv://u:pw@cluster0.example.com/app", "mongodb://a.example.com:27017,b.example.com:27017/app"] {
+            paste_in(cx, &inputs.uri, cluster);
+            assert!(inputs.use_uri.get(), "{cluster}");
+            assert!(cx.debug_bounds("connection-config-cluster-url").is_some(), "the hint shows");
+            assert!(cx.debug_bounds("connection-config-host").is_none(), "the fields are not shown");
+            assert!(cx.debug_bounds("connection-config-url-error").is_none());
+            assert_eq!(text_of(cx, &inputs.host), "mongo.example.com", "the fields are untouched");
+            type_in(cx, &inputs.name, "x");
+            assert!(cx.debug_bounds("connection-config-url-error").is_none(), "no error on blur either");
+        }
+        // The password of a cluster URL goes to the Password field too; saving reads it back.
+        paste_in(cx, &inputs.uri, "mongodb+srv://u:pw%2Fx@cluster0.example.com/app");
+        assert_eq!(text_of(cx, &inputs.password), "pw/x");
+        assert_eq!(text_of(cx, &inputs.uri), masked("mongodb+srv://u@@cluster0.example.com/app"));
+        let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Mongodb)));
+        assert_eq!(form.uri, "mongodb+srv://u:pw%2Fx@cluster0.example.com/app");
+        assert_eq!(form.persisted_uri().unwrap(), "mongodb+srv://u@cluster0.example.com/app");
+        // A URL the fields can show brings them back.
+        paste_in(cx, &inputs.uri, "mongodb://root:pw@other.example.com/app");
+        assert!(!inputs.use_uri.get());
+        assert_eq!(text_of(cx, &inputs.host), "other.example.com");
+        assert!(cx.debug_bounds("connection-config-host").is_some());
+    }
+
+    #[gpui::test]
+    fn editing_a_field_rewrites_the_url_and_keeps_the_options_it_cannot_show(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        // A URL typed by hand is not rewritten (no loop: the fields it fills do not wake it).
+        let typed = "postgresql://alice@db.example.com:5432/shop?zeta=1&alpha=2";
+        type_in(cx, &inputs.uri, typed);
+        assert_eq!(text_of(cx, &inputs.uri), typed);
+        assert_eq!(text_of(cx, &inputs.uri_options), "zeta=1&alpha=2");
+        // A field edit rewrites it, the options in their order.
+        type_in(cx, &inputs.host, "db2.example.com");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db2.example.com:5432/shop?zeta=1&alpha=2");
+        type_in(cx, &inputs.username, "bob");
+        type_in(cx, &inputs.database, "orders");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://bob@db2.example.com:5432/orders?zeta=1&alpha=2");
+        // The timeout and the TLS mode are fields too.
+        cx.update(|window, app| inputs.tls.fill(&crate::connection_tls::TlsSettings { mode: crate::connection_tls::TlsMode::Require, ..Default::default() }, window, app));
+        type_in(cx, &inputs.uri_options, "zeta=1");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://bob@db2.example.com:5432/orders?zeta=1&sslmode=require");
+        // The password is a field that shows as the mask.
+        type_in(cx, &inputs.password, "s3cret");
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://bob@@db2.example.com:5432/orders?zeta=1&sslmode=require"));
+        type_in(cx, &inputs.password, "");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://bob@db2.example.com:5432/orders?zeta=1&sslmode=require");
+        // An unfinished host or a bad port leaves the URL as it was.
+        type_in(cx, &inputs.host, "");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://bob@db2.example.com:5432/orders?zeta=1&sslmode=require");
+    }
+
+    #[gpui::test]
+    fn the_password_in_the_url_is_the_password_field_and_the_mask_stands_for_it(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        type_in(cx, &inputs.uri, "postgresql://alice:s3cret@db.example.com/shop");
+        assert_eq!(text_of(cx, &inputs.password), "s3cret");
+        // Typing on in the URL with the mask intact keeps the password.
+        cx.simulate_input("2");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop2"));
+        assert_eq!(text_of(cx, &inputs.database), "shop2");
+        assert_eq!(text_of(cx, &inputs.password), "s3cret");
+        // A bullet taken out of the mask is put back and the password stays.
+        let url = text_of(cx, &inputs.uri);
+        let start = url.find('•').unwrap();
+        cx.update(|_, app| inputs.uri.update(app, |state, cx| state.set_selected_range(start + 3..start + 6, cx)));
+        cx.simulate_keystrokes("backspace");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.uri), url);
+        assert_eq!(text_of(cx, &inputs.password), "s3cret");
+        // Taking the mask out of the URL clears the password.
+        cx.update(|_, app| inputs.uri.update(app, |state, cx| state.set_selected_range(start - 1..start + 18, cx)));
+        cx.simulate_keystrokes("backspace");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com/shop2");
+        assert_eq!(text_of(cx, &inputs.password), "");
+        // A URL without a password does not clear one typed before it.
+        type_in(cx, &inputs.password, "typed");
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop2"));
+        type_in(cx, &inputs.uri, "postgresql://carol@other.example.com/db");
+        assert_eq!(text_of(cx, &inputs.password), ""); // the URL had the mask: replacing it took it out
+        type_in(cx, &inputs.password, "typed");
+        cx.update(|_, _| inputs.url_has_secret.set(false));
+        type_in(cx, &inputs.uri, "postgresql://carol@other.example.com/db");
+        assert_eq!(text_of(cx, &inputs.password), "typed");
+    }
+
+    #[gpui::test]
+    fn the_eye_of_the_url_shows_and_hides_the_password_and_edits_reach_the_field(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        type_in(cx, &inputs.uri, "postgresql://alice:p%40ss@db.example.com/shop");
+        let hidden = masked("postgresql://alice@@db.example.com/shop");
+        assert_eq!(text_of(cx, &inputs.uri), hidden);
+        let eye = |cx: &mut gpui::VisualTestContext| {
+            settle_dialog(cx);
+            let bounds = cx.debug_bounds("connection-config-url-reveal").expect("the eye is shown");
+            cx.simulate_click(bounds.center(), Default::default());
+            settle_dialog(cx);
+        };
+        eye(cx);
+        assert!(inputs.url_revealed.get());
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice:p%40ss@db.example.com/shop");
+        // Editing the shown password edits the Password field; the URL stays as typed.
+        let url = text_of(cx, &inputs.uri);
+        let start = url.find("p%40ss").unwrap();
+        cx.update(|_, app| inputs.uri.update(app, |state, cx| state.set_selected_range(start..start + 6, cx)));
+        cx.simulate_input("n%2Fw");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "n/w");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice:n%2Fw@db.example.com/shop");
+        // A field edit keeps what is shown, in the URL way.
+        type_in(cx, &inputs.database, "orders");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice:n%2Fw@db.example.com/orders");
+        eye(cx);
+        assert!(!inputs.url_revealed.get());
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/orders"));
+        assert_eq!(text_of(cx, &inputs.password), "n/w");
+    }
+
+    #[gpui::test]
+    fn copying_the_url_never_carries_the_mask_out(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        type_in(cx, &inputs.uri, "postgresql://alice:s3cret@db.example.com/shop");
+        cx.update(|_, app| app.write_to_clipboard(gpui::ClipboardItem::new_string("before".into())));
+        cx.simulate_keystrokes("secondary-a secondary-c");
+        let copied = clipboard_text(cx).expect("something was copied");
+        assert_eq!(copied, "postgresql://alice@db.example.com/shop");
+        // Cut takes the selection out of the box and gives the clipboard the same text.
+        cx.simulate_keystrokes("secondary-a secondary-x");
+        settle_dialog(cx);
+        assert_eq!(clipboard_text(cx).unwrap(), "postgresql://alice@db.example.com/shop");
+        // A selection without the mask copies as it is.
+        type_in(cx, &inputs.uri, "postgresql://alice:s3cret@db.example.com/shop");
+        cx.update(|_, app| inputs.uri.update(app, |state, cx| state.set_selected_range(0..10, cx)));
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(clipboard_text(cx).unwrap(), "postgresql");
+        // With the eye open the box copies what it shows.
+        cx.update(|_, _| inputs.url_revealed.set(true));
+        cx.update(|window, app| {
+            replace_input(&inputs.uri, "postgresql://alice:s3cret@db.example.com/shop", window, app)
+        });
+        cx.simulate_keystrokes("secondary-a secondary-c");
+        assert_eq!(clipboard_text(cx).unwrap(), "postgresql://alice:s3cret@db.example.com/shop");
+    }
+
+    #[gpui::test]
+    fn saving_keeps_the_password_out_of_the_url_and_the_mask_out_of_everything(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        type_in(cx, &inputs.uri, "postgresql://alice:p%40ss@db.example.com:6543/shop");
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Postgres)));
+        form.name = "Shop".into();
+        assert!(!form.uri.contains('•'), "the form never holds the mask: {}", form.uri);
+        assert_eq!(form.password, "p@ss");
+        let runtime = form.runtime_uri().unwrap();
+        assert!(runtime.contains("alice:p%40ss@db.example.com:6543"), "{runtime}");
+        let record = form.to_record_saving(0.0, None, true).unwrap();
+        assert!(!record.uri.contains("p%40ss") && !record.uri.contains("p@ss") && !record.uri.contains('•'), "{}", record.uri);
+        assert!(record.uri.starts_with("postgresql://alice@db.example.com:6543/shop"), "{}", record.uri);
+        assert!(record.save_password, "the password is saved");
+        assert_eq!(form.password, "p@ss");
+        // With "Save password" off the record keeps no password, the URL is the same.
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Postgres)));
+        form.name = "Shop".into();
+        form.save_password = false;
+        let record = form.to_record_saving(0.0, None, true).unwrap();
+        assert!(!record.save_password);
+        assert!(!record.uri.contains('•') && !record.uri.contains("p%40ss"));
+    }
+
+
+    #[gpui::test]
+    fn the_port_stepper_steps_within_the_valid_ports_and_rewrites_the_url(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        paste_in(cx, &inputs.uri, "postgresql://alice@db.example.com:5432/shop");
+        let click = |cx: &mut gpui::VisualTestContext, plus: bool| {
+            settle_dialog(cx);
+            let bounds = cx.debug_bounds("connection-config-port").expect("the port control is shown");
+            let x = if plus { bounds.right() - px(16.0) } else { bounds.left() + px(16.0) };
+            cx.simulate_click(gpui::point(x, bounds.center().y), Default::default());
+            settle_dialog(cx);
+        };
+        click(cx, true);
+        assert_eq!(text_of(cx, &inputs.port), "5433");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com:5433/shop", "the URL follows the step");
+        click(cx, false);
+        click(cx, false);
+        assert_eq!(text_of(cx, &inputs.port), "5431");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com:5431/shop");
+        // The ends of the range hold.
+        type_in(cx, &inputs.port, "65535");
+        click(cx, true);
+        assert_eq!(text_of(cx, &inputs.port), "65535");
+        type_in(cx, &inputs.port, "1");
+        click(cx, false);
+        assert_eq!(text_of(cx, &inputs.port), "1");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com:1/shop");
+    }
+
+
+    #[gpui::test]
+    fn typing_a_password_key_by_key_into_the_url_keeps_it_and_never_saves_bullets(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        paste_in(cx, &inputs.uri, "postgresql://alice@db.example.com/shop");
+        put_caret(cx, &inputs.uri, "postgresql://alice".len());
+        for key in [":", "p", "w"] {
+            cx.simulate_input(key);
+            settle_dialog(cx);
+        }
+        assert_eq!(text_of(cx, &inputs.password), "pw", "the keys, not the mask");
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop"));
+        // Typing inside the mask, before it and after it puts the keys in the password there.
+        let url = text_of(cx, &inputs.uri);
+        let start = url.find('•').unwrap();
+        put_caret(cx, &inputs.uri, start + 2 * '•'.len_utf8());
+        cx.simulate_input("X");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "pXw");
+        put_caret(cx, &inputs.uri, start);
+        cx.simulate_input("Q");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "QpXw");
+        let url = text_of(cx, &inputs.uri);
+        let end = url.find('@').unwrap();
+        put_caret(cx, &inputs.uri, end);
+        cx.simulate_input("Z");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "QpXwZ");
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop"));
+        // What a save sees.
+        let mut form = cx.read(|app| inputs.read_form(app, plain_form(ConnectionKind::Postgres)));
+        form.name = "n".into();
+        assert_eq!(form.password, "QpXwZ");
+        assert!(!form.uri.contains('•'));
+        let record = form.to_record_saving(0.0, None, true).unwrap();
+        assert!(!record.uri.contains('•') && !record.uri.contains("QpXwZ"), "{}", record.uri);
+        assert!(!form.runtime_uri().unwrap().contains('•'));
+        // A bullet text that is not the mask never replaces the password.
+        paste_in(cx, &inputs.uri, "postgresql://alice:••••@db.example.com/shop");
+        assert_eq!(text_of(cx, &inputs.password), "QpXwZ");
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop"));
+    }
+
+    #[gpui::test]
+    fn a_password_with_percent_signs_at_and_colon_survives_the_mask_the_eye_and_a_save(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        let eye = |cx: &mut gpui::VisualTestContext| {
+            settle_dialog(cx);
+            let bounds = cx.debug_bounds("connection-config-url-reveal").expect("the eye is shown");
+            cx.simulate_click(bounds.center(), Default::default());
+            settle_dialog(cx);
+        };
+        for (password, written) in [("a%41b", "a%2541b"), ("p@ss:w", "p%40ss%3Aw"), ("100%", "100%25")] {
+            paste_in(cx, &inputs.uri, &format!("postgresql://alice:{written}@db.example.com/shop"));
+            assert_eq!(text_of(cx, &inputs.password), password, "{written}");
+            assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop"));
+            // Eye open, eye closed: the password is what it was.
+            eye(cx);
+            assert_eq!(text_of(cx, &inputs.uri), format!("postgresql://alice:{written}@db.example.com/shop"));
+            eye(cx);
+            assert_eq!(text_of(cx, &inputs.password), password, "after the eye");
+            assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop"));
+            // A field edit with the eye open writes it the same way.
+            eye(cx);
+            type_in(cx, &inputs.database, "orders");
+            assert_eq!(text_of(cx, &inputs.uri), format!("postgresql://alice:{written}@db.example.com/orders"));
+            type_in(cx, &inputs.database, "shop");
+            // Pasting it with the eye open reads it back.
+            paste_in(cx, &inputs.uri, &format!("postgresql://alice:{written}@db.example.com/shop"));
+            assert_eq!(text_of(cx, &inputs.password), password, "pasted with the eye open");
+            eye(cx);
+            // Saved and connected with: the password itself, nowhere in the record.
+            let mut form = cx.read(|app| inputs.read_form(app, plain_form(ConnectionKind::Postgres)));
+            form.name = "n".into();
+            assert_eq!(form.password, password);
+            let runtime = form.runtime_uri().unwrap();
+            assert!(runtime.contains(&format!("alice:{written}@db.example.com")), "{runtime}");
+            let record = form.to_record_saving(0.0, None, true).unwrap();
+            assert!(!record.uri.contains(written) && !record.uri.contains('•'), "{}", record.uri);
+        }
+    }
+
+    #[gpui::test]
+    fn the_url_box_shows_what_a_save_writes_for_a_new_remote_server(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Postgres));
+        paste_in(cx, &inputs.uri, "postgresql://alice@db.example.com/shop");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com/shop", "what was typed stays");
+        type_in(cx, &inputs.database, "orders");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com/orders?sslmode=require");
+        type_in(cx, &inputs.host, "localhost");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@localhost/orders");
+        // A mode the URL names is the user's: it is kept.
+        paste_in(cx, &inputs.uri, "postgresql://alice@db.example.com/shop?sslmode=disable");
+        type_in(cx, &inputs.database, "orders");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com/orders?sslmode=disable");
+    }
+
+    #[gpui::test]
+    fn a_saved_cluster_url_keeps_its_loaded_password_when_the_url_is_edited(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (form, original) = saved_form(ConnectionFormState {
+            kind: ConnectionKind::Mongodb,
+            uri: "mongodb+srv://u@cluster0.example.com/app".into(),
+            password: "s3cret".into(),
+            use_uri: true,
+            ..Default::default()
+        });
+        assert!(form.use_uri && original.save_password);
+        let (cx, inputs) = open_form(cx, form.clone());
+        cx.update(|window, app| {
+            inputs.begin_saved_password_load(window, app);
+            inputs.finish_saved_password_load(Ok(Some("s3cret".into())), window, app);
+        });
+        settle_dialog(cx);
+        assert!(inputs.use_uri.get());
+        assert_eq!(text_of(cx, &inputs.password), "s3cret");
+        assert_eq!(text_of(cx, &inputs.uri), masked("mongodb+srv://u@@cluster0.example.com/app"));
+        // Untouched: nothing typed.
+        assert_eq!(cx.read(|app| inputs.read_form(app, form.clone())).password, "");
+        // An option added to the URL: the password stays, in the field and for the save.
+        let end = text_of(cx, &inputs.uri).len();
+        put_caret(cx, &inputs.uri, end);
+        cx.simulate_input("?retryWrites=true");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "s3cret");
+        assert_eq!(text_of(cx, &inputs.uri), masked("mongodb+srv://u@@cluster0.example.com/app?retryWrites=true"));
+        let mut edited = cx.read(|app| inputs.read_form(app, form.clone()));
+        assert_eq!(edited.password, "s3cret", "saved for the changed address");
+        assert!(edited.uri.contains("retryWrites=true") && !edited.uri.contains('•'), "{}", edited.uri);
+        let record = edited.to_record_saving(2.0, Some(&original), true).unwrap();
+        assert!(record.save_password, "the secret is not deleted");
+    }
+
+    fn saved_postgres_form() -> ConnectionFormState {
+        saved_form(ConnectionFormState {
+            kind: ConnectionKind::Postgres,
+            host: "db.example.com".into(),
+            username: "alice".into(),
+            database: "shop".into(),
+            password: "s3cret".into(),
+            use_uri: false,
+            ..Default::default()
+        })
+        .0
+    }
+
+    #[gpui::test]
+    fn a_password_typed_in_the_field_before_the_saved_one_arrives_wins(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let form = saved_postgres_form();
+        let (cx, inputs) = open_form(cx, form.clone());
+        cx.update(|window, app| inputs.begin_saved_password_load(window, app));
+        type_in(cx, &inputs.password, "mine");
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop"));
+        cx.update(|window, app| inputs.finish_saved_password_load(Ok(Some("s3cret".into())), window, app));
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "mine", "the late read does not overwrite it");
+        assert_eq!(cx.read(|app| inputs.read_form(app, form)).password, "mine");
+    }
+
+    #[gpui::test]
+    fn a_password_typed_in_the_url_before_the_saved_one_arrives_wins(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, saved_postgres_form());
+        cx.update(|window, app| inputs.begin_saved_password_load(window, app));
+        paste_in(cx, &inputs.uri, "postgresql://alice:typed@db.example.com/shop");
+        cx.update(|window, app| inputs.finish_saved_password_load(Ok(Some("s3cret".into())), window, app));
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "typed");
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop"));
+    }
+
+    #[gpui::test]
+    fn a_dialog_closed_before_the_saved_password_arrives_reads_nothing(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, saved_postgres_form());
+        cx.update(|window, app| {
+            inputs.begin_saved_password_load(window, app);
+            inputs.clear_secrets(window, app);
+            inputs.finish_saved_password_load(Ok(Some("s3cret".into())), window, app);
+        });
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "");
+        assert!(inputs.saved_password.as_ref().unwrap().loaded.borrow().is_none());
+    }
+
+    #[gpui::test]
+    fn the_recovery_card_counts_the_saved_password_in_the_field_as_the_password(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (form, _) = saved_form(ConnectionFormState {
+            kind: ConnectionKind::Postgres,
+            host: "db.example.com".into(),
+            username: "alice".into(),
+            database: "shop".into(),
+            password: "s3cret".into(),
+            use_uri: false,
+            ..Default::default()
+        });
+        let (cx, inputs) = open_form(cx, form.clone());
+        cx.update(|window, app| inputs.finish_saved_password_load(Ok(Some("s3cret".into())), window, app));
+        settle_dialog(cx);
+        let kept = cx.read(|app| inputs.read_form_keeping_password(app, form.clone()));
+        assert_eq!(kept.password, "s3cret");
+        assert!(kept.validate_recovery().is_ok());
+        let plain = cx.read(|app| inputs.read_form(app, form));
+        assert_eq!(plain.password, "", "a plain save leaves the secret alone");
+    }
+
+
+    fn saved_cluster_form() -> (ConnectionFormState, engine_storage::connection::SavedConnectionRecord) {
+        saved_form(ConnectionFormState {
+            kind: ConnectionKind::Mongodb,
+            uri: "mongodb+srv://u@cluster0.example.com/app".into(),
+            password: "s3cret".into(),
+            use_uri: true,
+            ..Default::default()
+        })
+    }
+
+    /// Nothing the dialog hands to a save or a connect holds a character of the mask.
+    fn assert_no_mask_anywhere(cx: &mut gpui::VisualTestContext, inputs: &ConnectionDialogInputs, step: &str) {
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(inputs.selected_kind())));
+        form.name = "n".into();
+        let kept = cx.read(|app| inputs.read_form_keeping_password(app, ConnectionFormState::new(inputs.selected_kind())));
+        for (what, text) in [
+            ("the Password field", text_of(cx, &inputs.password)),
+            ("the form's password", form.password.clone()),
+            ("the form's URL", form.uri.clone()),
+            ("the recovery form's password", kept.password.clone()),
+            ("the recovery form's URL", kept.uri.clone()),
+            ("the password in the URL", form.password_from_uri().unwrap_or_default()),
+            ("the persisted URL", form.persisted_uri().unwrap_or_default()),
+            ("the runtime URL", form.runtime_uri().unwrap_or_default()),
+        ] {
+            assert!(!text.contains(MASK_CHAR), "{step}: {what} holds the mask: {text}");
+        }
+    }
+
+    #[gpui::test]
+    fn no_path_leaves_the_mask_in_a_password_a_save_or_a_connect(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (form, _) = saved_cluster_form();
+        let (cx, inputs) = open_form(cx, form);
+        cx.update(|window, app| {
+            inputs.begin_saved_password_load(window, app);
+            inputs.finish_saved_password_load(Ok(Some("s3cret".into())), window, app);
+        });
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.uri), masked("mongodb+srv://u@@cluster0.example.com/app"));
+        assert_no_mask_anywhere(cx, &inputs, "loaded");
+        let eye = |cx: &mut gpui::VisualTestContext| {
+            settle_dialog(cx);
+            let bounds = cx.debug_bounds("connection-config-url-reveal").expect("the eye is shown");
+            cx.simulate_click(bounds.center(), Default::default());
+            settle_dialog(cx);
+        };
+        // The Password field emptied: the URL used as entered loses its mask with it.
+        type_in(cx, &inputs.password, "");
+        assert_eq!(text_of(cx, &inputs.uri), "mongodb+srv://u@cluster0.example.com/app");
+        assert_no_mask_anywhere(cx, &inputs, "emptied");
+        // The eye over no password shows nothing; typing after it is just typing.
+        eye(cx);
+        let end = text_of(cx, &inputs.uri).len();
+        put_caret(cx, &inputs.uri, end);
+        cx.simulate_input("x");
+        settle_dialog(cx);
+        assert_no_mask_anywhere(cx, &inputs, "typed after the eye");
+        eye(cx);
+
+        // A mask left in the URL with an empty field (however it got there): the eye takes it
+        // out, and what is typed beside it never becomes a password with bullets.
+        for revealed_first in [false, true] {
+            cx.update(|window, app| {
+                replace_input(&inputs.password, "", window, app);
+                replace_input(&inputs.uri, &masked("mongodb+srv://u@@cluster0.example.com/app"), window, app);
+                inputs.url_has_secret.set(true);
+            });
+            if revealed_first {
+                eye(cx);
+                assert!(!text_of(cx, &inputs.uri).contains(MASK_CHAR), "the eye over no password takes the mask out");
+                eye(cx);
+                cx.update(|window, app| {
+                    replace_input(&inputs.uri, &masked("mongodb+srv://u@@cluster0.example.com/app"), window, app);
+                    inputs.url_has_secret.set(true);
+                });
+            }
+            let url = text_of(cx, &inputs.uri);
+            let after_mask = url.find('@').unwrap();
+            put_caret(cx, &inputs.uri, after_mask);
+            cx.simulate_input("x");
+            settle_dialog(cx);
+            assert_no_mask_anywhere(cx, &inputs, "x typed after a stale mask");
+            assert_eq!(text_of(cx, &inputs.password), "x");
+        }
+        // Even a URL the box holds with the mask and text, saved as it stands, carries no bullet.
+        cx.update(|window, app| {
+            replace_input(&inputs.password, "", window, app);
+            replace_input(&inputs.uri, &format!("mongodb+srv://u:{MASK}x@cluster0.example.com/app"), window, app);
+        });
+        assert_no_mask_anywhere(cx, &inputs, "a stale mask with text, never typed");
+    }
+
+    #[gpui::test]
+    fn a_new_password_typed_in_the_field_is_written_into_a_url_used_as_entered(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (form, original) = saved_cluster_form();
+        let (cx, inputs) = open_form(cx, form.clone());
+        cx.update(|window, app| {
+            inputs.begin_saved_password_load(window, app);
+            inputs.finish_saved_password_load(Ok(Some("old".into())), window, app);
+        });
+        settle_dialog(cx);
+        // The eye open: the URL says the password.
+        let bounds = cx.debug_bounds("connection-config-url-reveal").unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.uri), "mongodb+srv://u:old@cluster0.example.com/app");
+        type_in(cx, &inputs.password, "new");
+        assert_eq!(text_of(cx, &inputs.uri), "mongodb+srv://u:new@cluster0.example.com/app", "the field is written into the URL");
+        // Editing the URL then does not bring the old one back.
+        let end = text_of(cx, &inputs.uri).len();
+        put_caret(cx, &inputs.uri, end);
+        cx.simulate_input("?retryWrites=true");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "new");
+        let mut edited = cx.read(|app| inputs.read_form(app, form));
+        assert_eq!(edited.password, "new");
+        let record = edited.to_record_saving(2.0, Some(&original), true).unwrap();
+        assert!(record.save_password && !record.uri.contains("new") && !record.uri.contains("old"), "{}", record.uri);
+        // Hidden again: the URL says the mask; emptied: nothing.
+        let bounds = cx.debug_bounds("connection-config-url-reveal").unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.uri), masked("mongodb+srv://u@@cluster0.example.com/app?retryWrites=true"));
+        type_in(cx, &inputs.password, "");
+        assert_eq!(text_of(cx, &inputs.uri), "mongodb+srv://u@cluster0.example.com/app?retryWrites=true");
+    }
+
+    #[gpui::test]
+    fn the_automatic_tls_default_shown_in_the_url_does_not_become_a_choice(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Postgres));
+        type_in(cx, &inputs.username, "alice");
+        type_in(cx, &inputs.host, "db.example.com");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com?sslmode=require");
+        // An edit of the URL (a port typed in it) keeps the mode on "Default".
+        put_caret(cx, &inputs.uri, "postgresql://alice@db.example.com".len());
+        cx.simulate_input(":5433");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.port), "5433");
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, crate::connection_tls::TlsMode::Default);
+        // Then a host that needs no TLS: nothing makes it required.
+        type_in(cx, &inputs.host, "localhost");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@localhost:5433");
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Postgres)));
+        form.name = "n".into();
+        assert!(!form.persisted_uri().unwrap().contains("sslmode"), "{}", form.persisted_uri().unwrap());
+        // A mode the user picks in the URL is theirs.
+        paste_in(cx, &inputs.uri, "postgresql://alice@db.example.com?sslmode=verify-full");
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, crate::connection_tls::TlsMode::VerifyFull);
+    }
+
+    #[gpui::test]
+    fn the_automatic_https_default_of_clickhouse_does_not_become_a_choice(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Clickhouse));
+        type_in(cx, &inputs.host, "ch.example.com");
+        type_in(cx, &inputs.port, "8443");
+        assert!(text_of(cx, &inputs.uri).contains("secure=true"), "{}", text_of(cx, &inputs.uri));
+        assert!(!inputs.secure.get());
+        let end = text_of(cx, &inputs.uri).len();
+        put_caret(cx, &inputs.uri, end);
+        cx.simulate_input("&x=1");
+        settle_dialog(cx);
+        assert!(!inputs.secure.get(), "the URL edit made no choice of it");
+        type_in(cx, &inputs.port, "8123");
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Clickhouse)));
+        form.name = "n".into();
+        assert!(!form.persisted_uri().unwrap().contains("secure"), "{}", form.persisted_uri().unwrap());
+    }
+
+    #[gpui::test]
+    fn the_secure_checkbox_and_the_tunnel_switch_spell_the_url_again(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Clickhouse));
+        type_in(cx, &inputs.host, "ch.example.com");
+        type_in(cx, &inputs.port, "9440");
+        assert_eq!(text_of(cx, &inputs.uri), "clickhouse://ch.example.com:9440");
+        settle_dialog(cx);
+        let row = cx.debug_bounds("connection-config-secure").unwrap();
+        cx.simulate_click(
+            gpui::point(row.origin.x + px(LABEL_WIDTH + 12.0 + 40.0), row.origin.y + row.size.height / 2.0),
+            Default::default(),
+        );
+        settle_dialog(cx);
+        assert!(inputs.secure.get());
+        assert!(text_of(cx, &inputs.uri).contains("secure=true"), "{}", text_of(cx, &inputs.uri));
+    }
+
+    #[gpui::test]
+    fn the_tunnel_switch_takes_the_automatic_tls_default_out_of_the_url(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Postgres));
+        type_in(cx, &inputs.host, "db.example.com");
+        assert!(text_of(cx, &inputs.uri).contains("sslmode=require"));
+        inputs.tab.set(ConfigTab::Tunnel);
+        settle_dialog(cx);
+        let bounds = cx.debug_bounds("ssh-enable-switch").expect("the tunnel switch is shown");
+        cx.simulate_click(bounds.center(), Default::default());
+        settle_dialog(cx);
+        assert!(inputs.ssh.enabled.get());
+        assert!(!text_of(cx, &inputs.uri).contains("sslmode"), "{}", text_of(cx, &inputs.uri));
+    }
+
+    #[gpui::test]
+    fn closing_the_dialog_takes_the_password_out_of_the_url_box_too(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        paste_in(cx, &inputs.uri, "postgresql://alice:s3cret@db.example.com/shop");
+        let bounds = cx.debug_bounds("connection-config-url-reveal").unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        settle_dialog(cx);
+        assert!(text_of(cx, &inputs.uri).contains("s3cret"));
+        cx.update(|window, app| inputs.clear_secrets(window, app));
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice@db.example.com/shop");
+        assert_eq!(text_of(cx, &inputs.password), "");
+        assert!(!inputs.url_revealed.get());
+    }
+
+
+    #[gpui::test]
+    fn a_tls_choice_typed_for_an_address_without_the_default_is_kept_for_clickhouse(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Clickhouse));
+        for pasted in [
+            "clickhouse://u:pw@ch2.example.com:9443/db?secure=true",
+            "https://u:pw@ch2.example.com:9443/db",
+        ] {
+            // The URL shows `secure=true` only as the default for this address ...
+            type_in(cx, &inputs.host, "ch.example.com");
+            type_in(cx, &inputs.port, "8443");
+            assert!(inputs.url_default_tls.get() && !inputs.secure.get());
+            // ... and the address pasted over it gets no default: the choice in it is the user's.
+            paste_in(cx, &inputs.uri, pasted);
+            assert!(inputs.secure.get(), "{pasted}: Secure stays on");
+            let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Clickhouse)));
+            form.name = "n".into();
+            assert!(form.persisted_uri().unwrap().contains("secure=true"), "{pasted}: {}", form.persisted_uri().unwrap());
+            cx.update(|window, app| {
+                inputs.secure.set(false);
+                replace_input(&inputs.port, "", window, app);
+            });
+        }
+        // An address that gets the default anyway: the URL edit still makes no choice of it.
+        type_in(cx, &inputs.host, "ch.example.com");
+        type_in(cx, &inputs.port, "8443");
+        paste_in(cx, &inputs.uri, "clickhouse://u:pw@ch.example.com:8443/db?secure=true");
+        assert!(!inputs.secure.get());
+    }
+
+    #[gpui::test]
+    fn a_tls_mode_typed_for_a_host_without_the_default_is_kept_for_postgres(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Postgres));
+        type_in(cx, &inputs.host, "db.example.com");
+        assert!(inputs.url_default_tls.get());
+        // With no host there is no URL to rewrite: the box, and the flag, stay.
+        type_in(cx, &inputs.host, "");
+        assert!(inputs.url_default_tls.get(), "the box is not rewritten: it still shows the default");
+        type_in(cx, &inputs.host, "db.example.com");
+        assert!(inputs.url_default_tls.get());
+        paste_in(cx, &inputs.uri, "postgresql://u@localhost/db?sslmode=require");
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, crate::connection_tls::TlsMode::Require);
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Postgres)));
+        form.name = "n".into();
+        assert!(form.persisted_uri().unwrap().contains("sslmode=require"), "{}", form.persisted_uri().unwrap());
+    }
+
+    #[gpui::test]
+    fn a_bullet_typed_in_the_url_with_the_password_shown_is_a_character(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        paste_in(cx, &inputs.uri, "postgresql://alice:abc@db.example.com/shop");
+        let eye = |cx: &mut gpui::VisualTestContext| {
+            settle_dialog(cx);
+            let bounds = cx.debug_bounds("connection-config-url-reveal").expect("the eye is shown");
+            cx.simulate_click(bounds.center(), Default::default());
+            settle_dialog(cx);
+        };
+        eye(cx);
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice:abc@db.example.com/shop");
+        paste_in(cx, &inputs.uri, "postgresql://alice:x\u{2022}y@db.example.com/shop");
+        assert_eq!(text_of(cx, &inputs.password), "x\u{2022}y", "not merged into the old password");
+        // Hidden again: the same password, behind the mask.
+        eye(cx);
+        assert_eq!(text_of(cx, &inputs.password), "x\u{2022}y");
+        assert_eq!(text_of(cx, &inputs.uri), masked("postgresql://alice@@db.example.com/shop"));
+    }
+
+    #[gpui::test]
+    fn a_password_for_a_cluster_url_without_a_user_saves_no_stray_at_sign(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (form, original) = saved_form(ConnectionFormState {
+            kind: ConnectionKind::Mongodb,
+            uri: "mongodb+srv://cluster0.example.com/app".into(),
+            password: "s3cret".into(),
+            use_uri: true,
+            ..Default::default()
+        });
+        assert_eq!(original.uri, "mongodb+srv://cluster0.example.com/app");
+        let (cx, inputs) = open_form(cx, form.clone());
+        cx.update(|window, app| {
+            inputs.begin_saved_password_load(window, app);
+            inputs.finish_saved_password_load(Ok(Some("s3cret".into())), window, app);
+        });
+        settle_dialog(cx);
+        type_in(cx, &inputs.password, "n3w");
+        let mut edited = cx.read(|app| inputs.read_form(app, form));
+        edited.name = "n".into();
+        assert_eq!(edited.persisted_uri().unwrap(), "mongodb+srv://cluster0.example.com/app");
+        assert_eq!(edited.to_record_saving(2.0, Some(&original), true).unwrap().uri, "mongodb+srv://cluster0.example.com/app");
+    }
+
+
+    #[gpui::test]
+    fn a_url_edited_while_the_host_field_is_empty_still_makes_no_choice_of_the_default(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Postgres));
+        type_in(cx, &inputs.username, "u");
+        type_in(cx, &inputs.host, "db.example.com");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://u@db.example.com?sslmode=require");
+        // The Host field emptied: the box stays as it was, still showing the default.
+        type_in(cx, &inputs.host, "");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://u@db.example.com?sslmode=require");
+        // The host edited in the URL (another remote one): no choice of the mode.
+        paste_in(cx, &inputs.uri, "postgresql://u@db2.example.com?sslmode=require");
+        assert_eq!(text_of(cx, &inputs.host), "db2.example.com");
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, crate::connection_tls::TlsMode::Default);
+        // A host that needs no TLS afterwards: nothing is saved as required.
+        type_in(cx, &inputs.host, "localhost");
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Postgres)));
+        form.name = "n".into();
+        assert!(!form.persisted_uri().unwrap().contains("sslmode"), "{}", form.persisted_uri().unwrap());
+    }
+
+    #[gpui::test]
+    fn the_eye_takes_a_mask_out_of_a_url_that_has_no_at_sign_yet_and_the_exact_mask_is_always_the_mask(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        paste_in(cx, &inputs.uri, "postgresql://alice:s3cret@db.example.com/shop");
+        // The URL being edited: everything from the `@` on is deleted, the mask stays.
+        let url = text_of(cx, &inputs.uri);
+        let at = url.find('@').unwrap();
+        cx.update(|_, app| inputs.uri.update(app, |state, cx| state.set_selected_range(at..url.len(), cx)));
+        cx.simulate_keystrokes("backspace");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.uri), format!("postgresql://alice:{MASK}"));
+        // The eye opens: the mask goes, and what is typed next is not read as a password.
+        settle_dialog(cx);
+        let bounds = cx.debug_bounds("connection-config-url-reveal").unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        settle_dialog(cx);
+        assert!(!text_of(cx, &inputs.uri).contains(MASK_CHAR), "{}", text_of(cx, &inputs.uri));
+        let end = text_of(cx, &inputs.uri).len();
+        put_caret(cx, &inputs.uri, end);
+        cx.simulate_input("@db.example.com/shop");
+        settle_dialog(cx);
+        assert_eq!(text_of(cx, &inputs.password), "s3cret", "the Password field is where the password is");
+        assert_no_mask_anywhere(cx, &inputs, "typed after the mask was taken out");
+        // With the eye open, the mask exactly is still the mask (a stale one, or pasted).
+        paste_in(cx, &inputs.uri, &format!("postgresql://alice:{MASK}@db.example.com/shop2"));
+        assert_eq!(text_of(cx, &inputs.password), "s3cret");
+        assert_no_mask_anywhere(cx, &inputs, "the exact mask pasted with the eye open");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://alice:s3cret@db.example.com/shop2");
+    }
+
 }

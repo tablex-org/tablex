@@ -141,3 +141,8 @@ the glyphs above.
 package (`assets/icons/`, Apache-2.0 like the crate). `gpui-component`'s
 `TitleBar` draws its minimize/maximize/close buttons with them on Windows and on
 Linux under client-side decorations; without them the buttons render blank.
+
+## Map view
+
+`map.svg` (the rail button of the Map presentation of a result) is copied verbatim from the `gpui-kit-assets 0.11.0`
+Lucide set ([ISC](https://github.com/lucide/lucide/blob/main/LICENSE)).

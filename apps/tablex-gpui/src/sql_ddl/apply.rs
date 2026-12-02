@@ -248,7 +248,7 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
         for sql in &planned.setup.in_transaction {
             if let Err(message) = runner.run(sql) {
                 outcome.failed = Some(Failure { step: 0, message: format!("could not prepare the transaction ({sql}): {message}") });
-                let _ = runner.finish("ROLLBACK");
+                let _ = runner.finish(planned.rollback);
                 outcome.rolled_back = true;
                 outcome.cancelled = runner.cancelled();
                 return Ok(outcome);
@@ -257,7 +257,7 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
     }
     if let Err(error) = check(runner) {
         if transactional {
-            let _ = runner.finish("ROLLBACK");
+            let _ = runner.finish(planned.rollback);
         }
         return Err(error);
     }
@@ -289,7 +289,7 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
     }
     outcome.cancelled = outcome.failed.is_some() && runner.cancelled();
     if transactional {
-        let finish = if outcome.failed.is_none() { "COMMIT" } else { "ROLLBACK" };
+        let finish = if outcome.failed.is_none() { "COMMIT" } else { planned.rollback };
         match runner.finish(finish) {
             Ok(()) if outcome.failed.is_some() => {
                 outcome.applied.clear();
@@ -303,7 +303,7 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
             }
             Err(message) => {
                 // The commit failed: the database rolls the transaction back, but try anyway.
-                let _ = runner.finish("ROLLBACK");
+                let _ = runner.finish(planned.rollback);
                 outcome.failed = Some(Failure { step: steps.len().saturating_sub(1), message: format!("COMMIT failed: {message}") });
                 outcome.applied.clear();
                 outcome.rolled_back = true;

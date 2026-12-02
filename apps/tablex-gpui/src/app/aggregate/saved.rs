@@ -565,7 +565,10 @@ impl AppRoot {
         for (id, collection) in self.navigator.provider_collection_nodes(connection, database) {
             let group = self.aggregation_nodes(connection, database, &collection, false);
             let has_saved = !group.is_empty();
-            if self.navigator.set_provider_has_children(&id, has_saved) && !has_saved {
+            // The Indexes folder is below every collection of a driver that lists indexes.
+            let mut children = self.index_folder_nodes(connection, database, &collection);
+            let expandable = has_saved || !children.is_empty();
+            if self.navigator.set_provider_has_children(&id, expandable) && !expandable {
                 // The flag went off: nothing to show below any more.
                 self.navigator.reset_node(&id);
                 continue;
@@ -577,7 +580,8 @@ impl AppRoot {
                 connection: connection.to_string(),
                 node: node.id.clone(),
             });
-            self.navigator.replace_provider_children(&id, group);
+            children.extend(group);
+            self.navigator.replace_provider_children(&id, children);
             if let Some(group_id) = group_id {
                 if self.navigator.has_loaded_children(&group_id) {
                     let items = self.aggregation_nodes(connection, database, &collection, true);
@@ -691,8 +695,15 @@ impl AppRoot {
         if !is_group && (parent.starts_with(GROUP_NODE_PREFIX) || parent.starts_with(ITEM_NODE_PREFIX)) {
             return None;
         }
+        // The Indexes folder lists the server's indexes: not a local answer.
+        if Self::is_mongo_index_folder_load(request) {
+            return None;
+        }
+        // A collection: its Indexes folder, then its saved pipelines.
+        let mut nodes = if is_group { Vec::new() } else { self.index_folder_nodes(connection, database, collection) };
+        nodes.extend(self.aggregation_nodes(connection, database, collection, is_group));
         Some(engine_driver_api::NavigatorPage {
-            nodes: self.aggregation_nodes(connection, database, collection, is_group),
+            nodes,
             next_cursor: None,
         })
     }
@@ -827,6 +838,7 @@ impl AppRoot {
         let Some(database) = payload.get("database").and_then(serde_json::Value::as_str) else {
             return;
         };
+        self.mark_collections_expandable(connection, database);
         self.refresh_saved_aggregates(connection, database, cx);
     }
 }

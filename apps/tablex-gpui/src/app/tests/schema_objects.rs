@@ -443,7 +443,7 @@ fn the_postgres_tree_lists_every_group_with_overloads_told_apart_and_opens_their
     });
     assert_eq!(
         groups,
-        ["Tables", "Views", "Materialized Views", "Functions", "Procedures", "Sequences", "Triggers", "Types"]
+        ["Tables", "Views", "Materialized Views", "Functions", "Procedures", "Sequences", "Triggers", "Types", "Extensions"]
     );
     assert_eq!(
         fixture_children(&app, visual, ObjectGroup::Functions),

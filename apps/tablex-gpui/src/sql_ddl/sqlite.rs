@@ -88,10 +88,22 @@ impl DdlDialect for Sqlite {
             drop_cascade: false,
             truncate_statement: false,
             truncate_options: false,
+            drop_list: false,
+            truncate_list: false,
             rename_view: false,
             materialized_views: false,
             create_namespace: &[],
+            drop_namespace: &[],
+            rename_namespace: &[],
         }
+    }
+
+    fn maintenance_ops(&self, scope: super::MaintenanceScope) -> &'static [super::MaintenanceOp] {
+        super::maintenance::sqlite_ops(scope)
+    }
+
+    fn maintenance_statements(&self, op: super::MaintenanceOp, target: &super::MaintenanceTarget) -> Result<Vec<String>, DdlError> {
+        super::maintenance::sqlite_statements(self, op, target)
     }
 
     fn common_types(&self) -> &'static [&'static str] {
@@ -147,6 +159,8 @@ impl DdlDialect for Sqlite {
                 objects::truncate_statements(self, table, *restart_identity, *cascade)?
             }
             Change::CreateNamespace { kind, name } => objects::create_namespace(self, *kind, name)?,
+            Change::DropNamespace { kind, name, cascade } => objects::drop_namespace(self, *kind, name, *cascade)?,
+            Change::RenameNamespace { kind, name, to } => objects::rename_namespace(self, *kind, name, to, |keyword, from, to| format!("ALTER {keyword} {from} RENAME TO {to}"))?,
             Change::RenameTable { table, to } => {
                 vec![format!("ALTER TABLE {} RENAME TO {}", table_sql(self, table)?, ident(self, "table", to)?)]
             }
@@ -197,6 +211,7 @@ impl DdlDialect for Sqlite {
                 )))
             }
             Change::SyncRows { statements, .. } => return Ok(statements.clone()),
+            Change::CopyRows { .. } => return super::duplicate::copy_rows_statements(self, change),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
         })
     }

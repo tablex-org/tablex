@@ -648,6 +648,27 @@ impl AppRoot {
         }
     }
 
+    /// Runs the tab's statements in plain auto-commit on the connection's shared session, whatever its connection type
+    /// says: no `BEGIN` of a manual tab, no transaction smart commit would start.
+    pub(super) fn force_autocommit(&mut self, tab_id: u64) {
+        let tx = self.tab_tx_mut(tab_id);
+        (tx.mode, tx.autocommit_only) = (CommitMode::Auto, true);
+    }
+
+    /// The run [`Self::force_autocommit`] was for ended: the tab follows its connection's commit settings again, for what is typed in it next.
+    /// (A tab with a transaction open keeps its mode: a statement it ran after the run, or the run itself, started it.)
+    fn end_forced_autocommit(&mut self, tab_id: u64) {
+        if !self.tab_tx(tab_id).is_some_and(|tx| tx.autocommit_only) {
+            return;
+        }
+        let default = self.facts(tab_id).default_mode;
+        let tx = self.tab_tx_mut(tab_id);
+        tx.autocommit_only = false;
+        if !tx.is_open() {
+            tx.mode = default;
+        }
+    }
+
     pub(super) fn tab_tx(&self, tab_id: u64) -> Option<&TabTx> {
         self.transactions.tabs.get(&tab_id)
     }
@@ -1217,6 +1238,8 @@ impl AppRoot {
         // returned it (see `tx_statement_finished`); this catches the run that was cancelled on one.
         self.smart_commit_recover(tab_id, cx);
         self.release_own_session_if_unwanted(tab_id, cx);
+        // The statements of Maintenance were the ones that needed plain auto-commit; what is typed in the tab later is not.
+        self.end_forced_autocommit(tab_id);
         let Some(open) = self.transactions.auto_open.remove(&tab_id) else { return };
         if !(open.transaction || open.autocommit_off) {
             return;
@@ -1272,7 +1295,7 @@ impl AppRoot {
     /// sessions on its own: the editors opened after smart commit was turned on are the ones it
     /// applies to). A tab that has such a session keeps it.
     pub(super) fn smart_session_wanted(&self, tab_id: u64) -> bool {
-        if self.scenario_ui.service.is_some() || !self.is_transactional_tab(tab_id) {
+        if self.scenario_ui.service.is_some() || !self.is_transactional_tab(tab_id) || self.tab_tx(tab_id).is_some_and(|tx| tx.autocommit_only) {
             return false;
         }
         let facts = self.facts(tab_id);

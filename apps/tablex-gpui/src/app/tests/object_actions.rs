@@ -80,6 +80,8 @@ fn oa_type(visual: &mut gpui::VisualTestContext, selector: &'static str, text: &
 
 /// The SQL the review dialog shows (its Copy SQL).
 fn oa_script(visual: &mut gpui::VisualTestContext) -> String {
+    // A bulk review opens after the selected tables' foreign keys are read, a round trip on a live server.
+    wait_until(visual, "the review dialog", |visual| visual.debug_bounds("changes-copy").is_some());
     d3_copy_sql(visual)
 }
 
@@ -477,7 +479,7 @@ fn a_production_connection_asks_for_its_confirmation_and_a_read_only_one_refuses
 fn postgres_new_schema_is_named_reviewed_and_run_in_a_transaction(cx: &mut TestAppContext) {
     let (app, visual, ran, _) = oa_pg(cx);
     let schema = schema_node(OA_PG, "warehouse", "public");
-    assert_eq!(oa_entries_on(&app, visual, &schema), ["object-menu-new-table", "object-menu-export", "object-menu-transfer", "object-menu-import", "object-menu-new-schema", "object-menu-new-database"]);
+    assert_eq!(oa_entries_on(&app, visual, &schema), ["object-menu-new-table", "object-menu-export", "object-menu-transfer", "object-menu-import", "object-menu-new-schema", "object-menu-new-database", "object-menu-rename", "object-menu-drop"]);
     oa_menu_on(&app, visual, &schema, "object-menu-new-schema");
     // A schema the database has already is refused where the user types it.
     oa_type(visual, "object-name-input", "public");

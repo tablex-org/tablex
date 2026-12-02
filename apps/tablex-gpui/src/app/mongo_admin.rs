@@ -449,9 +449,11 @@ impl AppRoot {
                 self.sidebar.notice = Some(t!("app_dialogs.collection_cloned_to_documents", from = from, to = to, affected = affected).into_owned());
             }
             MongoAdminOp::CreateIndex { collection, index } => {
+                self.refresh_mongo_index_folder(connection, database, collection, cx);
                 self.sidebar.notice = Some(t!("app_dialogs.index_created_on", p1 = index.effective_name(), collection = collection).into_owned());
             }
             MongoAdminOp::DropIndex { collection, name } => {
+                self.refresh_mongo_index_folder(connection, database, collection, cx);
                 self.sidebar.notice =
                     Some(t!("app_dialogs.index_dropped_from", name = name, collection = collection).into_owned());
             }

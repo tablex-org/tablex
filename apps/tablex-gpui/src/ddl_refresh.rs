@@ -1,5 +1,5 @@
-//! Which statements of the SQL editor change what a schema lists (create, drop, alter, rename an
-//! object), and which group of the navigator that touches. Read with the driver kit's lexer for
+//! Which statements of the SQL editor change what the navigator lists (create, drop, alter, rename an
+//! object, an index, a schema or a database), and which folder of the navigator that touches. Read with the driver kit's lexer for
 //! the connection's dialect, so comments, quotes and `$$` bodies are not mistaken for words.
 //! Anything else (a `SELECT`, an `INSERT`, `TRUNCATE`, `COMMENT ON`, an object kind the navigator
 //! has no group for) is not a change of shape and returns nothing.
@@ -7,12 +7,26 @@
 use crate::navigator::ObjectGroup;
 use engine_driver_kit::sql::{token_iter, SqlLexOptions, SqlToken, SqlTokenKind};
 use std::collections::HashSet;
+use std::iter::Peekable;
 
-/// What a statement did to the navigator: `group` of a schema listed again. `qualifier` is the
+/// The folder a statement changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DdlScope {
+    /// A group of a schema (Tables, Views, ...).
+    Group(ObjectGroup),
+    /// The Indexes folders of the tables of a schema.
+    Indexes,
+    /// The schemas of a database.
+    Schema,
+    /// The databases of a connection.
+    Database,
+}
+
+/// What a statement did to the navigator: `scope` listed again. `qualifier` is the
 /// schema (or MySQL database) the statement names the object in; without it the tab's own namespace.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DdlTarget {
-    pub group: ObjectGroup,
+    pub scope: DdlScope,
     pub qualifier: Option<String>,
 }
 
@@ -21,17 +35,21 @@ const LEADING: &[&str] = &["CREATE", "DROP", "ALTER", "RENAME"];
 
 /// The word that names the kind of object, and the group that lists it. `MATERIALIZED` comes
 /// before the `VIEW` after it.
-const KINDS: &[(&str, ObjectGroup)] = &[
-    ("TABLE", ObjectGroup::Tables),
-    ("MATERIALIZED", ObjectGroup::MaterializedViews),
-    ("VIEW", ObjectGroup::Views),
-    ("FUNCTION", ObjectGroup::Functions),
-    ("PROCEDURE", ObjectGroup::Procedures),
-    ("SEQUENCE", ObjectGroup::Sequences),
-    ("TRIGGER", ObjectGroup::Triggers),
-    ("TYPE", ObjectGroup::Types),
-    ("DOMAIN", ObjectGroup::Types),
-    ("EVENT", ObjectGroup::Events),
+const KINDS: &[(&str, DdlScope)] = &[
+    ("TABLE", DdlScope::Group(ObjectGroup::Tables)),
+    ("MATERIALIZED", DdlScope::Group(ObjectGroup::MaterializedViews)),
+    ("VIEW", DdlScope::Group(ObjectGroup::Views)),
+    ("FUNCTION", DdlScope::Group(ObjectGroup::Functions)),
+    ("PROCEDURE", DdlScope::Group(ObjectGroup::Procedures)),
+    ("SEQUENCE", DdlScope::Group(ObjectGroup::Sequences)),
+    ("TRIGGER", DdlScope::Group(ObjectGroup::Triggers)),
+    ("TYPE", DdlScope::Group(ObjectGroup::Types)),
+    ("DOMAIN", DdlScope::Group(ObjectGroup::Types)),
+    ("EVENT", DdlScope::Group(ObjectGroup::Events)),
+    ("EXTENSION", DdlScope::Group(ObjectGroup::Extensions)),
+    ("INDEX", DdlScope::Indexes),
+    ("SCHEMA", DdlScope::Schema),
+    ("DATABASE", DdlScope::Database),
 ];
 
 /// Words between the kind and the object's name.
@@ -40,7 +58,22 @@ const BEFORE_NAME: &[&str] = &["IF", "NOT", "EXISTS", "ONLY", "CONCURRENTLY"];
 /// How far into a statement its kind is looked for (`CREATE OR REPLACE TEMPORARY ... VIEW`).
 const KIND_WITHIN: usize = 10;
 
-/// The groups the statements of `sql` change, each once, in the order they first appear. Read as a
+/// Reads the object name at the head of `tokens` (past the words before it) and returns what is
+/// before its last dot.
+fn read_qualifier(tokens: &mut Peekable<impl Iterator<Item = SqlToken>>, sql: &str) -> Option<String> {
+    let spelled = |token: &SqlToken| &sql[token.range.clone()];
+    while tokens.next_if(|token| token.kind == SqlTokenKind::Word && BEFORE_NAME.iter().any(|word| spelled(token).eq_ignore_ascii_case(word))).is_some() {}
+    let mut parts: Vec<&str> = Vec::new();
+    while let Some(token) = tokens.next_if(|token| matches!(token.kind, SqlTokenKind::Word | SqlTokenKind::Quoted)) {
+        parts.push(spelled(&token).trim_matches(['"', '`', '[', ']']));
+        if tokens.next_if(|dot| dot.kind == SqlTokenKind::Other && spelled(dot) == ".").is_none() {
+            break;
+        }
+    }
+    parts.len().checked_sub(2).map(|qualifier| parts[qualifier].to_owned())
+}
+
+/// The folders the statements of `sql` change, each once, in the order they first appear. Read as a
 /// stream: a statement that does not begin with a [`LEADING`] word is skipped to its `;` without
 /// keeping a token, so a multi-megabyte `INSERT` costs the lexer's pass and no allocation.
 pub fn ddl_targets(sql: &str, lex: &SqlLexOptions) -> Vec<DdlTarget> {
@@ -53,39 +86,61 @@ pub fn ddl_targets(sql: &str, lex: &SqlLexOptions) -> Vec<DdlTarget> {
         if first.kind == SqlTokenKind::Semicolon {
             continue;
         }
+        let mut ended = false;
         if is_word_of(&first, LEADING) {
             // The kind: the first word of KINDS within the next KIND_WITHIN tokens, before any `(`.
-            let mut group = None;
+            let mut scope = None;
             for _ in 0..KIND_WITHIN {
                 let Some(token) = tokens.next_if(|token| !matches!(token.kind, SqlTokenKind::Semicolon | SqlTokenKind::Open)) else { break };
                 if token.kind == SqlTokenKind::Word {
-                    group = KINDS.iter().find(|(kind, _)| spelled(&token).eq_ignore_ascii_case(kind)).map(|(_, group)| *group);
-                    if group.is_some() {
+                    scope = KINDS.iter().find(|(kind, _)| spelled(&token).eq_ignore_ascii_case(kind)).map(|(_, scope)| *scope);
+                    if scope.is_some() {
                         break;
                     }
                 }
             }
-            if let Some(group) = group {
-                // The name: `[[database.]schema.]object`; what is before the last dot is the qualifier.
-                while tokens.next_if(|token| is_word_of(token, BEFORE_NAME)).is_some() {}
-                let mut parts: Vec<&str> = Vec::new();
-                while let Some(token) = tokens.next_if(|token| matches!(token.kind, SqlTokenKind::Word | SqlTokenKind::Quoted)) {
-                    parts.push(spelled(&token).trim_matches(['"', '`', '[', ']']));
-                    if tokens.next_if(|dot| dot.kind == SqlTokenKind::Other && spelled(dot) == ".").is_none() {
-                        break;
+            if let Some(scope) = scope {
+                // The name: `[[database.]schema.]object`; what is before the last dot is the qualifier. An index
+                // lives where its table does (`CREATE INDEX i ON schema.t`), when the statement says so.
+                let mut qualifier = read_qualifier(&mut tokens, sql);
+                if scope == DdlScope::Indexes && tokens.next_if(|token| is_word_of(token, &["ON"])).is_some() {
+                    qualifier = read_qualifier(&mut tokens, sql).or(qualifier);
+                }
+                // An extension has no schema in its name: `CREATE EXTENSION x [WITH] SCHEMA y` installs it into schema `y`
+                // (`ALTER EXTENSION x SET SCHEMA y` moves it there, so the schema it left lists it again too).
+                let mut names_schema = false;
+                if scope == DdlScope::Group(ObjectGroup::Extensions) {
+                    let mut after_schema = false;
+                    for token in tokens.by_ref() {
+                        if token.kind == SqlTokenKind::Semicolon {
+                            ended = true;
+                            break;
+                        }
+                        if after_schema && matches!(token.kind, SqlTokenKind::Word | SqlTokenKind::Quoted) {
+                            names_schema = true;
+                            qualifier = Some(spelled(&token).trim_matches(['"', '`', '[', ']']).to_owned());
+                            break;
+                        }
+                        after_schema = is_word_of(&token, &["SCHEMA"]);
                     }
                 }
-                let qualifier = parts.len().checked_sub(2).map(|qualifier| parts[qualifier].to_owned());
-                let target = DdlTarget { group, qualifier };
-                if seen.insert(target.clone()) {
-                    found.push(target);
+                let mut targets = vec![DdlTarget { scope, qualifier }];
+                if names_schema && is_word_of(&first, &["ALTER"]) {
+                    targets.push(DdlTarget { scope, qualifier: None });
+                }
+                for target in targets {
+                    if seen.insert(target.clone()) {
+                        found.push(target);
+                    }
                 }
             }
         }
         // The rest of the statement, through its `;`.
-        for token in tokens.by_ref() {
-            if token.kind == SqlTokenKind::Semicolon {
-                break;
+        if !ended {
+            for token in tokens.by_ref() {
+                if token.kind == SqlTokenKind::Semicolon {
+                    break;
+                }
             }
         }
     }
@@ -96,26 +151,29 @@ pub fn ddl_targets(sql: &str, lex: &SqlLexOptions) -> Vec<DdlTarget> {
 mod tests {
     use super::*;
 
-    fn targets(sql: &str) -> Vec<(ObjectGroup, Option<String>)> {
+    fn targets(sql: &str) -> Vec<(DdlScope, Option<String>)> {
         let lex = if sql.contains('`') { SqlLexOptions::mysql() } else { SqlLexOptions::postgres() };
-        ddl_targets(sql, &lex).into_iter().map(|target| (target.group, target.qualifier)).collect()
+        ddl_targets(sql, &lex).into_iter().map(|target| (target.scope, target.qualifier)).collect()
     }
 
     #[test]
     fn object_shape_changes_name_the_group_they_touch() {
+        use DdlScope::*;
         use ObjectGroup::*;
         for (sql, expected) in [
-            ("CREATE TABLE t (id int)", (Tables, None)),
-            ("create table if not exists public.t (id int)", (Tables, Some("public"))),
-            ("DROP TABLE IF EXISTS \"app\".\"t\"", (Tables, Some("app"))),
-            ("ALTER TABLE ONLY db.app.t ADD COLUMN x int", (Tables, Some("app"))),
-            ("RENAME TABLE `shop`.`a` TO `shop`.`b`", (Tables, Some("shop"))),
-            ("CREATE OR REPLACE VIEW v AS SELECT 1", (Views, None)),
-            ("CREATE MATERIALIZED VIEW m AS SELECT 1", (MaterializedViews, None)),
-            ("CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ BEGIN DROP TABLE x; END $$ LANGUAGE plpgsql", (Functions, None)),
-            ("DROP PROCEDURE p", (Procedures, None)),
-            ("CREATE SEQUENCE s", (Sequences, None)),
-            ("CREATE TEMPORARY TABLE tmp (id int)", (Tables, None)),
+            ("CREATE TABLE t (id int)", (Group(Tables), None)),
+            ("CREATE EXTENSION IF NOT EXISTS pgcrypto", (Group(Extensions), None)),
+            ("DROP EXTENSION pgcrypto", (Group(Extensions), None)),
+            ("create table if not exists public.t (id int)", (Group(Tables), Some("public"))),
+            ("DROP TABLE IF EXISTS \"app\".\"t\"", (Group(Tables), Some("app"))),
+            ("ALTER TABLE ONLY db.app.t ADD COLUMN x int", (Group(Tables), Some("app"))),
+            ("RENAME TABLE `shop`.`a` TO `shop`.`b`", (Group(Tables), Some("shop"))),
+            ("CREATE OR REPLACE VIEW v AS SELECT 1", (Group(Views), None)),
+            ("CREATE MATERIALIZED VIEW m AS SELECT 1", (Group(MaterializedViews), None)),
+            ("CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ BEGIN DROP TABLE x; END $$ LANGUAGE plpgsql", (Group(Functions), None)),
+            ("DROP PROCEDURE p", (Group(Procedures), None)),
+            ("CREATE SEQUENCE s", (Group(Sequences), None)),
+            ("CREATE TEMPORARY TABLE tmp (id int)", (Group(Tables), None)),
         ] {
             assert_eq!(targets(sql), vec![(expected.0, expected.1.map(str::to_owned))], "{sql}");
         }
@@ -130,10 +188,44 @@ mod tests {
             "COMMENT ON TABLE t IS 'x'",
             "SELECT 'CREATE TABLE t (id int)'",
             "-- CREATE TABLE t\nSELECT 1",
-            "CREATE INDEX i ON t (id)",
             "",
         ] {
             assert!(targets(sql).is_empty(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn indexes_schemas_and_databases_name_their_folder() {
+        use DdlScope::*;
+        for (sql, expected) in [
+            ("CREATE INDEX i ON t (id)", (Indexes, None)),
+            ("CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (id)", (Indexes, Some("app"))),
+            ("DROP INDEX IF EXISTS app.i", (Indexes, Some("app"))),
+            ("DROP INDEX i ON `shop`.`t`", (Indexes, Some("shop"))),
+            ("CREATE SCHEMA IF NOT EXISTS reporting", (Schema, None)),
+            ("DROP SCHEMA reporting CASCADE", (Schema, None)),
+            ("ALTER SCHEMA a RENAME TO b", (Schema, None)),
+            ("CREATE DATABASE shop", (Database, None)),
+            ("DROP DATABASE IF EXISTS shop", (Database, None)),
+        ] {
+            assert_eq!(targets(sql), vec![(expected.0, expected.1.map(str::to_owned))], "{sql}");
+        }
+    }
+
+    #[test]
+    fn an_extension_is_listed_in_the_schema_it_is_installed_into() {
+        use DdlScope::Group;
+        let ext = Group(ObjectGroup::Extensions);
+        for (sql, expected) in [
+            ("CREATE EXTENSION pgcrypto SCHEMA tools", vec![(ext, Some("tools"))]),
+            ("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA \"tools\" VERSION '1.3'", vec![(ext, Some("tools"))]),
+            ("CREATE EXTENSION pgcrypto SCHEMA tools; CREATE TABLE t (id int)", vec![(ext, Some("tools")), (Group(ObjectGroup::Tables), None)]),
+            ("CREATE EXTENSION pgcrypto; CREATE TABLE t (id int)", vec![(ext, None), (Group(ObjectGroup::Tables), None)]),
+            // A move lists both schemas: the one it left (the tab's own) and the one it went to.
+            ("ALTER EXTENSION pgcrypto SET SCHEMA tools", vec![(ext, Some("tools")), (ext, None)]),
+            ("ALTER EXTENSION pgcrypto UPDATE", vec![(ext, None)]),
+        ] {
+            assert_eq!(targets(sql), expected.into_iter().map(|(scope, qualifier)| (scope, qualifier.map(str::to_owned))).collect::<Vec<_>>(), "{sql}");
         }
     }
 
@@ -147,7 +239,7 @@ mod tests {
         insert.push_str("(2, 'z');");
         assert!(targets(&insert).is_empty());
         insert.push_str(" CREATE TABLE after (id int)");
-        assert_eq!(targets(&insert), vec![(ObjectGroup::Tables, None)]);
+        assert_eq!(targets(&insert), vec![(DdlScope::Group(ObjectGroup::Tables), None)]);
     }
 
     #[test]
@@ -157,6 +249,6 @@ mod tests {
             script.push_str(&format!("CREATE TABLE t{n} (id int);\n"));
         }
         script.push_str("CREATE VIEW v AS SELECT 1;");
-        assert_eq!(targets(&script), vec![(ObjectGroup::Tables, None), (ObjectGroup::Views, None)]);
+        assert_eq!(targets(&script), vec![(DdlScope::Group(ObjectGroup::Tables), None), (DdlScope::Group(ObjectGroup::Views), None)]);
     }
 }

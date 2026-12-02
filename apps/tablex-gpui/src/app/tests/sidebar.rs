@@ -2400,6 +2400,8 @@ fn rendered_sidebar_rows(visual: &mut gpui::VisualTestContext) -> usize {
 #[gpui::test]
 fn connected_only_click_hides_the_idle_connections_and_keeps_the_live_one_open(cx: &mut TestAppContext) {
     let (app, visual) = sidebar_test_app(cx);
+    // Tall enough to draw the whole tree of the live connection.
+    visual.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(1200.0)));
     seeded_postgres_tree(&app, visual);
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
@@ -2448,7 +2450,7 @@ fn painted_button_fill(visual: &mut gpui::VisualTestContext, selector: &'static 
                 && (at.origin.x.0 / scale - f32::from(bounds.origin.x)).abs() < 1.0
         })
         .filter_map(|quad| quad.background.as_solid())
-        .last()
+        .next_back()
         .expect("the element paints a fill")
 }
 

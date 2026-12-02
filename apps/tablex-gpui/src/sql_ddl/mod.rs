@@ -38,10 +38,13 @@ mod clickhouse;
 pub mod compare;
 pub mod draft;
 mod duckdb;
+pub mod duplicate;
 mod mssql;
 mod mysql;
+mod maintenance;
+pub use maintenance::{MaintenanceOp, MaintenanceScope, MaintenanceTarget};
 mod objects;
-pub use objects::checked_name;
+pub use objects::{checked_name, children_first};
 mod postgres;
 pub mod schema;
 mod sqlite;
@@ -196,6 +199,15 @@ pub enum Change {
     TruncateTable { table: TableId, restart_identity: bool, cascade: bool },
     /// A schema (PostgreSQL) or a database (MySQL, MariaDB, ClickHouse); it belongs to no table.
     CreateNamespace { kind: NamespaceKind, name: String },
+    /// Drops a schema or a database. `cascade`: also drop what is in the schema (PostgreSQL, DuckDB), never set for a database.
+    DropNamespace {
+        kind: NamespaceKind,
+        name: String,
+        #[serde(default)]
+        cascade: bool,
+    },
+    /// `name` is the name before the rename.
+    RenameNamespace { kind: NamespaceKind, name: String, to: String },
     AddColumn { table: TableId, column: ColumnSpec },
     DropColumn { table: TableId, column: String },
     RenameColumn { table: TableId, from: String, to: String },
@@ -209,6 +221,16 @@ pub enum Change {
     DropForeignKey { table: TableId, name: String },
     /// A role, user or privilege of the server (PostgreSQL, MySQL, MariaDB): see [`crate::sql_account`]. It belongs to no table.
     Account(AccountChange),
+    /// Every row of `from` copied into `table` (Duplicate Table with its rows): `columns` are the ones both tables have (generated
+    /// columns left out), `identity` the ones the server fills on its own, which the copy writes with their own values. One
+    /// `INSERT ... SELECT` in the transaction of the change-set, after the table exists.
+    CopyRows {
+        table: TableId,
+        from: TableId,
+        columns: Vec<String>,
+        #[serde(default)]
+        identity: Vec<String>,
+    },
     /// Rows of `table` written to make it like another (Data Compare): `statements` are the `DELETE`, `UPDATE` and `INSERT`s,
     /// complete, in the dialect of the table's connection. They run in one transaction after any structure change. `expected[i]` is
     /// the rows `statements[i]` must change (`0`: no count to hold it to): a statement that changes another number makes the whole apply
@@ -230,7 +252,7 @@ pub enum Change {
     },
 }
 
-/// What a [`Change::CreateNamespace`] creates.
+/// What a [`Change::CreateNamespace`] creates (and a [`Change::DropNamespace`] drops).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NamespaceKind {
@@ -251,12 +273,14 @@ impl NamespaceKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Phase {
     CreateNamespace,
+    RenameNamespace,
     RenameTable,
     TruncateTable,
     DropForeignKey,
     DropIndex,
     DropColumn,
     DropTable,
+    DropNamespace,
     CreateTable,
     RenameColumn,
     AddColumn,
@@ -274,6 +298,8 @@ impl Change {
     pub fn phase(&self) -> Phase {
         match self {
             Self::CreateNamespace { .. } => Phase::CreateNamespace,
+            Self::RenameNamespace { .. } => Phase::RenameNamespace,
+            Self::DropNamespace { .. } => Phase::DropNamespace,
             Self::RenameTable { .. } | Self::RenameView { .. } => Phase::RenameTable,
             Self::TruncateTable { .. } => Phase::TruncateTable,
             Self::DropForeignKey { .. } => Phase::DropForeignKey,
@@ -287,7 +313,7 @@ impl Change {
             Self::SetPrimaryKey { .. } => Phase::SetPrimaryKey,
             Self::CreateIndex { .. } => Phase::CreateIndex,
             Self::AddForeignKey { .. } => Phase::AddForeignKey,
-            Self::SyncRows { .. } => Phase::Rows,
+            Self::SyncRows { .. } | Self::CopyRows { .. } => Phase::Rows,
             Self::Account(account) => Phase::Account(account.phase()),
         }
     }
@@ -310,8 +336,9 @@ impl Change {
             | Self::DropIndex { table, .. }
             | Self::AddForeignKey { table, .. }
             | Self::SyncRows { table, .. }
+            | Self::CopyRows { table, .. }
             | Self::DropForeignKey { table, .. } => Some(table),
-            Self::CreateNamespace { .. } | Self::Account(_) => None,
+            Self::CreateNamespace { .. } | Self::RenameNamespace { .. } | Self::DropNamespace { .. } | Self::Account(_) => None,
         }
     }
 
@@ -332,8 +359,9 @@ impl Change {
             | Self::DropIndex { table, .. }
             | Self::AddForeignKey { table, .. }
             | Self::SyncRows { table, .. }
+            | Self::CopyRows { table, .. }
             | Self::DropForeignKey { table, .. } => Some(table),
-            Self::CreateNamespace { .. } | Self::Account(_) => None,
+            Self::CreateNamespace { .. } | Self::RenameNamespace { .. } | Self::DropNamespace { .. } | Self::Account(_) => None,
         }
     }
 
@@ -361,13 +389,9 @@ impl Change {
                 t!("ddl.title_rename_view", what = view_noun(*materialized), table = table, to = to).into_owned()
             }
             Self::TruncateTable { table, .. } => t!("ddl.title_truncate_table", table = table).into_owned(),
-            Self::CreateNamespace { kind, name } => {
-                let kind = match kind {
-                    NamespaceKind::Schema => tstatic!("ddl.schema"),
-                    NamespaceKind::Database => tstatic!("ddl.database"),
-                };
-                t!("ddl.title_create_namespace", kind = kind, name = name).into_owned()
-            }
+            Self::CreateNamespace { kind, name } => t!("ddl.title_create_namespace", kind = namespace_noun(*kind), name = name).into_owned(),
+            Self::DropNamespace { kind, name, .. } => t!("ddl.title_drop_namespace", kind = namespace_noun(*kind), name = name).into_owned(),
+            Self::RenameNamespace { kind, name, to } => t!("ddl.title_rename_namespace", kind = namespace_noun(*kind), name = name, to = to).into_owned(),
             Self::AddColumn { table, column } => t!("ddl.title_add_column", table = table, column = column.name).into_owned(),
             Self::DropColumn { table, column } => t!("ddl.title_drop_column", table = table, column = column).into_owned(),
             Self::RenameColumn { table, from, to } => t!("ddl.title_rename_column", table = table, from = from, to = to).into_owned(),
@@ -384,6 +408,7 @@ impl Change {
                 t!("ddl.title_add_foreign_key", name = foreign_key.name, table = table).into_owned()
             }
             Self::DropForeignKey { table, name } => t!("ddl.title_drop_foreign_key", name = name, table = table).into_owned(),
+            Self::CopyRows { table, from, .. } => t!("ddl.title_copy_rows", table = table, from = from).into_owned(),
             Self::SyncRows { table, deletes, updates, inserts, .. } => {
                 t!(
                     "data_compare.title_sync_rows",
@@ -398,6 +423,13 @@ impl Change {
             }
             Self::Account(account) => account.title(),
         }
+    }
+}
+
+fn namespace_noun(kind: NamespaceKind) -> &'static str {
+    match kind {
+        NamespaceKind::Schema => tstatic!("ddl.schema"),
+        NamespaceKind::Database => tstatic!("ddl.database"),
     }
 }
 
@@ -426,7 +458,7 @@ impl std::fmt::Display for DdlError {
         match self {
             Self::Unsupported(message) | Self::Invalid(message) => f.write_str(message),
             Self::CreateDatabaseNotAlone => f.write_str(
-                "CREATE DATABASE cannot run inside a transaction, so it cannot be applied together with other changes: apply it on its own, then the rest.",
+                "Creating, dropping or renaming a database cannot run inside a transaction, so it cannot be applied together with other changes: apply it on its own, then the rest.",
             ),
         }
     }
@@ -477,12 +509,22 @@ pub struct ObjectCapabilities {
     pub truncate_statement: bool,
     /// `RESTART IDENTITY` / `CASCADE` on a truncate (PostgreSQL).
     pub truncate_options: bool,
+    /// `DROP TABLE a, b` (and `DROP VIEW a, b`): tables dropped together are one statement. Only where DDL rolls back: after a
+    /// failed list of a server that cannot, nobody could say which tables went.
+    pub drop_list: bool,
+    /// `TRUNCATE TABLE a, b`: tables emptied together are one statement (PostgreSQL, where it is the only way to empty
+    /// a table another one of the list references).
+    pub truncate_list: bool,
     /// A view can be renamed.
     pub rename_view: bool,
     pub materialized_views: bool,
     /// The kinds of namespace a connection of this dialect can create (`CREATE SCHEMA` /
     /// `CREATE DATABASE`); none for SQLite.
     pub create_namespace: &'static [NamespaceKind],
+    /// The kinds of namespace that can be dropped (`DROP SCHEMA` / `DROP DATABASE`).
+    pub drop_namespace: &'static [NamespaceKind],
+    /// The kinds of namespace that can be renamed (no SQLite, MySQL, MariaDB or DuckDB; MySQL has no schema rename).
+    pub rename_namespace: &'static [NamespaceKind],
 }
 
 /// One SQL dialect's DDL. `statements` is the only generator: everything a
@@ -511,6 +553,14 @@ pub trait DdlDialect: Send + Sync {
     }
     fn capabilities(&self) -> DdlCapabilities;
     fn object_capabilities(&self) -> ObjectCapabilities;
+    /// The maintenance operations the dialect runs on `scope` (none: the menu hides Maintenance).
+    fn maintenance_ops(&self, _scope: MaintenanceScope) -> &'static [MaintenanceOp] {
+        &[]
+    }
+    /// The statements of `op` on `target`; an error names what the dialect cannot do.
+    fn maintenance_statements(&self, op: MaintenanceOp, _target: &MaintenanceTarget) -> Result<Vec<String>, DdlError> {
+        Err(DdlError::Unsupported(format!("{} has no {} to run from here.", self.label(), op.keyword())))
+    }
     /// How the server compares column, index and foreign key names (exact unless a dialect says so).
     fn name_rules(&self) -> NameRules {
         NameRules::EXACT
@@ -547,6 +597,11 @@ pub trait DdlDialect: Send + Sync {
     fn begin_sql(&self) -> &'static str {
         "BEGIN"
     }
+    /// The statement that ends the transaction of an apply by taking it back. SQL Server ends a transaction by itself on some errors
+    /// (a refused `DROP SCHEMA`, a deadlock victim) and then a plain `ROLLBACK` is an error of its own (Msg 3903).
+    fn rollback_sql(&self) -> &'static str {
+        "ROLLBACK"
+    }
     /// Statements run inside the apply's transaction, right after its session
     /// setup, that stop other sessions from changing `tables` while the batch
     /// re-reads and checks them (PostgreSQL: `SHARE UPDATE EXCLUSIVE` conflicts
@@ -557,6 +612,10 @@ pub trait DdlDialect: Send + Sync {
     /// Making a nullable column NOT NULL rewrites its NULLs (to the type's
     /// implicit default) instead of failing: MySQL, MariaDB, ClickHouse.
     fn null_to_not_null_rewrites(&self) -> bool {
+        false
+    }
+    /// Serial and identity columns draw from a sequence the server owns (PostgreSQL), which a copy of rows has to move past them.
+    fn has_column_sequences(&self) -> bool {
         false
     }
 }
@@ -641,6 +700,12 @@ impl DdlDialect for Delegate {
     fn object_capabilities(&self) -> ObjectCapabilities {
         self.inner().object_capabilities()
     }
+    fn maintenance_ops(&self, scope: MaintenanceScope) -> &'static [MaintenanceOp] {
+        self.inner().maintenance_ops(scope)
+    }
+    fn maintenance_statements(&self, op: MaintenanceOp, target: &MaintenanceTarget) -> Result<Vec<String>, DdlError> {
+        self.inner().maintenance_statements(op, target)
+    }
     fn name_rules(&self) -> NameRules {
         self.inner().name_rules()
     }
@@ -668,8 +733,14 @@ impl DdlDialect for Delegate {
     fn begin_sql(&self) -> &'static str {
         self.inner().begin_sql()
     }
+    fn rollback_sql(&self) -> &'static str {
+        self.inner().rollback_sql()
+    }
     fn null_to_not_null_rewrites(&self) -> bool {
         self.inner().null_to_not_null_rewrites()
+    }
+    fn has_column_sequences(&self) -> bool {
+        self.inner().has_column_sequences()
     }
     fn check_locks(&self, tables: &[TableId]) -> Result<Vec<String>, DdlError> {
         self.inner().check_locks(tables)
@@ -868,6 +939,8 @@ pub struct Planned {
     pub transactional: bool,
     /// What opens the transaction when there is one (see [`DdlDialect::begin_sql`]).
     pub begin: &'static str,
+    /// What takes the transaction back (see [`DdlDialect::rollback_sql`]).
+    pub rollback: &'static str,
     /// Run on the apply session around the batch.
     pub setup: SessionSetup,
 }
@@ -946,8 +1019,14 @@ fn plan_in(dialect: &dyn DdlDialect, changes: &[Change], live: &schema::LiveSche
     plan_clashing(dialect, changes, &schema::name_clashes(changes, live, dialect.name_rules()), lock_timeout_secs)
 }
 
+/// `CREATE DATABASE`, `DROP DATABASE` and the rename of a database cannot run inside a transaction block.
 fn creates_database_in(change: &Change) -> bool {
-    matches!(change, Change::CreateNamespace { kind: NamespaceKind::Database, .. })
+    matches!(
+        change,
+        Change::CreateNamespace { kind: NamespaceKind::Database, .. }
+            | Change::DropNamespace { kind: NamespaceKind::Database, .. }
+            | Change::RenameNamespace { kind: NamespaceKind::Database, .. }
+    )
 }
 
 fn plan_clashing(dialect: &dyn DdlDialect, changes: &[Change], clashes: &[(usize, String)], lock_timeout_secs: u32) -> Planned {
@@ -967,7 +1046,7 @@ fn plan_clashing(dialect: &dyn DdlDialect, changes: &[Change], clashes: &[(usize
     };
     let mut order: Vec<usize> = (0..changes.len()).collect();
     order.sort_by_key(|&index| changes[index].phase());
-    let entries = order
+    let mut entries: Vec<Entry> = order
         .into_iter()
         .map(|index| {
             let change = &changes[index];
@@ -1001,16 +1080,74 @@ fn plan_clashing(dialect: &dyn DdlDialect, changes: &[Change], clashes: &[(usize
             Entry { change: index, statements, expected, folded_into: None }
         })
         .collect();
+    merge_lists(dialect, changes, &mut entries);
     // `CREATE DATABASE` cannot run inside a transaction block (PostgreSQL), so a change-set that is
     // one runs statement by statement, like a dialect without transactional DDL. (A change-set that
     // has another change next to it is refused above: it would run without its transaction and
     // session setup.)
     let creates_database = changes.iter().any(creates_database_in);
     // Rows written by a data compare run in one transaction on every server that has them (all of them but ClickHouse, which cannot compare).
+    // The rows a duplicate copies (`CopyRows`) never open a transaction of their own: they follow the dialect, so a copy on a server whose DDL
+    // commits as it goes (MySQL, MariaDB) or that has no `BEGIN` (ClickHouse) runs statement by statement and reports what ran.
     let writes_rows = changes.iter().any(|change| matches!(change, Change::SyncRows { .. }));
     // A `BEGIN` on a table that cannot roll back would only say the rows could be taken back: they run as they are, and say so.
     let unprotected = changes.iter().any(|change| matches!(change, Change::SyncRows { no_rollback: Some(_), .. }));
-    Planned { entries, transactional: (dialect.transactional() || writes_rows) && !creates_database && !unprotected, begin: dialect.begin_sql(), setup: dialect.session_setup(lock_timeout_secs) }
+    Planned { entries, transactional: (dialect.transactional() || writes_rows) && !creates_database && !unprotected, begin: dialect.begin_sql(), rollback: dialect.rollback_sql(), setup: dialect.session_setup(lock_timeout_secs) }
+}
+
+/// What makes two drops or truncates one statement: the same kind of object and the same options.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListKind {
+    DropTable { cascade: bool },
+    DropView { materialized: bool, cascade: bool },
+    Truncate { restart_identity: bool, cascade: bool },
+}
+
+fn list_kind(dialect: &dyn DdlDialect, change: &Change) -> Option<ListKind> {
+    let caps = dialect.object_capabilities();
+    match *change {
+        Change::DropTable { cascade, .. } if caps.drop_list => Some(ListKind::DropTable { cascade }),
+        Change::DropView { materialized, cascade, .. } if caps.drop_list => Some(ListKind::DropView { materialized, cascade }),
+        Change::TruncateTable { restart_identity, cascade, .. } if caps.truncate_list => Some(ListKind::Truncate { restart_identity, cascade }),
+        _ => None,
+    }
+}
+
+/// Tables (or views) dropped or emptied side by side become one statement where the server takes a list: PostgreSQL
+/// refuses separate `TRUNCATE`s of a table and the one that references it, and a `DROP TABLE` list is one step the server
+/// orders itself. The first change of a run carries the statement; the others are folded into it (they stay in the review,
+/// with their warnings). A run is changes next to each other in execution order with the same options.
+fn merge_lists(dialect: &dyn DdlDialect, changes: &[Change], entries: &mut [Entry]) {
+    let single = |entry: &Entry| entry.folded_into.is_none() && entry.statements.as_ref().is_ok_and(|statements| statements.len() == 1);
+    let mut at = 0;
+    while at < entries.len() {
+        let kind = list_kind(dialect, &changes[entries[at].change]).filter(|_| single(&entries[at]));
+        let Some(kind) = kind else {
+            at += 1;
+            continue;
+        };
+        let end = (at + 1..entries.len())
+            .find(|&next| !(single(&entries[next]) && list_kind(dialect, &changes[entries[next].change]) == Some(kind)))
+            .unwrap_or(entries.len());
+        if end - at > 1 {
+            let tables: Vec<&TableId> = entries[at..end].iter().filter_map(|entry| changes[entry.change].table()).collect();
+            let merged = match kind {
+                ListKind::DropTable { cascade } => objects::drop_list_statement(dialect, "TABLE", &tables, cascade),
+                ListKind::DropView { materialized, cascade } => {
+                    objects::view_keyword(dialect, materialized).and_then(|what| objects::drop_list_statement(dialect, what, &tables, cascade))
+                }
+                ListKind::Truncate { restart_identity, cascade } => objects::truncate_list_statement(dialect, &tables, restart_identity, cascade),
+            };
+            if let Ok(merged) = merged {
+                let host = entries[at].change;
+                entries[at].statements = Ok(vec![merged]);
+                for entry in &mut entries[at + 1..end] {
+                    (entry.statements, entry.folded_into) = (Ok(Vec::new()), Some(host));
+                }
+            }
+        }
+        at = end;
+    }
 }
 
 // ---- warnings ------------------------------------------------------------------------------
@@ -1091,6 +1228,28 @@ pub fn warnings(dialect: &dyn DdlDialect, changes: &[Change]) -> Vec<Warning> {
                         Severity::Destructive,
                         t!("ddl.warn_cascade_truncate", table = table).into_owned(),
                     );
+                }
+            }
+            Change::DropNamespace { kind, name, cascade } => {
+                warn(
+                    index,
+                    Severity::Destructive,
+                    match kind {
+                        NamespaceKind::Schema => t!("ddl.warn_drop_schema", name = name).into_owned(),
+                        NamespaceKind::Database => t!("ddl.warn_drop_database", name = name).into_owned(),
+                    },
+                );
+                if *cascade {
+                    warn(index, Severity::Destructive, t!("ddl.warn_cascade_schema", name = name).into_owned());
+                }
+                if *kind == NamespaceKind::Database {
+                    warn(index, Severity::Caution, t!("ddl.warn_database_in_use", label = dialect.label(), name = name).into_owned());
+                }
+            }
+            Change::RenameNamespace { kind, name, to } => {
+                warn(index, Severity::Caution, t!("ddl.warn_rename_namespace", kind = namespace_noun(*kind), name = name, to = to).into_owned());
+                if *kind == NamespaceKind::Database {
+                    warn(index, Severity::Caution, t!("ddl.warn_database_in_use", label = dialect.label(), name = name).into_owned());
                 }
             }
             Change::DropColumn { table, column } => {

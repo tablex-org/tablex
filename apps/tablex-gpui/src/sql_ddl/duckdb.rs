@@ -92,10 +92,23 @@ impl DdlDialect for DuckDb {
             drop_cascade: true,
             truncate_statement: true,
             truncate_options: false,
+            // DuckDB: "Can only drop one object at a time".
+            drop_list: false,
+            truncate_list: false,
             rename_view: true,
             materialized_views: false,
             create_namespace: &[NamespaceKind::Schema],
+            drop_namespace: &[NamespaceKind::Schema],
+            rename_namespace: &[],
         }
+    }
+
+    fn maintenance_ops(&self, scope: super::MaintenanceScope) -> &'static [super::MaintenanceOp] {
+        super::maintenance::duckdb_ops(scope)
+    }
+
+    fn maintenance_statements(&self, op: super::MaintenanceOp, target: &super::MaintenanceTarget) -> Result<Vec<String>, DdlError> {
+        super::maintenance::duckdb_statements(self, op, target)
     }
 
     fn common_types(&self) -> &'static [&'static str] {
@@ -155,6 +168,8 @@ impl DdlDialect for DuckDb {
                 objects::truncate_statements(self, table, *restart_identity, *cascade)?
             }
             Change::CreateNamespace { kind, name } => objects::create_namespace(self, *kind, name)?,
+            Change::DropNamespace { kind, name, cascade } => objects::drop_namespace(self, *kind, name, *cascade)?,
+            Change::RenameNamespace { kind, name, to } => objects::rename_namespace(self, *kind, name, to, |keyword, from, to| format!("ALTER {keyword} {from} RENAME TO {to}"))?,
             Change::RenameTable { table, to } => {
                 vec![format!("ALTER TABLE {} RENAME TO {}", table_sql(self, table)?, ident(self, "table", to)?)]
             }
@@ -199,6 +214,7 @@ impl DdlDialect for DuckDb {
                 )))
             }
             Change::SyncRows { statements, .. } => return Ok(statements.clone()),
+            Change::CopyRows { .. } => return super::duplicate::copy_rows_statements(self, change),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
         })
     }

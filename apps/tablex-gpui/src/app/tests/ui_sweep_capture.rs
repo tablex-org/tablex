@@ -179,6 +179,9 @@ const SWEEP_SEEDS: &[(&str, &str, &[(&str, &str)])] = &[
     ("connection-tree-colors", "connection-tree", &[("TABLEX_SEED_CONNECTION_TREE", "1")]),
     ("schema-compare", "connection-tree", &[("TABLEX_SEED_SCHEMA_COMPARE", "1")]),
     ("find-data", "connection-tree", &[("TABLEX_SEED_FIND_DATA", "1")]),
+    ("readme-assistant", "showcase", &[("TABLEX_SEED_SHOWCASE", "assistant")]),
+    ("readme-mongodb", "showcase", &[("TABLEX_SEED_SHOWCASE", "mongodb")]),
+    ("readme-diagram", "showcase", &[("TABLEX_SEED_SHOWCASE", "diagram")]),
     ("access-notice", "assistant", &[("TABLEX_SEED_ACCESS_NOTICE", "1")]),
     ("mongo-aggregate-text", "mongo-grid", &[("TABLEX_SEED_AGGREGATE", "text")]),
     ("mongo-aggregate-stages", "mongo-grid", &[("TABLEX_SEED_AGGREGATE", "stages")]),
@@ -223,6 +226,10 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("value-panel-popup", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Popup)),
     ("value-panel-window", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Window)),
     ("value-panel-convert", "mongo-grid", "populated", sweep_value_panel_convert),
+    ("map-value-panel", "result-grid", "populated", sweep_map_value_panel),
+    ("map-result", "result-grid", "populated", |c| sweep_map_result(c, false)),
+    ("map-result-hover", "result-grid", "populated", |c| sweep_map_result(c, true)),
+    ("map-result-dense", "result-grid", "populated", sweep_map_dense),
     ("history-place-right", "query-history", "sample", |c| sweep_history_place(c, crate::settings::HistoryDetailPlace::Right)),
     ("history-place-bottom", "query-history", "sample", |c| sweep_history_place(c, crate::settings::HistoryDetailPlace::Bottom)),
     ("history-place-popup", "query-history", "sample", |c| sweep_history_place(c, crate::settings::HistoryDetailPlace::Popup)),
@@ -232,12 +239,40 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("error-log-popup", "result-grid", "populated", |c| sweep_error_log(c, crate::settings::ErrorLogPlace::Popup)),
     ("command-palette-cai-dat", "showcase", "showcase", sweep_palette_cai_dat),
     ("sidebar-active-only", "connection-tree", "states", sweep_sidebar_active_only),
+    ("sidebar-link-editor", "connection-tree", "sample", sweep_sidebar_link_editor),
+    ("navigator-bulk-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Bulk)),
+    ("navigator-bulk-menu-mysql", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::BulkMysql)),
+    ("navigator-maintenance-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Maintenance)),
+    ("navigator-table-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Table)),
+    ("navigator-connection-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Connection)),
+    ("navigator-mongo-collection-menu", "connection-tree", "sample", sweep_mongo_collection_menu),
+    ("navigator-column-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Column)),
+    ("navigator-schema-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Schema)),
+    ("navigator-bulk-drop-review", "connection-tree", "sample", sweep_bulk_drop_review),
+    ("navigator-duplicate-dialog", "connection-tree", "sample", sweep_duplicate_dialog),
+    ("navigator-mongo-indexes", "connection-tree", "sample", sweep_mongo_indexes),
+    ("navigator-pg-extensions", "connection-tree", "sample", sweep_pg_extensions),
+    ("navigator-transfer-drop", "connection-tree", "sample", sweep_transfer_drop),
+    ("settings-ask-every-change", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.ask_every_change")),
+    ("settings-map-tiles", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.map_osm_tiles")),
+    ("command-palette-initials", "showcase", "showcase", sweep_palette_initials),
+    ("navigator-type-ahead", "connection-tree", "sample", sweep_type_ahead),
+    ("navigator-schema-rename", "connection-tree", "sample", |c| sweep_schema_dialog(c, false)),
+    ("navigator-schema-drop", "connection-tree", "sample", |c| sweep_schema_dialog(c, true)),
     ("mongo-view-switch", "mongo-grid", "sample", sweep_mongo_view_switch),
     ("grid-hscroll-mongo", "mongo-grid", "populated", sweep_grid_hscroll),
     ("grid-hscroll-sql", "result-grid", "populated", sweep_grid_hscroll),
     ("grid-pinned-hscroll-resize", "result-grid", "populated", sweep_grid_pinned_resize),
+    ("grid-copy-menu", "result-grid", "populated", |c| sweep_copy_menu(c, &[])),
+    ("grid-copy-menu-as", "result-grid", "populated", |c| sweep_copy_menu(c, &[("down", 4), ("right", 1), ("down", 3)])),
+    ("grid-copy-menu-as-sql", "result-grid", "populated", |c| sweep_copy_menu(c, &[("down", 5), ("right", 1), ("down", 1)])),
+    ("grid-copy-menu-default", "result-grid", "populated", |c| sweep_copy_menu(c, &[("down", 7)])),
+    ("grid-cell-menu-top", "result-grid", "populated", |c| sweep_cell_menu(c, false)),
+    ("grid-cell-menu-bottom", "result-grid", "populated", |c| sweep_cell_menu(c, true)),
+    ("grid-copy-menu-mongo", "mongo-grid", "populated", |c| sweep_copy_menu(c, &[])),
     ("data-compare", "connection-tree", "sample", |c| sweep_data_compare(c, true)),
     ("data-compare-options", "connection-tree", "sample", |c| sweep_data_compare(c, false)),
+    ("connection-url", "new-connection", "sample", sweep_connection_url),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -298,6 +333,109 @@ fn sweep_value_panel_convert(c: &mut SweepCapture) -> Result<(), String> {
     c.shot_all(&name)
 }
 
+/// What the map captures draw: four districts (one with a lake), two rivers and a scatter of points around Hanoi,
+/// as PostGIS prints them (hex EWKB, SRID 4326), plus a NULL.
+fn sweep_places() -> Vec<Option<String>> {
+    let srid = Some(4326);
+    let district = |cx: f64, cy: f64, rx: f64, ry: f64, wobble: f64| -> Vec<(f64, f64)> {
+        (0..=11)
+            .map(|i| {
+                let angle = (i % 11) as f64 / 11.0 * std::f64::consts::TAU;
+                let r = 1.0 + wobble * ((i % 11) as f64 * 2.3).sin();
+                (cx + rx * r * angle.cos(), cy + ry * r * angle.sin())
+            })
+            .collect()
+    };
+    let lake: Vec<(f64, f64)> = (0..=7)
+        .map(|i| {
+            let angle = (i % 7) as f64 / 7.0 * std::f64::consts::TAU;
+            (105.835 + 0.012 * angle.cos(), 21.03 + 0.008 * angle.sin())
+        })
+        .collect();
+    let mut values = vec![
+        Some(map_polygon_rings_hex(&[district(105.85, 21.03, 0.07, 0.045, 0.18), lake], srid)),
+        Some(map_polygon_rings_hex(&[district(105.72, 21.0, 0.05, 0.05, 0.2)], srid)),
+        Some(map_polygon_rings_hex(&[district(105.9, 21.12, 0.06, 0.04, 0.15)], srid)),
+        Some(map_polygon_rings_hex(&[district(105.97, 20.97, 0.04, 0.05, 0.25)], srid)),
+        Some(map_line_hex(&(0..14).map(|i| (105.62 + 0.03 * i as f64, 21.06 + 0.025 * (i as f64 * 0.9).sin())).collect::<Vec<_>>(), srid)),
+        Some(map_line_hex(&(0..10).map(|i| (105.78 + 0.02 * (i as f64 * 0.7).cos(), 20.88 + 0.03 * i as f64)).collect::<Vec<_>>(), srid)),
+        None,
+    ];
+    let mut random = MapRandom(7);
+    for _ in 0..24 {
+        values.push(Some(map_point_hex(105.66 + random.next() * 0.38, 20.9 + random.next() * 0.26, srid)));
+    }
+    values
+}
+
+fn sweep_map_data(c: &mut SweepCapture) {
+    sweep_map_values(c, sweep_places());
+}
+
+fn sweep_map_values(c: &mut SweepCapture, values: Vec<Option<String>>) {
+    c.with_app(|this, _, cx| {
+        this.set_active_grid(GridState::new(GridContentSource::Arrow(ArrowGridSource::new(vec![Arc::new(map_batch(values, "geometry"))]))));
+        this.reset_active_view();
+        cx.notify();
+    });
+    c.settle();
+}
+
+/// The value panel on a district with a lake, Map view.
+fn sweep_map_value_panel(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_map_data(c);
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        let position = crate::grid::CellPosition { row: 0, column: 1 };
+        this.select_grid_cell(tab, position);
+        this.open_cell_detail_tab(tab, CellDetailTab::Details, cx);
+        this.set_cell_detail_placement(tab, CellDetailPlacement::Right, cx);
+        this.set_binary_mode(tab, position, results::binary_view::BinaryMode::Map, cx);
+    });
+    c.settle();
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
+/// Thousands of points and polygons: dots are drawn as batched paths past 1 500 of them.
+fn sweep_map_dense(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_map_values(c, scattered(300, 4_000));
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        this.toggle_map_presentation(tab, cx);
+    });
+    c.settle();
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
+/// The whole result on the map; with `hover`, the pointer over the first district.
+fn sweep_map_result(c: &mut SweepCapture, hover: bool) -> Result<(), String> {
+    sweep_map_data(c);
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        this.toggle_map_presentation(tab, cx);
+    });
+    c.settle();
+    c.settle();
+    if hover {
+        let at = c.with_app(|this, _, cx| this.av().map.view_for_test().map(|map| map.read(cx).window_point_for_test(105.87, 21.05)));
+        let at = at.ok_or("the map is not shown")?;
+        c.cx.update_window(c.handle, |_, window, app| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() }),
+                app,
+            );
+        })
+        .map_err(|error| error.to_string())?;
+        c.settle();
+    }
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
 fn sweep_history_place(c: &mut SweepCapture, place: crate::settings::HistoryDetailPlace) -> Result<(), String> {
     c.settle(); // the scenario opens the tab and selects the failed run after 500 ms
     c.with_app(|this, _, cx| this.set_history_place(place, cx));
@@ -346,6 +484,25 @@ fn sweep_palette_cai_dat(c: &mut SweepCapture) -> Result<(), String> {
     shot
 }
 
+/// The Settings page of a setting, highlighted (run at a tall size: the headless window does not scroll to a row).
+fn sweep_settings_jump(c: &mut SweepCapture, id: &'static str) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| this.settings_jump_to(id, window, cx));
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The palette on initials: `oi` finds `order_items`, `ci` also `customer_id` of the columns.
+fn sweep_palette_initials(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| this.toggle_command_palette(window, cx));
+    c.settle();
+    c.type_text("oi");
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
 fn sweep_sidebar_active_only(c: &mut SweepCapture) -> Result<(), String> {
     let name = c.name.clone();
     c.settle();
@@ -355,6 +512,307 @@ fn sweep_sidebar_active_only(c: &mut SweepCapture) -> Result<(), String> {
         options.connected_only = true;
         this.update_sidebar_search(options, cx);
     });
+    c.settle();
+    c.shot(&format!("{name}-on"), c.handle)
+}
+
+/// Which menu of the navigator the capture opens.
+#[derive(Clone, Copy)]
+enum NavigatorMenu {
+    /// Two tables selected, right-clicked.
+    Bulk,
+    /// The same on a MySQL connection (the dialect's own entries).
+    BulkMysql,
+    /// The Maintenance submenu of a table.
+    Maintenance,
+    /// One table, right-clicked alone (its whole menu).
+    Table,
+    /// The connection row, connected.
+    Connection,
+    /// A column row.
+    Column,
+    /// A schema row.
+    Schema,
+}
+
+impl SweepCapture {
+    /// A mouse press and release of `button` at a point (in points) of the window.
+    fn mouse(&mut self, x: f32, y: f32, button: gpui::MouseButton) {
+        self.cx
+            .update_window(self.handle, |_, window, app| {
+                let position = gpui::point(gpui::px(x), gpui::px(y));
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { position, modifiers: Default::default(), button, click_count: 1, first_mouse: false }),
+                    app,
+                );
+                window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { position, modifiers: Default::default(), button, click_count: 1 }), app);
+            })
+            .unwrap();
+        self.settle();
+    }
+
+    /// A key (`down`, `escape`) pressed in the window.
+    fn key(&mut self, key: &str) {
+        let os = self.cx.update(|app| app.platform_info().os);
+        let keystroke = gpui::Keystroke::parse_with_os(key, os).expect("a keystroke");
+        self.cx.update_window(self.handle, |_, window, app| window.dispatch_keystroke(keystroke, app)).unwrap();
+        self.settle();
+    }
+}
+
+/// The y of the row `id` in the tree, in points: the rows are a fixed height from the top of the list.
+fn sweep_row_y(c: &mut SweepCapture, id: &NavigatorNodeId) -> f32 {
+    let index = c.with_app(|this, _, _| this.navigator.visible_index(id)).expect("a visible row");
+    SWEEP_TREE_TOP + SWEEP_ROW_HEIGHT * (index as f32 + 0.5) - SWEEP_TREE_SCROLL * SWEEP_ROW_HEIGHT
+}
+
+const SWEEP_TREE_TOP: f32 = 143.0;
+const SWEEP_ROW_HEIGHT: f32 = 28.0;
+const SWEEP_TREE_SCROLL: f32 = 0.0;
+const SWEEP_TREE_X: f32 = 140.0;
+
+fn sweep_navigator_menu(c: &mut SweepCapture, menu: NavigatorMenu) -> Result<(), String> {
+    use crate::connections::ConnectionKind;
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let table = |name: &str| NavigatorNodeId::Object { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: name.into() };
+    let (orders, customers) = (table("orders"), table("fixture_table_01"));
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        // The Mongo sample tree would fill the screenful: close it.
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        if matches!(menu, NavigatorMenu::BulkMysql) {
+            this.saved_connections.iter_mut().find(|saved| saved.matches_id(pg)).expect("the fixture connection").kind = ConnectionKind::Mysql;
+        }
+        match menu {
+            NavigatorMenu::Bulk | NavigatorMenu::BulkMysql | NavigatorMenu::Maintenance => {
+                this.navigator.select_visible(&orders, false, false);
+                this.navigator.select_visible(&customers, true, false);
+            }
+            NavigatorMenu::Table | NavigatorMenu::Connection | NavigatorMenu::Column | NavigatorMenu::Schema => {}
+        }
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+    });
+    c.settle();
+    let target = match menu {
+        NavigatorMenu::Column => {
+            let folder = NavigatorNodeId::TableFolder { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into(), folder: crate::navigator::TableFolder::Columns };
+            c.with_app(|this, _, cx| {
+                this.apply_scenario_expansion(&table("orders"));
+                this.apply_scenario_expansion(&folder);
+                cx.notify();
+            });
+            c.settle();
+            NavigatorNodeId::Column { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into(), column: "id".into() }
+        }
+        NavigatorMenu::Schema => NavigatorNodeId::Schema { connection: pg.into(), database: "warehouse".into(), schema: "public".into() },
+        NavigatorMenu::Connection => NavigatorNodeId::Connection { connection: pg.into() },
+        _ => orders.clone(),
+    };
+    if std::env::var("TABLEX_SWEEP_PROBE").is_ok() {
+        return c.shot(&format!("{name}-probe"), c.handle);
+    }
+    let y = sweep_row_y(c, &target);
+    c.mouse(SWEEP_TREE_X, y, gpui::MouseButton::Right);
+    if matches!(menu, NavigatorMenu::Maintenance) {
+        // Arrow down to the Maintenance entry: selecting a submenu opens it.
+        let downs = std::env::var("TABLEX_SWEEP_DOWNS").ok().and_then(|value| value.parse().ok()).unwrap_or(15);
+        for _ in 0..downs {
+            c.key("down");
+        }
+    }
+    c.shot(&name, c.handle)
+}
+
+/// The review of dropping two tables selected together.
+fn sweep_bulk_drop_review(c: &mut SweepCapture) -> Result<(), String> {
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let table = |name: &str| NavigatorNodeId::Object { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: name.into() };
+    let (orders, customers) = (table("orders"), table("fixture_table_01"));
+    c.with_app(|this, window, cx| {
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        this.navigator.select_visible(&orders, false, false);
+        this.navigator.select_visible(&customers, true, false);
+        this.navigator_ui.generation = this.navigator.generation();
+        this.run_object_menu_item(crate::app::object_actions::ObjectMenuItem::Drop(crate::app::object_actions::ObjectKind::Table), &orders, window, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
+/// The URL box of the connection dialog: empty, then a URL with a password typed into it (the fields fill, the password
+/// becomes the mask), then with the eye open.
+fn sweep_connection_url(c: &mut SweepCapture) -> Result<(), String> {
+    let inputs = c
+        .with_app(|this, _, _| this.connection_ui.last_inputs.clone())
+        .ok_or("the connection dialog is not open")?;
+    c.with_app(|_, window, cx| {
+        let kind = crate::connections::ConnectionKind::Postgres;
+        inputs.kind.set(kind);
+        inputs.apply_kind_placeholders(kind, window, cx);
+        inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&format!("{name}-empty"))?;
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.focus(window, cx)));
+    c.settle();
+    c.type_text("postgresql://alice:s3cret@db.example.com/shop");
+    c.shot_all(&format!("{name}-masked"))?;
+    c.with_app(|_, window, cx| inputs.toggle_url_reveal(window, cx));
+    c.settle();
+    c.shot_all(&format!("{name}-revealed"))
+}
+
+/// Duplicate Table on `orders`: the name dialog, then (Enter) the review it leads to.
+fn sweep_duplicate_dialog(c: &mut SweepCapture) -> Result<(), String> {
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let orders = NavigatorNodeId::Object { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into() };
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        this.navigator.select_visible(&orders, false, false);
+        this.navigator_ui.generation = this.navigator.generation();
+        if let Some(origin) = this.object_origin(&orders) {
+            this.open_duplicate_table(origin, cx);
+        }
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)?;
+    c.key("enter");
+    c.shot_all(&format!("{name}-review"))
+}
+
+/// A collection of the Mongo fixture opened to its Indexes folder, and the menu of one index.
+/// The menu of a MongoDB collection row.
+fn sweep_mongo_collection_menu(c: &mut SweepCapture) -> Result<(), String> {
+    let mongo = crate::ui_fixture::MONGO_ID;
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        let epoch = this.sessions.begin_connect(mongo).expect("not connected yet");
+        this.sessions.finish_connect(mongo, epoch, Ok(()));
+        this.refresh_mongo_database_node(mongo, "fixture_db_0", cx);
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::POSTGRES_ID.into() });
+    });
+    c.settle();
+    let collection = c
+        .with_app(|this, _, _| this.navigator.visible_rows().into_iter().find(|row| row.label == "fixture_collection_00").map(|row| row.id))
+        .ok_or("the collection row is not listed")?;
+    let y = sweep_row_y(c, &collection);
+    c.mouse(SWEEP_TREE_X, y, gpui::MouseButton::Right);
+    c.shot(&name, c.handle)
+}
+
+fn sweep_mongo_indexes(c: &mut SweepCapture) -> Result<(), String> {
+    let mongo = crate::ui_fixture::MONGO_ID;
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        // The seeded tree was made before the connection was up: list the database again, as Refresh does.
+        let epoch = this.sessions.begin_connect(mongo).expect("not connected yet");
+        this.sessions.finish_connect(mongo, epoch, Ok(()));
+        this.refresh_mongo_database_node(mongo, "fixture_db_0", cx);
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::POSTGRES_ID.into() });
+    });
+    c.settle();
+    for label in ["fixture_collection_00", "Indexes"] {
+        c.with_app(|this, _, cx| {
+            let row = this.navigator.visible_rows().into_iter().find(|row| row.label == label).expect("the row is listed");
+            this.handle_navigator_disclosure(&row, cx);
+        });
+        c.settle();
+    }
+    c.shot(&name, c.handle)?;
+    let index = NavigatorNodeId::Provider { connection: mongo.into(), node: super::mongo_index_tree::item_id("fixture_db_0", "fixture_collection_00", "created_at_1") };
+    let y = sweep_row_y(c, &index);
+    c.mouse(SWEEP_TREE_X, y, gpui::MouseButton::Right);
+    c.shot(&format!("{name}-menu"), c.handle)
+}
+
+/// The Extensions folder of the PostgreSQL schema, opened.
+fn sweep_pg_extensions(c: &mut SweepCapture) -> Result<(), String> {
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let group = |group| NavigatorNodeId::ObjectGroup { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), group };
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        // The 20 sample tables would push the folder off the screen.
+        this.navigator.toggle_expansion(&group(ObjectGroup::Tables));
+        this.apply_scenario_expansion(&group(ObjectGroup::Extensions));
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// Two tables of one connection dropped on another: the Data Transfer opens with them and that target.
+fn sweep_transfer_drop(c: &mut SweepCapture) -> Result<(), String> {
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let table = |name: &str| NavigatorNodeId::Object { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: name.into() };
+    let ids = [table("orders"), table("fixture_table_01")];
+    let target = NavigatorNodeId::Connection { connection: crate::ui_fixture::SQLITE_ID.into() };
+    c.with_app(|this, window, cx| {
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        this.drop_tables_on_row(&ids, &target, window, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)?;
+    // Next: the Target step has the connection they were dropped on.
+    let view = c.with_app(|this, _, _| this.transfers.values().next().cloned().expect("a transfer tab"));
+    c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.next(window, cx))).map_err(|error| error.to_string())?;
+    c.settle();
+    c.shot_all(&format!("{name}-target"))
+}
+
+/// Letters typed in the focused tree: the selection follows the prefix ("fix" lands on the first `fixture_table_*`).
+fn sweep_type_ahead(c: &mut SweepCapture) -> Result<(), String> {
+    c.with_app(|this, window, cx| {
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        this.navigator_ui.generation = this.navigator.generation();
+        window.focus(&this.sidebar.focus, cx);
+    });
+    c.settle();
+    for letter in ["f", "i", "x"] {
+        c.key(letter);
+    }
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// Rename Schema… (the name dialog) or Drop Schema… (its review) on the `public` schema.
+fn sweep_schema_dialog(c: &mut SweepCapture, drop: bool) -> Result<(), String> {
+    use crate::sql_ddl::NamespaceKind;
+    let schema = NavigatorNodeId::Schema { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into() };
+    c.with_app(|this, window, cx| {
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        this.navigator.select_visible(&schema, false, false);
+        this.navigator_ui.generation = this.navigator.generation();
+        let item = if drop {
+            crate::app::object_actions::ObjectMenuItem::DropNamespace(NamespaceKind::Schema)
+        } else {
+            crate::app::object_actions::ObjectMenuItem::RenameNamespace(NamespaceKind::Schema)
+        };
+        this.run_object_menu_item(item, &schema, window, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
+fn sweep_sidebar_link_editor(c: &mut SweepCapture) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| this.set_link_with_editor(true, cx));
     c.settle();
     c.shot(&format!("{name}-on"), c.handle)
 }
@@ -412,6 +870,64 @@ fn sweep_grid_pinned_resize(c: &mut SweepCapture) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     c.settle();
     c.shot(&format!("{name}-wider"), c.handle)
+}
+
+/// Right-clicks the cell at the first of `ys` (points; the grid's first row sits lower under a SQL editor and moves with the
+/// window height) that hits one, `TABLEX_SWEEP_CELL_X` (default 520) across.
+fn sweep_right_click_cell(c: &mut SweepCapture, ys: &[f32]) -> Result<(), String> {
+    let name = c.name.clone();
+    let x = std::env::var("TABLEX_SWEEP_CELL_X").ok().and_then(|value| value.parse().ok()).unwrap_or(520.0);
+    for y in ys {
+        c.mouse(x, *y, gpui::MouseButton::Right);
+        if c.with_app(|this, _, _| this.av().grid_ui.context_cell.is_some()) {
+            return Ok(());
+        }
+        c.key("escape");
+    }
+    c.shot(&format!("{name}-miss"), c.handle)?;
+    Err("the right-click did not land on a cell (the -miss shot shows the window)".into())
+}
+
+/// The cell menu alone, from a cell near the top of the grid or near its bottom.
+fn sweep_cell_menu(c: &mut SweepCapture, bottom: bool) -> Result<(), String> {
+    let name = c.name.clone();
+    c.settle();
+    let mut ys = [200.0, 260.0, 330.0, 380.0, 420.0, 470.0, 500.0, 530.0];
+    if bottom {
+        ys.reverse();
+    }
+    sweep_right_click_cell(c, &ys)?;
+    c.shot(&name, c.handle)
+}
+
+/// The cell menu with its Copy submenu open: right-click a cell, walk down to Copy, go into it, then press `steps` (key, times).
+/// The cell is at `TABLEX_SWEEP_CELL_X` (default 520 points) and the first y that hits one.
+fn sweep_copy_menu(c: &mut SweepCapture, steps: &[(&str, usize)]) -> Result<(), String> {
+    let name = c.name.clone();
+    c.settle();
+    sweep_right_click_cell(c, &[200.0, 260.0, 330.0, 380.0, 420.0, 470.0])?;
+    // The walk of the copy menu tests: database sort (2), page sort (3), details (3), Pin Column, then Copy.
+    let downs = c.with_app(|this, _, _| {
+        let tab_id = this.active_id();
+        let database_sort = this.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_mongo_find()) || this.sql_table_sortable(tab_id);
+        2 * usize::from(database_sort) + 3 + 3 + usize::from(this.pinning_available(tab_id) && !this.pinning_locked(tab_id)) + 1
+    });
+    for _ in 0..downs {
+        c.key("down");
+    }
+    c.key("right");
+    // A submenu that does not fit on the right of its menu opens on the left, where the arrow keys cannot go into it (Left
+    // goes back to the parent menu): there the shot shows it open, with no entry selected.
+    let narrow = c.with_app(|_, window, _| f32::from(window.viewport_size().width) < 1200.0);
+    for (key, times) in steps {
+        if narrow && *key == "right" {
+            break;
+        }
+        for _ in 0..*times {
+            c.key(key);
+        }
+    }
+    c.shot(&name, c.handle)
 }
 
 /// Runs the tasks until `done` holds for the Data Compare tab (its reads and its compare run on worker threads).

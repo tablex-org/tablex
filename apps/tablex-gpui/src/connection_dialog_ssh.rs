@@ -71,6 +71,10 @@ pub fn read_default_ssh_config() -> Result<SshConfig, engine_net::ConfigError> {
 
 #[derive(Clone)]
 pub struct SshTabInputs {
+    /// First, on purpose: fields drop in order, and dropping the handlers drops the copies of this
+    /// struct they hold. Those must not be the last owners of the rows (their subscriptions would
+    /// then be dropped while the handler list is being dropped).
+    _subscriptions: Rc<RefCell<Vec<gpui::Subscription>>>,
     pub enabled: Rc<Cell<bool>>,
     pub auth: Rc<Cell<SshAuthMethod>>,
     pub allow_legacy: Rc<Cell<bool>>,
@@ -113,7 +117,8 @@ pub struct SshTabInputs {
     /// The stored tunnel settings could not be read; saving resets them.
     unreadable: Rc<Cell<bool>>,
     test_handler: Rc<RefCell<Option<TestHandler>>>,
-    _subscriptions: Rc<RefCell<Vec<gpui::Subscription>>>,
+    /// What the dialog runs when the tunnel's switch is flipped.
+    changed_handler: Rc<RefCell<Option<TestHandler>>>,
 }
 
 impl SshTabInputs {
@@ -177,6 +182,7 @@ impl SshTabInputs {
             bastion_dirty: Rc::new(Cell::new(false)),
             unreadable: Rc::new(Cell::new(false)),
             test_handler: Rc::new(RefCell::new(None)),
+            changed_handler: Rc::new(RefCell::new(None)),
             _subscriptions: Rc::new(RefCell::new(Vec::new())),
         };
         this.subscribe(window, cx);
@@ -417,6 +423,11 @@ impl SshTabInputs {
         self.rows().get(index).map(|row| row.host.downgrade())
     }
 
+    /// What runs after the tunnel's switch is flipped (the dialog spells its URL again).
+    pub fn set_changed_handler(&self, handler: impl Fn(&mut Window, &mut App) + 'static) {
+        *self.changed_handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
     /// The button's action: the dialog wires it to the app.
     pub fn set_test_handler(&self, handler: impl Fn(&mut Window, &mut App) + 'static) {
         *self.test_handler.borrow_mut() = Some(Rc::new(handler));
@@ -646,9 +657,13 @@ impl SshTabInputs {
                 .child(
                     div().debug_selector(|| "ssh-enable-switch".into()).child(
                         Switch::new("ssh-enable").checked(enabled).on_click({
-                            let enabled = self.enabled.clone();
-                            move |checked, _, cx| {
+                            let (enabled, changed) = (self.enabled.clone(), self.changed_handler.clone());
+                            move |checked, window, cx| {
                                 enabled.set(*checked);
+                                let handler = changed.borrow().clone();
+                                if let Some(handler) = handler {
+                                    handler(window, cx);
+                                }
                                 cx.refresh_windows();
                             }
                         }),

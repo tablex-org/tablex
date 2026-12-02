@@ -417,6 +417,23 @@ impl NavigatorState {
         self.select_visible(&id, false, extend)
     }
 
+    /// Selects the first visible row that `wanted` accepts, looking down from the selected row (the row
+    /// itself first with `include_current`, else after it) and wrapping round. `false` when no row
+    /// matches (the selection stays).
+    pub fn select_next_matching(&mut self, include_current: bool, mut wanted: impl FnMut(&NavigatorRow) -> bool) -> bool {
+        let len = self.visible.len();
+        let current = self.selected.as_ref().and_then(|id| self.visible_index(id));
+        let start = match current {
+            Some(current) => current + usize::from(!include_current),
+            None => 0,
+        };
+        let Some(found) = (0..len).map(|step| (start + step) % len.max(1)).find(|&index| wanted(&self.visible[index])) else {
+            return false;
+        };
+        let id = self.visible[found].id.clone();
+        self.select_visible(&id, false, false)
+    }
+
     pub fn action_target(&self, id: &NavigatorNodeId) -> Option<NavigatorNodeId> {
         self.visible_lookup.contains_key(id).then(|| id.clone())
     }

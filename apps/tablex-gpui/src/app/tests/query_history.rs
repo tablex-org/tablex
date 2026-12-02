@@ -60,10 +60,12 @@ struct Seed {
     error: Option<&'static str>,
     duration_ms: Option<i64>,
     rows: i64,
+    /// The connection's name as the run kept it.
+    conn_name: Option<String>,
 }
 
 fn seed(connection: &str, sql: String, minutes_ago: f64) -> Seed {
-    Seed { connection: connection.into(), database: "app", sql, minutes_ago, error: None, duration_ms: Some(12), rows: 3 }
+    Seed { connection: connection.into(), database: "app", sql, minutes_ago, error: None, duration_ms: Some(12), rows: 3, conn_name: None }
 }
 
 fn file(seeds: Vec<Seed>) {
@@ -85,6 +87,7 @@ fn file(seeds: Vec<Seed>) {
                 error: seed.error,
                 duration_ms: seed.duration_ms,
                 kind: store_history::classify_sql(&seed.sql),
+                conn_name: seed.conn_name.as_deref(),
             },
             now_secs() - seed.minutes_ago * 60.0,
         )
@@ -396,6 +399,56 @@ fn history_the_scope_picker_narrows_by_connection_and_database_and_resets(cx: &m
     settle(visual);
     click_debug_button(visual, "history-scope-current");
     wait_rows(&app, visual, "Current", |found| found.len() == 1);
+}
+
+#[gpui::test]
+fn history_a_deleted_connection_is_named_marked_after_the_live_ones_and_still_filterable(cx: &mut TestAppContext) {
+    let (app, visual) = history_app(cx);
+    let tag = tag();
+    let live_name = format!("Live-{tag}");
+    let live = add_connection(&app, visual, &live_name);
+    // Two deleted connections of one name, and one whose runs kept no name (an older release's).
+    let short = &tag[3..15];
+    let (gone_a, gone_b, gone_c) = (format!("a1b2c3d4-{short}"), format!("e5f6a7b8-{short}"), format!("c0ffee00-{short}"));
+    let billing = format!("Billing-{tag}");
+    file(vec![
+        seed(&live, format!("SELECT '{tag}' AS live"), 1.0),
+        Seed { conn_name: Some(billing.clone()), ..seed(&gone_a, format!("SELECT '{tag}' AS gone_a"), 2.0) },
+        Seed { conn_name: Some(billing.clone()), ..seed(&gone_b, format!("SELECT '{tag}' AS gone_b"), 3.0) },
+        seed(&gone_c, format!("SELECT '{tag}' AS gone_c"), 4.0),
+    ]);
+    open_on(&app, visual, &tag, 4);
+    let view = history_view(&app, visual);
+    // The rows say which connection it was; nothing reads "Unknown".
+    let places: Vec<String> = view.read_with(visual, |view, cx| view.row_views(cx)).into_iter().map(|row| row.place.to_string()).collect();
+    assert_eq!(places[0], format!("{live_name} \u{b7} app"));
+    assert_eq!(places[1], format!("{billing} (deleted) \u{b7} app"));
+    assert_eq!(places[3], "Deleted connection (c0ffee00) \u{b7} app");
+    assert!(places.iter().all(|place| !place.contains("Unknown")), "{places:?}");
+    // The filter lists them after the saved ones, the two of one name apart by their ids.
+    let names: Vec<String> = view.read_with(visual, |view, _| view.scope_names());
+    let at = |name: &str| names.iter().position(|known| known == name).unwrap_or_else(|| panic!("{name} in {names:?}"));
+    let (a, b, c) = (at(&format!("{billing} (deleted \u{b7} a1b2c3d4)")), at(&format!("{billing} (deleted \u{b7} e5f6a7b8)")), at("Deleted connection (c0ffee00)"));
+    let first_deleted = names.iter().position(|name| name.contains("(deleted") || name.starts_with("Deleted connection")).unwrap();
+    assert!(at(&live_name) < first_deleted, "the saved connections come first: {names:?}");
+    assert!(names.iter().all(|name| !name.contains("Unknown")), "{names:?}");
+    // Clicking a deleted entry filters to its runs, and only its own (the other one of the same name stays out).
+    click_debug_button(visual, "history-scope");
+    let click = |visual: &mut gpui::VisualTestContext, index: usize| {
+        let selector: &'static str = Box::leak(format!("history-scope-connection-{index}").into_boxed_str());
+        click_debug_button(visual, selector);
+    };
+    type_in_box(visual, "history-scope-search", "e5f6a7b8");
+    click(visual, b);
+    wait_rows(&app, visual, "the second deleted connection", |found| found.len() == 1 && found[0].contains("gone_b"));
+    let scopes = view.read_with(visual, |view, _| view.query().scopes.clone());
+    assert_eq!(scopes.iter().map(|scope| scope.conn_uuid.as_str()).collect::<Vec<_>>(), [gone_b.as_str()]);
+    click_debug_button(visual, "history-scope-reset");
+    wait_rows(&app, visual, "everything again", |found| found.len() == 4);
+    type_in_box(visual, "history-scope-search", "c0ffee00");
+    click(visual, c);
+    wait_rows(&app, visual, "the connection with no name kept", |found| found.len() == 1 && found[0].contains("gone_c"));
+    let _ = a;
 }
 
 // ---- the preview and the actions ---------------------------------------------------------------------
@@ -795,11 +848,12 @@ fn history_the_real_writer_files_a_run_with_its_error_and_duration(cx: &mut Test
         error: Some("deadlock detected".into()),
         kind: store_history::classify_sql("UPDATE t"),
     };
-    crate::app::history::write_history(&run).unwrap();
+    crate::app::history::write_history(&run, Some("Orders DB")).unwrap();
     let found = store_history::search(&store_history::HistoryFilter { text: tag, ..Default::default() }, None, 10).unwrap();
     assert_eq!(found.len(), 1);
     assert!(found[0].failed());
     assert_eq!((found[0].error.as_deref(), found[0].duration_ms, found[0].kind.as_deref()), (Some("deadlock detected"), Some(31), Some("data_change")));
+    assert_eq!(found[0].conn_name.as_deref(), Some("Orders DB"), "the run keeps the connection's name");
 }
 
 #[gpui::test]
@@ -888,6 +942,7 @@ fn file_for_table(connection: &str, collection: &str, sql: &str, minutes_ago: f6
             error: None,
             duration_ms: Some(3),
             kind: store_history::classify_sql(sql),
+            conn_name: None,
         },
         now_secs() - minutes_ago * 60.0,
     )
@@ -1435,6 +1490,7 @@ fn history_one_row_is_not_rows_and_the_other_counts_follow() {
         duration_ms: Some(3),
         status: Some("ok".into()),
         kind: None,
+        conn_name: None,
     };
     let names = view_names();
     assert_eq!(history::row_view_for_test(sql(1), &names).result.as_ref(), "1 row");
@@ -1612,7 +1668,7 @@ fn file_kind(connection: &str, sql: &str, kind: Option<&str>, error: Option<&str
     match kind {
         Some(kind) => store_history::record_in(
             &conn,
-            &Record { conn_uuid: connection, database: "app", collection: "", filter: sql, project: "", sort: "", skip: 0, limit: 200, max_time_ms: 0, result_count: 1, error, duration_ms: Some(3), kind },
+            &Record { conn_uuid: connection, database: "app", collection: "", filter: sql, project: "", sort: "", skip: 0, limit: 200, max_time_ms: 0, result_count: 1, error, duration_ms: Some(3), kind, conn_name: None },
             at,
         )
         .unwrap(),

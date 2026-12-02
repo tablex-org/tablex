@@ -9,7 +9,7 @@
 //!
 //! A statement is left alone when it changes no data (`SET`, `PRAGMA`, `VACUUM`), when the
 //! server refuses it inside a transaction (PostgreSQL's `CREATE INDEX CONCURRENTLY`, `REINDEX
-//! DATABASE`, `ALTER SYSTEM`, `CREATE DATABASE`...; SQLite's `ATTACH`), or when MySQL / MariaDB
+//! DATABASE` and `REINDEX SCHEMA`, `ALTER SYSTEM`, `CREATE DATABASE`...; SQLite's `ATTACH`), or when MySQL / MariaDB
 //! commit before and after it (DDL, `LOCK TABLES`, account statements: the change would commit
 //! whatever the tab does, and "rolled back" would be false assurance).
 
@@ -152,7 +152,7 @@ impl<'a> Statement<'a> {
                 if self.concurrently && any(lead, &["CREATE", "DROP", "REINDEX"]) {
                     return Smart::No;
                 }
-                if is(lead, "REINDEX") && (1..self.count).any(|index| any(self.words[index], &["DATABASE", "SYSTEM"])) {
+                if is(lead, "REINDEX") && (1..self.count).any(|index| any(self.words[index], &["DATABASE", "SCHEMA", "SYSTEM"])) {
                     return Smart::No;
                 }
                 if (is(lead, "ALTER") && second.is_some_and(|word| is(word, "SYSTEM"))) || is(lead, "DISCARD") {
@@ -269,6 +269,7 @@ mod tests {
             "DROP INDEX CONCURRENTLY i",
             "REINDEX INDEX CONCURRENTLY i",
             "REINDEX DATABASE d",
+            "REINDEX SCHEMA public",
             "REINDEX (VERBOSE) SYSTEM d",
             "ALTER SYSTEM SET work_mem = '1GB'",
             "DISCARD ALL",

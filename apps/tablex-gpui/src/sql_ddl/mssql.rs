@@ -103,9 +103,13 @@ impl DdlDialect for SqlServer {
             drop_cascade: false,
             truncate_statement: true,
             truncate_options: false,
+            drop_list: true,
+            truncate_list: false,
             rename_view: true,
             materialized_views: false,
             create_namespace: &[NamespaceKind::Database, NamespaceKind::Schema],
+            drop_namespace: &[NamespaceKind::Database, NamespaceKind::Schema],
+            rename_namespace: &[NamespaceKind::Database],
         }
     }
 
@@ -135,6 +139,10 @@ impl DdlDialect for SqlServer {
 
     fn begin_sql(&self) -> &'static str {
         "BEGIN TRANSACTION"
+    }
+
+    fn rollback_sql(&self) -> &'static str {
+        "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"
     }
 
     fn session_setup(&self, lock_timeout_secs: u32) -> super::SessionSetup {
@@ -175,6 +183,8 @@ impl DdlDialect for SqlServer {
                 objects::truncate_statements(self, table, *restart_identity, *cascade)?
             }
             Change::CreateNamespace { kind, name } => objects::create_namespace(self, *kind, name)?,
+            Change::DropNamespace { kind, name, cascade } => objects::drop_namespace(self, *kind, name, *cascade)?,
+            Change::RenameNamespace { kind, name, to } => objects::rename_namespace(self, *kind, name, to, |keyword, from, to| format!("ALTER {keyword} {from} MODIFY NAME = {to}"))?,
             Change::AddColumn { table, column } => {
                 vec![format!("ALTER TABLE {} ADD {}", table_sql(self, table)?, self.column_definition(column)?)]
             }
@@ -247,6 +257,7 @@ impl DdlDialect for SqlServer {
                 vec![format!("ALTER TABLE {} DROP CONSTRAINT {}", table_sql(self, table)?, ident(self, "foreign key", name)?)]
             }
             Change::SyncRows { statements, .. } => return Ok(statements.clone()),
+            Change::CopyRows { .. } => return super::duplicate::copy_rows_statements(self, change),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
         })
     }

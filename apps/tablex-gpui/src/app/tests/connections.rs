@@ -702,19 +702,16 @@ fn sqlite_config_has_only_connection_and_advanced_tabs(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn url_link_fills_fields_password_eye_and_save_checkbox_work(cx: &mut TestAppContext) {
+fn typed_url_fills_fields_password_eye_and_save_checkbox_work(cx: &mut TestAppContext) {
     let (app, cx) = scenario_dialog_app(cx);
     let inputs = open_config_step(&app, cx, None);
-    cx.update(|window, app| {
-        inputs.uri.update(app, |state, cx| {
-            state.set_value(
-                "postgresql://alice:s3cret@db.example.com:6543/shop?sslmode=require&connect_timeout=9",
-                window,
-                cx,
-            )
-        });
-    });
-    dialog_click(cx, "apply-connection-url");
+    // The apply button is gone: the URL fills the fields as it is typed.
+    assert!(cx.debug_bounds("apply-connection-url").is_none());
+    tls_type(
+        cx,
+        "connection-config-url",
+        "postgresql://alice:s3cret@db.example.com:6543/shop?sslmode=require&connect_timeout=9",
+    );
     cx.read(|app| {
         assert_eq!(inputs.host.read(app).value().as_ref(), "db.example.com");
         assert_eq!(inputs.port.read(app).value().as_ref(), "6543");
@@ -725,13 +722,21 @@ fn url_link_fills_fields_password_eye_and_save_checkbox_work(cx: &mut TestAppCon
         assert_eq!(inputs.uri_options.read(app).value().as_ref(), "");
         assert_eq!(inputs.tls.read(app).mode, crate::connection_tls::TlsMode::Require);
         assert_eq!(inputs.connect_timeout.read(app).value().as_ref(), "9");
+        // The password never stays in the URL box.
+        assert_eq!(
+            inputs.uri.read(app).value().as_ref(),
+            "postgresql://alice:\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}@db.example.com:6543/shop?sslmode=require&connect_timeout=9"
+        );
     });
     assert!(cx.debug_bounds("connection-config-url-error").is_none());
-    cx.update(|window, app| {
-        inputs.uri.update(app, |state, cx| state.set_value("mysql://nope", window, cx))
-    });
-    dialog_click(cx, "apply-connection-url");
-    assert!(cx.debug_bounds("connection-config-url-error").is_some(), "invalid URL shows inline");
+    // Not a URL: no error while typing, the error line when the box loses focus (a window that
+    // is not the active one never reports that).
+    cx.update(|window, _| window.activate_window());
+    tls_type(cx, "connection-config-url", "not a url");
+    assert!(cx.debug_bounds("connection-config-url-error").is_none(), "no error while typing");
+    tls_type(cx, "connection-config-name", "x");
+    assert!(cx.debug_bounds("connection-config-url-error").is_some(), "invalid URL shows inline on blur");
+    assert_eq!(cx.read(|app| inputs.host.read(app).value().to_string()), "db.example.com", "fields untouched");
 
     // Password eye toggles masking.
     assert!(inputs.password.read_with(cx, |state, _| state.presentation().is_masked()));

@@ -632,7 +632,14 @@ static DEFS: &[ShortcutDef] = &[
         "Delete Selected Object",
         SIDEBAR,
         &["delete", "secondary-backspace"],
-        bind!(DeleteNavigatorSelection),
+        // Plain Backspace first edits a type-ahead prefix being typed (see `AppRoot::typeahead_backspace`).
+        |cx, chord, context| {
+            if chord == "backspace" {
+                key_binding(cx, chord, NavigatorBackspace, context)
+            } else {
+                key_binding(cx, chord, DeleteNavigatorSelection, context)
+            }
+        },
     )
     .per_platform(&["delete", "secondary-backspace", "backspace"], &["delete", "backspace"]),
     ShortcutDef::new(

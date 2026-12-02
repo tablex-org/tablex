@@ -126,6 +126,9 @@ sidebar:
   locate_in_sidebar:
     en: Locate in sidebar
     vi: Định vị trên thanh bên
+  link_with_editor:
+    en: Link with editor
+    vi: Liên kết với trình soạn thảo
   sort_connections_filter_by_type:
     en: Sort connections / Filter by type
     vi: Sắp xếp kết nối / Lọc theo loại
@@ -183,6 +186,21 @@ sidebar:
   folder_columns:
     en: Columns
     vi: Cột
+  mongo_index_unique:
+    en: "unique"
+    vi: "duy nhất"
+  mongo_index_sparse:
+    en: "sparse"
+    vi: "thưa"
+  mongo_index_ttl:
+    en: "TTL %{seconds} s"
+    vi: "TTL %{seconds} giây"
+  mongo_index_partial:
+    en: "partial"
+    vi: "một phần"
+  mongo_index_drop_prompt:
+    en: "Drop the index %{name} of %{database}.%{collection}? Queries that rely on it get slower. This command runs:"
+    vi: "Xoá chỉ mục %{name} của %{database}.%{collection}? Các truy vấn dựa vào nó sẽ chậm đi. Lệnh sẽ chạy:"
   folder_indexes:
     en: Indexes
     vi: Chỉ mục
@@ -420,6 +438,18 @@ sidebar:
   group_types:
     en: Types
     vi: Kiểu
+  reconnect_all:
+    en: "Reconnect All"
+    vi: "Kết nối lại tất cả"
+  reconnect_all_done:
+    en: "Reconnected %{count} connections."
+    vi: "Đã kết nối lại %{count} kết nối."
+  reconnect_all_failed:
+    en: "Reconnected %{ok} of %{total} connections. Failed: %{failures}"
+    vi: "Đã kết nối lại %{ok} trên %{total} kết nối. Thất bại: %{failures}"
+  group_extensions:
+    en: Extensions
+    vi: Tiện ích mở rộng
   group_events:
     en: Events
     vi: Sự kiện

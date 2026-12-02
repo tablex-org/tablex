@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -259,6 +259,7 @@ fn populated_sidebar() -> SidebarPreferences {
         compact_tab_titles: true,
         tab_rows: true,
         default_databases: HashMap::from([(SHOP.to_owned(), "shop".to_owned())]),
+        link_with_editor: true,
     }
 }
 
@@ -538,7 +539,11 @@ fn settings_of_every_release_load_with_every_value_and_survive_a_save() {
         let loaded = store::load(&path, &legacy);
         assert_eq!(loaded.notice, None, "{version}: the settings of a released version load without a notice");
         let stale = old["schema_version"].as_u64().unwrap() < u64::from(crate::settings::SCHEMA_VERSION);
-        assert_eq!(loaded.needs_save, stale, "{version}: only a file of an older schema is written back");
+        // A file that approves only in the app and has no word about asking keeps the user asked
+        // about every change, which is written down once.
+        let asks_now = old["ai"]["approve_in_app_only"] == true && old["ai"].get("ask_every_change").is_none();
+        assert_eq!(loaded.settings.ai.ask_every_change, asks_now, "{version}");
+        assert_eq!(loaded.needs_save, stale || asks_now, "{version}: only a file of an older schema is written back");
         assert_eq!(std::fs::read(&path).unwrap(), original, "{version}: loading does not write");
         assert!(!tablex.join("settings.json.corrupt").exists(), "{version}: the file was set aside as corrupt");
         assert_ne!(loaded.settings, Settings::default(), "{version}: the values were read");
@@ -1009,7 +1014,10 @@ fn the_settings_of_v0_1_13_keep_the_approval_switch_the_history_place_and_the_er
 
     let legacy = store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")));
     let loaded = store::load(&path, &legacy);
-    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false));
+    // Approving only in the app, and nothing said about asking: asked about every change from now on,
+    // written down by the next save.
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, true));
+    assert!(loaded.settings.ai.ask_every_change);
     let appearance = &loaded.settings.appearance;
     assert!(loaded.settings.ai.approve_in_app_only);
     assert_eq!(appearance.history_detail_place, Some(HistoryDetailPlace::Window));
@@ -1042,6 +1050,41 @@ fn the_settings_of_v0_1_13_keep_the_approval_switch_the_history_place_and_the_er
         assert!(written["appearance"].get("history_detail_place").is_none() && written["appearance"].get("error_log_float").is_none(), "{version}");
         assert!(!engine_connect::profile::read_approve_in_app_only(Some(&path)), "{version}: an older file asks the MCP client as before");
     }
+}
+
+/// What 0.1.15 does with the files of v0.1.14. Its `settings.json` approves only in the app and says nothing about
+/// asking before every change: the user stays asked about every change (`ai.ask_every_change`), written down by the
+/// first save, with the keys 0.1.14 reads (the schema, `ai.mcp_writes`, the approval switch) unchanged. Its sidebar
+/// preferences have no `link_with_editor`, which reads off, and the key is the only thing a save adds.
+#[test]
+fn the_files_of_v0_1_14_gain_ask_every_change_and_link_with_editor_and_lose_nothing() {
+    let dir = copy_of("v0.1.14");
+    let tablex = dir.path().join("tablex");
+    let path = tablex.join("settings.json");
+    let old = read_json(&path);
+    assert_eq!(old["schema_version"], 7);
+    assert_eq!((&old["ai"]["approve_in_app_only"], old["ai"].get("ask_every_change")), (&json!(true), None));
+
+    let legacy = store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")));
+    let loaded = store::load(&path, &legacy);
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, true));
+    assert!(loaded.settings.ai.ask_every_change);
+    store::save(&path, &loaded.settings).unwrap();
+    let written = read_json(&path);
+    assert_survives("v0.1.14", "settings.json", &old, &written);
+    assert_eq!(written["ai"]["ask_every_change"], true);
+    assert_eq!((&written["schema_version"], &written["ai"]["mcp_writes"], &written["ai"]["approve_in_app_only"]), (&old["schema_version"], &old["ai"]["mcp_writes"], &json!(true)));
+    let again = store::load(&path, &legacy);
+    assert_eq!((again.notice, again.needs_save), (None, false));
+    assert_eq!(again.settings, loaded.settings);
+
+    let sidebar = tablex.join("sidebar-preferences.json");
+    let old = read_json(&sidebar);
+    assert!(old.get("link_with_editor").is_none());
+    let prefs = SidebarPreferences::load(&sidebar).unwrap();
+    assert!(!prefs.link_with_editor, "off when the file has no word about it");
+    prefs.save(&sidebar).unwrap();
+    assert_survives("v0.1.14", "sidebar-preferences.json", &old, &read_json(&sidebar));
 }
 
 /// The audit log of `tablex-mcp` in the data dir (v0.1.13 set): the Query History reads its MCP calls,
@@ -1143,6 +1186,7 @@ fn the_files_of_v0_1_9_load_with_every_value_and_the_settings_added_since_read_a
             "editor.vim_ctrl_keys",
             "editor.vim_ignore_case",
             "editor.vim_smart_case",
+            "results.map_osm_tiles",
             "query.history_record",
             "query.history_keep_days",
             "navigation.connection_double_click",

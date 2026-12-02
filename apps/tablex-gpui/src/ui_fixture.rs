@@ -940,6 +940,11 @@ impl UiFixture {
                             .collect(),
                     ));
                 }
+                // The extensions installed in a schema: the sample database has a few in `public`.
+                if *group == ObjectGroup::Extensions {
+                    let installed: &[(&str, &str)] = if schema == "public" { &[("pg_trgm", "1.6"), ("pgcrypto", "1.3"), ("uuid-ossp", "1.1")] } else { &[] };
+                    return Ok(FixtureLoad::Children(installed.iter().map(|&(name, version)| navigator::extension_child(connection, database, schema, name, version)).collect()));
+                }
                 let names: Vec<String> = if *group == ObjectGroup::MaterializedViews {
                     vec!["monthly_revenue".into()]
                 } else if *group == ObjectGroup::Views {

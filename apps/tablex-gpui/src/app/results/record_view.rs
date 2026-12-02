@@ -50,6 +50,7 @@ impl AppRoot {
             && self.record_view_support(tab_id).is_ok()
             && !self.columns_presentation_active(tab_id)
             && !self.chart_presentation_active(tab_id)
+            && !self.map_presentation_active(tab_id)
             && !self.diagram_presentation_active(tab_id)
             && !self.plan_presentation_active(tab_id)
     }
@@ -84,7 +85,7 @@ impl AppRoot {
             return;
         }
         // A chart shown instead of the table gives way to the record.
-        if self.chart_presentation_active(tab_id) {
+        if self.chart_presentation_active(tab_id) || self.map_presentation_active(tab_id) {
             self.show_grid_presentation(tab_id, cx);
         }
         // A cell editor open in the grid belongs to the view being left.

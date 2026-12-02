@@ -466,7 +466,7 @@ impl Folded {
 /// Lower-case a char and drop its diacritics ("Cài" -> "cai", "Đóng" -> "dong"), without ever
 /// changing the char count (multi-char lowercase expansions keep the original), so folded char
 /// `i` is original char `i`.
-pub(super) fn fold_char(c: char) -> char {
+pub(in crate::app) fn fold_char(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
     }

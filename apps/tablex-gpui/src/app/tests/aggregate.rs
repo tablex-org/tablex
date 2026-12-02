@@ -945,7 +945,7 @@ fn saved_aggregations_appear_in_the_sidebar_and_open_rename_and_delete(cx: &mut 
     let other = app.read_with(visual, |this, _| {
         this.navigator.visible_rows().into_iter().find(|row| row.label == "fixture_collection_01").map(|row| row.expandable)
     });
-    assert_eq!(other, Some(false), "other collections keep no chevron");
+    assert_eq!(other, Some(true), "other collections expand too: to their Indexes folder");
     expand_sidebar_row(&app, visual, "fixture_collection_00");
     assert!(sidebar_labels(&app, visual).iter().any(|label| label == "Aggregations (1)"), "{:?}", sidebar_labels(&app, visual));
     expand_sidebar_row(&app, visual, "Aggregations (1)");
@@ -1000,7 +1000,7 @@ fn saved_aggregations_appear_in_the_sidebar_and_open_rename_and_delete(cx: &mut 
     visual.cx.executor().advance_clock(Duration::from_millis(50));
     settle(visual);
     assert!(saved_rows(&app, visual).is_empty());
-    assert_eq!(expandable(&app, visual), Some(false), "no saved aggregations: no chevron");
+    assert_eq!(expandable(&app, visual), Some(true), "no saved aggregations: the Indexes folder is all that is left to open");
     let draft = agg_draft(&app, visual);
     assert!(draft.saved_id.is_none() && draft.dirty, "the open tab keeps its pipeline but is no longer saved");
 }

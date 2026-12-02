@@ -67,8 +67,8 @@ const MIGRATIONS: &[Migration] = &[
     },
 ];
 
-/// 7: "Let MCP clients run changes" is gone; the access level decides, and every change is asked
-/// about one by one. The file keeps `ai.mcp_writes: true` so an older `tablex-mcp` paired with this
+/// 7: "Let MCP clients run changes" is gone; the access level decides, and a dangerous change is
+/// asked about (every change, with `ask_every_change`). The file keeps `ai.mcp_writes: true` so an older `tablex-mcp` paired with this
 /// app still allows writes on a Read and write connection. When the switch was off, a connection
 /// that is set to Read and write could not be changed through MCP until now: the next start tells
 /// the user which ones (once, see `access_notice_pending`).
@@ -79,6 +79,11 @@ fn merge_mcp_writes_into_agent_access(settings: &mut Settings, _: &Legacy) {
         || settings.connection_types.iter().any(|ty| ty.agent_access == AgentLevel::ReadWrite);
     settings.ai.access_notice_pending = !settings.ai.mcp_writes || widened;
     settings.ai.mcp_writes = true;
+}
+
+/// `ai.ask_every_change` as the file says it (`None`: no such key, or a file that is not an object).
+fn ask_every_change_key(text: &str) -> Option<bool> {
+    serde_json::from_str::<serde_json::Value>(text).ok()?.get("ai")?.get("ask_every_change")?.as_bool()
 }
 
 /// `ai.mcp_writes` as the file says it (`None`: no such key, or a file that is not an object).
@@ -196,6 +201,11 @@ pub fn load(path: &Path, legacy: &Legacy) -> Loaded {
             if mcp_writes_key(&text).is_none() {
                 settings.ai.mcp_writes = true;
             }
+            // `tablex-mcp` asks before every change when a file that only approves in the app does
+            // not say otherwise; the page shows the same (the file itself is not rewritten).
+            if settings.ai.approve_in_app_only && ask_every_change_key(&text).is_none() {
+                settings.ai.ask_every_change = true;
+            }
             Loaded {
                 notice: Some(format!(
                     "The settings were written by a newer version of tablex (format {}); unknown settings are ignored",
@@ -220,10 +230,16 @@ pub fn load(path: &Path, legacy: &Legacy) -> Loaded {
             if switched_off {
                 settings.ai.access_notice_pending = true;
             }
+            // A user who only approves in the app does not trust their client enough to let it
+            // change data unasked: a file that does not say (an older tablex) keeps them asked.
+            let asks_by_default = settings.ai.approve_in_app_only && ask_every_change_key(&text).is_none();
+            if asks_by_default {
+                settings.ai.ask_every_change = true;
+            }
             Loaded {
                 settings,
                 notice: None,
-                needs_save: stale || switched_off,
+                needs_save: stale || switched_off || asks_by_default,
             }
         }
         Err(error) => {
@@ -532,6 +548,42 @@ mod tests {
         save(&path, &settings).unwrap();
         assert!(load(&path, &Legacy::default()).settings.ai.approve_in_app_only);
         assert!(engine_connect::profile::read_approve_in_app_only(Some(&path)), "the MCP reader sees it");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ask_every_change_is_off_in_an_older_file_and_survives_a_save_for_tablex_mcp() {
+        let dir = temp_dir();
+        let path = dir.join(FILE_NAME);
+        for old in [
+            r#"{"schema_version": 3}"#,
+            r#"{"schema_version": 7, "ai": {"agent_access": "read_write", "approve_in_app_only": false}}"#,
+        ] {
+            std::fs::write(&path, old).unwrap();
+            let loaded = load(&path, &Legacy::default());
+            assert!(!loaded.settings.ai.ask_every_change, "{old}");
+            // Saved by this version, the file still reads off, for the app and for `tablex-mcp`.
+            save(&path, &loaded.settings).unwrap();
+            assert!(!engine_connect::profile::read_ask_every_change(Some(&path)), "{old}");
+        }
+        // Only approving in the app, and no word about asking (an older tablex): asked about every
+        // change, which the next save writes down.
+        std::fs::write(&path, r#"{"schema_version": 7, "ai": {"agent_access": "read_write", "approve_in_app_only": true}}"#).unwrap();
+        let loaded = load(&path, &Legacy::default());
+        assert!(loaded.settings.ai.ask_every_change && loaded.needs_save);
+        save(&path, &loaded.settings).unwrap();
+        assert!(engine_connect::profile::ask_every_change_in_effect(Some(&path)));
+        std::fs::write(&path, r#"{"schema_version": 7, "ai": {"approve_in_app_only": true, "ask_every_change": false}}"#).unwrap();
+        let said = load(&path, &Legacy::default());
+        assert!(!said.settings.ai.ask_every_change && !said.needs_save, "the user said no");
+        // A file that does not parse reads as on for `tablex-mcp` (asking is the safe side).
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(engine_connect::profile::read_ask_every_change(Some(&path)));
+        let mut settings = Settings::default();
+        settings.ai.ask_every_change = true;
+        save(&path, &settings).unwrap();
+        assert!(load(&path, &Legacy::default()).settings.ai.ask_every_change);
+        assert!(engine_connect::profile::read_ask_every_change(Some(&path)), "the MCP reader sees it");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -888,6 +940,23 @@ mod tests {
         let loaded = load(&path, &Legacy::default());
         assert!(loaded.settings.editor.soft_wrap);
         assert!(loaded.notice.is_some() && !loaded.needs_save);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_newer_format_that_only_approves_in_the_app_shows_asking_before_every_change() {
+        let dir = temp_dir();
+        let path = dir.join(FILE_NAME);
+        for (ai, asks) in [
+            (r#"{"approve_in_app_only": true}"#, true),
+            (r#"{"approve_in_app_only": true, "ask_every_change": false}"#, false),
+            (r#"{"approve_in_app_only": false}"#, false),
+        ] {
+            std::fs::write(&path, format!(r#"{{"schema_version": 99, "ai": {ai}}}"#)).unwrap();
+            let loaded = load(&path, &Legacy::default());
+            assert_eq!(loaded.settings.ai.ask_every_change, asks, "{ai}");
+            assert!(!loaded.needs_save, "{ai}: the newer file is not rewritten");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

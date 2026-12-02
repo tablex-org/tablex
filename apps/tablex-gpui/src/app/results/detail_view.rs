@@ -673,8 +673,6 @@ impl AppRoot {
         let panel_is_window = state.placement == CellDetailPlacement::Window;
         let body_padding = if panel_is_bottom { 6.0 } else { 12.0 };
         let body_gap = if panel_is_bottom { 6.0 } else { 10.0 };
-        // About three lines of the value and its border, in every placement.
-        let value_min_height = 64.0;
         let is_details = state.tab == CellDetailTab::Details;
         let editing = is_details
             && self
@@ -683,6 +681,10 @@ impl AppRoot {
                 .edit
                 .as_ref()
                 .is_some_and(|edit| edit.position == detail.position);
+        // A geometry value on its Map view: the drawing needs room.
+        let geo_shown = !editing && has_detail && self.geo_map_shown(tab_id, detail);
+        // About three lines of the value and its border, in every placement.
+        let value_min_height = if geo_shown { 220.0 } else { 64.0 };
 
         let placement_root = cx.entity().downgrade();
         let placement = super::placement::panel_place_button(
@@ -931,6 +933,8 @@ impl AppRoot {
                     }
                 })
                 .into_any_element()
+        } else if geo_shown {
+            self.render_geo_value(tab_id)
         } else if let Some(binary) = binary {
             self.render_binary_value(tab_id, detail, binary, panel_width, cx)
         } else if let (true, Some(viewer)) =
@@ -998,7 +1002,13 @@ impl AppRoot {
             .flex_1()
             .min_h(px(value_min_height))
             .min_w(px(0.0))
-            .p(px(if json_like || editing || binary.is_some() { 2.0 } else { 8.0 }))
+            .p(px(if geo_shown {
+                0.0
+            } else if json_like || editing || binary.is_some() {
+                2.0
+            } else {
+                8.0
+            }))
             .bg(theme::surface())
             .border_1()
             .border_color(theme::border())
@@ -1040,6 +1050,34 @@ impl AppRoot {
                             this.view_mut(tab_id).detail_ui.value_mode = option;
                             this.notify_tab(tab_id, cx);
                         });
+                    }
+                }
+            });
+        // A geometry in a text cell (hex WKB, WKT): the value as it is, or drawn. A binary cell has the Map
+        // option in its own Hex / Text / Image switch.
+        let geo_modes = ButtonGroup::new(("cell-detail-geo-mode", tab_id))
+            .outline()
+            .compact()
+            .with_size(Size::XSmall)
+            .children([(false, tstatic!("map.mode_text")), (true, tstatic!("map.mode_map"))].into_iter().enumerate().map(
+                |(index, (map, label))| {
+                    Button::new(("cell-detail-geo-mode-option", index))
+                        .debug_selector(move || format!("cell-detail-geo-mode-{}", if map { "map" } else { "text" }))
+                        .label(label)
+                        .selected(geo_shown == map)
+                },
+            ))
+            .on_click({
+                let root = root.clone();
+                let position = detail.position;
+                move |selected, _, app| {
+                    if let Some(index) = selected.first() {
+                        let mode = if *index == 1 {
+                            super::binary_view::BinaryMode::Map
+                        } else {
+                            super::binary_view::BinaryMode::Text
+                        };
+                        let _ = root.update(app, |this, cx| this.set_binary_mode(tab_id, position, mode, cx));
                     }
                 }
             });
@@ -1113,6 +1151,9 @@ impl AppRoot {
             .gap(px(4.0))
             .when(json_like && !editing, |this| {
                 this.child(div().debug_selector(|| "cell-detail-value-mode".into()).child(mode_toggle))
+            })
+            .when(!editing && detail.binary.is_none() && detail.geo.is_some(), |this| {
+                this.child(div().debug_selector(|| "cell-detail-geo-modes".into()).child(geo_modes))
             })
             .when(
                 !editing && detail.binary.is_none() && detail.binary_form.is_some() && detail.editable,

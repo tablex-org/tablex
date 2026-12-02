@@ -553,35 +553,131 @@ pub(in crate::app) struct RowView {
     pub(in crate::app) place: SharedString,
     pub(in crate::app) line: SharedString,
     pub(in crate::app) failed: bool,
+    /// The connection of the row is not saved any more (the place is drawn fainter).
+    pub(in crate::app) place_deleted: bool,
 }
 
-/// The connection of a row by name: ids in lowercase to saved names.
-pub(in crate::app) type Names = HashMap<String, String>;
+/// What the manager knows of the connections: the saved ones by id (in lowercase), and the names
+/// the history kept for ids that are not saved any more (deleted since).
+#[derive(Debug, Clone, Default)]
+pub(in crate::app) struct Names {
+    live: HashMap<String, String>,
+    gone: HashMap<String, String>,
+}
 
-pub(in crate::app) fn connection_name(names: &Names, id: &str) -> String {
-    names.get(&id.to_lowercase()).cloned().unwrap_or_else(|| t!("history.unknown_connection").into_owned())
+impl From<HashMap<String, String>> for Names {
+    fn from(live: HashMap<String, String>) -> Self {
+        Self { live, gone: HashMap::new() }
+    }
+}
+
+impl Names {
+    /// The same with the names kept for deleted connections (ids in lowercase).
+    pub(in crate::app) fn with_gone(&self, gone: HashMap<String, String>) -> Self {
+        Self { live: self.live.clone(), gone }
+    }
+
+    /// Whether `id` is a saved connection.
+    pub(in crate::app) fn is_live(&self, id: &str) -> bool {
+        self.live.contains_key(&id.to_lowercase())
+    }
+}
+
+/// How a connection reads in the manager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct ConnectionLabel {
+    /// The connection's name; for a deleted one with no name kept, "Deleted connection (<short id>)".
+    pub(in crate::app) name: String,
+    /// The connection is not saved any more.
+    pub(in crate::app) deleted: bool,
+    /// `name` is the connection's own name (false: it is the stand-in for a deleted one without it).
+    pub(in crate::app) named: bool,
+}
+
+impl ConnectionLabel {
+    /// As a row or a filter entry shows it: a deleted connection's name is marked "(deleted)".
+    pub(in crate::app) fn text(&self) -> String {
+        if self.deleted && self.named {
+            t!("history.deleted_name", name = self.name.clone()).into_owned()
+        } else {
+            self.name.clone()
+        }
+    }
+
+    /// The same, with the start of the id inside the mark: for two deleted connections of one name.
+    pub(in crate::app) fn text_with_id(&self, id: &str) -> String {
+        if self.deleted && self.named {
+            t!("history.deleted_name_id", name = self.name.clone(), id = short_id(id)).into_owned()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+/// The first characters of an id: enough to tell two connections apart.
+fn short_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+/// The connection `id` of a row: its saved name; else, for a deleted one, the name the history kept
+/// (`stored` is what the row itself kept, the latest name of the id comes first); else the start of
+/// its id.
+pub(in crate::app) fn connection_label(names: &Names, id: &str, stored: Option<&str>) -> ConnectionLabel {
+    let key = id.to_lowercase();
+    if let Some(name) = names.live.get(&key) {
+        return ConnectionLabel { name: name.clone(), deleted: false, named: true };
+    }
+    if id.is_empty() {
+        return ConnectionLabel { name: t!("history.unknown_connection").into_owned(), deleted: false, named: false };
+    }
+    match names.gone.get(&key).map(String::as_str).or(stored).filter(|name| !name.is_empty()) {
+        Some(name) => ConnectionLabel { name: name.to_owned(), deleted: true, named: true },
+        None => ConnectionLabel {
+            name: t!("history.deleted_unnamed", id = short_id(id)).into_owned(),
+            deleted: true,
+            named: false,
+        },
+    }
+}
+
+/// The names the history kept for the connections of `ids` that are not saved (in `names`), by id in
+/// lowercase. Reads the database: off the UI thread.
+pub(in crate::app) fn stored_names<'a>(names: &Names, ids: impl Iterator<Item = &'a str>) -> HashMap<String, String> {
+    let mut gone = HashMap::new();
+    for id in ids {
+        let key = id.to_lowercase();
+        if names.is_live(id) || gone.contains_key(&key) || id.is_empty() {
+            continue;
+        }
+        if let Ok(Some(name)) = history::stored_connection_name(id) {
+            gone.insert(key, name);
+        }
+    }
+    gone
 }
 
 impl RowView {
     pub(in crate::app) fn new(row: Row, names: &Names) -> Self {
         let failed = row.failed();
-        let (duration, result, place, line) = match &row {
+        let (duration, result, place, line, place_deleted) = match &row {
             Row::Sql(entry) => {
                 let result = match (&entry.error, failed) {
                     (Some(error), true) => first_line(error, 120),
                     _ if entry.status.is_none() && entry.result_count == 0 => String::new(),
                     _ => rows_text(entry.result_count),
                 };
+                let label = connection_label(names, &entry.conn_uuid, entry.conn_name.as_deref());
                 let place = if entry.database.is_empty() {
-                    connection_name(names, &entry.conn_uuid)
+                    label.text()
                 } else {
-                    format!("{} \u{b7} {}", connection_name(names, &entry.conn_uuid), entry.database)
+                    format!("{} \u{b7} {}", label.text(), entry.database)
                 };
                 (
                     entry.duration_ms.map(|ms| format_duration(ms.max(0) as u64)).unwrap_or_default(),
                     result,
                     place,
                     first_line(&entry.filter, 240),
+                    label.deleted,
                 )
             }
             Row::Mcp(call) => {
@@ -591,9 +687,10 @@ impl RowView {
                     outcome_label(&call.outcome).unwrap_or_else(|| call.outcome.clone())
                 };
                 // A call with no connection (list_connections, add_connection) shows a dash, not a gap.
-                let place = call.connection_id.as_deref().map_or_else(|| NONE.to_owned(), |id| connection_name(names, id));
+                let label = call.connection_id.as_deref().map(|id| connection_label(names, id, None));
+                let place = label.as_ref().map_or_else(|| NONE.to_owned(), ConnectionLabel::text);
                 let statement = call.statement.as_deref().map(|text| first_line(text, 200)).unwrap_or_default();
-                (format_duration(call.duration_ms), result, place, mcp_line(&call.tool, &statement))
+                (format_duration(call.duration_ms), result, place, mcp_line(&call.tool, &statement), label.is_some_and(|label| label.deleted))
             }
         };
         Self {
@@ -603,6 +700,7 @@ impl RowView {
             place: place.into(),
             line: line.into(),
             failed,
+            place_deleted,
             row,
         }
     }
@@ -657,6 +755,7 @@ mod tests {
             error: None,
             duration_ms: Some(12),
             kind: Some(KIND_QUERY.into()),
+            conn_name: None,
         }
     }
 
@@ -779,7 +878,7 @@ mod tests {
 
     #[test]
     fn a_row_reads_as_one_short_line_with_its_outcome() {
-        let names: Names = [("c1".to_string(), "Shop".to_string())].into();
+        let names: Names = HashMap::from([("c1".to_string(), "Shop".to_string())]).into();
         let ok = RowView::new(Row::Sql(entry(1, 100.0, "\n  SELECT   id\nFROM t")), &names);
         assert_eq!(ok.line, "SELECT id");
         assert_eq!(ok.place, "Shop \u{b7} app");
@@ -796,10 +895,42 @@ mod tests {
         (old.status, old.duration_ms, old.kind, old.conn_uuid) = (None, None, None, "gone".into());
         let view = RowView::new(Row::Sql(old.clone()), &names);
         assert_eq!(view.duration, "");
+        assert_eq!((view.place.as_ref(), view.place_deleted), ("Deleted connection (gone) \u{b7} app", true), "never \"unknown\"");
         assert_eq!(Row::Sql(old).kind(), KIND_DATA_CHANGE, "read from the statement");
         assert_eq!(first_line(&"x".repeat(300), 10), format!("{}\u{2026}", "x".repeat(10)));
         assert_eq!(format_duration(1500), "1.5 s");
         assert_eq!(format_duration(125_000), "2 min 5 s");
+    }
+
+    #[test]
+    fn a_deleted_connection_reads_by_the_name_its_runs_kept_and_two_of_one_name_stay_apart() {
+        let names: Names = HashMap::from([("c1".to_string(), "Shop".to_string())]).into();
+        let of = |id: &str, stored: Option<&str>| {
+            let mut run = entry(1, 1.0, "SELECT 1");
+            (run.conn_uuid, run.conn_name) = (id.into(), stored.map(str::to_owned));
+            RowView::new(Row::Sql(run), &names)
+        };
+        // A saved connection reads by its saved name, whatever the row kept.
+        let live = of("C1", Some("Old name"));
+        assert_eq!((live.place.as_ref(), live.place_deleted), ("Shop \u{b7} app", false));
+        // A deleted one by the name the row kept, marked.
+        let gone = of("d2", Some("Billing"));
+        assert_eq!((gone.place.as_ref(), gone.place_deleted), ("Billing (deleted) \u{b7} app", true));
+        // The name the history kept for the id (latest run) comes before the one of the row.
+        let latest = names.with_gone(HashMap::from([("d2".to_string(), "Billing (eu)".to_string())]));
+        assert_eq!(RowView::new(Row::Sql({ let mut run = entry(1, 1.0, "SELECT 1"); run.conn_uuid = "D2".into(); run.conn_name = Some("Billing".into()); run }), &latest).place, "Billing (eu) (deleted) \u{b7} app");
+        // Nothing kept: the start of the id says which one.
+        let nameless = of("0a1b2c3d-4e5f-6789-abcd-ef0123456789", None);
+        assert_eq!(nameless.place, "Deleted connection (0a1b2c3d) \u{b7} app");
+        assert!(!nameless.place.contains("Unknown"));
+        // Distinct ids with one name: the label of a filter entry then carries the id.
+        let (a, b) = (connection_label(&names, "aaaaaaaa-1", Some("Billing")), connection_label(&names, "bbbbbbbb-2", Some("Billing")));
+        assert_eq!(a.text(), b.text());
+        assert_eq!(a.text_with_id("aaaaaaaa-1"), "Billing (deleted \u{b7} aaaaaaaa)");
+        assert_ne!(a.text_with_id("aaaaaaaa-1"), b.text_with_id("bbbbbbbb-2"));
+        // An MCP call of a deleted connection reads the same way.
+        let call = RowView::new(Row::Mcp(call(1.0, "execute_query", Some("zzzzzzzz-9"), "ok")), &names.with_gone(HashMap::from([("zzzzzzzz-9".to_string(), "Billing".to_string())])));
+        assert_eq!((call.place.as_ref(), call.place_deleted), ("Billing (deleted)", true));
     }
 
     #[test]

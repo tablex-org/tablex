@@ -132,6 +132,7 @@ impl AssetSource for Assets {
                 "info.svg",
                 "network.svg",
                 "chart-column-big.svg",
+                "map.svg",
                 "sun.svg",
                 "moon.svg",
                 "monitor.svg",
@@ -279,6 +280,7 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
         "icons/crosshair.svg" => Some(include_bytes!("../assets/icons/crosshair.svg")),
         "icons/network.svg" => Some(include_bytes!("../assets/icons/network.svg")),
         "icons/chart-column-big.svg" => Some(include_bytes!("../assets/icons/chart-column-big.svg")),
+        "icons/map.svg" => Some(include_bytes!("../assets/icons/map.svg")),
         "icons/sun.svg" => Some(include_bytes!("../assets/icons/sun.svg")),
         "icons/moon.svg" => Some(include_bytes!("../assets/icons/moon.svg")),
         "icons/monitor.svg" => Some(include_bytes!("../assets/icons/monitor.svg")),
@@ -303,6 +305,7 @@ mod tests {
         assert!(super::asset("icons/cloud-download.svg").is_some());
         assert!(super::asset("icons/building-2.svg").is_some());
         assert!(super::asset("icons/chart-column-big.svg").is_some());
+        assert!(super::asset("icons/map.svg").is_some());
         assert!(super::asset("icons/filter.svg").is_some());
         assert!(super::asset("icons/play.svg").is_some());
         assert!(super::asset("icons/chevron-down.svg").is_some());

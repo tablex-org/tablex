@@ -101,7 +101,9 @@ impl AppRoot {
                 }
             }
             NavigatorNodeId::Provider { .. } => {
-                if let Some(target) = self.mongo_node_target(id) {
+                if let Some(index) = self.mongo_index_target(id) {
+                    Some(index.name)
+                } else if let Some(target) = self.mongo_node_target(id) {
                     Some(match target.collection {
                         Some(collection) if qualified => format!("{}.{collection}", target.database),
                         Some(collection) => collection,

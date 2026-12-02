@@ -17,6 +17,7 @@ pub(super) mod find;
 pub(super) mod footer;
 pub(super) mod grid;
 pub(super) mod json_view;
+pub(super) mod map;
 pub(super) mod mongo;
 pub(super) mod mutations;
 pub(super) mod pinning;
@@ -211,6 +212,8 @@ pub(super) struct TabView {
     pub(super) detail_ui: DetailUiState,
     /// Charts from a result: settings, prepared chart and export notice (see `chart`).
     pub(super) chart: chart::ChartTabState,
+    /// The geometry of the result on a map (see `map`).
+    pub(super) map: map::MapTabState,
     pub(super) json_views: json_view::JsonViews,
     pub(super) mongo: mongo::MongoTabUi,
     pub(super) history: HistoryPanel,
@@ -259,6 +262,7 @@ impl Default for TabView {
             grid_ui: GridUiState::default(),
             detail_ui: DetailUiState::default(),
             chart: chart::ChartTabState::default(),
+            map: map::MapTabState::default(),
             json_views: json_view::JsonViews::default(),
             mongo: mongo::MongoTabUi::default(),
             history: HistoryPanel::default(),
@@ -304,6 +308,8 @@ impl TabView {
         grid.sort_menu = None;
         self.detail_ui.edit = None;
         self.chart.forget_controls();
+        self.map.forget_window_bound();
+        self.detail_ui.geo.forget();
         self.forget_detail_viewers();
         self.json_views.mongo_doc = None;
         self.mongo.filter_focus = None;
