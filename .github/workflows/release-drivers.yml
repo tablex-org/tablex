@@ -597,7 +597,11 @@ jobs:
   npm-packages:
     name: npm packages (assembled, not published)
     needs: release
-    if: github.repository_owner == vars.RELEASE_OWNER && github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'drivers-v')
+    # `!cancelled()` and the result check: a tag that reuses a dry run skips the build matrix, and a
+    # skipped job further up skips this one too unless the `if` has a status function.
+    if: >-
+      !cancelled() && needs.release.result == 'success'
+      && github.repository_owner == vars.RELEASE_OWNER && github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'drivers-v')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -659,7 +663,7 @@ jobs:
   npm-publish:
     name: stage the npm packages
     needs: npm-packages
-    if: github.repository_owner == vars.RELEASE_OWNER && vars.NPM_PUBLISH != 'false'
+    if: "!cancelled() && needs.npm-packages.result == 'success' && github.repository_owner == vars.RELEASE_OWNER && vars.NPM_PUBLISH != 'false'"
     runs-on: ubuntu-24.04
     environment: release
     permissions:
