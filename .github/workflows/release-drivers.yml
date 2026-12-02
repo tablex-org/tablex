@@ -33,7 +33,7 @@ name: Release Drivers
 #   npm-packages job (after release) -> the npm packages of tablex-mcp, assembled from the
 #                                      published assets and checked against the signed manifest
 #                                      (scripts/build_npm_packages.py); a workflow artifact only
-#   npm-publish job                 -> OFF unless the NPM_PUBLISH variable and NPM_TOKEN secret are set
+#   npm-publish job                 -> stages the npm packages (trusted publishing); a maintainer approves them
 #
 # The tool's version is the `version` in apps/tablex-mcp/Cargo.toml and the app
 # offers an update when it differs from the installed one: bump it in the
@@ -650,37 +650,34 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Publishing to npm is OFF. To turn it on, a maintainer of the npm organisation (`@tablex`) must:
-  #   1. create an npm automation token that can publish to that organisation and save it as the
-  #      repository secret NPM_TOKEN (Settings > Secrets and variables > Actions);
-  #   2. set the repository variable NPM_PUBLISH to `true` (the same page, Variables).
-  # Then every `drivers-v*` tag publishes the packages from the `npm-packages` job: the platform
-  # packages first, `@tablex/mcp-server` last, a version that is already on npm is skipped. The job
-  # runs in the `release` environment, so its required reviewers approve it; the packages carry npm
-  # provenance. Until both are set this job is skipped, and nothing is ever published by default.
+  # npm trusted publishing (no token): each @tablex package trusts this workflow in the `release`
+  # environment for `npm stage publish` only. Every `drivers-v*` tag stages the packages from the
+  # `npm-packages` job (platform packages first, `@tablex/mcp-server` last; a version already on npm
+  # is skipped), and a maintainer approves them with 2FA on npmjs.com (Staged Packages) or with
+  # `npm stage approve <id>`: nothing reaches users without that approval. The packages carry npm
+  # provenance. The repository variable NPM_PUBLISH set to `false` turns the job off.
   npm-publish:
-    name: publish to npm (off unless NPM_PUBLISH is true)
+    name: stage the npm packages
     needs: npm-packages
-    if: github.repository_owner == vars.RELEASE_OWNER && vars.NPM_PUBLISH == 'true'
+    if: github.repository_owner == vars.RELEASE_OWNER && vars.NPM_PUBLISH != 'false'
     runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: read
-      id-token: write # npm provenance
+      id-token: write # npm trusted publishing (OIDC) and provenance
     steps:
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '24'
+      - name: npm with staged publishing
+        run: npm install -g npm@11.20.0 && npm --version
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: npm-tarballs
           path: tarballs
-      - name: Publish
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Stage
         run: |
           set -euo pipefail
-          test -n "${NPM_TOKEN}" || { echo "NPM_PUBLISH is true but the NPM_TOKEN secret is empty" >&2; exit 1; }
-          umask 077
-          rc="${RUNNER_TEMP}/npmrc"
-          printf '//registry.npmjs.org/:_authToken=%s\n' "${NPM_TOKEN}" > "${rc}"
           shopt -s nullglob
           platform=()
           for tarball in tarballs/*.tgz; do
@@ -688,12 +685,10 @@ jobs:
           done
           for tarball in "${platform[@]}" tarballs/tablex-mcp-server-*.tgz; do
             name="$(tar -xzOf "${tarball}" package/package.json | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(p.name+"@"+p.version)')"
-            if npm view "${name}" version --userconfig "${rc}" >/dev/null 2>&1; then
+            if npm view "${name}" version >/dev/null 2>&1; then
               echo "${name} is already on npm; skipped"
               continue
             fi
-            npm publish "${tarball}" --access public --provenance --userconfig "${rc}"
+            npm stage publish "${tarball}" --access public --provenance
+            echo "${name} staged: approve it on npmjs.com (Staged Packages)" >> "${GITHUB_STEP_SUMMARY}"
           done
-      - name: Remove the npm credentials
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/npmrc"
