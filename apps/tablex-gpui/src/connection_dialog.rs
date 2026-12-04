@@ -3702,7 +3702,7 @@ mod tests {
         assert_eq!(inputs.preset.get(), None);
     }
 
-    /// The presets of the cloud, analytics and cache services: each tile is in its category, fills the port, user and
+    /// The presets of the cloud, analytics, time-series and cache services: each tile is in its category, fills the port, user and
     /// database of its service, and a Redis service that takes only TLS starts with Secure on (the URI says `rediss://`).
     #[gpui::test]
     fn the_service_presets_start_with_their_own_defaults_and_tls(cx: &mut TestAppContext) {
@@ -3744,6 +3744,7 @@ mod tests {
             match category {
                 connection_picker_catalog::PickerCategory::Relational => "relational",
                 connection_picker_catalog::PickerCategory::Analytics => "analytics",
+                connection_picker_catalog::PickerCategory::TimeSeries => "time-series",
                 connection_picker_catalog::PickerCategory::DocsCacheSearch => "docs-cache-search",
                 _ => unreachable!("no service preset in this category"),
             }
@@ -3753,6 +3754,10 @@ mod tests {
             ("redshift", "5439", "awsuser", "dev"),
             ("neon", "5432", "neondb_owner", "neondb"),
             ("supabase", "5432", "postgres", "postgres"),
+            ("materialize", "6875", "materialize", "materialize"),
+            ("questdb", "8812", "admin", "qdb"),
+            ("starrocks", "9030", "root", ""),
+            ("doris", "9030", "root", ""),
             ("singlestore", "3306", "root", ""),
             ("planetscale", "3306", "", ""),
             ("azuresql", "1433", "", ""),

@@ -409,6 +409,10 @@ mod tests {
         assert_eq!(Family::of(&saved(ConnectionKind::Mysql, "singlestore")), Some(Family::Mysql));
         assert_eq!(Family::of(&saved(ConnectionKind::Postgres, "redshift")), None);
         assert_eq!(Family::of(&saved(ConnectionKind::Mysql, "planetscale")), None);
+        for id in ["materialize", "questdb", "starrocks", "doris"] {
+            let kind = engine_connect::preset::by_id(id).unwrap().kind;
+            assert_eq!(Family::of(&saved(kind, id)), None, "{id} keeps none of the counters of its kind");
+        }
         assert_eq!(Family::of(&saved(ConnectionKind::Mssql, "azuresql")), None, "SQL Server has no dashboard");
     }
 

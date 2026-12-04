@@ -1020,6 +1020,10 @@ impl NavigatorState {
     /// Whether a schema of `connection` shows `group`: tables and views always, the rest when
     /// the driver advertises its kind (or has not been asked).
     fn driver_lists(&self, connection: &str, group: ObjectGroup) -> bool {
+        // A server whose catalog is read from `information_schema` has tables and views and nothing else to list.
+        if self.connection(connection).is_some_and(|saved| saved.has_quirk(engine_connect::preset::Quirk::InformationSchemaCatalog)) {
+            return matches!(group, ObjectGroup::Tables | ObjectGroup::Views | ObjectGroup::MaterializedViews);
+        }
         let Some(kind) = group.schema_object_kind().filter(|_| group != ObjectGroup::Views) else {
             return true;
         };
@@ -4388,6 +4392,31 @@ mod tests {
         state.set_driver_kinds(CONN, Some(Vec::new()));
         postgres_schema(&mut state);
         assert_eq!(titles(&state).len(), 9);
+    }
+
+    /// A server whose catalog is read from `information_schema` (Materialize, QuestDB) has tables and views, and no function, sequence,
+    /// type, trigger or extension to list: its schema shows no such group, whatever the driver advertises.
+    #[test]
+    fn a_preset_with_an_information_schema_catalog_lists_only_tables_and_views() {
+        let mut state = NavigatorState::new(vec![SavedConnection {
+            preset: engine_connect::preset::by_id("materialize"),
+            ..postgres_conn()
+        }]);
+        let schema = postgres_schema(&mut state);
+        let titles = state.children[&schema]
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter_map(|id| state.labels.get(id).cloned())
+            .collect::<Vec<_>>();
+        assert_eq!(titles, ["Tables", "Views", "Materialized Views"]);
+        // Redshift keeps every group: it has the objects, only not the partitions.
+        let mut state = NavigatorState::new(vec![SavedConnection {
+            preset: engine_connect::preset::by_id("redshift"),
+            ..postgres_conn()
+        }]);
+        let schema = postgres_schema(&mut state);
+        assert_eq!(state.children[&schema].as_ref().unwrap().len(), 9);
     }
 
     #[test]

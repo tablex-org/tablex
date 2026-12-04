@@ -31,6 +31,24 @@ pub enum Quirk {
     /// The server has no partitioned tables (no `pg_class.relispartition`): the Partitions folder and tab are not offered, and the
     /// partitions of a table are not left out of the Tables list.
     NoPartitions,
+    /// A unique-key table has no `PRIMARY` key, but the server enforces the unique key and updates by it (Apache Doris): the MySQL
+    /// driver reads the unique key columns as the primary key, so the grid edits by them.
+    UniqueKeyIsPrimary,
+    /// The server prepares only a one-row `SELECT` by key (Apache Doris), or no `UPDATE` (StarRocks): the MySQL driver sends the catalog reads and the keyed
+    /// changes as text, with the values inline.
+    NoPreparedStatements,
+    /// The server takes no `LIMIT` on `UPDATE` and `DELETE` (StarRocks, Apache Doris): the MySQL driver leaves it off a keyed change.
+    NoDmlLimit,
+    /// The server has neither `transaction_timestamp()` nor `SHOW transaction_status` (Materialize, QuestDB): the PostgreSQL driver
+    /// cannot tell whether a session is inside a transaction, and takes it for outside one.
+    NoTransactionProbe,
+    /// The server's `pg_catalog` is partial (Materialize, QuestDB): the PostgreSQL driver reads schemas, tables, views and columns from
+    /// `information_schema` and reads no keys, indexes or triggers, and the navigator lists no functions, sequences, types or
+    /// extensions.
+    InformationSchemaCatalog,
+    /// The server takes no `LIMIT .. OFFSET ..` on a subquery with a column alias list (QuestDB): the PostgreSQL driver runs a read as
+    /// written and skips the rows before the page itself.
+    NoSubqueryPaging,
 }
 
 impl Quirk {
@@ -38,6 +56,12 @@ impl Quirk {
     pub const fn driver_id(self) -> Option<&'static str> {
         match self {
             Self::NoProcessList | Self::NoTtlIndexes | Self::NoPartitions => None,
+            Self::UniqueKeyIsPrimary => Some("unique-key-is-primary"),
+            Self::NoPreparedStatements => Some("no-prepared-statements"),
+            Self::NoDmlLimit => Some("no-dml-limit"),
+            Self::NoTransactionProbe => Some("no-transaction-probe"),
+            Self::InformationSchemaCatalog => Some("information-schema-catalog"),
+            Self::NoSubqueryPaging => Some("no-subquery-paging"),
             Self::NoTriggerDefinitions => Some("no-trigger-definitions"),
             Self::NoGeneratedColumns => Some("no-generated-columns"),
             Self::TransactionStatusVariable => Some("transaction-status-variable"),
@@ -203,6 +227,46 @@ pub const PRESETS: &[Preset] = &[
         quirks: &[],
     },
     Preset {
+        id: "materialize",
+        label: "Materialize",
+        kind: ConnectionKind::Postgres,
+        port: 6875,
+        user: "materialize",
+        database: "materialize",
+        tls: false,
+        quirks: &[Quirk::NoProcessList, Quirk::NoPartitions, Quirk::NoTransactionProbe, Quirk::InformationSchemaCatalog],
+    },
+    Preset {
+        id: "questdb",
+        label: "QuestDB",
+        kind: ConnectionKind::Postgres,
+        port: 8812,
+        user: "admin",
+        database: "qdb",
+        tls: false,
+        quirks: &[Quirk::NoProcessList, Quirk::NoPartitions, Quirk::NoTransactionProbe, Quirk::InformationSchemaCatalog, Quirk::NoSubqueryPaging],
+    },
+    Preset {
+        id: "starrocks",
+        label: "StarRocks",
+        kind: ConnectionKind::Mysql,
+        port: 9030,
+        user: "root",
+        database: "",
+        tls: false,
+        quirks: &[Quirk::NoProcessList, Quirk::NoPreparedStatements, Quirk::NoDmlLimit],
+    },
+    Preset {
+        id: "doris",
+        label: "Apache Doris",
+        kind: ConnectionKind::Mysql,
+        port: 9030,
+        user: "root",
+        database: "",
+        tls: false,
+        quirks: &[Quirk::NoProcessList, Quirk::UniqueKeyIsPrimary, Quirk::NoPreparedStatements, Quirk::NoDmlLimit],
+    },
+    Preset {
         id: "singlestore",
         label: "SingleStore",
         kind: ConnectionKind::Mysql,
@@ -338,7 +402,11 @@ mod tests {
             ("redshift", Postgres, 5439, "awsuser", "dev", true),
             ("neon", Postgres, 5432, "neondb_owner", "neondb", true),
             ("supabase", Postgres, 5432, "postgres", "postgres", true),
+            ("materialize", Postgres, 6875, "materialize", "materialize", false),
+            ("questdb", Postgres, 8812, "admin", "qdb", false),
             ("singlestore", Mysql, 3306, "root", "", false),
+            ("starrocks", Mysql, 9030, "root", "", false),
+            ("doris", Mysql, 9030, "root", "", false),
             ("planetscale", Mysql, 3306, "", "", true),
             ("azuresql", Mssql, 1433, "", "", true),
             ("elasticache", Redis, 6379, "", "", true),
@@ -349,14 +417,21 @@ mod tests {
         }
     }
 
-    /// What a server lacks is a quirk only where a feature of the app would break. Redshift is a PostgreSQL 8 fork: no session list
-    /// the Process List reads, no triggers, no generated columns, no partitioned tables. PlanetScale is a Vitess cluster behind a MySQL
-    /// endpoint: it does not list or end the sessions of a connection.
+    /// What a server lacks is a quirk only where a feature of the app or a statement of a driver would break. Redshift is a PostgreSQL 8
+    /// fork: no session list the Process List reads, no triggers, no generated columns, no partitioned tables. PlanetScale is a
+    /// Vitess cluster behind a MySQL endpoint: it does not list or end the sessions of a connection. Materialize and QuestDB speak the
+    /// PostgreSQL protocol over a partial `pg_catalog`; StarRocks and Apache Doris the MySQL one over a partial `information_schema`
+    /// and a SQL that prepares and updates less.
     #[test]
     fn the_service_presets_turn_off_what_their_server_lacks() {
+        use Quirk::*;
         for (id, quirks) in [
-            ("redshift", &[Quirk::NoProcessList, Quirk::NoTriggerDefinitions, Quirk::NoGeneratedColumns, Quirk::NoPartitions][..]),
-            ("planetscale", &[Quirk::NoProcessList]),
+            ("redshift", &[NoProcessList, NoTriggerDefinitions, NoGeneratedColumns, NoPartitions][..]),
+            ("planetscale", &[NoProcessList]),
+            ("materialize", &[NoProcessList, NoPartitions, NoTransactionProbe, InformationSchemaCatalog]),
+            ("questdb", &[NoProcessList, NoPartitions, NoTransactionProbe, InformationSchemaCatalog, NoSubqueryPaging]),
+            ("starrocks", &[NoProcessList, NoPreparedStatements, NoDmlLimit]),
+            ("doris", &[NoProcessList, UniqueKeyIsPrimary, NoPreparedStatements, NoDmlLimit]),
             ("neon", &[]),
             ("supabase", &[]),
             ("singlestore", &[]),
@@ -366,11 +441,21 @@ mod tests {
         ] {
             assert_eq!(by_id(id).unwrap().quirks, quirks, "{id}");
         }
-        // Only the PostgreSQL driver is told anything; no other driver of this build knows a quirk.
-        for preset in PRESETS.iter().filter(|preset| preset.kind != ConnectionKind::Postgres) {
+        let told = |id: &str| by_id(id).unwrap().driver_quirks().collect::<Vec<_>>();
+        assert_eq!(told("redshift"), ["no-trigger-definitions", "no-generated-columns"]);
+        assert_eq!(told("materialize"), ["no-transaction-probe", "information-schema-catalog"]);
+        assert_eq!(told("questdb"), ["no-transaction-probe", "information-schema-catalog", "no-subquery-paging"]);
+        assert_eq!(told("starrocks"), ["no-prepared-statements", "no-dml-limit"]);
+        assert_eq!(told("doris"), ["unique-key-is-primary", "no-prepared-statements", "no-dml-limit"]);
+        // The drivers that take a quirk are the PostgreSQL and the MySQL one; the others are told nothing.
+        for preset in PRESETS.iter().filter(|preset| !matches!(preset.kind, ConnectionKind::Postgres | ConnectionKind::Mysql)) {
             assert_eq!(preset.driver_quirks().count(), 0, "{}", preset.id);
         }
-        assert_eq!(by_id("redshift").unwrap().driver_quirks().collect::<Vec<_>>(), ["no-trigger-definitions", "no-generated-columns"]);
+        // An older driver ignores the key and every id it does not know (the connect request is the same JSON), so a preset that
+        // needs a newer driver connects with an older one as a plain server of its kind.
+        let request: Value = serde_json::from_str(&driver_connect_request("mysql://h:9030", by_id("doris"))).unwrap();
+        assert_eq!(request["uri"], "mysql://h:9030");
+        assert_eq!(request["quirks"], serde_json::json!(["unique-key-is-primary", "no-prepared-statements", "no-dml-limit"]));
     }
 
     #[test]

@@ -1,4 +1,5 @@
-// Connection presets (TiDB, YugabyteDB, CockroachDB, TimescaleDB, Dolt, Valkey, Dragonfly, KeyDB, FerretDB) against a live server of
+// Connection presets (TiDB, YugabyteDB, CockroachDB, TimescaleDB, Dolt, Valkey, Dragonfly, KeyDB, FerretDB, Materialize, QuestDB,
+// StarRocks, Apache Doris) against a live server of
 // each. They reuse the generic live helpers of the driver they ride on (navigator, edit and
 // Properties, Process List, the Redis and MongoDB tabs), with the connection marked as the preset
 // so its quirks apply. Every test is `#[ignore]`d and needs its own URI:
@@ -12,6 +13,10 @@
 //   TABLEX_TEST_DRAGONFLY_URI    redis://127.0.0.1:6379
 //   TABLEX_TEST_KEYDB_URI        redis://127.0.0.1:6379
 //   TABLEX_TEST_FERRET_URI       mongodb://127.0.0.1:27017
+//   TABLEX_TEST_MATERIALIZE_URI  postgresql://materialize@127.0.0.1:6875/materialize
+//   TABLEX_TEST_QUESTDB_URI      postgresql://admin:<password>@127.0.0.1:8812/qdb
+//   TABLEX_TEST_STARROCKS_URI    mysql://root@127.0.0.1:9030/tablex
+//   TABLEX_TEST_DORIS_URI        mysql://root@127.0.0.1:9030/tablex
 //
 // The databases (`tablex` on the SQL ones, `tablex_seed` with one collection on FerretDB) must exist. Run them with `--run-ignored only` and the
 // exact test names; a container per preset is all they need.
@@ -311,4 +316,185 @@ fn live_ferretdb_document_edit_keeps_bson_types(cx: &mut TestAppContext) {
     if ferretdb_env() {
         mongo_document_edit_commits_set_and_unset(cx);
     }
+}
+
+// ---- Servers whose tables are not made with `id integer primary key` ----------------------------------------------------
+
+/// A live server of a preset that has its own way to create a table (a distribution clause, a designated timestamp) or no key.
+struct LiveServer {
+    id: &'static str,
+    target: (ConnectionKind, (&'static str, &'static str)),
+    env: &'static str,
+    /// The schema of the tables (`None`: the database again, as on MySQL).
+    schema: Option<&'static str>,
+    /// Creates `PRESET_LIVE_TABLE (id, name)`; the rows are inserted by `insert`.
+    create: &'static str,
+    insert: &'static str,
+    /// The table has a key the grid edits by (a table without one says so).
+    editable: bool,
+}
+
+const PRESET_LIVE_TABLE: &str = "tablex_preset_live";
+
+/// Connect, walk the sidebar to the table and each of its folders, run a query, open the table, edit a cell when the server has a
+/// key to edit by, and read Properties and the DDL. The Process List is offered exactly when the preset has no quirk against it.
+/// No error may reach the log.
+fn live_server_smoke(cx: &mut TestAppContext, server: LiveServer) {
+    let Ok(uri) = std::env::var(server.env) else {
+        eprintln!("skipped: set {} to a dedicated test server URI", server.env);
+        return;
+    };
+    use_preset(server.id);
+    let database = uri.rsplit('/').next().unwrap().split('?').next().unwrap().to_string();
+    let schema = server.schema.map_or_else(|| database.clone(), str::to_string);
+    let mut rig = nav_rig(cx, server.target.0, server.target.1, &uri);
+    let key = rig.key.clone();
+    let _table = DropScratchTable(rig.session.clone(), PRESET_LIVE_TABLE);
+    exec_confirmed(&rig.session, &format!("DROP TABLE IF EXISTS {PRESET_LIVE_TABLE}"));
+    exec_confirmed(&rig.session, server.create);
+    exec_confirmed(&rig.session, server.insert);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+
+    // The sidebar: connection -> database -> schema -> Tables -> the table -> each of its folders. A node that fails to load says why.
+    fn load_node(rig: &mut SqlRig<'_>, id: &NavigatorNodeId, part: &str) {
+        rig.click_node(id, part);
+        let (app, node) = (rig.app.clone(), id.clone());
+        wait_until(rig.visual, "a node to load", |visual| {
+            app.read_with(visual, |this, _| this.navigator.load_state(&node).is_some_and(|state| *state != crate::navigator::NodeLoadState::Loading))
+        });
+        let state = rig.app.read_with(rig.visual, |this, _| this.navigator.load_state(id).cloned());
+        assert_eq!(state, Some(crate::navigator::NodeLoadState::Loaded), "{id:?} {:?}", rig.log_text());
+        settle(rig.visual);
+    }
+    load_node(&mut rig, &connection_node(&key), "sidebar-row");
+    let databases = rig.tree_children(&connection_node(&key));
+    assert!(databases.contains(&database), "{database} in {databases:?} {:?}", rig.log_text());
+    load_node(&mut rig, &database_node(&key, &database), "nav-disclosure");
+    let schemas = rig.tree_children(&database_node(&key, &database));
+    assert!(schemas.contains(&schema), "{schema} in {schemas:?} {:?}", rig.log_text());
+    load_node(&mut rig, &schema_node(&key, &database, &schema), "nav-disclosure");
+    let tables = group_node(&key, &database, &schema, ObjectGroup::Tables);
+    load_node(&mut rig, &tables, "nav-disclosure");
+    assert!(rig.tree_children(&tables).contains(&PRESET_LIVE_TABLE.to_string()), "{:?} {:?}", rig.tree_children(&tables), rig.log_text());
+    let object = object_node(&key, &database, &schema, PRESET_LIVE_TABLE);
+    rig.expand(&object);
+    for folder in crate::navigator::TableFolder::for_kind(Some(server.target.0), false) {
+        load_node(&mut rig, &object.table_folder(*folder).expect("a table"), "nav-disclosure");
+    }
+    let columns = object.table_folder(crate::navigator::TableFolder::Columns).expect("a table");
+    assert_eq!(rig.tree_children(&columns)[..2], ["id", "name"]);
+    assert!(rig.log().is_empty(), "the sidebar: {:?}", rig.log_text());
+
+    // A query.
+    run_confirmed(&mut rig, &format!("SELECT count(*) FROM {PRESET_LIVE_TABLE}"));
+    assert_eq!(rig.rows(), 1, "{:?} {:?}", rig.status(), rig.log_text());
+    // A read of several pages: the second one is a re-run at an offset.
+    rig.set_page_size(2);
+    rig.run(&format!("SELECT id FROM {PRESET_LIVE_TABLE} ORDER BY id"));
+    rig.wait_status("page 1", |status| matches!(status, crate::query::QueryStatus::Ready { rows: 2 }));
+    assert_eq!(rig.paging(), (0, true), "{:?}", rig.log_text());
+    rig.app.update(rig.visual, |this, cx| this.next_query_page(cx));
+    rig.wait_status("page 2", |status| matches!(status, crate::query::QueryStatus::Ready { rows: 1 }));
+    assert_eq!(rig.paging(), (1, false), "{:?}", rig.log_text());
+    rig.set_page_size(200);
+
+    // Open the table; edit a cell where the server has a key.
+    rig.open_table_in(&database, server.schema, PRESET_LIVE_TABLE);
+    rig.rerun_table("", "id");
+    assert_eq!(rig.rows(), 3);
+    if server.editable {
+        rig.wait_structure();
+        rig.edit_cell(1, 1, "edited");
+        assert_eq!(rig.staged(), (1, 0));
+        rig.apply();
+        rig.wait_apply_finished();
+        rig.wait_not_running("the reload after Apply");
+        assert_eq!(rig.grid_rows()[1], ["2", "edited"], "{:?}", rig.log_text());
+    } else {
+        // No key to edit by: the grid says so and stays read-only, with no error.
+        rig.wait_structure();
+        rig.double_click_cell(0, 1);
+        assert_eq!(rig.editing(), None);
+        assert_eq!(rig.detail_error().as_deref(), Some("A single primary key is required"));
+    }
+
+    // Properties: every sub-tab the driver reports loads, and the DDL view builds a CREATE TABLE.
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    properties_open(rig.visual);
+    wait_until(rig.visual, "the properties fetch", |visual| {
+        app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().columns_panel.props.status != LoadStatus::Loading)
+    });
+    settle(rig.visual);
+    let (_, status, _, tabs) = properties_snapshot(&app, rig.visual);
+    assert_eq!(status, LoadStatus::Loaded, "{:?}", rig.log_text());
+    for sub in tabs {
+        properties_click_tab(rig.visual, sub);
+    }
+    properties_click_tab(rig.visual, PropertiesTab::Ddl);
+    app.read_with(rig.visual, |this, cx| {
+        let editor = this.workspace.runtime(tab).unwrap().columns_panel.props.ddl.as_ref().expect("DDL editor");
+        let text = editor.state.read(cx).value();
+        assert!(text.to_uppercase().contains("CREATE TABLE") && text.contains(PRESET_LIVE_TABLE), "{text}");
+    });
+    assert!(rig.log().is_empty(), "{:?}", rig.log_text());
+
+    // The Process List is there unless the preset says the server has none.
+    let quirk = preset::by_id(server.id).is_some_and(|preset| preset.has(preset::Quirk::NoProcessList));
+    rig.app.read_with(rig.visual, |this, _| assert_eq!(this.process_list_supported(&key), !quirk));
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MATERIALIZE_URI (a Materialize server)"]
+fn live_materialize_sidebar_query_properties_and_ddl(cx: &mut TestAppContext) {
+    live_server_smoke(cx, LiveServer {
+        id: "materialize",
+        target: PG_TARGET,
+        env: "TABLEX_TEST_MATERIALIZE_URI",
+        schema: Some("public"),
+        create: "CREATE TABLE tablex_preset_live (id integer, name text)",
+        insert: "INSERT INTO tablex_preset_live VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+        editable: false,
+    });
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_QUESTDB_URI (a QuestDB server)"]
+fn live_questdb_sidebar_query_properties_and_ddl(cx: &mut TestAppContext) {
+    live_server_smoke(cx, LiveServer {
+        id: "questdb",
+        target: PG_TARGET,
+        env: "TABLEX_TEST_QUESTDB_URI",
+        schema: Some("public"),
+        create: "CREATE TABLE tablex_preset_live (id int, name varchar, ts timestamp) timestamp(ts) PARTITION BY DAY",
+        insert: "INSERT INTO tablex_preset_live VALUES (1, 'a', '2024-01-01T00:00:00.000000Z'), (2, 'b', '2024-01-02T00:00:00.000000Z'), (3, 'c', '2024-01-03T00:00:00.000000Z')",
+        editable: false,
+    });
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_STARROCKS_URI (a StarRocks server)"]
+fn live_starrocks_sidebar_query_edit_properties_and_ddl(cx: &mut TestAppContext) {
+    live_server_smoke(cx, LiveServer {
+        id: "starrocks",
+        target: MYSQL_TARGET,
+        env: "TABLEX_TEST_STARROCKS_URI",
+        schema: None,
+        create: "CREATE TABLE tablex_preset_live (id int, name varchar(30)) PRIMARY KEY (id) DISTRIBUTED BY HASH (id) PROPERTIES (\"replication_num\" = \"1\")",
+        insert: "INSERT INTO tablex_preset_live VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+        editable: true,
+    });
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_DORIS_URI (an Apache Doris server)"]
+fn live_doris_sidebar_query_edit_properties_and_ddl(cx: &mut TestAppContext) {
+    live_server_smoke(cx, LiveServer {
+        id: "doris",
+        target: MYSQL_TARGET,
+        env: "TABLEX_TEST_DORIS_URI",
+        schema: None,
+        create: "CREATE TABLE tablex_preset_live (id int, name varchar(30)) UNIQUE KEY (id) DISTRIBUTED BY HASH (id) BUCKETS 1 PROPERTIES (\"replication_num\" = \"1\")",
+        insert: "INSERT INTO tablex_preset_live VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+        editable: true,
+    });
 }

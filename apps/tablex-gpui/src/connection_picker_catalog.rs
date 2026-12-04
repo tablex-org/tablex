@@ -153,7 +153,7 @@ impl PickerEntry {
     }
 }
 
-const CATALOG: [PickerEntry; 36] = [
+const CATALOG: [PickerEntry; 40] = [
     PickerEntry {
         id: "mysql",
         label: "MySQL",
@@ -337,11 +337,39 @@ const CATALOG: [PickerEntry; 36] = [
         monogram: "RS",
     },
     PickerEntry {
+        id: "starrocks",
+        label: "StarRocks",
+        category: PickerCategory::Analytics,
+        kind: Some(ConnectionKind::Mysql),
+        monogram: "SR",
+    },
+    PickerEntry {
+        id: "doris",
+        label: "Apache Doris",
+        category: PickerCategory::Analytics,
+        kind: Some(ConnectionKind::Mysql),
+        monogram: "DR",
+    },
+    PickerEntry {
+        id: "materialize",
+        label: "Materialize",
+        category: PickerCategory::Analytics,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "MZ",
+    },
+    PickerEntry {
         id: "timescaledb",
         label: "TimescaleDB",
         category: PickerCategory::TimeSeries,
         kind: Some(ConnectionKind::Postgres),
         monogram: "TS",
+    },
+    PickerEntry {
+        id: "questdb",
+        label: "QuestDB",
+        category: PickerCategory::TimeSeries,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "QD",
     },
     PickerEntry {
         id: "sqlite",
@@ -526,6 +554,10 @@ mod tests {
             ("supabase", PickerCategory::Relational),
             ("azuresql", PickerCategory::Relational),
             ("redshift", PickerCategory::Analytics),
+            ("starrocks", PickerCategory::Analytics),
+            ("doris", PickerCategory::Analytics),
+            ("materialize", PickerCategory::Analytics),
+            ("questdb", PickerCategory::TimeSeries),
             ("elasticache", PickerCategory::DocsCacheSearch),
             ("memorydb", PickerCategory::DocsCacheSearch),
         ] {
@@ -535,6 +567,7 @@ mod tests {
         let no_postgres = DriverAvailability::known(ids(&["mysql"]), ids(&[]));
         assert!(!available_entries(PickerCategory::Analytics, &no_postgres).any(|entry| entry.id == "redshift"));
         assert!(available_entries(PickerCategory::Relational, &no_postgres).any(|entry| entry.id == "planetscale"));
+        assert!(available_entries(PickerCategory::Analytics, &no_postgres).any(|entry| entry.id == "starrocks"));
     }
 
     #[test]
