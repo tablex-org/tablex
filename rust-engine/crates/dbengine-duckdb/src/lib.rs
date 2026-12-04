@@ -559,7 +559,7 @@ impl DriverBackend for DuckBackend {
             connection.broken.store(true, Ordering::Release);
         }
         match outcome.result {
-            Ok(affected) => Ok(MutationOutcome::new(affected)),
+            Ok((affected, keys)) => Ok(MutationOutcome::new(affected).with_inserted_keys(keys)),
             Err(failure) => Err(failure.into_error(active.cancel_requested())),
         }
     }

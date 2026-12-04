@@ -169,7 +169,8 @@ pub(crate) fn quote_identifier(name: &str) -> String {
 }
 
 pub(crate) struct Outcome {
-    pub(crate) result: Result<u64, Failure>,
+    /// The rows changed and, per insert in order, the key columns the server filled in (`RETURNING`).
+    pub(crate) result: Result<(u64, Vec<Map<String, serde_json::Value>>), Failure>,
     /// A `ROLLBACK` failed: the transaction state is unknown.
     pub(crate) broken: bool,
 }
@@ -189,6 +190,14 @@ pub(crate) fn apply(
         Ok(types) => types,
         Err(failure) => return failed(failure, false),
     };
+    // Read before the transaction begins: only an insert needs the key.
+    let keys = match plan.changes.iter().any(|change| change.op == SqlRowOp::Insert) {
+        true => match key_columns(conn, plan) {
+            Ok(keys) => keys,
+            Err(failure) => return failed(failure, false),
+        },
+        false => Vec::new(),
+    };
     let own = !in_user_transaction;
     if own {
         if let Err(error) = conn.execute_batch("BEGIN TRANSACTION") {
@@ -199,14 +208,18 @@ pub(crate) fn apply(
     }
     let table = plan.qualified();
     let mut affected = 0;
+    let mut inserted_keys = Vec::new();
     for (index, change) in plan.changes.iter().enumerate() {
         let step = if stop() {
             Err(contract(codes::MUTATION_CANCELLED, crate::CANCELLED_BEFORE_START))
         } else {
-            apply_change(conn, &table, &types, change)
+            apply_change(conn, &table, &types, &keys, change)
         };
         match step {
-            Ok(rows) => affected += rows,
+            Ok((rows, inserted)) => {
+                affected += rows;
+                inserted_keys.extend(inserted);
+            }
             Err(failure) if own => {
                 return failed(failure, conn.execute_batch("ROLLBACK").is_err());
             }
@@ -232,7 +245,7 @@ pub(crate) fn apply(
         }
     }
     Outcome {
-        result: Ok(affected),
+        result: Ok((affected, inserted_keys)),
         broken: false,
     }
 }
@@ -251,12 +264,29 @@ fn column_types(conn: &Connection, plan: &Plan) -> Result<HashMap<String, String
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The primary key columns of the table, in key order (none for a table without one).
+fn key_columns(conn: &Connection, plan: &Plan) -> Result<Vec<String>, Failure> {
+    let mut statement = conn.prepare_cached(
+        "SELECT unnest(constraint_column_names) FROM duckdb_constraints() \
+         WHERE constraint_type = 'PRIMARY KEY' \
+           AND database_name = coalesce(?, current_database()) \
+           AND schema_name = coalesce(?, current_schema()) AND table_name = ?",
+    )?;
+    let rows = statement.query_map(
+        duckdb::params![plan.database.as_deref(), plan.schema.as_deref(), plan.table.as_str()],
+        |row| row.get::<_, String>(0),
+    )?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Runs one change; returns the rows it changed and, for an insert, the key columns the server filled in.
 fn apply_change(
     conn: &Connection,
     table: &str,
     types: &HashMap<String, String>,
+    key_columns: &[String],
     change: &SqlRowChange,
-) -> Result<u64, Failure> {
+) -> Result<(u64, Option<Map<String, serde_json::Value>>), Failure> {
     let bind = |map: &Map<String, serde_json::Value>| -> Result<Vec<Value>, Failure> {
         map.iter()
             .map(|(column, value)| bind_value(column, types.get(column), value))
@@ -271,8 +301,34 @@ fn apply_change(
                 let marks = vec!["?"; names.len()].join(", ");
                 format!("INSERT INTO {table} ({}) VALUES ({marks})", names.join(", "))
             };
-            let rows = conn.prepare(&sql)?.execute(params_from_iter(bind(&change.values)?))?;
-            exactly_one(rows)
+            // The key columns the insert did not give come back with it (`RETURNING`), printed as text.
+            let returning: Vec<&String> = key_columns
+                .iter()
+                .filter(|column| !change.values.keys().any(|given| given.eq_ignore_ascii_case(column)))
+                .collect();
+            if returning.is_empty() {
+                let rows = conn.prepare(&sql)?.execute(params_from_iter(bind(&change.values)?))?;
+                return Ok((exactly_one(rows)?, Some(Map::new())));
+            }
+            let list = returning
+                .iter()
+                .map(|column| format!("CAST({} AS VARCHAR)", quote_identifier(column)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut statement = conn.prepare(&format!("{sql} RETURNING {list}"))?;
+            let rows = statement
+                .query_map(params_from_iter(bind(&change.values)?), |row| {
+                    (0..returning.len()).map(|index| row.get::<_, Option<String>>(index)).collect::<Result<Vec<_>, _>>()
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let affected = exactly_one(rows.len())?;
+            let mut key = Map::new();
+            for (column, text) in returning.iter().zip(rows.into_iter().flatten()) {
+                if let Some(text) = text {
+                    key.insert((*column).clone(), serde_json::Value::String(text));
+                }
+            }
+            Ok((affected, Some(key)))
         }
         SqlRowOp::Update | SqlRowOp::Delete => {
             if change.key.is_empty() {
@@ -312,7 +368,7 @@ fn apply_change(
             };
             values.extend(key);
             let rows = conn.prepare(&sql)?.execute(params_from_iter(values))?;
-            exactly_one(rows)
+            Ok((exactly_one(rows)?, None))
         }
     }
 }

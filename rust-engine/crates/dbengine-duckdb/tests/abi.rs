@@ -211,6 +211,41 @@ fn the_user_transaction_is_followed_and_a_mutation_joins_it() {
 }
 
 #[test]
+fn inserts_report_the_key_columns_the_server_filled_in() {
+    let connection = connect("duckdb://:memory:");
+    ok(query(connection, "CREATE SEQUENCE ids START 41"));
+    ok(query(connection, "CREATE TABLE t (id BIGINT PRIMARY KEY DEFAULT nextval('ids'), note VARCHAR)"));
+    let done = ok(mutate(
+        connection,
+        "batch",
+        json!({"changes": [
+            {"op": "insert", "values": {"note": "a"}},
+            {"op": "insert", "values": {"id": 100, "note": "given"}},
+            {"op": "insert", "values": {"note": "b"}},
+        ]}),
+    ));
+    assert_eq!(done["inserted_keys"], json!([{"id": "41"}, {}, {"id": "42"}]), "{done}");
+    assert_eq!(rows(connection, "SELECT * FROM t WHERE id IN (41, 42, 100)"), 3);
+    // A table without a key, and an update, report nothing.
+    ok(query(connection, "CREATE TABLE nokey (a INT)"));
+    let request = |object: &str, kind: &str, change: Value| {
+        let request = CString::new(
+            json!({
+                "operation_id": next_operation(), "kind": kind, "database": null, "object": object,
+                "identity": {}, "payload": change,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // SAFETY: `request` is a live NUL-terminated string.
+        ok(take(unsafe { dbengine_mutate(connection, request.as_ptr()) }))
+    };
+    assert!(request("nokey", "insert", json!({"op": "insert", "values": {"a": 1}})).get("inserted_keys").is_none());
+    let update = request("t", "update", json!({"op": "update", "key": {"id": 41}, "values": {"note": "z"}}));
+    assert!(update.get("inserted_keys").is_none());
+}
+
+#[test]
 fn a_batch_that_stops_inside_the_users_transaction_says_what_was_applied() {
     let connection = connect("duckdb://:memory:");
     ok(query(connection, "CREATE TABLE t (id INT PRIMARY KEY, note VARCHAR)"));
