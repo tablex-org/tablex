@@ -17,6 +17,8 @@ pub enum CellDetailPlacement {
     Popup,
     /// An OS window of its own, [`POPUP_DEFAULT_SIZE`] big at first.
     Window,
+    /// A workspace tab of its own, next to the tab whose result it follows.
+    Tab,
 }
 
 /// Below this rendered panel width the tab strip drops labels (icon-only).
@@ -522,20 +524,26 @@ impl CellDetailState {
     }
 
     #[cfg(test)]
-    /// Right -> Bottom -> Popup -> Right. `Window` is left out: it opens an OS window, so it is
-    /// picked from the placement menu only.
+    /// Right -> Bottom -> Popup -> Right. `Window` and `Tab` are left out: they open an OS window
+    /// or a tab, so they are picked from the placement menu only.
     pub fn cycle_placement(&mut self) {
         self.placement = match self.placement {
             CellDetailPlacement::Right => CellDetailPlacement::Bottom,
             CellDetailPlacement::Bottom => CellDetailPlacement::Popup,
-            CellDetailPlacement::Popup | CellDetailPlacement::Window => CellDetailPlacement::Right,
+            CellDetailPlacement::Popup | CellDetailPlacement::Window | CellDetailPlacement::Tab => {
+                CellDetailPlacement::Right
+            }
         };
         self.popup.drag = None;
     }
 
     pub fn set_placement(&mut self, placement: CellDetailPlacement) {
         if placement == CellDetailPlacement::Window && self.placement != CellDetailPlacement::Window {
-            self.before_window = self.placement;
+            // A tab is not somewhere to go back to from a window: the panel docks at the right.
+            self.before_window = match self.placement {
+                CellDetailPlacement::Tab => CellDetailPlacement::Right,
+                placement => placement,
+            };
         }
         self.placement = placement;
         self.popup.drag = None;
@@ -550,9 +558,10 @@ impl CellDetailState {
 
     pub fn panel_size(&self) -> f32 {
         match self.placement {
-            CellDetailPlacement::Right | CellDetailPlacement::Popup | CellDetailPlacement::Window => {
-                self.right_width
-            }
+            CellDetailPlacement::Right
+            | CellDetailPlacement::Popup
+            | CellDetailPlacement::Window
+            | CellDetailPlacement::Tab => self.right_width,
             CellDetailPlacement::Bottom => self.bottom_height,
         }
     }
@@ -561,8 +570,8 @@ impl CellDetailState {
         match self.placement {
             CellDetailPlacement::Right => self.right_width = size,
             CellDetailPlacement::Bottom => self.bottom_height = size,
-            // The popup has its own geometry and the window its own size; docked sizes are untouched.
-            CellDetailPlacement::Popup | CellDetailPlacement::Window => {}
+            // The popup has its own geometry, the window and the tab their own size; docked sizes are untouched.
+            CellDetailPlacement::Popup | CellDetailPlacement::Window | CellDetailPlacement::Tab => {}
         }
     }
 }
@@ -796,6 +805,27 @@ mod tests {
         state.set_placement(CellDetailPlacement::Window);
         state.leave_window();
         assert_eq!(state.placement, CellDetailPlacement::Popup);
+    }
+
+    #[test]
+    fn tab_placement_keeps_the_docked_sizes_survives_closing_and_is_not_a_window_return() {
+        let mut state = CellDetailState::default();
+        state.set_placement(CellDetailPlacement::Tab);
+        let (right, bottom) = (state.right_width, state.bottom_height);
+        state.set_panel_size(999.0);
+        assert_eq!((state.right_width, state.bottom_height), (right, bottom));
+        state.open_tab(CellDetailTab::Details);
+        state.close();
+        assert_eq!(state.placement, CellDetailPlacement::Tab, "placement persists");
+        // A window picked from the tab goes back to a docked place, never to the tab.
+        state.set_placement(CellDetailPlacement::Window);
+        assert_eq!(state.before_window, CellDetailPlacement::Right);
+        state.leave_window();
+        assert_eq!(state.placement, CellDetailPlacement::Right);
+        // The cycle never lands on the tab.
+        state.set_placement(CellDetailPlacement::Tab);
+        state.cycle_placement();
+        assert_eq!(state.placement, CellDetailPlacement::Right);
     }
 
     #[test]

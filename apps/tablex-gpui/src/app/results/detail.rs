@@ -395,6 +395,16 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let in_window = self.cell_detail_in_window(tab_id);
+        if placement == CellDetailPlacement::Tab {
+            // A tab shows an open panel; picking Tab again brings its tab to the front.
+            if self.cell_detail_in_tab(tab_id) {
+                self.show_cell_detail_host(tab_id, cx);
+                return;
+            }
+            if !self.cell_detail_open(tab_id) {
+                return;
+            }
+        }
         if placement == CellDetailPlacement::Window {
             // A window shows an open panel; picking Window again brings its window to the front.
             if in_window {
@@ -413,7 +423,7 @@ impl AppRoot {
             self.forget_cell_detail_inputs(tab_id);
             self.open_cell_detail_window(tab_id, cx);
         }
-        // Leaving the window closes it (see `sync_cell_detail_window`).
+        // Leaving the window or the tab closes it; the tab opens here (see `sync_cell_detail_window`).
         self.notify_tab(tab_id, cx);
     }
 

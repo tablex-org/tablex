@@ -22,6 +22,13 @@
 //! same helpers. It keeps following the selection of its tab, closing the window puts the panel back
 //! where it was, and closing the tab closes the window.
 //!
+//! The cell detail panel has a Tab place too (`CellDetailPlacement::Tab`): a `TabKind::CellDetail`
+//! tab next to the tab it follows, drawing the same cached `CellDetailSurface` as the window does,
+//! so it follows the selection and builds nothing while nothing changed. Closing that tab closes the
+//! panel (the place stays Tab), leaving Tab from its menu closes the tab and docks the panel, and
+//! closing the result tab closes its Value tab. `AppRoot::set_cell_detail_placement` is the one
+//! function that moves the panel to a place.
+//!
 //! The Error Log has the same fifth place (`ErrorLogPlace::Window`, one window for the app, not one
 //! per tab): `ResultsWindow` with `WindowContent::ErrorLog`, opened and kept in step by
 //! `AppRoot::sync_error_log_place`. Closing the window puts the Error Log back where it was.
@@ -101,6 +108,8 @@ pub(in crate::app) struct ResultsPlacement {
     hidden: HashMap<u64, u64>,
     /// A tab -> the window that shows its cell detail panel (set once the window is open).
     detail_windows: HashMap<u64, DetailWindow>,
+    /// A Value tab -> the tab whose cell detail panel it shows.
+    detail_tabs: HashMap<u64, DetailTab>,
     /// The window that shows the Error Log (set once the window is open).
     error_log_window: Option<ErrorLogWindow>,
     /// The Error Log's window is being opened (a window opens after the update that asks for it).
@@ -138,6 +147,12 @@ impl ErrorLogWindow {
 /// The window of a cell detail panel and the cached view that renders the panel in it.
 struct DetailWindow {
     handle: gpui::AnyWindowHandle,
+    surface: gpui::Entity<CellDetailSurface>,
+}
+
+/// A Value tab: the tab whose panel it shows and the cached view that renders the panel in it.
+struct DetailTab {
+    source: u64,
     surface: gpui::Entity<CellDetailSurface>,
 }
 
@@ -226,7 +241,7 @@ impl AppRoot {
         anchor: u64,
         scope: crate::workspace::TabCloseScope,
     ) -> Vec<u64> {
-        let source = self.results_source(anchor);
+        let source = self.results_source(anchor).or_else(|| self.cell_detail_source(anchor));
         let mut ids = self.workspace.close_targets(anchor, scope);
         ids.retain(|id| Some(*id) != source);
         ids
@@ -363,6 +378,7 @@ impl AppRoot {
         self.results_placement.hidden.remove(&tab_id);
         // The panel's window goes with the tab too.
         self.close_cell_detail_window(tab_id, cx);
+        self.cell_detail_tab_closing(tab_id, cx);
     }
 
     /// The user closed the results window of `tab_id`: they go back beside the editor.
@@ -399,7 +415,7 @@ impl AppRoot {
                 (480.0, 320.0),
             ),
             WindowContent::CellDetail => (
-                cx.new(|_| CellDetailSurface::new(weak_root, tab_id)).into(),
+                cx.new(|_| CellDetailSurface::new(weak_root, tab_id, true)).into(),
                 self.cell_detail_window_title(tab_id).into(),
                 crate::cell_detail::POPUP_DEFAULT_SIZE,
                 crate::cell_detail::POPUP_MIN_SIZE,
@@ -670,6 +686,7 @@ impl AppRoot {
     /// tab): the window follows the selection, and closes, with the panel back where it was, once
     /// the panel is no longer a window one (closed, or put somewhere else). Free without a window.
     pub(in crate::app) fn sync_cell_detail_window(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.sync_cell_detail_tab(tab_id, cx);
         let Some(window) = self.results_placement.detail_windows.get(&tab_id) else {
             return;
         };
@@ -719,13 +736,120 @@ impl AppRoot {
 
     /// The panel of every tab with a window follows the app (`AppRoot` itself was notified).
     pub(in crate::app) fn sync_cell_detail_windows(&mut self, cx: &mut Context<Self>) {
-        if self.results_placement.detail_windows.is_empty() {
+        let placement = &self.results_placement;
+        if placement.detail_windows.is_empty() && placement.detail_tabs.is_empty() {
             return;
         }
-        let tabs: Vec<u64> = self.results_placement.detail_windows.keys().copied().collect();
+        let tabs: Vec<u64> = placement
+            .detail_windows
+            .keys()
+            .copied()
+            .chain(placement.detail_tabs.values().map(|tab| tab.source))
+            .collect();
         for tab_id in tabs {
             self.sync_cell_detail_window(tab_id, cx);
         }
+    }
+}
+
+impl AppRoot {
+    /// `tab_id`'s cell detail panel is open and set to be in a tab of its own.
+    pub(in crate::app) fn cell_detail_in_tab(&self, tab_id: u64) -> bool {
+        self.workspace
+            .runtime(tab_id)
+            .is_some_and(|runtime| runtime.cell_detail.open && runtime.cell_detail.placement == CellDetailPlacement::Tab)
+    }
+
+    /// The Value tab that shows `tab_id`'s cell detail panel.
+    pub(in crate::app) fn cell_detail_host(&self, tab_id: u64) -> Option<u64> {
+        self.results_placement
+            .detail_tabs
+            .iter()
+            .find(|(_, tab)| tab.source == tab_id)
+            .map(|(host, _)| *host)
+    }
+
+    /// The tab whose panel the Value tab `host` shows.
+    pub(in crate::app) fn cell_detail_source(&self, host: u64) -> Option<u64> {
+        self.results_placement.detail_tabs.get(&host).map(|tab| tab.source)
+    }
+
+    /// Brings the panel's Value tab to the front (picking Tab again).
+    pub(in crate::app) fn show_cell_detail_host(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if let Some(host) = self.cell_detail_host(tab_id) {
+            self.activate_tab_ui(host, cx);
+        }
+    }
+
+    /// Keeps the Value tab in step with the panel of `tab_id` (runs on each notification of the tab):
+    /// an open panel set to Tab has its tab (made here, the first time) which follows the selection,
+    /// and the tab closes once the panel is closed or put somewhere else. Free without either.
+    fn sync_cell_detail_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let wanted = self.cell_detail_in_tab(tab_id);
+        if !wanted && self.results_placement.detail_tabs.is_empty() {
+            return;
+        }
+        match (wanted, self.cell_detail_host(tab_id)) {
+            (true, Some(host)) => {
+                if let Some(tab) = self.results_placement.detail_tabs.get(&host) {
+                    let id = tab.surface.entity_id();
+                    let app: &mut gpui::App = cx;
+                    app.notify(id);
+                }
+            }
+            (true, None) => self.open_cell_detail_host(tab_id, cx),
+            (false, Some(host)) => {
+                // The panel stays as it is: only its tab goes, and the user lands where they were.
+                let back = self.workspace.active_tab().is_some_and(|tab| tab.id == host);
+                self.results_placement.detail_tabs.remove(&host);
+                self.close_tab_unremembered(host, cx);
+                if back {
+                    self.activate_tab_ui(tab_id, cx);
+                }
+            }
+            (false, None) => {}
+        }
+    }
+
+    /// Opens the Value tab of `tab_id`'s panel, named after the tab it follows.
+    fn open_cell_detail_host(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(source_title) = self.workspace.tab(tab_id).map(|tab| tab.title.clone()) else {
+            return;
+        };
+        let weak_root = cx.entity().downgrade();
+        let host = self.workspace.open_cell_detail_host_tab(tab_id, &format!("{} · {source_title}", t!("grid.value")));
+        let surface = cx.new(|_| CellDetailSurface::new(weak_root, tab_id, false));
+        self.results_placement.detail_tabs.insert(host, DetailTab { source: tab_id, surface });
+        self.activate_tab_ui(host, cx);
+    }
+
+    /// A tab closes: a Value tab closes its panel (the place stays Tab, so the panel opens in a tab
+    /// again); a tab with a Value tab takes it along.
+    fn cell_detail_tab_closing(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if let Some(tab) = self.results_placement.detail_tabs.remove(&tab_id) {
+            self.close_cell_detail_panel(tab.source, cx);
+        } else if let Some(host) = self.cell_detail_host(tab_id) {
+            self.results_placement.detail_tabs.remove(&host);
+            self.close_tab_unremembered(host, cx);
+        }
+    }
+
+    /// The content of a Value tab: the panel's cached view, filling the tab.
+    pub(in crate::app) fn render_cell_detail_host(&self, host: u64) -> gpui::AnyElement {
+        let body = match self.results_placement.detail_tabs.get(&host) {
+            // Built when its tab notifies it, not on every draw of the app's window.
+            Some(tab) => tab.surface.clone().cached(gpui::StyleRefinement::default().size_full()).into_any_element(),
+            None => div().into_any_element(),
+        };
+        div()
+            .debug_selector(|| "cell-detail-tab".into())
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .bg(theme::background())
+            .text_color(theme::text())
+            .child(body)
+            .into_any_element()
     }
 }
 
@@ -944,30 +1068,37 @@ pub(in crate::app) fn move_window_on_linux<E: gpui::InteractiveElement + gpui::S
 pub(in crate::app) struct CellDetailSurface {
     root: gpui::WeakEntity<AppRoot>,
     tab_id: u64,
+    /// It is in a window of its own (not in a Value tab of the app's window).
+    in_window: bool,
     /// The window's title as last set: only a changed one is set again.
     title: String,
 }
 
 impl CellDetailSurface {
-    fn new(root: gpui::WeakEntity<AppRoot>, tab_id: u64) -> Self {
-        Self { root, tab_id, title: String::new() }
+    fn new(root: gpui::WeakEntity<AppRoot>, tab_id: u64, in_window: bool) -> Self {
+        Self { root, tab_id, in_window, title: String::new() }
     }
 }
 
 impl Render for CellDetailSurface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab_id = self.tab_id;
+        let in_window = self.in_window;
         let root_id = self.root.entity_id();
-        // The panel renders through `AppRoot`, which makes this window its current one; the app's
-        // window takes that back (see `give_app_window_its_root`).
-        cx.defer(move |cx| give_app_window_its_root(root_id, cx));
+        if in_window {
+            // The panel renders through `AppRoot`, which makes this window its current one; the app's
+            // window takes that back (see `give_app_window_its_root`).
+            cx.defer(move |cx| give_app_window_its_root(root_id, cx));
+        }
         let title = &mut self.title;
         self.root
             .update(cx, |root, root_cx| {
-                let new_title = root.cell_detail_window_title(tab_id);
-                if new_title != *title {
-                    window.set_window_title(&new_title);
-                    *title = new_title;
+                if in_window {
+                    let new_title = root.cell_detail_window_title(tab_id);
+                    if new_title != *title {
+                        window.set_window_title(&new_title);
+                        *title = new_title;
+                    }
                 }
                 root.render_cell_detail_window(tab_id, window, root_cx)
             })

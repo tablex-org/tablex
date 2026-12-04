@@ -2160,8 +2160,8 @@ impl AppRoot {
         if !state.open {
             return closed_layout(grid_pane, rail);
         }
-        // The panel is in a window of its own: the grid keeps the whole area.
-        if state.placement == CellDetailPlacement::Window {
+        // The panel is in a window or a tab of its own: the grid keeps the whole area.
+        if matches!(state.placement, CellDetailPlacement::Window | CellDetailPlacement::Tab) {
             return closed_layout(grid_pane, rail);
         }
         // Open without a target (nothing selected yet): tabs show empty states.
@@ -2208,8 +2208,8 @@ impl AppRoot {
                             .child(detail_panel),
                     )
             }
-            CellDetailPlacement::Popup | CellDetailPlacement::Window => {
-                unreachable!("popup and window return before the docked layouts")
+            CellDetailPlacement::Popup | CellDetailPlacement::Window | CellDetailPlacement::Tab => {
+                unreachable!("popup, window and tab return before the docked layouts")
             }
             CellDetailPlacement::Bottom => {
                 let root = cx.entity().downgrade();

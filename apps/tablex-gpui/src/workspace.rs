@@ -85,6 +85,9 @@ pub enum TabKind {
     /// its place): the source tab is kept by the app. Never persisted: it is a view of another
     /// tab's result.
     Results,
+    /// The cell details panel (Value panel) of a result tab, shown in a tab of its own: the tab it
+    /// follows is kept by the app. Never persisted: it is a view of another tab's selection.
+    CellDetail,
     /// The Error Log in a tab of its own (singleton; the app keeps the one log view). Never
     /// persisted: the place is a setting, and the log opens again on demand.
     ErrorLog,
@@ -666,7 +669,7 @@ fn session_tab(tab: &Tab) -> Option<crate::gpui_session::SessionTab> {
         // Singleton utility tab; reopened on demand.
         TabKind::DriverManager | TabKind::Settings => return None,
         // A wizard over a file and a load in flight: nothing to restore.
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
     };
     Some(SessionTab {
         kind: kind.into(),
@@ -1379,11 +1382,20 @@ impl WorkspaceState {
     /// Opens a tab that shows the result of the query tab `source` (the app keeps which one), right
     /// after it in its pane.
     pub fn open_results_tab(&mut self, source: u64, title: &str) -> u64 {
+        self.open_tab_beside(TabKind::Results, source, title)
+    }
+
+    /// Opens a tab that shows the cell details panel of the tab `source`, right after it in its pane.
+    pub fn open_cell_detail_host_tab(&mut self, source: u64, title: &str) -> u64 {
+        self.open_tab_beside(TabKind::CellDetail, source, title)
+    }
+
+    fn open_tab_beside(&mut self, kind: TabKind, source: u64, title: &str) -> u64 {
         let (connection_id, database) = self
             .tab(source)
             .map(|tab| (tab.connection_id.clone(), tab.database.clone()))
             .unwrap_or_default();
-        let id = self.open_tab_with_kind(TabKind::Results, title.to_string());
+        let id = self.open_tab_with_kind(kind, title.to_string());
         if let Some(tab) = self.active_tab_mut() {
             tab.connection_id = connection_id;
             tab.database = database;
@@ -2507,6 +2519,21 @@ mod tests {
         let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
         let values: ArrayRef = Arc::new(Int64Array::from_iter_values(rows.iter().copied()));
         Arc::new(RecordBatch::try_new(schema, vec![values]).expect("valid batch"))
+    }
+
+    #[test]
+    fn a_cell_detail_tab_sits_after_its_source_and_is_left_out_of_the_session() {
+        let mut workspace = WorkspaceState::default();
+        let source = workspace.open_tab("Query 1");
+        let other = workspace.open_tab("Query 2");
+        workspace.activate_tab(source);
+        let host = workspace.open_cell_detail_host_tab(source, "Value");
+        let order: Vec<u64> = workspace.tabs().iter().map(|tab| tab.id).collect();
+        let at = order.iter().position(|id| *id == source).unwrap();
+        assert_eq!(order[at + 1], host, "next to its source, before {other}");
+        assert_eq!(workspace.tab(host).map(|tab| tab.kind), Some(TabKind::CellDetail));
+        assert!(workspace.closed_snapshot(host).is_none(), "a view of another tab is not restored");
+        assert!(workspace.snapshot().tabs.iter().all(|tab| tab.kind != "cell_detail" && tab.title != "Value"));
     }
 
     #[test]

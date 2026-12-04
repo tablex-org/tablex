@@ -447,6 +447,8 @@ impl AppRoot {
             TabKind::Profile => TabIcon::Plain("icons/chart-column-big.svg"),
             TabKind::QueryBuilder => TabIcon::Plain("icons/network.svg"),
             TabKind::Results => TabIcon::Plain("icons/rows-3.svg"),
+            // The icon of the Value panel's rail button.
+            TabKind::CellDetail => TabIcon::Plain("icons/frame.svg"),
             TabKind::ErrorLog => TabIcon::Plain("icons/triangle-alert.svg"),
             TabKind::History => TabIcon::Plain("icons/list-ordered.svg"),
             TabKind::Tasks => TabIcon::Plain("icons/calendar-clock.svg"),
@@ -507,7 +509,7 @@ fn tab_width(tab: &Tab, compact: bool) -> f32 {
         TabKind::Settings => 140.0,
         TabKind::Diagram => 200.0,
         TabKind::Source => 220.0,
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => 220.0,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => 220.0,
     };
     if compact {
         (full - 40.0f32).max(120.0)

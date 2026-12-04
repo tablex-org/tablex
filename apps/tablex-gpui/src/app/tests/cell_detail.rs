@@ -2093,17 +2093,16 @@ fn the_cell_detail_window_is_picked_from_the_placement_menu_and_closes_with_the_
     });
     settle(visual);
 
-    // The menu of the panel lists the four places, Window with the icon of the Results place menu.
+    // The menu of the panel lists the five places, Window with the icon of the Results place menu.
     click_debug_button(visual, "cell-detail-placement");
     settle(visual);
-    // In the order the Error Log and the Query History share: Right, Bottom, Popup, Window (no tab: it is a panel).
-    let items = ["right", "bottom", "popup", "window"].map(|slug| {
+    // In the order the Error Log shares: Right, Bottom, Popup, Window, Tab.
+    let items = ["right", "bottom", "popup", "window", "tab"].map(|slug| {
         visual
             .debug_bounds(Box::leak(format!("cell-detail-placement-{slug}").into_boxed_str()))
             .unwrap_or_else(|| panic!("{slug} is in the menu"))
     });
     assert!(items.windows(2).all(|pair| pair[0].top() < pair[1].top()), "in that order: {items:?}");
-    assert!(visual.debug_bounds("cell-detail-placement-tab").is_none());
     click_debug_button(visual, "cell-detail-placement-window");
     settle(visual);
     assert_eq!(window_count(visual), 2);
@@ -2530,4 +2529,230 @@ fn the_value_panels_body_never_runs_under_its_actions_at_any_window_or_panel_siz
         }
     }
     assert!(scrolled, "the smallest windows are too short for the whole body, so it scrolls");
+}
+
+/// The Value tab of `tab_id`'s panel, if its tab is open.
+fn value_tab_of(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tab_id: u64) -> Option<u64> {
+    app.read_with(visual, |this, _| this.cell_detail_host(tab_id))
+}
+
+fn value_tab_count(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> usize {
+    app.read_with(visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::CellDetail).count())
+}
+
+/// Picks `slug` in the panel's placement menu, as a click does.
+fn pick_cell_detail_place(visual: &mut gpui::VisualTestContext, slug: &'static str) {
+    click_debug_button(visual, "cell-detail-placement");
+    settle(visual);
+    click_debug_button(visual, Box::leak(format!("cell-detail-placement-{slug}").into_boxed_str()));
+    settle(visual);
+}
+
+/// The row number the panel of `tab_id` shows (its state: the tab draws what the state holds).
+fn shown_row(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tab_id: u64) -> Option<usize> {
+    app.read_with(visual, |this, _| this.tab_cell_detail(tab_id).and_then(|state| state.detail.as_ref().map(|detail| detail.row_number)))
+}
+
+#[gpui::test]
+fn the_cell_detail_tab_is_picked_from_the_placement_menu_follows_the_selection_and_closes_with_the_panel_or_the_tab(
+    cx: &mut TestAppContext,
+) {
+    let (app, visual) = context_test_app(cx, "result-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    let tab_id = app.update(visual, |this, cx| {
+        let tab_id = this.active_id();
+        this.select_grid_cell(tab_id, CellPosition { row: 1, column: 1 });
+        this.open_cell_detail_tab(tab_id, CellDetailTab::Details, cx);
+        tab_id
+    });
+    settle(visual);
+    let tab_title = app.read_with(visual, |this, _| this.workspace.tab(tab_id).unwrap().title.clone());
+    assert_eq!(value_tab_count(&app, visual), 0);
+
+    // Tab: a workspace tab of its own, named after its source, in front, with the panel in it.
+    pick_cell_detail_place(visual, "tab");
+    let host = value_tab_of(&app, visual, tab_id).expect("the panel has a tab");
+    assert_eq!(value_tab_count(&app, visual), 1);
+    assert_eq!(window_count(visual), 1, "no window");
+    app.read_with(visual, |this, _| {
+        let tab = this.workspace.tab(host).unwrap();
+        assert_eq!(tab.kind, TabKind::CellDetail);
+        assert_eq!(tab.title, format!("Value \u{b7} {tab_title}"));
+        assert_eq!(this.workspace.active_tab().map(|tab| tab.id), Some(host));
+        let state = this.tab_cell_detail(tab_id).unwrap();
+        assert!(state.open);
+        assert_eq!(state.placement, CellDetailPlacement::Tab);
+    });
+    assert!(visual.debug_bounds("cell-detail-tab").is_some());
+    assert!(visual.debug_bounds("cell-detail-panel").is_some(), "the panel renders in its tab");
+    assert!(visual.debug_bounds("cell-detail-row-value").is_some());
+    assert!(visual.debug_bounds("cell-detail-close").is_some(), "one close button: the panel's");
+    assert_eq!(shown_row(&app, visual, tab_id), Some(2));
+
+    // Picking Tab again brings that tab to the front; there is still one.
+    app.update(visual, |this, cx| this.set_cell_detail_placement(tab_id, CellDetailPlacement::Tab, cx));
+    settle(visual);
+    assert_eq!(value_tab_count(&app, visual), 1);
+
+    // Nothing changed: a frame of the app's window (its root view redraws) does not build the cached
+    // panel again; the tab's own notification does.
+    let frames = || super::results::detail_view::DETAIL_FRAMES.with(|frames| frames.borrow().len());
+    let root_view = visual.update(|window, _| window.root::<gpui_component::Root>().flatten().map(|root| root.entity_id())).expect("root view");
+    super::results::detail_view::DETAIL_FRAMES.with(|frames| frames.borrow_mut().clear());
+    visual.cx.update(|cx| cx.notify(root_view));
+    visual.run_until_parked();
+    assert_eq!(frames(), 0, "an idle frame rebuilds nothing");
+    app.update(visual, |this, cx| this.notify_tab(tab_id, cx));
+    visual.run_until_parked();
+    assert!(frames() > 0, "the panel is built when its tab notifies it");
+
+    // It follows the selection of its result tab, live.
+    app.update(visual, |this, cx| {
+        this.select_grid_cell(tab_id, CellPosition { row: 3, column: 1 });
+        this.notify_tab(tab_id, cx);
+    });
+    settle(visual);
+    assert_eq!(shown_row(&app, visual, tab_id), Some(4));
+    super::results::detail_view::DETAIL_FRAMES.with(|frames| {
+        assert!(frames.borrow().iter().any(|(position, _, _)| *position == CellPosition { row: 3, column: 1 }), "drawn for the new cell");
+    });
+
+    // The result tab keeps the whole area for its grid, and its rail.
+    app.update(visual, |this, cx| this.activate_tab_ui(tab_id, cx));
+    settle(visual);
+    assert!(visual.debug_bounds("cell-detail-panel").is_none());
+    assert!(visual.debug_bounds("cell-detail-rail").is_some(), "its rail stays");
+    app.update(visual, |this, cx| this.activate_tab_ui(host, cx));
+    settle(visual);
+
+    // The tab's close button closes the panel; the place stays Tab.
+    click_debug_button(visual, Box::leak(format!("tab-close-{host}").into_boxed_str()));
+    settle(visual);
+    assert_eq!(value_tab_count(&app, visual), 0);
+    app.read_with(visual, |this, _| {
+        let state = this.tab_cell_detail(tab_id).unwrap();
+        assert!(!state.open);
+        assert_eq!(state.placement, CellDetailPlacement::Tab);
+    });
+    assert!(visual.debug_bounds("cell-detail-panel").is_none());
+
+    // Reopening the panel opens its tab again, once.
+    app.update(visual, |this, cx| this.activate_tab_ui(tab_id, cx));
+    settle(visual);
+    click_debug_button(visual, "cell-detail-rail-details");
+    settle(visual);
+    assert_eq!(value_tab_count(&app, visual), 1);
+    let host = value_tab_of(&app, visual, tab_id).expect("a tab again");
+    assert_eq!(app.read_with(visual, |this, _| this.workspace.active_tab().map(|tab| tab.id)), Some(host));
+    assert!(visual.debug_bounds("cell-detail-panel").is_some());
+
+    // The panel's own close button closes its tab too.
+    click_debug_button(visual, "cell-detail-close");
+    settle(visual);
+    assert_eq!(value_tab_count(&app, visual), 0);
+    app.update(visual, |this, cx| this.open_cell_detail_tab(tab_id, CellDetailTab::Details, cx));
+    settle(visual);
+    assert_eq!(value_tab_count(&app, visual), 1);
+
+    // Leaving Tab from its menu closes the tab and docks the panel.
+    pick_cell_detail_place(visual, "bottom");
+    assert_eq!(value_tab_count(&app, visual), 0);
+    app.read_with(visual, |this, _| {
+        let state = this.tab_cell_detail(tab_id).unwrap();
+        assert!(state.open);
+        assert_eq!(state.placement, CellDetailPlacement::Bottom);
+        assert_eq!(this.workspace.active_tab().map(|tab| tab.id), Some(tab_id), "back on the result tab");
+    });
+    assert!(visual.debug_bounds("cell-detail-panel").is_some(), "docked");
+
+    // Closing the result tab closes its Value tab.
+    pick_cell_detail_place(visual, "tab");
+    assert_eq!(value_tab_count(&app, visual), 1);
+    app.update(visual, |this, cx| this.close_tab(tab_id, cx));
+    settle(visual);
+    assert_eq!(value_tab_count(&app, visual), 0);
+    app.read_with(visual, |this, _| assert!(this.cell_detail_host(tab_id).is_none()));
+}
+
+#[gpui::test]
+fn the_cell_detail_tab_edits_a_value_with_commit_and_cancel_and_keeps_pending_edits(cx: &mut TestAppContext) {
+    cx.update(|app| {
+        gpui_component::init(app);
+        crate::theme::init(app);
+    });
+    let (root, visual) = cx.add_window_view(|window, cx| {
+        let view = cx.new(AppRoot::new_for_test);
+        gpui_component::Root::new(view, window, cx)
+    });
+    let app = visual.cx.read(|app| root.read(app).view().clone().downcast::<AppRoot>().expect("AppRoot"));
+    let tab_id = app.update(visual, |this, _| {
+        let tab_id = this.workspace.open_ran_query_tab("Query");
+        let schema = std::sync::Arc::new(arrow_schema::Schema::new(vec![
+            arrow_schema::Field::new("id", arrow_schema::DataType::Int64, false),
+            arrow_schema::Field::new("name", arrow_schema::DataType::Utf8, true),
+        ]));
+        let batch = arrow_array::RecordBatch::try_new(
+            schema,
+            vec![
+                std::sync::Arc::new(arrow_array::Int64Array::from(vec![12])) as arrow_array::ArrayRef,
+                std::sync::Arc::new(arrow_array::StringArray::from(vec![Some("Btest")])) as arrow_array::ArrayRef,
+            ],
+        )
+        .expect("valid test batch");
+        let runtime = this.workspace.runtime_mut(tab_id).expect("query runtime");
+        runtime.grid = GridState::new(GridContentSource::Arrow(ArrowGridSource::new(vec![std::sync::Arc::new(batch)])));
+        runtime.structure_columns = vec![
+            crate::catalog::CatalogColumn { name: "id".into(), data_type: "integer".into(), nullable: false, primary_key: true, ..Default::default() },
+            crate::catalog::CatalogColumn { name: "name".into(), data_type: "text".into(), nullable: true, primary_key: false, ..Default::default() },
+        ];
+        this.reset_active_view();
+        this.select_grid_cell(this.active_id(), CellPosition { row: 0, column: 1 });
+        tab_id
+    });
+    visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(700.0)));
+    settle(visual);
+    click_debug_button(visual, "cell-detail-rail-details");
+    settle(visual);
+    pick_cell_detail_place(visual, "tab");
+    assert_eq!(value_tab_count(&app, visual), 1);
+
+    // Edit in the tab, then cancel: nothing is staged.
+    click_debug_button(visual, "cell-detail-edit");
+    settle(visual);
+    assert!(app.read_with(visual, |this, _| this.view(tab_id).detail_ui.edit.is_some()), "the editor opens in the tab");
+    app.update(visual, |this, cx| this.cancel_cell_detail_editor(tab_id, cx));
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        assert!(this.view(tab_id).detail_ui.edit.is_none());
+        assert_eq!(this.workspace.runtime(tab_id).unwrap().pending_edits.len(), 0);
+    });
+    assert!(visual.debug_bounds("cell-detail-edit").is_some());
+
+    // Edit again and commit: the value is staged, and the tab keeps showing the panel.
+    click_debug_button(visual, "cell-detail-edit");
+    settle(visual);
+    let editor = app.read_with(visual, |this, _| this.view(tab_id).detail_ui.edit.as_ref().expect("editor").editor.clone());
+    app.update_in(visual, |_, window, cx| editor.set_value("Grace", window, cx));
+    app.update(visual, |this, cx| this.commit_cell_detail_editor(tab_id, cx));
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        let runtime = this.workspace.runtime(tab_id).unwrap();
+        assert_eq!(runtime.pending_cell_text(CellPosition { row: 0, column: 1 }).map(|text| text.to_string()).as_deref(), Some("Grace"));
+        assert_eq!(runtime.pending_edits.len(), 1);
+    });
+    assert_eq!(value_tab_count(&app, visual), 1);
+    assert!(visual.debug_bounds("cell-detail-panel").is_some());
+
+    // Closing the tab closes the panel and drops an edit in progress, not the staged edit.
+    click_debug_button(visual, "cell-detail-edit");
+    settle(visual);
+    assert!(app.read_with(visual, |this, _| this.view(tab_id).detail_ui.edit.is_some()));
+    let host = value_tab_of(&app, visual, tab_id).expect("tab");
+    click_debug_button(visual, Box::leak(format!("tab-close-{host}").into_boxed_str()));
+    settle(visual);
+    assert_eq!(value_tab_count(&app, visual), 0);
+    app.read_with(visual, |this, _| {
+        assert!(this.view(tab_id).detail_ui.edit.is_none());
+        assert_eq!(this.workspace.runtime(tab_id).unwrap().pending_edits.len(), 1, "the staged edit stays");
+    });
 }

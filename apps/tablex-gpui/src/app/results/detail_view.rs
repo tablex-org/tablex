@@ -625,7 +625,8 @@ impl AppRoot {
         )
     }
 
-    /// The panel in the window of its own: the whole window, following the selection of its tab.
+    /// The panel in a surface of its own (a window or a Value tab): all of it, following the
+    /// selection of its tab.
     pub(in crate::app) fn render_cell_detail_window(
         &mut self,
         tab_id: u64,
@@ -1637,9 +1638,9 @@ pub(in crate::app) fn row_tree_value_color(type_name: &str, container: bool) -> 
 }
 
 /// The places the Value panel's menu offers (the order the three side panels share).
-const CELL_DETAIL_PLACES: [super::placement::PanelPlace; 4] = {
+const CELL_DETAIL_PLACES: [super::placement::PanelPlace; 5] = {
     use super::placement::PanelPlace;
-    [PanelPlace::Right, PanelPlace::Bottom, PanelPlace::Popup, PanelPlace::Window]
+    [PanelPlace::Right, PanelPlace::Bottom, PanelPlace::Popup, PanelPlace::Window, PanelPlace::Tab]
 };
 
 fn panel_place_of(placement: CellDetailPlacement) -> super::placement::PanelPlace {
@@ -1649,16 +1650,18 @@ fn panel_place_of(placement: CellDetailPlacement) -> super::placement::PanelPlac
         CellDetailPlacement::Bottom => PanelPlace::Bottom,
         CellDetailPlacement::Popup => PanelPlace::Popup,
         CellDetailPlacement::Window => PanelPlace::Window,
+        CellDetailPlacement::Tab => PanelPlace::Tab,
     }
 }
 
 fn cell_detail_placement_of(place: super::placement::PanelPlace) -> CellDetailPlacement {
     use super::placement::PanelPlace;
     match place {
-        PanelPlace::Right | PanelPlace::Tab => CellDetailPlacement::Right,
+        PanelPlace::Right => CellDetailPlacement::Right,
         PanelPlace::Bottom => CellDetailPlacement::Bottom,
         PanelPlace::Popup => CellDetailPlacement::Popup,
         PanelPlace::Window => CellDetailPlacement::Window,
+        PanelPlace::Tab => CellDetailPlacement::Tab,
     }
 }
 

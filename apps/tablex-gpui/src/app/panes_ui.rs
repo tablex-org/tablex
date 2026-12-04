@@ -282,6 +282,7 @@ impl AppRoot {
         let is_settings = tab.kind == TabKind::Settings;
         let is_welcome = tab.kind == TabKind::Welcome;
         let is_error_log = tab.kind == TabKind::ErrorLog;
+        let is_cell_detail = tab.kind == TabKind::CellDetail;
         let history = (tab.kind == TabKind::History).then(|| self.history.view.clone()).flatten();
         let tasks = (tab.kind == TabKind::Tasks).then(|| self.tasks.view.clone()).flatten();
         let is_diagram = tab.kind == TabKind::Diagram;
@@ -469,6 +470,7 @@ impl AppRoot {
         let query_builder = query_builder.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let data_compare = data_compare.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let error_log = is_error_log.then(|| self.render_error_log_tab(window, cx));
+        let cell_detail = is_cell_detail.then(|| self.render_cell_detail_host(tab_id));
         let history = history.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let tasks = tasks.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let driver_manager = if is_driver_manager {
@@ -574,6 +576,7 @@ impl AppRoot {
             .children(query_builder)
             .children(data_compare)
             .children(error_log)
+            .children(cell_detail)
             .children(history)
             .children(tasks)
             .children(result_content)
