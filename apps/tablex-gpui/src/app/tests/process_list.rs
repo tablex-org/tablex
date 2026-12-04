@@ -105,9 +105,9 @@ fn pl_pg_server() -> PlState {
     }))
 }
 
-struct PlRig<'a> {
-    app: gpui::Entity<AppRoot>,
-    visual: &'a mut gpui::VisualTestContext,
+pub(super) struct PlRig<'a> {
+    pub(super) app: gpui::Entity<AppRoot>,
+    pub(super) visual: &'a mut gpui::VisualTestContext,
     server: PlState,
 }
 
@@ -121,7 +121,7 @@ fn pl_wire(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, se
     });
 }
 
-fn pl_pg_rig(cx: &mut TestAppContext) -> PlRig<'_> {
+pub(super) fn pl_pg_rig(cx: &mut TestAppContext) -> PlRig<'_> {
     let (app, visual, _, _) = oa_pg(cx);
     let server = pl_pg_server();
     pl_wire(&app, visual, &server);
@@ -161,7 +161,7 @@ impl PlRig<'_> {
         view.read_with(self.visual, |view, cx| view.snapshot(cx))
     }
 
-    fn wait_rows(&mut self) {
+    pub(super) fn wait_rows(&mut self) {
         let view = self.view();
         wait_until(self.visual, "the sessions to be listed", |visual| view.read_with(visual, |view, cx| view.snapshot(cx).total > 0 && !view.snapshot(cx).loading));
         settle(self.visual);
@@ -174,7 +174,7 @@ impl PlRig<'_> {
     }
 
     /// Opens the tab from the connection's menu (the PostgreSQL fixture).
-    fn open_pg(&mut self) {
+    pub(super) fn open_pg(&mut self) {
         oa_menu_on(&self.app, self.visual, &NavigatorNodeId::Connection { connection: OA_PG.into() }, "connection-menu-process-list");
         self.wait_rows();
     }
@@ -202,11 +202,11 @@ impl PlRig<'_> {
         self.select(at);
     }
 
-    fn ran(&self) -> Vec<String> {
+    pub(super) fn ran(&self) -> Vec<String> {
         self.server.lock().unwrap().ran.clone()
     }
 
-    fn lists(&self) -> usize {
+    pub(super) fn lists(&self) -> usize {
         self.server.lock().unwrap().lists
     }
 

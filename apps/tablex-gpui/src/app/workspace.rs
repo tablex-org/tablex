@@ -1,7 +1,45 @@
+use super::data_transfer::Namespace;
 use super::*;
 
 /// How many closed tabs "Reopen Closed Tab" walks back through; the oldest is dropped first.
 const CLOSED_TABS_KEPT: usize = 20;
+
+/// A tab the user closed, as "Reopen Closed Tab" brings it back. Kept in memory only: the saved
+/// session at quit still goes through `SessionTab` alone.
+pub(super) enum ClosedTab {
+    /// A tab the session keeps (a query, a table, a file...): restored from its saved form, text and all.
+    Session(Box<crate::gpui_session::SessionTab>),
+    /// A view the session leaves out (Settings, a wizard, a panel of a connection...): opened again,
+    /// fresh, by the opener its menu uses. `object` is the table of an Import, Test Data or Profile tab.
+    Utility { kind: TabKind, connection_id: String, database: String, schema: Option<String>, object: String },
+    /// The DDL compare of two objects, read again.
+    Compare { connection_id: String, left: NavigatorNodeId, right: NavigatorNodeId },
+    /// The Results tab of the query tab `owner`; it comes back only while that tab is open.
+    Results { owner: u64 },
+    /// The Value tab of the cell detail panel of the query tab `owner`; like [`Self::Results`].
+    CellDetail { owner: u64, panel: CellDetailTab },
+}
+
+impl ClosedTab {
+    /// The connection the tab needed (`""` for none).
+    fn connection_id(&self) -> &str {
+        match self {
+            Self::Session(saved) => &saved.connection_id,
+            Self::Utility { connection_id, .. } | Self::Compare { connection_id, .. } => connection_id,
+            Self::Results { .. } | Self::CellDetail { .. } => "",
+        }
+    }
+}
+
+/// What "Reopen Closed Tab" made of one closed tab.
+enum Reopened {
+    /// A tab is back (or the open one it would duplicate is shown).
+    Back,
+    /// Nothing to bring back (its owner or object is gone): the one closed before it is tried.
+    Skipped,
+    /// Its opener refused and said why (the connection is not open): the tab stays closed, to be tried again.
+    Refused,
+}
 
 #[derive(Default)]
 pub(super) struct WorkspaceEditors {
@@ -767,14 +805,70 @@ impl AppRoot {
     /// The user closes a tab: it keeps what "Reopen Closed Tab" needs to bring it back.
     pub(super) fn close_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         // Taken before anything is torn down: the unsaved text and staged filters are the tab's.
-        if let Some(saved) = self.workspace.closed_snapshot(tab_id) {
+        if let Some(closed_tab) = self.closed_tab_of(tab_id, cx) {
             let closed = &mut self.shell.closed_tabs;
             if closed.len() == CLOSED_TABS_KEPT {
                 closed.pop_front();
             }
-            closed.push_back(saved);
+            closed.push_back(closed_tab);
         }
         self.close_tab_unremembered(tab_id, cx);
+    }
+
+    /// What "Reopen Closed Tab" needs to bring `tab_id` back; `None` for a tab with nothing to reopen
+    /// (a source tab without its object, a text compare, a view that is already gone).
+    fn closed_tab_of(&self, tab_id: u64, cx: &gpui::App) -> Option<ClosedTab> {
+        if let Some(saved) = self.workspace.closed_snapshot(tab_id) {
+            return Some(ClosedTab::Session(Box::new(saved)));
+        }
+        let tab = self.workspace.tab(tab_id)?;
+        // `place`: where the view is set to, when it is not where the tab was opened.
+        let utility = |place: Option<&Namespace>, object: String| match place {
+            Some(place) => ClosedTab::Utility {
+                kind: tab.kind,
+                connection_id: place.connection.clone(),
+                database: place.database.clone(),
+                schema: Some(place.schema.clone()).filter(|schema| !schema.is_empty()),
+                object,
+            },
+            None => ClosedTab::Utility { kind: tab.kind, connection_id: tab.connection_id.clone(), database: tab.database.clone(), schema: tab.schema.clone(), object },
+        };
+        Some(match tab.kind {
+            TabKind::Welcome | TabKind::Query | TabKind::Connection | TabKind::Diagram | TabKind::Source => return None,
+            TabKind::Results => ClosedTab::Results { owner: self.results_source(tab_id)? },
+            TabKind::CellDetail => {
+                let owner = self.cell_detail_source(tab_id)?;
+                ClosedTab::CellDetail { owner, panel: self.workspace.runtime(owner)?.cell_detail.tab }
+            }
+            TabKind::Compare => {
+                let state = self.compare_tabs.get(&tab_id)?;
+                ClosedTab::Compare { connection_id: tab.connection_id.clone(), left: state.left.id.clone()?, right: state.right.id.clone()? }
+            }
+            TabKind::Import => utility(None, self.import_origin_of_tab(tab_id, cx).map(|origin| origin.object).unwrap_or_default()),
+            TabKind::MockData => utility(None, self.mock_data_origin_of_tab(tab_id, cx)?.object),
+            TabKind::Profile => utility(None, tab.collection.clone()),
+            TabKind::FindData => utility(self.find_datas.get(&tab_id).and_then(|view| view.read(cx).namespace()), String::new()),
+            TabKind::SchemaCompare => utility(self.schema_compares.get(&tab_id).map(|view| view.read(cx).source()), String::new()),
+            TabKind::DataCompare => match self.data_compares.get(&tab_id).map(|view| view.read(cx).source()) {
+                Some((source, table)) => utility(Some(source), table.to_owned()),
+                None => utility(None, String::new()),
+            },
+            TabKind::Settings
+            | TabKind::DriverManager
+            | TabKind::Transfer
+            | TabKind::SqlFile
+            | TabKind::Backup
+            | TabKind::Restore
+            | TabKind::Accounts
+            | TabKind::ProcessList
+            | TabKind::Dashboard
+            | TabKind::RedisSlowlog
+            | TabKind::RedisPubSub
+            | TabKind::ErrorLog
+            | TabKind::History
+            | TabKind::Tasks
+            | TabKind::QueryBuilder => utility(None, String::new()),
+        })
     }
 
     /// The app closes a tab the user did not (its object was dropped, its connection deleted, the
@@ -820,12 +914,16 @@ impl AppRoot {
     }
 
     /// Whether "Reopen Closed Tab" has a tab to bring back: one whose connection (if it had one) still
-    /// exists and that can be restored.
+    /// exists and that can be restored (a Results or Value tab needs its query tab to be open).
     pub(super) fn can_reopen_closed_tab(&self) -> bool {
-        self.shell
-            .closed_tabs
-            .iter()
-            .any(|saved| self.connection_exists(&saved.connection_id) && self.workspace.can_reopen(saved))
+        self.shell.closed_tabs.iter().any(|closed| {
+            self.connection_exists(closed.connection_id())
+                && match closed {
+                    ClosedTab::Session(saved) => self.workspace.can_reopen(saved),
+                    ClosedTab::Results { owner } | ClosedTab::CellDetail { owner, .. } => self.workspace.tab(*owner).is_some(),
+                    ClosedTab::Utility { .. } | ClosedTab::Compare { .. } => true,
+                }
+        })
     }
 
     fn connection_exists(&self, connection_id: &str) -> bool {
@@ -835,29 +933,123 @@ impl AppRoot {
     /// "Reopen Closed Tab": brings back the tab closed last, in the focused pane (or shows the open
     /// tab it would duplicate). A tab whose connection is gone is dropped and the one closed before
     /// it is tried. Nothing to reopen does nothing.
-    pub(super) fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
-        while let Some(saved) = self.shell.closed_tabs.pop_back() {
-            if !self.connection_exists(&saved.connection_id) {
+    pub(super) fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(closed) = self.shell.closed_tabs.pop_back() {
+            if !self.connection_exists(closed.connection_id()) {
                 continue;
             }
-            // Already open (the same file, Welcome, the same table...): that one, not a twin.
-            if let Some(open) = self.workspace.open_twin(&saved) {
-                self.activate_tab_ui(open, cx);
-                return;
-            }
-            let Some(tab_id) = self.workspace.reopen_tab(&saved) else {
-                continue;
+            let reopened = match &closed {
+                ClosedTab::Session(saved) => self.reopen_session_tab(saved, cx),
+                ClosedTab::Utility { kind, connection_id, database, schema, object } => {
+                    self.reopen_utility_tab(*kind, connection_id, database, schema.as_deref(), object, window, cx)
+                }
+                ClosedTab::Compare { left, right, .. } => {
+                    let tabs = self.workspace.tabs().len();
+                    self.open_ddl_compare(left.clone(), right.clone(), cx);
+                    if self.workspace.tabs().len() > tabs { Reopened::Back } else { Reopened::Skipped }
+                }
+                ClosedTab::Results { owner } if self.results_movable(*owner) => {
+                    self.set_results_place(*owner, results::placement::ResultsPlace::Tab, cx);
+                    Reopened::Back
+                }
+                ClosedTab::CellDetail { owner, panel } if self.workspace.tab(*owner).is_some() => {
+                    self.open_cell_detail_tab(*owner, *panel, cx);
+                    Reopened::Back
+                }
+                ClosedTab::Results { .. } | ClosedTab::CellDetail { .. } => Reopened::Skipped,
             };
-            // The data comes from the server again, never from the rows the tab held. SQL typed
-            // in an editor is not run: reopening must not execute a statement.
-            if self.workspace.tab(tab_id).is_some_and(session_persist::is_data_tab) {
-                self.run_tab_query_explicit(tab_id, cx);
-            } else if saved.kind == "source" {
-                self.ensure_source_loaded(tab_id, cx);
+            match reopened {
+                Reopened::Back => return,
+                Reopened::Skipped => {}
+                Reopened::Refused => {
+                    self.shell.closed_tabs.push_back(closed);
+                    return;
+                }
             }
-            cx.notify();
-            return;
         }
+    }
+
+    fn reopen_session_tab(&mut self, saved: &crate::gpui_session::SessionTab, cx: &mut Context<Self>) -> Reopened {
+        // Already open (the same file, Welcome, the same table...): that one, not a twin.
+        if let Some(open) = self.workspace.open_twin(saved) {
+            self.activate_tab_ui(open, cx);
+            return Reopened::Back;
+        }
+        let Some(tab_id) = self.workspace.reopen_tab(saved) else {
+            return Reopened::Skipped;
+        };
+        // The data comes from the server again, never from the rows the tab held. SQL typed
+        // in an editor is not run: reopening must not execute a statement.
+        if self.workspace.tab(tab_id).is_some_and(session_persist::is_data_tab) {
+            self.run_tab_query_explicit(tab_id, cx);
+        } else if saved.kind == "source" {
+            self.ensure_source_loaded(tab_id, cx);
+        }
+        cx.notify();
+        Reopened::Back
+    }
+
+    /// Opens a view the session leaves out again through the opener its menu uses: fresh, at its first
+    /// step (a wizard has no file and runs nothing). The one open tab of a singleton (Settings...) or of
+    /// a connection (its Process List...) is shown instead of a second.
+    #[allow(clippy::too_many_arguments)]
+    fn reopen_utility_tab(&mut self, kind: TabKind, connection: &str, database: &str, schema: Option<&str>, object: &str, window: &mut Window, cx: &mut Context<Self>) -> Reopened {
+        use super::{backup::{BackupInit, Mode}, data_transfer::TransferInit, file_run::FileRunInit, structure_edit::apply::TableOrigin};
+        let singleton = matches!(kind, TabKind::Settings | TabKind::DriverManager | TabKind::History | TabKind::Tasks | TabKind::ErrorLog);
+        let per_connection = matches!(kind, TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub);
+        if let Some(open) = self.workspace.tabs().iter().find(|tab| tab.kind == kind && (singleton || (per_connection && tab.connection_id == connection))).map(|tab| tab.id) {
+            self.activate_tab_ui(open, cx);
+            return Reopened::Back;
+        }
+        let schema = schema.unwrap_or_default().to_owned();
+        let namespace = Namespace { connection: connection.to_owned(), database: database.to_owned(), schema: schema.clone() };
+        let origin = || TableOrigin { connection: connection.to_owned(), database: database.to_owned(), schema: schema.clone(), object: object.to_owned() };
+        let tabs = self.workspace.tabs().len();
+        match kind {
+            TabKind::Settings => self.open_settings(window, cx),
+            TabKind::DriverManager => self.open_driver_manager(cx),
+            TabKind::History => self.open_query_history(None, window, cx),
+            TabKind::Tasks => self.open_tasks(window, cx),
+            // The place decides: its tab, or its window.
+            TabKind::ErrorLog => self.open_error_log(None, window, cx),
+            _ if singleton => {}
+            TabKind::Accounts => self.open_accounts(connection, window, cx),
+            TabKind::ProcessList => self.open_process_list(connection, window, cx),
+            TabKind::Dashboard => self.open_dashboard(connection, window, cx),
+            TabKind::RedisSlowlog => self.open_redis_slowlog(connection, window, cx),
+            TabKind::RedisPubSub => self.open_redis_pubsub(connection, window, cx),
+            // A view whose place was not known keeps only its connection: the first database it lists.
+            TabKind::FindData | TabKind::SchemaCompare | TabKind::DataCompare => {
+                let place = if database.is_empty() { self.file_run_target_of_connection(connection) } else { namespace };
+                match kind {
+                    TabKind::FindData => self.open_find_data(place, window, cx),
+                    TabKind::SchemaCompare => self.open_schema_compare(place, None, window, cx),
+                    _ => self.open_data_compare(place, object.to_owned(), window, cx),
+                }
+            }
+            TabKind::Import => self.open_import_data(origin(), window, cx),
+            TabKind::MockData => self.open_mock_data(origin(), window, cx),
+            TabKind::Transfer => self.open_data_transfer(TransferInit { source: namespace, tables: Vec::new(), all: false, to_file: false, query: None }, window, cx),
+            TabKind::SqlFile => self.open_file_run(FileRunInit { target: namespace, path: None }, window, cx),
+            TabKind::Backup | TabKind::Restore => {
+                let mode = if kind == TabKind::Restore { Mode::Restore } else { Mode::Backup };
+                self.open_backup(BackupInit { mode, target: namespace, tables: Vec::new(), archive: None }, window, cx)
+            }
+            TabKind::QueryBuilder => self.open_query_builder(namespace, None, window, cx),
+            // Nothing is read until the user starts it.
+            TabKind::Profile => {
+                let id = NavigatorNodeId::Object { connection: connection.to_owned(), database: database.to_owned(), schema, object: object.to_owned() };
+                match self.profile_target_of(&id) {
+                    Some(target) => {
+                        self.create_profile_tab(target, None, cx);
+                    }
+                    None => return Reopened::Skipped,
+                }
+            }
+            TabKind::Welcome | TabKind::Query | TabKind::Connection | TabKind::Diagram | TabKind::Source | TabKind::Compare | TabKind::Results | TabKind::CellDetail => return Reopened::Skipped,
+        }
+        // An opener that refuses (the connection is not open) tells why and opens nothing.
+        if singleton || self.workspace.tabs().len() > tabs { Reopened::Back } else { Reopened::Refused }
     }
 
     pub(super) fn finish_query_task(&mut self, tab_id: u64, run: crate::query::QueryRunId) {

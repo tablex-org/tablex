@@ -430,7 +430,7 @@ fn results_in_a_tab_of_their_own_follow_their_query_tab_and_come_back(cx: &mut T
     assert_results_revealed(visual, "after the Results tab closed");
     app.read_with(visual, |this, _| {
         assert_eq!(this.results_place(query), crate::app::results::placement::ResultsPlace::Below);
-        assert_eq!(this.shell.closed_tabs.len(), closed_before, "Reopen Closed Tab does not bring a Results tab back");
+        assert_eq!(this.shell.closed_tabs.len(), closed_before + 1, "the Results tab is remembered: Reopen Closed Tab puts it back");
     });
 
     // Closing the query tab takes its Results tab along.

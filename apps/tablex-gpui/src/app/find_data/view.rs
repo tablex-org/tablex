@@ -1044,6 +1044,13 @@ fn progress_text(counts: &Counts) -> String {
     t!("find_data.progress", done = counts.searched, total = counts.total, hits = counts.hits).into_owned()
 }
 
+impl FindDataView {
+    /// The schema the search is set to ("Reopen Closed Tab" opens it again on it).
+    pub(in crate::app) fn namespace(&self) -> Option<&Namespace> {
+        self.namespaces.get(self.namespace?)
+    }
+}
+
 /// The hooks of the soak driver (`--features soak`): the same Find button the user presses.
 #[cfg(feature = "soak")]
 impl FindDataView {

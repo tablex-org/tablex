@@ -108,6 +108,16 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// The table the import on `tab_id` was opened on, its object empty for a new table ("Reopen Closed Tab").
+    pub(in crate::app) fn import_origin_of_tab(&self, tab_id: u64, cx: &gpui::App) -> Option<TableOrigin> {
+        let view = self.imports.get(&tab_id)?.read(cx);
+        let mut origin = view.origin.clone();
+        if view.new_table {
+            origin.object.clear();
+        }
+        Some(origin)
+    }
+
     /// Whether the import on `tab_id` is loading right now.
     pub(in crate::app) fn import_running(&self, tab_id: u64, cx: &gpui::App) -> bool {
         self.imports.get(&tab_id).is_some_and(|view| view.read(cx).running())

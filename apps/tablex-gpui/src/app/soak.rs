@@ -688,7 +688,7 @@ async fn run(view: Entity<AppRoot>, config: &'static Config, recorder: Rc<RefCel
                 run.close(cx, tab).await;
             }
             for _ in 0..2 {
-                let _ = view.update_in(cx, |this, _, cx| this.reopen_closed_tab(cx));
+                let _ = view.update_in(cx, |this, window, cx| this.reopen_closed_tab(window, cx));
                 let tab = run.active(cx);
                 run.tab_done(cx, "reopened tab", tab, 120).await;
                 reopened.push(tab);

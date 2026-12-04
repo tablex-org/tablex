@@ -239,7 +239,7 @@ fn a_table_tab_reloads_its_rows_and_a_file_tab_keeps_its_unsaved_text(cx: &mut T
 }
 
 #[gpui::test]
-fn running_jobs_and_utility_tabs_are_not_remembered(cx: &mut TestAppContext) {
+fn wizard_and_utility_tabs_are_remembered_too(cx: &mut TestAppContext) {
     let mut rig = ExplainRig::new(cx);
     rig.tab(ConnectionKind::Postgres, "");
     let id = rig.app.read_with(rig.visual, |this, _| this.saved_connections.last().unwrap().id.to_string());
@@ -261,7 +261,7 @@ fn running_jobs_and_utility_tabs_are_not_remembered(cx: &mut TestAppContext) {
             this.close_tab(tab, cx);
         }
     });
-    assert_eq!(ro_closed(&rig), 0);
+    assert_eq!(ro_closed(&rig), 9, "each of them can come back");
 }
 
 /// The chord after the app closed tabs on its own: nothing comes back, and nothing was remembered.
@@ -272,7 +272,7 @@ fn ro_nothing_reopens(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTest
     assert_eq!(app.read_with(visual, |this, _| this.shell.closed_tabs.len()), 0, "the app's own closes are not remembered");
     let open = titles(app, visual);
     // What the chord runs (the chord itself is driven by the tests above).
-    app.update(visual, |this, cx| this.reopen_closed_tab(cx));
+    visual.update(|window, cx| app.update(cx, |this, cx| this.reopen_closed_tab(window, cx)));
     settle(visual);
     assert_eq!(titles(app, visual), open, "reopening brings nothing back");
 }
@@ -416,4 +416,229 @@ fn the_chord_brings_back_the_last_tab_of_a_group_closed_by_its_x(cx: &mut TestAp
         assert_eq!(active, Some(("pg".to_string(), crate::ui_fixture::POSTGRES_ID.to_string())), "the group's tab is back (rows: {rows})");
         let _ = sqlite;
     }
+}
+
+// ---- the tabs the session leaves out: reopened through their own openers ------------------------------
+
+/// Closes `tab` by its x and lets the app take back the keyboard focus a close left nowhere.
+fn ro_x_close(visual: &mut gpui::VisualTestContext, tab: u64) {
+    let close: &'static str = Box::leak(format!("tab-close-{tab}").into_boxed_str());
+    click_debug_button(visual, close);
+    settle(visual);
+    visual.executor().advance_clock(super::shell::IDLE_FOCUS_DELAY * 2);
+    settle(visual);
+}
+
+/// The app's key bindings and an active window: what `ExplainRig` gives, for the apps that are not one.
+fn ro_keys(visual: &mut gpui::VisualTestContext) {
+    visual.update(|window, cx| {
+        actions::bind_keys(cx);
+        window.activate_window();
+    });
+}
+
+fn ro_chord_pressed(visual: &mut gpui::VisualTestContext) {
+    visual.simulate_keystrokes(&ro_chord());
+    settle(visual);
+}
+
+fn ro_active_kind(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext) -> (u64, TabKind) {
+    app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().expect("an active tab");
+        (tab.id, tab.kind)
+    })
+}
+
+fn ro_count(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext, kind: TabKind) -> usize {
+    app.read_with(visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == kind).count())
+}
+
+#[gpui::test]
+fn a_closed_settings_tab_comes_back_and_an_open_one_is_shown_instead_of_a_second(cx: &mut TestAppContext) {
+    let (app, visual) = layout_app(cx);
+    ro_keys(visual);
+    let other = active_tab(&app, visual);
+    click_debug_button(visual, "open-settings");
+    settle(visual);
+    let (settings, kind) = ro_active_kind(&app, visual);
+    assert_eq!(kind, TabKind::Settings);
+
+    ro_x_close(visual, settings);
+    assert_eq!(ro_count(&app, visual, TabKind::Settings), 0);
+    assert!(app.read_with(visual, |this, _| this.can_reopen_closed_tab()), "the menu entry is on");
+    ro_chord_pressed(visual);
+    assert_eq!(ro_active_kind(&app, visual).1, TabKind::Settings, "Settings is back and in front");
+    assert_eq!(ro_count(&app, visual, TabKind::Settings), 1);
+    assert!(app.read_with(visual, |this, _| this.settings_ui.page.is_some()), "with its page");
+    assert!(!app.read_with(visual, |this, _| this.can_reopen_closed_tab()), "nothing left");
+
+    // Closed again and opened again by hand: the chord shows that tab, no second one.
+    let (settings, _) = ro_active_kind(&app, visual);
+    ro_x_close(visual, settings);
+    click_debug_button(visual, "open-settings");
+    settle(visual);
+    let (open, _) = ro_active_kind(&app, visual);
+    activate_tab_by_click(visual, other);
+    visual.update(|window, cx| app.update(cx, |this, cx| this.sidebar.focus.focus(window, cx)));
+    ro_chord_pressed(visual);
+    assert_eq!(ro_active_kind(&app, visual), (open, TabKind::Settings));
+    assert_eq!(ro_count(&app, visual, TabKind::Settings), 1);
+}
+
+#[gpui::test]
+fn a_closed_query_history_tab_comes_back(cx: &mut TestAppContext) {
+    let (app, visual) = layout_app(cx);
+    ro_keys(visual);
+    palette_open(visual);
+    palette_type(visual, "query history");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    let (history, kind) = ro_active_kind(&app, visual);
+    assert_eq!(kind, TabKind::History);
+
+    ro_x_close(visual, history);
+    assert_eq!(ro_count(&app, visual, TabKind::History), 0);
+    ro_chord_pressed(visual);
+    assert_eq!(ro_active_kind(&app, visual).1, TabKind::History);
+    assert_eq!(ro_count(&app, visual, TabKind::History), 1);
+    assert!(app.read_with(visual, |this, _| this.history.view.is_some()), "with its view");
+}
+
+#[gpui::test]
+fn a_closed_process_list_comes_back_and_reads_the_server_again(cx: &mut TestAppContext) {
+    let mut rig = process_list_ui::pl_pg_rig(cx);
+    ro_keys(rig.visual);
+    rig.open_pg();
+    let (tab, kind) = ro_active_kind(&rig.app, rig.visual);
+    assert_eq!(kind, TabKind::ProcessList);
+    let lists = rig.lists();
+
+    ro_x_close(rig.visual, tab);
+    assert_eq!(ro_count(&rig.app, rig.visual, TabKind::ProcessList), 0);
+    ro_chord_pressed(rig.visual);
+    assert_eq!(ro_active_kind(&rig.app, rig.visual).1, TabKind::ProcessList);
+    rig.wait_rows();
+    assert_eq!(ro_count(&rig.app, rig.visual, TabKind::ProcessList), 1);
+    assert!(rig.lists() > lists, "the sessions are listed again");
+    assert!(rig.ran().is_empty(), "nothing was run as an action");
+}
+
+#[gpui::test]
+fn a_closed_import_wizard_comes_back_on_its_table_at_its_first_step(cx: &mut TestAppContext) {
+    let (app, visual, ran, _) = oa_pg(cx);
+    ro_keys(visual);
+    oa_menu_on(&app, visual, &oa_pg_object("orders"), "object-menu-import");
+    let (tab, kind) = ro_active_kind(&app, visual);
+    assert_eq!(kind, TabKind::Import);
+
+    ro_x_close(visual, tab);
+    assert_eq!(ro_count(&app, visual, TabKind::Import), 0);
+    ro_chord_pressed(visual);
+    let (back, kind) = ro_active_kind(&app, visual);
+    assert_eq!(kind, TabKind::Import);
+    assert_ne!(back, tab, "a fresh wizard");
+    app.read_with(visual, |this, cx| {
+        let origin = this.import_origin_of_tab(back, cx).expect("the wizard");
+        assert_eq!((origin.connection.as_str(), origin.object.as_str()), (OA_PG, "orders"));
+        assert_eq!(this.workspace.tab(back).unwrap().title, "Import into orders");
+    });
+    assert!(ran.lock().unwrap().is_empty(), "nothing was run");
+}
+
+#[gpui::test]
+fn a_closed_schema_compare_comes_back_on_its_source_schema(cx: &mut TestAppContext) {
+    let mut rig = schema_compare_ui::sc_rig(cx);
+    ro_keys(rig.visual);
+    rig.open_from_menu("public", "analytics");
+    let (tab, kind) = ro_active_kind(&rig.app, rig.visual);
+    assert_eq!(kind, TabKind::SchemaCompare);
+
+    ro_x_close(rig.visual, tab);
+    assert_eq!(ro_count(&rig.app, rig.visual, TabKind::SchemaCompare), 0);
+    ro_chord_pressed(rig.visual);
+    let (back, kind) = ro_active_kind(&rig.app, rig.visual);
+    assert_eq!(kind, TabKind::SchemaCompare);
+    assert_ne!(back, tab);
+    let source = rig.view().read_with(rig.visual, |view, _| view.source().clone());
+    assert_eq!((source.connection.as_str(), source.database.as_str(), source.schema.as_str()), (OA_PG, "warehouse", "public"));
+    assert!(!rig.snapshot().ready, "nothing is compared until the user asks");
+}
+
+#[gpui::test]
+fn a_closed_ddl_compare_comes_back_and_reads_both_definitions_again(cx: &mut TestAppContext) {
+    let (app, visual, ..) = oa_pg(cx);
+    ro_keys(visual);
+    let (orders, other) = (oa_pg_object("orders"), oa_pg_object("fixture_table_01"));
+    app.update(visual, |this, cx| this.open_ddl_compare(orders.clone(), other.clone(), cx));
+    let compare = nt_compare_ready(&app, visual);
+    ro_x_close(visual, compare);
+    assert_eq!(ro_count(&app, visual, TabKind::Compare), 0);
+    assert_eq!(app.read_with(visual, |this, _| this.shell.closed_tabs.len()), 1, "the compare was remembered");
+    // Nothing had the keyboard focus in this app (no editor was clicked): the app's own focus takes it.
+    visual.update(|window, cx| app.update(cx, |this, cx| this.sidebar.focus.focus(window, cx)));
+
+    ro_chord_pressed(visual);
+    assert_eq!(ro_count(&app, visual, TabKind::Compare), 1, "the compare is back");
+    let compare = nt_compare_ready(&app, visual);
+    assert_eq!(ro_active_kind(&app, visual), (compare, TabKind::Compare));
+    app.read_with(visual, |this, _| {
+        let state = &this.compare_tabs[&compare];
+        assert_eq!((state.left.id.clone(), state.right.id.clone()), (Some(orders.clone()), Some(other.clone())));
+    });
+}
+
+#[gpui::test]
+fn a_closed_results_tab_comes_back_while_its_query_tab_is_open_and_not_after(cx: &mut TestAppContext) {
+    let (app, visual) = layout_app(cx);
+    ro_keys(visual);
+    let query = ran_sql_tab(&app, visual, "select 1 as one");
+    pick_results_place(visual, "tab");
+    let host = active_tab(&app, visual);
+    ro_x_close(visual, host);
+    assert_eq!(ro_count(&app, visual, TabKind::Results), 0);
+    assert_eq!(app.read_with(visual, |this, _| this.shell.closed_tabs.len()), 1);
+
+    // The owner is open: its results are in a Results tab again, in front.
+    ro_chord_pressed(visual);
+    let (back, kind) = ro_active_kind(&app, visual);
+    assert_eq!(kind, TabKind::Results);
+    assert_eq!(app.read_with(visual, |this, _| this.results_source(back)), Some(query), "of the same query tab");
+    assert!(visual.debug_bounds("results-header").is_some(), "showing the results");
+
+    // Closed again, then the owner closed too: the Results tab is skipped, the query tab comes back.
+    ro_x_close(visual, back);
+    activate_tab_by_click(visual, query);
+    ro_x_close(visual, query);
+    let tabs = app.read_with(visual, |this, _| this.workspace.tabs().len());
+    ro_chord_pressed(visual);
+    let (reopened, kind) = ro_active_kind(&app, visual);
+    assert_eq!(kind, TabKind::Query, "the query tab, newest first");
+    assert_ne!(reopened, query);
+    assert_eq!(app.read_with(visual, |this, _| this.workspace.tabs().len()), tabs + 1);
+    ro_chord_pressed(visual);
+    assert_eq!(ro_count(&app, visual, TabKind::Results), 0, "its old Results tab does not come back for another tab");
+    assert_eq!(app.read_with(visual, |this, _| this.workspace.tabs().len()), tabs + 1);
+    assert!(!app.read_with(visual, |this, _| this.can_reopen_closed_tab()), "and the menu entry is off");
+}
+
+#[gpui::test]
+fn a_closed_value_tab_comes_back_with_its_panel(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "result-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
+    let tab_id = app.update(visual, |this, cx| {
+        let tab_id = this.active_id();
+        this.select_grid_cell(tab_id, CellPosition { row: 1, column: 1 });
+        this.open_cell_detail_tab(tab_id, CellDetailTab::Details, cx);
+        tab_id
+    });
+    settle(visual);
+    pick_cell_detail_place(visual, "tab");
+    let host = value_tab_of(&app, visual, tab_id).expect("the panel has a tab");
+
+    ro_x_close(visual, host);
+    assert_eq!(value_tab_count(&app, visual), 0);
+    ro_chord_pressed(visual);
+    let back = value_tab_of(&app, visual, tab_id).expect("the panel has its tab again");
+    assert_eq!(ro_active_kind(&app, visual), (back, TabKind::CellDetail));
+    assert!(visual.debug_bounds("cell-detail-panel").is_some());
 }

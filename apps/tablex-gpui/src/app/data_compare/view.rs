@@ -1529,6 +1529,13 @@ impl Render for DataCompareView {
     }
 }
 
+impl DataCompareView {
+    /// The table this compare started from ("Reopen Closed Tab" opens it again on it).
+    pub(in crate::app) fn source(&self) -> (&Namespace, &str) {
+        (&self.source, &self.source_table)
+    }
+}
+
 /// The hooks of the soak driver (`--features soak`): the same pickers and Compare button the user uses.
 #[cfg(feature = "soak")]
 impl DataCompareView {

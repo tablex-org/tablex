@@ -513,7 +513,7 @@ impl StaticAction {
             Self::ToggleResults => app.toggle_active_results(cx),
             Self::ToggleVimMode => app.toggle_active_vim(window, cx),
             Self::CloseTab => app.close_active_tab_action(window, cx),
-            Self::ReopenClosedTab => app.reopen_closed_tab(cx),
+            Self::ReopenClosedTab => app.reopen_closed_tab(window, cx),
             Self::DriverManager => app.open_driver_manager(cx),
             Self::Settings => app.open_settings(window, cx),
             Self::ErrorLog => app.toggle_error_log(window, cx),

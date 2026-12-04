@@ -202,15 +202,15 @@ fn sc_schema(name: &str) -> NavigatorNodeId {
     NavigatorNodeId::Schema { connection: OA_PG.into(), database: "warehouse".into(), schema: name.into() }
 }
 
-struct ScRig<'a> {
-    app: gpui::Entity<AppRoot>,
-    visual: &'a mut gpui::VisualTestContext,
+pub(super) struct ScRig<'a> {
+    pub(super) app: gpui::Entity<AppRoot>,
+    pub(super) visual: &'a mut gpui::VisualTestContext,
     server: ScState,
     ran: PeLog,
 }
 
 /// The PostgreSQL fixture with a second PostgreSQL connection, and the fake reader wired in.
-fn sc_rig(cx: &mut TestAppContext) -> ScRig<'_> {
+pub(super) fn sc_rig(cx: &mut TestAppContext) -> ScRig<'_> {
     let (app, visual, ran, _) = oa_pg(cx);
     let server = sc_server();
     sc_wire(&app, visual, &server);
@@ -233,11 +233,11 @@ fn sc_rig(cx: &mut TestAppContext) -> ScRig<'_> {
 }
 
 impl ScRig<'_> {
-    fn view(&mut self) -> gpui::Entity<SchemaCompareView> {
+    pub(super) fn view(&mut self) -> gpui::Entity<SchemaCompareView> {
         self.app.read_with(self.visual, |this, _| this.schema_compares.values().next().cloned().expect("a Schema Compare tab is open"))
     }
 
-    fn snapshot(&mut self) -> Snapshot {
+    pub(super) fn snapshot(&mut self) -> Snapshot {
         let view = self.view();
         view.read_with(self.visual, |view, cx| view.snapshot(cx))
     }
@@ -247,7 +247,7 @@ impl ScRig<'_> {
     }
 
     /// Opens the tab from the schema's own menu entry, picking the second schema in the Go to Object dialog.
-    fn open_from_menu(&mut self, source: &str, target: &str) {
+    pub(super) fn open_from_menu(&mut self, source: &str, target: &str) {
         oa_menu_on(&self.app, self.visual, &sc_schema(source), "object-menu-compare-schema-with");
         assert!(palette_is_open(self.visual), "the dialog opens to pick the second schema");
         self.visual.simulate_input(target);

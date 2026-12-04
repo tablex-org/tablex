@@ -78,6 +78,11 @@ impl AppRoot {
         Some(TableOrigin { connection: connection.clone(), database: database.clone(), schema: schema.clone(), object: object.clone() })
     }
 
+    /// The table the Test Data tab `tab_id` was opened on ("Reopen Closed Tab").
+    pub(in crate::app) fn mock_data_origin_of_tab(&self, tab_id: u64, cx: &gpui::App) -> Option<TableOrigin> {
+        Some(self.mock_datas.get(&tab_id)?.read(cx).origin.clone())
+    }
+
     /// "Generate Test Data…" on `origin` (a table).
     pub(in crate::app) fn open_mock_data(&mut self, origin: TableOrigin, window: &mut Window, cx: &mut Context<Self>) {
         let gate = match self.mock_data_gate(&origin.connection) {

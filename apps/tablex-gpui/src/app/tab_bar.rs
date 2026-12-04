@@ -1153,7 +1153,7 @@ impl AppRoot {
                 }
                 cx.notify();
             }
-            TabCommand::ReopenClosedTab => self.reopen_closed_tab(cx),
+            TabCommand::ReopenClosedTab => self.reopen_closed_tab(window, cx),
         }
     }
 

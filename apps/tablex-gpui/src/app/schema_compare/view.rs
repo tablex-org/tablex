@@ -1021,6 +1021,13 @@ impl Render for SchemaCompareView {
     }
 }
 
+impl SchemaCompareView {
+    /// The schema this compare started from ("Reopen Closed Tab" opens it again on it).
+    pub(in crate::app) fn source(&self) -> &Namespace {
+        &self.source
+    }
+}
+
 /// The hooks of the soak driver (`--features soak`): the same Compare button the user presses.
 #[cfg(feature = "soak")]
 impl SchemaCompareView {
