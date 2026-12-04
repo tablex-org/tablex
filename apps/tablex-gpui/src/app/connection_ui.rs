@@ -104,8 +104,6 @@ struct Connected {
     dialect: Option<engine_driver_api::SqlDialectInfo>,
     /// The server version in MySQL's numeric form (80411, 110809), when the driver reported it.
     server_version: Option<u32>,
-    /// MySQL and MariaDB: the zone the session writes its `TIMESTAMP` values in.
-    session_zone: Option<crate::time_zone::Zone>,
     /// The URI as the user wrote it (the tunnel rewrites a copy).
     uri: RuntimeUri,
     tunnel: Option<tunnel_ui::LiveTunnel>,
@@ -138,7 +136,6 @@ impl From<Connection> for Connected {
             handle,
             dialect: session.connection_dialect().cloned(),
             server_version: session.server_version(),
-            session_zone: None,
             session: Arc::new(engine_driver_host::SharedDriverSession::new(session)),
             connection_id,
             uri,
@@ -532,12 +529,6 @@ impl AppRoot {
                 connector
                     .open_request(request, &prompts)
                     .map(Connected::from)
-                    .map(|mut connected| {
-                        if asks_session_zone {
-                            connected.session_zone = super::column_time::detect_session_zone(&connected.session);
-                        }
-                        connected
-                    })
                     .inspect(|connected| super::data_files::recreate_views(&connected.session, &files_views))
             })
             .await
@@ -555,7 +546,6 @@ impl AppRoot {
                             connection_id,
                             dialect,
                             server_version,
-                            session_zone,
                             uri: session_uri,
                             tunnel,
                         } = connected;
@@ -621,12 +611,9 @@ impl AppRoot {
                                 this.driver_runtime.server_versions.remove(&connection_key_task);
                             }
                         }
-                        // The zone a TIMESTAMP is read in; the open results show it moved at once.
-                        let zone_changed = match session_zone {
-                            Some(zone) => this.driver_runtime.session_zones.insert(connection_key_task.clone(), zone.clone()) != Some(zone),
-                            None => this.driver_runtime.session_zones.remove(&connection_key_task).is_some(),
-                        };
-                        if zone_changed {
+                        // The zone a TIMESTAMP is read in is the new session's: the old one is forgotten until
+                        // it is asked for (below), so a stale zone never stays if that does not come.
+                        if this.driver_runtime.session_zones.remove(&connection_key_task).is_some() {
                             this.refresh_time_displays(cx);
                         }
                         this.driver_runtime
@@ -636,6 +623,11 @@ impl AppRoot {
                             .session_uris
                             .insert(connection_key_task.clone(), session_uri);
                         this.driver_ui.handles.insert(driver_id.clone(), handle);
+                        // Asked after the connection is reported connected, off the UI thread: a server that
+                        // does not answer leaves the connection usable.
+                        if asks_session_zone {
+                            this.detect_session_zone_later(connection_key_task.clone(), Arc::clone(&session), cx);
+                        }
                         this.driver_runtime
                             .sessions
                             .insert(connection_key_task.clone(), session);

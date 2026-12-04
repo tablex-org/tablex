@@ -291,7 +291,7 @@ impl AppRoot {
     }
 
     /// The zone a MySQL or MariaDB session of `connection` renders its `TIMESTAMP` values in, as
-    /// the server said when it connected (see [`detect_session_zone`]).
+    /// the server said after it connected (see [`detect_session_zone`]).
     pub(in crate::app) fn session_zone_of(&self, connection: &str) -> Option<&Zone> {
         self.driver_runtime.session_zones.get(connection)
     }
@@ -528,8 +528,44 @@ impl AppRoot {
     }
 }
 
+impl AppRoot {
+    /// Asks the session `session` of `connection`, just connected, for its time zone off the UI thread, and
+    /// shows the results in it when the answer lands.
+    pub(in crate::app) fn detect_session_zone_later(&mut self, connection: String, session: Arc<engine_driver_host::SharedDriverSession>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let probe = Arc::clone(&session);
+            let zone = cx.background_executor().spawn(async move { smol::unblock(move || detect_session_zone(&probe)).await }).await;
+            let _ = this.update(cx, |this, cx| this.session_zone_detected(&connection, &session, zone, cx));
+        })
+        .detach();
+    }
+
+    /// The answer of [`Self::detect_session_zone_later`]. Dropped when `session` is no longer the connection's
+    /// (it disconnected, or the connection reconnected, meanwhile).
+    pub(in crate::app) fn session_zone_detected(
+        &mut self,
+        connection: &str,
+        session: &Arc<engine_driver_host::SharedDriverSession>,
+        zone: Option<Zone>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.driver_runtime.sessions.get(connection).is_some_and(|shared| Arc::ptr_eq(shared, session)) {
+            return;
+        }
+        let zones = &mut self.driver_runtime.session_zones;
+        let changed = match zone {
+            Some(zone) => zones.insert(connection.to_owned(), zone.clone()) != Some(zone),
+            None => zones.remove(connection).is_some(),
+        };
+        if changed {
+            self.refresh_time_displays(cx);
+        }
+    }
+}
+
 /// What a MySQL or MariaDB session says its zone is (`@@session.time_zone`, and its distance from
-/// UTC for `SYSTEM`), asked once when the connection opens; `None` when the server does not say.
+/// UTC for `SYSTEM`); `None` when the server does not say. Blocking: run it off the UI thread
+/// (`AppRoot::detect_session_zone_later`).
 pub(in crate::app) fn detect_session_zone(session: &engine_driver_host::SharedDriverSession) -> Option<Zone> {
     // The zone's name, its distance from UTC now, and in mid-January and mid-July 2025 (the wall
     // clock FROM_UNIXTIME gives, less the instant): a SYSTEM zone that changes its clocks differs.

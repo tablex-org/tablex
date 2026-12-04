@@ -449,3 +449,26 @@ fn a_column_format_reads_a_value_without_an_offset_in_the_connections_session_zo
     app.update(visual, |this, _| this.driver_runtime.session_zones.insert(id.into(), Zone::Named("-05:00".into())));
     assert_eq!(read_as(visual), Zone::Named("-05:00".into()));
 }
+
+#[gpui::test]
+fn a_zone_that_lands_is_kept_for_the_session_it_was_asked_of_and_dropped_for_one_that_is_gone(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(ITEMS_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    let (app, key, session) = (rig.app.clone(), rig.key.clone(), rig.session.clone());
+    let zone = |name: &str| Some(Zone::Named(name.into()));
+    let kept = |rig: &SqlRig<'_>| rig.app.read_with(rig.visual, |this, _| this.session_zone_of(&rig.key).cloned());
+    let land = |rig: &mut SqlRig<'_>, answer: Option<Zone>| {
+        let (key, session) = (rig.key.clone(), session.clone());
+        rig.app.update(rig.visual, |this, cx| this.session_zone_detected(&key, &session, answer, cx));
+    };
+    land(&mut rig, zone("+07:00"));
+    assert_eq!(kept(&rig), zone("+07:00"));
+    // The server not saying which zone: none is assumed.
+    land(&mut rig, None);
+    assert_eq!(kept(&rig), None);
+    land(&mut rig, zone("+01:00"));
+    // The session went away (a disconnect, or a reconnect that registered another): its answer is not kept.
+    app.update(rig.visual, |this, _| this.driver_runtime.sessions.remove(&key));
+    land(&mut rig, zone("+09:00"));
+    assert_eq!(kept(&rig), zone("+01:00"));
+}
