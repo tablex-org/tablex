@@ -775,7 +775,8 @@ impl AppRoot {
                     }),
             )
             .child(div().flex_shrink_0().child(placement))
-            .child(wrap("cell-detail-close", close));
+            // In a tab the tab's own x closes the panel: a second x in the header would be one too many.
+            .when(!self.cell_detail_in_tab(tab_id), |this| this.child(wrap("cell-detail-close", close)));
 
         let metadata_label_width = if panel_is_bottom { 44.0 } else { 64.0 };
         let metadata_row = |selector: &'static str,

@@ -2586,7 +2586,7 @@ fn the_cell_detail_tab_is_picked_from_the_placement_menu_follows_the_selection_a
     assert!(visual.debug_bounds("cell-detail-tab").is_some());
     assert!(visual.debug_bounds("cell-detail-panel").is_some(), "the panel renders in its tab");
     assert!(visual.debug_bounds("cell-detail-row-value").is_some());
-    assert!(visual.debug_bounds("cell-detail-close").is_some(), "one close button: the panel's");
+    assert!(visual.debug_bounds("cell-detail-close").is_none(), "one close button: the tab's");
     assert_eq!(shown_row(&app, visual, tab_id), Some(2));
 
     // Picking Tab again brings that tab to the front; there is still one.
@@ -2646,8 +2646,9 @@ fn the_cell_detail_tab_is_picked_from_the_placement_menu_follows_the_selection_a
     assert_eq!(app.read_with(visual, |this, _| this.workspace.active_tab().map(|tab| tab.id)), Some(host));
     assert!(visual.debug_bounds("cell-detail-panel").is_some());
 
-    // The panel's own close button closes its tab too.
-    click_debug_button(visual, "cell-detail-close");
+    // Its x closes it again after it was brought back.
+    let host = value_tab_of(&app, visual, tab_id).expect("the tab");
+    click_debug_button(visual, Box::leak(format!("tab-close-{host}").into_boxed_str()));
     settle(visual);
     assert_eq!(value_tab_count(&app, visual), 0);
     app.update(visual, |this, cx| this.open_cell_detail_tab(tab_id, CellDetailTab::Details, cx));
