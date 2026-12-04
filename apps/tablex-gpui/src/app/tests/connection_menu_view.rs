@@ -77,7 +77,13 @@ fn click_debug_button(visual: &mut gpui::VisualTestContext, selector: &'static s
     // Toasts stack top right under the toolbar, over the first row of whatever page is open (three of them reach the editor's
     // header): a person waits for one to go or closes it, a test clears them and draws again before it clicks, else the click is
     // aimed with the bounds of a frame that still has them and lands on one.
-    for _ in 0..5 {
+    // Only when there are some: the wait moves the test clock, which other timers in the window (a dialog's quiet period)
+    // would see too.
+    let shown = visual.update(|window, cx| {
+        use gpui_component::WindowExt as _;
+        window.notifications(cx).len()
+    });
+    for _ in 0..if shown == 0 { 0 } else { 5 } {
         let left = visual.update(|window, cx| {
             use gpui_component::WindowExt as _;
             window.clear_notifications(cx);

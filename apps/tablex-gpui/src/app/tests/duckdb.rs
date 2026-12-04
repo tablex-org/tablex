@@ -315,12 +315,12 @@ fn a_failed_statement_in_a_manual_duckdb_tab_aborts_the_transaction_until_it_is_
     assert!(matches!(rig.status(), crate::query::QueryStatus::Failed(_)), "{:?}", rig.status());
     assert!(rig.tx(a).unwrap().aborted_hint);
     assert!(rig.rendered_now("tx-hint"), "the header says the transaction is aborted");
-    let notes = rig.visual.update(|window, cx| window.notifications(cx).len());
+    // The click clears the toasts on screen before it clicks, so any left after it are Commit's.
     rig.click("tx-commit");
     rig.wait_tx("the commit of the aborted transaction", a, |tx| tx.statements == 0);
     assert_eq!(committed(&rig, "SELECT * FROM items"), 4);
     assert_eq!(rig.logged_times("nothing was committed"), 1, "{:?}", rig.log_messages());
-    assert_eq!(rig.visual.update(|window, cx| window.notifications(cx).len()), notes + 1, "the user is told, not left to think it was saved");
+    assert_eq!(rig.visual.update(|window, cx| window.notifications(cx).len()), 1, "the user is told, not left to think it was saved");
     assert!(!rig.tx(a).unwrap().aborted_hint);
     assert!(!rig.rendered_now("tx-hint"));
     rig.run_on(a, "INSERT INTO items VALUES (13, 'next', 9)");

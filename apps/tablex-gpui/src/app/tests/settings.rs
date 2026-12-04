@@ -2693,7 +2693,10 @@ fn the_notice_after_the_migration_lists_the_read_and_write_connections_once(cx: 
     assert_eq!(app.read_with(visual, |this, _| this.settings_ui.access_notices.len()), 1);
 
     // The button opens Settings > AI and takes the notice away.
-    click(visual, "access-notice-settings".into());
+    // A plain click: the shared one clears the toasts first, and this button is in one.
+    let button = visual.debug_bounds("access-notice-settings").expect("the notice's button");
+    visual.simulate_click(button.center(), Default::default());
+    settle(visual);
     assert_eq!(active_kind(&app, visual), Some(TabKind::Settings));
     assert!(rendered(visual, "setting-control-ai.agent_access".into()), "the AI page is shown");
     visual.cx.executor().advance_clock(std::time::Duration::from_secs(2));
