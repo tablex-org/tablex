@@ -286,10 +286,12 @@ fn in_transaction(ok: Option<&mysql_async::OkPacket<'_>>) -> Option<bool> {
 /// A failure that means the connection itself is gone (as opposed to the
 /// server refusing a statement).
 pub(super) fn is_connection_lost(error: &mysql_async::Error) -> bool {
-    matches!(
-        error,
-        mysql_async::Error::Io(_) | mysql_async::Error::Driver(_)
-    )
+    match error {
+        // The refusal of a `LOAD DATA LOCAL INFILE` (see `infile`): the exchange was closed properly, the session is whole.
+        mysql_async::Error::Driver(mysql_async::DriverError::LocalInfile(mysql_async::LocalInfileError::ReadError(_))) => false,
+        mysql_async::Error::Io(_) | mysql_async::Error::Driver(_) => true,
+        _ => false,
+    }
 }
 
 /// The session character set the driver talks: text arrives as UTF-8.
@@ -653,6 +655,8 @@ impl MyConnection {
         // switch a loopback connection to a local unix socket.
         let opts: Opts = OptsBuilder::from_opts(opts)
             .prefer_socket(false)
+            // A server that allows LOCAL INFILE asks for the file of a `LOAD DATA LOCAL`: refuse it with the connection kept.
+            .local_infile_handler(Some(super::infile::RefuseLocalInfile))
             // Affected rows = rows matched, so an update that sets a column to its
             // current value still counts (keyed mutations tell "no such row" apart).
             .client_found_rows(true)
@@ -1515,6 +1519,10 @@ mod tests {
         // No OK packet (the status refresh failed): the caller gets "unknown",
         // never "not in a transaction".
         assert_eq!(in_transaction(None), None);
+        let refused = mysql_async::Error::Driver(mysql_async::DriverError::LocalInfile(mysql_async::LocalInfileError::ReadError(std::io::Error::other(
+            "refused",
+        ))));
+        assert!(!is_connection_lost(&refused), "a refused LOAD DATA LOCAL leaves the session usable");
         assert!(is_connection_lost(&mysql_async::Error::Io(
             mysql_async::IoError::Io(std::io::Error::other("gone"))
         )));

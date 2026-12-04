@@ -18,6 +18,9 @@ engine-driver-kit = { path = "../engine-driver-kit", optional = true }
 engine-ffi-util = { path = "../engine-ffi-util", features = ["runtime"] }
 arrow = { version = "60", features = ["ffi"] }
 arrow-array = "60"
+# The handler that refuses a LOAD DATA LOCAL INFILE request is a stream (`family/infile.rs`).
+bytes = "1"
+futures-core = "0.3"
 # TLS: rustls on the `ring` provider (one TLS stack for every driver; no OpenSSL,
 # no native-tls, no aws-lc/cmake). `flate2` uses its pure-Rust backend. 0.34's
 # rustls feature pulled aws-lc through rustls' default features; 0.37 lets the

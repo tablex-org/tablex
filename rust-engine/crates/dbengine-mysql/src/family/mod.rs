@@ -50,6 +50,7 @@
 
 mod conn;
 mod describe;
+mod infile;
 mod inline;
 mod mutate;
 mod navigator;
