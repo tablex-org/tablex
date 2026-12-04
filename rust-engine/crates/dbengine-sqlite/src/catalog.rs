@@ -312,9 +312,9 @@ fn column_info(
             data_type,
             nullable: not_null == 0 && !implicitly_not_null,
             primary_key: pk > 0,
-            is_generated: (hidden >= 2).then_some(true),
+            is_generated: Some(hidden >= 2),
             default_expression: default,
-            auto_increment: rowid_alias.then_some(true),
+            auto_increment: Some(rowid_alias),
             // SQLite has no column comments.
             comment: None,
             attributes: None,
