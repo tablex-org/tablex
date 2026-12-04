@@ -116,7 +116,7 @@ fn build_dylib() -> PathBuf {
         "driver build failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    target_dir.join("release").join(CFG.dylib)
+    target_dir.join("release").join(platform_file(CFG.dylib))
 }
 
 fn env() -> &'static Env {
@@ -124,7 +124,7 @@ fn env() -> &'static Env {
     ENV.get_or_init(|| {
         let source = build_dylib();
         let staging = tempfile::TempDir::new().expect("staging dir");
-        let staged = staging.path().join(CFG.dylib);
+        let staged = staging.path().join(platform_file(CFG.dylib));
         std::fs::copy(&source, &staged).expect("stage driver");
         let handle = DriverLoader
             .load(&staged)
@@ -6056,3 +6056,8 @@ fn a_cancel_inside_a_joined_insert_rolls_the_whole_batch_back() {
     session.disconnect().unwrap();
 }
 
+/// The driver library's file name on this platform (`CFG.dylib` names the macOS one).
+fn platform_file(dylib: &str) -> String {
+    let stem = dylib.strip_suffix(".dylib").unwrap_or(dylib);
+    format!("{stem}{}", std::env::consts::DLL_SUFFIX)
+}

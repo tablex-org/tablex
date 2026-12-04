@@ -74,12 +74,15 @@ fn built_driver() -> &'static Path {
         let target = metadata["target_directory"].as_str().expect("target dir");
         Path::new(target)
             .join("release")
-            .join("libdbengine_postgres.dylib")
+            .join(DRIVER_FILE)
     })
 }
 
+/// The built driver's file name on this platform.
+const DRIVER_FILE: &str = if cfg!(target_os = "macos") { "libdbengine_postgres.dylib" } else { "libdbengine_postgres.so" };
+
 fn stage(temp: &TempDir) -> PathBuf {
-    let staged = temp.path().join("libdbengine_postgres.dylib");
+    let staged = temp.path().join(DRIVER_FILE);
     std::fs::copy(built_driver(), &staged).expect("stage driver");
     staged
 }
