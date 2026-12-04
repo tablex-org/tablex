@@ -172,8 +172,11 @@ grid:
     en: The table structure could not be read.
     vi: Không đọc được cấu trúc bảng.
   clone_blocked_metadata:
-    en: This driver does not say which columns are generated or auto-numbered.
-    vi: Trình điều khiển này không cho biết cột nào tự sinh hoặc tự tăng.
+    en: This driver is out of date and cannot tell which columns are generated.
+    vi: Trình điều khiển đã cũ nên không biết cột nào tự sinh.
+  clone_update_driver:
+    en: Update driver…
+    vi: Cập nhật trình điều khiển…
   staged_insert_auto:
     en: auto
     vi: tự động

@@ -289,6 +289,9 @@ fn header_sort_button(
         })
 }
 
+/// Width of the line that says why Clone as New Row is unavailable: it wraps inside the menu.
+const CLONE_REASON_WIDTH: f32 = 240.0;
+
 /// Which row actions the grid's context menu offers for a tab's result.
 #[derive(Clone, Copy)]
 struct GridRowActions {
@@ -1241,18 +1244,41 @@ impl AppRoot {
                     )
                 })
                 .when(can_sql_database_sort && !can_stage_row && !can_sql_clone, |menu| {
+                    let blocker = gate_root
+                        .read_with(&*cx, |this, _| this.sql_clone_blocker(tab_id))
+                        .ok()
+                        .flatten();
+                    let reason = blocker.map_or_else(String::new, |blocker| blocker.reason().into_owned());
+                    let driver_root = gate_root.clone();
                     menu.item(
                         PopupMenuItem::new(t!("grid.clone_as_new_row"))
                             .icon(cell_menu_icon("icons/circle-plus.svg"))
                             .disabled(true),
                     )
-                    .label(
-                        gate_root
-                            .read_with(&*cx, |this, _| this.sql_clone_blocker(tab_id))
-                            .ok()
-                            .flatten()
-                            .map_or_else(String::new, |blocker| blocker.reason().into_owned()),
+                    // A label would stay on one line and be cut at the menu's edge: the reason wraps.
+                    .item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .debug_selector(|| "clone-blocked-reason".into())
+                                .w(px(CLONE_REASON_WIDTH))
+                                .py_1()
+                                .text_xs()
+                                .text_color(theme::text_muted())
+                                .child(reason.clone())
+                        })
+                        .disabled(true),
                     )
+                    .when(blocker == Some(super::mutations::CloneBlocker::NoMetadata), |menu| {
+                        menu.item(
+                            PopupMenuItem::new(t!("grid.clone_update_driver"))
+                                .icon(cell_menu_icon("icons/cloud-download.svg"))
+                                .on_click(move |_, window, app| {
+                                    let _ = driver_root.update(app, |this, cx| {
+                                        this.open_driver_manager_for_tab_driver(tab_id, window, cx)
+                                    });
+                                }),
+                        )
+                    })
                 })
                 .when(can_stage_row || can_sql_database_sort, |menu| {
                     menu.when(!can_stage_row, |menu| menu.separator())

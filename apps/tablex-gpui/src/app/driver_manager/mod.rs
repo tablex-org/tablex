@@ -821,6 +821,26 @@ impl AppRoot {
         self.show_driver_updates(window, cx);
     }
 
+    /// Driver Manager with the driver behind `tab_id`'s connection selected (its Update is there when
+    /// one waits), the list unfiltered so the row is in it.
+    pub(super) fn open_driver_manager_for_tab_driver(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(driver) = self.workspace.tab(tab_id).and_then(|tab| {
+            self.saved_connections
+                .iter()
+                .find(|saved| saved.matches_id(&tab.connection_id))
+                .map(|saved| saved.kind.driver_id())
+        }) else {
+            return;
+        };
+        self.open_driver_manager(cx);
+        self.driver_ui.model.set_filter(DriverFilter::All);
+        self.driver_ui.model.set_query("");
+        if let Some(search) = self.driver_ui.search.clone() {
+            search.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.driver_ui.selected = Some(driver.into());
+    }
+
     /// The Updates filter with the search cleared, when anything waits.
     pub(super) fn show_driver_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.driver_ui.pending_updates() == 0 {

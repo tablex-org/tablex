@@ -8,6 +8,14 @@ impl SqlRig<'_> {
     /// then presses Enter on it. Disabled entries are skipped by the keys, so a disabled clone makes
     /// Enter land on whatever follows it: callers assert what was staged.
     fn clone_row_from_menu(&mut self, row: usize, column: usize) {
+        self.open_clone_menu(row, column);
+        self.visual.simulate_keystrokes("enter");
+        settle(self.visual);
+    }
+
+    /// Right-clicks the cell and walks the menu down to where Clone as New Row is (the entry that
+    /// follows it when it is disabled).
+    fn open_clone_menu(&mut self, row: usize, column: usize) {
         self.visual.update(|window, _| {
             window.activate_window();
             window.refresh();
@@ -36,8 +44,24 @@ impl SqlRig<'_> {
             self.visual.simulate_keystrokes("down");
         }
         settle(self.visual);
-        self.visual.simulate_keystrokes("enter");
-        settle(self.visual);
+    }
+
+    /// The painted menu around `inner`: the largest quad that holds it and is smaller than the window.
+    fn menu_around(&mut self, inner: gpui::Bounds<gpui::Pixels>) -> gpui::Bounds<gpui::Pixels> {
+        let (window, scale) = self.visual.update(|window, _| (window.viewport_size(), window.scale_factor()));
+        let quads = self.visual.update(|window, _| window.painted_quads());
+        quads
+            .iter()
+            .map(|quad| {
+                let b = quad.bounds;
+                gpui::Bounds::new(
+                    gpui::point(gpui::px(b.origin.x.0 / scale), gpui::px(b.origin.y.0 / scale)),
+                    gpui::size(gpui::px(b.size.width.0 / scale), gpui::px(b.size.height.0 / scale)),
+                )
+            })
+            .filter(|quad| quad.contains(&inner.origin) && quad.size.width < window.width && quad.size.height < window.height)
+            .max_by(|a, b| (f32::from(a.size.width) * f32::from(a.size.height)).total_cmp(&(f32::from(b.size.width) * f32::from(b.size.height))))
+            .expect("the menu is painted")
     }
 
     /// The staged row operations: the inserts' values, `None` for a delete.
@@ -239,7 +263,7 @@ fn a_disabled_clone_says_exactly_why_in_one_line(cx: &mut TestAppContext) {
         assert_eq!(blocker, Some(CloneBlocker::NoMetadata));
         assert_eq!(
             blocker.unwrap().reason(),
-            "This driver does not say which columns are generated or auto-numbered."
+            "This driver is out of date and cannot tell which columns are generated."
         );
         ready(this);
 
@@ -406,5 +430,42 @@ fn a_stale_table_tab_reloads_its_structure_with_its_result(cx: &mut TestAppConte
     });
     wait_until(rig.visual, "the structure to be read again", |visual| {
         app.read_with(visual, |this, _| this.sql_clone_available(tab))
+    });
+}
+
+/// The reason under a disabled Clone wraps inside the menu, and the action under it opens Driver Manager
+/// on the driver of the connection.
+#[gpui::test]
+fn the_blocked_reason_fits_the_menu_and_offers_the_driver_update(cx: &mut TestAppContext) {
+    let db = SqliteDb::new("CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO events(name) VALUES ('a'), ('b');");
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    rig.open_restored_table(("main", "main"), "events", "", "");
+    rig.wait_structure();
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, _| {
+        for column in &mut this.workspace.runtime_mut(tab).unwrap().structure_columns {
+            column.auto_increment = None;
+        }
+    });
+    rig.open_clone_menu(0, 1);
+    let reason = rig.visual.debug_bounds("clone-blocked-reason").expect("the reason is in the menu");
+    let menu = rig.menu_around(reason);
+    assert!(
+        reason.left() >= menu.left() && reason.right() <= menu.right() && reason.bottom() <= menu.bottom(),
+        "the reason {reason:?} is inside the menu {menu:?}"
+    );
+    assert!(reason.size.height > gpui::px(24.0), "the long line wraps: {reason:?}");
+    // The entry after the disabled Clone and its reason is the driver action.
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    app.read_with(rig.visual, |this, _| {
+        assert_eq!(this.workspace.active_tab().map(|tab| tab.kind), Some(TabKind::DriverManager));
+    });
+    // The row of the connection's driver is the selected one (read before the catalog answers: the test has none).
+    app.update_in(rig.visual, |this, window, cx| {
+        this.driver_ui.selected = None;
+        this.open_driver_manager_for_tab_driver(tab, window, cx);
+        assert_eq!(this.driver_ui.selected.as_deref(), Some("sqlite"));
     });
 }
