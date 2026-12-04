@@ -1,6 +1,6 @@
 //! Footer statistics for the current grid selection (SUM / AVG / MIN / MAX over
-//! numeric cells plus cell and row counts). Pure so it can be tested without a
-//! grid.
+//! numeric cells, the span of the date-time cells, plus cell and row counts). Pure so
+//! it can be tested without a grid.
 //!
 //! Integers and decimals are added as exact scaled integers (`i128` mantissa,
 //! decimal scale), so `9007199254740993 + 1` is `9007199254740994` and a
@@ -35,6 +35,38 @@ pub struct SelectionStats {
     pub cells: usize,
     /// `None` when the selection exceeded [`MAX_STATS_CELLS`].
     pub numeric: Option<NumericStats>,
+    /// The date-time cells, when there are at least two of them.
+    pub temporal: Option<TemporalStats>,
+}
+
+/// A point in time the grid reads from a cell: nanoseconds since the Unix epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moment {
+    pub nanos: i128,
+    /// The cell holds a date alone.
+    pub date_only: bool,
+}
+
+/// The earliest and the latest of the date-time cells of a selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TemporalStats {
+    pub count: usize,
+    pub earliest: i128,
+    pub latest: i128,
+    /// Every cell is a date alone: the span is in days.
+    pub date_only: bool,
+    /// The column of the selection (counted from its first) of the first cell read: whose zone the tooltip writes the
+    /// two ends in.
+    pub column: usize,
+}
+
+impl TemporalStats {
+    fn add(&mut self, moment: Moment) {
+        self.earliest = self.earliest.min(moment.nanos);
+        self.latest = self.latest.max(moment.nanos);
+        self.date_only &= moment.date_only;
+        self.count += 1;
+    }
 }
 
 /// An exact decimal: `mantissa * 10^-scale`.
@@ -219,12 +251,15 @@ impl NumericStats {
 impl SelectionStats {
     /// `cell(row, column)` returns the cell text (offsets inside the
     /// selection), or `None` for NULL / unavailable cells. `columns_kinds`
-    /// says, per selected column, how its cells count.
+    /// says, per selected column, how its cells count. `instant(column, text)`
+    /// reads the text of a cell as a point in time, `None` for a column that is
+    /// not a date-time (or a value that is not one).
     pub fn compute(
         rows: usize,
         columns: usize,
         column_kinds: &[StatColumn],
         mut cell: impl FnMut(usize, usize) -> Option<String>,
+        mut instant: impl FnMut(usize, &str) -> Option<Moment>,
     ) -> Self {
         let cells = rows.saturating_mul(columns);
         if cells == 0 || cells > MAX_STATS_CELLS {
@@ -232,9 +267,11 @@ impl SelectionStats {
                 rows,
                 cells,
                 numeric: None,
+                temporal: None,
             };
         }
         let mut numeric = NumericStats::new();
+        let mut temporal: Option<TemporalStats> = None;
         for row in 0..rows {
             for column in 0..columns {
                 let kind = column_kinds
@@ -247,6 +284,20 @@ impl SelectionStats {
                 let Some(text) = cell(row, column) else {
                     continue;
                 };
+                if let Some(moment) = instant(column, &text) {
+                    match temporal.as_mut() {
+                        Some(temporal) => temporal.add(moment),
+                        None => {
+                            temporal = Some(TemporalStats {
+                                count: 1,
+                                earliest: moment.nanos,
+                                latest: moment.nanos,
+                                date_only: moment.date_only,
+                                column,
+                            })
+                        }
+                    }
+                }
                 if let Some(value) = parse_numeric(&text) {
                     numeric.add(text.trim(), value, kind);
                 }
@@ -256,6 +307,7 @@ impl SelectionStats {
             rows,
             cells,
             numeric: Some(numeric),
+            temporal: temporal.filter(|temporal| temporal.count >= 2),
         }
     }
 
@@ -342,9 +394,13 @@ mod tests {
     use super::*;
 
     fn stats_of(kinds: &[StatColumn], values: &[&[Option<&str>]]) -> SelectionStats {
-        SelectionStats::compute(values.len(), values[0].len(), kinds, |row, column| {
-            values[row][column].map(str::to_string)
-        })
+        SelectionStats::compute(
+            values.len(),
+            values[0].len(),
+            kinds,
+            |row, column| values[row][column].map(str::to_string),
+            |_, _| None,
+        )
     }
 
     fn grid(values: &[&[Option<&str>]]) -> SelectionStats {
@@ -405,10 +461,16 @@ mod tests {
     #[test]
     fn oversized_selections_are_counted_but_not_summed() {
         let mut visited = 0usize;
-        let stats = SelectionStats::compute(1_000, 101, &[], |_, _| {
-            visited += 1;
-            Some("1".into())
-        });
+        let stats = SelectionStats::compute(
+            1_000,
+            101,
+            &[],
+            |_, _| {
+                visited += 1;
+                Some("1".into())
+            },
+            |_, _| None,
+        );
 
         assert_eq!(visited, 0);
         assert_eq!(stats.cells, 101_000);
@@ -497,6 +559,36 @@ mod tests {
             &[&[Some("1"), Some("2")]],
         );
         assert_eq!(mixed.sum_label(), "≈3");
+    }
+
+    #[test]
+    fn date_time_cells_give_their_earliest_and_latest() {
+        let read = |text: &str| text.parse::<i128>().ok().map(|nanos| Moment { nanos, date_only: text.len() == 1 });
+        let compute = |columns: &[&[Option<&str>]]| {
+            SelectionStats::compute(
+                columns.len(),
+                columns[0].len(),
+                &[],
+                |row, column| columns[row][column].map(str::to_string),
+                |column, text| if column == 0 { read(text) } else { None },
+            )
+        };
+        // Column 0 is a date-time column, column 1 is a number: both are counted, nulls are skipped.
+        let stats = compute(&[&[Some("500"), Some("2")], &[None, Some("3")], &[Some("100"), Some("4")], &[Some("300"), None]]);
+        let temporal = stats.temporal.expect("three date-times");
+        assert_eq!((temporal.count, temporal.earliest, temporal.latest, temporal.column), (3, 100, 500, 0));
+        assert_eq!(stats.sum_label(), "909", "the numeric part still adds every numeric cell");
+        // One date-time is no span; a date alone is days.
+        assert_eq!(compute(&[&[Some("500"), Some("2")]]).temporal, None);
+        assert_eq!(compute(&[&[Some("1")], &[Some("2")]]).temporal.map(|temporal| temporal.date_only), Some(true));
+        assert_eq!(compute(&[&[Some("1")], &[Some("200")]]).temporal.map(|temporal| temporal.date_only), Some(false));
+        // An oversized selection is not read at all.
+        let mut read_cells = 0usize;
+        let huge = SelectionStats::compute(1_000, 101, &[], |_, _| Some("1".into()), |_, _| {
+            read_cells += 1;
+            None
+        });
+        assert_eq!((huge.temporal, read_cells), (None, 0));
     }
 
     #[test]

@@ -17,6 +17,9 @@ pub(in crate::app) struct SelectionStatsKey {
     /// Display->source column map: hiding / showing columns changes which
     /// source column a display position reads.
     display_map: u64,
+    /// The conversions of the date-time columns (the address of the shared set; 0 for none): a format that changes
+    /// moves the instants a naive value stands for.
+    time_columns: usize,
 }
 
 /// What the footer's action strip draws, and measures to decide what fits. `Strip` is the room the strip has.
@@ -411,6 +414,7 @@ impl AppRoot {
         let range = view.grid_ui.selection.borrow().range?.normalized();
         let runtime = self.workspace.runtime(tab_id)?;
         let grid = &runtime.grid;
+        let time_columns = crate::grid::GridSource::time_columns(grid.source());
         let key = SelectionStatsKey {
             tab_id,
             start: (range.start.row, range.start.column),
@@ -422,6 +426,7 @@ impl AppRoot {
             pending: runtime.pending_edits.len(),
             mongo_pending: runtime.mongo.mutations.len(),
             display_map: display_map_signature(&view.grid_ui.visible_columns),
+            time_columns: time_columns.as_ref().map_or(0, |columns| Arc::as_ptr(columns) as usize),
         };
         if let Some((cached_key, stats)) = view.grid_ui.selection_stats {
             if cached_key == key {
@@ -461,6 +466,21 @@ impl AppRoot {
                 }
             })
             .collect();
+        // How each selected column reads as a date-time: as its own format says (an epoch column shown as dates
+        // included), else as UTC for a date or date-time type; a time of day has no date to span.
+        let utc = crate::time_zone::Resolved::utc();
+        let readers: Vec<Option<&crate::time_zone::Resolved>> = (range.start.column..=range.end.column)
+            .map(|display| {
+                let source = view.source_column_for_display(display, grid.column_count())?;
+                if let Some(resolved) = time_columns.as_ref().and_then(|columns| columns.get(source)) {
+                    return Some(resolved);
+                }
+                let type_name = self.resolved_column_type(tab_id, source)?;
+                (super::column_type::value_kind(&type_name) == super::column_type::ValueKind::Temporal
+                    && !matches!(super::column_type::base_type_head(&type_name).as_str(), "time" | "timetz"))
+                .then_some(&utc)
+            })
+            .collect();
         let stats = crate::selection_stats::SelectionStats::compute(
             range.end.row - range.start.row + 1,
             range.end.column - range.start.column + 1,
@@ -482,9 +502,25 @@ impl AppRoot {
                         .flatten(),
                 }
             },
+            |column, text| {
+                let (at, date_only) = readers.get(column).copied().flatten()?.instant(text).ok()?;
+                Some(crate::selection_stats::Moment { nanos: at.as_nanosecond(), date_only })
+            },
         );
         self.view_mut(tab_id).grid_ui.selection_stats = Some((key, stats));
         Some(stats)
+    }
+
+    /// How the tooltip of the footer's span writes a date-time: as the column of the selection (counted from its first) that
+    /// gave the first one shows them, else in UTC.
+    fn selection_span_reader(&self, tab_id: u64, column: usize) -> crate::time_zone::Resolved {
+        let view = self.view(tab_id);
+        let start = view.grid_ui.selection.borrow().range.map(|range| range.normalized().start.column);
+        let grid = self.grid(tab_id);
+        start
+            .and_then(|start| view.source_column_for_display(start + column, grid.column_count()))
+            .and_then(|source| crate::grid::GridSource::time_columns(grid.source())?.get(source).cloned())
+            .unwrap_or_else(crate::time_zone::Resolved::utc)
     }
 
     pub(in crate::app) fn render_result_footer(
@@ -1153,6 +1189,7 @@ impl AppRoot {
             if label_fits {
                 inner = inner.flex_shrink_0();
             }
+            let separator = || div().debug_selector(|| "result-status-selection-separator".into()).flex_shrink_0().child("\u{b7}");
             if let Some(sums) = stats.sums_label() {
                 let full = sums.clone();
                 inner = inner
@@ -1169,7 +1206,29 @@ impl AppRoot {
                             .child(sums),
                     )
                     // The same separator as between the cells and the rows.
-                    .child(div().debug_selector(|| "result-status-selection-separator".into()).flex_shrink_0().child("\u{b7}"));
+                    .child(separator());
+            }
+            if let Some(temporal) = stats.temporal {
+                let label = crate::value_delta::span_label(temporal.earliest, temporal.latest, temporal.count, temporal.date_only);
+                let (reader, earliest, latest) = (self.selection_span_reader(tab_id, temporal.column), temporal.earliest, temporal.latest);
+                inner = inner
+                    .child(
+                        div()
+                            .id("result-status-span")
+                            .debug_selector(|| "result-status-span".into())
+                            .font_family(mono.clone())
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            // The two ends in the zone the column is shown in, written when the tooltip opens.
+                            .tooltip(move |window, cx| {
+                                let text = crate::value_delta::span_tooltip(earliest, latest, |at| reader.show_instant(at));
+                                gpui_component::tooltip::Tooltip::new(text).build(window, cx)
+                            })
+                            .child(label),
+                    )
+                    .child(separator());
             }
             let inner = inner
                 .child(ui::numbers_mono(&counts, &mono))
