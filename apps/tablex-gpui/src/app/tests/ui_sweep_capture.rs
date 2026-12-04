@@ -235,6 +235,9 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("value-panel-bottom", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Bottom)),
     ("value-panel-popup", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Popup)),
     ("value-panel-window", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Window)),
+    ("value-panel-tab", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Tab)),
+    ("panel-drag-right", "result-grid", "populated", |c| sweep_panel_drag(c, (1250.0, 420.0))),
+    ("panel-drag-tab", "result-grid", "populated", |c| sweep_panel_drag(c, (950.0, 92.0))),
     ("value-panel-convert", "mongo-grid", "populated", sweep_value_panel_convert),
     ("map-value-panel", "result-grid", "populated", sweep_map_value_panel),
     ("map-result", "result-grid", "populated", |c| sweep_map_result(c, false)),
@@ -378,6 +381,37 @@ fn sweep_value_panel(c: &mut SweepCapture, placement: CellDetailPlacement) -> Re
         this.set_cell_detail_placement(tab, placement, cx);
     });
     c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
+/// The Value panel docked at the bottom, its header held and dragged to `to` (points) without a
+/// release: the drop zone under the pointer and the drag ghost.
+fn sweep_panel_drag(c: &mut SweepCapture, to: (f32, f32)) -> Result<(), String> {
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        this.select_grid_cell(tab, crate::grid::CellPosition { row: 1, column: 1 });
+        this.open_cell_detail_tab(tab, CellDetailTab::Details, cx);
+        this.set_cell_detail_placement(tab, CellDetailPlacement::Bottom, cx);
+    });
+    c.settle();
+    let left = Some(gpui::MouseButton::Left);
+    let from = gpui::point(gpui::px(725.0), gpui::px(600.0));
+    let steps = [from + gpui::point(gpui::px(10.0), gpui::px(0.0)), gpui::point(gpui::px(to.0), gpui::px(to.1)), gpui::point(gpui::px(to.0 + 1.0), gpui::px(to.1))];
+    c.cx.update_window(c.handle, |_, window, app| {
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { position: from, modifiers: Default::default(), button: gpui::MouseButton::Left, click_count: 1, first_mouse: false }),
+            app,
+        );
+    })
+    .map_err(|error| error.to_string())?;
+    for position in steps {
+        c.cx.update_window(c.handle, |_, window, app| {
+            window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: left, modifiers: Default::default() }), app);
+        })
+        .map_err(|error| error.to_string())?;
+        c.settle();
+    }
     let name = c.name.clone();
     c.shot_all(&name)
 }
