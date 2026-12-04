@@ -216,7 +216,9 @@ impl DbRig<'_> {
             server.now += seconds as f64;
             change(&mut server);
         }
-        self.visual.cx.executor().advance_clock(Duration::from_millis(seconds * 1000 + 100));
+        // Exactly one interval: a longer step drifts off the timer, and every tenth step would then pass two of its
+        // deadlines, the second one racing the first sample's thread (it is a second sample when that has answered).
+        self.visual.cx.executor().advance_clock(Duration::from_millis(seconds * 1000));
         self.wait_samples(before + 1);
     }
 
