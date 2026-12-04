@@ -63,13 +63,12 @@ pub(in crate::app) struct TasksUi {
     /// Tests: the clock the schedules read.
     #[cfg(test)]
     pub(super) clock: Option<i64>,
+    /// Tests: the app database of this app alone (see `test_data::new_tasks_db`).
+    #[cfg(test)]
+    pub(super) db: Option<std::path::PathBuf>,
     /// Tests: the notices that would have been shown.
     #[cfg(test)]
     pub(super) notices: Vec<String>,
-}
-
-fn db_path() -> std::path::PathBuf {
-    engine_storage::app_db::default_path()
 }
 
 /// Seconds since the Unix epoch.
@@ -78,6 +77,15 @@ fn system_now() -> i64 {
 }
 
 impl AppRoot {
+    /// The app database the tasks and their runs live in.
+    pub(super) fn tasks_db(&self) -> std::path::PathBuf {
+        #[cfg(test)]
+        if let Some(db) = &self.tasks.db {
+            return db.clone();
+        }
+        engine_storage::app_db::default_path()
+    }
+
     pub(super) fn tasks_now(&self) -> i64 {
         #[cfg(test)]
         if let Some(now) = self.tasks.clock {
@@ -88,7 +96,7 @@ impl AppRoot {
 
     /// Reads the tasks and their last runs from the app database. A task new to this list counts from now.
     pub(in crate::app) fn tasks_reload(&mut self) {
-        let db = db_path();
+        let db = self.tasks_db();
         let records = store::list(&db).unwrap_or_default();
         let now = self.tasks_now();
         self.tasks.tasks = records.into_iter().filter_map(Task::from_record).collect();
@@ -179,8 +187,8 @@ impl AppRoot {
         self.workspace.open_tasks_tab(&t!("tasks.title"));
         self.tasks_reload();
         if self.tasks.view.is_none() {
-            let root = cx.entity().downgrade();
-            self.tasks.view = Some(cx.new(|cx| TasksView::new(root, window, cx)));
+            let (root, db) = (cx.entity().downgrade(), self.tasks_db());
+            self.tasks.view = Some(cx.new(|cx| TasksView::new(root, db, window, cx)));
         }
         self.tasks_refresh_view(cx);
         self.notify_chrome(cx);
@@ -314,7 +322,7 @@ impl AppRoot {
             log: finished.log.clone(),
             output_path: finished.output.as_ref().map(|path| path.display().to_string()).unwrap_or_default(),
         };
-        if let Err(error) = store::add_run(&db_path(), &run) {
+        if let Err(error) = store::add_run(&self.tasks_db(), &run) {
             self.report_error(Area::Admin, None, format!("The run of task \"{}\" could not be saved: {error}", task.record.name));
         }
         let name = task.record.name.clone();
@@ -362,7 +370,7 @@ impl AppRoot {
         if !form.schedule.is_valid() {
             return Err(t!("tasks.schedule_invalid").into_owned());
         }
-        let db = db_path();
+        let db = self.tasks_db();
         let others = store::list(&db).map_err(|error| error.to_string())?;
         let id = draft.existing.as_ref().map_or_else(|| uuid::Uuid::new_v4().to_string(), |record| record.id.clone());
         if others.iter().any(|other| other.id != id && other.name.trim().eq_ignore_ascii_case(&name)) {
@@ -394,14 +402,14 @@ impl AppRoot {
         if self.tasks.running.contains_key(id) {
             return;
         }
-        let _ = store::delete(&db_path(), id);
+        let _ = store::delete(&self.tasks_db(), id);
         self.tasks_changed(cx);
     }
 
     /// A copy under a name that is free ("Name (copy)", "Name (copy 2)"), not scheduled until the user says so.
     pub(in crate::app) fn duplicate_task(&mut self, id: &str, cx: &mut Context<Self>) -> Option<String> {
         let task = self.task_by_id(id)?.clone();
-        let db = db_path();
+        let db = self.tasks_db();
         let names: Vec<String> = store::list(&db).unwrap_or_default().into_iter().map(|record| record.name.to_lowercase()).collect();
         let name = (1..)
             .map(|n| if n == 1 { t!("tasks.copy_name", name = task.record.name).into_owned() } else { t!("tasks.copy_name_n", name = task.record.name, n = n).into_owned() })
@@ -418,7 +426,7 @@ impl AppRoot {
         let Some(mut record) = self.task_by_id(id).map(|task| task.record.clone()) else { return };
         record.enabled = enabled;
         record.updated_at = self.tasks_now() as f64;
-        if store::save(&db_path(), &record).is_ok() {
+        if store::save(&self.tasks_db(), &record).is_ok() {
             // Turned on, a task counts from now.
             self.tasks.anchors.insert(id.to_owned(), record.updated_at as i64);
             self.tasks_changed(cx);

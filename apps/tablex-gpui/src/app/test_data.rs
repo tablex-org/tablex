@@ -8,7 +8,7 @@
 //! for with `opt_in_real_mode` (`AppRoot::new_isolated`), or `assert_real_mode_isolated` fails it.
 
 use engine_storage::paths::{data_dir_override, DATA_DIR_ENV};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -16,6 +16,7 @@ static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 thread_local! {
     static REAL_MODE_ASKED_FOR: Cell<bool> = const { Cell::new(false) };
+    static TASKS_DB: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 /// Points `TABLEX_DATA_DIR` at a per-process temporary dir (first call only). A value already under
@@ -47,6 +48,19 @@ pub(super) fn private_file(name: &str) -> PathBuf {
     let dir = DATA_DIR.get().expect("set by isolate").join("private").join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(&dir).expect("create the private dir");
     dir.join(name)
+}
+
+/// A new app database for the tasks of the `AppRoot` being built on this thread. Under `cargo test` every test
+/// shares one `TABLEX_DATA_DIR`, so tasks kept there would be seen (and listed, replaced, run) by every other test.
+pub(super) fn new_tasks_db() -> PathBuf {
+    let db = private_file(engine_storage::app_db::FILE_NAME);
+    TASKS_DB.replace(Some(db.clone()));
+    db
+}
+
+/// The tasks database of the `AppRoot` this test built last (a test thread builds one).
+pub(super) fn tasks_db() -> PathBuf {
+    TASKS_DB.with_borrow(Clone::clone).expect("the test built an AppRoot first")
 }
 
 /// The next real-mode `AppRoot` built on this thread is deliberate (see `assert_real_mode_isolated`).

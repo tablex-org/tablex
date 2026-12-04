@@ -743,6 +743,10 @@ impl AppRoot {
         // The SQL colors of Mongo script tabs come from the theme.
         cx.observe_global::<gpui_component::theme::Theme>(|this, cx| this.refresh_all_sql_highlights(cx))
             .detach();
+        #[cfg(test)]
+        {
+            app.tasks.db = Some(test_data::new_tasks_db());
+        }
         app.tunnel_ui._quit = Some(tunnel_ui::listen_for_prompts(tunnel_prompts, cx));
         app.driver_runtime._quit = Some(cx.on_app_quit(|this, _| this.disconnect_sessions_for_quit()));
         app.init_assistant(cx);

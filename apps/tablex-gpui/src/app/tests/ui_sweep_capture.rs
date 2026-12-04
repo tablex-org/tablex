@@ -541,7 +541,7 @@ fn sweep_history_place(c: &mut SweepCapture, place: crate::settings::HistoryDeta
 /// dialog over it when `dialog` is set (a weekly schedule, so the day buttons show).
 fn sweep_tasks(c: &mut SweepCapture, dialog: bool) -> Result<(), String> {
     use engine_storage::tasks as store;
-    let db = engine_storage::app_db::default_path();
+    let db = super::test_data::tasks_db();
     for task in store::list(&db).unwrap_or_default() {
         let _ = store::delete(&db, &task.id);
     }

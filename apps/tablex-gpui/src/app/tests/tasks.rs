@@ -1,6 +1,6 @@
 // Saved tasks: a transfer saved from its wizard, a SQL script written in the dialog, the Tasks tab, Run Now, the history and the
 // scheduler on an injected clock, through the real navigator menus, the wizard tabs and the REAL SQLite driver. The stored rows are
-// read back from the app database (a temporary data dir per test process), the files from disk and the data with rusqlite.
+// read back from the app database (a temporary database per test), the files from disk and the data with rusqlite.
 
 use engine_storage::tasks as task_store;
 
@@ -8,8 +8,9 @@ use crate::app::tasks::save::TaskForm;
 use crate::app::tasks::schedule::Schedule;
 use crate::app::tasks::spec::{NsJson, ScriptBody, TaskKind};
 
+/// The app database of this test's app alone: `cargo test` runs every test in one process on one data dir.
 fn task_db() -> std::path::PathBuf {
-    engine_storage::app_db::default_path()
+    crate::app::test_data::tasks_db()
 }
 
 /// The stored task named `name`.

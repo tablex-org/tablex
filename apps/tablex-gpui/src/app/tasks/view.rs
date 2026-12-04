@@ -29,6 +29,8 @@ pub(super) struct Row {
 
 pub(in crate::app) struct TasksView {
     root: WeakEntity<AppRoot>,
+    /// The app database the runs are read from.
+    db: std::path::PathBuf,
     rows: Vec<Row>,
     selected: Option<String>,
     history: Vec<store::TaskRun>,
@@ -110,8 +112,8 @@ impl AppRoot {
 }
 
 impl TasksView {
-    pub(in crate::app) fn new(root: WeakEntity<AppRoot>, _: &mut Window, _: &mut Context<Self>) -> Self {
-        Self { root, rows: Vec::new(), selected: None, history: Vec::new(), selected_run: None, message: None, list_scroll: gpui::ScrollHandle::new(), runs_scroll: gpui::ScrollHandle::new() }
+    pub(in crate::app) fn new(root: WeakEntity<AppRoot>, db: std::path::PathBuf, _: &mut Window, _: &mut Context<Self>) -> Self {
+        Self { root, db, rows: Vec::new(), selected: None, history: Vec::new(), selected_run: None, message: None, list_scroll: gpui::ScrollHandle::new(), runs_scroll: gpui::ScrollHandle::new() }
     }
 
     /// The rows the app made, and the runs of the selected task read from the database.
@@ -120,7 +122,7 @@ impl TasksView {
         if !self.rows.iter().any(|row| Some(&row.id) == self.selected.as_ref()) {
             self.selected = self.rows.first().map(|row| row.id.clone());
         }
-        self.history = self.selected.as_deref().and_then(|id| store::runs(&engine_storage::app_db::default_path(), id).ok()).unwrap_or_default();
+        self.history = self.selected.as_deref().and_then(|id| store::runs(&self.db, id).ok()).unwrap_or_default();
         if !self.history.iter().any(|run| Some(run.id) == self.selected_run) {
             self.selected_run = self.history.first().map(|run| run.id);
         }
