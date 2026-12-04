@@ -2,9 +2,9 @@
 //!
 //! "Compare DDL" with exactly two of them selected, or "Compare DDL With…" on one, which asks for the second through the Go to
 //! Object dialog. The two definitions are fetched the way the Properties DDL and the source tabs fetch theirs (`describe_object`
-//! on each connection's session, off the UI thread). `similar` makes the unified patch (the crate gpui-component's diff view
-//! already builds on); the view is the component's `Diff`, read-only, with removed and added lines coloured and the changed
-//! words inside a line marked. It is shown unified: a DDL line is long and the tab is narrow, and the component gives two
+//! on each connection's session, off the UI thread). `imara-diff` makes the unified patch; the view is the component's `Diff`
+//! (it shows a patch, it does not make one), read-only, with removed and added lines coloured and the changed words inside a
+//! line marked. It is shown unified: a DDL line is long and the tab is narrow, and the component gives two
 //! columns only half the width each.
 //!
 //! The tab holds what was fetched and is never persisted. Refresh fetches both again. No migration script is made.
@@ -57,15 +57,54 @@ pub(super) fn unified_patch(left: &str, right: &str) -> Option<String> {
     unified_patch_as(left, right, ("a/left.sql", "b/right.sql"))
 }
 
-/// [`unified_patch`] with the names of the two sides in its header (they decide the language the view highlights). A diff that
-/// takes longer than half a second is cut short: the patch is then right, only not the shortest.
+/// Lines of context around a hunk of the patch.
+const CONTEXT: u32 = 3;
+
+/// [`unified_patch`] with the names of the two sides in its header (they decide the language the view highlights). The lines are
+/// diffed with Myers' algorithm (`imara-diff`), then slid to where the indentation says a hunk reads best. Its own cut-off (a bound
+/// on the edit cost searched per split, about the square root of the line count) keeps the time near linear on any input: past it
+/// it takes a good split instead of the best one, so the patch is always right and nearly always the shortest.
 fn unified_patch_as(left: &str, right: &str, names: (&str, &str)) -> Option<String> {
+    use std::fmt::Write as _;
+
     let (left, right) = (with_final_newline(left), with_final_newline(right));
     if left == right {
         return None;
     }
-    let diff = similar::TextDiff::configure().timeout(std::time::Duration::from_millis(500)).diff_lines(&left, &right);
-    Some(diff.unified_diff().context_radius(3).header(names.0, names.1).to_string())
+    let input = imara_diff::InternedInput::new(left.as_str(), right.as_str());
+    let mut diff = imara_diff::Diff::compute(imara_diff::Algorithm::Myers, &input);
+    diff.postprocess_lines(&input);
+    let hunks: Vec<imara_diff::Hunk> = diff.hunks().collect();
+    // Every line ends with a newline here (see `with_final_newline`). The imara-diff printer of unified patches is not used: the
+    // header of a first hunk less than 7 lines from the top starts 3 lines too early.
+    let line = |side: &[imara_diff::Token], at: u32| input.interner[side[at as usize]];
+    // `@@ -3,2 +3 @@`: a count of 1 is left out, and an empty range starts at the line before it (what `diff -u` writes and the
+    // view's parser reads).
+    let range = |start: u32, len: u32| match len {
+        1 => format!("{}", start + 1),
+        0 => format!("{start},0"),
+        _ => format!("{},{len}", start + 1),
+    };
+    let mut patch = format!("--- {}\n+++ {}\n", names.0, names.1);
+    // Hunks closer than twice the context share one group (and its context lines).
+    for group in hunks.chunk_by(|a, b| b.before.start - a.before.end <= 2 * CONTEXT) {
+        let (first, last) = (&group[0], &group[group.len() - 1]);
+        let start = first.before.start.saturating_sub(CONTEXT);
+        let end = (last.before.end + CONTEXT).min(input.before.len() as u32);
+        let new_start = first.after.start - (first.before.start - start);
+        let new_end = last.after.end + (end - last.before.end);
+        // Writing to a String does not fail.
+        let _ = writeln!(patch, "@@ -{} +{} @@", range(start, end - start), range(new_start, new_end - new_start));
+        let mut at = start;
+        for hunk in group {
+            (at..hunk.before.start).for_each(|n| _ = write!(patch, " {}", line(&input.before, n)));
+            hunk.before.clone().for_each(|n| _ = write!(patch, "-{}", line(&input.before, n)));
+            hunk.after.clone().for_each(|n| _ = write!(patch, "+{}", line(&input.after, n)));
+            at = hunk.before.end;
+        }
+        (at..end).for_each(|n| _ = write!(patch, " {}", line(&input.before, n)));
+    }
+    Some(patch)
 }
 
 /// A last line without its newline would make the patch say so on a line of its own.
@@ -408,5 +447,192 @@ mod tests {
         let files = DiffFile::parse(&patch).expect("a patch the view can parse");
         assert_eq!(files.len(), 1);
         assert_eq!((files[0].additions(), files[0].deletions()), (3, 2));
+    }
+
+    /// The `+` and `-` lines of a patch, counted without parsing it (a big patch is slow to parse).
+    fn changed_lines(patch: &str) -> (usize, usize) {
+        let added = patch.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++ ")).count();
+        let removed = patch.lines().filter(|line| line.starts_with('-') && !line.starts_with("--- ")).count();
+        (added, removed)
+    }
+
+    /// Checks every hunk of `patch` against the two texts: its header says where its lines are and how many, and they are those.
+    fn check_hunks(patch: &str, left: &str, right: &str) {
+        let (left, right) = (with_final_newline(left), with_final_newline(right));
+        let (left, right): (Vec<&str>, Vec<&str>) = (left.lines().collect(), right.lines().collect());
+        let range = |text: &str| {
+            let (start, len) = text.split_once(',').map_or((text, "1"), |(start, len)| (start, len));
+            let (start, len): (usize, usize) = (start.parse().unwrap(), len.parse().unwrap());
+            // An empty range names the line before it.
+            (if len == 0 { start } else { start - 1 }, len)
+        };
+        for hunk in patch.split("\n@@ ").skip(1) {
+            let (header, body) = hunk.split_once(" @@\n").expect("a header");
+            let (old, new) = header.split_once(" +").expect("two ranges");
+            let ((old_start, old_len), (new_start, new_len)) = (range(old.trim_start_matches('-')), range(new));
+            let mut old_lines = Vec::new();
+            let mut new_lines = Vec::new();
+            for line in body.lines().take_while(|line| !line.starts_with("@@ ")) {
+                match line.split_at(1) {
+                    (" ", text) => (old_lines.push(text), new_lines.push(text)),
+                    ("-", text) => (old_lines.push(text), ()),
+                    ("+", text) => (new_lines.push(text), ()),
+                    _ => panic!("a line of a hunk: {line:?}"),
+                };
+            }
+            assert_eq!((old_lines.len(), new_lines.len()), (old_len, new_len), "{header}");
+            assert_eq!(old_lines, left[old_start..old_start + old_len], "{header}");
+            assert_eq!(new_lines, right[new_start..new_start + new_len], "{header}");
+        }
+    }
+
+    #[test]
+    fn identical_sides_and_empty_sides() {
+        assert_eq!(unified_patch("", ""), None);
+        assert_eq!(unified_patch("a\nb\n", "a\nb\n"), None);
+        // An empty side is one empty line (as before): the other side is all added or all removed.
+        let added = unified_patch("", "a\nb\n").expect("they differ");
+        assert_eq!(changed_lines(&added), (2, 1), "{added}");
+        let removed = unified_patch("a\nb\n", "").expect("they differ");
+        assert_eq!(changed_lines(&removed), (1, 2), "{removed}");
+        assert_eq!(DiffFile::parse(&added).expect("a patch the view reads").len(), 1);
+        check_hunks(&added, "", "a\nb\n");
+        check_hunks(&removed, "a\nb\n", "");
+    }
+
+    #[test]
+    fn a_final_newline_on_one_side_only_is_no_change() {
+        assert_eq!(unified_patch("a\nb\n", "a\nb"), None);
+        assert_eq!(unified_patch("a\nb", "a\nb\n"), None);
+        let patch = unified_patch("a\nb", "a\nc\n").expect("they differ");
+        assert!(patch.contains("\n-b\n+c\n") && !patch.contains("No newline"), "{patch}");
+    }
+
+    #[test]
+    fn crlf_and_lf_are_the_same_text() {
+        assert_eq!(unified_patch("a\r\nb\r\nc", "a\nb\nc\n"), None);
+        // A real change among CRLF lines is the one line, whatever the other side uses.
+        let patch = unified_patch("a\r\nb\r\nc\r\n", "a\nx\nc\n").expect("they differ");
+        assert_eq!(changed_lines(&patch), (1, 1), "{patch}");
+        assert!(!patch.contains('\r'), "{patch}");
+    }
+
+    #[test]
+    fn unicode_lines_are_compared_whole() {
+        let left = "caf\u{e9}\n\u{65e5}\u{672c}\u{8a9e}\n\u{1f600} smile\ne\u{301}\n";
+        let right = "caf\u{e9}\n\u{65e5}\u{672c}\u{8a9e}!\n\u{1f600} smile\n\u{e9}\n";
+        let patch = unified_patch(left, right).expect("they differ");
+        assert_eq!(changed_lines(&patch), (2, 2), "{patch}");
+        assert!(patch.contains("-\u{65e5}\u{672c}\u{8a9e}\n") && patch.contains("+\u{65e5}\u{672c}\u{8a9e}!\n"), "{patch}");
+        check_hunks(&patch, left, right);
+    }
+
+    #[test]
+    fn a_moved_block_is_the_block_removed_and_added() {
+        let lines = |range: std::ops::Range<u32>| range.map(|n| format!("line {n}\n")).collect::<String>();
+        let left = format!("{}{}{}", lines(0..5), lines(100..110), lines(5..40));
+        let right = format!("{}{}{}", lines(0..5), lines(5..40), lines(100..110));
+        let patch = unified_patch(&left, &right).expect("they differ");
+        // The block is 10 lines, the rest 35: moving the block is the shortest way.
+        assert_eq!(changed_lines(&patch), (10, 10), "{patch}");
+        check_hunks(&patch, &left, &right);
+    }
+
+    #[test]
+    fn the_hunks_are_valid_on_random_text_and_the_shortest_when_lines_are_not_repeated_much() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move |bound: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % bound
+        };
+        // Lines drawn from a small alphabet repeat a lot (the hard case for placing a hunk, and the one in which Myers' own
+        // preprocessing treats the most repeated lines as noise, so the script is right but not always the shortest); lines that
+        // are all different within a side are matched as the shortest script does.
+        for distinct in [false, true] {
+            for _ in 0..300 {
+                let (left_len, right_len) = (next(60), next(60));
+                let mut text = |len: u64| {
+                    let mut pool: Vec<u64> = (0..80).collect();
+                    (0..len)
+                        .map(|at| {
+                            let pick = if distinct { at + next(80 - at) } else { next(5) };
+                            if distinct {
+                                pool.swap(at as usize, pick as usize);
+                            }
+                            format!("  line {}\n", if distinct { pool[at as usize] } else { pick })
+                        })
+                        .collect::<String>()
+                };
+                let left = text(left_len);
+                let right = text(right_len);
+                let expected = similar::TextDiff::from_lines(&with_final_newline(&left), &with_final_newline(&right))
+                    .iter_all_changes()
+                    .filter(|change| change.tag() != similar::ChangeTag::Equal)
+                    .count();
+                match unified_patch(&left, &right) {
+                    None => assert_eq!(expected, 0),
+                    Some(patch) => {
+                        let (added, removed) = changed_lines(&patch);
+                        let changed = added + removed;
+                        assert!(changed >= expected, "{left:?} {right:?} {patch}");
+                        if distinct {
+                            assert_eq!(changed, expected, "{left:?} {right:?} {patch}");
+                        }
+                        DiffFile::parse(&patch).expect("a patch the view can parse");
+                        check_hunks(&patch, &with_final_newline(&left), &with_final_newline(&right));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A pretty-printed JSON array of about `lines` lines, `edited_every`th of them changed on the other side.
+    fn big_texts(lines: usize, edited_every: usize) -> (String, String, usize) {
+        let line = |n: usize| format!("    \"field_{n}\": {{ \"id\": {n}, \"name\": \"value number {}\" }},\n", n.wrapping_mul(2_654_435_761) % 1_000_003);
+        let (mut left, mut right, mut edited) = (String::new(), String::new(), 0);
+        for n in 0..lines {
+            left.push_str(&line(n));
+            if n % edited_every == edited_every - 1 {
+                right.push_str(&format!("    \"field_{n}\": {{ \"id\": -{n}, \"name\": \"edited\" }},\n"));
+                edited += 1;
+            } else {
+                right.push_str(&line(n));
+            }
+        }
+        (left, right, edited)
+    }
+
+    #[test]
+    fn a_few_megabytes_with_a_fifth_of_the_lines_edited_diff_exactly_and_fast() {
+        let (left, right, edited) = big_texts(50_000, 5);
+        assert!(left.len() > 3_000_000, "{}", left.len());
+        let started = std::time::Instant::now();
+        let patch = unified_patch(&left, &right).expect("they differ");
+        let took = started.elapsed();
+        // Every edited line is one removed and one added, and nothing else: the diff is the exact one, not a degraded one.
+        assert_eq!(changed_lines(&patch), (edited, edited));
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+        check_hunks(&patch, &left, &right);
+    }
+
+    /// `CARGO_PROFILE_DEV_OPT_LEVEL=3 cargo test -p tablex-gpui -- compare_line_diff_bench --ignored --nocapture`: the old line diff
+    /// (`similar`, Myers with a 500 ms deadline) against the current one on 1, 4 and 8 MB with a fifth of the lines edited. The
+    /// numbers mean something only when optimised (the app's tests do not build with `--release`).
+    #[test]
+    #[ignore = "benchmark: run on demand, optimised"]
+    fn compare_line_diff_bench() {
+        for megabytes in [1usize, 4, 8] {
+            let (left, right, _) = big_texts(megabytes * 15_000, 5);
+            let (left, right) = (with_final_newline(&left), with_final_newline(&right));
+            let started = std::time::Instant::now();
+            let old = similar::TextDiff::configure().timeout(std::time::Duration::from_millis(500)).diff_lines(&left, &right).unified_diff().to_string();
+            let old_took = started.elapsed();
+            let started = std::time::Instant::now();
+            let new = unified_patch(&left, &right).expect("they differ");
+            let new_took = started.elapsed();
+            eprintln!("{megabytes} MB: similar {old_took:?} ({:?} changed lines), imara-diff {new_took:?} ({:?})", changed_lines(&old), changed_lines(&new));
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! Compare two values: two cells of a grid, a cell and the clipboard, a document and another, the editor's text and the
 //! clipboard. The diff opens in the Compare tab of `ddl_compare` (the component's `Diff`, split by default; the patch is made by
-//! `similar`).
+//! `imara-diff`).
 //!
 //! What a side holds is read when the compare is started and kept in the tab (a value marked for compare is kept in the app until
 //! another one is marked). The diff is made off the UI thread and again whenever a toggle changes: Split / Unified only changes
@@ -726,6 +726,22 @@ mod tests {
         // A real difference stays one with whitespace ignored, and the patch is of the collapsed lines.
         let real = patch(run(&side("a  b\nc"), &side("a b\nd"), CompareOptions { ignore_whitespace: true, ..CompareOptions::default() }));
         assert!(real.contains("\n-c\n") && real.contains("\n+d\n") && !real.contains("a  b"), "{real}");
+    }
+
+    #[test]
+    fn crlf_against_lf_is_identical_with_and_without_ignore_whitespace() {
+        let (crlf, lf) = (side("a\r\nb\r\nc"), side("a\nb\nc\n"));
+        for ignore_whitespace in [false, true] {
+            let options = CompareOptions { ignore_whitespace, ..CompareOptions::default() };
+            assert_eq!(run(&crlf, &lf, options), ValueOutcome::Identical, "ignore_whitespace {ignore_whitespace}");
+            assert_eq!(run(&lf, &crlf, options), ValueOutcome::Identical, "ignore_whitespace {ignore_whitespace}");
+        }
+        // With a real change the patch has no carriage return, and the changed line only is in it.
+        for ignore_whitespace in [false, true] {
+            let options = CompareOptions { ignore_whitespace, ..CompareOptions::default() };
+            let changed = patch(run(&side("a\r\nb\r\nc\r\n"), &side("a\nx\nc"), options));
+            assert!(changed.contains("\n-b\n+x\n") && !changed.contains('\r'), "{changed}");
+        }
     }
 
     #[test]

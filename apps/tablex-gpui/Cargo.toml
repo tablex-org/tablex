@@ -37,8 +37,6 @@ jiff = "1.0"
 regex = "1"
 # The line diff of two texts (Myers, no deadline, minimal and fast on big inputs).
 imara-diff = "0.2"
-# The patch of it (the crate gpui-component's own diff view is built on; it shows a patch, it does not make one).
-similar = { version = "2.7", features = ["unicode"] }
 # Format SQL (token based, guarded by `sql_format`: the built-in formatter). Its only dependencies are `winnow` and
 # `unicode_categories`.
 sqlformat = "0.5"
@@ -118,6 +116,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", optional = true, features = ["wayland", "x11"] }
 
 [dev-dependencies]
+# The line diff the compare used before `imara-diff`: the reference the compare tests and the benchmark check it against.
+similar = "2.7"
 arrow-array = "60"
 arrow-schema = "60"
 # Read back the Parquet and XML files an export wrote (both already in the lock file through `engine-export`).
