@@ -471,7 +471,26 @@ fn apply_batch(
             Some(&database),
             Some(table),
             serde_json::to_value(SqlTableIdentity::default()).unwrap(),
-            serde_json::to_value(SqlBatch { changes }).unwrap(),
+            serde_json::to_value(SqlBatch { changes, report_inserted_keys: false }).unwrap(),
+        ),
+    )
+}
+
+/// [`apply_batch`] asking the driver for the keys the server gave the inserted rows.
+fn apply_batch_reporting(
+    session: &mut DriverSession,
+    table: &str,
+    changes: Vec<SqlRowChange>,
+) -> Result<engine_driver_api::MutationResult, LoaderError> {
+    let database = database_name();
+    mutate(
+        session,
+        mutation(
+            "batch",
+            Some(&database),
+            Some(table),
+            serde_json::to_value(SqlTableIdentity::default()).unwrap(),
+            serde_json::to_value(SqlBatch { changes, report_inserted_keys: true }).unwrap(),
         ),
     )
 }
@@ -1951,7 +1970,7 @@ fn inserts_report_the_auto_increment_ids_they_got() {
     };
 
     // Inserts that leave the id out, give NULL, or give it: the first two report, the last does not.
-    let done = apply_batch(
+    let done = apply_batch_reporting(
         &mut session,
         &table,
         vec![
@@ -1974,12 +1993,21 @@ fn inserts_report_the_auto_increment_ids_they_got() {
         ]
     );
 
-    // A single insert reports too.
+    // A request that does not ask (a single insert, a batch without the flag: a bulk load) reports nothing, and a
+    // run of inserts that leave the id to the server is still joined into one statement.
     let single = apply(&mut session, &table, change(Insert, json!(null), json!({"name": "e"}))).unwrap();
-    assert_eq!(keys(single), [json!({"id": 102})]);
+    assert!(single.inserted_keys.is_empty());
+    let bulk = apply_batch(
+        &mut session,
+        &table,
+        (0..5).map(|n| change(Insert, json!(null), json!({"name": format!("bulk{n}")}))).collect(),
+    )
+    .unwrap();
+    assert!(bulk.inserted_keys.is_empty());
+    assert_eq!(bulk.affected_rows, 5);
 
     // Inserts that give every id are joined and report nothing.
-    let given = apply_batch(
+    let given = apply_batch_reporting(
         &mut session,
         &table,
         (200..205).map(|id| change(Insert, json!(null), json!({"id": id, "name": "g"}))).collect(),
@@ -1991,7 +2019,7 @@ fn inserts_report_the_auto_increment_ids_they_got() {
     let plain_done =
         apply(&mut session, &plain, change(Insert, json!(null), json!({"id": 1, "name": "x"}))).unwrap();
     assert!(plain_done.inserted_keys.is_empty());
-    let one_by_one = apply_batch(
+    let one_by_one = apply_batch_reporting(
         &mut session,
         &myisam,
         vec![

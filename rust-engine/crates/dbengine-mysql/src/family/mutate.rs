@@ -24,7 +24,8 @@
 //! advertised `mutation.<op>` (batch). Keys may be composite; a `null` key value
 //! matches SQL NULL (`<=>`).
 //!
-//! The result's `inserted_keys` hold, per insert of the request in order, the id the server gave an insert that
+//! Only a `batch` that sets `report_inserted_keys` gets `inserted_keys` (a bulk load, which does not, joins its
+//! inserts and reads nothing back). The result's `inserted_keys` hold, per insert of the request in order, the id the server gave an insert that
 //! leaves the table's `AUTO_INCREMENT` column out (or gives NULL or 0): the statement's `last_insert_id`. Such an
 //! insert is never joined with others, so its id is exact; the other inserts get an empty entry, and nothing is
 //! reported for a table without an auto-increment column.
@@ -135,6 +136,9 @@ pub(super) enum Plan {
     Dml {
         target: Target,
         statements: Vec<Statement>,
+        /// The host asked for the ids the server gives inserted rows (`SqlBatch::report_inserted_keys`). Off: inserts
+        /// are joined and run as they always were.
+        report_keys: bool,
     },
     /// DDL (implicitly committed by the server; no transaction).
     CreateDatabase { sql: String },
@@ -446,6 +450,7 @@ pub(super) fn plan(
             Ok(Plan::Dml {
                 target: target(database, table),
                 statements: vec![statement(database, table, &change)?],
+                report_keys: false,
             })
         }
         "batch" => {
@@ -473,6 +478,7 @@ pub(super) fn plan(
             Ok(Plan::Dml {
                 target: target(database, table),
                 statements,
+                report_keys: request.wants_inserted_keys(),
             })
         }
         "create_database" => {
@@ -565,11 +571,11 @@ pub(super) fn mutate(
             // to a table.
             Ok(MutationOutcome::new(0).keep_pages())
         }
-        Plan::Dml { target, statements } => {
+        Plan::Dml { target, statements, report_keys } => {
             // Phase 1: the table's schema, BEGIN (or SAVEPOINT) + every statement.
             // Any failure undoes (where the engine can).
             let Ok(executed) =
-                block_on(running.watch(execute(&mut active, mode, &target, statements, &running)))
+                block_on(running.watch(execute(&mut active, mode, &target, statements, report_keys, &running)))
             else {
                 // No undo or commit can reach a server that is not answering.
                 active.mark_broken();
@@ -1057,6 +1063,7 @@ async fn execute(
     mode: TxMode,
     target: &Target,
     statements: Vec<Statement>,
+    report_keys: bool,
     mark: &ActiveMark<'_>,
 ) -> Result<Executed, Failure> {
     mark.check(Area::Mutation).map_err(Failure::Refused)?;
@@ -1072,7 +1079,7 @@ async fn execute(
         }
     };
     let count = statements.len();
-    let auto_increment = match statements.iter().any(|statement| statement.expect == Expect::AtLeastOne) {
+    let auto_increment = match report_keys && statements.iter().any(|statement| statement.expect == Expect::AtLeastOne) {
         true => load_auto_increment(state, target).await,
         false => None,
     };
@@ -2256,6 +2263,20 @@ mod tests {
         assert!(leaves_to_server(&insert_of(json!({"id": "0"})), "id"));
         assert!(!leaves_to_server(&insert_of(json!({"id": 5, "name": "a"})), "id"));
         assert!(!leaves_to_server(&insert_of(json!({"id": "7"})), "id"));
+    }
+
+    #[test]
+    fn only_a_batch_that_asks_gets_the_inserted_keys() {
+        let batch = |payload: Json| match plan_of("batch", json!({}), payload).unwrap() {
+            Plan::Dml { report_keys, .. } => report_keys,
+            _ => panic!("DML plan expected"),
+        };
+        let changes = json!([{"op": "insert", "values": {"name": "a"}}]);
+        assert!(!batch(json!({ "changes": changes })), "a bulk load is not asked");
+        assert!(!batch(json!({ "changes": changes, "report_inserted_keys": false })));
+        assert!(batch(json!({ "changes": changes, "report_inserted_keys": true })));
+        let single = plan_of("insert", json!({}), json!({"op": "insert", "values": {"name": "a"}})).unwrap();
+        assert!(matches!(single, Plan::Dml { report_keys: false, .. }));
     }
 
     #[test]
