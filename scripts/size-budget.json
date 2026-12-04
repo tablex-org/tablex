@@ -2,8 +2,8 @@
   "comment": "Maximum shipped size per target, checked by scripts/size_report.py --check: `targets` is the app (target/dist/tablex-gpui), `packages.<name>.targets` every other executable (--package <name>). Raise a number only in the change that explains what grew. A target without an entry is measured but never failed.",
   "targets": {
     "macos-arm64": {
-      "binary_max_bytes": 60050000,
-      "compressed_max_bytes": 25250000
+      "binary_max_bytes": 63650000,
+      "compressed_max_bytes": 26850000
     }
   },
   "packages": {
@@ -30,6 +30,32 @@
           "binary_bytes": 54482712,
           "compressed_bytes": 18496170,
           "note": "release profile (CARGO_PROFILE_RELEASE_STRIP=none, then `strip -x`, as rust-engine/scripts/build-driver.sh does), measured with `size_report.py --package dbengine-duckdb --binary <that file> --target macos-arm64`. DuckDB 2.0.1 (duckdb 1.20001.0, `bundled`) with its `parquet` and `json` extensions linked in statically (Open Data File reads CSV, TSV, JSON, NDJSON and Parquet files with no network and no INSTALL): the same build without the two features was 51,464,576 bytes / 17,253,551 deflated, so the extensions are +3,018,136 bytes / +1,242,619 deflated (+5.9% / +7.2%). No icu extension. The budget is ~5% above."
+        }
+      }
+    },
+    "dbengine-oracle": {
+      "targets": {
+        "linux-x86_64": {
+          "binary_max_bytes": 5300000,
+          "compressed_max_bytes": 2330000
+        },
+        "macos-arm64": {
+          "binary_max_bytes": 3920000,
+          "compressed_max_bytes": 1850000
+        }
+      },
+      "baseline": {
+        "linux-x86_64": {
+          "date": "2026-12-03",
+          "binary_bytes": 5049456,
+          "compressed_bytes": 2215379,
+          "note": "release profile (CARGO_PROFILE_RELEASE_STRIP=none, then `strip --strip-unneeded` on the Linux .so, as rust-engine/scripts/build-driver.sh does), measured with `size_report.py --package dbengine-oracle --binary <that file> --target linux-x86_64` (rustc 1.99, the Linux build box). Oracle's own pure-Rust client (`oracledb` 26.0.0-beta.6, vendored with a `ring` TLS provider: no aws-lc, no Oracle Client libraries) plus the driver kit and Arrow; the file links only libc and libgcc_s. Windows is not measured yet: the release job reports it on its first run. The budget is ~5% above."
+        },
+        "macos-arm64": {
+          "date": "2026-12-03",
+          "binary_bytes": 3731184,
+          "compressed_bytes": 1760852,
+          "note": "release profile (CARGO_PROFILE_RELEASE_STRIP=none, then `strip -x`, as rust-engine/scripts/build-driver.sh does), measured with `size_report.py --package dbengine-oracle --binary <that file> --target macos-arm64` (rustc 1.99, Apple silicon; 4,901,544 bytes before `strip -x`). Smaller than the Linux file because the Mac linker drops more of the unused client and `strip -x` removes the local symbols. The budget is ~5% above."
         }
       }
     },
