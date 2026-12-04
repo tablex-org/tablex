@@ -695,7 +695,7 @@ impl AppRoot {
             cx,
             move |place, app| {
                 let _ = placement_root.update(app, |this, cx| {
-                    this.set_cell_detail_placement(tab_id, cell_detail_placement_of(place), cx);
+                    this.move_panel(crate::app::panel_drag::DraggedPanel::CellDetail(tab_id), place, cx);
                 });
             },
         );
@@ -761,6 +761,16 @@ impl AppRoot {
                                     cx,
                                 );
                             }),
+                        )
+                    })
+                    // Docked, or in a tab, the empty part drags the panel to another place (a popup
+                    // and a window have their own move).
+                    .id(("cell-detail-drag", tab_id))
+                    .when(!panel_is_popup && !panel_is_window, |this| {
+                        crate::app::panel_drag::panel_drag_source(
+                            this,
+                            cx.entity().downgrade(),
+                            crate::app::panel_drag::DraggedPanel::CellDetail(tab_id),
                         )
                     }),
             )
@@ -1643,7 +1653,7 @@ const CELL_DETAIL_PLACES: [super::placement::PanelPlace; 5] = {
     [PanelPlace::Right, PanelPlace::Bottom, PanelPlace::Popup, PanelPlace::Window, PanelPlace::Tab]
 };
 
-fn panel_place_of(placement: CellDetailPlacement) -> super::placement::PanelPlace {
+pub(in crate::app) fn panel_place_of(placement: CellDetailPlacement) -> super::placement::PanelPlace {
     use super::placement::PanelPlace;
     match placement {
         CellDetailPlacement::Right => PanelPlace::Right,
@@ -1654,7 +1664,7 @@ fn panel_place_of(placement: CellDetailPlacement) -> super::placement::PanelPlac
     }
 }
 
-fn cell_detail_placement_of(place: super::placement::PanelPlace) -> CellDetailPlacement {
+pub(in crate::app) fn cell_detail_placement_of(place: super::placement::PanelPlace) -> CellDetailPlacement {
     use super::placement::PanelPlace;
     match place {
         PanelPlace::Right => CellDetailPlacement::Right,

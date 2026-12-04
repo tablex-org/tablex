@@ -866,8 +866,11 @@ impl AppRoot {
         }
     }
 
-    /// Escape: cancels a tab drag first, then an inline rename.
+    /// Escape: cancels a panel drag or a tab drag first, then an inline rename.
     fn cancel_tab_interaction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cancel_panel_drag(window, cx) {
+            return;
+        }
         if self.shell.tab_bar.dragging {
             cx.stop_active_drag(window);
             self.shell.tab_bar.dragging = false;
@@ -1578,9 +1581,36 @@ impl AppRoot {
         let rows_toggle = is_tab_row.then(|| self.render_tab_rows_toggle(pane, ordinal, cx));
 
         let bar_selector = pane_selector(names.bar, ordinal);
+        // A side panel dragged over the strip opens in a tab of this pane.
+        let panel_hover = self
+            .shell
+            .panel_drag
+            .hover
+            .filter(|hover| hover.pane == pane && hover.place == results::placement::PanelPlace::Tab);
         div()
             .id((names.bar, pane.get()))
             .debug_selector(move || bar_selector.to_string())
+            .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<panel_drag::PanelDrag>, _, cx| {
+                let panel = event.drag(cx).panel();
+                this.panel_drag_moved(panel, pane, event.bounds, true, event.event.position, cx);
+            }))
+            .on_drop(cx.listener(move |this, drag: &panel_drag::PanelDrag, _, cx| {
+                this.drop_panel_on_strip(drag.panel(), pane, cx);
+            }))
+            .when(panel_hover.is_some(), |bar| {
+                bar.child(
+                    div()
+                        .debug_selector(|| "panel-drop-overlay-tab".into())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .bg(theme::accent_surface())
+                        .border_1()
+                        .border_color(theme::accent()),
+                )
+            })
             .relative()
             .h(px(height))
             .w_full()

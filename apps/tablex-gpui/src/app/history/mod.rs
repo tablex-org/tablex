@@ -23,7 +23,7 @@ use model::{Names, Row};
 pub(in crate::app) use model::{redis_kind, rows_text};
 #[cfg(test)]
 pub(in crate::app) use model::{counted, outcome_label, McpCall, OUTCOMES};
-pub(in crate::app) use view::HistoryView;
+pub(in crate::app) use view::{history_place, panel_place, HistoryView};
 
 /// The rows a delete of old runs takes at a time (the lock is let go between batches).
 const PRUNE_BATCH: u32 = 1000;

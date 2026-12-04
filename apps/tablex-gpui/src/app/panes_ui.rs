@@ -160,6 +160,11 @@ impl AppRoot {
             .tab_bar
             .pane_drop
             .filter(|hover| hover.pane == pane);
+        let panel_hover = self
+            .shell
+            .panel_drag
+            .hover
+            .filter(|hover| hover.pane == pane && hover.place != results::placement::PanelPlace::Tab);
         let strip_height = px(self.tab_strip_height(pane));
         let mut bounds = self.shell.tab_bar.pane_drop_bounds;
         if hover.is_some() && bounds.size.width <= px(0.0) {
@@ -198,7 +203,18 @@ impl AppRoot {
             .on_drop(cx.listener(|this, drag: &tab_bar::TabDrag, _, cx| {
                 this.drop_on_pane(drag.id, cx);
             }))
+            // A side panel dragged by its header: the right edge, the bottom edge or the rest.
+            .on_drag_move(cx.listener(
+                move |this, event: &gpui::DragMoveEvent<panel_drag::PanelDrag>, _, cx| {
+                    let panel = event.drag(cx).panel();
+                    this.panel_drag_moved(panel, pane, event.bounds, false, event.event.position, cx);
+                },
+            ))
+            .on_drop(cx.listener(|this, drag: &panel_drag::PanelDrag, _, cx| {
+                this.drop_panel_on_pane(drag.panel(), cx);
+            }))
             .children(content)
+            .when_some(panel_hover, |body, hover| body.child(panel_drag::panel_drop_overlay(hover, cx)))
             .when_some(hover, |body, hover| {
                 body.child(drop_overlay(bounds, hover.zone, cx))
             });

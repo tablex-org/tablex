@@ -6,6 +6,8 @@ pub(super) struct ShellState {
     pub(super) sidebar_width: f32,
     pub(super) sidebar_collapsed: bool,
     pub(super) tab_bar: super::tab_bar::TabBarUi,
+    /// The side panel being dragged by its header, and the zone it is over.
+    pub(super) panel_drag: super::panel_drag::PanelDragUi,
     /// Painted bounds of the panes (directional focus).
     pub(super) pane_bounds: super::panes_ui::PaneBounds,
     pub(super) session: super::session_persist::SessionPersist,
@@ -27,6 +29,7 @@ impl Default for ShellState {
             fps_display: 0,
             sidebar_width: theme::SIDEBAR_WIDTH,
             sidebar_collapsed: false,
+            panel_drag: Default::default(),
             tab_bar: Default::default(),
             pane_bounds: Default::default(),
             session: Default::default(),

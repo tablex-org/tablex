@@ -107,7 +107,7 @@ impl ErrorLogPlace {
         [PanelPlace::Right, PanelPlace::Bottom, PanelPlace::Popup, PanelPlace::Window, PanelPlace::Tab]
     };
 
-    fn panel_place(self) -> results::placement::PanelPlace {
+    pub(super) fn panel_place(self) -> results::placement::PanelPlace {
         use results::placement::PanelPlace;
         match self {
             Self::Bottom => PanelPlace::Bottom,
@@ -118,7 +118,7 @@ impl ErrorLogPlace {
         }
     }
 
-    fn from_panel_place(place: results::placement::PanelPlace) -> Self {
+    pub(super) fn from_panel_place(place: results::placement::PanelPlace) -> Self {
         use results::placement::PanelPlace;
         match place {
             PanelPlace::Bottom => Self::Bottom,
@@ -250,7 +250,7 @@ pub(super) struct ErrorLogUi {
     /// The tab that shows the pane while the place is a tab.
     pub(super) tab: Option<u64>,
     /// Size, position and drag of the pane while the place is Popup.
-    popup: crate::cell_detail::PopupState,
+    pub(super) popup: crate::cell_detail::PopupState,
     /// The place the pane was in last (`sync_error_log_place`) and the one before it: closing the
     /// window of its own goes back to the latter.
     placed: Option<ErrorLogPlace>,
@@ -676,7 +676,7 @@ impl AppRoot {
 
     /// The position button's pick: the same change as the Settings page's (applied at once, saved
     /// after the debounce); `sync_error_log_place` follows from it.
-    fn set_error_log_place(&mut self, place: ErrorLogPlace, cx: &mut Context<Self>) {
+    pub(super) fn set_error_log_place(&mut self, place: ErrorLogPlace, cx: &mut Context<Self>) {
         let mut next = (**self.settings).clone();
         next.appearance.set_error_log(place);
         self.apply_settings(next, None, cx);
@@ -1183,7 +1183,7 @@ impl AppRoot {
             t!("error_log.position").into_owned(),
             cx,
             move |choice, app| {
-                let _ = root.update(app, |this, cx| this.set_error_log_place(ErrorLogPlace::from_panel_place(choice), cx));
+                let _ = root.update(app, |this, cx| this.move_panel(super::panel_drag::DraggedPanel::ErrorLog, choice, cx));
             },
         )
     }
@@ -1231,7 +1231,9 @@ impl AppRoot {
             .child(
                 // In a window of its own on Linux the empty part of the header moves the window.
                 results::placement::move_window_on_linux(div(), place == ErrorLogPlace::Window)
+                    .id("error-log-drag")
                     .flex_1()
+                    .h_full()
                     .min_w_0()
                     .truncate()
                     .px(px(12.0))
@@ -1250,6 +1252,10 @@ impl AppRoot {
                                 );
                             }),
                         )
+                    })
+                    // Docked, or in a tab, the empty part drags the pane to another place.
+                    .when(matches!(place, ErrorLogPlace::Right | ErrorLogPlace::Bottom | ErrorLogPlace::Tab), |this| {
+                        super::panel_drag::panel_drag_source(this, cx.entity().downgrade(), super::panel_drag::DraggedPanel::ErrorLog)
                     })
                     .children(notice),
             )
@@ -1521,6 +1527,10 @@ impl AppRoot {
                     "down" => this.move_error_selection(1, cx),
                     "up" => this.move_error_selection(-1, cx),
                     "enter" => this.open_selected_error_details(window, cx),
+                    // Escape in a panel drag cancels the drag, not the Error Log.
+                    "escape" if this.shell.panel_drag.dragging() => {
+                        this.cancel_panel_drag(window, cx);
+                    }
                     "escape" => this.close_error_log(cx),
                     "c" if event.keystroke.modifiers.secondary(cx) => this.copy_selected_error(cx),
                     _ => return,

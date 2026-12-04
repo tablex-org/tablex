@@ -95,6 +95,7 @@ mod tasks;
 mod key_home_ui;
 mod master_password;
 mod object_actions;
+mod panel_drag;
 mod panes_ui;
 mod params;
 mod process_list;
@@ -1040,6 +1041,7 @@ mod tests {
     include!("tests/sidebar_import.rs");
     include!("tests/editing.rs");
     include!("tests/cell_detail.rs");
+    include!("tests/panel_drag.rs");
     include!("tests/time_zone.rs");
     include!("tests/time_zone_live.rs");
     include!("tests/affected_preview.rs");

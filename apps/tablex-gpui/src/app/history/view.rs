@@ -251,7 +251,7 @@ const PLACES: [results::placement::PanelPlace; 4] = {
     [PanelPlace::Right, PanelPlace::Bottom, PanelPlace::Popup, PanelPlace::Window]
 };
 
-fn panel_place(place: HistoryDetailPlace) -> results::placement::PanelPlace {
+pub(in crate::app) fn panel_place(place: HistoryDetailPlace) -> results::placement::PanelPlace {
     use results::placement::PanelPlace;
     match place {
         HistoryDetailPlace::Right => PanelPlace::Right,
@@ -261,7 +261,7 @@ fn panel_place(place: HistoryDetailPlace) -> results::placement::PanelPlace {
     }
 }
 
-fn history_place(place: results::placement::PanelPlace) -> HistoryDetailPlace {
+pub(in crate::app) fn history_place(place: results::placement::PanelPlace) -> HistoryDetailPlace {
     use results::placement::PanelPlace;
     match place {
         PanelPlace::Right | PanelPlace::Tab => HistoryDetailPlace::Right,
@@ -787,9 +787,19 @@ impl HistoryView {
         cx.notify();
     }
 
-    #[cfg(test)]
+    /// Where the detail pane is.
     pub(in crate::app) fn place(&self) -> HistoryDetailPlace {
         self.place
+    }
+
+    pub(in crate::app) fn popup_size(&self) -> (f32, f32) {
+        self.popup.geometry.size
+    }
+
+    /// The popup's top left (window coordinates), where a drag dropped it.
+    pub(in crate::app) fn set_popup_position(&mut self, position: (f32, f32), cx: &mut Context<Self>) {
+        self.popup.geometry.position = Some(position);
+        cx.notify();
     }
 
     /// The font size the list draws in.
@@ -1571,7 +1581,7 @@ impl HistoryView {
             t!("history.position").into_owned(),
             cx,
             move |choice, app| {
-                let _ = root.update(app, |root, cx| root.set_history_place(history_place(choice), cx));
+                let _ = root.update(app, |root, cx| root.move_panel(crate::app::panel_drag::DraggedPanel::History, choice, cx));
             },
         )
     }
@@ -1610,6 +1620,7 @@ impl HistoryView {
                 // In a window of its own on Linux the empty part of the header moves the window.
                 results::placement::move_window_on_linux(div(), place == HistoryDetailPlace::Window)
                     .debug_selector(|| "history-preview-drag".into())
+                    .id("history-preview-drag")
                     .flex_1()
                     .min_w(px(8.0))
                     .h_full()
@@ -1618,6 +1629,10 @@ impl HistoryView {
                             MouseButton::Left,
                             cx.listener(|this, event: &MouseDownEvent, window, cx| this.begin_popup_drag(PopupDragKind::Move, event.position, window, cx)),
                         )
+                    })
+                    // Docked, the empty part drags the pane to another place.
+                    .when(matches!(place, HistoryDetailPlace::Right | HistoryDetailPlace::Bottom), |handle| {
+                        crate::app::panel_drag::panel_drag_source(handle, self.root.clone(), crate::app::panel_drag::DraggedPanel::History)
                     }),
             )
             .child(toolbar)
