@@ -1272,7 +1272,9 @@ fn ac_live(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str,
     let SqlRig { app, visual, key, session, handle, .. } = rig;
     let mut rig = AcRig { app, visual, ran: Default::default(), fail: Default::default(), echo: Default::default(), server: Default::default() };
     let qualified = if postgres { format!("public.{table}") } else { format!("tablex.{table}") };
-    let login = if postgres { "tablex".to_owned() } else { "tablex@%".to_owned() };
+    // The account the test connects as, as the list names it (the URI says which: the dedicated containers use `tablex`).
+    let login_user = url::Url::parse(&uri).expect("a URI").username().to_owned();
+    let login = if postgres { login_user.clone() } else { format!("{login_user}@%") };
     // What a user is called in the list, and how its statements name it.
     let mariadb = kind == ConnectionKind::Mariadb;
     let (user_row, group_row) = if postgres { (user.clone(), group.clone()) } else { (format!("{user}@%"), if mariadb { group.clone() } else { format!("{group}@%") }) };
@@ -1443,7 +1445,7 @@ fn ac_live(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str,
         rig.click("accounts-drop");
         rig.click("accounts-drop-reassign");
         let others: Vec<String> = rig.snapshot().rows.into_iter().filter(|row| *row != user).collect();
-        let to = others.iter().position(|row| row == "tablex").expect("tablex is a candidate");
+        let to = others.iter().position(|row| *row == login_user).expect("the login role is a candidate");
         rig.click("accounts-drop-target");
         for _ in 0..to {
             rig.visual.simulate_keystrokes("down");
@@ -1452,10 +1454,10 @@ fn ac_live(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str,
         settle(rig.visual);
         rig.click("accounts-drop-owned");
         rig.click("accounts-drop-submit");
-        assert_eq!(rig.script(), format!("REASSIGN OWNED BY \"{user}\" TO \"tablex\";\nDROP OWNED BY \"{user}\";\nDROP ROLE \"{user}\";"));
+        assert_eq!(rig.script(), format!("REASSIGN OWNED BY \"{user}\" TO \"{login_user}\";\nDROP OWNED BY \"{user}\";\nDROP ROLE \"{user}\";"));
         rig.click("changes-understood");
         rig.apply_ok();
-        assert_eq!(ac_scalar(&session, &format!("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = '{owned}'")), "tablex", "its table went to the new owner");
+        assert_eq!(ac_scalar(&session, &format!("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = '{owned}'")), login_user, "its table went to the new owner");
         exec_confirmed(&session, &format!("DROP TABLE public.{owned}"));
     } else {
         rig.select_row(&user_row);

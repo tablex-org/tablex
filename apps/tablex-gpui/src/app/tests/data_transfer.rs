@@ -1532,8 +1532,12 @@ fn live_postgresql_a_table_that_fails_to_read_does_not_poison_the_tables_after_i
         }
         (admin, guard)
     };
-    let limited = uri.replacen("tablex:tablex@", &format!("{role}:cf_r4b@"), 1);
-    assert_ne!(limited, uri, "the URI names the user tablex");
+    let limited = {
+        let mut url = url::Url::parse(&uri).expect("a URI");
+        url.set_username(&role).expect("a user");
+        url.set_password(Some("cf_r4b")).expect("a password");
+        url.to_string()
+    };
     let mut rig = nav_rig(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), &limited);
     let key = rig.key.clone();
     let folder = tempfile::tempdir().unwrap();
