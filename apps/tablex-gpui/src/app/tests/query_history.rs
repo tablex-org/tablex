@@ -429,27 +429,29 @@ fn history_a_deleted_connection_is_named_marked_after_the_live_ones_and_still_fi
     // The filter lists them after the saved ones, the two of one name apart by their ids.
     let names: Vec<String> = view.read_with(visual, |view, _| view.scope_names());
     let at = |name: &str| names.iter().position(|known| known == name).unwrap_or_else(|| panic!("{name} in {names:?}"));
-    let (a, b, c) = (at(&format!("{billing} (deleted \u{b7} a1b2c3d4)")), at(&format!("{billing} (deleted \u{b7} e5f6a7b8)")), at("Deleted connection (c0ffee00)"));
+    let (a_name, b_name, c_name) = (format!("{billing} (deleted \u{b7} a1b2c3d4)"), format!("{billing} (deleted \u{b7} e5f6a7b8)"), "Deleted connection (c0ffee00)".to_owned());
+    let _ = (at(&a_name), at(&b_name), at(&c_name));
     let first_deleted = names.iter().position(|name| name.contains("(deleted") || name.starts_with("Deleted connection")).unwrap();
     assert!(at(&live_name) < first_deleted, "the saved connections come first: {names:?}");
     assert!(names.iter().all(|name| !name.contains("Unknown")), "{names:?}");
     // Clicking a deleted entry filters to its runs, and only its own (the other one of the same name stays out).
     click_debug_button(visual, "history-scope");
-    let click = |visual: &mut gpui::VisualTestContext, index: usize| {
+    // Other tests add connections at the same time: where the entry is in the list is asked again before each click.
+    let click = |visual: &mut gpui::VisualTestContext, name: &str| {
+        let index = view.read_with(visual, |view, _| view.scope_names().iter().position(|known| known == name)).unwrap_or_else(|| panic!("{name} in the list"));
         let selector: &'static str = Box::leak(format!("history-scope-connection-{index}").into_boxed_str());
         click_debug_button(visual, selector);
     };
     type_in_box(visual, "history-scope-search", "e5f6a7b8");
-    click(visual, b);
+    click(visual, &b_name);
     wait_rows(&app, visual, "the second deleted connection", |found| found.len() == 1 && found[0].contains("gone_b"));
     let scopes = view.read_with(visual, |view, _| view.query().scopes.clone());
     assert_eq!(scopes.iter().map(|scope| scope.conn_uuid.as_str()).collect::<Vec<_>>(), [gone_b.as_str()]);
     click_debug_button(visual, "history-scope-reset");
     wait_rows(&app, visual, "everything again", |found| found.len() == 4);
     type_in_box(visual, "history-scope-search", "c0ffee00");
-    click(visual, c);
+    click(visual, &c_name);
     wait_rows(&app, visual, "the connection with no name kept", |found| found.len() == 1 && found[0].contains("gone_c"));
-    let _ = a;
 }
 
 // ---- the preview and the actions ---------------------------------------------------------------------
