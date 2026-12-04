@@ -3753,7 +3753,11 @@ impl AppRoot {
         // PostgreSQL: the partitions of a partitioned table are listed under it, not among the tables.
         if matches!(request, LoadRequest::Objects { .. })
             && self.settings.navigation.partitions_under_table
-            && self.saved_connections.iter().any(|saved| saved.matches_id(&connection) && saved.kind == crate::connections::ConnectionKind::Postgres)
+            && self.saved_connections.iter().any(|saved| {
+                saved.matches_id(&connection)
+                    && saved.kind == crate::connections::ConnectionKind::Postgres
+                    && !saved.has_quirk(engine_connect::preset::Quirk::NoPartitions)
+            })
         {
             navigator::sql_driver::exclude_partitions(&mut driver_request);
         }

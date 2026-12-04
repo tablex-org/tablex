@@ -387,6 +387,31 @@ mod tests {
         values.iter().find(|(name, _)| *name == key).map(|(_, value)| *value)
     }
 
+    /// The presets that speak the catalog of their kind (Neon, Supabase, ElastiCache, ...) have the dashboard of the kind; the ones
+    /// without a session list (Amazon Redshift, PlanetScale) have none.
+    #[test]
+    fn a_service_preset_has_the_dashboard_of_its_kind_unless_its_server_lacks_the_counters() {
+        let saved = |kind, preset| SavedConnection {
+            id: uuid::Uuid::nil(),
+            name: String::new(),
+            uri: String::new(),
+            kind,
+            save_password: false,
+            is_pinned: false,
+            disabled: false,
+            ssh_tunnel: false,
+            preset: engine_connect::preset::by_id(preset),
+        };
+        assert_eq!(Family::of(&saved(ConnectionKind::Postgres, "neon")), Some(Family::Postgres));
+        assert_eq!(Family::of(&saved(ConnectionKind::Postgres, "supabase")), Some(Family::Postgres));
+        assert_eq!(Family::of(&saved(ConnectionKind::Redis, "elasticache")), Some(Family::Redis));
+        assert_eq!(Family::of(&saved(ConnectionKind::Redis, "memorydb")), Some(Family::Redis));
+        assert_eq!(Family::of(&saved(ConnectionKind::Mysql, "singlestore")), Some(Family::Mysql));
+        assert_eq!(Family::of(&saved(ConnectionKind::Postgres, "redshift")), None);
+        assert_eq!(Family::of(&saved(ConnectionKind::Mysql, "planetscale")), None);
+        assert_eq!(Family::of(&saved(ConnectionKind::Mssql, "azuresql")), None, "SQL Server has no dashboard");
+    }
+
     #[test]
     fn every_chart_reads_keys_its_engine_provides() {
         let provided: [(Family, Vec<&str>); 4] = [

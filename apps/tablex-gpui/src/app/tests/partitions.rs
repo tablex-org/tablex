@@ -411,6 +411,27 @@ fn a_connection_without_partitions_reads_nothing_and_a_view_has_no_folder(cx: &m
     });
 }
 
+/// A PostgreSQL-kind connection of a preset whose server has no partitioned tables (Amazon Redshift) reads no partition catalog and
+/// gives no table a Partitions folder, whatever its catalog would answer.
+#[gpui::test]
+fn a_preset_without_partitions_reads_no_partition_catalog(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(DT_SEED);
+    let (mut rig, log) = pt_rig(cx, &db, ConnectionKind::Postgres);
+    let key = rig.key.clone();
+    rig.app.update(rig.visual, |this, _| {
+        this.saved_connections.iter_mut().find(|saved| saved.matches_id(&key)).unwrap().preset = engine_connect::preset::by_id("redshift");
+    });
+    let orders = oa_table(&rig, "orders");
+    rig.expand(&orders);
+    settle(rig.visual);
+    assert_eq!(rig.tree_children(&orders), ["Columns", "Indexes", "Constraints", "Foreign Keys", "Triggers"]);
+    assert_eq!((pt_reads(&log, "c.relkind = 'p'"), pt_reads(&log, "pg_inherits")), (0, 0));
+    rig.app.read_with(rig.visual, |this, _| {
+        assert_eq!(this.partitions.namespaces(), 0);
+        assert!(!this.partition_set_missing(&orders));
+    });
+}
+
 // ---- live: the real drivers on dedicated containers -----------------------------------------------------------------
 
 fn pt_scratch() -> String {

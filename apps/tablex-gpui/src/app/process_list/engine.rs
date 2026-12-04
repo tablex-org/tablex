@@ -1036,6 +1036,31 @@ mod tests {
         at.iter().map(|at| rows[*at].key()).collect()
     }
 
+    /// A preset of a server with no session list the kind's statement can read (Amazon Redshift, PlanetScale) has no Process List; the
+    /// ones that speak their kind's catalog keep the kind's own.
+    #[test]
+    fn a_service_preset_has_the_process_list_of_its_kind_unless_its_server_has_none() {
+        for preset in engine_connect::preset::PRESETS {
+            let saved = SavedConnection {
+                id: uuid::Uuid::nil(),
+                name: preset.label.into(),
+                uri: String::new(),
+                kind: preset.kind,
+                save_password: false,
+                is_pinned: false,
+                disabled: false,
+                ssh_tunnel: false,
+                preset: Some(preset),
+            };
+            let engine = ProcessEngine::for_connection(&saved).map(|engine| engine.label);
+            if preset.has(Quirk::NoProcessList) {
+                assert_eq!(engine, None, "{}", preset.id);
+            } else if preset.id != "tidb" {
+                assert_eq!(engine, ProcessEngine::of(preset.kind).map(|engine| engine.label), "{}", preset.id);
+            }
+        }
+    }
+
     #[test]
     fn sql_server_lists_sessions_and_can_only_end_them() {
         let engine = ProcessEngine::of(ConnectionKind::Mssql).expect("SQL Server has a process list");

@@ -148,7 +148,12 @@ impl AppRoot {
     }
 
     fn partitions_kind(&self, connection: &str) -> Option<ConnectionKind> {
-        self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| saved.kind).filter(|kind| catalog::supported(*kind))
+        self.saved_connections
+            .iter()
+            .find(|saved| saved.matches_id(connection))
+            .filter(|saved| !saved.has_quirk(engine_connect::preset::Quirk::NoPartitions))
+            .map(|saved| saved.kind)
+            .filter(|kind| catalog::supported(*kind))
     }
 
     /// The database a session reads on: PostgreSQL's catalog is the connected database's.
