@@ -109,6 +109,10 @@ pub(super) struct Statement {
     pub rows: usize,
     /// The index of the batch's change the statement starts at (set when the batch is run).
     pub first_change: usize,
+    /// For a single-row insert that leaves the table's `AUTO_INCREMENT` column to the server (set when the batch is
+    /// run): that column, whose new value the statement's `last_insert_id` is. Such an insert is not joined with
+    /// others, so its id is exact.
+    pub key_column: Option<String>,
 }
 
 /// The table a mutation writes to.
@@ -371,6 +375,7 @@ fn statement(
                 expect: Expect::AtLeastOne,
                 rows: 1,
                 first_change: 0,
+                key_column: None,
             })
         }
         SqlRowOp::Update => {
@@ -390,6 +395,7 @@ fn statement(
                 expect: Expect::OneRow,
                 rows: 1,
                 first_change: 0,
+                key_column: None,
             })
         }
         SqlRowOp::Delete => {
@@ -402,6 +408,7 @@ fn statement(
                 expect: Expect::OneRow,
                 rows: 1,
                 first_change: 0,
+                key_column: None,
             })
         }
     }
@@ -573,11 +580,11 @@ pub(super) fn mutate(
                     return Err(map_error(&error, active.cancel_requested(), Area::Mutation));
                 }
             };
-            let affected = executed.affected;
+            let (affected, keys) = (executed.affected, executed.inserted_keys);
             if !executed.transaction_open {
                 // A table without transactions: every change is already applied
                 // and there is nothing to commit or to undo.
-                return Ok(MutationOutcome::new(affected));
+                return Ok(MutationOutcome::new(affected).with_inserted_keys(keys));
             }
             // Phase 2: COMMIT (or RELEASE), unless a cancel was requested meanwhile.
             // From here no kill is sent (so none can land on the COMMIT or the
@@ -597,7 +604,7 @@ pub(super) fn mutate(
                 }
                 return Err(map_error(&error, active.cancel_requested(), Area::Mutation));
             }
-            Ok(MutationOutcome::new(affected))
+            Ok(MutationOutcome::new(affected).with_inserted_keys(keys))
         }
     }
 }
@@ -701,6 +708,60 @@ struct Executed {
     /// A transaction (or savepoint) was begun and is still open for the caller
     /// to complete; false on a table without transactions.
     transaction_open: bool,
+    /// The key the server gave each inserted row, in order (an empty entry where none is known).
+    inserted_keys: Vec<serde_json::Map<String, Json>>,
+}
+
+/// What a run of statements gathers: the rows affected and the keys of the rows inserted.
+#[derive(Default)]
+struct Tally {
+    affected: u64,
+    inserted_keys: Vec<serde_json::Map<String, Json>>,
+}
+
+impl Tally {
+    /// Counts `statement`'s `affected` rows; an insert adds one key entry per row, the id the server
+    /// generated (`last_insert_id`) where the statement has a key column.
+    fn add(&mut self, statement: &Statement, affected: u64, last_insert_id: u64) {
+        self.affected += affected;
+        if statement.expect != Expect::AtLeastOne {
+            return;
+        }
+        let mut key = serde_json::Map::new();
+        if let (Some(column), true) = (&statement.key_column, last_insert_id > 0) {
+            key.insert(column.clone(), Json::from(last_insert_id));
+        }
+        self.inserted_keys.push(key);
+        let rows = self.inserted_keys.len() + statement.rows.saturating_sub(1);
+        self.inserted_keys.resize(rows, serde_json::Map::new());
+    }
+}
+
+/// Whether an insert leaves the value of `column` to the server: it gives none, NULL, or 0.
+fn leaves_to_server(statement: &Statement, column: &str) -> bool {
+    statement.params.iter().filter(|param| param.column.eq_ignore_ascii_case(column)).all(|param| match &param.value {
+        Json::Null => true,
+        Json::Number(number) => number.as_u64() == Some(0) || number.as_i64() == Some(0),
+        Json::String(text) => text == "0",
+        _ => false,
+    })
+}
+
+/// The table's `AUTO_INCREMENT` column, when it has one (a failed read: none, the keys are then not reported).
+async fn load_auto_increment(state: &mut ConnState, target: &Target) -> Option<String> {
+    let inline = state.quirks.no_prepared_statements;
+    let conn = state.conn.as_mut()?;
+    let rows: Vec<(String, String)> = exec_on(
+        conn,
+        inline,
+        "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
+         WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? AND EXTRA LIKE '%auto_increment%'",
+        (target.database.as_deref(), target.table.as_str()),
+    )
+    .await
+    .ok()?;
+    // The comparison of names is case-insensitive in the server: only the table asked for, byte for byte.
+    rows.into_iter().find(|(table, _)| *table == target.table).map(|(_, column)| column)
 }
 
 /// One `information_schema` row of a column: schema, table, column, `DATA_TYPE`,
@@ -883,7 +944,11 @@ async fn read_insert_budget(state: &mut ConnState) -> Option<usize> {
 
 /// `(prefix up to and including " VALUES ", the tuple)` of a single-row insert with parameters: what can be joined.
 fn insert_shape(statement: &Statement) -> Option<(&str, &str)> {
-    if statement.expect != Expect::AtLeastOne || statement.rows != 1 || statement.params.is_empty() {
+    if statement.expect != Expect::AtLeastOne
+        || statement.rows != 1
+        || statement.params.is_empty()
+        || statement.key_column.is_some()
+    {
         return None;
     }
     let at = statement.sql.rfind(") VALUES (")? + ") VALUES ".len();
@@ -929,6 +994,7 @@ fn join_inserts(statements: Vec<(Statement, Vec<Value>)>, max_bytes: usize) -> V
                 expect: Expect::AtLeastOne,
                 rows: self.rows,
                 first_change: self.first_change,
+                key_column: None,
             };
             (statement, self.values)
         }
@@ -1001,6 +1067,10 @@ async fn execute(
         }
     };
     let count = statements.len();
+    let auto_increment = match statements.iter().any(|statement| statement.expect == Expect::AtLeastOne) {
+        true => load_auto_increment(state, target).await,
+        false => None,
+    };
     let mut bound = Vec::with_capacity(count);
     for (index, mut statement) in statements.into_iter().enumerate() {
         let values = statement.bind(&schema).map_err(|mut error| {
@@ -1008,6 +1078,11 @@ async fn execute(
             Failure::Refused(error)
         })?;
         statement.first_change = index;
+        if let Some(column) = auto_increment.as_deref() {
+            if statement.expect == Expect::AtLeastOne && leaves_to_server(&statement, column) {
+                statement.key_column = Some(column.to_owned());
+            }
+        }
         bound.push((statement, values));
     }
     match schema.transactional() {
@@ -1052,7 +1127,7 @@ async fn run_statement(
     state: &mut ConnState,
     sql: String,
     values: Vec<Value>,
-) -> mysql_async::Result<u64> {
+) -> mysql_async::Result<(u64, u64)> {
     let params = if values.is_empty() {
         Params::Empty
     } else {
@@ -1062,7 +1137,7 @@ async fn run_statement(
     match state.conn.as_mut() {
         Some(conn) => exec_drop_on(conn, inline, sql, params)
             .await
-            .map(|()| conn.affected_rows()),
+            .map(|()| (conn.affected_rows(), conn.last_insert_id().unwrap_or(0))),
         None => Err(other_error("connection closed")),
     }
 }
@@ -1087,14 +1162,14 @@ async fn run_in_transaction(
         }
         return Err(Failure::Db(error));
     }
-    let mut total = 0_u64;
+    let mut tally = Tally::default();
     for (statement, values) in statements {
         if let Err(error) = mark.check(Area::Mutation) {
             undo(state, mode, mark).await;
             return Err(Failure::Refused(error));
         }
-        let affected = match run_statement(state, statement.sql.clone(), values).await {
-            Ok(affected) => affected,
+        let (affected, last_id) = match run_statement(state, statement.sql.clone(), values).await {
+            Ok(done) => done,
             Err(error) => {
                 undo(state, mode, mark).await;
                 return Err(Failure::Db(error));
@@ -1115,10 +1190,11 @@ async fn run_in_transaction(
                 ),
             )));
         }
-        total += affected;
+        tally.add(&statement, affected, last_id);
     }
     Ok(Executed {
-        affected: total,
+        affected: tally.affected,
+        inserted_keys: tally.inserted_keys,
         transaction_open: true,
     })
 }
@@ -1137,11 +1213,11 @@ async fn run_one_by_one(
     mark: &ActiveMark<'_>,
 ) -> Result<Executed, Failure> {
     let count = statements.len();
-    let mut total = 0_u64;
+    let mut tally = Tally::default();
     for (index, (statement, values)) in statements.into_iter().enumerate() {
         let stopped = match one_guarded(state, &statement, values, mark).await {
-            Ok(affected) => {
-                total += affected;
+            Ok((affected, last_id)) => {
+                tally.add(&statement, affected, last_id);
                 continue;
             }
             Err(stopped) => stopped,
@@ -1177,7 +1253,8 @@ async fn run_one_by_one(
         )));
     }
     Ok(Executed {
-        affected: total,
+        affected: tally.affected,
+        inserted_keys: tally.inserted_keys,
         transaction_open: false,
     })
 }
@@ -1209,13 +1286,13 @@ fn outcome_unknown(error: &mysql_async::Error) -> bool {
 
 /// One change on a table without transactions: cancel check, the key pre-count
 /// (update/delete), then the statement itself with `LIMIT 1`. Returns the rows
-/// it affected.
+/// it affected and its `last_insert_id`.
 async fn one_guarded(
     state: &mut ConnState,
     statement: &Statement,
     values: Vec<Value>,
     mark: &ActiveMark<'_>,
-) -> Result<u64, Stopped> {
+) -> Result<(u64, u64), Stopped> {
     mark.check(Area::Mutation).map_err(Stopped::Refused)?;
     let (inline, no_limit) = (state.quirks.no_prepared_statements, state.quirks.no_dml_limit);
     let mut sql = statement.sql.clone();
@@ -1249,7 +1326,7 @@ async fn one_guarded(
         }
         mark.check(Area::Mutation).map_err(Stopped::Refused)?;
     }
-    let affected = run_statement(state, sql, values).await.map_err(|error| {
+    let (affected, last_id) = run_statement(state, sql, values).await.map_err(|error| {
         if outcome_unknown(&error) {
             Stopped::Unknown(error)
         } else {
@@ -1257,7 +1334,7 @@ async fn one_guarded(
         }
     })?;
     match refusal(statement, affected) {
-        None => Ok(affected),
+        None => Ok((affected, last_id)),
         // The row vanished between the count and the statement: nothing changed.
         Some((code, reason)) => Err(Stopped::Refused(BackendError::with_code(
             code,
@@ -2109,6 +2186,7 @@ mod tests {
                         expect: Expect::AtLeastOne,
                         rows: 1,
                         first_change: index,
+                        key_column: None,
                     };
                     (statement, vec![first.clone()])
                 })
@@ -2145,6 +2223,7 @@ mod tests {
                 expect: Expect::AtLeastOne,
                 rows: 1,
                 first_change: index,
+                key_column: None,
             };
             (statement, vec![Value::Bytes(vec![0; 100])])
         };
@@ -2157,5 +2236,45 @@ mod tests {
         // A row bigger than the whole budget is still sent.
         assert_eq!(rows(10), [1, 1, 1, 1, 1]);
         assert_eq!(value_bytes(&Value::Bytes(vec![0; 100])), 109, "the type and the length prefix count");
+    }
+
+    fn insert_of(values: Json) -> Statement {
+        let change: SqlRowChange = serde_json::from_value(json!({"op": "insert", "values": values})).unwrap();
+        statement(Some("app"), "items", &change).unwrap()
+    }
+
+    #[test]
+    fn an_insert_leaves_the_auto_increment_column_to_the_server_when_it_gives_none_null_or_zero() {
+        assert!(leaves_to_server(&insert_of(json!({"name": "a"})), "id"));
+        assert!(leaves_to_server(&insert_of(json!({"id": null, "name": "a"})), "ID"));
+        assert!(leaves_to_server(&insert_of(json!({"id": 0})), "id"));
+        assert!(leaves_to_server(&insert_of(json!({"id": "0"})), "id"));
+        assert!(!leaves_to_server(&insert_of(json!({"id": 5, "name": "a"})), "id"));
+        assert!(!leaves_to_server(&insert_of(json!({"id": "7"})), "id"));
+    }
+
+    #[test]
+    fn a_statement_that_has_a_generated_key_is_not_joined_and_reports_the_last_insert_id() {
+        let mut keyed = insert_of(json!({"name": "a"}));
+        let plain = insert_of(json!({"name": "b"}));
+        assert!(insert_shape(&keyed).is_some());
+        keyed.key_column = Some("id".into());
+        assert!(insert_shape(&keyed).is_none(), "an id the server makes is exact only for its own statement");
+        assert!(insert_shape(&plain).is_some());
+
+        let change: SqlRowChange = serde_json::from_value(json!({"op": "update", "key": {"id": 1}, "values": {"name": "x"}})).unwrap();
+        let update = statement(Some("app"), "items", &change).unwrap();
+        let mut tally = Tally::default();
+        tally.add(&keyed, 1, 41);
+        tally.add(&update, 1, 0);
+        // A joined insert of three rows has no key of its own: three empty entries.
+        let mut joined = insert_of(json!({"name": "c"}));
+        joined.rows = 3;
+        tally.add(&joined, 3, 99);
+        // The id is 0 when the server made none.
+        tally.add(&keyed, 1, 0);
+        assert_eq!(tally.affected, 6);
+        let keys: Vec<Json> = tally.inserted_keys.into_iter().map(Json::Object).collect();
+        assert_eq!(keys, vec![json!({"id": 41}), json!({}), json!({}), json!({}), json!({})]);
     }
 }

@@ -1928,6 +1928,82 @@ fn batches_apply_in_order_in_one_transaction_all_or_nothing() {
     session.disconnect().unwrap();
 }
 
+/// An insert that leaves the `AUTO_INCREMENT` key to the server reports the id it got, in the order of the batch's
+/// inserts; a given id, a table without such a column and a joined run of inserts report nothing.
+#[test]
+#[ignore = "needs a live server (see module docs)"]
+fn inserts_report_the_auto_increment_ids_they_got() {
+    use SqlRowOp::{Insert, Update};
+    let database = database_name();
+    let table = unique("genkey");
+    let plain = unique("gennokey");
+    let myisam = unique("genmyisam");
+    let _cleanup = Cleanup(vec![table.clone(), plain.clone(), myisam.clone()]);
+    admin_exec(&[
+        &format!("CREATE TABLE `{database}`.`{table}` (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20))"),
+        &format!("CREATE TABLE `{database}`.`{plain}` (id INT NOT NULL PRIMARY KEY, name VARCHAR(20))"),
+        &format!("CREATE TABLE `{database}`.`{myisam}` (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20)) ENGINE=MyISAM"),
+        &format!("INSERT INTO `{database}`.`{table}` (id, name) VALUES (40, 'old')"),
+    ]);
+    let mut session = connect();
+    let keys = |result: engine_driver_api::MutationResult| -> Vec<Value> {
+        result.inserted_keys.into_iter().map(Value::Object).collect()
+    };
+
+    // Inserts that leave the id out, give NULL, or give it: the first two report, the last does not.
+    let done = apply_batch(
+        &mut session,
+        &table,
+        vec![
+            change(Insert, json!(null), json!({"name": "a"})),
+            change(Update, json!({"id": 40}), json!({"name": "b"})),
+            change(Insert, json!(null), json!({"id": null, "name": "c"})),
+            change(Insert, json!(null), json!({"id": 100, "name": "given"})),
+            change(Insert, json!(null), json!({"name": "d"})),
+        ],
+    )
+    .unwrap();
+    assert_eq!(keys(done), [json!({"id": 41}), json!({"id": 42}), json!({}), json!({"id": 101})]);
+    assert_eq!(
+        admin_rows(&format!("SELECT id, name FROM `{database}`.`{table}` WHERE id > 40 ORDER BY id")),
+        [
+            [Some("41".into()), Some("a".into())],
+            [Some("42".into()), Some("c".into())],
+            [Some("100".into()), Some("given".into())],
+            [Some("101".into()), Some("d".into())],
+        ]
+    );
+
+    // A single insert reports too.
+    let single = apply(&mut session, &table, change(Insert, json!(null), json!({"name": "e"}))).unwrap();
+    assert_eq!(keys(single), [json!({"id": 102})]);
+
+    // Inserts that give every id are joined and report nothing.
+    let given = apply_batch(
+        &mut session,
+        &table,
+        (200..205).map(|id| change(Insert, json!(null), json!({"id": id, "name": "g"}))).collect(),
+    )
+    .unwrap();
+    assert!(given.inserted_keys.is_empty());
+
+    // A table with no auto-increment column reports nothing; neither does a table without transactions say less.
+    let plain_done =
+        apply(&mut session, &plain, change(Insert, json!(null), json!({"id": 1, "name": "x"}))).unwrap();
+    assert!(plain_done.inserted_keys.is_empty());
+    let one_by_one = apply_batch(
+        &mut session,
+        &myisam,
+        vec![
+            change(Insert, json!(null), json!({"name": "m1"})),
+            change(Insert, json!(null), json!({"name": "m2"})),
+        ],
+    )
+    .unwrap();
+    assert_eq!(keys(one_by_one), [json!({"id": 1}), json!({"id": 2})]);
+    session.disconnect().unwrap();
+}
+
 #[test]
 #[ignore = "needs a live server (see module docs)"]
 fn create_database_works_with_privileges_and_fails_cleanly_without() {
