@@ -94,6 +94,9 @@ fn credentials_error(connector: &Connector, what: &str, error: CredentialError) 
     if error == CredentialError::InteractionNotAllowed {
         return AgentError::driver("credentials.keychain_access_needed", connector.keychain_access_needed(), false);
     }
+    if error == CredentialError::Locked {
+        return AgentError::driver("credentials.locked", format!("{what}: {}", engine_connect::credentials::LOCKED_FOR_AGENTS), false);
+    }
     AgentError::driver("credentials.unavailable", format!("{what}: {error}"), false)
 }
 
@@ -714,6 +717,14 @@ mod tests {
             CredentialError::Platform("locked".into()),
         );
         assert_eq!(other.code(), "credentials.unavailable");
+    }
+
+    #[test]
+    fn a_locked_master_password_is_told_as_locked_not_as_an_unreadable_store() {
+        let locked = credentials_error(&connector(None), "the saved password of the original could not be read", CredentialError::Locked);
+        assert_eq!(locked.code(), "credentials.locked");
+        let text = locked.to_string();
+        assert!(text.contains("unlock tablex") && text.contains("master password is on"), "{text}");
     }
 
     #[test]
