@@ -222,7 +222,7 @@ fn inserts_report_the_key_columns_the_server_filled_in() {
             {"op": "insert", "values": {"note": "a"}},
             {"op": "insert", "values": {"id": 100, "note": "given"}},
             {"op": "insert", "values": {"note": "b"}},
-        ]}),
+        ], "report_inserted_keys": true}),
     ));
     assert_eq!(done["inserted_keys"], json!([{"id": "41"}, {}, {"id": "42"}]), "{done}");
     assert_eq!(rows(connection, "SELECT * FROM t WHERE id IN (41, 42, 100)"), 3);

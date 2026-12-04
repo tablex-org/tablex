@@ -12,7 +12,8 @@
 //! with `IS NOT DISTINCT FROM`, which is null-safe.
 //!
 //! The result's `inserted_keys` hold, per insert in order, the primary key columns the insert left to the server
-//! (`RETURNING`, printed as text): a sequence's `nextval` default, a generated value.
+//! (`RETURNING`, printed as text): a sequence's `nextval` default, a generated value. Only a `batch` whose payload
+//! sets `report_inserted_keys` is answered so.
 
 use duckdb::types::Value;
 use duckdb::{params_from_iter, Connection};
@@ -102,6 +103,8 @@ pub(crate) struct Plan {
     schema: Option<String>,
     table: String,
     changes: Vec<SqlRowChange>,
+    /// The host asked for the keys the inserts left to the server (`SqlBatch::report_inserted_keys`).
+    report_keys: bool,
 }
 
 impl Plan {
@@ -146,6 +149,7 @@ impl Plan {
             schema: identity.schema.filter(|name| !name.is_empty()),
             table,
             changes,
+            report_keys: request.wants_inserted_keys(),
         })
     }
 
@@ -194,7 +198,7 @@ pub(crate) fn apply(
         Err(failure) => return failed(failure, false),
     };
     // Read before the transaction begins: only an insert needs the key.
-    let keys = match plan.changes.iter().any(|change| change.op == SqlRowOp::Insert) {
+    let keys = match plan.report_keys && plan.changes.iter().any(|change| change.op == SqlRowOp::Insert) {
         true => match key_columns(conn, plan) {
             Ok(keys) => keys,
             Err(failure) => return failed(failure, false),
@@ -460,6 +464,7 @@ mod tests {
             schema: schema.map(String::from),
             table: "t".into(),
             changes: Vec::new(),
+            report_keys: false,
         };
         assert_eq!(plan(None, None).qualified(), "\"t\"");
         assert_eq!(plan(None, Some("s")).qualified(), "\"s\".\"t\"");
