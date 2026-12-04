@@ -49,6 +49,9 @@ pub enum Quirk {
     /// The server takes no `LIMIT .. OFFSET ..` on a subquery with a column alias list (QuestDB): the PostgreSQL driver runs a read as
     /// written and skips the rows before the page itself.
     NoSubqueryPaging,
+    /// The server has no `START TRANSACTION READ ONLY` (StarRocks, Apache Doris): the MySQL driver runs a later page of a read without the
+    /// read-only scope.
+    NoReadOnlyScope,
 }
 
 impl Quirk {
@@ -62,6 +65,7 @@ impl Quirk {
             Self::NoTransactionProbe => Some("no-transaction-probe"),
             Self::InformationSchemaCatalog => Some("information-schema-catalog"),
             Self::NoSubqueryPaging => Some("no-subquery-paging"),
+            Self::NoReadOnlyScope => Some("no-read-only-scope"),
             Self::NoTriggerDefinitions => Some("no-trigger-definitions"),
             Self::NoGeneratedColumns => Some("no-generated-columns"),
             Self::TransactionStatusVariable => Some("transaction-status-variable"),
@@ -254,7 +258,7 @@ pub const PRESETS: &[Preset] = &[
         user: "root",
         database: "",
         tls: false,
-        quirks: &[Quirk::NoProcessList, Quirk::NoPreparedStatements, Quirk::NoDmlLimit],
+        quirks: &[Quirk::NoProcessList, Quirk::NoPreparedStatements, Quirk::NoDmlLimit, Quirk::NoReadOnlyScope],
     },
     Preset {
         id: "doris",
@@ -264,7 +268,7 @@ pub const PRESETS: &[Preset] = &[
         user: "root",
         database: "",
         tls: false,
-        quirks: &[Quirk::NoProcessList, Quirk::UniqueKeyIsPrimary, Quirk::NoPreparedStatements, Quirk::NoDmlLimit],
+        quirks: &[Quirk::NoProcessList, Quirk::UniqueKeyIsPrimary, Quirk::NoPreparedStatements, Quirk::NoDmlLimit, Quirk::NoReadOnlyScope],
     },
     Preset {
         id: "singlestore",
@@ -430,8 +434,8 @@ mod tests {
             ("planetscale", &[NoProcessList]),
             ("materialize", &[NoProcessList, NoPartitions, NoTransactionProbe, InformationSchemaCatalog]),
             ("questdb", &[NoProcessList, NoPartitions, NoTransactionProbe, InformationSchemaCatalog, NoSubqueryPaging]),
-            ("starrocks", &[NoProcessList, NoPreparedStatements, NoDmlLimit]),
-            ("doris", &[NoProcessList, UniqueKeyIsPrimary, NoPreparedStatements, NoDmlLimit]),
+            ("starrocks", &[NoProcessList, NoPreparedStatements, NoDmlLimit, NoReadOnlyScope]),
+            ("doris", &[NoProcessList, UniqueKeyIsPrimary, NoPreparedStatements, NoDmlLimit, NoReadOnlyScope]),
             ("neon", &[]),
             ("supabase", &[]),
             ("singlestore", &[]),
@@ -445,8 +449,8 @@ mod tests {
         assert_eq!(told("redshift"), ["no-trigger-definitions", "no-generated-columns"]);
         assert_eq!(told("materialize"), ["no-transaction-probe", "information-schema-catalog"]);
         assert_eq!(told("questdb"), ["no-transaction-probe", "information-schema-catalog", "no-subquery-paging"]);
-        assert_eq!(told("starrocks"), ["no-prepared-statements", "no-dml-limit"]);
-        assert_eq!(told("doris"), ["unique-key-is-primary", "no-prepared-statements", "no-dml-limit"]);
+        assert_eq!(told("starrocks"), ["no-prepared-statements", "no-dml-limit", "no-read-only-scope"]);
+        assert_eq!(told("doris"), ["unique-key-is-primary", "no-prepared-statements", "no-dml-limit", "no-read-only-scope"]);
         // The drivers that take a quirk are the PostgreSQL and the MySQL one; the others are told nothing.
         for preset in PRESETS.iter().filter(|preset| !matches!(preset.kind, ConnectionKind::Postgres | ConnectionKind::Mysql)) {
             assert_eq!(preset.driver_quirks().count(), 0, "{}", preset.id);
@@ -455,7 +459,7 @@ mod tests {
         // needs a newer driver connects with an older one as a plain server of its kind.
         let request: Value = serde_json::from_str(&driver_connect_request("mysql://h:9030", by_id("doris"))).unwrap();
         assert_eq!(request["uri"], "mysql://h:9030");
-        assert_eq!(request["quirks"], serde_json::json!(["unique-key-is-primary", "no-prepared-statements", "no-dml-limit"]));
+        assert_eq!(request["quirks"], serde_json::json!(["unique-key-is-primary", "no-prepared-statements", "no-dml-limit", "no-read-only-scope"]));
     }
 
     #[test]
