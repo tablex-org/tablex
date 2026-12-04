@@ -94,10 +94,7 @@ impl AppRoot {
                         runtime.mongo.observe_result_columns(columns);
                     }
                 }
-                self.view_mut(tab_id)
-                    .grid_scroll
-                    .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-                self.reset_tab_view(tab_id);
+                self.land_grid_view(tab_id);
             }
         }
     }
@@ -155,10 +152,7 @@ impl AppRoot {
             );
             runtime.grid = grid;
         }
-        self.view_mut(tab_id)
-            .grid_scroll
-            .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-        self.reset_tab_view(tab_id);
+        self.land_grid_view(tab_id);
     }
 
     pub(in crate::app) fn apply_driver_query_result(
@@ -243,10 +237,7 @@ impl AppRoot {
                 runtime.grid = grid;
             }
             page_guard.disarm();
-            self.view_mut(tab_id)
-                .grid_scroll
-                .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-            self.reset_tab_view(tab_id);
+            self.land_grid_view(tab_id);
             true
         } else {
             false
@@ -344,10 +335,7 @@ impl AppRoot {
             ..landed_page
         };
         self.single_page_landed(tab_id, landed_sql.as_deref(), &source, landed_page);
-        self.view_mut(tab_id)
-            .grid_scroll
-            .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-        self.reset_tab_view(tab_id);
+        self.land_grid_view(tab_id);
         drop(page_guard);
         true
     }
@@ -470,6 +458,7 @@ impl AppRoot {
         error: &DriverQueryError,
     ) -> bool {
         let text = error.to_string();
+        self.view_mut(tab_id).kept_grid_view = None;
         // A write the driver refused in its read-only run (it got past the app's own check).
         let read_only_notice = error
             .is_read_only_violation()

@@ -327,19 +327,28 @@ fn a_cloned_row_is_shown_at_the_end_of_the_grid_until_discard_or_apply(cx: &mut 
     assert!(rig.staged_inserts().is_empty());
     assert!(rig.visual.debug_bounds(selector).is_none(), "the staged row is gone");
 
-    // Apply inserts it; the reload shows it as a loaded row.
+    // Apply inserts it; the reload shows it as a loaded row, where the grid was: no jump back to the first row, and the
+    // selection stays.
     let (app, tab) = (rig.app.clone(), rig.tab);
-    app.update(rig.visual, |this, _| this.view(tab).grid_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top));
+    app.update(rig.visual, |this, _| this.view(tab).grid_scroll.scroll_to_item(80, gpui::ScrollStrategy::Top));
     settle(rig.visual);
-    rig.clone_row_from_menu(0, 1);
+    rig.clone_row_from_menu(80, 1);
     assert_eq!(rig.staged_inserts().len(), 1);
+    rig.wait_rendered(selector);
+    let before = app.read_with(rig.visual, |this, _| this.view(tab).grid_ui.selection.borrow().clone());
+    assert!(before.anchor.is_some(), "the cloned row's cell is selected");
     rig.apply();
     rig.wait_apply_finished();
     rig.wait_not_running("the reload after Apply");
+    settle(rig.visual);
     assert_eq!(rig.rows(), loaded + 1);
     assert!(rig.staged_inserts().is_empty());
     assert_eq!(db.sql("SELECT count(*) FROM events"), "91");
-    assert_eq!(db.sql("SELECT name FROM events WHERE id = 91"), "row 1");
+    assert_eq!(db.sql("SELECT name FROM events WHERE id = 91"), "row 81");
+    assert!(rig.visual.debug_bounds(selector).is_some(), "the new row is still in view after the reload");
+    assert!(rig.visual.debug_bounds("grid-body-cell-0-1").is_none(), "the grid did not go back to the first row");
+    let after = app.read_with(rig.visual, |this, _| this.view(tab).grid_ui.selection.borrow().clone());
+    assert_eq!(after, before, "the selection is kept");
 }
 
 /// Double-clicking a staged row opens the insert editor on it (Escape leaves the row as it was); saving the editor

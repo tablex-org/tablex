@@ -225,6 +225,9 @@ pub(super) struct TabView {
     /// Enter is held in a SQL bar input (suppresses key-repeat runs).
     pub(super) sql_enter_held: bool,
     pub(super) grid_scroll: UniformListScrollHandle,
+    /// Where the grid was and what was selected when Apply reloaded the page: the reloaded page lands there instead of
+    /// at its first row (taken by the next page that lands, dropped by a failed run).
+    pub(super) kept_grid_view: Option<KeptGridView>,
     /// The record view's field list.
     pub(super) record_scroll: UniformListScrollHandle,
     pub(super) grid_horizontal_scroll: ScrollHandle,
@@ -273,6 +276,7 @@ impl Default for TabView {
             history: HistoryPanel::default(),
             sql_enter_held: false,
             grid_scroll: UniformListScrollHandle::new(),
+            kept_grid_view: None,
             record_scroll: UniformListScrollHandle::new(),
             grid_horizontal_scroll: ScrollHandle::new(),
             footer_fit: Default::default(),
@@ -744,6 +748,41 @@ impl AppRoot {
     /// visibility changed: visible columns, column layout and a cleared
     /// selection / cell detail. Other tabs' views are untouched; a tab that
     /// merely becomes shown needs no call (its view already holds its state).
+    /// Remembers the grid's scroll and selection for the reload an Apply starts.
+    pub(super) fn keep_grid_view_for_reload(&mut self, tab_id: u64) {
+        let view = self.view_mut(tab_id);
+        let offset = view.grid_scroll.0.borrow().base_handle.offset();
+        let selection = view.grid_ui.selection.borrow().clone();
+        view.kept_grid_view = Some(KeptGridView { offset, selection });
+    }
+
+    /// A new page landed: back at its first row with nothing selected, or, after an Apply, where the grid was.
+    pub(super) fn land_grid_view(&mut self, tab_id: u64) {
+        let kept = self.view_mut(tab_id).kept_grid_view.take();
+        self.reset_tab_view(tab_id);
+        let (rows, columns) = {
+            let grid = self.grid(tab_id);
+            (grid.row_count(), grid.column_count())
+        };
+        let view = self.view_mut(tab_id);
+        let Some(kept) = kept else {
+            view.grid_scroll.scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            return;
+        };
+        // The list clamps the offset to the new page's height when it lays out.
+        view.grid_scroll.0.borrow().base_handle.set_offset(kept.offset);
+        let fits = |position: Option<crate::grid::CellPosition>| {
+            position.is_none_or(|position| position.row < rows && position.column < columns)
+        };
+        let range = kept.selection.range;
+        if fits(kept.selection.anchor)
+            && fits(range.map(|range| range.start))
+            && fits(range.map(|range| range.end))
+        {
+            *view.grid_ui.selection.borrow_mut() = kept.selection;
+        }
+    }
+
     pub(super) fn reset_tab_view(&mut self, tab_id: u64) {
         // The new page reads its date-time columns as the settings and the column formats say; the
         // column layout below measures what is shown.
@@ -835,4 +874,11 @@ impl AppRoot {
         let id = self.active_id();
         self.reset_tab_view(id);
     }
+}
+
+/// The grid's scroll and selection, kept across the reload after an Apply.
+#[derive(Debug, Clone)]
+pub(super) struct KeptGridView {
+    offset: gpui::Point<gpui::Pixels>,
+    selection: crate::grid::GridSelection,
 }

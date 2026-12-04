@@ -1075,6 +1075,7 @@ impl AppRoot {
                 runtime.pending_edits.clear();
                 runtime.clear_pending_cell_texts();
             }
+            self.keep_grid_view_for_reload(tab_id);
             self.rerun_shown_result(tab_id, false, cx);
             return;
         }
@@ -1149,6 +1150,7 @@ impl AppRoot {
                 if self.workspace.runtime(tab_id).is_some_and(|runtime| {
                     runtime.pending_edits.is_empty() && runtime.pending_sql_rows.is_empty()
                 }) {
+                    self.keep_grid_view_for_reload(tab_id);
                     self.rerun_shown_result(tab_id, false, cx);
                 }
             }
@@ -1243,6 +1245,7 @@ impl AppRoot {
                     unknown_note
                 ));
                 if nothing_left {
+                    self.keep_grid_view_for_reload(tab_id);
                     self.rerun_shown_result(tab_id, false, cx);
                 }
             }
