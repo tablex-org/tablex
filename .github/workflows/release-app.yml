@@ -162,8 +162,12 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            lto: fat
+          # Fat LTO of the app ran the Arm runner out of memory (rustc killed at 0.1.16). Thin LTO needs far
+          # less memory for nearly the same code.
           - arch: aarch64
             runner: ubuntu-24.04-arm
+            lto: thin
     # Debian 11 (bullseye, glibc 2.31), by the digest of its multi-architecture image: everything below runs in it.
     container:
       image: debian:11@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9
@@ -184,6 +188,8 @@ jobs:
         run: scripts/linux-container-setup.sh imagemagick desktop-file-utils binutils
 
       - name: Build (dist profile)
+        env:
+          CARGO_PROFILE_DIST_LTO: ${{ matrix.lto }}
         run: |
           set -euo pipefail
           cargo build --locked --profile dist -p tablex-gpui
