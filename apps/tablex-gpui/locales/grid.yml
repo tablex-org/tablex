@@ -180,6 +180,9 @@ grid:
   staged_insert_auto:
     en: auto
     vi: tự động
+  discard_new_row:
+    en: Discard New Row
+    vi: Bỏ dòng mới
   clone_blocked_applying:
     en: Wait for the staged changes to finish applying.
     vi: Chờ các thay đổi đã chuẩn bị áp dụng xong.

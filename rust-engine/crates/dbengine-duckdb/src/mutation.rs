@@ -10,6 +10,9 @@
 //! column's type (`'2024-01-02'` to a `DATE`, `'[1,2]'` to a `LIST`), so one code path serves
 //! every type. A `BLOB` column takes `0x` + hex digits, and the real bytes are bound. Keys compare
 //! with `IS NOT DISTINCT FROM`, which is null-safe.
+//!
+//! The result's `inserted_keys` hold, per insert in order, the primary key columns the insert left to the server
+//! (`RETURNING`, printed as text): a sequence's `nextval` default, a generated value.
 
 use duckdb::types::Value;
 use duckdb::{params_from_iter, Connection};

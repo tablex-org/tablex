@@ -326,10 +326,8 @@ impl AppRoot {
         let source_columns = grid.column_count();
         let pending_delete =
             runtime.is_some_and(|runtime| runtime.pending_deleted_rows.contains(&row));
-        // Rows past the loaded page are the staged inserts, in the order they were staged.
-        let staged_insert = runtime.and_then(|runtime| {
-            runtime.staged_inserts().nth(row.checked_sub(grid.row_count())?)
-        });
+        // A row staged for insert, shown among the loaded rows (its number among the staged ones, and what it sends).
+        let staged_insert = runtime.and_then(|runtime| runtime.staged_insert_at(row));
         // Committed by a partial Apply: the cells still show the old values.
         let applied = runtime.is_some_and(|runtime| runtime.row_is_applied(row));
         // Possibly committed (the driver could not tell): still staged.
@@ -399,6 +397,7 @@ impl AppRoot {
         }
         result = result.border_b_1().border_color(theme::border());
         let gutter = div()
+            .id(("grid-gutter", row))
             .w(px(layout.gutter_width))
             .h_full()
             .px(px(8.0))
@@ -426,8 +425,17 @@ impl AppRoot {
                     .when(applied && !unknown && !pending_delete, |this| this.child("↻")),
             )
             .when(current_row, |this| this.text_color(theme::accent()))
+            // Numbers count the loaded rows only: a staged row has none until it is stored.
             .when(display.show_row_numbers && staged_insert.is_none(), |this| {
-                this.child((row + 1).to_string())
+                this.child((row + 1 - grid.staged_before(row)).to_string())
+            })
+            // Double-click on the gutter of a staged row: its values as JSON.
+            .when_some(staged_insert, |this, (index, _)| {
+                this.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if event.click_count() >= 2 {
+                        this.open_staged_sql_insert_editor(tab_id, index, window, cx);
+                    }
+                }))
             });
         // The gutter and the pinned columns (if any) form the sticky block, drawn last (on top of
         // what scrolls under it); the row holds an empty placeholder of the block's width so the
@@ -536,7 +544,7 @@ impl AppRoot {
                     } else {
                         cell = cell.child(cell_text(scroll, edge_shift, row, column, text));
                     }
-                } else if let Some(request) = staged_insert {
+                } else if let Some((_, request)) = staged_insert {
                     // What the insert sends; a column it leaves out is filled by the server.
                     let sent = grid.column_name(source_column).and_then(|name| {
                         request.values.iter().find(|(sent, _)| sent == name).map(|(_, value)| value)
@@ -549,15 +557,8 @@ impl AppRoot {
                         Some(MutationValue::Boolean(value)) => (value.to_string().into(), false),
                         None => (t!("grid.staged_insert_auto").into_owned().into(), true),
                     };
-                    let index = row - grid.row_count();
                     cell = cell
                         .text_color(grid_cell_text_color(muted))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if event.click_count() >= 2 {
-                                this.open_staged_sql_insert_editor(tab_id, index, window, cx);
-                            }
-                        }))
                         .child(cell_text(scroll, edge_shift, row, column, text));
                 } else {
                     let position = CellPosition {
@@ -968,6 +969,19 @@ impl AppRoot {
                     .unwrap_or(false)
                 {
                     return menu;
+                }
+                // A row staged for insert is not stored: the menu acts on what it holds.
+                let on_staged_row = gate_root
+                    .read_with(&*cx, |this, _| {
+                        let target = this.view(tab_id).grid_ui.context_cell;
+                        target.is_some_and(|target| this.grid(tab_id).is_staged_row(target.row))
+                    })
+                    .unwrap_or(false);
+                if on_staged_row {
+                    return crate::ui::fit_menu_to_window(menu, window)
+                        .menu_with_icon(t!("grid.set_null"), cell_menu_icon("icons/circle-x.svg"), Box::new(SetGridSelectionNull))
+                        .separator()
+                        .menu_with_icon(t!("grid.discard_new_row"), cell_menu_icon("icons/eraser.svg"), Box::new(DeleteGridRow));
                 }
                 let menu = crate::ui::fit_menu_to_window(menu, window);
                 let snapshot_root = snapshot_root.clone();
@@ -1522,10 +1536,6 @@ impl AppRoot {
         let can_sql_database_sort = self.sql_sort_available(tab_id);
         let can_sql_sort = self.sql_table_sortable(tab_id);
         let can_sql_clone = self.sql_clone_available(tab_id);
-        let staged_inserts = self
-            .workspace
-            .runtime(tab_id)
-            .map_or(0, |runtime| runtime.staged_inserts().count());
         let can_stage_row = self
             .workspace
             .tab(tab_id)
@@ -1862,8 +1872,8 @@ impl AppRoot {
         };
         let mut rows = uniform_list(
             "query-results",
-            // The staged inserts follow the loaded rows.
-            grid.row_count() + staged_inserts,
+            // The loaded rows and the staged inserts among them.
+            grid.row_count(),
             cx.processor(move |this, range: Range<usize>, _window, cx| {
                 let view = this.view(tab_id);
                 let selection = view.grid_ui.selection.borrow().clone();
@@ -2097,7 +2107,7 @@ impl AppRoot {
                                     .viewport_from_layout(),
                             ),
                     )
-                    .when(grid.row_count() + staged_inserts == 0, |this| {
+                    .when(grid.row_count() == 0, |this| {
                         this.child(
                             div()
                                 .absolute()

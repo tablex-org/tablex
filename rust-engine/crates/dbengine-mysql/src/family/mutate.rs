@@ -24,6 +24,11 @@
 //! advertised `mutation.<op>` (batch). Keys may be composite; a `null` key value
 //! matches SQL NULL (`<=>`).
 //!
+//! The result's `inserted_keys` hold, per insert of the request in order, the id the server gave an insert that
+//! leaves the table's `AUTO_INCREMENT` column out (or gives NULL or 0): the statement's `last_insert_id`. Such an
+//! insert is never joined with others, so its id is exact; the other inserts get an empty entry, and nothing is
+//! reported for a table without an auto-increment column.
+//!
 //! Failure codes: `mutation.bad_request` (malformed, empty key, empty update,
 //! `op` not the kind, options on `create_database`), `mutation.invalid_value` (a
 //! binary column given anything but `0x` + hex, a BIT column anything but an

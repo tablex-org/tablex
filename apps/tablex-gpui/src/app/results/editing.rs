@@ -279,6 +279,11 @@ pub(in crate::app) enum InlineEditPayload {
         collection: String,
         field: String,
     },
+    /// A cell of a row staged for insert: what is typed becomes what the insert sends for the column.
+    StagedInsert {
+        column_name: String,
+        data_type: String,
+    },
     ReadOnly,
 }
 
@@ -427,11 +432,14 @@ impl AppRoot {
             .and_then(|runtime| runtime.pending_cell_text(position))
             .cloned()
             .map(gpui::SharedString::new)
+            // A row staged for insert holds what it sends in the insert itself.
+            .or_else(|| self.staged_insert_cell_text(tab_id, position))
     }
 
     /// Whether the change staged on the cell at display `position` sets NULL.
     pub(in crate::app) fn pending_is_null(&self, tab_id: u64, position: CellPosition) -> bool {
-        self.workspace.runtime(tab_id).is_some_and(|runtime| {
+        self.staged_insert_cell_is_null(tab_id, position)
+            || self.workspace.runtime(tab_id).is_some_and(|runtime| {
             runtime.pending_edits.iter().any(|edit| {
                 edit.row == position.row
                     && edit.column == position.column
@@ -682,6 +690,11 @@ impl AppRoot {
         }
         // A read-only connection opens no editor: the status row says why.
         if self.refuse_read_only_edit(tab_id, cx) {
+            return;
+        }
+        // A row staged for insert is edited by what the insert sends, not through a key.
+        if self.grid(tab_id).is_staged_row(row) {
+            self.begin_staged_insert_edit(tab_id, row, column, window, cx);
             return;
         }
         let is_mongo = tab.query_mode.is_mongo_find();
@@ -940,6 +953,21 @@ impl AppRoot {
                 }
                 self.view_mut(tab_id).detail_ui.error = None;
             }
+            InlineEditPayload::StagedInsert { column_name, data_type } => {
+                if let Err(error) = self.commit_staged_insert_edit(tab_id, row, column_name, data_type, text.as_ref()) {
+                    // As for a loaded row: a submit keeps the editor open with the reason, a blur closes it.
+                    let message = error.to_string();
+                    if exit == InlineEditExit::Submit {
+                        edit.error = Some(message);
+                        self.view_mut(tab_id).grid_ui.inline_edit = Some(edit);
+                    } else {
+                        self.view_mut(tab_id).detail_ui.error = Some(message);
+                    }
+                    self.notify_tab(tab_id, cx);
+                    return;
+                }
+                self.view_mut(tab_id).detail_ui.error = None;
+            }
             InlineEditPayload::Mongo { field, .. } => {
                 if text == edit.original_text {
                     if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
@@ -1011,8 +1039,17 @@ impl AppRoot {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.pending_edits.clear();
             runtime.pending_sql_rows.clear();
+            runtime.sync_staged_gaps();
             runtime.pending_deleted_rows.clear();
             runtime.clear_pending_cell_texts();
+        }
+        // A selection on a discarded new row has nothing left to select.
+        let rows = self.grid(tab_id).row_count();
+        {
+            let mut selection = self.view(tab_id).grid_ui.selection.borrow_mut();
+            if selection.range.is_some_and(|range| range.normalized().end.row >= rows) {
+                selection.clear();
+            }
         }
         self.refresh_cell_detail(tab_id);
         self.notify_tab(tab_id, cx);
@@ -1116,7 +1153,7 @@ impl AppRoot {
         let expected_schema = self.sql_row_schema(tab);
         rows.iter().all(|pending| {
             let (database, schema, table) = match pending {
-                crate::workspace::PendingSqlRow::Insert(request) => {
+                crate::workspace::PendingSqlRow::Insert { request, .. } => {
                     (&request.database, &request.schema, &request.table)
                 }
                 crate::workspace::PendingSqlRow::Delete { request, .. } => {
@@ -1127,9 +1164,7 @@ impl AppRoot {
         })
     }
 
-    /// A finished Apply, whichever engine ran it: the submitted entries leave
-    /// the queue on success and the table reloads once nothing else is staged;
-    /// a failure keeps everything staged and goes to the Error Log.
+    /// [`Self::finish_sql_apply_with`] for a driver that reports no keys.
     pub(in crate::app) fn finish_sql_apply(
         &mut self,
         tab_id: u64,
@@ -1138,6 +1173,33 @@ impl AppRoot {
         result: Result<(), SqlApplyError>,
         cx: &mut Context<Self>,
     ) {
+        self.finish_sql_apply_with(tab_id, submitted_edits, submitted_rows, result, Vec::new(), true, cx);
+    }
+
+    /// A finished Apply, whichever engine ran it: the submitted entries leave
+    /// the queue on success and, once nothing else is staged, the page on screen is changed to match (rows read
+    /// back by their key, see `apply_in_place`) or, when that is not possible (or `in_place` is false), the table
+    /// reloads where it was; a failure keeps everything staged and goes to the Error Log. `inserted_keys` are the
+    /// keys the driver says the server gave the inserted rows.
+    #[allow(clippy::too_many_arguments)] // each parameter is one input of the finished Apply; a parameter struct would only rename the list
+    pub(in crate::app) fn finish_sql_apply_with(
+        &mut self,
+        tab_id: u64,
+        submitted_edits: &[crate::workspace::PendingCellEdit],
+        submitted_rows: &[crate::workspace::PendingSqlRow],
+        result: Result<(), SqlApplyError>,
+        inserted_keys: Vec<serde_json::Map<String, serde_json::Value>>,
+        in_place: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if in_place && result.is_ok() {
+            if let Some(plan) = self.plan_apply_in_place(tab_id, submitted_edits, submitted_rows, &inserted_keys) {
+                self.view_mut(tab_id).detail_ui.error = None;
+                // The tab stays "applying" until the page is changed.
+                self.apply_in_place(tab_id, plan, submitted_edits.to_vec(), submitted_rows.to_vec(), cx);
+                return;
+            }
+        }
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.sql_apply_running = false;
             if result.is_ok() {
@@ -1186,7 +1248,7 @@ impl AppRoot {
                     .collect();
                 let delete_row = |row: &crate::workspace::PendingSqlRow| match row {
                     crate::workspace::PendingSqlRow::Delete { row, .. } => Some(*row),
-                    crate::workspace::PendingSqlRow::Insert(_) => None,
+                    crate::workspace::PendingSqlRow::Insert { .. } => None,
                 };
                 let committed_rows: Vec<usize> = applied_edits
                     .iter()
@@ -1206,6 +1268,17 @@ impl AppRoot {
                             .filter_map(|(row, _)| delete_row(row)),
                     )
                     .collect();
+                // The applied inserts leave the rows they were shown among: the marks below them move up.
+                let removed_inserts: Vec<usize> = applied_rows
+                    .iter()
+                    .filter_map(|row| match row {
+                        crate::workspace::PendingSqlRow::Insert { row, .. } => Some(*row),
+                        crate::workspace::PendingSqlRow::Delete { .. } => None,
+                    })
+                    .collect();
+                let moved_up = |row: usize| row - removed_inserts.iter().filter(|removed| **removed < row).count();
+                let committed_rows: Vec<usize> = committed_rows.into_iter().map(moved_up).collect();
+                let unknown_rows: Vec<usize> = unknown_rows.into_iter().map(moved_up).collect();
                 let nothing_left = self.workspace.runtime_mut(tab_id).is_some_and(|runtime| {
                     reconcile_submitted_sql_batch(runtime, &applied_edits, &applied_rows);
                     let nothing_left =
@@ -1410,6 +1483,7 @@ impl AppRoot {
                 if let Err(error) = &result {
                     this.note_driver_connection_lost(tab_id, error);
                 }
+                let mut inserted_keys = Vec::new();
                 if let Ok(done) = &result {
                     this.invalidate_driver_pages(
                         &connection,
@@ -1417,9 +1491,10 @@ impl AppRoot {
                         Some(tab_id),
                         cx,
                     );
+                    inserted_keys = done.inserted_keys.clone();
                 }
                 let result = result.map(|_| ()).map_err(SqlApplyError::from);
-                this.finish_sql_apply(tab_id, &submitted_edits, &submitted_rows, result, cx);
+                this.finish_sql_apply_with(tab_id, &submitted_edits, &submitted_rows, result, inserted_keys, true, cx);
             });
         });
         task.detach();
@@ -1487,7 +1562,7 @@ impl AppRoot {
         }
         for pending in rows {
             changes.push(match pending {
-                crate::workspace::PendingSqlRow::Insert(request) => SqlRowChange {
+                crate::workspace::PendingSqlRow::Insert { request, .. } => SqlRowChange {
                     op: SqlRowOp::Insert,
                     key: Default::default(),
                     values: request
@@ -1927,12 +2002,23 @@ pub(in crate::app) fn reconcile_submitted_sql_batch(
             edit.display_text,
         );
     }
+    // Found first and removed from the back: taking out an insert moves the rows staged below it up, which would
+    // make the entries after it differ from the copies that were submitted.
+    let mut submitted_at: Vec<usize> = Vec::with_capacity(submitted_rows.len());
     for submitted in submitted_rows {
         if let Some(index) = runtime
             .pending_sql_rows
             .iter()
-            .position(|row| row == submitted)
+            .enumerate()
+            .position(|(index, row)| row == submitted && !submitted_at.contains(&index))
         {
+            submitted_at.push(index);
+        }
+    }
+    submitted_at.sort_unstable_by(|a, b| b.cmp(a));
+    for index in submitted_at {
+        // A submitted insert leaves the rows it was shown among: what is staged below it moves up.
+        if runtime.remove_staged_insert(index).is_none() {
             runtime.pending_sql_rows.remove(index);
         }
     }

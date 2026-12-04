@@ -350,7 +350,11 @@ pub struct PendingCellEdit {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PendingSqlRow {
-    Insert(crate::staged_sql::InsertRowRequest),
+    Insert {
+        request: crate::staged_sql::InsertRowRequest,
+        /// The display row the new row is shown at, among the loaded rows (see `GridState::staged_rows`).
+        row: usize,
+    },
     Delete {
         row: usize,
         request: crate::staged_sql::DeleteRowRequest,
@@ -466,9 +470,96 @@ impl TabRuntime {
     /// The staged SQL inserts, in the order they were staged.
     pub fn staged_inserts(&self) -> impl Iterator<Item = &crate::staged_sql::InsertRowRequest> {
         self.pending_sql_rows.iter().filter_map(|row| match row {
-            PendingSqlRow::Insert(request) => Some(request),
+            PendingSqlRow::Insert { request, .. } => Some(request),
             PendingSqlRow::Delete { .. } => None,
         })
+    }
+
+    /// The staged insert shown at display row `row`: its number among the staged inserts (the order they were staged)
+    /// and the insert. The staged list is short; a row that is not one is rejected by the grid's own search first.
+    pub fn staged_insert_at(&self, row: usize) -> Option<(usize, &crate::staged_sql::InsertRowRequest)> {
+        if !self.grid.is_staged_row(row) {
+            return None;
+        }
+        self.pending_sql_rows
+            .iter()
+            .filter_map(|pending| match pending {
+                PendingSqlRow::Insert { request, row } => Some((request, *row)),
+                PendingSqlRow::Delete { .. } => None,
+            })
+            .enumerate()
+            .find_map(|(index, (request, at))| (at == row).then_some((index, request)))
+    }
+
+    /// Tells the grid where the staged inserts are shown (call after the staged inserts or their rows changed).
+    pub fn sync_staged_gaps(&mut self) {
+        let mut rows: Vec<usize> = self
+            .pending_sql_rows
+            .iter()
+            .filter_map(|pending| match pending {
+                PendingSqlRow::Insert { row, .. } => Some(*row),
+                PendingSqlRow::Delete { .. } => None,
+            })
+            .collect();
+        rows.sort_unstable();
+        if rows == self.grid.staged_rows() {
+            return;
+        }
+        let before = self.grid.clone();
+        self.grid = self.grid.with_staged_rows(rows);
+        // A mark of a partial Apply belongs to the page, not to where its staged rows are shown.
+        if let Some(applied) = self.applied_rows.as_mut().filter(|applied| applied.grid.same_page(&before)) {
+            applied.grid = self.grid.clone();
+        }
+    }
+
+    /// Moves every staged thing at display row `from` or below by `delta` rows (a row was inserted or removed
+    /// above them): edits, deletions, their cell texts, the staged inserts and the marks of a partial Apply.
+    fn shift_staged_rows(&mut self, from: usize, delta: isize) {
+        let moved = |row: usize| if row >= from { row.saturating_add_signed(delta) } else { row };
+        for edit in &mut self.pending_edits {
+            edit.row = moved(edit.row);
+        }
+        for pending in &mut self.pending_sql_rows {
+            match pending {
+                PendingSqlRow::Insert { row, .. } | PendingSqlRow::Delete { row, .. } => *row = moved(*row),
+            }
+        }
+        self.pending_deleted_rows = self.pending_deleted_rows.iter().map(|row| moved(*row)).collect();
+        self.pending_cell_values = std::mem::take(&mut self.pending_cell_values)
+            .into_iter()
+            .map(|(position, text)| (CellPosition { row: moved(position.row), ..position }, text))
+            .collect();
+        if let Some(applied) = &mut self.applied_rows {
+            applied.rows = applied.rows.iter().map(|row| moved(*row)).collect();
+            applied.unknown = applied.unknown.iter().map(|row| moved(*row)).collect();
+        }
+    }
+
+    /// Stages `request` as a new row shown right after display row `after` (at the end of the grid when `None`), and
+    /// returns the display row it is shown at. Everything staged below moves down a row.
+    pub fn stage_insert(&mut self, request: crate::staged_sql::InsertRowRequest, after: Option<usize>) -> usize {
+        let end = self.grid.row_count();
+        let at = after.map_or(end, |after| (after + 1).min(end));
+        self.shift_staged_rows(at, 1);
+        self.pending_sql_rows.push(PendingSqlRow::Insert { request, row: at });
+        self.sync_staged_gaps();
+        at
+    }
+
+    /// Removes the staged insert number `index` in `pending_sql_rows` (the row it was shown at goes; the rows
+    /// below move up). `None` when it is not an insert.
+    pub fn remove_staged_insert(&mut self, index: usize) -> Option<crate::staged_sql::InsertRowRequest> {
+        let PendingSqlRow::Insert { row, .. } = self.pending_sql_rows.get(index)? else {
+            return None;
+        };
+        let row = *row;
+        let PendingSqlRow::Insert { request, .. } = self.pending_sql_rows.remove(index) else {
+            return None;
+        };
+        self.shift_staged_rows(row + 1, -1);
+        self.sync_staged_gaps();
+        Some(request)
     }
 
     /// Marks display rows of the grid on screen after a partial Apply: `rows`

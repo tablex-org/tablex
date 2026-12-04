@@ -195,6 +195,67 @@ impl ArrowGridSource {
         source.column_types = column_types.into_iter().collect();
         source
     }
+
+    /// This page with other rows: `rows` in order, each a row of this page or of `fresh` (rows read back after
+    /// an Apply). The columns, their types and how they are shown stay. `None` when `fresh` has other columns than
+    /// the page, a row does not exist, or Arrow cannot interleave the column types: the caller reloads the page.
+    pub fn spliced(&self, fresh: &RecordBatch, rows: &[SpliceRow]) -> Option<Self> {
+        let first = self.batches.first()?;
+        // The same columns, by name and type. A column the rows read back all leave NULL may come back typed as
+        // something else (a driver types a column by its values; SQLite says text): it is NULLs of the page's type.
+        let fields = first.schema_ref().fields();
+        if first.num_columns() != fresh.num_columns() {
+            return None;
+        }
+        let mut columns = Vec::with_capacity(fresh.num_columns());
+        for ((field, read), array) in fields.iter().zip(fresh.schema_ref().fields().iter()).zip(fresh.columns()) {
+            if field.name() != read.name() {
+                return None;
+            }
+            columns.push(if field.data_type() == read.data_type() {
+                Arc::clone(array)
+            } else if array.null_count() == array.len() {
+                arrow_array::new_null_array(field.data_type(), array.len())
+            } else {
+                return None;
+            });
+        }
+        let fresh = RecordBatch::try_new_with_options(
+            Arc::clone(first.schema_ref()),
+            columns,
+            &arrow_array::RecordBatchOptions::new().with_row_count(Some(fresh.num_rows())),
+        )
+        .ok()?;
+        let fresh = &fresh;
+        let mut sources: Vec<&RecordBatch> = self.batches.iter().map(Arc::as_ref).collect();
+        sources.push(fresh);
+        let fresh_batch = self.batches.len();
+        let indices: Vec<(usize, usize)> = rows
+            .iter()
+            .map(|row| match *row {
+                SpliceRow::Page(source_row) => {
+                    self.rows.locate(source_row).map(|location| (location.batch, location.row))
+                }
+                SpliceRow::Fresh(row) => (row < fresh.num_rows()).then_some((fresh_batch, row)),
+            })
+            .collect::<Option<_>>()?;
+        let batch = arrow_select::interleave::interleave_record_batch(&sources, &indices).ok()?;
+        let mut source = Self::new(vec![Arc::new(batch)]);
+        source.column_types = self.column_types.clone();
+        source.driver_types = self.driver_types.clone();
+        source.binary = self.binary;
+        source.time = Arc::clone(&self.time);
+        Some(source)
+    }
+}
+
+/// A row of a page being rebuilt by [`ArrowGridSource::spliced`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpliceRow {
+    /// A row of the page, by its row in the source.
+    Page(usize),
+    /// A row of the batch read back.
+    Fresh(usize),
 }
 
 /// Truncate `s` to [`MAX_CELL_DISPLAY_BYTES`] bytes on a UTF-8 boundary,

@@ -505,12 +505,15 @@ fn tb_stage_insert(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestCon
             .runtime_mut(tab)
             .unwrap()
             .pending_sql_rows
-            .push(crate::workspace::PendingSqlRow::Insert(crate::staged_sql::InsertRowRequest {
-                database: "db".into(),
-                schema: "main".into(),
-                table: "orders".into(),
-                values: vec![("name".into(), MutationValue::Text("new".into()))],
-            }));
+            .push(crate::workspace::PendingSqlRow::Insert {
+                request: crate::staged_sql::InsertRowRequest {
+                    database: "db".into(),
+                    schema: "main".into(),
+                    table: "orders".into(),
+                    values: vec![("name".into(), MutationValue::Text("new".into()))],
+                },
+                row: 0,
+            });
     });
 }
 

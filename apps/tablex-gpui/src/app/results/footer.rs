@@ -593,7 +593,7 @@ impl AppRoot {
                 this.page_tab_query(tab_id, true, cx);
             }));
 
-        let summary = fetched_text(self.grid(tab_id).row_count(), pagination.has_next(), last_query_ms);
+        let summary = fetched_text(self.grid(tab_id).loaded_row_count(), pagination.has_next(), last_query_ms);
         let root = cx.entity().downgrade();
         let can_sql_export = self.sql_sort_available(tab_id);
         let refresh_button = DropdownButton::new(("result-refresh", tab_id))

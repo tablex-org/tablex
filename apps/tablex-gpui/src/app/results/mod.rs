@@ -2,6 +2,7 @@ use super::*;
 use crate::pinned_column::PinnedColumn;
 
 pub(super) mod context_menu;
+pub(super) mod apply_in_place;
 pub(super) mod binary_view;
 pub(super) mod chart;
 pub(super) mod column_picker;
@@ -35,6 +36,7 @@ pub(super) mod surface;
 pub(super) mod sql_columns;
 pub(super) mod sql_filter;
 pub(super) mod sql_table;
+pub(super) mod staged_insert;
 
 pub(super) use column_type::grid_column_type_color;
 use detail::DetailUiState;

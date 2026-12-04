@@ -984,6 +984,7 @@ impl AppRoot {
                         if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
                             runtime.pending_edits.clear();
                             runtime.pending_sql_rows.clear();
+                            runtime.sync_staged_gaps();
                             runtime.pending_deleted_rows.clear();
                             runtime.clear_pending_cell_texts();
                             runtime.mongo.mutations.rollback();
@@ -1072,6 +1073,9 @@ impl AppRoot {
         {
             return Err("Selection is outside the current page".into());
         }
+        if self.range_has_staged_row(tab_id, range) {
+            return Err("A new row is edited cell by cell until it is applied".into());
+        }
         if self.workspace.runtime(tab.id).is_some_and(|runtime| {
             (range.start.row..=range.end.row).any(|row| runtime.pending_deleted_rows.contains(&row))
         }) {
@@ -1110,7 +1114,7 @@ impl AppRoot {
                 let payload = self
                     .cell_detail_payload_with_row(tab, &detail, inspected_row.as_deref())
                     .ok_or("Row identity is unavailable")?;
-                if matches!(payload, InlineEditPayload::ReadOnly) {
+                if matches!(payload, InlineEditPayload::ReadOnly | InlineEditPayload::StagedInsert { .. }) {
                     return Err(format!("{} is read-only", detail.column_name));
                 }
                 let mongo_update = if let Some(text) = text {
@@ -1125,7 +1129,7 @@ impl AppRoot {
                         InlineEditPayload::Mongo { .. } => {
                             Some(build_inline_mongo_update(&payload, position.row, text)?)
                         }
-                        InlineEditPayload::ReadOnly => unreachable!(),
+                        InlineEditPayload::ReadOnly | InlineEditPayload::StagedInsert { .. } => unreachable!(),
                     }
                 } else {
                     None
@@ -1222,7 +1226,7 @@ impl AppRoot {
                         return Err("Mongo update was not prepared".into());
                     }
                 }
-                InlineEditPayload::ReadOnly => return Err("Cell is read-only".into()),
+                InlineEditPayload::ReadOnly | InlineEditPayload::StagedInsert { .. } => return Err("Cell is read-only".into()),
             }
         } else {
             self.stage_cell_detail_null(tab_id, detail, payload, cx);
@@ -1290,6 +1294,9 @@ impl AppRoot {
             || range.end.column >= self.display_column_count(tab_id)
         {
             return Err("Selection is outside the current page".into());
+        }
+        if self.range_has_staged_row(tab_id, range) {
+            return Err("A new row is edited cell by cell until it is applied".into());
         }
         if self.workspace.runtime(tab.id).is_some_and(|runtime| {
             (range.start.row..=range.end.row).any(|row| runtime.pending_deleted_rows.contains(&row))
@@ -1421,6 +1428,21 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Cells of a row staged for insert: the insert sends NULL for them.
+        match self.set_staged_selection_null(tab_id) {
+            Ok(true) => {
+                self.refresh_cell_detail(tab_id);
+                self.notify_tab(tab_id, cx);
+                return;
+            }
+            Ok(false) => {}
+            Err(message) => {
+                window.open_alert_dialog(cx, move |dialog, _, _| {
+                    dialog.title(t!("grid.cannot_set_null")).child(message.clone())
+                });
+                return;
+            }
+        }
         match self.prepare_context_edits(tab_id, None) {
             Ok(edits) => {
                 if let Err(message) = self.stage_context_edits(tab_id, edits, None, cx) {
@@ -1793,7 +1815,8 @@ impl AppRoot {
     ) {
         match self.prepare_sql_clone(tab_id, row) {
             Ok(super::mutations::CloneSqlRow::Ready(request)) => {
-                self.stage_sql_insert(request, tab_id, cx)
+                // The copy sits right under the row it was made from.
+                self.stage_sql_insert(request, tab_id, Some(row), cx)
             }
             Ok(super::mutations::CloneSqlRow::NeedsValues { request, missing }) => {
                 self.open_sql_clone_draft_editor(tab_id, request, missing, window, cx);

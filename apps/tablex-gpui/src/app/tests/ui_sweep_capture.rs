@@ -292,8 +292,10 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("grid-copy-menu-default", "result-grid", "populated", |c| sweep_copy_menu(c, &[("down", 7)])),
     ("grid-cell-menu-top", "result-grid", "populated", |c| sweep_cell_menu(c, false)),
     ("grid-cell-menu-bottom", "result-grid", "populated", |c| sweep_cell_menu(c, true)),
-    ("grid-clone-staged", "result-grid", "populated", |c| sweep_clone_row(c, false)),
-    ("grid-clone-blocked-menu", "result-grid", "populated", |c| sweep_clone_row(c, true)),
+    ("grid-clone-staged", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Staged)),
+    ("grid-clone-applied", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Applied)),
+    ("grid-add-row-staged", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Added)),
+    ("grid-clone-blocked-menu", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Blocked)),
     ("grid-copy-menu-mongo", "mongo-grid", "populated", |c| sweep_copy_menu(c, &[])),
     ("data-compare", "connection-tree", "sample", |c| sweep_data_compare(c, true)),
     ("data-compare-options", "connection-tree", "sample", |c| sweep_data_compare(c, false)),
@@ -1371,28 +1373,84 @@ fn sweep_copy_menu(c: &mut SweepCapture, steps: &[(&str, usize)]) -> Result<(), 
     c.shot(&name, c.handle)
 }
 
-/// Clone as New Row on the first row: the staged insert at the end of the grid (`blocked` false), or the cell menu of a driver
-/// that does not say which columns are generated, with the reason under the disabled entry.
-fn sweep_clone_row(c: &mut SweepCapture, blocked: bool) -> Result<(), String> {
+/// What `sweep_clone_row` shows.
+#[derive(Clone, Copy, PartialEq)]
+enum CloneSweep {
+    /// The staged copy under the row it was made from.
+    Staged,
+    /// The same page after Apply: the copy stays where it was, as an ordinary row with the id the server gave it.
+    Applied,
+    /// The empty row the footer's + stages under the current row.
+    Added,
+    /// The cell menu of a driver that does not say which columns are generated, with the reason under the disabled entry.
+    Blocked,
+}
+
+/// Clone as New Row on the third row: the staged insert right under it (`Staged`), the page once Apply has stored it and
+/// read its key back (`Applied`; the fixture has no driver, so the read-back is the cloned row with a new id), the row the
+/// footer's + adds (`Added`), or the cell menu of a driver that does not say which columns are generated (`Blocked`).
+fn sweep_clone_row(c: &mut SweepCapture, mode: CloneSweep) -> Result<(), String> {
     let name = c.name.clone();
     c.settle();
     c.with_app(|this, _, _| {
         let tab_id = this.active_id();
         for column in &mut this.workspace.runtime_mut(tab_id).unwrap().structure_columns {
             column.is_generated = Some(false);
-            column.auto_increment = (!blocked).then_some(column.primary_key);
+            column.auto_increment = (mode != CloneSweep::Blocked).then_some(column.primary_key);
         }
     });
-    if blocked {
+    if mode == CloneSweep::Blocked {
         sweep_right_click_cell(c, &[200.0, 260.0, 330.0, 380.0, 420.0, 470.0])?;
         return c.shot(&name, c.handle);
     }
     c.with_app(|this, window, cx| {
         let tab_id = this.active_id();
-        this.clone_context_sql_row(tab_id, 0, window, cx);
+        if mode == CloneSweep::Added {
+            this.select_grid_cell(tab_id, crate::grid::CellPosition { row: 2, column: 1 });
+            this.stage_empty_sql_insert(tab_id, cx);
+        } else {
+            this.clone_context_sql_row(tab_id, 2, window, cx);
+        }
     });
     c.settle();
+    if mode == CloneSweep::Applied {
+        sweep_finish_apply(c)?;
+        c.settle();
+    }
     c.shot(&name, c.handle)
+}
+
+/// Finishes the staged clone the way Apply does once the driver answered: the key the server gave the row, the row read back.
+fn sweep_finish_apply(c: &mut SweepCapture) -> Result<(), String> {
+    use arrow_array::{ArrayRef, Int64Array, RecordBatch, StringArray};
+    let outcome = c.with_app(|this, _, cx| -> Result<(), String> {
+        let tab_id = this.active_id();
+        let runtime = this.workspace.runtime(tab_id).ok_or("no tab")?;
+        let rows = runtime.pending_sql_rows.clone();
+        let key = runtime.structure_columns.iter().find(|column| column.primary_key).ok_or("the fixture has no key")?.name.clone();
+        let reported = serde_json::json!({ key.clone(): "9001" }).as_object().cloned().ok_or("no key")?;
+        let plan = crate::app::results::apply_in_place::plan_in_place(&runtime.grid, &runtime.structure_columns, &[], &rows, &[reported])
+            .ok_or("the fixture's page cannot be read back")?;
+        // The read-back: the row the clone was made from, with the new key.
+        let crate::grid_source::GridContentSource::Arrow(source) = runtime.grid.source() else {
+            return Err("the fixture's page is not Arrow".into());
+        };
+        let batch = source.batches().first().ok_or("an empty page")?;
+        let origin = runtime.grid.source_row(2);
+        let one = batch.slice(origin, 1);
+        let at = one.schema().index_of(&key).map_err(|error| error.to_string())?;
+        let new_key: ArrayRef = match one.column(at).data_type() {
+            arrow_schema::DataType::Int64 => Arc::new(Int64Array::from(vec![9001])),
+            arrow_schema::DataType::Utf8 => Arc::new(StringArray::from(vec!["9001"])),
+            other => return Err(format!("the key column is {other}")),
+        };
+        let mut columns = one.columns().to_vec();
+        columns[at] = new_key;
+        let fresh = RecordBatch::try_new(one.schema(), columns).map_err(|error| error.to_string())?;
+        this.finish_in_place(tab_id, plan, Some(fresh), Vec::new(), rows, cx);
+        Ok(())
+    });
+    outcome
 }
 
 /// Runs the tasks until `done` holds for the Data Compare tab (its reads and its compare run on worker threads).

@@ -425,20 +425,57 @@ fn inline_sql_edit_rejects_nonnullable_null_and_primary_key_mutations() {
 }
 
 #[test]
+fn reconciling_a_batch_with_a_staged_row_above_a_delete_removes_both() {
+    // The staged row sits above the deleted one: taking it out moves the delete up a row, which must not make the
+    // submitted copy of the delete stop matching.
+    let mut runtime = crate::workspace::TabRuntime::new();
+    let request = crate::staged_sql::InsertRowRequest {
+        database: "db".into(),
+        schema: "main".into(),
+        table: "orders".into(),
+        values: vec![("name".into(), MutationValue::Text("new".into()))],
+    };
+    runtime.stage_insert(request, None);
+    runtime.pending_sql_rows.push(crate::workspace::PendingSqlRow::Delete {
+        row: 3,
+        request: crate::staged_sql::DeleteRowRequest {
+            database: "db".into(),
+            schema: "main".into(),
+            table: "orders".into(),
+            key_column: "id".into(),
+            key_value: MutationValue::Number("4".into()),
+        },
+        key: serde_json::json!({"id": 4}).as_object().cloned().unwrap(),
+    });
+    runtime.pending_deleted_rows.insert(3);
+    let submitted = runtime.pending_sql_rows.clone();
+    super::results::editing::reconcile_submitted_sql_batch(&mut runtime, &[], &submitted);
+    assert!(runtime.pending_sql_rows.is_empty(), "{:?}", runtime.pending_sql_rows);
+    assert!(runtime.pending_deleted_rows.is_empty());
+    assert!(runtime.grid.staged_rows().is_empty());
+}
+
+#[test]
 fn submitted_sql_batch_reconciliation_preserves_later_queue_entries() {
     let mut runtime = crate::workspace::TabRuntime::new();
-    let first = crate::workspace::PendingSqlRow::Insert(crate::staged_sql::InsertRowRequest {
-        database: "db".into(),
-        schema: "main".into(),
-        table: "orders".into(),
-        values: vec![("name".into(), MutationValue::Text("first".into()))],
-    });
-    let later = crate::workspace::PendingSqlRow::Insert(crate::staged_sql::InsertRowRequest {
-        database: "db".into(),
-        schema: "main".into(),
-        table: "orders".into(),
-        values: vec![("name".into(), MutationValue::Text("later".into()))],
-    });
+    let first = crate::workspace::PendingSqlRow::Insert {
+        request: crate::staged_sql::InsertRowRequest {
+            database: "db".into(),
+            schema: "main".into(),
+            table: "orders".into(),
+            values: vec![("name".into(), MutationValue::Text("first".into()))],
+        },
+        row: 0,
+    };
+    let later = crate::workspace::PendingSqlRow::Insert {
+        request: crate::staged_sql::InsertRowRequest {
+            database: "db".into(),
+            schema: "main".into(),
+            table: "orders".into(),
+            values: vec![("name".into(), MutationValue::Text("later".into()))],
+        },
+        row: 0,
+    };
     runtime.pending_sql_rows.push(first.clone());
     runtime.pending_sql_rows.push(later.clone());
     super::results::editing::reconcile_submitted_sql_batch(&mut runtime, &[], &[first]);

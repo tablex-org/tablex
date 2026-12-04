@@ -1026,7 +1026,7 @@ fn sorted_sql_insert_and_delete_stage_original_record_without_writing(cx: &mut T
         ));
         let delete = this.prepare_sql_delete(this.active_id(), 0).unwrap();
         assert_eq!(delete.request.key_value, MutationValue::Number(source_id));
-        this.stage_sql_insert(insert, tab_id, cx);
+        this.stage_sql_insert(insert, tab_id, None, cx);
         this.stage_sql_delete(delete, 0, tab_id, cx);
         assert_eq!(context_runtime(this).pending_sql_rows.len(), 2);
         assert!(context_runtime(this).pending_deleted_rows.contains(&0));
@@ -1111,7 +1111,7 @@ fn sample_fixture_clone_is_an_editable_pending_insert_not_a_database_write(
         this.clone_context_sql_row(this.active_id(), 0, window, cx);
         let staged = &context_runtime(this).pending_sql_rows;
         assert_eq!(staged.len(), 1);
-        let crate::workspace::PendingSqlRow::Insert(request) = &staged[0] else {
+        let crate::workspace::PendingSqlRow::Insert { request, .. } = &staged[0] else {
             panic!("clone stages insert")
         };
         assert!(!request.values.iter().any(|(name, _)| name == "id"));

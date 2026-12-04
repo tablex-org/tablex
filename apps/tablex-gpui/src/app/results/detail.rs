@@ -1366,7 +1366,7 @@ impl AppRoot {
                     Err(error) => Err(error.to_string()),
                 }
             }
-            InlineEditPayload::ReadOnly => Err("Value is invalid for this column.".to_string()),
+            InlineEditPayload::ReadOnly | InlineEditPayload::StagedInsert { .. } => Err("Value is invalid for this column.".to_string()),
         };
         match outcome {
             Ok(()) => {
@@ -1556,7 +1556,7 @@ impl AppRoot {
                     cx,
                 );
             }
-            InlineEditPayload::ReadOnly => {}
+            InlineEditPayload::ReadOnly | InlineEditPayload::StagedInsert { .. } => {}
         }
         self.refresh_cell_detail(tab_id);
         self.view_mut(tab_id).detail_ui.error = None;

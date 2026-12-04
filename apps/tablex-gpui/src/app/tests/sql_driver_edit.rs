@@ -166,7 +166,7 @@ impl SqlRig<'_> {
                 table: target.collection.clone(),
                 values: insert_values_from_json(json, &columns).expect("valid insert values"),
             };
-            this.stage_sql_insert(request, tab, cx);
+            this.stage_sql_insert(request, tab, None, cx);
         });
     }
 

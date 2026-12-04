@@ -415,10 +415,23 @@ impl AppRoot {
         })
     }
 
+    /// The row of the grid a new row is staged under: the selection's last row (`None`: nothing is selected).
+    pub(in crate::app) fn current_grid_row(&self, tab_id: u64) -> Option<usize> {
+        self.view(tab_id)
+            .grid_ui
+            .selection
+            .borrow()
+            .range
+            .map(|range| range.normalized().end.row)
+    }
+
+    /// Stages `request` as a new row shown right under display row `after` (at the end of the grid when `None`),
+    /// selected and scrolled into view.
     pub(in crate::app) fn stage_sql_insert(
         &mut self,
         request: InsertRowRequest,
         tab_id: u64,
+        after: Option<usize>,
         cx: &mut Context<Self>,
     ) {
         if self.refuse_read_only_edit(tab_id, cx) {
@@ -431,15 +444,51 @@ impl AppRoot {
         else {
             return;
         };
-        runtime
-            .pending_sql_rows
-            .push(crate::workspace::PendingSqlRow::Insert(request));
-        // The staged inserts end the grid: bring the new one into view.
-        let last = runtime.grid.row_count() + runtime.staged_inserts().count() - 1;
+        let at = runtime.stage_insert(request, after);
+        self.select_grid_cell(tab_id, CellPosition { row: at, column: 0 });
         self.view(tab_id)
             .grid_scroll
-            .scroll_to_item(last, gpui::ScrollStrategy::Nearest);
+            .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
         self.notify_tab(tab_id, cx);
+    }
+
+    /// Stages a row with no values under the current row, for the user to fill in cell by cell: what the server
+    /// fills in (an id, a default) is left to it.
+    pub(in crate::app) fn stage_empty_sql_insert(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.workspace.tab(tab_id) else {
+            return;
+        };
+        let request = InsertRowRequest {
+            database: tab.database.clone(),
+            schema: self.sql_row_schema(tab),
+            table: tab.collection.clone(),
+            values: Vec::new(),
+        };
+        let after = self.current_grid_row(tab_id);
+        self.stage_sql_insert(request, tab_id, after, cx);
+    }
+
+    /// Takes the staged row shown at display row `row` back (it was never sent); `true` when there was one. The
+    /// selection moves to the row that takes its place.
+    pub(in crate::app) fn unstage_sql_insert(&mut self, tab_id: u64, row: usize, cx: &mut Context<Self>) -> bool {
+        let Some(runtime) = self.workspace.runtime_mut(tab_id).filter(|runtime| !runtime.sql_apply_running) else {
+            return false;
+        };
+        let Some(index) = runtime.pending_sql_rows.iter().position(|pending| {
+            matches!(pending, crate::workspace::PendingSqlRow::Insert { row: at, .. } if *at == row)
+        }) else {
+            return false;
+        };
+        runtime.remove_staged_insert(index);
+        let last = runtime.grid.row_count().checked_sub(1);
+        if let Some(last) = last {
+            self.select_grid_cell(tab_id, CellPosition { row: row.min(last), column: 0 });
+        } else {
+            self.view(tab_id).grid_ui.selection.borrow_mut().clear();
+        }
+        self.refresh_cell_detail(tab_id);
+        self.notify_tab(tab_id, cx);
+        true
     }
 
     pub(in crate::app) fn stage_sql_delete(
@@ -507,6 +556,10 @@ impl AppRoot {
         };
         if tab.query_mode.is_mongo_find() {
             self.confirm_delete_mongo_row(tab, row, window, cx);
+            return;
+        }
+        // A row staged for insert was never stored: taking it back needs no confirmation.
+        if self.unstage_sql_insert(tab_id, row, cx) {
             return;
         }
         let request = match self.prepare_sql_delete(tab_id, row) {
@@ -646,17 +699,15 @@ impl AppRoot {
             });
             return;
         }
-        let Some(columns) = self
+        if self
             .workspace
             .runtime(tab.id)
-            .map(|runtime| runtime.structure_columns.clone())
-        else {
-            return;
-        };
-        if columns.is_empty() {
+            .is_none_or(|runtime| runtime.structure_columns.is_empty())
+        {
             return;
         }
-        self.open_sql_insert_row_editor_with_default(tab, columns, "{}".into(), None, None, window, cx);
+        // The new row appears in the grid, under the current row, for the user to fill in.
+        self.stage_empty_sql_insert(tab_id, cx);
     }
 
     pub(in crate::app) fn open_sql_clone_draft_editor(
@@ -721,7 +772,7 @@ impl AppRoot {
             .pending_sql_rows
             .iter_mut()
             .filter_map(|row| match row {
-                crate::workspace::PendingSqlRow::Insert(request) => Some(request),
+                crate::workspace::PendingSqlRow::Insert { request, .. } => Some(request),
                 _ => None,
             })
             .nth(index)
@@ -813,7 +864,10 @@ impl AppRoot {
                     };
                     let _ = root.update(cx, |this, cx| match replace {
                         Some(index) => this.replace_staged_sql_insert(tab_id, index, request, cx),
-                        None => this.stage_sql_insert(request, tab_id, cx),
+                        None => {
+                            let after = this.current_grid_row(tab_id);
+                            this.stage_sql_insert(request, tab_id, after, cx)
+                        }
                     });
                     true
                 })

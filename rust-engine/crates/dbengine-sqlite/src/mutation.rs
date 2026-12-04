@@ -25,6 +25,8 @@
 //!   take `0x` + hex digits (either case; `0x` is the empty blob) and bind the
 //!   real bytes; any other text is refused with `mutation.invalid_value`. A TEXT
 //!   cell of a BLOB column stays text: `0x41` is just text there.
+//! * The result's `inserted_keys` hold, per insert in order, the rowid an insert gave a table whose key is a
+//!   single `INTEGER PRIMARY KEY` (the rowid's alias) when the insert left it out or gave NULL.
 //! * `NaN` cannot be stored (SQLite turns it into NULL): refused.
 //! * A key given as a string matches the cell in whichever class the text can be
 //!   read as (text, `0x` hex as a blob, a canonical integer, a canonical real),

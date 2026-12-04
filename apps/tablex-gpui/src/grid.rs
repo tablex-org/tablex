@@ -655,6 +655,10 @@ pub struct GridState<S> {
     page_order: Option<Arc<Vec<usize>>>,
     /// Source column and direction `page_order` sorts by.
     page_sort: Option<(usize, bool)>,
+    /// Display rows, ascending, that belong to no loaded row: the rows staged for insert, shown among the loaded
+    /// ones. Every other display row `d` is loaded row `d - (staged rows before d)`. One sorted `Vec`, so a
+    /// display row maps with a binary search and no per-row state.
+    staged_rows: Option<Arc<Vec<usize>>>,
 }
 
 /// Which page a cache was made for, without holding it: the buffers of a page replaced by a new result are freed
@@ -689,6 +693,7 @@ impl<S> Clone for GridState<S> {
             source: Arc::clone(&self.source),
             page_order: self.page_order.clone(),
             page_sort: self.page_sort,
+            staged_rows: self.staged_rows.clone(),
         }
     }
 }
@@ -699,7 +704,42 @@ impl<S: GridSource> GridState<S> {
             source: Arc::new(source),
             page_order: None,
             page_sort: None,
+            staged_rows: None,
         }
+    }
+
+    /// This page with the rows staged for insert at display `rows` (ascending); none: no gaps.
+    #[must_use]
+    pub fn with_staged_rows(&self, rows: Vec<usize>) -> Self {
+        debug_assert!(rows.windows(2).all(|pair| pair[0] < pair[1]));
+        let mut grid = self.clone();
+        grid.staged_rows = (!rows.is_empty()).then(|| Arc::new(rows));
+        grid
+    }
+
+    /// Display rows of the rows staged for insert, ascending.
+    pub fn staged_rows(&self) -> &[usize] {
+        self.staged_rows.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether display row `row` is a row staged for insert (it has no loaded row behind it).
+    pub fn is_staged_row(&self, row: usize) -> bool {
+        self.staged_rows().binary_search(&row).is_ok()
+    }
+
+    /// How many staged rows sit before display row `row`.
+    pub fn staged_before(&self, row: usize) -> usize {
+        self.staged_rows().partition_point(|staged| *staged < row)
+    }
+
+    /// The display row of loaded row `loaded` (a row of the page in its display order, staged rows not counted).
+    pub fn display_row_of_loaded(&self, loaded: usize) -> usize {
+        self.staged_rows().iter().fold(loaded, |row, staged| if *staged <= row { row + 1 } else { row })
+    }
+
+    /// The rows the page was loaded with (not the staged rows among them).
+    pub fn loaded_row_count(&self) -> usize {
+        self.source.row_count()
     }
 
     pub fn source(&self) -> &S {
@@ -718,19 +758,34 @@ impl<S: GridSource> GridState<S> {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 _ => false,
             }
+            && match (&self.staged_rows, &other.staged_rows) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
     }
 
+    /// The row of the backing source that display row `row` shows; `usize::MAX` (no row of any source) for a
+    /// staged row.
     pub fn source_row(&self, row: usize) -> usize {
-        self.page_order
-            .as_ref()
-            .and_then(|order| order.get(row))
-            .copied()
-            .unwrap_or(row)
+        if self.staged_rows.is_none() {
+            return self.page_order.as_ref().and_then(|order| order.get(row)).copied().unwrap_or(row);
+        }
+        if self.is_staged_row(row) {
+            return usize::MAX;
+        }
+        let loaded = row - self.staged_before(row);
+        self.page_order.as_ref().and_then(|order| order.get(loaded)).copied().unwrap_or(loaded)
     }
 
     pub fn clear_page_sort(&mut self) {
         self.page_order = None;
         self.page_sort = None;
+    }
+
+    /// The loaded rows' order (what a local sort changed); staged rows are not in it.
+    pub fn is_page_sorted(&self) -> bool {
+        self.page_order.is_some()
     }
 
     /// The source column and direction (`true` = descending) of the active
@@ -752,7 +807,7 @@ impl<S: GridSource> GridState<S> {
         if column >= self.column_count() {
             return Err("Sort column is not in this page".into());
         }
-        let texts: Vec<Option<String>> = (0..self.row_count())
+        let texts: Vec<Option<String>> = (0..self.loaded_row_count())
             .map(|row| {
                 let position = CellPosition { row, column };
                 if self.source.cell_is_null(position) {
@@ -782,8 +837,9 @@ impl<S: GridSource> GridState<S> {
         Ok(())
     }
 
+    /// The rows shown: the loaded rows and the staged ones among them.
     pub fn row_count(&self) -> usize {
-        self.source.row_count()
+        self.source.row_count() + self.staged_rows().len()
     }
 
     pub fn column_count(&self) -> usize {
@@ -885,6 +941,12 @@ impl<S: GridSource> GridState<S> {
             cancel,
         };
         let status = self.source.search_cells(&scan, &mut out);
+        // The scan numbers the loaded rows; the staged rows between them shift the others down.
+        if !self.staged_rows().is_empty() {
+            for position in &mut out {
+                position.row = self.display_row_of_loaded(position.row);
+            }
+        }
         (out, status)
     }
 }
@@ -1523,6 +1585,37 @@ mod tests {
             0,
             "cloning must not mutate the source page"
         );
+    }
+
+    #[test]
+    fn staged_rows_sit_among_the_loaded_rows_and_every_accessor_follows_them() {
+        let page = GridState::new(MockSource::new(
+            vec!["v"],
+            ["a", "b", "c", "d"].iter().map(|text| vec![Some((*text).to_string())]).collect(),
+        ));
+        // Two staged rows: one under `b` (display row 2) and one at the end (display row 5).
+        let grid = page.with_staged_rows(vec![2, 5]);
+        assert_eq!((grid.row_count(), grid.loaded_row_count()), (6, 4));
+        let shown: Vec<Option<String>> =
+            (0..6).map(|row| grid.full_cell_text(CellPosition { row, column: 0 })).collect();
+        assert_eq!(
+            shown,
+            [Some("a".into()), Some("b".into()), None, Some("c".into()), Some("d".into()), None]
+        );
+        assert_eq!(
+            (0..6).map(|row| grid.source_row(row)).collect::<Vec<_>>(),
+            [0, 1, usize::MAX, 2, 3, usize::MAX]
+        );
+        assert!(grid.is_staged_row(2) && grid.is_staged_row(5) && !grid.is_staged_row(3));
+        assert_eq!((grid.staged_before(2), grid.staged_before(3), grid.staged_before(5), grid.staged_before(6)), (0, 1, 1, 2));
+        assert_eq!((0..4).map(|loaded| grid.display_row_of_loaded(loaded)).collect::<Vec<_>>(), [0, 1, 3, 4]);
+        // A staged row is no value, and no NULL either.
+        assert!(!grid.cell_is_null(CellPosition { row: 2, column: 0 }));
+        // The page itself is not changed, and a page with other gaps is another page.
+        assert_eq!(page.row_count(), 4);
+        assert!(!grid.same_page(&page));
+        assert!(grid.same_page(&grid.clone()));
+        assert!(page.with_staged_rows(Vec::new()).same_page(&page));
     }
 
     #[test]

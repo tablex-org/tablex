@@ -530,7 +530,7 @@ impl AppRoot {
         let (mut inserts, mut deletes) = (0, 0);
         for row in &runtime.pending_sql_rows {
             match row {
-                crate::workspace::PendingSqlRow::Insert(_) => inserts += 1,
+                crate::workspace::PendingSqlRow::Insert { .. } => inserts += 1,
                 crate::workspace::PendingSqlRow::Delete { .. } => deletes += 1,
             }
         }

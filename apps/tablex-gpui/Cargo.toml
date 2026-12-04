@@ -30,6 +30,8 @@ arrow-array = "60"
 # through engine-driver-kit: no new code in the binary).
 arrow-cast = "60"
 arrow-schema = "60"
+# Splices the rows an Apply read back into the page on screen (already linked through arrow-cast).
+arrow-select = "60"
 bson = "2.13"
 chrono = "0.4"
 # Time zones for display (IANA names, daylight saving); default features: the zone database is bundled on Windows.

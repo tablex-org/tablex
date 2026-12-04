@@ -74,7 +74,7 @@ impl SqlRig<'_> {
                 .pending_sql_rows
                 .iter()
                 .map(|row| match row {
-                    crate::workspace::PendingSqlRow::Insert(request) => Some(request.values.clone()),
+                    crate::workspace::PendingSqlRow::Insert { request, .. } => Some(request.values.clone()),
                     _ => None,
                 })
                 .collect()
@@ -105,17 +105,22 @@ fn clone_a_single_auto_increment_key_row(rig: &mut SqlRig<'_>, (database, schema
     let name = values.iter().find(|(name, _)| name == "name").expect("the name is copied");
     assert_eq!(name.1, crate::staged_sql::MutationValue::Text("alpha".into()));
     assert!(values.iter().any(|(name, _)| name == "created_ms"), "{values:?}");
+    assert_eq!(rig.staged_rows(), [1], "right under the row it was made from");
 
+    let marks = rig.run_marks();
     rig.apply();
     rig.wait_apply_finished();
     assert_eq!(rig.detail_error(), None);
     assert!(rig.log().is_empty(), "{:?}", rig.log());
-    rig.wait_not_running("the reload after Apply");
+    // The id was read back by its key: the page was not run again.
+    assert_eq!(rig.run_marks(), marks, "no re-query");
     let rows = rig.grid_rows();
     assert_eq!(rows.len(), 4, "{rows:?}");
-    assert_eq!(rows[3][0], "4", "the server numbered the new row: {rows:?}");
-    assert_eq!(rows[3][1], "alpha");
-    assert_eq!(rows[3][rows[3].len() - 1], rows[0][rows[0].len() - 1], "the last column is copied: {rows:?}");
+    // The copy sits under the row it was made from, with the id the server gave it.
+    assert_eq!(rows[1][0], "4", "the server numbered the new row: {rows:?}");
+    assert_eq!(rows[1][1], "alpha");
+    assert_eq!(rows[1][rows[1].len() - 1], rows[0][rows[0].len() - 1], "the last column is copied: {rows:?}");
+    assert_eq!(rows[2][1], "b", "{rows:?}");
 }
 
 #[gpui::test]
@@ -186,6 +191,80 @@ fn live_postgresql_clones_a_row_of_a_serial_key_table(cx: &mut TestAppContext) {
         ),
     );
     clone_a_single_auto_increment_key_row(&mut rig, ("tablex", "public"), TABLE);
+}
+
+/// A row added with "+" on MySQL: the auto-increment id and a default are read back into the row where it was added.
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MYSQL_URI (container tablex-live-b-mysql)"]
+fn live_mysql_reads_back_the_id_and_a_default_of_an_added_row(cx: &mut TestAppContext) {
+    const TABLE: &str = "tablex_apply_added";
+    let Ok(uri) = std::env::var("TABLEX_TEST_MYSQL_URI") else {
+        eprintln!("skipped: set TABLEX_TEST_MYSQL_URI to a dedicated tablex-live-* container URI");
+        return;
+    };
+    let mut rig = SqlRig::new(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), &uri);
+    let _drop = DropScratchTable(rig.session.clone(), TABLE);
+    exec_confirmed(&rig.session, &format!("DROP TABLE IF EXISTS {TABLE}"));
+    exec_confirmed(
+        &rig.session,
+        &format!("CREATE TABLE `{TABLE}` (`id` int NOT NULL AUTO_INCREMENT, `name` varchar(20) DEFAULT NULL, `note` varchar(20) DEFAULT 'filled in', PRIMARY KEY (`id`))"),
+    );
+    exec_confirmed(&rig.session, &format!("INSERT INTO {TABLE} (name) VALUES ('a'), ('b'), ('c')"));
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    rig.open_restored_table(("tablex", ""), TABLE, "", "");
+    rig.wait_structure();
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    rig.select(1, 1);
+    app.update(rig.visual, |this, cx| this.stage_empty_sql_insert(tab, cx));
+    assert_eq!(rig.staged_rows(), [2]);
+    rig.edit_cell(2, 1, "typed");
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None);
+    assert!(rig.log().is_empty(), "{:?}", rig.log_text());
+    assert_eq!(rig.run_marks(), marks, "no re-query");
+    let rows = rig.grid_rows();
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows[2], ["4", "typed", "filled in"].map(String::from), "{rows:?}");
+    assert_eq!(rows[3][1], "c");
+}
+
+/// A key the server makes that is not a number: a row added with "+" is read back by its uuid.
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_PG_URI (container tablex-live-b-pg)"]
+fn live_postgresql_reads_back_a_uuid_key_the_server_made(cx: &mut TestAppContext) {
+    const TABLE: &str = "tablex_apply_uuid";
+    let Ok(uri) = std::env::var("TABLEX_TEST_PG_URI") else {
+        eprintln!("skipped: set TABLEX_TEST_PG_URI to a dedicated tablex-live-* container URI");
+        return;
+    };
+    let mut rig = SqlRig::new(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), &uri);
+    let _drop = DropScratchTable(rig.session.clone(), TABLE);
+    exec_confirmed(&rig.session, &format!("DROP TABLE IF EXISTS {TABLE}"));
+    exec_confirmed(&rig.session, &format!("CREATE TABLE {TABLE} (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, note text DEFAULT 'filled in')"));
+    exec_confirmed(&rig.session, &format!("INSERT INTO {TABLE} (name) VALUES ('a'), ('b'), ('c')"));
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    rig.open_restored_table(("tablex", "public"), TABLE, "", "");
+    rig.wait_structure();
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    rig.select(0, 1);
+    app.update(rig.visual, |this, cx| this.stage_empty_sql_insert(tab, cx));
+    assert_eq!(rig.staged_rows(), [1]);
+    rig.edit_cell(1, 1, "typed");
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None);
+    assert!(rig.log().is_empty(), "{:?}", rig.log_text());
+    assert_eq!(rig.run_marks(), marks, "no re-query");
+    let rows = rig.grid_rows();
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows[1][1], "typed");
+    assert_eq!(rows[1][0].len(), 36, "the uuid the server made was read back: {rows:?}");
+    assert_ne!(rows[1][0], rows[0][0]);
+    assert_eq!(rows[1][2], "filled in", "a default the insert left to the server is read back too: {rows:?}");
+    assert_eq!(rows[2][1], "b");
 }
 
 /// A table with a composite key or none clones too: the key columns the server does not fill are asked
@@ -291,70 +370,359 @@ fn a_disabled_clone_says_exactly_why_in_one_line(cx: &mut TestAppContext) {
     }
 }
 
-/// The staged insert is a row of the grid: it follows the loaded rows, scrolled into view, with the
-/// server-filled column empty; Discard removes it; Apply inserts it and the reload shows it.
+/// A table of 90 rows, ids 1..=90, `name` = `row <id>`.
+const NINETY_ROWS: &str = "CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT, created_ms INTEGER); \
+     WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 90) \
+     INSERT INTO events(name, created_ms) SELECT 'row ' || x, x FROM n;";
+
+/// What Apply must leave alone: the number of runs the tab began, its last statement, the page it is on.
+#[derive(Debug, PartialEq)]
+struct RunMarks {
+    runs: u64,
+    last_sql: Option<String>,
+    paging: (u64, bool),
+}
+
+impl SqlRig<'_> {
+    fn run_marks(&self) -> RunMarks {
+        let (tab, paging) = (self.tab, self.paging());
+        self.app.read_with(self.visual, |this, _| {
+            let runtime = this.workspace.runtime(tab).unwrap();
+            RunMarks { runs: runtime.query.generation(), last_sql: runtime.last_executed_query.clone(), paging }
+        })
+    }
+
+    /// The display rows of the staged inserts.
+    fn staged_rows(&self) -> Vec<usize> {
+        let tab = self.tab;
+        self.app.read_with(self.visual, |this, _| this.workspace.runtime(tab).unwrap().grid.staged_rows().to_vec())
+    }
+
+    /// The first row of the selection.
+    fn selected_row(&self) -> Option<usize> {
+        let tab = self.tab;
+        self.app.read_with(self.visual, |this, _| {
+            this.view(tab).grid_ui.selection.borrow().range.map(|range| range.normalized().start.row)
+        })
+    }
+
+    fn scroll_offset(&self) -> gpui::Point<gpui::Pixels> {
+        let tab = self.tab;
+        self.app.read_with(self.visual, |this, _| this.view(tab).grid_scroll.0.borrow().base_handle.offset())
+    }
+
+    /// Selects the cell the way a click does.
+    fn select(&mut self, row: usize, column: usize) {
+        let (app, tab) = (self.app.clone(), self.tab);
+        app.update(self.visual, |this, _| this.select_grid_cell(tab, CellPosition { row, column }));
+        settle(self.visual);
+    }
+
+    /// `(id, name)` of every row of the grid.
+    fn id_names(&self) -> Vec<(String, String)> {
+        self.grid_rows().into_iter().map(|row| (row[0].clone(), row[1].clone())).collect()
+    }
+}
+
+fn ninety_rig<'a>(cx: &'a mut TestAppContext, db: &SqliteDb) -> SqlRig<'a> {
+    let mut rig = SqlRig::sqlite(cx, db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    // A page smaller than the table: the new row (id 91) is outside it, so a reload could not show it.
+    rig.set_page_size(50);
+    rig.open_restored_table(("main", "main"), "events", "", "");
+    rig.wait_structure();
+    assert_eq!(rig.rows(), 50);
+    rig
+}
+
+fn assert_gutter_marks(rig: &mut SqlRig<'_>, row: usize) {
+    let mark: &'static str = Box::leak(format!("pending-delete-row-{row}").into_boxed_str());
+    rig.wait_rendered(mark);
+    let mark = rig.visual.debug_bounds(mark).expect("the gutter");
+    assert!(mark.size.width > gpui::px(0.0), "the gutter marks the new row {row}");
+}
+
+/// Clone as New Row puts the copy right under the row it was made from, selected. Apply keeps it there: the page is
+/// not read again (the run count, the statement and the page stay), the new row's id is read back by its key, and
+/// the rows around it, the scroll and the selection do not move.
 #[gpui::test]
-fn a_cloned_row_is_shown_at_the_end_of_the_grid_until_discard_or_apply(cx: &mut TestAppContext) {
+fn a_cloned_row_sits_under_its_source_row_and_apply_keeps_it_there(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    let before = rig.id_names();
+    assert_eq!(rig.paging(), (0, true));
+
+    rig.clone_row_from_menu(10, 1);
+    assert_eq!(rig.staged_inserts().len(), 1);
+    // Right under row 10 (display row 11), selected, and the loaded page is untouched.
+    assert_eq!(rig.staged_rows(), [11]);
+    assert_eq!(rig.selected_row(), Some(11));
+    assert_eq!(rig.rows(), 51);
+    assert_gutter_marks(&mut rig, 11);
+    let staged = rig.id_names();
+    assert_eq!(&staged[..11], &before[..11]);
+    assert_eq!(staged[11], (String::new(), String::new()), "a staged row has no stored cells");
+    assert_eq!(&staged[12..], &before[11..], "the rows below move down one");
+    // Copy reads what the staged row sends, not the row behind it.
+    rig.select(11, 1);
+    let tsv = rig.app.read_with(rig.visual, |this, _| {
+        let selection = this.view(rig.tab).grid_ui.selection.borrow().clone();
+        this.selection_as_tsv(rig.tab, &selection)
+    });
+    assert_eq!(tsv, "row 11");
+    let marks = rig.run_marks();
+    let scroll = rig.scroll_offset();
+
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None);
+    assert!(rig.log().is_empty(), "{:?}", rig.log());
+    // The page was not read again, nothing moved.
+    assert_eq!(rig.run_marks(), marks, "no re-query");
+    assert_eq!(rig.scroll_offset(), scroll);
+    assert!(rig.staged_rows().is_empty());
+    assert_eq!(rig.selected_row(), Some(11));
+    assert_eq!(rig.rows(), 51);
+    let after = rig.id_names();
+    assert_eq!(&after[..11], &before[..11]);
+    assert_eq!(after[11], ("91".to_owned(), "row 11".to_owned()), "the server's id is read back into the row where it was");
+    assert_eq!(&after[12..], &before[11..], "the others did not move");
+    assert_eq!(db.sql("SELECT count(*) FROM events"), "91");
+}
+
+/// An edited cell keeps its new value and the row its place; a deleted row leaves the grid and the others stay; both
+/// without reading the page again.
+#[gpui::test]
+fn apply_changes_edited_and_deleted_rows_in_place(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    let before = rig.id_names();
+    rig.edit_cell(3, 1, "edited");
+    assert_eq!(rig.staged(), (1, 0));
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.run_marks(), marks, "no re-query");
+    let after = rig.id_names();
+    assert_eq!(after.len(), 50);
+    assert_eq!(after[3], ("4".to_owned(), "edited".to_owned()));
+    assert_eq!((&after[..3], &after[4..]), (&before[..3], &before[4..]));
+    assert_eq!(db.sql("SELECT name FROM events WHERE id = 4"), "edited");
+
+    // A deletion: the row is gone from the page, the others are where they were.
+    let before = rig.id_names();
+    rig.delete_row(5);
+    rig.select(20, 1);
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.run_marks(), marks, "no re-query");
+    let after = rig.id_names();
+    assert_eq!(after.len(), 49);
+    assert_eq!(&after[..5], &before[..5]);
+    assert_eq!(&after[5..], &before[6..], "the rows below moved up one");
+    assert_eq!(rig.selected_row(), Some(19), "the selection stays on the row it was on");
+    assert_eq!(db.sql("SELECT count(*) FROM events WHERE id = 6"), "0");
+}
+
+/// A clone, an edit and a deletion applied together: each lands in place.
+#[gpui::test]
+fn a_mixed_apply_lands_each_change_in_place(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    let before = rig.id_names();
+    rig.clone_row_from_menu(2, 1);
+    assert_eq!(rig.staged_rows(), [3]);
+    // An edit and a delete below the staged row: their rows moved down with it.
+    rig.edit_cell(5, 1, "five");
+    rig.delete_row(7);
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.run_marks(), marks, "no re-query");
+    let after = rig.id_names();
+    // Display rows before: 0..=2 as loaded, 3 = the clone, 4.. = loaded rows 3..; row 5 = id 5, row 7 = id 7.
+    let mut expected = before.clone();
+    expected.insert(3, ("91".to_owned(), "row 3".to_owned()));
+    expected[5] = ("5".to_owned(), "five".to_owned());
+    expected.remove(7);
+    assert_eq!(after, expected);
+}
+
+/// A table without a key cannot tell its rows apart afterwards: Apply falls back to reading the page again, where
+/// it was (the scroll and the selection stay).
+#[gpui::test]
+fn a_table_without_a_key_reloads_the_page_after_apply(cx: &mut TestAppContext) {
     let db = SqliteDb::new(
-        "CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT, created_ms INTEGER); \
-         WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 90) \
-         INSERT INTO events(name, created_ms) SELECT 'row ' || x, x FROM n;",
+        "CREATE TABLE plain(name TEXT, n INTEGER); \
+         INSERT INTO plain VALUES ('a', 1), ('b', 2), ('c', 3);",
     );
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    rig.open_restored_table(("main", "main"), "plain", "", "");
+    rig.wait_structure();
+    rig.clone_row_from_menu(0, 0);
+    assert_eq!(rig.staged_rows(), [1]);
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    rig.wait_not_running("the reload after Apply");
+    assert_eq!(rig.run_marks().runs, marks.runs + 1, "the page was read again");
+    assert_eq!(rig.rows(), 4);
+    assert_eq!(db.sql("SELECT count(*) FROM plain"), "4");
+}
+
+/// A driver that does not say which id it gave (one that predates the report) cannot be read back by key: Apply reloads
+/// the page and keeps the view. Simulated by a table whose generated key the driver does not report.
+#[gpui::test]
+fn an_id_the_driver_does_not_report_reloads_the_page(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(
+        "CREATE TABLE tagged(tag TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)))), n INTEGER); \
+         INSERT INTO tagged(tag, n) VALUES ('a', 1), ('b', 2);",
+    );
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    rig.open_restored_table(("main", "main"), "tagged", "", "");
+    rig.wait_structure();
+    // The insert leaves the key to a default expression the driver cannot name: an empty row.
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, cx| {
+        this.select_grid_cell(tab, CellPosition { row: 0, column: 1 });
+        this.stage_empty_sql_insert(tab, cx);
+    });
+    assert_eq!(rig.staged_rows(), [1]);
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    rig.wait_not_running("the reload after Apply");
+    assert_eq!(rig.run_marks().runs, marks.runs + 1, "the page was read again");
+    assert_eq!(rig.rows(), 3);
+    assert_eq!(db.sql("SELECT count(*) FROM tagged"), "3");
+}
+
+/// The toolbar's "+" stages an empty row under the current row, selected; its cells are filled in with the inline
+/// editor, cell by cell (a cell left empty is left to the server); Apply stores it where it is and reads the id back.
+#[gpui::test]
+fn the_add_row_button_stages_an_empty_row_under_the_current_row(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    let before = rig.id_names();
+    rig.select(10, 1);
+    click_debug_button(rig.visual, "sql-add-row");
+    settle(rig.visual);
+    // No dialog: the row is in the grid, under row 10, selected, and sends nothing yet.
+    assert!(rig.visual.debug_bounds("document-editor").is_none());
+    assert_eq!(rig.staged_rows(), [11]);
+    assert_eq!(rig.selected_row(), Some(11));
+    assert_eq!(rig.staged_inserts(), [Some(Vec::new())]);
+    assert_gutter_marks(&mut rig, 11);
+    // Type a value into the name cell, like into any other cell.
+    rig.double_click_cell(11, 1);
+    assert_eq!(rig.editing(), Some(CellPosition { row: 11, column: 1 }), "the inline editor opens on the new row's cell");
+    let editor = rig.app.read_with(rig.visual, |this, _| this.av().grid_ui.inline_edit.as_ref().unwrap().editor.clone());
+    editor.as_input().expect("a short value").update_in(rig.visual, |state, window, cx| state.set_value("typed", window, cx));
+    rig.app.update_in(rig.visual, |this, window, cx| {
+        this.commit_inline_edit(this.active_id(), InlineEditExit::Submit, Some(window), cx);
+    });
+    settle(rig.visual);
+    assert_eq!(
+        rig.staged_inserts(),
+        [Some(vec![("name".to_owned(), crate::staged_sql::MutationValue::Text("typed".into()))])],
+        "only what was typed is sent: the id and the other column are left to the server"
+    );
+    // Emptying the cell takes the value back out.
+    rig.edit_cell(11, 1, "");
+    assert_eq!(rig.staged_inserts(), [Some(Vec::new())]);
+    rig.edit_cell(11, 1, "typed");
+
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None);
+    assert_eq!(rig.run_marks(), marks, "no re-query");
+    let after = rig.id_names();
+    assert_eq!(&after[..11], &before[..11]);
+    assert_eq!(after[11], ("91".to_owned(), "typed".to_owned()));
+    assert_eq!(&after[12..], &before[11..]);
+    assert_eq!(db.sql("SELECT name FROM events WHERE id = 91"), "typed");
+}
+
+/// "+" with nothing selected adds the row at the end of the loaded rows.
+#[gpui::test]
+fn the_add_row_button_without_a_selection_adds_at_the_end(cx: &mut TestAppContext) {
+    let db = SqliteDb::new("CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO events(name) VALUES ('a'), ('b'), ('c');");
     let mut rig = SqlRig::sqlite(cx, &db);
     rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
     rig.open_restored_table(("main", "main"), "events", "", "");
     rig.wait_structure();
-    let loaded = rig.rows();
-    assert_eq!(loaded, 90);
-    let selector: &'static str = Box::leak(format!("grid-body-cell-{loaded}-1").into_boxed_str());
-    assert!(rig.visual.debug_bounds(selector).is_none(), "nothing is staged yet");
-
-    rig.clone_row_from_menu(0, 1);
-    assert_eq!(rig.staged_inserts().len(), 1);
-    // The grid only paints the rows in view: the staged row is painted, so it was scrolled to.
-    rig.wait_rendered(selector);
-    let cell = rig.visual.debug_bounds(selector).expect("the staged row is painted");
-    let header = rig.visual.debug_bounds("grid-header-gutter").expect("the grid is painted");
-    assert!(cell.top() >= header.bottom() && cell.bottom() <= gpui::px(850.0), "{cell:?} {header:?}");
-    let gutter_mark: &'static str = Box::leak(format!("pending-delete-row-{loaded}").into_boxed_str());
-    let mark = rig.visual.debug_bounds(gutter_mark).expect("the gutter");
-    assert!(mark.size.width > gpui::px(0.0), "the gutter marks the insert");
-    assert_eq!(rig.rows(), loaded, "the loaded page is untouched");
-
-    // Discard removes it.
-    click_debug_button(rig.visual, "discard-edit");
+    assert_eq!(rig.selected_row(), None);
+    click_debug_button(rig.visual, "sql-add-row");
     settle(rig.visual);
-    assert!(rig.staged_inserts().is_empty());
-    assert!(rig.visual.debug_bounds(selector).is_none(), "the staged row is gone");
-
-    // Apply inserts it; the reload shows it as a loaded row, where the grid was: no jump back to the first row, and the
-    // selection stays.
-    let (app, tab) = (rig.app.clone(), rig.tab);
-    app.update(rig.visual, |this, _| this.view(tab).grid_scroll.scroll_to_item(80, gpui::ScrollStrategy::Top));
-    settle(rig.visual);
-    rig.clone_row_from_menu(80, 1);
-    assert_eq!(rig.staged_inserts().len(), 1);
-    rig.wait_rendered(selector);
-    let before = app.read_with(rig.visual, |this, _| this.view(tab).grid_ui.selection.borrow().clone());
-    assert!(before.anchor.is_some(), "the cloned row's cell is selected");
-    rig.apply();
-    rig.wait_apply_finished();
-    rig.wait_not_running("the reload after Apply");
-    settle(rig.visual);
-    assert_eq!(rig.rows(), loaded + 1);
-    assert!(rig.staged_inserts().is_empty());
-    assert_eq!(db.sql("SELECT count(*) FROM events"), "91");
-    assert_eq!(db.sql("SELECT name FROM events WHERE id = 91"), "row 81");
-    assert!(rig.visual.debug_bounds(selector).is_some(), "the new row is still in view after the reload");
-    assert!(rig.visual.debug_bounds("grid-body-cell-0-1").is_none(), "the grid did not go back to the first row");
-    let after = app.read_with(rig.visual, |this, _| this.view(tab).grid_ui.selection.borrow().clone());
-    assert_eq!(after, before, "the selection is kept");
+    assert_eq!(rig.staged_rows(), [3]);
 }
 
-/// Double-clicking a staged row opens the insert editor on it (Escape leaves the row as it was); saving the editor
-/// replaces that row instead of adding another.
+/// A staged row can be taken back on its own (Delete Row on it needs no confirmation), the rows below move up, and
+/// Discard takes back all of them.
 #[gpui::test]
-fn a_staged_insert_is_edited_in_place(cx: &mut TestAppContext) {
+fn a_staged_row_is_taken_back_without_touching_the_rows_around_it(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    let before = rig.id_names();
+    rig.clone_row_from_menu(10, 1);
+    rig.clone_row_from_menu(2, 1);
+    // Two staged rows: the first one moved down when the second went in above it.
+    assert_eq!(rig.staged_rows(), [3, 12]);
+    // The selection is on the new row under row 2; Delete Row takes it back.
+    assert_eq!(rig.selected_row(), Some(3));
+    rig.app.update_in(rig.visual, |this, window, cx| {
+        this.confirm_delete_selected_row(this.active_id(), window, cx);
+    });
+    settle(rig.visual);
+    assert_eq!(rig.staged_rows(), [11], "the other staged row moved up with the rows below");
+    assert_eq!(rig.staged_inserts().len(), 1);
+    // Discard removes what is left, and the page is as it was.
+    click_debug_button(rig.visual, "discard-edit");
+    settle(rig.visual);
+    assert!(rig.staged_rows().is_empty());
+    assert_eq!(rig.id_names(), before);
+}
+
+/// A staged row's context menu offers what applies to it: Set NULL on its cells and Discard New Row. Set NULL makes the
+/// insert send NULL for the cell.
+#[gpui::test]
+fn the_context_menu_of_a_staged_row_sets_null_and_discards(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    rig.clone_row_from_menu(10, 1);
+    assert_eq!(rig.staged_rows(), [11]);
+    // Set NULL on the created_ms cell of the staged row.
+    rig.select(11, 2);
+    rig.app.update_in(rig.visual, |this, window, cx| this.set_context_selection_null(this.active_id(), window, cx));
+    settle(rig.visual);
+    let sent = rig.staged_inserts().remove(0).unwrap();
+    assert!(sent.contains(&("created_ms".to_owned(), crate::staged_sql::MutationValue::Null)), "{sent:?}");
+    // The right-click menu on the staged row: two entries, the last one discards the row.
+    rig.visual.update(|window, _| window.activate_window());
+    let cell: &'static str = "grid-body-cell-11-1";
+    rig.wait_rendered(cell);
+    let center = rig.visual.debug_bounds(cell).expect("the staged cell is painted").center();
+    rig.visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Right,
+        position: center,
+        modifiers: Default::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    settle(rig.visual);
+    rig.visual.simulate_keystrokes("down down enter");
+    settle(rig.visual);
+    assert!(rig.staged_rows().is_empty(), "Discard New Row took the row back");
+}
+
+/// Double-clicking the gutter of a staged row opens the insert editor on its values (Escape leaves the row as it was);
+/// saving the editor replaces that row instead of adding another. Double-clicking a cell edits that cell instead.
+#[gpui::test]
+fn a_staged_insert_is_edited_as_json_from_its_gutter(cx: &mut TestAppContext) {
     let db = SqliteDb::new(
         "CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT, created_ms INTEGER); \
          INSERT INTO events(name, created_ms) VALUES ('alpha', 1), ('b', 2), ('c', 3);",
@@ -364,8 +732,12 @@ fn a_staged_insert_is_edited_in_place(cx: &mut TestAppContext) {
     rig.open_restored_table(("main", "main"), "events", "", "");
     rig.wait_structure();
     rig.clone_row_from_menu(0, 1);
+    assert_eq!(rig.staged_rows(), [1]);
     let before = rig.staged_inserts();
-    rig.double_click_cell(3, 1);
+    // The gutter of the staged row.
+    rig.wait_rendered("grid-body-gutter-1");
+    let gutter = rig.visual.debug_bounds("grid-body-gutter-1").expect("the gutter is painted").center();
+    double_click(rig.visual, gutter);
     settle(rig.visual);
     assert!(rig.visual.debug_bounds("document-editor").is_some(), "the insert editor opens");
     rig.visual.simulate_keystrokes("escape");
@@ -390,6 +762,10 @@ fn a_staged_insert_is_edited_in_place(cx: &mut TestAppContext) {
         values.iter().any(|(name, value)| name == "name" && *value == crate::staged_sql::MutationValue::Text("edited".into())),
         "{values:?}"
     );
+    assert_eq!(rig.staged_rows(), [1], "in the same place");
+    // A double-click on a cell opens the cell's own editor.
+    rig.double_click_cell(1, 1);
+    assert_eq!(rig.editing(), Some(CellPosition { row: 1, column: 1 }));
 }
 
 /// Refresh reads the table's columns again: a driver that did not report the generated columns and was

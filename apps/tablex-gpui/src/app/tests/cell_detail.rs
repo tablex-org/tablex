@@ -988,8 +988,13 @@ fn sql_results_have_no_legacy_blocks_and_insert_lives_in_the_footer(cx: &mut Tes
     visual.run_until_parked();
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
-    // The same staged-insert dialog opens (a JSON editor dialog).
-    assert!(visual.update(|window, cx| window.has_active_dialog(cx)));
+    // No dialog: an empty row is staged under the selected row, for the user to fill in in the grid.
+    assert!(!visual.update(|window, cx| window.has_active_dialog(cx)));
+    app.read_with(visual, |this, _| {
+        let runtime = this.workspace.runtime(this.active_id()).unwrap();
+        assert_eq!(runtime.staged_inserts().count(), 1);
+        assert_eq!(runtime.grid.staged_rows(), [2], "right under the selected row");
+    });
 }
 
 #[gpui::test]
