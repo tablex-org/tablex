@@ -149,6 +149,7 @@ impl AppRoot {
             return;
         }
         let notice = self.apply_dialog_notice(tab_id);
+        let virtual_notice = self.virtual_key_notice(tab_id);
         let summary = effective
             .confirm_data_change
             .then(|| self.data_change_summary_lines(tab_id));
@@ -171,7 +172,16 @@ impl AppRoot {
                                     .children(lines),
                             )
                         })
-                        .child(notice),
+                        .child(notice)
+                        .when_some(virtual_notice.clone(), |this, text| {
+                            this.child(
+                                div()
+                                    .debug_selector(|| "virtual-key-notice".into())
+                                    .text_size(px(11.0))
+                                    .text_color(theme::text_muted())
+                                    .child(text),
+                            )
+                        }),
                 )
                 .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Apply"))
                 .confirm()

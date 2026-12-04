@@ -248,6 +248,16 @@ pub(super) fn stats_sql(kind: ConnectionKind, database: &str, schema: &str) -> O
              WHERE s.name = {} AND o.type IN ('U', 'V') AND o.is_ms_shipped = 0 GROUP BY o.name, o.type",
             literal(dialect, place)
         ),
+        // The optimizer's row estimate (`NUM_ROWS`, null until statistics are gathered) and the blocks it counts (the usual 8 KB each),
+        // with the comment of the table or view. A schema is the owner.
+        ConnectionKind::Oracle => format!(
+            "SELECT o.object_name, o.object_type, t.num_rows, t.blocks * 8192, c.comments \
+             FROM all_objects o \
+             LEFT JOIN all_tables t ON t.owner = o.owner AND t.table_name = o.object_name \
+             LEFT JOIN all_tab_comments c ON c.owner = o.owner AND c.table_name = o.object_name \
+             WHERE o.owner = {} AND o.object_type IN ('TABLE', 'VIEW')",
+            literal(dialect, place)
+        ),
         ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis => return None,
     })
 }
@@ -493,6 +503,21 @@ mod tests {
         let found = parse_stats(ConnectionKind::Mssql, &rows);
         assert_eq!(found["orders"].label.as_deref(), Some("1.2K rows \u{00B7} 80 KB"));
         assert_eq!(found["recent"].label, None, "a view has no rows or size of its own");
+    }
+
+    #[test]
+    fn oracle_reads_the_optimizers_estimate_of_the_owner_and_knows_its_views() {
+        let sql = stats_sql(ConnectionKind::Oracle, "FREEPDB1", "SH'OP").unwrap();
+        assert!(sql.contains("all_tables") && sql.contains("num_rows") && sql.contains("all_tab_comments") && sql.ends_with("o.owner = 'SH''OP' AND o.object_type IN ('TABLE', 'VIEW')"), "{sql}");
+        let rows: TextRows = vec![
+            vec![Some("ORDERS".into()), Some("TABLE".into()), Some("1200".into()), Some("81920".into()), Some("Customer orders".into())],
+            vec![Some("FRESH".into()), Some("TABLE".into()), None, None, None],
+            vec![Some("RECENT".into()), Some("VIEW".into()), None, None, Some("Last week".into())],
+        ];
+        let found = parse_stats(ConnectionKind::Oracle, &rows);
+        assert_eq!(found["ORDERS"].label.as_deref(), Some("1.2K rows \u{00B7} 80 KB"));
+        assert_eq!(found["FRESH"].label, None, "no statistics gathered yet");
+        assert_eq!(found["RECENT"].label, None, "a view has no rows or size of its own");
     }
 
     #[test]

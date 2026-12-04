@@ -17,13 +17,14 @@ use gpui_component::dialog::DialogFooter;
 use gpui_component::input::InputEvent;
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
+use gpui_component::resizable::{resizable_panel, v_resizable};
 use gpui_component::IndexPath;
 
 use super::super::*;
-use super::engine::{shown, ActionKind, ProcessEngine, ProcessRow};
+use super::engine::{blocking_tree, head_blocker, parse_version, shown, ActionKind, Head, ProcessEngine, ProcessRow, LOCK_COLUMNS};
 use super::{GateCache, CLOSED};
-use super::session::{release, with_session, SessionSource, Slot};
-use crate::sql_account::catalog::ReadError;
+use super::session::{release, with_session, ProcessSession, SessionSource, Slot};
+use crate::sql_account::catalog::{ReadError, TextRows};
 
 /// The auto refresh choices: label and seconds.
 const INTERVALS: [(&str, Option<u64>); 4] = [("Off", None), ("2 s", Some(2)), ("5 s", Some(5)), ("10 s", Some(10))];
@@ -52,8 +53,13 @@ struct ProcessDelegate {
     engine: &'static ProcessEngine,
     rows: Arc<Vec<ProcessRow>>,
     shown: Vec<usize>,
+    /// How deep each of `shown` is in the blocking tree; empty while the list is flat.
+    depths: Vec<u16>,
     empty: SharedString,
 }
+
+/// How far a session under a blocker is indented, per level.
+const INDENT: f32 = 14.0;
 
 impl TableDelegate for ProcessDelegate {
     fn columns_count(&self, _: &gpui::App) -> usize {
@@ -88,19 +94,88 @@ impl TableDelegate for ProcessDelegate {
         let Some(row) = self.shown.get(row_ix).and_then(|at| self.rows.get(*at)) else {
             return div().into_any_element();
         };
-        div()
+        let cell = div()
             .size_full()
             .truncate()
             .text_size(px(12.0))
             .text_color(if row.idle { theme::text_faint() } else { theme::text() })
-            .debug_selector(move || format!("process-cell-{row_ix}-{col_ix}"))
-            .child(row.cells[col_ix].clone())
+            .debug_selector(move || format!("process-cell-{row_ix}-{col_ix}"));
+        let depth = self.depths.get(row_ix).copied().unwrap_or(0);
+        if col_ix != 0 || (depth == 0 && !row.waiting()) {
+            return cell.child(row.cells[col_ix].clone()).into_any_element();
+        }
+        // The first cell of a session in a blocking chain: indented under its blocker, with a dot while it waits on a lock.
+        cell.flex()
+            .items_center()
+            .gap(px(5.0))
+            .pl(px(f32::from(depth) * INDENT))
+            .children(row.waiting().then(|| {
+                div().debug_selector(move || format!("process-wait-dot-{row_ix}")).flex_shrink_0().size(px(7.0)).rounded_full().bg(theme::warning())
+            }))
+            .child(div().truncate().child(row.cells[col_ix].clone()))
             .into_any_element()
     }
 
     fn render_empty(&mut self, _: &mut Window, _: &mut Context<TableState<Self>>) -> impl IntoElement {
         div().size_full().flex().items_center().justify_center().text_size(px(12.0)).text_color(theme::text_muted()).child(self.empty.clone())
     }
+}
+
+/// What one read of the tab gave: the sessions, and how the lock waits went (a statement of their own, so a server that refuses them
+/// still gives the list).
+struct Read {
+    rows: Vec<ProcessRow>,
+    /// The `waits` statement that answered; `None` when the engine has none, or none did.
+    waits: Option<usize>,
+    waits_error: Option<String>,
+}
+
+/// One lock of the session in the Locks pane, a text per [`LOCK_COLUMNS`].
+type LockRow = [SharedString; 6];
+
+/// What the Locks pane has of the selected session.
+#[derive(Default)]
+struct LockPane {
+    /// The session the rows are of.
+    key: Option<String>,
+    rows: Vec<LockRow>,
+    error: Option<String>,
+    /// Something was read (or failed) for `key`.
+    loaded: bool,
+    loading: bool,
+    /// The session or the list changed while a read was running: another follows.
+    queued: bool,
+    /// Only the locks that are part of a wait are listed.
+    partial: bool,
+}
+
+/// The lock waits of an engine whose list does not say who blocks whom: the statement that worked last time, or each of the engine's in
+/// order until one does. `None`: the engine has none. A statement that fails is not an error of the read: its message is the footer's.
+fn read_waits(engine: &ProcessEngine, session: &mut dyn ProcessSession, choice: Option<usize>) -> Option<Result<(usize, TextRows), String>> {
+    let count = engine.waits.len();
+    if count == 0 {
+        return None;
+    }
+    let candidates = match choice {
+        Some(at) if at < count => at..at + 1,
+        _ => 0..count,
+    };
+    let mut failure = String::new();
+    for at in candidates {
+        match session.rows(engine.waits[at]) {
+            Ok(answer) => return Some(Ok((at, answer))),
+            Err(error) => failure = error.to_string(),
+        }
+    }
+    Some(Err(failure))
+}
+
+/// The answer to a lock statement, as text (a missing column is empty).
+fn lock_rows(answer: &TextRows) -> Vec<LockRow> {
+    answer
+        .iter()
+        .map(|row| std::array::from_fn(|at| SharedString::from(row.get(at).and_then(|cell| cell.as_deref()).unwrap_or("").to_owned())))
+        .collect()
 }
 
 pub(in crate::app) struct ProcessListView {
@@ -112,6 +187,20 @@ pub(in crate::app) struct ProcessListView {
     filter: Entity<InputState>,
     interval_select: Entity<SelectState<Vec<SharedString>>>,
     hide_idle: bool,
+    /// Only the sessions in a blocking chain, a blocker above those waiting on it.
+    tree: bool,
+    /// The selected session waits: where its wait ends (the session Kill Blocker targets).
+    head: Head,
+    /// The `waits` statement of the engine that works on this server (tried in order until one does, then kept).
+    waits_choice: Option<usize>,
+    /// Why the lock waits could not be read (the sessions were).
+    waits_error: Option<String>,
+    /// The blocking tree has sessions that wait on each other.
+    cycle: bool,
+    locks_open: bool,
+    locks: LockPane,
+    /// The server's version as [`parse_version`] reads it, asked once for the statements that differ by version.
+    version: Option<u32>,
     /// The list as the server last answered.
     rows: Arc<Vec<ProcessRow>>,
     /// The selected row, as a position in `rows`.
@@ -143,7 +232,7 @@ pub(in crate::app) struct ProcessListView {
 
 impl ProcessListView {
     pub(super) fn new(root: WeakEntity<AppRoot>, tab_id: u64, connection: String, engine: &'static ProcessEngine, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let delegate = ProcessDelegate { engine, rows: Arc::new(Vec::new()), shown: Vec::new(), empty: t!("process_list.reading_the_sessions").into() };
+        let delegate = ProcessDelegate { engine, rows: Arc::new(Vec::new()), shown: Vec::new(), depths: Vec::new(), empty: t!("process_list.reading_the_sessions").into() };
         let table = cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true).col_movable(false).sortable(false).row_header(false));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(t!("process_list.filter_by_user_database_or_query")));
         let labels: Vec<SharedString> = INTERVALS.iter().map(|(label, _)| SharedString::from(interval_text(label).into_owned())).collect();
@@ -157,7 +246,7 @@ impl ProcessListView {
             cx.subscribe(&table, |this: &mut Self, table, event: &TableEvent, cx| {
                 if let TableEvent::SelectRow(row) = event {
                     this.selected = table.read(cx).delegate().shown.get(*row).copied();
-                    cx.notify();
+                    this.selection_changed(cx);
                 }
             }),
             cx.subscribe(&interval_select, |this: &mut Self, _, event: &SelectEvent<Vec<SharedString>>, cx| {
@@ -176,6 +265,14 @@ impl ProcessListView {
             filter,
             interval_select,
             hide_idle: true,
+            tree: false,
+            head: Head::None,
+            waits_choice: None,
+            waits_error: None,
+            cycle: false,
+            locks_open: false,
+            locks: LockPane::default(),
+            version: None,
             rows: Arc::new(Vec::new()),
             selected: None,
             session: Slot::default(),
@@ -223,12 +320,25 @@ impl ProcessListView {
         }
         self.loading = true;
         cx.notify();
-        let (slot, engine) = (Arc::clone(&self.session), self.engine);
+        let (slot, engine, choice) = (Arc::clone(&self.session), self.engine, self.waits_choice);
         cx.spawn(async move |this, cx| {
             let work = cx.background_executor().spawn(async move {
                 smol::unblock(move || {
-                    let answer = with_session(&slot, source, |session| session.rows(engine.list))?;
-                    engine.rows(&answer).map_err(ReadError::Malformed)
+                    // One request on the tab's session: the list, then the lock waits. A refusal of the waits is not an error of the read.
+                    let (answer, waits) = with_session(&slot, source, |session| {
+                        let answer = session.rows(engine.list)?;
+                        Ok((answer, read_waits(engine, session, choice)))
+                    })?;
+                    let mut rows = engine.rows(&answer).map_err(ReadError::Malformed)?;
+                    let (waits, waits_error) = match waits {
+                        Some(Ok((chosen, answer))) => match engine.apply_waits(&mut rows, &answer) {
+                            Ok(()) => (Some(chosen), None),
+                            Err(error) => (None, Some(error)),
+                        },
+                        Some(Err(error)) => (None, Some(error)),
+                        None => (None, None),
+                    };
+                    Ok(Read { rows, waits, waits_error })
                 })
                 .await
             });
@@ -238,7 +348,7 @@ impl ProcessListView {
         .detach();
     }
 
-    fn read(&mut self, result: Result<Vec<ProcessRow>, ReadError>, cx: &mut Context<Self>) {
+    fn read(&mut self, result: Result<Read, ReadError>, cx: &mut Context<Self>) {
         self.loading = false;
         if self.disconnected {
             // A read that was running when the connection closed has just opened or kept a session: it goes too.
@@ -247,12 +357,14 @@ impl ProcessListView {
         }
         self.loaded = true;
         match result {
-            Ok(rows) => {
+            Ok(read) => {
                 self.error = None;
+                self.waits_choice = read.waits;
+                self.waits_error = read.waits_error;
                 // The selection follows its session across the read.
                 let target = self.selected.and_then(|at| self.rows.get(at)).map(|row| row.target.clone());
-                self.selected = target.and_then(|target| rows.iter().position(|row| row.target == target));
-                self.rows = Arc::new(rows);
+                self.selected = target.and_then(|target| read.rows.iter().position(|row| row.target == target));
+                self.rows = Arc::new(read.rows);
             }
             Err(error) => self.error = Some(error.to_string()),
         }
@@ -260,6 +372,8 @@ impl ProcessListView {
             self.error = Some(CLOSED.to_owned());
         }
         self.apply_view(cx);
+        // The locks are read again with the list, while their pane is open.
+        self.read_locks(cx);
         if std::mem::take(&mut self.refresh_queued) {
             self.refresh(cx);
         }
@@ -268,15 +382,26 @@ impl ProcessListView {
     /// The table shows what passes Hide idle and the filter; the selection stays on its row if that is still shown.
     fn apply_view(&mut self, cx: &mut Context<Self>) {
         let filter = self.filter.read(cx).value().to_string();
-        let shown = shown(&self.rows, self.hide_idle, &filter);
+        let tree = self.tree && self.engine.blocking();
+        let (shown, depths) = if tree {
+            let tree = blocking_tree(&self.rows, self.hide_idle, &filter);
+            self.cycle = tree.cycle;
+            (tree.order, tree.depths)
+        } else {
+            self.cycle = false;
+            (shown(&self.rows, self.hide_idle, &filter), Vec::new())
+        };
         let at = self.selected.and_then(|selected| shown.iter().position(|row| *row == selected));
         if at.is_none() {
             self.selected = None;
         }
+        self.head = self.selected.map_or(Head::None, |selected| head_blocker(&self.rows, selected));
         let empty = match (self.loaded, self.error.is_some(), self.rows.is_empty()) {
             (false, ..) => t!("process_list.reading_the_sessions"),
             (true, true, true) => t!("process_list.the_sessions_could_not_be_read"),
             (true, _, true) => t!("process_list.no_sessions"),
+            _ if tree && self.waits_error.is_some() => t!("process_list.lock_waits_unavailable", error = self.waits_error.as_deref().unwrap_or("")),
+            _ if tree && !self.rows.iter().any(ProcessRow::involved) => t!("process_list.no_lock_waits"),
             _ => t!("process_list.no_session_matches_idle_sessions_are"),
         };
         let rows = Arc::clone(&self.rows);
@@ -284,6 +409,7 @@ impl ProcessListView {
             let delegate = table.delegate_mut();
             delegate.rows = rows;
             delegate.shown = shown;
+            delegate.depths = depths;
             delegate.empty = empty.into();
             match at {
                 Some(at) if table.selected_row() != Some(at) => table.set_selected_row(at, cx),
@@ -292,6 +418,104 @@ impl ProcessListView {
             }
             cx.notify();
         });
+        cx.notify();
+    }
+
+    /// The Blocking tree box: the list is only the sessions in a blocking chain, or all of them again.
+    pub(in crate::app) fn set_tree(&mut self, tree: bool, cx: &mut Context<Self>) {
+        self.tree = tree;
+        self.apply_view(cx);
+    }
+
+    /// The Locks box: the pane opens (and reads the selected session's locks) or closes.
+    pub(in crate::app) fn set_locks_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.locks_open = open;
+        self.read_locks(cx);
+        cx.notify();
+    }
+
+    /// Another row is selected: Kill Blocker and the Locks pane follow it.
+    fn selection_changed(&mut self, cx: &mut Context<Self>) {
+        self.head = self.selected.map_or(Head::None, |selected| head_blocker(&self.rows, selected));
+        // The table says "selected" again for the session it already had when the list is read: the locks were read with it.
+        if self.selected_row().map(ProcessRow::key) != self.locks.key {
+            self.read_locks(cx);
+        }
+        cx.notify();
+    }
+
+    // ---- the locks of the selected session -------------------------------------------------------------------
+
+    /// Reads the locks of the selected session into the pane, on the tab's session after whatever it is doing; nothing while the pane is
+    /// closed. One read runs at a time: a change meanwhile makes the next read start when it ends.
+    fn read_locks(&mut self, cx: &mut Context<Self>) {
+        let key = self.selected_row().map(ProcessRow::key);
+        if key != self.locks.key {
+            // A read that is running goes on (its answer is dropped when it comes); the next starts after it.
+            let (loading, queued) = (self.locks.loading, self.locks.queued);
+            self.locks = LockPane { key, loading, queued, ..LockPane::default() };
+        }
+        let engine = self.engine;
+        let (Some(locks), Some(row), true) = (engine.locks.as_ref(), self.selected_row(), self.locks_open && !self.disconnected) else { return };
+        if self.locks.loading {
+            self.locks.queued = true;
+            return;
+        }
+        let (key, target, known) = (row.key(), row.target.clone(), self.version);
+        self.locks.loading = true;
+        let (slot, source) = (Arc::clone(&self.session), self.source(cx));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let work = cx.background_executor().spawn(async move {
+                smol::unblock(move || {
+                    // A refusal of the lock statement is the pane's message; it does not cost the tab its session.
+                    with_session(&slot, source, |session| {
+                        let version = match (known, locks.version) {
+                            (Some(version), _) => Ok(version),
+                            (None, Some(sql)) => session.rows(sql).map(|answer| parse_version(answer.first().and_then(|row| row.first()).and_then(|cell| cell.as_deref()).unwrap_or(""))).map_err(|error| error.to_string()),
+                            (None, None) => Ok(0),
+                        };
+                        Ok(version.and_then(|version| {
+                            let sql = locks.statement(&target, version).ok_or_else(|| t!("process_list.is_not_a_session_id", text = target.key()).into_owned())?;
+                            session.rows(&sql).map(|answer| (version, answer)).map_err(|error| error.to_string())
+                        }))
+                    })
+                })
+                .await
+            });
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| this.locks_read(key, result, cx));
+        })
+        .detach();
+    }
+
+    fn locks_read(&mut self, key: String, result: Result<Result<(u32, TextRows), String>, ReadError>, cx: &mut Context<Self>) {
+        self.locks.loading = false;
+        // The answer is of a session that is no longer the selected one: dropped (the read for the new one is queued).
+        if self.selected_row().map(ProcessRow::key).as_ref() == Some(&key) {
+            self.locks.loaded = true;
+            match result.map_err(|error| error.to_string()).and_then(|answer| answer) {
+                Ok((version, answer)) => {
+                    if version > 0 {
+                        self.version = Some(version);
+                    }
+                    self.locks.partial = self.engine.locks.as_ref().is_some_and(|locks| locks.partial(version));
+                    self.locks.rows = lock_rows(&answer);
+                    self.locks.error = None;
+                }
+                Err(error) => {
+                    self.locks.rows.clear();
+                    self.locks.error = Some(error);
+                }
+            }
+        }
+        if self.disconnected {
+            release(&self.session);
+            self.locks.queued = false;
+        }
+        if std::mem::take(&mut self.locks.queued) {
+            self.read_locks(cx);
+        }
         cx.notify();
     }
 
@@ -377,8 +601,22 @@ impl ProcessListView {
         self.selected.and_then(|at| self.rows.get(at))
     }
 
+    /// The session Kill Blocker ends for the selected session, and how: one that runs no statement is ended (a cancel has nothing to
+    /// stop), any other has its statement cancelled where the server can (SQL Server can only end it). `None`: the selected session
+    /// does not wait, or its wait does not end at a session of the list.
+    fn blocker(&self) -> Option<(usize, ActionKind)> {
+        let Head::Row(at) = self.head else { return None };
+        let kind = if self.rows.get(at)?.resting || self.engine.cancel.is_none() { ActionKind::Kill } else { ActionKind::Cancel };
+        Some((at, kind))
+    }
+
     /// Why `kind` cannot be asked for on the selected row; `None`: it can.
     fn refusal(&self, kind: ActionKind, read_only: &Option<String>) -> Option<String> {
+        self.refusal_on(kind, self.selected_row(), read_only)
+    }
+
+    /// Why `kind` cannot be asked for on `row`; `None`: it can.
+    fn refusal_on(&self, kind: ActionKind, row: Option<&ProcessRow>, read_only: &Option<String>) -> Option<String> {
         let Some(action) = self.engine.action(kind) else {
             return Some(t!("process_list.has_no_way_to", p1 = self.engine.label, p2 = if kind == ActionKind::Kill { t!("process_list.end_a_session") } else { t!("process_list.cancel_a_query") }).into_owned());
         };
@@ -388,7 +626,7 @@ impl ProcessListView {
         if let Some(message) = read_only {
             return Some(message.clone());
         }
-        let Some(row) = self.selected_row() else {
+        let Some(row) = row else {
             return Some(t!("process_list.select_a_session_to_use", p1 = pl(action.label)).into_owned());
         };
         if row.own {
@@ -402,13 +640,26 @@ impl ProcessListView {
 
     /// The button: builds the statement and asks. Nothing is sent from here.
     fn ask(&mut self, kind: ActionKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_on(kind, self.selected, window, cx);
+    }
+
+    /// Kill Blocker: the same question, about the session the selected one waits on.
+    fn ask_blocker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((at, kind)) = self.blocker() {
+            self.ask_on(kind, Some(at), window, cx);
+        }
+    }
+
+    /// Asks about `kind` on the session at `at` of the list.
+    fn ask_on(&mut self, kind: ActionKind, at: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let gate = self.root.read_with(cx, |root, _| root.process_list_action_gate(&self.connection)).ok();
         let Some(gate) = gate else { return };
-        if let Some(message) = self.refusal(kind, &gate.read_only) {
+        let row = at.and_then(|at| self.rows.get(at));
+        if let Some(message) = self.refusal_on(kind, row, &gate.read_only) {
             self.notice = Some((message, true));
             return cx.notify();
         }
-        let (Some(action), Some(row)) = (self.engine.action(kind), self.selected_row()) else { return };
+        let (Some(action), Some(row)) = (self.engine.action(kind), row) else { return };
         let Some(statement) = action.statement(&row.target) else { return };
         self.pending = Some(Pending {
             label: pl(action.label).into_owned(),
@@ -586,6 +837,19 @@ impl ProcessListView {
             interval: self.interval,
             timer_running: self.timer.is_some(),
             hide_idle: self.hide_idle,
+            tree: self.tree,
+            empty: delegate.empty.to_string(),
+            depths: delegate.depths.clone(),
+            cycle: self.cycle,
+            waits_error: self.waits_error.clone(),
+            blocker: self.blocker().map(|(at, kind)| (self.rows[at].key(), kind == ActionKind::Kill)),
+            blocker_enabled: self.blocker().is_some_and(|(at, kind)| self.refusal_on(kind, self.rows.get(at), &read_only).is_none()),
+            locks_open: self.locks_open,
+            locks_loading: self.locks.loading,
+            locks_of: self.locks.key.clone(),
+            locks: self.locks.rows.iter().map(|row| row.iter().map(|cell| cell.to_string()).collect()).collect(),
+            locks_error: self.locks.error.clone(),
+            locks_partial: self.locks.partial,
         }
     }
 }
@@ -604,6 +868,24 @@ pub(in crate::app) struct Snapshot {
     pub(in crate::app) interval: Option<u64>,
     pub(in crate::app) timer_running: bool,
     pub(in crate::app) hide_idle: bool,
+    pub(in crate::app) tree: bool,
+    /// What the table says when it has no row.
+    pub(in crate::app) empty: String,
+    /// How deep each shown row is in the blocking tree (empty while the list is flat).
+    pub(in crate::app) depths: Vec<u16>,
+    pub(in crate::app) cycle: bool,
+    /// Why the lock waits could not be read.
+    pub(in crate::app) waits_error: Option<String>,
+    /// Kill Blocker: the session it targets and whether it ends it (else it cancels its statement); `None`: not offered.
+    pub(in crate::app) blocker: Option<(String, bool)>,
+    pub(in crate::app) blocker_enabled: bool,
+    pub(in crate::app) locks_open: bool,
+    pub(in crate::app) locks_loading: bool,
+    /// The session the Locks pane is about.
+    pub(in crate::app) locks_of: Option<String>,
+    pub(in crate::app) locks: Vec<Vec<String>>,
+    pub(in crate::app) locks_error: Option<String>,
+    pub(in crate::app) locks_partial: bool,
     /// Whether the two buttons are enabled for the selected row.
     pub(in crate::app) cancel_enabled: bool,
     pub(in crate::app) kill_enabled: bool,
@@ -613,6 +895,65 @@ impl Drop for ProcessListView {
     /// Closing the tab ends its session (off the UI thread) and, with the task, its clock.
     fn drop(&mut self) {
         release(&self.session);
+    }
+}
+
+impl ProcessListView {
+    /// The Locks pane: the locks of the selected session (a few lines, so plain rows, not a table).
+    fn render_locks(&self) -> impl IntoElement {
+        let faint = |text: SharedString| div().px(px(12.0)).py(px(8.0)).text_size(px(12.0)).text_color(theme::text_muted()).child(text);
+        let heading = self.selected_row().map_or_else(|| t!("process_list.locks").into_owned(), |row| format!("{} \u{00B7} {}", t!("process_list.locks"), row.summary));
+        let lines = match (&self.locks.error, self.selected_row()) {
+            (_, None) => faint(t!("process_list.select_a_session_to_see_its_locks").into_owned().into()).into_any_element(),
+            (Some(error), _) => div()
+                .debug_selector(|| "process-locks-error".into())
+                .px(px(12.0))
+                .py(px(8.0))
+                .text_size(px(11.5))
+                .text_color(theme::danger())
+                .child(error.clone())
+                .into_any_element(),
+            (None, _) if !self.locks.loaded => faint(t!("process_list.reading").into_owned().into()).into_any_element(),
+            (None, _) if self.locks.rows.is_empty() => faint(t!("process_list.no_locks").into_owned().into()).debug_selector(|| "process-locks-empty".into()).into_any_element(),
+            (None, _) => {
+                let cell = |text: SharedString, width: f32, color: gpui::Rgba| div().flex_basis(px(width)).flex_grow(1.0).flex_shrink(1.0).min_w_0().truncate().text_color(color).child(text);
+                let header = div().flex().gap(px(10.0)).px(px(12.0)).py(px(4.0)).border_b_1().border_color(theme::border()).children(
+                    LOCK_COLUMNS.iter().map(|(title, width)| cell(SharedString::from(pl(title).into_owned()), *width, theme::text_muted())),
+                );
+                let rows = self.locks.rows.iter().enumerate().map(|(at, row)| {
+                    // A lock the session waits for stands out from those it holds.
+                    let color = if matches!(row[3].as_ref(), "false" | "WAIT" | "WAITING") { theme::warning() } else { theme::text() };
+                    div()
+                        .debug_selector(move || format!("process-locks-row-{at}"))
+                        .flex()
+                        .gap(px(10.0))
+                        .px(px(12.0))
+                        .py(px(2.0))
+                        .children(row.iter().zip(LOCK_COLUMNS.iter()).map(|(text, (_, width))| cell(text.clone(), *width, color)))
+                });
+                div().flex().flex_col().child(header).children(rows).into_any_element()
+            }
+        };
+        div()
+            .debug_selector(|| "process-locks-pane".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(theme::border())
+            .text_size(px(12.0))
+            .child(div().flex_shrink_0().px(px(12.0)).py(px(4.0)).text_size(px(11.5)).text_color(theme::text_muted()).child(heading))
+            .children(self.locks.partial.then(|| {
+                div()
+                    .debug_selector(|| "process-locks-note".into())
+                    .flex_shrink_0()
+                    .px(px(12.0))
+                    .pb(px(4.0))
+                    .text_size(px(11.0))
+                    .text_color(theme::text_muted())
+                    .child(t!("process_list.innodb_locks_waits_only"))
+            }))
+            .child(div().id("process-locks-lines").flex_1().min_h_0().overflow_y_scroll().child(lines))
     }
 }
 
@@ -643,6 +984,38 @@ impl Render for ProcessListView {
         };
         let cancel = button(ActionKind::Cancel, "process-list-cancel", "icons/circle-x.svg", cx);
         let kill = button(ActionKind::Kill, "process-list-kill", "icons/trash.svg", cx);
+        // Kill Blocker: offered while the selected session waits and its wait ends at a session of the list.
+        let blocker = self.blocker().map(|(at, kind)| {
+            let refusal = self.refusal_on(kind, self.rows.get(at), &gate_read_only);
+            Button::new(("process-list-kill-blocker", tab_id))
+                .debug_selector(|| "process-list-kill-blocker".into())
+                .label(t!("process_list.kill_blocker", id = self.rows[at].key()).into_owned())
+                .icon(Icon::empty().path("icons/trash.svg").size(px(12.0)))
+                .compact()
+                .disabled(refusal.is_some())
+                .when_some(refusal.filter(|_| gate_read_only.is_some()), |this, reason| this.tooltip(reason))
+                .on_click(cx.listener(|this, _, window, cx| this.ask_blocker(window, cx)))
+        });
+        let footer_note = |text: String, selector: &'static str| {
+            div().debug_selector(move || selector.into()).px(px(12.0)).py(px(4.0)).text_size(px(11.5)).text_color(theme::warning()).child(text)
+        };
+        let footer = (self.waits_error.is_some() || self.cycle).then(|| {
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme::border())
+                .children(self.waits_error.as_ref().map(|error| footer_note(t!("process_list.lock_waits_unavailable", error = error.as_str()).into_owned(), "process-list-lock-waits-error")))
+                .children(self.cycle.then(|| footer_note(t!("process_list.deadlock_cycle").into_owned(), "process-list-deadlock")))
+        });
+        let table = div().debug_selector(|| "process-list-table".into()).size_full().min_h_0().child(DataTable::new(&self.table).stripe(true));
+        let body = if self.locks_open && self.engine.locks.is_some() {
+            v_resizable(("process-locks-split", tab_id))
+                .child(resizable_panel().size_range(px(120.0)..gpui::Pixels::MAX).child(table))
+                .child(resizable_panel().size(px(220.0)).size_range(px(90.0)..px(640.0)).child(self.render_locks()))
+                .into_any_element()
+        } else {
+            table.into_any_element()
+        };
         let message = self.error.clone().map(|error| (error, "process-list-error")).or_else(|| self.notice.clone().filter(|(_, failed)| *failed).map(|(text, _)| (text, "process-list-error")));
         let info = self.notice.clone().filter(|(_, failed)| !*failed).map(|(text, _)| text);
         div()
@@ -677,7 +1050,8 @@ impl Render for ProcessListView {
                             .child(div().debug_selector(|| "process-list-subtitle".into()).truncate().text_size(px(11.0)).text_color(theme::text_muted()).child(subtitle)),
                     )
                     .child(cancel)
-                    .child(kill),
+                    .child(kill)
+                    .children(blocker),
             )
             .child(
                 div()
@@ -706,6 +1080,22 @@ impl Render for ProcessListView {
                             this.apply_view(cx);
                         })),
                     ))
+                    .children(self.engine.blocking().then(|| {
+                        div().debug_selector(|| "process-list-tree".into()).child(
+                            Checkbox::new(("process-list-tree-box", tab_id))
+                                .label(ts!("process_list.blocking_tree"))
+                                .checked(self.tree)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| this.set_tree(*checked, cx))),
+                        )
+                    }))
+                    .children(self.engine.locks.is_some().then(|| {
+                        div().debug_selector(|| "process-list-locks".into()).child(
+                            Checkbox::new(("process-list-locks-box", tab_id))
+                                .label(ts!("process_list.locks"))
+                                .checked(self.locks_open)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| this.set_locks_open(*checked, cx))),
+                        )
+                    }))
                     .child(div().debug_selector(|| "process-list-filter".into()).flex_1().min_w_0().child(Input::new(&self.filter).small()))
                     .child(div().debug_selector(|| "process-list-count".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(count)),
             )
@@ -733,6 +1123,7 @@ impl Render for ProcessListView {
                     .text_color(theme::text_muted())
                     .child(text)
             }))
-            .child(div().debug_selector(|| "process-list-table".into()).flex_1().min_h_0().child(DataTable::new(&self.table).stripe(true)))
+            .child(div().flex_1().min_h_0().child(body))
+            .children(footer)
     }
 }

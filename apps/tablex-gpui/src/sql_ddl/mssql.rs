@@ -259,6 +259,7 @@ impl DdlDialect for SqlServer {
             Change::SyncRows { statements, .. } => return Ok(statements.clone()),
             Change::CopyRows { .. } => return super::duplicate::copy_rows_statements(self, change),
             Change::Account(account) => return self.account_statements(account, crate::sql_account::Reveal::Redacted),
+            Change::Partition(partition) => return self.partition_statements(partition),
         })
     }
 }

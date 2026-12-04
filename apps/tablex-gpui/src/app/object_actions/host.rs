@@ -12,7 +12,7 @@ use super::super::structure_edit::{
 };
 use crate::sql_account::Password;
 use crate::sql_ddl::draft::Draft;
-use crate::sql_ddl::{Change, NamespaceKind};
+use crate::sql_ddl::{Change, NamespaceKind, PartitionChange};
 
 /// What the host asks AppRoot to do.
 pub(in crate::app) enum ObjectActionEvent {
@@ -39,14 +39,21 @@ pub(in crate::app) struct ObjectActionHost {
     session: EditSession<DraftEdit>,
     /// A short status line (copied SQL, how an apply ended).
     notice: Option<(String, bool)>,
+    /// The server takes `DETACH PARTITION ... CONCURRENTLY` (PostgreSQL 14 and later): the review offers it.
+    concurrent_detach: bool,
 }
 
 impl ObjectActionHost {
     pub(in crate::app) fn new(origin: TableOrigin, context: EditContext, changes: Vec<Change>) -> Self {
-        let mut host = Self { origin, context, session: EditSession::default(), notice: None };
+        let mut host = Self { origin, context, session: EditSession::default(), notice: None, concurrent_detach: false };
         host.session.set_draft(Arc::new(Draft::from_changes(changes)));
         host.session.stale = vec![None; host.session.draft.len()];
         host
+    }
+
+    /// Whether the review offers to detach a partition concurrently.
+    pub(in crate::app) fn allow_concurrent_detach(&mut self, allowed: bool) {
+        self.concurrent_detach = allowed;
     }
 
     /// The object the action started from.
@@ -210,6 +217,9 @@ impl ReviewHost for ObjectActionHost {
                 ),
                 option("cascade", t!("menu.option_cascade_truncate_many", count = count).into_owned(), all_cascade(changes)),
             ],
+            [Change::Partition(PartitionChange::Detach { concurrently, .. })] if self.concurrent_detach => {
+                vec![option("concurrently", t!("ddl.detach_concurrently").into_owned(), *concurrently)]
+            }
             _ => Vec::new(),
         }
     }
@@ -223,6 +233,7 @@ impl ReviewHost for ObjectActionHost {
                         Change::DropTable { cascade, .. } | Change::DropView { cascade, .. } | Change::TruncateTable { cascade, .. } | Change::DropNamespace { cascade, .. },
                     ) => *cascade = on,
                     ("restart_identity", Change::TruncateTable { restart_identity, .. }) => *restart_identity = on,
+                    ("concurrently", Change::Partition(PartitionChange::Detach { concurrently, .. })) => *concurrently = on,
                     _ => {}
                 }
             }

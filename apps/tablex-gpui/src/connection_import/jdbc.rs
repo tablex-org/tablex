@@ -39,6 +39,10 @@ pub(super) fn parse(jdbc_url: &str) -> JdbcTarget {
         };
     }
 
+    if lower.starts_with("oracle:") {
+        return oracle_target(url);
+    }
+
     let Some((scheme, rest)) = url.split_once("://") else {
         // `jdbc:postgresql:mydb`: no host, the database follows the subprotocol.
         return match lower.strip_prefix("postgresql:") {
@@ -95,6 +99,31 @@ pub(super) fn parse(jdbc_url: &str) -> JdbcTarget {
         tls,
         trust_certificate,
     }
+}
+
+/// `oracle:thin:@[//]host[:port][/service | :SID][?options]`: the part after the `@` is the address. A SID is taken as the service name
+/// (the two are the same on most installations); a descriptor (`@(DESCRIPTION=...)`) or a TNS alias names no host and stays empty.
+fn oracle_target(url: &str) -> JdbcTarget {
+    let Some((_, address)) = url.split_once('@') else { return JdbcTarget::default() };
+    let address = address.trim().trim_start_matches('/');
+    if address.starts_with('(') {
+        return JdbcTarget::default();
+    }
+    let address = address.split(['?', ';']).next().unwrap_or_default();
+    let (hostport, database) = match address.split_once('/') {
+        Some((hostport, service)) => (hostport.to_owned(), service.to_owned()),
+        None => {
+            // `host:1521:SID`; `host:1521` and `host` have no database.
+            let mut parts = address.rsplitn(2, ':');
+            let last = parts.next().unwrap_or_default();
+            match parts.next() {
+                Some(front) if front.contains(':') && !front.ends_with(']') => (front.to_owned(), last.to_owned()),
+                _ => (address.to_owned(), String::new()),
+            }
+        }
+    };
+    let (host, port) = split_host_port(&hostport);
+    JdbcTarget { host, port, database: percent_decode_str(&database).decode_utf8_lossy().into_owned(), ..JdbcTarget::default() }
 }
 
 /// The URL of a MongoDB seed list, SRV record or single host with options (`authSource`,
@@ -166,6 +195,22 @@ mod tests {
         assert_eq!(target.database, "shop");
         assert_eq!(target.user, "u@x");
         assert_eq!(target.password.unwrap().expose(), "p/w");
+    }
+
+    #[test]
+    fn oracle_urls_have_no_double_slash_authority_and_name_a_service_or_a_sid() {
+        let service = parse("jdbc:oracle:thin:@//db.example.com:1522/FREEPDB1");
+        assert_eq!((service.host.as_str(), service.port, service.database.as_str()), ("db.example.com", Some(1522), "FREEPDB1"));
+        assert_eq!(parse("jdbc:oracle:thin:@db.example.com:1521/ORCLPDB").database, "ORCLPDB");
+        let sid = parse("jdbc:oracle:thin:@db.example.com:1521:XE");
+        assert_eq!((sid.host.as_str(), sid.port, sid.database.as_str()), ("db.example.com", Some(1521), "XE"));
+        let bare = parse("jdbc:oracle:thin:@db.example.com:1521");
+        assert_eq!((bare.host.as_str(), bare.port, bare.database.as_str()), ("db.example.com", Some(1521), ""));
+        let v6 = parse("jdbc:oracle:thin:@//[::1]:1521/svc");
+        assert_eq!((v6.host.as_str(), v6.port, v6.database.as_str()), ("::1", Some(1521), "svc"));
+        // A descriptor or a TNS alias names no host: nothing is guessed from it.
+        assert_eq!(parse("jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=h)(PORT=1521)))"), JdbcTarget::default());
+        assert_eq!(parse("jdbc:oracle:thin:db"), JdbcTarget::default());
     }
 
     #[test]

@@ -1285,6 +1285,7 @@ fn a_saved_entry_of_a_table_that_is_gone_is_ignored(cx: &mut TestAppContext) {
             database: tab.database.clone(),
             schema: tab.schema.clone().filter(|schema| !schema.is_empty()),
             table: Some(tab.collection.clone()),
+            named: None,
         }
     };
     let saved = SavedDiagram {

@@ -17,7 +17,6 @@ mod tab;
 pub(in crate::app) mod typemap;
 pub(in crate::app) mod view;
 
-pub(in crate::app) use tab::{TableNames, TransferCreate, TransferViews};
+pub(in crate::app) use tab::{TableNames, TransferCreate, TransferRequest, TransferViews};
 pub(in crate::app) use view::{Namespace, TargetConnection};
-#[cfg(test)]
 pub(in crate::app) use view::TransferInit;

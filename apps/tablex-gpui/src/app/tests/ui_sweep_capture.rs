@@ -197,6 +197,9 @@ const SWEEP_SEEDS: &[(&str, &str, &[(&str, &str)])] = &[
     ("properties-foreign-keys", "table-properties-edit", &[("TABLEX_SEED_PROPERTIES", "foreign-keys")]),
     ("diagram-draft", "table-diagram", &[("TABLEX_SEED_DIAGRAM", "draft")]),
     ("diagram-legacy", "database-diagram", &[("TABLEX_SEED_DIAGRAM", "legacy")]),
+    ("ssh-profile-picker", "new-connection", &[("TABLEX_SEED_TUNNEL", "ok")]),
+    ("ssh-profile-open", "new-connection", &[("TABLEX_SEED_TUNNEL", "ok")]),
+    ("ssh-profile-linked", "new-connection", &[("TABLEX_SEED_TUNNEL", "ok")]),
     ("tls-postgres", "new-connection", &[("TABLEX_SEED_TLS", "postgres")]),
     ("tls-mysql", "new-connection", &[("TABLEX_SEED_TLS", "mysql")]),
     ("tls-mongodb", "new-connection", &[("TABLEX_SEED_TLS", "mongodb")]),
@@ -221,6 +224,13 @@ const SWEEP_SEEDS: &[(&str, &str, &[(&str, &str)])] = &[
 
 /// The scripted interactions: the cases that broke lately. `(name, scenario, fixture, script)`.
 const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
+    ("diagram-named", "database-diagram", "populated", |c| sweep_named_diagram(c, "tables")),
+    ("diagram-named-empty", "database-diagram", "populated", |c| sweep_named_diagram(c, "empty")),
+    ("diagram-named-selected", "database-diagram", "populated", |c| sweep_named_diagram(c, "selected")),
+    ("diagram-named-menu", "database-diagram", "populated", |c| sweep_named_diagram(c, "menu")),
+    ("diagrams-list", "database-diagram", "populated", |c| sweep_named_diagram(c, "list")),
+    ("diagram-name-new", "database-diagram", "populated", |c| sweep_named_diagram(c, "new")),
+    ("diagram-name-taken", "database-diagram", "populated", |c| sweep_named_diagram(c, "taken")),
     ("value-panel-right", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Right)),
     ("value-panel-bottom", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Bottom)),
     ("value-panel-popup", "result-grid", "populated", |c| sweep_value_panel(c, CellDetailPlacement::Popup)),
@@ -234,6 +244,8 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("history-place-bottom", "query-history", "sample", |c| sweep_history_place(c, crate::settings::HistoryDetailPlace::Bottom)),
     ("history-place-popup", "query-history", "sample", |c| sweep_history_place(c, crate::settings::HistoryDetailPlace::Popup)),
     ("history-place-window", "query-history", "sample", |c| sweep_history_place(c, crate::settings::HistoryDetailPlace::Window)),
+    ("tasks-tab", "result-grid", "populated", |c| sweep_tasks(c, false)),
+    ("tasks-dialog", "result-grid", "populated", |c| sweep_tasks(c, true)),
     ("error-log-bottom", "result-grid", "populated", |c| sweep_error_log(c, crate::settings::ErrorLogPlace::Bottom)),
     ("error-log-right", "result-grid", "populated", |c| sweep_error_log(c, crate::settings::ErrorLogPlace::Right)),
     ("error-log-popup", "result-grid", "populated", |c| sweep_error_log(c, crate::settings::ErrorLogPlace::Popup)),
@@ -242,6 +254,8 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("sidebar-link-editor", "connection-tree", "sample", sweep_sidebar_link_editor),
     ("navigator-bulk-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Bulk)),
     ("navigator-bulk-menu-mysql", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::BulkMysql)),
+    ("navigator-oracle", "connection-tree", "sample", sweep_oracle_navigator),
+    ("explain-oracle-plan", "result-grid", "sample", sweep_oracle_explain),
     ("navigator-maintenance-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Maintenance)),
     ("navigator-table-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Table)),
     ("navigator-connection-menu", "connection-tree", "sample", |c| sweep_navigator_menu(c, NavigatorMenu::Connection)),
@@ -253,8 +267,14 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("navigator-mongo-indexes", "connection-tree", "sample", sweep_mongo_indexes),
     ("navigator-pg-extensions", "connection-tree", "sample", sweep_pg_extensions),
     ("navigator-transfer-drop", "connection-tree", "sample", sweep_transfer_drop),
+    ("export-format-parquet", "connection-tree", "sample", |c| sweep_export_format(c, crate::app::data_transfer::sink::FileFormat::Parquet(engine_export::ParquetCompression::None))),
+    ("export-format-xml", "connection-tree", "sample", |c| sweep_export_format(c, crate::app::data_transfer::sink::FileFormat::Xml)),
     ("settings-ask-every-change", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.ask_every_change")),
     ("settings-map-tiles", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.map_osm_tiles")),
+    ("master-password-settings", "settings-ai", "sample", |c| sweep_master_password(c, SweepVault::Settings)),
+    ("master-password-enable", "settings-ai", "sample", |c| sweep_master_password(c, SweepVault::Enable)),
+    ("master-password-unlock", "connection-tree", "sample", |c| sweep_master_password(c, SweepVault::Unlock)),
+    ("master-password-unlock-wrong", "connection-tree", "sample", |c| sweep_master_password(c, SweepVault::UnlockWrong)),
     ("command-palette-initials", "showcase", "showcase", sweep_palette_initials),
     ("navigator-type-ahead", "connection-tree", "sample", sweep_type_ahead),
     ("navigator-schema-rename", "connection-tree", "sample", |c| sweep_schema_dialog(c, false)),
@@ -272,12 +292,69 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("grid-copy-menu-mongo", "mongo-grid", "populated", |c| sweep_copy_menu(c, &[])),
     ("data-compare", "connection-tree", "sample", |c| sweep_data_compare(c, true)),
     ("data-compare-options", "connection-tree", "sample", |c| sweep_data_compare(c, false)),
+    ("data-compare-tables", "connection-tree", "sample", |c| sweep_data_compare_many(c, false)),
+    ("data-compare-tables-script", "connection-tree", "sample", |c| sweep_data_compare_many(c, true)),
+    ("data-compare-queries", "connection-tree", "sample", sweep_data_compare_queries),
     ("connection-url", "new-connection", "sample", sweep_connection_url),
+    ("connection-presets", "new-connection", "sample", sweep_connection_presets),
+    ("process-list-blocking-tree", "connection-tree", "sample", |c| sweep_process_list(c, "tree")),
+    ("process-list-locks", "connection-tree", "sample", |c| sweep_process_list(c, "locks")),
+    ("partitions-tree", "connection-tree", "sample", |c| sweep_partitions(c, "tree")),
+    ("partitions-properties", "connection-tree", "sample", |c| sweep_partitions(c, "properties")),
+    ("partitions-attach", "connection-tree", "sample", |c| sweep_partitions(c, "attach")),
+    ("partitions-detach", "connection-tree", "sample", |c| sweep_partitions(c, "detach")),
+    ("redis-slowlog", "redis", "sample", |c| sweep_redis_panel(c, "slowlog")),
+    ("redis-pubsub-empty", "redis", "sample", |c| sweep_redis_panel(c, "pubsub-empty")),
+    ("redis-pubsub", "redis", "sample", |c| sweep_redis_panel(c, "pubsub")),
+    ("dashboard-postgres", "connection-tree", "sample", |c| sweep_dashboard(c, "postgres")),
+    ("dashboard-postgres-gaps", "connection-tree", "sample", |c| sweep_dashboard(c, "gaps")),
+    ("dashboard-redis", "redis", "sample", |c| sweep_dashboard(c, "redis")),
+    ("file-changed", "connection-tree", "sample", |c| sweep_file_changed(c, false)),
+    ("file-missing", "connection-tree", "sample", |c| sweep_file_changed(c, true)),
+    ("mock-data-columns", "connection-tree", "sample", |c| sweep_mock_data(c, "columns", false)),
+    ("mock-data-settings", "connection-tree", "sample", |c| sweep_mock_data(c, "settings", false)),
+    ("mock-data-run", "connection-tree", "sample", |c| sweep_mock_data(c, "run", false)),
+    ("mock-data-production", "connection-tree", "sample", |c| sweep_mock_data(c, "settings", true)),
+    ("profile-whole", "connection-tree", "sample", |c| sweep_profile(c, "whole")),
+    ("profile-sample", "connection-tree", "sample", |c| sweep_profile(c, "sample")),
+    ("profile-reading", "connection-tree", "sample", |c| sweep_profile(c, "reading")),
+    ("profile-date", "connection-tree", "sample", |c| sweep_profile(c, "date")),
+    ("profile-failed", "connection-tree", "sample", |c| sweep_profile(c, "failed")),
+    ("mongo-backup-source", "connection-tree", "sample", |c| sweep_mongo_backup(c, "source")),
+    ("mongo-backup-settings", "connection-tree", "sample", |c| sweep_mongo_backup(c, "settings")),
+    ("mongo-restore-settings", "connection-tree", "sample", |c| sweep_mongo_backup(c, "restore")),
+    ("mongo-restore-summary", "connection-tree", "sample", |c| sweep_mongo_backup(c, "summary")),
+    ("query-builder-empty", "connection-tree", "sample", |c| sweep_query_builder(c, "empty")),
+    ("query-builder-joins", "connection-tree", "sample", |c| sweep_query_builder(c, "joins")),
+    ("query-builder-grid", "connection-tree", "sample", |c| sweep_query_builder(c, "grid")),
+    ("query-builder-results", "connection-tree", "sample", |c| sweep_query_builder(c, "results")),
+    ("query-builder-self-join", "connection-tree", "sample", |c| sweep_query_builder(c, "self-join")),
+    ("data-dictionary-sql", "connection-tree", "sample", |c| sweep_data_dictionary(c, false)),
+    ("data-dictionary-mongo", "connection-tree", "sample", |c| sweep_data_dictionary(c, true)),
+    ("ssh-profiles-page", "connection-tree", "sample", sweep_ssh_profiles_page),
+    ("fk-nav-menu", "connection-tree", "sample", sweep_fk_nav),
+    ("compare-values", "connection-tree", "sample", |c| sweep_compare_values(c, false)),
+    ("compare-values-unified", "connection-tree", "sample", |c| sweep_compare_values(c, true)),
+    ("virtual-keys-dialog", "connection-tree", "sample", |c| sweep_virtual_keys(c, "dialog")),
+    ("virtual-keys-dialog-foreign", "connection-tree", "sample", |c| sweep_virtual_keys(c, "foreign")),
+    ("virtual-keys-grid", "connection-tree", "sample", |c| sweep_virtual_keys(c, "grid")),
+    ("virtual-keys-apply", "connection-tree", "sample", |c| sweep_virtual_keys(c, "apply")),
+    ("time-zone-convert", "mongo-grid", "populated", |c| sweep_time_zone(c, "convert")),
+    ("time-zone-column", "result-grid", "populated", |c| sweep_time_zone(c, "column")),
+    ("time-zone-grid", "mongo-grid", "populated", |c| sweep_time_zone(c, "grid")),
+    ("tab-hover", "mongo-grid", "populated", sweep_tab_hover),
+    ("time-zone-settings", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.datetime_zone")),
+    ("time-zone-session", "new-connection", "sample", |c| sweep_time_zone_connection(c, crate::connection_dialog::ConfigTab::Advanced)),
+    ("time-zone-override", "new-connection", "sample", |c| sweep_time_zone_connection(c, crate::connection_dialog::ConfigTab::Overrides)),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
 fn sweep_seed_script(name: &str) -> Option<SweepScript> {
-    name.starts_with("shell-addon").then_some(sweep_shell_addon as SweepScript)
+    match name {
+        "ssh-profile-open" => Some(|c| sweep_ssh_profile_picked(c, true)),
+        "ssh-profile-linked" => Some(|c| sweep_ssh_profile_picked(c, false)),
+        _ => name.starts_with("shell-addon").then_some(sweep_shell_addon as SweepScript),
+    }
 }
 
 /// The MongoDB Shell add-on is a row under MongoDB in the driver list (the Tools tab lists the free-standing tools
@@ -436,6 +513,19 @@ fn sweep_map_result(c: &mut SweepCapture, hover: bool) -> Result<(), String> {
     c.shot_all(&name)
 }
 
+/// The pointer over the inactive Welcome tab (left of the active data tab): its hover fill.
+fn sweep_tab_hover(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    let at = gpui::point(gpui::px(300.0), gpui::px(91.0));
+    c.cx.update_window(c.handle, |_, window, app| {
+        window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() }), app);
+    })
+    .map_err(|error| error.to_string())?;
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
 fn sweep_history_place(c: &mut SweepCapture, place: crate::settings::HistoryDetailPlace) -> Result<(), String> {
     c.settle(); // the scenario opens the tab and selects the failed run after 500 ms
     c.with_app(|this, _, cx| this.set_history_place(place, cx));
@@ -445,6 +535,146 @@ fn sweep_history_place(c: &mut SweepCapture, place: crate::settings::HistoryDeta
     // The place is a setting: put it back for the captures after this one.
     c.with_app(|this, _, cx| this.set_history_place(crate::settings::HistoryDetailPlace::Right, cx));
     shot
+}
+
+/// The Tasks tab with a few tasks of every look (a schedule, one that runs now, one that failed, one that is off), and the Save as Task
+/// dialog over it when `dialog` is set (a weekly schedule, so the day buttons show).
+fn sweep_tasks(c: &mut SweepCapture, dialog: bool) -> Result<(), String> {
+    use engine_storage::tasks as store;
+    let db = engine_storage::app_db::default_path();
+    for task in store::list(&db).unwrap_or_default() {
+        let _ = store::delete(&db, &task.id);
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |elapsed| elapsed.as_secs_f64());
+    let (postgres, sqlite) = (crate::ui_fixture::POSTGRES_ID, crate::ui_fixture::SQLITE_ID);
+    let record = |id: &str, name: &str, kind: &str, connection: &str, schedule: &str, enabled: bool| store::TaskRecord {
+        id: id.into(),
+        name: name.into(),
+        kind: kind.into(),
+        connection_id: connection.into(),
+        settings_json: r#"{"v":1,"allow_production":false}"#.into(),
+        schedule_json: schedule.into(),
+        enabled,
+        run_missed: true,
+        notify_success: false,
+        created_at: now - 86_400.0 * 9.0,
+        updated_at: now - 86_400.0 * 9.0,
+    };
+    let run = |task: &str, ago: f64, outcome: &str, ms: i64, rows: Option<i64>, message: &str, log: &str, output: &str| store::TaskRun {
+        id: 0,
+        task_id: task.into(),
+        started_at: now - ago,
+        duration_ms: ms,
+        outcome: outcome.into(),
+        started_by: if ago.rem_euclid(2.0) < 1.0 { "schedule".into() } else { "manual".into() },
+        row_count: rows,
+        bytes: rows.map(|rows| rows * 96),
+        message: message.into(),
+        log: log.into(),
+        output_path: output.into(),
+    };
+    for task in [
+        record("t1", "Nightly orders export", "data_transfer", postgres, r#"{"v":1,"kind":"daily","time":"02:00"}"#, true),
+        record("t2", "Weekday backup", "backup", postgres, r#"{"v":1,"kind":"weekly","time":"23:30","days":[1,2,3,4,5]}"#, true),
+        record("t3", "Clean the staging tables", "run_script", sqlite, r#"{"v":1,"kind":"every","minutes":60}"#, true),
+        record("t4", "Schema drift report", "compare_schema", postgres, r#"{"v":1,"kind":"daily","time":"06:00"}"#, false),
+        record("t5", "Refresh the reporting copy", "data_transfer", postgres, r#"{"v":1,"kind":"manual"}"#, true),
+        {
+            // A script written in the dialog, weekly: Edit opens the dialog on it.
+            let mut task = record("t6", "Monday report tables", "run_script", sqlite, r#"{"v":1,"kind":"weekly","time":"06:15","days":[1,3,5]}"#, true);
+            task.settings_json = format!(r#"{{"v":1,"allow_production":false,"source":"text","sql":"REFRESH MATERIALIZED VIEW weekly_totals;","namespace":{{"connection":"{sqlite}","database":"main","schema":"main"}}}}"#);
+            task
+        },
+    ] {
+        store::save(&db, &task).map_err(|error| error.to_string())?;
+    }
+    let runs = [
+        run("t1", 3_600.0 * 9.0, "ok", 41_000, Some(182_340), "3 table(s), 182340 rows", "orders: 120000 rows read, 120000 written\ncustomers: 62340 rows read, 62340 written", "/Users/someone/Downloads/tablex"),
+        run("t1", 3_600.0 * 33.0, "ok", 39_500, Some(181_900), "3 table(s), 181900 rows", "orders: 119800 rows read, 119800 written", "/Users/someone/Downloads/tablex"),
+        run("t1", 3_600.0 * 57.0, "cancelled", 3_100, Some(2_000), "The run was cancelled.", "", ""),
+        run("t2", 3_600.0 * 20.0, "ok", 128_000, None, "Done, 48.2 MB", "pg_dump: dumping contents of table \"public.orders\"", "/Users/someone/Backups/warehouse.dump"),
+        run("t3", 1_800.0, "failed", 420, Some(0), "#2 line 3: DELETE FROM stage_events WHERE ts < now() -- no such table: stage_events", "#2 line 3: DELETE FROM stage_events WHERE ts < now() -- no such table: stage_events", ""),
+        run("t3", 5_400.0, "ok", 380, Some(512), "2 statements ran, 0 failed", "", ""),
+    ];
+    for run in runs {
+        store::add_run(&db, &run).map_err(|error| error.to_string())?;
+    }
+    c.with_app(|this, window, cx| {
+        this.open_tasks(window, cx);
+        this.seed_task_running_for_scenario("t5", "Table 2 of 3, 48120 rows read", cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    if !dialog {
+        return c.shot_all(&name);
+    }
+    c.with_app(|this, window, cx| this.edit_task("t6", window, cx));
+    c.settle();
+    c.shot_all(&name)
+}
+
+/// Named diagrams on the diagram catalog: `tables` (tables of two schemas, one the server does not have), `empty` (nothing in it yet),
+/// `selected` (the missing table selected, the inspector open), `menu` (the canvas menu), `list` (the Diagrams
+/// dialog), `new` (the name dialog), `taken` (the name dialog refusing a name another diagram has).
+fn sweep_named_diagram(c: &mut SweepCapture, stage: &str) -> Result<(), String> {
+    use crate::app::results::diagram::model::TableRef;
+    let connection = crate::ui_fixture::SQLITE_ID;
+    let at = |schema: &str, table: &str| TableRef { database: "main".into(), schema: Some(schema.into()), table: table.into() };
+    let stage = stage.to_owned();
+    let tables = vec![at("sales", "Invoice"), at("sales", "InvoiceLine"), at("music", "Track"), at("music", "Album"), at("music", "Artist"), at("music", "Gone")];
+    c.with_app(|this, window, cx| {
+        let home = Some(crate::app::results::diagram::store::Home { database: "main".into(), schema: Some("sales".into()) });
+        let id = this.create_named_diagram(connection, "Revenue", home, cx);
+        if stage != "empty" {
+            this.add_to_named_diagram(&id, &tables, cx);
+        }
+        if matches!(stage.as_str(), "list" | "new" | "taken") {
+            this.create_named_diagram(connection, "Audit trail", None, cx);
+            this.create_named_diagram(connection, "Catalog", None, cx);
+            if stage == "list" {
+                this.open_diagrams_dialog(connection, window, cx);
+            } else {
+                let target = crate::app::results::diagram::named_dialog::NameFor::New { connection: connection.into(), home: None, tables: Vec::new() };
+                this.open_diagram_name_dialog(target, window, cx);
+            }
+        }
+    });
+    for _ in 0..8 {
+        c.settle();
+    }
+    match stage.as_str() {
+        "selected" => {
+            c.with_app(|this, _, cx| {
+                let tab = this.workspace.active_tab().map(|tab| tab.id).expect("the diagram tab");
+                if let Some(view) = this.diagram_views.get(&tab).cloned() {
+                    // The table the server does not have: its inspector says so.
+                    view.update(cx, |view, cx| {
+                        view.panel = Some(crate::app::results::diagram::view::Panel::Inspector);
+                        let gone = view.snapshot.as_ref().and_then(|s| s.graph.entities.iter().position(|e| e.table.table == "Gone"));
+                        if let Some(index) = gone {
+                            view.selected = Some(crate::app::results::diagram::model::EntityId(index));
+                            view.selection = vec![crate::app::results::diagram::model::EntityId(index)];
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+            for _ in 0..8 {
+                c.settle();
+            }
+        }
+        "taken" => {
+            // The name of another diagram, with another case: the dialog refuses it where it is typed.
+            c.key("secondary-a");
+            c.type_text("audit trail");
+            c.key("enter");
+        }
+        // A right click on the empty corner of the canvas.
+        "menu" => c.mouse(330.0, 150.0, gpui::MouseButton::Right),
+        _ => {}
+    }
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
 }
 
 fn sweep_error_log(c: &mut SweepCapture, place: crate::settings::ErrorLogPlace) -> Result<(), String> {
@@ -489,6 +719,55 @@ fn sweep_settings_jump(c: &mut SweepCapture, id: &'static str) -> Result<(), Str
     c.settle();
     c.with_app(|this, window, cx| this.settings_jump_to(id, window, cx));
     c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+#[derive(Clone, Copy)]
+enum SweepVault {
+    /// Settings > Security with the master password on.
+    Settings,
+    /// The "use a master password" modal, a strong one typed.
+    Enable,
+    /// The unlock modal.
+    Unlock,
+    /// The unlock modal after a wrong password.
+    UnlockWrong,
+}
+
+/// The master password's page and modals, over a store of the sweep's own (temp files, in-memory OS store).
+fn sweep_master_password(c: &mut SweepCapture, what: SweepVault) -> Result<(), String> {
+    use crate::credentials::CredentialStore as _;
+    let kit = VaultKit::new();
+    kit.store.write(crate::credentials::SecretKind::Database, "sweep", "secret").map_err(|e| e.to_string())?;
+    let store = kit.for_app();
+    if !matches!(what, SweepVault::Enable) {
+        kit.store.vault_enable(MASTER).map_err(|e| e.to_string())?;
+    }
+    if matches!(what, SweepVault::Unlock | SweepVault::UnlockWrong) {
+        kit.store.vault_lock();
+    }
+    c.settle();
+    c.with_app(|this, window, cx| {
+        this.connection_ui.credentials = store;
+        match what {
+            SweepVault::Settings => this.open_security_settings(window, cx),
+            SweepVault::Enable => this.open_password_dialog(super::master_password::PasswordAction::Enable, None, None, window, cx),
+            SweepVault::Unlock | SweepVault::UnlockWrong => {
+                this.open_password_dialog(super::master_password::PasswordAction::Unlock, None, None, window, cx)
+            }
+        }
+    });
+    c.settle();
+    match what {
+        SweepVault::Enable => c.type_text("Tr0ub4dor&3 horse"),
+        SweepVault::UnlockWrong => {
+            c.type_text("not-the-password");
+            c.key("enter");
+            c.settle();
+        }
+        _ => {}
+    }
     let name = c.name.clone();
     c.shot(&name, c.handle)
 }
@@ -538,14 +817,19 @@ enum NavigatorMenu {
 impl SweepCapture {
     /// A mouse press and release of `button` at a point (in points) of the window.
     fn mouse(&mut self, x: f32, y: f32, button: gpui::MouseButton) {
+        self.mouse_with(x, y, button, Default::default());
+    }
+
+    /// The same with modifier keys held (shift-click).
+    fn mouse_with(&mut self, x: f32, y: f32, button: gpui::MouseButton, modifiers: gpui::Modifiers) {
         self.cx
             .update_window(self.handle, |_, window, app| {
                 let position = gpui::point(gpui::px(x), gpui::px(y));
                 window.dispatch_event(
-                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { position, modifiers: Default::default(), button, click_count: 1, first_mouse: false }),
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { position, modifiers, button, click_count: 1, first_mouse: false }),
                     app,
                 );
-                window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { position, modifiers: Default::default(), button, click_count: 1 }), app);
+                window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { position, modifiers, button, click_count: 1 }), app);
             })
             .unwrap();
         self.settle();
@@ -625,6 +909,79 @@ fn sweep_navigator_menu(c: &mut SweepCapture, menu: NavigatorMenu) -> Result<(),
     c.shot(&name, c.handle)
 }
 
+/// The tree of an Oracle connection (its groups, no Postgres ones) and the menu of one of its tables (Generate SQL, New, Maintenance).
+fn sweep_oracle_navigator(c: &mut SweepCapture) -> Result<(), String> {
+    use crate::connections::ConnectionKind;
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let orders = NavigatorNodeId::Object { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into() };
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        // The fixture connection is an Oracle one before its tree is seeded: the groups of the schema are the dialect's.
+        this.saved_connections.iter_mut().find(|saved| saved.matches_id(pg)).expect("the fixture connection").kind = ConnectionKind::Oracle;
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        this.navigator.select_visible(&orders, false, false);
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+    });
+    c.settle();
+    c.shot(&format!("{name}-tree"), c.handle)?;
+    let y = sweep_row_y(c, &orders);
+    c.mouse(SWEEP_TREE_X, y, gpui::MouseButton::Right);
+    c.shot(&format!("{name}-table-menu"), c.handle)
+}
+
+/// The Plan view of an Oracle `EXPLAIN PLAN` (the rows of `PLAN_TABLE` captured from a real server), a node selected.
+fn sweep_oracle_explain(c: &mut SweepCapture) -> Result<(), String> {
+    use crate::connections::ConnectionKind;
+    use engine_plan::{ExplainDialect, ExplainMode};
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        let key = uuid::Uuid::new_v4();
+        this.saved_connections.push(SavedConnection {
+            id: key,
+            name: "Oracle".into(),
+            uri: "unused://nowhere".into(),
+            kind: ConnectionKind::Oracle,
+            save_password: false,
+            is_pinned: false,
+            disabled: false,
+            ssh_tunnel: false,
+            preset: None,
+        });
+        let key = key.to_string();
+        let epoch = this.sessions.begin_connect(&key).unwrap();
+        this.sessions.finish_connect(&key, epoch, Ok(()));
+        let sql = "SELECT c.name, COUNT(*) AS n, SUM(o.total) AS total FROM customers c JOIN orders o ON o.customer_id = c.id WHERE c.id < 300 AND o.total > 100 GROUP BY c.name ORDER BY total DESC";
+        let tab = this.workspace.open_query_tab_with_metadata("orders report", TabMetadata { connection_id: key.clone(), ..Default::default() });
+        this.workspace.tab_mut(tab).unwrap().sql = sql.into();
+        this.workspace.activate_tab(tab);
+        let run = this.workspace.runtime_mut(tab).unwrap().query.begin().unwrap();
+        this.query_tasks.registry.register(tab, run);
+        let explain = ExplainRun { dialect: ExplainDialect::Oracle, mode: ExplainMode::Estimate, read_only: false };
+        let request = SqlRun {
+            tab_id: tab,
+            kind: RunKind::Explain(explain),
+            connection: key,
+            sql: sql.into(),
+            database: String::new(),
+            collection: String::new(),
+            limit: drivers::EXPLAIN_ROW_LIMIT,
+            offset: 0,
+            confirmed: false,
+            read_only: false,
+        };
+        let plan = crate::plan_view::fixtures::plan(ExplainDialect::Oracle, ExplainMode::Estimate, "oracle/join_estimate.tsv");
+        this.finish_explain_run(run, request, explain, Ok(plan), cx);
+        this.select_plan_node(tab, 7, cx);
+        cx.notify();
+    });
+    c.settle();
+    c.shot(&name, c.handle)
+}
+
 /// The review of dropping two tables selected together.
 fn sweep_bulk_drop_review(c: &mut SweepCapture) -> Result<(), String> {
     let pg = crate::ui_fixture::POSTGRES_ID;
@@ -653,7 +1010,7 @@ fn sweep_connection_url(c: &mut SweepCapture) -> Result<(), String> {
         let kind = crate::connections::ConnectionKind::Postgres;
         inputs.kind.set(kind);
         inputs.apply_kind_placeholders(kind, window, cx);
-        inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, cx);
+        inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx);
     });
     c.settle();
     let name = c.name.clone();
@@ -665,6 +1022,26 @@ fn sweep_connection_url(c: &mut SweepCapture) -> Result<(), String> {
     c.with_app(|_, window, cx| inputs.toggle_url_reveal(window, cx));
     c.settle();
     c.shot_all(&format!("{name}-revealed"))
+}
+
+/// The type picker with the presets in it (Relational, then Docs/Cache/Search with a preset chosen), then the form of a preset.
+fn sweep_connection_presets(c: &mut SweepCapture) -> Result<(), String> {
+    let inputs = c
+        .with_app(|this, _, _| this.connection_ui.last_inputs.clone())
+        .ok_or("the connection dialog is not open")?;
+    let name = c.name.clone();
+    c.with_app(|_, window, cx| inputs.pick_tile("tidb", window, cx));
+    c.settle();
+    c.shot_all(&format!("{name}-relational"))?;
+    c.with_app(|_, window, cx| inputs.pick_tile("valkey", window, cx));
+    c.settle();
+    c.shot_all(&format!("{name}-docs"))?;
+    c.with_app(|_, window, cx| {
+        inputs.pick_tile("cockroachdb", window, cx);
+        inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx);
+    });
+    c.settle();
+    c.shot_all(&format!("{name}-form"))
 }
 
 /// Duplicate Table on `orders`: the name dialog, then (Enter) the review it leads to.
@@ -771,6 +1148,30 @@ fn sweep_transfer_drop(c: &mut SweepCapture) -> Result<(), String> {
     c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.next(window, cx))).map_err(|error| error.to_string())?;
     c.settle();
     c.shot_all(&format!("{name}-target"))
+}
+
+/// The Data Transfer's file step with one of the new formats chosen (Parquet shows its compression select).
+fn sweep_export_format(c: &mut SweepCapture, format: crate::app::data_transfer::sink::FileFormat) -> Result<(), String> {
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let ids = [NavigatorNodeId::Object { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into() }];
+    let target = NavigatorNodeId::Connection { connection: crate::ui_fixture::SQLITE_ID.into() };
+    c.with_app(|this, window, cx| {
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        this.drop_tables_on_row(&ids, &target, window, cx);
+    });
+    c.settle();
+    let view = c.with_app(|this, _, _| this.transfers.values().next().cloned().expect("a transfer tab"));
+    c.cx.update_window(c.handle, |_, window, app| {
+        view.update(app, |view, cx| {
+            view.next(window, cx);
+            view.set_files_for_test("exports", format, window, cx);
+        })
+    })
+    .map_err(|error| error.to_string())?;
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
 }
 
 /// Letters typed in the focused tree: the selection follows the prefix ("fix" lands on the first `fixture_table_*`).
@@ -962,6 +1363,955 @@ fn sweep_data_compare(c: &mut SweepCapture, compared: bool) -> Result<(), String
     c.shot_all(&name)
 }
 
+/// The Data Compare tab in the scope of many tables over in-memory schemas: the list of pairs with every pair ticked and compared, the
+/// differences of the `orders` pair in the grid, and (`script`) the script of the ticked pairs.
+fn sweep_data_compare_many(c: &mut SweepCapture, script: bool) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| this.open_scenario_data_compare(window, cx));
+    sweep_data_compare_wait(c, "the source to be read", |snapshot| snapshot.source_ready && !snapshot.tables_loading)?;
+    c.data_compare_view(|view, window, cx| view.scenario_pick_target(window, cx));
+    sweep_data_compare_wait(c, "the target to be read", |snapshot| snapshot.target_ready && !snapshot.tables_loading)?;
+    c.data_compare_view(|view, window, cx| view.scenario_tables(window, cx));
+    sweep_data_compare_wait(c, "the pairs to be listed", |snapshot| !snapshot.pairs_loading && !snapshot.pairs.is_empty())?;
+    c.data_compare_view(|view, _, cx| view.scenario_tick_all(cx));
+    c.data_compare_view(|view, window, cx| view.scenario_compare(window, cx));
+    sweep_data_compare_wait(c, "the run to end", |snapshot| !snapshot.running && snapshot.pairs.iter().filter(|pair| pair.2).all(|pair| !matches!(pair.3, crate::app::data_compare::core::pairing::PairStatus::Pending)))?;
+    let orders = c.with_app(|this, _, cx| this.data_compares.values().next().map(|view| view.read(cx).snapshot(cx)).and_then(|snapshot| snapshot.pairs.iter().position(|pair| pair.0.as_deref() == Some("orders"))));
+    c.data_compare_view(|view, _, cx| view.scenario_show_pair(orders.unwrap_or(0), cx));
+    sweep_data_compare_wait(c, "the pair to be shown", |snapshot| snapshot.tally.is_some() && !snapshot.running)?;
+    if script {
+        c.data_compare_view(|view, _, cx| view.scenario_many_script(cx));
+        sweep_data_compare_wait(c, "the script to be built", |snapshot| snapshot.script.is_some())?;
+    }
+    c.settle();
+    c.shot_all(&name)
+}
+
+/// The Data Compare tab in the scope of two queries: typed, their columns read, the key chosen and the result compared.
+fn sweep_data_compare_queries(c: &mut SweepCapture) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| this.open_scenario_data_compare(window, cx));
+    sweep_data_compare_wait(c, "the source to be read", |snapshot| snapshot.source_ready && !snapshot.tables_loading)?;
+    c.data_compare_view(|view, window, cx| view.scenario_pick_target(window, cx));
+    sweep_data_compare_wait(c, "the target to be read", |snapshot| snapshot.target_ready && !snapshot.tables_loading)?;
+    c.data_compare_view(|view, window, cx| view.scenario_queries(window, cx));
+    c.settle();
+    c.data_compare_view(|view, _, cx| view.scenario_read_columns(cx));
+    sweep_data_compare_wait(c, "the columns to be read", |snapshot| snapshot.query_columns.is_some())?;
+    c.data_compare_view(|view, window, cx| view.scenario_compare(window, cx));
+    sweep_data_compare_wait(c, "the compare to end", |snapshot| snapshot.ready)?;
+    c.settle();
+    c.shot_all(&name)
+}
+
+/// The Postgres fixture's `orders` table opened in a table-data tab, the way the sidebar does it.
+fn sweep_open_orders(c: &mut SweepCapture) {
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        let row = this.navigator.visible_rows().into_iter().find(|row| row.label == "orders").expect("the orders row");
+        this.handle_navigator_open(&row, cx);
+    });
+    c.settle();
+}
+
+/// Scrolls the grid of the active tab all the way to the right.
+fn sweep_scroll_right(c: &mut SweepCapture) {
+    c.with_app(|this, _, cx| {
+        let scroll = this.av().grid_horizontal_scroll.clone();
+        scroll.set_offset(gpui::point(-scroll.max_offset().x, scroll.offset().y));
+        cx.notify();
+    });
+    c.settle();
+}
+
+/// B1: `orders` with a foreign key on `name` (two targets) and one key of another table pointing at it, a cell of `name`
+/// right-clicked: the link entries in the cell menu, and the link icon in the header of the key column.
+fn sweep_fk_nav(c: &mut SweepCapture) -> Result<(), String> {
+    use engine_driver_api::sql::{TableColumn, TableForeignKey, TableProperties};
+    let key = |name: &str, table: &str, columns: &[&str], target: &str, target_columns: &[&str]| TableForeignKey {
+        name: name.into(),
+        table: table.into(),
+        columns: columns.iter().map(|column| (*column).to_owned()).collect(),
+        referenced_table: target.into(),
+        referenced_columns: target_columns.iter().map(|column| (*column).to_owned()).collect(),
+        on_update: None,
+        on_delete: None,
+        definition: None,
+    };
+    sweep_open_orders(c);
+    c.with_app(|this, _, cx| {
+        let tab_id = this.active_id();
+        let column = |name: &str, data_type: &str| TableColumn { name: name.into(), data_type: data_type.into(), ..TableColumn::default() };
+        let props = TableProperties {
+            columns: vec![column("id", "bigint"), column("name", "text"), column("status", "text")],
+            foreign_keys: Some(vec![
+                key("orders_name_fk", "public.orders", &["name"], "public.customers", &["name"]),
+                key("orders_name_account_fk", "public.orders", &["name"], "public.accounts", &["owner"]),
+            ]),
+            references: Some(vec![key("lines_order_fk", "public.order_lines", &["id"], "public.orders", &["id"])]),
+            ..TableProperties::default()
+        };
+        let panel = &mut this.workspace.runtime_mut(tab_id).unwrap().columns_panel;
+        let key = panel.props.key.clone().expect("the keys were asked for when the result showed");
+        assert!(panel.props.finish(&key, Ok(props)));
+        this.notify_tab(tab_id, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&format!("{name}-header"), c.handle)?;
+    // The `id` column, third row: the rows that point at this one.
+    c.mouse(420.0, 252.0, gpui::MouseButton::Right);
+    c.shot(&format!("{name}-id"), c.handle)?;
+    c.key("escape");
+    // The `name` column, third row.
+    c.mouse(540.0, 252.0, gpui::MouseButton::Right);
+    c.shot(&name, c.handle)
+}
+
+/// B6: two cells of `status` selected, the cell menu (Compare Values), then the diff tab.
+fn sweep_compare_values(c: &mut SweepCapture, unified: bool) -> Result<(), String> {
+    sweep_open_orders(c);
+    let name = c.name.clone();
+    c.mouse(740.0, 253.0, gpui::MouseButton::Left);
+    c.mouse_with(740.0, 279.0, gpui::MouseButton::Left, gpui::Modifiers::shift());
+    c.mouse_with(740.0, 279.0, gpui::MouseButton::Right, Default::default());
+    if !unified {
+        c.shot(&format!("{name}-menu"), c.handle)?;
+        c.key("escape");
+    }
+    c.with_app(|this, _, cx| {
+        let tab_id = this.active_id();
+        this.compare_grid_values(tab_id, cx);
+    });
+    for _ in 0..20 {
+        c.settle();
+        if c.with_app(|this, _, _| this.compare_tabs.values().any(|state| state.values.as_ref().is_some_and(|values| values.result.is_some()))) {
+            break;
+        }
+    }
+    if unified {
+        c.with_app(|this, _, cx| {
+            let tab_id = this.active_id();
+            this.set_compare_split(tab_id, false, cx);
+        });
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// A PostgreSQL server with a blocking chain for the Process List: 201 holds, 202 waits on it, 203 on 202.
+struct SweepBlockingServer;
+
+impl crate::app::process_list::ProcessSession for SweepBlockingServer {
+    fn rows(&mut self, sql: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+        let row = |cells: &[&str]| -> Vec<Option<String>> { cells.iter().map(|cell| Some((*cell).to_owned())).collect() };
+        if sql.contains("server_version_num") {
+            return Ok(vec![row(&["170002"])]);
+        }
+        if sql.starts_with("SELECT l.locktype") {
+            return Ok(vec![
+                row(&["transactionid", "", "ShareLock", "false", "194203", "2026-12-02 13:12:31"]),
+                row(&["relation", "accounts", "RowExclusiveLock", "true", "", ""]),
+                row(&["tuple", "accounts", "ExclusiveLock", "true", "page 0, tuple 3", ""]),
+            ]);
+        }
+        let session = |pid: &str, user: &str, database: &str, state: &str, seconds: &str, own: &str, query: &str, blocked_by: &str| {
+            row(&[pid, user, database, "psql", "10.0.0.5", state, "", "", "2026-11-06 09:00:00", "", "2026-11-06 09:01:00", seconds, own, query, blocked_by])
+        };
+        Ok(vec![
+            session("201", "app", "shop", "idle in transaction", "300", "false", "UPDATE accounts SET balance = 0 WHERE id = 1", ""),
+            session("202", "app", "shop", "active", "20", "false", "UPDATE accounts SET balance = 1 WHERE id = 1", "201"),
+            session("203", "reporting", "shop", "active", "10", "false", "UPDATE accounts SET balance = 2 WHERE id = 1", "202"),
+            session("204", "etl", "warehouse", "active", "5", "false", "SELECT count(*) FROM orders", ""),
+            session("206", "tablex", "warehouse", "active", "0.001", "true", "SELECT pid FROM pg_stat_activity", ""),
+        ])
+    }
+
+    fn run(&mut self, _: &str) -> Result<(), crate::sql_account::catalog::ReadError> {
+        Ok(())
+    }
+}
+
+/// B2: the Process List with its Blocked by column, as the blocking tree, and with the Locks pane of the waiting session.
+fn sweep_process_list(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        this.process_list_injected = Some(Arc::new(|| -> Box<dyn crate::app::process_list::ProcessSession> { Box::new(SweepBlockingServer) })
+            as Arc<crate::app::process_list::InjectedSession>);
+        this.open_process_list(crate::ui_fixture::POSTGRES_ID, window, cx);
+    });
+    for _ in 0..10 {
+        c.settle();
+    }
+    let view = c.with_app(|this, _, _| this.process_lists.values().next().cloned().expect("a Process List tab"));
+    match mode {
+        "tree" => {
+            c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.set_tree(true, cx))).unwrap();
+        }
+        _ => {
+            c.mouse(SWEEP_PL_X, SWEEP_PL_ROW_Y, gpui::MouseButton::Left);
+            c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.set_locks_open(true, cx))).unwrap();
+        }
+    }
+    for _ in 0..10 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+const SWEEP_PL_X: f32 = 700.0;
+const SWEEP_PL_ROW_Y: f32 = 277.0;
+
+/// What a PostgreSQL catalog answers about a partitioned `orders` (range, with a sub-partitioned year and a default partition).
+struct SweepPartitionCatalog;
+
+impl crate::sql_account::catalog::CatalogSession for SweepPartitionCatalog {
+    fn rows(&mut self, sql: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+        let rows = |lines: &[&[&str]]| -> crate::sql_account::catalog::TextRows {
+            lines.iter().map(|line| line.iter().map(|cell| (!cell.is_empty()).then(|| (*cell).to_owned())).collect()).collect()
+        };
+        Ok(if sql.contains("c.relkind = 'p'") {
+            rows(&[&["orders"]])
+        } else if sql.contains("pg_get_partkeydef") {
+            rows(&[&["RANGE (created)"]])
+        } else if sql.contains("pg_inherits") && sql.contains("\"orders_2024\"") {
+            rows(&[&["public", "orders_2024_h1", "r", "FOR VALUES FROM ('2024-01-01') TO ('2024-07-01')", "5", "8192", "false"]])
+        } else if sql.contains("pg_inherits") && sql.contains("\"orders\"") {
+            rows(&[
+                &["public", "orders_2023", "r", "FOR VALUES FROM ('2023-01-01') TO ('2024-01-01')", "1200000", "47185920", "false"],
+                &["public", "orders_2024", "p", "FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')", "-1", "8192", "false"],
+                &["public", "orders_default", "r", "DEFAULT", "10", "8192", "true"],
+            ])
+        } else {
+            Vec::new()
+        })
+    }
+}
+
+fn sweep_partition_id(item: Option<&str>) -> NavigatorNodeId {
+    use crate::navigator::TableFolder;
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    match item {
+        Some(item) => NavigatorNodeId::TableItem { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into(), folder: TableFolder::Partitions, item: item.into() },
+        None => NavigatorNodeId::TableFolder { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into(), folder: TableFolder::Partitions },
+    }
+}
+
+/// B3 on the Postgres fixture with `orders` partitioned: the tree with the Partitions folder open (`tree`), the Properties
+/// sub-tab (`properties`), the Attach dialog (`attach`), the review of a Detach (`detach`).
+fn sweep_partitions(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
+    use crate::app::object_actions::ObjectMenuItem;
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        this.table_stats_injected = Some(Arc::new(|_: Option<&str>| -> Box<dyn crate::sql_account::catalog::CatalogSession + Send> { Box::new(SweepPartitionCatalog) })
+            as Arc<crate::app::accounts::InjectedCatalog>);
+        if mode != "properties" {
+            this.seed_connection_tree_scenario();
+            this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+            this.navigator_ui.generation = this.navigator.generation();
+        }
+        cx.notify();
+    });
+    c.settle();
+    if mode == "properties" {
+        sweep_open_orders(c);
+        c.with_app(|this, _, cx| {
+            let tab_id = this.active_id();
+            let row = |name: &str, bound: &str, rows: u64, size: u64, partitioned: bool| crate::partitions::PartitionRow {
+                schema: "public".into(),
+                name: name.into(),
+                method: "RANGE".into(),
+                bound: bound.into(),
+                partitioned,
+                rows: Some(rows),
+                data: Some(size),
+                ..Default::default()
+            };
+            let rows = vec![
+                row("orders_2023", "FOR VALUES FROM ('2023-01-01') TO ('2024-01-01')", 1_200_000, 47_185_920, false),
+                row("orders_2024", "FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')", 0, 8192, true),
+                row("orders_default", "DEFAULT", 10, 8192, false),
+            ];
+            let runtime = this.workspace.runtime_mut(tab_id).unwrap();
+            runtime.columns_panel.presentation = crate::columns_panel::Presentation::Columns;
+            let key = runtime.columns_panel.props.key.clone().expect("the properties were asked for");
+            runtime.columns_panel.props.set_partitions(&key, Some(Arc::new(rows)));
+            this.notify_tab(tab_id, cx);
+        });
+        c.settle();
+        c.with_app(|this, window, cx| {
+            let tab_id = this.active_id();
+            this.select_properties_tab(tab_id, crate::columns_panel::PropertiesTab::Partitions, window, cx);
+        });
+        for _ in 0..4 {
+            c.settle();
+        }
+        return c.shot(&name, c.handle);
+    }
+    for label in ["orders", "Partitions"] {
+        for _ in 0..8 {
+            c.settle();
+        }
+        c.with_app(|this, _, cx| {
+            if let Some(row) = this.navigator.visible_rows().into_iter().find(|row| row.label == label) {
+                this.handle_navigator_disclosure(&row, cx);
+            }
+        });
+    }
+    // A fixture connection has no catalog to read: hand the folder's load to the injected one.
+    c.with_app(|this, _, cx| {
+        let request = crate::navigator::LoadRequest::TableFolder {
+            connection: crate::ui_fixture::POSTGRES_ID.into(),
+            database: "warehouse".into(),
+            schema: "public".into(),
+            object: "orders".into(),
+            folder: crate::navigator::TableFolder::Partitions,
+        };
+        if let Some(generation) = this.navigator.load_generation(&request) {
+            this.dispatch_partitions_load(&request, generation, cx);
+        }
+    });
+    for _ in 0..8 {
+        c.settle();
+    }
+    c.with_app(|this, _, cx| {
+        if let Some(row) = this.navigator.visible_rows().into_iter().find(|row| row.label == "orders_2024") {
+            this.handle_navigator_disclosure(&row, cx);
+        }
+    });
+    for _ in 0..4 {
+        c.settle();
+    }
+    match mode {
+        "attach" | "detach" => {
+            let (item, id) = if mode == "attach" { (ObjectMenuItem::AttachPartition, sweep_partition_id(None)) } else { (ObjectMenuItem::DetachPartition, sweep_partition_id(Some("orders_2023"))) };
+            c.with_app(|this, window, cx| this.run_object_menu_item(item, &id, window, cx));
+            for _ in 0..8 {
+                c.settle();
+            }
+            if mode == "attach" {
+                c.type_text("orders_2025");
+            }
+        }
+        _ => {}
+    }
+    c.shot(&name, c.handle)
+}
+
+/// A Redis session for the Slowlog and Pub/Sub tabs: a log, and (once something is subscribed) a few messages.
+struct SweepRedis(bool);
+
+impl crate::app::redis_session::RedisSession for SweepRedis {
+    fn slowlog_summary(&mut self) -> Result<crate::app::redis_session::SlowlogSummary, crate::sql_account::catalog::ReadError> {
+        Ok(crate::app::redis_session::SlowlogSummary { len: 4, threshold_us: Some(10_000), max_len: Some(128) })
+    }
+
+    fn slowlog_entries(&mut self, _: u64) -> Result<Vec<crate::app::redis_session::SlowlogEntry>, crate::sql_account::catalog::ReadError> {
+        let entry = |id: i64, duration_us: i64, command: &str, client: &str, name: Option<&str>| crate::app::redis_session::SlowlogEntry {
+            id,
+            time_ms: 1_764_000_000_000 + id * 61_000,
+            duration_us,
+            command: command.into(),
+            client: Some(client.into()),
+            client_name: name.map(str::to_owned),
+        };
+        Ok(vec![
+            entry(3, 12_400, "KEYS session:*", "10.0.0.7:51842", None),
+            entry(2, 250_300, "SORT mylist BY nosort LIMIT 0 5000", "10.0.0.9:40112", Some("worker")),
+            entry(1, 31_000, "HGETALL user:1042:profile", "10.0.0.7:51866", Some("api")),
+            entry(0, 10_200, "SET report:2026-12 \"a long value that goes on\"", "10.0.0.12:33004", None),
+        ])
+    }
+
+    fn slowlog_reset(&mut self) -> Result<u64, crate::sql_account::catalog::ReadError> {
+        Ok(0)
+    }
+
+    fn pubsub_poll(&mut self, request: &crate::app::redis_session::PollRequest) -> Result<crate::app::redis_session::PollReply, crate::sql_account::catalog::ReadError> {
+        if self.0 || (request.subscribe.is_empty() && request.psubscribe.is_empty()) {
+            std::thread::sleep(Duration::from_millis(15));
+            return Ok(Default::default());
+        }
+        self.0 = true;
+        let message = |seq: i64, channel: &str, pattern: Option<&str>, payload: &str| crate::app::redis_session::PubMessage {
+            seq,
+            received_ms: 1_764_000_000_000 + seq * 1500,
+            pattern: pattern.map(str::to_owned),
+            channel: channel.into(),
+            preview: crate::app::redis_session::preview_of(payload.as_bytes()),
+            payload: payload.as_bytes().to_vec(),
+            truncated: false,
+        };
+        Ok(crate::app::redis_session::PollReply {
+            messages: vec![
+                message(1, "orders:created", None, "{\"id\":1042,\"total\":18.5,\"items\":[{\"sku\":\"A-1\",\"qty\":2}]}"),
+                message(2, "orders:created", None, "{\"id\":1043,\"total\":7.25,\"items\":[]}"),
+                message(3, "orders:paid", None, "1042"),
+                message(4, "orders:paid", None, "1043"),
+            ],
+            dropped: 0,
+        })
+    }
+
+    fn publish(&mut self, _: &str, _: &str) -> Result<i64, crate::sql_account::catalog::ReadError> {
+        Ok(1)
+    }
+}
+
+/// B4: the Slowlog tab (`slowlog`), the empty Pub/Sub tab (`pubsub-empty`), Pub/Sub subscribed to `orders:*` with the messages in
+/// and one of them selected (`pubsub`).
+fn sweep_redis_panel(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        this.redis_session_injected = Some(Arc::new(|| -> Box<dyn crate::app::redis_session::RedisSession> { Box::new(SweepRedis(false)) })
+            as Arc<crate::app::redis_session::InjectedRedisSession>);
+        if mode == "slowlog" {
+            this.open_redis_slowlog(crate::ui_fixture::REDIS_ID, window, cx);
+        } else {
+            this.open_redis_pubsub(crate::ui_fixture::REDIS_ID, window, cx);
+        }
+    });
+    for _ in 0..8 {
+        c.settle();
+    }
+    if mode == "pubsub" {
+        c.mouse(SWEEP_PS_INPUT.0, SWEEP_PS_INPUT.1, gpui::MouseButton::Left);
+        c.type_text("orders:*");
+        c.key("enter");
+        for _ in 0..6 {
+            c.settle();
+        }
+        c.mouse(700.0, SWEEP_PS_ROW_Y, gpui::MouseButton::Left);
+    }
+    c.shot(&name, c.handle)
+}
+
+const SWEEP_PS_INPUT: (f32, f32) = (384.0, 182.0);
+const SWEEP_PS_ROW_Y: f32 = 257.0;
+
+/// What a server answers a Server Dashboard: one PostgreSQL statistics row, or an `INFO`. The tab's own first reading is this; the
+/// 15 minutes of history behind it are fed in (`DashboardView::feed`), not waited for.
+struct SweepDash;
+
+/// The dashboard's clock in the sweep: five seconds on at every reading, moved past the fed history once it is in.
+static SWEEP_DASH_NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+impl crate::app::dashboard::DashSession for SweepDash {
+    fn rows(&mut self, sql: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+        let row = |cells: &[&str]| -> Vec<Option<String>> { cells.iter().map(|cell| Some((*cell).to_owned())).collect() };
+        if sql.contains("server_version_num") {
+            return Ok(vec![row(&["170002", "0"])]);
+        }
+        Ok(vec![row(&["4", "12", "1", "3.2", "998000", "4990", "99950000", "9995000", "999700", "399800", "99950", "999970000", "9999500", "5000000000", "0"])])
+    }
+
+    fn redis_info(&mut self) -> Result<String, crate::sql_account::catalog::ReadError> {
+        Ok("connected_clients:12\r\nused_memory:50000000\r\ntotal_commands_processed:996000\r\nkeyspace_hits:899000\r\nkeyspace_misses:99700\r\ndb0:keys=4200,expires=0\r\n".into())
+    }
+}
+
+/// The fed history: 180 readings five seconds apart (15 minutes), with waves so every card has a line to look at.
+fn sweep_dash_history(redis: bool, gaps: bool) -> Vec<crate::app::dashboard::Sample> {
+    use crate::app::dashboard::{Raw, Sample, Top};
+    let (mut commits, mut rollbacks, mut returned, mut fetched, mut inserted, mut updated, mut deleted, mut hit, mut read) = (1.0e6, 5.0e3, 1.0e8, 1.0e7, 1.0e6, 4.0e5, 1.0e5, 1.0e9, 1.0e7);
+    let (mut commands, mut hits, mut misses) = (1.0e6, 9.0e5, 1.0e5);
+    let mut samples = Vec::new();
+    for k in 1..=180u32 {
+        let (t, at) = (f64::from(k), f64::from(k) * 5.0);
+        let wave = |period: f64, amp: f64| (t / period).sin() * amp;
+        let values: Vec<(&'static str, f64)> = if redis {
+            commands += (900.0 + wave(9.0, 400.0)) * 5.0;
+            hits += (800.0 + wave(7.0, 100.0)) * 5.0;
+            misses += (60.0 + wave(5.0, 30.0)) * 5.0;
+            vec![
+                ("connected_clients", (12.0 + wave(13.0, 4.0)).round()),
+                ("total_commands_processed", commands),
+                ("used_memory", 5.0e7 + t * 2.0e5 + wave(17.0, 1.0e6)),
+                ("keyspace_hits", hits),
+                ("keyspace_misses", misses),
+                ("keys", 4200.0 + t * 8.0),
+            ]
+        } else if gaps && (70..78).contains(&k) {
+            // The server did not answer: nothing was read.
+            Vec::new()
+        } else {
+            commits += (420.0 + wave(6.0, 160.0)) * 5.0;
+            rollbacks += (3.0 + wave(8.0, 2.0)) * 5.0;
+            returned += (9000.0 + wave(10.0, 4000.0)) * 5.0;
+            fetched += (800.0 + wave(12.0, 300.0)) * 5.0;
+            inserted += (60.0 + wave(7.0, 50.0)) * 5.0;
+            updated += (35.0 + wave(9.0, 25.0)) * 5.0;
+            deleted += (8.0 + wave(11.0, 6.0)) * 5.0;
+            hit += (6000.0 + wave(5.0, 900.0)) * 5.0;
+            read += (90.0 + wave(4.0, 50.0)) * 5.0;
+            vec![
+                ("sess_active", (4.0 + wave(7.0, 3.0)).round()),
+                ("sess_idle", (12.0 + wave(11.0, 3.0)).round()),
+                ("sess_idle_tx", (1.0 + wave(5.0, 1.0)).round().max(0.0)),
+                ("longest_query", (3.0 + wave(9.0, 2.5)).max(0.1)),
+                ("xact_commit", commits),
+                ("xact_rollback", rollbacks),
+                ("tup_returned", returned),
+                ("tup_fetched", fetched),
+                ("tup_inserted", inserted),
+                ("tup_updated", updated),
+                ("tup_deleted", deleted),
+                ("blks_hit", hit),
+                ("blks_read", read),
+                ("db_size", 5.0e9 + t * 3.0e5),
+                ("locks_waiting", (0.5 + wave(15.0, 1.5)).round().max(0.0)),
+            ]
+        };
+        samples.push(Sample { raw: Raw { at, values }, top: Top::Keep });
+    }
+    samples
+}
+
+fn sweep_dash_top() -> Vec<crate::app::dashboard::TopQuery> {
+    let row = |query: &str, calls: f64, total_ms: f64, rows: f64| crate::app::dashboard::TopQuery { query: query.into(), calls, total_ms, mean_ms: total_ms / calls, rows };
+    vec![
+        row("SELECT o.id, o.total FROM orders o JOIN customers c ON c.id = o.customer_id WHERE c.region = $1 AND o.status = $2 ORDER BY o.created_at DESC LIMIT $3", 48210.0, 912_340.5, 482_100.0),
+        row("UPDATE accounts SET balance = balance - $1 WHERE id = $2", 9_120.0, 154_220.0, 9_120.0),
+        row("SELECT count(*) FROM events WHERE created_at > now() - interval '1 hour'", 610.0, 98_000.0, 610.0),
+        row("INSERT INTO audit_log (actor, action, payload) VALUES ($1, $2, $3)", 120_400.0, 61_300.0, 120_400.0),
+    ]
+}
+
+/// B-dashboard: the Server Dashboard on a server that has run for 15 minutes (`postgres`), with a stretch where it did not answer and the
+/// message that goes with it (`gaps`), and the Redis one.
+fn sweep_dashboard(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
+    use crate::app::dashboard::Top;
+    let name = c.name.clone();
+    SWEEP_DASH_NOW.store(0, std::sync::atomic::Ordering::Relaxed);
+    c.with_app(|this, window, cx| {
+        this.dashboard_injected = Some(Arc::new(crate::app::dashboard::Injected {
+            make: Box::new(|| Box::new(SweepDash) as Box<dyn crate::app::dashboard::DashSession>),
+            clock: Arc::new(|| f64::from(SWEEP_DASH_NOW.fetch_add(5, std::sync::atomic::Ordering::Relaxed))),
+        }));
+        let connection = if mode == "redis" { crate::ui_fixture::REDIS_ID } else { crate::ui_fixture::POSTGRES_ID };
+        this.open_dashboard(connection, window, cx);
+        // The clock stops before it can tick: the fake time of the sweep must not read over the history that is fed in.
+        let view = this.dashboards.values().next().cloned().expect("a Server Dashboard tab");
+        view.update(cx, |view, _| view.stop_clock());
+    });
+    let view = c.with_app(|this, _, _| this.dashboards.values().next().cloned().expect("a Server Dashboard tab"));
+    // The tab's own first reading comes from a worker thread: it is in before the history is (it is the oldest point).
+    for _ in 0..500 {
+        if c.cx.update(|app| view.read(app).snapshot().samples) >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        c.settle();
+    }
+    let mut history = sweep_dash_history(mode == "redis", mode == "gaps");
+    if mode != "redis" {
+        if let Some(last) = history.last_mut() {
+            last.top = Top::Rows(sweep_dash_top());
+        }
+    }
+    for sample in history {
+        c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.feed(sample, cx))).unwrap();
+    }
+    if mode == "gaps" {
+        c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.feed_failure(905.0, "terminating connection due to administrator command".into(), cx))).unwrap();
+    }
+    for _ in 0..8 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// B5: a SQL file tab with edits of its own whose file changed on disk (`changed`) or went away (`missing`): the banner above the editor.
+fn sweep_file_changed(c: &mut SweepCapture, missing: bool) -> Result<(), String> {
+    let name = c.name.clone();
+    let dir = std::env::temp_dir().join(format!("tablex-sweep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let path = dir.join("monthly_report.sql");
+    std::fs::write(&path, "SELECT id, name, status\nFROM orders\nWHERE status = 'pending'\nORDER BY id;\n").map_err(|error| error.to_string())?;
+    let opened = path.clone();
+    c.with_app(|this, window, cx| this.open_sql_path(opened, window, cx));
+    for _ in 0..6 {
+        c.settle();
+    }
+    let stamp = crate::sql_file::stamp(&path).map_err(|error| error.to_string())?;
+    let change = if missing {
+        crate::app::file_changed::FileChange::Missing
+    } else {
+        crate::app::file_changed::FileChange::Changed { disk: Arc::from("SELECT id, name\nFROM orders\nWHERE status = 'paid';\n"), stamp }
+    };
+    c.with_app(|this, _, cx| {
+        let tab_id = this.active_id();
+        this.file_changes.banners.insert(tab_id, change);
+        cx.notify();
+    });
+    for _ in 0..4 {
+        c.settle();
+    }
+    let shot = c.shot(&name, c.handle);
+    let _ = std::fs::remove_dir_all(&dir);
+    shot
+}
+
+/// Column Profile on the fixture's `orders`, seeded (no server): `whole` the table read whole with a number selected (its histogram);
+/// `sample` a sample with a text selected (its most frequent values); `reading` a profile still reading, with the Cancel button;
+/// `date` a date selected; `failed` a column that could not be read, selected.
+fn sweep_profile(c: &mut SweepCapture, case: &str) -> Result<(), String> {
+    use crate::app::profile::model::{self, ColumnProfile, Scope};
+    use crate::app::profile::sql::Kind;
+    let name = c.name.clone();
+    let column = |name: &str, data_type: &str, kind: Kind, rows: u64, non_null: u64, distinct: u64| ColumnProfile { rows, non_null, distinct: Some(distinct), ..ColumnProfile::new(name, data_type, kind) };
+    let top = |values: &[(&str, u64)]| values.iter().map(|(value, count)| ((*value).to_owned(), *count)).collect::<Vec<_>>();
+    let rows = if case == "sample" { 100_000 } else { 48_213 };
+    let mut id = column("id", "bigint", Kind::Number, rows, rows, rows);
+    (id.min, id.max, id.avg, id.median) = (Some("1".into()), Some(rows.to_string()), Some(format!("{}", rows / 2)), Some(format!("{}", rows / 2)));
+    let mut customer = column("customer", "character varying(120)", Kind::Text, rows, rows - 38, rows / 9);
+    (customer.min, customer.max) = (Some("Abbott Freight".into()), Some("Zenith Supply Co.".into()));
+    (customer.len_min, customer.len_max, customer.len_avg) = (Some(4), Some(61), Some(17.4));
+    customer.top = top(&[("Harbor Lane Traders", 1204), ("Northwind Retail", 987), ("Pacific Acme Ltd", 902), ("Blue Spruce Foods", 744), ("Orchard & Vine", 690), ("Summit Outfitters", 655), ("Kestrel Logistics", 601), ("Redwood Hardware", 512), ("Lumen Optics", 498), ("Granite Works", 430)]);
+    let mut status = column("status", "text", Kind::Text, rows, rows, 5);
+    (status.min, status.max) = (Some("cancelled".into()), Some("shipped".into()));
+    (status.len_min, status.len_max, status.len_avg) = (Some(4), Some(9), Some(6.3));
+    status.top = top(&[("shipped", 31_204), ("paid", 9_870), ("pending", 5_122), ("cancelled", 1_433), ("refunded", 584)]);
+    let mut total = column("total", "numeric(12,2)", Kind::Number, rows, rows - 412, 9_377);
+    (total.min, total.max, total.avg, total.median) = (Some("0.99".into()), Some("12480.00".into()), Some("184.3127".into()), Some("96.50".into()));
+    total.top = top(&[("19.99", 1544), ("49.00", 1210), ("9.99", 1042), ("99.00", 880), ("149.00", 702), ("24.50", 640), ("59.90", 611), ("199.00", 540), ("29.99", 502), ("79.00", 477)]);
+    let mut quantity = column("quantity", "integer", Kind::Number, rows, rows, 18);
+    (quantity.min, quantity.max, quantity.avg, quantity.median) = (Some("1".into()), Some("24".into()), Some("2.7412".into()), Some("2".into()));
+    quantity.top = top(&[("1", 20_100), ("2", 12_040), ("3", 6_400), ("4", 3_020), ("5", 1_990)]);
+    let mut created = column("created_at", "timestamp without time zone", Kind::Date, rows, rows, rows - 120);
+    (created.min, created.max, created.avg, created.median) = (Some("2021-03-04 09:12:44".into()), Some("2024-11-28 17:03:09".into()), Some("2023-02-19 11:48:31".into()), Some("2023-03-02 06:20:15".into()));
+    let mut shipped = column("shipped", "boolean", Kind::Boolean, rows, rows - 3_911, 2);
+    shipped.top = top(&[("true", 31_204), ("false", 13_098)]);
+    let mut note = column("note", "text", Kind::Text, rows, 6_210, 5_804);
+    (note.min, note.max) = (Some("Call before delivery".into()), Some("Wrap as a gift".into()));
+    (note.len_min, note.len_max, note.len_avg) = (Some(3), Some(840), Some(52.9));
+    note.top = top(&[("Leave at the door", 402), ("Call before delivery", 311), ("", 12)]);
+    let payload = column("payload", "bytea", Kind::Opaque, rows, rows - 40_100, 0);
+    let mut discount = ColumnProfile::new("discount", "numeric(5,2)", Kind::Number);
+    discount.error = Some("canceling statement due to statement timeout".into());
+    let mut columns: Vec<(String, String, Option<ColumnProfile>)> = [id, customer, status, total, quantity, created, shipped, note, payload, discount].into_iter().map(|profile| (profile.name.clone(), profile.data_type.clone(), Some(profile))).collect();
+    let (selected, histogram) = match case {
+        "sample" => (2, None),
+        "date" => (5, {
+            let plan = model::bucket_plan(1_614_849_164.0, 1_732_813_389.0, false).unwrap();
+            let heights = [12u64, 40, 90, 160, 310, 420, 640, 880, 1210, 1450, 1900, 2210, 2480, 2300, 2100, 1700, 1280, 900, 560, 210];
+            Some(model::histogram(Kind::Date, false, plan, &heights.iter().enumerate().map(|(at, count)| (at as f64, *count * 2)).collect::<Vec<_>>()))
+        }),
+        "failed" => (9, None),
+        _ => (3, {
+            let plan = model::bucket_plan(0.99, 12480.0, false).unwrap();
+            let heights = [21_400u64, 11_200, 6_300, 3_100, 1_800, 1_100, 800, 520, 380, 240, 160, 110, 80, 60, 40, 22, 14, 9, 5, 3];
+            Some(model::histogram(Kind::Number, false, plan, &heights.iter().enumerate().map(|(at, count)| (at as f64, *count)).collect::<Vec<_>>()))
+        }),
+    };
+    let reading = case == "reading";
+    if reading {
+        columns.iter_mut().skip(4).for_each(|(_, _, profile)| *profile = None);
+    }
+    let scope = if case == "sample" { Scope { total: None, estimate: Some(12_480_000), sample: Some(100_000), approximate: false, percent: Some(1.0) } } else { Scope { total: Some(48_213), estimate: Some(48_213), sample: None, approximate: false, percent: None } };
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        let target = crate::app::profile::ProfileTarget { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into(), table: "orders".into(), kind: ConnectionKind::Postgres, is_table: true };
+        let view = this.create_profile_tab(target, None, cx);
+        view.update(cx, |view, cx| view.seed(columns, scope, selected, histogram, reading, cx));
+    });
+    for _ in 0..3 {
+        c.settle();
+    }
+    c.shot_all(&name)
+}
+
+/// B7: the Generate Test Data wizard on the fixture's `orders`, at the step `step` (`columns`, `settings`, `run`); `production`: on a
+/// connection of a production type.
+fn sweep_mock_data(c: &mut SweepCapture, step: &str, production: bool) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        if production {
+            let profile = crate::settings::connection::ConnectionProfile { type_id: crate::settings::connection::PRODUCTION.into(), ..Default::default() };
+            this.connection_policy.set_profile(crate::ui_fixture::POSTGRES_ID, profile);
+        }
+        let origin = crate::app::structure_edit::apply::TableOrigin {
+            connection: crate::ui_fixture::POSTGRES_ID.into(),
+            database: "warehouse".into(),
+            schema: "public".into(),
+            object: "orders".into(),
+        };
+        this.open_mock_data(origin, window, cx);
+    });
+    for _ in 0..8 {
+        c.settle();
+    }
+    let view = c.with_app(|this, _, _| this.mock_datas.values().next().cloned().expect("a Generate Test Data tab"));
+    let steps = match step {
+        "columns" => 0,
+        "settings" => 1,
+        _ => 2,
+    };
+    for _ in 0..steps {
+        c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.next(window, cx))).unwrap();
+        for _ in 0..4 {
+            c.settle();
+        }
+    }
+    c.shot(&name, c.handle)
+}
+
+/// Build Query on the Postgres fixture with tables of a made-up shop: `empty` (a schema's menu: no table yet), `joins` (three tables
+/// and the line of a join picked), `grid` (aggregates, a filter, a sort and a LEFT join), `results` (the same after Run) and
+/// `self-join` (one table twice: the second box has an alias).
+fn sweep_query_builder(c: &mut SweepCapture, stage: &str) -> Result<(), String> {
+    use crate::app::query_builder::model::{fixtures, Aggregate, JoinKind, SortDir};
+    use crate::app::results::diagram::model::TableRef;
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        let namespace = crate::app::data_transfer::Namespace { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into() };
+        this.open_query_builder(namespace, None, window, cx);
+    });
+    for _ in 0..4 {
+        c.settle();
+    }
+    let view = c.with_app(|this, _, _| this.query_builders.values().next().cloned().expect("a Query Builder tab"));
+    let table = |name: &str| TableRef { database: "warehouse".into(), schema: Some("public".into()), table: name.into() };
+    let customers = fixtures::properties(&["id", "name", "city"], &[]);
+    let orders = fixtures::properties(&["id", "customer_id", "total", "status"], &[(&["customer_id"], "public.customers", &["id"])]);
+    let items = fixtures::properties(&["id", "order_id", "sku", "qty"], &[(&["order_id"], "public.orders", &["id"])]);
+    let staff = fixtures::properties(&["id", "name", "boss_id"], &[(&["boss_id"], "public.staff", &["id"])]);
+    let tables: Vec<(&str, Arc<crate::catalog::TableProperties>)> = match stage {
+        "empty" => Vec::new(),
+        "self-join" => vec![("staff", staff.clone()), ("staff", staff)],
+        _ => vec![("orders", orders), ("customers", customers), ("items", items)],
+    };
+    let ticks: &[(usize, &str)] = match stage {
+        "self-join" => &[(0, "name"), (1, "name")],
+        "empty" => &[],
+        _ => &[(1, "name"), (0, "status"), (0, "total"), (2, "qty")],
+    };
+    c.cx.update_window(c.handle, |_, _, app| {
+        view.update(app, |view, cx| {
+            for (name, properties) in tables {
+                view.place_for_test(table(name), properties, cx);
+            }
+            for (at, column) in ticks {
+                view.tick_for_test(*at, column, cx);
+            }
+            if matches!(stage, "joins" | "grid" | "results") {
+                view.join_for_test(0, None, cx);
+            }
+            if stage == "self-join" {
+                view.edit_row_for_test(1, |row| row.alias = "boss".into(), cx);
+            }
+            if matches!(stage, "grid" | "results") {
+                // name, status, SUM(total) > 100, COUNT(DISTINCT qty); orders LEFT JOIN customers; sorted by name.
+                view.join_for_test(0, Some(JoinKind::Left), cx);
+                view.edit_row_for_test(1, |row| row.filter = "<> 'internal'".into(), cx);
+                view.edit_row_for_test(2, |row| {
+                    row.aggregate = Aggregate::Sum;
+                    row.alias = "spent".into();
+                    row.filter = "> 100".into();
+                }, cx);
+                view.edit_row_for_test(3, |row| row.aggregate = Aggregate::CountDistinct, cx);
+                view.sort_for_test(0, SortDir::Asc, cx);
+                view.sort_for_test(2, SortDir::Desc, cx);
+            }
+        })
+    })
+    .map_err(|error| error.to_string())?;
+    c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.show_rows_for_test(window, cx))).map_err(|error| error.to_string())?;
+    for _ in 0..8 {
+        c.settle();
+    }
+    if stage == "results" {
+        // Run puts the rows in the tab's grid; the capture puts a few there the way the import preview does.
+        let tab = c.with_app(|this, _, _| this.workspace.active_tab().map(|tab| tab.id).expect("the builder tab"));
+        c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.mark_ran_for_test(cx))).map_err(|error| error.to_string())?;
+        c.with_app(|this, _, cx| {
+            let rows = [("ann", "415", "9"), ("bea", "280", "5"), ("cy", "190", "4"), ("dee", "150", "7")];
+            let columns = ["name".to_owned(), "spent".to_owned(), "COUNT(DISTINCT qty)".to_owned()];
+            this.show_text_preview(tab, &columns, &["text".into(), "numeric".into(), "bigint".into()], rows.len(), |row, column| Some([rows[row].0, rows[row].1, rows[row].2][column].to_owned()), cx);
+        });
+        for _ in 0..8 {
+            c.settle();
+        }
+    }
+    c.shot(&name, c.handle)
+}
+
+/// B8: the backup and restore wizard on the Mongo fixture's first database, with fake `mongodump` / `mongorestore` that only
+/// answer `--version`. `step`: `source`, `settings`, `restore` (the flags of a restore of an archive) or `summary` (a restore that ended).
+fn sweep_mongo_backup(c: &mut SweepCapture, step: &str) -> Result<(), String> {
+    use crate::app::backup::Mode;
+    use crate::backup::job::{Operation, Outcome, Report};
+    use crate::backup::process::{RunState, Stream};
+    use std::os::unix::fs::PermissionsExt as _;
+    let name = c.name.clone();
+    let dir = std::env::temp_dir().join(format!("tablex-sweep-backup-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    for (tool, version) in [("mongodump", "mongodump version: 100.9.4"), ("mongorestore", "mongorestore version: 100.9.4")] {
+        let path = dir.join(tool);
+        std::fs::write(&path, format!("#!/bin/sh\necho '{version}'\n")).map_err(|error| error.to_string())?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
+    }
+    let archive = dir.join("fixture_db_0-20261202.archive.gz");
+    std::fs::write(&archive, [0x6d, 0xe2, 0x99, 0x81, 0, 0, 0, 0]).map_err(|error| error.to_string())?;
+    let mongo = crate::ui_fixture::MONGO_ID;
+    let (dump, restore) = (dir.join("mongodump").display().to_string(), dir.join("mongorestore").display().to_string());
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        let mut settings = (**this.settings).clone();
+        settings.query.mongodump_path = dump;
+        settings.query.mongorestore_path = restore;
+        *this.settings = Arc::new(settings);
+        this.driver_runtime.session_uris.insert(mongo.into(), engine_connect::records::RuntimeUri::new("mongodb://ann@127.0.0.1:27017/fixture_db_0".to_owned()));
+        cx.notify();
+    });
+    c.settle();
+    let target = crate::app::data_transfer::Namespace { connection: mongo.into(), database: "fixture_db_0".into(), schema: String::new() };
+    let restoring = matches!(step, "restore" | "summary");
+    let init = crate::app::backup::BackupInit {
+        mode: if restoring { Mode::Restore } else { Mode::Backup },
+        target,
+        tables: Vec::new(),
+        archive: restoring.then(|| archive.clone()),
+    };
+    c.with_app(|this, window, cx| this.open_backup(init, window, cx));
+    for _ in 0..6 {
+        c.settle();
+    }
+    let wizard = c.with_app(|this, _, _| this.backups.values().next().cloned().expect("the wizard"));
+    if step != "source" {
+        c.cx.update_window(c.handle, |_, window, app| wizard.update(app, |view, cx| view.next(window, cx))).unwrap();
+        for _ in 0..4 {
+            c.settle();
+        }
+    }
+    if step == "summary" {
+        let state = RunState::new();
+        state.push(Stream::Err, "2026-12-02T10:01:00.000+0000\trestoring fixture_db_0.orders from archive");
+        state.push(Stream::Err, "2026-12-02T10:01:05.000+0000\t10 document(s) restored successfully. 0 document(s) failed to restore.");
+        let report = Report {
+            operation: Operation::Restore,
+            outcome: Outcome::Completed,
+            tool: Some("mongorestore 100.9.4".into()),
+            command: Some("mongorestore --uri=<hidden> --gzip --archive=fixture_db_0-20261202.archive.gz".into()),
+            output: None,
+            documents: Some((10, 0)),
+            bytes: 0,
+            elapsed: Duration::from_secs_f64(5.2),
+            errors: Vec::new(),
+            leftover: None,
+            via: None,
+        };
+        c.cx.update_window(c.handle, |_, _, app| wizard.update(app, |view, cx| view.seed_report(report, state, cx))).unwrap();
+        for _ in 0..4 {
+            c.settle();
+        }
+    }
+    let shot = c.shot(&name, c.handle);
+    let _ = std::fs::remove_dir_all(&dir);
+    shot
+}
+
+/// A schema with a few tables and views for the data dictionary dialog.
+struct SweepDictionaryReader;
+
+impl crate::app::schema_compare::SchemaReader for SweepDictionaryReader {
+    fn list(&mut self) -> Result<Vec<(String, bool)>, String> {
+        Ok(["accounts", "customers", "order_lines", "orders", "recent_orders"].iter().map(|name| ((*name).to_owned(), *name == "recent_orders")).collect())
+    }
+
+    fn describe(&mut self, name: &str) -> Result<Option<engine_driver_api::sql::TableProperties>, String> {
+        let column = |name: &str, data_type: &str, primary_key: bool| engine_driver_api::sql::TableColumn { name: name.into(), data_type: data_type.into(), nullable: !primary_key, primary_key, ..Default::default() };
+        Ok(Some(engine_driver_api::sql::TableProperties { columns: vec![column("id", "bigint", true), column(&format!("{name}_name"), "text", false)], ..Default::default() }))
+    }
+}
+
+/// A MongoDB database for the data dictionary dialog.
+struct SweepDictionaryMongo;
+
+impl crate::app::data_dictionary::MongoSource for SweepDictionaryMongo {
+    fn collections(&mut self) -> Result<Vec<String>, String> {
+        Ok(["customers", "events", "orders", "sessions"].iter().map(|name| (*name).to_owned()).collect())
+    }
+
+    fn validator(&mut self, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    fn sample(&mut self, _: &str, size: u32, _: &std::sync::atomic::AtomicBool) -> Result<crate::mongo_sample::Sample, String> {
+        Ok(crate::mongo_sample::Sample { documents: size as usize, fields: vec![crate::mongo_sample::SampledField { path: "_id".into(), types: vec!["objectId"], percent: 100 }] })
+    }
+
+    fn indexes(&mut self, _: &str) -> Result<Vec<crate::mongo_admin::MongoIndexInfo>, String> {
+        Ok(Vec::new())
+    }
+}
+
+/// B9: the Export Data Dictionary dialog on the Postgres fixture's `public` schema (`sql`), or on the Mongo fixture's first database
+/// (`mongo`, which also samples documents).
+fn sweep_data_dictionary(c: &mut SweepCapture, mongo: bool) -> Result<(), String> {
+    use crate::app::data_dictionary::Scope;
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        this.seed_connection_tree_scenario();
+        this.schema_compare_injected = Some(Arc::new(|_: &crate::app::data_transfer::Namespace| -> Box<dyn crate::app::schema_compare::SchemaReader> { Box::new(SweepDictionaryReader) })
+            as Arc<crate::app::schema_compare::InjectedReader>);
+        this.data_dictionary_mongo_injected = Some(Arc::new(|| -> Box<dyn crate::app::data_dictionary::MongoSource> { Box::new(SweepDictionaryMongo) })
+            as Arc<crate::app::data_dictionary::InjectedMongo>);
+        let scope = if mongo {
+            let id = NavigatorNodeId::Database { connection: crate::ui_fixture::MONGO_ID.into(), database: "fixture_db_0".into() };
+            Scope::Mongo { id, connection: crate::ui_fixture::MONGO_ID.into(), database: "fixture_db_0".into() }
+        } else {
+            Scope::Sql(crate::app::data_transfer::Namespace { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into() })
+        };
+        this.open_data_dictionary(scope, window, cx);
+    });
+    for _ in 0..10 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// B10: three SSH profiles in the app database (the test binary's own temporary one), stored before the app opens so the connection
+/// dialog's Tunnel tab offers them.
+fn sweep_store_ssh_profiles() -> Result<(), String> {
+    use crate::ssh_tunnel::{SshAuthMethod, SshSettings};
+    use engine_connect::tunnel::profile::{self, SshProfile};
+    let db = engine_storage::app_db::default_path();
+    for (index, (name, host, user, port)) in [("Production bastion", "bastion.example.com", "deploy", 22), ("Staging jump host", "jump.staging.example.com", "ops", 2222), ("Office gateway", "gw.office.example.com", "ann", 22)].into_iter().enumerate() {
+        let route = SshSettings { enabled: true, host: host.into(), port: port.to_string(), user: user.into(), auth: SshAuthMethod::Agent, ..SshSettings::default() };
+        let made = SshProfile::new(format!("sweep-profile-{index}"), name.into(), &route, 1.0 + index as f64);
+        profile::save(&db, &made)?;
+    }
+    Ok(())
+}
+
+/// B10: the Settings page of SSH profiles.
+fn sweep_ssh_profiles_page(c: &mut SweepCapture) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        this.open_settings(window, cx);
+        this.settings_go_to_page(crate::app::settings_view::Page::SshProfiles, cx);
+    });
+    for _ in 0..4 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// B10: the Tunnel tab with a stored profile picked in the profile select (`open`: the select left open on the list).
+fn sweep_ssh_profile_picked(c: &mut SweepCapture, open: bool) -> Result<(), String> {
+    let name = c.name.clone();
+    c.settle();
+    c.mouse(685.0, 282.0, gpui::MouseButton::Left);
+    if open {
+        return c.shot(&name, c.handle);
+    }
+    c.key("down");
+    c.key("down");
+    c.key("enter");
+    c.shot(&name, c.handle)
+}
+
 fn sweep_mongo_view_switch(c: &mut SweepCapture) -> Result<(), String> {
     let name = c.name.clone();
     c.settle();
@@ -1041,6 +2391,9 @@ fn sweep_run(
     size_tag: &str,
 ) -> Result<Vec<String>, String> {
     let _env = SweepEnv::set(job.seeds);
+    if job.name.starts_with("ssh-profile") {
+        sweep_store_ssh_profiles()?;
+    }
     let args = ["--ui-scenario", job.scenario, "--ui-fixture", job.fixture];
     // The narrow fixture is about the small window.
     let size = if job.fixture == "narrow" {
@@ -1212,4 +2565,88 @@ fn capture_ui_sweep() {
         dir.join("index.html").display()
     );
     assert!(failures.is_empty(), "render errors:\n{}", failures.join("\n"));
+}
+
+/// The time zone work: the cell details' conversion with its controls, a column's format dialog, and the
+/// connection dialog's session zone (Advanced) and zone override (Overrides).
+fn sweep_time_zone(c: &mut SweepCapture, what: &str) -> Result<(), String> {
+    use crate::time_zone::{Pattern, TimeFormat, Zone};
+    c.settle();
+    let name = c.name.clone();
+    match what {
+        "convert" => {
+            let found = c.with_app(|this, window, cx| {
+                let tab = this.active_id();
+                if let Some(runtime) = this.workspace.runtime_mut(tab) {
+                    runtime.cell_detail.right_width = 300.0;
+                }
+                this.open_cell_detail_tab(tab, CellDetailTab::Details, cx);
+                this.set_cell_detail_placement(tab, CellDetailPlacement::Right, cx);
+                let position = (0..24).find_map(|column| {
+                    let position = crate::grid::CellPosition { row: 0, column };
+                    this.select_grid_cell(tab, position);
+                    this.refresh_cell_detail(tab);
+                    this.selected_cell_detail(tab)
+                        .filter(|detail| crate::cell_value::convert_options(&detail.value).contains(&crate::cell_value::ConvertKind::TimeZone))
+                        .map(|_| position)
+                })?;
+                let format = TimeFormat { target: Zone::Named("Asia/Ho_Chi_Minh".into()), pattern: Pattern::DateTimeZone, ..TimeFormat::default() };
+                let form = crate::app::time_format_form::TimeFormatForm::new(&format, window, cx);
+                let view = this.view_mut(tab);
+                view.detail_ui.time = Some(form);
+                view.detail_ui.convert = Some((tab, crate::cell_value::ConvertKind::TimeZone));
+                cx.notify();
+                Some(position)
+            });
+            if found.is_none() {
+                return Err("no cell the time zone conversion applies to in the first row".into());
+            }
+        }
+        "grid" => {
+            // "Show date-times in" set: the moved date columns name their zone in the header, and the
+            // value pane shows a moved cell as the grid does.
+            c.with_app(|this, _, cx| {
+                let mut settings = (**this.settings).clone();
+                settings.results.datetime_zone = "Asia/Tokyo".into();
+                this.apply_settings(settings, None, cx);
+                let tab = this.active_id();
+                if let Some(runtime) = this.workspace.runtime_mut(tab) {
+                    runtime.cell_detail.right_width = 300.0;
+                }
+                this.open_cell_detail_tab(tab, CellDetailTab::Details, cx);
+                this.set_cell_detail_placement(tab, CellDetailPlacement::Right, cx);
+                let moved = this.view(tab).grid_ui.zone_marks.as_ref().and_then(|marks| marks.iter().position(Option::is_some));
+                if let Some(column) = moved {
+                    this.select_grid_cell(tab, crate::grid::CellPosition { row: 0, column });
+                    this.refresh_cell_detail(tab);
+                }
+            });
+        }
+        _ => {
+            c.with_app(|this, window, cx| {
+                let key = crate::app::column_time::ColumnKey { database: "shop".into(), schema: "public".into(), table: "orders".into(), column: "created_at".into() };
+                this.show_column_time_dialog(
+                    "sweep".into(),
+                    key,
+                    crate::app::column_time::TimeMenu::Integer,
+                    Some("1752033379".into()),
+                    Some(TimeFormat { target: Zone::Named("Asia/Ho_Chi_Minh".into()), pattern: Pattern::DateTimeOffset, ..TimeFormat::default() }),
+                    window,
+                    cx,
+                );
+            });
+        }
+    }
+    c.settle();
+    c.shot_all(&name)
+}
+
+fn sweep_time_zone_connection(c: &mut SweepCapture, tab: crate::connection_dialog::ConfigTab) -> Result<(), String> {
+    let inputs = c
+        .with_app(|this, _, _| this.connection_ui.last_inputs.clone())
+        .ok_or("the connection dialog is not open")?;
+    c.with_app(|_, window, cx| inputs.show_time_zone_for_capture(tab, window, cx));
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
 }

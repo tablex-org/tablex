@@ -1,5 +1,5 @@
-//! A `pg_dump` archive: which kind it is, and its table of contents as `pg_restore --list` prints it, so the
-//! user can choose what is restored (`pg_restore --use-list`).
+//! A backup chosen to restore: which kind it is (a `pg_dump` archive, a `mongodump` archive or folder), and the table of contents of
+//! a `pg_dump` archive as `pg_restore --list` prints it, so the user can choose what is restored (`pg_restore --use-list`).
 
 use std::collections::HashSet;
 use std::io::Read as _;
@@ -16,6 +16,12 @@ pub enum ArchiveKind {
     Directory,
     /// An SQL script: not for `pg_restore`.
     Plain,
+    /// `mongodump --archive`.
+    MongoArchive,
+    /// `mongodump --archive --gzip`: the whole file is gzip.
+    MongoGzipArchive,
+    /// `mongodump --out`: a folder of `<database>/<collection>.bson`.
+    MongoDirectory,
 }
 
 impl ArchiveKind {
@@ -25,8 +31,39 @@ impl ArchiveKind {
             Self::Tar => "tar archive",
             Self::Directory => "directory archive",
             Self::Plain => "SQL script",
+            Self::MongoArchive => "mongodump archive",
+            Self::MongoGzipArchive => "mongodump archive (gzip)",
+            Self::MongoDirectory => "mongodump folder",
         }
     }
+
+    /// For `pg_restore`.
+    pub fn is_postgres(self) -> bool {
+        matches!(self, Self::Custom | Self::Tar | Self::Directory)
+    }
+
+    /// For `mongorestore`.
+    pub fn is_mongo(self) -> bool {
+        matches!(self, Self::MongoArchive | Self::MongoGzipArchive | Self::MongoDirectory)
+    }
+}
+
+/// The first bytes of a `mongodump --archive`: the magic number `0x8199e26d`, which the tool writes little-endian (the other order is
+/// accepted too).
+const MONGO_ARCHIVE_MAGIC: [[u8; 4]; 2] = [[0x6d, 0xe2, 0x99, 0x81], [0x81, 0x99, 0xe2, 0x6d]];
+
+/// Whether `dir` holds `.bson` files, directly (a database's folder) or in a folder of its own (a dump folder).
+fn holds_bson(dir: &Path) -> bool {
+    let is_bson = |path: &Path| path.extension().is_some_and(|extension| extension == "bson" || (extension == "gz" && path.file_stem().is_some_and(|stem| Path::new(stem).extension().is_some_and(|inner| inner == "bson"))));
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().take(10_000).any(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            std::fs::read_dir(&path).into_iter().flatten().flatten().take(10_000).any(|inner| is_bson(&inner.path()))
+        } else {
+            is_bson(&path)
+        }
+    })
 }
 
 /// Looks at `path`: the first bytes of a file, the `toc.dat` of a directory.
@@ -34,14 +71,21 @@ pub fn detect_archive(path: &Path) -> std::io::Result<ArchiveKind> {
     if path.is_dir() {
         return if path.join("toc.dat").is_file() {
             Ok(ArchiveKind::Directory)
+        } else if holds_bson(path) {
+            Ok(ArchiveKind::MongoDirectory)
         } else {
-            Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "this folder is not a pg_dump directory archive: it has no toc.dat"))
+            Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "this folder is neither a pg_dump directory archive (no toc.dat) nor a mongodump folder (no .bson files)"))
         };
     }
     let mut head = Vec::with_capacity(512);
     std::fs::File::open(path)?.take(512).read_to_end(&mut head)?;
     Ok(if head.starts_with(b"PGDMP") {
         ArchiveKind::Custom
+    } else if MONGO_ARCHIVE_MAGIC.iter().any(|magic| head.starts_with(magic)) {
+        ArchiveKind::MongoArchive
+    } else if head.starts_with(&[0x1f, 0x8b]) {
+        // The only gzip file this tool makes a backup of is `mongodump --archive --gzip`.
+        ArchiveKind::MongoGzipArchive
     } else if head.get(257..262) == Some(b"ustar".as_slice()) {
         ArchiveKind::Tar
     } else {
@@ -272,5 +316,30 @@ mod tests {
             [ArchiveKind::Custom, ArchiveKind::Tar, ArchiveKind::Plain, ArchiveKind::Directory]
         );
         assert!(detect_archive(&dir.path().join("absent")).is_err());
+    }
+
+    #[test]
+    fn mongodump_archives_and_folders_are_recognised_and_are_not_pg_restore_archives() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("shop.archive");
+        std::fs::write(&archive, [0x6d, 0xe2, 0x99, 0x81, 0, 0, 0, 0]).unwrap();
+        let big_endian = dir.path().join("other.archive");
+        std::fs::write(&big_endian, [0x81, 0x99, 0xe2, 0x6d, 0, 0]).unwrap();
+        let gzip = dir.path().join("shop.archive.gz");
+        std::fs::write(&gzip, [0x1f, 0x8b, 8, 0]).unwrap();
+        // A dump folder: one folder per database; a database's own folder; gzip files inside.
+        let dump = dir.path().join("dump");
+        std::fs::create_dir_all(dump.join("shop")).unwrap();
+        assert!(detect_archive(&dump).is_err(), "no .bson file yet");
+        std::fs::write(dump.join("shop").join("orders.bson"), b"").unwrap();
+        let database = dir.path().join("shop");
+        std::fs::create_dir(&database).unwrap();
+        std::fs::write(database.join("orders.metadata.json.gz"), b"").unwrap();
+        assert!(detect_archive(&database).is_err(), "a metadata file alone is no collection");
+        std::fs::write(database.join("orders.bson.gz"), b"").unwrap();
+        let kinds = [&archive, &big_endian, &gzip, &dump, &database].map(|path| detect_archive(path).unwrap());
+        assert_eq!(kinds, [ArchiveKind::MongoArchive, ArchiveKind::MongoArchive, ArchiveKind::MongoGzipArchive, ArchiveKind::MongoDirectory, ArchiveKind::MongoDirectory]);
+        assert!(kinds.iter().all(|kind| kind.is_mongo() && !kind.is_postgres()));
+        assert!(ArchiveKind::Custom.is_postgres() && !ArchiveKind::Plain.is_postgres() && !ArchiveKind::Plain.is_mongo());
     }
 }

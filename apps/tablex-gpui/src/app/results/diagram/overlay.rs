@@ -270,6 +270,7 @@ impl DiagramGraph {
             | Change::RenameNamespace { .. }
             | Change::SyncRows { .. }
             | Change::CopyRows { .. }
+            | Change::Partition(_)
             | Change::Account(_) => {}
         }
     }

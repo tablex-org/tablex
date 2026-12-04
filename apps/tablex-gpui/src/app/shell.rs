@@ -783,6 +783,9 @@ impl Render for AppRoot {
             .on_action(cx.listener(|this, _: &AssistantOptimise, window, cx| {
                 this.assistant_editor_ask(assistant::EditorAsk::Optimise, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &CompareEditorWithClipboard, _, cx| {
+                this.compare_editor_with_clipboard(cx);
+            }))
             .child(title_bar)
             .child(global_toolbar)
             .child(div().flex().flex_1().min_h_0().child(shell));

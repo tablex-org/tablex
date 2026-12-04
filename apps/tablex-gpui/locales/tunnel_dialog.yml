@@ -78,3 +78,57 @@ tunnel_dialog:
   remove_jump:
     en: "Remove this jump host"
     vi: "Gỡ máy chủ nhảy này"
+  profile_select:
+    en: "SSH profile"
+    vi: "Hồ sơ SSH"
+  custom_settings:
+    en: "Custom (this connection)"
+    vi: "Tuỳ chỉnh (kết nối này)"
+  edit_profile:
+    en: "Edit profile…"
+    vi: "Sửa hồ sơ…"
+  detach_profile:
+    en: "Detach (copy into this connection)"
+    vi: "Tách ra (sao chép vào kết nối này)"
+  save_as_profile:
+    en: "Save as profile…"
+    vi: "Lưu thành hồ sơ…"
+  profile_missing:
+    en: "This connection uses SSH profile '%{name}', which no longer exists. Pick another profile or Custom."
+    vi: "Kết nối này dùng hồ sơ SSH '%{name}' nhưng hồ sơ đó không còn. Hãy chọn hồ sơ khác hoặc Tuỳ chỉnh."
+  profile_route_note:
+    en: "The route comes from the profile and is shared by every connection that uses it. Remote host and port stay per connection. Passwords and passphrases are kept with the profile."
+    vi: "Tuyến đi lấy từ hồ sơ và dùng chung cho mọi kết nối dùng nó. Máy chủ và cổng từ xa vẫn riêng cho từng kết nối. Mật khẩu và cụm mật khẩu được lưu cùng hồ sơ."
+  profile_name:
+    en: "Profile name"
+    vi: "Tên hồ sơ"
+  profile_name_required:
+    en: "Give the profile a name."
+    vi: "Hãy đặt tên cho hồ sơ."
+  profile_save_failed:
+    en: "Could not save the SSH profile: %{error}"
+    vi: "Không lưu được hồ sơ SSH: %{error}"
+  profile_new_title:
+    en: "New SSH profile"
+    vi: "Hồ sơ SSH mới"
+  profile_edit_title:
+    en: "Edit SSH profile"
+    vi: "Sửa hồ sơ SSH"
+  profile_save_as_title:
+    en: "Save the tunnel as a profile"
+    vi: "Lưu tunnel thành hồ sơ"
+  profile_save_as_hint:
+    en: "Other connections can then use this tunnel. This connection will use the profile from now on."
+    vi: "Các kết nối khác có thể dùng tunnel này. Kết nối này sẽ dùng hồ sơ từ giờ."
+  profile_save:
+    en: "Save"
+    vi: "Lưu"
+  profile_cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  profile_test_note:
+    en: "The test opens the route and asks the last SSH server to reach itself."
+    vi: "Thử nghiệm mở tuyến đi và nhờ máy chủ SSH cuối tự kết nối tới chính nó."
+  profile_name_taken:
+    en: "Another SSH profile has this name."
+    vi: "Đã có hồ sơ SSH khác dùng tên này."

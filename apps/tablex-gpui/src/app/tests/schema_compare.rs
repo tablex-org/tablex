@@ -224,6 +224,7 @@ fn sc_rig(cx: &mut TestAppContext) -> ScRig<'_> {
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         });
         cx.notify();
     });

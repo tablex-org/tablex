@@ -70,14 +70,24 @@ pub(in crate::app) enum ObjectMenuItem {
     FindData,
     /// The rows of the table against the rows of another table (Data Compare).
     CompareData,
+    /// A query drawn as tables, joins and a grid (Build Query).
+    BuildQuery,
     AddBookmark,
     NewTable,
     /// Load a file into the table (on a table row) or into a new one (on a namespace).
     ImportData,
+    /// Fill the table with made-up rows (Generate Test Data).
+    GenerateTestData,
+    /// Statistics of each column of the table or view (Column Profile).
+    ProfileTable,
+    /// The keys declared in tablex only (never sent to the server) on the table or view.
+    VirtualKeys,
     /// Copy the rows of the table (or of the tables of a schema) into tables of a connection.
     TransferData,
     /// Write the rows of the table (or of the tables of a schema) to files.
     ExportData,
+    /// The tables, views and columns of the schema (or database) written to a Markdown or HTML file.
+    DataDictionary,
     /// Run a `.sql` file on the namespace.
     RunSqlFile,
     /// Back the database up with the server's native tool (a table row: that table).
@@ -96,6 +106,20 @@ pub(in crate::app) enum ObjectMenuItem {
     DropNamespace(NamespaceKind),
     RenameColumn,
     DropColumn,
+    /// PostgreSQL: `ALTER TABLE parent DETACH PARTITION child` (the partition stays as a table).
+    DetachPartition,
+    /// PostgreSQL: a table becomes a partition of the table.
+    AttachPartition,
+    /// PostgreSQL: a new table that is a partition of the table.
+    CreatePartition,
+    /// A partition: PostgreSQL drops its table, MySQL and MariaDB drop it from the table.
+    DropPartition,
+    /// MySQL, MariaDB: empty one partition.
+    TruncatePartition,
+    /// MySQL, MariaDB: a new partition of a RANGE or LIST table.
+    AddPartition,
+    /// MariaDB 10.7+: a partition becomes a table of its own.
+    ConvertPartition,
 }
 
 impl ObjectMenuItem {
@@ -121,11 +145,16 @@ impl ObjectMenuItem {
             Self::CompareSchemaWith => t!("schema_compare.menu_with"),
             Self::FindData => t!("find_data.menu"),
             Self::CompareData => t!("data_compare.menu"),
+            Self::BuildQuery => t!("query_builder.menu"),
             Self::AddBookmark => t!("menu.add_bookmark"),
             Self::NewTable => t!("menu.new_table"),
             Self::ImportData => t!("menu.import_data"),
+            Self::GenerateTestData => t!("menu.generate_test_data"),
+            Self::ProfileTable => t!("profile.menu_table"),
+            Self::VirtualKeys => t!("virtual_keys.menu"),
             Self::TransferData => t!("menu.transfer_data"),
             Self::ExportData => t!("menu.export_data"),
+            Self::DataDictionary => t!("menu.export_data_dictionary"),
             Self::RunSqlFile => t!("menu.run_sql_file"),
             Self::Backup => t!("menu.backup"),
             Self::Restore => t!("menu.restore"),
@@ -145,6 +174,13 @@ impl ObjectMenuItem {
             Self::DropNamespace(NamespaceKind::Database) => t!("menu.drop_database_item"),
             Self::RenameColumn => t!("menu.rename_column"),
             Self::DropColumn => t!("menu.drop_column"),
+            Self::DetachPartition => t!("ddl.detach_partition"),
+            Self::AttachPartition => t!("ddl.attach_partition"),
+            Self::CreatePartition => t!("ddl.create_partition"),
+            Self::DropPartition => t!("ddl.drop_partition"),
+            Self::TruncatePartition => t!("ddl.truncate_partition"),
+            Self::AddPartition => t!("ddl.add_partition"),
+            Self::ConvertPartition => t!("ddl.convert_partition"),
         }
     }
 
@@ -158,11 +194,16 @@ impl ObjectMenuItem {
             Self::CompareSchemaWith => "object-menu-compare-schema-with",
             Self::FindData => "object-menu-find-data",
             Self::CompareData => "object-menu-compare-data",
+            Self::BuildQuery => "object-menu-build-query",
             Self::AddBookmark => "object-menu-add-bookmark",
             Self::NewTable => "object-menu-new-table",
             Self::ImportData => "object-menu-import",
+            Self::GenerateTestData => "object-menu-generate-data",
+            Self::ProfileTable => "object-menu-profile",
+            Self::VirtualKeys => "object-menu-virtual-keys",
             Self::TransferData => "object-menu-transfer",
             Self::ExportData => "object-menu-export",
+            Self::DataDictionary => "object-menu-data-dictionary",
             Self::RunSqlFile => "object-menu-run-file",
             Self::Backup => "object-menu-backup",
             Self::Restore => "object-menu-restore",
@@ -172,6 +213,13 @@ impl ObjectMenuItem {
             Self::DuplicateTable => "object-menu-duplicate",
             Self::Rename(_) | Self::RenameNamespace(_) | Self::RenameColumn => "object-menu-rename",
             Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn => "object-menu-drop",
+            Self::DetachPartition => "object-menu-partition-detach",
+            Self::AttachPartition => "object-menu-partition-attach",
+            Self::CreatePartition => "object-menu-partition-create",
+            Self::DropPartition => "object-menu-partition-drop",
+            Self::TruncatePartition => "object-menu-partition-truncate",
+            Self::AddPartition => "object-menu-partition-add",
+            Self::ConvertPartition => "object-menu-partition-convert",
         }
     }
 
@@ -181,11 +229,15 @@ impl ObjectMenuItem {
             Self::PasteObjects => Icon::empty().path("icons/clipboard-paste.svg").size(px(12.0)),
             Self::CompareDdl | Self::CompareDdlWith | Self::CompareSchemas | Self::CompareSchemaWith | Self::CompareData => Icon::empty().path("icons/git-compare.svg").size(px(12.0)),
             Self::FindData => Icon::empty().path("icons/search.svg").size(px(12.0)),
+            Self::BuildQuery => Icon::empty().path("icons/network.svg").size(px(12.0)),
             Self::AddBookmark => Icon::empty().path("icons/bookmark.svg").size(px(12.0)),
             Self::NewTable => glyph(SidebarGlyph::Table),
             Self::ImportData => Icon::empty().path("icons/folder-input.svg").size(px(12.0)),
+            Self::GenerateTestData => Icon::empty().path("icons/table-properties.svg").size(px(12.0)),
+            Self::ProfileTable => Icon::empty().path("icons/chart-column-big.svg").size(px(12.0)),
+            Self::VirtualKeys => Icon::empty().path("icons/link.svg").size(px(12.0)),
             Self::TransferData => Icon::empty().path("icons/arrow-left-right.svg").size(px(12.0)),
-            Self::ExportData => Icon::empty().path("icons/download.svg").size(px(12.0)),
+            Self::ExportData | Self::DataDictionary => Icon::empty().path("icons/download.svg").size(px(12.0)),
             Self::RunSqlFile => Icon::empty().path("icons/play.svg").size(px(12.0)),
             Self::Backup => Icon::empty().path("icons/download.svg").size(px(12.0)),
             Self::Restore => Icon::empty().path("icons/upload.svg").size(px(12.0)),
@@ -193,18 +245,34 @@ impl ObjectMenuItem {
             Self::Truncate => Icon::empty().path("icons/eraser.svg").size(px(12.0)),
             Self::DuplicateTable => glyph(SidebarGlyph::CopyPlus),
             Self::Rename(_) | Self::RenameNamespace(_) | Self::RenameColumn => glyph(SidebarGlyph::Edit),
-            Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn => glyph(SidebarGlyph::Trash),
+            Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn | Self::DropPartition => glyph(SidebarGlyph::Trash),
+            Self::DetachPartition | Self::ConvertPartition => Icon::empty().path("icons/minus.svg").size(px(12.0)),
+            Self::AttachPartition | Self::CreatePartition | Self::AddPartition => Icon::empty().path("icons/plus.svg").size(px(12.0)),
+            Self::TruncatePartition => Icon::empty().path("icons/eraser.svg").size(px(12.0)),
         }
     }
 
     fn destructive(self) -> bool {
-        matches!(self, Self::Truncate | Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn)
+        matches!(self, Self::Truncate | Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn | Self::DropPartition | Self::TruncatePartition)
     }
 }
 
 /// The object-action entries of the row `id`, each opening its flow in `root`; after a separator
 /// when the menu already has entries. Asked when the menu opens, not when the row is drawn.
 pub(in crate::app) fn append_object_items(
+    menu: PopupMenu,
+    root: WeakEntity<AppRoot>,
+    id: &NavigatorNodeId,
+    after_entries: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let menu = append_object_actions(menu, root.clone(), id, after_entries, window, cx);
+    // Last, so the entries above keep their places.
+    super::super::results::diagram::named::append_diagram_items(menu, root, id, window, cx)
+}
+
+fn append_object_actions(
     menu: PopupMenu,
     root: WeakEntity<AppRoot>,
     id: &NavigatorNodeId,
@@ -293,6 +361,9 @@ impl AppRoot {
     /// The object actions the row `id` offers, by what its connection's dialect can do. Nothing for
     /// a connection that is not SQL.
     pub(in crate::app) fn object_menu_items(&self, id: &NavigatorNodeId) -> Vec<ObjectMenuItem> {
+        if matches!(id, NavigatorNodeId::TableItem { folder: crate::navigator::TableFolder::Partitions, .. } | NavigatorNodeId::TableFolder { folder: crate::navigator::TableFolder::Partitions, .. }) {
+            return self.partition_menu_items(id);
+        }
         let connection = match id {
             NavigatorNodeId::Database { connection, .. }
             | NavigatorNodeId::Schema { connection, .. }
@@ -312,6 +383,10 @@ impl AppRoot {
         let compare = if self.compare_pair(id).is_some() { ObjectMenuItem::CompareDdl } else { ObjectMenuItem::CompareDdlWith };
         // A schema (or a database, where the engine has no schemas) compares with another one.
         let find_data = self.find_data_namespace_of(id).map(|_| ObjectMenuItem::FindData);
+        let build_query = self.query_builder_start_of(id).map(|_| ObjectMenuItem::BuildQuery);
+        let profile = self.profile_target_of(id).map(|_| ObjectMenuItem::ProfileTable);
+        let virtual_keys = self.virtual_keys_target_of(id).map(|_| ObjectMenuItem::VirtualKeys);
+        let data_dictionary = self.data_dictionary_scope_of(id).map(|_| ObjectMenuItem::DataDictionary);
         let compare_schema = self.schema_compare_namespace_of(id).map(|_| if self.schema_compare_pair(id).is_some() { ObjectMenuItem::CompareSchemas } else { ObjectMenuItem::CompareSchemaWith });
         // The namespace's own Rename and Drop, where the dialect has them for this kind of row.
         let namespace_kind = match id {
@@ -352,11 +427,18 @@ impl AppRoot {
                     .into_iter()
                     .chain(self.data_compare_table_of(id).map(|_| ObjectMenuItem::CompareData))
                     .chain([ObjectMenuItem::AddBookmark, ObjectMenuItem::ExportData, ObjectMenuItem::TransferData, ObjectMenuItem::ImportData])
+                    .chain(self.mock_data_table_of(id).map(|_| ObjectMenuItem::GenerateTestData))
+                    .chain(profile)
+                    .chain(virtual_keys)
+                    .chain(build_query)
                     .chain(backup.then_some(ObjectMenuItem::Backup))
                     .chain([ObjectMenuItem::DuplicateTable, ObjectMenuItem::Truncate, ObjectMenuItem::Rename(ObjectKind::Table), ObjectMenuItem::Drop(ObjectKind::Table)])
                     .collect(),
                 Some(kind) => [ObjectMenuItem::CopyObjects, compare, ObjectMenuItem::AddBookmark]
                     .into_iter()
+                    .chain(profile)
+                    .chain(virtual_keys)
+                    .chain(build_query)
                     .chain(caps.rename_view.then_some(ObjectMenuItem::Rename(kind)))
                     .chain([ObjectMenuItem::Drop(kind)])
                     .collect(),
@@ -371,6 +453,8 @@ impl AppRoot {
                 .into_iter()
                 .chain(compare_schema)
                 .chain(find_data)
+                .chain(build_query)
+                .chain(data_dictionary)
                 .chain(backup.then_some([ObjectMenuItem::Backup, ObjectMenuItem::Restore]).into_iter().flatten())
                 .chain(namespaces)
                 .chain(rename_namespace)

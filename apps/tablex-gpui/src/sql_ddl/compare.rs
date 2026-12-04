@@ -1073,7 +1073,7 @@ pub fn ddl_text(object: &SnapObject, name: &str, namespace: Option<&str>, dialec
 
 /// Text for a `--` comment line: whitespace folded and every control character (a newline, a lone carriage return, an escape) a
 /// space, so a name or a definition can never end the comment and start a statement.
-fn one_line(text: &str) -> String {
+pub fn one_line(text: &str) -> String {
     collapse(&text.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect::<String>())
 }
 

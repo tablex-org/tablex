@@ -270,6 +270,16 @@ pub struct CellDetail {
     pub binary_form: Option<crate::binary_value::HexForm>,
     /// Set when the value is geometry the panel can draw (offers the Map view): how its form is told apart.
     pub geo: Option<crate::geo::Hint>,
+    /// Set when the grid shows this date-time in another zone ("Show date-times in", the column's
+    /// format or the connection's): the panel shows it the same way and names the stored value.
+    pub shown_in: Option<ShownIn>,
+}
+
+/// A date-time as the grid shows it in another zone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownIn {
+    pub text: String,
+    pub zone: String,
 }
 
 impl CellDetail {
@@ -297,6 +307,7 @@ impl CellDetail {
             binary: None,
             binary_form: None,
             geo: None,
+            shown_in: None,
         }
     }
 }
@@ -645,6 +656,7 @@ pub fn build_cell_detail(
         binary: None,
         binary_form: None,
         geo: None,
+        shown_in: None,
     }
 }
 

@@ -8,6 +8,7 @@
 //! TABLEX_TEST_MYSQL_URI=mysql://tablex:tablex@127.0.0.1:53306/tablex \
 //! TABLEX_TEST_MARIADB_URI=mariadb://tablex:tablex@127.0.0.1:53307/tablex \
 //! TABLEX_TEST_CLICKHOUSE_URI=clickhouse://tablex:tablex@127.0.0.1:58123/tablex \
+//! TABLEX_TEST_ORACLE_URI='oracle://system:<password>@127.0.0.1:1521/FREEPDB1' \
 //!   cargo test -p tablex-gpui --bin tablex-gpui sql_ddl::live -- --ignored --nocapture --test-threads=1
 //! ```
 //!
@@ -19,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use engine_driver_api::sql::{ConstraintKind, TableProperties};
-use engine_driver_conformance::fixtures::{ClickHouseFixture, MysqlFixture, PostgresFixture, SqliteFixture};
+use engine_driver_conformance::fixtures::{ClickHouseFixture, MysqlFixture, OracleFixture, PostgresFixture, SqliteFixture};
 use engine_driver_conformance::harness::{Conn, Ctx, Failure};
 use engine_driver_conformance::{build_release_dylib, SqlFixture};
 use serde_json::json;
@@ -79,10 +80,10 @@ impl Env {
     }
 
     fn describe(&self, conn: &mut Conn<'_>, table: &str) -> Result<TableProperties, String> {
-        let schema = (self.kind == ConnectionKind::Postgres).then(|| self.namespace.clone()).flatten();
+        let schema = matches!(self.kind, ConnectionKind::Postgres | ConnectionKind::Oracle).then(|| self.namespace.clone()).flatten();
         let database = match self.kind {
             ConnectionKind::Postgres => self.database.clone(),
-            ConnectionKind::Sqlite => None,
+            ConnectionKind::Sqlite | ConnectionKind::Oracle => None,
             _ => self.namespace.clone(),
         };
         let value = conn
@@ -339,7 +340,8 @@ fn scenario(env: &Env, conn: &mut Conn<'_>, unique: &str) {
 
 /// Names that need every bit of the quoting.
 fn hostile(env: &Env, conn: &mut Conn<'_>, unique: &str) {
-    let quote = env.dialect().quoting().identifier_quote;
+    // Oracle takes no double quote inside a quoted name (ORA-03001 family): the server refuses it, so its names have none.
+    let quote = if env.kind == ConnectionKind::Oracle { String::new() } else { env.dialect().quoting().identifier_quote.to_string() };
     // A backslash right before a quote: ClickHouse reads it as an escape inside backticks.
     let table = format!("we{quote}ird\\{quote}; tab -- ü✓ {unique}");
     let column_name = format!("co{quote}l; DROP TABLE x; -- ✓");
@@ -451,6 +453,20 @@ fn clickhouse_applies_a_change_set_and_stops_at_a_failing_statement() {
         dylib("dbengine-clickhouse", "dbengine_clickhouse", &[]),
         ConnectionKind::Clickhouse,
         Types { id: "Int64", text: "String", short: "String" },
+        true,
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_ORACLE_URI (a user that may create users)"]
+fn oracle_applies_what_it_can_and_stops_at_a_failing_statement() {
+    let Some(uri) = uri("TABLEX_TEST_ORACLE_URI") else { return };
+    run(
+        &OracleFixture,
+        &uri,
+        dylib("dbengine-oracle", "dbengine_oracle", &[]),
+        ConnectionKind::Oracle,
+        Types { id: "NUMBER(19)", text: "VARCHAR2(200)", short: "VARCHAR2(50)" },
         true,
     );
 }

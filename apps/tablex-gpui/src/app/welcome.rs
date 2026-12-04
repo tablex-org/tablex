@@ -179,7 +179,7 @@ impl AppRoot {
         self.report_warning(
             Area::App,
             Some(connection),
-            t!("app_dialogs.could_not_save_when_the_connection", error = error).into_owned(),
+            t!("app_dialogs.could_not_save_when_the_connection", error = error),
         );
     }
 

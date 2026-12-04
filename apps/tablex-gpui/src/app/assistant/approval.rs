@@ -453,7 +453,7 @@ pub(super) mod tests {
             .take()
             .into_iter()
             .filter_map(|item| match item {
-                Item::Update(Update::Ask(question)) => Some(question),
+                Item::Update(Update::Ask(question)) => Some(*question),
                 _ => None,
             })
             .collect()

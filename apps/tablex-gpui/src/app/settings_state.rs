@@ -88,6 +88,8 @@ pub(super) struct SettingsUi {
     pub(super) page: Option<super::settings_view::SettingsPage>,
     /// The text each script tab last saved to disk (unsaved-close check).
     pub(super) saved_scripts: HashMap<u64, String>,
+    /// The SSH Profiles page: the rows and the results of its Test buttons.
+    pub(super) ssh_profiles: super::ssh_profiles::SshProfilesUi,
     /// Editors reconfigured in place by settings changes (test evidence).
     #[cfg(test)]
     pub(super) editors_reconfigured: usize,
@@ -109,6 +111,7 @@ impl SettingsUi {
             access_notices: Vec::new(),
             page: None,
             saved_scripts: HashMap::new(),
+            ssh_profiles: Default::default(),
             #[cfg(test)]
             editors_reconfigured: 0,
             scenario_seed: None,
@@ -348,6 +351,9 @@ impl AppRoot {
             auto_trigger: settings.editor.autocomplete_auto_trigger,
         });
         self.grid_display = GridDisplay::from_settings(&settings);
+        if changed.iter().any(|id| id.starts_with("results.datetime_")) {
+            self.refresh_time_displays(cx);
+        }
         if old.shortcuts != settings.shortcuts {
             // Only an Apply that changed a shortcut touches the keymap.
             shortcuts::rebind(cx, &old.shortcuts, &settings.shortcuts);
@@ -652,7 +658,7 @@ impl AppRoot {
                 self.report_error(
                     Area::App,
                     None,
-                    t!("app_dialogs.could_not_save_the_settings", error = error).into_owned(),
+                    t!("app_dialogs.could_not_save_the_settings", error = error),
                 );
                 return;
             }

@@ -638,7 +638,7 @@ mod tests {
     fn unsupported_products_are_listed() {
         let all = parse(SHARED, Some(LOCAL), &[]).unwrap();
         assert_eq!(by_name(&all, "warehouse-mssql").kind, ImportKind::Supported(ConnectionKind::Mssql));
-        assert_eq!(by_name(&all, "ledger-oracle").kind, ImportKind::Unsupported("Oracle".into()));
+        assert_eq!(by_name(&all, "ledger-oracle").kind, ImportKind::Supported(ConnectionKind::Oracle));
         assert_eq!(all.len(), 8);
     }
 

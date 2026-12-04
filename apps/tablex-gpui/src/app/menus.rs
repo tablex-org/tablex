@@ -37,6 +37,7 @@ gpui::actions!(
         RestoreDatabase,
         PendingTransactions,
         DriverManager,
+        OpenTasks,
         ToggleSidebar,
         SplitRight,
         SplitDown,
@@ -164,6 +165,9 @@ fn register_actions(cx: &mut App) {
     on_app_root::<DriverManager>(cx, |app, window, cx| {
         StaticAction::DriverManager.run(app, window, cx)
     });
+    on_app_root::<OpenTasks>(cx, |app, window, cx| {
+        StaticAction::Tasks.run(app, window, cx)
+    });
     on_app_root::<ToggleSidebar>(cx, |app, window, cx| {
         StaticAction::ToggleSidebar.run(app, window, cx)
     });
@@ -215,6 +219,7 @@ pub(super) fn build() -> Vec<Menu> {
             MenuItem::action(t!("menu.toggle_sidebar"), ToggleSidebar),
             MenuItem::action(t!("menu.error_log"), ToggleErrorLog),
             MenuItem::action(t!("history.title"), OpenQueryHistory),
+            MenuItem::action(t!("tasks.menu"), OpenTasks),
             MenuItem::action(t!("menu.ai_assistant"), ToggleAssistant),
             MenuItem::separator(),
             MenuItem::action(t!("menu.split_right"), SplitRight),
@@ -296,6 +301,7 @@ mod tests {
                 "Toggle Sidebar",
                 "Error Log",
                 "Query History",
+                "Tasks",
                 "AI Assistant",
                 "-",
                 "Split Right",
@@ -335,6 +341,7 @@ mod tests {
         assert_eq!(action_of(1, "Close Tab"), "tablex::CloseActiveTab");
         assert_eq!(action_of(3, "Error Log"), "tablex::ToggleErrorLog");
         assert_eq!(action_of(3, "Query History"), "tablex::OpenQueryHistory");
+        assert_eq!(action_of(3, "Tasks"), "tablex_menu::OpenTasks");
         assert_eq!(action_of(3, "AI Assistant"), "tablex::ToggleAssistant");
         assert_eq!(
             action_of(3, "Command Palette"),

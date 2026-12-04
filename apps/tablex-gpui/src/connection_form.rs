@@ -3,6 +3,7 @@ use crate::connections::{self, ConnectionKind, SavedConnection};
 use crate::settings::connection::{ConnectionProfile, OverridesExt as _};
 use crate::ssh_tunnel::{SshSecretInput, SshSettings};
 use engine_connect::new_connection;
+use engine_connect::preset::Preset;
 use engine_storage::connection::SavedConnectionRecord;
 use uuid::Uuid;
 
@@ -52,6 +53,10 @@ pub struct ConnectionFormState {
     pub ssh: Option<SshSettings>,
     /// The SSH password / key passphrase typed in the dialog (empty = untouched).
     pub ssh_secrets: SshSecretInput,
+    /// The database the connection is for when it is not the driver's own (TiDB on the MySQL
+    /// driver): saved in `network_settings_json`, see [`engine_connect::preset`]. The dialog
+    /// always sets it.
+    pub preset: Option<&'static Preset>,
 }
 
 impl Default for ConnectionFormState {
@@ -82,6 +87,7 @@ impl Default for ConnectionFormState {
             profile: None,
             ssh: None,
             ssh_secrets: SshSecretInput::default(),
+            preset: None,
         }
     }
 }
@@ -116,6 +122,7 @@ impl ConnectionFormState {
             password: String::new(),
             save_password: saved.save_password,
             is_pinned: saved.is_pinned,
+            preset: saved.preset,
             ..Self::default()
         };
         form.parse_uri_fields();
@@ -150,6 +157,17 @@ impl ConnectionFormState {
         }
         if let Some(profile) = &self.profile {
             profile.overrides.validate()?;
+            if let Some(engine_connect::profile::OverrideValue::Text(zone)) =
+                profile.overrides.get(engine_connect::profile::SESSION_TIME_ZONE)
+            {
+                let zone = zone.trim();
+                if !engine_connect::records::is_session_time_zone(zone) {
+                    return Err(t!("connection_form.session_time_zone_invalid").into_owned());
+                }
+                if !engine_connect::records::takes_session_time_zone(self.kind, zone) {
+                    return Err(t!("connection_form.session_time_zone_name_only").into_owned());
+                }
+            }
         }
         let uri = self.effective_uri()?;
         if uri.is_empty() {
@@ -286,6 +304,7 @@ impl ConnectionFormState {
             ConnectionKind::Clickhouse => connections::DB_TYPE_CLICKHOUSE.to_string(),
             ConnectionKind::Duckdb => connections::DB_TYPE_DUCKDB.to_string(),
             ConnectionKind::Mssql => connections::DB_TYPE_MSSQL.to_string(),
+            ConnectionKind::Oracle => connections::DB_TYPE_ORACLE.to_string(),
         };
         let reuses_saved_password = self.password.is_empty()
             && original.is_some_and(|original| {
@@ -320,6 +339,10 @@ impl ConnectionFormState {
             if ssh.routed() || has_section || unreadable || *ssh != SshSettings::default() {
                 record.network_settings_json = ssh.write_into(&record.network_settings_json);
             }
+        }
+        // Only a change is written, so a record that names no preset keeps its exact text.
+        if engine_connect::preset::of_network_json(&record.network_settings_json) != self.preset {
+            record.network_settings_json = engine_connect::preset::write_into(&record.network_settings_json, self.preset);
         }
         record.updated_at = now;
         Ok(record)
@@ -404,6 +427,7 @@ impl ConnectionFormState {
             ConnectionKind::Postgres => Some(format!("connect_timeout={seconds}")),
             ConnectionKind::Mongodb => Some(format!("connectTimeoutMS={}", seconds * 1000)),
             ConnectionKind::Mssql => Some(format!("loginTimeout={seconds}")),
+            ConnectionKind::Oracle => Some(format!("connect_timeout={seconds}")),
             _ => None,
         }
     }
@@ -477,6 +501,9 @@ impl ConnectionFormState {
                     self.connect_timeout = value.to_string();
                 }
                 (ConnectionKind::Mssql, Some(("loginTimeout", value))) if value.parse::<u32>().is_ok() => {
+                    self.connect_timeout = value.to_string();
+                }
+                (ConnectionKind::Oracle, Some(("connect_timeout", value))) if value.parse::<u32>().is_ok() => {
                     self.connect_timeout = value.to_string();
                 }
                 (ConnectionKind::Mongodb, Some(("connectTimeoutMS", value))) => {
@@ -1067,6 +1094,7 @@ mod tests {
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         };
 
         let form = ConnectionFormState::from_saved(&saved);
@@ -1086,6 +1114,7 @@ mod tests {
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         };
         let mut form = ConnectionFormState::from_saved(&saved);
         let original = SavedConnectionRecord {
@@ -1187,6 +1216,24 @@ mod tests {
         form.profile = Some(ConnectionProfile::default());
         let cleared = form.to_record(4.0, Some(&saved)).unwrap();
         assert_eq!((cleared.connection_type.as_str(), cleared.overrides_json.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn clickhouse_takes_a_zone_name_as_the_session_time_zone_not_an_offset() {
+        use crate::settings::connection::{ConnectionProfile, OverrideValue};
+        for (kind, uri, zone, ok) in [
+            (ConnectionKind::Clickhouse, "clickhouse://localhost/app", "Asia/Tokyo", true),
+            (ConnectionKind::Clickhouse, "clickhouse://localhost/app", "+07:00", false),
+            (ConnectionKind::Clickhouse, "clickhouse://localhost/app", "-03:30", false),
+            (ConnectionKind::Postgres, "postgresql://localhost/app", "+07:00", true),
+            (ConnectionKind::Mysql, "mysql://localhost/app", "-03:30", true),
+        ] {
+            let mut form = form(kind, uri);
+            let mut profile = ConnectionProfile::default();
+            profile.overrides.set(engine_connect::profile::SESSION_TIME_ZONE, OverrideValue::Text(zone.into()));
+            form.profile = Some(profile);
+            assert_eq!(form.validate().is_ok(), ok, "{kind:?} {zone}");
+        }
     }
 
     #[test]
@@ -1367,7 +1414,7 @@ mod tests {
         assert!(connections::validate_uri(ConnectionKind::Mssql, "mssql://h/db").is_ok());
         assert!(connections::validate_uri(ConnectionKind::Mssql, "postgres://h/db").is_err());
 
-        let saved = connections::SavedConnection { id: uuid::Uuid::nil(), name: "Sales".into(), uri, kind: ConnectionKind::Mssql, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false };
+        let saved = connections::SavedConnection { id: uuid::Uuid::nil(), name: "Sales".into(), uri, kind: ConnectionKind::Mssql, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None };
         let reopened = ConnectionFormState::from_saved(&saved);
         assert_eq!((reopened.host.as_str(), reopened.port.as_str(), reopened.database.as_str()), ("db.example.com", "1433", "sales"));
         assert_eq!((reopened.tls.mode, reopened.connect_timeout.as_str()), (TlsMode::Require, "9"));

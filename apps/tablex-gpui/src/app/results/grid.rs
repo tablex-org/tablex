@@ -45,9 +45,47 @@ impl HeaderPinMenu {
         menu: gpui_component::menu::PopupMenu,
         tab_id: u64,
         column: usize,
+        profile: bool,
+        time: Option<super::super::column_time::TimeMenu>,
     ) -> gpui_component::menu::PopupMenu {
+        // "Show as Date-Time…" / "Time Zone…": how this column's values read (display only).
+        let with_time = |menu: gpui_component::menu::PopupMenu| {
+            let Some(kind) = time else {
+                return menu;
+            };
+            let root = self.root.clone();
+            menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    div().debug_selector(|| "header-menu-time-format".into()).child(match kind {
+                        super::super::column_time::TimeMenu::Integer => t!("time_zone.menu_show_as_date_time"),
+                        super::super::column_time::TimeMenu::DateTime => t!("time_zone.menu_time_zone"),
+                    })
+                })
+                .icon(cell_menu_icon("icons/calendar-clock.svg"))
+                .on_click(move |_, window, app| {
+                    let _ = root.update(app, |this, cx| this.open_column_time_dialog(tab_id, column, window, cx));
+                }),
+            )
+        };
+        // Column Profile: the column's numbers, in a tab of their own (the tab shows a table's data, so it has a table to read).
+        let with_profile = |menu: gpui_component::menu::PopupMenu| {
+            let menu = with_time(menu);
+            if !profile {
+                return menu;
+            }
+            let root = self.root.clone();
+            menu.item(
+                PopupMenuItem::element(|_, _| {
+                    div().debug_selector(|| "header-menu-profile".into()).child(t!("profile.menu_column"))
+                })
+                .icon(cell_menu_icon("icons/chart-column-big.svg"))
+                .on_click(move |_, _, app| {
+                    let _ = root.update(app, |this, cx| this.profile_column_of_tab(tab_id, column, cx));
+                }),
+            )
+        };
         if !self.available {
-            return menu;
+            return with_profile(menu);
         }
         let is_pinned = column < self.pinned;
         let item = |label: std::borrow::Cow<'static, str>, checked: bool, action: fn(&mut AppRoot, u64, usize, &mut Context<AppRoot>)| {
@@ -78,7 +116,7 @@ impl HeaderPinMenu {
         if self.locked {
             menu = menu.item(PopupMenuItem::new(super::pinning::PIN_LOCKED_HINT).disabled(true));
         }
-        menu
+        with_profile(menu)
     }
 }
 
@@ -116,7 +154,7 @@ fn sticky_divider() -> Div {
         .bg(theme::border_strong())
 }
 
-pub(super) fn cell_menu_icon(path: &'static str) -> Icon {
+pub(in crate::app) fn cell_menu_icon(path: &'static str) -> Icon {
     Icon::empty().path(path).size(px(12.0))
 }
 
@@ -1130,6 +1168,14 @@ impl AppRoot {
                     cell_menu_icon("icons/square-dashed.svg"),
                     Box::new(ClearGridSelection),
                 )
+                .map(|menu| {
+                    let fk = gate_root.read_with(&*cx, |this, _| this.view(tab_id).grid_ui.context_cell.and_then(|cell| this.fk_menu(tab_id, cell))).ok().flatten();
+                    super::fk_nav::append_menu(menu, fk, gate_root.clone(), window, cx)
+                })
+                .map(|menu| match gate_root.read_with(&*cx, |this, _| this.compare_menu(tab_id)) {
+                    Ok(items) => crate::app::ddl_compare::values::append_menu(menu, items, gate_root.clone(), tab_id),
+                    Err(_) => menu,
+                })
                 .separator()
                 .item(
                     PopupMenuItem::new(t!("grid.screenshot_selected_cells"))
@@ -1445,6 +1491,8 @@ impl AppRoot {
             .tab(tab_id)
             .is_some_and(|tab| tab.query_mode.is_table_data());
         let header_sort = self.header_sort(tab_id);
+        let fk_columns = self.fk_columns(tab_id);
+        let zone_marks = view.grid_ui.zone_marks.clone();
         let can_database_sort = can_stage_row || can_sql_sort;
         let pinned_segment = crate::grid::ColumnSegment {
             columns: 0..frozen,
@@ -1622,6 +1670,7 @@ impl AppRoot {
                                             .flex_shrink_0(),
                                     )
                                 })
+                                .when(fk_columns.is_some_and(|fk| fk.contains(&column_name)), |this| this.child(super::fk_nav::header_icon()))
                                 .child(header_sort_button(
                                     tab_id,
                                     column,
@@ -1632,8 +1681,14 @@ impl AppRoot {
                         .child({
                             // Long native names (`timestamp(3) with time zone`)
                             // truncate and reveal the full name in a tooltip.
-                            let long_type = column_type.len() > 10;
-                            let tooltip_text = column_type.clone();
+                            let zone_mark = zone_marks
+                                .as_ref()
+                                .and_then(|marks| marks.get(source_column))
+                                .and_then(Option::as_ref);
+                            let tooltip_text: Option<gpui::SharedString> = match zone_mark {
+                                Some(mark) => Some(format!("{column_type}\n{}", mark.tooltip()).into()),
+                                None => (column_type.len() > 10).then(|| column_type.clone()),
+                            };
                             under_sticky(&view.grid_horizontal_scroll, edge_shift, div()
                                 .id(("grid-header-type", column))
                                 .min_w_0()
@@ -1642,13 +1697,30 @@ impl AppRoot {
                                 .text_ellipsis()
                                 .text_size(px(10.0))
                                 .text_color(type_color)
-                                .when(long_type, |this| {
+                                .when_some(tooltip_text, |this, text| {
                                     this.tooltip(move |window, cx| {
-                                        gpui_component::tooltip::Tooltip::new(tooltip_text.clone())
+                                        gpui_component::tooltip::Tooltip::new(text.clone())
                                             .build(window, cx)
                                     })
                                 })
-                                .child(column_type))
+                                .map(|this| match zone_mark {
+                                    None => this.child(column_type),
+                                    // The zone the values are moved to, so a converted display is
+                                    // not taken for what the database returned.
+                                    Some(mark) => this
+                                        .flex()
+                                        .gap(px(4.0))
+                                        .child(div().min_w_0().overflow_hidden().text_ellipsis().child(column_type))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .debug_selector(move || format!("grid-header-zone-{column}"))
+                                                .text_color(theme::accent())
+                                                .child(format!("→ {}", mark.zone)),
+                                        ),
+                                }))
                         })
                         .child(resize_handle)
                         .debug_selector(move || format!("grid-header-cell-{column}"));
@@ -1679,8 +1751,20 @@ impl AppRoot {
                         .read_with(&*cx, |this, _| this.view(tab_id).grid_ui.context_header)
                         .ok()
                         .flatten();
+                    // Read when the menu opens, not on every render.
+                    let profile = pin_menu
+                        .root
+                        .read_with(&*cx, |this, _| this.profile_target_of_tab(tab_id).is_some())
+                        .unwrap_or(false);
                     match target {
-                        Some(column) => pin_menu.build(menu, tab_id, column),
+                        Some(column) => {
+                            let time = pin_menu
+                                .root
+                                .read_with(&*cx, |this, _| this.time_menu_of(tab_id, column))
+                                .ok()
+                                .flatten();
+                            pin_menu.build(menu, tab_id, column, profile, time)
+                        }
                         None => menu,
                     }
                 }
@@ -1904,6 +1988,7 @@ impl AppRoot {
                             this.refresh_tab_results(tab_id, window, cx);
                         }
                     }))
+                    .map(|grid| super::fk_nav::with_fk_actions(grid, tab_id, cx))
                     .child(
                         div()
                             .id("grid-h-scroll")

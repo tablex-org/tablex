@@ -24,6 +24,7 @@ mod generate_sql;
 mod host;
 mod menu;
 mod name_dialog;
+mod partition;
 mod table_form;
 
 pub(in crate::app) use host::{ObjectActionEvent, ObjectActionHost};
@@ -61,6 +62,8 @@ impl AppRoot {
                 origin(connection, database, schema, "")
             }
             NavigatorNodeId::TableFolder { connection, database, schema, object, .. } => origin(connection, database, schema, object),
+            // A partition: the table its folder belongs to is the origin (the partition itself is what the row stands for).
+            NavigatorNodeId::TableItem { connection, database, schema, object, folder: TableFolder::Partitions, .. } => origin(connection, database, schema, object),
             NavigatorNodeId::Database { connection, database } => {
                 origin(connection, database, &self.default_schema_of_database(connection, database), "")
             }
@@ -122,6 +125,11 @@ impl AppRoot {
                     self.open_find_data(namespace, window, cx);
                 }
             }
+            ObjectMenuItem::BuildQuery => {
+                if let Some((namespace, table)) = self.query_builder_start_of(id) {
+                    self.open_query_builder(namespace, table, window, cx);
+                }
+            }
             ObjectMenuItem::CompareData => {
                 if let Some((namespace, table)) = self.data_compare_table_of(id) {
                     self.open_data_compare(namespace, table, window, cx);
@@ -133,10 +141,24 @@ impl AppRoot {
             }
             // A table row loads into that table; a namespace row into a new one.
             ObjectMenuItem::ImportData => self.open_import_data(origin, window, cx),
+            ObjectMenuItem::GenerateTestData => self.open_mock_data(origin, window, cx),
+            ObjectMenuItem::VirtualKeys => {
+                self.open_virtual_keys_dialog(origin, window, cx);
+            }
+            ObjectMenuItem::ProfileTable => {
+                if let Some(target) = self.profile_target_of(id) {
+                    self.open_profile(target, None, cx);
+                }
+            }
             // A table row opens the wizard on that table (and the tables selected beside it); a schema or a database on all of its tables.
             ObjectMenuItem::TransferData | ObjectMenuItem::ExportData => {
                 if let Some(init) = self.transfer_init_for_node(id, item == ObjectMenuItem::ExportData) {
                     self.open_data_transfer(init, window, cx);
+                }
+            }
+            ObjectMenuItem::DataDictionary => {
+                if let Some(scope) = self.data_dictionary_scope_of(id) {
+                    self.open_data_dictionary(scope, window, cx);
                 }
             }
             ObjectMenuItem::RunSqlFile => {
@@ -182,6 +204,13 @@ impl AppRoot {
                 self.open_bulk_review(origin, names, true, |table| Change::TruncateTable { table, restart_identity: false, cascade: false }, window, cx);
             }
             ObjectMenuItem::RenameColumn | ObjectMenuItem::DropColumn => {}
+            ObjectMenuItem::DetachPartition
+            | ObjectMenuItem::AttachPartition
+            | ObjectMenuItem::CreatePartition
+            | ObjectMenuItem::DropPartition
+            | ObjectMenuItem::TruncatePartition
+            | ObjectMenuItem::AddPartition
+            | ObjectMenuItem::ConvertPartition => self.run_partition_item(item, id, origin, window, cx),
         }
     }
 
@@ -337,7 +366,14 @@ impl AppRoot {
             }
         };
         let changes = changes(&context, &origin);
-        let host = cx.new(|_| ObjectActionHost::new(origin, context, changes));
+        // `DETACH PARTITION ... CONCURRENTLY` is PostgreSQL 14 and later.
+        let concurrent_detach = context.scope.kind == crate::connections::ConnectionKind::Postgres
+            && self.driver_runtime.server_versions.get(&origin.connection).is_some_and(|version| *version >= 140_000);
+        let host = cx.new(|_| {
+            let mut host = ObjectActionHost::new(origin, context, changes);
+            host.allow_concurrent_detach(concurrent_detach);
+            host
+        });
         cx.subscribe(&host, |this: &mut Self, host, event: &ObjectActionEvent, cx| {
             let target = ApplyTarget::Object { edit: host.entity_id().as_u64() };
             match event {
@@ -440,6 +476,12 @@ impl AppRoot {
                         }
                     }
                     self.invalidate_table_properties(&object(&table.name));
+                    // A dropped PostgreSQL partition leaves the Partitions folder of its table.
+                    if kind == ObjectKind::Table {
+                        for folder in self.loaded_partition_folders(connection, database) {
+                            self.reload_navigator_node(&folder, cx);
+                        }
+                    }
                     let kept = self.close_tabs_of_object(origin, &table.name, cx);
                     kept_tabs.push((table.name.clone(), kept));
                     self.navigator.select_visible(&list, false, false);
@@ -466,6 +508,7 @@ impl AppRoot {
                         }
                     }
                 }
+                Change::Partition(partition) => self.refresh_after_partition_change(origin, partition, cx),
                 Change::CreateNamespace { kind, name } => self.refresh_after_namespace_created(origin, *kind, name, cx),
                 Change::RenameNamespace { kind, name: old, to } => {
                     self.refresh_after_namespace_created(origin, *kind, to, cx);
@@ -547,8 +590,9 @@ impl AppRoot {
             .filter(|tab| {
                 tab.kind == TabKind::Diagram
                     && tab.connection_id == origin.connection
-                    && tab.database == origin.database
-                    && tab.schema.as_deref().unwrap_or_default() == origin.schema
+                    // A named diagram may list any table of the connection.
+                    && (results::diagram::data::named_id(tab).is_some()
+                        || (tab.database == origin.database && tab.schema.as_deref().unwrap_or_default() == origin.schema))
             })
             .map(|tab| tab.id)
             .collect();

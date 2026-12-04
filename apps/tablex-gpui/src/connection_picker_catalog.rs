@@ -1,4 +1,5 @@
 use crate::connections::ConnectionKind;
+use engine_connect::preset::{self, Preset};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +21,13 @@ pub(crate) struct PickerEntry {
     pub(crate) category: PickerCategory,
     pub(crate) kind: Option<ConnectionKind>,
     pub(crate) monogram: &'static str,
+}
+
+impl PickerEntry {
+    /// The database this tile stands for on top of its kind's driver (TiDB on MySQL, ...).
+    pub(crate) fn preset(self) -> Option<&'static Preset> {
+        preset::by_id(self.id)
+    }
 }
 
 impl PickerCategory {
@@ -145,7 +153,7 @@ impl PickerEntry {
     }
 }
 
-const CATALOG: [PickerEntry; 21] = [
+const CATALOG: [PickerEntry; 28] = [
     PickerEntry {
         id: "mysql",
         label: "MySQL",
@@ -171,7 +179,7 @@ const CATALOG: [PickerEntry; 21] = [
         id: "oracle",
         label: "Oracle",
         category: PickerCategory::Relational,
-        kind: None,
+        kind: Some(ConnectionKind::Oracle),
         monogram: "OR",
     },
     PickerEntry {
@@ -192,8 +200,22 @@ const CATALOG: [PickerEntry; 21] = [
         id: "cockroachdb",
         label: "CockroachDB",
         category: PickerCategory::Relational,
-        kind: None,
+        kind: Some(ConnectionKind::Postgres),
         monogram: "CR",
+    },
+    PickerEntry {
+        id: "tidb",
+        label: "TiDB",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Mysql),
+        monogram: "TI",
+    },
+    PickerEntry {
+        id: "yugabytedb",
+        label: "YugabyteDB",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "YB",
     },
     PickerEntry {
         id: "db2",
@@ -248,7 +270,7 @@ const CATALOG: [PickerEntry; 21] = [
         id: "dolt",
         label: "Dolt",
         category: PickerCategory::Relational,
-        kind: None,
+        kind: Some(ConnectionKind::Mysql),
         monogram: "DO",
     },
     PickerEntry {
@@ -273,6 +295,13 @@ const CATALOG: [PickerEntry; 21] = [
         monogram: "DK",
     },
     PickerEntry {
+        id: "timescaledb",
+        label: "TimescaleDB",
+        category: PickerCategory::TimeSeries,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "TS",
+    },
+    PickerEntry {
         id: "sqlite",
         label: "SQLite",
         category: PickerCategory::Lightweight,
@@ -292,6 +321,34 @@ const CATALOG: [PickerEntry; 21] = [
         category: PickerCategory::DocsCacheSearch,
         kind: Some(ConnectionKind::Redis),
         monogram: "RE",
+    },
+    PickerEntry {
+        id: "valkey",
+        label: "Valkey",
+        category: PickerCategory::DocsCacheSearch,
+        kind: Some(ConnectionKind::Redis),
+        monogram: "VK",
+    },
+    PickerEntry {
+        id: "ferretdb",
+        label: "FerretDB",
+        category: PickerCategory::DocsCacheSearch,
+        kind: Some(ConnectionKind::Mongodb),
+        monogram: "FE",
+    },
+    PickerEntry {
+        id: "dragonfly",
+        label: "Dragonfly",
+        category: PickerCategory::DocsCacheSearch,
+        kind: Some(ConnectionKind::Redis),
+        monogram: "DF",
+    },
+    PickerEntry {
+        id: "keydb",
+        label: "KeyDB",
+        category: PickerCategory::DocsCacheSearch,
+        kind: Some(ConnectionKind::Redis),
+        monogram: "KD",
     },
 ];
 
@@ -334,11 +391,24 @@ pub(crate) fn logo_asset(id: &str) -> Option<&'static str> {
     }
 }
 
+/// The tile of the driver kind itself (a preset's tile is found by [`entry_for_choice`]).
 pub(crate) fn entry_for_kind(kind: ConnectionKind) -> Option<PickerEntry> {
     CATALOG
         .iter()
         .copied()
-        .find(|entry| entry.kind == Some(kind))
+        .find(|entry| entry.kind == Some(kind) && entry.preset().is_none())
+}
+
+/// The tile of what is chosen: the preset's own, else the kind's.
+pub(crate) fn entry_for_choice(kind: ConnectionKind, chosen: Option<&Preset>) -> Option<PickerEntry> {
+    match chosen {
+        Some(chosen) => CATALOG.iter().copied().find(|entry| entry.id == chosen.id),
+        None => entry_for_kind(kind),
+    }
+}
+
+pub(crate) fn monogram_of(id: &str) -> &'static str {
+    CATALOG.iter().find(|entry| entry.id == id).map_or("", |entry| entry.monogram)
 }
 
 pub(crate) fn matches_query(entry: PickerEntry, query: &str) -> bool {
@@ -354,7 +424,7 @@ mod tests {
         let labels = entries(PickerCategory::Relational)
             .map(|entry| entry.label)
             .collect::<Vec<_>>();
-        assert_eq!(labels.len(), 16);
+        assert_eq!(labels.len(), 18);
         assert_eq!(
             labels,
             vec![
@@ -365,6 +435,8 @@ mod tests {
                 "MariaDB",
                 "Firebird",
                 "CockroachDB",
+                "TiDB",
+                "YugabyteDB",
                 "DB2",
                 "Informix",
                 "JDBCX",
@@ -400,6 +472,9 @@ mod tests {
             .is_available(&DriverAvailability::default()));
         assert!(entry_for_kind(ConnectionKind::Mssql)
             .expect("SQL Server should be catalogued")
+            .is_available(&DriverAvailability::default()));
+        assert!(entry_for_kind(ConnectionKind::Oracle)
+            .expect("Oracle should be catalogued")
             .is_available(&DriverAvailability::default()));
         assert!(entry_for_kind(ConnectionKind::Redis)
             .expect("Redis should be catalogued")

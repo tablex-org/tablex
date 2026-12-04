@@ -399,6 +399,7 @@ fn save_and_connect_reconnects_an_existing_session_for_uri_override(cx: &mut Tes
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         };
         let connection = saved.id.to_string();
         *this.saved_connections = vec![saved];
@@ -452,6 +453,7 @@ fn save_and_connect_replaces_a_connecting_session_for_uri_override(cx: &mut Test
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         };
         let connection = saved.id.to_string();
         *this.saved_connections = vec![saved];

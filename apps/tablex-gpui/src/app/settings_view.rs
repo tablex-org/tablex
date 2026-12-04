@@ -36,11 +36,13 @@ pub(super) enum Page {
     /// Where the key of the saved passwords lives; only where that is a choice.
     Security,
     Drivers,
+    /// Reusable SSH tunnels ([`super::ssh_profiles`]).
+    SshProfiles,
     About,
 }
 
 impl Page {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Section(Section::Appearance),
         Self::Section(Section::Editor),
         Self::Section(Section::Results),
@@ -50,6 +52,7 @@ impl Page {
         Self::Shortcuts,
         Self::Security,
         Self::Drivers,
+        Self::SshProfiles,
         Self::About,
     ];
 
@@ -59,6 +62,7 @@ impl Page {
             Self::Shortcuts => t!("settings.nav.shortcuts"),
             Self::Security => t!("settings.nav.security"),
             Self::Drivers => t!("settings.nav.drivers"),
+            Self::SshProfiles => t!("ssh_profiles.nav"),
             Self::About => t!("settings.nav.about"),
         }
     }
@@ -69,6 +73,7 @@ impl Page {
             Self::Shortcuts => "shortcuts",
             Self::Security => "security",
             Self::Drivers => "drivers",
+            Self::SshProfiles => "ssh-profiles",
             Self::About => "about",
         }
     }
@@ -292,7 +297,7 @@ impl SettingsPage {
         }
         match self.page {
             Page::Section(section) => registry::visible(section).collect(),
-            Page::Shortcuts | Page::Security | Page::Drivers | Page::About => Vec::new(),
+            Page::Shortcuts | Page::Security | Page::Drivers | Page::SshProfiles | Page::About => Vec::new(),
         }
     }
 }
@@ -649,6 +654,9 @@ impl AppRoot {
                 label.to_owned()
             })),
             Kind::Model => Some(Value::Text(label.to_owned())),
+            Kind::Zone => crate::time_zone::ZoneChoices::new(true)
+                .zone_of(label)
+                .map(|zone| Value::Text(zone.text().into_owned())),
             _ => None,
         };
         if let Some(value) = value {
@@ -795,10 +803,13 @@ impl AppRoot {
         self.notify_pane_views(cx);
     }
 
-    fn settings_go_to_page(&mut self, target: Page, cx: &mut Context<Self>) {
+    pub(super) fn settings_go_to_page(&mut self, target: Page, cx: &mut Context<Self>) {
         // What is installed may have changed in the Driver Manager since the page was last seen.
         if target == Page::Section(Section::Editor) {
             self.scan_format_tools(cx);
+        }
+        if target == Page::SshProfiles {
+            self.reload_ssh_profiles();
         }
         if let Some(page) = self.settings_page_mut() {
             page.recording = None;
@@ -954,6 +965,22 @@ impl AppRoot {
                         }
                     }
                 }
+                (Kind::Zone, Value::Text(zone)) => {
+                    let choices = crate::time_zone::ZoneChoices::new(true);
+                    let current = choices
+                        .index_of(&crate::time_zone::Zone::from(zone.clone()))
+                        .map(|row| choices.labels[row].clone());
+                    ensure_select(
+                        page,
+                        id,
+                        choices.labels,
+                        current,
+                        true,
+                        window,
+                        cx,
+                        &mut new_subscriptions,
+                    );
+                }
                 (Kind::Font, Value::Text(family)) => {
                     let mut labels = page.fonts.clone();
                     let current = if family.is_empty() {
@@ -1054,7 +1081,7 @@ impl AppRoot {
                     _ => div().into_any_element(),
                 }
             }
-            (Kind::Choice { .. } | Kind::Font | Kind::Model, _) => match page.selects.get(id) {
+            (Kind::Choice { .. } | Kind::Font | Kind::Model | Kind::Zone, _) => match page.selects.get(id) {
                 Some(select) => div()
                     .debug_selector(move || format!("setting-control-{id}"))
                     .w(px(CONTROL_WIDTH))
@@ -1064,6 +1091,8 @@ impl AppRoot {
                             .w(px(CONTROL_WIDTH))
                             .search_placeholder(if matches!(descriptor.kind, Kind::Model) {
                                 t!("settings.model.search")
+                            } else if matches!(descriptor.kind, Kind::Zone) {
+                                t!("time_zone.search")
                             } else {
                                 t!("settings.font.search")
                             })
@@ -1256,9 +1285,9 @@ impl AppRoot {
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .children(Page::ALL.into_iter().filter(|target| {
-                        *target != Page::Security || engine_connect::key_home::FALLBACK_SUPPORTED
-                    }).map(|target| {
+                    // Security holds the master password on every platform (and, where the key can live
+                    // in a file, where it is kept).
+                    .children(Page::ALL.into_iter().map(|target| {
                         let key = target.key();
                         Button::new(SharedString::from(format!("settings-nav-{key}")))
                             .debug_selector(move || format!("settings-nav-{key}"))
@@ -1450,10 +1479,15 @@ impl AppRoot {
                 Page::Security => {
                     content.push(self.render_section_heading(t!("settings.nav.security"), None, cx));
                     content.push(self.render_security_page(cx));
+                    content.push(self.render_master_password_section(window, cx));
                 }
                 Page::Drivers => {
                     content.push(self.render_section_heading(t!("settings.nav.drivers"), None, cx));
                     content.push(self.render_drivers_page(cx));
+                }
+                Page::SshProfiles => {
+                    content.push(self.render_section_heading(t!("ssh_profiles.nav"), None, cx));
+                    content.push(self.render_ssh_profiles_page(cx));
                 }
                 Page::About => {
                     content.push(self.render_section_heading(t!("settings.nav.about"), None, cx));

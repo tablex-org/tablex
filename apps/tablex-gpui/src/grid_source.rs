@@ -64,6 +64,13 @@ impl GridSource for GridContentSource {
         }
     }
 
+    fn set_time_columns(&self, columns: Option<std::sync::Arc<crate::time_zone::TimeColumns>>) {
+        match self {
+            Self::Arrow(source) => source.set_time_columns(columns),
+            Self::Bson(source) => source.set_time_columns(columns),
+        }
+    }
+
     fn full_cell_text(&self, position: CellPosition) -> Option<String> {
         match self {
             Self::Arrow(source) => source.full_cell_text(position),

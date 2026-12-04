@@ -1,6 +1,6 @@
 //! A backup or a restore from start to end, without a window: reach the server (through the connection's own
 //! SSH tunnel when it has one), find the tool, write the private files, run the tool, and put the result in place
-//! or take the partial one away. The app wraps this in a tab; the tests run it against fake tools.
+//! or take the partial one away. The tools are `pg_dump` / `pg_restore`, `mysqldump` / `mariadb-dump` and `mongodump` / `mongorestore`. The app wraps this in a tab; the tests run it against fake tools.
 //!
 //! * A backup is written to `<name>.<id>.tablex-part` (the id is this run's own: two runs for one name never meet) and renamed
 //!   when the tool succeeded: a failed or cancelled run never leaves a half file where a backup should be, and never replaces
@@ -14,12 +14,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine_connect::records::RuntimeUri;
-use engine_connect::tool_endpoint::ToolTunnelError;
+use engine_connect::tool_endpoint::{MongoToolUri, ToolTunnelError};
 use engine_connect::tunnel::ssh::{SessionTunnel, TunnelAccess};
 
-use super::command::{self, Invocation, MysqlDumpOptions, OptionsError, PgDumpOptions, PgFormat, PgRestoreOptions};
+use super::command::{self, Invocation, MongoDumpOptions, MongoRestoreOptions, MysqlDumpOptions, OptionsError, PgDumpOptions, PgFormat, PgRestoreOptions};
 use super::endpoint::{Endpoint, EndpointError};
-use super::process::{self, CancelToken, Ending, Execution, RunState, Stream};
+use super::process::{self, mongo_progress, CancelToken, Ending, Execution, RunState, Stream};
 use super::secrets::{self, PassfileError, PrivateDir, PrivateDirs};
 use super::toc::Toc;
 use super::tools::{Found, Locator, Need, Tool, ToolError, ToolPaths};
@@ -40,8 +40,10 @@ pub enum JobError {
     TunnelNotOpen,
     /// The password file cannot carry this user or password.
     Passfile(PassfileError),
-    /// `pg_restore` restores PostgreSQL archives only.
+    /// A restore of a connection that is neither PostgreSQL nor MongoDB.
     NotPostgres,
+    /// `mongodump` needs the database to dump, and neither the wizard nor the address names one.
+    NoDatabase,
     /// MySQL's client cannot check a server name through a tunnel (it connects to 127.0.0.1).
     TlsNameThroughTunnel,
     Tool(ToolError),
@@ -66,6 +68,7 @@ impl std::fmt::Display for JobError {
             Self::TlsNameThroughTunnel => f.write_str("The mysqldump family cannot verify the server's name (VERIFY_IDENTITY) through an SSH tunnel: it connects to the tunnel's local address. Use VERIFY_CA in the connection's TLS settings for the backup."),
             Self::Passfile(error) => error.fmt(f),
             Self::NotPostgres => f.write_str("pg_restore restores into PostgreSQL only: a MySQL or MariaDB backup is an SQL script, which Run SQL File restores."),
+            Self::NoDatabase => f.write_str("Choose the database to back up: the connection's address names none."),
             Self::Tool(error) => error.fmt(f),
             Self::Options(error) => error.fmt(f),
             Self::Private(error) => write!(f, "Could not make a private folder for the password: {error}"),
@@ -154,9 +157,50 @@ impl ToolConnection {
     }
 }
 
+/// An address for `mongodump` / `mongorestore`, and the tunnel it goes through, which lives as long as this does.
+pub struct MongoConnected {
+    pub address: MongoToolUri,
+    pub via: Option<String>,
+    _tunnel: Option<SessionTunnel>,
+}
+
+impl MongoConnected {
+    /// The password of the address, as written and as decoded: what the log must never show.
+    fn secrets(&self) -> Vec<String> {
+        let rest = self.address.uri.split_once("://").map_or("", |(_, rest)| rest);
+        let authority = rest.split(['/', '?']).next().unwrap_or_default();
+        let Some((credentials, _)) = authority.rsplit_once('@') else { return Vec::new() };
+        let Some((_, password)) = credentials.split_once(':') else { return Vec::new() };
+        vec![password.to_owned(), percent_encoding::percent_decode_str(password).decode_utf8_lossy().into_owned()]
+    }
+}
+
+impl ToolConnection {
+    /// [`Self::connect`] for a MongoDB connection: the whole address, which goes into the tool's private config file.
+    pub fn connect_mongo(self) -> Result<MongoConnected, JobError> {
+        let kind = self.saved.kind;
+        let uri = match self.live_uri {
+            Some(uri) => uri,
+            None => crate::sessions::engine_uri(&self.saved).map_err(JobError::Uri)?,
+        };
+        match self.tunnel {
+            Some(access) => {
+                let (address, tunnel) = uri.tool_uri_through(kind, &access).map_err(|error| match error {
+                    ToolTunnelError::Tunnel(failure) => JobError::Tunnel(failure.message()),
+                    ToolTunnelError::Endpoint(error) => JobError::Endpoint(error),
+                })?;
+                Ok(MongoConnected { address, via: Some(tunnel.via()), _tunnel: Some(tunnel) })
+            }
+            None if self.saved.ssh_tunnel => Err(JobError::TunnelNotOpen),
+            None => Ok(MongoConnected { address: uri.tool_uri(kind)?, via: None, _tunnel: None }),
+        }
+    }
+}
+
 /// The tool programs that can back up a `kind` server, best first.
 pub fn dump_tools(kind: ConnectionKind) -> &'static [Tool] {
     match kind {
+        ConnectionKind::Mongodb => &[Tool::MongoDump],
         ConnectionKind::Mariadb => &[Tool::MariadbDump, Tool::MysqlDump],
         ConnectionKind::Mysql => &[Tool::MysqlDump],
         _ => &[Tool::PgDump],
@@ -166,7 +210,11 @@ pub fn dump_tools(kind: ConnectionKind) -> &'static [Tool] {
 /// The tool a backup (`restore: false`) or a PostgreSQL restore would run, or why there is none. Blocking (it runs
 /// `--version` of each candidate).
 pub fn find_tool(kind: ConnectionKind, restore: bool, paths: &ToolPaths, locator: &Locator, server_major: Option<u32>) -> Result<Found, ToolError> {
-    let tools: &[Tool] = if restore { &[Tool::PgRestore] } else { dump_tools(kind) };
+    let tools: &[Tool] = match (restore, kind) {
+        (true, ConnectionKind::Mongodb) => &[Tool::MongoRestore],
+        (true, _) => &[Tool::PgRestore],
+        (false, _) => dump_tools(kind),
+    };
     let min_major = (matches!(kind, ConnectionKind::Postgres)).then_some(server_major).flatten();
     locator.resolve(Need { tools, min_major }, paths)
 }
@@ -294,6 +342,8 @@ pub struct Report {
     pub command: Option<String>,
     /// The backup file or directory, once complete.
     pub output: Option<PathBuf>,
+    /// `(restored, failed)` documents, as `mongorestore` counted them.
+    pub documents: Option<(u64, u64)>,
     /// The size of the output.
     pub bytes: u64,
     pub elapsed: Duration,
@@ -307,7 +357,7 @@ pub struct Report {
 
 impl Report {
     fn new(operation: Operation) -> Self {
-        Self { operation, outcome: Outcome::Cancelled, tool: None, command: None, output: None, bytes: 0, elapsed: Duration::ZERO, errors: Vec::new(), leftover: None, via: None }
+        Self { operation, outcome: Outcome::Cancelled, tool: None, command: None, output: None, documents: None, bytes: 0, elapsed: Duration::ZERO, errors: Vec::new(), leftover: None, via: None }
     }
 
     fn failed(operation: Operation, error: &JobError, started: Instant) -> Self {
@@ -349,9 +399,11 @@ fn failure_text(tool: &Found, code: Option<i32>, errors: &[String]) -> String {
 // ---- running ---------------------------------------------------------------------------------------------
 
 /// What a backup runs.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum DumpOptions {
     Postgres(PgDumpOptions),
     Mysql(MysqlDumpOptions),
+    Mongo(MongoDumpOptions),
 }
 
 pub struct BackupJob {
@@ -372,7 +424,9 @@ pub struct BackupJob {
 struct Prepared {
     tool: Found,
     invocation: Invocation,
-    connected: Connected,
+    /// The SSH route, and the tunnel itself.
+    via: Option<String>,
+    _tunnel: Option<SessionTunnel>,
     _private: PrivateDir,
 }
 
@@ -380,7 +434,11 @@ struct Prepared {
 pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, cancel: &Arc<CancelToken>, notify: &dyn Fn()) -> Report {
     let started = Instant::now();
     let kind = job.connection.saved.kind;
-    let directory = matches!(&job.options, DumpOptions::Postgres(options) if options.format == PgFormat::Directory);
+    let directory = match &job.options {
+        DumpOptions::Postgres(options) => options.format == PgFormat::Directory,
+        DumpOptions::Mongo(options) => !options.archive,
+        DumpOptions::Mysql(_) => false,
+    };
     let plan = match OutputPlan::new(&job.output, directory) {
         Ok(plan) => plan,
         Err(error) => return Report::failed(Operation::Backup, &error.into(), started),
@@ -388,6 +446,22 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
     let prepared = (|| -> Result<Prepared, JobError> {
         let BackupJob { connection, database, options, paths, server_major, dirs, .. } = job;
         let tool = find_tool(kind, false, &paths, locator, server_major)?;
+        if let DumpOptions::Mongo(options) = &options {
+            let connected = connection.connect_mongo()?;
+            let database = Some(database).filter(|database| !database.is_empty()).unwrap_or_else(|| connected.address.database.clone());
+            if database.is_empty() {
+                return Err(JobError::NoDatabase);
+            }
+            state.scrub_secrets(connected.secrets());
+            if cancel.is_cancelled() {
+                return Err(JobError::Cancelled);
+            }
+            let private = dirs.create().map_err(JobError::Private)?;
+            let config = private.write_file("mongo.yaml", &secrets::mongo_config(&connected.address.uri)).map_err(JobError::Private)?;
+            let query_file = options.filter().map(|query| private.write_file("query.json", &engine_net::Secret::new(query))).transpose().map_err(JobError::Private)?;
+            let invocation = command::mongo_dump(&tool, &config, &database, options, query_file.as_deref(), plan.partial())?;
+            return Ok(Prepared { tool, invocation, via: connected.via.clone(), _tunnel: connected._tunnel, _private: private });
+        }
         let mut connected = connection.connect()?;
         if !database.is_empty() {
             connected.endpoint.database = database;
@@ -407,8 +481,9 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
                 let defaults = private.write_file("client.cnf", &secrets::mysql_defaults(&connected.endpoint, tool.version.family)).map_err(JobError::Private)?;
                 command::mysql_dump(&tool, kind, server_major, &connected.endpoint, &defaults, options, plan.partial())?
             }
+            DumpOptions::Mongo(_) => unreachable!("a MongoDB backup returned above"),
         };
-        Ok(Prepared { tool, invocation, connected, _private: private })
+        Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: private })
     })();
     let prepared = match prepared {
         Ok(prepared) => prepared,
@@ -418,12 +493,14 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
         }
     };
     state.push(Stream::Command, &format!("$ {}", prepared.invocation.command_line()));
-    let finished = process::run(&Execution { invocation: &prepared.invocation, watch: Some(plan.partial()) }, state, cancel, notify);
+    let progress: Option<fn(&str) -> Option<process::LineProgress>> = (kind == ConnectionKind::Mongodb).then_some(mongo_progress);
+    let finished = process::run(&Execution { invocation: &prepared.invocation, watch: Some(plan.partial()), progress }, state, cancel, notify);
     let mut report = Report::new(Operation::Backup);
     report.tool = Some(prepared.tool.describe());
     report.command = Some(prepared.invocation.command_line());
-    report.via = prepared.connected.via.clone();
+    report.via = prepared.via.clone();
     report.errors = state.stderr_tail();
+    report.documents = state.snapshot().documents;
     report.bytes = process::size_of(plan.partial());
     match finished {
         Ok(finished) => {
@@ -462,11 +539,18 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
     report
 }
 
+/// What a restore runs.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum RestoreOptions {
+    Postgres(PgRestoreOptions),
+    Mongo(MongoRestoreOptions),
+}
+
 pub struct RestoreJob {
     pub connection: ToolConnection,
     pub database: String,
     pub archive: PathBuf,
-    pub options: PgRestoreOptions,
+    pub options: RestoreOptions,
     /// The table of contents and the entries wanted, when not all of them are.
     pub selection: Option<(Toc, HashSet<u32>)>,
     pub paths: ToolPaths,
@@ -474,17 +558,31 @@ pub struct RestoreJob {
     pub dirs: PrivateDirs,
 }
 
-/// A restore of an archive with `pg_restore`, start to end. Blocking: call it from a worker thread.
+/// A restore of an archive with `pg_restore` (PostgreSQL) or `mongorestore` (MongoDB), start to end. Blocking: call it from a worker thread.
 pub fn run_restore(job: RestoreJob, locator: &Locator, state: &Arc<RunState>, cancel: &Arc<CancelToken>, notify: &dyn Fn()) -> Report {
     let started = Instant::now();
     let kind = job.connection.saved.kind;
-    // Before anything else is touched: `pg_restore` reads PostgreSQL archives and connects to PostgreSQL only.
-    if kind != ConnectionKind::Postgres {
+    // Before anything else is touched: `pg_restore` reads PostgreSQL archives and connects to PostgreSQL only, `mongorestore` MongoDB's.
+    if !matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mongodb) {
         return Report::failed(Operation::Restore, &JobError::NotPostgres, started);
     }
     let prepared = (|| -> Result<Prepared, JobError> {
-        let RestoreJob { connection, database, archive, mut options, selection, paths, server_major, dirs } = job;
+        let RestoreJob { connection, database, archive, options, selection, paths, server_major, dirs } = job;
         let tool = find_tool(kind, true, &paths, locator, server_major)?;
+        let mut options = match options {
+            RestoreOptions::Postgres(options) => options,
+            RestoreOptions::Mongo(options) => {
+                let connected = connection.connect_mongo()?;
+                state.scrub_secrets(connected.secrets());
+                if cancel.is_cancelled() {
+                    return Err(JobError::Cancelled);
+                }
+                let private = dirs.create().map_err(JobError::Private)?;
+                let config = private.write_file("mongo.yaml", &secrets::mongo_config(&connected.address.uri)).map_err(JobError::Private)?;
+                let invocation = command::mongo_restore(&tool, &config, &options, &archive);
+                return Ok(Prepared { tool, invocation, via: connected.via.clone(), _tunnel: connected._tunnel, _private: private });
+            }
+        };
         let mut connected = connection.connect()?;
         if !database.is_empty() {
             connected.endpoint.database = database;
@@ -501,19 +599,21 @@ pub fn run_restore(job: RestoreJob, locator: &Locator, state: &Arc<RunState>, ca
             options.list_file = Some(list);
         }
         let invocation = command::pg_restore(&tool, &connected.endpoint, &connected.endpoint.database, passfile.as_deref(), &options, &archive)?;
-        Ok(Prepared { tool, invocation, connected, _private: private })
+        Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: private })
     })();
     let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(error) => return Report::stopped_before_the_tool(Operation::Restore, &error, started),
     };
     state.push(Stream::Command, &format!("$ {}", prepared.invocation.command_line()));
-    let finished = process::run(&Execution { invocation: &prepared.invocation, watch: None }, state, cancel, notify);
+    let progress: Option<fn(&str) -> Option<process::LineProgress>> = (kind == ConnectionKind::Mongodb).then_some(mongo_progress);
+    let finished = process::run(&Execution { invocation: &prepared.invocation, watch: None, progress }, state, cancel, notify);
     let mut report = Report::new(Operation::Restore);
     report.tool = Some(prepared.tool.describe());
     report.command = Some(prepared.invocation.command_line());
-    report.via = prepared.connected.via.clone();
+    report.via = prepared.via.clone();
     report.errors = state.stderr_tail();
+    report.documents = state.snapshot().documents;
     match finished {
         Ok(finished) => {
             report.elapsed = finished.elapsed;
@@ -553,7 +653,7 @@ mod tests {
     const PASSWORD: &str = "hunter2-pass";
 
     fn saved(kind: ConnectionKind, ssh_tunnel: bool) -> SavedConnection {
-        SavedConnection { id: uuid::Uuid::new_v4(), name: "test".into(), uri: String::new(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel }
+        SavedConnection { id: uuid::Uuid::new_v4(), name: "test".into(), uri: String::new(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel, preset: None }
     }
 
     fn connection(kind: ConnectionKind, uri: &str) -> ToolConnection {
@@ -596,11 +696,13 @@ mod tests {
                 &bin.join(name),
                 &format!(
                     "case \"$1\" in --version) echo '{version_line}'; exit 0;; esac\n\
-                     out=''; for a in \"$@\"; do case \"$a\" in --file=*) out=\"${{a#--file=}}\";; --result-file=*) out=\"${{a#--result-file=}}\";; esac; done\n\
+                     out=''; for a in \"$@\"; do case \"$a\" in --file=*) out=\"${{a#--file=}}\";; --result-file=*) out=\"${{a#--result-file=}}\";; --out=*) out=\"${{a#--out=}}\";; --archive=*) out=\"${{a#--archive=}}\";; esac; done\n\
                      mode() {{ set -- \"$1\"; echo \"{mode}\"; }}\n\
                      {{ echo \"ARGS=$*\"; echo \"PGPASSFILE=$PGPASSFILE\"; echo \"PGSSLMODE=$PGSSLMODE PGSSLROOTCERT=$PGSSLROOTCERT PGHOSTADDR=$PGHOSTADDR\"; echo \"LOGIN=$MYSQL_TEST_LOGIN_FILE\"; \
                         if [ -n \"$PGPASSFILE\" ]; then echo \"PGPASS_CONTENT=$(cat \"$PGPASSFILE\")\"; echo \"PGPASS_MODE=$(mode \"$PGPASSFILE\")\"; echo \"DIR_MODE=$(mode \"$(dirname \"$PGPASSFILE\")\")\"; fi; \
-                        case \"$1\" in --defaults-file=*) f=\"${{1#--defaults-file=}}\"; echo \"DEFAULTS_CONTENT=$(cat \"$f\")\"; echo \"DEFAULTS_MODE=$(mode \"$f\")\";; esac; }} > '{record}'\n\
+                        case \"$1\" in --defaults-file=*) f=\"${{1#--defaults-file=}}\"; echo \"DEFAULTS_CONTENT=$(cat \"$f\")\"; echo \"DEFAULTS_MODE=$(mode \"$f\")\";; esac; \
+                        for a in \"$@\"; do case \"$a\" in --config=*) c=\"${{a#--config=}}\"; echo \"CONFIG=$c\"; echo \"CONFIG_CONTENT=$(cat \"$c\")\"; echo \"CONFIG_MODE=$(mode \"$c\")\"; echo \"CONFIG_DIR_MODE=$(mode \"$(dirname \"$c\")\")\";; \
+                        --queryFile=*) q=\"${{a#--queryFile=}}\"; echo \"QUERY_CONTENT=$(cat \"$q\")\"; echo \"QUERY_MODE=$(mode \"$q\")\";; esac; done; }} > '{record}'\n\
                      {run}",
                     record = record.display()
                 ),
@@ -813,7 +915,7 @@ fn state_and_cancel() -> (Arc<RunState>, Arc<CancelToken>) {
             connection: pg_connection(),
             database: "target".into(),
             archive: archive.clone(),
-            options: PgRestoreOptions { clean: true, no_owner: true, ..PgRestoreOptions::default() },
+            options: RestoreOptions::Postgres(PgRestoreOptions { clean: true, no_owner: true, ..PgRestoreOptions::default() }),
             selection: Some((toc, HashSet::from([218, 3352]))),
             paths,
             server_major: Some(17),
@@ -919,7 +1021,7 @@ fn state_and_cancel() -> (Arc<RunState>, Arc<CancelToken>) {
         let archive = tools.dir.path().join("a.dump");
         std::fs::write(&archive, "PGDMP").unwrap();
         let paths = ToolPaths { pg_restore: tools.dir.path().join("bin/pg_restore").display().to_string(), ..ToolPaths::default() };
-        let job = RestoreJob { connection: connection(ConnectionKind::Mysql, "mysql://root:pw@127.0.0.1:3306/shop"), database: "shop".into(), archive, options: PgRestoreOptions::default(), selection: None, paths, server_major: Some(8), dirs: PrivateDirs::default() };
+        let job = RestoreJob { connection: connection(ConnectionKind::Mysql, "mysql://root:pw@127.0.0.1:3306/shop"), database: "shop".into(), archive, options: RestoreOptions::Postgres(PgRestoreOptions::default()), selection: None, paths, server_major: Some(8), dirs: PrivateDirs::default() };
         let (state, cancel) = state_and_cancel();
         let report = run_restore(job, &tools.locator(), &state, &cancel, &|| {});
         assert!(matches!(&report.outcome, Outcome::Failed(message) if message.contains("PostgreSQL only")), "{report:?}");
@@ -997,5 +1099,171 @@ fn state_and_cancel() -> (Arc<RunState>, Arc<CancelToken>) {
         let everything = format!("{report:?} {:?}", state.range(0..20));
         assert!(!everything.contains(PASSWORD), "{everything}");
         assert!(everything.contains("***") || everything.contains("<redacted-uri>"), "{everything}");
+    }
+
+    // ---- MongoDB -------------------------------------------------------------------------------------------------
+
+    fn mongo_connection() -> ToolConnection {
+        connection(ConnectionKind::Mongodb, &format!("mongodb://ann:{PASSWORD}@127.0.0.1:27017/shop?authSource=admin"))
+    }
+
+    fn mongo_paths(tools: &FakeTools) -> ToolPaths {
+        ToolPaths { mongodump: tools.dir.path().join("bin/mongodump").display().to_string(), mongorestore: tools.dir.path().join("bin/mongorestore").display().to_string(), ..ToolPaths::default() }
+    }
+
+    fn mongo_job(connection: ToolConnection, output: PathBuf, options: MongoDumpOptions, tools: &FakeTools) -> BackupJob {
+        BackupJob { connection, database: "shop".into(), options: DumpOptions::Mongo(options), output, paths: mongo_paths(tools), server_major: None, dirs: PrivateDirs::default() }
+    }
+
+    const MONGODUMP: &str = "mongodump version: 100.9.4";
+    const DUMP_FOLDER: &str = "echo '2024-05-01T10:00:00.000+0000\twriting shop.orders to a' >&2\nmkdir -p \"$out/shop\"\nprintf 'bson' > \"$out/shop/orders.bson\"\n\
+                               echo '2024-05-01T10:00:01.000+0000\tdone dumping shop.orders (4 documents)' >&2\nexit 0";
+
+    #[test]
+    fn a_mongo_backup_has_the_address_only_in_a_private_config_file_and_leaves_no_trace() {
+        let tools = FakeTools::new();
+        tools.install("mongodump", MONGODUMP, DUMP_FOLDER);
+        let out = tempfile::tempdir().unwrap();
+        let output = out.path().join("dump");
+        let (state, cancel) = state_and_cancel();
+        let job = mongo_job(mongo_connection(), output.clone(), MongoDumpOptions::default(), &tools);
+        let report = run_backup(job, &tools.locator(), &state, &cancel, &|| {});
+        assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
+        assert_eq!(std::fs::read_to_string(output.join("shop/orders.bson")).unwrap(), "bson");
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "no .tablex-part left beside the backup");
+        assert_eq!(report.bytes, 4);
+
+        let record = tools.record();
+        let args = record.lines().next().unwrap();
+        assert!(args.starts_with("ARGS=--config=") && args.contains(" --db=shop --out="), "{args}");
+        assert!(!args.contains(PASSWORD) && !args.contains("mongodb://"), "no address in argv: {args}");
+        // The address without the database in its path, the authentication source kept, the password in the file only.
+        assert!(record.contains(&format!("CONFIG_CONTENT=uri: \"mongodb://ann:{PASSWORD}@127.0.0.1:27017/?authSource=admin\"")), "{record}");
+        assert!(record.contains("CONFIG_MODE=600") && record.contains("CONFIG_DIR_MODE=700"), "{record}");
+        let config = record.lines().find_map(|line| line.strip_prefix("CONFIG=")).unwrap();
+        assert!(!Path::new(config).exists() && !Path::new(config).parent().unwrap().exists(), "the config file and its folder are deleted after the run");
+        let log: Vec<String> = state.range(0..20).into_iter().map(|line| line.text).collect();
+        assert!(log[0].starts_with("$ mongodump ") && !log.join("\n").contains(PASSWORD), "{log:?}");
+        let snapshot = state.snapshot();
+        assert_eq!((snapshot.collections_seen, snapshot.collections_done), (1, 1), "the per-collection progress is read");
+        assert_eq!(snapshot.collection.as_deref(), Some("shop.orders"));
+    }
+
+    #[test]
+    fn a_mongo_backup_of_one_collection_to_a_gzip_archive_gets_its_filter_in_a_private_file() {
+        use crate::backup::command::{MongoScope, ReadPreference};
+        let tools = FakeTools::new();
+        tools.install("mongodump", MONGODUMP, "printf 'archive' > \"$out\"\nexit 0");
+        let out = tempfile::tempdir().unwrap();
+        let output = out.path().join("shop.archive.gz");
+        let options = MongoDumpOptions {
+            scope: MongoScope::Collections { selected: vec!["orders".into()], others: vec!["items".into()] },
+            archive: true,
+            gzip: true,
+            query: Some("{\"status\": \"active\"}".into()),
+            read_preference: Some(ReadPreference::Secondary),
+            parallel_collections: Some(2),
+        };
+        let (state, cancel) = state_and_cancel();
+        let report = run_backup(mongo_job(mongo_connection(), output.clone(), options, &tools), &tools.locator(), &state, &cancel, &|| {});
+        assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "archive");
+        let record = tools.record();
+        let args = record.lines().next().unwrap();
+        for part in ["--db=shop", "--collection=orders", "--archive=", "--gzip", "--queryFile=", "--readPreference=secondary", "--numParallelCollections=2"] {
+            assert!(args.contains(part), "{part} in {args}");
+        }
+        assert!(!args.contains("active"), "the filter is in its file, not in argv: {args}");
+        assert!(record.contains("QUERY_CONTENT={\"status\": \"active\"}") && record.contains("QUERY_MODE=600"), "{record}");
+    }
+
+    #[test]
+    fn a_legacy_mongodump_is_refused_before_anything_is_written_and_a_database_is_needed() {
+        let tools = FakeTools::new();
+        tools.install("mongodump", "mongodump version: r4.2.3", DUMP_FOLDER);
+        let out = tempfile::tempdir().unwrap();
+        let (state, cancel) = state_and_cancel();
+        let report = run_backup(mongo_job(mongo_connection(), out.path().join("dump"), MongoDumpOptions::default(), &tools), &tools.locator(), &state, &cancel, &|| {});
+        let Outcome::Failed(message) = &report.outcome else { panic!("{report:?}") };
+        assert!(message.contains("4.2.3") && message.contains("100.3") && message.contains("mongodb.com"), "{message}");
+        assert_eq!(tools.record(), "", "the tool never ran");
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+
+        // Neither the wizard nor the address names a database.
+        let tools = FakeTools::new();
+        tools.install("mongodump", MONGODUMP, DUMP_FOLDER);
+        let mut job = mongo_job(connection(ConnectionKind::Mongodb, "mongodb://127.0.0.1:27017"), out.path().join("dump"), MongoDumpOptions::default(), &tools);
+        job.database = String::new();
+        let (state, cancel) = state_and_cancel();
+        let report = run_backup(job, &tools.locator(), &state, &cancel, &|| {});
+        assert!(matches!(&report.outcome, Outcome::Failed(message) if message.contains("Choose the database")), "{report:?}");
+        assert_eq!(tools.record(), "");
+        // The address's own database is the default.
+        let mut job = mongo_job(connection(ConnectionKind::Mongodb, "mongodb://127.0.0.1:27017/analytics"), out.path().join("dump"), MongoDumpOptions::default(), &tools);
+        job.database = String::new();
+        let (state, cancel) = state_and_cancel();
+        assert_eq!(run_backup(job, &tools.locator(), &state, &cancel, &|| {}).outcome, Outcome::Completed);
+        assert!(tools.record().contains("--db=analytics"), "{}", tools.record());
+    }
+
+    #[test]
+    fn a_mongo_restore_moves_a_database_reads_the_counts_and_removes_its_files() {
+        let tools = FakeTools::new();
+        tools.install(
+            "mongorestore",
+            "mongorestore version: 100.9.4",
+            "echo '2024-05-01T10:01:00.000+0000\trestoring shop.orders from a' >&2\n\
+             echo '2024-05-01T10:01:05.000+0000\t5678 document(s) restored successfully. 0 document(s) failed to restore.' >&2\nexit 0",
+        );
+        let archive = tools.dir.path().join("shop.archive");
+        std::fs::write(&archive, [0x6d, 0xe2, 0x99, 0x81]).unwrap();
+        let options = MongoRestoreOptions { archive: true, drop: true, into: Some(("shop".into(), "shop_copy".into())), ..MongoRestoreOptions::default() };
+        let job = RestoreJob { connection: mongo_connection(), database: "shop_copy".into(), archive: archive.clone(), options: RestoreOptions::Mongo(options), selection: None, paths: mongo_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
+        let (state, cancel) = state_and_cancel();
+        let report = run_restore(job, &tools.locator(), &state, &cancel, &|| {});
+        assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
+        assert_eq!(report.documents, Some((5678, 0)));
+        let record = tools.record();
+        let args = record.lines().next().unwrap();
+        assert!(args.contains(&format!("--archive={}", archive.display())) && args.contains("--drop --nsInclude=shop.* --nsFrom=shop.* --nsTo=shop_copy.*"), "{args}");
+        assert!(!args.contains(PASSWORD), "{args}");
+        assert!(record.contains(&format!("CONFIG_CONTENT=uri: \"mongodb://ann:{PASSWORD}@127.0.0.1:27017/?authSource=admin\"")) && record.contains("CONFIG_MODE=600"), "{record}");
+        let config = record.lines().find_map(|line| line.strip_prefix("CONFIG=")).unwrap();
+        assert!(!Path::new(config).parent().unwrap().exists());
+        assert_eq!(state.snapshot().collection.as_deref(), Some("shop.orders"));
+
+        // A restore into a server that is neither PostgreSQL nor MongoDB is still refused.
+        let job = RestoreJob { connection: connection(ConnectionKind::Mysql, "mysql://root:pw@127.0.0.1:3306/shop"), database: "shop".into(), archive, options: RestoreOptions::Mongo(MongoRestoreOptions::default()), selection: None, paths: mongo_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
+        let report = run_restore(job, &tools.locator(), &state, &cancel, &|| {});
+        assert!(matches!(&report.outcome, Outcome::Failed(message) if message.contains("PostgreSQL only")), "{report:?}");
+    }
+
+    #[test]
+    fn a_tunnelled_mongo_backup_goes_through_the_local_port_and_the_password_stays_out_of_the_log() {
+        let tools = FakeTools::new();
+        let opener = FakeOpener::new();
+        let drops = opener.drops.clone();
+        tools.install("mongodump", MONGODUMP, &format!("echo \"error: could not authenticate with {PASSWORD}\" >&2\nmkdir -p \"$out\"\nexit 0"));
+        let out = tempfile::tempdir().unwrap();
+        let connection = ToolConnection { saved: saved(ConnectionKind::Mongodb, true), live_uri: Some(RuntimeUri::new(format!("mongodb://ann:{PASSWORD}@db.internal.example.com:27017/shop?authSource=admin"))), tunnel: Some(bastion(opener.clone())) };
+        let (state, cancel) = state_and_cancel();
+        let report = run_backup(mongo_job(connection, out.path().join("dump"), MongoDumpOptions::default(), &tools), &tools.locator(), &state, &cancel, &|| {});
+        assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
+        let record = tools.record();
+        assert!(record.contains("@127.0.0.1:41001/?authSource=admin") && record.contains("directConnection=true"), "the tool connects to the tunnel's local port: {record}");
+        assert!(!record.contains("db.internal.example.com"), "{record}");
+        assert_eq!(opener.opened.lock().unwrap()[0].targets[0].port, 27017);
+        assert_eq!(drops.load(Ordering::SeqCst), 1, "the tunnel is closed when the job ends");
+        assert!(report.via.as_deref().is_some_and(|via| via.contains("bastion.example.com")));
+        let everything = format!("{report:?} {:?}", state.range(0..20));
+        assert!(!everything.contains(PASSWORD) && everything.contains("***"), "{everything}");
+
+        // A connection that needs a tunnel never connects directly; a TLS one cannot go through it.
+        let direct = ToolConnection { saved: saved(ConnectionKind::Mongodb, true), live_uri: Some(RuntimeUri::new("mongodb://h/shop")), tunnel: None };
+        assert!(matches!(direct.connect_mongo(), Err(JobError::TunnelNotOpen)));
+        let tls = ToolConnection { saved: saved(ConnectionKind::Mongodb, true), live_uri: Some(RuntimeUri::new("mongodb://h:27017/shop?tls=true")), tunnel: Some(bastion(FakeOpener::new())) };
+        assert!(matches!(tls.connect_mongo(), Err(JobError::Tunnel(message)) if message.contains("TLS")));
+        let srv = ToolConnection { saved: saved(ConnectionKind::Mongodb, false), live_uri: Some(RuntimeUri::new("mongodb+srv://u:p@cluster.example.com/shop")), tunnel: None };
+        assert!(srv.connect_mongo().is_ok(), "an Atlas address works without a tunnel");
     }
 }

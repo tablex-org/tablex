@@ -3,7 +3,7 @@
 // against the scenario fixture, whose catalog answers the admin operations
 // like the driver does (see `ui_fixture::MongoFixtureCatalog`).
 
-const MONGO_COLLECTION_MENU: [&str; 10] = [
+const MONGO_COLLECTION_MENU: [&str; 11] = [
     "mongo-menu-copy-name",
     "mongo-menu-view-data",
     "mongo-menu-view-new-tab",
@@ -12,6 +12,7 @@ const MONGO_COLLECTION_MENU: [&str; 10] = [
     "mongo-menu-manage-indexes",
     "mongo-menu-rename",
     "mongo-menu-clone",
+    "mongo-menu-generate-data",
     "mongo-menu-refresh",
     "mongo-menu-drop-collection",
 ];
@@ -141,7 +142,7 @@ fn mongo_collection_menu_has_entries_in_order_with_a_separator_before_drop(
     );
     let step = |index: usize| ys[index + 1] - ys[index];
     assert!(
-        step(0) > step(1) && step(8) > step(7),
+        step(0) > step(1) && step(9) > step(8),
         "separators follow Copy Name and precede Drop Collection: {ys:?}"
     );
     for absent in [
@@ -673,6 +674,25 @@ fn mongo_index_manager_ttl_input_is_validated_before_dispatch(cx: &mut TestAppCo
     click_debug_button(visual, "mongo-index-form-submit");
     assert!(visual.debug_bounds("mongo-index-form-error").is_some());
     assert!(mongo_fixture_operations(&app, visual).is_empty());
+}
+
+/// A connection made with the FerretDB preset: the server rejects `expireAfterSeconds`, so the New Index form has no TTL field
+/// (a plain MongoDB connection keeps it, see the test above).
+#[gpui::test]
+fn mongo_index_form_has_no_ttl_field_for_a_preset_that_rejects_it(cx: &mut TestAppContext) {
+    let (app, visual) = mongo_admin_app(cx);
+    app.update(visual, |this, _| {
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::MONGO_ID)).expect("the Mongo fixture connection");
+        saved.preset = engine_connect::preset::by_id("ferretdb");
+    });
+    right_click_label(&app, visual, "fixture_collection_00");
+    click_debug_button(visual, "mongo-menu-manage-indexes");
+    settle(visual);
+    click_debug_button(visual, "mongo-index-create");
+    settle(visual);
+    assert!(visual.debug_bounds("mongo-index-field-0").is_some(), "the form is open");
+    assert!(visual.debug_bounds("mongo-index-ttl").is_none(), "no TTL field");
+    assert!(visual.debug_bounds("mongo-index-sparse").is_some(), "the other options stay");
 }
 
 #[gpui::test]

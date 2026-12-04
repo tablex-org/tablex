@@ -8,6 +8,7 @@
 //! Both sides are only ever read. The script is text; running it is the review dialog's business.
 
 pub(in crate::app) mod merge;
+pub(in crate::app) mod pairing;
 pub(in crate::app) mod partition;
 pub(in crate::app) mod script;
 pub(in crate::app) mod spill;

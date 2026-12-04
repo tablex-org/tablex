@@ -12,7 +12,7 @@ A fast, native, cross-platform database client written in Rust with [GPUI](https
 
 ## Databases
 
-PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB, MongoDB, Redis and ClickHouse. Each is a separate driver, installed from **Driver Manager** inside the app.
+PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, DuckDB, MongoDB, Redis and ClickHouse. Each is a separate driver, installed from **Driver Manager** inside the app.
 
 ## Features
 

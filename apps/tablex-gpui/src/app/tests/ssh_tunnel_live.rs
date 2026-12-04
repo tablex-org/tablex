@@ -42,7 +42,11 @@ impl Bastion {
             key_encrypted: var("TABLEX_TEST_SSHD_KEY_ED25519_ENC")?,
             container: var("TABLEX_TEST_SSHD_CONTAINER")?,
         };
-        assert!(bastion.container.starts_with("tablex-test-"), "refusing to touch {}", bastion.container);
+        assert!(
+            bastion.container.starts_with("tablex-test-") || bastion.container.starts_with("tablex-live-"),
+            "refusing to touch {}",
+            bastion.container
+        );
         Some(bastion)
     }
 
@@ -96,11 +100,21 @@ const MONGODB: LiveKind = LiveKind { kind: ConnectionKind::Mongodb, driver: ("db
 const CLICKHOUSE: LiveKind = LiveKind { kind: ConnectionKind::Clickhouse, driver: ("dbengine-clickhouse", ""), schemes: &["clickhouse", "http", "https"], env: "TABLEX_TEST_CLICKHOUSE_URI" };
 
 /// The URI as the user writes it for a database only the bastion reaches: the container's
-/// published port under the name the bastion's container knows the host by.
+/// published port under the name the bastion's container knows the host by. A bastion on a docker
+/// network of its own names its database with `TABLEX_TEST_SSHD_DB_HOST` and `TABLEX_TEST_SSHD_DB_PORT`
+/// (the container's name and port); without them it is `host.docker.internal` and the URI's own port.
 fn behind_the_bastion(uri: &str) -> String {
     let mut url = url::Url::parse(uri).expect("a database URI");
-    url.set_host(Some("host.docker.internal")).expect("a host");
+    url.set_host(Some(&bastion_db_host())).expect("a host");
+    if let Some(port) = std::env::var("TABLEX_TEST_SSHD_DB_PORT").ok().and_then(|port| port.parse().ok()) {
+        url.set_port(Some(port)).expect("a port");
+    }
     url.to_string()
+}
+
+/// The database host as the bastion names it.
+fn bastion_db_host() -> String {
+    std::env::var("TABLEX_TEST_SSHD_DB_HOST").unwrap_or_else(|_| "host.docker.internal".into())
 }
 
 /// A tunnelled connection of one kind on the real driver, with the real engine-net opener.
@@ -162,6 +176,7 @@ impl<'a> LiveRig<'a> {
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: None,
             });
             this.navigator.set_connections(this.saved_connections.clone());
             this.sync_sidebar_connections(cx);
@@ -313,7 +328,7 @@ fn plain_kind_through_the_tunnel(cx: &mut TestAppContext, live: LiveKind) {
         assert_eq!(via.as_deref(), Some(format!("via SSH {}@{}:{}", bastion.user, bastion.host, bastion.port).as_str()));
         // The session URI is still the one the user wrote; the driver talked to 127.0.0.1.
         rig.app.read_with(rig.visual, |this, _| {
-            assert!(this.driver_runtime.session_uris.get(&rig.key).unwrap().expose_for_test().contains("host.docker.internal"));
+            assert!(this.driver_runtime.session_uris.get(&rig.key).unwrap().expose_for_test().contains(&bastion_db_host()));
         });
         rig.disconnect();
         let mut gone = false;
@@ -436,7 +451,9 @@ fn live_tunnel_a_killed_bastion_session_shows_the_banner_and_reconnect_opens_a_f
     let tab = rig.app.update(rig.visual, |this, cx| {
         let tab = this.workspace.open_query_tab_with_metadata("SQL", TabMetadata { connection_id: key.clone(), ..Default::default() });
         this.reset_active_view();
-        this.workspace.tab_mut(tab).unwrap().sql = "SELECT 1".into();
+        // A statement that is not a pure read: the app sends a read again after a reconnect of its own
+        // (`recovery.rs`), which would hide the lost connection this test looks at.
+        this.workspace.tab_mut(tab).unwrap().sql = "CREATE TEMP TABLE tablex_live_probe (id int)".into();
         cx.notify();
         tab
     });
@@ -856,4 +873,72 @@ fn live_tunnel_socks5_proxy_in_front_of_the_bastion_carries_the_ssh_connection(c
     let via = rig.app.read_with(rig.visual, |this, _| this.via_ssh(&rig.key)).unwrap();
     assert_eq!(via, format!("via SSH {}@bastion.proxy.test:2222 through SOCKS5 proxy 127.0.0.1:{}", bastion.user, proxy.addr.port()));
     rig.disconnect();
+}
+
+/// Two connections that use one SSH profile (password login, nothing saved): the password is asked
+/// once, for the first, and the second connects with what was typed for the profile. Both really go
+/// through the bastion to the database, each with a tunnel of its own.
+#[gpui::test]
+#[ignore = "needs tablex-test-sshd and TABLEX_TEST_PG_URI"]
+fn live_tunnel_two_connections_on_one_profile_ask_the_password_once(cx: &mut TestAppContext) {
+    let Some((bastion, uri)) = live_env(&PG) else { return };
+    let route = bastion.settings(SshAuthMethod::Password);
+    let profile = engine_connect::tunnel::profile::SshProfile::new(
+        uuid::Uuid::new_v4().to_string(),
+        "Live bastion".into(),
+        &route,
+        1.0,
+    );
+    engine_connect::tunnel::profile::save(&engine_storage::app_db::default_path(), &profile).unwrap();
+    let linked = SshSettings { enabled: true, ..SshSettings::default() }.linked_to(&profile);
+    let mut rig = LiveRig::new(cx, &PG, uri.clone(), linked.clone());
+    // The second connection: same profile, same database.
+    let second = uuid::Uuid::new_v4();
+    let (second_key, second_uri, second_linked) = (second.to_string(), uri.clone(), linked.clone());
+    rig.app.update(rig.visual, |this, cx| {
+        this.tunnel_ui.settings_override.insert(second_key, second_linked);
+        this.saved_connections.push(SavedConnection {
+            id: second,
+            name: "live tunnel 2".into(),
+            uri: second_uri,
+            kind: ConnectionKind::Postgres,
+            save_password: false,
+            is_pinned: false,
+            disabled: false,
+            ssh_tunnel: false,
+            preset: None,
+        });
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+    });
+    let mut prompts = 0;
+    let mut connect = |rig: &mut LiveRig<'_>, key: &str| {
+        let (key, uri) = (key.to_owned(), rig.uri.clone());
+        let for_app = key.clone();
+        rig.app.update(rig.visual, |this, cx| this.ensure_connected_with_uri(for_app, Some(uri.into()), None, cx));
+        let start = std::time::Instant::now();
+        loop {
+            settle(rig.visual);
+            if rig.visual.debug_bounds("ssh-trust-accept").is_some() {
+                click_debug_button(rig.visual, "ssh-trust-accept");
+            }
+            if rig.visual.debug_bounds("ssh-secret-input").is_some() {
+                prompts += 1;
+                click_debug_button(rig.visual, "ssh-secret-input");
+                rig.visual.simulate_input(&bastion.password);
+                click_debug_button(rig.visual, "ssh-secret-ok");
+            }
+            let status = rig.app.read_with(rig.visual, |this, _| this.sessions.status(&key));
+            if !matches!(status, ConnectionStatus::Connecting) {
+                return status;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "the connect did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let first_key = rig.key.clone();
+    assert!(matches!(connect(&mut rig, &first_key), ConnectionStatus::Connected));
+    assert!(matches!(connect(&mut rig, &second.to_string()), ConnectionStatus::Connected));
+    assert_eq!(prompts, 1, "one password prompt served both connections of the profile");
+    assert_eq!(rig.query_first_cell(), "1");
 }

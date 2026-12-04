@@ -441,6 +441,64 @@ impl FileRunView {
         cx.notify();
     }
 
+    /// Edit on a task: the wizard is set to what the task was saved with.
+    pub(in crate::app) fn apply_task_settings(&mut self, body: &crate::app::tasks::spec::ScriptBody, window: &mut Window, cx: &mut Context<Self>) {
+        let row = match body.transactions.as_str() {
+            "whole" => 1,
+            "every" => 2,
+            _ => 0,
+        };
+        self.transactions_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(row)), window, cx));
+        self.every.update(cx, |state, cx| state.set_value(body.every.max(1).to_string(), window, cx));
+        self.on_error_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(usize::from(body.continue_on_error))), window, cx));
+        self.encoding_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(body.encoding.min(ENCODINGS.len() - 1))), window, cx));
+        cx.notify();
+    }
+
+    /// "Save as Task…": this script and its settings, handed to the dialog that asks for the name and the schedule.
+    pub(super) fn save_as_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run.is_some() {
+            return;
+        }
+        let Some(path) = self.path.clone() else { return };
+        let settings = match self.settings(cx) {
+            Ok(settings) => settings,
+            Err(error) => {
+                self.message = Some(error.to_string());
+                return cx.notify();
+            }
+        };
+        let encoding = self.encoding(cx);
+        let body = crate::app::tasks::spec::ScriptBody {
+            namespace: crate::app::tasks::spec::NsJson::from(&self.target),
+            source: "file".into(),
+            path: path.display().to_string(),
+            sql: String::new(),
+            encoding: crate::import::encoding::Encoding::ALL.iter().position(|known| *known == encoding).unwrap_or(0),
+            transactions: match settings.transactions {
+                Transactions::Autocommit => "autocommit",
+                Transactions::Whole => "whole",
+                Transactions::Every(_) => "every",
+            }
+            .into(),
+            every: if let Transactions::Every(n) = settings.transactions { n } else { 0 },
+            continue_on_error: settings.on_error == super::run::OnError::Continue,
+        };
+        let name = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let draft = crate::app::tasks::TaskDraft {
+            kind: crate::app::tasks::spec::TaskKind::RunScript,
+            connection_id: self.target.connection.clone(),
+            name: t!("tasks.default_name_script", file = name).into_owned(),
+            writes: Some(self.target.connection.clone()),
+            body: serde_json::to_value(&body).unwrap_or_default(),
+            existing: None,
+            asks_folder: false,
+            asks_script: false,
+        };
+        let tab_id = self.tab_id;
+        let _ = self.root.update(cx, |root, cx| root.open_save_task_from_wizard(tab_id, draft, window, cx));
+    }
+
     pub(super) fn refused(&mut self, message: String, cx: &mut Context<Self>) {
         self.message = Some(message);
         cx.notify();

@@ -66,11 +66,13 @@ mod connection_ui;
 mod data_compare;
 mod data_files;
 mod data_import;
+mod mock_data;
 mod ddl_compare;
 mod access_notice;
 mod accounts;
 mod backup;
 mod bookmarks;
+mod file_changed;
 mod file_run;
 mod data_transfer;
 mod driver_manager;
@@ -89,17 +91,26 @@ mod navigator_tools;
 mod navigator_ui;
 mod folder_filter;
 mod history;
+mod tasks;
 mod key_home_ui;
+mod master_password;
 mod object_actions;
 mod panes_ui;
 mod params;
 mod process_list;
+mod dashboard;
 mod recovery;
 mod redis;
+mod redis_pubsub;
+mod redis_session;
+mod redis_slowlog;
 mod remote_search;
 mod reset_passwords;
 mod schema_compare;
 mod find_data;
+mod profile;
+mod query_builder;
+mod data_dictionary;
 mod results;
 mod scenario;
 mod schema_columns;
@@ -111,6 +122,8 @@ mod settings_ai;
 mod settings_format;
 mod settings_state;
 mod settings_view;
+mod column_time;
+mod time_format_form;
 mod shell;
 mod shortcuts;
 mod sidebar;
@@ -128,7 +141,9 @@ pub(crate) mod soak;
 mod source_tab;
 mod sql_editor;
 mod structure_edit;
+mod virtual_keys;
 mod tab_bar;
+mod partitions;
 mod pg_extensions;
 mod table_stats;
 #[cfg(test)]
@@ -136,6 +151,7 @@ mod test_data;
 mod transaction;
 mod transaction_dialogs;
 mod tree_clipboard;
+mod ssh_profiles;
 mod tunnel_ui;
 mod updates;
 #[cfg(test)]
@@ -228,6 +244,8 @@ pub struct AppRoot {
     source_tabs: HashMap<u64, source_tab::SourceTabState>,
     /// The wizard of each import tab (see `data_import`).
     imports: data_import::ImportViews,
+    /// The wizard of each Generate Test Data tab (see `mock_data`).
+    mock_datas: mock_data::MockViews,
     /// The wizard of each SQL file run tab (see `file_run`).
     file_runs: file_run::FileRunViews,
     /// The SQL editor tab a `.sql` file is being dragged over (its drop highlight).
@@ -246,15 +264,36 @@ pub struct AppRoot {
     /// Test double: where the table estimates are read from.
     #[cfg(test)]
     table_stats_injected: Option<Arc<accounts::InjectedCatalog>>,
+    /// The partitioned tables of the namespaces read, and the partitions of the folders opened (see `partitions`).
+    partitions: partitions::PartitionsState,
     /// The state of each DDL compare tab (see `ddl_compare`).
     compare_tabs: HashMap<u64, ddl_compare::DdlCompareState>,
+    /// The value marked for "Compare with Marked" (see `ddl_compare::values`).
+    compare_marked: Option<ddl_compare::values::Marked>,
+    /// The banner and the running check of each tab bound to a `.sql` file (see `file_changed`).
+    file_changes: file_changed::FileChanges,
     /// The tab of each connection's Process List.
     process_lists: process_list::ProcessListViews,
+    /// The tab of each connection's Server Dashboard.
+    dashboards: dashboard::DashboardViews,
+    /// Test double: where the Server Dashboard tabs get their session and their clock from.
+    #[cfg(test)]
+    dashboard_injected: Option<Arc<dashboard::Injected>>,
+    /// The tabs of each Redis connection's Slowlog and Pub/Sub.
+    redis_slowlogs: redis_slowlog::SlowlogViews,
+    redis_pubsubs: redis_pubsub::PubSubViews,
+    /// Test double: where the Redis Slowlog and Pub/Sub tabs get their session from.
+    #[cfg(test)]
+    redis_session_injected: Option<Arc<redis_session::InjectedRedisSession>>,
     /// The view of each Schema Compare tab, and the options of the last compare (kept for the next one).
     schema_compares: schema_compare::SchemaCompareViews,
     schema_compare_options: crate::sql_ddl::compare::CompareOptions,
     /// The view of each Find Data tab.
     find_datas: find_data::FindDataViews,
+    /// The view of each Column Profile tab.
+    profiles: profile::ProfileViews,
+    /// The view of each Query Builder tab.
+    query_builders: query_builder::QueryBuilderViews,
     /// The view of each Data Compare tab, and the options of the last compare (kept for the next one).
     data_compares: data_compare::DataCompareViews,
     data_compare_options: data_compare::RememberedOptions,
@@ -264,6 +303,8 @@ pub struct AppRoot {
     /// Test double: where Find Data tabs get their sessions from.
     #[cfg(test)]
     find_data_injected: Option<Arc<find_data::InjectedFind>>,
+    #[cfg(test)]
+    data_dictionary_mongo_injected: Option<Arc<data_dictionary::InjectedMongo>>,
     /// Test double: where Schema Compare tabs read a schema from.
     #[cfg(test)]
     schema_compare_injected: Option<Arc<schema_compare::InjectedReader>>,
@@ -333,6 +374,8 @@ pub struct AppRoot {
     completion_foreign_keys: completion::ForeignKeyCache,
     /// One `describe_object` answer per table for its navigator folders.
     table_folder_describes: navigator_ui::FolderDescribes,
+    /// The virtual keys the user declared (stored in the app database, never sent to a server).
+    virtual_keys: crate::virtual_keys::Registry,
     /// The columns of whole schemas, from one catalog request each (Columns folders, completion).
     schema_columns: schema_columns::SchemaColumnsCache,
     completion_loads: completion::CompletionLoads,
@@ -378,6 +421,8 @@ pub struct AppRoot {
     /// Error Log model, persistence queue and pane state.
     error_log: error_log_view::ErrorLogUi,
     history: history::HistoryUi,
+    /// Saved tasks, their runs and the scheduler (see `tasks`).
+    tasks: tasks::TasksUi,
     /// Command palette (Cmd+K / Cmd+P): list entity, recents, catalog cache.
     palette: command_palette::PaletteState,
     /// The applied settings: a cheap snapshot, replaced whole by
@@ -385,6 +430,8 @@ pub struct AppRoot {
     settings: sidebar_watch::Watched<Arc<crate::settings::Settings>>,
     /// Values the grid renderer reads, derived from `settings`.
     grid_display: settings_state::GridDisplay,
+    /// The saved column time formats of the connections used so far (loaded on first use).
+    column_times: HashMap<String, column_time::ColumnTimeDoc>,
     settings_ui: settings_state::SettingsUi,
     /// The AI assistant: tool layer, API key, models, the chat (see `assistant`).
     assistant: assistant::AssistantUi,
@@ -559,6 +606,7 @@ impl AppRoot {
             object_action: None,
             source_tabs: HashMap::new(),
             imports: HashMap::new(),
+            mock_datas: HashMap::new(),
             file_runs: HashMap::new(),
             file_drop_tab: None,
             file_run_controls: HashMap::new(),
@@ -567,19 +615,33 @@ impl AppRoot {
             #[cfg(test)]
             accounts_injected: None,
             compare_tabs: HashMap::new(),
+            compare_marked: None,
+            file_changes: Default::default(),
             table_stats: sidebar_epoch.watch(Default::default()),
             #[cfg(test)]
             table_stats_injected: None,
+            partitions: Default::default(),
             process_lists: HashMap::new(),
+            dashboards: HashMap::new(),
+            #[cfg(test)]
+            dashboard_injected: None,
+            redis_slowlogs: HashMap::new(),
+            redis_pubsubs: HashMap::new(),
+            #[cfg(test)]
+            redis_session_injected: None,
             schema_compares: HashMap::new(),
             schema_compare_options: Default::default(),
             find_datas: HashMap::new(),
+            profiles: HashMap::new(),
+            query_builders: HashMap::new(),
             data_compares: HashMap::new(),
             data_compare_options: Default::default(),
             #[cfg(test)]
             data_compare_injected: None,
             #[cfg(test)]
             find_data_injected: None,
+            #[cfg(test)]
+            data_dictionary_mongo_injected: None,
             #[cfg(test)]
             schema_compare_injected: None,
             #[cfg(test)]
@@ -631,6 +693,7 @@ impl AppRoot {
             query_editors: workspace::WorkspaceEditors::default(),
             completion_foreign_keys: completion::ForeignKeyCache::default(),
             table_folder_describes: navigator_ui::FolderDescribes::default(),
+            virtual_keys: crate::virtual_keys::Registry::default(),
             schema_columns: schema_columns::SchemaColumnsCache::default(),
             completion_loads: completion::CompletionLoads::default(),
             format_ui: sql_editor::FormatUi::default(),
@@ -660,11 +723,13 @@ impl AppRoot {
             shell: shell::ShellState::default(),
             error_log: error_log_view::ErrorLogUi::new(cx),
             history: history::HistoryUi::default(),
+            tasks: Default::default(),
             palette: Default::default(),
             settings: sidebar_epoch.watch(Arc::new(crate::settings::Settings::default())),
             grid_display: settings_state::GridDisplay::from_settings(
                 &crate::settings::Settings::default(),
             ),
+            column_times: HashMap::new(),
             settings_ui: settings_state::SettingsUi::new(settings_path, connections_unreadable),
             assistant,
             update_ui: updates::UpdateUi::new(scenario_enabled || cfg!(test)),
@@ -685,7 +750,11 @@ impl AppRoot {
         if !scenario_enabled {
             app.start_recovery(cx);
             app.start_app_channel(cx);
+            app.start_task_scheduler(cx);
+            app.start_named_diagrams_load(cx);
         }
+        // Tests and the headless sweep have no diagram store: nothing to read, the list is kept in memory.
+        app.diagram.named.loaded |= app.diagram_layouts.is_none();
         #[cfg(feature = "ui-scenarios")]
         if scenario_enabled {
             app.seed_connected_tunnels();
@@ -744,6 +813,11 @@ impl AppRoot {
         // Tests that need the stored pins call `load_node_pins` themselves, on a database of their own.
         #[cfg(not(test))]
         app.load_node_pins(cx);
+        // The same for the virtual keys: a test (or a scenario) keeps them in memory, or gives the registry a database.
+        #[cfg(not(test))]
+        if !scenario_enabled {
+            app.load_virtual_keys(cx);
+        }
         if matches!(
             scenario.as_ref().map(|scenario| scenario.kind),
             Some(
@@ -917,6 +991,7 @@ mod tests {
     use gpui_component::WindowExt;
 
     include!("tests/aggregate.rs");
+    include!("tests/presets_live.rs");
     include!("tests/navigator_batch.rs");
     include!("tests/navigator_batch2.rs");
     include!("tests/navigator_batch3.rs");
@@ -953,6 +1028,7 @@ mod tests {
     include!("tests/sidebar.rs");
     include!("tests/sidebar_view.rs");
     include!("tests/sidebar_pins.rs");
+    include!("tests/virtual_keys.rs");
     include!("tests/sidebar_names.rs");
     include!("tests/navigator_status.rs");
     include!("tests/sidebar_batch.rs");
@@ -960,6 +1036,8 @@ mod tests {
     include!("tests/sidebar_import.rs");
     include!("tests/editing.rs");
     include!("tests/cell_detail.rs");
+    include!("tests/time_zone.rs");
+    include!("tests/time_zone_live.rs");
     include!("tests/affected_preview.rs");
     include!("tests/binary_view.rs");
     include!("tests/pinned_columns.rs");
@@ -969,6 +1047,7 @@ mod tests {
     include!("tests/map.rs");
     include!("tests/live_verify_b.rs");
     include!("tests/live_verify_c.rs");
+    include!("tests/live_verify_l.rs");
     include!("tests/sql_table.rs");
     include!("tests/sql_filter.rs");
     include!("tests/sql_columns.rs");
@@ -978,7 +1057,9 @@ mod tests {
     include!("tests/generate_sql.rs");
     include!("tests/navigator_create.rs");
     include!("tests/navigator_tree.rs");
+    include!("tests/partitions.rs");
     include!("tests/data_import.rs");
+    include!("tests/mock_data.rs");
     include!("tests/data_transfer.rs");
     include!("tests/file_run.rs");
     // The tools are stood in for by shell scripts.
@@ -992,22 +1073,47 @@ mod tests {
         use super::*;
         include!("tests/process_list.rs");
     }
+    mod redis_panels_ui {
+        use super::*;
+        include!("tests/redis_panels.rs");
+    }
+    mod dashboard_ui {
+        use super::*;
+        include!("tests/dashboard.rs");
+    }
     mod schema_compare_ui {
         use super::*;
         include!("tests/schema_compare.rs");
+        include!("tests/tasks_schema_compare.rs");
     }
     mod find_data_ui {
         use super::*;
         include!("tests/find_data.rs");
     }
+    mod profile_ui {
+        use super::*;
+        include!("tests/profile.rs");
+    }
+    mod query_builder_ui {
+        use super::*;
+        include!("tests/query_builder.rs");
+        include!("tests/query_builder_live.rs");
+    }
+    mod data_dictionary_ui {
+        use super::*;
+        include!("tests/data_dictionary.rs");
+    }
     mod data_compare_ui {
         use super::*;
         include!("tests/data_compare.rs");
+        include!("tests/tasks_data_compare.rs");
+        include!("tests/data_compare_scopes.rs");
     }
     include!("tests/properties_perf.rs");
     include!("tests/diagram.rs");
     include!("tests/diagram_d2.rs");
     include!("tests/diagram_d3.rs");
+    include!("tests/diagram_named.rs");
     include!("tests/diagram_data.rs");
     include!("tests/tab_bar.rs");
     include!("tests/panes.rs");
@@ -1015,6 +1121,8 @@ mod tests {
     include!("tests/editor_layout.rs");
     include!("tests/driver_contention.rs");
     include!("tests/sql_driver.rs");
+    include!("tests/fk_nav.rs");
+    include!("tests/value_compare.rs");
     include!("tests/recovery.rs");
     include!("tests/script_run.rs");
     include!("tests/explain.rs");
@@ -1045,14 +1153,17 @@ mod tests {
     include!("tests/approval_dialog.rs");
     include!("tests/connection_tls.rs");
     include!("tests/ssh_tunnel.rs");
+    include!("tests/ssh_profiles.rs");
     include!("tests/session_password.rs");
     include!("tests/database_scope.rs");
     include!("tests/reset_passwords.rs");
     include!("tests/key_home.rs");
+    include!("tests/master_password.rs");
     include!("tests/ssh_tunnel_live.rs");
     include!("tests/transactions.rs");
     include!("tests/transactions_smart.rs");
     include!("tests/welcome.rs");
+    include!("tests/tasks.rs");
 
     /// GPUI `BenchContext` scroll benchmark; compiled only with the dev-only
     /// `bench` feature (see the file header for the run command).
@@ -1092,5 +1203,6 @@ mod tests {
         include!("tests/agent_access_capture.rs");
         include!("tests/transaction_capture.rs");
         include!("tests/ui_sweep_capture.rs");
+        include!("tests/virtual_keys_capture.rs");
     }
 }

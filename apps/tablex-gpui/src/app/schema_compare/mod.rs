@@ -110,7 +110,7 @@ impl AppRoot {
         compare_refusal(&a, kind_a, &b, kind_b).is_none().then_some((a, b))
     }
 
-    fn schema_compare_reader(&self, namespace: &Namespace) -> Result<ReaderSource, String> {
+    pub(in crate::app) fn schema_compare_reader(&self, namespace: &Namespace) -> Result<ReaderSource, String> {
         if !self.schema_compare_connected(&namespace.connection) {
             return Err(t!("schema_compare.err_closed").into_owned());
         }
@@ -181,7 +181,7 @@ impl AppRoot {
 
     /// The command palette's: the schema selected in the navigator, else the one of the active tab.
     pub(in crate::app) fn open_schema_compare_from_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let from_tree = self.navigator.selected().and_then(|id| self.schema_compare_namespace_of(&id));
+        let from_tree = self.navigator.selected().and_then(|id| self.schema_compare_namespace_of(id));
         let from_tab = || {
             let tab = self.workspace.active_tab().filter(|tab| !tab.connection_id.is_empty() && !tab.database.is_empty())?;
             let schema = tab.schema.clone().unwrap_or_else(|| self.default_schema_of_database(&tab.connection_id, &tab.database));
@@ -200,5 +200,92 @@ impl AppRoot {
     /// A compare tab's own options, remembered for the next one.
     pub(in crate::app) fn remember_schema_compare_options(&mut self, options: crate::sql_ddl::compare::CompareOptions) {
         self.schema_compare_options = options;
+    }
+}
+
+/// What a Schema Compare a task ran found: the counts, and the report to write (the differences listed, then the script that would
+/// make the target like the source, never applied).
+pub(in crate::app) struct SchemaReport {
+    pub(in crate::app) only_source: usize,
+    pub(in crate::app) only_target: usize,
+    pub(in crate::app) different: usize,
+    pub(in crate::app) identical: usize,
+    pub(in crate::app) text: String,
+}
+
+impl AppRoot {
+    /// A Schema Compare a task runs: both sides are read on sessions of their own, and nothing is written to either.
+    pub(in crate::app) fn start_schema_compare_for_task(
+        &mut self,
+        source: &Namespace,
+        target: &Namespace,
+        options: crate::sql_ddl::compare::CompareOptions,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        cx: &mut Context<Self>,
+    ) -> Result<gpui::Task<Result<SchemaReport, String>>, String> {
+        use crate::sql_ddl::compare::{self, assemble, one_line, ObjectDiff, Status};
+        use crate::sql_ddl::{dialect_for, dialect_in_mode, NameRules};
+        let (Some(source_kind), Some(target_kind)) = (self.schema_compare_kind(&source.connection), self.schema_compare_kind(&target.connection)) else {
+            return Err(t!("schema_compare.err_gone").into_owned());
+        };
+        if let Some(refusal) = compare_refusal(source, source_kind, target, target_kind) {
+            return Err(refusal);
+        }
+        let (source_reader, target_reader) = (self.schema_compare_reader(source)?, self.schema_compare_reader(target)?);
+        let label_of = |this: &Self, namespace: &Namespace| {
+            let name = this.saved_connections.iter().find(|saved| saved.matches_id(&namespace.connection)).map(|saved| saved.name.clone()).unwrap_or_default();
+            format!("{name} \u{00B7} {}", namespace.label())
+        };
+        let (source_label, target_label) = (label_of(self, source), label_of(self, target));
+        let (source, target) = (source.clone(), target.clone());
+        Ok(cx.background_executor().spawn(async move {
+            smol::unblock(move || {
+                let dialect = dialect_for(target_kind).ok_or_else(|| "This connection has no SQL dialect.".to_owned())?;
+                let rules = if options.ignore_case { NameRules { ignore_case: true } } else { dialect.name_rules() };
+                let (source_snapshot, target_snapshot) = read::read_sides(
+                    read::SideRead { source: source_reader, namespace: source, kind: source_kind },
+                    read::SideRead { source: target_reader, namespace: target, kind: target_kind },
+                    rules,
+                    &options,
+                    &cancel,
+                    &mut |_| {},
+                )
+                .map_err(|fail| match fail {
+                    read::ReadFail::Cancelled => "Cancelled.".to_owned(),
+                    read::ReadFail::Failed(message) => message,
+                })?;
+                compare::check_names(&source_snapshot, &target_snapshot, dialect, &options)?;
+                let diff = compare::diff(&source_snapshot, &target_snapshot, dialect, &options);
+                let included: Vec<bool> = diff.objects.iter().map(ObjectDiff::default_included).collect();
+                let dialect = dialect_in_mode(target_kind, "").ok_or_else(|| "This connection has no SQL dialect.".to_owned())?;
+                let script = assemble(&diff, &included, &source_snapshot, &target_snapshot, &*dialect).script(&*dialect, (&source_label, &target_label));
+                let counts = (diff.count(Status::OnlySource), diff.count(Status::OnlyTarget), diff.count(Status::Different), diff.count(Status::Identical));
+                let mut text = format!(
+                    "-- tablex schema compare report (nothing was applied)\n-- Source: {}\n-- Target: {}\n-- {} only in the source, {} only in the target, {} different, {} identical\n",
+                    one_line(&source_label),
+                    one_line(&target_label),
+                    counts.0,
+                    counts.1,
+                    counts.2,
+                    counts.3
+                );
+                for object in diff.objects.iter().filter(|object| object.status != Status::Identical) {
+                    let status = match object.status {
+                        Status::OnlySource => "only in the source",
+                        Status::OnlyTarget => "only in the target",
+                        Status::Different => "different",
+                        Status::Identical => "identical",
+                    };
+                    text.push_str(&format!("-- {status}: {}\n", one_line(&object.name)));
+                    for item in &object.items {
+                        text.push_str(&format!("--     {}: {}\n", one_line(&item.name), one_line(&item.detail)));
+                    }
+                }
+                text.push('\n');
+                text.push_str(&script.text);
+                Ok(SchemaReport { only_source: counts.0, only_target: counts.1, different: counts.2, identical: counts.3, text })
+            })
+            .await
+        }))
     }
 }

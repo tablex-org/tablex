@@ -127,6 +127,8 @@ impl Syntax {
             ExplainDialect::ClickHouse => Self { alter_mutation: true, settings_clause: true, ..base },
             // PostgreSQL's UPDATE and DELETE, without `ONLY`; `RETURNING` is read the same way.
             ExplainDialect::DuckDb => Self { returning: true, ..base },
+            // `RETURNING ... INTO` is PL/SQL's: not read.
+            ExplainDialect::Oracle => base,
         }
     }
 }
@@ -197,7 +199,7 @@ fn scan_into(scan: &mut Scan, sql: &str, lex: &SqlLexOptions, dialect: ExplainDi
             Outcome::Change(_) if syntax.executable_comments && has_executable_comment(&sql[statement.clone()]) => {
                 Shape::Unsupported
             }
-            Outcome::Change(change) => Shape::Preview(change.preview(sql)),
+            Outcome::Change(change) => Shape::Preview(change.preview(sql, dialect)),
             Outcome::Unsupported => Shape::Unsupported,
             Outcome::SideEffects => Shape::SideEffects,
         };
@@ -255,7 +257,7 @@ struct Change {
 }
 
 impl Change {
-    fn preview(self, sql: &str) -> Preview {
+    fn preview(self, sql: &str, dialect: ExplainDialect) -> Preview {
         let mut from = format!("FROM {}", &sql[self.source]);
         if let Some(filter) = self.filter.clone() {
             from.push_str(" WHERE ");
@@ -270,6 +272,10 @@ impl Change {
                 format!("SELECT count(*) FROM (SELECT 1 {from} LIMIT {limit}) AS tablex_preview"),
                 format!("SELECT * {from} LIMIT {}", limit.min(PREVIEW_ROWS as u64)),
             ),
+            // Oracle has no `LIMIT` (and no `UPDATE ... LIMIT`, so `limit` is never set for it).
+            None if dialect == ExplainDialect::Oracle => {
+                (format!("SELECT count(*) {from}"), format!("SELECT * {from} FETCH FIRST {PREVIEW_ROWS} ROWS ONLY"))
+            }
             None => (format!("SELECT count(*) {from}"), format!("SELECT * {from} LIMIT {PREVIEW_ROWS}")),
         };
         Preview {
@@ -685,6 +691,7 @@ mod tests {
             ExplainDialect::Sqlite => SqlLexOptions::sqlite(),
             ExplainDialect::ClickHouse => SqlLexOptions::clickhouse(),
             ExplainDialect::DuckDb => SqlLexOptions::postgres(),
+            ExplainDialect::Oracle => SqlLexOptions::oracle(),
         }
     }
 

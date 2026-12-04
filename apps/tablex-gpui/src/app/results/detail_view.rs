@@ -10,19 +10,17 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The convert preview applies only to the tab and cell it was chosen for
-/// (and only while its kind is still offered for the cell's value).
+/// The convert preview applies to the tab it was chosen on, and follows the selection there: every
+/// cell whose value the kind is offered for shows it, the others their original value (the choice
+/// stays for the next cell that takes it).
 pub(in crate::app) fn scoped_convert(
-    convert: Option<(u64, CellPosition, crate::cell_value::ConvertKind)>,
+    convert: Option<(u64, crate::cell_value::ConvertKind)>,
     tab_id: u64,
-    position: CellPosition,
     options: &[crate::cell_value::ConvertKind],
 ) -> Option<crate::cell_value::ConvertKind> {
     convert
-        .filter(|(convert_tab, convert_position, kind)| {
-            *convert_tab == tab_id && *convert_position == position && options.contains(kind)
-        })
-        .map(|(_, _, kind)| kind)
+        .filter(|(convert_tab, kind)| *convert_tab == tab_id && options.contains(kind))
+        .map(|(_, kind)| kind)
 }
 
 impl AppRoot {
@@ -887,11 +885,28 @@ impl AppRoot {
         let active_convert = scoped_convert(
             self.view(tab_id).detail_ui.convert,
             tab_id,
-            detail.position,
             &convert_options,
         );
         let convert_preview = active_convert
+            .filter(|kind| *kind != crate::cell_value::ConvertKind::TimeZone)
             .and_then(|kind| crate::cell_value::convert_preview(kind, &detail.value).map(|text| (kind, text)));
+        // The time zone conversion: its controls and what they make of the value.
+        let time_zone_view = self
+            .view(tab_id)
+            .detail_ui
+            .time
+            .as_ref()
+            .filter(|_| active_convert == Some(crate::cell_value::ConvertKind::TimeZone))
+            .map(|form| {
+                let shape = crate::time_zone::shape(&detail.value);
+                let result = crate::cell_value::time_zone_preview(&detail.value, &form.format.borrow());
+                let controls = form.controls(
+                    "cell-detail-time",
+                    shape == crate::time_zone::Shape::Epoch,
+                    shape == crate::time_zone::Shape::Naive,
+                );
+                (controls, result)
+            });
 
         let panel_width = match self.view(tab_id).cell_detail_width.get() {
             measured if measured > 0.0 => measured,
@@ -957,8 +972,21 @@ impl AppRoot {
                             // passes for the text `NULL`.
                             div()
                                 .text_color(super::grid::grid_cell_text_color(detail.is_null))
-                                .child(detail.value_preview.clone()),
+                                .child(match &detail.shown_in {
+                                    Some(shown) => shown.text.clone(),
+                                    None => detail.value_preview.clone(),
+                                }),
                         )
+                        .children(detail.shown_in.as_ref().map(|shown| {
+                            div()
+                                .debug_selector(|| "cell-detail-shown-in".into())
+                                .pt(px(6.0))
+                                .font_family("Inter")
+                                .text_size(px(10.0))
+                                .text_color(theme::text_muted())
+                                .whitespace_normal()
+                                .child(t!("time_zone.detail_shown_in", zone = shown.zone, value = detail.value).to_string())
+                        }))
                         .when(detail.value_preview_truncated, |this| {
                             this.child(
                                 div()
@@ -1093,7 +1121,6 @@ impl AppRoot {
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, {
                 let root = root.clone();
                 let options = convert_options.clone();
-                let position = detail.position;
                 move |menu, _, _| {
                     let mut menu = menu.min_w(px(220.0)).item(
                         PopupMenuItem::new(t!("grid.original_value"))
@@ -1113,10 +1140,20 @@ impl AppRoot {
                         menu = menu.item(
                             PopupMenuItem::new(kind.label())
                                 .checked(active_convert == Some(kind))
-                                .on_click(move |_, _, app| {
+                                .on_click(move |_, window, app| {
                                     let _ = root.update(app, |this, cx| {
+                                        if kind == crate::cell_value::ConvertKind::TimeZone
+                                            && this.view(tab_id).detail_ui.time.is_none()
+                                        {
+                                            let form = super::super::time_format_form::TimeFormatForm::new(
+                                                &crate::time_zone::TimeFormat::default(),
+                                                window,
+                                                cx,
+                                            );
+                                            this.view_mut(tab_id).detail_ui.time = Some(form);
+                                        }
                                         this.view_mut(tab_id).detail_ui.convert =
-                                            Some((tab_id, position, kind));
+                                            Some((tab_id, kind));
                                         this.notify_tab(tab_id, cx);
                                     });
                                 }),
@@ -1224,6 +1261,15 @@ impl AppRoot {
                             this.copy_cell_detail_value(tab_id, cx);
                         })),
                 ))
+            })
+            .when(!editing, |this| {
+                this.child(div().debug_selector(|| "cell-detail-compare-clipboard".into()).child(
+                    icon_action("cell-detail-compare-clipboard", "icons/git-compare.svg", t!("grid.compare_with_clipboard"), cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let position = this.selected_cell_detail(tab_id).map(|detail| detail.position);
+                            this.compare_grid_with_clipboard(tab_id, position, cx);
+                        })),
+                ))
             });
         let value_header = div()
             .debug_selector(|| "cell-detail-value-header".into())
@@ -1307,6 +1353,51 @@ impl AppRoot {
                                 .whitespace_normal()
                                 .child(text),
                         ),
+                )
+            })
+            .when_some(time_zone_view, |this, (controls, result)| {
+                this.child(
+                    div()
+                        .debug_selector(|| "cell-detail-time-zone".into())
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(4.0))
+                        .bg(theme::accent_surface())
+                        .text_size(px(11.0))
+                        .child(
+                            div()
+                                .text_color(theme::text_muted())
+                                .child(format!("Preview · {}", crate::cell_value::ConvertKind::TimeZone.label())),
+                        )
+                        .child(match result {
+                            Ok(converted) => div()
+                                .debug_selector(|| "cell-detail-time-zone-result".into())
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .font_family("Menlo")
+                                        .text_color(theme::text())
+                                        .whitespace_normal()
+                                        .child(converted.text),
+                                )
+                                .children(converted.later.map(|later| {
+                                    div()
+                                        .text_color(theme::text_muted())
+                                        .child(t!("time_zone.fold_note", later = later).to_string())
+                                })),
+                            Err(error) => div()
+                                .debug_selector(|| "cell-detail-time-zone-error".into())
+                                .text_color(theme::danger())
+                                .whitespace_normal()
+                                .child(crate::time_zone::error_text(&error)),
+                        })
+                        .child(controls),
                 )
             })
             .when(editing, |this| this.child(editing_controls));

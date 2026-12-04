@@ -91,6 +91,9 @@ pub enum Kind {
     Font,
     /// A model id picked from the provider's models (built in, plus the ones fetched); not empty.
     Model,
+    /// A time zone picked from a searchable list: empty (as the database returns date-times),
+    /// `UTC`, `local` (this computer's zone) or an IANA name.
+    Zone,
     Choice {
         options: &'static [(&'static str, &'static str)],
     },
@@ -245,6 +248,12 @@ impl SettingDescriptor {
                     Ok(Value::Text(text))
                 }
             }
+            (Kind::Zone, Value::Text(text)) => match crate::time_zone::Zone::from(text.clone()) {
+                crate::time_zone::Zone::Named(name) if !crate::time_zone::is_zone_name(&name) => {
+                    Err(SettingError::UnknownOption { id })
+                }
+                _ => Ok(Value::Text(text)),
+            },
             (Kind::Model, Value::Text(text)) => {
                 if text.trim().is_empty() {
                     Err(SettingError::Empty { id })
@@ -498,6 +507,25 @@ fn font(
     build(
         place,
         Kind::Font,
+        Box::new(move |s| Value::Text(get(s).to_owned())),
+        Box::new(move |s, v| {
+            if let Value::Text(v) = v {
+                set(s, v);
+            }
+        }),
+        defaults,
+    )
+}
+
+fn zone(
+    place: Place,
+    get: fn(&Settings) -> &str,
+    set: fn(&mut Settings, String),
+    defaults: &Settings,
+) -> SettingDescriptor {
+    build(
+        place,
+        Kind::Zone,
         Box::new(move |s| Value::Text(get(s).to_owned())),
         Box::new(move |s, v| {
             if let Value::Text(v) = v {
@@ -923,11 +951,17 @@ fn build_registry() -> Vec<SettingDescriptor> {
         .coming_soon(),
         choice(
             place!("results.datetime_format", Results, "Formats", "Date and time format", "How date-time values are written."),
-            |s| s.results.datetime_format,
-            |s, v| s.results.datetime_format = v,
+            |s| s.results.datetime_pattern(),
+            |s, v| s.results.set_datetime_pattern(v),
+            d,
+        ),
+        zone(
+            place!("results.datetime_zone", Results, "Formats", "Show date-times in", "The time zone of date-times that carry an offset or are instants (timestamptz, datetimeoffset, MySQL and MariaDB TIMESTAMP, MongoDB dates). Values without a zone (DATETIME, timestamp without time zone) are never moved."),
+            |s| &s.results.datetime_zone,
+            |s, v| s.results.datetime_zone = v,
             d,
         )
-        .coming_soon(),
+        .overridable(),
         choice(
             place!("results.binary_display", Results, "Formats", "Binary values", "Show binary values as hexadecimal or Base64."),
             |s| s.results.binary_display,
@@ -1057,6 +1091,20 @@ fn build_registry() -> Vec<SettingDescriptor> {
             |s, v| s.query.mariadb_dump_path = v,
             d,
         ),
+        text(
+            place!("query.mongodump_path", Query, "Backup tools", "mongodump", "The mongodump program (MongoDB Database Tools 100.3 or newer) to back up MongoDB with. Empty looks for it on your PATH and in the usual install folders."),
+            1024,
+            |s| &s.query.mongodump_path,
+            |s, v| s.query.mongodump_path = v,
+            d,
+        ),
+        text(
+            place!("query.mongorestore_path", Query, "Backup tools", "mongorestore", "The mongorestore program to restore MongoDB backups with. Empty looks for it like mongodump."),
+            1024,
+            |s| &s.query.mongorestore_path,
+            |s, v| s.query.mongorestore_path = v,
+            d,
+        ),
         // ---- Navigation --------------------------------------------------------
         choice::<ConnectionSort>(
             place!("navigation.connection_sort", Navigation, "Sidebar", "Sort connections", "Order of connections in the sidebar."),
@@ -1130,6 +1178,12 @@ fn build_registry() -> Vec<SettingDescriptor> {
             place!("navigation.show_table_stats", Navigation, "Sidebar", "Show table sizes", "Table rows show an estimate of their rows and size, read from the server's catalog once per folder."),
             |s| s.navigation.show_table_stats,
             |s, v| s.navigation.show_table_stats = v,
+            d,
+        ),
+        toggle(
+            place!("navigation.partitions_under_table", Navigation, "Sidebar", "Show partitions under their table", "PostgreSQL lists the partitions of a partitioned table in its Partitions folder, not among the tables."),
+            |s| s.navigation.partitions_under_table,
+            |s, v| s.navigation.partitions_under_table = v,
             d,
         ),
         choice(
@@ -1380,6 +1434,9 @@ mod tests {
             (Kind::Text { .. }, Value::Text(value))
             | (Kind::Font, Value::Text(value))
             | (Kind::Model, Value::Text(value)) => Value::Text(format!("{value}x")),
+            (Kind::Zone, Value::Text(value)) => {
+                Value::Text(if value == "UTC" { String::new() } else { "UTC".into() })
+            }
             (Kind::Choice { options }, Value::Choice(value)) => Value::Choice(
                 options
                     .iter()

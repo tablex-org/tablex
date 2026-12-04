@@ -63,6 +63,8 @@ fn old_binding_table(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
         shortcuts::key_binding(cx, "shift-enter", PaletteNewQuery, Some("List")),
         shortcuts::key_binding(cx, "secondary-c", CopyGridSelection, Some("grid")),
         shortcuts::key_binding(cx, "secondary-r", RefreshGridResults, Some("grid")),
+        shortcuts::key_binding(cx, "secondary-]", OpenReferencedRow, Some("grid")),
+        shortcuts::key_binding(cx, "secondary-[", ShowReferencingRows, Some("grid")),
         shortcuts::key_binding(cx, "secondary-c", CopyConnectionName, Some("sidebar")),
         shortcuts::key_binding(cx, "secondary-v", PasteNavigatorSelection, Some("sidebar")),
         shortcuts::key_binding(cx, "secondary-e", EditConnection, Some("sidebar")),

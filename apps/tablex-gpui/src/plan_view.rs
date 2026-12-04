@@ -298,6 +298,29 @@ pub(crate) mod fixtures {
                     .map(|line| line.split('\t').map(|cell| Some(cell.to_string())).collect())
                     .collect(),
             }
+        } else if dialect == ExplainDialect::Oracle {
+            PlanRows {
+                columns: [
+                    "ID",
+                    "PARENT_ID",
+                    "OPERATION",
+                    "OPTIONS",
+                    "OBJECT_OWNER",
+                    "OBJECT_NAME",
+                    "COST",
+                    "CARDINALITY",
+                    "BYTES",
+                    "ACCESS_PREDICATES",
+                    "FILTER_PREDICATES",
+                ]
+                .map(String::from)
+                .to_vec(),
+                rows: payload
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(|line| line.split('\t').map(|cell| Some(cell.to_string()).filter(|cell| !cell.is_empty())).collect())
+                    .collect(),
+            }
         } else {
             PlanRows {
                 columns: vec!["QUERY PLAN".into()],

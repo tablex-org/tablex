@@ -287,6 +287,7 @@ pub(super) fn connection_brand_asset(
         crate::connections::ConnectionKind::Mysql => Some("icons/mysql-mark.svg"),
         crate::connections::ConnectionKind::Mariadb => Some("icons/mariadb.svg"),
         crate::connections::ConnectionKind::Mssql => Some("icons/sql-server.svg"),
+        crate::connections::ConnectionKind::Oracle => Some("icons/oracle.svg"),
     }
 }
 
@@ -422,6 +423,7 @@ fn table_folder_icon(folder: crate::navigator::TableFolder) -> &'static str {
         TableFolder::Constraints => "icons/key-round.svg",
         TableFolder::ForeignKeys => "icons/link.svg",
         TableFolder::Triggers => "icons/zap.svg",
+        TableFolder::Partitions => "icons/rows-3.svg",
     }
 }
 
@@ -435,6 +437,7 @@ pub(super) fn row_label(row: &NavigatorRow) -> String {
             TableFolder::Constraints => t!("sidebar.folder_constraints"),
             TableFolder::ForeignKeys => t!("sidebar.folder_foreign_keys"),
             TableFolder::Triggers => t!("sidebar.folder_triggers"),
+            TableFolder::Partitions => t!("sidebar.folder_partitions"),
         }
         .into_owned(),
         NavigatorNodeId::BookmarkSection => t!("sidebar.bookmarks").into_owned(),
@@ -798,6 +801,9 @@ impl AppRoot {
                     }
                 }
             }
+        } else if matches!(row.id, NavigatorNodeId::TableItem { folder: crate::navigator::TableFolder::Partitions, .. }) {
+            // A partition opens as the table it is (PostgreSQL) or as a query limited to it (MySQL, MariaDB).
+            self.open_partition(&row.id, cx);
         } else if let NavigatorNodeId::TableItem { connection, database, schema, object, folder, .. } = &row.id {
             self.open_table_item(connection, database, schema, object, *folder, cx);
         } else if matches!(row.id, NavigatorNodeId::SchemaObject { .. }) {
@@ -835,6 +841,7 @@ impl AppRoot {
             TableFolder::Constraints => PropertiesTab::Keys,
             TableFolder::ForeignKeys => PropertiesTab::ForeignKeys,
             TableFolder::Triggers => PropertiesTab::Triggers,
+            TableFolder::Partitions => PropertiesTab::Partitions,
         };
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.columns_panel.show_tab_when_listed(tab);
@@ -862,6 +869,19 @@ impl AppRoot {
         if self.navigator.preview_sql(&id).is_none() {
             return;
         }
+        self.open_sql_table_data_tab(label, connection, database, schema, object, cx);
+    }
+
+    /// Opens (or reuses) the table-data tab of a table the navigator need not list as a row of its own (a PostgreSQL partition).
+    pub(super) fn open_sql_table_data_tab(
+        &mut self,
+        label: &str,
+        connection: &str,
+        database: &str,
+        schema: &str,
+        object: &str,
+        cx: &mut Context<Self>,
+    ) {
         // Table/view data opens as a table-data tab (WHERE / ORDER BY
         // bar, no SQL editor); New Query keeps the editor.
         let (_, created) = self.open_sql_table_tab(label, connection, database, schema, object);
@@ -978,11 +998,17 @@ impl AppRoot {
                     this.report_error(Area::Navigator, Some(&connection), error);
                     this.note_navigator_connection_lost(&connection, error);
                 }
+                // A table without a real key is edited by the virtual one the user declared, when there is one.
+                let result = result.map(|mut columns| {
+                    let virtual_key = this.apply_virtual_row_key(tab_id, &mut columns);
+                    (columns, virtual_key)
+                });
                 if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
                     runtime.structure_loading = false;
                     match result {
-                        Ok(columns) => {
+                        Ok((columns, virtual_key)) => {
                             runtime.set_structure_columns(columns);
+                            runtime.structure_virtual_key = virtual_key;
                             runtime.structure_error = None;
                         }
                         Err(error) => {
@@ -2199,6 +2225,13 @@ impl AppRoot {
                                 }
                             }
                         }
+                        // An open table: which tables of its namespace are partitioned is read once, after this frame.
+                        if row.expanded && matches!(row.id, NavigatorNodeId::Object { .. }) && this.partition_set_missing(&row.id) {
+                            let (root, id) = (cx.entity(), row.id.clone());
+                            cx.defer(move |app| {
+                                root.update(app, |this, cx| this.ensure_partition_set(&id, cx));
+                            });
+                        }
                         // A folder under its own filter says so, with how many of its children it shows.
                         if let Some(count) = this.navigator.folder_filter_note(&row.id) {
                             let note = match count {
@@ -2253,6 +2286,18 @@ impl AppRoot {
                                 });
                             }
                         }
+                        // The Partitions folder of a table says how the table is partitioned.
+                        if matches!(row.id, NavigatorNodeId::TableFolder { folder: crate::navigator::TableFolder::Partitions, .. }) {
+                            let (key_root, key_id) = (menu_root.clone(), row.id.clone());
+                            element = element.tooltip(move |window, cx| {
+                                let line = key_root
+                                    .read_with(&*cx, |this, _| this.partition_key_text(&key_id).map(|key| t!("sidebar.partitioned_by", key = key).into_owned()))
+                                    .ok()
+                                    .flatten()
+                                    .unwrap_or_else(|| t!("sidebar.folder_partitions").into_owned());
+                                Tooltip::element(move |_, _| div().debug_selector(|| "sidebar-partitions-tooltip".to_string()).child(line.clone())).build(window, cx)
+                            });
+                        }
                         // A Redis key shows its type at the right edge.
                         if provider_kind == Some(crate::navigator::redis_tree::KEY) {
                             if let Some(type_name) = this
@@ -2291,7 +2336,8 @@ impl AppRoot {
                             let mut detail = div()
                                 .debug_selector(move || format!("sidebar-detail-{index}"))
                                 .min_w_0()
-                                .max_w(px(180.0))
+                                // A partition says its bound, rows and size: more than a column list.
+                                .max_w(px(if matches!(row.id, NavigatorNodeId::TableItem { folder: crate::navigator::TableFolder::Partitions, .. }) { 300.0 } else { 180.0 }))
                                 .overflow_hidden()
                                 .child(
                                     div()
@@ -2706,7 +2752,7 @@ impl AppRoot {
                         if let NavigatorNodeId::TableFolder { .. } = &row_id {
                             let (folder_root, folder_id) = (menu_root.clone(), row_id.clone());
                             let has_entries = this.create_menu_kinds(&row_id);
-                            if has_entries.is_empty() {
+                            if has_entries.is_empty() && !matches!(row_id, NavigatorNodeId::TableFolder { folder: crate::navigator::TableFolder::Partitions, .. }) {
                                 return base.into_any_element();
                             }
                             return base
@@ -2726,7 +2772,7 @@ impl AppRoot {
                                 .filter(|definition| !definition.is_empty());
                             let (item_root, item_row) = (menu_root.clone(), row.clone());
                             return base
-                                .context_menu(move |menu, _, _| {
+                                .context_menu(move |menu, window, cx| {
                                     let (open_root, open_row) = (item_root.clone(), item_row.clone());
                                     let menu = menu.item(PopupMenuItem::new(t!("sidebar.open")).on_click(move |_, _, app| {
                                         let _ = open_root.update(app, |this, cx| this.handle_navigator_open(&open_row, cx));
@@ -2737,7 +2783,7 @@ impl AppRoot {
                                         &item_row.id,
                                         &[NameStyle::Plain],
                                     );
-                                    match definition.clone() {
+                                    let menu = match definition.clone() {
                                         Some(definition) => menu.item(
                                             PopupMenuItem::element(move |_, _| {
                                                 div().debug_selector(|| "sidebar-menu-copy-definition".to_string()).child(t!("sidebar.copy_definition"))
@@ -2747,7 +2793,9 @@ impl AppRoot {
                                             }),
                                         ),
                                         None => menu,
-                                    }
+                                    };
+                                    // A partition: Detach, Attach, Create, Drop, ... (what its dialect offers).
+                                    append_object_items(menu, item_root.clone(), &item_row.id, true, window, cx)
                                 })
                                 .into_any_element();
                         }
@@ -3027,6 +3075,17 @@ impl AppRoot {
                                             menu.item(PopupMenuItem::new(t!("sidebar.view_diagram")).on_click(move |_, _, app| {
                                                 let _ = root.update(app, |this, cx| {
                                                     this.open_diagram_for_node(&id, cx);
+                                                });
+                                            }))
+                                        }
+                                        None => menu,
+                                    };
+                                    let menu = match diagram_id.clone() {
+                                        Some(id) => {
+                                            let root = diagram_root.clone();
+                                            menu.item(PopupMenuItem::new(t!("diagram.menu_new")).on_click(move |_, window, app| {
+                                                let _ = root.update(app, |this, cx| {
+                                                    this.open_new_diagram_for_node(&id, window, cx);
                                                 });
                                             }))
                                         }
@@ -3604,8 +3663,9 @@ impl AppRoot {
         let Some(generation) = self.navigator.load_generation(&request) else {
             return;
         };
-        // The extensions of a PostgreSQL schema are read from its catalog (the driver has no kind for them).
-        if self.dispatch_extensions_load(&request, generation, cx) {
+        // The extensions of a PostgreSQL schema are read from its catalog (the driver has no kind for them), and so are the
+        // partitions of a table.
+        if self.dispatch_extensions_load(&request, generation, cx) || self.dispatch_partitions_load(&request, generation, cx) {
             return;
         }
         if let LoadRequest::TableFolder { database, schema, object, .. } = &request {
@@ -3675,7 +3735,7 @@ impl AppRoot {
             _ => None,
         };
         let supports_schemas = self.sql_supports_schemas(&connection);
-        let Some(driver_request) =
+        let Some(mut driver_request) =
             navigator::sql_driver::catalog_request(&request, supports_schemas, filter.as_deref())
         else {
             // A driver without a schema level: its one schema is the database.
@@ -3690,6 +3750,13 @@ impl AppRoot {
             cx.notify();
             return;
         };
+        // PostgreSQL: the partitions of a partitioned table are listed under it, not among the tables.
+        if matches!(request, LoadRequest::Objects { .. })
+            && self.settings.navigation.partitions_under_table
+            && self.saved_connections.iter().any(|saved| saved.matches_id(&connection) && saved.kind == crate::connections::ConnectionKind::Postgres)
+        {
+            navigator::sql_driver::exclude_partitions(&mut driver_request);
+        }
         let single_page = filter.is_some();
         let task = cx.background_executor().spawn(async move {
             smol::unblock(move || {

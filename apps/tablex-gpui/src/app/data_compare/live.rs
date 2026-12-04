@@ -473,4 +473,233 @@ mod tests {
         let (Some(mysql), Some(pg)) = (uri("TABLEX_TEST_MYSQL_URI"), uri("TABLEX_TEST_PG_URI")) else { return };
         booleans_cross(&mysql, &pg);
     }
+
+    // ---- many tables, query results and ClickHouse: through the same code a tab and a task run ----------------------------------
+
+    use crate::app::data_compare::multi::{self, Event, Item, ScriptJob};
+    use crate::app::data_compare::pair::{self, End as PairEnd, Options};
+    use crate::app::data_compare::read::{Access, Catalog, TableInfo};
+    use crate::app::data_compare::InjectedFeeds;
+    use engine_driver_host::{DriverHandle, DriverSession};
+
+    /// A server the tests reach by the id of a connection (`src`, `dst`).
+    #[derive(Clone)]
+    struct Server {
+        handle: Arc<DriverHandle>,
+        uri: String,
+        kind: ConnectionKind,
+    }
+
+    struct LiveCatalog {
+        session: DriverSession,
+        namespace: Namespace,
+        supports: bool,
+    }
+
+    impl Catalog for LiveCatalog {
+        fn tables(&mut self) -> Result<Vec<String>, String> {
+            let listed = crate::app::schema_compare::read::list_objects(&mut self.session, &self.namespace, self.supports)?;
+            let mut names: Vec<String> = listed.into_iter().filter(|(_, view)| !view).map(|(name, _)| name).collect();
+            names.sort_by_cached_key(|name| name.to_lowercase());
+            Ok(names)
+        }
+
+        fn describe(&mut self, table: &str) -> Result<Option<TableInfo>, String> {
+            Ok(describe_one(&self.session, &self.namespace, self.supports, table)?.map(info_of))
+        }
+    }
+
+    /// Sessions of the servers, opened for each catalog and each reader as a run opens them.
+    fn live_access(servers: Vec<(&'static str, Server)>) -> Access {
+        let for_catalog = servers.clone();
+        let find = |servers: &[(&'static str, Server)], namespace: &Namespace| servers.iter().find(|(id, _)| *id == namespace.connection).map(|(_, server)| server.clone()).expect("a server of that id");
+        let catalog = Box::new(move |namespace: &Namespace| -> Box<dyn Catalog> {
+            let server = find(&for_catalog, namespace);
+            let session = server.handle.connect(&serde_json::json!({ "uri": server.uri }).to_string()).expect("a session for the catalog");
+            let supports = session_supports_schemas(&session, server.kind);
+            Box::new(LiveCatalog { session, namespace: namespace.clone(), supports })
+        });
+        let feed = Box::new(move |namespace: &Namespace, _: &str| -> Box<dyn crate::app::data_transfer::reader::PageFeed + Send> {
+            let server = find(&servers, namespace);
+            let session = server.handle.connect(&serde_json::json!({ "uri": server.uri }).to_string()).expect("a session of its own");
+            let database = Some(namespace.database.clone()).filter(|database| !database.is_empty());
+            Box::new(PageReader::from_session(session, Arc::clone(&server.handle), Arc::new(ApplyControl::default()), true, server.kind, database).expect("the reader opens"))
+        });
+        Access::Injected(Arc::new(InjectedFeeds { catalog, feed }))
+    }
+
+    fn ns_of(id: &str, kind: ConnectionKind, guard: &ScratchGuard<'_>) -> Namespace {
+        match kind {
+            ConnectionKind::Postgres => Namespace { connection: id.into(), database: guard.scratch.database.clone(), schema: guard.scratch.name.clone() },
+            ConnectionKind::Clickhouse => Namespace { connection: id.into(), database: guard.scratch.name.clone(), schema: String::new() },
+            _ => Namespace { connection: id.into(), database: guard.scratch.name.clone(), schema: guard.scratch.name.clone() },
+        }
+    }
+
+    fn pair_end(id: &'static str, namespace: Namespace, server: &Server, access: &Access) -> PairEnd {
+        PairEnd { namespace, kind: server.kind, dialect: SqlDialect::for_kind(server.kind), connection_name: id.to_owned(), access: access.clone() }
+    }
+
+    fn counts_only(source: &PairEnd, target: &PairEnd, tables: &[&str]) -> Vec<(usize, Result<crate::app::data_compare::core::Tally, String>)> {
+        let items: Vec<Item> = tables.iter().enumerate().map(|(index, name)| Item { index, source: (*name).to_owned(), target: (*name).to_owned() }).collect();
+        let found = std::sync::Mutex::new(Vec::new());
+        multi::run_pairs(source, target, &items, &Options::default(), Mode::Auto, &Arc::new(ApplyControl::default()), &|event| {
+            if let Event::Finished(index, result) = event {
+                found.lock().unwrap().push((index, result));
+            }
+        })
+        .expect("the run ends");
+        found.into_inner().unwrap()
+    }
+
+    /// The statements of a script of `write_script`, without its comments.
+    fn statements_of(script: &str) -> Vec<String> {
+        let body: String = script.lines().filter(|line| !line.starts_with("--")).collect::<Vec<_>>().join("\n");
+        body.split(";\n").map(str::trim).filter(|statement| !statement.is_empty()).map(|statement| statement.trim_end_matches(';').to_owned()).collect()
+    }
+
+    /// Two servers of one kind: the tables of a schema of the first are compared with those of a schema of the second, all in one run;
+    /// the script of them runs on the second in the order of its foreign keys (a child row's parent is there when it is inserted, a parent
+    /// is deleted after its children) and the run then finds every table identical. Two queries, one on each server, are compared too.
+    fn many_across_servers(fixture: &dyn SqlFixture, dylib: std::path::PathBuf, uri_a: &str, uri_b: &str, kind: ConnectionKind) {
+        let (ctx_a, ctx_b) = (Ctx::load(&dylib, uri_a, fixture).expect("load the driver"), Ctx::load(&dylib, uri_b, fixture).expect("load the driver again"));
+        let (guard_a, guard_b) = (ctx_a.scratch(false).expect("source scratch"), ctx_b.scratch(false).expect("target scratch"));
+        let (server_a, server_b) = (Server { handle: Arc::clone(&ctx_a.handle), uri: ctx_a.uri.clone(), kind }, Server { handle: Arc::clone(&ctx_b.handle), uri: ctx_b.uri.clone(), kind });
+        let (mut conn_a, mut conn_b) = (ctx_a.connect().expect("connect"), ctx_b.connect().expect("connect"));
+        let (a, b) = (&guard_a, &guard_b);
+        exec(
+            &mut conn_a,
+            &[
+                format!("CREATE TABLE {} (id bigint PRIMARY KEY, name varchar(30))", a.table("customers")),
+                format!("CREATE TABLE {} (id bigint PRIMARY KEY, customer_id bigint, note varchar(30))", a.table("orders")),
+                format!("CREATE TABLE {} (id bigint PRIMARY KEY)", a.table("lonely")),
+                format!("INSERT INTO {} VALUES (1, 'ann'), (2, 'bob'), (3, 'cy')", a.table("customers")),
+                format!("INSERT INTO {} VALUES (10, 1, 'a'), (11, 2, 'b'), (12, 3, 'c')", a.table("orders")),
+            ],
+        );
+        exec(
+            &mut conn_b,
+            &[
+                format!("CREATE TABLE {} (id bigint PRIMARY KEY, name varchar(30))", b.table("customers")),
+                format!("CREATE TABLE {} (id bigint PRIMARY KEY, customer_id bigint, note varchar(30), FOREIGN KEY (customer_id) REFERENCES {} (id))", b.table("orders"), b.table("customers")),
+                format!("INSERT INTO {} VALUES (1, 'ann'), (2, 'BOB')", b.table("customers")),
+                format!("INSERT INTO {} VALUES (10, 1, 'a'), (11, 2, 'old'), (99, 2, 'gone')", b.table("orders")),
+            ],
+        );
+        let access = live_access(vec![("src", server_a.clone()), ("dst", server_b.clone())]);
+        let (source, target) = (pair_end("src", ns_of("src", kind, &guard_a), &server_a, &access), pair_end("dst", ns_of("dst", kind, &guard_b), &server_b, &access));
+
+        // The lists of tables pair by name: `lonely` has no namesake.
+        let listed = |end: &PairEnd| end.access.clone().catalog(&end.namespace).expect("a catalog").tables().expect("the tables");
+        let pairs = crate::app::data_compare::core::pairing::pair_tables(&listed(&source), &listed(&target));
+        assert_eq!(pairs.iter().map(|pair| (pair.source.as_deref(), pair.target.as_deref())).collect::<Vec<_>>(), [(Some("customers"), Some("customers")), (Some("lonely"), None), (Some("orders"), Some("orders"))]);
+
+        // Two queries, one on each server: a computed column that hides the difference of case, and a query with an order of its own.
+        let (qa, qb) = ("SELECT id, upper(name) AS name FROM ".to_owned() + &a.table("customers") + " ORDER BY name DESC", "SELECT id, upper(name) AS name FROM ".to_owned() + &b.table("customers"));
+        let options = Options { key: vec!["id".into()], ..Options::default() };
+        let (_, done) = pair::compare_queries(&source, &qa, &target, &qb, &options, Mode::Auto, &Arc::new(ApplyControl::default()), 1_000, &|_| {}).unwrap_or_else(|error| panic!("the queries compare: {error}"));
+        assert_tally(&done, (2, 0, 1, 0));
+
+        // Many tables: counts only, then the script.
+        let mut counts = counts_only(&source, &target, &["customers", "orders"]);
+        counts.sort_by_key(|(index, _)| *index);
+        let tallies: Vec<(u64, u64, u64, u64)> = counts.iter().map(|(_, result)| result.as_ref().map(|t| (t.same, t.different, t.only_source, t.only_target)).expect("a pair compared")).collect();
+        assert_eq!(tallies, [(1, 1, 1, 0), (1, 1, 1, 1)]);
+        let items = [Item { index: 0, source: "customers".into(), target: "customers".into() }, Item { index: 1, source: "orders".into(), target: "orders".into() }];
+        let control = Arc::new(ApplyControl::default());
+        let options = Options::default();
+        let job = ScriptJob { source: &source, target: &target, items: &items, options: &options, mode: Mode::Auto, guard_updates: true, delete_extra: true, control: &control };
+        let mut out = Vec::new();
+        let script_counts = multi::write_script(&job, &mut out, &|_, _| {}).expect("a script");
+        let script = String::from_utf8(out).unwrap();
+        eprintln!("--- many tables on {kind:?} ---\n{script}");
+        assert_eq!((script_counts.deletes, script_counts.updates, script_counts.inserts, script_counts.skipped), (1, 2, 2, 0), "{script}");
+        let statements = statements_of(&script);
+        let at = |needle: &str| statements.iter().position(|statement| statement.contains(needle)).unwrap_or_else(|| panic!("{needle} in {script}"));
+        // The parent customer 3 is there before the order of it is inserted.
+        let insert_of = |table: &str| statements.iter().position(|statement| statement.starts_with("INSERT") && statement.contains(table)).unwrap_or_else(|| panic!("an insert into {table} in {script}"));
+        assert!(insert_of("customers") < insert_of("orders"), "{script}");
+        assert!(at("DELETE") < at("UPDATE"), "{script}");
+        exec(&mut conn_b, &statements);
+        for (_, result) in counts_only(&source, &target, &["customers", "orders"]) {
+            assert_eq!(result.map(|tally| tally.differences()), Ok(0), "the tables are identical after the script");
+        }
+    }
+
+    /// ClickHouse: its key is a sorting key. A table whose sorting key is unique is compared by it, ordered, in pages by offset; the sync
+    /// script is made of mutations (`ALTER TABLE … UPDATE / DELETE`) and inserts, and a repeated key is named, not compared wrongly.
+    fn clickhouse_by_sorting_key(uri: &str) {
+        let dylib = dylib("dbengine-clickhouse", "dbengine_clickhouse", &[]);
+        let ctx = Ctx::load(&dylib, uri, &engine_driver_conformance::fixtures::ClickHouseFixture).expect("load the driver");
+        let (guard_a, guard_b) = (ctx.scratch(false).expect("source scratch"), ctx.scratch(false).expect("target scratch"));
+        let kind = ConnectionKind::Clickhouse;
+        let server = Server { handle: Arc::clone(&ctx.handle), uri: ctx.uri.clone(), kind };
+        let mut conn = ctx.connect().expect("connect");
+        let (a, b) = (&guard_a, &guard_b);
+        let create = |g: &ScratchGuard<'_>, name: &str, columns: &str, order: &str| format!("CREATE TABLE {} ({columns}) ENGINE = MergeTree ORDER BY {order}", g.table(name));
+        exec(
+            &mut conn,
+            &[
+                create(a, "items", "id Int64, name Nullable(String), qty Int32, ts DateTime64(3)", "id"),
+                create(b, "items", "id Int64, name Nullable(String), qty Int32, ts DateTime64(3)", "id"),
+                create(a, "dups", "k Int32, v Int32", "k"),
+                create(b, "dups", "k Int32, v Int32", "k"),
+                format!("INSERT INTO {} VALUES (1, 'x', 1, '2024-01-01 00:00:00.000'), (2, 'y', 2, '2024-01-02 00:00:00.000'), (3, 'z', 3, '2024-01-03 00:00:00.000')", a.table("items")),
+                format!("INSERT INTO {} VALUES (1, 'x', 1, '2024-01-01 00:00:00.000'), (2, 'Y', 2, '2024-01-02 00:00:00.000'), (4, 'w', 4, '2024-01-04 00:00:00.000')", b.table("items")),
+                format!("INSERT INTO {} VALUES (1, 1), (1, 2)", a.table("dups")),
+                format!("INSERT INTO {} VALUES (1, 1)", b.table("dups")),
+            ],
+        );
+        let access = live_access(vec![("src", server.clone())]);
+        // Both sides are on the one server: the namespace's connection id says which database.
+        let (source, target) = (pair_end("src", ns_of("src", kind, a), &server, &access), pair_end("src", ns_of("src", kind, b), &server, &access));
+        let control = Arc::new(ApplyControl::default());
+        let (prepared, done) = pair::compare_tables(&source, "items", &target, "items", &Options::default(), Mode::Auto, &control, 1_000, &|_| {}).unwrap_or_else(|error| panic!("the compare failed: {error}"));
+        assert_eq!(prepared.mapping.plan.key.len(), 1, "the key is the sorting key");
+        assert_tally(&done, (1, 1, 1, 1));
+        assert!(done.snapshots.iter().any(|(_, why)| why.contains("ClickHouse")), "{:?}", done.snapshots);
+        // The script of the one table: mutations and an insert, applied one by one.
+        let items = [Item { index: 0, source: "items".into(), target: "items".into() }];
+        let options = Options::default();
+        let job = ScriptJob { source: &source, target: &target, items: &items, options: &options, mode: Mode::Auto, guard_updates: false, delete_extra: true, control: &control };
+        let mut out = Vec::new();
+        multi::write_script(&job, &mut out, &|_, _| {}).expect("a script");
+        let script = String::from_utf8(out).unwrap();
+        eprintln!("--- clickhouse ---\n{script}");
+        assert!(script.contains("ALTER TABLE `items` UPDATE `name` = 'y' WHERE `id` = 2") && script.contains("ALTER TABLE `items` DELETE WHERE `id` = 4") && script.contains("INSERT INTO `items`"), "{script}");
+        let database = &b.scratch.name;
+        let run_on_target: Vec<String> = statements_of(&script)
+            .into_iter()
+            .map(|statement| {
+                let qualified = statement.replace("`items`", &format!("`{database}`.`items`"));
+                if qualified.starts_with("ALTER") { format!("{qualified} SETTINGS mutations_sync = 2") } else { qualified }
+            })
+            .collect();
+        exec(&mut conn, &run_on_target);
+        assert_tally(&pair::compare_tables(&source, "items", &target, "items", &Options::default(), Mode::Auto, &control, 1_000, &|_| {}).expect("compared again").1, (3, 0, 0, 0));
+        // A sorting key two rows share does not identify a row: said, not compared wrongly.
+        let error = pair::compare_tables(&source, "dups", &target, "dups", &Options::default(), Mode::Auto, &control, 1_000, &|_| {}).err().expect("a repeated key is refused");
+        assert!(matches!(error, crate::app::data_compare::core::CompareError::DuplicateKey(..)), "{error}");
+    }
+
+    #[test]
+    #[ignore = "needs TABLEX_TEST_PG_URI and TABLEX_TEST_PG2_URI"]
+    fn postgres_tables_and_queries_compare_across_two_servers_and_the_script_follows_the_foreign_keys() {
+        let (Some(a), Some(b)) = (uri("TABLEX_TEST_PG_URI"), uri("TABLEX_TEST_PG2_URI")) else { return };
+        many_across_servers(&PostgresFixture, dylib("dbengine-postgres", "dbengine_postgres", &["abi-v2"]), &a, &b, ConnectionKind::Postgres);
+    }
+
+    #[test]
+    #[ignore = "needs TABLEX_TEST_MYSQL_URI and TABLEX_TEST_MYSQL2_URI"]
+    fn mysql_tables_and_queries_compare_across_two_servers_and_the_script_follows_the_foreign_keys() {
+        let (Some(a), Some(b)) = (uri("TABLEX_TEST_MYSQL_URI"), uri("TABLEX_TEST_MYSQL2_URI")) else { return };
+        many_across_servers(&MysqlFixture::MYSQL, dylib("dbengine-mysql", "dbengine_mysql", &["abi-v2"]), &a, &b, ConnectionKind::Mysql);
+    }
+
+    #[test]
+    #[ignore = "needs TABLEX_TEST_CLICKHOUSE_URI"]
+    fn clickhouse_tables_compare_by_their_sorting_key_and_the_script_is_made_of_mutations() {
+        let Some(uri) = uri("TABLEX_TEST_CLICKHOUSE_URI") else { return };
+        clickhouse_by_sorting_key(&uri);
+    }
 }

@@ -396,7 +396,7 @@ fn temp_store() -> (LayoutStore, std::path::PathBuf) {
 }
 
 fn diagram_key() -> DiagramKey {
-    DiagramKey { connection: "c1".into(), database: "db".into(), schema: Some("public".into()), table: Some("orders".into()) }
+    DiagramKey { connection: "c1".into(), database: "db".into(), schema: Some("public".into()), table: Some("orders".into()), named: None }
 }
 
 fn annotated() -> Annotations {

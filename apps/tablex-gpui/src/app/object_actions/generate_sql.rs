@@ -78,6 +78,7 @@ fn row_limit(kind: ConnectionKind) -> Option<String> {
         | ConnectionKind::Duckdb => Some(format!("LIMIT {SELECT_ROWS}")),
         // `SELECT TOP n`: the clause goes after SELECT, not at the end (see `generate`).
         ConnectionKind::Mssql => Some(format!("TOP {SELECT_ROWS}")),
+        ConnectionKind::Oracle => Some(format!("FETCH FIRST {SELECT_ROWS} ROWS ONLY")),
         ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
 }
@@ -220,7 +221,13 @@ impl AppRoot {
         };
         let id = id.clone();
         self.describe_table(key, cx, move |this, described, cx| {
-            let sql = described.and_then(|properties| this.generated_sql(kind, &id, &properties.columns));
+            // A table without a real key is written with the virtual one the user declared, when there is one.
+            let sql = described.and_then(|mut properties| {
+                if let NavigatorNodeId::Object { connection, database, schema, object } = &id {
+                    this.apply_virtual_row_key_to(connection, crate::virtual_keys::Place { database, schema, table: object }, &mut properties.columns);
+                }
+                this.generated_sql(kind, &id, &properties.columns)
+            });
             match sql {
                 Ok(sql) => {
                     if this.open_new_query_for_node(&id, cx) {

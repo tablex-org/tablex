@@ -39,7 +39,9 @@ impl From<CredentialError> for KeyStoreError {
             other @ (CredentialError::MasterKeyMissing { .. }
             | CredentialError::KeyUnreachable { .. }
             | CredentialError::InteractionNotAllowed
-            | CredentialError::UserRefused) => {
+            | CredentialError::UserRefused
+            | CredentialError::Locked
+            | CredentialError::WrongPassword) => {
                 Self::Store(other.to_string())
             }
         }

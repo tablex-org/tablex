@@ -183,8 +183,8 @@ impl<'a> ScriptWriter<'a> {
         })
     }
 
-    /// A test makes the sections go to their files at once.
-    #[cfg(test)]
+    /// How many bytes of statements a section keeps in memory before it goes to a file (a script of many tables makes a writer for
+    /// each, and shares its memory out among them).
     pub(in crate::app) fn with_section_memory(mut self, bytes: usize) -> Self {
         self.memory_limit = bytes;
         self
@@ -260,7 +260,8 @@ impl<'a> ScriptWriter<'a> {
                     Ok(condition) => {
                         self.counts.deletes += 1;
                         self.counts.statements += 1;
-                        let sql = format!("DELETE FROM {} WHERE {condition}", self.target.table);
+                        // ClickHouse changes rows with a mutation (a lightweight `DELETE FROM` needs settings of its own).
+                        let sql = if self.target.kind == ConnectionKind::Clickhouse { format!("ALTER TABLE {} DELETE WHERE {condition}", self.target.table) } else { format!("DELETE FROM {} WHERE {condition}", self.target.table) };
                         self.deletes.push(Statement { sql, rows: 1 }, spill, "deletes", limit)?;
                     }
                     Err(reason) => self.skip(reason),
@@ -297,7 +298,11 @@ impl<'a> ScriptWriter<'a> {
                         condition.push_str(" AND ");
                         condition.push_str(&guard);
                     }
-                    Ok(Some(format!("UPDATE {} SET {} WHERE {condition}", self.target.table, sets.join(", "))))
+                    Ok(Some(if self.target.kind == ConnectionKind::Clickhouse {
+                        format!("ALTER TABLE {} UPDATE {} WHERE {condition}", self.target.table, sets.join(", "))
+                    } else {
+                        format!("UPDATE {} SET {} WHERE {condition}", self.target.table, sets.join(", "))
+                    }))
                 })();
                 match built {
                     Ok(Some(sql)) => {
@@ -342,6 +347,37 @@ impl<'a> ScriptWriter<'a> {
         self.updates.drain(spill, emit)?;
         self.inserts.drain(spill, emit)?;
         Ok(self.counts)
+    }
+}
+
+/// What a finished writer holds, for a caller that writes the sections in an order of its own (a script of many tables: every table's
+/// deletes, then every table's updates, then every table's inserts).
+pub(in crate::app) struct Parts {
+    deletes: Section,
+    updates: Section,
+    inserts: Section,
+    pub(in crate::app) counts: ScriptCounts,
+}
+
+impl Parts {
+    pub(in crate::app) fn write_deletes(&mut self, spill: &Spill, emit: &mut dyn FnMut(&Statement) -> std::io::Result<()>) -> std::io::Result<()> {
+        std::mem::take(&mut self.deletes).drain(Some(spill), emit)
+    }
+
+    pub(in crate::app) fn write_updates(&mut self, spill: &Spill, emit: &mut dyn FnMut(&Statement) -> std::io::Result<()>) -> std::io::Result<()> {
+        std::mem::take(&mut self.updates).drain(Some(spill), emit)
+    }
+
+    pub(in crate::app) fn write_inserts(&mut self, spill: &Spill, emit: &mut dyn FnMut(&Statement) -> std::io::Result<()>) -> std::io::Result<()> {
+        std::mem::take(&mut self.inserts).drain(Some(spill), emit)
+    }
+}
+
+impl ScriptWriter<'_> {
+    /// The sections as they are, to write later (the writer's `spill` must outlive them).
+    pub(in crate::app) fn into_parts(mut self) -> std::io::Result<Parts> {
+        self.flush_inserts()?;
+        Ok(Parts { deletes: self.deletes, updates: self.updates, inserts: self.inserts, counts: self.counts })
     }
 }
 

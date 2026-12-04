@@ -6,6 +6,12 @@ connection_form:
   name_required:
     en: "Connection name is required"
     vi: "Cần nhập tên kết nối"
+  session_time_zone_invalid:
+    en: "The session time zone must be a zone name or an offset such as UTC, Asia/Tokyo or +07:00"
+    vi: "Múi giờ của phiên phải là tên múi giờ hoặc độ lệch như UTC, Asia/Tokyo hoặc +07:00"
+  session_time_zone_name_only:
+    en: "ClickHouse takes a zone name such as UTC or Asia/Tokyo as the session time zone, not an offset"
+    vi: "ClickHouse nhận tên múi giờ như UTC hoặc Asia/Tokyo cho múi giờ của phiên, không nhận độ lệch"
   uri_required:
     en: "Connection URI is required"
     vi: "Cần nhập URI kết nối"

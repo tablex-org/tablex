@@ -114,7 +114,7 @@ fn capture_sql_editor_screens() {
                 let saved: Arc<str> = Arc::from("select 1;\n");
                 if let Some(tab) = this.workspace.tab_mut(tab) {
                     tab.title = "orders.sql".into();
-                    tab.file = Some(crate::workspace::SqlFile { path: "/tmp/orders.sql".into(), saved });
+                    tab.file = Some(crate::workspace::SqlFile::new("/tmp/orders.sql".into(), saved));
                 }
                 cx.notify();
                 let _ = window;

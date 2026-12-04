@@ -165,7 +165,7 @@ impl DiagramView {
         if completed.is_empty() {
             self.save_after_apply(&[]);
         } else {
-            self.forget_applied(&completed);
+            self.forget_applied(&completed, cx);
         }
         self.notice = Some((report.lines().next().unwrap_or_default().to_owned(), failed));
         cx.notify();
@@ -174,7 +174,7 @@ impl DiagramView {
         }
     }
 
-    fn forget_applied(&mut self, completed: &[Change]) {
+    fn forget_applied(&mut self, completed: &[Change], cx: &mut Context<Self>) {
         let scope = self.edit.as_ref().map(|edit| edit.scope.clone());
         let graph = self.graph().cloned();
         let key_of_table = |table: &crate::sql_ddl::TableId| -> Option<TableKey> {
@@ -183,11 +183,22 @@ impl DiagramView {
         };
         let mut annotations = (*self.annotations).clone();
         let mut renames: Vec<(TableKey, TableKey)> = Vec::new();
+        // A named diagram lists its tables itself (the app keeps the list): the tables the apply
+        // created join it, the ones it renamed keep their place in it.
+        let (mut created, mut renamed): (Vec<TableRef>, Vec<(TableRef, TableRef)>) = (Vec::new(), Vec::new());
         for change in completed {
             match change {
+                Change::CreateTable { table, .. } => {
+                    if let Some(scope) = &scope {
+                        created.push(scope.table_ref(table));
+                    }
+                }
                 Change::RenameTable { table, to } => {
                     if let Some(from) = key_of_table(table) {
                         let target = TableKey { schema: from.schema.clone(), table: to.clone() };
+                        if let Some(entity) = graph.as_ref().and_then(|graph| graph.entities.iter().find(|e| TableKey::of(&e.table) == from)) {
+                            renamed.push((entity.table.clone(), TableRef { table: to.clone(), ..entity.table.clone() }));
+                        }
                         annotations.rename_table(&from, &target);
                         renames.push((from, target));
                     }
@@ -217,5 +228,8 @@ impl DiagramView {
         // Written at once, under the new names: the refresh that follows rebuilds
         // the diagram from this file's positions.
         self.save_after_apply(&renames);
+        if self.named.is_some() && (!created.is_empty() || !renamed.is_empty()) {
+            cx.emit(DiagramEvent::TablesApplied { created, renamed });
+        }
     }
 }

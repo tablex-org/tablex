@@ -260,6 +260,7 @@ impl DmRig<'_> {
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: None,
             });
             cx.notify();
             id.to_string()

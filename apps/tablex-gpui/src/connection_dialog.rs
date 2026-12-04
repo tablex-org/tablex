@@ -4,7 +4,7 @@ use crate::connections::ConnectionKind;
 use crate::agent_access::{agent_select, AgentChoice};
 use crate::settings::connection::{
     supports_database_scope, AgentLevel, AgentResolution, ConnectionProfile, ConnectionType, OverrideValue,
-    OverrideValueExt as _, Overrides, AGENT_ACCESS, ONLY_CONNECTION_DATABASE,
+    OverrideValueExt as _, Overrides, AGENT_ACCESS, ONLY_CONNECTION_DATABASE, SESSION_TIME_ZONE,
 };
 use crate::settings::registry::{self, Kind, SettingDescriptor, Value};
 use crate::settings::Settings;
@@ -16,11 +16,22 @@ pub(crate) use connection_picker_catalog::{DriverAvailability, DriverDownload};
 mod ssh_tab;
 #[cfg(test)]
 pub use ssh_tab::ConfigNote;
-pub use ssh_tab::SshTabInputs;
+pub use ssh_tab::{ProfileHandlers, SshTabInputs};
+
+/// The Tunnel tab as the SSH profile editor of Settings shows it: the route of one profile, with the
+/// tunnel switch and the remote host left out.
+pub fn profile_editor_tab(window: &mut Window, cx: &mut App, settings: &crate::ssh_tunnel::SshSettings) -> SshTabInputs {
+    let tab = SshTabInputs::new(window, cx, settings);
+    tab.set_mode(ssh_tab::TabMode::Profile);
+    #[cfg(not(test))]
+    tab.load_config(window, cx, ssh_tab::read_default_ssh_config);
+    tab
+}
 #[path = "connection_dialog_tls.rs"]
 mod tls_tab;
 pub use tls_tab::TlsInputs;
 use connection_picker_catalog::{PickerCategory, PickerEntry};
+use engine_connect::preset::{self, Preset};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     div, img, px, AnyElement, App, AppContext, Entity, Focusable as _, InteractiveElement, IntoElement,
@@ -30,7 +41,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_component::popover::Popover;
-use gpui_component::select::{Select, SelectEvent, SelectState};
+use gpui_component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_component::switch::Switch;
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::scroll::ScrollableElement;
@@ -139,6 +150,11 @@ pub struct ConnectionDialogInputs {
     pub uri_options: Entity<InputState>,
     pub file_path: Entity<InputState>,
     pub connect_timeout: Entity<InputState>,
+    /// The Advanced tab's session time zone (stored with the overrides, see
+    /// `engine_connect::profile::SESSION_TIME_ZONE`); empty = the server's own.
+    session_zone: Entity<InputState>,
+    /// Picks a zone name into [`Self::session_zone`].
+    session_zone_pick: Entity<SelectState<SearchableVec<gpui::SharedString>>>,
     /// ClickHouse CA certificate file (`ca_cert=`).
     pub ca_cert: Entity<InputState>,
     /// ClickHouse HTTPS toggle (`secure=true`).
@@ -161,6 +177,8 @@ pub struct ConnectionDialogInputs {
     pub save_password: Rc<Cell<bool>>,
     pub is_pinned: Rc<Cell<bool>>,
     pub kind: Rc<Cell<ConnectionKind>>,
+    /// The database chosen on top of `kind` (TiDB on MySQL, ...), see [`engine_connect::preset`].
+    pub preset: Rc<Cell<Option<&'static Preset>>>,
     pub use_uri: Rc<Cell<bool>>,
     /// The connection exists in storage (enables "Select Visible Databases").
     pub saved: Rc<Cell<bool>>,
@@ -268,6 +286,39 @@ impl ConnectionDialogInputs {
                 },
             )
         };
+        let session_zone = input(
+            window,
+            cx,
+            match profile.overrides.get(SESSION_TIME_ZONE) {
+                Some(OverrideValue::Text(zone)) => zone,
+                _ => "",
+            },
+            false,
+        );
+        let session_zone_pick = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(
+                    crate::time_zone::zone_names().iter().map(|name| gpui::SharedString::from(name.clone())).collect::<Vec<_>>(),
+                ),
+                None,
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
+        {
+            // A picked zone is written into the text box (after the event: the box needs the window).
+            let (handle, input) = (window.window_handle(), session_zone.clone());
+            cx.subscribe(&session_zone_pick, move |_, event: &SelectEvent<SearchableVec<gpui::SharedString>>, cx| {
+                if let SelectEvent::Confirm(Some(zone)) = event {
+                    let (zone, input) = (zone.to_string(), input.clone());
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| input.update(cx, |state, cx| state.set_value(zone, window, cx)));
+                    });
+                }
+            })
+            .detach();
+        }
         let override_rows = Rc::new(
             registry::registry()
                 .iter()
@@ -278,6 +329,12 @@ impl ConnectionDialogInputs {
                         .get(descriptor.id)
                         .and_then(|value| value.to_value(descriptor));
                     let shown = own.clone().unwrap_or_else(|| descriptor.get(settings));
+                    let zone = match (&descriptor.kind, &shown) {
+                        (Kind::Zone, Value::Text(text)) => {
+                            Some(zone_pick(crate::time_zone::Zone::from(text.clone()), window, cx))
+                        }
+                        _ => None,
+                    };
                     OverrideRow {
                         descriptor,
                         custom: Rc::new(Cell::new(own.is_some())),
@@ -288,6 +345,7 @@ impl ConnectionDialogInputs {
                             }
                             _ => None,
                         },
+                        zone,
                     }
                 })
                 .collect::<Vec<_>>(),
@@ -383,6 +441,8 @@ impl ConnectionDialogInputs {
             tls_secure_default: form.tls_secure_default,
             url_default_tls: Rc::new(Cell::new(false)),
             connect_timeout: input(window, cx, &form.connect_timeout, false),
+            session_zone,
+            session_zone_pick,
             ca_cert: input(window, cx, &form.ca_cert, false),
             secure: Rc::new(Cell::new(form.secure)),
             read_only: Rc::new(Cell::new(form.read_only)),
@@ -423,6 +483,7 @@ impl ConnectionDialogInputs {
             save_password: Rc::new(Cell::new(form.save_password)),
             is_pinned: Rc::new(Cell::new(form.is_pinned)),
             kind,
+            preset: Rc::new(Cell::new(form.preset)),
             use_uri: Rc::new(Cell::new(form.use_uri)),
             step: Rc::new(Cell::new(if form.id.is_some() {
                 ConnectionDialogStep::Config
@@ -445,6 +506,10 @@ impl ConnectionDialogInputs {
         let (subscriptions, handler) = this.subscribe_sync(window, cx);
         this._sync_subscriptions = Rc::new(subscriptions);
         this._sync_handler = Some(handler);
+        // The SSH profiles the Tunnel tab offers (a small table of the app database).
+        let profiles =
+            engine_connect::tunnel::profile::list(&engine_storage::app_db::default_path()).unwrap_or_default();
+        this.ssh.set_profiles(profiles, window, cx);
         // `~/.ssh/config` is read off the UI thread; the picker fills when it is ready.
         // (Unit tests are single-threaded and deterministic: they feed the picker themselves.)
         #[cfg(not(test))]
@@ -468,7 +533,7 @@ impl ConnectionDialogInputs {
         ] {
             replace_input(input, value, window, cx);
         }
-        self.set_step(ConnectionDialogStep::Config, cx);
+        self.set_step(ConnectionDialogStep::Config, window, cx);
         self.tab.set(ConfigTab::Tunnel);
         let mut settings = SshSettings {
             enabled: true,
@@ -579,7 +644,7 @@ impl ConnectionDialogInputs {
         }
         self.use_uri.set(false);
         self.tls.fill(&tls, window, cx);
-        self.set_step(ConnectionDialogStep::Config, cx);
+        self.set_step(ConnectionDialogStep::Config, window, cx);
         self.tab.set(ConfigTab::Tls);
     }
 
@@ -628,15 +693,20 @@ impl ConnectionDialogInputs {
     pub fn picker_selection_is_visible(&self) -> bool {
         let query = self.picker_filter.borrow().trim().to_ascii_lowercase();
         let kind = self.kind.get();
-        connection_picker_catalog::entry_for_kind(kind).is_some_and(|entry| {
+        connection_picker_catalog::entry_for_choice(kind, self.preset.get()).is_some_and(|entry| {
             entry.is_available(&self.drivers.borrow())
                 && connection_picker_catalog::matches_query(entry, &query)
                 && (!query.is_empty() || entry.category == self.picker_category.get())
         })
     }
 
-    pub fn set_step(&self, step: ConnectionDialogStep, cx: &mut App) {
+    /// The Next button that led here is gone with the picker, and the focus it held with it: the Name field takes
+    /// it, so Escape still reaches the dialog.
+    pub fn set_step(&self, step: ConnectionDialogStep, window: &mut Window, cx: &mut App) {
         self.step.set(step);
+        if step == ConnectionDialogStep::Config {
+            self.name.update(cx, |state, cx| state.focus(window, cx));
+        }
         cx.refresh_windows();
     }
 
@@ -677,6 +747,7 @@ impl ConnectionDialogInputs {
         form.save_password = self.save_password.get();
         form.is_pinned = self.is_pinned.get();
         form.kind = self.kind.get();
+        form.preset = self.preset.get();
         form.use_uri = self.use_uri.get();
         form.profile = Some(self.read_profile(cx));
         let mut ssh = self.ssh.read(cx);
@@ -705,6 +776,10 @@ impl ConnectionDialogInputs {
                 (Kind::Number { .. }, Some(input)) => OverrideValue::Number(
                     input.read(cx).value().trim().parse::<f64>().unwrap_or(f64::NAN),
                 ),
+                (Kind::Zone, _) => match &row.zone {
+                    Some(pick) => OverrideValue::Text(pick.zone.borrow().text().into_owned()),
+                    None => continue,
+                },
                 _ => continue,
             };
             overrides.set(id, value);
@@ -712,6 +787,11 @@ impl ConnectionDialogInputs {
         overrides.clear(AGENT_ACCESS);
         if self.agent_custom.get() {
             overrides.set(AGENT_ACCESS, OverrideValue::Text(self.agent_level.get().id().to_owned()));
+        }
+        overrides.clear(SESSION_TIME_ZONE);
+        let zone = self.session_zone.read(cx).value().trim().to_owned();
+        if !zone.is_empty() && engine_connect::records::supports_session_time_zone(self.kind.get()) {
+            overrides.set(SESSION_TIME_ZONE, OverrideValue::Text(zone));
         }
         overrides.clear(ONLY_CONNECTION_DATABASE);
         if self.only_database.get() && supports_database_scope(self.kind.get()) {
@@ -731,7 +811,7 @@ impl ConnectionDialogInputs {
     pub fn render_with_height(&self, height: Pixels) -> AnyElement {
         if self.is_picker() {
             return database_picker(
-                self.kind.clone(),
+                Chosen { kind: self.kind.clone(), preset: self.preset.clone() },
                 self.picker_search.clone(),
                 self.picker_filter.clone(),
                 (self.picker_category.clone(), self.picker_view.clone()),
@@ -750,7 +830,39 @@ impl ConnectionDialogInputs {
     /// config fields ("Optional, defaults to postgres", URL example, ...).
     fn kind_selected_callback(&self) -> OnKindSelected {
         let inputs = self.clone();
-        Rc::new(move |kind, window, cx| inputs.apply_kind_placeholders(kind, window, cx))
+        Rc::new(move |kind, preset, window, cx| inputs.apply_preset(kind, preset, window, cx))
+    }
+
+    /// A picker tile is chosen: the placeholders of its kind, and the port, user and database a
+    /// new connection to that database starts with. A field the user typed in is kept; one that
+    /// still holds another preset's suggestion (or the one of the plain kind) is replaced.
+    pub fn apply_preset(&self, kind: ConnectionKind, chosen: Option<&'static Preset>, window: &mut Window, cx: &mut App) {
+        self.apply_kind_placeholders(kind, window, cx);
+        let suggested = |value: &str, pick: Suggestion| {
+            value.is_empty() || preset::PRESETS.iter().any(|preset| pick(preset) == value)
+        };
+        type Suggestion = fn(&Preset) -> String;
+        let fields: [(&Entity<InputState>, Suggestion); 3] = [
+            (&self.port, |preset| preset.port.to_string()),
+            (&self.username, |preset| preset.user.to_owned()),
+            (&self.database, |preset| preset.database.to_owned()),
+        ];
+        for (input, pick) in fields {
+            if suggested(input.read(cx).value().as_ref(), pick) {
+                replace_input(input, &chosen.map(pick).unwrap_or_default(), window, cx);
+            }
+        }
+    }
+
+    /// Capture: chooses the tile `id` the way a click on it does.
+    #[cfg(all(test, feature = "bench"))]
+    pub fn pick_tile(&self, id: &str, window: &mut Window, cx: &mut App) {
+        let entry = connection_picker_catalog::all_entries().iter().find(|entry| entry.id == id).copied().expect("a catalogued tile");
+        let kind = entry.kind.expect("a tile of a supported kind");
+        self.kind.set(kind);
+        self.preset.set(entry.preset());
+        self.picker_category.set(entry.category);
+        self.apply_preset(kind, entry.preset(), window, cx);
     }
 
     pub fn apply_kind_placeholders(&self, kind: ConnectionKind, window: &mut Window, cx: &mut App) {
@@ -777,6 +889,12 @@ impl ConnectionDialogInputs {
                 "sqlserver://user:password@host:1433/database",
                 t!("connection_dialog.optional"),
                 "1433",
+                "localhost",
+            ),
+            ConnectionKind::Oracle => (
+                "oracle://user:password@host:1521/service",
+                t!("connection_dialog.optional"),
+                "1521",
                 "localhost",
             ),
             ConnectionKind::Redis => (
@@ -832,11 +950,11 @@ impl ConnectionDialogInputs {
         let status = (!kind.is_supported()).then_some(" · Not supported");
         footer
             .debug_selector(|| "connection-picker-selected".into())
-            .child(database_logo(kind, 18.0))
+            .child(chosen_logo(kind, self.preset.get(), 18.0))
             .child(div().truncate().child(
                 t!(
                     "connection_dialog.selected",
-                    kind = kind_label(kind),
+                    kind = self.preset.get().map_or_else(|| kind_label(kind), |preset| preset.label),
                     status = status.unwrap_or_default()
                 )
                 .into_owned(),
@@ -966,7 +1084,7 @@ impl ConnectionDialogInputs {
             t!("connection_dialog.type"),
             "connection-config-type",
             config_type_selector(
-                kind,
+                (kind, self.preset.get()),
                 self.step.clone(),
                 #[cfg(feature = "ui-scenarios")]
                 self.scenario_id(),
@@ -1406,6 +1524,7 @@ impl ConnectionDialogInputs {
                             }),
                     ),
             ))
+            .child(self.session_zone_row(kind))
             .child(config_row(
                 t!("connection_dialog.options"),
                 "connection-config-options",
@@ -1425,6 +1544,104 @@ impl ConnectionDialogInputs {
                 t!("connection_dialog.read_only_confirmations_and_the_other_safety_pre"),
             ))
             .into_any_element()
+    }
+
+    /// "Session time zone": the zone the connection's sessions run in (`SET TIME ZONE`, `SET time_zone`,
+    /// ClickHouse's `session_timezone`), as text with suggestions; empty is the server's own.
+    fn session_zone_row(&self, kind: ConnectionKind) -> AnyElement {
+        let supported = engine_connect::records::supports_session_time_zone(kind);
+        let suggestion = |id: &'static str, label: String, value: String| {
+            let input = self.session_zone.clone();
+            Button::new(id)
+                .label(label)
+                .compact()
+                .ghost()
+                .debug_selector(move || id.into())
+                .on_click(move |_, window, cx| {
+                    input.update(cx, |state, cx| state.set_value(value.clone(), window, cx));
+                    cx.refresh_windows();
+                })
+        };
+        let content: AnyElement = if supported {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().w(px(200.0)).debug_selector(|| "connection-config-session-zone".into()).child(Input::new(&self.session_zone)))
+                        .child(
+                            div()
+                                .w(px(220.0))
+                                .debug_selector(|| "connection-config-session-zone-pick".into())
+                                .child(
+                                    Select::new(&self.session_zone_pick)
+                                        .small()
+                                        .placeholder(t!("time_zone.session_pick"))
+                                        .search_placeholder(t!("time_zone.search"))
+                                        .menu_max_h(px(260.0)),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(suggestion("session-zone-server", t!("time_zone.session_server_default").to_string(), String::new()))
+                        .child(suggestion("session-zone-utc", "UTC".into(), "UTC".into()))
+                        .when(kind != ConnectionKind::Clickhouse, |row| {
+                            row.child(suggestion("session-zone-offset", "+07:00".into(), "+07:00".into()))
+                        })
+                        .child(suggestion(
+                            "session-zone-local",
+                            crate::time_zone::local_zone_name(),
+                            crate::time_zone::local_zone_name(),
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(theme::text_muted())
+                        .child(match kind {
+                            ConnectionKind::Mysql | ConnectionKind::Mariadb => t!("time_zone.session_help_mysql"),
+                            ConnectionKind::Clickhouse => t!("time_zone.session_help_clickhouse"),
+                            _ => t!("time_zone.session_help"),
+                        }),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .text_size(px(12.0))
+                .text_color(theme::text_muted())
+                .child(t!("time_zone.session_not_offered"))
+                .into_any_element()
+        };
+        config_row_top(t!("time_zone.session_title"), "connection-config-session-zone-row", content).into_any_element()
+    }
+
+    /// Puts the dialog on `tab` of a PostgreSQL connection; on the Overrides tab with the time zone
+    /// row on its own value (offscreen captures).
+    #[cfg(all(test, feature = "bench"))]
+    pub fn show_time_zone_for_capture(&self, tab: ConfigTab, window: &mut Window, cx: &mut App) {
+        self.kind.set(ConnectionKind::Postgres);
+        self.apply_kind_placeholders(ConnectionKind::Postgres, window, cx);
+        self.set_step(ConnectionDialogStep::Config, window, cx);
+        self.tab.set(tab);
+        for row in self.override_rows.iter().filter(|row| row.descriptor.id == "results.datetime_zone") {
+            row.custom.set(true);
+            if let Some(pick) = &row.zone {
+                *pick.zone.borrow_mut() = crate::time_zone::Zone::Named("Asia/Ho_Chi_Minh".into());
+                pick.select.update(cx, |state, cx| state.set_selected_value(&"Asia/Ho_Chi_Minh".into(), window, cx));
+            }
+        }
+        if tab == ConfigTab::Advanced {
+            self.session_zone.update(cx, |state, cx| state.set_value("Asia/Ho_Chi_Minh", window, cx));
+        }
+        cx.refresh_windows();
     }
 
     /// The connection-type select with a line that says what the type does.
@@ -1632,6 +1849,18 @@ impl ConnectionDialogInputs {
                 }
             });
         let control = custom.then(|| match (&descriptor.kind, &row.input) {
+            (Kind::Zone, _) => match &row.zone {
+                Some(pick) => div()
+                    .w(px(260.0))
+                    .child(
+                        Select::new(&pick.select)
+                            .small()
+                            .search_placeholder(t!("time_zone.search"))
+                            .menu_max_h(px(280.0)),
+                    )
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
             (Kind::Toggle, _) => Switch::new(("override-switch", index))
                 .checked(row.toggle.get())
                 .on_click({
@@ -1668,8 +1897,10 @@ impl ConnectionDialogInputs {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(16.0))
+                    .gap_x(px(16.0))
+                    .gap_y(px(6.0))
                     .child(
                         div()
                             .debug_selector(move || format!("override-global-{id}"))
@@ -2135,6 +2366,9 @@ impl ConnectionDialogInputs {
     /// The chosen type changes (a URL of another database was typed).
     fn switch_kind(&self, kind: ConnectionKind, window: &mut Window, cx: &mut App) {
         self.kind.set(kind);
+        if self.preset.get().is_some_and(|preset| preset.kind != kind) {
+            self.preset.set(None);
+        }
         self.picker_category.set(category_for_kind(kind));
         self.apply_kind_placeholders(kind, window, cx);
     }
@@ -2361,6 +2595,15 @@ struct OverrideRow {
     toggle: Rc<Cell<bool>>,
     /// The own value of a number.
     input: Option<Entity<InputState>>,
+    /// The own value of a time zone: the zone and the searchable list that picks it.
+    zone: Option<ZonePick>,
+}
+
+/// The picker of a time zone row of the Overrides tab.
+#[derive(Clone)]
+struct ZonePick {
+    zone: Rc<RefCell<crate::time_zone::Zone>>,
+    select: Entity<SelectState<SearchableVec<gpui::SharedString>>>,
 }
 
 /// How the global value reads in "Use global (...)".
@@ -2378,8 +2621,42 @@ fn category_label(category: PickerCategory) -> std::borrow::Cow<'static, str> {
     }
 }
 
+/// The select of a time zone override with `chosen` picked.
+fn zone_pick(chosen: crate::time_zone::Zone, window: &mut Window, cx: &mut App) -> ZonePick {
+    let choices = Rc::new(crate::time_zone::ZoneChoices::new(true));
+    let row = choices.index_of(&chosen);
+    let select = cx.new(|cx| {
+        SelectState::new(
+            SearchableVec::new(choices.labels.clone()),
+            row.map(|row| gpui_component::IndexPath::default().row(row)),
+            window,
+            cx,
+        )
+        .searchable(true)
+    });
+    let zone = Rc::new(RefCell::new(chosen));
+    cx.subscribe(&select, {
+        let (zone, choices) = (zone.clone(), choices.clone());
+        move |_, event: &SelectEvent<SearchableVec<gpui::SharedString>>, cx| {
+            if let SelectEvent::Confirm(Some(label)) = event {
+                if let Some(picked) = choices.zone_of(label) {
+                    *zone.borrow_mut() = picked.clone();
+                    cx.refresh_windows();
+                }
+            }
+        }
+    })
+    .detach();
+    ZonePick { zone, select }
+}
+
 fn global_label(descriptor: &SettingDescriptor, settings: &Settings) -> String {
     match descriptor.get(settings) {
+        Value::Text(text) if matches!(descriptor.kind, Kind::Zone) => {
+            let choices = crate::time_zone::ZoneChoices::new(true);
+            let zone = crate::time_zone::Zone::from(text);
+            choices.index_of(&zone).map_or_else(|| zone.text().into_owned(), |row| choices.labels[row].to_string())
+        }
         Value::Bool(true) => t!("connection_dialog.global_on").into_owned(),
         Value::Bool(false) => t!("connection_dialog.global_off").into_owned(),
         Value::Number(number) => format_number(number),
@@ -2440,7 +2717,7 @@ fn replace_input(input: &Entity<InputState>, value: &str, window: &mut Window, c
 
 #[allow(clippy::too_many_arguments)] // each parameter is one input of the operation; a parameter struct would only rename the list
 fn database_picker(
-    selected: Rc<Cell<ConnectionKind>>,
+    selected: Chosen,
     search: Entity<InputState>,
     filter: Rc<RefCell<String>>,
     (category, view): (Rc<Cell<PickerCategory>>, Rc<Cell<PickerView>>),
@@ -2794,12 +3071,12 @@ fn download_mark(entry: PickerEntry, corner: bool, badge: DownloadBadge) -> impl
 fn picker_tile(
     entry: PickerEntry,
     download: Option<DownloadBadge>,
-    selected: Rc<Cell<ConnectionKind>>,
+    selected: Chosen,
     category: Rc<Cell<PickerCategory>>,
     step: Rc<Cell<ConnectionDialogStep>>,
     on_select: OnKindSelected,
 ) -> Button {
-    let is_selected = entry.kind == Some(selected.get());
+    let is_selected = selected.is(entry);
     picker_button(entry, selected, category, step, on_select)
         .debug_selector(move || picker_selector(entry))
         .relative()
@@ -2864,12 +3141,12 @@ fn picker_tile(
 fn picker_row(
     entry: PickerEntry,
     download: Option<DownloadBadge>,
-    selected: Rc<Cell<ConnectionKind>>,
+    selected: Chosen,
     category: Rc<Cell<PickerCategory>>,
     step: Rc<Cell<ConnectionDialogStep>>,
     on_select: OnKindSelected,
 ) -> Button {
-    let is_selected = entry.kind == Some(selected.get());
+    let is_selected = selected.is(entry);
     picker_button(entry, selected, category, step, on_select)
         .debug_selector(move || picker_selector(entry))
         .w_full()
@@ -2907,11 +3184,25 @@ fn picker_row(
 }
 
 /// Runs when a picker entry is chosen (updates the config placeholders).
-type OnKindSelected = Rc<dyn Fn(ConnectionKind, &mut Window, &mut App)>;
+type OnKindSelected = Rc<dyn Fn(ConnectionKind, Option<&'static Preset>, &mut Window, &mut App)>;
+
+/// What the picker has chosen: the driver kind, and the database on top of it when there is one.
+#[derive(Clone)]
+struct Chosen {
+    kind: Rc<Cell<ConnectionKind>>,
+    preset: Rc<Cell<Option<&'static Preset>>>,
+}
+
+impl Chosen {
+    /// `entry` is the one chosen (a preset's tile and its kind's own tile are different entries).
+    fn is(&self, entry: PickerEntry) -> bool {
+        entry.kind == Some(self.kind.get()) && entry.preset() == self.preset.get()
+    }
+}
 
 fn picker_button(
     entry: PickerEntry,
-    selected: Rc<Cell<ConnectionKind>>,
+    selected: Chosen,
     category: Rc<Cell<PickerCategory>>,
     step: Rc<Cell<ConnectionDialogStep>>,
     on_select: OnKindSelected,
@@ -2925,8 +3216,9 @@ fn picker_button(
         let Some(kind) = entry.kind else {
             return;
         };
-        selected.set(kind);
-        on_select(kind, window, cx);
+        selected.kind.set(kind);
+        selected.preset.set(entry.preset());
+        on_select(kind, entry.preset(), window, cx);
         category.set(category_for_kind(kind));
         if event.click_count() >= 2 {
             step.set(ConnectionDialogStep::Config);
@@ -2953,6 +3245,19 @@ fn database_asset(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Mysql => Some("icons/mysql-mark.svg"),
         ConnectionKind::Mariadb => Some("icons/mariadb.svg"),
         ConnectionKind::Mssql => Some("icons/sql-server.svg"),
+        ConnectionKind::Oracle => Some("icons/oracle.svg"),
+    }
+}
+
+/// The logo of a chosen kind, or of the database chosen on top of it (its own mark, else its
+/// monogram: never the kind's logo, which would say it is another database).
+fn chosen_logo(kind: ConnectionKind, chosen: Option<&'static Preset>, size: f32) -> AnyElement {
+    let Some(preset) = chosen else {
+        return database_logo(kind, size).into_any_element();
+    };
+    match connection_picker_catalog::logo_asset(preset.id) {
+        Some(asset) => img(asset).w(px(size)).h(px(size)).into_any_element(),
+        None => monogram_logo(connection_picker_catalog::monogram_of(preset.id), size).into_any_element(),
     }
 }
 
@@ -2963,7 +3268,8 @@ fn picker_logo(entry: PickerEntry, size: f32) -> AnyElement {
 }
 
 fn picker_logo_asset(entry: PickerEntry) -> Option<&'static str> {
-    connection_picker_catalog::logo_asset(entry.id).or_else(|| entry.kind.and_then(database_asset))
+    connection_picker_catalog::logo_asset(entry.id)
+        .or_else(|| entry.kind.filter(|_| entry.preset().is_none()).and_then(database_asset))
 }
 
 fn picker_tile_label(label: &'static str) -> &'static str {
@@ -3017,9 +3323,11 @@ fn is_mongodb_cluster_uri(uri: &str) -> bool {
 
 fn category_for_kind(kind: ConnectionKind) -> PickerCategory {
     match kind {
-        ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Mssql => {
-            PickerCategory::Relational
-        }
+        ConnectionKind::Postgres
+        | ConnectionKind::Mysql
+        | ConnectionKind::Mariadb
+        | ConnectionKind::Mssql
+        | ConnectionKind::Oracle => PickerCategory::Relational,
         ConnectionKind::Clickhouse | ConnectionKind::Duckdb => PickerCategory::Analytics,
         ConnectionKind::Sqlite => PickerCategory::Lightweight,
         ConnectionKind::Mongodb | ConnectionKind::Redis => PickerCategory::DocsCacheSearch,
@@ -3058,6 +3366,7 @@ pub(crate) fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Clickhouse => "ClickHouse",
         ConnectionKind::Duckdb => "DuckDB",
         ConnectionKind::Mssql => "SQL Server",
+        ConnectionKind::Oracle => "Oracle",
     }
 }
 
@@ -3156,7 +3465,7 @@ fn parse_swatch(value: &str) -> Option<gpui::Rgba> {
 }
 
 fn config_type_selector(
-    kind: ConnectionKind,
+    (kind, chosen): (ConnectionKind, Option<&'static Preset>),
     step: Rc<Cell<ConnectionDialogStep>>,
     dialog_id: u64,
     scenario_enabled: bool,
@@ -3173,13 +3482,13 @@ fn config_type_selector(
         .justify_start()
         .gap(px(8.0))
         .outline()
-        .child(database_logo(kind, 18.0))
+        .child(chosen_logo(kind, chosen, 18.0))
         .child(
             div()
                 .flex_1()
                 .text_size(px(14.0))
                 .text_color(theme::text())
-                .child(kind_label(kind)),
+                .child(chosen.map_or_else(|| kind_label(kind), |preset| preset.label)),
         )
         .child(
             Icon::empty()
@@ -3300,6 +3609,93 @@ mod tests {
         });
     }
 
+    /// A preset tile is clicked like any other: the kind, the preset and the port / user / database a
+    /// new connection starts with follow, only the chosen tile is selected (TiDB's and MySQL's are
+    /// both MySQL), the choice is saved as the record's preset, and the dialog of that record opens
+    /// on it again. Picking the plain kind afterwards takes the suggestions back out.
+    #[gpui::test]
+    fn picking_a_preset_sets_its_defaults_and_is_saved_with_the_connection(cx: &mut TestAppContext) {
+        cx.update(|app| {
+            gpui_component::init(app);
+            app.set_reduce_motion(true);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(crate::app::AppRoot::new_for_test);
+            gpui_component::Root::new(view, window, cx)
+        });
+        let app = cx.cx.read(|app| {
+            root.read(app).view().clone().downcast::<crate::app::AppRoot>().expect("root should contain AppRoot")
+        });
+        let holder = Rc::new(RefCell::new(None));
+        let held = holder.clone();
+        cx.update(|window, app| {
+            let form = ConnectionFormState::new(ConnectionKind::Postgres);
+            let inputs = ConnectionDialogInputs::new(window, app, &form, &Arc::new(Settings::default()));
+            held.borrow_mut().replace(inputs.clone());
+            window.open_dialog(app, move |dialog, _, _| dialog.w(px(880.0)).title("New Connection").child(inputs.render()));
+        });
+        fn settle(app: &Entity<crate::app::AppRoot>, cx: &mut gpui::VisualTestContext) {
+            for _ in 0..2 {
+                app.update(cx, |_, cx| cx.notify());
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        }
+        fn click(app: &Entity<crate::app::AppRoot>, cx: &mut gpui::VisualTestContext, selector: &'static str) {
+            let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is shown"));
+            cx.simulate_click(bounds.center(), Default::default());
+            settle(app, cx);
+        }
+        settle(&app, cx);
+        let inputs = holder.borrow().clone().expect("the dialog's inputs");
+
+        click(&app, cx, "connection-picker-tidb");
+        assert_eq!((inputs.kind.get(), inputs.preset.get().map(|preset| preset.id)), (ConnectionKind::Mysql, Some("tidb")));
+        assert_eq!((text_of(cx, &inputs.port), text_of(cx, &inputs.username)), ("4000".to_string(), "root".to_string()));
+        assert!(inputs.picker_selection_is_visible());
+
+        // The plain MySQL tile is another choice of the same kind: the suggestions go with the preset.
+        click(&app, cx, "connection-picker-mysql");
+        assert_eq!((inputs.kind.get(), inputs.preset.get()), (ConnectionKind::Mysql, None));
+        assert_eq!((text_of(cx, &inputs.port), text_of(cx, &inputs.username)), (String::new(), String::new()));
+
+        click(&app, cx, "connection-picker-cockroachdb");
+        assert_eq!((inputs.kind.get(), inputs.preset.get().map(|preset| preset.id)), (ConnectionKind::Postgres, Some("cockroachdb")));
+        assert_eq!(
+            (text_of(cx, &inputs.port), text_of(cx, &inputs.username), text_of(cx, &inputs.database)),
+            ("26257".to_string(), "root".to_string(), "defaultdb".to_string())
+        );
+        // A value the user typed is not overwritten by the next preset.
+        cx.update(|window, app| {
+            replace_input(&inputs.username, "alice", window, app);
+        });
+        click(&app, cx, "connection-picker-yugabytedb");
+        assert_eq!((text_of(cx, &inputs.port), text_of(cx, &inputs.username)), ("5433".to_string(), "alice".to_string()));
+
+        // Saved: the driver kind stays the record's type, the preset is one key of its settings, and a
+        // dialog opened on that record is on the preset again.
+        cx.update(|window, app| {
+            replace_input(&inputs.name, "Warehouse", window, app);
+            replace_input(&inputs.host, "db.example.com", window, app);
+        });
+        let record = cx.read(|app| {
+            let mut form = inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Postgres));
+            form.to_record_saving(1.0, None, true).expect("the form saves")
+        });
+        assert_eq!(record.db_type, "postgresql");
+        assert!(record.uri.starts_with("postgresql://alice@db.example.com:5433/"), "{}", record.uri);
+        assert_eq!(engine_connect::preset::of_network_json(&record.network_settings_json).map(|preset| preset.id), Some("yugabytedb"));
+        let saved = crate::connections::SavedConnection::from_record(&record);
+        assert_eq!(saved.preset.map(|preset| preset.label), Some("YugabyteDB"));
+        let reopened = ConnectionFormState::from_saved(&saved);
+        assert_eq!(reopened.preset.map(|preset| preset.id), Some("yugabytedb"));
+        let again = reopened.clone().to_record_saving(2.0, Some(&record), true).expect("the form saves");
+        assert_eq!(again.network_settings_json, record.network_settings_json, "saving the form again changes nothing");
+        // Typing a URL of another kind drops a preset that does not fit it.
+        cx.update(|window, app| inputs.switch_kind(ConnectionKind::Mysql, window, app));
+        assert_eq!(inputs.preset.get(), None);
+    }
+
     #[gpui::test]
     fn picker_shows_only_connection_kinds_the_app_can_open(cx: &mut TestAppContext) {
         cx.update(|app| {
@@ -3343,13 +3739,17 @@ mod tests {
             "connection-picker-mysql",
             "connection-picker-mariadb",
             "connection-picker-sql-server",
+            "connection-picker-oracle",
+            // Presets: a database that speaks a driver's protocol.
+            "connection-picker-cockroachdb",
+            "connection-picker-tidb",
+            "connection-picker-yugabytedb",
+            "connection-picker-dolt",
         ] {
             assert!(cx.debug_bounds(selector).is_some(), "missing entry: {selector}");
         }
         for selector in [
-            "connection-picker-oracle",
             "connection-picker-firebird",
-            "connection-picker-cockroachdb",
             "connection-picker-db2",
             "connection-picker-informix",
             "connection-picker-jdbcx",
@@ -3357,7 +3757,6 @@ mod tests {
             "connection-picker-iris",
             "connection-picker-intersystems-cache",
             "connection-picker-custom-mysql",
-            "connection-picker-dolt",
             "connection-picker-custom-postgresql",
             "connection-picker-jdbc",
         ] {
@@ -3373,7 +3772,7 @@ mod tests {
             (PickerCategory::DocsCacheSearch, true),
             (PickerCategory::Analytics, true),
             (PickerCategory::GraphVector, false),
-            (PickerCategory::TimeSeries, false),
+            (PickerCategory::TimeSeries, true),
             (PickerCategory::MessageQueues, false),
             (PickerCategory::RegistryConfig, false),
         ] {

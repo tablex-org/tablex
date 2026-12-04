@@ -24,6 +24,8 @@ pub(in crate::app) mod infer;
 pub(in crate::app) mod join_sql;
 pub(in crate::app) mod layout;
 pub(in crate::app) mod model;
+pub(in crate::app) mod named;
+pub(in crate::app) mod named_dialog;
 pub(in crate::app) mod notation;
 pub(in crate::app) mod overlay;
 pub(in crate::app) mod store;

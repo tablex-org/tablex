@@ -70,7 +70,8 @@ pub(in crate::app) struct Keyset {
     pub(in crate::app) columns: Vec<KeyColumn>,
     /// The dialect the key values are written in (until the session that reads says its own).
     pub(in crate::app) target: SqlTarget,
-    /// MySQL and MariaDB do not use an index for a row comparison: `(a, b) > (x, y)` is written `a > x OR (a = x AND b > y)`.
+    /// MySQL and MariaDB do not use an index for a row comparison, and Oracle has no `>` between rows: `(a, b) > (x, y)` is written
+    /// `a > x OR (a = x AND b > y)`.
     pub(in crate::app) expand_rows: bool,
 }
 
@@ -102,6 +103,11 @@ pub(in crate::app) fn key_type_allowed(kind: ConnectionKind, data_type: &str) ->
         // Exact numbers, text, dates and GUIDs compare through a literal as the server orders them; a float, `bit`, bytes, `xml` and
         // `rowversion` do not. A GUID is ordered by its last bytes first, so it is left out.
         ConnectionKind::Mssql => matches!(head, "tinyint" | "smallint" | "int" | "bigint" | "decimal" | "numeric" | "char" | "varchar" | "nchar" | "nvarchar" | "date" | "datetime" | "datetime2" | "smalldatetime"),
+        // Numbers, text and dates compare through a literal as the session orders them (`DATE '…'` / `TIMESTAMP '…'`, see `sql_literal`);
+        // a zone, a float, `raw` and a LOB do not.
+        ConnectionKind::Oracle => {
+            matches!(head, "number" | "varchar2" | "nvarchar2" | "char" | "nchar" | "date" | "timestamp") && !data_type.to_ascii_lowercase().contains("zone")
+        }
         // A ClickHouse key is a sorting key: several rows can share it.
         ConnectionKind::Clickhouse | ConnectionKind::Mongodb | ConnectionKind::Redis => false,
     }
@@ -118,7 +124,7 @@ impl Keyset {
             .iter()
             .map(|(name, data_type)| Some(KeyColumn { name: name.clone(), quoted: target.quote(name).ok()?, data_type: data_type.clone() }))
             .collect::<Option<Vec<_>>>()?;
-        Some(Self { select: select.to_owned(), columns, target, expand_rows: matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb) })
+        Some(Self { select: select.to_owned(), columns, target, expand_rows: matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Oracle) })
     }
 
     fn order(&self) -> String {
@@ -549,6 +555,9 @@ impl PageReader {
             ConnectionKind::Duckdb => begun(self, "BEGIN TRANSACTION READ ONLY"),
             ConnectionKind::Clickhouse => SnapshotState::Unavailable("ClickHouse has no snapshot across statements"),
             ConnectionKind::Mssql => SnapshotState::Unavailable("SQL Server needs ALLOW_SNAPSHOT_ISOLATION on the database for a snapshot across statements"),
+            // A read-only transaction reads the data as of its first statement, for every statement of it (the driver ends it with the
+            // `ROLLBACK` below, and does not commit what it reads).
+            ConnectionKind::Oracle => begun(self, "SET TRANSACTION READ ONLY"),
             ConnectionKind::Mongodb | ConnectionKind::Redis => SnapshotState::Unavailable("not a SQL connection"),
         }
     }

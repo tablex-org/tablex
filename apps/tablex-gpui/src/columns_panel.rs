@@ -53,18 +53,21 @@ pub enum PropertiesTab {
     Indexes,
     References,
     Triggers,
+    /// The partitions of a partitioned table: read by the app from the server's catalog, not part of the driver's description.
+    Partitions,
     Ddl,
 }
 
 impl PropertiesTab {
     /// Display order of the sub-tab strip.
-    pub const ALL: [PropertiesTab; 7] = [
+    pub const ALL: [PropertiesTab; 8] = [
         PropertiesTab::Columns,
         PropertiesTab::Keys,
         PropertiesTab::ForeignKeys,
         PropertiesTab::Indexes,
         PropertiesTab::References,
         PropertiesTab::Triggers,
+        PropertiesTab::Partitions,
         PropertiesTab::Ddl,
     ];
 
@@ -76,6 +79,7 @@ impl PropertiesTab {
             Self::Indexes => tstatic!("properties.tab_indexes"),
             Self::References => tstatic!("properties.tab_references"),
             Self::Triggers => tstatic!("properties.tab_triggers"),
+            Self::Partitions => tstatic!("properties.tab_partitions"),
             Self::Ddl => tstatic!("properties.tab_ddl"),
         }
     }
@@ -89,6 +93,7 @@ impl PropertiesTab {
             Self::Indexes => "properties-tab-indexes",
             Self::References => "properties-tab-references",
             Self::Triggers => "properties-tab-triggers",
+            Self::Partitions => "properties-tab-partitions",
             Self::Ddl => "properties-tab-ddl",
         }
     }
@@ -103,6 +108,8 @@ impl PropertiesTab {
             Self::Indexes => properties.is_some_and(|p| p.indexes.is_some()),
             Self::References => properties.is_some_and(|p| p.references.is_some()),
             Self::Triggers => properties.is_some_and(|p| p.triggers.is_some()),
+            // Not the driver's to report: the Properties state shows it when the app read partitions.
+            Self::Partitions => false,
             Self::Ddl => properties.is_some_and(|p| p.ddl.is_some()),
         }
     }
@@ -527,7 +534,7 @@ mod tests {
     #[test]
     fn properties_tabs_have_labels_icons_and_unique_selectors() {
         assert_eq!(PropertiesTab::default(), PropertiesTab::Columns);
-        assert_eq!(PropertiesTab::ALL.len(), 7);
+        assert_eq!(PropertiesTab::ALL.len(), 8);
         for tab in PropertiesTab::ALL {
             assert!(!tab.label().is_empty());
         }

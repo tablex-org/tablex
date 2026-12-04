@@ -614,6 +614,9 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
         "sidebar_epoch",
         // The pane's own search field: a GPUI entity, its changes reach the pane through GPUI.
         "search_field",
+        // Which namespaces had their partitioned tables read (`partition_set_missing`): the answer reaches the pane as the
+        // Partitions folder the navigator lists.
+        "partitions",
     ];
     // Called while the pane draws: scanned, with everything they call in turn.
     const DRAW_HELPERS: &[&str] = &[
@@ -629,6 +632,7 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
         "create_menu_kinds",
         "sql_kind_of",
         "diagram_node_supported",
+        "diagram_connection_supported",
         "mongo_node_target",
         "mongo_index_target",
         "object_drop_row_supported",
@@ -646,10 +650,17 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
         "table_stats_supported",
         "stats_key",
         "stats_stamp",
+        // An open table asks, while the pane draws, whether its namespace's partitioned tables were read: what it shows changes
+        // through the navigator (watched), not through the cache of what was read.
+        "partition_set_missing",
+        "partition_set_key",
+        "partitions_kind",
+        "partition_stamp",
     ];
     // Called from an event handler or a menu built when it opens (a click, a key, a drag, a drop, a context menu):
     // not part of a draw, so what they read is not what the pane shows.
     const EVENT_TIME: &[&str] = &[
+        "open_new_diagram_for_node",
         "assistant_table_ask",
         "collapse_navigator",
         "confirm_delete_selected_connections",
@@ -714,6 +725,8 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
         "drag_over_row",
         "notify_chrome",
         "ensure_table_stats",
+        "ensure_partition_set",
+        "partition_key_text",
     ];
     // The calls that are not on `AppRoot` at all (a weak handle, GPUI, a style).
     const NOT_APPROOT: &[&str] = &["clone", "update", "write_to_clipboard", "debug_selector", "opacity", "text_color"];

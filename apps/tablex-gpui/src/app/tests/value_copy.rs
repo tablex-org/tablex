@@ -34,6 +34,29 @@ fn copy_clickhouse() -> SqlTarget {
     }
 }
 
+#[test]
+fn oracle_writes_dates_as_typed_literals_and_bytes_with_hextoraw() {
+    let oracle = SqlTarget {
+        dialect: crate::sql_table::SqlDialect::ORACLE,
+        binary: crate::sql_table::BinaryLiteral::for_kind(crate::connections::ConnectionKind::Oracle),
+    };
+    let literal = |raw: &str, data_type: &str| results::copy::sql_literal(Some(raw), data_type, oracle).unwrap();
+    assert_eq!(literal("2024-01-31", "DATE"), "DATE '2024-01-31'");
+    // An Oracle DATE has a time of day: a day with one is a timestamp literal, which a DATE column takes.
+    assert_eq!(literal("2024-01-31 10:20:30", "DATE"), "TIMESTAMP '2024-01-31 10:20:30'");
+    assert_eq!(literal("2024-01-31T10:20:30.123456", "TIMESTAMP(6)"), "TIMESTAMP '2024-01-31 10:20:30.123456'");
+    assert_eq!(literal("2024-01-31 10:20:30 +02:00", "TIMESTAMP(6) WITH TIME ZONE"), "TIMESTAMP '2024-01-31 10:20:30 +02:00'");
+    assert_eq!(literal("2024-01-31", "TIMESTAMP"), "TIMESTAMP '2024-01-31 00:00:00'");
+    // Text that is not a day, a time of day and every other type are as before.
+    assert_eq!(literal("tomorrow", "DATE"), "'tomorrow'");
+    assert_eq!(literal("10:20:30", "time"), "'10:20:30'");
+    assert_eq!(literal("it's", "VARCHAR2(10)"), "'it''s'");
+    assert_eq!(literal("12.5", "NUMBER(10,2)"), "12.5");
+    assert_eq!(literal("0x0a0b", "BLOB"), "HEXTORAW('0a0b')");
+    // Other engines keep quoting a date.
+    assert_eq!(results::copy::sql_literal(Some("2024-01-31"), "date", copy_postgres()).unwrap(), "'2024-01-31'");
+}
+
 /// One row with a 30-digit numeric key, a string holding a backslash and a
 /// quote, a column literally named `count`, a boolean, a binary value and a NULL.
 fn engine_row(target: SqlTarget, postgres_bytea: bool) -> CopyData {
@@ -548,6 +571,7 @@ fn xlsx_export_writes_a_null_as_an_empty_string_not_the_text_null() {
         &data,
         results::export::ContextExportFormat::Xlsx,
         &crate::settings::ExportDefaults::default(),
+        &[],
     )
     .unwrap();
     assert_eq!((rows, notice), (1, None));

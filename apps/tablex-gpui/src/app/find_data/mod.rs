@@ -50,7 +50,7 @@ impl AppRoot {
         self.schema_compare_supported(connection)
     }
 
-    fn find_data_connected(&self, connection: &str) -> bool {
+    pub(in crate::app) fn find_data_connected(&self, connection: &str) -> bool {
         self.scenario_ui.service.is_some() || self.driver_runtime.sessions.contains_key(connection)
     }
 
@@ -120,7 +120,7 @@ impl AppRoot {
 
     /// The command palette's: the schema selected in the navigator, else the one of the active tab.
     pub(in crate::app) fn open_find_data_from_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let from_tree = self.navigator.selected().and_then(|id| self.find_data_namespace_of(&id));
+        let from_tree = self.navigator.selected().and_then(|id| self.find_data_namespace_of(id));
         let from_tab = || {
             let tab = self.workspace.active_tab().filter(|tab| !tab.connection_id.is_empty() && !tab.database.is_empty())?;
             let schema = tab.schema.clone().unwrap_or_else(|| self.default_schema_of_database(&tab.connection_id, &tab.database));

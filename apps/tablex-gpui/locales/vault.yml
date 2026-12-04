@@ -1,0 +1,156 @@
+_version: 2
+vault:
+  page:
+    in_vault:
+      en: "The key to your saved passwords is in the master password vault, not in the system keyring."
+      vi: "Khoá của các mật khẩu đã lưu nằm trong kho khoá của mật khẩu chính, không nằm trong kho khoá hệ thống."
+  heading:
+    en: "Master password"
+    vi: "Mật khẩu chính"
+  use:
+    en: "Use a master password"
+    vi: "Dùng mật khẩu chính"
+  intro_off:
+    en: "Protect the saved passwords, SSH passphrases and the AI key with a master password. tablex then starts locked and asks for it the first time a saved secret is needed. It is not stored anywhere: if you forget it, the saved passwords cannot be recovered."
+    vi: "Bảo vệ mật khẩu đã lưu, cụm mật khẩu SSH và khoá AI bằng một mật khẩu chính. Khi đó tablex khởi động ở trạng thái khoá và hỏi mật khẩu lần đầu cần dùng một bí mật đã lưu. Mật khẩu này không được lưu ở đâu cả: nếu quên, các mật khẩu đã lưu không thể khôi phục."
+  state_off:
+    en: "Off: saved passwords are not behind a master password."
+    vi: "Tắt: mật khẩu đã lưu không nằm sau mật khẩu chính."
+  state_locked:
+    en: "Locked: tablex asks for the master password the first time a saved password is needed."
+    vi: "Đã khoá: tablex hỏi mật khẩu chính lần đầu cần dùng một mật khẩu đã lưu."
+  state_unlocked:
+    en: "Unlocked: saved passwords are available until you lock tablex or it locks itself."
+    vi: "Đã mở khoá: mật khẩu đã lưu dùng được cho đến khi bạn khoá tablex hoặc tablex tự khoá."
+  lock_now:
+    en: "Lock now"
+    vi: "Khoá ngay"
+  unlock:
+    en: "Unlock"
+    vi: "Mở khoá"
+  change:
+    en: "Change master password…"
+    vi: "Đổi mật khẩu chính…"
+  forgot:
+    en: "Forgot it…"
+    vi: "Quên mật khẩu…"
+  auto_lock:
+    en: "Lock when idle"
+    vi: "Khoá khi không dùng"
+  auto_lock_never:
+    en: "Never"
+    vi: "Không bao giờ"
+  auto_lock_after:
+    en: "After %{count} minutes without using a saved password"
+    vi: "Sau %{count} phút không dùng mật khẩu đã lưu"
+  agents_note:
+    en: "While the master password is on, tablex-mcp and other agents cannot read saved passwords: they never ask for it. Connections that ask for their password are not affected."
+    vi: "Khi mật khẩu chính đang bật, tablex-mcp và các agent khác không đọc được mật khẩu đã lưu vì chúng không bao giờ hỏi mật khẩu. Các kết nối tự hỏi mật khẩu không bị ảnh hưởng."
+  older_note:
+    en: "An older tablex that opens this data reports the key of the saved passwords as missing. Do not reset them there: turn the master password off here first."
+    vi: "Bản tablex cũ hơn mở dữ liệu này sẽ báo thiếu khóa của các mật khẩu đã lưu. Đừng đặt lại mật khẩu ở bản đó: hãy tắt master password ở đây trước."
+  unlock_title:
+    en: "Unlock tablex"
+    vi: "Mở khoá tablex"
+  enable_title:
+    en: "Use a master password"
+    vi: "Dùng mật khẩu chính"
+  change_title:
+    en: "Change master password"
+    vi: "Đổi mật khẩu chính"
+  disable_title:
+    en: "Turn off the master password"
+    vi: "Tắt mật khẩu chính"
+  unlock_body:
+    en: "Enter the master password to use the saved passwords."
+    vi: "Nhập mật khẩu chính để dùng các mật khẩu đã lưu."
+  enable_body:
+    en: "Choose a master password of at least 8 characters. It is not stored anywhere: if you forget it, the saved passwords cannot be recovered."
+    vi: "Chọn một mật khẩu chính từ 8 ký tự trở lên. Mật khẩu này không được lưu ở đâu cả: nếu quên, các mật khẩu đã lưu không thể khôi phục."
+  change_body:
+    en: "Enter the current master password and a new one."
+    vi: "Nhập mật khẩu chính hiện tại và mật khẩu mới."
+  disable_body:
+    en: "Enter the master password to move the key of the saved passwords back to the %{store}."
+    vi: "Nhập mật khẩu chính để chuyển khoá của các mật khẩu đã lưu về %{store}."
+  password:
+    en: "Master password"
+    vi: "Mật khẩu chính"
+  current:
+    en: "Current master password"
+    vi: "Mật khẩu chính hiện tại"
+  new:
+    en: "New master password"
+    vi: "Mật khẩu chính mới"
+  confirm:
+    en: "Repeat the master password"
+    vi: "Nhập lại mật khẩu chính"
+  strength_weak:
+    en: "Strength: weak"
+    vi: "Độ mạnh: yếu"
+  strength_fair:
+    en: "Strength: fair"
+    vi: "Độ mạnh: khá"
+  strength_strong:
+    en: "Strength: strong"
+    vi: "Độ mạnh: mạnh"
+  ok_unlock:
+    en: "Unlock"
+    vi: "Mở khoá"
+  ok_enable:
+    en: "Turn on"
+    vi: "Bật"
+  ok_change:
+    en: "Change"
+    vi: "Đổi"
+  ok_disable:
+    en: "Turn off"
+    vi: "Tắt"
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  working:
+    en: "Working…"
+    vi: "Đang xử lý…"
+  enter_password:
+    en: "Enter the master password."
+    vi: "Hãy nhập mật khẩu chính."
+  too_short:
+    en: "The master password needs at least 8 characters."
+    vi: "Mật khẩu chính cần ít nhất 8 ký tự."
+  mismatch:
+    en: "The two passwords are different."
+    vi: "Hai mật khẩu không giống nhau."
+  wrong_password:
+    en: "That is not the master password."
+    vi: "Đó không phải mật khẩu chính."
+  enabled_notice:
+    en: "The master password is on. Saved passwords are locked behind it."
+    vi: "Mật khẩu chính đã bật. Các mật khẩu đã lưu nằm sau nó."
+  enabled_leftovers:
+    en: "The master password is on, but %{count} older item(s) could not be removed from the %{store}: %{items}"
+    vi: "Mật khẩu chính đã bật, nhưng không xoá được %{count} mục cũ khỏi %{store}: %{items}"
+  changed_notice:
+    en: "The master password was changed."
+    vi: "Đã đổi mật khẩu chính."
+  disabled_notice:
+    en: "The master password is off. The key of the saved passwords is back in the %{store}."
+    vi: "Đã tắt mật khẩu chính. Khoá của các mật khẩu đã lưu đã về %{store}."
+  locked_notice:
+    en: "tablex is locked. Open connections stay open."
+    vi: "tablex đã khoá. Các kết nối đang mở vẫn giữ nguyên."
+  locked_idle_notice:
+    en: "tablex locked itself after being idle. Open connections stay open."
+    vi: "tablex đã tự khoá do không dùng. Các kết nối đang mở vẫn giữ nguyên."
+  locked_connect:
+    en: "tablex is locked: unlock it (command palette: Unlock tablex) and connect again."
+    vi: "tablex đang khoá: hãy mở khoá (bảng lệnh: Mở khoá tablex) rồi kết nối lại."
+  forgot_title:
+    en: "Forgot the master password?"
+    vi: "Quên mật khẩu chính?"
+  forgot_body:
+    en: "This deletes the vault and every saved password, SSH passphrase and the AI key; they cannot be recovered without the master password. Connections, query history and settings are kept, connections ask for their passwords again, and the master password is turned off. This cannot be undone."
+    vi: "Thao tác này xoá kho khoá và mọi mật khẩu đã lưu, cụm mật khẩu SSH và khoá AI; không thể khôi phục nếu thiếu mật khẩu chính. Kết nối, lịch sử truy vấn và cài đặt được giữ lại, các kết nối sẽ hỏi lại mật khẩu, và mật khẩu chính bị tắt. Không thể hoàn tác."
+  forgot_ok:
+    en: "Delete saved passwords"
+    vi: "Xoá mật khẩu đã lưu"

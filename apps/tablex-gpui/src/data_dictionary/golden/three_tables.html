@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Data dictionary: shop.public</title>
+<style>:root{color-scheme:light dark;--bg:#fff;--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--head:#f6f8fa;--accent:#0969da;--code:#f6f8fa}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#30363d;--head:#161b22;--accent:#4493f8;--code:#161b22}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;align-items:flex-start}nav{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow:auto;padding:16px;border-right:1px solid var(--line)}nav h2{font-size:13px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}nav ul{list-style:none;margin:0;padding:0}nav li{margin:2px 0;overflow-wrap:anywhere}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}main{flex:1;min-width:0;padding:16px 32px 64px;max-width:1100px}h1{font-size:24px;margin:8px 0 12px}h2{font-size:18px;margin:32px 0 4px;padding-top:8px;border-top:1px solid var(--line)}h3{font-size:13px;margin:16px 0 6px;color:var(--muted)}dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:0}dl.meta dt{color:var(--muted)}dl.meta dd{margin:0}.facts{color:var(--muted);margin:0 0 6px}.comment{margin:6px 0;padding:4px 12px;border-left:3px solid var(--line)}.error{color:#cf222e}table{border-collapse:collapse;width:100%;margin:4px 0}th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}th{background:var(--head)}td.n{text-align:right;color:var(--muted)}code,pre{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}code{background:var(--code);padding:1px 4px;border-radius:4px}pre{background:var(--code);padding:12px;overflow:auto;border-radius:6px}pre code{background:none;padding:0}summary{cursor:pointer;color:var(--muted);margin:16px 0 6px}@media (max-width:800px){body{display:block}nav{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line)}}</style>
+</head>
+<body>
+<nav>
+<h2>Contents</h2>
+<ul>
+<li><a href="#obj-1">customers</a></li>
+<li><a href="#obj-2">orders</a></li>
+<li><a href="#obj-3">recent</a></li>
+<li><a href="#obj-4">ledger</a></li>
+</ul>
+</nav>
+<main>
+<h1>Data dictionary: shop.public</h1>
+<dl class="meta"><dt>Connection</dt><dd>Shop (staging)</dd><dt>Schema</dt><dd>shop.public</dd><dt>Generated</dt><dd>2026-12-02 09:30</dd></dl>
+<p class="facts">tablex 0.1.16</p>
+<section id="obj-1">
+<h2>customers</h2>
+<p class="facts">Table · Rows (estimate): ~1,234,567</p>
+<p class="comment">People who buy</p>
+<h3>Columns</h3>
+<table>
+<thead><tr><th>#</th><th>Name</th><th>Type</th><th>Nullable</th><th>Default</th><th>PK</th><th>Comment</th></tr></thead>
+<tbody>
+<tr><td class="n">1</td><td><code>id</code></td><td><code>integer</code></td><td>no</td><td><code>nextval(&#39;customers_id_seq&#39;::regclass)</code></td><td>yes</td><td></td></tr>
+<tr><td class="n">2</td><td><code>email</code></td><td><code>text</code></td><td>no</td><td></td><td></td><td>Login | contact</td></tr>
+</tbody></table>
+<h3>Keys</h3>
+<ul>
+<li>Primary key <code>customers_pkey</code>: <code>id</code></li>
+<li>Unique key <code>customers_email_key</code>: <code>email</code></li>
+</ul>
+<h3>Indexes</h3>
+<table>
+<thead><tr><th>Name</th><th>Columns</th><th>Unique</th><th>Method</th></tr></thead>
+<tbody>
+<tr><td><code>customers_email_key</code></td><td><code>email</code></td><td>yes</td><td><code>btree</code></td></tr>
+</tbody></table>
+</section>
+<section id="obj-2">
+<h2>orders</h2>
+<p class="facts">Table · Rows (estimate): ~42</p>
+<h3>Columns</h3>
+<table>
+<thead><tr><th>#</th><th>Name</th><th>Type</th><th>Nullable</th><th>Default</th><th>PK</th><th>Comment</th></tr></thead>
+<tbody>
+<tr><td class="n">1</td><td><code>id</code></td><td><code>integer</code></td><td>no</td><td><code>nextval(&#39;customers_id_seq&#39;::regclass)</code></td><td>yes</td><td></td></tr>
+<tr><td class="n">2</td><td><code>customer_id</code></td><td><code>integer</code></td><td>no</td><td></td><td></td><td></td></tr>
+<tr><td class="n">3</td><td><code>note</code></td><td><code>text</code></td><td>yes</td><td></td><td></td><td>Free text.<br>Line two with `code` and &lt;b&gt;tags&lt;/b&gt;</td></tr>
+</tbody></table>
+<h3>Keys</h3>
+<ul>
+<li>Primary key: <code>id</code></li>
+</ul>
+<h3>Foreign keys</h3>
+<ul>
+<li><code>orders_customer_fk</code>: <code>customer_id</code> → <code>customers</code>(<code>id</code>) · on delete CASCADE · on update NO ACTION</li>
+</ul>
+<h3>Indexes</h3>
+<table>
+<thead><tr><th>Name</th><th>Columns</th><th>Unique</th><th>Method</th></tr></thead>
+<tbody>
+<tr><td><code>orders_customer_idx</code></td><td><code>customer_id</code></td><td>no</td><td><code>btree</code></td></tr>
+</tbody></table>
+</section>
+<section id="obj-3">
+<h2>recent</h2>
+<p class="facts">View</p>
+<h3>Columns</h3>
+<table>
+<thead><tr><th>#</th><th>Name</th><th>Type</th><th>Nullable</th><th>Default</th><th>PK</th><th>Comment</th></tr></thead>
+<tbody>
+<tr><td class="n">1</td><td><code>name</code></td><td><code>text</code></td><td>yes</td><td></td><td></td><td></td></tr>
+</tbody></table>
+<details>
+<summary>Definition</summary>
+<pre><code>CREATE VIEW recent AS
+SELECT email AS name FROM customers</code></pre>
+</details>
+</section>
+<section id="obj-4">
+<h2>ledger</h2>
+<p class="facts">Table</p>
+<p class="error"><strong>Could not be read:</strong> permission denied for table ledger</p>
+</section>
+</main>
+</body>
+</html>

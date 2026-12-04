@@ -43,11 +43,13 @@ pub fn session_setup(kind: ConnectionKind) -> Option<&'static str> {
     matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb).then_some("SET autocommit = 0")
 }
 
-/// The statement that opens a transaction on `kind`: T-SQL's bare `BEGIN` starts a block.
+/// The statement that opens a transaction on `kind`: T-SQL's and Oracle's bare `BEGIN` starts a block (Oracle opens a transaction by
+/// itself with the first statement; `SET TRANSACTION` is the one that makes the driver keep it open until the next end of it).
 pub fn start_transaction_statement(kind: ConnectionKind) -> &'static str {
     match kind {
         ConnectionKind::Mysql | ConnectionKind::Mariadb => "START TRANSACTION",
         ConnectionKind::Mssql => "BEGIN TRANSACTION",
+        ConnectionKind::Oracle => "SET TRANSACTION READ WRITE",
         _ => "BEGIN",
     }
 }

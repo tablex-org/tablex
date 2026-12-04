@@ -1013,6 +1013,11 @@ fn replace_field_line(text: &str, key: &str, line: &str) -> String {
 #[gpui::test]
 #[ignore = "live: needs TABLEX_TEST_MONGO_URI / TABLEX_TEST_MONGO_DYLIB"]
 fn live_mongo_document_edit_commits_set_and_unset_and_keeps_bson_types(cx: &mut TestAppContext) {
+    mongo_document_edit_commits_set_and_unset(cx);
+}
+
+/// The body of [`live_mongo_document_edit_commits_set_and_unset_and_keeps_bson_types`] (also run by the preset tests of `presets_live.rs`).
+fn mongo_document_edit_commits_set_and_unset(cx: &mut TestAppContext) {
     let Some((app, visual, tab_id)) = live_mongo_tab(cx) else {
         eprintln!("live mongo test skipped: TABLEX_TEST_MONGO_URI / TABLEX_TEST_MONGO_DYLIB not set");
         return;

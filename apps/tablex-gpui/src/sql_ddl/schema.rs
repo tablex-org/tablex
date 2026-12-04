@@ -268,7 +268,7 @@ fn step(replay: &mut Replay<'_>, keyed: &[(&TableId, &String)], change: &Change,
             reason.map(Finding::gone)
         }
         // A namespace is not a table: nothing of the replayed catalog decides it. Nor is an account.
-        Change::CreateNamespace { .. } | Change::DropNamespace { .. } | Change::RenameNamespace { .. } | Change::Account(_) => None,
+        Change::CreateNamespace { .. } | Change::DropNamespace { .. } | Change::RenameNamespace { .. } | Change::Account(_) | Change::Partition(_) => None,
         other => {
             let table = other.table()?;
             match replay.get(table) {
@@ -385,7 +385,8 @@ fn table_step(live: &mut LiveTable, keyed: &[(&TableId, &String)], change: &Chan
         | Change::CreateNamespace { .. }
         | Change::DropNamespace { .. }
         | Change::RenameNamespace { .. }
-        | Change::Account(_) => None,
+        | Change::Account(_)
+        | Change::Partition(_) => None,
     }
 }
 
@@ -429,7 +430,7 @@ fn applied(changes: &[Change], change: &Change, live: &LiveSchema) -> bool {
         // Rows that are gone leave no trace in a catalog of structures.
         Change::TruncateTable { .. } | Change::CreateNamespace { .. } | Change::DropNamespace { .. } | Change::RenameNamespace { .. } | Change::SyncRows { .. } | Change::CopyRows { .. } => false,
         // A catalog of tables says nothing of the server's accounts.
-        Change::Account(_) => false,
+        Change::Account(_) | Change::Partition(_) => false,
         Change::RenameTable { table: from, to } | Change::RenameView { table: from, to, .. } => {
             let target = TableId { schema: from.schema.clone(), name: to.clone() };
             matches!(live.get(from), Lookup::Absent) && present(&target).is_some()

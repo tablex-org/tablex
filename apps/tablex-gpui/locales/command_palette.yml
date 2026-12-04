@@ -77,6 +77,27 @@ command_palette:
     detail:
       en: "List the sessions running on the focused connection's server, and cancel a query or kill a session after a confirmation (PostgreSQL, MySQL, MariaDB, ClickHouse)"
       vi: "Liệt kê các phiên đang chạy trên máy chủ của kết nối đang chọn, rồi huỷ truy vấn hoặc kết thúc phiên sau khi xác nhận (PostgreSQL, MySQL, MariaDB, ClickHouse)"
+  server_dashboard:
+    title:
+      en: "Server Dashboard"
+      vi: "Bảng điều khiển máy chủ"
+    detail:
+      en: "Live charts of the focused connection's server (sessions, transactions, queries per second, cache hit ratio, memory), refreshed every few seconds, with the last 15 minutes in memory; Top queries on PostgreSQL with pg_stat_statements (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis)"
+      vi: "Biểu đồ trực tiếp của máy chủ thuộc kết nối đang chọn (phiên, giao dịch, truy vấn mỗi giây, tỉ lệ trúng cache, bộ nhớ), làm mới sau vài giây, giữ 15 phút gần nhất trong bộ nhớ; Top queries trên PostgreSQL có pg_stat_statements (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis)"
+  redis_slowlog:
+    title:
+      en: "Redis Slowlog"
+      vi: "Slowlog Redis"
+    detail:
+      en: "List the commands the Redis server logged for being slow, and reset the log after a confirmation (Redis and Valkey)"
+      vi: "Liệt kê các lệnh máy chủ Redis đã ghi lại vì chạy chậm, và xoá log sau khi xác nhận (Redis và Valkey)"
+  redis_pubsub:
+    title:
+      en: "Redis Pub/Sub"
+      vi: "Pub/Sub Redis"
+    detail:
+      en: "Subscribe to channels and patterns of a Redis server, watch the messages live, and publish one (Redis and Valkey)"
+      vi: "Đăng ký kênh và mẫu của máy chủ Redis, xem tin nhắn trực tiếp và gửi một tin (Redis và Valkey)"
   schema_compare:
     title:
       en: "Compare Schemas"
@@ -91,6 +112,20 @@ command_palette:
     detail:
       en: "Search every table of the schema selected in the navigator for a value, with the hits grouped by table (SQL connections)"
       vi: "Tìm một giá trị trong mọi bảng của schema đang chọn trong trình duyệt, kết quả nhóm theo bảng (kết nối SQL)"
+  query_builder:
+    title:
+      en: "Build Query"
+      vi: "Tạo truy vấn trực quan"
+    detail:
+      en: "Design a SELECT by dragging tables onto a canvas, joining them and ticking columns; the SQL is written for you (SQL connections)"
+      vi: "Thiết kế câu SELECT bằng cách kéo bảng vào khung, nối bảng và chọn cột; SQL được viết sẵn (kết nối SQL)"
+  data_dictionary:
+    title:
+      en: "Export Data Dictionary"
+      vi: "Xuất từ điển dữ liệu"
+    detail:
+      en: "Write the tables, views and columns of the schema or database selected in the navigator (collections of a MongoDB database) to a Markdown or HTML file"
+      vi: "Ghi bảng, view và cột của schema hoặc cơ sở dữ liệu đang chọn trong trình duyệt (collection của cơ sở dữ liệu MongoDB) ra tệp Markdown hoặc HTML"
   compare_data:
     title:
       en: "Compare Data"
@@ -98,6 +133,13 @@ command_palette:
     detail:
       en: "Compare the rows of the table selected in the navigator with the rows of another table, see what differs and make a script that makes the target like the source (SQL connections)"
       vi: "So sánh các dòng của bảng đang chọn trong trình duyệt với các dòng của bảng khác, xem điểm khác nhau và tạo script đưa đích về giống nguồn (kết nối SQL)"
+  generate_test_data:
+    title:
+      en: "Generate Test Data"
+      vi: "Tạo dữ liệu thử"
+    detail:
+      en: "Fill the table selected in the navigator with made-up rows: a generator for each column, a seed for the same rows every time, foreign keys and unique keys respected (SQL connections)"
+      vi: "Điền các dòng giả vào bảng đang chọn trong trình duyệt: mỗi cột một bộ tạo, seed để có cùng các dòng mỗi lần, tôn trọng khoá ngoại và khoá duy nhất (kết nối SQL)"
   format_sql:
     title:
       en: "Format SQL"
@@ -105,6 +147,20 @@ command_palette:
     detail:
       en: "Re-lay out the selected statements, or the whole editor"
       vi: "Dàn lại các câu lệnh đang chọn, hoặc cả trình soạn thảo"
+  compare_selection_with_clipboard:
+    title:
+      en: "Compare Selection with Clipboard"
+      vi: "So sánh vùng chọn với clipboard"
+    detail:
+      en: "Diff the editor's selection (or all its text) against the clipboard"
+      vi: "So sánh vùng chọn của trình soạn thảo (hoặc cả văn bản) với clipboard"
+  compare_cell_with_clipboard:
+    title:
+      en: "Compare Cell with Clipboard"
+      vi: "So sánh ô với clipboard"
+    detail:
+      en: "Diff the selected cell of the results against the clipboard"
+      vi: "So sánh ô đang chọn của kết quả với clipboard"
   explain_plan:
     title:
       en: "Explain"
@@ -210,6 +266,13 @@ command_palette:
     detail:
       en: "Search what was run on every connection, and the calls MCP clients made"
       vi: "Tìm những gì đã chạy trên mọi kết nối, và các lời gọi của client MCP"
+  tasks:
+    title:
+      en: "Tasks"
+      vi: "Tác vụ"
+    detail:
+      en: "Saved transfers, backups, comparisons and SQL scripts with a schedule: run them now, see their history"
+      vi: "Các tác vụ đã lưu (chuyển dữ liệu, sao lưu, so sánh, script SQL) kèm lịch chạy: chạy ngay, xem lịch sử"
   assistant:
     title:
       en: "AI Assistant"
@@ -301,6 +364,20 @@ command_palette:
     detail:
       en: "ER diagram of the selected schema  (%{shortcut} on a database or schema)"
       vi: "Sơ đồ ER của schema đang chọn  (%{shortcut} trên cơ sở dữ liệu hoặc schema)"
+  new_diagram:
+    title:
+      en: "New Diagram"
+      vi: "Sơ đồ mới"
+    detail:
+      en: "Create an empty diagram on the connection and add tables from any schema"
+      vi: "Tạo sơ đồ trống trên kết nối và thêm bảng từ bất kỳ schema nào"
+  open_diagram:
+    title:
+      en: "Open Diagram"
+      vi: "Mở sơ đồ"
+    detail:
+      en: "Open, rename, duplicate or delete the diagrams of the connection"
+      vi: "Mở, đổi tên, nhân bản hoặc xoá các sơ đồ của kết nối"
   split_editor_right:
     title:
       en: "Split Editor Right"
@@ -364,6 +441,20 @@ command_palette:
     detail:
       en: "Remove every saved password and the AI key, after a confirmation; connections and history are kept"
       vi: "Xoá mọi mật khẩu đã lưu và khoá AI sau khi xác nhận; kết nối và lịch sử được giữ lại"
+  lock_now:
+    title:
+      en: "Lock tablex"
+      vi: "Khoá tablex"
+    detail:
+      en: "Forget the master password from memory; open connections stay open"
+      vi: "Xoá mật khẩu chính khỏi bộ nhớ; các kết nối đang mở vẫn giữ nguyên"
+  unlock_now:
+    title:
+      en: "Unlock tablex"
+      vi: "Mở khoá tablex"
+    detail:
+      en: "Enter the master password to use the saved passwords"
+      vi: "Nhập mật khẩu chính để dùng các mật khẩu đã lưu"
   quit:
     title:
       en: "Quit tablex"

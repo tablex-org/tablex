@@ -504,6 +504,22 @@ static DEFS: &[ShortcutDef] = &[
         bind!(RefreshGridResults),
     ),
     ShortcutDef::new(
+        "results.open_referenced_row",
+        "Results",
+        "Open Referenced Row",
+        GRID,
+        &["secondary-]"],
+        bind!(OpenReferencedRow),
+    ),
+    ShortcutDef::new(
+        "results.show_referencing_rows",
+        "Results",
+        "Show Referencing Rows",
+        GRID,
+        &["secondary-["],
+        bind!(ShowReferencingRows),
+    ),
+    ShortcutDef::new(
         "results.edit_cell",
         "Results",
         "Edit Cell",

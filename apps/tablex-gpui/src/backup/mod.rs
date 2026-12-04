@@ -1,5 +1,5 @@
 //! Backup and restore with the server's own client tools (R6): `pg_dump` and `pg_restore` for PostgreSQL,
-//! `mysqldump` and `mariadb-dump` for MySQL and MariaDB. The tools run as a separate process; this module
+//! `mysqldump` and `mariadb-dump` for MySQL and MariaDB, `mongodump` and `mongorestore` for MongoDB. The tools run as a separate process; this module
 //! knows nothing of windows.
 //!
 //! * `tools`: finding the programs on each operating system and telling their versions;

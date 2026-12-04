@@ -396,7 +396,7 @@ const SECRET_CLIPBOARD_LIFETIME: std::time::Duration = std::time::Duration::from
 fn clear_clipboard_later(secret: String, cx: &mut gpui::App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(SECRET_CLIPBOARD_LIFETIME).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             if cx.read_from_clipboard().and_then(|item| item.text()).as_deref() == Some(secret.as_str()) {
                 cx.write_to_clipboard(gpui::ClipboardItem { entries: Vec::new() });
             }
@@ -1059,6 +1059,7 @@ mod tests {
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         }
     }
 

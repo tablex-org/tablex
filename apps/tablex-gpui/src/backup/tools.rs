@@ -1,11 +1,12 @@
-//! Finding the server's own client tools (`pg_dump`, `pg_restore`, `mysqldump`, `mariadb-dump`) and
-//! telling which version each one is.
+//! Finding the server's own client tools (`pg_dump`, `pg_restore`, `mysqldump`, `mariadb-dump`, `mongodump`,
+//! `mongorestore`) and telling which version each one is.
 //!
 //! The order of the search: the path set in Settings for the tool, then the directories of `PATH`, then
 //! the places the operating system's installers use ([`platform_roots`], one function per OS). Each
 //! candidate is asked for `--version`; of the ones that answer, the newest that is allowed wins. A
 //! PostgreSQL tool older than the server is refused with the versions named: `pg_dump` cannot read a
-//! newer server.
+//! newer server. The MongoDB Database Tools older than [`MONGO_MIN_VERSION`] are refused: they have no `--config`, the only way
+//! the password reaches them without a command line.
 
 use std::collections::HashSet;
 use std::io::Read as _;
@@ -23,6 +24,8 @@ pub enum Tool {
     PgRestore,
     MysqlDump,
     MariadbDump,
+    MongoDump,
+    MongoRestore,
 }
 
 impl Tool {
@@ -33,6 +36,8 @@ impl Tool {
             Self::PgRestore => "pg_restore",
             Self::MysqlDump => "mysqldump",
             Self::MariadbDump => "mariadb-dump",
+            Self::MongoDump => "mongodump",
+            Self::MongoRestore => "mongorestore",
         }
     }
 
@@ -48,6 +53,8 @@ pub struct ToolPaths {
     pub pg_restore: String,
     pub mysqldump: String,
     pub mariadb_dump: String,
+    pub mongodump: String,
+    pub mongorestore: String,
 }
 
 impl ToolPaths {
@@ -57,6 +64,8 @@ impl ToolPaths {
             Tool::PgRestore => &self.pg_restore,
             Tool::MysqlDump => &self.mysqldump,
             Tool::MariadbDump => &self.mariadb_dump,
+            Tool::MongoDump => &self.mongodump,
+            Tool::MongoRestore => &self.mongorestore,
         };
         Some(path.trim()).filter(|path| !path.is_empty())
     }
@@ -68,7 +77,14 @@ pub enum Family {
     Postgres,
     Mysql,
     Mariadb,
+    Mongo,
 }
+
+/// The oldest MongoDB Database Tools that read `--config`.
+pub const MONGO_MIN_VERSION: Version = Version { major: 100, minor: 3, patch: 0 };
+
+/// Where the MongoDB Database Tools are downloaded.
+pub const MONGO_TOOLS_URL: &str = "https://www.mongodb.com/try/download/database-tools";
 
 /// `major.minor.patch` of a program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -121,13 +137,18 @@ fn leading_version(text: &str) -> Option<Version> {
 /// * `pg_dump (PostgreSQL) 17.4`, `pg_restore (PostgreSQL) 16.2 (Ubuntu 16.2-1.pgdg22.04+1)`, `15beta1`;
 /// * `mysqldump  Ver 8.0.36 for macos14.2 on arm64 (Homebrew)`;
 /// * MariaDB's `mysqldump  Ver 10.19 Distrib 10.11.6-MariaDB, for debian-linux-gnu` and
-///   `mariadb-dump from 11.4.2-MariaDB, client 10.19 for linux-systemd`.
+///   `mariadb-dump from 11.4.2-MariaDB, client 10.19 for linux-systemd`;
+/// * `mongodump version: 100.9.4`, and the legacy `mongodump version: r4.2.3` (read as 4.2.3, below [`MONGO_MIN_VERSION`]).
 pub fn parse_version(tool: Tool, output: &str) -> Option<ToolVersion> {
     let line = output.lines().find(|line| !line.trim().is_empty())?;
     match tool {
         Tool::PgDump | Tool::PgRestore => {
             let after = line.split_once("(PostgreSQL)")?.1.trim_start();
             Some(ToolVersion { family: Family::Postgres, version: leading_version(after)? })
+        }
+        Tool::MongoDump | Tool::MongoRestore => {
+            let after = line.split_once("version:")?.1.trim().trim_start_matches('r');
+            Some(ToolVersion { family: Family::Mongo, version: leading_version(after)? })
         }
         Tool::MysqlDump | Tool::MariadbDump => {
             let mariadb = line.contains("MariaDB") || line.contains("mariadb-dump");
@@ -280,6 +301,7 @@ fn platform_roots() -> Vec<SearchRoot> {
         roots.push(SearchRoot::glob(&base, "MySQL Server", "bin"));
         roots.push(SearchRoot::glob(&base, "MariaDB", "bin"));
         roots.push(SearchRoot::glob(base.join("MySQL"), "MySQL Server", "bin"));
+        roots.push(SearchRoot::glob(base.join("MongoDB").join("Tools"), "", "bin"));
     }
     roots
 }
@@ -319,6 +341,8 @@ pub enum ToolError {
     Configured { tool: Tool, path: PathBuf, problem: ProbeError },
     /// The newest one found is older than the server.
     TooOld { tool: Tool, path: PathBuf, found: Version, needed: u32 },
+    /// The newest MongoDB tool found is older than [`MONGO_MIN_VERSION`].
+    MongoTooOld { tool: Tool, path: PathBuf, found: Version },
 }
 
 impl std::fmt::Display for ToolError {
@@ -326,12 +350,24 @@ impl std::fmt::Display for ToolError {
         match self {
             Self::NotFound { tool, searched } => write!(
                 f,
-                "{} was not found (looked in PATH and {searched} usual install folders). Install the {} client tools, or set the path of {} in Settings, Query & Connections.",
+                "{} was not found (looked in PATH and {searched} usual install folders). Install the {} client tools, or set the path of {} in Settings, Query & Connections.{}",
                 tool.program(),
-                if matches!(tool, Tool::PgDump | Tool::PgRestore) { "PostgreSQL" } else { "MySQL or MariaDB" },
-                tool.program()
+                match tool {
+                    Tool::PgDump | Tool::PgRestore => "PostgreSQL",
+                    Tool::MongoDump | Tool::MongoRestore => "MongoDB Database Tools",
+                    _ => "MySQL or MariaDB",
+                },
+                tool.program(),
+                if matches!(tool, Tool::MongoDump | Tool::MongoRestore) { format!(" The MongoDB Database Tools are at {MONGO_TOOLS_URL}") } else { String::new() }
             ),
             Self::Configured { tool, path, problem } => write!(f, "The {} set in Settings ({}) cannot be used: {problem}.", tool.program(), path.display()),
+            Self::MongoTooOld { tool, path, found } => write!(
+                f,
+                "{} {found} ({}) is too old: tablex needs the MongoDB Database Tools {MONGO_MIN_VERSION} or newer, which read the password from a private file instead of the command line. Download them at {MONGO_TOOLS_URL}, or set the path of a newer {} in Settings, Query & Connections.",
+                tool.program(),
+                path.display(),
+                tool.program()
+            ),
             Self::TooOld { tool, path, found, needed } => write!(
                 f,
                 "{} {found} ({}) is older than the server (PostgreSQL {needed}); it cannot read a newer server. Install the PostgreSQL {needed} client tools, or set the path of a newer {} in Settings, Query & Connections.",
@@ -409,18 +445,23 @@ impl Locator {
     }
 
     fn resolve_with(&self, need: Need<'_>, paths: &ToolPaths, probe: &dyn Fn(Tool, &Path) -> Result<ToolVersion, ProbeError>) -> Result<Found, ToolError> {
-        let allowed = |found: &Found| need.min_major.is_none_or(|needed| found.version.family != Family::Postgres || found.version.version.major >= needed);
-        let too_old = |found: Found, needed: u32| ToolError::TooOld { tool: found.tool, path: found.path, found: found.version.version, needed };
+        // A PostgreSQL tool may not be older than the server; a MongoDB tool may not be older than the first that reads `--config`.
+        let allowed = |found: &Found| match found.version.family {
+            Family::Postgres => need.min_major.is_none_or(|needed| found.version.version.major >= needed),
+            Family::Mongo => found.version.version >= MONGO_MIN_VERSION,
+            _ => true,
+        };
+        let too_old = |found: Found| match found.version.family {
+            Family::Mongo => ToolError::MongoTooOld { tool: found.tool, path: found.path, found: found.version.version },
+            _ => ToolError::TooOld { tool: found.tool, path: found.path, found: found.version.version, needed: need.min_major.unwrap_or_default() },
+        };
         // A path the user set is theirs to get right: it is used, or the reason it is not is told.
         for tool in need.tools {
             let Some(configured) = paths.get(*tool) else { continue };
             let path = PathBuf::from(configured);
             let version = probe(*tool, &path).map_err(|problem| ToolError::Configured { tool: *tool, path: path.clone(), problem })?;
             let found = Found { tool: *tool, path, version };
-            return match need.min_major {
-                Some(needed) if !allowed(&found) => Err(too_old(found, needed)),
-                _ => Ok(found),
-            };
+            return if allowed(&found) { Ok(found) } else { Err(too_old(found)) };
         }
         let mut oldest_refused: Option<Found> = None;
         let mut searched = 0;
@@ -442,9 +483,9 @@ impl Locator {
                 return Ok(best);
             }
         }
-        match (oldest_refused, need.min_major) {
-            (Some(refused), Some(needed)) => Err(too_old(refused, needed)),
-            _ => Err(ToolError::NotFound { tool: need.tools[0], searched }),
+        match oldest_refused {
+            Some(refused) => Err(too_old(refused)),
+            None => Err(ToolError::NotFound { tool: need.tools[0], searched }),
         }
     }
 }
@@ -476,6 +517,16 @@ mod tests {
         assert_eq!(version(Tool::MysqlDump, "mysqldump  Ver 10.19 Distrib 10.11.6-MariaDB, for debian-linux-gnu (x86_64)"), Some((Family::Mariadb, "10.11.6".into())));
         assert_eq!(version(Tool::MariadbDump, "mariadb-dump from 11.4.2-MariaDB, client 10.19 for linux-systemd (x86_64)"), Some((Family::Mariadb, "11.4.2".into())));
         assert_eq!(version(Tool::MariadbDump, ""), None);
+    }
+
+    #[test]
+    fn mongo_tool_versions_are_read_in_the_new_and_the_legacy_spelling() {
+        assert_eq!(version(Tool::MongoDump, "mongodump version: 100.9.4\ngit version: 1234\nGo version: go1.21"), Some((Family::Mongo, "100.9.4".into())));
+        assert_eq!(version(Tool::MongoRestore, "mongorestore version: 100.10.0"), Some((Family::Mongo, "100.10".into())));
+        assert_eq!(version(Tool::MongoDump, "mongodump version: r4.2.3"), Some((Family::Mongo, "4.2.3".into())));
+        assert_eq!(version(Tool::MongoDump, "mongodump version: 3.6.3"), Some((Family::Mongo, "3.6.3".into())));
+        assert_eq!(version(Tool::MongoDump, "mongodump: command not found"), None);
+        assert!(Version { major: 100, minor: 2, patch: 9 } < MONGO_MIN_VERSION && Version { major: 100, minor: 3, patch: 0 } >= MONGO_MIN_VERSION);
     }
 
     /// The report names the program that ran, not the setting it was found through.
@@ -586,6 +637,31 @@ mod tests {
             assert!(matches!(locator.resolve(need(None), &paths).unwrap_err(), ToolError::Configured { problem: ProbeError::Unreadable, .. }));
             let paths = ToolPaths { pg_dump: tree.path().join("absent").display().to_string(), ..ToolPaths::default() };
             assert!(matches!(locator.resolve(need(None), &paths).unwrap_err(), ToolError::Configured { problem: ProbeError::Spawn(_), .. }));
+        }
+
+        #[test]
+        fn a_legacy_mongo_tool_is_refused_with_the_download_link_and_a_missing_one_names_the_tools() {
+            let tree = tempfile::tempdir().unwrap();
+            let locator = Locator::with_roots(vec![SearchRoot::dir(tree.path().join("a")), SearchRoot::dir(tree.path().join("b"))]);
+            let need = Need { tools: &[Tool::MongoDump], min_major: None };
+            let missing = locator.resolve(need, &ToolPaths::default()).unwrap_err();
+            assert!(matches!(missing, ToolError::NotFound { tool: Tool::MongoDump, .. }), "{missing}");
+            assert!(missing.to_string().contains("MongoDB Database Tools") && missing.to_string().contains(MONGO_TOOLS_URL) && missing.to_string().contains("set the path"), "{missing}");
+
+            let old = fake(&tree.path().join("a"), "mongodump", "mongodump version: r4.2.3");
+            let error = locator.resolve(need, &ToolPaths::default()).unwrap_err();
+            assert!(matches!(error, ToolError::MongoTooOld { .. }), "{error}");
+            assert!(error.to_string().contains("4.2.3") && error.to_string().contains("100.3") && error.to_string().contains(MONGO_TOOLS_URL), "{error}");
+            // A set path is not silently skipped either.
+            let paths = ToolPaths { mongodump: old.display().to_string(), ..ToolPaths::default() };
+            assert!(matches!(locator.resolve(need, &paths).unwrap_err(), ToolError::MongoTooOld { .. }));
+
+            // A newer one in a later place is found past the legacy one.
+            let good = fake(&tree.path().join("b"), "mongodump", "mongodump version: 100.9.4");
+            assert_eq!(locator.resolve(need, &ToolPaths::default()).unwrap().path, good);
+            // 100.3 itself is allowed, and the newest allowed one wins.
+            fake(&tree.path().join("a"), "mongodump", "mongodump version: 100.3.0");
+            assert_eq!(locator.resolve(need, &ToolPaths::default()).unwrap().version.version, Version { major: 100, minor: 9, patch: 4 });
         }
 
         #[test]

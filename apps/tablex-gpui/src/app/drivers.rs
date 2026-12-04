@@ -34,6 +34,9 @@ pub(super) struct DriverRuntime {
     /// The server version each live session reported (MySQL numeric form), for the SQL lexer:
     /// versioned `/*!N ... */` comments are code or comment depending on it.
     pub(super) server_versions: HashMap<String, u32>,
+    /// The zone each live MySQL or MariaDB session renders its `TIMESTAMP` values in, as the server
+    /// said when it connected (see `column_time::detect_session_zone`).
+    pub(super) session_zones: HashMap<String, crate::time_zone::Zone>,
     pub(super) query_operations: HashMap<u64, DriverQueryOperation>,
     /// The sessions of SQL tabs in manual commit mode, by tab id (see `app::transaction`). A tab
     /// without one uses its connection's session in `sessions`.

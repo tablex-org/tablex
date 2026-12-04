@@ -381,3 +381,198 @@ redis:
   requires_confirmation:
     en: "Redis command requires confirmation"
     vi: "Lệnh Redis cần được xác nhận"
+  slowlog:
+    en: "Slowlog"
+    vi: "Slowlog"
+  pubsub:
+    en: "Pub/Sub"
+    vi: "Pub/Sub"
+  slowlog_threshold:
+    en: "Logs commands slower than %{us} µs, keeps %{len}"
+    vi: "Ghi lệnh chậm hơn %{us} µs, giữ %{len}"
+  slowlog_threshold_unknown:
+    en: "Threshold unknown (CONFIG is not allowed on this server)"
+    vi: "Không rõ ngưỡng (máy chủ không cho dùng CONFIG)"
+  slowlog_entries:
+    en: "%{n} entries"
+    vi: "%{n} mục"
+  slowlog_reset:
+    en: "Reset Slowlog"
+    vi: "Xoá Slowlog"
+  slowlog_reset_q:
+    en: "Delete all %{n} slowlog entries on the server?"
+    vi: "Xoá toàn bộ %{n} mục slowlog trên máy chủ?"
+  slowlog_empty:
+    en: "The slowlog is empty."
+    vi: "Slowlog trống."
+  slowlog_reading:
+    en: "Reading the slowlog…"
+    vi: "Đang đọc slowlog…"
+  slowlog_unreadable:
+    en: "The slowlog could not be read."
+    vi: "Không đọc được slowlog."
+  slowlog_last:
+    en: "Last"
+    vi: "Gần nhất"
+  slowlog_showing:
+    en: "%{n} shown"
+    vi: "Hiện %{n}"
+  slowlog_was_reset:
+    en: "The slowlog was reset: %{n} entries removed."
+    vi: "Đã xoá slowlog: bỏ %{n} mục."
+  slowlog_reset_failed:
+    en: "Reset Slowlog failed: %{error}"
+    vi: "Xoá Slowlog không được: %{error}"
+  slowlog_entry_line:
+    en: "#%{id} · %{time} · %{us} µs · %{client}"
+    vi: "#%{id} · %{time} · %{us} µs · %{client}"
+  col_id:
+    en: "Id"
+    vi: "Id"
+  col_time:
+    en: "Time"
+    vi: "Thời gian"
+  col_duration_us:
+    en: "Duration (µs)"
+    vi: "Thời lượng (µs)"
+  col_command:
+    en: "Command"
+    vi: "Lệnh"
+  col_client:
+    en: "Client"
+    vi: "Client"
+  col_client_name:
+    en: "Client name"
+    vi: "Tên client"
+  needs_driver:
+    en: "Needs Redis driver %{version} or later."
+    vi: "Cần driver Redis %{version} trở lên."
+  open_driver_manager:
+    en: "Open Driver Manager"
+    vi: "Mở Trình quản lý driver"
+  connection_closed:
+    en: "The connection is closed. Open it, then refresh."
+    vi: "Kết nối đã đóng. Hãy mở lại rồi làm mới."
+  connection_gone:
+    en: "This connection no longer exists."
+    vi: "Kết nối này không còn tồn tại."
+  select_a_redis_connection:
+    en: "Select a Redis connection in the navigator first."
+    vi: "Hãy chọn một kết nối Redis trong trình duyệt trước."
+  open_the_connection_first:
+    en: "Open the connection first."
+    vi: "Hãy mở kết nối trước."
+  window_closing:
+    en: "The window is closing."
+    vi: "Cửa sổ đang đóng."
+  an_action_is_running:
+    en: "An action is running."
+    vi: "Đang có một thao tác chạy."
+  confirm_the_connection_first:
+    en: "Confirm the connection first."
+    vi: "Hãy xác nhận kết nối trước."
+  resetting_is:
+    en: "Resetting the slowlog is"
+    vi: "Xoá slowlog bị"
+  publishing_is:
+    en: "Publishing is"
+    vi: "Gửi tin bị"
+  reading:
+    en: "Reading…"
+    vi: "Đang đọc…"
+  copy:
+    en: "Copy"
+    vi: "Sao chép"
+  on_connection:
+    en: "On %{subject}"
+    vi: "Trên %{subject}"
+  this_command_will_be_sent:
+    en: "This command will be sent:"
+    vi: "Lệnh này sẽ được gửi:"
+  run_it_on:
+    en: "Run it on %{subject}"
+    vi: "Chạy trên %{subject}"
+  channel:
+    en: "Channel"
+    vi: "Kênh"
+  pattern:
+    en: "Pattern"
+    vi: "Mẫu"
+  payload:
+    en: "Payload"
+    vi: "Nội dung"
+  channel_placeholder:
+    en: "Channel"
+    vi: "Kênh"
+  pattern_placeholder:
+    en: "Pattern, for example news.*"
+    vi: "Mẫu, ví dụ news.*"
+  filter_placeholder:
+    en: "Filter by channel, pattern or payload"
+    vi: "Lọc theo kênh, mẫu hoặc nội dung"
+  message_placeholder:
+    en: "Message"
+    vi: "Tin nhắn"
+  subscribe:
+    en: "Subscribe"
+    vi: "Đăng ký"
+  psubscribe:
+    en: "Subscribe Pattern"
+    vi: "Đăng ký theo mẫu"
+  unsubscribe:
+    en: "Unsubscribe"
+    vi: "Huỷ đăng ký"
+  publish:
+    en: "Publish"
+    vi: "Gửi"
+  publish_q:
+    en: "Publish this message?"
+    vi: "Gửi tin nhắn này?"
+  publish_to:
+    en: "Publish to %{channel} on %{subject}"
+    vi: "Gửi tới %{channel} trên %{subject}"
+  published:
+    en: "Delivered to %{n} subscribers"
+    vi: "Đã gửi tới %{n} người nhận"
+  publish_failed:
+    en: "Publish failed: %{error}"
+    vi: "Gửi không được: %{error}"
+  publish_needs_a_channel:
+    en: "Enter a channel to publish to."
+    vi: "Hãy nhập kênh để gửi tới."
+  pause:
+    en: "Pause"
+    vi: "Tạm dừng"
+  resume:
+    en: "Resume"
+    vi: "Tiếp tục"
+  clear:
+    en: "Clear"
+    vi: "Xoá danh sách"
+  retry:
+    en: "Retry"
+    vi: "Thử lại"
+  dropped:
+    en: "%{n} messages dropped (list keeps the last %{cap})"
+    vi: "Đã bỏ %{n} tin (danh sách giữ %{cap} tin mới nhất)"
+  no_subscriptions:
+    en: "Subscribe to a channel or pattern to see messages."
+    vi: "Đăng ký một kênh hoặc mẫu để xem tin nhắn."
+  waiting:
+    en: "Waiting for messages…"
+    vi: "Đang chờ tin nhắn…"
+  messages_count:
+    en: "Messages: %{n}"
+    vi: "%{n} tin nhắn"
+  held_back:
+    en: "%{n} new while paused"
+    vi: "%{n} tin mới khi tạm dừng"
+  pubsub_subtitle:
+    en: "Channels: %{channels} · Patterns: %{patterns} · Messages held: %{messages}"
+    vi: "%{channels} kênh · %{patterns} mẫu · giữ %{messages} tin"
+  detail_line:
+    en: "%{channel} · %{time}"
+    vi: "%{channel} · %{time}"
+  detail_line_truncated:
+    en: "%{channel} · %{time} · truncated"
+    vi: "%{channel} · %{time} · đã cắt bớt"

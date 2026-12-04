@@ -238,6 +238,7 @@ impl<'a> DmRig<'a> {
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: None,
             });
             let key = id.to_string();
             let tab = this.workspace.open_query_tab_with_metadata(

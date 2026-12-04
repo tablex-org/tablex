@@ -981,6 +981,7 @@ fn ac_mysql<'a>(cx: &'a mut TestAppContext, kind: ConnectionKind, server: AcServ
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         });
         cx.notify();
     });
@@ -2013,6 +2014,7 @@ fn the_new_form_comes_back_with_what_was_typed_when_the_review_cannot_open(cx: &
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         });
         cx.notify();
     });

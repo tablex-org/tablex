@@ -756,3 +756,278 @@ fn files_over_the_limit_or_not_utf8_are_refused_and_nothing_is_loaded(cx: &mut T
     assert!(sql_active(&rig).file.is_none() && sql_active(&rig).sql.is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// ---- a file that changed on disk (see `file_changed`) ------------------------------------------------
+
+/// What coming back to tablex from an editor looks like: another window takes the front, then this one
+/// is activated again. The check that follows runs off the UI thread, so tests wait for its effect.
+fn fc_come_back(rig: &mut ExplainRig<'_>) {
+    // The window that has the front is the same one until another one takes it.
+    rig.visual.cx.add_empty_window().update(|window, _| window.activate_window());
+    settle(rig.visual);
+    rig.visual.update(|window, _| window.activate_window());
+    settle(rig.visual);
+}
+
+fn fc_banner(rig: &mut ExplainRig<'_>) -> bool {
+    rig.rendered("file-changed-banner")
+}
+
+fn fc_tab(rig: &ExplainRig<'_>, tab: u64) -> crate::workspace::Tab {
+    rig.app.read_with(rig.visual, |this, _| this.workspace.tab(tab).unwrap().clone())
+}
+
+/// A clean file-bound tab on `name` holding `text`.
+fn fc_clean_file_tab(rig: &mut ExplainRig<'_>, dir: &std::path::Path, name: &str, text: &str) -> (u64, std::path::PathBuf) {
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    rig.tab(ConnectionKind::Postgres, "");
+    sql_open(rig, &path);
+    sql_wait_for(rig, "the file to open", |rig| sql_active(rig).file.as_ref().is_some_and(|f| f.path == path));
+    (sql_active(rig).id, path)
+}
+
+#[gpui::test]
+fn a_clean_file_tab_reloads_when_the_file_changed_and_says_so(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let dir = sql_dir();
+    let (tab, path) = fc_clean_file_tab(&mut rig, &dir, "a.sql", "select 1");
+    assert!(sql_active(&rig).file.unwrap().stamp.is_some(), "opening takes the file's stamp");
+    let notes = sql_notes(&mut rig);
+
+    // Coming back with nothing changed reads nothing and says nothing.
+    fc_come_back(&mut rig);
+    assert_eq!((sql_notes(&mut rig), sql_text(&rig, tab).as_str()), (notes, "select 1"));
+
+    std::fs::write(&path, "select 22; -- from outside").unwrap();
+    fc_come_back(&mut rig);
+    sql_wait_for(&mut rig, "the reload", |rig| sql_text(rig, tab) == "select 22; -- from outside");
+    let reloaded = sql_active(&rig);
+    assert_eq!(reloaded.sql, "select 22; -- from outside");
+    assert!(!reloaded.has_unsaved_file(), "what was read is what is saved");
+    assert_eq!(&*reloaded.file.unwrap().saved, "select 22; -- from outside");
+    assert_eq!(sql_notes(&mut rig), notes + 1, "a notification says the file was reloaded");
+    assert!(!fc_banner(&mut rig));
+
+    // The same text written again (a touch, a checkout) changes nothing the user sees.
+    std::fs::write(&path, "select 22; -- from outside").unwrap();
+    fc_come_back(&mut rig);
+    assert_eq!((sql_notes(&mut rig), fc_banner(&mut rig)), (notes + 1, false));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_dirty_file_tab_gets_a_banner_and_reload_keeps_undo(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let dir = sql_dir();
+    let (tab, path) = sql_dirty_file_tab(&mut rig, &dir, "d.sql");
+    std::fs::write(&path, "select 2; -- outside").unwrap();
+    fc_come_back(&mut rig);
+    sql_wait_for(&mut rig, "the banner", fc_banner);
+    for button in ["file-changed-reload", "file-changed-keep", "file-changed-compare"] {
+        assert!(rig.rendered(button), "{button}");
+    }
+    assert_eq!(sql_text(&rig, tab), "select 1 -- edit", "the user's text is not touched");
+    assert!(sql_active(&rig).has_unsaved_file());
+
+    rig.click("file-changed-reload");
+    sql_wait_for(&mut rig, "the reload", |rig| sql_text(rig, tab) == "select 2; -- outside");
+    assert!(!sql_active(&rig).has_unsaved_file());
+    assert!(!fc_banner(&mut rig));
+    assert_eq!(sql_tab_text(&rig, tab), "select 2; -- outside");
+
+    // One undo step brings the user's text back (and the tab is unsaved again).
+    sql_select(&mut rig, tab, 0..0);
+    rig.visual.simulate_keystrokes(&sql_primary("z"));
+    settle(rig.visual);
+    assert_eq!(sql_text(&rig, tab), "select 1 -- edit");
+    assert!(sql_active(&rig).has_unsaved_file());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn keep_mine_makes_the_next_save_go_through_without_a_question(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let dir = sql_dir();
+    let (tab, path) = sql_dirty_file_tab(&mut rig, &dir, "k.sql");
+    std::fs::write(&path, "select 3; -- outside").unwrap();
+    fc_come_back(&mut rig);
+    sql_wait_for(&mut rig, "the banner", fc_banner);
+    rig.click("file-changed-keep");
+    settle(rig.visual);
+    assert!(!fc_banner(&mut rig));
+    assert!(sql_active(&rig).has_unsaved_file(), "the tab stays unsaved");
+    assert_eq!(sql_text(&rig, tab), "select 1 -- edit");
+
+    rig.visual.simulate_keystrokes(&sql_primary("s"));
+    sql_wait_for(&mut rig, "the save", |rig| !sql_active(rig).has_unsaved_file());
+    assert!(!rig.rendered("save-conflict-body"), "no question after Keep Mine");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "select 1 -- edit");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn saving_over_a_file_changed_outside_asks_and_overwrite_compare_and_cancel_work(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let dir = sql_dir();
+    let (tab, path) = sql_dirty_file_tab(&mut rig, &dir, "s.sql");
+    // No activation in between: the save itself looks at the disk.
+    std::fs::write(&path, "select 77; -- outside").unwrap();
+
+    // Cancel: nothing is written, the tab stays unsaved.
+    rig.visual.simulate_keystrokes(&sql_primary("s"));
+    sql_wait_for(&mut rig, "the question", |rig| rig.rendered("save-conflict-body"));
+    assert!(rig.rendered("save-conflict-overwrite") && rig.rendered("save-conflict-compare"));
+    rig.click("save-conflict-cancel");
+    settle(rig.visual);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "select 77; -- outside");
+    assert!(sql_active(&rig).has_unsaved_file());
+
+    // Compare: a read-only diff tab, disk against editor, and still nothing is written.
+    rig.visual.simulate_keystrokes(&sql_primary("s"));
+    sql_wait_for(&mut rig, "the question", |rig| rig.rendered("save-conflict-body"));
+    let tabs = sql_tab_count(&rig);
+    rig.click("save-conflict-compare");
+    settle(rig.visual);
+    assert_eq!(sql_tab_count(&rig), tabs + 1);
+    let compare = sql_active(&rig);
+    assert_eq!(compare.kind, TabKind::Compare);
+    assert_eq!(compare.title, "s.sql: disk \u{2194} editor");
+    assert!(rig.rendered("compare-diff"));
+    let patch = rig.app.read_with(rig.visual, |this, _| this.compare_tabs[&compare.id].patch.clone().unwrap());
+    assert!(patch.contains("-select 77; -- outside") && patch.contains("+select 1 -- edit"), "{patch}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "select 77; -- outside");
+
+    // Overwrite writes the editor's text and binds the tab to what it wrote.
+    rig.app.update(rig.visual, |this, cx| {
+        this.workspace.activate_tab(tab);
+        cx.notify();
+    });
+    settle(rig.visual);
+    rig.visual.simulate_keystrokes(&sql_primary("s"));
+    sql_wait_for(&mut rig, "the question", |rig| rig.rendered("save-conflict-body"));
+    rig.click("save-conflict-overwrite");
+    sql_wait_for(&mut rig, "the save", |rig| !fc_tab(rig, tab).has_unsaved_file());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "select 1 -- edit");
+    // Saved again with no outside change: no question.
+    rig.visual.simulate_keystrokes(&sql_primary("s"));
+    settle(rig.visual);
+    assert!(!rig.rendered("save-conflict-body"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_deleted_file_gets_a_banner_whose_save_recreates_it_and_close_closes_the_tab(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let dir = sql_dir();
+    let (_, path) = fc_clean_file_tab(&mut rig, &dir, "gone.sql", "select 1");
+    std::fs::remove_file(&path).unwrap();
+    fc_come_back(&mut rig);
+    sql_wait_for(&mut rig, "the banner", fc_banner);
+    assert!(rig.rendered("file-changed-save") && rig.rendered("file-changed-close"));
+    assert!(!rig.rendered("file-changed-reload"));
+    assert_eq!(sql_active(&rig).file.unwrap().path, path, "the tab stays bound");
+
+    rig.click("file-changed-save");
+    sql_wait_for(&mut rig, "the file to come back", |_| path.exists());
+    sql_wait_for(&mut rig, "the banner to go", |rig| !fc_banner(rig));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "select 1");
+
+    std::fs::remove_file(&path).unwrap();
+    fc_come_back(&mut rig);
+    sql_wait_for(&mut rig, "the banner", fc_banner);
+    let tabs = sql_tab_count(&rig);
+    rig.click("file-changed-close");
+    settle(rig.visual);
+    assert_eq!(sql_tab_count(&rig), tabs - 1, "a clean tab closes without a question");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_changed_file_that_cannot_be_loaded_says_so_and_reload_is_off(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let dir = sql_dir();
+    let (tab, path) = fc_clean_file_tab(&mut rig, &dir, "bin.sql", "select 1");
+    std::fs::write(&path, [b's', 0xe9, b'!', b'!']).unwrap();
+    fc_come_back(&mut rig);
+    sql_wait_for(&mut rig, "the banner", fc_banner);
+    assert_eq!(sql_text(&rig, tab), "select 1", "nothing lossy is loaded");
+    let banner = rig.app.read_with(rig.visual, |this, _| this.file_changes.banners.get(&tab).cloned());
+    assert!(matches!(banner, Some(file_changed::FileChange::Unreadable { ref message, .. }) if message.contains("not UTF-8")), "{banner:?}");
+    // Reload is disabled: a click does nothing.
+    rig.click("file-changed-reload");
+    settle(rig.visual);
+    assert_eq!(sql_text(&rig, tab), "select 1");
+    assert!(fc_banner(&mut rig));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn a_restored_tab_compares_its_file_with_the_saved_text_when_it_is_first_drawn(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let dir = sql_dir();
+    let path = dir.join("restored.sql");
+    std::fs::write(&path, "select 9 -- changed while tablex was closed").unwrap();
+    let tab = rig.tab(ConnectionKind::Postgres, "select 1");
+    let bound = path.clone();
+    rig.app.update(rig.visual, |this, cx| {
+        let tab = this.workspace.tab_mut(tab).unwrap();
+        // What a session restore makes: no stamp, to be checked on the first draw.
+        tab.file = Some(crate::workspace::SqlFile { stale: true, ..crate::workspace::SqlFile::new(bound, Arc::from("select 1")) });
+        cx.notify();
+    });
+    sql_wait_for(&mut rig, "the reload", |rig| sql_text(rig, tab) == "select 9 -- changed while tablex was closed");
+    let file = fc_tab(&rig, tab).file.unwrap();
+    assert!(file.stamp.is_some() && !file.stale);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn activating_the_window_looks_at_the_drawn_file_tab_only(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let dir = sql_dir();
+    let first = rig.tab(ConnectionKind::Postgres, "");
+    let connection = fc_tab(&rig, first).connection_id;
+    let mut ids = Vec::new();
+    let mut paths = Vec::new();
+    for n in 0..100 {
+        let path = dir.join(format!("q{n}.sql"));
+        std::fs::write(&path, format!("select {n}")).unwrap();
+        let stamp = crate::sql_file::stamp(&path).ok();
+        let metadata = TabMetadata { connection_id: connection.clone(), ..Default::default() };
+        let bound = path.clone();
+        let id = rig.app.update(rig.visual, |this, _| {
+            let id = this.workspace.open_query_tab_with_metadata(format!("q{n}.sql"), metadata);
+            let tab = this.workspace.tab_mut(id).unwrap();
+            tab.sql = format!("select {n}");
+            tab.file = Some(crate::workspace::SqlFile { stamp, ..crate::workspace::SqlFile::new(bound, Arc::from(format!("select {n}"))) });
+            id
+        });
+        ids.push(id);
+        paths.push(path);
+    }
+    rig.app.update(rig.visual, |this, cx| {
+        this.workspace.activate_tab(ids[99]);
+        cx.notify();
+    });
+    settle(rig.visual);
+    let stats = |paths: &[std::path::PathBuf]| crate::sql_file::STATS.lock().unwrap().iter().filter(|seen| paths.contains(seen)).count();
+    let before = stats(&paths);
+    fc_come_back(&mut rig);
+    sql_wait_for(&mut rig, "the active tab to be checked", |_| stats(&paths) == before + 1);
+    std::thread::sleep(Duration::from_millis(100));
+    settle(rig.visual);
+    assert_eq!(stats(&paths), before + 1, "99 hidden tabs cost nothing: one stat for the tab on screen");
+    let waiting = rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.file.as_ref().is_some_and(|file| file.stale)).count());
+    assert_eq!(waiting, 99, "the others wait, marked");
+
+    // Switching to one checks it, and only it.
+    std::fs::write(&paths[5], "select 5; -- outside").unwrap();
+    rig.app.update(rig.visual, |this, cx| {
+        this.workspace.activate_tab(ids[5]);
+        cx.notify();
+    });
+    sql_wait_for(&mut rig, "the switched-to tab to reload", |rig| sql_tab_text(rig, ids[5]) == "select 5; -- outside");
+    assert_eq!(stats(&paths), before + 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}

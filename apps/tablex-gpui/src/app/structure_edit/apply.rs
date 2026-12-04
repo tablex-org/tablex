@@ -429,6 +429,7 @@ impl DriverApplySession {
             disabled: false,
             // A tunnel is required exactly when the test hands one over.
             ssh_tunnel: tunnel.is_some(),
+            preset: None,
         };
         let uri = RuntimeUri::new(uri);
         Self::connect(&connector, &prompts, handle, &saved, &uri, 0, database, control, tunnel)
@@ -782,6 +783,18 @@ impl AppRoot {
     /// tunnel of its own (shared only with a bastion that asks questions, so a one-time code is not
     /// asked twice), and a connection configured for a tunnel never gets a direct session.
     pub(in crate::app) fn secondary_session_spec(&self, saved: &crate::connections::SavedConnection, connection: &str) -> Result<SessionSpec, String> {
+        self.secondary_session_spec_needing(saved, connection, engine_driver_api::Capability::QuerySql, "This driver cannot run SQL statements.")
+    }
+
+    /// [`Self::secondary_session_spec`] for a driver whose second session needs `capability` rather than SQL (the Redis tabs'),
+    /// refused with `refusal` when the driver lacks it.
+    pub(in crate::app) fn secondary_session_spec_needing(
+        &self,
+        saved: &crate::connections::SavedConnection,
+        connection: &str,
+        capability: engine_driver_api::Capability,
+        refusal: &str,
+    ) -> Result<SessionSpec, String> {
         if self.scenario_ui.service.is_some() {
             return Err("Fixture connections do not open a second session.".into());
         }
@@ -795,11 +808,9 @@ impl AppRoot {
             .get(connection)
             .cloned()
             .ok_or_else(|| "The connection is not open.".to_owned())?;
-        let supported = self
-            .driver_capabilities(connection, saved.kind.driver_id())
-            .is_some_and(|capabilities| capabilities.has(engine_driver_api::Capability::QuerySql));
+        let supported = self.driver_capabilities(connection, saved.kind.driver_id()).is_some_and(|capabilities| capabilities.has(capability));
         if !supported {
-            return Err("This driver cannot run SQL statements.".into());
+            return Err(refusal.into());
         }
         let uri = self.driver_runtime.session_uris.get(connection).cloned();
         let connect_timeout = self.effective_for(connection).connect_timeout_secs;

@@ -2217,7 +2217,7 @@ Ref: public.orders.customer_id > public.customers.id
     }
 
     fn key(table: Option<&str>) -> DiagramKey {
-        DiagramKey { connection: "c1".into(), database: "db".into(), schema: Some("public".into()), table: table.map(Into::into) }
+        DiagramKey { connection: "c1".into(), database: "db".into(), schema: Some("public".into()), table: table.map(Into::into), named: None }
     }
 
     #[test]
@@ -2353,6 +2353,7 @@ Ref: public.orders.customer_id > public.customers.id
 }
 
 mod d2;
+mod named;
 
 #[test]
 fn the_initial_fit_centres_the_content_in_the_area() {

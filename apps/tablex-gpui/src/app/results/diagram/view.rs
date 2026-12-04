@@ -78,7 +78,7 @@ pub(in crate::app) const METRICS: Metrics = Metrics {
     row_gap: 28.0,
 };
 /// Width of a row's glyph slot, marker slot, gaps and padding (diagram units).
-const ROW_CHROME: f32 = 62.0;
+pub(in crate::app) const ROW_CHROME: f32 = 62.0;
 const TOOLBAR_HEIGHT: f32 = 34.0;
 /// Widths (px) the toolbar never gives up: the zoom field, so "100%" always
 /// shows whole, and the search field, so its placeholder reads.
@@ -100,6 +100,8 @@ const TOOLBAR_CHANGES: f32 = 112.0;
 const TOOLBAR_SEARCH_COUNT: f32 = 36.0;
 /// The schema diagram's table count at the right end.
 const TOOLBAR_STATUS: f32 = 80.0;
+/// One icon button of the toolbar and its gap.
+const TOOLBAR_ICON: f32 = 32.0;
 const FIT_PADDING: f32 = 32.0;
 /// Zoom factor of the toolbar buttons.
 const ZOOM_STEP: f32 = 1.25;
@@ -109,7 +111,7 @@ const ZOOM_PRESETS: [u32; 5] = [50, 75, 100, 150, 200];
 const WHEEL_ZOOM_PER_PX: f32 = 0.0025;
 /// Below this zoom rows show the column name only; below `OVERVIEW_ZOOM`
 /// boxes are drawn without rows.
-const DETAIL_ZOOM: f32 = 0.75;
+pub(in crate::app) const DETAIL_ZOOM: f32 = 0.75;
 const OVERVIEW_ZOOM: f32 = 0.35;
 const LINE_WIDTH: f32 = 1.25;
 const LINE_WIDTH_HIGHLIGHT: f32 = 2.0;
@@ -203,6 +205,16 @@ pub(in crate::app) enum DiagramEvent {
     Apply(Box<ApplyRequest>),
     /// Cancel in the progress of a running apply.
     CancelApply,
+    /// Named diagram: choose a table to add (the window the choice opens in).
+    AddTables(gpui::AnyWindowHandle),
+    /// Named diagram: add the tables its foreign keys link to.
+    AddRelated(TableRef),
+    /// Named diagram: take these tables out of the diagram (they stay on the server).
+    RemoveTables(Vec<TableRef>),
+    /// Named diagram: tables an apply created (they join the diagram) and renamed (the diagram follows).
+    TablesApplied { created: Vec<TableRef>, renamed: Vec<(TableRef, TableRef)> },
+    /// Export DDL: the CREATE statements of these tables, in this order, to a file.
+    ExportDdl { file_name: String, tables: Vec<TableRef> },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -234,6 +246,8 @@ pub(in crate::app) enum DiagramKind {
 
 pub(in crate::app) struct DiagramView {
     pub(in crate::app) kind: DiagramKind,
+    /// The name of the named (free-form) diagram this view shows; `None` for a table or schema diagram.
+    pub(in crate::app) named: Option<String>,
     pub(in crate::app) snapshot: Option<DiagramSnapshot>,
     pub(in crate::app) layout: DiagramLayout,
     pub(in crate::app) routes: Arc<Vec<RoutedRelation>>,
@@ -449,6 +463,7 @@ impl DiagramView {
         };
         Self {
             kind,
+            named: None,
             snapshot: None,
             layout: DiagramLayout::default(),
             routes: Arc::default(),
@@ -977,6 +992,10 @@ impl DiagramView {
                 icon_button("diagram-refresh", "icons/refresh-cw.svg", "Refresh relationships")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DiagramEvent::Refresh))),
             )
+            .children(self.named.is_some().then(|| {
+                icon_button("diagram-add-table", "icons/table-2.svg", tstatic!("diagram.add_table_tip"))
+                    .on_click(cx.listener(|_, _, window, cx| cx.emit(DiagramEvent::AddTables(window.window_handle()))))
+            }))
             .children((level < 2).then(|| div().w(px(1.0)).h(px(16.0)).mx(px(4.0)).bg(theme::border())))
             .children((level < 2).then(|| {
                 Button::new("diagram-mode")
@@ -1054,12 +1073,19 @@ impl DiagramView {
                     .dropdown_menu({
                         let view = cx.entity().downgrade();
                         move |menu, _, _| {
-                            ExportFormat::ALL.into_iter().fold(menu, |menu, format| {
-                                let view = view.clone();
-                                menu.item(PopupMenuItem::new(format.label()).on_click(move |_, _, app| {
-                                    let _ = view.update(app, |this, cx| this.export(format, cx));
+                            let ddl = view.clone();
+                            ExportFormat::ALL
+                                .into_iter()
+                                .fold(menu, |menu, format| {
+                                    let view = view.clone();
+                                    menu.item(PopupMenuItem::new(format.label()).on_click(move |_, _, app| {
+                                        let _ = view.update(app, |this, cx| this.export(format, cx));
+                                    }))
+                                })
+                                .separator()
+                                .item(PopupMenuItem::new(tstatic!("diagram.export_ddl")).on_click(move |_, _, app| {
+                                    let _ = ddl.update(app, |this, cx| this.export_ddl(cx));
                                 }))
-                            })
                         }
                     }),
             )
@@ -1082,7 +1108,8 @@ impl DiagramView {
         let mode = TOOLBAR_MODE_BASE + TOOLBAR_MODE_PER_CHAR * self.mode.label().chars().count() as f32;
         let fixed = TOOLBAR_FIXED
             + if self.search.query.is_empty() { 0.0 } else { TOOLBAR_SEARCH_COUNT }
-            + if self.kind == DiagramKind::Schema { TOOLBAR_STATUS } else { 0.0 };
+            + if self.kind == DiagramKind::Schema { TOOLBAR_STATUS } else { 0.0 }
+            + if self.named.is_some() { TOOLBAR_ICON } else { 0.0 };
         let toggles = TOOLBAR_TOGGLES + if self.suggestions.is_empty() { 0.0 } else { TOOLBAR_SUGGESTION_COUNT };
         let changes = if self.supports_structure() { TOOLBAR_CHANGES } else { 0.0 };
         let needed = |level: usize| {
@@ -1106,167 +1133,26 @@ impl DiagramView {
         true
     }
 
-    /// The single canvas: measures the area and paints every on-screen
-    /// relation line with its FK dot and parent arrow. Lines and arrow heads
-    /// are batched into one path per colour (and per `BATCH` routes, which
-    /// keeps a path under GPUI's 16-bit vertex index limit). Logical
-    /// relationships are dashed; a running link drag adds its preview line.
+    /// The relation lines of the diagram (see [`relation_lines`]).
     fn lines_canvas(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let area = self.area.clone();
-        let entity = cx.entity_id();
-        let routes = self.routes.clone();
-        let graph = self.snapshot.as_ref().map(|snapshot| snapshot.graph.clone());
-        let viewport = self.viewport;
-        let highlight = self.highlighted();
-        let notation = self.notation;
-        let selected_relation = self.selected_relation;
         let link = match self.drag {
             Some(Drag::Link { table, column, pointer }) => self.row_anchor(table, column).map(|start| (start, pointer)),
             _ => None,
         };
-        canvas(
-            move |bounds, _, cx| {
-                // A resized area re-renders the view (pending Fit, culling).
-                if area.replace(bounds).size != bounds.size {
-                    cx.notify(entity);
-                }
-            },
-            move |bounds, _, window, _| {
-                let Some(graph) = graph else {
-                    return;
-                };
-                let zoom = viewport.zoom;
-                let to_window = |p: DiagramPoint| {
-                    point(
-                        bounds.origin.x + px((p.x - viewport.origin.x) * zoom),
-                        bounds.origin.y + px((p.y - viewport.origin.y) * zoom),
-                    )
-                };
-                // Visible part of the diagram (diagram units).
-                let (x0, y0) = (viewport.origin.x, viewport.origin.y);
-                let x1 = x0 + f32::from(bounds.size.width) / zoom;
-                let y1 = y0 + f32::from(bounds.size.height) / zoom;
-                let unit = zoom.max(0.75);
-                // Solid, solid highlighted, dashed, dashed highlighted. A
-                // route's line goes to the first or third, its end marks to
-                // the first or second.
-                const NORMAL: usize = 0;
-                const ACTIVE: usize = 1;
-                const DASHED_OFFSET: usize = 2;
-                let mut batches = [
-                    Batch::new(LINE_WIDTH),
-                    Batch::new(LINE_WIDTH_HIGHLIGHT),
-                    Batch::dashed(LINE_WIDTH),
-                    Batch::dashed(LINE_WIDTH_HIGHLIGHT),
-                ];
-                let colors = [theme::text_faint(), theme::accent(), theme::text_faint(), theme::accent()];
-                // Rings of crow's foot ends are painted last, over the lines
-                // (paths are flushed after the quads of their route).
-                let mut rings: Vec<(Point<gpui::Pixels>, f32, gpui::Rgba)> = Vec::new();
-                for routed in routes.iter() {
-                    let Some(relation) = graph.relations.get(routed.relation) else {
-                        continue;
-                    };
-                    let points = &routed.points;
-                    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
-                        continue;
-                    };
-                    let (min_x, max_x) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.x), hi.max(p.x)));
-                    let (min_y, max_y) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
-                    if max_x < x0 || min_x > x1 || max_y < y0 || min_y > y1 {
-                        continue;
-                    }
-                    let is_active = selected_relation == Some(routed.relation)
-                        || highlight.is_some_and(|id| relation.child == id || relation.parent == id);
-                    let marks = if is_active { ACTIVE } else { NORMAL };
-                    let lines = if matches!(relation.origin, RelationOrigin::Logical(_)) { marks + DASHED_OFFSET } else { marks };
-                    for (index, p) in points.iter().enumerate() {
-                        if index == 0 {
-                            batches[lines].lines.move_to(to_window(*p));
-                        } else {
-                            batches[lines].lines.line_to(to_window(*p));
-                        }
-                    }
-                    let color = colors[marks];
-                    match (notation, route_directions(points)) {
-                        (RelationNotation::CrowsFoot, Some((child_dir, parent_dir))) => {
-                            // Marker size follows `unit` on screen like the
-                            // plain dot / arrow do.
-                            let scale = unit / zoom;
-                            for (mark, tip, direction) in [
-                                (EndMark::child(relation), first, child_dir),
-                                (EndMark::parent(relation), last, parent_dir),
-                            ] {
-                                let shape = mark.shape(tip, direction, scale);
-                                for (a, b) in shape.lines() {
-                                    batches[marks].lines.move_to(to_window(*a));
-                                    batches[marks].lines.line_to(to_window(*b));
-                                }
-                                if let Some((center, radius)) = shape.ring {
-                                    rings.push((to_window(center), radius * zoom, color));
-                                }
-                            }
-                        }
-                        _ => {
-                            // FK end: dot.
-                            let radius = px(3.5 * unit);
-                            window.paint_quad(gpui::quad(
-                                Bounds::centered_at(to_window(first), size(radius * 2.0, radius * 2.0)),
-                                radius,
-                                color,
-                                0.0,
-                                gpui::transparent_black(),
-                                gpui::BorderStyle::default(),
-                            ));
-                            // Parent end: arrow head pointing into the box.
-                            let before = points[points.len().saturating_sub(2)];
-                            let direction = if last.x >= before.x { 1.0 } else { -1.0 };
-                            let base = to_window(DiagramPoint { x: last.x - direction * 8.0 * unit / zoom, y: last.y });
-                            let half = px(4.0 * unit);
-                            batches[marks].arrows.move_to(to_window(last));
-                            batches[marks].arrows.line_to(point(base.x, base.y - half));
-                            batches[marks].arrows.line_to(point(base.x, base.y + half));
-                            batches[marks].arrows.close();
-                        }
-                    }
-                    batches[lines].count += 1;
-                    batches[marks].count += usize::from(lines != marks);
-                    for slot in [lines, marks] {
-                        if batches[slot].full() {
-                            batches[slot].flush(window, colors[slot]);
-                        }
-                    }
-                }
-                for (batch, color) in batches.iter_mut().zip(colors) {
-                    batch.flush(window, color);
-                }
-                for (center, radius, color) in rings {
-                    let radius = px(radius);
-                    window.paint_quad(gpui::quad(
-                        Bounds::centered_at(center, size(radius * 2.0, radius * 2.0)),
-                        radius,
-                        theme::background(),
-                        px(LINE_WIDTH),
-                        color,
-                        gpui::BorderStyle::default(),
-                    ));
-                }
-                // The link being dragged: from the column to the pointer.
-                if let Some((start, pointer)) = link {
-                    let mut preview = PathBuilder::stroke(px(LINE_WIDTH_HIGHLIGHT)).dash_array(&[px(DASH[0]), px(DASH[1])]);
-                    preview.move_to(to_window(start));
-                    preview.line_to(pointer);
-                    if let Ok(path) = preview.build() {
-                        window.paint_path(path, theme::accent());
-                    }
-                }
-            },
-        )
-        .absolute()
-        .size_full()
+        relation_lines(RelationLines {
+            area: self.area.clone(),
+            entity: cx.entity_id(),
+            routes: self.routes.clone(),
+            graph: self.snapshot.as_ref().map(|snapshot| snapshot.graph.clone()),
+            viewport: self.viewport,
+            highlight: self.highlighted(),
+            notation: self.notation,
+            selected_relation: self.selected_relation,
+            link,
+        })
     }
 
-    fn glyph(glyph: TypeGlyph, z: f32) -> AnyElement {
+    pub(in crate::app) fn glyph(glyph: TypeGlyph, z: f32) -> AnyElement {
         let slot = || div().w(px(26.0 * z)).flex().items_center().justify_center().flex_shrink_0();
         let text = |label: &'static str, color: gpui::Rgba| {
             slot().text_size(px(9.0 * z)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(label)
@@ -1299,7 +1185,7 @@ impl DiagramView {
     /// `width` is the box width in diagram units: the name may use all of the row
     /// but the glyph/marker/padding, the type text gets what remains and is
     /// truncated first.
-    fn column_row(entity: usize, index: usize, column: &DiagramColumn, width: f32, z: f32, hit: bool, mark: RowMark) -> Div {
+    pub(in crate::app) fn column_row(entity: usize, index: usize, column: &DiagramColumn, width: f32, z: f32, hit: bool, mark: RowMark) -> Div {
         if z < DETAIL_ZOOM {
             // Zoomed out: the name only (a quarter of the elements per row).
             return div()
@@ -1439,6 +1325,7 @@ impl DiagramView {
         let status_icon = match &entity.state {
             EntityState::Loading => Some(("icons/loader-circle.svg", theme::text_faint())),
             EntityState::Failed(_) => Some(("icons/triangle-alert.svg", theme::danger())),
+            EntityState::Missing => Some(("icons/eye-off.svg", theme::text_faint())),
             EntityState::Ready => None,
         };
         let failure = match &entity.state {
@@ -1544,9 +1431,174 @@ impl DiagramView {
 }
 
 
+/// What [`relation_lines`] paints.
+pub(in crate::app) struct RelationLines {
+    pub(in crate::app) area: Rc<Cell<Bounds<gpui::Pixels>>>,
+    pub(in crate::app) entity: gpui::EntityId,
+    pub(in crate::app) routes: Arc<Vec<RoutedRelation>>,
+    pub(in crate::app) graph: Option<Arc<DiagramGraph>>,
+    pub(in crate::app) viewport: Viewport,
+    pub(in crate::app) highlight: Option<EntityId>,
+    pub(in crate::app) notation: RelationNotation,
+    pub(in crate::app) selected_relation: Option<usize>,
+    /// A link being dragged: where it starts (diagram space) and the pointer (window).
+    pub(in crate::app) link: Option<(DiagramPoint, Point<gpui::Pixels>)>,
+}
+
+/// The single canvas of a diagram: measures the area and paints every on-screen
+/// relation line with its end markers. Lines and arrow heads
+/// are batched into one path per colour (and per `BATCH` routes, which
+/// keeps a path under GPUI's 16-bit vertex index limit). Logical
+/// relationships are dashed; a running link drag adds its preview line.
+/// Shared by the diagram view and the query builder's canvas.
+pub(in crate::app) fn relation_lines(spec: RelationLines) -> impl IntoElement {
+    let RelationLines { area, entity, routes, graph, viewport, highlight, notation, selected_relation, link } = spec;
+
+    canvas(
+        move |bounds, _, cx| {
+            // A resized area re-renders the view (pending Fit, culling).
+            if area.replace(bounds).size != bounds.size {
+                cx.notify(entity);
+            }
+        },
+        move |bounds, _, window, _| {
+            let Some(graph) = graph else {
+                return;
+            };
+            let zoom = viewport.zoom;
+            let to_window = |p: DiagramPoint| {
+                point(
+                    bounds.origin.x + px((p.x - viewport.origin.x) * zoom),
+                    bounds.origin.y + px((p.y - viewport.origin.y) * zoom),
+                )
+            };
+            // Visible part of the diagram (diagram units).
+            let (x0, y0) = (viewport.origin.x, viewport.origin.y);
+            let x1 = x0 + f32::from(bounds.size.width) / zoom;
+            let y1 = y0 + f32::from(bounds.size.height) / zoom;
+            let unit = zoom.max(0.75);
+            // Solid, solid highlighted, dashed, dashed highlighted. A
+            // route's line goes to the first or third, its end marks to
+            // the first or second.
+            const NORMAL: usize = 0;
+            const ACTIVE: usize = 1;
+            const DASHED_OFFSET: usize = 2;
+            let mut batches = [
+                Batch::new(LINE_WIDTH),
+                Batch::new(LINE_WIDTH_HIGHLIGHT),
+                Batch::dashed(LINE_WIDTH),
+                Batch::dashed(LINE_WIDTH_HIGHLIGHT),
+            ];
+            let colors = [theme::text_faint(), theme::accent(), theme::text_faint(), theme::accent()];
+            // Rings of crow's foot ends are painted last, over the lines
+            // (paths are flushed after the quads of their route).
+            let mut rings: Vec<(Point<gpui::Pixels>, f32, gpui::Rgba)> = Vec::new();
+            for routed in routes.iter() {
+                let Some(relation) = graph.relations.get(routed.relation) else {
+                    continue;
+                };
+                let points = &routed.points;
+                let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+                    continue;
+                };
+                let (min_x, max_x) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.x), hi.max(p.x)));
+                let (min_y, max_y) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+                if max_x < x0 || min_x > x1 || max_y < y0 || min_y > y1 {
+                    continue;
+                }
+                let is_active = selected_relation == Some(routed.relation)
+                    || highlight.is_some_and(|id| relation.child == id || relation.parent == id);
+                let marks = if is_active { ACTIVE } else { NORMAL };
+                let lines = if matches!(relation.origin, RelationOrigin::Logical(_)) { marks + DASHED_OFFSET } else { marks };
+                for (index, p) in points.iter().enumerate() {
+                    if index == 0 {
+                        batches[lines].lines.move_to(to_window(*p));
+                    } else {
+                        batches[lines].lines.line_to(to_window(*p));
+                    }
+                }
+                let color = colors[marks];
+                match (notation, route_directions(points)) {
+                    (RelationNotation::CrowsFoot, Some((child_dir, parent_dir))) => {
+                        // Marker size follows `unit` on screen like the
+                        // plain dot / arrow do.
+                        let scale = unit / zoom;
+                        for (mark, tip, direction) in [
+                            (EndMark::child(relation), first, child_dir),
+                            (EndMark::parent(relation), last, parent_dir),
+                        ] {
+                            let shape = mark.shape(tip, direction, scale);
+                            for (a, b) in shape.lines() {
+                                batches[marks].lines.move_to(to_window(*a));
+                                batches[marks].lines.line_to(to_window(*b));
+                            }
+                            if let Some((center, radius)) = shape.ring {
+                                rings.push((to_window(center), radius * zoom, color));
+                            }
+                        }
+                    }
+                    _ => {
+                        // FK end: dot.
+                        let radius = px(3.5 * unit);
+                        window.paint_quad(gpui::quad(
+                            Bounds::centered_at(to_window(first), size(radius * 2.0, radius * 2.0)),
+                            radius,
+                            color,
+                            0.0,
+                            gpui::transparent_black(),
+                            gpui::BorderStyle::default(),
+                        ));
+                        // Parent end: arrow head pointing into the box.
+                        let before = points[points.len().saturating_sub(2)];
+                        let direction = if last.x >= before.x { 1.0 } else { -1.0 };
+                        let base = to_window(DiagramPoint { x: last.x - direction * 8.0 * unit / zoom, y: last.y });
+                        let half = px(4.0 * unit);
+                        batches[marks].arrows.move_to(to_window(last));
+                        batches[marks].arrows.line_to(point(base.x, base.y - half));
+                        batches[marks].arrows.line_to(point(base.x, base.y + half));
+                        batches[marks].arrows.close();
+                    }
+                }
+                batches[lines].count += 1;
+                batches[marks].count += usize::from(lines != marks);
+                for slot in [lines, marks] {
+                    if batches[slot].full() {
+                        batches[slot].flush(window, colors[slot]);
+                    }
+                }
+            }
+            for (batch, color) in batches.iter_mut().zip(colors) {
+                batch.flush(window, color);
+            }
+            for (center, radius, color) in rings {
+                let radius = px(radius);
+                window.paint_quad(gpui::quad(
+                    Bounds::centered_at(center, size(radius * 2.0, radius * 2.0)),
+                    radius,
+                    theme::background(),
+                    px(LINE_WIDTH),
+                    color,
+                    gpui::BorderStyle::default(),
+                ));
+            }
+            // The link being dragged: from the column to the pointer.
+            if let Some((start, pointer)) = link {
+                let mut preview = PathBuilder::stroke(px(LINE_WIDTH_HIGHLIGHT)).dash_array(&[px(DASH[0]), px(DASH[1])]);
+                preview.move_to(to_window(start));
+                preview.line_to(pointer);
+                if let Ok(path) = preview.build() {
+                    window.paint_path(path, theme::accent());
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 /// What a column row shows besides its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RowMark {
+pub(in crate::app) enum RowMark {
     None,
     /// The pointer is over the row: the link handle is offered.
     Handle,
@@ -2095,6 +2147,9 @@ impl Drop for DiagramView {
 impl DiagramView {
     /// File-name stem for exports: the focus table, else the schema.
     fn export_stem(&self) -> String {
+        if let Some(name) = &self.named {
+            return name.clone();
+        }
         let Some(graph) = self.graph() else {
             return "diagram".into();
         };
@@ -2127,6 +2182,16 @@ impl DiagramView {
             file_name: format.file_name(&self.export_stem()),
             request: Box::new(request),
         });
+    }
+
+    /// Export menu, "DDL": the CREATE statements of the tables the diagram shows, parents first.
+    pub(in crate::app) fn export_ddl(&mut self, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph() else {
+            return;
+        };
+        let tables: Vec<TableRef> = super::export::ddl_order(graph).into_iter().map(|index| graph.entities[index].table.clone()).collect();
+        let file_name = format!("{}.sql", ExportFormat::Json.file_name(&self.export_stem()).trim_end_matches(".json"));
+        cx.emit(DiagramEvent::ExportDdl { file_name, tables });
     }
 
     /// The JOIN statement for `target`, `None` while its columns are unknown.
@@ -2281,7 +2346,9 @@ impl Render for DiagramView {
             let ready = entities.first().is_some_and(|e| e.state == EntityState::Ready);
             (alone && ready).then(|| (t!("diagram.no_fks").into_owned(), false))
         });
-        let note = self.notice.clone().or(note);
+        let empty_named = self.named.is_some() && self.snapshot.as_ref().is_some_and(|snapshot| snapshot.graph.entities.is_empty() && snapshot.progress.is_none());
+        // A named diagram has its own empty state.
+        let note = self.notice.clone().or(note.filter(|_| !empty_named));
         let minimap = self.minimap_canvas();
         let waiting = self.snapshot.is_none();
         let weak = cx.entity().downgrade();
@@ -2356,6 +2423,28 @@ impl Render for DiagramView {
                                         .text_size(px(12.0))
                                         .text_color(theme::text_muted())
                                         .child(t!("diagram.loading")),
+                                )
+                            })
+                            .when(empty_named, |this| {
+                                this.child(
+                                    div()
+                                        .debug_selector(|| "diagram-named-empty".into())
+                                        .absolute()
+                                        .size_full()
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(10.0))
+                                        .child(div().text_size(px(12.0)).text_color(theme::text_muted()).child(t!("diagram.named_empty")))
+                                        .child(
+                                            Button::new("diagram-named-add")
+                                                .label(t!("diagram.add_table"))
+                                                .compact()
+                                                .primary()
+                                                .debug_selector(|| "diagram-named-add".into())
+                                                .on_click(cx.listener(|_, _, window, cx| cx.emit(DiagramEvent::AddTables(window.window_handle())))),
+                                        ),
                                 )
                             })
                             .children(note.map(|(text, error)| {
@@ -2451,21 +2540,7 @@ impl AppRoot {
         else {
             return false;
         };
-        self.saved_connections
-            .iter()
-            .find(|saved| saved.matches_id(connection))
-            .is_some_and(|saved| {
-                matches!(
-                    saved.kind,
-                    ConnectionKind::Postgres
-                        | ConnectionKind::Sqlite
-                        | ConnectionKind::Mysql
-                        | ConnectionKind::Mariadb
-                        | ConnectionKind::Clickhouse
-                        | ConnectionKind::Duckdb
-                        | ConnectionKind::Mssql
-                )
-            })
+        self.diagram_connection_supported(connection)
     }
 
     /// Sidebar / palette "View Diagram": a schema node diagrams that schema;
@@ -2575,6 +2650,20 @@ impl AppRoot {
         // Views of closed tabs are dropped here (a handful of entries).
         let tabs = self.workspace.tabs();
         self.diagram_views.retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
+        // A named diagram: its record, kept by the app (a restored tab of a deleted one has none).
+        let named_tab = self.workspace.tab(tab_id).and_then(|tab| super::data::named_id(tab)).map(str::to_owned);
+        let named = named_tab.as_deref().and_then(|id| self.diagram.named.get(id)).cloned();
+        if named_tab.is_some() && named.is_none() && self.diagram.named.loaded {
+            return div()
+                .debug_selector(|| "diagram-gone".into())
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.0))
+                .text_color(theme::text_muted())
+                .child(t!("diagram.gone"));
+        }
         let snapshot = match kind {
             DiagramKind::Table => {
                 self.request_diagram(tab_id, cx);
@@ -2603,6 +2692,14 @@ impl AppRoot {
                         this.report_warning(Area::Diagram, connection.as_deref(), message);
                     }
                     DiagramEvent::Apply(_) | DiagramEvent::CancelApply => this.handle_diagram_apply(tab_id, kind, event, cx),
+                    DiagramEvent::AddTables(window) => this.pick_table_for_named(tab_id, *window, cx),
+                    DiagramEvent::AddRelated(table) => {
+                        let added = this.add_related_to_named(tab_id, table, cx);
+                        this.show_diagram_notice(tab_id, t!("diagram.related_added", count = added).into_owned(), false, cx);
+                    }
+                    DiagramEvent::RemoveTables(tables) => this.remove_tables_from_named(tab_id, tables, cx),
+                    DiagramEvent::TablesApplied { created, renamed } => this.named_tables_applied(tab_id, created, renamed, cx),
+                    DiagramEvent::ExportDdl { file_name, tables } => this.export_diagram_ddl(tab_id, file_name.clone(), tables.clone(), cx),
                 })
                 .detach();
                 self.diagram_views.insert(tab_id, view.clone());
@@ -2621,6 +2718,7 @@ impl AppRoot {
                 database: tab.database.clone(),
                 schema: tab.schema.clone().filter(|schema| !schema.is_empty()),
                 table: (kind == DiagramKind::Table).then(|| tab.collection.clone()),
+                named: named_tab.clone(),
             };
             (key, tab.connection_id.clone())
         });
@@ -2628,12 +2726,22 @@ impl AppRoot {
             .as_ref()
             .and_then(|(_, connection)| self.sql_dialect_for_connection(connection))
             .unwrap_or(SqlDialect::POSTGRES);
-        let edit = identity.as_ref().and_then(|(key, connection)| {
-            self.structure_edit_context(connection, &key.database, key.schema.as_deref())
+        let edit = identity.as_ref().and_then(|(key, connection)| match &named {
+            // Where the diagram's new tables go: the namespace of its first table (or where it was made).
+            Some(diagram) => {
+                let home = diagram.home.as_ref()?;
+                self.structure_edit_context(connection, &home.database, home.schema.as_deref())
+            }
+            None => self.structure_edit_context(connection, &key.database, key.schema.as_deref()),
         });
+        let named_name = named.map(|diagram| diagram.name);
         let persistence = self.diagram_layouts.clone().zip(identity.map(|(key, _)| key));
         view.update(cx, |view, cx| {
             view.dialect = dialect;
+            if view.named != named_name {
+                view.named = named_name;
+                cx.notify();
+            }
             view.set_edit_context(edit, cx);
             view.set_persistence(persistence, cx);
             view.set_snapshot(snapshot, cx)
@@ -2652,6 +2760,20 @@ impl AppRoot {
         request: ExportRequest,
         cx: &mut Context<Self>,
     ) {
+        let write = move |path: &std::path::Path| request.write(format, path).map_err(|error| error.to_string());
+        self.export_diagram_file(tab_id, file_name, format.label().to_owned(), write, cx);
+    }
+
+    /// Asks for a file and has `write` fill it off the UI thread; `what` names the export in the
+    /// notice ("Exported <what> to <path>").
+    pub(in crate::app) fn export_diagram_file(
+        &mut self,
+        tab_id: u64,
+        file_name: String,
+        what: String,
+        write: impl FnOnce(&std::path::Path) -> Result<(), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let directory = crate::platform::save_dialog_dir();
         let prompt = cx.prompt_for_new_path(&directory, Some(&file_name));
         let connection = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone());
@@ -2667,12 +2789,9 @@ impl AppRoot {
                 }
             };
             let shown = path.display().to_string();
-            let result = cx
-                .background_executor()
-                .spawn(async move { request.write(format, &path) })
-                .await;
+            let result = cx.background_executor().spawn(async move { write(&path) }).await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(()) => this.show_diagram_notice(tab_id, format!("Exported {} to {shown}", format.label()), false, cx),
+                Ok(()) => this.show_diagram_notice(tab_id, format!("Exported {what} to {shown}"), false, cx),
                 Err(error) => {
                     let message = format!("Could not export the diagram to {shown}: {error}");
                     this.report_error(Area::Export, connection.as_deref(), &message);
@@ -2683,7 +2802,7 @@ impl AppRoot {
         .detach();
     }
 
-    fn show_diagram_notice(&mut self, tab_id: u64, text: String, error: bool, cx: &mut Context<Self>) {
+    pub(in crate::app) fn show_diagram_notice(&mut self, tab_id: u64, text: String, error: bool, cx: &mut Context<Self>) {
         if let Some(view) = self.diagram_views.get(&tab_id) {
             view.update(cx, |view, cx| {
                 view.notice = Some((text, error));

@@ -1186,7 +1186,7 @@ impl AppRoot {
                 self.report_warning(
                     Area::Query,
                     connection.as_deref(),
-                    t!("app_dialogs.a_procedure_that_commits_or_rolls", p1 = self.tab_title(tab_id)).into_owned(),
+                    t!("app_dialogs.a_procedure_that_commits_or_rolls", p1 = self.tab_title(tab_id)),
                 );
             }
         }

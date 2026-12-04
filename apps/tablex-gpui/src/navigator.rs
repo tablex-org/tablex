@@ -199,6 +199,7 @@ impl ObjectGroup {
                 &[Tables, Views, Functions, Procedures, Sequences, Triggers, Events]
             }
             Some(ConnectionKind::Sqlite) => &[Tables, Views, Triggers],
+            Some(ConnectionKind::Oracle) => &[Tables, Views, MaterializedViews, Functions, Procedures, Sequences, Triggers, Types],
             // DuckDB's navigator lists tables and views; it has no triggers or routines to browse.
             _ => &[Tables, Views],
         }
@@ -216,6 +217,9 @@ pub enum TableFolder {
     Constraints,
     ForeignKeys,
     Triggers,
+    /// The partitions of a partitioned table: not in [`Self::for_kind`], a table lists it only when the app found it partitioned
+    /// ([`NavigatorState::set_partitioned_tables`]). Read from the server's catalog by the app, not described by the driver.
+    Partitions,
 }
 
 impl TableFolder {
@@ -226,6 +230,7 @@ impl TableFolder {
             Self::Constraints => "Constraints",
             Self::ForeignKeys => "Foreign Keys",
             Self::Triggers => "Triggers",
+            Self::Partitions => "Partitions",
         }
     }
 
@@ -240,7 +245,8 @@ impl TableFolder {
                 | ConnectionKind::Mysql
                 | ConnectionKind::Mariadb
                 | ConnectionKind::Sqlite
-                | ConnectionKind::Mssql,
+                | ConnectionKind::Mssql
+                | ConnectionKind::Oracle,
             ) if !view => &[Columns, Indexes, Constraints, ForeignKeys, Triggers],
             // Primary key, unique and check constraints and foreign keys; DuckDB has no triggers.
             Some(ConnectionKind::Duckdb) if !view => &[Columns, Indexes, Constraints, ForeignKeys],
@@ -253,7 +259,8 @@ impl TableFolder {
                 | ConnectionKind::Sqlite
                 | ConnectionKind::Clickhouse
                 | ConnectionKind::Duckdb
-                | ConnectionKind::Mssql,
+                | ConnectionKind::Mssql
+                | ConnectionKind::Oracle,
             ) => &[Columns],
             _ => &[],
         }
@@ -415,6 +422,11 @@ pub struct NavigatorState {
     no_table_describe: HashSet<String>,
     /// What each index, constraint, foreign key and trigger row shows and offers.
     table_items: HashMap<NavigatorNodeId, TableItemInfo>,
+    /// The tables the app found partitioned: they list a Partitions folder after their others.
+    partitioned: HashSet<NavigatorNodeId>,
+    /// The partitions (rows of a Partitions folder) that are partitioned again, with the schema and name of their own table: they
+    /// open onto a Partitions folder of their own.
+    nested_partitions: HashMap<NavigatorNodeId, (String, String)>,
     provider_nodes: HashMap<NavigatorNodeId, ProviderNode>,
     /// Connections that list only the database their address names (connection id -> database).
     only_databases: HashMap<String, String>,
@@ -491,7 +503,7 @@ pub struct ExpansionOutcome {
 }
 
 /// Saved connection a node belongs to (`None` for sidebar groups).
-fn node_connection(id: &NavigatorNodeId) -> Option<&str> {
+pub(crate) fn node_connection(id: &NavigatorNodeId) -> Option<&str> {
     match id {
         NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } => None,
         NavigatorNodeId::Connection { connection }
@@ -815,6 +827,8 @@ impl NavigatorState {
         self.object_kinds.retain(|id, _| !under(id));
         self.schema_objects.retain(|id, _| !under(id));
         self.table_items.retain(|id, _| !under(id));
+        self.partitioned.retain(|id| !under(id));
+        self.nested_partitions.retain(|id, _| !under(id));
         self.driver_kinds.remove(connection);
         self.no_table_describe.remove(connection);
         self.provider_nodes.retain(|id, _| !under(id));
@@ -915,7 +929,7 @@ impl NavigatorState {
         let NavigatorNodeId::Object { connection, .. } = id else {
             return;
         };
-        let folders: Vec<NavigatorNodeId> = self
+        let mut folders: Vec<NavigatorNodeId> = self
             .table_folders(connection, id)
             .iter()
             .filter_map(|folder| id.table_folder(*folder))
@@ -923,7 +937,83 @@ impl NavigatorState {
         for (folder, node) in self.table_folders(connection, id).iter().zip(&folders) {
             self.labels.insert(node.clone(), folder.title().to_string());
         }
+        if let Some(partitions) = self.partitioned.contains(id).then(|| id.table_folder(TableFolder::Partitions)).flatten() {
+            self.labels.insert(partitions.clone(), TableFolder::Partitions.title().to_string());
+            folders.push(partitions);
+        }
         self.children.insert(id.clone(), Some(folders));
+        self.load_states.insert(id.clone(), NodeLoadState::Loaded);
+    }
+
+    /// The tables of one namespace that are partitioned, as the app read them: each lists a Partitions folder, the ones already
+    /// open get it now, and a table no longer in the list loses it.
+    pub fn set_partitioned_tables(&mut self, connection: &str, database: &str, schema: &str, names: &HashSet<String>) {
+        let in_namespace = |id: &NavigatorNodeId| {
+            matches!(id, NavigatorNodeId::Object { connection: c, database: d, schema: s, .. } if c == connection && d == database && s == schema)
+        };
+        let before: Vec<NavigatorNodeId> = self.partitioned.iter().filter(|id| in_namespace(id)).cloned().collect();
+        self.partitioned.retain(|id| !in_namespace(id));
+        let now: Vec<NavigatorNodeId> = names
+            .iter()
+            .map(|object| NavigatorNodeId::Object {
+                connection: connection.to_owned(),
+                database: database.to_owned(),
+                schema: schema.to_owned(),
+                object: object.clone(),
+            })
+            .collect();
+        self.partitioned.extend(now.iter().cloned());
+        let mut changed = false;
+        for id in before.iter().chain(&now) {
+            let Some(Some(children)) = self.children.get(id) else { continue };
+            let Some(folder) = id.table_folder(TableFolder::Partitions) else { continue };
+            let listed = children.contains(&folder);
+            if self.partitioned.contains(id) && !listed {
+                self.labels.insert(folder.clone(), TableFolder::Partitions.title().to_string());
+                if let Some(Some(children)) = self.children.get_mut(id) {
+                    children.push(folder);
+                }
+                changed = true;
+            } else if !self.partitioned.contains(id) && listed {
+                if let Some(Some(children)) = self.children.get_mut(id) {
+                    children.retain(|child| *child != folder);
+                }
+                self.reset_node(&folder);
+                changed = true;
+            }
+        }
+        if changed {
+            self.catalog_revision += 1;
+            self.rebuild_visible();
+        }
+    }
+
+    /// Whether the table `id` is known to be partitioned (it lists a Partitions folder).
+    #[cfg(test)]
+    pub fn is_partitioned(&self, id: &NavigatorNodeId) -> bool {
+        self.partitioned.contains(id)
+    }
+
+    /// Records which partitions of a loaded Partitions folder are partitioned again (with the schema and name of the partition's own
+    /// table): they can be opened, and list the Partitions folder of that table.
+    pub fn set_nested_partitions(&mut self, nested: impl IntoIterator<Item = (NavigatorNodeId, (String, String))>) {
+        self.nested_partitions.extend(nested);
+    }
+
+    /// A partition that is partitioned again lists the Partitions folder of its own table at once (no load).
+    fn open_partition(&mut self, id: &NavigatorNodeId) {
+        let (NavigatorNodeId::TableItem { connection, database, .. }, Some((schema, name))) = (id, self.nested_partitions.get(id)) else {
+            return;
+        };
+        let folder = NavigatorNodeId::TableFolder {
+            connection: connection.clone(),
+            database: database.clone(),
+            schema: schema.clone(),
+            object: name.clone(),
+            folder: TableFolder::Partitions,
+        };
+        self.labels.insert(folder.clone(), TableFolder::Partitions.title().to_string());
+        self.children.insert(id.clone(), Some(vec![folder]));
         self.load_states.insert(id.clone(), NodeLoadState::Loaded);
     }
 
@@ -1129,6 +1219,13 @@ impl NavigatorState {
         }
         if matches!(id, NavigatorNodeId::Object { .. }) {
             self.open_object(id);
+            self.rebuild_visible();
+            return ExpansionOutcome {
+                request: None,
+            };
+        }
+        if matches!(id, NavigatorNodeId::TableItem { folder: TableFolder::Partitions, .. }) {
+            self.open_partition(id);
             self.rebuild_visible();
             return ExpansionOutcome {
                 request: None,
@@ -1665,13 +1762,16 @@ impl NavigatorState {
         {
             return false;
         }
+        if matches!(id, NavigatorNodeId::TableItem { folder: TableFolder::Partitions, .. }) {
+            return self.nested_partitions.contains_key(id);
+        }
         self.provider_nodes
             .get(id)
             .map(|node| node.has_children)
             .unwrap_or_else(|| id.is_expandable())
     }
 
-    fn provider_load_request(
+    pub(crate) fn provider_load_request(
         &self,
         id: &NavigatorNodeId,
         cursor: Option<String>,
@@ -2610,15 +2710,17 @@ pub fn driver_title(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Clickhouse => "ClickHouse",
         ConnectionKind::Duckdb => "DuckDB",
         ConnectionKind::Mssql => "SQL Server",
+        ConnectionKind::Oracle => "Oracle",
     }
 }
 
 /// The order of the database-type sections.
-const DRIVER_SECTIONS: [ConnectionKind; 9] = [
+const DRIVER_SECTIONS: [ConnectionKind; 10] = [
     ConnectionKind::Postgres,
     ConnectionKind::Mysql,
     ConnectionKind::Mariadb,
     ConnectionKind::Mssql,
+    ConnectionKind::Oracle,
     ConnectionKind::Sqlite,
     ConnectionKind::Duckdb,
     ConnectionKind::Clickhouse,
@@ -2670,6 +2772,7 @@ mod tests {
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         }
     }
 
@@ -3963,6 +4066,7 @@ mod tests {
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: None,
             })
             .collect();
         let state = NavigatorState::new(connections);
@@ -5362,6 +5466,63 @@ mod tests {
         assert!(state.load_state(&indexes).is_none() && state.loaded_children(&indexes).is_none());
         state.toggle_expansion(&orders);
         assert!(state.toggle_expansion(&indexes).request.is_some());
+    }
+
+    #[test]
+    fn a_partitioned_table_lists_a_partitions_folder_and_a_partition_partitioned_again_opens_onto_its_own() {
+        let (mut state, orders) = table_of(ConnectionKind::Postgres);
+        let below = |state: &NavigatorState, id: &NavigatorNodeId| {
+            let rows = state.visible_rows();
+            let at = rows.iter().position(|row| row.id == *id).unwrap();
+            rows[at + 1..].iter().take_while(|row| row.depth > rows[at].depth).filter(|row| row.depth == rows[at].depth + 1).map(|row| row.label.clone()).collect::<Vec<_>>()
+        };
+        let plain = ["Columns", "Indexes", "Constraints", "Foreign Keys", "Triggers"];
+        state.toggle_expansion(&orders);
+        assert_eq!(below(&state, &orders), plain, "a table nobody found partitioned has no Partitions folder");
+
+        // Found while the table is open: the folder joins the others, last, and stays when the table is opened again.
+        let found: HashSet<String> = ["orders".to_owned()].into();
+        state.set_partitioned_tables(CONN, "app", "public", &found);
+        assert!(state.is_partitioned(&orders));
+        assert_eq!(below(&state, &orders), [plain.as_slice(), &["Partitions"]].concat());
+        state.toggle_expansion(&orders);
+        state.toggle_expansion(&orders);
+        assert_eq!(below(&state, &orders).last().map(String::as_str), Some("Partitions"));
+        // Another namespace's answer leaves it alone; an answer without the table takes the folder away.
+        state.set_partitioned_tables(CONN, "app", "other", &HashSet::new());
+        assert!(state.is_partitioned(&orders));
+        state.set_partitioned_tables(CONN, "app", "public", &HashSet::new());
+        assert!(!state.is_partitioned(&orders));
+        assert_eq!(below(&state, &orders), plain);
+        // A table opened after it was found has the folder at once, without another read.
+        state.set_partitioned_tables(CONN, "app", "public", &found);
+        state.reset_node(&orders);
+        state.toggle_expansion(&orders);
+        assert_eq!(below(&state, &orders).len(), 6);
+
+        // The folder loads like the others; its rows are table items, and a partition that is partitioned again can be opened.
+        let folder = orders.table_folder(TableFolder::Partitions).unwrap();
+        let request = state.toggle_expansion(&folder).request.unwrap();
+        assert_eq!(request.parent_id(), folder);
+        let child = |name: &str| table_item_child(&folder, name, name, TableItemInfo { detail: "FROM (1) TO (2)".into(), definition: None }).unwrap();
+        let (leaf, again) = (child("orders_1"), child("orders_2"));
+        let again_id = again.id.clone();
+        state.set_nested_partitions([(again_id.clone(), ("public".to_owned(), "orders_2".to_owned()))]);
+        state.apply_load(&request, state.generation(), Ok(vec![leaf.clone(), again]));
+        assert_eq!(below(&state, &folder), ["orders_1", "orders_2"]);
+        let rows = state.visible_rows();
+        let expandable = |id: &NavigatorNodeId| rows.iter().find(|row| row.id == *id).unwrap().expandable;
+        assert!(expandable(&again_id) && !expandable(&leaf.id), "only the partition that is partitioned again has something below it");
+        assert!(state.toggle_expansion(&again_id).request.is_none(), "its folder is listed at once");
+        let nested = NavigatorNodeId::TableFolder {
+            connection: CONN.into(),
+            database: "app".into(),
+            schema: "public".into(),
+            object: "orders_2".into(),
+            folder: TableFolder::Partitions,
+        };
+        assert_eq!(state.loaded_children(&again_id).unwrap(), std::slice::from_ref(&nested));
+        assert_eq!(state.toggle_expansion(&nested).request.map(|request| request.parent_id()), Some(nested));
     }
 
     #[test]

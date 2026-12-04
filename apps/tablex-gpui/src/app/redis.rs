@@ -1906,13 +1906,24 @@ pub(super) fn build_redis_node_menu(
                     this.notify_chrome(cx);
                 }))
             };
+            let panel = |selector: &'static str, label: std::borrow::Cow<'static, str>, icon: &'static str, slowlog: bool| {
+                let (root, connection) = (root.clone(), connection.clone());
+                super::mongo_admin_view::entry_item(
+                    super::mongo_admin_view::Entry { selector, label, icon: Icon::empty().path(icon).size(px(12.0)), disabled: None, destructive: false },
+                    move |window, app| {
+                        let _ = root.update(app, |this, cx| if slowlog { this.open_redis_slowlog(&connection, window, cx) } else { this.open_redis_pubsub(&connection, window, cx) });
+                    },
+                )
+            };
+            let slowlog = panel("redis-menu-slowlog", t!("redis.slowlog"), "icons/calendar-clock.svg", true);
+            let pubsub = panel("redis-menu-pubsub", t!("redis.pubsub"), "icons/arrow-left-right.svg", false);
             let refresh = {
                 let (connection, db) = (connection.clone(), db.clone());
                 item(tstatic!("redis.refresh"), &root, Box::new(move |this, _, cx| {
                     this.reload_redis_database(&connection, &db, cx);
                 }))
             };
-            menu.item(new_key).item(filter).item(clear).separator().item(console).item(info).item(refresh)
+            menu.item(new_key).item(filter).item(clear).separator().item(console).item(info).item(slowlog).item(pubsub).item(refresh)
         }
     }
 }

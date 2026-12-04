@@ -45,6 +45,12 @@ impl PreviewCache {
         }
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.values.clear();
+        self.order.clear();
+        self.bytes = 0;
+    }
+
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.values.len()
@@ -102,6 +108,12 @@ pub trait GridSource {
         None
     }
     fn cell_text(&self, position: CellPosition) -> Option<SharedString>;
+
+    /// How the date-time columns read in `cell_text` (by source column; `None`: as the database
+    /// returned them). Display only: `full_cell_text`, sorting, find and copy keep the raw values.
+    /// Takes `&self` (the page is shared); a source without date-time handling ignores it.
+    fn set_time_columns(&self, _columns: Option<std::sync::Arc<crate::time_zone::TimeColumns>>) {}
+
     #[cfg(test)]
     fn row_values(&self, row: usize) -> Vec<(String, String)>;
 

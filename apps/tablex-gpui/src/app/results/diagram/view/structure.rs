@@ -124,6 +124,10 @@ impl DiagramView {
     pub(in crate::app) fn table_id(&self, index: usize) -> Option<TableId> {
         let scope = &self.edit.as_ref()?.scope;
         let entity = self.graph()?.entities.get(index)?;
+        // A table of another database cannot be changed through this connection's session.
+        if !scope.dialect().schema_is_database() && entity.table.database != scope.database {
+            return None;
+        }
         let original = scope.id(&entity.table);
         // A table renamed by the draft is known by its new name.
         Some(
@@ -567,6 +571,14 @@ impl DiagramView {
     /// the database (and in the other diagrams). The focus table of a table
     /// diagram cannot be removed.
     pub(in crate::app) fn remove_from_diagram(&mut self, entities: &[EntityId], cx: &mut Context<Self>) {
+        if self.named.is_some() {
+            // A named diagram's tables are its own list, kept by the app.
+            let tables: Vec<TableRef> = entities.iter().filter_map(|&id| self.graph()?.entities.get(id.0).map(|e| e.table.clone())).collect();
+            if !tables.is_empty() {
+                cx.emit(DiagramEvent::RemoveTables(tables));
+            }
+            return;
+        }
         let keys: Vec<TableKey> = entities
             .iter()
             .filter_map(|&id| self.graph()?.entities.get(id.0).filter(|e| !e.focus).map(|e| TableKey::of(&e.table)))

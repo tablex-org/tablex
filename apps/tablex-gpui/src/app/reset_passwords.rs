@@ -18,6 +18,11 @@ pub(super) const KEY_BEING_MOVED: &str = "The key of the saved passwords is bein
 impl AppRoot {
     /// Asks once; on confirmation resets the saved passwords.
     pub(super) fn confirm_reset_saved_passwords(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // With the master password on, a reset also removes the vault: the "forgot it" warning says so.
+        if self.vault_status() != crate::credentials::VaultStatus::Off {
+            self.confirm_forgot_master_password(window, cx);
+            return;
+        }
         let root = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
@@ -60,6 +65,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         self.connection_ui.key_home.changing = false;
+        // A reset that finds the master password on removes it with the passwords.
+        self.vault_state_changed(cx);
         match result {
             Ok(leftovers) if leftovers.is_empty() => {
                 self.sidebar.notice = Some(t!("app_text.saved_passwords_were_reset_enter_the").into());

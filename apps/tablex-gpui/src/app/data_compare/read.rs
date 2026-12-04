@@ -25,6 +25,8 @@ pub(in crate::app) struct TableInfo {
     /// The storage engine of a MySQL or MariaDB table that cannot roll back (MyISAM, MEMORY, ARCHIVE, CSV, Aria even with
     /// `TRANSACTIONAL=1` …): what a failed or stale sync wrote stays written there.
     pub(in crate::app) no_rollback: Option<String>,
+    /// The tables its foreign keys refer to (as the driver names them): what a script of many tables orders them by.
+    pub(in crate::app) parents: Vec<String>,
 }
 
 /// The engine a table's `CREATE TABLE` names when a transaction cannot be rolled back on it; `None`: it can, or the text names none.
@@ -55,7 +57,17 @@ pub(in crate::app) fn info_of(properties: TableProperties) -> TableInfo {
     let indexes = properties.indexes.iter().flatten().filter(|index| index.unique && !index.definition.as_deref().is_some_and(|definition| definition.to_ascii_uppercase().contains(" WHERE "))).map(|index| index.columns.clone());
     let unique = constraints.chain(indexes).collect();
     let no_rollback = properties.ddl.as_deref().and_then(engine_without_rollback);
-    TableInfo { columns: properties.columns, key, unique, no_rollback }
+    let parents = properties.foreign_keys.iter().flatten().map(|foreign| foreign.referenced_table.clone()).collect();
+    TableInfo { columns: properties.columns, key, unique, no_rollback, parents }
+}
+
+/// [`info_of`] for a table that may have no key of its own: the virtual key the user declared stands for it then (a real key always
+/// wins).
+pub(in crate::app) fn info_with_virtual_key(mut properties: TableProperties, keys: &[engine_storage::virtual_keys::VirtualKey], place: crate::virtual_keys::Place<'_>) -> TableInfo {
+    if !properties.keys.iter().flatten().any(|constraint| constraint.kind == ConstraintKind::PrimaryKey) {
+        crate::virtual_keys::apply_row_key(&mut properties.columns, keys, place);
+    }
+    info_of(properties)
 }
 
 /// What the compare asks of a catalog.
@@ -70,6 +82,8 @@ struct DriverCatalog {
     session: DriverSession,
     namespace: Namespace,
     supports_schemas: bool,
+    /// The virtual keys of the connection: a table with no real key is compared by the one the user declared.
+    virtual_keys: Vec<engine_storage::virtual_keys::VirtualKey>,
     /// This session's own SSH tunnel; declared last, it goes after the session has disconnected through it.
     _tunnel: Option<engine_connect::connect::LiveTunnel>,
 }
@@ -83,7 +97,8 @@ impl Catalog for DriverCatalog {
     }
 
     fn describe(&mut self, table: &str) -> Result<Option<TableInfo>, String> {
-        Ok(describe_one(&self.session, &self.namespace, self.supports_schemas, table)?.map(info_of))
+        let place = crate::virtual_keys::Place { database: &self.namespace.database, schema: &self.namespace.schema, table };
+        Ok(describe_one(&self.session, &self.namespace, self.supports_schemas, table)?.map(|properties| info_with_virtual_key(properties, &self.virtual_keys, place)))
     }
 }
 
@@ -95,19 +110,42 @@ impl Drop for DriverCatalog {
 
 /// Where the sessions of a side come from.
 pub(in crate::app) enum Access {
-    Driver { spec: Box<SessionSpec>, read_only: bool, kind: ConnectionKind },
+    Driver { spec: Box<SessionSpec>, read_only: bool, kind: ConnectionKind, virtual_keys: Vec<engine_storage::virtual_keys::VirtualKey> },
     #[cfg(test)]
     Injected(std::sync::Arc<super::InjectedFeeds>),
+}
+
+impl Clone for Access {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Driver { spec, read_only, kind, virtual_keys } => Self::Driver {
+                spec: Box::new(SessionSpec {
+                    handle: std::sync::Arc::clone(&spec.handle),
+                    uri: spec.uri.clone(),
+                    saved: spec.saved.clone(),
+                    connect_timeout: spec.connect_timeout,
+                    tunnel: spec.tunnel.clone(),
+                    connector: spec.connector.clone(),
+                    prompts: std::sync::Arc::clone(&spec.prompts),
+                }),
+                read_only: *read_only,
+                kind: *kind,
+                virtual_keys: virtual_keys.clone(),
+            },
+            #[cfg(test)]
+            Self::Injected(injected) => Self::Injected(std::sync::Arc::clone(injected)),
+        }
+    }
 }
 
 impl Access {
     /// Blocking: a session for the catalog of `namespace`.
     pub(in crate::app) fn catalog(self, namespace: &Namespace) -> Result<Box<dyn Catalog>, String> {
         match self {
-            Self::Driver { spec, kind, .. } => {
+            Self::Driver { spec, kind, virtual_keys, .. } => {
                 let (session, tunnel) = spec.open()?;
                 let supports = supports_schemas(&session, kind);
-                Ok(Box::new(DriverCatalog { session, namespace: namespace.clone(), supports_schemas: supports, _tunnel: tunnel }))
+                Ok(Box::new(DriverCatalog { session, namespace: namespace.clone(), supports_schemas: supports, virtual_keys, _tunnel: tunnel }))
             }
             #[cfg(test)]
             Self::Injected(injected) => Ok((injected.catalog)(namespace)),
@@ -118,7 +156,7 @@ impl Access {
     pub(in crate::app) fn feed(self, namespace: &Namespace, _table: &str) -> super::run::FeedSource {
         let database = Some(namespace.database.clone()).filter(|database| !database.is_empty());
         match self {
-            Self::Driver { spec, read_only, kind } => super::run::FeedSource::Driver { spec, read_only, kind, database },
+            Self::Driver { spec, read_only, kind, .. } => super::run::FeedSource::Driver { spec, read_only, kind, database },
             #[cfg(test)]
             Self::Injected(injected) => {
                 let (namespace, table) = (namespace.clone(), _table.to_owned());
@@ -168,7 +206,7 @@ mod tests {
 
     fn info() -> TableInfo {
         let column = |name: &str, data_type: &str, primary_key: bool| TableColumn { name: name.into(), data_type: data_type.into(), nullable: !primary_key, primary_key, ..TableColumn::default() };
-        TableInfo { columns: vec![column("id", "bigint", true), column("name", "text", false), column("score", "double precision", false)], key: vec!["id".into()], unique: vec![vec!["name".into(), "score".into()]], no_rollback: None }
+        TableInfo { columns: vec![column("id", "bigint", true), column("name", "text", false), column("score", "double precision", false)], key: vec!["id".into()], unique: vec![vec!["name".into(), "score".into()]], no_rollback: None, parents: vec![] }
     }
 
     #[test]
@@ -220,6 +258,42 @@ mod tests {
         let properties = TableProperties { columns: info().columns, ddl: Some(table("ENGINE=MyISAM")), ..TableProperties::default() };
         assert_eq!(info_of(properties).no_rollback.as_deref(), Some("MyISAM"));
         assert_eq!(info_of(TableProperties { columns: info().columns, ..TableProperties::default() }).no_rollback, None);
+    }
+
+    #[test]
+    fn a_table_without_a_key_is_compared_by_its_virtual_key_and_a_real_key_wins() {
+        use engine_storage::virtual_keys::{Kind, VirtualKey};
+        let virtual_key = |kind: Kind, columns: &[&str]| VirtualKey {
+            id: 1,
+            database: "shop".into(),
+            schema: "public".into(),
+            table: "t".into(),
+            kind,
+            name: "vk".into(),
+            columns: columns.iter().map(|name| (*name).to_owned()).collect(),
+            ref_database: String::new(),
+            ref_schema: String::new(),
+            ref_table: String::new(),
+            ref_columns: Vec::new(),
+        };
+        let place = crate::virtual_keys::Place { database: "shop", schema: "public", table: "t" };
+        let mut keyless = info().columns;
+        keyless.iter_mut().for_each(|column| column.primary_key = false);
+        let properties = TableProperties { columns: keyless, ..TableProperties::default() };
+        assert!(info_of(properties.clone()).key.is_empty(), "no key: the compare cannot pair the rows");
+        let by_virtual = info_with_virtual_key(properties.clone(), &[virtual_key(Kind::Primary, &["name", "id"])], place);
+        assert!(by_virtual.is_unique(&["id", "name"]), "{:?}", by_virtual.key);
+        assert_eq!(by_virtual.key.len(), 2);
+        // Another table's key, or a real constraint, changes nothing.
+        let elsewhere = crate::virtual_keys::Place { table: "other", ..place };
+        assert!(info_with_virtual_key(properties.clone(), &[virtual_key(Kind::Primary, &["id"])], elsewhere).key.is_empty());
+        let real = TableProperties { columns: info().columns, ..TableProperties::default() };
+        assert_eq!(info_with_virtual_key(real, &[virtual_key(Kind::Primary, &["name"])], place).key, ["id"]);
+        let constrained = TableProperties {
+            keys: Some(vec![engine_driver_api::sql::TableConstraint { name: "pk".into(), kind: ConstraintKind::PrimaryKey, columns: vec!["id".into()], definition: None }]),
+            ..properties
+        };
+        assert_eq!(info_with_virtual_key(constrained, &[virtual_key(Kind::Primary, &["name"])], place).key, ["id"]);
     }
 
     #[test]

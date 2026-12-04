@@ -21,6 +21,14 @@ struct PlServer {
     ran: Vec<String>,
     /// The list query that was sent.
     list_sql: Vec<String>,
+    /// What the lock-wait statements (after the list), the version statement and the lock statements of a session answer.
+    waits_rows: TextRows,
+    version_rows: TextRows,
+    locks_rows: TextRows,
+    /// A statement other than the list whose text has the needle fails with the message.
+    fail_on: Vec<(String, String)>,
+    /// The other statements, in order of arrival (waits, version and locks).
+    other_sql: Vec<String>,
 }
 
 type PlState = std::sync::Arc<std::sync::Mutex<PlServer>>;
@@ -30,6 +38,22 @@ struct PlSession(PlState);
 impl ProcessSession for PlSession {
     fn rows(&mut self, sql: &str) -> Result<TextRows, ReadError> {
         let mut state = self.0.lock().unwrap();
+        let is_locks = sql.starts_with("SELECT l.locktype") || sql.starts_with("SELECT l.LOCK_TYPE") || sql.starts_with("SELECT l.lock_type") || sql.contains("sys.dm_tran_locks");
+        let is_version = sql.contains("server_version_num") || sql.contains("@@version");
+        let is_waits = !is_locks && sql.to_lowercase().contains("lock_waits");
+        if is_locks || is_version || is_waits {
+            state.other_sql.push(sql.to_owned());
+            if let Some((_, message)) = state.fail_on.iter().find(|(needle, _)| sql.to_lowercase().contains(&needle.to_lowercase())) {
+                return Err(ReadError::from_server(message.clone()));
+            }
+            return Ok(if is_locks {
+                state.locks_rows.clone()
+            } else if is_version {
+                state.version_rows.clone()
+            } else {
+                state.waits_rows.clone()
+            });
+        }
         state.lists += 1;
         state.list_sql.push(sql.to_owned());
         match &state.list_error {
@@ -60,7 +84,13 @@ fn pl_row(cells: &[&str]) -> Vec<Option<String>> {
 
 /// A `pg_stat_activity` row, in the order the list query selects.
 fn pl_pg(pid: &str, user: &str, database: &str, state: &str, seconds: &str, own: bool, query: &str) -> Vec<Option<String>> {
-    pl_row(&[pid, user, database, "psql", "10.0.0.5", state, "", "", "2026-11-06 09:00:00", "", "2026-11-06 09:01:00", seconds, if own { "true" } else { "false" }, query])
+    pl_pg_blocked(pid, user, database, state, seconds, own, query, "")
+}
+
+/// The same, waiting on the sessions of `blocked_by` ("101,102").
+#[allow(clippy::too_many_arguments)]
+fn pl_pg_blocked(pid: &str, user: &str, database: &str, state: &str, seconds: &str, own: bool, query: &str, blocked_by: &str) -> Vec<Option<String>> {
+    pl_row(&[pid, user, database, "psql", "10.0.0.5", state, "", "", "2026-11-06 09:00:00", "", "2026-11-06 09:01:00", seconds, if own { "true" } else { "false" }, query, blocked_by])
 }
 
 fn pl_pg_server() -> PlState {
@@ -113,6 +143,7 @@ fn pl_other_rig(cx: &mut TestAppContext, kind: ConnectionKind, server: PlState) 
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: tested_preset(),
         });
         cx.notify();
     });
@@ -266,7 +297,7 @@ fn the_sessions_are_listed_longest_first_with_the_idle_ones_hidden_and_the_apps_
     assert_eq!((snapshot.keys.as_slice(), snapshot.total), (["101".to_owned(), "104".to_owned(), "103".to_owned()].as_slice(), 4));
     assert_eq!(snapshot.cells[0][..3], ["101".to_owned(), "app".to_owned(), "shop".to_owned()]);
     assert_eq!(snapshot.cells[0][4], "12.50 s");
-    assert_eq!(snapshot.cells[0][5], "SELECT pg_sleep(30)");
+    assert_eq!(snapshot.cells[0][6], "SELECT pg_sleep(30)");
     assert_eq!(snapshot.cells[2][0], "103 (this app)", "the app's own backend is marked");
     // The table draws them: a cell of each shown row, and none for the row that is not shown.
     for row in 0..3 {
@@ -820,14 +851,442 @@ fn at_1100_px_the_session_the_duration_and_the_query_are_on_screen(cx: &mut Test
     rig.open_pg();
     settle(rig.visual);
     let window = gpui::px(1100.0);
-    // Columns in order: PID, User, Database, State, Duration, Query.
-    for (column, name) in [(0, "PID"), (1, "User"), (3, "State"), (4, "Duration"), (5, "Query")] {
+    // Columns in order: PID, User, Database, State, Duration, Blocked by, Query.
+    for (column, name) in [(0, "PID"), (1, "User"), (3, "State"), (4, "Duration"), (5, "Blocked by"), (6, "Query")] {
         let selector: &'static str = Box::leak(format!("process-cell-0-{column}").into_boxed_str());
         let bounds = rig.visual.debug_bounds(selector).unwrap_or_else(|| panic!("{name} is drawn"));
         assert!(bounds.left() < window, "{name} starts inside the window");
     }
-    let query = rig.visual.debug_bounds("process-cell-0-5").unwrap();
+    let query = rig.visual.debug_bounds("process-cell-0-6").unwrap();
     assert!(query.left() + gpui::px(100.0) < window, "at least 100 px of the query show: {:?}", query);
+}
+
+// ---- lock waits: the Blocked by column, the blocking tree, Kill Blocker and the Locks pane -------------------------------------
+
+fn pl_blocking_server() -> PlState {
+    std::sync::Arc::new(std::sync::Mutex::new(PlServer {
+        rows: vec![
+            pl_pg_blocked("201", "app", "shop", "idle in transaction", "300", false, "UPDATE accounts SET balance = 0 WHERE id = 1", ""),
+            pl_pg_blocked("202", "app", "shop", "active", "20", false, "UPDATE accounts SET balance = 1 WHERE id = 1", "201"),
+            pl_pg_blocked("203", "reporting", "shop", "active", "10", false, "UPDATE accounts SET balance = 2 WHERE id = 1", "202"),
+            pl_pg_blocked("204", "etl", "warehouse", "active", "5", false, "SELECT count(*) FROM orders", ""),
+            pl_pg_blocked("205", "app", "shop", "idle", "900", false, "COMMIT", ""),
+            pl_pg_blocked("206", "tablex", "warehouse", "active", "0.001", true, "SELECT pid FROM pg_stat_activity", ""),
+        ],
+        version_rows: vec![vec![Some("170002".into())]],
+        ..PlServer::default()
+    }))
+}
+
+fn pl_blocking_rig(cx: &mut TestAppContext) -> PlRig<'_> {
+    let (app, visual, _, _) = oa_pg(cx);
+    let server = pl_blocking_server();
+    pl_wire(&app, visual, &server);
+    let mut rig = PlRig { app, visual, server };
+    rig.open_pg();
+    rig
+}
+
+impl PlRig<'_> {
+    /// Replaces what the server lists and reads it.
+    fn serve(&mut self, rows: Vec<Vec<Option<String>>>) {
+        self.server.lock().unwrap().rows = rows;
+        self.click("process-list-refresh");
+        self.wait_idle();
+    }
+
+    fn wait_locks(&mut self) {
+        let view = self.view();
+        wait_until(self.visual, "the locks to be read", |visual| view.read_with(visual, |view, cx| !view.snapshot(cx).locks_loading));
+        settle(self.visual);
+    }
+
+    fn other_sql(&self) -> Vec<String> {
+        self.server.lock().unwrap().other_sql.clone()
+    }
+}
+
+#[gpui::test]
+fn a_waiting_session_shows_who_blocks_it_a_blocker_says_how_many_wait_on_it_and_a_blocker_is_never_hidden(cx: &mut TestAppContext) {
+    let mut rig = pl_blocking_rig(cx);
+    let snapshot = rig.snapshot();
+    // Hide idle is on: 205 is not shown. 201 is idle in a transaction (not "idle"): shown, and it blocks.
+    assert_eq!(snapshot.keys, ["201", "202", "203", "204", "206"]);
+    assert_eq!(snapshot.cells[0][5], "blocks 1");
+    assert_eq!(snapshot.cells[1][5], "201 \u{00B7} blocks 1");
+    assert_eq!(snapshot.cells[2][5], "202");
+    assert_eq!(snapshot.cells[3][5], "");
+    // The Blocked by column is drawn, and a waiting row has its warning dot (the others have none).
+    assert!(rig.visual.debug_bounds("process-cell-2-5").is_some());
+    assert!(rig.visual.debug_bounds("process-wait-dot-1").is_some() && rig.visual.debug_bounds("process-wait-dot-2").is_some());
+    assert!(rig.visual.debug_bounds("process-wait-dot-0").is_none() && rig.visual.debug_bounds("process-wait-dot-3").is_none());
+
+    // The idle blocker (state "idle", holding a lock by an earlier statement of its transaction) stays under Hide idle and the filter.
+    rig.serve(vec![
+        pl_pg_blocked("301", "app", "shop", "idle", "900", false, "COMMIT", ""),
+        pl_pg_blocked("302", "app", "shop", "active", "20", false, "UPDATE t SET v = 1", "301"),
+        pl_pg_blocked("303", "app", "shop", "idle", "800", false, "COMMIT", ""),
+    ]);
+    assert_eq!(rig.snapshot().keys, ["302", "301"], "301 is idle but blocks; 303 is idle and does not");
+    oa_type(rig.visual, "process-list-filter", "nothing like this");
+    assert_eq!(rig.snapshot().keys, ["301"], "the filter keeps the blocker, and only it");
+    // PostgreSQL asks `pg_blocking_pids` in the list itself, and only for sessions waiting on a lock.
+    let list = rig.server.lock().unwrap().list_sql[0].clone();
+    assert!(list.contains("CASE WHEN wait_event_type = 'Lock' THEN array_to_string(pg_blocking_pids(pid), ',')"), "{list}");
+}
+
+#[gpui::test]
+fn the_blocking_tree_shows_only_the_sessions_in_a_chain_indented_under_their_blocker(cx: &mut TestAppContext) {
+    let mut rig = pl_blocking_rig(cx);
+    assert!(rig.visual.debug_bounds("process-list-tree").is_some(), "the toggle is next to Hide idle");
+    rig.click("process-list-tree");
+    let snapshot = rig.snapshot();
+    assert!(snapshot.tree);
+    assert_eq!(snapshot.keys, ["201", "202", "203"]);
+    assert_eq!(snapshot.depths, [0, 1, 2]);
+    assert!(!snapshot.cycle);
+    // Indented: the dot of a session two deep is one level (14 px) right of the dot of the session one deep; the head has none.
+    assert!(rig.visual.debug_bounds("process-wait-dot-0").is_none());
+    let (one, two) = (rig.visual.debug_bounds("process-wait-dot-1").unwrap(), rig.visual.debug_bounds("process-wait-dot-2").unwrap());
+    assert_eq!(two.left() - one.left(), gpui::px(14.0));
+    // The list is local: switching it did not ask the server again.
+    assert_eq!(rig.lists(), 1);
+    // Selecting a row in the tree and leaving the tree keeps the selection.
+    rig.select_key("203");
+    rig.click("process-list-tree");
+    assert!(!rig.snapshot().tree);
+    assert_eq!(rig.snapshot().selected.as_deref(), Some("203"));
+    assert_eq!(rig.snapshot().keys, ["201", "202", "203", "204", "206"]);
+
+    // Nobody waits: the tree says so.
+    rig.serve(vec![pl_pg("1", "app", "shop", "active", "5", false, "SELECT 1"), pl_pg("2", "app", "shop", "idle", "9", false, "COMMIT")]);
+    rig.click("process-list-tree");
+    assert!(rig.snapshot().keys.is_empty());
+    assert_eq!(rig.snapshot().empty, "No session is waiting on a lock.");
+}
+
+#[gpui::test]
+fn sessions_that_wait_on_each_other_are_shown_with_the_deadlock_note_and_have_no_blocker_to_kill(cx: &mut TestAppContext) {
+    let mut rig = pl_blocking_rig(cx);
+    rig.serve(vec![
+        pl_pg_blocked("401", "app", "shop", "active", "9", false, "UPDATE a SET v = 1", "402"),
+        pl_pg_blocked("402", "app", "shop", "active", "8", false, "UPDATE b SET v = 1", "401"),
+    ]);
+    assert!(rig.visual.debug_bounds("process-list-deadlock").is_none(), "the note is for the tree");
+    rig.click("process-list-tree");
+    let snapshot = rig.snapshot();
+    assert!(snapshot.cycle);
+    let mut keys = snapshot.keys.clone();
+    keys.sort();
+    assert_eq!(keys, ["401", "402"], "each once");
+    assert!(rig.visual.debug_bounds("process-list-deadlock").is_some(), "the footer says they wait on each other");
+    rig.select_key("401");
+    assert_eq!(rig.snapshot().blocker, None);
+    assert!(rig.visual.debug_bounds("process-list-kill-blocker").is_none());
+    rig.click("process-list-tree");
+    assert!(rig.visual.debug_bounds("process-list-deadlock").is_none());
+}
+
+#[gpui::test]
+fn kill_blocker_asks_to_end_the_head_blocker_through_the_dialog_and_sends_what_it_showed(cx: &mut TestAppContext) {
+    let mut rig = pl_blocking_rig(cx);
+    // Nothing waiting is selected: no button.
+    rig.select_key("204");
+    assert!(rig.visual.debug_bounds("process-list-kill-blocker").is_none());
+    // 203 waits on 202, which waits on 201 (idle in a transaction): the head is 201, and a cancel would stop nothing, so it is ended.
+    rig.select_key("203");
+    assert_eq!(rig.snapshot().blocker, Some(("201".to_owned(), true)));
+    assert!(rig.visual.debug_bounds("process-list-kill-blocker").is_some() && rig.snapshot().blocker_enabled);
+    rig.click("process-list-kill-blocker");
+    assert!(rig.dialog_open(), "the button asks first");
+    assert!(rig.visual.debug_bounds("process-confirm-summary").is_some() && rig.visual.debug_bounds("process-confirm-query").is_some());
+    assert_eq!(rig.dialog_sql(), "SELECT pg_terminate_backend(201)");
+    assert!(rig.ran().is_empty());
+    rig.click("process-confirm-cancel");
+    assert!(rig.ran().is_empty() && !rig.dialog_open());
+    rig.click("process-list-kill-blocker");
+    rig.click("process-confirm-run");
+    rig.wait_ran(1);
+    assert_eq!(rig.ran(), ["SELECT pg_terminate_backend(201)"]);
+    assert!(rig.snapshot().notice.is_some_and(|(text, failed)| !failed && text.contains("201")));
+
+    // A head blocker that is running a statement has it cancelled.
+    rig.serve(vec![
+        pl_pg_blocked("211", "app", "shop", "active", "300", false, "SELECT heavy()", ""),
+        pl_pg_blocked("212", "app", "shop", "active", "20", false, "UPDATE t SET v = 1", "211"),
+    ]);
+    rig.select_key("212");
+    assert_eq!(rig.snapshot().blocker, Some(("211".to_owned(), false)));
+    rig.click("process-list-kill-blocker");
+    assert_eq!(rig.dialog_sql(), "SELECT pg_cancel_backend(211)");
+    rig.click("process-confirm-cancel");
+
+    // The connection's gates apply as they do to the other buttons.
+    publish_types(&rig.app, rig.visual, true);
+    give_profile(&rig.app, rig.visual, OA_PG, typed(PRODUCTION));
+    assert!(!rig.snapshot().blocker_enabled, "a read-only connection cannot act");
+    rig.click("process-list-kill-blocker");
+    assert!(!rig.dialog_open());
+    assert_eq!(rig.ran().len(), 1);
+}
+
+#[gpui::test]
+fn a_blocker_that_the_list_does_not_have_leaves_no_kill_blocker(cx: &mut TestAppContext) {
+    let mut rig = pl_blocking_rig(cx);
+    rig.serve(vec![pl_pg_blocked("221", "app", "shop", "active", "20", false, "UPDATE t SET v = 1", "999")]);
+    rig.select_key("221");
+    assert_eq!(rig.snapshot().blocker, None);
+    // It still shows in the tree, at the top, with who it waits on.
+    rig.click("process-list-tree");
+    assert_eq!(rig.snapshot().keys, ["221"]);
+    assert_eq!(rig.snapshot().cells[0][5], "999");
+}
+
+#[gpui::test]
+fn mysql_reads_the_lock_waits_after_the_list_and_falls_back_to_the_next_statement_that_works(cx: &mut TestAppContext) {
+    for kind in [ConnectionKind::Mysql, ConnectionKind::Mariadb] {
+        let server = pl_mysql_server();
+        {
+            let mut state = server.lock().unwrap();
+            // 5 (running) waits on 6 (a sleeping connection that holds the lock); a metadata wait is marked.
+            state.waits_rows = vec![pl_row(&["5", "6", "42", "`shop`.`t`", "PRIMARY", "RECORD", "row"])];
+            if kind == ConnectionKind::Mysql {
+                state.fail_on = vec![("sys.innodb_lock_waits".into(), "Table 'sys.innodb_lock_waits' doesn't exist".into())];
+            }
+        }
+        let (mut rig, id) = pl_other_rig(cx, kind, server);
+        rig.open(&id);
+        let snapshot = rig.snapshot();
+        // Hide idle is on, and 6 is idle: it stays, being a blocker. The own connection stays too.
+        assert_eq!(snapshot.keys, ["5", "18446744073709551615", "6"], "{kind:?}");
+        assert_eq!(snapshot.cells[0][6], "6", "{kind:?}: the Blocked by cell of 5");
+        assert_eq!(snapshot.cells[2][6], "blocks 1");
+        assert!(snapshot.waits_error.is_none(), "{kind:?}: {snapshot:?}");
+        let tried = rig.other_sql();
+        if kind == ConnectionKind::Mysql {
+            // sys is missing: the 8.0 lock tables are asked next, and are what the tab keeps.
+            assert_eq!(tried.len(), 2, "{tried:?}");
+            assert!(tried[0].contains("sys.innodb_lock_waits") && tried[1].contains("performance_schema.data_lock_waits"));
+            rig.click("process-list-refresh");
+            rig.wait_idle();
+            let tried = rig.other_sql();
+            assert_eq!(tried.len(), 3, "the statement that worked is asked alone: {tried:?}");
+            assert!(tried[2].contains("performance_schema.data_lock_waits"));
+        } else {
+            assert_eq!(tried.len(), 1);
+            assert!(tried[0].contains("information_schema.INNODB_LOCK_WAITS"));
+        }
+        // The tree has 6 over 5, and Kill Blocker ends 6 (a sleeping connection).
+        rig.click("process-list-tree");
+        assert_eq!(rig.snapshot().keys, ["6", "5"]);
+        rig.select_key("5");
+        assert_eq!(rig.snapshot().blocker, Some(("6".to_owned(), true)));
+        rig.click("process-list-kill-blocker");
+        assert_eq!(rig.dialog_sql(), "KILL 6");
+        rig.click("process-confirm-cancel");
+
+        // A metadata lock wait is said so.
+        rig.server.lock().unwrap().waits_rows = vec![pl_row(&["5", "6", "42", "shop.t", "", "EXCLUSIVE", "metadata"])];
+        rig.click("process-list-refresh");
+        rig.wait_idle();
+        assert_eq!(rig.snapshot().cells[1][6], "6 (metadata lock)", "{kind:?}: in the tree 5 is under 6");
+    }
+}
+
+#[gpui::test]
+fn a_lock_wait_statement_that_fails_keeps_the_list_says_why_in_the_footer_and_is_tried_again(cx: &mut TestAppContext) {
+    let server = pl_mysql_server();
+    server.lock().unwrap().fail_on = vec![("lock_waits".into(), "SELECT command denied to user 'app'@'host' for table 'INNODB_TRX'".into())];
+    let (mut rig, id) = pl_other_rig(cx, ConnectionKind::Mysql, server);
+    rig.open(&id);
+    let snapshot = rig.snapshot();
+    assert_eq!(snapshot.keys, ["5", "18446744073709551615"], "the sessions are listed (the sleeping one is hidden, nothing says it blocks): {snapshot:?}");
+    assert!(snapshot.error.is_none(), "the list did not fail");
+    assert!(snapshot.waits_error.as_deref().is_some_and(|error| error.contains("command denied")), "{snapshot:?}");
+    assert!(rig.visual.debug_bounds("process-list-lock-waits-error").is_some(), "the footer says it");
+    assert!(rig.visual.debug_bounds("process-list-error").is_none(), "the list's own error line stays out of it");
+    // All three were tried; the session was not dropped for it.
+    assert_eq!(rig.other_sql().len(), 3);
+    let (opened, closed) = {
+        let state = rig.server.lock().unwrap();
+        (state.opened, state.closed)
+    };
+    assert_eq!((opened, closed), (1, 0));
+    // In the tree the table says why it is empty.
+    rig.click("process-list-tree");
+    assert!(rig.snapshot().keys.is_empty());
+    assert!(rig.snapshot().empty.starts_with("Lock waits unavailable: SELECT command denied"), "{}", rig.snapshot().empty);
+    // The privilege is granted: the next read gets the waits and the footer goes.
+    {
+        let mut state = rig.server.lock().unwrap();
+        state.fail_on.clear();
+        state.waits_rows = vec![pl_row(&["5", "6", "42", "t", "", "RECORD", "row"])];
+    }
+    rig.click("process-list-refresh");
+    rig.wait_idle();
+    assert!(rig.snapshot().waits_error.is_none());
+    assert!(rig.visual.debug_bounds("process-list-lock-waits-error").is_none());
+    assert_eq!(rig.snapshot().keys, ["6", "5"]);
+}
+
+#[gpui::test]
+fn sql_server_has_the_blocked_by_column_the_tree_and_kill_blocker_that_ends_the_session(cx: &mut TestAppContext) {
+    let session = |id: &str, status: &str, seconds: &str, blocker: &str, query: &str| {
+        pl_row(&[id, "app", "sales", status, "host", "prog", "", seconds, "2026-11-06 09:00:00", "0", query, blocker])
+    };
+    let server = std::sync::Arc::new(std::sync::Mutex::new(PlServer {
+        rows: vec![
+            session("54", "sleeping", "0", "0", ""),
+            session("55", "running", "12.5", "54", "UPDATE t SET v = 1"),
+            session("56", "running", "3", "-2", "SELECT 1"),
+        ],
+        ..PlServer::default()
+    }));
+    let (mut rig, id) = pl_other_rig(cx, ConnectionKind::Mssql, server);
+    rig.open(&id);
+    let snapshot = rig.snapshot();
+    assert_eq!(snapshot.keys, ["55", "56", "54"], "54 sleeps but blocks 55");
+    assert_eq!(snapshot.cells[0][5], "54");
+    assert_eq!(snapshot.cells[1][5], "orphaned transaction");
+    assert_eq!(snapshot.cells[2][5], "blocks 1");
+    assert!(rig.other_sql().is_empty(), "the list says it all: no second statement");
+    rig.click("process-list-tree");
+    assert_eq!(rig.snapshot().keys, ["54", "55"]);
+    assert_eq!(rig.snapshot().depths, [0, 1]);
+    rig.select_key("55");
+    // SQL Server cannot cancel a statement of another session: the blocker is ended.
+    assert_eq!(rig.snapshot().blocker, Some(("54".to_owned(), true)));
+    rig.click("process-list-kill-blocker");
+    assert_eq!(rig.dialog_sql(), "KILL 54");
+    rig.click("process-confirm-run");
+    rig.wait_ran(1);
+    assert_eq!(rig.ran(), ["KILL 54"]);
+}
+
+#[gpui::test]
+fn clickhouse_has_no_blocking_tree_no_locks_pane_and_no_blocked_by_column(cx: &mut TestAppContext) {
+    let server = std::sync::Arc::new(std::sync::Mutex::new(PlServer {
+        rows: vec![pl_row(&["q-1", "tablex", "::1", "0.5", "10", "4096", "SELECT sleep(3)", "false"])],
+        ..PlServer::default()
+    }));
+    let (mut rig, id) = pl_other_rig(cx, ConnectionKind::Clickhouse, server);
+    rig.open(&id);
+    assert!(rig.visual.debug_bounds("process-list-tree").is_none() && rig.visual.debug_bounds("process-list-locks").is_none());
+    assert!(rig.visual.debug_bounds("process-list-hide-idle").is_some());
+    assert!(rig.other_sql().is_empty());
+}
+
+#[gpui::test]
+fn the_locks_pane_lists_the_locks_of_the_selected_session_and_reads_only_while_it_is_open(cx: &mut TestAppContext) {
+    let mut rig = pl_blocking_rig(cx);
+    let lock = |kind: &str, object: &str, mode: &str, granted: &str, detail: &str, since: &str| pl_row(&[kind, object, mode, granted, detail, since]);
+    rig.server.lock().unwrap().locks_rows = vec![
+        lock("transactionid", "", "ShareLock", "false", "194203", "2026-12-02 13:12:31"),
+        lock("relation", "accounts", "RowExclusiveLock", "true", "", ""),
+    ];
+    // Closed: selecting a session reads no locks.
+    rig.select_key("202");
+    assert!(rig.other_sql().is_empty());
+    assert!(rig.visual.debug_bounds("process-locks-pane").is_none());
+
+    // Opened: the pane reads the locks of the selected session (the version first, once).
+    rig.click("process-list-locks");
+    rig.wait_locks();
+    assert!(rig.snapshot().locks_open);
+    assert!(rig.visual.debug_bounds("process-locks-pane").is_some() && rig.visual.debug_bounds("process-list-table").is_some(), "the tab is split in two");
+    let sql = rig.other_sql();
+    assert_eq!(sql.len(), 2, "{sql:?}");
+    assert!(sql[0].contains("server_version_num"));
+    assert!(sql[1].contains("FROM pg_catalog.pg_locks l WHERE l.pid = 202") && sql[1].contains("l.waitstart"), "{}", sql[1]);
+    let snapshot = rig.snapshot();
+    assert_eq!(snapshot.locks_of.as_deref(), Some("202"));
+    assert_eq!(snapshot.locks.len(), 2);
+    assert_eq!(snapshot.locks[0], ["transactionid", "", "ShareLock", "false", "194203", "2026-12-02 13:12:31"]);
+    assert!(rig.visual.debug_bounds("process-locks-row-0").is_some() && rig.visual.debug_bounds("process-locks-row-1").is_some());
+    assert!(!snapshot.locks_partial);
+
+    // Another session: its locks are read (the version is not asked again).
+    rig.select_key("201");
+    rig.wait_locks();
+    let sql = rig.other_sql();
+    assert_eq!(sql.len(), 3);
+    assert!(sql[2].contains("l.pid = 201"));
+    assert_eq!(rig.snapshot().locks_of.as_deref(), Some("201"));
+    // A refresh reads the locks again while the pane is open.
+    rig.click("process-list-refresh");
+    rig.wait_idle();
+    rig.wait_locks();
+    assert_eq!(rig.other_sql().len(), 4);
+    // No selection: an empty pane, and nothing is read.
+    rig.server.lock().unwrap().rows.retain(|row| row[0].as_deref() != Some("201"));
+    rig.click("process-list-refresh");
+    rig.wait_idle();
+    rig.wait_locks();
+    assert_eq!(rig.snapshot().selected, None);
+    assert!(rig.snapshot().locks.is_empty() && rig.snapshot().locks_of.is_none());
+    assert_eq!(rig.other_sql().len(), 4);
+    // Closed again: a refresh reads no locks.
+    rig.select_key("202");
+    rig.wait_locks();
+    let read = rig.other_sql().len();
+    rig.click("process-list-locks");
+    assert!(rig.visual.debug_bounds("process-locks-pane").is_none());
+    rig.click("process-list-refresh");
+    rig.wait_idle();
+    assert_eq!(rig.other_sql().len(), read);
+}
+
+#[gpui::test]
+fn a_lock_statement_that_fails_is_the_panes_message_and_costs_neither_the_list_nor_the_session(cx: &mut TestAppContext) {
+    let mut rig = pl_blocking_rig(cx);
+    rig.server.lock().unwrap().fail_on = vec![("pg_locks".into(), "permission denied for view pg_locks".into())];
+    rig.select_key("202");
+    rig.click("process-list-locks");
+    rig.wait_locks();
+    let snapshot = rig.snapshot();
+    assert!(snapshot.locks_error.as_deref().is_some_and(|error| error.contains("permission denied")), "{snapshot:?}");
+    assert!(rig.visual.debug_bounds("process-locks-error").is_some());
+    assert!(snapshot.error.is_none() && snapshot.keys.len() == 5, "the list is as it was");
+    let (opened, closed) = {
+        let state = rig.server.lock().unwrap();
+        (state.opened, state.closed)
+    };
+    assert_eq!((opened, closed), (1, 0), "the session was kept");
+    // It works again once the server lets it.
+    rig.server.lock().unwrap().fail_on.clear();
+    rig.click("process-list-refresh");
+    rig.wait_idle();
+    rig.wait_locks();
+    assert!(rig.snapshot().locks_error.is_none());
+    assert!(rig.visual.debug_bounds("process-locks-error").is_none());
+}
+
+#[gpui::test]
+fn the_locks_pane_says_when_only_the_locks_of_a_wait_are_listed(cx: &mut TestAppContext) {
+    // MySQL 5.7: `INNODB_LOCKS`; 8.0: `data_locks`; MariaDB: `INNODB_LOCKS`.
+    for (kind, version, statement, partial) in [
+        (ConnectionKind::Mysql, "5.7.44", "information_schema.INNODB_LOCKS", true),
+        (ConnectionKind::Mysql, "8.4.11", "performance_schema.data_locks", false),
+        (ConnectionKind::Mariadb, "", "information_schema.INNODB_LOCKS", true),
+    ] {
+        let server = pl_mysql_server();
+        {
+            let mut state = server.lock().unwrap();
+            state.version_rows = vec![vec![Some(version.into())]];
+            state.locks_rows = vec![pl_row(&["RECORD", "shop.t PRIMARY", "X", "WAITING", "1", ""])];
+        }
+        let (mut rig, id) = pl_other_rig(cx, kind, server);
+        rig.open(&id);
+        rig.select_key("5");
+        rig.click("process-list-locks");
+        rig.wait_locks();
+        let sql = rig.other_sql();
+        assert!(sql.last().unwrap().contains(statement) && sql.last().unwrap().contains("= 5 LIMIT"), "{kind:?} {version}: {sql:?}");
+        assert_eq!(sql.iter().any(|sql| sql.contains("@@version")), kind == ConnectionKind::Mysql, "only MySQL asks its version");
+        assert_eq!(rig.snapshot().locks_partial, partial, "{kind:?} {version}");
+        assert_eq!(rig.visual.debug_bounds("process-locks-note").is_some(), partial, "{kind:?} {version}");
+        assert_eq!(rig.snapshot().locks.len(), 1);
+    }
 }
 
 // ---- live servers (ignored: they need the dedicated tablex-test-* containers) --------------------------------------------------
@@ -898,9 +1357,10 @@ fn pl_live(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str,
                 Err(error) => panic!("{error}"),
             }
         };
-        assert!(result.is_err(), "{action}: the statement was interrupted, not finished: {result:?}");
+        // MySQL 8.4 answers an interrupted `SLEEP()` with a row (1) instead of an error; the time it took is the proof there.
+        assert!(result.is_err() || sleep.contains("SLEEP("), "{action}: the statement was interrupted, not finished: {result:?}");
         assert!(took < std::time::Duration::from_secs(20), "{action}: it ended after {took:?}");
-        eprintln!("{action}: ended after {took:?}: {}", result.unwrap_err());
+        eprintln!("{action}: ended after {took:?}: {:?}", result.as_ref().err());
         rig.wait_idle();
         assert!(rig.snapshot().error.is_none(), "{:?}", rig.snapshot());
         // The list no longer has it running. After a kill the session is gone altogether (Hide idle off to see idle ones too).
@@ -956,4 +1416,185 @@ fn live_clickhouse_a_long_query_is_found_and_cancelled(cx: &mut TestAppContext) 
         "SELECT sleepEachRow(0.5) FROM numbers(30) SETTINGS max_block_size = 1 /* TAG */",
         false,
     );
+}
+
+// Blocking, live: session A holds a row lock in a transaction, session B updates the same row and waits. The tab must say B waits on A
+// (the Blocked by cell, the tree, the Locks pane), and Kill Blocker must end A so that B's statement completes. With `metadata`,
+// A has read the table in a transaction and B changes its definition (MySQL: a metadata lock wait).
+fn pl_live_blocking(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str, &'static str), env: &str, metadata: bool) {
+    use crate::app::accounts::DriverCatalog;
+    let Ok(uri) = std::env::var(env) else {
+        eprintln!("skipped: set {env} to a dedicated tablex-test-* container URI");
+        return;
+    };
+    let rig = nav_rig(cx, kind, driver, &uri);
+    let SqlRig { app, visual, key, handle, .. } = rig;
+    let mut rig = PlRig { app, visual, server: Default::default() };
+    let connect = || handle.connect(&serde_json::json!({ "uri": uri }).to_string()).map(DriverCatalog::of_session).unwrap_or_else(|error| panic!("a connection: {error}"));
+    let mssql = kind == ConnectionKind::Mssql;
+    let mut setup = connect();
+    let drop_table = if mssql { "IF OBJECT_ID('pl_b2_live') IS NOT NULL DROP TABLE pl_b2_live" } else { "DROP TABLE IF EXISTS pl_b2_live" };
+    for sql in [drop_table, "CREATE TABLE pl_b2_live (id int PRIMARY KEY, v int)", "INSERT INTO pl_b2_live VALUES (1, 0)"] {
+        setup.run(sql).unwrap_or_else(|error| panic!("{sql}: {error}"));
+    }
+    rig.open(&key);
+    assert!(rig.snapshot().error.is_none(), "{:?}", rig.snapshot());
+
+    // A: a transaction that holds what B wants.
+    let mut a = connect();
+    a.run(if mssql { "BEGIN TRAN" } else { "BEGIN" }).expect("A begins");
+    a.run(if metadata { "SELECT * FROM pl_b2_live" } else { "UPDATE pl_b2_live SET v = v + 1 WHERE id = 1" }).expect("A takes its lock");
+    // B waits for it, on a second connection.
+    let tag = format!("tagpl{}", &uuid::Uuid::new_v4().to_simple().to_string()[..10]);
+    let statement = if metadata { format!("ALTER TABLE pl_b2_live ADD c INT /* {tag} */") } else { format!("UPDATE pl_b2_live SET v = v + 1 WHERE id = 1 /* {tag} */") };
+    let mut b = connect();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let started = std::time::Instant::now();
+    std::thread::spawn(move || {
+        let result = b.run(&statement).map_err(|error| error.to_string());
+        let _ = sender.send(result);
+    });
+
+    // The tab finds B waiting on A.
+    // (By the table's name: SQL Server's text of a statement may not keep its comment.)
+    oa_type(rig.visual, "process-list-filter", "pl_b2_live");
+    let mut waiting = None;
+    for _ in 0..40 {
+        rig.click("process-list-refresh");
+        rig.wait_idle();
+        // The one of the shown sessions that waits on another (A, which blocks it, is shown too).
+        for at in 0..rig.snapshot().keys.len() {
+            rig.select(at);
+            if rig.snapshot().blocker.is_some() {
+                waiting = Some(at);
+                break;
+            }
+        }
+        if waiting.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let at = waiting.unwrap_or_else(|| panic!("B is in the list, waiting on A: {:?}", rig.snapshot()));
+    let snapshot = rig.snapshot();
+    let (a_id, _) = snapshot.blocker.clone().expect("a blocker");
+    let b_id = snapshot.keys[at].clone();
+    assert_ne!(a_id, b_id);
+    let blocked_cell = snapshot.cells[at].iter().find(|cell| cell.contains(&a_id)).cloned().unwrap_or_default();
+    eprintln!("B {b_id} waits on A {a_id}: {blocked_cell}");
+    if metadata {
+        assert!(blocked_cell.contains("metadata lock"), "{blocked_cell}");
+    }
+    // The tree: A, then B under it. The Locks pane: what B holds and waits for.
+    rig.click("process-list-tree");
+    let tree = rig.snapshot();
+    let (pa, pb) = (tree.keys.iter().position(|key| *key == a_id).expect("A in the tree"), tree.keys.iter().position(|key| *key == b_id).expect("B in the tree"));
+    assert!(tree.depths[pa] == 0 && tree.depths[pb] > 0 && pa < pb, "{tree:?}");
+    rig.click("process-list-tree");
+    rig.select_key(&b_id);
+    // TiDB lists who waits on whom, but has no table of the locks a session holds: no Locks box.
+    let locks_offered = rig.visual.debug_bounds("process-list-locks").is_some();
+    assert!(locks_offered || tested_preset().is_some_and(|preset| preset.id == "tidb"), "the Locks box is offered");
+    if locks_offered {
+        rig.click("process-list-locks");
+        rig.wait_locks();
+        let locks = rig.snapshot();
+        assert!(locks.locks_error.is_none(), "{:?}", locks.locks_error);
+        eprintln!("locks of B: {:?}", locks.locks);
+        if !metadata {
+            assert!(!locks.locks.is_empty(), "B has locks to show: {locks:?}");
+        }
+        rig.click("process-list-locks");
+    }
+
+    // Kill Blocker ends A; B's statement completes.
+    rig.select_key(&b_id);
+    rig.click("process-list-kill-blocker");
+    assert!(rig.dialog_open(), "the dialog asks");
+    let sql = rig.dialog_sql();
+    eprintln!("kill blocker: {sql}");
+    assert!(sql.contains(&a_id), "{sql} names A ({a_id})");
+    rig.click("process-confirm-run");
+    let result = loop {
+        rig.visual.run_until_parked();
+        match receiver.try_recv() {
+            Ok(done) => break done,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                assert!(started.elapsed() < std::time::Duration::from_secs(30), "B did not complete");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    assert!(result.is_ok(), "B ran to the end once A was gone: {result:?}");
+    rig.wait_idle();
+    setup.run(drop_table).expect("cleanup");
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_PG_URI (a PostgreSQL container)"]
+fn live_postgres_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(cx: &mut TestAppContext) {
+    pl_live_blocking(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_PG_URI", false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MYSQL_URI (a MySQL 8 container)"]
+fn live_mysql_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(cx: &mut TestAppContext) {
+    pl_live_blocking(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_MYSQL_URI", false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MYSQL_URI (a MySQL 8 container)"]
+fn live_mysql_a_ddl_waiting_on_a_reading_transaction_is_a_metadata_wait(cx: &mut TestAppContext) {
+    pl_live_blocking(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_MYSQL_URI", true);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MARIADB_URI (a MariaDB container)"]
+fn live_mariadb_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(cx: &mut TestAppContext) {
+    pl_live_blocking(cx, ConnectionKind::Mariadb, ("dbengine-mariadb", "abi-v2"), "TABLEX_TEST_MARIADB_URI", false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MSSQL_URI (a SQL Server container)"]
+fn live_sql_server_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(cx: &mut TestAppContext) {
+    pl_live_blocking(cx, ConnectionKind::Mssql, ("dbengine-mssql", ""), "TABLEX_TEST_MSSQL_URI", false);
+}
+
+// The connection presets: the same long query, found in the list, cancelled and killed, on a server that only speaks a driver's
+// protocol. Their URIs are the ones of `presets_live.rs`.
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_TIDB_URI (a TiDB server)"]
+fn live_tidb_process_list(cx: &mut TestAppContext) {
+    use_preset("tidb");
+    pl_live(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_TIDB_URI", "SELECT SLEEP(30) /* TAG */", true);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_YUGABYTE_URI (a YugabyteDB server)"]
+fn live_yugabytedb_process_list(cx: &mut TestAppContext) {
+    use_preset("yugabytedb");
+    pl_live(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_YUGABYTE_URI", "SELECT pg_sleep(30) /* TAG */", true);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_TIDB_URI (a TiDB server)"]
+fn live_tidb_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(cx: &mut TestAppContext) {
+    use_preset("tidb");
+    pl_live_blocking(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_TIDB_URI", false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_TIMESCALE_URI (a TimescaleDB server)"]
+fn live_timescaledb_process_list(cx: &mut TestAppContext) {
+    use_preset("timescaledb");
+    pl_live(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_TIMESCALE_URI", "SELECT pg_sleep(30) /* TAG */", true);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_TIMESCALE_URI (a TimescaleDB server)"]
+fn live_timescaledb_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(cx: &mut TestAppContext) {
+    use_preset("timescaledb");
+    pl_live_blocking(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_TIMESCALE_URI", false);
 }

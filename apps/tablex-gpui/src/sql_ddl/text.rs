@@ -98,6 +98,16 @@ pub(super) fn check_type(quoting: SqlDialect, text: &str) -> Result<(), String> 
     }
 }
 
+/// Checks the bound of a partition (`FROM ('a') TO ('b')`, `IN (1, 2)`, `LESS THAN (10)`, `WITH (MODULUS 4, REMAINDER 0)`): one
+/// expression, whose commas sit inside parentheses.
+pub(super) fn check_bound(quoting: SqlDialect, text: &str) -> Result<(), String> {
+    let top = scan(quoting, "Bound", text)?;
+    match top.words.iter().find(|word| DEFAULT_KEYWORDS.contains(&word.as_str())) {
+        Some(word) => Err(format!("Bound: {word} cannot be part of a bound")),
+        None => Ok(()),
+    }
+}
+
 /// Checks a typed default expression.
 pub(super) fn check_default(quoting: SqlDialect, text: &str) -> Result<(), String> {
     let top = scan(quoting, "Default", text)?;

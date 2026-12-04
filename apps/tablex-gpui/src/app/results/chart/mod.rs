@@ -33,6 +33,8 @@ use std::rc::Rc;
 mod plots;
 mod view;
 
+pub(in crate::app) use view::plain_bars;
+
 /// Rows looked at to decide whether the category repeats (Sum instead of None by default).
 const REPEAT_SAMPLE_ROWS: usize = 2_000;
 

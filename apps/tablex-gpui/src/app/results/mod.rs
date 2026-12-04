@@ -14,6 +14,7 @@ pub(super) mod diagram;
 pub(super) mod editing;
 pub(super) mod export;
 pub(super) mod find;
+pub(super) mod fk_nav;
 pub(super) mod footer;
 pub(super) mod grid;
 pub(super) mod json_view;
@@ -158,6 +159,9 @@ pub(super) struct GridUiState {
     pub(super) selection_stats: Option<(footer::SelectionStatsKey, crate::selection_stats::SelectionStats)>,
     /// Resolved header type labels for the tab's result (see `column_type`).
     pub(super) column_types: Option<column_type::ColumnTypeLabels>,
+    /// By source column, the zone a date-time column is shown moved to (see `apply_time_display`);
+    /// `None` when no column is moved.
+    pub(in crate::app) zone_marks: Option<std::rc::Rc<Vec<Option<super::column_time::ZoneMark>>>>,
     /// Cmd+F find bar state (see `find`).
     pub(super) find: find::FindState,
 }
@@ -180,6 +184,7 @@ impl Default for GridUiState {
             sort_menu: None,
             selection_stats: None,
             column_types: None,
+            zone_marks: None,
             find: find::FindState::default(),
         }
     }
@@ -740,6 +745,9 @@ impl AppRoot {
     /// selection / cell detail. Other tabs' views are untouched; a tab that
     /// merely becomes shown needs no call (its view already holds its state).
     pub(super) fn reset_tab_view(&mut self, tab_id: u64) {
+        // The new page reads its date-time columns as the settings and the column formats say; the
+        // column layout below measures what is shown.
+        self.apply_time_display(tab_id);
         let Some(derived) = self.derived_columns(tab_id) else {
             return;
         };

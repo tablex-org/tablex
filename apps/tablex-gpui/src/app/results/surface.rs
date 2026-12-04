@@ -47,8 +47,12 @@ impl AppRoot {
         let Some(tab) = self.workspace.tab(tab_id) else {
             return ResultsLayout::None;
         };
-        if tab.kind == TabKind::Import {
+        if matches!(tab.kind, TabKind::Import | TabKind::MockData) {
             return ResultsLayout::Preview;
+        }
+        // A Query Builder tab runs its SQL like a query tab and shows the rows in the result area its view embeds.
+        if tab.kind == TabKind::QueryBuilder {
+            return ResultsLayout::Full;
         }
         if tab.kind != TabKind::Query {
             return ResultsLayout::None;
@@ -224,6 +228,7 @@ impl AppRoot {
         }
         self.sync_json_viewers(tab_id, window, cx);
         self.sync_columns_panel(tab_id, window, cx);
+        self.prefetch_fk_properties(tab_id, cx);
         self.sync_plan_view(tab_id, window, cx);
         self.sync_script_stats(tab_id, window, cx);
         self.sync_mongo_row_fields(tab_id, cx);

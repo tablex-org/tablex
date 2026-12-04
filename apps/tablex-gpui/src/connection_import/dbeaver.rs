@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn unsupported_drivers_are_listed_and_duplicates_collapse() {
         let all = parse(DATA_SOURCES, Some(CREDENTIALS)).unwrap();
-        assert_eq!(by_name(&all, "Finance Oracle").kind, ImportKind::Unsupported("Oracle".into()));
+        assert_eq!(by_name(&all, "Finance Oracle").kind, ImportKind::Supported(ConnectionKind::Oracle));
         assert_eq!(by_name(&all, "Unknown thing").kind, ImportKind::Unsupported("acme-custom".into()));
         assert_eq!(all.iter().filter(|c| c.name == "Local Postgres").count(), 1);
         assert_eq!(all.len(), 9);

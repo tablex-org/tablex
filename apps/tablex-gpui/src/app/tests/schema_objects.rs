@@ -312,6 +312,7 @@ fn mariadb_sequences_keep_their_names_in_the_structure_catalog(cx: &mut TestAppC
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         });
         *this.saved_connections = saved.clone();
         this.navigator.set_connections(saved);

@@ -77,8 +77,13 @@ pub(in crate::app) enum FindSource {
 
 impl FindSource {
     fn open(self, namespace: &Namespace, kind: ConnectionKind) -> Result<Box<dyn FindSession>, String> {
+        self.open_limited(namespace, kind, sql::TIMEOUT_SECS)
+    }
+
+    /// [`Self::open`] with the server's own limit set to `secs` seconds a statement (Column Profile reads whole tables).
+    pub(in crate::app) fn open_limited(self, namespace: &Namespace, kind: ConnectionKind, secs: u64) -> Result<Box<dyn FindSession>, String> {
         match self {
-            Self::Driver(spec) => Ok(Box::new(DriverFinder::open(*spec, namespace.clone(), kind)?)),
+            Self::Driver(spec) => Ok(Box::new(DriverFinder::open(*spec, namespace.clone(), kind, secs)?)),
             #[cfg(test)]
             Self::Injected(make) => make(namespace),
         }
@@ -183,8 +188,7 @@ impl SqlRows for DriverCatalog {
 
 /// What a session is set up with: `(statement, required)`. A statement that is not required is tried and given up on (a server without
 /// it); one that is required fails the open.
-fn setup_statements(kind: ConnectionKind) -> Vec<(String, bool)> {
-    let secs = sql::TIMEOUT_SECS;
+fn setup_statements(kind: ConnectionKind, secs: u64) -> Vec<(String, bool)> {
     match kind {
         // The literals are written for `standard_conforming_strings = on`.
         ConnectionKind::Postgres => vec![
@@ -218,7 +222,12 @@ struct Runner<Q: SqlRows> {
 
 impl<Q: SqlRows> Runner<Q> {
     /// Sets the session up for `kind`: the literals read as written, read only, time-limited.
-    fn prepare(mut rows: Q, kind: ConnectionKind) -> Result<Self, String> {
+    #[cfg(test)]
+    fn prepare(rows: Q, kind: ConnectionKind) -> Result<Self, String> {
+        Self::prepare_limited(rows, kind, sql::TIMEOUT_SECS)
+    }
+
+    fn prepare_limited(mut rows: Q, kind: ConnectionKind, secs: u64) -> Result<Self, String> {
         let first = |rows: &mut Q, sql: &str| -> Result<String, String> {
             let answer = rows.rows_with(sql, None).map_err(|error| error.to_string())?;
             Ok(answer.into_iter().next().and_then(|row| row.into_iter().next()).flatten().unwrap_or_default())
@@ -233,7 +242,7 @@ impl<Q: SqlRows> Runner<Q> {
             }
             legacy_regex = is_legacy_regex(kind, &first(&mut rows, "SELECT VERSION()")?);
         }
-        for (statement, required) in setup_statements(kind) {
+        for (statement, required) in setup_statements(kind, secs) {
             if let Err(error) = rows.run_statement(&statement) {
                 if required {
                     return Err(error.to_string());
@@ -278,17 +287,23 @@ pub(in crate::app) struct DriverFinder {
 }
 
 impl DriverFinder {
-    fn open(spec: SessionSpec, namespace: Namespace, kind: ConnectionKind) -> Result<Self, String> {
+    fn open(spec: SessionSpec, namespace: Namespace, kind: ConnectionKind, secs: u64) -> Result<Self, String> {
         // Where the engine has databases besides schemas, the statements go to the namespace's database.
         let in_database = crate::sql_ddl::dialect_for(kind).is_some_and(|dialect| !dialect.schema_is_database()).then(|| namespace.database.clone()).filter(|database| !database.is_empty());
         let catalog = DriverCatalog::open_in(spec, in_database).map_err(|error| error.to_string())?;
-        Self::from_catalog(catalog, namespace, kind)
+        Self::from_catalog_limited(catalog, namespace, kind, secs)
     }
 
     /// A finder over a session that is open already (set up the same way).
-    pub(in crate::app) fn from_catalog(mut catalog: DriverCatalog, namespace: Namespace, kind: ConnectionKind) -> Result<Self, String> {
+    #[cfg(test)]
+    pub(in crate::app) fn from_catalog(catalog: DriverCatalog, namespace: Namespace, kind: ConnectionKind) -> Result<Self, String> {
+        Self::from_catalog_limited(catalog, namespace, kind, sql::TIMEOUT_SECS)
+    }
+
+    /// [`Self::from_catalog`] with the server's own limit set to `secs` seconds a statement.
+    pub(in crate::app) fn from_catalog_limited(mut catalog: DriverCatalog, namespace: Namespace, kind: ConnectionKind, secs: u64) -> Result<Self, String> {
         let supports_schemas = supports_schemas(catalog.driver_session(), kind);
-        Ok(Self { runner: Runner::prepare(catalog, kind)?, namespace, supports_schemas })
+        Ok(Self { runner: Runner::prepare_limited(catalog, kind, secs)?, namespace, supports_schemas })
     }
 }
 

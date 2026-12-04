@@ -1100,11 +1100,12 @@ impl DiagramView {
             }
             ContextTarget::Group(id) => Self::group_menu(view, id, menu, window, cx),
             ContextTarget::Canvas => {
-                let (at, structure, editable, removed) = {
+                let (at, structure, editable, removed, named) = {
                     let view = view.read(cx);
-                    (view.context_at, view.supports_structure(), view.editable(), view.annotations.removed.len())
+                    (view.context_at, view.supports_structure(), view.editable(), view.annotations.removed.len(), view.named.is_some())
                 };
                 let create = weak.clone();
+                let add_table = weak.clone();
                 let restore = weak.clone();
                 let mut menu = menu.item(PopupMenuItem::new("Add note").on_click(move |_, window, app| {
                     let _ = weak.update(app, |view, cx| view.add_note(at, window, cx));
@@ -1112,6 +1113,12 @@ impl DiagramView {
                 if structure {
                     menu = menu.item(PopupMenuItem::new("New table").disabled(!editable).on_click(move |_, window, app| {
                         let _ = create.update(app, |view, cx| view.create_table_at(at, window, cx));
+                    }));
+                }
+                if named {
+                    menu = menu.item(PopupMenuItem::new(tstatic!("diagram.add_table")).on_click(move |_, window, app| {
+                        let handle = window.window_handle();
+                        let _ = add_table.update(app, |_, cx| cx.emit(DiagramEvent::AddTables(handle)));
                     }));
                 }
                 if removed > 0 {
@@ -1182,7 +1189,8 @@ impl DiagramView {
                 view.table_state(id.0) == crate::app::results::diagram::overlay::TableState::Dropped,
             )
         };
-        let (remove, drop_table) = (weak.clone(), weak.clone());
+        let (remove, drop_table, related) = (weak.clone(), weak.clone(), weak.clone());
+        let named = view.read(cx).named.is_some();
         let mut menu = menu
             .separator()
             .item(PopupMenuItem::new("Add note here").on_click(move |_, window, app| {
@@ -1195,6 +1203,16 @@ impl DiagramView {
                     view.remove_from_diagram(&targets, cx)
                 });
             }));
+        if named {
+            menu = menu.item(PopupMenuItem::new(tstatic!("diagram.add_related")).on_click(move |_, _, app| {
+                let _ = related.update(app, |view, cx| {
+                    let tables: Vec<TableRef> = view.action_entities(id).into_iter().filter_map(|id| view.graph()?.entities.get(id.0).map(|e| e.table.clone())).collect();
+                    for table in tables {
+                        cx.emit(DiagramEvent::AddRelated(table));
+                    }
+                });
+            }));
+        }
         if structure {
             menu = menu.item(PopupMenuItem::new("Drop table...").disabled(!editable || dropped).on_click(move |_, window, app| {
                 let _ = drop_table.update(app, |view, cx| view.request_drop_table(id.0, window, cx));

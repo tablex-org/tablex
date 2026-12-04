@@ -216,3 +216,66 @@ process_list:
   on:
     en: "%{p1} on %{p2}"
     vi: "%{p1} trên %{p2}"
+  col_blocked_by:
+    en: "Blocked by"
+    vi: "Bị chặn bởi"
+  blocking_tree:
+    en: "Blocking tree"
+    vi: "Cây chặn"
+  blocks_n:
+    en: "blocks %{count}"
+    vi: "chặn %{count}"
+  no_lock_waits:
+    en: "No session is waiting on a lock."
+    vi: "Không có phiên nào đang chờ khoá."
+  lock_waits_unavailable:
+    en: "Lock waits unavailable: %{error}"
+    vi: "Không đọc được thông tin chờ khoá: %{error}"
+  locks:
+    en: "Locks"
+    vi: "Khoá"
+  kill_blocker:
+    en: "Kill Blocker (%{id})"
+    vi: "Kill phiên chặn (%{id})"
+  deadlock_cycle:
+    en: "These sessions wait on each other; the server ends one of them."
+    vi: "Các phiên này chờ lẫn nhau; máy chủ sẽ kết thúc một phiên."
+  col_lock_type:
+    en: "Lock type"
+    vi: "Loại khoá"
+  col_object:
+    en: "Object"
+    vi: "Đối tượng"
+  col_mode:
+    en: "Mode"
+    vi: "Chế độ"
+  col_granted:
+    en: "Granted"
+    vi: "Đã cấp"
+  col_lock_detail:
+    en: "Details"
+    vi: "Chi tiết"
+  col_waiting_since:
+    en: "Waiting since"
+    vi: "Chờ từ"
+  innodb_locks_waits_only:
+    en: "Only locks that are part of a wait are listed."
+    vi: "Chỉ liệt kê các khoá đang có phiên chờ."
+  metadata_lock:
+    en: "metadata lock"
+    vi: "khoá siêu dữ liệu"
+  blocker_orphaned_transaction:
+    en: "orphaned transaction"
+    vi: "giao dịch mồ côi"
+  blocker_deferred_recovery:
+    en: "transaction in deferred recovery"
+    vi: "giao dịch đang chờ phục hồi"
+  blocker_latch:
+    en: "latch"
+    vi: "latch"
+  select_a_session_to_see_its_locks:
+    en: "Select a session to see its locks."
+    vi: "Chọn một phiên để xem khoá của nó."
+  no_locks:
+    en: "This session holds no locks."
+    vi: "Phiên này không giữ khoá nào."

@@ -115,6 +115,22 @@ pub(in crate::app) fn family_of(kind: ConnectionKind, data_type: &str) -> Family
             _ => {}
         }
     }
+    if kind == ConnectionKind::Oracle {
+        // Oracle: a `date` holds a time of day, `number(p,s)` is every exact number, a size may be in characters (`varchar2(40 char)`),
+        // `raw` is bytes and a `long` is unbounded text.
+        let size = || text.split_once('(').and_then(|(_, inside)| inside.split(|c: char| !c.is_ascii_digit()).next()?.parse::<u32>().ok());
+        match first {
+            "date" => return Family::Timestamp { zoned: false },
+            "binary_float" => return Family::Float { double: false },
+            "binary_double" => return Family::Float { double: true },
+            "raw" => return Family::Binary,
+            "long" if has("raw") => return Family::Binary,
+            "long" | "clob" | "nclob" => return Family::Text { length: None, fixed: false },
+            "char" | "nchar" => return Family::Text { length: size(), fixed: true },
+            "varchar2" | "nvarchar2" | "varchar" => return Family::Text { length: size(), fixed: false },
+            _ => {}
+        }
+    }
     match first {
         "tinyint" if numbers == [1] && matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb) => Family::Boolean,
         "bool" | "boolean" => Family::Boolean,
@@ -190,7 +206,7 @@ fn read(kind: ConnectionKind, data_type: &str) -> Family {
 
 /// `family` in the words of the server `kind`.
 pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
-    use ConnectionKind::{Clickhouse, Duckdb, Mariadb, Mssql, Mysql, Postgres, Sqlite};
+    use ConnectionKind::{Clickhouse, Duckdb, Mariadb, Mssql, Mysql, Oracle, Postgres, Sqlite};
     match (kind, family) {
         // An integer past 64 bits and a decimal past 15 digits would be rounded by SQLite's NUMERIC (a double): text keeps them.
         (Sqlite, Family::Integer { bits, unsigned: true }) if bits >= 64 => "TEXT".into(),
@@ -324,6 +340,33 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
         (Mssql, Family::Binary) => "varbinary(max)".into(),
         (Mssql, Family::Uuid) => "uniqueidentifier".into(),
 
+        // Oracle: NUMBER for every exact number, no boolean or time-of-day type (older servers), `CHAR` sizes in characters.
+        (Oracle, Family::Integer { bits: 8, .. }) => "NUMBER(3)".into(),
+        (Oracle, Family::Integer { bits: 16, .. }) => "NUMBER(5)".into(),
+        (Oracle, Family::Integer { bits: 24, .. }) => "NUMBER(8)".into(),
+        (Oracle, Family::Integer { bits: 32, unsigned: false }) => "NUMBER(10)".into(),
+        (Oracle, Family::Integer { bits: 32, unsigned: true }) | (Oracle, Family::Integer { bits: 64, unsigned: false }) => "NUMBER(19)".into(),
+        (Oracle, Family::Integer { bits: 64, unsigned: true }) => "NUMBER(20)".into(),
+        (Oracle, Family::Integer { .. }) => "NUMBER(38)".into(),
+        // At most 38 digits; a decimal without precision is a bare NUMBER, which holds any value.
+        (Oracle, Family::Decimal { precision: Some(precision), scale }) => {
+            let (precision, scale) = (precision.clamp(1, 38), scale.unwrap_or(0));
+            format!("NUMBER({precision},{})", scale.min(precision))
+        }
+        (Oracle, Family::Decimal { .. }) => "NUMBER".into(),
+        (Oracle, Family::Float { double: false }) => "BINARY_FLOAT".into(),
+        (Oracle, Family::Float { double: true }) => "BINARY_DOUBLE".into(),
+        (Oracle, Family::Boolean) => "NUMBER(1)".into(),
+        (Oracle, Family::Date) => "DATE".into(),
+        (Oracle, Family::Time) => "VARCHAR2(18)".into(),
+        (Oracle, Family::Timestamp { zoned: true }) => "TIMESTAMP(6) WITH TIME ZONE".into(),
+        (Oracle, Family::Timestamp { zoned: false }) => "TIMESTAMP(6)".into(),
+        (Oracle, Family::Text { length: Some(length), fixed: true }) if length <= 2_000 => format!("CHAR({length} CHAR)"),
+        (Oracle, Family::Text { length: Some(length), .. }) if length <= 4_000 => format!("VARCHAR2({length} CHAR)"),
+        (Oracle, Family::Uuid) => "VARCHAR2(36)".into(),
+        (Oracle, Family::Text { .. } | Family::Json | Family::Other) => "CLOB".into(),
+        (Oracle, Family::Binary) => "BLOB".into(),
+
         // Not SQL kinds: no table is created there.
         (_, _) => "text".into(),
     }
@@ -353,7 +396,7 @@ pub(in crate::app) fn map_type(from: ConnectionKind, data_type: &str, to: Connec
 
 /// [`map_type`], with a note where the new type cannot hold everything the old one could.
 pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: ConnectionKind, labels: Labels) -> Mapped {
-    use ConnectionKind::{Clickhouse, Duckdb, Mariadb, Mysql, Postgres};
+    use ConnectionKind::{Clickhouse, Duckdb, Mariadb, Mysql, Oracle, Postgres};
     // A result column of a query is labelled by the driver with a bare type (`varchar`, `char`, `decimal`, `enum`, `datetime`): as
     // written it would make another column (CHAR(1), DECIMAL(10,0), a DATETIME with no fraction, an ENUM with no values, or an
     // error). What the label cannot say is taken from the family, which holds every value. A catalog says the size where it has
@@ -383,6 +426,9 @@ pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: 
         (_, Mysql | Mariadb, Family::Text { length: Some(length), .. }) if length > 1_000 => Some("Long text is a TEXT column: the row limit of MySQL is 65,535 bytes."),
         (_, Duckdb, Family::Decimal { precision: None, .. }) => Some("No precision: DECIMAL(38,10) keeps 10 decimals, the rest is rounded. Use VARCHAR to keep every digit."),
         (_, Duckdb, Family::Decimal { precision: Some(precision), .. }) if precision > 38 => Some("DuckDB holds 38 digits: a larger decimal is kept as text."),
+        (_, Oracle, Family::Decimal { precision: Some(precision), .. }) if precision > 38 => Some("Oracle holds 38 digits: a larger decimal is rounded to NUMBER(38)."),
+        (_, Oracle, Family::Time) => Some("Oracle has no time-of-day type: the time is kept as text."),
+        (_, Oracle, Family::Boolean) => Some("A boolean is kept as NUMBER(1): 1 and 0."),
         _ => None,
     };
     Mapped { data_type: render(family, to), note }
@@ -584,6 +630,60 @@ mod tests {
         assert_eq!(mapped(Mysql, "tinyint(1)", mssql), "bit");
         // The same server keeps what it reports.
         assert_eq!(mapped(mssql, "nvarchar(50)", mssql), "nvarchar(50)");
+    }
+
+    #[test]
+    fn oracle_types_map_both_ways() {
+        let oracle = ConnectionKind::Oracle;
+        for (from, to) in [
+            ("NUMBER(10,0)", "numeric(10,0)"),
+            ("NUMBER(12,2)", "numeric(12,2)"),
+            ("NUMBER", "numeric"),
+            ("VARCHAR2(40 CHAR)", "varchar(40)"),
+            ("VARCHAR2(40)", "varchar(40)"),
+            ("NVARCHAR2(10)", "varchar(10)"),
+            ("CHAR(3 CHAR)", "char(3)"),
+            ("CLOB", "text"),
+            ("NCLOB", "text"),
+            ("DATE", "timestamp"),
+            ("TIMESTAMP(6)", "timestamp"),
+            ("TIMESTAMP(6) WITH TIME ZONE", "timestamptz"),
+            ("TIMESTAMP(9) WITH LOCAL TIME ZONE", "timestamptz"),
+            ("BINARY_DOUBLE", "double precision"),
+            ("BINARY_FLOAT", "real"),
+            ("RAW(16)", "bytea"),
+            ("BLOB", "bytea"),
+            ("XMLTYPE", "text"),
+        ] {
+            assert_eq!(mapped(oracle, from, Postgres), to, "{from}");
+        }
+        for (from, to) in [
+            ("smallint", "NUMBER(5)"),
+            ("integer", "NUMBER(10)"),
+            ("bigint", "NUMBER(19)"),
+            ("numeric(10,2)", "NUMBER(10,2)"),
+            ("numeric", "NUMBER"),
+            ("numeric(50,2)", "NUMBER(38,2)"),
+            ("double precision", "BINARY_DOUBLE"),
+            ("real", "BINARY_FLOAT"),
+            ("boolean", "NUMBER(1)"),
+            ("date", "DATE"),
+            ("time", "VARCHAR2(18)"),
+            ("timestamp", "TIMESTAMP(6)"),
+            ("timestamptz", "TIMESTAMP(6) WITH TIME ZONE"),
+            ("varchar(40)", "VARCHAR2(40 CHAR)"),
+            ("varchar(9000)", "CLOB"),
+            ("char(3)", "CHAR(3 CHAR)"),
+            ("text", "CLOB"),
+            ("bytea", "BLOB"),
+            ("uuid", "VARCHAR2(36)"),
+            ("jsonb", "CLOB"),
+        ] {
+            assert_eq!(mapped(Postgres, from, oracle), to, "{from}");
+        }
+        assert_eq!(mapped(Mysql, "bigint unsigned", oracle), "NUMBER(20)");
+        // The same server keeps what it reports.
+        assert_eq!(mapped(oracle, "VARCHAR2(40 CHAR)", oracle), "VARCHAR2(40 CHAR)");
     }
 
     #[test]

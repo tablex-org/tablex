@@ -164,6 +164,7 @@ pub fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Clickhouse => "ClickHouse",
         ConnectionKind::Duckdb => "DuckDB",
         ConnectionKind::Mssql => "SQL Server",
+        ConnectionKind::Oracle => "Oracle",
     }
 }
 
@@ -509,6 +510,7 @@ impl ImportedConnection {
                         ConnectionKind::Mssql => {
                             form.uri_options = if self.trust_certificate { "encrypt=true&trustServerCertificate=true" } else { "encrypt=true" }.into()
                         }
+                        ConnectionKind::Oracle => form.uri_options = "tls=true".into(),
                         ConnectionKind::Sqlite | ConnectionKind::Duckdb => {}
                     }
                 }
@@ -824,7 +826,7 @@ const PRODUCTS: &[Product] = &[
     product("sqlserver", "SQL Server", Some(ConnectionKind::Mssql)),
     product("mssql", "SQL Server", Some(ConnectionKind::Mssql)),
     product("jtds", "SQL Server", Some(ConnectionKind::Mssql)),
-    product("oracle", "Oracle", None),
+    product("oracle", "Oracle", Some(ConnectionKind::Oracle)),
     product("duckdb", "DuckDB", None),
     product("snowflake", "Snowflake", None),
     product("cassandra", "Cassandra", None),
@@ -882,9 +884,10 @@ mod tests {
             kind("redshift postgresql"),
             Some(ImportKind::Unsupported("Redshift".into()))
         );
+        // Oracle is a kind the shell drives.
         assert_eq!(
             kind("oracle.thin"),
-            Some(ImportKind::Unsupported("Oracle".into()))
+            Some(ImportKind::Supported(ConnectionKind::Oracle))
         );
         // Redis is a kind the shell drives (the key browser).
         assert_eq!(

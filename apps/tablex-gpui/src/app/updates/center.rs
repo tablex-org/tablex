@@ -339,7 +339,7 @@ fn action(id: &'static str, label: impl Into<SharedString>, root: &gpui::WeakEnt
         .debug_selector(move || id.into())
         .label(label)
         .on_click(move |_, _, cx| {
-            let _ = root.update(cx, |this, cx| run(this, cx));
+            let _ = root.update(cx, run);
         })
 }
 

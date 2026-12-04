@@ -119,6 +119,7 @@ fn capture_query_history_screens() {
                         is_pinned: false,
                         disabled: false,
                         ssh_tunnel: false,
+                        preset: None,
                     });
                 }
                 this.history.audit_path = Some(audit.clone());

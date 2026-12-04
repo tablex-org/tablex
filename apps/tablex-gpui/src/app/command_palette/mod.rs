@@ -274,6 +274,8 @@ impl AppRoot {
                         any: !self.connected_in_scope(&super::navigator_tools::DisconnectScope::All).is_empty(),
                         reconnect: self.reconnect_target().is_some(),
                         bookmarks: !self.navigator.preferences().bookmarks.is_empty(),
+                        can_lock: self.vault_status() == crate::credentials::VaultStatus::Unlocked,
+                        can_unlock: self.vault_status() == crate::credentials::VaultStatus::Locked,
                     },
                 )),
                 Arc::new(self.palette_tabs_segment()),
@@ -546,6 +548,7 @@ fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Redis => "Redis",
         ConnectionKind::Clickhouse => "ClickHouse",
         ConnectionKind::Mssql => "SQL Server",
+        ConnectionKind::Oracle => "Oracle",
     }
 }
 

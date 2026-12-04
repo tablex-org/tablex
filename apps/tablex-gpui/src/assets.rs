@@ -137,6 +137,7 @@ impl AssetSource for Assets {
                 "moon.svg",
                 "monitor.svg",
                 "cloud-download.svg",
+                "pause.svg",
             ]
             .into_iter()
             .map(SharedString::from)
@@ -192,6 +193,7 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
         "icons/panel-bottom.svg" => Some(include_bytes!("../assets/icons/panel-bottom.svg")),
         "icons/panel-right.svg" => Some(include_bytes!("../assets/icons/panel-right.svg")),
         "icons/play.svg" => Some(include_bytes!("../assets/icons/play.svg")),
+        "icons/pause.svg" => Some(include_bytes!("../assets/icons/pause.svg")),
         "icons/postgres.svg" => Some(include_bytes!("../assets/icons/postgres.svg")),
         "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
         "icons/settings-2.svg" => Some(include_bytes!("../assets/icons/settings-2.svg")),

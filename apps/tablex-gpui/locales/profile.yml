@@ -1,0 +1,143 @@
+_version: 2
+profile:
+  menu_table:
+    en: Profile Table…
+    vi: Phân tích bảng…
+  menu_column:
+    en: Profile Column
+    vi: Phân tích cột
+  palette_title:
+    en: Profile Table
+    vi: Phân tích bảng
+  palette_detail:
+    en: Per-column statistics of the selected table or view
+    vi: Thống kê từng cột của bảng hoặc view đang chọn
+  tab_title:
+    en: "Profile · %{name}"
+    vi: "Phân tích · %{name}"
+  tab_title_column:
+    en: "Profile · %{table}.%{column}"
+    vi: "Phân tích · %{table}.%{column}"
+  pick_table:
+    en: Select a table or view in the navigator first.
+    vi: Hãy chọn một bảng hoặc view trong trình duyệt trước.
+  open_first:
+    en: "Open the connection first: the columns are read from the server."
+    vi: "Hãy mở kết nối trước: các cột được đọc từ máy chủ."
+  closed:
+    en: The connection is closed. Open it, then profile.
+    vi: Kết nối đã đóng. Hãy mở lại rồi phân tích.
+  scope_sample:
+    en: "Sample of %{rows} rows"
+    vi: "Mẫu %{rows} dòng"
+  scope_sample_of:
+    en: "Sample of %{rows} rows (the table has about %{total})"
+    vi: "Mẫu %{rows} dòng (bảng có khoảng %{total})"
+  scope_all:
+    en: "All %{rows} rows"
+    vi: "Toàn bộ %{rows} dòng"
+  scope_all_big:
+    en: "All rows (more than %{rows}); distinct counts may be approximate"
+    vi: "Toàn bộ các dòng (hơn %{rows}); số giá trị khác nhau có thể là ước lượng"
+  scope_reading:
+    en: Reading the size of the table…
+    vi: Đang đọc kích thước bảng…
+  profile_all_rows:
+    en: Profile all rows
+    vi: Phân tích toàn bộ dòng
+  profile_all_columns:
+    en: Profile all columns
+    vi: Phân tích mọi cột
+  refresh:
+    en: Refresh
+    vi: Làm mới
+  cancel:
+    en: Cancel
+    vi: Huỷ
+  copy_markdown:
+    en: Copy as Markdown
+    vi: Sao chép dạng Markdown
+  copy_csv:
+    en: Copy as CSV
+    vi: Sao chép dạng CSV
+  copied_markdown:
+    en: Copied the profile as Markdown.
+    vi: Đã sao chép bản phân tích dạng Markdown.
+  copied_csv:
+    en: Copied the profile as CSV.
+    vi: Đã sao chép bản phân tích dạng CSV.
+  report_title:
+    en: "Profile of %{table}"
+    vi: "Phân tích %{table}"
+  progress:
+    en: "%{done} / %{total} columns"
+    vi: "%{done} / %{total} cột"
+  finished:
+    en: "%{total} columns profiled"
+    vi: "Đã phân tích %{total} cột"
+  cancelled:
+    en: "Cancelled after %{done} of %{total} columns"
+    vi: "Đã huỷ sau %{done} / %{total} cột"
+  failed:
+    en: "Could not profile: %{error}"
+    vi: "Không phân tích được: %{error}"
+  header_column:
+    en: Column
+    vi: Cột
+  header_type:
+    en: Type
+    vi: Kiểu
+  header_rows:
+    en: Rows
+    vi: Dòng
+  header_null:
+    en: "NULL"
+    vi: "NULL"
+  header_distinct:
+    en: Distinct
+    vi: Khác nhau
+  header_min:
+    en: Min
+    vi: Nhỏ nhất
+  header_max:
+    en: Max
+    vi: Lớn nhất
+  header_average:
+    en: Average
+    vi: Trung bình
+  header_median:
+    en: Median
+    vi: Trung vị
+  header_top:
+    en: Top values
+    vi: Giá trị phổ biến
+  stat_length:
+    en: Length (min / avg / max)
+    vi: Độ dài (nhỏ nhất / TB / lớn nhất)
+  stat_approximate:
+    en: approximate
+    vi: ước lượng
+  top_title:
+    en: Most frequent values
+    vi: Giá trị phổ biến nhất
+  distribution_title:
+    en: Distribution
+    vi: Phân bố
+  empty_value:
+    en: (empty)
+    vi: (rỗng)
+  reading:
+    en: Reading…
+    vi: Đang đọc…
+  no_values:
+    en: No values to list.
+    vi: Không có giá trị để liệt kê.
+  no_histogram:
+    en: This kind of column has no histogram; its most frequent values are listed instead.
+    vi: Kiểu cột này không có biểu đồ phân bố; các giá trị phổ biến nhất được liệt kê thay thế.
+  select_column:
+    en: Select a column to see its values.
+    vi: Chọn một cột để xem các giá trị của nó.
+  bar_name:
+    en: Rows
+    vi: Dòng

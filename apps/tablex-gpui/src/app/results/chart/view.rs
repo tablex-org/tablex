@@ -182,6 +182,28 @@ fn single_series_bars(scene: &Rc<ChartScene>, id: ElementId, color: Hsla, name: 
         .into_any_element()
 }
 
+/// One series of bars drawn as the chart pane draws them (the official `BarChart`), for what is not a result of a query (Column
+/// Profile's histogram). `bars` are `(axis label, tooltip title, value)`; `labels` bands carry an axis label.
+pub(in crate::app) fn plain_bars(id: impl Into<ElementId>, bars: Vec<(SharedString, SharedString, f64)>, color: Hsla, name: SharedString, labels: usize) -> AnyElement {
+    let top = bars.iter().map(|bar| bar.2).fold(0.0f64, f64::max);
+    let tick = move |value: f64| -> SharedString { format_tick(value, top / 4.0).into() };
+    let bars = Rc::new(bars);
+    let (bands, values, titles) = (bars.clone(), bars.clone(), bars.clone());
+    BarChart::new(0..bars.len())
+        .id(id)
+        .appear(false)
+        .band(move |i| Band { index: *i, label: bands[*i].0.clone() })
+        .value(move |i| values[*i].2)
+        .fill(move |_, _, _, _| color)
+        .value_axis(true)
+        .value_tick_format(tick)
+        .band_tick_count(labels.max(1))
+        .name(name)
+        .tooltip_title(move |i| titles[*i].1.clone())
+        .tooltip_value(|_, value| format_number(value).into())
+        .into_any_element()
+}
+
 impl AppRoot {
     pub(in crate::app) fn render_chart_pane(&mut self, tab_id: u64, cx: &mut Context<Self>) -> Div {
         let state = &self.view(tab_id).chart;

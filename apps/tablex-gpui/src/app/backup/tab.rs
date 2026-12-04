@@ -12,15 +12,15 @@ use std::sync::Arc;
 use gpui::{Context, Entity, Window};
 
 use super::super::data_import::Gate;
-use super::super::data_transfer::{Namespace, TargetConnection};
+use super::super::data_transfer::{Namespace, TableNames, TargetConnection};
 use super::super::*;
 use super::model::Mode;
 use super::view::{BackupInit, BackupView};
-use crate::backup::command::PgRestoreOptions;
-use crate::backup::job::{self, BackupJob, DumpOptions, Operation, Outcome, Report, RestoreJob, ToolConnection};
+use crate::backup::job::{self, BackupJob, DumpOptions, Operation, Outcome, Report, RestoreJob, RestoreOptions, ToolConnection};
 use crate::backup::process::{CancelToken, RunState};
 use crate::backup::toc::Toc;
-use crate::backup::tools::Locator;
+use crate::backup::secrets::PrivateDirs;
+use crate::backup::tools::{Locator, ToolPaths};
 
 /// How long closing the window or quitting waits for the tools to be stopped and cleaned up after.
 const BACKUP_STOP_STEP: std::time::Duration = std::time::Duration::from_millis(50);
@@ -46,18 +46,34 @@ impl Drop for WorkerGuard {
 }
 
 /// What a run does.
-pub(super) enum Work {
+pub(in crate::app) enum Work {
     Backup { options: DumpOptions, output: PathBuf },
-    Restore { archive: PathBuf, options: PgRestoreOptions, selection: Option<(Arc<Toc>, HashSet<u32>)> },
+    Restore { archive: PathBuf, options: RestoreOptions, selection: Option<(Arc<Toc>, HashSet<u32>)> },
 }
 
 impl Work {
-    fn mode(&self) -> Mode {
+    pub(in crate::app) fn mode(&self) -> Mode {
         match self {
             Self::Backup { .. } => Mode::Backup,
             Self::Restore { .. } => Mode::Restore,
         }
     }
+}
+
+/// The tool of a backup or restore, start to end. Blocking: call it off the UI thread.
+#[allow(clippy::too_many_arguments)]
+fn run_backup_work(work: Work, connection: ToolConnection, database: String, paths: ToolPaths, server_major: Option<u32>, dirs: PrivateDirs, state: &Arc<RunState>, cancel: &Arc<CancelToken>, notify: &dyn Fn()) -> Report {
+    let started = std::time::Instant::now();
+    let mode = work.mode();
+    let locator = Locator::system();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match work {
+        Work::Backup { options, output } => job::run_backup(BackupJob { connection, database, options, output, paths, server_major, dirs }, &locator, state, cancel, notify),
+        Work::Restore { archive, options, selection } => {
+            let selection = selection.map(|(toc, wanted)| ((*toc).clone(), wanted));
+            job::run_restore(RestoreJob { connection, database, archive, options, selection, paths, server_major, dirs }, &locator, state, cancel, notify)
+        }
+    }))
+    .unwrap_or_else(|_| Report::panicked(if mode == Mode::Backup { Operation::Backup } else { Operation::Restore }, started))
 }
 
 /// Everything a run needs, captured when it is started.
@@ -76,7 +92,7 @@ pub(in crate::app) type BackupViews = HashMap<u64, Entity<BackupView>>;
 #[derive(Debug)]
 pub(in crate::app) enum GateError {
     Gone,
-    /// Only PostgreSQL, MySQL and MariaDB have native tools here.
+    /// Only PostgreSQL, MySQL, MariaDB and MongoDB have native tools here.
     Unsupported(ConnectionKind),
     /// A restore on a read-only connection: the message says why and where to change it.
     ReadOnly(String),
@@ -100,7 +116,7 @@ impl std::error::Error for GateError {}
 
 /// Whether a native backup tool exists for `kind`.
 pub(in crate::app) fn tools_exist(kind: ConnectionKind) -> bool {
-    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb)
+    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Mongodb)
 }
 
 impl AppRoot {
@@ -133,6 +149,10 @@ impl AppRoot {
     fn backup_connections(&self, current: &str) -> Vec<TargetConnection> {
         let mut connections = self.transfer_connections();
         connections.retain(|connection| tools_exist(connection.kind));
+        // MongoDB has no SQL dialect, so the transfers do not list it: its open connections are added here.
+        let open = |id: &str| self.scenario_ui.service.is_some() || self.driver_runtime.sessions.contains_key(id);
+        let mongo = self.saved_connections.iter().filter(|saved| saved.kind == ConnectionKind::Mongodb && open(&saved.id.to_string())).map(|saved| TargetConnection { id: saved.id.to_string(), name: saved.name.clone().into(), kind: saved.kind });
+        connections.extend(mongo);
         if !connections.iter().any(|connection| connection.id == current) {
             if let Some(saved) = self.saved_connections.iter().find(|saved| saved.matches_id(current) && tools_exist(saved.kind)) {
                 connections.insert(0, TargetConnection { id: saved.id.to_string(), name: saved.name.clone().into(), kind: saved.kind });
@@ -146,8 +166,80 @@ impl AppRoot {
         self.driver_runtime.server_versions.get(connection).map(|version| version / 10_000)
     }
 
+    /// The database nodes the navigator lists under a MongoDB connection, with their names.
+    fn mongo_database_nodes(&self, connection: &str) -> Vec<(NavigatorNodeId, String)> {
+        let root = NavigatorNodeId::Connection { connection: connection.to_owned() };
+        self.navigator
+            .loaded_children(&root)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| {
+                let node = self.navigator.provider_node(id).filter(|node| node.kind == "database")?;
+                Some((id.clone(), node.payload.get("database")?.as_str()?.to_owned()))
+            })
+            .collect()
+    }
+
+    /// The databases the wizard offers for `connection`, `current` included: the navigator's namespaces of a SQL server, the
+    /// databases of a MongoDB one (it has no schemas).
+    fn backup_namespaces(&self, connection: &str, current: &Namespace, kind: ConnectionKind) -> Vec<Namespace> {
+        if kind != ConnectionKind::Mongodb {
+            return self.transfer_namespaces(connection, current);
+        }
+        let mut namespaces: Vec<Namespace> = self.mongo_database_nodes(connection).into_iter().map(|(_, database)| Namespace { connection: connection.to_owned(), database, schema: String::new() }).collect();
+        if current.connection == connection && !current.database.is_empty() && !namespaces.contains(current) {
+            namespaces.insert(0, current.clone());
+        }
+        namespaces
+    }
+
+    /// Asks for the tables of `ns` (the collections of a MongoDB database) to be loaded in the navigator.
+    pub(in crate::app) fn backup_load_tables(&mut self, ns: &Namespace, kind: ConnectionKind, cx: &mut Context<Self>) {
+        if kind != ConnectionKind::Mongodb {
+            return self.transfer_load_tables(ns, cx);
+        }
+        // The scenario fixture's trees are loaded by the scenario, as for the SQL lists.
+        if self.scenario_ui.service.is_some() {
+            return;
+        }
+        let Some((node, _)) = self.mongo_database_nodes(&ns.connection).into_iter().find(|(_, database)| *database == ns.database) else { return };
+        if let Some(request) = self.navigator.begin_background_load(&node) {
+            self.navigator_ui.generation = self.navigator.generation();
+            self.ensure_connected_then_load(request, cx);
+        }
+    }
+
+    /// The tables of `ns` the navigator lists (the collections of a MongoDB database). A MongoDB list with a Load More row is
+    /// refused: a dump of a subset leaves out the collections it does not list, so it needs them all.
+    pub(in crate::app) fn backup_table_names(&self, ns: &Namespace, kind: ConnectionKind) -> TableNames {
+        if kind != ConnectionKind::Mongodb {
+            return self.transfer_table_names(ns);
+        }
+        let Some((node, _)) = self.mongo_database_nodes(&ns.connection).into_iter().find(|(_, database)| *database == ns.database) else {
+            return TableNames::Failed(t!("backup.expand_the_connection_first").into_owned());
+        };
+        match self.navigator.loaded_children(&node) {
+            Some(children) if children.iter().any(crate::navigator::NavigatorState::is_load_more) => TableNames::Failed(t!("backup.too_many_collections_for_a_list").into_owned()),
+            Some(children) => {
+                let mut names: Vec<String> = children
+                    .iter()
+                    .filter_map(|id| {
+                        let provider = self.navigator.provider_node(id).filter(|provider| provider.kind == "collection" && provider.payload.get("group").is_none())?;
+                        Some(provider.payload.get("collection")?.as_str()?.to_owned())
+                    })
+                    .collect();
+                names.sort_unstable();
+                TableNames::Loaded(names)
+            }
+            None => match self.navigator.load_state(&node) {
+                Some(crate::navigator::NodeLoadState::Failed(message)) => TableNames::Failed(message.clone()),
+                _ => TableNames::Loading,
+            },
+        }
+    }
+
     /// "Backup…" / "Restore…": opens the wizard on `init`.
-    pub(in crate::app) fn open_backup(&mut self, init: BackupInit, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn open_backup(&mut self, mut init: BackupInit, window: &mut Window, cx: &mut Context<Self>) {
         let gate = match self.backup_gate(&init.target.connection, init.mode) {
             Ok(gate) => gate,
             Err(error) => {
@@ -155,12 +247,16 @@ impl AppRoot {
                 return cx.notify();
             }
         };
+        // MongoDB has no schemas.
+        if gate.kind == ConnectionKind::Mongodb {
+            init.target.schema.clear();
+        }
         let target = init.target.clone();
         let schema = Some(target.schema.as_str()).filter(|schema| !schema.is_empty());
         let title = format!("{} {}", init.mode.title(), if target.database.is_empty() { "database" } else { target.database.as_str() });
         let tab_id = self.workspace.open_backup_tab(init.mode == Mode::Restore, &target.connection, &target.database, schema, &title);
         let connections = self.backup_connections(&target.connection);
-        let mut namespaces = self.transfer_namespaces(&target.connection, &target);
+        let mut namespaces = self.backup_namespaces(&target.connection, &target, gate.kind);
         if !namespaces.contains(&target) {
             namespaces.insert(0, target.clone());
         }
@@ -183,7 +279,13 @@ impl AppRoot {
 
     /// "Backup…" / "Restore…" on a connection's own menu.
     pub(in crate::app) fn open_backup_for_connection(&mut self, mode: Mode, connection: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut target = self.file_run_target_of_connection(connection);
+        let mongo = self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == ConnectionKind::Mongodb);
+        let mut target = if mongo {
+            let database = self.mongo_database_nodes(connection).into_iter().next().map(|(_, database)| database).unwrap_or_default();
+            Namespace { connection: connection.to_owned(), database, schema: String::new() }
+        } else {
+            self.file_run_target_of_connection(connection)
+        };
         // The navigator has not listed the databases yet (the connection was never expanded): the one the address names.
         if target.database.is_empty() {
             target.database = self.address_database(connection);
@@ -194,14 +296,22 @@ impl AppRoot {
     /// The database a connection's saved address names (it holds no password), or none.
     fn address_database(&self, connection: &str) -> String {
         let Some(saved) = self.saved_connections.iter().find(|saved| saved.matches_id(connection)) else { return String::new() };
+        if saved.kind == ConnectionKind::Mongodb {
+            return engine_connect::tool_endpoint::split_mongo_database(&saved.uri).1;
+        }
         crate::backup::endpoint::Endpoint::parse(saved.kind, &saved.uri).map(|endpoint| endpoint.database).unwrap_or_default()
     }
 
     /// The File menu's and the palette's: the connection of the active tab, else of the row selected in the navigator.
     pub(in crate::app) fn open_backup_from_context(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.workspace.active_tab().map(|tab| tab.id);
-        match self.namespace_from_context(tab) {
-            Some(target) => self.open_backup(BackupInit { mode, target, tables: Vec::new(), archive: None }, window, cx),
+        // A MongoDB database or collection row selected in the navigator (it has no SQL origin to read a namespace from).
+        let mongo_row = self.navigator.selected().cloned().and_then(|id| self.mongo_node_target(&id));
+        match self.namespace_from_context(tab).or_else(|| mongo_row.as_ref().map(|row| Namespace { connection: row.connection.clone(), database: row.database.clone(), schema: String::new() })) {
+            Some(target) => {
+                let tables = mongo_row.filter(|row| row.connection == target.connection && row.database == target.database).and_then(|row| row.collection).into_iter().collect();
+                self.open_backup(BackupInit { mode, target, tables, archive: None }, window, cx)
+            }
             None => {
                 self.sidebar.notice = Some(t!("backup.select_a_connection_a_schema_or_a").into_owned());
                 cx.notify();
@@ -375,26 +485,50 @@ impl AppRoot {
         }
     }
 
-    /// Starts the tool on a worker thread. `confirmed`: the user said yes to a confirmation. The gates are looked at again here, the
-    /// moment the run starts: the connection may have become read-only, or one that asks, while a dialog was open.
+    /// The gate and what the tool needs, looked at the moment a run starts: the connection may have become read-only, or one
+    /// that asks, while a dialog was open. `confirmed`: the user said yes to a confirmation (a task says it at save time).
+    pub(in crate::app) fn backup_job_parts(&self, target: &Namespace, mode: Mode, confirmed: bool) -> Result<(ToolConnection, ToolPaths, Option<u32>, String), String> {
+        match self.backup_gate(&target.connection, mode) {
+            Err(error) => return Err(error.to_string()),
+            Ok(gate) if gate.confirm && !confirmed => return Err(t!("backup.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned()),
+            Ok(_) => {}
+        }
+        let connection = self.tool_connection(&target.connection).map_err(|error| error.to_string())?;
+        Ok((connection, self.settings.query.tool_paths(), self.backup_server_major(&target.connection), target.database.clone()))
+    }
+
+    /// A backup or restore a task runs: no wizard. The report comes back through the future.
+    pub(in crate::app) fn start_backup_for_task(
+        &mut self,
+        target: &Namespace,
+        work: Work,
+        state: Arc<RunState>,
+        cancel: Arc<CancelToken>,
+        notify: impl Fn() + Send + Sync + 'static,
+        cx: &mut Context<Self>,
+    ) -> Result<gpui::Task<Report>, String> {
+        let mode = work.mode();
+        let (connection, paths, server_major, database) = self.backup_job_parts(target, mode, true)?;
+        let dirs = self.backup_dirs.clone();
+        let alive = WorkerGuard::new(&self.backup_workers);
+        Ok(cx.background_executor().spawn(async move {
+            smol::unblock(move || {
+                // Counted until the job has removed its private files and its unfinished backup.
+                let _alive = alive;
+                run_backup_work(work, connection, database, paths, server_major, dirs, &state, &cancel, &notify)
+            })
+            .await
+        }))
+    }
+
+    /// Starts the tool on a worker thread. `confirmed`: the user said yes to a confirmation.
     fn run_backup_job(&mut self, request: RunRequest, confirmed: bool, cx: &mut Context<Self>) {
         let RunRequest { tab_id, target, work, .. } = request;
         let Some(view) = self.backups.get(&tab_id).cloned() else { return };
-        let mode = work.mode();
-        match self.backup_gate(&target.connection, mode) {
-            Err(error) => return self.backup_refused(tab_id, error.to_string(), cx),
-            Ok(gate) if gate.confirm && !confirmed => {
-                let message = t!("backup.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned();
-                return self.backup_refused(tab_id, message, cx);
-            }
-            Ok(_) => {}
-        }
-        let connection = match self.tool_connection(&target.connection) {
-            Ok(connection) => connection,
-            Err(error) => return self.backup_refused(tab_id, error.to_string(), cx),
+        let (connection, paths, server_major, database) = match self.backup_job_parts(&target, work.mode(), confirmed) {
+            Ok(parts) => parts,
+            Err(message) => return self.backup_refused(tab_id, message, cx),
         };
-        let (paths, server_major) = (self.settings.query.tool_paths(), self.backup_server_major(&target.connection));
-        let database = target.database.clone();
         let dirs = self.backup_dirs.clone();
         let state = RunState::new();
         let cancel = Arc::new(CancelToken::default());
@@ -410,19 +544,9 @@ impl AppRoot {
             smol::unblock(move || {
                 // Counted until the job has removed its private files and its unfinished backup.
                 let _alive = alive;
-                let started = std::time::Instant::now();
-                let notify = || {
+                run_backup_work(work, connection, database, paths, server_major, dirs, &worker_state, &worker_cancel, &|| {
                     let _ = tick.try_send(());
-                };
-                let locator = Locator::system();
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match work {
-                    Work::Backup { options, output } => job::run_backup(BackupJob { connection, database, options, output, paths, server_major, dirs }, &locator, &worker_state, &worker_cancel, &notify),
-                    Work::Restore { archive, options, selection } => {
-                        let selection = selection.map(|(toc, wanted)| ((*toc).clone(), wanted));
-                        job::run_restore(RestoreJob { connection, database, archive, options, selection, paths, server_major, dirs }, &locator, &worker_state, &worker_cancel, &notify)
-                    }
-                }))
-                .unwrap_or_else(|_| Report::panicked(if mode == Mode::Backup { Operation::Backup } else { Operation::Restore }, started))
+                })
             })
             .await
         });
@@ -458,7 +582,14 @@ impl AppRoot {
         }
         // The tool may have created, dropped or filled anything before it stopped: what the navigator lists is loaded again where it
         // stands (nothing collapses).
-        if report.operation == Operation::Restore && report.command.is_some() {
+        let mongo = self.saved_connections.iter().any(|saved| saved.matches_id(&connection) && saved.kind == ConnectionKind::Mongodb);
+        if report.operation == Operation::Restore && report.command.is_some() && mongo {
+            // The databases and collections it created, and the counts of the ones it filled: listed again where they stand.
+            let databases = self.mongo_database_nodes(&connection).into_iter().map(|(node, _)| node);
+            for node in std::iter::once(NavigatorNodeId::Connection { connection: connection.clone() }).chain(databases).collect::<Vec<_>>() {
+                self.reload_navigator_node(&node, cx);
+            }
+        } else if report.operation == Operation::Restore && report.command.is_some() {
             let namespace = [
                 NavigatorNodeId::Connection { connection: connection.clone() },
                 NavigatorNodeId::Database { connection: connection.clone(), database: target.database.clone() },

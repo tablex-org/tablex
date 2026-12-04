@@ -1,0 +1,374 @@
+_version: 2
+tasks:
+  title:
+    en: Tasks
+    vi: Tác vụ
+  menu:
+    en: Tasks
+    vi: Tác vụ
+  only_while_open:
+    en: Tasks run only while tablex is open.
+    vi: Tác vụ chỉ chạy khi tablex đang mở.
+  empty:
+    en: "No tasks yet. Use Save as Task… on the last step of Data Transfer, Backup, Restore, Run SQL File, Compare Data or Compare Schemas, or add a SQL script here."
+    vi: "Chưa có tác vụ nào. Dùng Lưu thành tác vụ… ở bước cuối của Chuyển dữ liệu, Sao lưu, Khôi phục, Chạy tệp SQL, So sánh dữ liệu hoặc So sánh schema, hoặc thêm một script SQL tại đây."
+  new_script:
+    en: New SQL script
+    vi: Script SQL mới
+  save_as_task:
+    en: Save as Task…
+    vi: Lưu thành tác vụ…
+  kind_data_transfer:
+    en: Data Transfer
+    vi: Chuyển dữ liệu
+  kind_backup:
+    en: Backup
+    vi: Sao lưu
+  kind_restore:
+    en: Restore
+    vi: Khôi phục
+  kind_compare_data:
+    en: Compare Data
+    vi: So sánh dữ liệu
+  kind_compare_schema:
+    en: Compare Schemas
+    vi: So sánh schema
+  kind_run_script:
+    en: SQL Script
+    vi: Script SQL
+  col_name:
+    en: Name
+    vi: Tên
+  col_kind:
+    en: Kind
+    vi: Loại
+  col_connection:
+    en: Connection
+    vi: Kết nối
+  col_schedule:
+    en: Schedule
+    vi: Lịch
+  col_last_run:
+    en: Last run
+    vi: Lần chạy cuối
+  col_next_run:
+    en: Next run
+    vi: Lần chạy tới
+  never_run:
+    en: Never run
+    vi: Chưa chạy
+  disabled:
+    en: Disabled
+    vi: Đã tắt
+  connection_gone:
+    en: (connection removed)
+    vi: (kết nối đã bị xoá)
+  outcome_ok:
+    en: Succeeded
+    vi: Thành công
+  outcome_failed:
+    en: Failed
+    vi: Thất bại
+  outcome_cancelled:
+    en: Cancelled
+    vi: Đã huỷ
+  run_now:
+    en: Run Now
+    vi: Chạy ngay
+  cancel_run:
+    en: Cancel
+    vi: Huỷ
+  edit:
+    en: Edit…
+    vi: Sửa…
+  duplicate:
+    en: Duplicate
+    vi: Nhân bản
+  enable:
+    en: Enable
+    vi: Bật
+  disable:
+    en: Disable
+    vi: Tắt
+  delete:
+    en: Delete
+    vi: Xoá
+  delete_title:
+    en: Delete this task?
+    vi: Xoá tác vụ này?
+  delete_body:
+    en: "\"%{name}\" and its run history are deleted. What it wrote stays."
+    vi: "\"%{name}\" và lịch sử chạy của nó sẽ bị xoá. Những gì nó đã ghi vẫn còn."
+  history_title:
+    en: Runs (the last 50)
+    vi: Các lần chạy (50 lần gần nhất)
+  no_runs:
+    en: This task has not run yet.
+    vi: Tác vụ này chưa chạy lần nào.
+  open_output:
+    en: Open output
+    vi: Mở kết quả
+  by_schedule:
+    en: Started by the schedule
+    vi: Chạy theo lịch
+  by_hand:
+    en: Started by hand
+    vi: Chạy thủ công
+  rows_count:
+    en: "%{n} rows"
+    vi: "%{n} dòng"
+  schedule_manual:
+    en: Manual (no schedule)
+    vi: Thủ công (không có lịch)
+  schedule_minutes:
+    en: Every N minutes
+    vi: Mỗi N phút
+  schedule_hours:
+    en: Every N hours
+    vi: Mỗi N giờ
+  schedule_daily:
+    en: Daily
+    vi: Hằng ngày
+  schedule_weekly:
+    en: Weekly
+    vi: Hằng tuần
+  every_minutes:
+    en: Every %{n} min
+    vi: Mỗi %{n} phút
+  every_hours:
+    en: Every %{n} h
+    vi: Mỗi %{n} giờ
+  daily_at:
+    en: Daily at %{time}
+    vi: Hằng ngày lúc %{time}
+  weekly_at:
+    en: "%{days} at %{time}"
+    vi: "%{days} lúc %{time}"
+  weekdays_at:
+    en: "Mon\u2013Fri at %{time}"
+    vi: "T2\u2013T6 l\u00fac %{time}"
+  day_mon:
+    en: Mon
+    vi: T2
+  day_tue:
+    en: Tue
+    vi: T3
+  day_wed:
+    en: Wed
+    vi: T4
+  day_thu:
+    en: Thu
+    vi: T5
+  day_fri:
+    en: Fri
+    vi: T6
+  day_sat:
+    en: Sat
+    vi: T7
+  day_sun:
+    en: Sun
+    vi: CN
+  save_title:
+    en: Save as Task
+    vi: Lưu thành tác vụ
+  edit_title:
+    en: Edit Task
+    vi: Sửa tác vụ
+  save:
+    en: Save
+    vi: Lưu
+  cancel:
+    en: Cancel
+    vi: Huỷ
+  field_name:
+    en: Name
+    vi: Tên
+  field_connection:
+    en: Connection
+    vi: Kết nối
+  field_sql:
+    en: SQL statements
+    vi: Câu lệnh SQL
+  sql_placeholder:
+    en: "Statements separated by ;"
+    vi: "Các câu lệnh, ngăn cách bằng ;"
+  field_schedule:
+    en: Schedule
+    vi: Lịch chạy
+  field_every_minutes:
+    en: Minutes
+    vi: Số phút
+  field_every_hours:
+    en: Hours
+    vi: Số giờ
+  field_time:
+    en: "Time (HH:MM, local time)"
+    vi: "Giờ (HH:MM, giờ địa phương)"
+  field_report_folder:
+    en: Folder for the report
+    vi: Thư mục lưu báo cáo
+  enabled:
+    en: Enabled
+    vi: Bật
+  run_missed:
+    en: Run missed runs at start
+    vi: Chạy bù lần bị lỡ khi khởi động
+  notify_success:
+    en: Notify me when it succeeds (a failure is always shown)
+    vi: Thông báo khi thành công (thất bại luôn được báo)
+  allow_production:
+    en: This task is allowed to change a Production connection unattended
+    vi: Tác vụ này được phép thay đổi kết nối Production khi không có người giám sát
+  name_needed:
+    en: Give the task a name.
+    vi: Hãy đặt tên cho tác vụ.
+  name_taken:
+    en: "A task named \"%{name}\" exists already."
+    vi: "Đã có một tác vụ tên \"%{name}\"."
+  schedule_invalid:
+    en: The schedule is not valid.
+    vi: Lịch chạy không hợp lệ.
+  interval_invalid:
+    en: Enter a whole number between 1 and 10000.
+    vi: Nhập một số nguyên từ 1 đến 10000.
+  time_invalid:
+    en: "Enter the time as HH:MM (00:00 to 23:59)."
+    vi: "Nhập giờ dạng HH:MM (00:00 đến 23:59)."
+  days_needed:
+    en: Choose at least one day.
+    vi: Hãy chọn ít nhất một ngày.
+  connection_needed:
+    en: Choose a connection.
+    vi: Hãy chọn một kết nối.
+  folder_needed:
+    en: Choose the folder the report is written to.
+    vi: Hãy chọn thư mục để ghi báo cáo.
+  production_needs_tick:
+    en: "\"%{name}\" is a Production connection: tick that this task may change it unattended, or do not save it."
+    vi: "\"%{name}\" là kết nối Production: hãy tích chọn cho phép tác vụ này thay đổi nó khi không có người giám sát, hoặc đừng lưu."
+  production_not_allowed:
+    en: "This task changes \"%{name}\", which asks for a confirmation, and it was not saved with that allowed. Edit it and tick the permission."
+    vi: "Tác vụ này thay đổi \"%{name}\", kết nối đòi xác nhận, và nó chưa được lưu kèm quyền đó. Hãy sửa tác vụ và tích chọn quyền."
+  create_tables_first:
+    en: "Some tables do not exist yet: run the transfer once to create them, then save it as a task."
+    vi: "Một số bảng chưa tồn tại: hãy chạy chuyển dữ liệu một lần để tạo chúng, rồi lưu thành tác vụ."
+  restore_selection_not_saved:
+    en: A restore of chosen entries cannot be saved as a task.
+    vi: Không thể lưu thành tác vụ một lần khôi phục chỉ gồm các mục đã chọn.
+  copy_name:
+    en: "%{name} (copy)"
+    vi: "%{name} (bản sao)"
+  copy_name_n:
+    en: "%{name} (copy %{n})"
+    vi: "%{name} (bản sao %{n})"
+  default_name_new_script:
+    en: SQL script
+    vi: Script SQL
+  default_name_query:
+    en: Export of a query
+    vi: Xuất kết quả truy vấn
+  default_name_table:
+    en: "Transfer %{table}"
+    vi: "Chuyển %{table}"
+  default_name_tables:
+    en: "Transfer from %{place}"
+    vi: "Chuyển từ %{place}"
+  default_name_script:
+    en: "Run %{file}"
+    vi: "Chạy %{file}"
+  default_name_backup:
+    en: "Backup %{database}"
+    vi: "Sao lưu %{database}"
+  default_name_restore:
+    en: "Restore %{database}"
+    vi: "Khôi phục %{database}"
+  default_name_schema_compare:
+    en: "Compare schemas %{source} / %{target}"
+    vi: "So sánh schema %{source} / %{target}"
+  default_name_data_compare:
+    en: "Compare data %{source} / %{target}"
+    vi: "So sánh dữ liệu %{source} / %{target}"
+  nothing_to_transfer:
+    en: This task has nothing to transfer.
+    vi: Tác vụ này không có gì để chuyển.
+  gone:
+    en: This task no longer exists.
+    vi: Tác vụ này không còn nữa.
+  already_running:
+    en: This task is running already.
+    vi: Tác vụ này đang chạy.
+  connect_failed:
+    en: "Could not open the connection: %{error}"
+    vi: "Không mở được kết nối: %{error}"
+  connect_timeout:
+    en: The connection did not open in time.
+    vi: Kết nối không mở kịp thời gian.
+  was_cancelled:
+    en: The run was cancelled.
+    vi: Lần chạy đã bị huỷ.
+  progress_connecting:
+    en: Connecting…
+    vi: Đang kết nối…
+  progress_running:
+    en: Starting…
+    vi: Đang bắt đầu…
+  progress_cancelling:
+    en: Cancelling…
+    vi: Đang huỷ…
+  progress_transfer:
+    en: "Table %{n} of %{total}, %{rows} rows read"
+    vi: "Bảng %{n}/%{total}, đã đọc %{rows} dòng"
+  progress_script:
+    en: "%{ok} statements run, %{failed} failed"
+    vi: "Đã chạy %{ok} câu lệnh, %{failed} lỗi"
+  progress_bytes:
+    en: "%{bytes} written"
+    vi: "Đã ghi %{bytes}"
+  progress_data_compare:
+    en: "%{same} rows alike, %{different} different"
+    vi: "%{same} dòng giống, %{different} khác"
+  notice_failed:
+    en: "Task \"%{name}\" failed: %{message}"
+    vi: "Tác vụ \"%{name}\" thất bại: %{message}"
+  notice_done:
+    en: "Task \"%{name}\" finished: %{message}"
+    vi: "Tác vụ \"%{name}\" đã xong: %{message}"
+  notice_cancelled:
+    en: "Task \"%{name}\" was cancelled."
+    vi: "Tác vụ \"%{name}\" đã bị huỷ."
+  script_file_missing:
+    en: The script file is not set.
+    vi: Chưa chọn tệp script.
+  script_empty:
+    en: The script has no statements.
+    vi: Script không có câu lệnh nào.
+  report_folder_failed:
+    en: "Could not create the folder %{folder}: %{error}"
+    vi: "Không tạo được thư mục %{folder}: %{error}"
+  report_write_failed:
+    en: "Could not write %{path}: %{error}"
+    vi: "Không ghi được %{path}: %{error}"
+  transfer_done:
+    en: "%{tables} table(s), %{rows} rows"
+    vi: "%{tables} bảng, %{rows} dòng"
+  script_done:
+    en: "%{ok} statements ran, %{failed} failed"
+    vi: "Đã chạy %{ok} câu lệnh, %{failed} lỗi"
+  backup_done:
+    en: "Done, %{bytes}"
+    vi: "Xong, %{bytes}"
+  schema_compare_done:
+    en: "%{only_source} only in the source, %{only_target} only in the target, %{different} different, %{identical} identical"
+    vi: "%{only_source} chỉ ở nguồn, %{only_target} chỉ ở đích, %{different} khác nhau, %{identical} giống nhau"
+  data_compare_done:
+    en: "%{same} alike, %{different} different, %{only_source} only in the source, %{only_target} only in the target"
+    vi: "%{same} giống, %{different} khác, %{only_source} chỉ ở nguồn, %{only_target} chỉ ở đích"
+  data_compare_tables_done:
+    en: "%{tables} tables: %{identical} identical, %{differs} differ, %{errors} failed; %{rows} differing rows"
+    vi: "%{tables} bảng: %{identical} giống nhau, %{differs} khác nhau, %{errors} lỗi; %{rows} dòng khác"
+  default_name_data_compare_tables:
+    en: "Compare data of %{count} tables %{source} / %{target}"
+    vi: "So sánh dữ liệu %{count} bảng %{source} / %{target}"
+  default_name_data_compare_queries:
+    en: "Compare query results %{source} / %{target}"
+    vi: "So sánh kết quả truy vấn %{source} / %{target}"

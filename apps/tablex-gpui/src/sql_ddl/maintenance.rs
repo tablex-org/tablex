@@ -194,6 +194,43 @@ pub(super) fn duckdb_statements(d: &dyn DdlDialect, op: MaintenanceOp, target: &
     }
 }
 
+// ---- Oracle -----------------------------------------------------------------------------------------------
+
+pub(super) fn oracle_ops(scope: MaintenanceScope) -> &'static [MaintenanceOp] {
+    use MaintenanceOp::*;
+    match scope {
+        // Gather optimizer statistics (DBMS_STATS) of a table or of every table of a schema.
+        MaintenanceScope::Table | MaintenanceScope::Schema => &[Analyze],
+        MaintenanceScope::Database => &[],
+    }
+}
+
+/// `CALL DBMS_STATS.GATHER_TABLE_STATS('owner', 'table')`: the names are the catalog's own, so they are string literals, not quoted
+/// identifiers. A table with no schema is the session user's.
+pub(super) fn oracle_statements(d: &dyn DdlDialect, op: MaintenanceOp, target: &MaintenanceTarget) -> Result<Vec<String>, DdlError> {
+    use MaintenanceOp::*;
+    let owner = |schema: Option<&str>| schema.filter(|schema| !schema.is_empty()).map_or_else(|| "USER".to_owned(), |schema| super::literal(d, schema));
+    match (target, op) {
+        (MaintenanceTarget::Tables(tables), Analyze) => {
+            if tables.is_empty() {
+                return Err(DdlError::Invalid("No table to run it on.".into()));
+            }
+            tables
+                .iter()
+                .map(|table| {
+                    ident(d, "table", &table.name)?;
+                    Ok(format!("CALL DBMS_STATS.GATHER_TABLE_STATS({}, {})", owner(table.schema.as_deref()), super::literal(d, &table.name)))
+                })
+                .collect()
+        }
+        (MaintenanceTarget::Schema(name), Analyze) => {
+            ident(d, "schema", name)?;
+            Ok(vec![format!("CALL DBMS_STATS.GATHER_SCHEMA_STATS({})", super::literal(d, name))])
+        }
+        _ => Err(unsupported(d, op, "for this")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::*;

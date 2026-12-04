@@ -83,6 +83,9 @@ pub(in crate::app) enum EntityState {
     Loading,
     Ready,
     Failed(String),
+    /// The table is not on the server (dropped or renamed there). Not an error: a named diagram
+    /// keeps listing it until the user removes it.
+    Missing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +156,8 @@ pub(in crate::app) enum RelatedProperties {
     Loading,
     Ready(Arc<TableProperties>),
     Failed(String),
+    /// The server has no such table.
+    Missing,
 }
 
 /// One foreign key between two tables, before entity ids exist.
@@ -169,7 +174,7 @@ impl TableRef {
     /// Resolves a driver-supplied table name (bare, `schema.table`, optionally
     /// quoted with `"…"` / `` `…` `` / `[…]`) relative to `focus`: same
     /// database, schema from the qualifier else the focus schema.
-    fn resolve(raw: &str, focus: &TableRef) -> Self {
+    pub(in crate::app) fn resolve(raw: &str, focus: &TableRef) -> Self {
         let mut parts = split_qualified_name(raw);
         let table = parts.pop().unwrap_or_default();
         let schema = match parts.pop() {
@@ -325,6 +330,19 @@ fn link_relations(
         .collect()
 }
 
+/// `table` itself when `refs` (sorted) holds it, else the one table of `refs` with its schema and name
+/// in another database; `table` when there is none or several.
+fn in_other_database(refs: &[&TableRef], table: TableRef) -> TableRef {
+    if refs.binary_search(&&table).is_ok() {
+        return table;
+    }
+    let mut same = refs.iter().filter(|other| other.schema == table.schema && other.table == table.table);
+    match (same.next(), same.next()) {
+        (Some(found), None) => (*found).clone(),
+        _ => table,
+    }
+}
+
 /// Related tables (not the focus) in `TableRef` order.
 fn related_set(focus: &TableRef, specs: &[RelationSpec]) -> BTreeSet<TableRef> {
     specs
@@ -445,6 +463,9 @@ impl DiagramEntity {
             }
             RelatedProperties::Failed(msg) => {
                 Self::placeholder(table, label, fk_columns, EntityState::Failed(msg))
+            }
+            RelatedProperties::Missing => {
+                Self::placeholder(table, label, fk_columns, EntityState::Missing)
             }
         }
     }
@@ -635,6 +656,9 @@ impl DiagramGraph {
                 continue;
             };
             for (child, parent, fk) in fk_edges(owner, props) {
+                // A key names its tables relative to the owner's database; in a diagram of tables of
+                // several databases (a named one) the same schema and table of another database is the one meant.
+                let (child, parent) = (in_other_database(&refs, child), in_other_database(&refs, parent));
                 let inside = position(&child).is_some() && position(&parent).is_some();
                 if inside {
                     specs.push(RelationSpec::new(child, parent, fk));

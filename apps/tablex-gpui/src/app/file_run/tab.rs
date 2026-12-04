@@ -13,7 +13,7 @@ use gpui::{Context, Entity, Window};
 
 use super::super::data_import::Gate;
 use super::super::data_transfer::{order, Namespace, TargetConnection};
-use super::super::structure_edit::apply::ApplyControl;
+use super::super::structure_edit::apply::{ApplyControl, SessionSpec};
 use super::super::*;
 use super::executor::DriverExecutor;
 use super::run::{self, excerpt, FileRun, Outcome, Progress, Report, Settings};
@@ -41,6 +41,61 @@ pub(in crate::app) struct FileRunInit {
     pub(in crate::app) target: Namespace,
     /// The file, when it is known (dropped, or a test); else the wizard asks.
     pub(in crate::app) path: Option<PathBuf>,
+}
+
+/// Where the statements of a run are read from.
+pub(in crate::app) enum ScriptSource {
+    File { path: PathBuf, encoding: Encoding },
+    /// The text of a task.
+    Text(String),
+}
+
+/// Everything the worker of a run needs, captured when it starts (no window, no entity).
+pub(in crate::app) struct FileWork {
+    spec: SessionSpec,
+    kind: ConnectionKind,
+    database: Option<String>,
+    schema: Option<String>,
+    source: ScriptSource,
+    settings: Settings,
+}
+
+impl FileWork {
+    /// Opens the session and runs the statements. Blocking: call it off the UI thread.
+    pub(in crate::app) fn run(self, progress: &Progress, control: &Arc<ApplyControl>, notify: &(dyn Fn() + Sync)) -> Report {
+        let Self { spec, kind, database, schema, source, mut settings } = self;
+        let started = std::time::Instant::now();
+        let failed = |message: String| Report::failed(message, started.elapsed());
+        let mut executor = match DriverExecutor::open(spec, kind, database, schema.as_deref(), control.clone()) {
+            Ok(executor) => executor,
+            Err(error) => return failed(t!("file_run.could_not_open_a_session_for_the_run", error = error).into_owned()),
+        };
+        // The server's version decides which versioned comments are code.
+        if settings.mysql.is_some() {
+            settings.mysql = executor.comments();
+        }
+        let text: Box<dyn std::io::BufRead> = match source {
+            ScriptSource::File { path, encoding } => {
+                let file = match std::fs::File::open(&path) {
+                    Ok(file) => file,
+                    Err(error) => return failed(t!("file_run.could_not_open", p1 = path.display(), error = error).into_owned()),
+                };
+                match encoding.decode(CountingReader::new(file, progress.bytes.clone())) {
+                    Ok(text) => text,
+                    Err(error) => return failed(t!("file_run.could_not_read", p1 = path.display(), error = error).into_owned()),
+                }
+            }
+            ScriptSource::Text(text) => {
+                progress.bytes.fetch_add(text.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                Box::new(std::io::Cursor::new(text.into_bytes()))
+            }
+        };
+        let lex = order::session_lex_options(kind, executor.dialect(), executor.server_version());
+        let mut reader = ScriptReader::new(text, lex, syntax_for(kind));
+        let cancelled = || control.is_cancelled();
+        let job = FileRun { settings, progress, cancelled: &cancelled, notify };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(&job, &mut reader, &mut executor))).unwrap_or_else(|_| failed(t!("file_run.the_run_stopped_unexpectedly").into_owned()))
+    }
 }
 
 /// The wizard's entity of a SQL file tab.
@@ -304,25 +359,27 @@ impl AppRoot {
         }
     }
 
-    /// Opens the session and runs the file on a worker thread. `confirmed`: the user said yes to a confirmation. The
-    /// gates are looked at again here, the moment the run starts: the connection may have become read-only, or one
-    /// that asks, while a dialog was open.
-    fn run_file(&mut self, request: RunRequest, confirmed: bool, cx: &mut Context<Self>) {
-        let RunRequest { tab_id, target, path, encoding, settings, .. } = request;
-        let Some(view) = self.file_runs.get(&tab_id).cloned() else { return };
+    /// The gate and the spec of the session of a run, looked at the moment it starts: the connection may have become read-only,
+    /// or one that asks, while a dialog was open. `confirmed`: the user said yes to a confirmation (a task says it at save time).
+    pub(in crate::app) fn file_work(&self, target: &Namespace, source: ScriptSource, settings: Settings, confirmed: bool) -> Result<FileWork, String> {
         let kind = match self.file_run_gate(&target.connection) {
-            Err(error) => return self.file_run_refused(tab_id, error.to_string(), cx),
-            Ok(gate) if gate.confirm && !confirmed => {
-                let message = t!("file_run.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned();
-                return self.file_run_refused(tab_id, message, cx);
-            }
+            Err(error) => return Err(error.to_string()),
+            Ok(gate) if gate.confirm && !confirmed => return Err(t!("file_run.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned()),
             Ok(gate) => gate.kind,
         };
         let Some(saved) = self.saved_connections.iter().find(|saved| saved.matches_id(&target.connection)).cloned() else {
-            return self.file_run_refused(tab_id, t!("file_run.this_connection_no_longer_exists").into_owned(), cx);
+            return Err(t!("file_run.this_connection_no_longer_exists").into_owned());
         };
-        let spec = match self.secondary_session_spec(&saved, &target.connection) {
-            Ok(spec) => spec,
+        let spec = self.secondary_session_spec(&saved, &target.connection)?;
+        Ok(FileWork { spec, kind, database: Some(target.database.clone()), schema: Some(target.schema.clone()), source, settings })
+    }
+
+    /// Opens the session and runs the file on a worker thread. `confirmed`: the user said yes to a confirmation.
+    fn run_file(&mut self, request: RunRequest, confirmed: bool, cx: &mut Context<Self>) {
+        let RunRequest { tab_id, target, path, encoding, settings, .. } = request;
+        let Some(view) = self.file_runs.get(&tab_id).cloned() else { return };
+        let work = match self.file_work(&target, ScriptSource::File { path, encoding }, settings, confirmed) {
+            Ok(work) => work,
             Err(message) => return self.file_run_refused(tab_id, message, cx),
         };
         let progress = Arc::new(Progress::default());
@@ -334,37 +391,11 @@ impl AppRoot {
         cx.defer(move |cx| started.update(cx, |view, cx| view.run_started(started_progress, started_control, cx)));
         let (tick, ticks) = smol::channel::bounded::<()>(1);
         let (worker_progress, worker_control) = (progress.clone(), control.clone());
-        let (database, schema) = (Some(target.database.clone()), Some(target.schema.clone()));
         let work = cx.background_executor().spawn(async move {
             smol::unblock(move || {
-                let started = std::time::Instant::now();
-                let failed = |message: String| Report::failed(message, started.elapsed());
-                let mut executor = match DriverExecutor::open(spec, kind, database, schema.as_deref(), worker_control.clone()) {
-                    Ok(executor) => executor,
-                    Err(error) => return failed(t!("file_run.could_not_open_a_session_for_the_run", error = error).into_owned()),
-                };
-                // The server's version decides which versioned comments are code.
-                let mut settings = settings;
-                if settings.mysql.is_some() {
-                    settings.mysql = executor.comments();
-                }
-                let file = match std::fs::File::open(&path) {
-                    Ok(file) => file,
-                    Err(error) => return failed(t!("file_run.could_not_open", p1 = path.display(), error = error).into_owned()),
-                };
-                let text = match encoding.decode(CountingReader::new(file, worker_progress.bytes.clone())) {
-                    Ok(text) => text,
-                    Err(error) => return failed(t!("file_run.could_not_read", p1 = path.display(), error = error).into_owned()),
-                };
-                let lex = order::session_lex_options(kind, executor.dialect(), executor.server_version());
-                let mut reader = ScriptReader::new(text, lex, syntax_for(kind));
-                let cancelled = || worker_control.is_cancelled();
-                let notify = || {
+                work.run(&worker_progress, &worker_control, &|| {
                     let _ = tick.try_send(());
-                };
-                let job = FileRun { settings, progress: &worker_progress, cancelled: &cancelled, notify: &notify };
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(&job, &mut reader, &mut executor)))
-                    .unwrap_or_else(|_| failed(t!("file_run.the_run_stopped_unexpectedly").into_owned()))
+                })
             })
             .await
         });
@@ -383,6 +414,22 @@ impl AppRoot {
         })
         .detach();
         cx.notify();
+    }
+
+    /// A script a task runs: no wizard. The report comes back through the future.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::app) fn start_file_run_for_task(
+        &mut self,
+        target: &Namespace,
+        source: ScriptSource,
+        settings: Settings,
+        control: Arc<ApplyControl>,
+        progress: Arc<Progress>,
+        notify: impl Fn() + Send + Sync + 'static,
+        cx: &mut Context<Self>,
+    ) -> Result<gpui::Task<Report>, String> {
+        let work = self.file_work(target, source, settings, true)?;
+        Ok(cx.background_executor().spawn(async move { smol::unblock(move || work.run(&progress, &control, &notify)).await }))
     }
 
     /// The run ended: tell the wizard, the Error Log, and bring the navigator and the open tables in line.

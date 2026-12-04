@@ -12,6 +12,9 @@ editor:
   vim_toggle_tip:
     en: Vim mode (on/off)
     vi: Chế độ Vim (bật/tắt)
+  compare_selection_with_clipboard:
+    en: Compare Selection with Clipboard
+    vi: So sánh vùng chọn với clipboard
   vim_normal:
     en: NORMAL
     vi: NORMAL
@@ -405,3 +408,39 @@ editor:
   no_transaction_open:
     en: No transaction is open.
     vi: Không có giao dịch nào đang mở.
+  file_changed_on_disk:
+    en: "%{file} changed on disk."
+    vi: "%{file} đã thay đổi trên đĩa."
+  reload:
+    en: Reload
+    vi: Tải lại
+  keep_mine:
+    en: Keep Mine
+    vi: Giữ bản của tôi
+  compare:
+    en: Compare
+    vi: So sánh
+  reloaded:
+    en: "Reloaded %{file}: it changed on disk."
+    vi: "Đã tải lại %{file} vì tệp thay đổi trên đĩa."
+  file_missing:
+    en: "%{file} was deleted or moved."
+    vi: "%{file} đã bị xoá hoặc di chuyển."
+  save_conflict_title:
+    en: The file changed on disk
+    vi: Tệp đã thay đổi trên đĩa
+  save_conflict_body:
+    en: Saving overwrites the changes made outside tablex.
+    vi: Lưu sẽ ghi đè các thay đổi ngoài tablex.
+  overwrite:
+    en: Overwrite
+    vi: Ghi đè
+  compare_title:
+    en: "%{file}: disk ↔ editor"
+    vi: "%{file}: đĩa ↔ trình soạn"
+  compare_disk:
+    en: "%{file} (disk)"
+    vi: "%{file} (đĩa)"
+  compare_editor:
+    en: "%{file} (editor)"
+    vi: "%{file} (trình soạn)"

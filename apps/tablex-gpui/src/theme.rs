@@ -76,6 +76,9 @@ palette! {
     type_number: rgb(0x74c69d), rgb(0x17794c);
     type_object: rgb(0xc9a36a), rgb(0x855f10);
     hover: rgb(0x2a2a2d), rgb(0xe8eaee);
+    /// A hovered tab that is not the active one: further from `chrome` than `hover`, which is
+    /// made for rows on `background`.
+    tab_hover: rgb(0x2f3035), rgb(0xdcdfe5);
     selected: rgb(0x303238), rgb(0xd9dee7);
     text: rgb(0xd7d7db), rgb(0x1f2329);
     text_muted: rgb(0x9c9da2), rgb(0x555b66);
@@ -347,12 +350,12 @@ mod tests {
     fn text_on_background_pairs_meet_contrast_targets_in_both_palettes() {
         let surfaces = [
             "background", "chrome", "sidebar", "surface", "grid_header", "grid_gutter", "hover",
-            "selected", "accent_surface",
+            "tab_hover", "selected", "accent_surface",
         ];
         for (mode, palette) in [("dark", &DARK), ("light", &LIGHT)] {
             for surface in surfaces {
                 let ground = token(palette, surface);
-                let base = !matches!(surface, "hover" | "selected" | "accent_surface");
+                let base = !matches!(surface, "hover" | "tab_hover" | "selected" | "accent_surface");
                 for (name, minimum) in [("text", 4.5), ("text_muted", 4.5), ("text_faint", 3.0)] {
                     // Hints are never drawn on a hovered / selected row.
                     if name == "text_faint" && !base {

@@ -3,7 +3,7 @@
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Problem {
+pub(in crate::app) enum Problem {
     /// The connection was deleted while the wizard was open.
     ConnectionGone,
     NotSql,

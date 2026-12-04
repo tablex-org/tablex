@@ -24,6 +24,7 @@ fn welcome_saved(name: &str, id: u128) -> SavedConnection {
         is_pinned: false,
         disabled: false,
         ssh_tunnel: false,
+        preset: None,
     }
 }
 

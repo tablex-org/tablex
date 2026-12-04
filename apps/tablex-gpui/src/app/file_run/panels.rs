@@ -333,6 +333,7 @@ impl FileRunView {
             if let Some(from) = report.resume_from {
                 buttons.push(button("filerun-resume", t!("file_run.run_from_statement", p1 = grouped(from)).into_owned()).primary().on_click(cx.listener(move |this, _, window, cx| this.resume(from, window, cx))).into_any_element());
             }
+            buttons.push(button("filerun-save-task", t!("tasks.save_as_task").into_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.save_as_task(window, cx))).into_any_element());
             buttons.push(button("filerun-again", t!("file_run.run_another_file").into_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.again(window, cx))).into_any_element());
             buttons.push(button("filerun-close", t!("file_run.close").into_owned()).on_click(cx.listener(|this, _, window, cx| this.close_tab(window, cx))).into_any_element());
         } else {
@@ -342,7 +343,10 @@ impl FileRunView {
             match self.step {
                 Step::Source => buttons.push(button("filerun-next", t!("file_run.next").into_owned()).primary().disabled(!self.can_leave_source()).on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
                 Step::Settings => buttons.push(button("filerun-next", t!("file_run.next").into_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
-                Step::Run => buttons.push(button("filerun-start", t!("file_run.run").into_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.begin_run(window, cx))).into_any_element()),
+                Step::Run => {
+                    buttons.push(button("filerun-save-task", t!("tasks.save_as_task").into_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.save_as_task(window, cx))).into_any_element());
+                    buttons.push(button("filerun-start", t!("file_run.run").into_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.begin_run(window, cx))).into_any_element());
+                }
             }
         }
         div()

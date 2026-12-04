@@ -212,7 +212,7 @@ fn a_table_tab_reloads_its_rows_and_a_file_tab_keeps_its_unsaved_text(cx: &mut T
             .open_query_tab_with_metadata("report.sql", TabMetadata { connection_id: connection_id.clone(), ..Default::default() });
         let entry = this.workspace.tab_mut(tab).unwrap();
         entry.sql = "select edited".into();
-        entry.file = Some(crate::workspace::SqlFile { path: "/tmp/report.sql".into(), saved: "select on_disk".into() });
+        entry.file = Some(crate::workspace::SqlFile::new("/tmp/report.sql".into(), "select on_disk".into()));
         cx.notify();
         tab
     });
@@ -301,7 +301,7 @@ fn a_closed_file_tab_whose_file_is_open_in_another_tab_shows_that_tab_and_opens_
             let tab = this.workspace.open_query_tab_with_metadata("report.sql", TabMetadata { connection_id: connection, ..Default::default() });
             let entry = this.workspace.tab_mut(tab).unwrap();
             entry.sql = text;
-            entry.file = Some(crate::workspace::SqlFile { path: "/tmp/one-tab-per-file.sql".into(), saved: "select on_disk".into() });
+            entry.file = Some(crate::workspace::SqlFile::new("/tmp/one-tab-per-file.sql".into(), "select on_disk".into()));
             cx.notify();
             tab
         })

@@ -141,6 +141,76 @@ pub(in crate::app) fn value_kind(type_name: &str) -> ValueKind {
     }
 }
 
+/// The type a column of this SQL type has in a Parquet file. A type that would not keep every value exactly (a decimal
+/// whose precision is unknown or over 38 digits, an integer wider than 64 bits, a time of day, JSON, anything unknown)
+/// is text, so no value is ever rounded or refused.
+pub(in crate::app) fn parquet_type(type_name: &str) -> engine_export::ParquetType {
+    use engine_export::ParquetType;
+    let lower = type_name.to_ascii_lowercase();
+    let head = base_type_head(type_name);
+    if head == "number" {
+        return oracle_number_parquet_type(&lower);
+    }
+    match value_kind(type_name) {
+        ValueKind::Integer if matches!(head.as_str(), "int128" | "int256" | "uint64" | "uint128" | "uint256") || lower.contains("unsigned") => {
+            ParquetType::Text
+        }
+        ValueKind::Integer => ParquetType::Int64,
+        ValueKind::Float => ParquetType::Float64,
+        ValueKind::Boolean => ParquetType::Bool,
+        ValueKind::Binary => ParquetType::Binary,
+        ValueKind::Decimal => decimal_arguments(&lower)
+            .filter(|(precision, scale)| (1..=38).contains(precision) && (0..=*precision).contains(scale))
+            .map_or(ParquetType::Text, |(precision, scale)| ParquetType::Decimal { precision: precision as u8, scale: scale as i8 }),
+        ValueKind::Temporal => match head.as_str() {
+            "date" | "date32" => ParquetType::Date,
+            "timestamptz" => ParquetType::Timestamp { utc: true },
+            "timestamp" if lower.contains("with time zone") => ParquetType::Timestamp { utc: true },
+            "timestamp" | "datetime" | "datetime2" | "datetime64" | "smalldatetime" => ParquetType::Timestamp { utc: false },
+            _ => ParquetType::Text,
+        },
+        ValueKind::Text if head == "bytea" => ParquetType::Binary,
+        ValueKind::Json | ValueKind::Text => ParquetType::Text,
+    }
+}
+
+/// The type name [`parquet_type`] reads for a column of a `kind` source: an Oracle `DATE` always has a
+/// time of day, which a Parquet `Date` would refuse, so it is the `TIMESTAMP` it really is. The
+/// type of every other engine is its own.
+pub(in crate::app) fn parquet_source_type(kind: Option<ConnectionKind>, data_type: &str) -> String {
+    if kind == Some(ConnectionKind::Oracle) && data_type.trim().eq_ignore_ascii_case("date") {
+        "TIMESTAMP(0)".to_owned()
+    } else {
+        data_type.to_owned()
+    }
+}
+
+/// Oracle `NUMBER(p)`, `NUMBER(p,s)`, `NUMBER` and `NUMBER(*,s)`: an integer of up to 18 digits is
+/// `Int64`, a scaled number within 38 digits an exact decimal; everything else (no precision,
+/// wider integers, a negative scale) is text, so no value is rounded or truncated.
+fn oracle_number_parquet_type(lower: &str) -> engine_export::ParquetType {
+    use engine_export::ParquetType;
+    let Some(inner) = lower.split_once('(').and_then(|(_, rest)| rest.split_once(')')).map(|(inner, _)| inner) else {
+        return ParquetType::Text;
+    };
+    let (precision, scale) = inner.split_once(',').unwrap_or((inner, "0"));
+    let (Ok(precision), Ok(scale)) = (precision.trim().parse::<i32>(), scale.trim().parse::<i32>()) else {
+        return ParquetType::Text;
+    };
+    match (precision, scale) {
+        (1..=18, 0) => ParquetType::Int64,
+        (1..=38, 1..) if scale <= precision => ParquetType::Decimal { precision: precision as u8, scale: scale as i8 },
+        _ => ParquetType::Text,
+    }
+}
+
+/// `(precision, scale)` of `decimal(10, 2)` / `numeric(10,2)`.
+fn decimal_arguments(lower: &str) -> Option<(i32, i32)> {
+    let inner = lower.split_once('(')?.1.split_once(')')?.0;
+    let (precision, scale) = inner.split_once(',')?;
+    Some((precision.trim().parse().ok()?, scale.trim().parse().ok()?))
+}
+
 pub(in crate::app) fn grid_column_type_color(data_type: &str) -> gpui::Rgba {
     match column_type_category(data_type) {
         ColumnTypeCategory::Number => theme::type_number(),

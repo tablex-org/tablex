@@ -19,6 +19,7 @@ use engine_driver_host::DriverSession;
 use super::super::data_transfer::Namespace;
 use super::super::structure_edit::apply::SessionSpec;
 use crate::connections::ConnectionKind;
+use crate::data_dictionary::ObjectKind;
 use crate::navigator::{schema_columns, sql_driver, LoadRequest, ObjectGroup};
 use crate::sql_ddl::compare::{CompareOptions, SchemaSnapshot, SnapObject};
 use crate::sql_ddl::NameRules;
@@ -27,6 +28,12 @@ use crate::sql_ddl::NameRules;
 pub(in crate::app) trait SchemaReader: Send {
     /// `(name, is_view)` of the tables and views of the namespace.
     fn list(&mut self) -> Result<Vec<(String, bool)>, String>;
+    /// Every table, view and materialized view of the namespace (what a data dictionary documents). A reader that has no
+    /// materialized views says what `list` says.
+    fn list_all(&mut self) -> Result<Vec<(String, crate::data_dictionary::ObjectKind)>, String> {
+        use crate::data_dictionary::ObjectKind;
+        Ok(self.list()?.into_iter().map(|(name, view)| (name, if view { ObjectKind::View } else { ObjectKind::Table })).collect())
+    }
     /// `None`: the object is gone (dropped since the list was read).
     fn describe(&mut self, name: &str) -> Result<Option<TableProperties>, String>;
     /// The properties of the tables and views of the namespace in as few requests as the reader can, a page at a time: `page` gets
@@ -39,7 +46,7 @@ pub(in crate::app) trait SchemaReader: Send {
 }
 
 /// Fewest objects to describe for the pages of `describe_all` to be worth asking: a few objects cost less one by one.
-const BULK_MIN: usize = 8;
+pub(in crate::app) const BULK_MIN: usize = 8;
 /// Objects a page of `describe_all` holds: each comes with its whole description, so a page stays small.
 const BULK_PAGE: u64 = 50;
 
@@ -54,7 +61,7 @@ pub(in crate::app) enum ReaderSource {
 }
 
 impl ReaderSource {
-    fn open(self, namespace: &Namespace, kind: ConnectionKind) -> Result<Box<dyn SchemaReader>, String> {
+    pub(in crate::app) fn open(self, namespace: &Namespace, kind: ConnectionKind) -> Result<Box<dyn SchemaReader>, String> {
         match self {
             Self::Driver(spec) => Ok(Box::new(DriverReader::open(*spec, namespace.clone(), kind)?)),
             #[cfg(test)]
@@ -227,6 +234,18 @@ fn node_name(node: &engine_driver_api::NavigatorNode) -> &str {
 
 /// The names of the tables and views of `namespace`, a page of the navigator at a time.
 pub(in crate::app) fn list_objects(session: &mut DriverSession, namespace: &Namespace, supports_schemas: bool) -> Result<Vec<(String, bool)>, String> {
+    Ok(list_all_objects(session, namespace, supports_schemas)?
+        .into_iter()
+        .filter_map(|(name, kind)| match kind {
+            ObjectKind::Table => Some((name, false)),
+            ObjectKind::View => Some((name, true)),
+            _ => None,
+        })
+        .collect())
+}
+
+/// [`list_objects`] with the materialized views the same listing carries (the plain listing of PostgreSQL has them).
+pub(in crate::app) fn list_all_objects(session: &mut DriverSession, namespace: &Namespace, supports_schemas: bool) -> Result<Vec<(String, ObjectKind)>, String> {
     let load = LoadRequest::Objects { connection: namespace.connection.clone(), database: namespace.database.clone(), schema: namespace.schema.clone(), group: ObjectGroup::Tables };
     let request = sql_driver::catalog_request(&load, supports_schemas, None).ok_or("This driver does not list its tables.")?;
     let nodes = sql_driver::collect_pages(request, false, |request| {
@@ -234,7 +253,18 @@ pub(in crate::app) fn list_objects(session: &mut DriverSession, namespace: &Name
         session.list_nav_nodes(&json).map_err(|error| crate::sessions::redact_secrets(&error.to_string()))
     })
     .map_err(|error| error.to_string())?;
-    Ok(nodes.iter().filter(|node| node.kind == "table" || node.kind == "view").map(|node| (node_name(node).to_owned(), node.kind == "view")).collect())
+    Ok(nodes
+        .iter()
+        .filter_map(|node| {
+            let kind = match node.kind.as_str() {
+                "table" => ObjectKind::Table,
+                "view" => ObjectKind::View,
+                "materialized_view" => ObjectKind::MaterializedView,
+                _ => return None,
+            };
+            Some((node_name(node).to_owned(), kind))
+        })
+        .collect())
 }
 
 /// What the driver says of one table or view; `None`: it is gone.
@@ -262,6 +292,10 @@ pub(in crate::app) fn session_supports_schemas(session: &DriverSession, kind: Co
 impl SchemaReader for DriverReader {
     fn list(&mut self) -> Result<Vec<(String, bool)>, String> {
         list_objects(&mut self.session, &self.namespace, self.supports_schemas)
+    }
+
+    fn list_all(&mut self) -> Result<Vec<(String, ObjectKind)>, String> {
+        list_all_objects(&mut self.session, &self.namespace, self.supports_schemas)
     }
 
     fn describe(&mut self, name: &str) -> Result<Option<TableProperties>, String> {

@@ -2,8 +2,8 @@
 //!
 //! Every value that comes from the user or the server is its own argument (never pasted into a shell
 //! line), and written as `--name=value` so a name that starts with `-` cannot become an option. A
-//! command line holds no secret: the password is in a private file the environment (PostgreSQL) or the
-//! first argument (MySQL, MariaDB) points to.
+//! command line holds no secret: the password is in a private file the environment (PostgreSQL), the
+//! first argument (MySQL, MariaDB) or `--config` (MongoDB) points to.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -23,6 +23,9 @@ pub enum OptionsError {
     JobsWithSingleTransaction,
     CleanWithDataOnly,
     NothingSelected,
+    /// `mongodump` takes a filter for one collection only.
+    QueryNeedsOneCollection,
+    QueryNotJson,
 }
 
 impl std::fmt::Display for OptionsError {
@@ -34,7 +37,9 @@ impl std::fmt::Display for OptionsError {
             Self::JobsNeedDirectory => f.write_str("Parallel jobs need the directory format."),
             Self::JobsWithSingleTransaction => f.write_str("Parallel jobs and a single transaction cannot be combined."),
             Self::CleanWithDataOnly => f.write_str("Dropping objects first (clean) or creating the database needs the structure: it cannot be combined with data only."),
-            Self::NothingSelected => f.write_str("Select at least one schema or table, or back up the whole database."),
+            Self::NothingSelected => f.write_str("Select at least one schema, table or collection, or back up the whole database."),
+            Self::QueryNeedsOneCollection => f.write_str("A filter applies to one collection: select exactly one, or clear the filter."),
+            Self::QueryNotJson => f.write_str("The filter must be a JSON object in Extended JSON, like {\"status\": \"active\"}."),
         }
     }
 }
@@ -148,7 +153,7 @@ fn pg_connection(endpoint: &Endpoint, database: &str, passfile: Option<&Path>, a
 
 // ---- pg_dump ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PgFormat {
     Plain,
     Custom,
@@ -188,7 +193,7 @@ impl PgFormat {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Content {
     SchemaAndData,
     SchemaOnly,
@@ -208,7 +213,7 @@ impl Content {
 }
 
 /// What of the database is dumped.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PgScope {
     Everything,
     Schemas(Vec<String>),
@@ -216,7 +221,8 @@ pub enum PgScope {
     Tables(Vec<(String, String)>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PgDumpOptions {
     pub format: PgFormat,
     pub content: Content,
@@ -308,7 +314,8 @@ pub fn pg_dump(tool: &Found, endpoint: &Endpoint, database: &str, passfile: Opti
 
 // ---- pg_restore ------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PgRestoreOptions {
     /// DROP the objects first, with IF EXISTS.
     pub clean: bool,
@@ -359,14 +366,15 @@ pub fn pg_restore_list(tool: &Found, archive: &Path) -> Invocation {
 
 // ---- mysqldump / mariadb-dump -----------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MysqlScope {
     /// Every table, view and routine of the database.
     Database,
     Tables(Vec<String>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct MysqlDumpOptions {
     pub scope: MysqlScope,
     /// One transaction with a consistent snapshot, so the tables are read as of one moment without locking them.
@@ -455,6 +463,151 @@ pub fn mysql_dump(tool: &Found, server: ConnectionKind, server_major: Option<u32
     // The login file MySQL clients read last, which could override anything above: one that does not exist.
     let no_login_file = defaults_file.parent().unwrap_or_else(|| Path::new("")).join("no-login.cnf");
     Ok(Invocation { program: tool.path.clone(), args, env: vec![("MYSQL_TEST_LOGIN_FILE", no_login_file.into())], env_remove: MYSQL_ENV_REMOVE })
+}
+
+// ---- mongodump / mongorestore -----------------------------------------------------------------------------
+
+/// Which members of a replica set `mongodump` reads from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ReadPreference {
+    Primary,
+    PrimaryPreferred,
+    Secondary,
+    SecondaryPreferred,
+    Nearest,
+}
+
+impl ReadPreference {
+    pub const ALL: [Self; 5] = [Self::Primary, Self::PrimaryPreferred, Self::Secondary, Self::SecondaryPreferred, Self::Nearest];
+
+    /// The mode as `--readPreference` spells it.
+    pub fn mode(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::PrimaryPreferred => "primaryPreferred",
+            Self::Secondary => "secondary",
+            Self::SecondaryPreferred => "secondaryPreferred",
+            Self::Nearest => "nearest",
+        }
+    }
+}
+
+/// What of the database `mongodump` reads.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum MongoScope {
+    Database,
+    /// The collections chosen, and the others of the database. One chosen is `--collection`; several are every other one
+    /// `--excludeCollection`, since `mongodump` takes no list of collections to dump.
+    Collections { selected: Vec<String>, others: Vec<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct MongoDumpOptions {
+    pub scope: MongoScope,
+    /// One archive file (`--archive`), else a folder (`--out`).
+    pub archive: bool,
+    pub gzip: bool,
+    /// An Extended JSON filter, for one collection (written to a private file: `--queryFile`).
+    pub query: Option<String>,
+    pub read_preference: Option<ReadPreference>,
+    pub parallel_collections: Option<u32>,
+}
+
+impl Default for MongoDumpOptions {
+    fn default() -> Self {
+        Self { scope: MongoScope::Database, archive: false, gzip: false, query: None, read_preference: None, parallel_collections: None }
+    }
+}
+
+impl MongoDumpOptions {
+    /// The filter, when there is one (a blank one is none).
+    pub fn filter(&self) -> Option<&str> {
+        self.query.as_deref().map(str::trim).filter(|query| !query.is_empty())
+    }
+
+    pub fn validate(&self) -> Result<(), OptionsError> {
+        if let Some(jobs) = self.parallel_collections {
+            if !(1..=MAX_JOBS).contains(&jobs) {
+                return Err(OptionsError::JobsRange(jobs));
+            }
+        }
+        let one_collection = match &self.scope {
+            MongoScope::Database => false,
+            MongoScope::Collections { selected, .. } if selected.is_empty() => return Err(OptionsError::NothingSelected),
+            MongoScope::Collections { selected, .. } => selected.len() == 1,
+        };
+        match self.filter() {
+            None => Ok(()),
+            Some(_) if !one_collection => Err(OptionsError::QueryNeedsOneCollection),
+            Some(query) if serde_json::from_str::<serde_json::Value>(query).is_ok_and(|value| value.is_object()) => Ok(()),
+            Some(_) => Err(OptionsError::QueryNotJson),
+        }
+    }
+}
+
+/// `mongodump` of `database` into `output` (a folder, or the archive file). `config` is the private file that holds the address, as
+/// `--config`; `query_file` the private file of the filter.
+pub fn mongo_dump(tool: &Found, config: &Path, database: &str, options: &MongoDumpOptions, query_file: Option<&Path>, output: &Path) -> Result<Invocation, OptionsError> {
+    options.validate()?;
+    let mut args: Vec<OsString> = vec![arg("config", config), arg("db", database)];
+    match &options.scope {
+        MongoScope::Database => {}
+        MongoScope::Collections { selected, .. } if selected.len() == 1 => args.push(arg("collection", &selected[0])),
+        MongoScope::Collections { others, .. } => args.extend(others.iter().map(|name| arg("excludeCollection", name))),
+    }
+    args.push(arg(if options.archive { "archive" } else { "out" }, output));
+    if options.gzip {
+        args.push("--gzip".into());
+    }
+    args.extend(query_file.map(|file| arg("queryFile", file)));
+    args.extend(options.read_preference.map(|mode| arg("readPreference", mode.mode())));
+    args.extend(options.parallel_collections.map(|jobs| arg("numParallelCollections", jobs.to_string())));
+    Ok(Invocation { program: tool.path.clone(), args, env: Vec::new(), env_remove: &[] })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct MongoRestoreOptions {
+    /// The backup is one archive file (`--archive`), else a folder (`--dir`).
+    pub archive: bool,
+    pub gzip: bool,
+    /// Drop each collection before it is restored.
+    pub drop: bool,
+    /// Namespace patterns to restore (`shop.orders`, `shop.*`); none: everything in the backup.
+    pub ns_include: Vec<String>,
+    /// `(database in the backup, database to restore into)`.
+    pub into: Option<(String, String)>,
+    pub no_index_restore: bool,
+    pub stop_on_error: bool,
+    /// Read the backup and say what would be restored, writing nothing.
+    pub dry_run: bool,
+}
+
+/// `mongorestore` of `backup` (an archive file or a folder). `config` is the private file that holds the address, as `--config`.
+pub fn mongo_restore(tool: &Found, config: &Path, options: &MongoRestoreOptions, backup: &Path) -> Invocation {
+    let mut args: Vec<OsString> = vec![arg("config", config), arg(if options.archive { "archive" } else { "dir" }, backup)];
+    if options.gzip {
+        args.push("--gzip".into());
+    }
+    if options.drop {
+        args.push("--drop".into());
+    }
+    if let Some((from, to)) = &options.into {
+        // The database that moves is the only one restored, unless the patterns say more.
+        if options.ns_include.is_empty() {
+            args.push(arg("nsInclude", format!("{from}.*")));
+        }
+        args.push(arg("nsFrom", format!("{from}.*")));
+        args.push(arg("nsTo", format!("{to}.*")));
+    }
+    args.extend(options.ns_include.iter().map(|pattern| arg("nsInclude", pattern)));
+    for (on, flag) in [(options.no_index_restore, "--noIndexRestore"), (options.stop_on_error, "--stopOnError"), (options.dry_run, "--dryRun")] {
+        if on {
+            args.push(flag.into());
+        }
+    }
+    Invocation { program: tool.path.clone(), args, env: Vec::new(), env_remove: &[] }
 }
 
 #[cfg(test)]
@@ -639,6 +792,85 @@ mod tests {
         assert!(run(found(Tool::MysqlDump, Family::Mysql, 8), ConnectionKind::Mariadb).contains(&"--column-statistics=0".to_owned()));
         assert!(!run(found(Tool::MysqlDump, Family::Mysql, 8), ConnectionKind::Mysql).contains(&"--column-statistics=0".to_owned()));
         assert!(!run(found(Tool::MariadbDump, Family::Mariadb, 11), ConnectionKind::Mariadb).contains(&"--column-statistics=0".to_owned()));
+    }
+
+    fn mongo_found(tool: Tool) -> Found {
+        Found { tool, path: PathBuf::from(format!("/opt/bin/{}", tool.program())), version: ToolVersion { family: Family::Mongo, version: Version { major: 100, minor: 9, patch: 4 } } }
+    }
+
+    #[test]
+    fn mongodump_gets_the_config_the_database_the_scope_and_every_option_as_separate_arguments() {
+        let tool = mongo_found(Tool::MongoDump);
+        let config = Path::new("/tmp/p/mongo.yaml");
+        let args = |options: &MongoDumpOptions, query: Option<&Path>, output: &str| text(&mongo_dump(&tool, config, "shop", options, query, Path::new(output)).unwrap());
+
+        // The whole database into a folder: nothing else.
+        assert_eq!(args(&MongoDumpOptions::default(), None, "/out/dump"), ["--config=/tmp/p/mongo.yaml", "--db=shop", "--out=/out/dump"]);
+        // An archive with gzip, a read preference and parallel collections.
+        let options = MongoDumpOptions { archive: true, gzip: true, read_preference: Some(ReadPreference::SecondaryPreferred), parallel_collections: Some(8), ..MongoDumpOptions::default() };
+        assert_eq!(args(&options, None, "/out/shop.archive"), ["--config=/tmp/p/mongo.yaml", "--db=shop", "--archive=/out/shop.archive", "--gzip", "--readPreference=secondaryPreferred", "--numParallelCollections=8"]);
+        // Several collections: one run, every other one excluded.
+        let several = MongoDumpOptions { scope: MongoScope::Collections { selected: vec!["orders".into(), "items".into()], others: vec!["logs".into(), "-odd=name".into()] }, ..MongoDumpOptions::default() };
+        assert_eq!(args(&several, None, "/out/dump"), ["--config=/tmp/p/mongo.yaml", "--db=shop", "--excludeCollection=logs", "--excludeCollection=-odd=name", "--out=/out/dump"]);
+        // One collection with a filter.
+        let one = MongoDumpOptions { scope: MongoScope::Collections { selected: vec!["orders".into()], others: vec!["items".into()] }, query: Some("{\"status\": \"active\"}".into()), ..MongoDumpOptions::default() };
+        assert_eq!(args(&one, Some(Path::new("/tmp/p/query.json")), "/out/dump"), ["--config=/tmp/p/mongo.yaml", "--db=shop", "--collection=orders", "--out=/out/dump", "--queryFile=/tmp/p/query.json"]);
+    }
+
+    #[test]
+    fn mongodump_options_that_cannot_work_together_are_refused_before_anything_runs() {
+        let tool = mongo_found(Tool::MongoDump);
+        let run = |options: MongoDumpOptions| mongo_dump(&tool, Path::new("/c"), "shop", &options, None, Path::new("/o")).unwrap_err();
+        let collections = |selected: &[&str]| MongoScope::Collections { selected: selected.iter().map(|name| (*name).to_owned()).collect(), others: Vec::new() };
+        assert_eq!(run(MongoDumpOptions { scope: collections(&[]), ..MongoDumpOptions::default() }), OptionsError::NothingSelected);
+        assert_eq!(run(MongoDumpOptions { query: Some("{}".into()), ..MongoDumpOptions::default() }), OptionsError::QueryNeedsOneCollection);
+        assert_eq!(run(MongoDumpOptions { scope: collections(&["a", "b"]), query: Some("{}".into()), ..MongoDumpOptions::default() }), OptionsError::QueryNeedsOneCollection);
+        assert_eq!(run(MongoDumpOptions { scope: collections(&["a"]), query: Some("[1]".into()), ..MongoDumpOptions::default() }), OptionsError::QueryNotJson);
+        assert_eq!(run(MongoDumpOptions { scope: collections(&["a"]), query: Some("{status: active}".into()), ..MongoDumpOptions::default() }), OptionsError::QueryNotJson);
+        assert_eq!(run(MongoDumpOptions { parallel_collections: Some(0), ..MongoDumpOptions::default() }), OptionsError::JobsRange(0));
+        // A blank filter is no filter, and Extended JSON is JSON.
+        let ok = |query: &str| MongoDumpOptions { scope: collections(&["a"]), query: Some(query.into()), ..MongoDumpOptions::default() }.validate();
+        assert!(ok("  ").is_ok() && ok("{\"day\": {\"$gte\": {\"$date\": \"2024-01-01T00:00:00Z\"}}}").is_ok());
+        assert!(MongoDumpOptions { query: Some("  ".into()), ..MongoDumpOptions::default() }.validate().is_ok(), "a blank filter does not need a collection");
+    }
+
+    #[test]
+    fn mongorestore_gets_the_backup_and_its_options_and_a_database_is_moved_with_nsfrom_and_nsto() {
+        let tool = mongo_found(Tool::MongoRestore);
+        let config = Path::new("/tmp/p/mongo.yaml");
+        let plain = mongo_restore(&tool, config, &MongoRestoreOptions::default(), Path::new("/in/dump"));
+        assert_eq!(text(&plain), ["--config=/tmp/p/mongo.yaml", "--dir=/in/dump"]);
+        let options = MongoRestoreOptions {
+            archive: true,
+            gzip: true,
+            drop: true,
+            ns_include: vec!["shop.orders".into(), "shop.items".into()],
+            into: None,
+            no_index_restore: true,
+            stop_on_error: true,
+            dry_run: true,
+        };
+        let full = mongo_restore(&tool, config, &options, Path::new("/in/shop.archive"));
+        assert_eq!(
+            text(&full),
+            ["--config=/tmp/p/mongo.yaml", "--archive=/in/shop.archive", "--gzip", "--drop", "--nsInclude=shop.orders", "--nsInclude=shop.items", "--noIndexRestore", "--stopOnError", "--dryRun"]
+        );
+        // Into another database: only that database, renamed.
+        let moved = MongoRestoreOptions { into: Some(("shop".into(), "shop_copy".into())), ..MongoRestoreOptions::default() };
+        assert_eq!(text(&mongo_restore(&tool, config, &moved, Path::new("/in/dump"))), ["--config=/tmp/p/mongo.yaml", "--dir=/in/dump", "--nsInclude=shop.*", "--nsFrom=shop.*", "--nsTo=shop_copy.*"]);
+        let narrowed = MongoRestoreOptions { into: Some(("shop".into(), "shop_copy".into())), ns_include: vec!["shop.orders".into()], ..MongoRestoreOptions::default() };
+        assert_eq!(text(&mongo_restore(&tool, config, &narrowed, Path::new("/in/dump"))), ["--config=/tmp/p/mongo.yaml", "--dir=/in/dump", "--nsFrom=shop.*", "--nsTo=shop_copy.*", "--nsInclude=shop.orders"]);
+    }
+
+    #[test]
+    fn no_mongo_command_line_or_environment_holds_the_address() {
+        let dump = mongo_dump(&mongo_found(Tool::MongoDump), Path::new("/tmp/p/mongo.yaml"), "shop", &MongoDumpOptions::default(), None, Path::new("/o")).unwrap();
+        let restore = mongo_restore(&mongo_found(Tool::MongoRestore), Path::new("/tmp/p/mongo.yaml"), &MongoRestoreOptions::default(), Path::new("/i"));
+        for invocation in [dump, restore] {
+            let everything = format!("{} {:?} {:?}", invocation.command_line(), invocation.args, invocation.env);
+            assert!(!everything.contains("mongodb://") && !everything.contains("--uri") && !everything.contains("password"), "{everything}");
+            assert!(invocation.env.is_empty());
+        }
     }
 
     #[test]

@@ -188,6 +188,7 @@ impl<'a> TunnelRig<'a> {
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: None,
             });
             this.navigator.set_connections(this.saved_connections.clone());
             this.sync_sidebar_connections(cx);
@@ -521,7 +522,7 @@ fn ssh_tunnel_test_tunnel_reports_success_failure_and_asks_before_trusting_a_new
     };
 
     // Success: inline, no connection is made.
-    click(visual, "ssh-test-tunnel".into());
+    click_in_tab(visual, "ssh-test-tunnel");
     wait_done(visual);
     assert!(matches!(status(), TestStatus::Success { .. }), "{:?}", status());
     assert!(rendered(visual, "connection-ssh-test-status".into()));
@@ -540,7 +541,7 @@ fn ssh_tunnel_test_tunnel_reports_success_failure_and_asks_before_trusting_a_new
         port: 5432,
         reason: "connection refused".into(),
     });
-    click(visual, "ssh-test-tunnel".into());
+    click_in_tab(visual, "ssh-test-tunnel");
     wait_done(visual);
     let TestStatus::Failure(message) = status() else { panic!("a failure") };
     assert!(message.contains("cannot reach") && message.contains("connection refused"), "{message}");
@@ -549,7 +550,7 @@ fn ssh_tunnel_test_tunnel_reports_success_failure_and_asks_before_trusting_a_new
 
     // An unknown host: nothing is trusted until the dialog says so.
     opener.then(Err(unknown_host(BASTION)));
-    click(visual, "ssh-test-tunnel".into());
+    click_in_tab(visual, "ssh-test-tunnel");
     let mut shown = false;
     for _ in 0..400 {
         settle(visual);
@@ -581,7 +582,7 @@ fn ssh_tunnel_test_tunnel_reports_success_failure_and_asks_before_trusting_a_new
 
     // Declining leaves the key untrusted.
     opener.then(Err(unknown_host(BASTION)));
-    click(visual, "ssh-test-tunnel".into());
+    click_in_tab(visual, "ssh-test-tunnel");
     for _ in 0..400 {
         settle(visual);
         if visual.debug_bounds("ssh-trust-cancel").is_some() {
@@ -611,7 +612,7 @@ fn ssh_tunnel_a_changed_host_key_is_a_blocking_error_with_no_way_to_accept_it(cx
     fill_row(visual, "connection-config-ssh-host", BASTION);
     fill_row(visual, "connection-config-ssh-user", "deploy");
     fill_row(visual, "connection-config-ssh-password", "pw");
-    click(visual, "ssh-test-tunnel".into());
+    click_in_tab(visual, "ssh-test-tunnel");
     let mut shown = false;
     for _ in 0..400 {
         settle(visual);

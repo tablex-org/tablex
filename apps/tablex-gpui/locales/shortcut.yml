@@ -126,6 +126,12 @@ shortcut:
   title_results_refresh:
     en: "Refresh Results"
     vi: "Làm mới kết quả"
+  title_results_open_referenced_row:
+    en: "Open Referenced Row"
+    vi: "Mở dòng được tham chiếu"
+  title_results_show_referencing_rows:
+    en: "Show Referencing Rows"
+    vi: "Xem các dòng tham chiếu tới"
   title_results_edit_cell:
     en: "Edit Cell"
     vi: "Sửa ô"

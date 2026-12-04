@@ -386,6 +386,15 @@ impl ExportRequest {
                     palette::DANGER
                 );
             }
+            EntityState::Missing => {
+                let _ = write!(
+                    svg,
+                    "<text x=\"{}\" y=\"{}\" font-size=\"10\" text-anchor=\"end\" fill=\"{}\">missing</text>",
+                    num(x + w - 8.0),
+                    num(y + m.header_height / 2.0 + 3.5),
+                    palette::FAINT
+                );
+            }
         }
         let mut row_top = y + m.header_height;
         let visible: Vec<&DiagramColumn> = entity.columns.iter().filter(|c| self.mode.shows(c)).collect();
@@ -805,6 +814,62 @@ impl ExportRequest {
         }
         out
     }
+}
+
+// ---- DDL ------------------------------------------------------------------------
+
+/// The entities that exist on the server, a foreign key's parent before its child; tables that do
+/// not depend on each other, and the tables of a cycle, go in name order. A pending (draft) key is
+/// not a dependency: the table it belongs to has no DDL yet.
+pub(in crate::app) fn ddl_order(graph: &DiagramGraph) -> Vec<usize> {
+    let ready = |index: usize| graph.entities[index].state == EntityState::Ready;
+    let mut remaining: Vec<usize> = (0..graph.entities.len()).filter(|&index| ready(index)).collect();
+    remaining.sort_by(|&a, &b| {
+        let (a, b) = (&graph.entities[a], &graph.entities[b]);
+        (&a.table.database, &a.table.schema, &a.table.table).cmp(&(&b.table.database, &b.table.schema, &b.table.table))
+    });
+    let parents = |child: usize| -> Vec<usize> {
+        graph
+            .relations
+            .iter()
+            .filter(|relation| relation.origin != RelationOrigin::Draft && relation.child.0 == child && relation.parent.0 != child)
+            .map(|relation| relation.parent.0)
+            .collect()
+    };
+    let mut order = Vec::with_capacity(remaining.len());
+    while !remaining.is_empty() {
+        // The first table, in name order, whose parents are all written; in a cycle, the first.
+        let next = remaining
+            .iter()
+            .position(|&index| parents(index).iter().all(|parent| !remaining.contains(parent)))
+            .unwrap_or(0);
+        order.push(remaining.remove(next));
+    }
+    order
+}
+
+/// The script of the tables' CREATE statements, in order; `None` when no table has one (the
+/// engine does not give its DDL). A table without one is named in a comment.
+pub(in crate::app) fn ddl_script(tables: &[(String, Option<String>)]) -> Option<String> {
+    if tables.iter().all(|(_, ddl)| ddl.as_deref().is_none_or(|ddl| ddl.trim().is_empty())) {
+        return None;
+    }
+    let mut script = String::new();
+    for (name, ddl) in tables {
+        match ddl.as_deref().map(str::trim).filter(|ddl| !ddl.is_empty()) {
+            Some(ddl) => {
+                script.push_str(ddl);
+                if !ddl.ends_with(';') {
+                    script.push(';');
+                }
+                script.push_str("\n\n");
+            }
+            None => {
+                let _ = writeln!(script, "-- {name}: no DDL from this connection\n");
+            }
+        }
+    }
+    Some(script)
 }
 
 // ---- JSON -----------------------------------------------------------------------

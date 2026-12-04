@@ -1836,7 +1836,7 @@ fn a_dangerous_write_is_refused_without_the_flag_and_asked_with_it(cx: &mut Test
     assert!(!question.type_name("conn"));
     assert!(!chat.update(cx, |chat, cx| chat.answer_question(&question, true, cx)), "a wrong name");
     assert_eq!(rig.session.run_count(), 0);
-    assert!(question.type_name(&question.connection.to_string()));
+    assert!(question.type_name(&question.connection));
     assert!(answer_armed(&chat, cx, true));
     wait(cx, "the end of the run", idle(&chat));
     assert_eq!(
@@ -1977,8 +1977,8 @@ fn a_second_question_while_one_waits_is_not_shown_and_is_not_approved() {
     }
     let first = super::approval::tests::question("UPDATE a SET x = 1");
     let second = super::approval::tests::question("UPDATE b SET x = 1");
-    transcript.apply(Update::Ask(first.clone()));
-    transcript.apply(Update::Ask(second.clone()));
+    transcript.apply(Update::Ask(Box::new(first.clone())));
+    transcript.apply(Update::Ask(Box::new(second.clone())));
     assert!(first.is_waiting());
     assert_eq!(
         second.answer(),
@@ -2104,8 +2104,8 @@ fn a_write_for_another_connection_than_the_chats_is_declined_with_a_reason_the_m
 }
 
 fn ask_of(statement: &str) -> Item {
-    Item::Update(super::model::Update::Ask(super::approval::tests::question(
-        statement,
+    Item::Update(super::model::Update::Ask(Box::new(
+        super::approval::tests::question(statement),
     )))
 }
 
@@ -2143,7 +2143,7 @@ fn a_question_that_arrives_after_a_stop_or_a_lowered_access_is_declined_at_once(
                         id: "x".into(),
                         name: "execute_query".into(),
                     }),
-                    Item::Update(super::model::Update::Ask(late.clone())),
+                    Item::Update(super::model::Update::Ask(Box::new(late.clone()))),
                 ],
                 cx,
             )

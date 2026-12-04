@@ -429,6 +429,12 @@ data_transfer:
   format:
     en: "Format"
     vi: "Định dạng"
+  compression:
+    en: "Compression"
+    vi: "Nén"
+  no_compression:
+    en: "None"
+    vi: "Không nén"
   database_or_schema:
     en: "Database or schema"
     vi: "Cơ sở dữ liệu hoặc schema"

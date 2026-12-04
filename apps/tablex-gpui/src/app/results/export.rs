@@ -9,6 +9,8 @@ pub(in crate::app) enum ContextExportFormat {
     Sql,
     Text,
     Xlsx,
+    Xml,
+    Parquet,
 }
 
 impl ContextExportFormat {
@@ -16,7 +18,9 @@ impl ContextExportFormat {
         (Self::Csv, "CSV"),
         (Self::CsvWithHeaders, "CSV with Headers"),
         (Self::Xlsx, "XLSX"),
+        (Self::Parquet, "Parquet"),
         (Self::Json, "JSON"),
+        (Self::Xml, "XML"),
         (Self::Markdown, "Markdown"),
         (Self::Sql, "SQL INSERT"),
         (Self::Text, "Text with Headers"),
@@ -26,11 +30,14 @@ impl ContextExportFormat {
 /// Writes `data` to `path`; the rows written and, for JSON, a note when
 /// repeated column names had to be made unique. `defaults` are the "export
 /// defaults" settings: CSV uses their delimiter, header choice and NULL text.
+/// `data_types` are the SQL types of the columns, for the typed columns of a Parquet
+/// file (empty: every column is text).
 pub(in crate::app) fn export_context_data(
     path: &std::path::Path,
     data: &super::copy::CopyData,
     format: ContextExportFormat,
     defaults: &crate::settings::ExportDefaults,
+    data_types: &[String],
 ) -> Result<(usize, Option<String>), String> {
     // The delimited formats are written row by row to the file.
     let dsv = match format {
@@ -75,6 +82,37 @@ pub(in crate::app) fn export_context_data(
         }
         return Ok((writer.finish()?, None));
     }
+    if matches!(format, ContextExportFormat::Xml | ContextExportFormat::Parquet) {
+        // Typed cells go to the writer one row at a time; a file that failed half way is not left behind.
+        let written = (|| {
+            let mut writer = if format == ContextExportFormat::Parquet {
+                let (names, _) = super::copy::unique_column_names(data.columns.iter().map(String::as_str));
+                let columns = names
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, name)| (name, data_types.get(index).map_or(engine_export::ParquetType::Text, |data_type| super::column_type::parquet_type(data_type))))
+                    .collect();
+                TableExporter::create_parquet(path, columns, engine_export::ParquetCompression::default())?
+            } else {
+                TableExporter::create(path, ExportFormat::Xml, ExportDialect::Postgres, data.table.clone(), data.columns.clone())?
+            };
+            for row in &data.rows {
+                let cells: Vec<engine_export::ExportCell<'_>> = row
+                    .iter()
+                    .map(|cell| if cell.is_null() { engine_export::ExportCell::Null } else { engine_export::ExportCell::Text(cell.plain_text()) })
+                    .collect();
+                writer.write_cells(&cells)?;
+            }
+            writer.finish()
+        })();
+        return match written {
+            Ok(rows) => Ok((rows, None)),
+            Err(error) => {
+                let _ = std::fs::remove_file(path);
+                Err(error)
+            }
+        };
+    }
     let copy_format = match format {
         ContextExportFormat::Json => super::copy::CopyFormat::Json,
         ContextExportFormat::Markdown => super::copy::CopyFormat::Markdown,
@@ -82,7 +120,9 @@ pub(in crate::app) fn export_context_data(
         ContextExportFormat::Csv
         | ContextExportFormat::CsvWithHeaders
         | ContextExportFormat::Text
-        | ContextExportFormat::Xlsx => unreachable!(),
+        | ContextExportFormat::Xlsx
+        | ContextExportFormat::Xml
+        | ContextExportFormat::Parquet => unreachable!(),
     };
     // A file is not the clipboard: no copy limit.
     std::fs::write(path, data.format_up_to(copy_format, usize::MAX)?).map_err(|error| error.to_string())?;
@@ -98,6 +138,7 @@ struct ExportJob {
     data: super::copy::CopyData,
     format: ContextExportFormat,
     defaults: crate::settings::ExportDefaults,
+    data_types: Vec<String>,
 }
 
 impl AppRoot {
@@ -158,6 +199,21 @@ impl AppRoot {
                 ContextExportFormat::Sql => "sql",
                 ContextExportFormat::Text => "txt",
                 ContextExportFormat::Xlsx => "xlsx",
+                ContextExportFormat::Xml => "xml",
+                ContextExportFormat::Parquet => "parquet",
+            };
+            // Typed Parquet columns: a MongoDB result has no column types (its documents differ), so it is all text.
+            let data_types = if format == ContextExportFormat::Parquet && !tab.query_mode.is_mongo_find() {
+                (range.start.column..=range.end.column)
+                    .map(|column| {
+                        self.source_column_for_display(tab_id, column)
+                            .and_then(|source| self.resolved_column_type(tab_id, source))
+                            .map(|data_type| super::column_type::parquet_source_type(self.tab_connection_kind(tab_id), &data_type))
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
             };
             let safe_table = tab
                 .collection
@@ -186,7 +242,7 @@ impl AppRoot {
                     uuid::Uuid::new_v4(),
                     ext
                 ));
-            Ok::<_, String>(ExportJob { path, data, format, defaults: self.settings.results.export.clone() })
+            Ok::<_, String>(ExportJob { path, data, format, defaults: self.settings.results.export.clone(), data_types })
         })();
         let job = match job {
             Ok(job) => job,
@@ -197,12 +253,12 @@ impl AppRoot {
         };
         window.push_notification(format!("Exporting {} row{}\u{2026}", job.data.rows.len(), if job.data.rows.len() == 1 { "" } else { "s" }), cx);
         let task = cx.background_executor().spawn(async move {
-            let ExportJob { path, data, format, defaults } = job;
+            let ExportJob { path, data, format, defaults, data_types } = job;
             let written = path
                 .parent()
                 .ok_or_else(|| "Export directory unavailable".to_string())
                 .and_then(|folder| std::fs::create_dir_all(folder).map_err(|error| error.to_string()))
-                .and_then(|()| export_context_data(&path, &data, format, &defaults));
+                .and_then(|()| export_context_data(&path, &data, format, &defaults, &data_types));
             written.map(|(rows, notice)| (rows, notice, path))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -264,7 +320,8 @@ mod export_selection_tests {
                 &path,
                 &data,
                 ContextExportFormat::CsvWithHeaders,
-                &crate::settings::ExportDefaults::default()
+                &crate::settings::ExportDefaults::default(),
+                &[]
             )
             .unwrap()
             .0,
@@ -279,7 +336,8 @@ mod export_selection_tests {
                 &path,
                 &data,
                 ContextExportFormat::Xlsx,
-                &crate::settings::ExportDefaults::default()
+                &crate::settings::ExportDefaults::default(),
+                &[]
             )
             .unwrap()
             .0,

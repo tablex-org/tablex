@@ -74,14 +74,15 @@ fn properties_tabs_follow_what_the_driver_reports_and_switch(cx: &mut TestAppCon
     visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
     properties_open(visual);
 
-    // PostgreSQL reports every list: all seven sub-tabs, Columns first.
+    // PostgreSQL reports every list: all seven sub-tabs, Columns first (the Partitions one is the app's, for a partitioned table).
     let (active, status, fetches, visible) = properties_snapshot(&app, visual);
     assert_eq!(active, PropertiesTab::Columns);
     assert_eq!(status, LoadStatus::Loaded);
     assert_eq!(fetches, 1);
-    assert_eq!(visible, PropertiesTab::ALL);
+    let reported: Vec<PropertiesTab> = PropertiesTab::ALL.into_iter().filter(|tab| *tab != PropertiesTab::Partitions).collect();
+    assert_eq!(visible, reported);
     let mut previous_right = None;
-    for tab in PropertiesTab::ALL {
+    for tab in reported.iter().copied() {
         let bounds = visual.debug_bounds(tab.selector()).expect("tab in the strip");
         if let Some(right) = previous_right {
             assert!(bounds.left() >= right, "{tab:?} is right of the previous tab");
@@ -180,7 +181,7 @@ fn properties_hide_tabs_the_driver_cannot_report(cx: &mut TestAppContext) {
     properties_open(visual);
     let (_, status, fetches, visible) = properties_snapshot(&app, visual);
     assert_eq!(status, LoadStatus::Loaded);
-    assert_eq!(fetches, 1);
+    assert_eq!(fetches, 2, "the PostgreSQL keys fetched with the first page, then the SQLite ones");
     assert_eq!(
         visible,
         [
@@ -210,7 +211,11 @@ fn properties_hide_tabs_the_driver_cannot_report(cx: &mut TestAppContext) {
 #[gpui::test]
 fn properties_show_loading_then_content_and_refetch_only_on_explicit_refresh(cx: &mut TestAppContext) {
     let (app, visual, tab_id) = sql_table_app(cx);
-    app.update(visual, |this, cx| this.show_columns_presentation(tab_id, cx));
+    // The keys come with the first page; start from a table whose properties were never asked for.
+    app.update(visual, |this, cx| {
+        this.workspace.runtime_mut(tab_id).unwrap().columns_panel.props = Default::default();
+        this.show_columns_presentation(tab_id, cx)
+    });
     // First frame: the fetch is in flight; only Columns is offered.
     visual.update(|window, _| window.refresh());
     assert_eq!(properties_snapshot(&app, visual).1, LoadStatus::Loading);
@@ -281,7 +286,11 @@ fn properties_show_loading_then_content_and_refetch_only_on_explicit_refresh(cx:
 fn properties_error_keeps_columns_working_and_retry_recovers(cx: &mut TestAppContext) {
     let (app, visual, tab_id) = sql_table_app(cx);
     crate::ui_fixture_properties::FAIL_NEXT.with(|fail| fail.set(1));
-    app.update(visual, |this, cx| this.show_columns_presentation(tab_id, cx));
+    // The keys come with the first page; start from a table whose properties were never asked for.
+    app.update(visual, |this, cx| {
+        this.workspace.runtime_mut(tab_id).unwrap().columns_panel.props = Default::default();
+        this.show_columns_presentation(tab_id, cx)
+    });
     settle(visual);
     let (_, status, fetches, visible) = properties_snapshot(&app, visual);
     assert_eq!(status, LoadStatus::Failed("fixture properties error".into()));
@@ -529,7 +538,7 @@ fn real_driver_sqlite_properties_populate_keys_indexes_and_ddl(cx: &mut TestAppC
     let (_, status, fetches, visible) = properties_snapshot(&app, visual);
     assert_eq!(status, LoadStatus::Loaded, "the driver's describe_object answered");
     assert_eq!(fetches, 1);
-    assert_eq!(visible, PropertiesTab::ALL, "the real SQLite driver reports every list");
+    assert_eq!(visible, PropertiesTab::ALL.into_iter().filter(|tab| *tab != PropertiesTab::Partitions).collect::<Vec<_>>(), "the real SQLite driver reports every list");
 
     properties_click_tab(visual, PropertiesTab::Keys);
     let (headers, keys, ..) = properties_table(&app, visual, PropertiesTab::Keys);

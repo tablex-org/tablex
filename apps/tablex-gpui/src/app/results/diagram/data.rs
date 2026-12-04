@@ -74,6 +74,24 @@ enum DiagramFetchError {
     Unreadable(serde_json::Error),
     /// Scenario fixture catalogs and test doubles.
     Fixture(String),
+    /// The server has no such table (the driver says so by its not-found code).
+    Missing,
+}
+
+/// What a fixture or test double answers for a table the server does not have.
+pub(in crate::app) const FIXTURE_NOT_FOUND: &str = "table not found";
+
+impl DiagramFetchError {
+    fn is_missing(&self) -> bool {
+        match self {
+            Self::Missing => true,
+            Self::Driver(engine_driver_host::LoaderError::DriverRejected { code, .. }) => {
+                code == engine_driver_api::sql::codes::DESCRIBE_NOT_FOUND
+            }
+            Self::Fixture(message) => message == FIXTURE_NOT_FOUND,
+            _ => false,
+        }
+    }
 }
 
 impl std::fmt::Display for DiagramFetchError {
@@ -84,6 +102,7 @@ impl std::fmt::Display for DiagramFetchError {
             Self::Request(error) => write!(f, "Could not build the table request: {error}"),
             Self::Unreadable(error) => write!(f, "Unreadable table properties: {error}"),
             Self::Fixture(message) => f.write_str(message),
+            Self::Missing => f.write_str("The table is not on the server"),
         }
     }
 }
@@ -152,7 +171,14 @@ impl Source {
                         &table.table,
                     )
                 };
-                Task::ready(result.map_err(DiagramFetchError::Fixture))
+                // The catalog has no such table: the same answer as a server that has none.
+                Task::ready(result.map_err(|message| {
+                    if message.starts_with("no such table") {
+                        DiagramFetchError::Missing
+                    } else {
+                        DiagramFetchError::Fixture(message)
+                    }
+                }))
             }
             #[cfg(test)]
             Self::Injected(fetch) => {
@@ -163,6 +189,17 @@ impl Source {
             }
         }
     }
+}
+
+/// What a fetch of one table ended in.
+type Fetched = Result<Arc<TableProperties>, Failure>;
+
+/// Why a table has no properties.
+#[derive(Debug, Clone)]
+enum Failure {
+    /// The server has no such table.
+    Missing,
+    Message(String),
 }
 
 /// The fetch schedule and cache every diagram kind shares: tables queued,
@@ -214,12 +251,7 @@ impl Schedule {
     }
 
     /// Stores a completed fetch. `false` when it belongs to an older request.
-    fn store(
-        &mut self,
-        epoch: u64,
-        table: TableRef,
-        result: Result<Arc<TableProperties>, String>,
-    ) -> bool {
+    fn store(&mut self, epoch: u64, table: TableRef, result: Fetched) -> bool {
         if epoch != self.epoch {
             return false;
         }
@@ -227,7 +259,8 @@ impl Schedule {
         self.generation += 1;
         let entry = match result {
             Ok(properties) => RelatedProperties::Ready(properties),
-            Err(message) => RelatedProperties::Failed(message),
+            Err(Failure::Message(message)) => RelatedProperties::Failed(message),
+            Err(Failure::Missing) => RelatedProperties::Missing,
         };
         self.cache.insert(table, entry);
         true
@@ -327,12 +360,7 @@ impl TabDiagram {
         }
     }
 
-    fn finish(
-        &mut self,
-        epoch: u64,
-        table: TableRef,
-        result: Result<Arc<TableProperties>, String>,
-    ) -> bool {
+    fn finish(&mut self, epoch: u64, table: TableRef, result: Fetched) -> bool {
         let is_focus = table == self.focus;
         if !self.sched.store(epoch, table, result) {
             return false;
@@ -347,6 +375,7 @@ impl TabDiagram {
         let (properties, error) = match self.sched.cache.get(&self.focus)? {
             RelatedProperties::Loading => return None,
             RelatedProperties::Failed(message) => (None, Some(message.clone())),
+            RelatedProperties::Missing => (None, Some(t!("diagram.missing").into_owned())),
             RelatedProperties::Ready(properties) => (Some(properties), None),
         };
         let mut memo = self.memo.borrow_mut();
@@ -379,6 +408,9 @@ pub(in crate::app) struct SchemaDiagramTarget {
     pub(in crate::app) database: String,
     /// `None` for engines without a schema level.
     pub(in crate::app) schema: Option<String>,
+    /// The id of a named diagram: it shows its own list of tables, from any database or schema of
+    /// the connection (`database` and `schema` are empty then).
+    pub(in crate::app) named: Option<String>,
 }
 
 /// Where a schema diagram stands with its table list.
@@ -411,6 +443,23 @@ impl SchemaDiagram {
             && self.target.connection == tab.connection_id
             && self.target.database == tab.database
             && self.target.schema.as_deref() == tab.schema.as_deref().filter(|schema| !schema.is_empty())
+            && self.target.named.as_deref() == named_id(tab)
+    }
+
+    /// A named diagram's tables arrived or changed: the ones not fetched yet are queued, the ones
+    /// that left are forgotten.
+    fn set_members(&mut self, members: Vec<TableRef>) {
+        let kept: std::collections::HashSet<&TableRef> = members.iter().collect();
+        self.sched.cache.retain(|table, _| kept.contains(table));
+        self.sched.queue.retain(|table| kept.contains(table));
+        self.truncated = None;
+        for table in &members {
+            self.sched.enqueue(table.clone());
+        }
+        self.tables = members;
+        self.list = TableList::Ready;
+        self.sched.generation += 1;
+        self.publish();
     }
 
     /// The table list arrived: queue the first `MAX_SCHEMA_TABLES` by name.
@@ -478,6 +527,34 @@ impl SchemaDiagram {
     }
 }
 
+/// The id of the named diagram a diagram tab shows (its object slot holds the id; the tabs of
+/// whole-schema diagrams leave it empty).
+pub(in crate::app) fn named_id(tab: &Tab) -> Option<&str> {
+    (tab.kind == crate::workspace::TabKind::Diagram).then_some(tab.collection.as_str()).filter(|id| !id.is_empty())
+}
+
+/// The named diagrams of every connection, as the app keeps them in memory (the documents are
+/// read once, off the UI thread; every change is written through).
+#[derive(Default)]
+pub(in crate::app) struct NamedList {
+    /// The documents have been read (`list` is complete).
+    pub(in crate::app) loaded: bool,
+    pub(in crate::app) list: Vec<super::store::NamedDiagram>,
+    /// Where the writes to the store go (one task runs them in order); made by the first write.
+    pub(in crate::app) writer: Option<smol::channel::Sender<super::named::StoreOp>>,
+}
+
+impl NamedList {
+    pub(in crate::app) fn get(&self, id: &str) -> Option<&super::store::NamedDiagram> {
+        self.list.iter().find(|diagram| diagram.id == id)
+    }
+
+    /// The diagrams of `connection`, in list order.
+    pub(in crate::app) fn of<'a>(&'a self, connection: &'a str) -> impl Iterator<Item = &'a super::store::NamedDiagram> {
+        self.list.iter().filter(move |diagram| diagram.connection == connection)
+    }
+}
+
 /// Which map of [`DiagramState`] a fetch belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -511,6 +588,7 @@ pub(in crate::app) type CatalogNames = HashMap<NavigatorNodeId, (CatalogKey, Arc
 pub(in crate::app) struct DiagramState {
     tabs: HashMap<u64, TabDiagram>,
     schemas: HashMap<u64, SchemaDiagram>,
+    pub(in crate::app) named: NamedList,
     next_epoch: u64,
     /// Tests replace the engine / driver I/O with this.
     #[cfg(test)]
@@ -576,6 +654,22 @@ impl AppRoot {
     /// call (the same `Arc` otherwise).
     pub(in crate::app) fn diagram_graph(&self, tab_id: u64) -> Option<DiagramSnapshot> {
         self.diagram.tabs.get(&tab_id)?.snapshot()
+    }
+
+    /// What the diagram of `tab_id` knows of `table`, when it has read it.
+    pub(in crate::app) fn diagram_cached(&self, tab_id: u64, table: &TableRef) -> Option<RelatedProperties> {
+        let sched = self.diagram.schemas.get(&tab_id).map(|state| &state.sched).or_else(|| self.diagram.tabs.get(&tab_id).map(|state| &state.sched))?;
+        sched.cache.get(table).cloned()
+    }
+
+    /// A named diagram's tab shows `members` from now on: the ones not read yet are fetched.
+    pub(in crate::app) fn diagram_set_members(&mut self, tab_id: u64, members: Vec<TableRef>, cx: &mut Context<Self>) {
+        let Some(state) = self.diagram.schemas.get_mut(&tab_id).filter(|state| state.target.named.is_some()) else {
+            return;
+        };
+        state.set_members(members);
+        self.pump_diagram(tab_id, Scope::Schema, cx);
+        cx.notify();
     }
 
     /// Closing the tab drops its caches; fetches still in flight are ignored.
@@ -650,13 +744,15 @@ impl AppRoot {
     /// What a schema-diagram tab shows: its connection, database and schema.
     fn schema_diagram_target(&self, tab_id: u64) -> Option<SchemaDiagramTarget> {
         let tab = self.workspace.tab(tab_id)?;
+        let named = named_id(tab).map(str::to_owned);
         (tab.kind == crate::workspace::TabKind::Diagram
             && !tab.connection_id.is_empty()
-            && !tab.database.is_empty())
+            && (!tab.database.is_empty() || named.is_some()))
         .then(|| SchemaDiagramTarget {
             connection: tab.connection_id.clone(),
             database: tab.database.clone(),
             schema: tab.schema.clone().filter(|schema| !schema.is_empty()),
+            named,
         })
     }
 
@@ -719,6 +815,20 @@ impl AppRoot {
             return;
         }
         let target = &state.target;
+        if let Some(id) = target.named.clone() {
+            // The diagram's own list; it waits for the documents to be read.
+            if !self.diagram.named.loaded {
+                return;
+            }
+            let members = self.diagram.named.get(&id).map(|diagram| diagram.members.iter().map(super::store::Member::table_ref).collect());
+            let Some(state) = self.diagram.schemas.get_mut(&tab_id) else {
+                return;
+            };
+            state.set_members(members.unwrap_or_default());
+            self.pump_diagram(tab_id, Scope::Schema, cx);
+            cx.notify();
+            return;
+        }
         let names = match self.scenario_ui.service.as_ref() {
             Some(service) if service.scenario().kind.is_diagram() =>
             {
@@ -856,10 +966,31 @@ impl AppRoot {
         result: Result<TableProperties, DiagramFetchError>,
         cx: &mut Context<Self>,
     ) {
-        let result = result
-            .map(Arc::new)
-            .map_err(|error| crate::sessions::redact_secrets(&error.to_string()));
-        let failure = result.as_ref().err().cloned();
+        // The virtual foreign keys the user declared are drawn like the server's own (marked as virtual).
+        let virtual_keys = self
+            .diagram
+            .connection(tab_id, scope)
+            .map(|connection| self.virtual_keys.of(&crate::connections::storage_connection_id(connection)))
+            .filter(|keys| !keys.is_empty());
+        let result: Fetched = result
+            .map(|mut properties| {
+                if let Some(keys) = virtual_keys {
+                    let schema = table.schema.as_deref().unwrap_or("");
+                    crate::virtual_keys::with_foreign_keys(&mut properties, keys, crate::virtual_keys::Place { database: &table.database, schema, table: &table.table });
+                }
+                Arc::new(properties)
+            })
+            .map_err(|error| {
+                if error.is_missing() {
+                    Failure::Missing
+                } else {
+                    Failure::Message(crate::sessions::redact_secrets(&error.to_string()))
+                }
+            });
+        let failure = match &result {
+            Err(Failure::Message(message)) => Some(message.clone()),
+            _ => None,
+        };
         let accepted = match scope {
             Scope::Table => self
                 .diagram

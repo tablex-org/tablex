@@ -84,6 +84,8 @@ impl SqlDialect {
         double_quote_identifiers: true,
         bracket_identifiers: true,
     };
+    /// What the Oracle driver advertises: `"…"` names, a backslash is an ordinary character, `LIKE` takes any operand.
+    pub const ORACLE: Self = Self { like_requires_text_cast: false, ..Self::POSTGRES };
     /// What the ClickHouse driver advertises: backticks, `"…"` a name too, a backslash an escape.
     pub const CLICKHOUSE: Self = Self { double_quote_identifiers: true, ..Self::MYSQL };
 
@@ -94,6 +96,7 @@ impl SqlDialect {
             ConnectionKind::Mysql | ConnectionKind::Mariadb => Self::MYSQL,
             ConnectionKind::Clickhouse => Self::CLICKHOUSE,
             ConnectionKind::Mssql => Self::MSSQL,
+            ConnectionKind::Oracle => Self::ORACLE,
             _ => Self::POSTGRES,
         }
     }
@@ -188,6 +191,8 @@ pub enum BinaryLiteral {
     ClickHouse,
     /// `0xDEADBEEF`: SQL Server.
     Hex0x,
+    /// `HEXTORAW('DEADBEEF')`: Oracle.
+    HexToRaw,
 }
 
 impl BinaryLiteral {
@@ -199,8 +204,15 @@ impl BinaryLiteral {
             // `unhex('DEADBEEF')`: the same spelling as ClickHouse's.
             ConnectionKind::Clickhouse | ConnectionKind::Duckdb => Self::ClickHouse,
             ConnectionKind::Mssql => Self::Hex0x,
+            ConnectionKind::Oracle => Self::HexToRaw,
             _ => Self::Postgres,
         }
+    }
+
+    /// Oracle (the only engine that writes bytes with `HEXTORAW`) reads a quoted date as text through the session's `NLS_DATE_FORMAT`:
+    /// a date or timestamp is written as a typed literal (`DATE '2024-01-31'`, `TIMESTAMP '2024-01-31 10:00:00'`).
+    pub fn typed_temporals(self) -> bool {
+        self == Self::HexToRaw
     }
 
     /// The literal for `hex` (an even number of hex digits, no `0x`).
@@ -210,6 +222,7 @@ impl BinaryLiteral {
             Self::HexString => format!("X'{hex}'"),
             Self::ClickHouse => format!("unhex('{hex}')"),
             Self::Hex0x => format!("0x{hex}"),
+            Self::HexToRaw => format!("HEXTORAW('{hex}')"),
         }
     }
 }

@@ -371,7 +371,12 @@ impl DdlDialect for MySql {
             Change::SyncRows { statements, .. } => return Ok(statements.clone()),
             Change::CopyRows { .. } => return super::duplicate::copy_rows_statements(self, change),
             Change::Account(account) => return self.account_statements(account, Reveal::Redacted),
+            Change::Partition(partition) => return self.partition_statements(partition),
         })
+    }
+
+    fn partition_statements(&self, change: &super::PartitionChange) -> Result<Vec<String>, DdlError> {
+        super::partition::mysql_statements(self, change, self.mariadb)
     }
 
     fn account_statements(&self, change: &AccountChange, reveal: Reveal) -> Result<Vec<String>, DdlError> {

@@ -366,8 +366,36 @@ fn form_literal(form: &SqlForm, raw: &str, target: SqlTarget) -> Result<String, 
 pub(in crate::app) fn sql_literal(raw: Option<&str>, data_type: &str, target: SqlTarget) -> Result<String, String> {
     match raw {
         None => Ok("NULL".into()),
-        Some(raw) => form_literal(&CopyCell::sql_form(raw, data_type, false), raw, target),
+        Some(raw) => match target.binary.typed_temporals().then(|| typed_temporal(raw, data_type)).flatten() {
+            Some(literal) => Ok(literal),
+            None => form_literal(&CopyCell::sql_form(raw, data_type, false), raw, target),
+        },
     }
+}
+
+/// `DATE '…'` for a day, `TIMESTAMP '…'` for a day with a time (Oracle's `DATE` has one), for text that reads `YYYY-MM-DD[ HH:MI:SS[.f][ zone]]`;
+/// `None` for another type or another shape (it is then written as text).
+fn typed_temporal(raw: &str, data_type: &str) -> Option<String> {
+    let head = base_type_head(data_type);
+    if value_kind(data_type) != ValueKind::Temporal || matches!(head.as_str(), "time" | "timetz") {
+        return None;
+    }
+    let text = raw.trim();
+    let (day, time) = match text.split_once([' ', 'T']) {
+        Some((day, time)) => (day, Some(time)),
+        None => (text, None),
+    };
+    let bytes = day.as_bytes();
+    let is_day = bytes.len() == 10 && bytes.iter().enumerate().all(|(at, b)| if matches!(at, 4 | 7) { *b == b'-' } else { b.is_ascii_digit() });
+    let time_ok = time.is_none_or(|time| !time.is_empty() && time.bytes().all(|b| b.is_ascii_digit() || matches!(b, b':' | b'.' | b'+' | b'-' | b' ' | b'Z')));
+    if !is_day || !time_ok {
+        return None;
+    }
+    Some(match time {
+        None if head == "date" => format!("DATE '{day}'"),
+        None => format!("TIMESTAMP '{day} 00:00:00'"),
+        Some(time) => format!("TIMESTAMP '{day} {time}'"),
+    })
 }
 
 /// The engine a copied SQL text is written for.

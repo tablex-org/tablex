@@ -180,6 +180,43 @@ const MSSQL: Table = &[
     ),
 ];
 
+/// Oracle. A `CREATE FUNCTION` / `PROCEDURE` / `TRIGGER` is PL/SQL: the driver runs it as one unit with its final `;`.
+/// A column is `ADD (...)`; a name is quoted, so it is case sensitive like the catalog's.
+const ORACLE: Table = &[
+    (CreateKind::View, "-- Name the view and write its query, then run the statement.\nCREATE VIEW {ns}{q:new_view} AS\nSELECT column_name\nFROM table_name;"),
+    (
+        CreateKind::MaterializedView,
+        "-- Name the materialized view and write its query; it is filled when created and refreshed on demand.\nCREATE MATERIALIZED VIEW {ns}{q:new_materialized_view}\nBUILD IMMEDIATE\nREFRESH COMPLETE ON DEMAND\nAS SELECT column_name\nFROM table_name;",
+    ),
+    (
+        CreateKind::Function,
+        "-- Name the function, list its arguments and return type, and write its body.\nCREATE OR REPLACE FUNCTION {ns}{q:new_function}(arg1 IN NUMBER)\nRETURN NUMBER\nIS\nBEGIN\n  RETURN arg1;\nEND;",
+    ),
+    (
+        CreateKind::Procedure,
+        "-- Name the procedure, list its parameters and write its body; run it with CALL.\nCREATE OR REPLACE PROCEDURE {ns}{q:new_procedure}(arg1 IN NUMBER)\nIS\nBEGIN\n  NULL;\nEND;",
+    ),
+    (CreateKind::Sequence, "-- Name the sequence and set where it starts and how it steps.\nCREATE SEQUENCE {ns}{q:new_sequence}\n  START WITH 1\n  INCREMENT BY 1;"),
+    (
+        CreateKind::Trigger,
+        "-- Name the trigger, choose the table and the event, and write what it does (:NEW and :OLD hold the row).\nCREATE OR REPLACE TRIGGER {ns}{q:new_trigger}\n  BEFORE INSERT ON {tbl}\n  FOR EACH ROW\nBEGIN\n  NULL;\nEND;",
+    ),
+    (
+        CreateKind::Type,
+        "-- Name the type and list its attributes (an object type).\nCREATE OR REPLACE TYPE {ns}{q:new_type} AS OBJECT (\n  attribute_1 NUMBER,\n  attribute_2 VARCHAR2(100)\n);",
+    ),
+    (CreateKind::Column, "-- Name the column and set its type, then run the statement.\nALTER TABLE {tbl}\n  ADD ({q:new_column} VARCHAR2(255));"),
+    (CreateKind::Index, "-- Name the index and list the columns it covers.\nCREATE INDEX {ns}{q:new_index}\n  ON {tbl} ({q:column_name});"),
+    (
+        CreateKind::Constraint,
+        "-- Name the constraint and list the columns that must be unique (or write a CHECK instead).\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_constraint} UNIQUE ({q:column_name});",
+    ),
+    (
+        CreateKind::ForeignKey,
+        "-- Name the foreign key, the column, and the table and column it references.\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_foreign_key} FOREIGN KEY ({q:column_name})\n  REFERENCES {ns}{q:referenced_table} ({q:referenced_column});",
+    ),
+];
+
 /// MySQL and MariaDB. A routine's or trigger's body is one statement: a `BEGIN ... END` block holds
 /// `;` and needs the client's `DELIMITER`.
 const MYSQL: Table = &[
@@ -263,6 +300,7 @@ fn tables(kind: ConnectionKind) -> [Table; 2] {
         ConnectionKind::Clickhouse => [CLICKHOUSE, &[]],
         ConnectionKind::Duckdb => [DUCKDB, &[]],
         ConnectionKind::Mssql => [MSSQL, &[]],
+        ConnectionKind::Oracle => [ORACLE, &[]],
         ConnectionKind::Mongodb | ConnectionKind::Redis => [&[], &[]],
     }
 }

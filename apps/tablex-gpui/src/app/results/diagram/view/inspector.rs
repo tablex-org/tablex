@@ -130,6 +130,7 @@ impl DiagramView {
             EntityState::Ready => t!("diagram.summary", columns = entity.columns.len(), indexes = entity.indexes.len()).into_owned(),
             EntityState::Loading => t!("diagram.loading_short").into_owned(),
             EntityState::Failed(error) => t!("diagram.could_not_load", error = error).into_owned(),
+            EntityState::Missing => t!("diagram.missing").into_owned(),
         };
         let badge = match state {
             TableState::Clean => None,

@@ -451,7 +451,7 @@ async fn run(view: Entity<AppRoot>, config: &'static Config, recorder: Rc<RefCel
         let path = fixtures_dir.join(format!("{name}.{extension}"));
         let id = uuid::Uuid::new_v4();
         let scheme = kind.expected_scheme();
-        let saved = SavedConnection { id, name: name.into(), uri: format!("{scheme}://{}", path.display()), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false };
+        let saved = SavedConnection { id, name: name.into(), uri: format!("{scheme}://{}", path.display()), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None };
         let _ = view.update_in(cx, |this, _, cx| {
             this.saved_connections.push(saved);
             this.navigator.set_connections(this.saved_connections.clone());

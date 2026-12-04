@@ -26,6 +26,7 @@ fn tools_saved(id: uuid::Uuid, name: &str, kind: ConnectionKind, uri: &str) -> S
         is_pinned: false,
         disabled: false,
         ssh_tunnel: false,
+        preset: None,
     }
 }
 

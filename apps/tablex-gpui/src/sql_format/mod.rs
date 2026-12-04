@@ -163,6 +163,8 @@ pub fn wire_dialect(dialect: ExplainDialect) -> Dialect {
         ExplainDialect::ClickHouse => Dialect::Clickhouse,
         // The formatter has no DuckDB grammar; DuckDB's SQL is PostgreSQL's.
         ExplainDialect::DuckDb => Dialect::Postgres,
+        // The formatter has no Oracle grammar either.
+        ExplainDialect::Oracle => Dialect::Ansi,
     }
 }
 

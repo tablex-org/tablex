@@ -133,6 +133,7 @@ fn capture_backup_screens() {
             tool: Some("pg_dump 17.4 (/opt/homebrew/opt/postgresql@17/bin/pg_dump)".into()),
             command: Some("pg_dump --host=db.example.com --port=5432 --username=ann --no-password --dbname=warehouse --format=c --file=/Users/ann/Backups/warehouse-20261026-101502.dump.tablex-part --verbose".into()),
             output: Some(output.clone()),
+            documents: None,
             bytes: 61_400_000,
             elapsed: std::time::Duration::from_secs_f64(27.4),
             errors: Vec::new(),

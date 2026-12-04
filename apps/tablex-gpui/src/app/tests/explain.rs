@@ -22,12 +22,13 @@ fn explain_sql(
     engine_plan::explain_sql(dialect, mode, statement, read_only, &dialect.default_lex_options())
 }
 
-const ALL_EXPLAIN_KINDS: [(ConnectionKind, ExplainDialect); 5] = [
+const ALL_EXPLAIN_KINDS: [(ConnectionKind, ExplainDialect); 6] = [
     (ConnectionKind::Postgres, ExplainDialect::Postgres),
     (ConnectionKind::Mysql, ExplainDialect::MySql),
     (ConnectionKind::Mariadb, ExplainDialect::MariaDb),
     (ConnectionKind::Sqlite, ExplainDialect::Sqlite),
     (ConnectionKind::Clickhouse, ExplainDialect::ClickHouse),
+    (ConnectionKind::Oracle, ExplainDialect::Oracle),
 ];
 
 fn explain_connection(kind: ConnectionKind) -> SavedConnection {
@@ -43,6 +44,7 @@ fn explain_connection(kind: ConnectionKind) -> SavedConnection {
         is_pinned: false,
         disabled: false,
         ssh_tunnel: false,
+        preset: None,
     }
 }
 
@@ -219,7 +221,7 @@ fn explain_analyze_runs_a_read_only_statement_and_is_disabled_where_the_dialect_
     assert_eq!(rig.failed_sql(postgres).as_deref(), Some(expected.as_str()));
     assert_eq!(expected, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT id FROM items WHERE id > 3");
 
-    for (kind, name) in [(ConnectionKind::Sqlite, "SQLite"), (ConnectionKind::Clickhouse, "ClickHouse")] {
+    for (kind, name) in [(ConnectionKind::Sqlite, "SQLite"), (ConnectionKind::Clickhouse, "ClickHouse"), (ConnectionKind::Oracle, "Oracle")] {
         let tab = rig.tab(kind, select);
         assert_eq!(
             rig.explain_analyze_block(tab),
@@ -1703,6 +1705,11 @@ fn only_the_estimate_of_a_pure_read_asks_for_a_read_only_run(cx: &mut TestAppCon
         let (_, explain) = run(&mut rig, kind, sql, ExplainMode::Estimate).unwrap();
         assert!(!explain.read_only, "{kind:?} {sql}");
     }
+    // Oracle's EXPLAIN PLAN writes to its session-private PLAN_TABLE, which a read-only run refuses: it is never asked for one, even
+    // for a read.
+    let (sql, explain) = run(&mut rig, ConnectionKind::Oracle, select, ExplainMode::Estimate).unwrap();
+    assert!(sql.starts_with("EXPLAIN PLAN SET STATEMENT_ID = 'tablex_plan' FOR SELECT * FROM t WHERE id = 1;\nSELECT id, parent_id"), "{sql}");
+    assert!(!explain.read_only);
     // Analyze is always read-only (and refused outright for a write).
     let (_, explain) = run(&mut rig, ConnectionKind::Mysql, select, ExplainMode::Analyze).unwrap();
     assert!(explain.read_only);

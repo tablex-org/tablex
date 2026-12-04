@@ -182,15 +182,40 @@ pub(in crate::app) fn first_cell(session: &mut DriverSession, database: Option<S
     text
 }
 
+/// The rows of `sql` on `session` (at most `limit`), every cell as the grid shows it (`None`: NULL). `None` when the statement fails.
+pub(in crate::app) fn query_rows(session: &mut DriverSession, database: Option<String>, sql: &str, limit: u64) -> Option<Vec<Vec<Option<String>>>> {
+    use crate::grid_arrow::{ArrowCellReader, BinaryDisplay};
+    let operation = session.begin_operation().ok()?;
+    let request = QueryRequest { kind: "sql".into(), operation_id: operation.id(), database, object: None, offset: 0, limit, payload: serde_json::json!({ "sql": sql, "confirmed": true }) };
+    let page = session.open_query(&serde_json::to_string(&request).ok()?).ok()?;
+    let rows = session.acquire_arrow_page(page.page_id, 0, page.row_count).ok().and_then(|lease| {
+        // SAFETY: the lease holds the Arrow C Data pair the driver exported for this page; import consumes it once.
+        let imported = unsafe { lease.into_record_batch() }.ok()?;
+        let batch = &imported.batch;
+        let readers: Vec<_> = (0..batch.num_columns()).map(|column| ArrowCellReader::new(batch.column(column).as_ref(), BinaryDisplay::Hex)).collect();
+        let mut buffer = String::new();
+        Some(
+            (0..batch.num_rows().min(limit as usize))
+                .map(|row| readers.iter().map(|reader| (!reader.is_null(row)).then(|| reader.text(row, &mut buffer).to_owned())).collect())
+                .collect(),
+        )
+    });
+    let _ = session.release_page(page.page_id);
+    rows
+}
+
+impl DriverWriter {
+    /// [`query_rows`] on this session, in the table's database.
+    pub(in crate::app) fn query_rows(&mut self, sql: &str, limit: u64) -> Option<Vec<Vec<Option<String>>>> {
+        query_rows(&mut self.session, Some(self.table.database.clone()).filter(|database| !database.is_empty()), sql, limit)
+    }
+}
+
 /// The statement that opens the transaction of a load. MySQL and MariaDB spell it `START TRANSACTION` (`BEGIN`
 /// would also work, but only that is a transaction in every mode of the server); in SQL Server a bare `BEGIN`
 /// opens a block, not a transaction.
 fn begin_statement(kind: ConnectionKind) -> &'static str {
-    match kind {
-        ConnectionKind::Mysql | ConnectionKind::Mariadb => "START TRANSACTION",
-        ConnectionKind::Mssql => "BEGIN TRANSACTION",
-        _ => "BEGIN",
-    }
+    crate::transaction::start_transaction_statement(kind)
 }
 
 #[cfg(test)]
@@ -202,6 +227,8 @@ fn each_database_gets_a_begin_it_understands() {
     assert_eq!(begin_statement(ConnectionKind::Postgres), "BEGIN");
     assert_eq!(begin_statement(ConnectionKind::Sqlite), "BEGIN");
     assert_eq!(begin_statement(ConnectionKind::Duckdb), "BEGIN");
+    // A bare `BEGIN` opens a PL/SQL block in Oracle.
+    assert_eq!(begin_statement(ConnectionKind::Oracle), "SET TRANSACTION READ WRITE");
 }
 
 impl BatchWriter for DriverWriter {

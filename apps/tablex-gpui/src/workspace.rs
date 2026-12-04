@@ -41,6 +41,9 @@ pub enum TabKind {
     /// wizard is a `FileRunView` entity of the app. Never persisted: it holds a file and a running script that a
     /// restart does not resume.
     SqlFile,
+    /// Test data for a table (Generate Test Data): the connection, database, schema and table are in the tab's identity fields; the
+    /// wizard is a `MockView` entity of the app. Never persisted: it holds a running load that a restart does not resume.
+    MockData,
     /// A backup with the server's native tool (R6): the connection, database and schema it backs up are in the tab's
     /// identity fields; the wizard is a `BackupView` entity of the app. Never persisted: it holds a running tool that a
     /// restart does not resume.
@@ -54,6 +57,15 @@ pub enum TabKind {
     /// The sessions running on a connection's server (one tab per connection): the connection is in the tab's identity fields; the
     /// list is a `ProcessListView` entity of the app. Never persisted: it is a live read of the server.
     ProcessList,
+    /// The live charts of a connection's server (one tab per connection): the connection is in the tab's identity fields; the charts
+    /// are a `DashboardView` entity of the app. Never persisted: the history is a live read of the server and stays in memory.
+    Dashboard,
+    /// The slowlog of a Redis server (one tab per connection): the connection is in the tab's identity fields; the list is a
+    /// `RedisSlowlogView` entity of the app. Never persisted: it is a live read of the server.
+    RedisSlowlog,
+    /// Live Pub/Sub of a Redis server (one tab per connection): the connection is in the tab's identity fields; the view is a
+    /// `RedisPubSubView` entity of the app, which holds a subscription. Never persisted: a restart does not resume it.
+    RedisPubSub,
     /// The DDL of two tables or views side by side as a line diff: the first one's connection is in the tab's identity fields; the
     /// diff is a `DdlCompareState` of the app. Never persisted: it is a read of the server.
     Compare,
@@ -63,6 +75,9 @@ pub enum TabKind {
     /// A value searched for in the tables of a schema (Find Data): the connection is in the tab's identity fields; the view is a
     /// `FindDataView` entity of the app. Never persisted: it is a read of the server.
     FindData,
+    /// The columns of a table or view profiled (Column Profile): the connection, database, schema and table are in the tab's
+    /// identity fields; the view is a `ProfileView` entity of the app. Never persisted: it is a read of the server.
+    Profile,
     /// The rows of two tables compared (Data Compare): the source's connection is in the tab's identity fields; the view is a
     /// `DataCompareView` entity of the app. Never persisted: it is a read of two servers.
     DataCompare,
@@ -76,6 +91,12 @@ pub enum TabKind {
     /// The Query History across every connection (singleton; the app keeps the one view). Never
     /// persisted: it opens again on demand.
     History,
+    /// The saved tasks and their runs (singleton; the app keeps the one view). Never persisted: it opens again on demand.
+    Tasks,
+    /// A query drawn as tables, joins and a design grid: the connection, database and schema it starts in are in the tab's
+    /// identity fields, the builder is a `QueryBuilderView` entity of the app and the tab's SQL is what it generated. Never
+    /// persisted: the drawing cannot be read back from SQL.
+    QueryBuilder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +155,19 @@ pub struct SqlFile {
     /// The text as last read from or written to the file; the tab is unsaved while its text
     /// differs.
     pub saved: Arc<str>,
+    /// The file's stamp when `saved` was read or written; `None` after a session restore. Runtime
+    /// only, never persisted.
+    pub stamp: Option<crate::sql_file::DiskStamp>,
+    /// The file may have changed since it was last checked: the next time the tab is drawn it is
+    /// checked (set when the window is activated and after a restore). Runtime only.
+    pub stale: bool,
+}
+
+impl SqlFile {
+    /// A binding whose disk state was not looked at yet.
+    pub fn new(path: std::path::PathBuf, saved: Arc<str>) -> Self {
+        Self { path, saved, stamp: None, stale: false }
+    }
 }
 
 impl Tab {
@@ -218,6 +252,8 @@ pub struct TabRuntime {
     /// Replaced through [`Self::set_structure_columns`] only, which tells the caches keyed on `structure_generation`; tests that
     /// write it directly opt out of that.
     pub structure_columns: Vec<crate::catalog::CatalogColumn>,
+    /// The key of `structure_columns` is a virtual one (declared in tablex, not on the server): the table has no real key.
+    pub structure_virtual_key: bool,
     /// Bumped by [`Self::set_structure_columns`]: which catalog `structure_columns` holds, which its address and length do not
     /// say (a catalog that is replaced by another of the same size may land at the address of the one before).
     pub structure_generation: u64,
@@ -328,6 +364,7 @@ impl Default for TabRuntime {
             grid: GridState::new(GridContentSource::Arrow(ArrowGridSource::new(Vec::new()))),
             driver_page_id: None,
             structure_columns: Vec::new(),
+            structure_virtual_key: false,
             structure_generation: 0,
             structure_error: None,
             structure_loading: false,
@@ -368,6 +405,7 @@ impl TabRuntime {
     /// The catalog the table's columns are read from has been replaced (an empty one: it could not be read).
     pub fn set_structure_columns(&mut self, columns: Vec<crate::catalog::CatalogColumn>) {
         self.structure_columns = columns;
+        self.structure_virtual_key = false;
         self.structure_generation += 1;
     }
 
@@ -577,7 +615,7 @@ enum Slot<'a> {
 /// the start of the tabs row whatever group is shown. Connection-less query
 /// tabs stay in the "Other" chip.
 fn is_global_tab(tab: &Tab) -> bool {
-    tab.is_pinned || matches!(tab.kind, TabKind::Welcome | TabKind::DriverManager | TabKind::Settings | TabKind::History)
+    tab.is_pinned || matches!(tab.kind, TabKind::Welcome | TabKind::DriverManager | TabKind::Settings | TabKind::History | TabKind::Tasks)
 }
 
 /// Where a dragged tab is being dropped.
@@ -628,7 +666,7 @@ fn session_tab(tab: &Tab) -> Option<crate::gpui_session::SessionTab> {
         // Singleton utility tab; reopened on demand.
         TabKind::DriverManager | TabKind::Settings => return None,
         // A wizard over a file and a load in flight: nothing to restore.
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::DataCompare | TabKind::Results | TabKind::ErrorLog | TabKind::History => return None,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
     };
     Some(SessionTab {
         kind: kind.into(),
@@ -720,9 +758,10 @@ fn tab_of(id: u64, kind: TabKind, saved: &crate::gpui_session::SessionTab) -> Ta
     tab.table_hidden_columns = saved.table_hidden_columns.clone();
     tab.pinned_columns = saved.pinned_columns.clone();
     tab.source = saved.source.clone();
+    // No stamp yet: the first time the tab is drawn the file is read once and compared with `saved`.
     tab.file = saved.file_path.as_ref().map(|path| SqlFile {
-        path: path.into(),
-        saved: saved.file_saved.as_deref().unwrap_or(&saved.sql).into(),
+        stale: true,
+        ..SqlFile::new(path.into(), saved.file_saved.as_deref().unwrap_or(&saved.sql).into())
     });
     tab.aggregate = saved.aggregate.as_ref().map(|aggregate| {
         crate::aggregate::AggregateDraft::restore(
@@ -898,7 +937,7 @@ impl WorkspaceState {
                     && match kind {
                         TabKind::Welcome => true,
                         TabKind::Connection => tab.connection_id == saved.connection_id,
-                        TabKind::Diagram => same_place,
+                        TabKind::Diagram => same_place && tab.collection == saved.collection,
                         TabKind::Source => tab.connection_id == saved.connection_id && tab.source == saved.source,
                         TabKind::Query => data && same_place && tab.collection == saved.collection && tab.query_mode == saved.query_mode,
                         _ => false,
@@ -1033,6 +1072,16 @@ impl WorkspaceState {
             return id;
         }
         self.open_tab_with_kind(TabKind::History, title.to_string())
+    }
+
+    /// Opens the Tasks tab, or shows the one that is open.
+    pub fn open_tasks_tab(&mut self, title: &str) -> u64 {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.kind == TabKind::Tasks) {
+            let id = tab.id;
+            self.activate_tab(id);
+            return id;
+        }
+        self.open_tab_with_kind(TabKind::Tasks, title.to_string())
     }
 
     /// "Open data tabs next to the active tab": a new data tab sits right
@@ -1191,6 +1240,27 @@ impl WorkspaceState {
         id
     }
 
+    /// Opens (or activates) the tab of the named diagram `id` of a connection. The tab keeps the id
+    /// in its object slot, so it survives a restart and a rename changes only the title.
+    pub fn open_or_activate_named_diagram_tab(&mut self, connection_id: &str, id: &str, title: &str) -> u64 {
+        if let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.kind == TabKind::Diagram && tab.connection_id == connection_id && tab.collection == id)
+        {
+            let tab_id = tab.id;
+            self.activate_tab(tab_id);
+            return tab_id;
+        }
+        let tab_id = self.open_tab_with_kind(TabKind::Diagram, title.to_owned());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_owned();
+            tab.collection = id.to_owned();
+        }
+        self.normalize();
+        tab_id
+    }
+
     /// Opens (or activates) the source tab of `source` on a connection.
     pub fn open_or_activate_source_tab(
         &mut self,
@@ -1227,6 +1297,31 @@ impl WorkspaceState {
             tab.database = database.to_string();
             tab.schema = schema.map(str::to_string);
         }
+        self.normalize();
+        id
+    }
+
+    /// Opens a tab for generating test data into a table of `schema` in `database` (a new one every time).
+    pub fn open_mock_data_tab(&mut self, connection_id: &str, database: &str, schema: Option<&str>, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::MockData, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+            tab.database = database.to_string();
+            tab.schema = schema.map(str::to_string);
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens a Query Builder tab (a new one every time) that starts in `schema` of `database`.
+    pub fn open_query_builder_tab(&mut self, connection_id: &str, database: &str, schema: Option<&str>, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::QueryBuilder, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+            tab.database = database.to_string();
+            tab.schema = schema.map(str::to_string);
+        }
+        self.adopt_connection_output_limit(id);
         self.normalize();
         id
     }
@@ -1336,6 +1431,19 @@ impl WorkspaceState {
         id
     }
 
+    /// Opens a Column Profile tab (a new one every time) for `table` of `schema` in `database`.
+    pub fn open_profile_tab(&mut self, connection_id: &str, database: &str, schema: Option<&str>, table: &str, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::Profile, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+            tab.database = database.to_string();
+            tab.schema = schema.map(str::to_string);
+            tab.collection = table.to_string();
+        }
+        self.normalize();
+        id
+    }
+
     /// Opens a Data Compare tab (the source's connection is the tab's).
     pub fn open_data_compare_tab(&mut self, connection_id: &str, title: &str) -> u64 {
         let id = self.open_tab_with_kind(TabKind::DataCompare, title.to_string());
@@ -1349,6 +1457,26 @@ impl WorkspaceState {
     /// Opens the Process List tab of a connection.
     pub fn open_process_list_tab(&mut self, connection_id: &str, title: &str) -> u64 {
         let id = self.open_tab_with_kind(TabKind::ProcessList, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens the Server Dashboard tab of a connection.
+    pub fn open_dashboard_tab(&mut self, connection_id: &str, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::Dashboard, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens the Slowlog or Pub/Sub tab (`kind`) of a Redis connection.
+    pub fn open_redis_panel_tab(&mut self, kind: TabKind, connection_id: &str, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(kind, title.to_string());
         if let Some(tab) = self.active_tab_mut() {
             tab.connection_id = connection_id.to_string();
         }
@@ -3225,7 +3353,7 @@ mod tests {
         for (id, path) in [(clean, "/tmp/a.sql"), (edited, "/tmp/b.sql")] {
             let tab = workspace.tab_mut(id).unwrap();
             tab.sql = "select 1".into();
-            tab.file = Some(super::SqlFile { path: path.into(), saved: "select 1".into() });
+            tab.file = Some(super::SqlFile::new(path.into(), "select 1".into()));
         }
         workspace.tab_mut(edited).unwrap().sql = "select 1 -- more".into();
         assert!(!workspace.tab(clean).unwrap().has_unsaved_file());

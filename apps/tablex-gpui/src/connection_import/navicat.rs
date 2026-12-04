@@ -147,7 +147,7 @@ fn product_of(node: &Node, port: Option<u16>) -> Option<ImportKind> {
         return Some(ImportKind::from_kind(kind));
     }
     match key.as_str() {
-        "4" => return Some(ImportKind::Unsupported("Oracle".into())),
+        "4" => return Some(ImportKind::from_kind(ConnectionKind::Oracle)),
         "7" => return Some(ImportKind::from_kind(ConnectionKind::Mssql)),
         _ => {}
     }
@@ -174,7 +174,7 @@ fn product_of(node: &Node, port: Option<u16>) -> Option<ImportKind> {
         Some(5432) => Some(ImportKind::from_kind(ConnectionKind::Postgres)),
         Some(3306) => Some(ImportKind::from_kind(ConnectionKind::Mysql)),
         Some(1433) => Some(ImportKind::from_kind(ConnectionKind::Mssql)),
-        Some(1521) => Some(ImportKind::Unsupported("Oracle".into())),
+        Some(1521) => Some(ImportKind::from_kind(ConnectionKind::Oracle)),
         _ => None,
     };
     if by_port.is_some() {
@@ -518,7 +518,7 @@ mod tests {
         let all = parse(FIXTURE.as_bytes()).unwrap();
         assert_eq!(
             by_name(&all, "Ledger").kind,
-            ImportKind::Unsupported("Oracle".into())
+            ImportKind::Supported(ConnectionKind::Oracle)
         );
         assert_eq!(
             by_name(&all, "Warehouse").kind,
@@ -532,10 +532,7 @@ mod tests {
         // The same connection listed twice is imported once.
         assert_eq!(all.iter().filter(|c| c.name == "Local MySQL").count(), 1);
         assert_eq!(all.len(), 8);
-        assert_eq!(
-            super::super::unsupported_labels(all.iter()),
-            ["Oracle"]
-        );
+        assert!(super::super::unsupported_labels(all.iter()).is_empty());
     }
 
     #[test]

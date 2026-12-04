@@ -280,8 +280,8 @@ backup:
     en: "The connection is not open."
     vi: "Kết nối chưa mở."
   backup_and_restore_use_the_native:
-    en: "Backup and restore use the native tools of PostgreSQL, MySQL and MariaDB."
-    vi: "Sao lưu và khôi phục dùng công cụ gốc của PostgreSQL, MySQL và MariaDB."
+    en: "Backup and restore use the native tools of PostgreSQL, MySQL, MariaDB and MongoDB."
+    vi: "Sao lưu và khôi phục dùng công cụ gốc của PostgreSQL, MySQL, MariaDB và MongoDB."
   backup_uses_the_server_s_own_tools:
     en: "Backup uses the server's own tools, which DuckDB does not have: copy the database file instead."
     vi: "Sao lưu dùng công cụ riêng của máy chủ, mà DuckDB không có: hãy sao chép tệp cơ sở dữ liệu."
@@ -333,3 +333,90 @@ backup:
   failed_2:
     en: "failed: %{message}"
     vi: "thất bại: %{message}"
+  selected_collections:
+    en: "Selected collections"
+    vi: "Các collection đã chọn"
+  compress_with_gzip_gzip:
+    en: "Compress with gzip (--gzip)"
+    vi: "Nén bằng gzip (--gzip)"
+  drop_each_collection_first_drop:
+    en: "Drop each collection before restoring it (--drop)"
+    vi: "Xoá từng collection trước khi khôi phục (--drop)"
+  do_not_restore_indexes_no_index_restore:
+    en: "Do not restore indexes (--noIndexRestore)"
+    vi: "Không khôi phục index (--noIndexRestore)"
+  stop_at_the_first_error_stop_on_error:
+    en: "Stop at the first error (--stopOnError)"
+    vi: "Dừng ở lỗi đầu tiên (--stopOnError)"
+  only_read_the_backup_dry_run:
+    en: "Only read the backup, restore nothing (--dryRun)"
+    vi: "Chỉ đọc bản sao lưu, không khôi phục gì (--dryRun)"
+  mongo_folder_format:
+    en: "Folder (one .bson file per collection)"
+    vi: "Thư mục (mỗi collection một tệp .bson)"
+  mongo_archive_format:
+    en: "Archive (one file)"
+    vi: "Archive (một tệp)"
+  read_from_read_preference:
+    en: "Read from (--readPreference)"
+    vi: "Đọc từ (--readPreference)"
+  server_default:
+    en: "Server default"
+    vi: "Mặc định của máy chủ"
+  parallel_collections:
+    en: "Parallel collections (--numParallelCollections)"
+    vi: "Số collection song song (--numParallelCollections)"
+  mongo_filter_query_file:
+    en: "Filter, Extended JSON (--queryFile)"
+    vi: "Bộ lọc, Extended JSON (--queryFile)"
+  mongo_filter_note:
+    en: "Only the documents that match are written."
+    vi: "Chỉ các tài liệu khớp được ghi."
+  mongo_ns_include:
+    en: "Only restore these namespaces (--nsInclude), separated by commas"
+    vi: "Chỉ khôi phục các namespace này (--nsInclude), cách nhau bằng dấu phẩy"
+  mongo_ns_from:
+    en: "Database in the backup to restore into the one chosen (--nsFrom, --nsTo)"
+    vi: "Cơ sở dữ liệu trong bản sao lưu cần khôi phục vào cái đã chọn (--nsFrom, --nsTo)"
+  mongo_ns_from_note:
+    en: "Empty: every database is restored under the name it has in the backup."
+    vi: "Để trống: mọi cơ sở dữ liệu được khôi phục với tên trong bản sao lưu."
+  every_collection_of_the_database_is_included:
+    en: "Every collection of the database is included, with its indexes. A filter applies to one collection: choose Selected collections and select exactly one."
+    vi: "Mọi collection của cơ sở dữ liệu đều được đưa vào, cùng index của chúng. Bộ lọc áp dụng cho một collection: hãy chọn Các collection đã chọn và chọn đúng một collection."
+  the_collections_of_the_database_chosen_above:
+    en: "The collections of the database chosen above, as the navigator lists them."
+    vi: "Các collection của cơ sở dữ liệu đã chọn ở trên, như trình duyệt liệt kê."
+  too_many_collections_for_a_list:
+    en: "The navigator has not loaded every collection of this database (use Load More there first), so the ones to leave out cannot be told."
+    vi: "Trình duyệt chưa tải hết các collection của cơ sở dữ liệu này (hãy bấm Load More ở đó trước), nên không biết được những cái cần bỏ."
+  expand_the_connection_first:
+    en: "The databases of this connection are not loaded: expand the connection in the navigator first."
+    vi: "Chưa tải các cơ sở dữ liệu của kết nối này: hãy mở rộng kết nối trong trình duyệt trước."
+  this_is_a_mongodump_backup_it_restores:
+    en: "This is a mongodump backup: it restores into MongoDB only. Choose a MongoDB connection."
+    vi: "Đây là bản sao lưu của mongodump: nó chỉ khôi phục vào MongoDB. Hãy chọn một kết nối MongoDB."
+  this_is_not_a_mongodump_backup:
+    en: "This is not a mongodump backup: choose a mongodump archive file, or the folder it wrote (a folder of .bson files)."
+    vi: "Đây không phải bản sao lưu của mongodump: hãy chọn tệp archive của mongodump, hoặc thư mục nó đã ghi (thư mục chứa các tệp .bson)."
+  choose_the_backup_to_restore_mongo:
+    en: "Choose the backup to restore: a mongodump archive file, or the folder mongodump wrote."
+    vi: "Hãy chọn bản sao lưu cần khôi phục: một tệp archive của mongodump, hoặc thư mục mongodump đã ghi."
+  mongorestore_restores_this_backup_next:
+    en: "mongorestore restores this backup next. Its options are on the next step."
+    vi: "mongorestore sẽ khôi phục bản sao lưu này ở bước kế. Các tuỳ chọn của nó ở bước sau."
+  choose_mongo_folder:
+    en: "Choose mongodump folder…"
+    vi: "Chọn thư mục mongodump…"
+  on_collection_percent:
+    en: "%{name} · %{percent}%"
+    vi: "%{name} · %{percent}%"
+  collections_started_and_done:
+    en: "%{done} of %{seen} collections done so far"
+    vi: "Đã xong %{done} trên %{seen} collection cho đến lúc này"
+  documents_restored_and_failed:
+    en: "%{restored} documents restored, %{failed} failed"
+    vi: "Đã khôi phục %{restored} tài liệu, %{failed} lỗi"
+  dropping_each_collection_first:
+    en: "dropping each collection first"
+    vi: "xoá từng collection trước"

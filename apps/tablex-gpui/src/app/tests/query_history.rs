@@ -173,6 +173,7 @@ fn add_connection(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestCont
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         });
         cx.notify();
     });
@@ -1552,7 +1553,7 @@ fn history_opening_the_tab_and_running_entries_of_disconnected_connections_repor
             (docs, "Docs", "mongodb://127.0.0.1:1/app", ConnectionKind::Mongodb),
             (cache, "Cache", "redis://127.0.0.1:1", ConnectionKind::Redis),
         ] {
-            this.saved_connections.push(SavedConnection { id, name: name.into(), uri: uri.into(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false });
+            this.saved_connections.push(SavedConnection { id, name: name.into(), uri: uri.into(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None });
         }
         cx.notify();
     });

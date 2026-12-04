@@ -23,6 +23,8 @@ pub enum Flavor {
     ClickHouse,
     /// SQL Server: `tinyint` is unsigned, a bare `float` is a double, `datetime2` has 7 digits.
     SqlServer,
+    /// Oracle: `number(p, s)`, `varchar2(n)`, a `timestamp` keeps 6 digits, a `date` has seconds.
+    Oracle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +116,7 @@ fn parse(flavor: Flavor, original: &str) -> Ty {
             Some(n) => Ty::Fixed(u64::from(*n)),
             None => Ty::Fixed(1),
         },
-        "varchar" | "nvarchar" | "character" | "varying" => match args.first() {
+        "varchar" | "nvarchar" | "varchar2" | "nvarchar2" | "character" | "varying" => match args.first() {
             Some(n) => Ty::Variable(u64::from(*n)),
             None => Ty::Variable(u64::MAX),
         },
@@ -123,7 +125,7 @@ fn parse(flavor: Flavor, original: &str) -> Ty {
         "text" | "ntext" if matches!(flavor, Flavor::Postgres | Flavor::SqlServer) => Ty::Variable(u64::MAX),
         "text" => Ty::Variable(65_535),
         "mediumtext" => Ty::Variable(16_777_215),
-        "longtext" | "string" | "citext" => Ty::Variable(u64::MAX),
+        "longtext" | "string" | "citext" | "clob" | "nclob" => Ty::Variable(u64::MAX),
         "date" | "date32" => Ty::Date,
         "time" | "timetz" => Ty::Moment {
             kind: MomentKind::Time,
@@ -156,7 +158,7 @@ fn integer_digits(bits: u32, unsigned: bool) -> u32 {
 fn digits(flavor: Flavor, written: Option<u32>) -> Option<u32> {
     written.or(match flavor {
         Flavor::MySql => Some(0),
-        Flavor::Postgres => Some(6),
+        Flavor::Postgres | Flavor::Oracle => Some(6),
         // `datetime2` and `time` keep 7 digits when none are written.
         Flavor::SqlServer => Some(7),
         Flavor::Sqlite | Flavor::ClickHouse => None,
@@ -166,7 +168,7 @@ fn digits(flavor: Flavor, written: Option<u32>) -> Option<u32> {
 /// Whether a `date` fits the time type `to` without losing a day.
 fn date_fits(flavor: Flavor, kind: MomentKind, zone: bool) -> bool {
     match flavor {
-        Flavor::Postgres | Flavor::Sqlite | Flavor::SqlServer => kind == MomentKind::Timestamp && !zone,
+        Flavor::Postgres | Flavor::Sqlite | Flavor::SqlServer | Flavor::Oracle => kind == MomentKind::Timestamp && !zone,
         // `timestamp` only covers 1970 to 2038.
         Flavor::MySql => kind == MomentKind::Datetime,
         Flavor::ClickHouse => false,

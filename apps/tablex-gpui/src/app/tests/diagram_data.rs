@@ -381,6 +381,7 @@ fn schema_target() -> SchemaDiagramTarget {
         connection: SCHEMA_CONNECTION.into(),
         database: "main".into(),
         schema: Some("main".into()),
+        named: None,
     }
 }
 

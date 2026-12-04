@@ -236,10 +236,45 @@ pub fn mysql_defaults(endpoint: &Endpoint, family: Family) -> Secret {
     Secret::new(lines.join("\n"))
 }
 
+/// A YAML double-quoted scalar: `\` and `"` are escaped, and a control character cannot end the line.
+fn yaml_quoted(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            ch if ch.is_control() => quoted.push_str(&format!("\\u{:04X}", ch as u32)),
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The config file for `mongodump --config` / `mongorestore --config`: the whole address, password and TLS options included, which
+/// reach the tool without a command line or an environment variable.
+pub fn mongo_config(uri: &str) -> Secret {
+    Secret::new(format!("uri: {}\n", yaml_quoted(uri)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::connections::ConnectionKind;
+
+    #[test]
+    fn a_mongo_config_quotes_what_yaml_reads_specially() {
+        let config = mongo_config("mongodb://ann:p\"w:#x\\y\n%z@h:27017/?tls=true&tlsCAFile=/etc/ca.pem");
+        assert_eq!(config.expose(), "uri: \"mongodb://ann:p\\\"w:#x\\\\y\\n%z@h:27017/?tls=true&tlsCAFile=/etc/ca.pem\"\n");
+        assert!(!format!("{config:?}").contains("ann"), "the debug text of the content is hidden");
+        assert_eq!(yaml_quoted("a\tb\r\u{1}c\u{7f}"), "\"a\\tb\\r\\u0001c\\u007F\"");
+        // One line, whatever the address holds.
+        assert_eq!(mongo_config("mongodb://h/?a=\nb: c").expose().lines().count(), 1);
+    }
 
     fn endpoint(kind: ConnectionKind, uri: &str) -> Endpoint {
         Endpoint::parse(kind, uri).unwrap()

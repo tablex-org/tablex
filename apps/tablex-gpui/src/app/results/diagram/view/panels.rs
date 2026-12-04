@@ -528,6 +528,7 @@ impl DiagramView {
                 EntityState::Ready => format!("{} columns, {} indexes", columns.len(), entity.indexes.len()),
                 EntityState::Loading => "Loading...".to_string(),
                 EntityState::Failed(error) => format!("Could not load: {error}"),
+                EntityState::Missing => t!("diagram.missing").into_owned(),
             }));
         let section = |title: &'static str| {
             div()

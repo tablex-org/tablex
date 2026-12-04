@@ -511,6 +511,10 @@ pub(super) struct ConnectedOffers {
     pub(super) reconnect: bool,
     /// The tree has bookmarks (Go to Bookmark).
     pub(super) bookmarks: bool,
+    /// The master password is on and tablex is unlocked (Lock now).
+    pub(super) can_lock: bool,
+    /// The master password is on and tablex is locked (Unlock tablex).
+    pub(super) can_unlock: bool,
 }
 
 /// Builds the icon-bearing entries of the static action list.
@@ -531,8 +535,11 @@ pub(super) fn actions_segment(
             StaticAction::ReconnectConnection => connections.reconnect,
             StaticAction::DisconnectAll => connections.any,
             StaticAction::GoToBookmark => connections.bookmarks,
+            StaticAction::LockNow => connections.can_lock,
+            StaticAction::UnlockNow => connections.can_unlock,
             StaticAction::ExplainPlan | StaticAction::ExplainPlanAnalyze => explain,
             StaticAction::FormatSql
+            | StaticAction::CompareSelectionWithClipboard
             | StaticAction::SaveSqlFileAs
             | StaticAction::CommitTransaction
             | StaticAction::RollbackTransaction

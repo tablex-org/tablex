@@ -28,6 +28,7 @@ use super::{config_row, input, replace_input, TestStatus, LABEL_WIDTH};
 use crate::ssh_tunnel::{
     JumpSettings, ProxySettings, ProxyType, SshAuthMethod, SshSecretInput, SshSettings,
 };
+use engine_connect::tunnel::profile::SshProfile;
 use crate::theme;
 
 type TestHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -47,6 +48,38 @@ struct JumpRow {
     id: usize,
     /// The row's event handlers: they go with the row when it is removed or replaced.
     _subscriptions: Rc<Vec<gpui::Subscription>>,
+}
+
+/// What the tab edits: a connection's own tunnel (which may link to a profile), or the route of an
+/// SSH profile (the editor of Settings: no switch, no remote host).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabMode {
+    #[default]
+    Connection,
+    Profile,
+}
+
+/// The SSH profile a connection's tunnel is linked to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedProfile {
+    pub id: String,
+    pub name: String,
+}
+
+/// A step that needs the tab it was clicked in (handed over at the click, so the handler owns no
+/// copy of the tab).
+pub type TabHandler = Rc<dyn Fn(&SshTabInputs, &mut Window, &mut App)>;
+
+/// A step on a profile of the tab's choice (its id).
+pub type ProfileStep = Rc<dyn Fn(&SshTabInputs, &str, &mut Window, &mut App)>;
+
+/// What the tab asks the app to do for the profile link (set by the dialog).
+#[derive(Clone)]
+pub struct ProfileHandlers {
+    /// Opens the editor of the profile (the tab is handed over: it refreshes after a save).
+    pub edit: ProfileStep,
+    /// Asks for a name and makes a profile of the route typed in the tab.
+    pub save_as: TabHandler,
 }
 
 /// What the line under the `~/.ssh/config` picker says.
@@ -119,6 +152,17 @@ pub struct SshTabInputs {
     test_handler: Rc<RefCell<Option<TestHandler>>>,
     /// What the dialog runs when the tunnel's switch is flipped.
     changed_handler: Rc<RefCell<Option<TestHandler>>>,
+    mode: Rc<Cell<TabMode>>,
+    /// The profile the route comes from; the route fields then show it and cannot be edited.
+    profile: Rc<RefCell<Option<LinkedProfile>>>,
+    /// The linked profile is not in the list (it was deleted): the connect stops, the tab says so.
+    profile_missing: Rc<Cell<bool>>,
+    /// Every profile, by name: the choices of the select, after "Custom".
+    profiles: Rc<RefCell<Vec<SshProfile>>>,
+    profile_select: Entity<SelectState<Vec<SharedString>>>,
+    profile_handlers: Rc<RefCell<Option<ProfileHandlers>>>,
+    /// The Test button of the profile editor (it has no connection to test).
+    tab_test_handler: Rc<RefCell<Option<TabHandler>>>,
 }
 
 impl SshTabInputs {
@@ -146,7 +190,20 @@ impl SshTabInputs {
             cx.new(|cx| {
                 SelectState::new(SearchableVec::new(Vec::<String>::new()), None, window, cx).searchable(true)
             });
+        let profile_select = cx.new(|cx| {
+            SelectState::new(vec![SharedString::from(t!("tunnel_dialog.custom_settings").into_owned())], Some(IndexPath::default().row(0)), window, cx)
+        });
         let this = Self {
+            mode: Rc::new(Cell::new(TabMode::Connection)),
+            profile: Rc::new(RefCell::new(settings.profile_id.clone().map(|id| LinkedProfile {
+                id,
+                name: settings.profile_name.clone(),
+            }))),
+            profile_missing: Rc::new(Cell::new(false)),
+            profiles: Rc::new(RefCell::new(Vec::new())),
+            profile_select,
+            profile_handlers: Rc::new(RefCell::new(None)),
+            tab_test_handler: Rc::new(RefCell::new(None)),
             enabled: Rc::new(Cell::new(settings.enabled)),
             auth: Rc::new(Cell::new(settings.auth)),
             allow_legacy: Rc::new(Cell::new(settings.allow_legacy_algorithms)),
@@ -262,7 +319,9 @@ impl SshTabInputs {
 
     /// Recomputes whether a hop of the route differs from the saved one (the inline note).
     fn refresh_dirty(&self, cx: &mut App) {
-        let changed = SshSettings::route_changed(&self.initial, &self.read(cx));
+        // A route that comes from a profile has its secrets under the profile: nothing here moves.
+        let changed = self.profile.borrow().is_none()
+            && SshSettings::route_changed(&self.initial, &self.read(cx));
         if self.bastion_dirty.replace(changed) != changed {
             cx.refresh_windows();
         }
@@ -299,7 +358,22 @@ impl SshTabInputs {
                 });
             },
         );
-        let mut subscriptions = vec![auth_subscription, config_subscription];
+        let tab = self.detached();
+        let profile_handle = window.window_handle();
+        let profile_subscription = cx.subscribe(
+            &self.profile_select,
+            move |_, event: &SelectEvent<Vec<SharedString>>, cx| {
+                // The confirmed label, not the list's cursor: the cursor moves after the event.
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                let (tab, label) = (tab.clone(), label.clone());
+                cx.defer(move |cx| {
+                    let _ = profile_handle.update(cx, |_, window, cx| tab.choose_profile(&label, window, cx));
+                });
+            },
+        );
+        let mut subscriptions = vec![auth_subscription, config_subscription, profile_subscription];
         let proxy_kind = self.proxy_kind.clone();
         let (proxy_port, tab) = (self.proxy_port.clone(), self.detached());
         let proxy_handle = window.window_handle();
@@ -438,7 +512,10 @@ impl SshTabInputs {
         let text = |input: &Entity<gpui_component::input::InputState>| {
             input.read(cx).value().trim().to_owned()
         };
+        let linked = self.profile.borrow().clone();
         SshSettings {
+            profile_id: linked.as_ref().map(|profile| profile.id.clone()),
+            profile_name: linked.map(|profile| profile.name).unwrap_or_default(),
             enabled: self.enabled.get(),
             host: text(&self.host),
             port: text(&self.port),
@@ -470,6 +547,143 @@ impl SshTabInputs {
                 save_secrets: self.proxy_save.get(),
             },
         }
+    }
+
+    /// The tab edits the route of a profile (Settings): the SSH section is always on.
+    pub fn set_mode(&self, mode: TabMode) {
+        self.mode.set(mode);
+        if mode == TabMode::Profile {
+            self.enabled.set(true);
+        }
+    }
+
+    /// The profile the route is linked to.
+    #[cfg(test)]
+    pub fn linked_profile(&self) -> Option<LinkedProfile> {
+        self.profile.borrow().clone()
+    }
+
+    /// The Test button's action in the profile editor.
+    pub fn set_tab_test_handler(&self, handler: TabHandler) {
+        *self.tab_test_handler.borrow_mut() = Some(handler);
+    }
+
+    /// Reads the profiles again (one was added, edited or deleted): the select, the name of the linked
+    /// one and, for it, the route the fields show.
+    pub fn reload_profiles(&self, window: &mut Window, cx: &mut App) {
+        let profiles = engine_connect::tunnel::profile::list(&engine_storage::app_db::default_path())
+            .unwrap_or_default();
+        self.set_profiles(profiles, window, cx);
+    }
+
+    pub fn set_profile_handlers(&self, handlers: ProfileHandlers) {
+        *self.profile_handlers.borrow_mut() = Some(handlers);
+    }
+
+    /// The profiles the select offers (after "Custom"); the select shows the linked one. A link to a
+    /// profile that is not among them is flagged missing and stays: saving keeps the link, the
+    /// connect stops on it.
+    pub fn set_profiles(&self, profiles: Vec<SshProfile>, window: &mut Window, cx: &mut App) {
+        // The linked profile as it is now: its name, and the route the fields show (the dialog opens
+        // on what a connect would use, not on the snapshot an older build keeps).
+        let current = self
+            .profile
+            .borrow()
+            .as_ref()
+            .and_then(|link| profiles.iter().find(|profile| profile.id == link.id).cloned());
+        if let Some(found) = current {
+            *self.profile.borrow_mut() = Some(LinkedProfile { id: found.id.clone(), name: found.name.clone() });
+            self.load_route(&found.settings, window, cx);
+        }
+        let linked = self.profile.borrow().clone();
+        self.profile_missing
+            .set(linked.as_ref().is_some_and(|link| !profiles.iter().any(|profile| profile.id == link.id)));
+        let labels: Vec<SharedString> = std::iter::once(t!("tunnel_dialog.custom_settings").into_owned())
+            .chain(profiles.iter().map(|profile| profile.name.clone()))
+            .map(SharedString::from)
+            .collect();
+        let row = linked
+            .and_then(|link| profiles.iter().position(|profile| profile.id == link.id))
+            .map_or(0, |position| position + 1);
+        *self.profiles.borrow_mut() = profiles;
+        self.profile_select.update(cx, |select, cx| {
+            select.set_items(labels, window, cx);
+            select.set_selected_index(Some(IndexPath::default().row(row)), window, cx);
+        });
+        cx.refresh_windows();
+    }
+
+    /// The select's choice by its label: Custom (the shown route becomes the connection's own), or the
+    /// profile of that name (names are unique).
+    fn choose_profile(&self, label: &str, window: &mut Window, cx: &mut App) {
+        let chosen = if label == t!("tunnel_dialog.custom_settings") {
+            None
+        } else {
+            self.profiles.borrow().iter().find(|profile| profile.name == label).cloned()
+        };
+        match chosen {
+            Some(profile) => self.link_profile(&profile, window, cx),
+            None => self.detach(window, cx),
+        }
+    }
+
+    /// Uses `profile`: its route fills the fields (shown, not editable), the tunnel is switched on.
+    pub fn link_profile(&self, profile: &SshProfile, window: &mut Window, cx: &mut App) {
+        *self.profile.borrow_mut() = Some(LinkedProfile { id: profile.id.clone(), name: profile.name.clone() });
+        self.profile_missing.set(false);
+        self.enabled.set(true);
+        self.load_route(&profile.settings, window, cx);
+        self.select_profile_row(window, cx);
+        self.refresh_dirty(cx);
+        if let Some(handler) = self.changed_handler.borrow().clone() {
+            handler(window, cx);
+        }
+        cx.refresh_windows();
+    }
+
+    /// Detach: the connection keeps the route it shows, as its own.
+    pub fn detach(&self, window: &mut Window, cx: &mut App) {
+        if self.profile.borrow_mut().take().is_none() {
+            return;
+        }
+        self.profile_missing.set(false);
+        self.select_profile_row(window, cx);
+        self.refresh_dirty(cx);
+        cx.refresh_windows();
+    }
+
+    fn select_profile_row(&self, window: &mut Window, cx: &mut App) {
+        let linked = self.profile.borrow().clone();
+        let row = linked
+            .and_then(|link| self.profiles.borrow().iter().position(|profile| profile.id == link.id))
+            .map_or(0, |position| position + 1);
+        self.profile_select.update(cx, |select, cx| {
+            select.set_selected_index(Some(IndexPath::default().row(row)), window, cx)
+        });
+    }
+
+    /// Puts the route of `settings` into the fields (not the remote host and port, which belong to
+    /// the connection, and not the secrets).
+    pub fn load_route(&self, settings: &SshSettings, window: &mut Window, cx: &mut App) {
+        replace_input(&self.host, &settings.host, window, cx);
+        replace_input(&self.port, &settings.port, window, cx);
+        replace_input(&self.user, &settings.user, window, cx);
+        replace_input(&self.key_path, &settings.key_path, window, cx);
+        *self.config_host.borrow_mut() = settings.config_host.clone();
+        self.allow_legacy.set(settings.allow_legacy_algorithms);
+        self.save_secrets.set(settings.save_secrets);
+        self.set_auth(settings.auth, window, cx);
+        self.set_jumps(&settings.jumps, &[], window, cx);
+        self.proxy_enabled.set(settings.proxy.enabled);
+        self.proxy_save.set(settings.proxy.save_secrets);
+        replace_input(&self.proxy_host, &settings.proxy.host, window, cx);
+        replace_input(&self.proxy_port, &settings.proxy.port, window, cx);
+        replace_input(&self.proxy_user, &settings.proxy.user, window, cx);
+        let row = ProxyType::ALL.iter().position(|kind| *kind == settings.proxy.kind).unwrap_or(0);
+        self.proxy_kind.set(settings.proxy.kind);
+        self.proxy_kind_select.update(cx, |select, cx| {
+            select.set_selected_index(Some(IndexPath::default().row(row)), window, cx)
+        });
     }
 
     /// What was typed into the password / passphrase fields.
@@ -632,13 +846,22 @@ impl SshTabInputs {
     pub fn render(&self, secrets_stored: bool) -> AnyElement {
         let enabled = self.enabled.get();
         let method = self.auth.get();
-        let off = !enabled;
+        let linked = self.profile.borrow().is_some();
+        let profile_mode = self.mode.get() == TabMode::Profile;
+        // The route fields show the profile's route and cannot be edited; the remote host and port are
+        // the connection's own.
+        let off = !enabled || linked;
+        let remote_off = !enabled;
         let route_off = !(enabled || self.proxy_enabled.get());
         let mut body = div().flex().flex_col().gap(px(14.0));
-        body = body.child(note(
-            "connection-config-tunnel-notice",
-            t!("connection_dialog.the_ssh_server_bastion_opens_the_connection_to_t"),
-        ));
+        if !profile_mode {
+            body = body
+                .child(note(
+                    "connection-config-tunnel-notice",
+                    t!("connection_dialog.the_ssh_server_bastion_opens_the_connection_to_t"),
+                ))
+                .child(self.profile_row());
+        }
         if self.unreadable.get() {
             body = body.child(small_note(
                 "connection-config-ssh-unreadable",
@@ -647,7 +870,7 @@ impl SshTabInputs {
                 false,
             ));
         }
-        body = body.child(config_row(
+        body = body.when(!profile_mode, |body| body.child(config_row(
             t!("connection_dialog.ssh_tunnel"),
             "connection-config-ssh-enable",
             div()
@@ -675,7 +898,7 @@ impl SshTabInputs {
                         .text_color(theme::text_muted())
                         .child(t!("connection_dialog.connect_through_an_ssh_tunnel")),
                 ),
-        ));
+        )));
         body = body.child(config_row(
             t!("connection_dialog.ssh_config"),
             "connection-config-ssh-config",
@@ -755,6 +978,13 @@ impl SshTabInputs {
                 .child(Select::new(&self.auth_select).disabled(off)),
         ));
         body = match method {
+            // The profile keeps the secrets: nothing to type here.
+            SshAuthMethod::Password if linked => body,
+            SshAuthMethod::KeyFile if linked => body.child(config_row(
+                t!("connection_dialog.private_key"),
+                "connection-config-ssh-key",
+                self.key_file_control(off),
+            )),
             SshAuthMethod::Password => body.child(config_row(
                 t!("connection_dialog.password"),
                 "connection-config-ssh-password",
@@ -789,7 +1019,7 @@ impl SshTabInputs {
         let jump_methods: Vec<SshAuthMethod> =
             self.jumps.borrow().iter().map(|row| row.auth.get()).collect();
         let saves = |wanted: SshAuthMethod| method == wanted || jump_methods.contains(&wanted);
-        if saves(SshAuthMethod::Password) || saves(SshAuthMethod::KeyFile) {
+        if !linked && (saves(SshAuthMethod::Password) || saves(SshAuthMethod::KeyFile)) {
             body = body.child(self.save_secrets_row(
                 saves(SshAuthMethod::Password),
                 saves(SshAuthMethod::KeyFile),
@@ -802,31 +1032,33 @@ impl SshTabInputs {
         // Under the hops it opens (the whole route, proxy included), above the optional settings.
         body = body.child(self.test_row(route_off));
         body = body
-            .child(config_row(
-                t!("connection_dialog.remote_host"),
-                "connection-config-ssh-remote",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div().flex_1().min_w(px(0.0)).child(
-                            Input::new(&self.remote_host).appearance(true).disabled(off),
+            .when(!profile_mode, |body| {
+                body.child(config_row(
+                    t!("connection_dialog.remote_host"),
+                    "connection-config-ssh-remote",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div().flex_1().min_w(px(0.0)).child(
+                                Input::new(&self.remote_host).appearance(true).disabled(remote_off),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .w(px(110.0))
+                                .flex_shrink_0()
+                                .child(NumberInput::new(&self.remote_port).disabled(remote_off)),
                         ),
-                    )
-                    .child(
-                        div()
-                            .w(px(110.0))
-                            .flex_shrink_0()
-                            .child(NumberInput::new(&self.remote_port).disabled(off)),
-                    ),
-            ))
-            .child(small_note(
-                "connection-config-ssh-remote-hint",
-                t!("tunnel_dialog.remote_hint").into_owned(),
-                false,
-                true,
-            ))
+                ))
+                .child(small_note(
+                    "connection-config-ssh-remote-hint",
+                    t!("tunnel_dialog.remote_hint").into_owned(),
+                    false,
+                    true,
+                ))
+            })
             .child(config_row(
                 t!("connection_dialog.algorithms"),
                 "connection-config-ssh-legacy",
@@ -842,8 +1074,86 @@ impl SshTabInputs {
                         }
                     }),
             ));
-        body = body.child(self.proxy_section());
+        body = body.child(self.proxy_section(linked));
         body.into_any_element()
+    }
+
+    /// The profile choice at the top of a connection's tab: the select, and what can be done with the
+    /// link (edit the profile, detach) or with a route of the connection's own (save it as a profile).
+    fn profile_row(&self) -> AnyElement {
+        let handlers = self.profile_handlers.borrow().clone();
+        let link = self.profile.borrow().clone();
+        // One line: the select, then what can be done with the choice.
+        let mut line = div().flex().items_center().gap(px(8.0)).child(
+            div()
+                .debug_selector(|| "connection-config-ssh-profile-select".into())
+                .flex_1()
+                .min_w(px(0.0))
+                .child(Select::new(&self.profile_select)),
+        );
+        let mut notes: Vec<AnyElement> = Vec::new();
+        // A linked profile: its two actions on a line of their own (beside the select they leave it no width).
+        let mut actions = div().flex().items_center().gap(px(8.0));
+        let has_actions = link.is_some();
+        if let Some(link) = link {
+            let (tab, edit_tab) = (self.clone(), self.clone());
+            let id = link.id.clone();
+            actions = actions
+                .child(
+                    Button::new("ssh-profile-edit")
+                        .debug_selector(|| "ssh-profile-edit".into())
+                        .label(t!("tunnel_dialog.edit_profile"))
+                        .compact()
+                        .outline()
+                        .disabled(self.profile_missing.get())
+                        .on_click(move |_, window, cx| {
+                            if let Some(handlers) = &handlers {
+                                (handlers.edit)(&edit_tab, &id, window, cx);
+                            }
+                        }),
+                )
+                .child(
+                    Button::new("ssh-profile-detach")
+                        .debug_selector(|| "ssh-profile-detach".into())
+                        .label(t!("tunnel_dialog.detach_profile"))
+                        .compact()
+                        .outline()
+                        .on_click(move |_, window, cx| tab.detach(window, cx)),
+                );
+            notes.push(if self.profile_missing.get() {
+                small_note(
+                    "connection-config-ssh-profile-missing",
+                    t!("tunnel_dialog.profile_missing", name = link.name).into_owned(),
+                    true,
+                    false,
+                )
+            } else {
+                small_note(
+                    "connection-config-ssh-profile-note",
+                    t!("tunnel_dialog.profile_route_note").into_owned(),
+                    false,
+                    false,
+                )
+            });
+        } else {
+            let tab = self.clone();
+            let unavailable = !self.enabled.get() || handlers.is_none();
+            line = line.child(
+                Button::new("ssh-profile-save-as")
+                    .debug_selector(|| "ssh-profile-save-as".into())
+                    .label(t!("tunnel_dialog.save_as_profile"))
+                    .compact()
+                    .outline()
+                    .disabled(unavailable)
+                    .on_click(move |_, window, cx| {
+                        if let Some(handlers) = &handlers {
+                            (handlers.save_as)(&tab, window, cx);
+                        }
+                    }),
+            );
+        }
+        let column = div().flex().flex_col().gap(px(6.0)).child(line).children(has_actions.then_some(actions)).children(notes);
+        config_row(t!("tunnel_dialog.profile_select"), "connection-config-ssh-profile", column)
     }
 
     fn key_file_control(&self, off: bool) -> AnyElement {
@@ -1158,9 +1468,9 @@ impl SshTabInputs {
             .into_any_element()
     }
 
-    fn proxy_section(&self) -> AnyElement {
+    fn proxy_section(&self, linked: bool) -> AnyElement {
         let enabled = self.proxy_enabled.get();
-        let off = !enabled;
+        let off = !enabled || linked;
         let mut section = div().flex().flex_col().gap(px(14.0));
         section = section.child(config_row(
             t!("connection_dialog.proxy"),
@@ -1171,7 +1481,7 @@ impl SshTabInputs {
                 .gap(px(8.0))
                 .child(
                     div().debug_selector(|| "proxy-enable-switch".into()).child(
-                        Switch::new("proxy-enable").checked(enabled).on_click({
+                        Switch::new("proxy-enable").checked(enabled).disabled(linked).on_click({
                             let enabled = self.proxy_enabled.clone();
                             let tab = self.clone();
                             move |checked, _, cx| {
@@ -1228,14 +1538,16 @@ impl SshTabInputs {
                 "connection-config-proxy-user",
                 Input::new(&self.proxy_user).appearance(true).disabled(off),
             ))
-            .child(config_row(
-                t!("connection_dialog.proxy_password"),
-                "connection-config-proxy-password",
-                Input::new(&self.proxy_password)
-                    .mask_toggle()
-                    .appearance(true)
-                    .disabled(off),
-            ))
+            .when(!linked, |section| {
+                section.child(config_row(
+                    t!("connection_dialog.proxy_password"),
+                    "connection-config-proxy-password",
+                    Input::new(&self.proxy_password)
+                        .mask_toggle()
+                        .appearance(true)
+                        .disabled(off),
+                ))
+            })
             .child(
                 div()
                     .debug_selector(|| "connection-config-proxy-save".into())
@@ -1275,6 +1587,8 @@ impl SshTabInputs {
         let status = self.test_status.borrow().clone();
         let running = status == TestStatus::Running;
         let handler = self.test_handler.borrow().clone();
+        let tab_handler = self.tab_test_handler.borrow().clone();
+        let tab = self.clone();
         let (text, color): (SharedString, gpui::Rgba) = match &status {
             TestStatus::Idle => (SharedString::default(), theme::text_muted()),
             TestStatus::Running => (t!("tunnel_dialog.testing_tunnel").into_owned().into(), theme::text_muted()),
@@ -1298,9 +1612,11 @@ impl SshTabInputs {
                         .label(if running { t!("tunnel_dialog.testing") } else { t!("tunnel_dialog.test_tunnel") })
                         .compact()
                         .outline()
-                        .disabled(off || running || handler.is_none())
+                        .disabled(off || running || (handler.is_none() && tab_handler.is_none()))
                         .on_click(move |_, window, cx| {
-                            if let Some(handler) = &handler {
+                            if let Some(handler) = &tab_handler {
+                                handler(&tab, window, cx);
+                            } else if let Some(handler) = &handler {
                                 handler(window, cx);
                             }
                             window.refresh();

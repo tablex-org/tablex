@@ -53,7 +53,8 @@ pub(super) fn is_pure_read(sql: &str, lex: &SqlLexOptions) -> bool {
     classify(sql, lex).pageable
 }
 
-/// The explain dialect of a connection kind; `None` for MongoDB, Redis and SQL Server.
+/// The explain dialect of a connection kind; `None` for MongoDB, Redis and SQL Server. It also says the connection speaks SQL
+/// the editor's scanners read (see `sql_lex`).
 pub(super) fn explain_dialect(kind: ConnectionKind) -> Option<ExplainDialect> {
     match kind {
         ConnectionKind::Postgres => Some(ExplainDialect::Postgres),
@@ -62,6 +63,8 @@ pub(super) fn explain_dialect(kind: ConnectionKind) -> Option<ExplainDialect> {
         ConnectionKind::Sqlite => Some(ExplainDialect::Sqlite),
         ConnectionKind::Clickhouse => Some(ExplainDialect::ClickHouse),
         ConnectionKind::Duckdb => Some(ExplainDialect::DuckDb),
+        // The rows of `PLAN_TABLE` (`EXPLAIN PLAN`), not the text of `DBMS_XPLAN`.
+        ConnectionKind::Oracle => Some(ExplainDialect::Oracle),
         // SHOWPLAN_XML is not parsed into a plan tree yet: no Explain for SQL Server.
         ConnectionKind::Mssql | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
@@ -247,7 +250,8 @@ impl AppRoot {
                 ExplainRun {
                     dialect,
                     mode,
-                    read_only: mode == ExplainMode::Analyze || read_only,
+                    // Oracle's EXPLAIN PLAN writes its rows to `PLAN_TABLE` (a session-private table), which a read-only run refuses.
+                    read_only: dialect != ExplainDialect::Oracle && (mode == ExplainMode::Analyze || read_only),
                 },
             )),
             Err(error) => {

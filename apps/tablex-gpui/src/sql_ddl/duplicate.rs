@@ -45,9 +45,9 @@ pub fn duplicate_table(dialect: &dyn DdlDialect, properties: &TableProperties, n
     if flavor == Flavor::ClickHouse {
         notes.push(t!("ddl.duplicate_note_clickhouse").into_owned());
     }
-    // Index names are per schema in PostgreSQL, SQLite and DuckDB; the names of foreign keys per database in MySQL, MariaDB and SQL Server.
-    let rename_indexes = matches!(flavor, Flavor::Postgres | Flavor::Sqlite);
-    let rename_foreign_keys = matches!(flavor, Flavor::MySql | Flavor::SqlServer);
+    // Index names are per schema in PostgreSQL, SQLite, DuckDB and Oracle; the names of foreign keys per database in MySQL, MariaDB and SQL Server and per schema in Oracle.
+    let rename_indexes = matches!(flavor, Flavor::Postgres | Flavor::Sqlite | Flavor::Oracle);
+    let rename_foreign_keys = matches!(flavor, Flavor::MySql | Flavor::SqlServer | Flavor::Oracle);
     let mut taken: HashSet<String> = HashSet::new();
     for change in &mut changes {
         match change {

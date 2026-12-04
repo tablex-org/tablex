@@ -19,7 +19,7 @@ use super::dock::is_sql_editor;
 use super::model::{ChatItem, ChatNotice};
 use super::session::{Readiness, SendOutcome};
 use super::*;
-use crate::app::{AssistantExplain, AssistantFix, AssistantOptimise, FormatSql};
+use crate::app::{AssistantExplain, AssistantFix, AssistantOptimise, CompareEditorWithClipboard, FormatSql};
 use crate::navigator::NavigatorNodeId;
 use crate::query::QueryStatus;
 use gpui::SharedString;
@@ -315,7 +315,7 @@ pub struct MenuRow {
 /// left out, because the SQL editor has neither a definition provider nor a code-action provider
 /// and they would always be off. The labels are English: the component keeps its own (translated)
 /// strings behind a crate-private backend and offers no way to take its default menu or its text
-/// (see the plan). Then Format SQL, then the assistant's actions, where the tab offers them.
+/// (see the plan). Then Format SQL, Compare Selection with Clipboard, then the assistant's actions, where the tab offers them.
 pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
     use gpui_component::input::{Copy, Cut, Paste, SelectAll};
     let item = |label, action: Box<dyn gpui::Action>, disabled| MenuRow {
@@ -336,6 +336,7 @@ pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
         item("Select All", Box::new(SelectAll), false),
         separator(),
         item("Format SQL", Box::new(FormatSql), !editing.paste),
+        item("Compare Selection with Clipboard", Box::new(CompareEditorWithClipboard), false),
     ];
     if asks.explain {
         rows.push(separator());
@@ -364,6 +365,7 @@ fn menu_label(label: &'static str) -> std::borrow::Cow<'static, str> {
         "Paste" => t!("menu.paste"),
         "Select All" => t!("menu.select_all_2"),
         "Format SQL" => t!("assistant.menu_format_sql"),
+        "Compare Selection with Clipboard" => t!("editor.compare_selection_with_clipboard"),
         "Assistant: Explain" => t!("assistant.menu_explain"),
         "Assistant: Fix" => t!("assistant.menu_fix"),
         "Assistant: Optimise" => t!("assistant.menu_optimise"),
@@ -547,7 +549,7 @@ impl AppRoot {
 
     /// The selection of the tab's editor, else all of its text (the tab's own copy when the
     /// editor has not been made yet).
-    fn editor_text_for_assistant(&self, tab_id: u64, tab_sql: &str, cx: &gpui::App) -> String {
+    pub(in crate::app) fn editor_text_for_assistant(&self, tab_id: u64, tab_sql: &str, cx: &gpui::App) -> String {
         let Some(editor) = self.query_editors.by_tab.get(&tab_id) else {
             return tab_sql.to_owned();
         };
@@ -973,7 +975,8 @@ mod tests {
                 ("Copy", true),
                 ("Paste", false),
                 ("Select All", false),
-                ("Format SQL", false)
+                ("Format SQL", false),
+                ("Compare Selection with Clipboard", false)
             ]
         );
         // A SQL editor on a connection: Explain and Optimise.
@@ -984,7 +987,7 @@ mod tests {
         let rows = labels(SELECTED, asks);
         assert_eq!(&rows[..2], [("Cut", false), ("Copy", false)]);
         assert_eq!(
-            &rows[5..],
+            &rows[6..],
             [
                 ("Assistant: Explain", false),
                 ("Assistant: Optimise", false)
@@ -1000,7 +1003,7 @@ mod tests {
             .map(|(label, _)| *label)
             .collect();
         assert_eq!(
-            &names[5..],
+            &names[6..],
             [
                 "Assistant: Explain",
                 "Assistant: Fix",
@@ -1024,7 +1027,7 @@ mod tests {
                 }
             )
             .len(),
-            5
+            6
         );
     }
 

@@ -10,7 +10,8 @@ use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use engine_driver_host::ImportedArrowBatch;
 use gpui::SharedString;
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
+use crate::time_zone::TimeColumns;
+use std::sync::{Arc, Mutex, RwLock};
 
 /// Arrow field metadata key under which a driver reports a column's native
 /// database type (e.g. PostgreSQL `uuid`), written by the SQL drivers.
@@ -88,6 +89,9 @@ pub struct ArrowGridSource {
     driver_types: Vec<String>,
     binary: BinaryDisplay,
     previews: Arc<Mutex<PreviewCache>>,
+    /// How the date-time columns are shown (see [`GridSource::set_time_columns`]); shared by the
+    /// clones of the page like the preview cache.
+    time: Arc<RwLock<Option<Arc<TimeColumns>>>>,
     _imported_page: Option<Arc<ImportedArrowBatch>>,
 }
 
@@ -143,6 +147,7 @@ impl ArrowGridSource {
             driver_types: Vec::new(),
             binary: BinaryDisplay::default(),
             previews: Arc::new(Mutex::new(PreviewCache::default())),
+            time: Arc::default(),
             _imported_page: None,
         }
     }
@@ -282,7 +287,25 @@ impl GridSource for ArrowGridSource {
         let value = if array_cell_is_null(array.as_ref(), location.row) {
             SharedString::new_static("NULL")
         } else {
-            let preview = array_value_preview(array, location.row, self.binary);
+            let time = self.time.read().ok().and_then(|slot| slot.clone());
+            let converted = time
+                .as_deref()
+                .and_then(|columns| columns.get(position.column))
+                .and_then(|resolved| {
+                    // The raw text of the cell, converted; a value that is no time keeps its own text.
+                    thread_local! {
+                        static RAW: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+                    }
+                    RAW.with_borrow_mut(|buffer| {
+                        let reader = ArrowCellReader::new(array.as_ref(), self.binary);
+                        let raw = reader.text(location.row, buffer);
+                        resolved.display(raw).map(SharedString::from)
+                    })
+                });
+            let preview = match converted {
+                Some(text) => text,
+                None => array_value_preview(array, location.row, self.binary),
+            };
             match self.native_types.get(position.column) {
                 Some(Some(native)) if native == "bytea" => {
                     compact_bytea(array.as_ref(), location.row).unwrap_or(preview)
@@ -294,6 +317,15 @@ impl GridSource for ArrowGridSource {
             previews.insert(position, value.clone());
         }
         Some(value)
+    }
+
+    fn set_time_columns(&self, columns: Option<Arc<TimeColumns>>) {
+        if let Ok(mut slot) = self.time.write() {
+            *slot = columns.filter(|columns| columns.any());
+        }
+        if let Ok(mut previews) = self.previews.lock() {
+            previews.clear();
+        }
     }
 
     fn full_cell_text(&self, position: CellPosition) -> Option<String> {
@@ -912,16 +944,19 @@ fn timestamp_column<'a>(
     };
     let zone = match zone {
         None => Zone::Naive,
-        Some(name) => match (if matches!(name, "UTC" | "Z" | "GMT" | "Etc/UTC") {
-            "+00:00"
-        } else {
-            name
-        })
-        .parse::<arrow_array::timezone::Tz>()
-        {
-            Ok(tz) => Zone::Offset(tz),
-            Err(_) => Zone::Utc,
-        },
+        Some(name) => {
+            let name = if matches!(name, "UTC" | "Z" | "GMT" | "Etc/UTC") { "+00:00" } else { name };
+            // Without a zone database `Tz` parses fixed offsets only; any other name is an error it
+            // would build (an allocation) for every cell, so it is not asked.
+            match name
+                .starts_with(['+', '-'])
+                .then(|| name.parse::<arrow_array::timezone::Tz>().ok())
+                .flatten()
+            {
+                Some(tz) => Zone::Offset(tz),
+                None => Zone::Utc,
+            }
+        }
     };
     Some(TimestampColumn { values, unit, zone })
 }

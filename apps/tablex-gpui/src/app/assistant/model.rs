@@ -312,7 +312,7 @@ pub(super) enum Update {
         id: String,
     },
     /// The tool call that runs now is a write and waits for the user.
-    Ask(Question),
+    Ask(Box<Question>),
     Usage(Usage),
     Notice(ChatNotice),
     Context {
@@ -763,7 +763,7 @@ impl Transcript {
                     .then(|| self.executing_step_mut())
                     .flatten();
                 match step {
-                    Some(step) => step.question = Some(Arc::new(question)),
+                    Some(step) => step.question = Some(Arc::new(*question)),
                     None => question.stop(),
                 }
             }

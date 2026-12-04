@@ -29,6 +29,8 @@ struct DcServer {
     feeds_closed: usize,
     /// The statement of every page asked for.
     asked: Vec<String>,
+    /// `(schema, table)` to the tables its foreign keys refer to.
+    parents: HashMap<(String, String), Vec<String>>,
 }
 
 type DcState = std::sync::Arc<std::sync::Mutex<DcServer>>;
@@ -40,7 +42,7 @@ struct DcCatalog {
 
 fn dc_info(key_type: Option<&'static str>) -> TableInfo {
     let column = |name: &str, data_type: &str, primary_key: bool| TableColumn { name: name.into(), data_type: data_type.into(), nullable: !primary_key, primary_key, ..TableColumn::default() };
-    TableInfo { columns: vec![column("id", key_type.unwrap_or("bigint"), true), column("name", "text", false)], key: vec!["id".into()], unique: vec![], no_rollback: None }
+    TableInfo { columns: vec![column("id", key_type.unwrap_or("bigint"), true), column("name", "text", false)], key: vec!["id".into()], unique: vec![], no_rollback: None, parents: vec![] }
 }
 
 impl Catalog for DcCatalog {
@@ -53,7 +55,8 @@ impl Catalog for DcCatalog {
 
     fn describe(&mut self, table: &str) -> Result<Option<TableInfo>, String> {
         let state = self.state.lock().unwrap();
-        Ok(state.tables.contains_key(&(self.schema.clone(), table.to_owned())).then(|| dc_info(state.key_type)))
+        let key = (self.schema.clone(), table.to_owned());
+        Ok(state.tables.contains_key(&key).then(|| TableInfo { parents: state.parents.get(&key).cloned().unwrap_or_default(), ..dc_info(state.key_type) }))
     }
 }
 
@@ -113,7 +116,9 @@ fn dc_wire(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, se
                 let (rows, page) = {
                     let mut state = for_feed.lock().unwrap();
                     state.feeds_opened += 1;
-                    (state.tables.get(&(namespace.schema.clone(), table.to_owned())).cloned().unwrap_or_default(), state.page)
+                    // A query is read as the table `orders` of its schema.
+                    let rows = state.tables.get(&(namespace.schema.clone(), table.to_owned())).or_else(|| state.tables.get(&(namespace.schema.clone(), "orders".to_owned()))).cloned().unwrap_or_default();
+                    (rows, state.page)
                 };
                 let borrowed: Vec<(i64, Option<&str>)> = rows.iter().map(|(id, name)| (*id, name.as_deref())).collect();
                 Box::new(DcFeed { inner: crate::app::data_compare::core::tests::feed_of(&borrowed, page), state: for_feed.clone() })

@@ -11,7 +11,8 @@ use engine_driver_host::PageLease;
 use gpui::SharedString;
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
-use std::sync::{Arc, Mutex};
+use crate::time_zone::TimeColumns;
+use std::sync::{Arc, Mutex, RwLock};
 
 const MAX_PREVIEW_BYTES: usize = 2048;
 
@@ -38,6 +39,8 @@ pub struct BsonGridSource {
     columns: Vec<PageColumn>,
     row_count: usize,
     previews: Arc<Mutex<PreviewCache>>,
+    /// How the date columns are shown (see [`GridSource::set_time_columns`]).
+    time: Arc<RwLock<Option<Arc<TimeColumns>>>>,
 }
 
 impl fmt::Debug for BsonGridSource {
@@ -58,6 +61,7 @@ impl BsonGridSource {
             columns,
             row_count: row_count as usize,
             previews: Arc::new(Mutex::new(PreviewCache::default())),
+            time: Arc::default(),
         }
     }
 
@@ -76,6 +80,15 @@ impl BsonGridSource {
         let slice = self.raw_slice(position.row)?;
         let document = RawDocument::from_bytes(slice.as_bytes()).ok()?;
         let value = document.get(&column.name).ok().flatten()?;
+        // A column of dates (instants) reads in the zone and pattern of the settings.
+        if let RawBsonRef::DateTime(date) = value {
+            let time = self.time.read().ok().and_then(|slot| slot.clone());
+            if let Some(resolved) = time.as_deref().and_then(|columns| columns.get(position.column)) {
+                if let Some(text) = shell_value::iso_date_text(date.timestamp_millis()).and_then(|iso| resolved.display(&iso)) {
+                    return Some(text);
+                }
+            }
+        }
         // A column of one BSON type needs no marker on each value (the header
         // names the type); in a mixed one an Int64 must not read as an Int32,
         // an ObjectId or a Date as a string.
@@ -244,6 +257,15 @@ impl GridSource for BsonGridSource {
             previews.insert(position, value.clone());
         }
         Some(value)
+    }
+
+    fn set_time_columns(&self, columns: Option<Arc<TimeColumns>>) {
+        if let Ok(mut slot) = self.time.write() {
+            *slot = columns.filter(|columns| columns.any());
+        }
+        if let Ok(mut previews) = self.previews.lock() {
+            previews.clear();
+        }
     }
 
     fn full_cell_text(&self, position: CellPosition) -> Option<String> {
@@ -812,6 +834,22 @@ mod tests {
         assert_ne!(shown["i32"], shown["dbl"]);
         assert_ne!(shown["i32"], shown["dec"]);
         assert_ne!(shown["str"], shown["i32"].replace('5', "\"5\""), "strings are raw text");
+    }
+
+    #[test]
+    fn a_date_column_reads_in_the_zone_of_the_settings_and_the_copy_text_stays_the_stored_instant() {
+        use crate::time_zone::{Pattern, TimeColumns, TimeFormat, Zone};
+        use bson::DateTime;
+        let documents = vec![bson::doc! { "at": DateTime::from_millis(1_752_033_379_687), "n": 5 }];
+        let source = test_source(documents, &[("at", "date_time"), ("n", "int32")]);
+        assert_eq!(texts(&source, 0, 2), ["2025-07-09T03:56:19.687Z", "5"]);
+        let format = TimeFormat { target: Zone::Named("Asia/Tokyo".into()), pattern: Pattern::DateTimeOffset, ..TimeFormat::default() };
+        let columns = TimeColumns::new(vec![Some(format.resolve().unwrap()), None]);
+        source.set_time_columns(Some(Arc::new(columns)));
+        assert_eq!(texts(&source, 0, 2), ["2025-07-09 12:56:19+09:00", "5"]);
+        assert_eq!(source.full_cell_text(CellPosition { row: 0, column: 0 }).as_deref(), Some("2025-07-09T03:56:19.687Z"));
+        source.set_time_columns(None);
+        assert_eq!(texts(&source, 0, 1), ["2025-07-09T03:56:19.687Z"]);
     }
 
     #[test]

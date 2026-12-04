@@ -828,7 +828,7 @@ fn dt_add_connection(rig: &mut SqlRig<'_>, kind: ConnectionKind, (package, featu
     let name = name.to_owned();
     let (key, session) = rig.app.update(rig.visual, |this, cx| {
         let id = uuid::Uuid::new_v4();
-        this.saved_connections.push(SavedConnection { id, name: name.clone(), uri: uri.clone(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false });
+        this.saved_connections.push(SavedConnection { id, name: name.clone(), uri: uri.clone(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None });
         let key = id.to_string();
         let handle = engine_driver_host::DriverLoader.load_verified(&dylib, &driver_sha256(&dylib)).expect("the driver loads");
         let session = handle.connect(&serde_json::json!({ "uri": uri }).to_string()).expect("the driver connects");
@@ -2059,6 +2059,144 @@ fn the_format_select_opens_chooses_dismisses_and_reopens_on_the_current_value(cx
     settle(rig.visual);
     assert_eq!(dt_snapshot(&rig.app, rig.visual).format, "SQL INSERT");
     assert!(rig.visual.debug_bounds("transfer-sql-dialect").is_some(), "the dialect select belongs to SQL files only");
+}
+
+#[gpui::test]
+fn xml_and_parquet_are_chosen_in_the_format_select_and_written_with_the_compression_asked_for(cx: &mut TestAppContext) {
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::{Date32Type, Float64Type, Int64Type};
+    use arrow_schema::DataType;
+    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+    let db = SqliteDb::new(DT_SEED);
+    let mut rig = oa_rig(cx, &db);
+    let folder = tempfile::tempdir().unwrap();
+    let people = oa_table(&rig, "people");
+    dt_open(&mut rig, &people, "object-menu-export");
+    dt_next(&mut rig);
+    assert!(rig.visual.debug_bounds("transfer-compression").is_none(), "the compression belongs to Parquet only");
+    oa_type(rig.visual, "transfer-folder", &folder.path().display().to_string());
+
+    // The select lists CSV, JSON, SQL INSERT, XLSX, XML, Parquet: four steps to XML.
+    di_choose(&mut rig, "transfer-format", 4);
+    assert_eq!(dt_snapshot(&rig.app, rig.visual).format, "XML");
+    assert!(rig.visual.debug_bounds("transfer-compression").is_none());
+    let shown = rig.app.read_with(rig.visual, |this, cx| this.transfers.values().next().unwrap().read(cx).file_name_for_test(cx));
+    assert_eq!(shown, "people.xml", "the name follows the format");
+    dt_next(&mut rig);
+    dt_next(&mut rig);
+    let report = dt_run(&mut rig);
+    assert_eq!(report.outcome, DtTransfer::Completed);
+    assert_eq!(dt_rows(&report), [(3, 3)]);
+    let xml = std::fs::read_to_string(folder.path().join("people.xml")).unwrap();
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    while !matches!(reader.read_event().expect("a well formed document"), quick_xml::events::Event::Eof) {}
+    assert_eq!(xml.matches("<row>").count(), 3, "{xml}");
+    assert!(xml.contains("<name>Zoë 😀 \"q\" 's</name>") && xml.contains("<score null=\"true\"/>"), "{xml}");
+    rig.click("transfer-again");
+
+    // One more step: Parquet, with its compression select; the default is Snappy, and the choice is None.
+    dt_next(&mut rig);
+    oa_type(rig.visual, "transfer-folder", &folder.path().display().to_string());
+    di_choose(&mut rig, "transfer-format", 1);
+    let snapshot = dt_snapshot(&rig.app, rig.visual);
+    assert_eq!((snapshot.format, snapshot.compression), ("Parquet", "Snappy"));
+    assert!(rig.visual.debug_bounds("transfer-compression").is_some(), "Parquet has a compression");
+    // Open, move, Escape: dismissed, nothing chosen.
+    rig.click("transfer-compression");
+    rig.visual.simulate_keystrokes("down escape");
+    settle(rig.visual);
+    assert_eq!(dt_snapshot(&rig.app, rig.visual).compression, "Snappy");
+    di_choose(&mut rig, "transfer-compression", 1);
+    assert_eq!(dt_snapshot(&rig.app, rig.visual).compression, "None");
+    // Reopened, it stands on the current value.
+    rig.click("transfer-compression");
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    assert_eq!(dt_snapshot(&rig.app, rig.visual).compression, "None");
+    dt_next(&mut rig);
+    dt_next(&mut rig);
+    let report = dt_run(&mut rig);
+    assert_eq!(report.outcome, DtTransfer::Completed);
+    assert_eq!(dt_rows(&report), [(3, 3)]);
+    let path = folder.path().join("people.parquet");
+    let builder = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&path).unwrap()).unwrap();
+    assert_eq!(format!("{:?}", builder.metadata().row_group(0).column(0).compression()), "UNCOMPRESSED");
+    let schema = builder.schema().clone();
+    let types: Vec<_> = schema.fields().iter().map(|field| field.data_type().clone()).collect();
+    // id INTEGER, name TEXT, score REAL, born DATE, active BOOLEAN, photo BLOB, doc TEXT, price NUMERIC.
+    assert_eq!(
+        types,
+        [DataType::Int64, DataType::Utf8, DataType::Float64, DataType::Date32, DataType::Boolean, DataType::Binary, DataType::Utf8, DataType::Utf8]
+    );
+    let batch = builder.build().unwrap().next().unwrap().unwrap();
+    assert_eq!(batch.column(0).as_primitive::<Int64Type>().values(), &[1, 2, 3]);
+    assert_eq!(batch.column(1).as_string::<i32>().value(1), "Zoë 😀 \"q\" 's");
+    assert_eq!(batch.column(2).as_primitive::<Float64Type>().value(0), 1.5);
+    assert!(batch.column(2).is_null(1));
+    assert_eq!(batch.column(3).as_primitive::<Date32Type>().value(0), 7441, "1990-05-17");
+    assert!(batch.column(3).is_null(1));
+    assert!(batch.column(4).as_boolean().value(0) && !batch.column(4).as_boolean().value(1) && batch.column(4).is_null(2));
+    assert_eq!(batch.column(5).as_binary::<i32>().value(0), [0x00, 0xff, 0x10]);
+    assert_eq!(batch.column(6).as_string::<i32>().value(0), "{\"a\": [1, 2]}");
+    // The same file, Snappy again: the choice of the select follows into the file.
+    rig.click("transfer-again");
+    dt_next(&mut rig);
+    oa_type(rig.visual, "transfer-folder", &folder.path().display().to_string());
+    di_choose(&mut rig, "transfer-compression", -1);
+    assert_eq!(dt_snapshot(&rig.app, rig.visual).compression, "Snappy");
+    std::fs::remove_file(&path).unwrap();
+    dt_next(&mut rig);
+    dt_next(&mut rig);
+    let report = dt_run(&mut rig);
+    assert_eq!(report.outcome, DtTransfer::Completed);
+    let builder = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&path).unwrap()).unwrap();
+    assert_eq!(format!("{:?}", builder.metadata().row_group(0).column(0).compression()), "SNAPPY");
+}
+
+#[gpui::test]
+fn the_result_grid_exports_a_page_as_xml_and_as_a_parquet_file_with_the_column_types(cx: &mut TestAppContext) {
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::{Date32Type, Float64Type, Int64Type};
+    use arrow_schema::DataType;
+    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+    let db = SqliteDb::new(DT_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.open_table("people");
+    rig.wait_structure();
+    let dir = std::env::temp_dir().join(format!("tablex-grid-export-{}", uuid::Uuid::new_v4()));
+    rig.app.update(rig.visual, |this, _| std::sync::Arc::make_mut(&mut this.settings).results.export.folder = dir.display().to_string());
+    for (format, extension) in [(results::export::ContextExportFormat::Parquet, "parquet"), (results::export::ContextExportFormat::Xml, "xml")] {
+        rig.app.update_in(rig.visual, |this, window, cx| this.export_context_selection(this.active_id(), format, true, window, cx));
+        rig.visual.run_until_parked();
+        let file = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == extension))
+            .unwrap_or_else(|| panic!("a .{extension} file in the export folder"));
+        if extension == "xml" {
+            let xml = std::fs::read_to_string(&file).unwrap();
+            let mut reader = quick_xml::Reader::from_str(&xml);
+            while !matches!(reader.read_event().expect("a well formed document"), quick_xml::events::Event::Eof) {}
+            assert_eq!(xml.matches("<row>").count(), 3, "{xml}");
+            assert!(xml.contains("<name>Zoë 😀 \"q\" 's</name>") && xml.contains("<score null=\"true\"/>"), "{xml}");
+            continue;
+        }
+        let builder = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&file).unwrap()).unwrap();
+        let schema = builder.schema().clone();
+        let types: Vec<_> = schema.fields().iter().map(|field| field.data_type().clone()).collect();
+        assert_eq!(
+            types,
+            [DataType::Int64, DataType::Utf8, DataType::Float64, DataType::Date32, DataType::Boolean, DataType::Binary, DataType::Utf8, DataType::Utf8]
+        );
+        let batch = builder.build().unwrap().next().unwrap().unwrap();
+        assert_eq!(batch.column(0).as_primitive::<Int64Type>().values(), &[1, 2, 3]);
+        assert_eq!(batch.column(2).as_primitive::<Float64Type>().value(2), 3.25);
+        assert!(batch.column(2).is_null(1));
+        assert_eq!(batch.column(3).as_primitive::<Date32Type>().value(2), 11356, "2001-02-03");
+        assert!(batch.column(4).as_boolean().value(0) && batch.column(4).is_null(2));
+        assert_eq!(batch.column(5).as_binary::<i32>().value(0), [0x00, 0xff, 0x10]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 // ---- the order the pages are read in, the snapshot, and the rows left out of several tables -------------------

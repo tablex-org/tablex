@@ -785,6 +785,16 @@ fn live_postgresql_extensions_folder(cx: &mut TestAppContext) {
 #[gpui::test]
 #[ignore = "needs TABLEX_TEST_MONGO_URI (a mongod of its own: no container is kept for MongoDB)"]
 fn live_mongodb_indexes_folder(cx: &mut TestAppContext) {
+    mongodb_indexes_folder(cx);
+}
+
+/// The body of [`live_mongodb_indexes_folder`] (also run by the preset tests of `presets_live.rs`).
+fn mongodb_indexes_folder(cx: &mut TestAppContext) {
+    mongodb_indexes_folder_with(cx, true);
+}
+
+/// `ttl`: the server takes `expireAfterSeconds` (a preset may say it does not).
+fn mongodb_indexes_folder_with(cx: &mut TestAppContext, ttl: bool) {
     use crate::mongo_admin::{IndexKeyType, MongoAdminOp, NewIndex};
     let Ok(uri) = std::env::var("TABLEX_TEST_MONGO_URI") else {
         eprintln!("skipped: set TABLEX_TEST_MONGO_URI to a mongod of its own");
@@ -800,7 +810,10 @@ fn live_mongodb_indexes_folder(cx: &mut TestAppContext) {
         this.dispatch_provider_load(request, cx);
     });
     let waiting = app.clone();
-    wait_until(visual, "the server's databases", |visual| sidebar_labels(&waiting, visual).iter().any(|label| label == "local"));
+    // A MongoDB server always has `local`; a server that lists only databases holding a collection (FerretDB)
+    // names one to wait for.
+    let first_database = std::env::var("TABLEX_TEST_MONGO_FIRST_DATABASE").unwrap_or_else(|_| "local".into());
+    wait_until(visual, "the server's databases", |visual| sidebar_labels(&waiting, visual).contains(&first_database));
 
     // A database with a collection, and two indexes on it, through the driver's own mutations.
     let done = |what: &'static str, app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, op: MongoAdminOp, scratch: &str, key: &str| {
@@ -815,8 +828,12 @@ fn live_mongodb_indexes_folder(cx: &mut TestAppContext) {
         assert!(answer.is_ok(), "{what}: {answer:?}");
     };
     done("the database", &app, visual, MongoAdminOp::CreateDatabase, &scratch, &key);
+    // The new database is listed again before anything else changes it: a listing that overlaps a change is
+    // refused as stale (a slower server than `mongod` shows it).
+    let waiting = app.clone();
+    wait_until(visual, "the created database", |visual| sidebar_labels(&waiting, visual).contains(&scratch));
     let unique = NewIndex::from_form(&[("email".into(), IndexKeyType::Ascending)], "", true, false, "").unwrap();
-    let expiring = NewIndex::from_form(&[("created_at".into(), IndexKeyType::Descending)], "", false, false, "3600").unwrap();
+    let expiring = NewIndex::from_form(&[("created_at".into(), IndexKeyType::Descending)], "", false, false, if ttl { "3600" } else { "" }).unwrap();
     for index in [unique, expiring] {
         done("the index", &app, visual, MongoAdminOp::CreateIndex { collection: "tablex_init".into(), index }, &scratch, &key);
     }
@@ -837,12 +854,19 @@ fn live_mongodb_indexes_folder(cx: &mut TestAppContext) {
     settle(visual);
     let labels = sidebar_labels(&app, visual);
     let at = labels.iter().position(|label| label == "Indexes").unwrap();
-    assert_eq!(labels[at + 1..at + 4], ["_id_", "email_1", "created_at_-1"]);
+    // In the server's order: creation order on mongod, by name on FerretDB.
+    let mut listed = labels[at + 1..at + 4].to_vec();
+    if ttl {
+        assert_eq!(listed, ["_id_", "email_1", "created_at_-1"]);
+    } else {
+        listed.sort();
+        assert_eq!(listed, ["_id_", "created_at_-1", "email_1"]);
+    }
     let id = |name: &str| NavigatorNodeId::Provider { connection: key.clone(), node: super::mongo_index_tree::item_id(&scratch, "tablex_init", name) };
     app.read_with(visual, |this, _| {
         let detail = |name: &str| this.navigator.provider_node(&id(name)).and_then(|node| node.subtitle.clone()).unwrap_or_default();
         assert_eq!(detail("email_1"), "email:1 \u{00B7} unique");
-        assert_eq!(detail("created_at_-1"), "created_at:-1 \u{00B7} TTL 3600 s");
+        assert_eq!(detail("created_at_-1"), if ttl { "created_at:-1 \u{00B7} TTL 3600 s" } else { "created_at:-1" });
     });
 
     // The definition is JSON the server would take back; the id index cannot be dropped, the others can.
@@ -850,7 +874,7 @@ fn live_mongodb_indexes_folder(cx: &mut TestAppContext) {
     oa_menu_on(&app, visual, &id("created_at_-1"), "mongo-index-menu-copy-definition");
     let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())).expect("a definition");
     let parsed: serde_json::Value = serde_json::from_str(&copied).expect("JSON");
-    assert_eq!((parsed["name"].as_str(), parsed["key"]["created_at"].as_i64(), parsed["expireAfterSeconds"].as_i64()), (Some("created_at_-1"), Some(-1), Some(3600)), "{copied}");
+    assert_eq!((parsed["name"].as_str(), parsed["key"]["created_at"].as_i64(), parsed["expireAfterSeconds"].as_i64()), (Some("created_at_-1"), Some(-1), ttl.then_some(3600)), "{copied}");
     oa_menu_on(&app, visual, &id("email_1"), "mongo-index-menu-drop");
     assert!(visual.debug_bounds("mongo-index-drop-command").is_some(), "the command is shown first");
     visual.simulate_keystrokes("enter");

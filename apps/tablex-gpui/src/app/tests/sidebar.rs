@@ -744,6 +744,7 @@ fn connection_clipboard_copy_never_rehydrates_or_includes_saved_password(cx: &mu
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         }];
         this.copy_connection_string(&id.to_string(), cx);
         let text = cx
@@ -1639,6 +1640,7 @@ fn unsupported_connection_enter_cannot_connect_but_stays_editable(cx: &mut TestA
                 is_pinned: false,
                 disabled: true,
                 ssh_tunnel: false,
+                preset: None,
             };
             *this.saved_connections = vec![saved.clone()];
             this.navigator.set_connections(vec![saved]);

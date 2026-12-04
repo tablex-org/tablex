@@ -65,7 +65,7 @@ pub fn connection_info(saved: &SavedConnection) -> Vec<InfoRow> {
             .uri
             .get(..14)
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("mongodb+srv://"));
-    let kind = crate::connection_dialog::kind_label(saved.kind);
+    let kind = saved.preset.map_or_else(|| crate::connection_dialog::kind_label(saved.kind), |preset| preset.label);
     let mut rows = vec![InfoRow::new(
         tstatic!("overview.info_type"),
         if srv { format!("{kind} (SRV)") } else { kind.to_string() },
@@ -332,6 +332,7 @@ mod tests {
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         }
     }
 

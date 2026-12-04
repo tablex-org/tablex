@@ -660,9 +660,11 @@ impl AppRoot {
             .tab(tab_id)
             .map(|tab| (tab.schema.clone().unwrap_or_default(), tab.collection.clone()))
             .unwrap_or_default();
-        let columns = service.fixture().catalog_columns_of(&schema, &object);
+        let mut columns = service.fixture().catalog_columns_of(&schema, &object);
+        let virtual_key = self.apply_virtual_row_key(tab_id, &mut columns);
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.set_structure_columns(columns);
+            runtime.structure_virtual_key = virtual_key;
         }
     }
 

@@ -44,19 +44,19 @@ pub(in crate::app) enum TableNames {
 }
 
 /// Everything a run needs, captured when it is started.
-pub(super) struct TransferRequest {
-    pub(super) tab_id: u64,
-    pub(super) source: Namespace,
+pub(in crate::app) struct TransferRequest {
+    pub(in crate::app) tab_id: u64,
+    pub(in crate::app) source: Namespace,
     /// The namespace the tables are written to; `None` for files.
-    pub(super) target: Option<Namespace>,
-    pub(super) jobs: Vec<JobPlan>,
-    pub(super) load: LoadSettings,
-    pub(super) format: FileFormat,
-    pub(super) overwrite: bool,
+    pub(in crate::app) target: Option<Namespace>,
+    pub(in crate::app) jobs: Vec<JobPlan>,
+    pub(in crate::app) load: LoadSettings,
+    pub(in crate::app) format: FileFormat,
+    pub(in crate::app) overwrite: bool,
     /// The dialect a SQL file is written for; `None`: the source connection's own.
-    pub(super) sql_dialect: Option<ConnectionKind>,
+    pub(in crate::app) sql_dialect: Option<ConnectionKind>,
     /// What the user will see written: for the confirmation of a Production connection.
-    pub(super) summary: String,
+    pub(in crate::app) summary: String,
 }
 
 /// The review of the tables a transfer creates, until it is answered.
@@ -66,6 +66,65 @@ pub(in crate::app) struct TransferCreate {
     tab_id: u64,
     /// The job each change of the review stands for.
     jobs: Vec<usize>,
+}
+
+/// Everything the worker of a transfer needs, captured when it starts (no window, no entity).
+pub(in crate::app) struct TransferWork {
+    source_spec: super::super::structure_edit::apply::SessionSpec,
+    target_spec: Option<super::super::structure_edit::apply::SessionSpec>,
+    target_kind: Option<ConnectionKind>,
+    source_kind: ConnectionKind,
+    read_only: bool,
+    source_database: Option<String>,
+    jobs: Vec<JobPlan>,
+    settings: TransferSettings,
+}
+
+impl TransferWork {
+    /// Opens the two sessions and runs the jobs. Blocking: call it off the UI thread. `notify` is called at most every ~120 ms.
+    pub(in crate::app) fn run(self, progress: &TransferProgress, control: &Arc<ApplyControl>, notify: &(dyn Fn() + Sync)) -> TransferReport {
+        let Self { source_spec, target_spec, target_kind, source_kind, read_only, source_database, jobs, settings } = self;
+        let started = std::time::Instant::now();
+        let ended = |outcome: TransferOutcome, jobs: &[JobPlan]| TransferReport { outcome, jobs: vec![None; jobs.len()], elapsed: started.elapsed() };
+        let cancelled = || control.is_cancelled();
+        let mut feed = match PageReader::open(source_spec, control.clone(), read_only, source_kind, source_database) {
+            Ok(feed) => feed,
+            Err(error) => return ended(TransferOutcome::Failed(t!("data_transfer.could_not_open_a_session_to_read_the", error = error).into_owned()), &jobs),
+        };
+        let mut writer = match (target_spec, target_kind) {
+            (Some(spec), Some(kind)) => {
+                let first = jobs.iter().find_map(|job| match &job.sink {
+                    JobSink::Table { table, .. } => Some(table.clone()),
+                    JobSink::File { .. } => None,
+                });
+                let table = first.unwrap_or(TargetTable { database: String::new(), schema: String::new(), object: String::new() });
+                match DriverWriter::open(spec, table, kind, control.clone()) {
+                    Ok(mut writer) => {
+                        if let Err(message) = writer.pin_utc() {
+                            return ended(TransferOutcome::Failed(message), &jobs);
+                        }
+                        writer.learn_packet_limit();
+                        Some(writer)
+                    }
+                    Err(message) => return ended(TransferOutcome::Failed(t!("data_transfer.could_not_open_a_session_to_write_the", message = message).into_owned()), &jobs),
+                }
+            }
+            _ => None,
+        };
+        // The folder of the files exists before the first of them is made.
+        for job in &jobs {
+            if let JobSink::File { path, .. } = &job.sink {
+                if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+                    if let Err(error) = std::fs::create_dir_all(parent) {
+                        return ended(TransferOutcome::Failed(t!("data_transfer.could_not_create_the_folder", p1 = parent.display(), error = error).into_owned()), &jobs);
+                    }
+                }
+            }
+        }
+        let run = TransferRun { jobs: &jobs, settings: &settings, progress, cancelled: &cancelled, notify };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_jobs(&run, &mut feed, writer.as_mut())))
+            .unwrap_or_else(|_| ended(TransferOutcome::Failed(t!("data_transfer.the_transfer_stopped_unexpectedly_rows").into_owned()), &jobs))
+    }
 }
 
 /// The wizard's entity of a transfer tab.
@@ -447,40 +506,30 @@ impl AppRoot {
         }
     }
 
-    /// Opens the sessions and runs the jobs on a worker thread. `confirmed`: the user said yes to a confirmation. The
-    /// gates are looked at again here, the moment the run starts: the connection may have become read-only, or one
-    /// that asks, while a dialog was open.
-    fn run_transfer(&mut self, request: TransferRequest, confirmed: bool, cx: &mut Context<Self>) {
-        let tab_id = request.tab_id;
-        let Some(view) = self.transfers.get(&tab_id).cloned() else { return };
+    /// The gates, the specs of the sessions and the settings of a run, looked at the moment it starts: the connection may
+    /// have become read-only, or one that asks, while a dialog was open. `confirmed`: the user said yes to a confirmation (a
+    /// task says it at save time).
+    pub(in crate::app) fn transfer_work(&self, request: &TransferRequest, confirmed: bool) -> Result<TransferWork, Problem> {
         let mut target_kind = None;
         if let Some(target) = &request.target {
             match self.write_gate(&target.connection, &t!("data_transfer.transferring")) {
-                Err(message) => return self.transfer_refused(tab_id, Problem::Refused(message), cx),
+                Err(message) => return Err(Problem::Refused(message)),
                 Ok(gate) if gate.confirm && !confirmed => {
                     let message = t!("data_transfer.now_asks_for_a_confirmation_before_it", p1 = gate.subject).into_owned();
-                    return self.transfer_refused(tab_id, Problem::Refused(message), cx);
+                    return Err(Problem::Refused(message));
                 }
                 Ok(gate) => target_kind = Some(gate.kind),
             }
         }
-        if let Err(problem) = self.transfer_source_gate(&request.source.connection) {
-            return self.transfer_refused(tab_id, problem, cx);
-        }
+        self.transfer_source_gate(&request.source.connection)?;
         let session_for = |this: &Self, connection: &str| -> Result<(crate::connections::SavedConnection, super::super::structure_edit::apply::SessionSpec), Problem> {
             let saved = this.saved_connections.iter().find(|saved| saved.matches_id(connection)).cloned().ok_or(Problem::ConnectionGone)?;
             let spec = this.secondary_session_spec(&saved, connection).map_err(Problem::Refused)?;
             Ok((saved, spec))
         };
-        let (source_saved, source_spec) = match session_for(self, &request.source.connection) {
-            Ok(session) => session,
-            Err(problem) => return self.transfer_refused(tab_id, problem, cx),
-        };
+        let (source_saved, source_spec) = session_for(self, &request.source.connection)?;
         let target_spec = match &request.target {
-            Some(target) => match session_for(self, &target.connection) {
-                Ok((_, spec)) => Some(spec),
-                Err(problem) => return self.transfer_refused(tab_id, problem, cx),
-            },
+            Some(target) => Some(session_for(self, &target.connection)?.1),
             None => None,
         };
         let read_only = self.transfer_read_only(&request.source.connection, source_saved.kind);
@@ -499,8 +548,19 @@ impl AppRoot {
                     ..Default::default()
                 },
                 overwrite: request.overwrite,
-                sql: self.transfer_sql_target(&request),
+                sql: self.transfer_sql_target(request),
             },
+        };
+        Ok(TransferWork { source_spec, target_spec, target_kind, source_kind, read_only, source_database, jobs: request.jobs.clone(), settings })
+    }
+
+    /// Opens the sessions and runs the jobs on a worker thread. `confirmed`: the user said yes to a confirmation.
+    fn run_transfer(&mut self, request: TransferRequest, confirmed: bool, cx: &mut Context<Self>) {
+        let tab_id = request.tab_id;
+        let Some(view) = self.transfers.get(&tab_id).cloned() else { return };
+        let work = match self.transfer_work(&request, confirmed) {
+            Ok(work) => work,
+            Err(problem) => return self.transfer_refused(tab_id, problem, cx),
         };
         let progress = Arc::new(TransferProgress::new(request.jobs.len()));
         let control = Arc::new(ApplyControl::default());
@@ -508,53 +568,12 @@ impl AppRoot {
         let started = view.clone();
         cx.defer(move |cx| started.update(cx, |view, cx| view.transfer_started(started_progress, started_control, cx)));
         let (tick, ticks) = smol::channel::bounded::<()>(1);
-        let jobs = request.jobs.clone();
         let (worker_progress, worker_control) = (progress.clone(), control.clone());
         let work = cx.background_executor().spawn(async move {
             smol::unblock(move || {
-                let started = std::time::Instant::now();
-                let ended = |outcome: TransferOutcome, jobs: &[JobPlan]| TransferReport { outcome, jobs: vec![None; jobs.len()], elapsed: started.elapsed() };
-                let cancelled = || worker_control.is_cancelled();
-                let notify = || {
+                work.run(&worker_progress, &worker_control, &|| {
                     let _ = tick.try_send(());
-                };
-                let mut feed = match PageReader::open(source_spec, worker_control.clone(), read_only, source_kind, source_database.clone()) {
-                    Ok(feed) => feed,
-                    Err(error) => return ended(TransferOutcome::Failed(t!("data_transfer.could_not_open_a_session_to_read_the", error = error).into_owned()), &jobs),
-                };
-                let mut writer = match (target_spec, target_kind) {
-                    (Some(spec), Some(kind)) => {
-                        let first = jobs.iter().find_map(|job| match &job.sink {
-                            JobSink::Table { table, .. } => Some(table.clone()),
-                            JobSink::File { .. } => None,
-                        });
-                        let table = first.unwrap_or(TargetTable { database: String::new(), schema: String::new(), object: String::new() });
-                        match DriverWriter::open(spec, table, kind, worker_control.clone()) {
-                            Ok(mut writer) => {
-                                if let Err(message) = writer.pin_utc() {
-                                    return ended(TransferOutcome::Failed(message), &jobs);
-                                }
-                                writer.learn_packet_limit();
-                                Some(writer)
-                            }
-                            Err(message) => return ended(TransferOutcome::Failed(t!("data_transfer.could_not_open_a_session_to_write_the", message = message).into_owned()), &jobs),
-                        }
-                    }
-                    _ => None,
-                };
-                // The folder of the files exists before the first of them is made.
-                for job in &jobs {
-                    if let JobSink::File { path, .. } = &job.sink {
-                        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-                            if let Err(error) = std::fs::create_dir_all(parent) {
-                                return ended(TransferOutcome::Failed(t!("data_transfer.could_not_create_the_folder", p1 = parent.display(), error = error).into_owned()), &jobs);
-                            }
-                        }
-                    }
-                }
-                let run = TransferRun { jobs: &jobs, settings: &settings, progress: &worker_progress, cancelled: &cancelled, notify: &notify };
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_jobs(&run, &mut feed, writer.as_mut())))
-                    .unwrap_or_else(|_| ended(TransferOutcome::Failed(t!("data_transfer.the_transfer_stopped_unexpectedly_rows").into_owned()), &jobs))
+                })
             })
             .await
         });
@@ -578,8 +597,30 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// A transfer a task runs: no wizard. The report comes back through the future.
+    pub(in crate::app) fn start_transfer_for_task(
+        &mut self,
+        request: &TransferRequest,
+        control: Arc<ApplyControl>,
+        progress: Arc<TransferProgress>,
+        notify: impl Fn() + Send + Sync + 'static,
+        cx: &mut Context<Self>,
+    ) -> Result<gpui::Task<TransferReport>, Problem> {
+        let work = self.transfer_work(request, true)?;
+        Ok(cx.background_executor().spawn(async move { smol::unblock(move || work.run(&progress, &control, &notify)).await }))
+    }
+
     /// The run ended: tell the wizard, the Error Log, and bring the open tabs of the tables in line.
     fn finish_transfer(&mut self, tab_id: u64, source: &Namespace, target: Option<&Namespace>, planned: &[JobPlan], report: TransferReport, cx: &mut Context<Self>) {
+        self.transfer_finished_effects(source, target, planned, &report, cx);
+        if let Some(view) = self.transfers.get(&tab_id).cloned() {
+            view.update(cx, |view, cx| view.finished(report, cx));
+        }
+        cx.notify();
+    }
+
+    /// What follows a transfer that is over, wizard or task: the Error Log, and the open tabs of the tables that were written.
+    pub(in crate::app) fn transfer_finished_effects(&mut self, source: &Namespace, target: Option<&Namespace>, planned: &[JobPlan], report: &TransferReport, cx: &mut Context<Self>) {
         let (area, connection) = (if target.is_some() { Area::Mutation } else { Area::Export }, source.connection.clone());
         match &report.outcome {
             TransferOutcome::Failed(message) => self.report_error(area, Some(&connection), format!("The transfer failed: {message}")),
@@ -608,10 +649,6 @@ impl AppRoot {
                 }
             }
         }
-        if let Some(view) = self.transfers.get(&tab_id).cloned() {
-            view.update(cx, |view, cx| view.finished(report, cx));
-        }
-        cx.notify();
     }
 }
 

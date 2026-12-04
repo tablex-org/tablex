@@ -3,6 +3,7 @@
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// The largest file Open SQL File loads into an editor. A bigger script is for a run-from-file
 /// command (it streams statements instead of holding the text in an editor).
@@ -58,9 +59,70 @@ pub fn read(path: &Path) -> Result<String, SqlFileError> {
     String::from_utf8(bytes).map_err(|_| SqlFileError::NotUtf8 { path: path.to_owned() })
 }
 
-pub fn write(path: &Path, text: &str) -> Result<(), SqlFileError> {
+/// A file's modification time and size: what one `stat` says about it. Equal stamps mean the file
+/// is taken to be unchanged, with no read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskStamp {
+    mtime: Option<SystemTime>,
+    len: u64,
+}
+
+/// Every path `stat`ed, in order (tests count what a window activation costs).
+#[cfg(test)]
+pub static STATS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+pub fn stamp(path: &Path) -> std::io::Result<DiskStamp> {
+    #[cfg(test)]
+    STATS.lock().unwrap().push(path.to_owned());
+    let metadata = std::fs::metadata(path)?;
+    Ok(DiskStamp { mtime: metadata.modified().ok(), len: metadata.len() })
+}
+
+/// [`read`], with the stamp taken before it: a file that changes meanwhile looks changed at the
+/// next check, never unchanged.
+pub fn read_stamped(path: &Path) -> Result<(String, Option<DiskStamp>), SqlFileError> {
+    let stamp = stamp(path).ok();
+    read(path).map(|text| (text, stamp))
+}
+
+/// Writes `text` and returns the file's stamp afterwards.
+pub fn write(path: &Path, text: &str) -> Result<Option<DiskStamp>, SqlFileError> {
     std::fs::write(path, text.as_bytes())
-        .map_err(|source| SqlFileError::Write { path: path.to_owned(), source })
+        .map_err(|source| SqlFileError::Write { path: path.to_owned(), source })?;
+    Ok(stamp(path).ok())
+}
+
+/// What the file holds now, against what a tab last read or wrote.
+#[derive(Debug)]
+pub enum DiskState {
+    /// The stamp is the known one: nothing was read.
+    Same,
+    /// The stamp moved but the text is `saved` (a `touch`, a checkout of the same content).
+    Touched(DiskStamp),
+    /// The text is not `saved`.
+    Changed(String, DiskStamp),
+    /// Deleted or moved.
+    Missing,
+    /// Changed, but cannot be loaded (too large, not UTF-8, unreadable).
+    Unreadable(SqlFileError, Option<DiskStamp>),
+}
+
+/// One `stat`; the file is read only when its stamp is not `known`. Blocks on the disk.
+pub fn check(path: &Path, known: Option<DiskStamp>, saved: &str) -> DiskState {
+    let now = match stamp(path) {
+        Ok(now) => now,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return DiskState::Missing,
+        Err(source) => return DiskState::Unreadable(SqlFileError::Read { path: path.to_owned(), source }, None),
+    };
+    if known == Some(now) {
+        return DiskState::Same;
+    }
+    match read(path) {
+        Ok(text) if text == saved => DiskState::Touched(now),
+        Ok(text) => DiskState::Changed(text, now),
+        Err(SqlFileError::Read { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => DiskState::Missing,
+        Err(error) => DiskState::Unreadable(error, Some(now)),
+    }
 }
 
 #[cfg(test)]
@@ -88,5 +150,42 @@ mod tests {
         assert!(matches!(missing, SqlFileError::Read { .. }) && std::error::Error::source(&missing).is_some());
         let blocked = write(&dir.path().join("no-dir").join("a.sql"), "x").unwrap_err();
         assert!(matches!(blocked, SqlFileError::Write { .. }));
+    }
+
+    #[test]
+    fn a_check_reads_the_file_only_when_its_stamp_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.sql");
+        let known = write(&path, "select 1").unwrap();
+        assert!(known.is_some());
+        // The same stamp: one stat, no read (the text given does not matter).
+        assert!(matches!(check(&path, known, "not what the file holds"), DiskState::Same));
+        // No known stamp (a restored session): read once and compare with the saved text.
+        assert!(matches!(check(&path, None, "select 1"), DiskState::Touched(_)));
+        assert!(matches!(check(&path, None, "select 2"), DiskState::Changed(text, _) if text == "select 1"));
+
+        // Another size is another stamp; a changed text is handed back whole.
+        std::fs::write(&path, "select 11;").unwrap();
+        match check(&path, known, "select 1") {
+            DiskState::Changed(text, now) => {
+                assert_eq!(text, "select 11;");
+                assert!(matches!(check(&path, Some(now), "select 1"), DiskState::Same));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Rewritten with the same text: only the stamp is news.
+        std::fs::write(&path, "select 1").unwrap();
+        std::fs::write(&path, "select 1;").unwrap();
+        std::fs::write(&path, "select 1").unwrap();
+        assert!(matches!(check(&path, Some(DiskStamp { mtime: None, len: 0 }), "select 1"), DiskState::Touched(_)));
+
+        // What cannot be loaded is reported, not read lossy.
+        std::fs::write(&path, [b's', 0xff]).unwrap();
+        assert!(matches!(check(&path, known, "select 1"), DiskState::Unreadable(SqlFileError::NotUtf8 { .. }, Some(_))));
+        std::fs::write(&path, vec![b' '; MAX_BYTES as usize + 1]).unwrap();
+        assert!(matches!(check(&path, known, "x"), DiskState::Unreadable(SqlFileError::TooLarge { .. }, Some(_))));
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(check(&path, known, "select 1"), DiskState::Missing));
     }
 }

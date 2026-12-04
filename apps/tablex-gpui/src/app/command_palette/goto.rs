@@ -25,6 +25,10 @@ pub(in crate::app) enum CompareFrom {
     Ddl(NavigatorNodeId),
     /// Compare Schema With…: the first schema (or database).
     Schema(NavigatorNodeId),
+    /// Add Table… of the Query Builder tab with this id: the table (or view) chosen goes on its canvas.
+    QueryBuilder(u64),
+    /// Add table… of the named diagram on this tab: the table chosen goes into the diagram.
+    Diagram(u64),
 }
 
 #[derive(Default)]
@@ -81,6 +85,8 @@ impl AppRoot {
         self.palette.goto.open = true;
         let comparing = compare_from.is_some();
         let schema_comparing = matches!(compare_from, Some(CompareFrom::Schema(_)));
+        let builder_picking = matches!(compare_from, Some(CompareFrom::QueryBuilder(_)));
+        let diagram_picking = matches!(compare_from, Some(CompareFrom::Diagram(_)));
         self.palette.goto.compare_from = compare_from;
         self.palette.goto.epoch += 1;
         self.palette.goto.catalog = None;
@@ -111,6 +117,10 @@ impl AppRoot {
                                 List::new(&list)
                                     .search_placeholder(if schema_comparing {
                                         t!("schema_compare.pick_placeholder")
+                                    } else if builder_picking {
+                                        t!("query_builder.pick_placeholder")
+                                    } else if diagram_picking {
+                                        t!("diagram.pick_placeholder")
                                     } else if comparing {
                                         t!("menu.compare_pick_placeholder")
                                     } else {
@@ -435,6 +445,8 @@ impl AppRoot {
                     self.sidebar.notice = Some(t!("menu.compare_pick_table").into_owned());
                     cx.notify();
                 }
+                CompareFrom::QueryBuilder(tab_id) => self.query_builder_add_node(tab_id, node, cx),
+                CompareFrom::Diagram(tab_id) => self.named_diagram_add_node(tab_id, node, cx),
                 // Compare Schema With… is answered by `goto_pick`, which has the window it opens its tab in.
                 CompareFrom::Schema(_) => {
                     self.sidebar.notice = Some(t!("schema_compare.pick_schema").into_owned());

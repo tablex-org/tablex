@@ -49,10 +49,12 @@ impl Scope {
         }
     }
 
-    pub(super) fn label(self) -> std::borrow::Cow<'static, str> {
+    /// What the choice is called for a `kind` server: MongoDB has collections, not tables.
+    pub(super) fn label_for(self, kind: ConnectionKind) -> std::borrow::Cow<'static, str> {
         match self {
             Self::Whole => t!("backup.the_whole_database"),
             Self::Schemas => t!("backup.selected_schemas"),
+            Self::Tables if kind == ConnectionKind::Mongodb => t!("backup.selected_collections"),
             Self::Tables => t!("backup.selected_tables"),
         }
     }
@@ -78,10 +80,16 @@ pub(super) enum Flag {
     RestoreClean,
     RestoreNoOwner,
     RestoreSingleTransaction,
+    /// MongoDB: compress the backup (a dump) or read a compressed folder (a restore).
+    Gzip,
+    MongoDrop,
+    NoIndexRestore,
+    StopOnError,
+    DryRun,
 }
 
 impl Flag {
-    pub(super) const ALL: [Self; 16] = [
+    pub(super) const ALL: [Self; 21] = [
         Self::NoOwner,
         Self::NoPrivileges,
         Self::Clean,
@@ -98,6 +106,11 @@ impl Flag {
         Self::RestoreClean,
         Self::RestoreNoOwner,
         Self::RestoreSingleTransaction,
+        Self::Gzip,
+        Self::MongoDrop,
+        Self::NoIndexRestore,
+        Self::StopOnError,
+        Self::DryRun,
     ];
 
     pub(super) fn label(self) -> std::borrow::Cow<'static, str> {
@@ -118,6 +131,11 @@ impl Flag {
             Self::RestoreClean => t!("backup.drop_objects_before_restoring_them"),
             Self::RestoreNoOwner => t!("backup.do_not_set_owners_no_owner"),
             Self::RestoreSingleTransaction => t!("backup.all_or_nothing_one_transaction_single"),
+            Self::Gzip => t!("backup.compress_with_gzip_gzip"),
+            Self::MongoDrop => t!("backup.drop_each_collection_first_drop"),
+            Self::NoIndexRestore => t!("backup.do_not_restore_indexes_no_index_restore"),
+            Self::StopOnError => t!("backup.stop_at_the_first_error_stop_on_error"),
+            Self::DryRun => t!("backup.only_read_the_backup_dry_run"),
         }
     }
 
@@ -139,6 +157,11 @@ impl Flag {
             Self::RestoreClean => "backup-flag-restore-clean",
             Self::RestoreNoOwner => "backup-flag-restore-no-owner",
             Self::RestoreSingleTransaction => "backup-flag-restore-single-transaction",
+            Self::Gzip => "backup-flag-gzip",
+            Self::MongoDrop => "backup-flag-mongo-drop",
+            Self::NoIndexRestore => "backup-flag-no-index-restore",
+            Self::StopOnError => "backup-flag-stop-on-error",
+            Self::DryRun => "backup-flag-dry-run",
         }
     }
 

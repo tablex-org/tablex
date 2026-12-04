@@ -585,7 +585,7 @@ fn properties_render_what_the_driver_describes(cx: &mut TestAppContext) {
     let (_, status, fetches, visible) = properties_snapshot(&app, rig.visual);
     assert_eq!(status, LoadStatus::Loaded, "describe_object answered");
     assert_eq!(fetches, 1);
-    assert_eq!(visible, PropertiesTab::ALL, "the SQLite driver reports every list");
+    assert_eq!(visible, PropertiesTab::ALL.into_iter().filter(|tab| *tab != PropertiesTab::Partitions).collect::<Vec<_>>(), "the SQLite driver reports every list");
     assert!(rig.visual.debug_bounds("columns-view-row").is_some(), "Columns renders");
 
     properties_click_tab(rig.visual, PropertiesTab::Keys);
@@ -667,6 +667,8 @@ fn a_driver_without_table_properties_shows_the_empty_state_and_is_not_called(
     });
     // Were the driver asked, the dropped session would answer with an error.
     rig.session.lock().unwrap().disconnect().expect("the driver disconnects");
+    // The keys were already fetched with the first page (while the driver could still be asked); ask again.
+    rig.app.update(rig.visual, |this, _| this.workspace.runtime_mut(tab).unwrap().columns_panel.props.invalidate());
 
     properties_open(rig.visual);
     let app = rig.app.clone();
@@ -892,7 +894,7 @@ fn edit_smoke(rig: &mut SqlRig, database: &str, schema: Option<&str>) {
     assert_eq!(rig.staged(), (1, 2));
     rig.apply();
     rig.wait_apply_finished();
-    assert!(rig.log().is_empty(), "{:?}", rig.log());
+    assert!(rig.log().is_empty(), "{:?} {:?}", rig.log(), rig.log_text());
     assert_eq!(rig.staged(), (0, 0));
     rig.wait_not_running("the reload after Apply");
     assert_eq!(rig.grid_rows(), [row("1", "1", "a"), row("1", "2", TRICKY), row("3", "1", "new")]);

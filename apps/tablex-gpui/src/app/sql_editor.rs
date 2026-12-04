@@ -8,13 +8,21 @@
 
 use super::assistant::is_sql_editor;
 use super::*;
-use crate::sql_file::{self, SqlFileError};
+use crate::sql_file::{self, DiskStamp, SqlFileError};
 use crate::sql_format::{guard::Verified, target_range, wire_dialect, Disagreement, FormatContext, FormatError};
 use engine_driver_api::sql_format::Dialect;
 use engine_driver_host::FormatCancel;
 use crate::workspace::SqlFile;
 use gpui::PathPromptOptions;
 use std::path::{Path, PathBuf};
+
+/// How a save went: written, held back because the file changed on disk (with the disk's text when it
+/// can be loaded), or failed.
+enum SaveOutcome {
+    Written(Option<DiskStamp>),
+    Conflict(Option<Arc<str>>),
+    Failed(SqlFileError),
+}
 
 /// What happens after a save succeeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +39,7 @@ pub(super) struct DroppedFile {
 }
 
 /// A tab's file name, falling back to a generic one.
-fn file_name(path: &Path) -> String {
+pub(super) fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(|| "query.sql".to_owned(), |name| name.to_string_lossy().into_owned())
 }
@@ -294,11 +302,11 @@ impl AppRoot {
         let read_path = path.clone();
         let read = cx
             .background_executor()
-            .spawn(async move { smol::unblock(move || sql_file::read(&read_path)).await });
+            .spawn(async move { smol::unblock(move || sql_file::read_stamped(&read_path)).await });
         cx.spawn_in(window, async move |this, cx| {
             let outcome = read.await;
             let _ = this.update_in(cx, |this, window, cx| match (outcome, dropped) {
-                (Ok(text), dropped) => this.show_opened_file(path, text, dropped.map(|dropped| dropped.metadata), window, cx),
+                (Ok((text, stamp)), dropped) => this.show_opened_file(path, text, stamp, dropped.map(|dropped| dropped.metadata), window, cx),
                 (Err(SqlFileError::TooLarge { .. }), Some(dropped)) => this.run_too_large_dropped_file(path, dropped.run, window, cx),
                 (Err(error), _) => this.sql_file_failed(&error, window, cx),
             });
@@ -307,7 +315,7 @@ impl AppRoot {
     }
 
     /// `metadata` is where the file is bound (`None`: beside the active tab).
-    fn show_opened_file(&mut self, path: PathBuf, text: String, metadata: Option<TabMetadata>, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_opened_file(&mut self, path: PathBuf, text: String, stamp: Option<DiskStamp>, metadata: Option<TabMetadata>, window: &mut Window, cx: &mut Context<Self>) {
         let reusable = self
             .workspace
             .active_tab()
@@ -322,7 +330,7 @@ impl AppRoot {
         self.set_script_text(tab_id, text, window, cx);
         if let Some(tab) = self.workspace.tab_mut(tab_id) {
             tab.title = file_name(&path);
-            tab.file = Some(SqlFile { path, saved });
+            tab.file = Some(SqlFile { stamp, ..SqlFile::new(path, saved) });
         }
         self.workspace.activate_tab(tab_id);
         cx.notify();
@@ -369,7 +377,7 @@ impl AppRoot {
             .active_sql_tab()
             .and_then(|id| self.workspace.tab(id)?.file.as_ref().map(|file| (id, file.path.clone())));
         match bound {
-            Some((tab_id, path)) => self.write_sql_file(tab_id, path, AfterSave::Nothing, window, cx),
+            Some((tab_id, path)) => self.write_sql_file(tab_id, path, AfterSave::Nothing, false, window, cx),
             None => self.open_save_sql_dialog(window, cx),
         }
     }
@@ -378,7 +386,7 @@ impl AppRoot {
     pub(super) fn save_sql_file(&mut self, tab_id: u64, after: AfterSave, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.workspace.tab(tab_id).and_then(|tab| Some(tab.file.as_ref()?.path.clone()));
         if let Some(path) = path {
-            self.write_sql_file(tab_id, path, after, window, cx);
+            self.write_sql_file(tab_id, path, after, false, window, cx);
         }
     }
 
@@ -410,19 +418,21 @@ impl AppRoot {
                 }
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.write_sql_file(tab_id, path, AfterSave::Nothing, window, cx);
+                this.write_sql_file(tab_id, path, AfterSave::Nothing, false, window, cx);
             });
         })
         .detach();
     }
 
     /// Writes the tab's text to `path` off the UI thread, then binds the tab to it. A failure
-    /// leaves the tab as it was.
-    fn write_sql_file(
+    /// leaves the tab as it was. Unless `overwrite`, a file that changed on disk since the tab last
+    /// read or wrote it is not written: the conflict dialog asks first.
+    pub(super) fn write_sql_file(
         &mut self,
         tab_id: u64,
         path: PathBuf,
         after: AfterSave,
+        overwrite: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -434,24 +444,49 @@ impl AppRoot {
             },
         };
         let saved: Arc<str> = Arc::from(text);
+        // What the tab last saw of the file at this path (a Save As elsewhere has nothing to compare).
+        let known = self
+            .workspace
+            .tab(tab_id)
+            .and_then(|tab| tab.file.as_ref())
+            .filter(|file| !overwrite && file.path == path)
+            .map(|file| (file.stamp, file.saved.clone()));
         let (write_path, write_text) = (path.clone(), saved.clone());
-        let write = cx
-            .background_executor()
-            .spawn(async move { smol::unblock(move || sql_file::write(&write_path, &write_text)).await });
+        let write = cx.background_executor().spawn(async move {
+            smol::unblock(move || {
+                if let Some((stamp, last)) = known {
+                    match sql_file::check(&write_path, stamp, &last) {
+                        sql_file::DiskState::Changed(disk, _) => return SaveOutcome::Conflict(Some(Arc::from(disk))),
+                        // Too large or not UTF-8 now: it differs, and there is nothing to compare with.
+                        sql_file::DiskState::Unreadable(SqlFileError::TooLarge { .. } | SqlFileError::NotUtf8 { .. }, _) => {
+                            return SaveOutcome::Conflict(None)
+                        }
+                        _ => {}
+                    }
+                }
+                match sql_file::write(&write_path, &write_text) {
+                    Ok(stamp) => SaveOutcome::Written(stamp),
+                    Err(error) => SaveOutcome::Failed(error),
+                }
+            })
+            .await
+        });
         cx.spawn_in(window, async move |this, cx| {
             let outcome = write.await;
             let _ = this.update_in(cx, |this, window, cx| match outcome {
-                Ok(()) => {
+                SaveOutcome::Written(stamp) => {
                     if let Some(tab) = this.workspace.tab_mut(tab_id) {
                         tab.title = file_name(&path);
-                        tab.file = Some(SqlFile { path, saved });
+                        tab.file = Some(SqlFile { stamp, ..SqlFile::new(path, saved) });
                     }
+                    this.file_changes.forget_banner(tab_id);
                     if after == AfterSave::CloseTab {
                         this.close_tab(tab_id, cx);
                     }
                     cx.notify();
                 }
-                Err(error) => this.sql_file_failed(&error, window, cx),
+                SaveOutcome::Conflict(disk) => this.open_save_conflict_dialog(tab_id, path, after, disk, window, cx),
+                SaveOutcome::Failed(error) => this.sql_file_failed(&error, window, cx),
             });
         })
         .detach();

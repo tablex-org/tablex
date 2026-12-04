@@ -213,6 +213,18 @@ sidebar:
   folder_triggers:
     en: Triggers
     vi: Trigger
+  folder_partitions:
+    en: Partitions
+    vi: Phân vùng
+  partitioned_by:
+    en: "Partitioned by %{key}"
+    vi: "Phân vùng theo %{key}"
+  partition_default:
+    en: default
+    vi: mặc định
+  partition_detaching:
+    en: detaching
+    vi: đang tách
   copy_definition:
     en: Copy Definition
     vi: Sao chép định nghĩa

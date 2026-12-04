@@ -8,8 +8,13 @@
 //! columns only half the width each.
 //!
 //! The tab holds what was fetched and is never persisted. Refresh fetches both again. No migration script is made.
+//!
+//! The same tab compares two values too (`values`): two cells of a grid, a cell and the clipboard, the editor's text and the
+//! clipboard. It then has no source to fetch again; the diff is made off the UI thread, split or unified, with toggles.
 
-use gpui_component::diff::{Diff, DiffFile, DiffState};
+pub(super) mod values;
+
+use gpui_component::diff::{Diff, DiffFile, DiffMode, DiffState};
 
 use super::*;
 use engine_driver_api::sql::{SchemaObjectKind, SchemaObjectRef, SchemaObjectSource};
@@ -24,7 +29,8 @@ pub(super) enum CompareStatus {
 
 /// One side of a compare.
 pub(super) struct CompareSide {
-    pub(super) id: NavigatorNodeId,
+    /// The row it shows the DDL of; `None` for a side that is plain text (a file against its editor).
+    pub(super) id: Option<NavigatorNodeId>,
     /// `connection · schema.object`: what the toolbar calls it.
     pub(super) label: String,
 }
@@ -37,7 +43,9 @@ pub(super) struct DdlCompareState {
     pub(super) patch: Option<String>,
     pub(super) additions: usize,
     pub(super) deletions: usize,
-    diff: Option<gpui::Entity<DiffState>>,
+    pub(super) diff: Option<gpui::Entity<DiffState>>,
+    /// What a compare of two values holds (the values, the toggles, what the last diff found); `None` for a DDL or a file.
+    pub(super) values: Option<values::ValuesCompare>,
     /// Orders fetches: the answer of an older one is dropped.
     fetch: u64,
     task: Option<Task<()>>,
@@ -46,12 +54,18 @@ pub(super) struct DdlCompareState {
 /// The unified patch that turns `left` into `right` (3 lines of context), `None` when they are the same text. The two sides are
 /// always named `left.sql` and `right.sql` in it: the view shows its own labels.
 pub(super) fn unified_patch(left: &str, right: &str) -> Option<String> {
+    unified_patch_as(left, right, ("a/left.sql", "b/right.sql"))
+}
+
+/// [`unified_patch`] with the names of the two sides in its header (they decide the language the view highlights). A diff that
+/// takes longer than half a second is cut short: the patch is then right, only not the shortest.
+fn unified_patch_as(left: &str, right: &str, names: (&str, &str)) -> Option<String> {
     let (left, right) = (with_final_newline(left), with_final_newline(right));
     if left == right {
         return None;
     }
-    let patch = similar::TextDiff::from_lines(&left, &right).unified_diff().context_radius(3).header("a/left.sql", "b/right.sql").to_string();
-    Some(patch)
+    let diff = similar::TextDiff::configure().timeout(std::time::Duration::from_millis(500)).diff_lines(&left, &right);
+    Some(diff.unified_diff().context_radius(3).header(names.0, names.1).to_string())
 }
 
 /// A last line without its newline would make the patch say so on a line of its own.
@@ -61,6 +75,29 @@ fn with_final_newline(text: &str) -> String {
         text.push('\n');
     }
     text
+}
+
+impl DdlCompareState {
+    /// Makes `patch` what the view shows (`None`: nothing differs), with the counts of its lines. The view is made the first time
+    /// and kept after, so its scroll stays; `language` is how its lines are highlighted, `None` for plain text.
+    fn show_patch(&mut self, patch: Option<String>, language: Option<&str>, mode: DiffMode, cx: &mut Context<AppRoot>) -> Result<(), String> {
+        self.patch = patch;
+        let mut files = self.patch.as_deref().map(DiffFile::parse).transpose().map_err(|error| error.to_string())?.unwrap_or_default();
+        if let Some(language) = language {
+            files = files.into_iter().map(|file| file.with_language(language)).collect();
+        }
+        self.additions = files.iter().map(DiffFile::additions).sum();
+        self.deletions = files.iter().map(DiffFile::deletions).sum();
+        match (&self.diff, files.is_empty()) {
+            (_, true) => self.diff = None,
+            (Some(diff), false) => diff.update(cx, |diff, cx| {
+                diff.set_files(files, cx);
+                diff.set_mode(mode, cx);
+            }),
+            (None, false) => self.diff = Some(cx.new(|cx| DiffState::new(files, cx).with_mode(mode))),
+        }
+        Ok(())
+    }
 }
 
 impl AppRoot {
@@ -102,13 +139,14 @@ impl AppRoot {
         let title = t!("schema_compare.title_ddl", left = left_name, right = right_name).into_owned();
         let tab_id = self.workspace.open_compare_tab(connection, &title);
         let state = DdlCompareState {
-            left: CompareSide { label: self.compare_label(&left), id: left },
-            right: CompareSide { label: self.compare_label(&right), id: right },
+            left: CompareSide { label: self.compare_label(&left), id: Some(left) },
+            right: CompareSide { label: self.compare_label(&right), id: Some(right) },
             status: CompareStatus::Loading,
             patch: None,
             additions: 0,
             deletions: 0,
             diff: None,
+            values: None,
             fetch: 0,
             task: None,
         };
@@ -119,9 +157,33 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// Opens a tab with the diff of two texts that are already at hand (`left` becomes `right`), e.g. a file on disk against
+    /// its editor. It has no source to fetch again, so Refresh is off.
+    pub(super) fn open_text_compare(&mut self, connection: &str, title: &str, left: (String, &str), right: (String, &str), cx: &mut Context<Self>) {
+        let tab_id = self.workspace.open_compare_tab(connection, title);
+        let state = DdlCompareState {
+            left: CompareSide { label: left.1.to_owned(), id: None },
+            right: CompareSide { label: right.1.to_owned(), id: None },
+            status: CompareStatus::Loading,
+            patch: None,
+            additions: 0,
+            deletions: 0,
+            diff: None,
+            values: None,
+            fetch: 0,
+            task: None,
+        };
+        self.compare_tabs.insert(tab_id, state);
+        self.compare_fetched(tab_id, 0, Ok(left.0), Ok(right.0), cx);
+        self.activate_tab_ui(tab_id, cx);
+        self.notify_chrome(cx);
+        cx.notify();
+    }
+
     /// Fetches both definitions of the tab again (Refresh, and the first time).
     pub(super) fn fetch_compare(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some((left, right)) = self.compare_tabs.get(&tab_id).map(|state| (state.left.id.clone(), state.right.id.clone())) else { return };
+        // A side that is plain text has nothing to fetch again.
+        let Some((Some(left), Some(right))) = self.compare_tabs.get(&tab_id).map(|state| (state.left.id.clone(), state.right.id.clone())) else { return };
         let (left_task, right_task) = (self.compare_ddl_task(&left, cx), self.compare_ddl_task(&right, cx));
         let Some(state) = self.compare_tabs.get_mut(&tab_id) else { return };
         state.status = CompareStatus::Loading;
@@ -189,22 +251,11 @@ impl AppRoot {
                 return cx.notify();
             }
         };
-        state.patch = unified_patch(&left, &right);
-        let files = state.patch.as_deref().map(DiffFile::parse).transpose();
-        match files {
-            Ok(files) => {
-                let files: Vec<DiffFile> = files.into_iter().flatten().map(|file| file.with_language("sql")).collect();
-                state.additions = files.iter().map(DiffFile::additions).sum();
-                state.deletions = files.iter().map(DiffFile::deletions).sum();
-                match (&state.diff, files.is_empty()) {
-                    (_, true) => state.diff = None,
-                    (Some(diff), false) => diff.update(cx, |diff, cx| diff.set_files(files, cx)),
-                    (None, false) => state.diff = Some(cx.new(|cx| DiffState::new(files, cx))),
-                }
-                state.status = CompareStatus::Ready;
-            }
-            Err(error) => state.status = CompareStatus::Failed(error.to_string()),
-        }
+        let patch = unified_patch(&left, &right);
+        state.status = match state.show_patch(patch, Some("sql"), DiffMode::Unified, cx) {
+            Ok(()) => CompareStatus::Ready,
+            Err(error) => CompareStatus::Failed(error),
+        };
         cx.notify();
     }
 
@@ -222,25 +273,52 @@ impl AppRoot {
         let (status, diff, has_patch) = (state.status.clone(), state.diff.clone(), state.patch.is_some());
         let (left, right) = (state.left.label.clone(), state.right.label.clone());
         let counts = (state.additions, state.deletions);
-        let button = |id: &'static str, icon: &'static str, label: std::borrow::Cow<'static, str>, enabled: bool| {
+        let refreshable = state.left.id.is_some() && state.right.id.is_some();
+        let values = state.values.as_ref().map(values::ValuesCompare::view);
+        let button =|id: &'static str, icon: &'static str, label: std::borrow::Cow<'static, str>, enabled: bool| {
             Button::new((id, tab_id)).icon(Icon::empty().path(icon).size(px(14.0))).label(label).with_size(Size::Small).compact().outline().disabled(!enabled)
         };
         let wrap = |id: &'static str, button: Button| div().debug_selector(move || id.into()).child(button);
         let actions = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(6.0))
+            .when_some(values.as_ref(), |this, view| this.child(Self::value_controls(tab_id, view, cx)))
             .child(wrap(
                 "compare-copy",
                 button("compare-copy", "icons/copy.svg", t!("menu.copy"), has_patch).on_click(cx.listener(move |this, _, _, cx| this.copy_compare(tab_id, cx))),
             ))
-            .child(wrap(
-                "compare-refresh",
-                button("compare-refresh", "icons/refresh-cw.svg", t!("menu.refresh"), status != CompareStatus::Loading).on_click(cx.listener(move |this, _, _, cx| this.fetch_compare(tab_id, cx))),
-            ));
-        let side = |sign: &'static str, label: String, color: gpui::Rgba| {
-            div().flex().items_center().gap(px(4.0)).text_size(px(11.0)).text_color(color).child(sign).child(div().text_color(theme::text()).child(label))
+            .when(values.is_none(), |this| {
+                this.child(wrap(
+                    "compare-refresh",
+                    button("compare-refresh", "icons/refresh-cw.svg", t!("menu.refresh"), refreshable && status != CompareStatus::Loading).on_click(cx.listener(move |this, _, _, cx| this.fetch_compare(tab_id, cx))),
+                ))
+            });
+        let side = |sign: &'static str, label: String, color: gpui::Rgba, null: Option<&'static str>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .text_size(px(11.0))
+                .text_color(color)
+                .child(sign)
+                .child(div().text_color(theme::text()).child(label))
+                .when_some(null, |this, selector| {
+                    this.child(
+                        div()
+                            .debug_selector(move || selector.into())
+                            .px(px(4.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(theme::border())
+                            .text_size(px(10.0))
+                            .text_color(theme::text_muted())
+                            .child("NULL"),
+                    )
+                })
         };
+        let nulls = values.as_ref().map_or((false, false), |view| view.null);
         let legend = div()
             .debug_selector(|| "compare-legend".into())
             .flex_shrink_0()
@@ -251,23 +329,41 @@ impl AppRoot {
             .py(px(4.0))
             .border_b_1()
             .border_color(theme::border())
-            .child(side("\u{2212}", left, theme::danger()))
-            .child(side("+", right, theme::success()))
+            .child(side("\u{2212}", left, theme::danger(), nulls.0.then_some("compare-null-left")))
+            .child(side("+", right, theme::success(), nulls.1.then_some("compare-null-right")))
             .child(div().flex_1())
-            .when(status == CompareStatus::Ready, |this| {
-                this.child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(t!("sidebar.compare_counts", added = counts.0, removed = counts.1).into_owned()))
+            .when(values.as_ref().is_some_and(|view| view.whitespace_only && view.note.is_none()), |this| {
+                this.child(div().debug_selector(|| "compare-whitespace-note".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("ddl.only_whitespace_differs").into_owned()))
+            })
+            .when(status == CompareStatus::Ready && (values.is_none() || has_patch), |this| {
+                this.child(div().debug_selector(|| "compare-counts".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("sidebar.compare_counts", added = counts.0, removed = counts.1).into_owned()))
             });
         let note = |selector: &'static str, text: String, color: gpui::Rgba| {
             div().debug_selector(move || selector.into()).flex_1().p(px(16.0)).text_size(px(12.0)).text_color(color).child(text).into_any_element()
         };
+        let value_note = values.as_ref().and_then(|view| view.note.clone()).filter(|_| status == CompareStatus::Ready);
         let body = match (&status, diff) {
+            (CompareStatus::Ready, _) if value_note.is_some() => {
+                let (selector, lines) = value_note.unwrap_or_default();
+                div()
+                    .debug_selector(move || selector.into())
+                    .flex_1()
+                    .p(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .text_size(px(12.0))
+                    .text_color(theme::text_muted())
+                    .children(lines)
+                    .into_any_element()
+            }
             (CompareStatus::Ready, Some(diff)) => div()
                 .debug_selector(|| "compare-diff".into())
                 .flex_1()
                 .min_h_0()
                 .font_family("Menlo")
                 .text_size(px(12.0))
-                .child(Diff::new(&diff).header_visible(false).h_full())
+                .child(Diff::new(&diff).header_visible(false).soft_wrap(values.is_some()).h_full())
                 .into_any_element(),
             (CompareStatus::Ready, None) => note("compare-identical", t!("sidebar.compare_identical").into_owned(), theme::text_muted()),
             (CompareStatus::Failed(error), _) => note("compare-error", error.clone(), theme::danger()),
@@ -282,7 +378,13 @@ impl AppRoot {
             .flex()
             .flex_col()
             .bg(theme::background())
-            .child(Self::properties_toolbar(t!("sidebar.compare_title").into_owned(), div().flex_1()).child(actions))
+            .child(
+                Self::properties_toolbar(
+                    if values.is_some() { t!("grid.compare_values").into_owned() } else { t!("sidebar.compare_title").into_owned() },
+                    div().flex_1(),
+                )
+                .child(actions),
+            )
             .child(legend)
             .child(body)
     }

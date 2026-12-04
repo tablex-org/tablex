@@ -401,6 +401,29 @@ impl SchemaCompareView {
         cx.notify();
     }
 
+    /// "Save as Task…": these two schemas and the options, compared when the task runs; the report is a file, nothing is applied.
+    fn save_as_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else { return };
+        let body = crate::app::tasks::spec::CompareBody {
+            source: crate::app::tasks::spec::NsJson::from(&self.source),
+            target: crate::app::tasks::spec::NsJson::from(&target),
+            options: crate::app::tasks::schema_options_json(&self.options),
+            ..Default::default()
+        };
+        let draft = crate::app::tasks::TaskDraft {
+            kind: crate::app::tasks::spec::TaskKind::CompareSchema,
+            connection_id: self.source.connection.clone(),
+            name: t!("tasks.default_name_schema_compare", source = self.source.label(), target = target.label()).into_owned(),
+            writes: None,
+            body: serde_json::to_value(&body).unwrap_or_default(),
+            existing: None,
+            asks_folder: true,
+            asks_script: false,
+        };
+        let tab_id = self.tab_id;
+        let _ = self.root.update(cx, |root, cx| root.open_save_task_from_wizard(tab_id, draft, window, cx));
+    }
+
     fn progress(&mut self, run: u64, progress: Progress, cx: &mut Context<Self>) {
         if run == self.run && self.reading() {
             self.phase = Phase::Reading(progress);
@@ -850,6 +873,15 @@ impl Render for SchemaCompareView {
                             .primary()
                             .disabled(!can_compare)
                             .on_click(cx.listener(|this, _, _, cx| this.compare(cx))),
+                    )
+                    .child(
+                        Button::new(("schema-compare-save-task", tab_id))
+                            .debug_selector(|| "schema-compare-save-task".into())
+                            .label(t!("tasks.save_as_task"))
+                            .compact()
+                            .ghost()
+                            .disabled(!can_compare)
+                            .on_click(cx.listener(|this, _, window, cx| this.save_as_task(window, cx))),
                     )
                     .child(
                         Button::new(("schema-compare-cancel", tab_id))

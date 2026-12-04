@@ -7,9 +7,12 @@
 //! **Nothing typed or read from the server is spliced into SQL as text.** A session id is parsed as an unsigned integer and printed
 //! as one; the only text a statement carries (ClickHouse's `query_id`) goes through the dialect's string-literal quoting.
 
+use std::collections::HashMap;
+
 use gpui::SharedString;
 
-use crate::connections::ConnectionKind;
+use crate::connections::{ConnectionKind, SavedConnection};
+use engine_connect::preset::Quirk;
 use crate::sql_account::catalog::TextRows;
 use crate::sql_ddl::{dialect_for, literal};
 
@@ -41,6 +44,9 @@ pub(in crate::app) struct Column {
 
 /// The default width of the Query column: the statement is what the user reads the list for.
 const QUERY_WIDTH: f32 = 640.0;
+
+/// The Blocked by column: the ids a session waits on, and "blocks N" for one that others wait on.
+const BLOCKED_BY_WIDTH: f32 = 130.0;
 
 const fn column(title: &'static str, width: f32) -> Column {
     Column { title, width, right: false }
@@ -86,6 +92,16 @@ pub(in crate::app) struct ProcessRow {
     pub(in crate::app) query: SharedString,
     /// Waiting for a request: hidden by Hide idle.
     pub(in crate::app) idle: bool,
+    /// Running no statement (idle, idle in a transaction, sleeping): a cancel has nothing to stop, only ending it frees its locks.
+    pub(in crate::app) resting: bool,
+    /// The sessions this one waits on, as the server named them (never itself, never twice).
+    pub(in crate::app) blocked_by: Vec<u64>,
+    /// How many sessions wait on this one.
+    pub(in crate::app) blocks: usize,
+    /// Some of what it waits on is a metadata lock.
+    metadata_wait: bool,
+    /// What the server says instead of a session when the wait is on something that is not one (SQL Server's orphaned transaction).
+    wait_note: Option<String>,
     /// The session this list is read through: cancelling or ending it would end the list.
     pub(in crate::app) own: bool,
     /// How long it has been at it (the order of the list).
@@ -97,6 +113,24 @@ pub(in crate::app) struct ProcessRow {
 impl ProcessRow {
     pub(in crate::app) fn key(&self) -> String {
         self.target.key()
+    }
+
+    /// The numeric session id; `None` for a row that is a query (ClickHouse).
+    pub(in crate::app) fn id(&self) -> Option<u64> {
+        match self.target {
+            Target::Number(id) => Some(id),
+            Target::Text(_) => None,
+        }
+    }
+
+    /// It waits on another session.
+    pub(in crate::app) fn waiting(&self) -> bool {
+        !self.blocked_by.is_empty()
+    }
+
+    /// Part of a blocking chain: it waits, or something waits on it.
+    pub(in crate::app) fn involved(&self) -> bool {
+        self.waiting() || self.blocks > 0
     }
 
     /// The filter's `needle` (lower-cased) is in the user, the database or the query.
@@ -117,6 +151,9 @@ struct Parts<'a> {
     database: &'a str,
     query: &'a str,
     idle: bool,
+    resting: bool,
+    blocked_by: Vec<u64>,
+    wait_note: Option<String>,
     own: bool,
     seconds: f64,
 }
@@ -130,12 +167,23 @@ impl Parts<'_> {
         }
         cells[query_column] = query.clone();
         let haystack = format!("{}\u{1}{}\u{1}{}", self.user, self.database, query).to_lowercase();
+        let mut blocked_by = Vec::new();
+        for blocker in self.blocked_by {
+            if self.target != Target::Number(blocker) && !blocked_by.contains(&blocker) {
+                blocked_by.push(blocker);
+            }
+        }
         ProcessRow {
             target: self.target,
             cells: cells.into_iter().map(SharedString::from).collect(),
             summary: self.summary,
             query: query.into(),
             idle: self.idle,
+            resting: self.resting,
+            blocked_by,
+            blocks: 0,
+            metadata_wait: false,
+            wait_note: self.wait_note,
             own: self.own,
             seconds: self.seconds,
             haystack,
@@ -156,6 +204,16 @@ impl<'a> Fields<'a> {
         text.trim().parse().map_err(|_| t!("process_list.is_not_a_session_id", text = text).into_owned())
     }
 
+    /// A comma separated list of session ids (empty: none).
+    fn ids(&self, at: usize) -> Result<Vec<u64>, String> {
+        let text = self.text(at)?;
+        text.split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(|part| part.parse().map_err(|_| t!("process_list.is_not_a_session_id", text = text).into_owned()))
+            .collect()
+    }
+
     fn flag(&self, at: usize) -> Result<bool, String> {
         Ok(matches!(self.text(at)?.trim(), "true" | "1" | "t"))
     }
@@ -174,6 +232,45 @@ fn duration_text(seconds: f64) -> String {
     crate::script_run::format_duration(std::time::Duration::try_from_secs_f64(seconds).unwrap_or(std::time::Duration::MAX))
 }
 
+/// What a server gives to read the locks of one session.
+pub(in crate::app) struct Locks {
+    /// Asked once per tab; its answer, as a number (see [`parse_version`]), is what `statement` is given.
+    pub(in crate::app) version: Option<&'static str>,
+    statement: fn(&Target, u32) -> Option<String>,
+    /// Only the locks that are part of a wait are listed (the pane says so).
+    partial: fn(u32) -> bool,
+}
+
+impl Locks {
+    pub(in crate::app) fn statement(&self, target: &Target, version: u32) -> Option<String> {
+        (self.statement)(target, version)
+    }
+
+    pub(in crate::app) fn partial(&self, version: u32) -> bool {
+        (self.partial)(version)
+    }
+}
+
+/// The columns of every lock statement, in this order: what it is, on what, in which mode, granted or waiting, the detail (a
+/// transaction, a database, the key), and since when it waits. The titles are English here, like the engine columns', and go through `pl`.
+pub(in crate::app) const LOCK_COLUMNS: [(&str, f32); 6] =
+    [("Lock type", 120.0), ("Object", 280.0), ("Mode", 150.0), ("Granted", 90.0), ("Details", 200.0), ("Waiting since", 150.0)];
+
+/// The most locks of one session the pane reads (a session can hold a lock on every row it touched).
+const LOCKS_LIMIT: usize = 200;
+
+/// A server version as one number, `major * 10000 + minor * 100 + patch` ("8.0.35" is 80035; "11.4.2-MariaDB" is 110402). A plain
+/// number is PostgreSQL's `server_version_num` (170002), already in that form. Unreadable text is 0.
+pub(in crate::app) fn parse_version(text: &str) -> u32 {
+    let text = text.trim();
+    if !text.contains('.') {
+        return text.parse().unwrap_or(0);
+    }
+    let mut parts = text.split('.').map(|part| part.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u32>().unwrap_or(0));
+    let (major, minor, patch) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    major.saturating_mul(10_000).saturating_add(minor.min(99) * 100).saturating_add(patch.min(99))
+}
+
 /// A kind of server that has a Process List.
 pub(in crate::app) struct ProcessEngine {
     pub(in crate::app) label: &'static str,
@@ -183,6 +280,12 @@ pub(in crate::app) struct ProcessEngine {
     parse: fn(&Fields) -> Result<ProcessRow, String>,
     pub(in crate::app) cancel: Option<Action>,
     pub(in crate::app) kill: Option<Action>,
+    /// The cell of the Blocked by column; `None`: the server has no blockers to show (the blocking tree is not offered).
+    pub(in crate::app) blocked_column: Option<usize>,
+    /// For a server whose list does not say who blocks whom: the statements that do, tried in order after the list. The first that
+    /// answers wins and is kept for the tab (a server has the views of one of them).
+    pub(in crate::app) waits: &'static [&'static str],
+    pub(in crate::app) locks: Option<Locks>,
 }
 
 impl ProcessEngine {
@@ -193,7 +296,20 @@ impl ProcessEngine {
             ConnectionKind::Mariadb => Some(&MARIADB),
             ConnectionKind::Clickhouse => Some(&CLICKHOUSE),
             ConnectionKind::Mssql => Some(&MSSQL),
+            ConnectionKind::Oracle => Some(&ORACLE),
             ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
+        }
+    }
+
+    /// The engine of a saved connection: the one of its kind, or of the database on top of the kind (a preset) when that one has its own
+    /// catalog. A preset that has no session list at all turns the Process List off.
+    pub(in crate::app) fn for_connection(saved: &SavedConnection) -> Option<&'static Self> {
+        if saved.has_quirk(Quirk::NoProcessList) {
+            return None;
+        }
+        match saved.preset.map(|preset| preset.id) {
+            Some("tidb") => Some(&TIDB),
+            _ => Self::of(saved.kind),
         }
     }
 
@@ -204,18 +320,166 @@ impl ProcessEngine {
         }
     }
 
+    /// The server says who blocks whom (the Blocked by column, the blocking tree and Kill Blocker are offered).
+    pub(in crate::app) fn blocking(&self) -> bool {
+        self.blocked_column.is_some()
+    }
+
     /// The rows of the server's answer: the sessions running something first, the longest at it first.
     pub(in crate::app) fn rows(&self, answer: &TextRows) -> Result<Vec<ProcessRow>, String> {
         let mut rows = answer.iter().map(|row| (self.parse)(&Fields(row))).collect::<Result<Vec<_>, _>>()?;
         rows.sort_by(|a, b| a.idle.cmp(&b.idle).then(b.seconds.total_cmp(&a.seconds)).then_with(|| a.key().cmp(&b.key())));
+        self.link(&mut rows);
         Ok(rows)
+    }
+
+    /// The answer of a `waits` statement: seven columns (waiting session, blocking session, seconds, object, index, lock type, and
+    /// `row` or `metadata`). A session that waits on itself (a metadata lock the server lists both ways) is not its own blocker.
+    pub(in crate::app) fn apply_waits(&self, rows: &mut [ProcessRow], answer: &TextRows) -> Result<(), String> {
+        let index: HashMap<u64, usize> = rows.iter().enumerate().filter_map(|(at, row)| row.id().map(|id| (id, at))).collect();
+        for waiting in answer {
+            let fields = Fields(waiting);
+            let (waiter, blocker, metadata) = (fields.id(0)?, fields.id(1)?, fields.text(6)?.trim() == "metadata");
+            if let (true, Some(at)) = (waiter != blocker, index.get(&waiter)) {
+                let row = &mut rows[*at];
+                if !row.blocked_by.contains(&blocker) {
+                    row.blocked_by.push(blocker);
+                }
+                row.metadata_wait |= metadata;
+            }
+        }
+        self.link(rows);
+        Ok(())
+    }
+
+    /// Counts how many sessions wait on each and writes the Blocked by cell: the sessions it waits on, and "blocks N". It starts from
+    /// the rows' `blocked_by` every time, so it can run again once the waits are known.
+    fn link(&self, rows: &mut [ProcessRow]) {
+        let Some(column) = self.blocked_column else { return };
+        let mut waiters: HashMap<u64, usize> = HashMap::new();
+        for blocker in rows.iter().flat_map(|row| row.blocked_by.iter()) {
+            *waiters.entry(*blocker).or_default() += 1;
+        }
+        for row in rows {
+            row.blocks = row.id().and_then(|id| waiters.get(&id).copied()).unwrap_or(0);
+            let mut text = String::new();
+            if row.waiting() {
+                text = row.blocked_by.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+                if row.metadata_wait {
+                    text.push_str(&format!(" ({})", t!("process_list.metadata_lock")));
+                }
+            } else if let Some(note) = &row.wait_note {
+                text.clone_from(note);
+            }
+            if row.blocks > 0 {
+                if !text.is_empty() {
+                    text.push_str(" \u{00B7} ");
+                }
+                text.push_str(&t!("process_list.blocks_n", count = row.blocks));
+            }
+            row.cells[column] = text.into();
+        }
     }
 }
 
-/// The rows to show: the idle ones only when `hide_idle` is off, and those that match the filter text.
+/// A blocker always stays (often it is idle in a transaction, and the reason the others wait); the others pass Hide idle and the filter.
+fn passes(row: &ProcessRow, hide_idle: bool, needle: &str) -> bool {
+    row.blocks > 0 || (!(hide_idle && row.idle) && row.matches(needle))
+}
+
+/// The rows to show: the idle ones only when `hide_idle` is off, and those that match the filter text; a blocker always.
 pub(in crate::app) fn shown(rows: &[ProcessRow], hide_idle: bool, filter: &str) -> Vec<usize> {
     let needle = filter.trim().to_lowercase();
-    rows.iter().enumerate().filter(|(_, row)| !(hide_idle && row.idle) && row.matches(&needle)).map(|(at, _)| at).collect()
+    rows.iter().enumerate().filter(|(_, row)| passes(row, hide_idle, &needle)).map(|(at, _)| at).collect()
+}
+
+/// The rows of the blocking tree, in the order they are drawn.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct Tree {
+    /// Positions in the list: a session that blocks, then those waiting on it, under it.
+    pub(in crate::app) order: Vec<usize>,
+    /// How deep each of `order` is (a head blocker is 0).
+    pub(in crate::app) depths: Vec<u16>,
+    /// Some sessions wait on each other: a deadlock in progress.
+    pub(in crate::app) cycle: bool,
+}
+
+/// Only the sessions that are part of a blocking chain, depth first: the head blockers are the roots and the sessions waiting on a
+/// session are under it. A session that waits on two is under the first it is reached from. The sessions left when the roots are
+/// done wait on each other (a cycle), so they are walked from the first of them. A waiting row hidden by Hide idle or the filter
+/// leaves the tree (its own waiters stay under their blocker's depth); a blocker does not.
+pub(in crate::app) fn blocking_tree(rows: &[ProcessRow], hide_idle: bool, filter: &str) -> Tree {
+    let needle = filter.trim().to_lowercase();
+    let index: HashMap<u64, usize> = rows.iter().enumerate().filter_map(|(at, row)| row.id().map(|id| (id, at))).collect();
+    let mut under: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
+    let mut roots = Vec::new();
+    for (at, row) in rows.iter().enumerate().filter(|(_, row)| row.involved()) {
+        let mut blockers = row.blocked_by.iter().filter_map(|id| index.get(id).copied()).peekable();
+        if blockers.peek().is_none() {
+            roots.push(at);
+        }
+        for blocker in blockers {
+            under[blocker].push(at);
+        }
+    }
+    let mut tree = Tree::default();
+    let mut seen = vec![false; rows.len()];
+    let walk = |start: usize, seen: &mut [bool], tree: &mut Tree| {
+        let mut stack = vec![(start, 0u16)];
+        while let Some((at, depth)) = stack.pop() {
+            if std::mem::replace(&mut seen[at], true) {
+                continue;
+            }
+            if passes(&rows[at], hide_idle, &needle) {
+                tree.order.push(at);
+                tree.depths.push(depth);
+            }
+            stack.extend(under[at].iter().rev().filter(|child| !seen[**child]).map(|child| (*child, depth.saturating_add(1))));
+        }
+    };
+    for root in roots {
+        walk(root, &mut seen, &mut tree);
+    }
+    for at in (0..rows.len()).filter(|at| rows[*at].involved()) {
+        if !seen[at] {
+            tree.cycle = true;
+            walk(at, &mut seen, &mut tree);
+        }
+    }
+    tree
+}
+
+/// Where a waiting session's wait ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum Head {
+    /// The session waits on nobody.
+    None,
+    /// The session at this position blocks and waits on nobody: the one to end.
+    Row(usize),
+    /// The chain comes back to a session in it: they wait on each other, and the server ends one of them.
+    Cycle,
+    /// The chain ends at a session the list does not have (no privilege to see it, or not a client session).
+    Unlisted,
+}
+
+/// The head blocker of the session at `at`: follows the first listed blocker until a session waits on nobody.
+pub(in crate::app) fn head_blocker(rows: &[ProcessRow], at: usize) -> Head {
+    let Some(row) = rows.get(at).filter(|row| row.waiting()) else { return Head::None };
+    let (mut current, mut walked) = (row, vec![at]);
+    loop {
+        let next = current.blocked_by.iter().find_map(|id| rows.iter().position(|row| row.id() == Some(*id)));
+        match next {
+            None => return Head::Unlisted,
+            Some(next) if walked.contains(&next) => return Head::Cycle,
+            Some(next) => {
+                walked.push(next);
+                current = &rows[next];
+                if !current.waiting() {
+                    return Head::Row(next);
+                }
+            }
+        }
+    }
 }
 
 // ---- PostgreSQL ---------------------------------------------------------------------------------------------------------------------------
@@ -227,16 +491,18 @@ const POSTGRES_LIST: &str = "SELECT pid::text, COALESCE(usename::text, ''), COAL
      COALESCE(to_char(backend_start, 'YYYY-MM-DD HH24:MI:SS'), ''), COALESCE(to_char(xact_start, 'YYYY-MM-DD HH24:MI:SS'), ''), \
      COALESCE(to_char(query_start, 'YYYY-MM-DD HH24:MI:SS'), ''), \
      COALESCE(round(EXTRACT(EPOCH FROM (clock_timestamp() - query_start))::numeric, 3)::text, ''), \
-     (pid = pg_backend_pid())::text, COALESCE(query, '') \
+     (pid = pg_backend_pid())::text, COALESCE(query, ''), \
+     CASE WHEN wait_event_type = 'Lock' THEN array_to_string(pg_blocking_pids(pid), ',') ELSE '' END \
      FROM pg_catalog.pg_stat_activity WHERE backend_type = 'client backend' ORDER BY pid";
 
 /// The ones that say most come first (a narrow window shows PID to Query); the rest follow.
-static POSTGRES_COLUMNS: [Column; 12] = [
-    number("PID", 70.0),
+static POSTGRES_COLUMNS: [Column; 13] = [
+    number("PID", 110.0),
     column("User", 110.0),
     column("Database", 120.0),
     column("State", 100.0),
     number("Duration", 90.0),
+    column("Blocked by", BLOCKED_BY_WIDTH),
     column("Query", QUERY_WIDTH),
     column("Application", 130.0),
     column("Client", 110.0),
@@ -263,6 +529,7 @@ fn postgres_row(row: &Fields) -> Result<ProcessRow, String> {
         state.to_owned(),
         if row.text(10)?.is_empty() { String::new() } else { duration_text(seconds) },
         String::new(),
+        String::new(),
         row.text(3)?.to_owned(),
         row.text(4)?.to_owned(),
         wait,
@@ -278,10 +545,25 @@ fn postgres_row(row: &Fields) -> Result<ProcessRow, String> {
         database,
         query: row.text(13)?,
         idle: state == "idle",
+        resting: state.starts_with("idle"),
+        blocked_by: row.ids(14)?,
+        wait_note: None,
         own: row.flag(12)?,
         seconds,
     }
-    .build(0, 5))
+    .build(0, 6))
+}
+
+/// The locks of one backend. `pg_locks` is the lock manager's table: a lock not granted is the one the session waits on. A relation
+/// in another database prints its OID (the cast gives the name only in the current one). `waitstart` is new in 14.
+fn postgres_locks(target: &Target, version: u32) -> Option<String> {
+    let Target::Number(pid) = target else { return None };
+    let waitstart = if version >= 140_000 { "COALESCE(to_char(l.waitstart, 'YYYY-MM-DD HH24:MI:SS'), '')" } else { "''" };
+    Some(format!(
+        "SELECT l.locktype, COALESCE(CASE WHEN l.relation IS NOT NULL THEN l.relation::regclass::text END, ''), l.mode, l.granted::text, \
+         COALESCE(l.transactionid::text, l.virtualxid, ''), {waitstart} FROM pg_catalog.pg_locks l WHERE l.pid = {pid} \
+         ORDER BY l.granted, l.locktype LIMIT {LOCKS_LIMIT}"
+    ))
 }
 
 fn postgres_cancel(target: &Target) -> Option<String> {
@@ -305,6 +587,9 @@ static POSTGRES: ProcessEngine = ProcessEngine {
     parse: postgres_row,
     cancel: Some(Action { label: "Cancel Query", question: "Cancel this query?", statement: postgres_cancel }),
     kill: Some(Action { label: "Kill Session", question: "Kill this session?", statement: postgres_kill }),
+    blocked_column: Some(5),
+    waits: &[],
+    locks: Some(Locks { version: Some("SHOW server_version_num"), statement: postgres_locks, partial: |_| false }),
 };
 
 // ---- MySQL and MariaDB ----------------------------------------------------------------------------------------------------------------
@@ -314,16 +599,61 @@ const MYSQL_LIST: &str = "SELECT CAST(ID AS CHAR), COALESCE(USER, ''), COALESCE(
      CAST(COALESCE(TIME, 0) AS CHAR), COALESCE(STATE, ''), COALESCE(INFO, ''), CAST(ID = CONNECTION_ID() AS CHAR) \
      FROM information_schema.PROCESSLIST ORDER BY ID";
 
-static MYSQL_COLUMNS: [Column; 8] = [
-    number("ID", 80.0),
+static MYSQL_COLUMNS: [Column; 9] = [
+    number("ID", 100.0),
     column("User", 110.0),
     column("Database", 120.0),
     column("Command", 90.0),
     column("State", 140.0),
     number("Time", 90.0),
+    column("Blocked by", BLOCKED_BY_WIDTH),
     column("Query", QUERY_WIDTH),
     column("Host", 150.0),
 ];
+
+/// Who waits on whom, as seven text columns (see [`ProcessEngine::apply_waits`]), from the `sys` schema, which has the same views on
+/// 5.7 and 8.0: InnoDB row locks, and metadata locks (a DDL waiting on a transaction that read the table). Without `sys`, the lock
+/// tables of the server: 8.0 has `performance_schema.data_lock_waits`, 5.7 `information_schema.INNODB_LOCK_WAITS`. All of them
+/// need the PROCESS privilege.
+const MYSQL_WAITS_SYS: &str = "SELECT CAST(waiting_pid AS CHAR), CAST(blocking_pid AS CHAR), CAST(wait_age_secs AS CHAR), locked_table, \
+     COALESCE(locked_index, ''), locked_type, 'row' FROM sys.innodb_lock_waits \
+     UNION ALL SELECT CAST(waiting_pid AS CHAR), CAST(blocking_pid AS CHAR), CAST(waiting_query_secs AS CHAR), \
+     CONCAT(object_schema, '.', object_name), '', waiting_lock_type, 'metadata' FROM sys.schema_table_lock_waits";
+
+const MYSQL_WAITS_PERFORMANCE_SCHEMA: &str = "SELECT CAST(r.trx_mysql_thread_id AS CHAR), CAST(b.trx_mysql_thread_id AS CHAR), \
+     CAST(TIMESTAMPDIFF(SECOND, r.trx_wait_started, NOW()) AS CHAR), CONCAT(l.OBJECT_SCHEMA, '.', l.OBJECT_NAME), COALESCE(l.INDEX_NAME, ''), \
+     l.LOCK_TYPE, 'row' FROM performance_schema.data_lock_waits w \
+     JOIN information_schema.INNODB_TRX r ON r.trx_id = w.REQUESTING_ENGINE_TRANSACTION_ID \
+     JOIN information_schema.INNODB_TRX b ON b.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID \
+     JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID";
+
+/// MariaDB and MySQL 5.7: the InnoDB tables of `information_schema` (row locks only).
+const INNODB_WAITS: &str = "SELECT CAST(r.trx_mysql_thread_id AS CHAR), CAST(b.trx_mysql_thread_id AS CHAR), \
+     CAST(TIMESTAMPDIFF(SECOND, r.trx_wait_started, NOW()) AS CHAR), l.lock_table, COALESCE(l.lock_index, ''), l.lock_type, 'row' \
+     FROM information_schema.INNODB_LOCK_WAITS w JOIN information_schema.INNODB_TRX r ON r.trx_id = w.requesting_trx_id \
+     JOIN information_schema.INNODB_TRX b ON b.trx_id = w.blocking_trx_id JOIN information_schema.INNODB_LOCKS l ON l.lock_id = w.requested_lock_id";
+
+/// The locks of a session on MySQL 8: `data_locks` of the server's thread of that connection.
+const MYSQL_LOCKS: &str = "SELECT l.LOCK_TYPE, CONCAT_WS('.', l.OBJECT_SCHEMA, l.OBJECT_NAME, l.INDEX_NAME), l.LOCK_MODE, l.LOCK_STATUS, \
+     COALESCE(l.LOCK_DATA, ''), '' FROM performance_schema.data_locks l \
+     JOIN performance_schema.threads t ON t.THREAD_ID = l.THREAD_ID WHERE t.PROCESSLIST_ID = ";
+
+/// MariaDB and MySQL 5.7: `INNODB_LOCKS` has only the locks that are part of a wait (the one waited for and the one in the way).
+const INNODB_LOCKS: &str = "SELECT l.lock_type, CONCAT(l.lock_table, COALESCE(CONCAT(' ', l.lock_index), '')), l.lock_mode, \
+     CASE WHEN l.lock_id IN (SELECT requested_lock_id FROM information_schema.INNODB_LOCK_WAITS) THEN 'WAITING' ELSE 'GRANTED' END, \
+     COALESCE(l.lock_data, ''), '' FROM information_schema.INNODB_LOCKS l \
+     JOIN information_schema.INNODB_TRX x ON x.trx_id = l.lock_trx_id WHERE x.trx_mysql_thread_id = ";
+
+fn mysql_locks(target: &Target, version: u32) -> Option<String> {
+    let Target::Number(id) = target else { return None };
+    let head = if version >= 80_000 { MYSQL_LOCKS } else { INNODB_LOCKS };
+    Some(format!("{head}{id} LIMIT {LOCKS_LIMIT}"))
+}
+
+fn mariadb_locks(target: &Target, _: u32) -> Option<String> {
+    let Target::Number(id) = target else { return None };
+    Some(format!("{INNODB_LOCKS}{id} LIMIT {LOCKS_LIMIT}"))
+}
 
 fn mysql_row(row: &Fields) -> Result<ProcessRow, String> {
     let id = row.id(0)?;
@@ -337,6 +667,7 @@ fn mysql_row(row: &Fields) -> Result<ProcessRow, String> {
         row.text(6)?.to_owned(),
         duration_text(seconds),
         String::new(),
+        String::new(),
         row.text(2)?.to_owned(),
     ];
     Ok(Parts {
@@ -347,10 +678,13 @@ fn mysql_row(row: &Fields) -> Result<ProcessRow, String> {
         database,
         query: row.text(7)?,
         idle: command == "Sleep",
+        resting: command == "Sleep",
+        blocked_by: Vec::new(),
+        wait_note: None,
         own: row.flag(8)?,
         seconds,
     }
-    .build(0, 6))
+    .build(0, 7))
 }
 
 fn mysql_cancel(target: &Target) -> Option<String> {
@@ -374,8 +708,13 @@ static MYSQL: ProcessEngine = ProcessEngine {
     parse: mysql_row,
     cancel: Some(Action { label: "Cancel Query", question: "Cancel this query?", statement: mysql_cancel }),
     kill: Some(Action { label: "Kill Session", question: "Kill this connection?", statement: mysql_kill }),
+    blocked_column: Some(6),
+    waits: &[MYSQL_WAITS_SYS, MYSQL_WAITS_PERFORMANCE_SCHEMA, INNODB_WAITS],
+    locks: Some(Locks { version: Some("SELECT CAST(@@version AS CHAR)"), statement: mysql_locks, partial: |version| version < 80_000 }),
 };
 
+/// MariaDB has no `data_locks` (and its `performance_schema` is off by default): the InnoDB tables of `information_schema`, row locks
+/// only.
 static MARIADB: ProcessEngine = ProcessEngine {
     label: "MariaDB",
     list: MYSQL_LIST,
@@ -383,6 +722,29 @@ static MARIADB: ProcessEngine = ProcessEngine {
     parse: mysql_row,
     cancel: Some(Action { label: "Cancel Query", question: "Cancel this query?", statement: mysql_cancel }),
     kill: Some(Action { label: "Kill Session", question: "Kill this connection?", statement: mysql_kill }),
+    blocked_column: Some(6),
+    waits: &[INNODB_WAITS],
+    locks: Some(Locks { version: None, statement: mariadb_locks, partial: |_| true }),
+};
+
+/// TiDB speaks the MySQL protocol and has the `PROCESSLIST` table, but neither `sys` nor `performance_schema.data_locks`. Who waits on whom
+/// comes from its lock-wait table joined to the transactions' sessions (a transaction id is not a connection id), and a session's locks
+/// are not listed. A wait is a row lock; the object is the table the key belongs to.
+const TIDB_WAITS: &str = "SELECT CAST(r.SESSION_ID AS CHAR), CAST(b.SESSION_ID AS CHAR), CAST(ROUND(COALESCE(r.WAITING_TIME, 0)) AS CHAR), \
+     COALESCE(CONCAT_WS('.', JSON_UNQUOTE(JSON_EXTRACT(w.KEY_INFO, '$.db_name')), JSON_UNQUOTE(JSON_EXTRACT(w.KEY_INFO, '$.table_name'))), ''), \
+     '', 'row', 'row' FROM information_schema.DATA_LOCK_WAITS w \
+     JOIN information_schema.TIDB_TRX r ON r.ID = w.TRX_ID JOIN information_schema.TIDB_TRX b ON b.ID = w.CURRENT_HOLDING_TRX_ID";
+
+static TIDB: ProcessEngine = ProcessEngine {
+    label: "TiDB",
+    list: MYSQL_LIST,
+    columns: &MYSQL_COLUMNS,
+    parse: mysql_row,
+    cancel: Some(Action { label: "Cancel Query", question: "Cancel this query?", statement: mysql_cancel }),
+    kill: Some(Action { label: "Kill Session", question: "Kill this connection?", statement: mysql_kill }),
+    blocked_column: Some(6),
+    waits: &[TIDB_WAITS],
+    locks: None,
 };
 
 // ---- ClickHouse -----------------------------------------------------------------------------------------------------------------------------
@@ -428,6 +790,9 @@ fn clickhouse_row(row: &Fields) -> Result<ProcessRow, String> {
         database: "",
         query: row.text(6)?,
         idle: false,
+        resting: false,
+        blocked_by: Vec::new(),
+        wait_note: None,
         own: row.flag(7)?,
         seconds,
     }
@@ -449,6 +814,10 @@ static CLICKHOUSE: ProcessEngine = ProcessEngine {
     parse: clickhouse_row,
     cancel: Some(Action { label: "Cancel Query", question: "Cancel this query?", statement: clickhouse_cancel }),
     kill: None,
+    // No row locks, and `system.processes` says nothing of who waits on whom.
+    blocked_column: None,
+    waits: &[],
+    locks: None,
 };
 
 // ---- SQL Server ---------------------------------------------------------------------------------------------------------------------------
@@ -457,16 +826,18 @@ static CLICKHOUSE: ProcessEngine = ProcessEngine {
 /// VIEW SERVER STATE permission the server shows a login its own sessions only. `total_elapsed_time` is milliseconds.
 const MSSQL_LIST: &str = "SELECT CAST(s.session_id AS varchar(10)), ISNULL(s.login_name, ''), ISNULL(DB_NAME(s.database_id), ''), ISNULL(s.status, ''), \
      ISNULL(s.host_name, ''), ISNULL(s.program_name, ''), ISNULL(r.wait_type, ''), CAST(ISNULL(r.total_elapsed_time, 0) / 1000.0 AS varchar(40)), \
-     ISNULL(CONVERT(varchar(19), s.login_time, 120), ''), CAST(CASE WHEN s.session_id = @@SPID THEN 1 ELSE 0 END AS varchar(1)), ISNULL(t.text, '') \
+     ISNULL(CONVERT(varchar(19), s.login_time, 120), ''), CAST(CASE WHEN s.session_id = @@SPID THEN 1 ELSE 0 END AS varchar(1)), ISNULL(t.text, ''), \
+     CAST(ISNULL(r.blocking_session_id, 0) AS varchar(10)) \
      FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id \
      OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE s.is_user_process = 1 ORDER BY s.session_id";
 
-static MSSQL_COLUMNS: [Column; 9] = [
-    number("Session", 80.0),
+static MSSQL_COLUMNS: [Column; 10] = [
+    number("Session", 100.0),
     column("Login", 110.0),
     column("Database", 120.0),
     column("Status", 90.0),
     number("Elapsed", 90.0),
+    column("Blocked by", BLOCKED_BY_WIDTH),
     column("Query", QUERY_WIDTH),
     column("Host", 130.0),
     column("Program", 150.0),
@@ -484,10 +855,20 @@ fn mssql_row(row: &Fields) -> Result<ProcessRow, String> {
         status.to_owned(),
         if row.text(10)?.is_empty() { String::new() } else { duration_text(seconds) },
         String::new(),
+        String::new(),
         row.text(4)?.to_owned(),
         row.text(5)?.to_owned(),
         row.text(6)?.to_owned(),
     ];
+    // `blocking_session_id`: a session; 0 (none); or a negative number for what is not one: -2 an orphaned distributed transaction,
+    // -3 a transaction in deferred recovery, -4 a latch the server cannot name. They are told, not followed.
+    let blocker: i64 = row.text(11)?.trim().parse().map_err(|_| t!("process_list.is_not_a_session_id", text = row.text(11).unwrap_or("")).into_owned())?;
+    let wait_note = match blocker {
+        -2 => Some(t!("process_list.blocker_orphaned_transaction").into_owned()),
+        -3 => Some(t!("process_list.blocker_deferred_recovery").into_owned()),
+        -4 => Some(t!("process_list.blocker_latch").into_owned()),
+        _ => None,
+    };
     Ok(Parts {
         target: Target::Number(id),
         cells,
@@ -496,10 +877,28 @@ fn mssql_row(row: &Fields) -> Result<ProcessRow, String> {
         database,
         query: row.text(10)?,
         idle: status == "sleeping",
+        resting: status == "sleeping",
+        blocked_by: u64::try_from(blocker).ok().filter(|blocker| *blocker > 0).into_iter().collect(),
+        wait_note,
         own: row.flag(9)?,
         seconds,
     }
-    .build(0, 5))
+    .build(0, 6))
+}
+
+/// The locks of one session: `sys.dm_tran_locks`, with how long a waiting one has waited (`sys.dm_os_waiting_tasks`) as the time it
+/// began. Needs VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE from 2022).
+fn mssql_locks(target: &Target, _: u32) -> Option<String> {
+    let Target::Number(id) = target else { return None };
+    Some(format!(
+        "SELECT TOP {LOCKS_LIMIT} l.resource_type, CASE WHEN l.resource_type = 'OBJECT' THEN \
+         ISNULL(OBJECT_SCHEMA_NAME(l.resource_associated_entity_id, l.resource_database_id) + '.' + \
+         OBJECT_NAME(l.resource_associated_entity_id, l.resource_database_id), '') ELSE ISNULL(RTRIM(l.resource_description), '') END, \
+         l.request_mode, l.request_status, ISNULL(DB_NAME(l.resource_database_id), ''), \
+         ISNULL(CONVERT(varchar(19), DATEADD(SECOND, -CAST(w.wait_duration_ms / 1000 AS int), GETDATE()), 120), '') \
+         FROM sys.dm_tran_locks l LEFT JOIN sys.dm_os_waiting_tasks w ON w.resource_address = l.lock_owner_address \
+         WHERE l.request_session_id = {id} ORDER BY l.request_status DESC"
+    ))
 }
 
 /// SQL Server has no statement to stop a running query from another session: `KILL` ends the session (and rolls its transaction back).
@@ -517,6 +916,97 @@ static MSSQL: ProcessEngine = ProcessEngine {
     parse: mssql_row,
     cancel: None,
     kill: Some(Action { label: "Kill Session", question: "Kill this session? Its open transaction is rolled back.", statement: mssql_kill }),
+    blocked_column: Some(5),
+    waits: &[],
+    locks: Some(Locks { version: None, statement: mssql_locks, partial: |_| false }),
+};
+
+// ---- Oracle ---------------------------------------------------------------------------------------------------------------------------------
+
+/// `v$session` of the user sessions with the statement each is running (`v$sql`). The id is `sid,serial#`, what `ALTER SYSTEM KILL
+/// SESSION` and `CANCEL SQL` take. Reading the views needs `SELECT_CATALOG_ROLE` (or `SELECT` on `V_$SESSION` and `V_$SQL`).
+/// `last_call_et` is the seconds since the session's last call began (what it has been running, for an active one).
+const ORACLE_LIST: &str = "SELECT s.sid || ',' || s.serial#, s.username, s.status, TO_CHAR(s.last_call_et), s.machine, s.program, s.event, \
+     CASE WHEN s.sid = SYS_CONTEXT('USERENV', 'SID') THEN '1' ELSE '0' END, q.sql_text \
+     FROM v$session s LEFT JOIN v$sql q ON q.sql_id = s.sql_id AND q.child_number = s.sql_child_number \
+     WHERE s.type = 'USER' ORDER BY s.sid";
+
+static ORACLE_COLUMNS: [Column; 8] = [
+    column("Session", 120.0),
+    column("User", 110.0),
+    column("Status", 90.0),
+    number("Elapsed", 90.0),
+    column("Query", QUERY_WIDTH),
+    column("Machine", 130.0),
+    column("Program", 150.0),
+    column("Wait", 160.0),
+];
+
+fn oracle_row(row: &Fields) -> Result<ProcessRow, String> {
+    let id = row.text(0)?;
+    if oracle_session_id(id).is_none() {
+        return Err(t!("process_list.is_not_a_session_id", text = id).into_owned());
+    }
+    let (user, status) = (row.text(1)?, row.text(2)?);
+    let seconds = row.seconds(3)?;
+    let cells = vec![
+        id.to_owned(),
+        user.to_owned(),
+        status.to_owned(),
+        if status == "ACTIVE" { duration_text(seconds) } else { String::new() },
+        String::new(),
+        row.text(4)?.to_owned(),
+        row.text(5)?.to_owned(),
+        row.text(6)?.to_owned(),
+    ];
+    Ok(Parts {
+        target: Target::Text(id.to_owned()),
+        cells,
+        summary: t!("process_list.session", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, id = id).into_owned(),
+        user,
+        database: "",
+        query: row.text(8)?,
+        idle: status == "INACTIVE",
+        resting: status == "INACTIVE",
+        blocked_by: Vec::new(),
+        wait_note: None,
+        own: row.flag(7)?,
+        seconds,
+    }
+    .build(0, 4))
+}
+
+/// `sid,serial#`: two numbers, nothing else (the id goes into a string literal of the statement).
+fn oracle_session_id(id: &str) -> Option<&str> {
+    let (sid, serial) = id.split_once(',')?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    (digits(sid) && digits(serial)).then_some(id)
+}
+
+fn oracle_cancel(target: &Target) -> Option<String> {
+    match target {
+        Target::Text(id) => oracle_session_id(id).map(|id| format!("ALTER SYSTEM CANCEL SQL '{id}'")),
+        Target::Number(_) => None,
+    }
+}
+
+fn oracle_kill(target: &Target) -> Option<String> {
+    match target {
+        Target::Text(id) => oracle_session_id(id).map(|id| format!("ALTER SYSTEM KILL SESSION '{id}' IMMEDIATE")),
+        Target::Number(_) => None,
+    }
+}
+
+static ORACLE: ProcessEngine = ProcessEngine {
+    label: "Oracle",
+    list: ORACLE_LIST,
+    columns: &ORACLE_COLUMNS,
+    parse: oracle_row,
+    cancel: Some(Action { label: "Cancel Query", question: "Cancel the statement this session is running?", statement: oracle_cancel }),
+    kill: Some(Action { label: "Kill Session", question: "Kill this session? Its open transaction is rolled back.", statement: oracle_kill }),
+    blocked_column: None,
+    waits: &[],
+    locks: None,
 };
 
 #[cfg(test)]
@@ -527,8 +1017,23 @@ mod tests {
         rows.iter().map(|row| row.iter().map(|cell| Some((*cell).to_owned())).collect()).collect()
     }
 
-    fn pg_row<'a>(pid: &'a str, state: &'a str, seconds: &'a str, own: &'a str, query: &'a str) -> [&'a str; 14] {
-        [pid, "app", "warehouse", "psql", "10.0.0.5", state, "Lock", "relation", "2026-11-06 09:00:00", "", "2026-11-06 09:01:00", seconds, own, query]
+    fn pg_row<'a>(pid: &'a str, state: &'a str, seconds: &'a str, own: &'a str, query: &'a str) -> [&'a str; 15] {
+        pg_blocked_row(pid, state, seconds, own, query, "")
+    }
+
+    /// A `pg_stat_activity` row waiting on the sessions in `blocked_by` ("41,42").
+    fn pg_blocked_row<'a>(pid: &'a str, state: &'a str, seconds: &'a str, own: &'a str, query: &'a str, blocked_by: &'a str) -> [&'a str; 15] {
+        [pid, "app", "warehouse", "psql", "10.0.0.5", state, "Lock", "relation", "2026-11-06 09:00:00", "", "2026-11-06 09:01:00", seconds, own, query, blocked_by]
+    }
+
+    fn pg_chain(rows: &[(&str, &str, &str)]) -> Vec<ProcessRow> {
+        let engine = ProcessEngine::of(ConnectionKind::Postgres).unwrap();
+        let rows: Vec<[&str; 15]> = rows.iter().map(|(pid, state, blocked)| pg_blocked_row(pid, state, "5", "false", "UPDATE t SET v = 1", blocked)).collect();
+        engine.rows(&answer(&rows.iter().map(|row| row.as_slice()).collect::<Vec<_>>())).unwrap()
+    }
+
+    fn keys(rows: &[ProcessRow], at: &[usize]) -> Vec<String> {
+        at.iter().map(|at| rows[*at].key()).collect()
     }
 
     #[test]
@@ -537,8 +1042,8 @@ mod tests {
         assert!(engine.list.contains("sys.dm_exec_sessions") && engine.list.contains("sys.dm_exec_requests") && engine.list.contains("is_user_process = 1"));
         let rows = engine
             .rows(&answer(&[
-                &["54", "app", "sales", "sleeping", "host-a", "tablex", "", "0", "2026-11-06 09:00:00", "0", ""],
-                &["55", "report", "sales", "running", "host-b", "ssms", "LCK_M_S", "12.5", "2026-11-06 09:01:00", "1", "SELECT * FROM orders"],
+                &["54", "app", "sales", "sleeping", "host-a", "tablex", "", "0", "2026-11-06 09:00:00", "0", "", "0"],
+                &["55", "report", "sales", "running", "host-b", "ssms", "LCK_M_S", "12.5", "2026-11-06 09:01:00", "1", "SELECT * FROM orders", "54"],
             ]))
             .unwrap();
         // The running one first; the session this list reads through is marked.
@@ -608,7 +1113,7 @@ mod tests {
         assert_eq!(rows.iter().map(ProcessRow::key).collect::<Vec<_>>(), ["12", "11", "10"]);
         assert!(rows[0].own && !rows[1].own);
         assert_eq!(rows[0].cells[0].as_ref(), "12 (this app)");
-        assert_eq!(rows[1].cells[8].as_ref(), "Lock: relation");
+        assert_eq!(rows[1].cells[9].as_ref(), "Lock: relation");
         assert_eq!(rows[1].cells[4].as_ref(), "3.25 s");
         assert_eq!(rows[1].query.as_ref(), "SELECT pg_sleep(30)", "a query is one line");
         assert_eq!(rows[1].target, Target::Number(11));
@@ -664,9 +1169,9 @@ mod tests {
     #[test]
     fn the_columns_that_say_most_come_first_and_the_query_is_wide() {
         let titles = |kind| ProcessEngine::of(kind).unwrap().columns.iter().map(|column| column.title).collect::<Vec<_>>();
-        assert_eq!(titles(ConnectionKind::Postgres)[..6], ["PID", "User", "Database", "State", "Duration", "Query"]);
-        assert_eq!(titles(ConnectionKind::Mysql)[..7], ["ID", "User", "Database", "Command", "State", "Time", "Query"]);
-        assert_eq!(titles(ConnectionKind::Mariadb)[7], "Host");
+        assert_eq!(titles(ConnectionKind::Postgres)[..7], ["PID", "User", "Database", "State", "Duration", "Blocked by", "Query"]);
+        assert_eq!(titles(ConnectionKind::Mysql)[..8], ["ID", "User", "Database", "Command", "State", "Time", "Blocked by", "Query"]);
+        assert_eq!(titles(ConnectionKind::Mariadb)[8], "Host");
         assert_eq!(titles(ConnectionKind::Clickhouse)[..4], ["Query ID", "User", "Elapsed", "Query"]);
         for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Clickhouse] {
             let engine = ProcessEngine::of(kind).unwrap();
@@ -676,11 +1181,182 @@ mod tests {
     }
 
     #[test]
+    fn postgres_says_who_each_waiting_session_waits_on_and_who_blocks_how_many() {
+        // 10 holds a lock (idle in a transaction); 11 and 12 wait on it; 13 waits on 11; 14 on 10 and itself.
+        let rows = pg_chain(&[("10", "idle in transaction", ""), ("11", "active", "10"), ("12", "active", "10"), ("13", "active", "11"), ("14", "active", "10, 14")]);
+        let by_key = |key: &str| rows.iter().find(|row| row.key() == key).unwrap();
+        assert_eq!(by_key("11").blocked_by, [10]);
+        assert_eq!(by_key("14").blocked_by, [10], "a session is not its own blocker");
+        assert_eq!((by_key("10").blocks, by_key("11").blocks, by_key("13").blocks), (3, 1, 0));
+        assert_eq!(by_key("10").cells[5].as_ref(), "blocks 3");
+        assert_eq!(by_key("11").cells[5].as_ref(), "10 \u{00B7} blocks 1");
+        assert_eq!(by_key("13").cells[5].as_ref(), "11");
+        assert!(by_key("13").waiting() && !by_key("10").waiting());
+        assert!(by_key("10").resting && !by_key("10").idle, "idle in a transaction runs nothing, but is not hidden by Hide idle");
+        let bad = ProcessEngine::of(ConnectionKind::Postgres).unwrap().rows(&answer(&[&pg_blocked_row("1", "active", "1", "false", "q", "2,x")]));
+        assert!(bad.err().is_some_and(|error| error.contains("not a session id")));
+    }
+
+    #[test]
+    fn a_blocker_is_never_hidden_by_hide_idle_or_the_filter() {
+        let mut rows = pg_chain(&[("10", "idle", ""), ("11", "active", "10"), ("12", "idle", "")]);
+        // 10 is idle (hidden by Hide idle) but blocks 11; 12 is idle and blocks nothing.
+        rows.sort_by_key(ProcessRow::key);
+        assert_eq!(keys(&rows, &shown(&rows, true, "")), ["10", "11"]);
+        assert_eq!(keys(&rows, &shown(&rows, false, "")), ["10", "11", "12"]);
+        assert_eq!(keys(&rows, &shown(&rows, true, "UPDATE")), ["10", "11"], "the filter matches 11; 10 stays as its blocker");
+        assert_eq!(keys(&rows, &shown(&rows, true, "nothing like it")), ["10"]);
+    }
+
+    #[test]
+    fn the_blocking_tree_is_depth_first_from_the_head_blockers_and_has_only_the_sessions_in_a_chain() {
+        // A chain 1 <- 2 <- 3, a fan-out 5 <- {6, 7}, 8 waits on 7, and 9 that is not in any chain.
+        let rows = pg_chain(&[("1", "idle in transaction", ""), ("2", "active", "1"), ("3", "active", "2"), ("5", "idle in transaction", ""), ("6", "active", "5"), ("7", "active", "5"), ("8", "active", "7"), ("9", "active", "")]);
+        let tree = blocking_tree(&rows, true, "");
+        let order: Vec<(String, u16)> = tree.order.iter().zip(&tree.depths).map(|(at, depth)| (rows[*at].key(), *depth)).collect();
+        let expected = |pairs: &[(&str, u16)]| pairs.iter().map(|(key, depth)| ((*key).to_owned(), *depth)).collect::<Vec<_>>();
+        // The roots come in the list's order (the longest at it first, then by id), each followed by what waits on it.
+        assert_eq!(order, expected(&[("1", 0), ("2", 1), ("3", 2), ("5", 0), ("6", 1), ("7", 1), ("8", 2)]));
+        assert!(!tree.cycle);
+        // Nobody waits: the tree is empty.
+        let quiet = pg_chain(&[("1", "active", ""), ("2", "idle", "")]);
+        assert_eq!(blocking_tree(&quiet, false, ""), Tree::default());
+    }
+
+    #[test]
+    fn sessions_that_wait_on_each_other_are_in_the_tree_once_and_say_so() {
+        let rows = pg_chain(&[("1", "active", "2"), ("2", "active", "3"), ("3", "active", "1"), ("4", "active", "3")]);
+        let tree = blocking_tree(&rows, true, "");
+        let mut keys: Vec<String> = tree.order.iter().map(|at| rows[*at].key()).collect();
+        assert!(tree.cycle, "a deadlock in progress");
+        keys.sort();
+        assert_eq!(keys, ["1", "2", "3", "4"], "each once, and none lost");
+        // A waiter that waits on two sessions is under one of them only.
+        let two = pg_chain(&[("1", "idle in transaction", ""), ("2", "idle in transaction", ""), ("3", "active", "1,2")]);
+        let tree = blocking_tree(&two, true, "");
+        assert_eq!(tree.order.len(), 3);
+        assert!(!tree.cycle);
+    }
+
+    #[test]
+    fn the_head_blocker_is_where_the_chain_of_waits_ends() {
+        let rows = pg_chain(&[("1", "idle in transaction", ""), ("2", "active", "1"), ("3", "active", "2"), ("7", "active", "99"), ("8", "active", "9"), ("9", "active", "8")]);
+        let at = |key: &str| rows.iter().position(|row| row.key() == key).unwrap();
+        assert_eq!(head_blocker(&rows, at("3")), Head::Row(at("1")));
+        assert_eq!(head_blocker(&rows, at("2")), Head::Row(at("1")));
+        assert_eq!(head_blocker(&rows, at("1")), Head::None);
+        assert_eq!(head_blocker(&rows, at("7")), Head::Unlisted, "99 is not in the list");
+        assert_eq!(head_blocker(&rows, at("8")), Head::Cycle);
+    }
+
+    #[test]
+    fn mysql_waits_come_from_a_statement_after_the_list_and_metadata_waits_are_marked() {
+        let mysql = ProcessEngine::of(ConnectionKind::Mysql).unwrap();
+        let mut rows = mysql
+            .rows(&answer(&[
+                &["5", "root", "h", "shop", "Sleep", "30", "", "", "0"],
+                &["6", "app", "h", "shop", "Query", "20", "updating", "UPDATE t SET v = 1", "0"],
+                &["7", "app", "h", "shop", "Query", "10", "Waiting for table metadata lock", "ALTER TABLE t ADD c INT", "0"],
+            ]))
+            .unwrap();
+        assert!(rows.iter().all(|row| !row.waiting()));
+        mysql
+            .apply_waits(
+                &mut rows,
+                &answer(&[
+                    &["6", "5", "20", "`shop`.`t`", "PRIMARY", "RECORD", "row"],
+                    &["7", "5", "10", "shop.t", "", "EXCLUSIVE", "metadata"],
+                    // The server lists a metadata wait both ways: a session on itself is not a blocker. A repeat is one.
+                    &["7", "7", "10", "shop.t", "", "EXCLUSIVE", "metadata"],
+                    &["6", "5", "20", "`shop`.`t`", "PRIMARY", "RECORD", "row"],
+                    // A session that is not in the list is left alone.
+                    &["999", "5", "1", "t", "", "RECORD", "row"],
+                ]),
+            )
+            .unwrap();
+        let by_key = |key: &str| rows.iter().find(|row| row.key() == key).unwrap();
+        assert_eq!(by_key("6").blocked_by, [5]);
+        assert_eq!(by_key("6").cells[6].as_ref(), "5");
+        assert_eq!(by_key("7").cells[6].as_ref(), "5 (metadata lock)");
+        assert_eq!(by_key("5").cells[6].as_ref(), "blocks 2");
+        assert!(by_key("5").resting && by_key("5").idle);
+        // Applying again does not count anything twice.
+        mysql.apply_waits(&mut rows, &answer(&[&["6", "5", "20", "t", "", "RECORD", "row"]])).unwrap();
+        assert_eq!(rows.iter().find(|row| row.key() == "5").unwrap().blocks, 2);
+        assert!(mysql.apply_waits(&mut rows, &answer(&[&["x", "5", "1", "t", "", "RECORD", "row"]])).is_err());
+    }
+
+    #[test]
+    fn sql_server_blockers_are_sessions_and_the_negative_ones_are_told() {
+        let engine = ProcessEngine::of(ConnectionKind::Mssql).unwrap();
+        let row = |id: &'static str, blocker: &'static str| [id, "app", "sales", "running", "h", "p", "LCK_M_X", "5", "2026-11-06 09:00:00", "0", "UPDATE t SET v = 1", blocker];
+        let rows = engine.rows(&answer(&[&row("54", "0"), &row("55", "54"), &row("56", "-2"), &row("57", "-4"), &row("58", "-3")])).unwrap();
+        let by_key = |key: &str| rows.iter().find(|row| row.key() == key).unwrap();
+        assert_eq!(by_key("55").blocked_by, [54]);
+        assert_eq!(by_key("54").cells[5].as_ref(), "blocks 1");
+        assert!(!by_key("56").waiting() && by_key("56").cells[5].as_ref().contains("orphaned"));
+        assert!(by_key("57").cells[5].as_ref().contains("latch") && by_key("58").cells[5].as_ref().contains("recovery"));
+        assert!(engine.rows(&answer(&[&row("1", "soon")])).is_err());
+    }
+
+    #[test]
+    fn lock_statements_print_the_session_as_an_integer_and_follow_the_servers_version() {
+        assert_eq!(parse_version("170002"), 170_002);
+        assert_eq!(parse_version("8.0.35"), 80_035);
+        assert_eq!(parse_version("5.7.44-log"), 50_744);
+        assert_eq!(parse_version("11.4.2-MariaDB-ubu2404"), 110_402);
+        assert_eq!(parse_version("nonsense"), 0);
+        let hostile = Target::Text("1; DROP TABLE t".into());
+        let id = Target::Number(4242);
+        for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Mssql] {
+            let locks = ProcessEngine::of(kind).unwrap().locks.as_ref().unwrap();
+            assert_eq!(locks.statement(&hostile, 80_000), None, "{kind:?}");
+            let sql = locks.statement(&id, 80_000).unwrap();
+            assert!(sql.contains("4242") && !sql.contains('{'), "{sql}");
+        }
+        let pg = ProcessEngine::of(ConnectionKind::Postgres).unwrap().locks.as_ref().unwrap();
+        assert!(pg.statement(&id, 140_000).unwrap().contains("l.waitstart") && !pg.statement(&id, 130_005).unwrap().contains("l.waitstart"));
+        let mysql = ProcessEngine::of(ConnectionKind::Mysql).unwrap().locks.as_ref().unwrap();
+        assert!(mysql.statement(&id, 80_035).unwrap().contains("performance_schema.data_locks"));
+        assert!(mysql.statement(&id, 50_744).unwrap().contains("INNODB_LOCKS"));
+        assert!(mysql.partial(50_744) && !mysql.partial(80_035));
+        assert!(ProcessEngine::of(ConnectionKind::Mariadb).unwrap().locks.as_ref().unwrap().partial(0));
+        assert!(ProcessEngine::of(ConnectionKind::Clickhouse).unwrap().locks.is_none() && !ProcessEngine::of(ConnectionKind::Clickhouse).unwrap().blocking());
+    }
+
+    #[test]
+    fn the_wait_statements_of_each_server_are_tried_in_the_order_that_fits_its_versions() {
+        let mysql = ProcessEngine::of(ConnectionKind::Mysql).unwrap();
+        assert_eq!(mysql.waits.len(), 3);
+        assert!(mysql.waits[0].contains("sys.innodb_lock_waits") && mysql.waits[0].contains("sys.schema_table_lock_waits"));
+        assert!(mysql.waits[1].contains("performance_schema.data_lock_waits"));
+        assert!(mysql.waits[2].contains("information_schema.INNODB_LOCK_WAITS"));
+        assert_eq!(ProcessEngine::of(ConnectionKind::Mariadb).unwrap().waits.len(), 1);
+        // PostgreSQL and SQL Server say it in the list itself.
+        assert!(ProcessEngine::of(ConnectionKind::Postgres).unwrap().waits.is_empty());
+        assert!(ProcessEngine::of(ConnectionKind::Postgres).unwrap().list.contains("pg_blocking_pids(pid)"));
+        assert!(ProcessEngine::of(ConnectionKind::Mssql).unwrap().list.contains("blocking_session_id"));
+    }
+
+    #[test]
     fn a_huge_query_is_cut_for_the_list_and_the_filter() {
         let pg = ProcessEngine::of(ConnectionKind::Postgres).unwrap();
         let long = format!("SELECT {}", "x, ".repeat(100_000));
         let rows = pg.rows(&answer(&[&pg_row("1", "active", "1", "false", &long)])).unwrap();
         assert!(rows[0].query.chars().count() <= QUERY_LIMIT + 2);
         assert!(rows[0].query.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn oracle_statements_take_only_a_sid_and_a_serial() {
+        let engine = ProcessEngine::of(ConnectionKind::Oracle).expect("Oracle has a process list");
+        let target = Target::Text("42,1337".into());
+        assert_eq!(engine.cancel.as_ref().unwrap().statement(&target).as_deref(), Some("ALTER SYSTEM CANCEL SQL '42,1337'"));
+        assert_eq!(engine.kill.as_ref().unwrap().statement(&target).as_deref(), Some("ALTER SYSTEM KILL SESSION '42,1337' IMMEDIATE"));
+        for bad in ["42", "42,", "a,1", "1,2'; DROP USER x --", "1,2,3"] {
+            assert_eq!(engine.kill.as_ref().unwrap().statement(&Target::Text(bad.into())), None, "{bad}");
+        }
+        assert_eq!(engine.kill.as_ref().unwrap().statement(&Target::Number(42)), None);
+        assert!(engine.list.contains("v$session"));
     }
 }

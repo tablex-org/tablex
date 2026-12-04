@@ -122,6 +122,17 @@ pub fn catalog_request(
     })
 }
 
+/// Asks the PostgreSQL driver to leave the partitions of a partitioned table out of the tables it lists
+/// (`payload.exclude_partitions`): the Partitions folder of their parent lists them. A driver that predates the key lists them
+/// as tables, and they also show under their parent. Only the tree asks: the Go to Object list and the schema compare want them all.
+pub fn exclude_partitions(request: &mut NavigatorRequest) {
+    if let Some(payload) = request.payload.as_mut().and_then(serde_json::Value::as_object_mut) {
+        if payload.contains_key("schema") && !payload.contains_key("kind") && !payload.contains_key("object") {
+            payload.insert("exclude_partitions".into(), json!(true));
+        }
+    }
+}
+
 /// Every node `fetch` returns for `request`, following the page cursors. A
 /// remote-search load (`single_page`) is one call: its cap is the truncation
 /// the sidebar already reports.
@@ -236,7 +247,8 @@ pub fn table_folder_children(parent: &NavigatorNodeId, properties: &TablePropert
     let join = |list: &[String]| list.join(", ");
     // (name, detail, definition) of each row.
     let rows: Vec<(&str, String, Option<&str>)> = match folder {
-        TableFolder::Columns => Vec::new(),
+        // The columns have their own load; the partitions are read by the app from the catalog, not described.
+        TableFolder::Columns | TableFolder::Partitions => Vec::new(),
         TableFolder::Indexes => properties
             .indexes
             .iter()
@@ -379,6 +391,26 @@ mod tests {
             schema: "public".into(),
             group,
         }
+    }
+
+    #[test]
+    fn only_the_tables_of_a_schema_ask_the_driver_to_leave_partitions_out() {
+        let ask = |load: &LoadRequest| {
+            let mut request = catalog_request(load, true, None).unwrap();
+            exclude_partitions(&mut request);
+            request.payload.unwrap()
+        };
+        // The plain listing (tables and views) takes the key.
+        assert_eq!(ask(&objects(ObjectGroup::Tables)), json!({"database": "app", "schema": "public", "exclude_partitions": true}));
+        // A group of the driver's own kinds, the columns of a table and the databases do not.
+        assert_eq!(ask(&objects(ObjectGroup::Functions)), json!({"database": "app", "schema": "public", "kind": "function"}));
+        let columns = LoadRequest::Columns { connection: "c".into(), database: "app".into(), schema: "public".into(), object: "orders".into() };
+        assert_eq!(ask(&columns), json!({"database": "app", "object": "orders", "schema": "public"}));
+        let mut databases = catalog_request(&LoadRequest::Databases { connection: "c".into() }, true, None).unwrap();
+        exclude_partitions(&mut databases);
+        assert!(databases.payload.is_none());
+        // The request every other caller builds (Go to Object, schema compare) carries nothing of it.
+        assert_eq!(catalog_request(&objects(ObjectGroup::Tables), true, None).unwrap().payload.unwrap(), json!({"database": "app", "schema": "public"}));
     }
 
     #[test]

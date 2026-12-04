@@ -216,7 +216,9 @@ impl AppRoot {
         let state = &self.connection_ui.key_home;
         let home = state.home;
         let (store, busy) = (key_store(), state.changing);
+        let vault_on = self.vault_status() != crate::credentials::VaultStatus::Off;
         let description = match home {
+            _ if vault_on => t!("vault.page.in_vault").into_owned(),
             Home::Keyring => t!("security.page.in_keyring").into_owned(),
             Home::File => t!(
                 "security.page.in_file",
@@ -226,6 +228,7 @@ impl AppRoot {
             Home::NoSave => t!("security.page.not_saving").into_owned(),
         };
         let note = match (home, state.keyring_available) {
+            _ if vault_on || !key_home::FALLBACK_SUPPORTED => None,
             (Home::Keyring, Some(false)) | (Home::NoSave | Home::File, Some(false)) => {
                 Some(t!("security.page.no_keyring").into_owned())
             }
@@ -242,7 +245,10 @@ impl AppRoot {
                 .on_click(cx.listener(move |this, _, window, cx| this.choose_key_home(target, window, cx)))
         };
         let mut buttons: Vec<Button> = Vec::new();
+        // While the master password is on the key is in its vault: nowhere else to move it to.
         match home {
+            // Where the key can only be in the system keychain (macOS, Windows) there is no other home.
+            _ if vault_on || !key_home::FALLBACK_SUPPORTED => {}
             Home::Keyring => {
                 buttons.push(button("security-use-file", ts!("security.dialog.use_file"), Home::File, true));
                 buttons.push(button("security-no-save", ts!("security.dialog.no_save"), Home::NoSave, true));

@@ -165,3 +165,132 @@ ddl:
   duplicate_note_clickhouse:
     en: "The engine, partitioning and TTL of the table are not copied: the copy is a MergeTree table ordered by the same key."
     vi: "Engine, phân vùng và TTL của bảng không được sao chép: bản sao là bảng MergeTree sắp xếp theo cùng khoá."
+  values_identical:
+    en: The two values are identical.
+    vi: Hai giá trị giống hệt nhau.
+  only_whitespace_differs:
+    en: Only whitespace differs.
+    vi: Chỉ khác nhau ở khoảng trắng.
+  null_vs_text:
+    en: One value is NULL, the other is the text NULL.
+    vi: Một giá trị là NULL, giá trị kia là chuỗi NULL.
+  format_json:
+    en: Format JSON
+    vi: Định dạng JSON
+  sort_keys:
+    en: Sort keys
+    vi: Sắp xếp khoá
+  ignore_whitespace:
+    en: Ignore whitespace
+    vi: Bỏ qua khoảng trắng
+  split:
+    en: Split
+    vi: Chia đôi
+  unified:
+    en: Unified
+    vi: Gộp
+  swap:
+    en: Swap
+    vi: Đổi bên
+  clipboard:
+    en: Clipboard
+    vi: Clipboard
+  clipboard_empty:
+    en: The clipboard is empty or holds no text.
+    vi: Clipboard trống hoặc không chứa văn bản.
+  value_too_large:
+    en: "A value is too large to compare (%{left} and %{right}; the limit is %{max} a side)."
+    vi: "Một giá trị quá lớn để so sánh (%{left} và %{right}; giới hạn là %{max} mỗi bên)."
+  summary_binary:
+    en: Binary values above 1 MiB are compared by size and checksum.
+    vi: Giá trị nhị phân trên 1 MiB được so sánh theo kích thước và checksum.
+  summary_text:
+    en: A single line above 64 KiB is compared by size and checksum.
+    vi: Một dòng đơn trên 64 KiB được so sánh theo kích thước và checksum.
+  summary_side:
+    en: "%{label}: %{size} (%{bytes} bytes), SHA-256 %{sha}"
+    vi: "%{label}: %{size} (%{bytes} byte), SHA-256 %{sha}"
+  summary_first_difference:
+    en: "First difference at byte %{offset}."
+    vi: "Khác nhau đầu tiên ở byte %{offset}."
+  title_detach_partition:
+    en: "Detach partition %{child} from %{parent}"
+    vi: "Tách phân vùng %{child} khỏi %{parent}"
+  title_attach_partition:
+    en: "Attach %{child} as a partition of %{parent}"
+    vi: "Gắn %{child} làm phân vùng của %{parent}"
+  title_create_partition:
+    en: "Create partition %{child} of %{parent}"
+    vi: "Tạo phân vùng %{child} của %{parent}"
+  title_truncate_partition:
+    en: "Truncate partition %{partition} of %{table}"
+    vi: "Làm rỗng phân vùng %{partition} của %{table}"
+  title_drop_partition:
+    en: "Drop partition %{partition} of %{table}"
+    vi: "Xoá phân vùng %{partition} của %{table}"
+  title_add_partition:
+    en: "Add partition %{partition} to %{table}"
+    vi: "Thêm phân vùng %{partition} vào %{table}"
+  title_convert_partition:
+    en: "Turn partition %{partition} of %{table} into the table %{to}"
+    vi: "Biến phân vùng %{partition} của %{table} thành bảng %{to}"
+  warn_detach_partition:
+    en: "%{child} stays as a table of its own, but the rows it holds are no longer part of %{parent}: queries on %{parent} stop seeing them."
+    vi: "%{child} vẫn còn là một bảng riêng, nhưng các dòng của nó không còn thuộc %{parent}: truy vấn trên %{parent} sẽ không thấy chúng nữa."
+  warn_attach_partition:
+    en: "The server checks every row of %{child} against the bound (a table scan, unless it has a matching CHECK constraint) and refuses the attach when one is outside it."
+    vi: "Máy chủ kiểm tra từng dòng của %{child} theo giới hạn (quét cả bảng, trừ khi nó có ràng buộc CHECK khớp) và từ chối việc gắn nếu có dòng nằm ngoài."
+  warn_truncate_partition:
+    en: "Deletes every row of partition %{partition} of %{table}; this cannot be undone."
+    vi: "Xoá mọi dòng của phân vùng %{partition} của %{table}; không thể hoàn tác."
+  warn_drop_partition:
+    en: "Drops partition %{partition} of %{table} with every row in it; this cannot be undone."
+    vi: "Xoá phân vùng %{partition} của %{table} cùng mọi dòng trong đó; không thể hoàn tác."
+  warn_convert_partition:
+    en: "Partition %{partition} leaves %{table}: its rows move into a table of their own."
+    vi: "Phân vùng %{partition} rời khỏi %{table}: các dòng của nó chuyển sang một bảng riêng."
+  detach_partition:
+    en: "Detach Partition…"
+    vi: "Tách phân vùng…"
+  detach_concurrently:
+    en: "Detach concurrently (no long lock)"
+    vi: "Tách đồng thời (không giữ khoá lâu)"
+  attach_partition:
+    en: "Attach Partition…"
+    vi: "Gắn phân vùng…"
+  create_partition:
+    en: "Create Partition…"
+    vi: "Tạo phân vùng…"
+  add_partition:
+    en: "Add Partition…"
+    vi: "Thêm phân vùng…"
+  drop_partition:
+    en: "Drop Partition…"
+    vi: "Xoá phân vùng…"
+  truncate_partition:
+    en: "Truncate Partition…"
+    vi: "Làm rỗng phân vùng…"
+  convert_partition:
+    en: "Detach to Table…"
+    vi: "Tách thành bảng…"
+  partition_table_prompt:
+    en: "Table to attach (schema.table or table)"
+    vi: "Bảng cần gắn (schema.bảng hoặc bảng)"
+  partition_name_prompt:
+    en: "Name of the new partition"
+    vi: "Tên phân vùng mới"
+  partition_new_table_prompt:
+    en: "Name of the new table"
+    vi: "Tên bảng mới"
+  partition_bound_prompt:
+    en: "Bound: FROM (...) TO (...), IN (...), WITH (MODULUS m, REMAINDER r) or DEFAULT"
+    vi: "Giới hạn: FROM (...) TO (...), IN (...), WITH (MODULUS m, REMAINDER r) hoặc DEFAULT"
+  partition_values_prompt:
+    en: "Values: LESS THAN (...) or IN (...)"
+    vi: "Giá trị: LESS THAN (...) hoặc IN (...)"
+  partition_bound_required:
+    en: "Enter the bound of the partition."
+    vi: "Nhập giới hạn của phân vùng."
+  partition_dialog_note:
+    en: "The SQL is shown next, and nothing runs until you apply it."
+    vi: "SQL sẽ được hiển thị ở bước tiếp theo và không có gì chạy cho đến khi bạn áp dụng."

@@ -116,7 +116,7 @@ pub fn lookup_static(key: &'static str) -> &'static str {
     use std::sync::{Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<(&'static str, &'static str), &'static str>>> = OnceLock::new();
     let mut cache = CACHE.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *cache
+    cache
         .entry((code(), key))
         .or_insert_with(|| Box::leak(lookup(key).into_owned().into_boxed_str()))
 }

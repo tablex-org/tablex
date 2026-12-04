@@ -209,7 +209,7 @@ fn the_status_line_names_the_bound_file_and_marks_unsaved_changes(cx: &mut TestA
     type_in_editor(visual, "select 1");
     app.update(visual, |this, cx| {
         let tab = this.workspace.tab_mut(tab).unwrap();
-        tab.file = Some(crate::workspace::SqlFile { path: "queries/orders.sql".into(), saved: Arc::from("select 1") });
+        tab.file = Some(crate::workspace::SqlFile::new("queries/orders.sql".into(), Arc::from("select 1")));
         cx.notify();
     });
     settle(visual);

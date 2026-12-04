@@ -41,10 +41,13 @@ mod duckdb;
 pub mod duplicate;
 mod mssql;
 mod mysql;
+mod oracle;
 mod maintenance;
 pub use maintenance::{MaintenanceOp, MaintenanceScope, MaintenanceTarget};
 mod objects;
 pub use objects::{checked_name, children_first};
+mod partition;
+pub use partition::PartitionChange;
 mod postgres;
 pub mod schema;
 mod sqlite;
@@ -221,6 +224,8 @@ pub enum Change {
     DropForeignKey { table: TableId, name: String },
     /// A role, user or privilege of the server (PostgreSQL, MySQL, MariaDB): see [`crate::sql_account`]. It belongs to no table.
     Account(AccountChange),
+    /// A partition of a partitioned table: detach, attach, create, truncate, drop, add or convert (PostgreSQL, MySQL, MariaDB).
+    Partition(PartitionChange),
     /// Every row of `from` copied into `table` (Duplicate Table with its rows): `columns` are the ones both tables have (generated
     /// columns left out), `identity` the ones the server fills on its own, which the copy writes with their own values. One
     /// `INSERT ... SELECT` in the transaction of the change-set, after the table exists.
@@ -292,6 +297,8 @@ pub enum Phase {
     Rows,
     /// The changes of users and privileges run after every structure change, in [`AccountPhase`] order.
     Account(AccountPhase),
+    /// A change of partitions: alone in its change-set, so after everything else.
+    Partition,
 }
 
 impl Change {
@@ -315,6 +322,7 @@ impl Change {
             Self::AddForeignKey { .. } => Phase::AddForeignKey,
             Self::SyncRows { .. } | Self::CopyRows { .. } => Phase::Rows,
             Self::Account(account) => Phase::Account(account.phase()),
+            Self::Partition(_) => Phase::Partition,
         }
     }
 
@@ -338,7 +346,7 @@ impl Change {
             | Self::SyncRows { table, .. }
             | Self::CopyRows { table, .. }
             | Self::DropForeignKey { table, .. } => Some(table),
-            Self::CreateNamespace { .. } | Self::RenameNamespace { .. } | Self::DropNamespace { .. } | Self::Account(_) => None,
+            Self::CreateNamespace { .. } | Self::RenameNamespace { .. } | Self::DropNamespace { .. } | Self::Account(_) | Self::Partition(_) => None,
         }
     }
 
@@ -361,7 +369,7 @@ impl Change {
             | Self::SyncRows { table, .. }
             | Self::CopyRows { table, .. }
             | Self::DropForeignKey { table, .. } => Some(table),
-            Self::CreateNamespace { .. } | Self::RenameNamespace { .. } | Self::DropNamespace { .. } | Self::Account(_) => None,
+            Self::CreateNamespace { .. } | Self::RenameNamespace { .. } | Self::DropNamespace { .. } | Self::Account(_) | Self::Partition(_) => None,
         }
     }
 
@@ -422,6 +430,7 @@ impl Change {
                 ).into_owned()
             }
             Self::Account(account) => account.title(),
+            Self::Partition(partition) => partition.title(),
         }
     }
 }
@@ -583,6 +592,10 @@ pub trait DdlDialect: Send + Sync {
     fn account_statements(&self, _change: &AccountChange, _reveal: Reveal) -> Result<Vec<String>, DdlError> {
         Err(DdlError::Unsupported(format!("{} has no users and privileges to edit here.", self.label())))
     }
+    /// SQL for a change of a table's partitions (PostgreSQL, MySQL, MariaDB).
+    fn partition_statements(&self, _change: &PartitionChange) -> Result<Vec<String>, DdlError> {
+        Err(DdlError::Unsupported(format!("{} has no partitions to change from here.", self.label())))
+    }
     /// The server's users and privileges, when the editor handles them (PostgreSQL, MySQL, MariaDB).
     fn account_engine(&self) -> Option<AccountEngine> {
         None
@@ -639,6 +652,7 @@ pub fn dialect_for(kind: ConnectionKind) -> Option<&'static dyn DdlDialect> {
         ConnectionKind::Clickhouse => Some(&clickhouse::ClickHouse),
         ConnectionKind::Duckdb => Some(&duckdb::DuckDb),
         ConnectionKind::Mssql => Some(&mssql::SqlServer),
+        ConnectionKind::Oracle => Some(&oracle::Oracle),
         ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
 }
@@ -1092,7 +1106,9 @@ fn plan_clashing(dialect: &dyn DdlDialect, changes: &[Change], clashes: &[(usize
     let writes_rows = changes.iter().any(|change| matches!(change, Change::SyncRows { .. }));
     // A `BEGIN` on a table that cannot roll back would only say the rows could be taken back: they run as they are, and say so.
     let unprotected = changes.iter().any(|change| matches!(change, Change::SyncRows { no_rollback: Some(_), .. }));
-    Planned { entries, transactional: (dialect.transactional() || writes_rows) && !creates_database && !unprotected, begin: dialect.begin_sql(), rollback: dialect.rollback_sql(), setup: dialect.session_setup(lock_timeout_secs) }
+    // `DETACH PARTITION ... CONCURRENTLY` is refused inside a transaction block.
+    let leaves_transaction = changes.iter().any(|change| matches!(change, Change::Partition(partition) if partition.needs_autocommit()));
+    Planned { entries, transactional: (dialect.transactional() || writes_rows) && !creates_database && !unprotected && !leaves_transaction, begin: dialect.begin_sql(), rollback: dialect.rollback_sql(), setup: dialect.session_setup(lock_timeout_secs) }
 }
 
 /// What makes two drops or truncates one statement: the same kind of object and the same options.
@@ -1315,6 +1331,11 @@ pub fn warnings(dialect: &dyn DdlDialect, changes: &[Change]) -> Vec<Warning> {
             }
             Change::Account(account) => {
                 for (severity, message) in account.warnings(dialect.account_engine().is_some_and(AccountEngine::is_mysql)) {
+                    warn(index, severity, message);
+                }
+            }
+            Change::Partition(partition) => {
+                for (severity, message) in partition.warnings() {
                     warn(index, severity, message);
                 }
             }

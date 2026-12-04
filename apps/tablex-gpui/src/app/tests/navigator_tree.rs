@@ -329,7 +329,7 @@ fn compare_ddl_with_picks_the_second_object_in_the_go_to_dialog(cx: &mut TestApp
     let tab_id = nt_compare_ready(&app, visual);
     app.read_with(visual, |this, _| {
         let state = &this.compare_tabs[&tab_id];
-        assert_eq!((state.left.id.clone(), state.right.id.clone()), (orders.clone(), customers.clone()));
+        assert_eq!((state.left.id.clone(), state.right.id.clone()), (Some(orders.clone()), Some(customers.clone())));
         assert!(state.left.label.contains("Postgres fixture") && state.left.label.contains("public.orders"), "{}", state.left.label);
         assert_eq!(state.status, ddl_compare::CompareStatus::Ready);
         assert!(!this.goto_compare_pending_for_test(), "the pick is over");

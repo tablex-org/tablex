@@ -116,9 +116,19 @@ impl AppRoot {
     /// Shows the first rows of the file in the tab's grid (the result grid of the app, read-only here). Every
     /// column is text; its header names the type the sample reads as.
     pub(super) fn show_import_preview(&mut self, tab_id: u64, sample: Option<&Sample>, labels: &[String], cx: &mut Context<Self>) {
-        let source = sample.filter(|sample| !sample.columns.is_empty()).map(|sample| {
-            let fields: Vec<Field> = sample
-                .columns
+        match sample.filter(|sample| !sample.columns.is_empty()) {
+            Some(sample) => {
+                let shown = sample.rows.len().min(PREVIEW_ROWS);
+                self.show_text_preview(tab_id, &sample.columns, labels, shown, |row, column| sample.rows[row].cells.get(column).cloned().flatten(), cx);
+            }
+            None => self.show_text_preview(tab_id, &[], labels, 0, |_, _| None, cx),
+        }
+    }
+
+    /// Shows `shown` rows of text cells in the tab's grid (`cell(row, column)`; `None` is NULL); `labels` are the types the headers name.
+    pub(in crate::app) fn show_text_preview(&mut self, tab_id: u64, columns: &[String], labels: &[String], shown: usize, cell: impl Fn(usize, usize) -> Option<String>, cx: &mut Context<Self>) {
+        let source = (!columns.is_empty()).then(|| {
+            let fields: Vec<Field> = columns
                 .iter()
                 .enumerate()
                 .map(|(index, name)| {
@@ -129,12 +139,7 @@ impl AppRoot {
                     Field::new(name, DataType::Utf8, true).with_metadata(metadata)
                 })
                 .collect();
-            let shown = sample.rows.len().min(PREVIEW_ROWS);
-            let arrays: Vec<ArrayRef> = (0..sample.columns.len())
-                .map(|column| {
-                    Arc::new(StringArray::from_iter(sample.rows[..shown].iter().map(|row| row.cells.get(column).and_then(|cell| cell.as_deref())))) as ArrayRef
-                })
-                .collect();
+            let arrays: Vec<ArrayRef> = (0..columns.len()).map(|column| Arc::new(StringArray::from_iter((0..shown).map(|row| cell(row, column)))) as ArrayRef).collect();
             let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays).expect("columns of equal length");
             ArrowGridSource::new(vec![Arc::new(batch)])
         });
@@ -315,13 +320,13 @@ impl AppRoot {
             Outcome::Completed if report.errors_total > 0 => self.report_warning(
                 Area::Mutation,
                 Some(&origin.connection),
-                t!("data_import.import_into_rows_were_added_and", p1 = report.inserted, s = crate::i18n::inflect(report.inserted, "", "s"), were = crate::i18n::inflect(report.inserted, "was", "were"), p2 = report.errors_total, table = table).into_owned(),
+                t!("data_import.import_into_rows_were_added_and", p1 = report.inserted, s = crate::i18n::inflect(report.inserted, "", "s"), were = crate::i18n::inflect(report.inserted, "was", "were"), p2 = report.errors_total, table = table),
             ),
             // What was committed before the cancel stays: said, also when the tab is gone by now.
             Outcome::Cancelled if report.inserted > 0 => self.report_warning(
                 Area::Mutation,
                 Some(&origin.connection),
-                t!("data_import.import_into_was_cancelled_rows_were", p1 = report.inserted, s = crate::i18n::inflect(report.inserted, "", "s"), were = crate::i18n::inflect(report.inserted, "was", "were"), stay = crate::i18n::inflect(report.inserted, "stays", "stay"), table = table).into_owned(),
+                t!("data_import.import_into_was_cancelled_rows_were", p1 = report.inserted, s = crate::i18n::inflect(report.inserted, "", "s"), were = crate::i18n::inflect(report.inserted, "was", "were"), stay = crate::i18n::inflect(report.inserted, "stays", "stay"), table = table),
             ),
             Outcome::Completed | Outcome::Cancelled => {}
         }

@@ -1,0 +1,98 @@
+_version: 2
+query_builder:
+  menu:
+    en: Build Query…
+    vi: Tạo truy vấn…
+  tab_title:
+    en: Query builder
+    vi: Tạo truy vấn
+  not_supported:
+    en: Build Query is for SQL connections.
+    vi: Tạo truy vấn dành cho kết nối SQL.
+  open_first:
+    en: Open the connection first.
+    vi: Hãy mở kết nối trước.
+  pick_schema:
+    en: Select a table or a schema in the navigator first.
+    vi: Hãy chọn một bảng hoặc một schema trong trình duyệt trước.
+  pick_table:
+    en: Pick a table or view of the same connection.
+    vi: Hãy chọn một bảng hoặc view của cùng kết nối.
+  pick_placeholder:
+    en: Pick a table or view to add…
+    vi: Chọn bảng hoặc view để thêm…
+  add_table:
+    en: Add Table…
+    vi: Thêm bảng…
+  fit:
+    en: Fit
+    vi: Vừa khung
+  run:
+    en: Run
+    vi: Chạy
+  open_in_editor:
+    en: Open in SQL Editor
+    vi: Mở trong trình soạn SQL
+  reading:
+    en: Reading the table…
+    vi: Đang đọc bảng…
+  read_failed:
+    en: "Could not read %{table}: %{error}"
+    vi: "Không đọc được %{table}: %{error}"
+  empty_canvas:
+    en: Drag tables here from the navigator, or use Add Table…
+    vi: Kéo bảng vào đây từ trình duyệt, hoặc dùng Thêm bảng…
+  delete_join:
+    en: Delete this join
+    vi: Xóa phép nối này
+  remove_row:
+    en: Remove this column from the query
+    vi: Bỏ cột này khỏi truy vấn
+  column:
+    en: Column
+    vi: Cột
+  alias:
+    en: Alias
+    vi: Bí danh
+  aggregate:
+    en: Aggregate
+    vi: Hàm gộp
+  sort:
+    en: Sort
+    vi: Sắp xếp
+  sort_order:
+    en: Order
+    vi: Thứ tự
+  filter:
+    en: Filter
+    vi: Điều kiện lọc
+  output:
+    en: Output
+    vi: Hiển thị
+  none:
+    en: None
+    vi: Không
+  asc:
+    en: Asc
+    vi: Tăng
+  desc:
+    en: Desc
+    vi: Giảm
+  alias_hint:
+    en: alias
+    vi: bí danh
+  filter_hint:
+    en: "e.g. > 5"
+    vi: "vd. > 5"
+  grid_empty:
+    en: Tick the columns in the boxes above to put them in the query.
+    vi: Đánh dấu các cột trong các hộp phía trên để đưa chúng vào truy vấn.
+  no_columns:
+    en: Tick at least one column to write the SQL.
+    vi: Hãy đánh dấu ít nhất một cột để tạo SQL.
+  bad_name:
+    en: "A name cannot be written for this connection: %{error}"
+    vi: "Không thể viết một tên cho kết nối này: %{error}"
+  no_dialect:
+    en: This connection has no SQL dialect.
+    vi: Kết nối này không có phương ngữ SQL.

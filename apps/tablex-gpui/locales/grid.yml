@@ -369,6 +369,9 @@ grid:
   convert_preview:
     en: Convert preview
     vi: Đổi dạng xem
+  convert_time_zone:
+    en: Date/time → time zone
+    vi: Ngày giờ → múi giờ
   original_value:
     en: Original value
     vi: Giá trị gốc
@@ -447,12 +450,60 @@ grid:
   open_row_details:
     en: Open Row Details
     vi: Mở chi tiết dòng
+  compare_values:
+    en: Compare Values
+    vi: So sánh giá trị
+  compare_with_clipboard:
+    en: Compare with Clipboard
+    vi: So sánh với clipboard
+  mark_for_compare:
+    en: Mark for Compare
+    vi: Đánh dấu để so sánh
+  compare_with_marked:
+    en: "Compare with Marked (%{name})"
+    vi: "So sánh với giá trị đã đánh dấu (%{name})"
+  compare_documents:
+    en: Compare Documents
+    vi: So sánh tài liệu
+  compare_row:
+    en: "row %{row}"
+    vi: "dòng %{row}"
+  compare_row_loading:
+    en: Row details are still loading; try again in a moment.
+    vi: Chi tiết dòng đang tải; hãy thử lại sau giây lát.
+  compare_no_value:
+    en: This cell has no value to compare.
+    vi: Ô này không có giá trị để so sánh.
+  compare_select_one_cell:
+    en: Select one cell to compare with the clipboard.
+    vi: Chọn một ô để so sánh với clipboard.
   unpin_column_2:
     en: Unpin Column
     vi: Bỏ ghim cột
   pin_column_2:
     en: Pin Column
     vi: Ghim cột
+  open_referenced_row:
+    en: Open Referenced Row
+    vi: Mở dòng được tham chiếu
+  show_referencing_rows:
+    en: Show Referencing Rows
+    vi: Xem các dòng tham chiếu tới
+  fk_via:
+    en: "%{table} (%{columns}) via %{name}"
+    vi: "%{table} (%{columns}) qua %{name}"
+  fk_loading:
+    en: Loading keys…
+    vi: Đang tải khoá…
+  fk_null:
+    en: The key value is NULL
+    vi: Giá trị khoá là NULL
+  fk_column_missing:
+    en: "Column %{column} is not in this result"
+    vi: "Cột %{column} không có trong kết quả này"
+  fk_unwritable:
+    en: The key value cannot be written as SQL
+    vi: Không thể viết giá trị khoá thành SQL
   copy:
     en: Copy
     vi: Sao chép

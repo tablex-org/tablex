@@ -35,6 +35,7 @@ impl OverrideValueExt for OverrideValue {
             (Kind::Toggle, Self::Bool(value)) => Some(Value::Bool(*value)),
             (Kind::Number { .. }, Self::Number(value)) => Some(Value::Number(*value)),
             (Kind::Text { .. } | Kind::Font, Self::Text(value)) => Some(Value::Text(value.clone())),
+            (Kind::Zone, Self::Text(value)) => Some(Value::Text(value.clone())),
             (Kind::Choice { options }, Self::Text(id)) => options
                 .iter()
                 .find(|(option, _)| option == id)

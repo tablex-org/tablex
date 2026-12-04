@@ -37,6 +37,8 @@ pub(super) struct ConnectionUiState {
     pub(super) session_passwords: SessionPasswords,
     /// Where the key of the saved passwords lives (Linux: a choice, see `key_home_ui`).
     pub(super) key_home: super::key_home_ui::KeyHomeUi,
+    /// The master password: the unlock modal's waiters, the idle timer.
+    pub(super) vault: super::master_password::VaultUi,
     /// A connect nobody asked for (a recovery) is running: it never opens a password prompt.
     pub(super) background_connect: bool,
     /// The New Connection / Edit dialog is open (its picker shows downloads, so progress repaints).
@@ -58,6 +60,7 @@ impl Default for ConnectionUiState {
             credentials: Arc::new(MemoryCredentials::default()),
             session_passwords: SessionPasswords::default(),
             key_home: Default::default(),
+            vault: Default::default(),
             background_connect: false,
             dialog_open: false,
         }
@@ -101,6 +104,8 @@ struct Connected {
     dialect: Option<engine_driver_api::SqlDialectInfo>,
     /// The server version in MySQL's numeric form (80411, 110809), when the driver reported it.
     server_version: Option<u32>,
+    /// MySQL and MariaDB: the zone the session writes its `TIMESTAMP` values in.
+    session_zone: Option<crate::time_zone::Zone>,
     /// The URI as the user wrote it (the tunnel rewrites a copy).
     uri: RuntimeUri,
     tunnel: Option<tunnel_ui::LiveTunnel>,
@@ -133,6 +138,7 @@ impl From<Connection> for Connected {
             handle,
             dialect: session.connection_dialect().cloned(),
             server_version: session.server_version(),
+            session_zone: None,
             session: Arc::new(engine_driver_host::SharedDriverSession::new(session)),
             connection_id,
             uri,
@@ -369,7 +375,7 @@ pub(super) fn save_connection_record(
             .delete(SecretKind::Database, &record.id)
             .map_err(|error| format!("Could not clear connection password: {error}"))?;
     }
-    if let Some(ssh) = &form.ssh {
+    if let Some(ssh) = form.ssh.as_ref().filter(|ssh| ssh.profile_id.is_none()) {
         let old = original_record.map(|original| {
             crate::ssh_tunnel::SshSettings::from_network_json(&original.network_settings_json)
         });
@@ -379,6 +385,17 @@ pub(super) fn save_connection_record(
         }) {
             crate::ssh_tunnel::clear_route_secrets(store, &record.id)
                 .map_err(|error| format!("Could not clear SSH secrets: {error}"))?;
+        }
+        // Detached from a profile: the route the connection keeps takes the profile's saved secrets
+        // along, so it connects without asking again.
+        if let Some(profile) = old.as_ref().and_then(|old| old.profile_id.as_deref()).filter(|_| saving) {
+            engine_connect::tunnel::profile::copy_secrets(
+                store.as_ref(),
+                ssh,
+                &engine_connect::credentials::profile_account(profile),
+                &record.id,
+            )
+            .map_err(|error| format!("Could not copy SSH secrets: {error}"))?;
         }
         if saving {
             crate::ssh_tunnel::persist_secrets(
@@ -473,7 +490,8 @@ impl AppRoot {
         attempt: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.ask_password_for_attempt(&saved, &uri_override, attempt, cx)
+        if self.ask_unlock_for_attempt(&saved, &uri_override, attempt, cx)
+            || self.ask_password_for_attempt(&saved, &uri_override, attempt, cx)
             || self.prompt_missing_driver(&saved, &uri_override, attempt, cx)
         {
             return;
@@ -506,6 +524,7 @@ impl AppRoot {
         // The Files connection's in-memory instance starts empty: its views come back with the
         // session, before the tabs that read them run again.
         let files_views = self.data_files.views_for(&connection_key);
+        let asks_session_zone = matches!(retry_saved.kind, ConnectionKind::Mysql | ConnectionKind::Mariadb);
         // Blocking work (the SSH handshake may wait for the user's answer) belongs on a thread of
         // its own, never on the executor that also runs the UI's callbacks.
         let connect_task = cx.background_executor().spawn(async move {
@@ -513,6 +532,12 @@ impl AppRoot {
                 connector
                     .open_request(request, &prompts)
                     .map(Connected::from)
+                    .map(|mut connected| {
+                        if asks_session_zone {
+                            connected.session_zone = super::column_time::detect_session_zone(&connected.session);
+                        }
+                        connected
+                    })
                     .inspect(|connected| super::data_files::recreate_views(&connected.session, &files_views))
             })
             .await
@@ -530,6 +555,7 @@ impl AppRoot {
                             connection_id,
                             dialect,
                             server_version,
+                            session_zone,
                             uri: session_uri,
                             tunnel,
                         } = connected;
@@ -561,6 +587,14 @@ impl AppRoot {
                         if let Some(live) = tunnel {
                             // Credentials stay in memory for the connection's lifetime.
                             if !live.access.secrets.is_empty() {
+                                // A route from an SSH profile: what it was opened with serves the
+                                // other connections of the profile too.
+                                if let Some(profile) = live.access.settings.profile_id.clone() {
+                                    let known = this.tunnel_ui.profile_secrets.remove(&profile).unwrap_or_default();
+                                    this.tunnel_ui
+                                        .profile_secrets
+                                        .insert(profile, live.access.secrets.clone().or(known));
+                                }
                                 this.tunnel_ui.secrets.insert(
                                     connection_key_task.clone(),
                                     live.access.secrets.clone(),
@@ -586,6 +620,14 @@ impl AppRoot {
                             None => {
                                 this.driver_runtime.server_versions.remove(&connection_key_task);
                             }
+                        }
+                        // The zone a TIMESTAMP is read in; the open results show it moved at once.
+                        let zone_changed = match session_zone {
+                            Some(zone) => this.driver_runtime.session_zones.insert(connection_key_task.clone(), zone.clone()) != Some(zone),
+                            None => this.driver_runtime.session_zones.remove(&connection_key_task).is_some(),
+                        };
+                        if zone_changed {
+                            this.refresh_time_displays(cx);
                         }
                         this.driver_runtime
                             .session_handles
@@ -1308,6 +1350,8 @@ impl AppRoot {
             self.refresh_tab_when_seen(tab_id, cx);
         }
         self.process_list_connection_reopened(connection, cx);
+        self.dashboard_connection_reopened(connection, cx);
+        self.redis_panels_connection_reopened(connection, cx);
     }
 
     /// Runs the deferred re-run for the tab that was just activated.
@@ -1348,6 +1392,8 @@ impl AppRoot {
         }
         self.navigator_ui.expand_after_connect.remove(connection_id);
         self.process_list_connection_released(connection_id, cx);
+        self.dashboard_connection_released(connection_id, cx);
+        self.redis_panels_connection_released(connection_id, cx);
         self.navigator_ui.create_database_after_connect.remove(connection_id);
         if self.scenario_ui.service.is_some() {
             // No driver session to close: the fixture's session and tree go.
@@ -1421,6 +1467,7 @@ impl AppRoot {
         let orphaned = self.schema_columns.forget_connection(connection_id);
         self.driver_runtime.capabilities.remove(connection_id);
         self.driver_runtime.server_versions.remove(connection_id);
+        self.driver_runtime.session_zones.remove(connection_id);
         self.driver_runtime.session_handles.remove(connection_id);
         self.driver_runtime.session_uris.remove(connection_id);
         self.sync_sidebar_connections(cx);
@@ -1459,6 +1506,8 @@ impl AppRoot {
         let saved = records.iter().map(SavedConnection::from_record).collect();
         self.welcome = super::welcome::WelcomeState::from_records(&records);
         *self.connection_policy = connection_policy::ConnectionPolicy::from_records(&records);
+        // A connection's own "Show date-times in" may have changed.
+        self.refresh_time_displays(cx);
         self.apply_saved_connections(saved, cx);
         self.assistant_sync(cx);
         true
@@ -1760,7 +1809,11 @@ impl AppRoot {
             original_record
                 .as_ref()
                 .map(|record| {
-                    crate::ssh_tunnel::SshSettings::from_network_json(&record.network_settings_json)
+                    let own = crate::ssh_tunnel::SshSettings::from_network_json(&record.network_settings_json);
+                    // A linked connection shows its profile's route; one whose profile is gone shows
+                    // the snapshot (the tab says so, and the connect stops).
+                    engine_connect::tunnel::profile::resolve_at(&engine_storage::app_db::default_path(), &own)
+                        .unwrap_or(own)
                 })
                 .or_else(|| {
                     // Fixture connections have no record: the app may hold their settings.
@@ -1882,6 +1935,24 @@ impl AppRoot {
                 let _ = root.update(cx, |this, cx| {
                     this.start_tunnel_test(form, record.clone(), window_handle, status, cx);
                 });
+            });
+        }
+        {
+            // The profile choice of the Tunnel tab: Edit profile… and Save as profile…. The tab is
+            // handed to each handler at the click, so no handler holds a copy of it.
+            let (root_for_edit, root_for_save) = (root.clone(), root.clone());
+            let connection = original_record.as_ref().map(|record| record.id.clone());
+            inputs.ssh.set_profile_handlers(crate::connection_dialog::ProfileHandlers {
+                edit: std::rc::Rc::new(move |tab, id, window, cx| {
+                    let tab = tab.clone();
+                    let after: super::ssh_profiles::SavedCallback =
+                        std::rc::Rc::new(move |_, window, cx| tab.reload_profiles(window, cx));
+                    let _ = root_for_edit.update(cx, |this, cx| this.edit_ssh_profile_then(id, Some(after), window, cx));
+                }),
+                save_as: std::rc::Rc::new(move |tab, window, cx| {
+                    let (tab, connection) = (tab.clone(), connection.clone());
+                    let _ = root_for_save.update(cx, |this, cx| this.open_save_as_profile(tab, connection, window, cx));
+                }),
             });
         }
         #[cfg(feature = "ui-scenarios")]
@@ -2144,8 +2215,8 @@ impl AppRoot {
                                 .on_click(move |_, window, cx| {
                                     let kind = inputs_for_next.selected_kind();
                                     let inputs = inputs_for_next.clone();
-                                    let go: driver_manager::DialogStep = std::rc::Rc::new(move |_, cx| {
-                                        inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, cx)
+                                    let go: driver_manager::DialogStep = std::rc::Rc::new(move |window, cx| {
+                                        inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx)
                                     });
                                     if !wait_for_driver(&root_for_next, kind, go.clone(), cx) {
                                         go(window, cx);
@@ -2310,8 +2381,8 @@ impl AppRoot {
                                 return false;
                             }
                             let next = input_state.clone();
-                            let go: driver_manager::DialogStep = std::rc::Rc::new(move |_, cx| {
-                                next.set_step(crate::connection_dialog::ConnectionDialogStep::Config, cx)
+                            let go: driver_manager::DialogStep = std::rc::Rc::new(move |window, cx| {
+                                next.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx)
                             });
                             if !wait_for_driver(&root_for_ok, input_state.selected_kind(), go.clone(), cx) {
                                 go(window, cx);

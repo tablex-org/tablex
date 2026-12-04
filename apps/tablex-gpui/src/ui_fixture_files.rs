@@ -18,7 +18,9 @@ pub const SCHEMA: &str = "main";
 
 /// `(view, columns as `(name, DuckDB type)`, rows)`: the files opened, named after their files
 /// (`customers.json`, `events.parquet`, `orders.csv`, `products.tsv`).
-const VIEWS: [(&str, &[(&str, &str)], usize); 4] = [
+type FixtureView<'a> = (&'a str, &'a [(&'a str, &'a str)], usize);
+
+const VIEWS: [FixtureView<'static>; 4] = [
     (
         "customers",
         &[
@@ -69,7 +71,7 @@ const VIEWS: [(&str, &[(&str, &str)], usize); 4] = [
     ),
 ];
 
-fn view(object: &str) -> Option<&'static (&'static str, &'static [(&'static str, &'static str)], usize)> {
+fn view(object: &str) -> Option<&'static FixtureView<'static>> {
     VIEWS.iter().find(|view| view.0 == object)
 }
 

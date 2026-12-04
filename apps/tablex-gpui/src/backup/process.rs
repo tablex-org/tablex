@@ -5,6 +5,8 @@
 //!   [`LINE_CAP`] bytes, so a tool that prints a lot costs a bounded amount of memory. The window reads
 //!   only the lines it shows ([`RunState::range`]).
 //! * The window is told at most every [`TICK`] and only when something changed.
+//! * A tool that reports progress per collection (`mongodump`, `mongorestore`) has its lines read by [`mongo_progress`]: the
+//!   collection it is on, how far, and how many are done.
 //! * Cancel asks the tool's process group to end (`SIGTERM`; `taskkill /T` on Windows) and, if it has not
 //!   after [`KILL_GRACE`], kills it. The tool starts as the leader of its own group, so a parallel `pg_dump`'s
 //!   workers go with it and never outlive the run.
@@ -49,6 +51,55 @@ pub struct LogLine {
     pub text: String,
 }
 
+/// What a line of `mongodump` or `mongorestore` says of its progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineProgress {
+    /// The collection it began: `writing shop.orders to ...`, `restoring shop.orders from ...`.
+    Started(String),
+    /// A progress bar: `[####......]  shop.orders  1234/5678  (21.7%)`.
+    Percent { namespace: String, percent: u8 },
+    /// `done dumping shop.orders (5678 documents)`, `finished restoring shop.orders (5678 documents, 0 failures)`.
+    Done(String),
+    /// `5678 document(s) restored successfully. 0 document(s) failed to restore.`
+    Documents { restored: u64, failed: u64 },
+}
+
+/// Reads one line the Mongo tools print (after the timestamp they put in front of it).
+pub fn mongo_progress(line: &str) -> Option<LineProgress> {
+    // `2024-05-01T10:00:00.000+0000<TAB>text`.
+    let line = match line.split_once('\t') {
+        Some((stamp, text)) if !stamp.contains(char::is_whitespace) => text,
+        _ => line,
+    }
+    .trim();
+    if let Some(bar) = line.strip_prefix('[') {
+        let mut words = bar.split_once(']')?.1.split_whitespace();
+        let namespace = words.next()?;
+        let percent: f32 = words.next_back()?.strip_prefix('(')?.strip_suffix("%)")?.parse().ok()?;
+        return Some(LineProgress::Percent { namespace: namespace.to_owned(), percent: percent.clamp(0.0, 100.0).round() as u8 });
+    }
+    let namespace = |rest: &str| rest.split_whitespace().next().map(str::to_owned);
+    if let Some(rest) = line.strip_prefix("done dumping ").or_else(|| line.strip_prefix("finished restoring ")) {
+        return namespace(rest).map(LineProgress::Done);
+    }
+    if let Some(rest) = line.strip_prefix("writing ").or_else(|| line.strip_prefix("restoring ")) {
+        return namespace(rest).map(LineProgress::Started);
+    }
+    let (restored, failed) = line.split_once(" document(s) restored successfully. ")?;
+    let failed = failed.strip_suffix(" document(s) failed to restore.")?;
+    Some(LineProgress::Documents { restored: restored.parse().ok()?, failed: failed.parse().ok()? })
+}
+
+/// Where a run of a per-collection tool is.
+#[derive(Debug, Default)]
+struct Collections {
+    seen: std::collections::HashSet<String>,
+    done: std::collections::HashSet<String>,
+    current: Option<String>,
+    percent: Option<u8>,
+    documents: Option<(u64, u64)>,
+}
+
 #[derive(Debug, Default)]
 struct LogBuffer {
     lines: VecDeque<LogLine>,
@@ -70,6 +121,14 @@ pub struct Snapshot {
     pub dropped: u64,
     /// The last line printed: what the tool is doing.
     pub last: Option<String>,
+    /// Collections the tool has started, and how many of them it has finished (a tool that reports them: `mongodump`, `mongorestore`).
+    pub collections_seen: u64,
+    pub collections_done: u64,
+    /// The collection it is on, and how far it is (percent).
+    pub collection: Option<String>,
+    pub percent: Option<u8>,
+    /// `(restored, failed)`, once `mongorestore` has said.
+    pub documents: Option<(u64, u64)>,
 }
 
 /// The shared state of one run: the log and the counters.
@@ -79,6 +138,7 @@ pub struct RunState {
     seen: AtomicU64,
     /// Texts that must never reach the log; known once the connection's password is read.
     secrets: OnceLock<Vec<String>>,
+    collections: Mutex<Collections>,
 }
 
 impl std::fmt::Debug for RunState {
@@ -90,7 +150,7 @@ impl std::fmt::Debug for RunState {
 
 impl RunState {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { log: Mutex::new(LogBuffer::default()), bytes: AtomicU64::new(0), seen: AtomicU64::new(0), secrets: OnceLock::new() })
+        Arc::new(Self { log: Mutex::new(LogBuffer::default()), bytes: AtomicU64::new(0), seen: AtomicU64::new(0), secrets: OnceLock::new(), collections: Mutex::new(Collections::default()) })
     }
 
     /// Texts to replace by `***` in everything the tool prints (the password). Set once.
@@ -142,13 +202,49 @@ impl RunState {
         self.log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).stderr.iter().cloned().collect()
     }
 
+    /// Takes in what a line said of the collections.
+    pub fn progress(&self, line: LineProgress) {
+        let mut collections = self.collections.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match line {
+            LineProgress::Started(namespace) => {
+                collections.seen.insert(namespace.clone());
+                collections.current = Some(namespace);
+                collections.percent = None;
+            }
+            LineProgress::Percent { namespace, percent } => {
+                collections.seen.insert(namespace.clone());
+                collections.current = Some(namespace);
+                collections.percent = Some(percent);
+            }
+            LineProgress::Done(namespace) => {
+                collections.seen.insert(namespace.clone());
+                collections.done.insert(namespace.clone());
+                collections.current = Some(namespace);
+                collections.percent = Some(100);
+            }
+            LineProgress::Documents { restored, failed } => collections.documents = Some((restored, failed)),
+        }
+    }
+
     pub fn set_bytes(&self, bytes: u64) {
         self.bytes.store(bytes, Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> Snapshot {
         let log = self.log.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        Snapshot { bytes: self.bytes.load(Ordering::Relaxed), lines_seen: self.seen.load(Ordering::Relaxed), log_len: log.lines.len(), dropped: log.dropped, last: log.last.clone() }
+        let collections = self.collections.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        Snapshot {
+            bytes: self.bytes.load(Ordering::Relaxed),
+            lines_seen: self.seen.load(Ordering::Relaxed),
+            log_len: log.lines.len(),
+            dropped: log.dropped,
+            last: log.last.clone(),
+            collections_seen: collections.seen.len() as u64,
+            collections_done: collections.done.len() as u64,
+            collection: collections.current.clone(),
+            percent: collections.percent,
+            documents: collections.documents,
+        }
     }
 }
 
@@ -268,6 +364,8 @@ pub struct Execution<'a> {
     pub invocation: &'a Invocation,
     /// The file (or directory) the tool writes: its size is the progress.
     pub watch: Option<&'a Path>,
+    /// Reads the lines the tool prints for what it says of its progress (the size of `watch` stays as a fallback).
+    pub progress: Option<fn(&str) -> Option<LineProgress>>,
 }
 
 /// How the tool ended.
@@ -290,12 +388,17 @@ enum Event {
     Eof,
 }
 
-/// The bytes of the file at `path`, or of the files directly in it.
+/// The bytes of the file at `path`, or of the files in it and in the folders in it (a `mongodump` folder is a folder of folders: one per
+/// database), to a depth that no backup goes past.
 pub fn size_of(path: &Path) -> u64 {
+    size_within(path, 3)
+}
+
+fn size_within(path: &Path, depth: u32) -> u64 {
     match std::fs::metadata(path) {
-        Ok(meta) if meta.is_dir() => std::fs::read_dir(path).into_iter().flatten().flatten().filter_map(|entry| entry.metadata().ok()).filter(|meta| meta.is_file()).map(|meta| meta.len()).sum(),
-        Ok(meta) => meta.len(),
-        Err(_) => 0,
+        Ok(meta) if meta.is_dir() && depth > 0 => std::fs::read_dir(path).into_iter().flatten().flatten().map(|entry| size_within(&entry.path(), depth - 1)).sum(),
+        Ok(meta) if meta.is_file() => meta.len(),
+        _ => 0,
     }
 }
 
@@ -322,7 +425,7 @@ fn read_line_capped(reader: &mut impl BufRead, line: &mut Vec<u8>, cap: usize) -
     }
 }
 
-fn pump(stream: impl std::io::Read + Send + 'static, kind: Stream, state: Arc<RunState>, events: mpsc::Sender<Event>) -> std::thread::JoinHandle<()> {
+fn pump(stream: impl std::io::Read + Send + 'static, kind: Stream, state: Arc<RunState>, progress: Option<fn(&str) -> Option<LineProgress>>, events: mpsc::Sender<Event>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut reader = std::io::BufReader::new(stream);
         let mut line = Vec::new();
@@ -332,6 +435,10 @@ fn pump(stream: impl std::io::Read + Send + 'static, kind: Stream, state: Arc<Ru
             let mut text = text.trim_end_matches(['\r', '\n']).to_owned();
             if truncated {
                 text.push('\u{2026}');
+            }
+            // Read before the line is pushed: the counters are there when the window hears of the line.
+            if let Some(line) = progress.and_then(|read| read(&text)) {
+                state.progress(line);
             }
             state.push(kind, &text);
         }
@@ -371,8 +478,8 @@ pub fn run(exec: &Execution<'_>, state: &Arc<RunState>, cancel: &Arc<CancelToken
     cancel.attach(child.id());
     let (events, inbox) = mpsc::channel();
     let readers = [
-        child.stdout.take().map(|out| pump(out, Stream::Out, state.clone(), events.clone())),
-        child.stderr.take().map(|err| pump(err, Stream::Err, state.clone(), events.clone())),
+        child.stdout.take().map(|out| pump(out, Stream::Out, state.clone(), exec.progress, events.clone())),
+        child.stderr.take().map(|err| pump(err, Stream::Err, state.clone(), exec.progress, events.clone())),
     ];
     let expected_eofs = readers.iter().flatten().count();
     let waiter = {
@@ -540,11 +647,59 @@ mod tests {
     }
 
     #[test]
+    fn the_lines_of_mongodump_and_mongorestore_are_read_in_the_100_9_and_100_10_spellings() {
+        use LineProgress::*;
+        let namespace = |text: &str| text.to_owned();
+        // mongodump 100.9: a timestamp, a tab, the text.
+        assert_eq!(mongo_progress("2024-05-01T10:00:00.123+0000\twriting shop.orders to dump/shop/orders.bson"), Some(Started(namespace("shop.orders"))));
+        assert_eq!(mongo_progress("2024-05-01T10:00:01.000+0000\twriting shop.orders to archive on stdout"), Some(Started(namespace("shop.orders"))));
+        assert_eq!(mongo_progress("2024-05-01T10:00:02.000+0000\t[####......]  shop.orders  1234/5678  (21.7%)"), Some(Percent { namespace: namespace("shop.orders"), percent: 22 }));
+        assert_eq!(mongo_progress("2024-05-01T10:00:09.000+0000\t[########################]  shop.orders  5678/5678  (100.0%)"), Some(Percent { namespace: namespace("shop.orders"), percent: 100 }));
+        assert_eq!(mongo_progress("2024-05-01T10:00:10.000+0000\tdone dumping shop.orders (5678 documents)"), Some(Done(namespace("shop.orders"))));
+        // mongorestore 100.10: sizes instead of counts, `finished restoring`, and the summary.
+        assert_eq!(mongo_progress("2024-05-01T10:01:00.000+0000\trestoring shop.orders from dump/shop/orders.bson"), Some(Started(namespace("shop.orders"))));
+        assert_eq!(mongo_progress("2024-05-01T10:01:01.000+0000\t[##........]  shop.orders  1.2MB/6.0MB  (20.0%)"), Some(Percent { namespace: namespace("shop.orders"), percent: 20 }));
+        assert_eq!(mongo_progress("2024-05-01T10:01:05.000+0000\tfinished restoring shop.orders (5678 documents, 0 failures)"), Some(Done(namespace("shop.orders"))));
+        assert_eq!(mongo_progress("2024-05-01T10:01:06.000+0000\t5678 document(s) restored successfully. 3 document(s) failed to restore."), Some(Documents { restored: 5678, failed: 3 }));
+        // Without a timestamp (a test, a pipe) the same.
+        assert_eq!(mongo_progress("done dumping a.b (1 documents)"), Some(Done(namespace("a.b"))));
+        // What is not progress.
+        for line in ["", "2024-05-01T10:00:00.000+0000\tpreparing collections to restore from", "reading metadata for shop.orders from dump/shop/orders.metadata.json", "[broken", "[##]  shop.orders  (n/a)", "x document(s) restored successfully. 0 document(s) failed to restore."] {
+            assert_eq!(mongo_progress(line), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_counts_the_collections_a_tool_started_and_finished_and_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = script(
+            dir.path(),
+            "mongodump",
+            "echo '2024-05-01T10:00:00.000+0000\twriting shop.orders to a' >&2\necho '2024-05-01T10:00:00.000+0000\twriting shop.items to a' >&2\n\
+             echo '2024-05-01T10:00:01.000+0000\t[####......]  shop.orders  10/40  (25.0%)' >&2\necho '2024-05-01T10:00:02.000+0000\tdone dumping shop.items (7 documents)' >&2\n\
+             echo '2024-05-01T10:00:03.000+0000\t[#######...]  shop.orders  30/40  (75.0%)' >&2\necho '2024-05-01T10:00:03.000+0000\t12 document(s) restored successfully. 1 document(s) failed to restore.' >&2",
+        );
+        let state = RunState::new();
+        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: None, progress: Some(mongo_progress) }, &state, &Arc::new(CancelToken::default()), &|| {}).unwrap();
+        assert_eq!(finished.ending, Ending::Exited { code: Some(0), success: true });
+        let snapshot = state.snapshot();
+        assert_eq!((snapshot.collections_seen, snapshot.collections_done), (2, 1));
+        assert_eq!((snapshot.collection.as_deref(), snapshot.percent), (Some("shop.orders"), Some(75)));
+        assert_eq!(snapshot.documents, Some((12, 1)));
+        assert_eq!(snapshot.lines_seen, 6, "every line is still in the log");
+        // A tool that is not asked to be read keeps the counters at nothing.
+        let quiet = RunState::new();
+        let tool = script(dir.path(), "plain", "echo 'done dumping shop.orders (1 documents)'");
+        run(&Execution { invocation: &invocation(tool, &[]), watch: None, progress: None }, &quiet, &Arc::new(CancelToken::default()), &|| {}).unwrap();
+        assert_eq!((quiet.snapshot().collections_seen, quiet.snapshot().collection), (0, None));
+    }
+
+    #[test]
     fn the_log_keeps_the_last_lines_counts_the_rest_and_cuts_long_lines() {
         let dir = tempfile::tempdir().unwrap();
         let tool = script(dir.path(), "noisy", "echo oops >&2; sleep 0.3; i=0; while [ $i -lt 5000 ]; do echo \"line $i\"; i=$((i+1)); done; head -c 20000 /dev/zero | tr '\\0' x; echo; exit 0");
         let state = RunState::new();
-        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: None }, &state, &Arc::new(CancelToken::default()), &|| {}).unwrap();
+        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: None, progress: None }, &state, &Arc::new(CancelToken::default()), &|| {}).unwrap();
         assert_eq!(finished.ending, Ending::Exited { code: Some(0), success: true });
         let snapshot = state.snapshot();
         assert_eq!(snapshot.lines_seen, 5002);
@@ -564,10 +719,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tool = script(dir.path(), "failing", "echo 'pg_dump: error: connection refused' >&2; exit 3");
         let state = RunState::new();
-        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: None }, &state, &Arc::new(CancelToken::default()), &|| {}).unwrap();
+        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: None, progress: None }, &state, &Arc::new(CancelToken::default()), &|| {}).unwrap();
         assert_eq!(finished.ending, Ending::Exited { code: Some(3), success: false });
         assert_eq!(state.stderr_tail(), ["pg_dump: error: connection refused"]);
-        let missing = run(&Execution { invocation: &invocation(dir.path().join("absent"), &[]), watch: None }, &state, &Arc::new(CancelToken::default()), &|| {});
+        let missing = run(&Execution { invocation: &invocation(dir.path().join("absent"), &[]), watch: None, progress: None }, &state, &Arc::new(CancelToken::default()), &|| {});
         assert!(missing.is_err(), "a program that cannot be started is an error of the start");
     }
 
@@ -580,7 +735,7 @@ mod tests {
         let cancel = Arc::new(CancelToken::default());
         let worker = {
             let (state, cancel) = (state.clone(), cancel.clone());
-            std::thread::spawn(move || run(&Execution { invocation: &invocation(tool, &[]), watch: None }, &state, &cancel, &|| {}))
+            std::thread::spawn(move || run(&Execution { invocation: &invocation(tool, &[]), watch: None, progress: None }, &state, &cancel, &|| {}))
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         let helper = loop {
@@ -612,7 +767,7 @@ mod tests {
         let tool = script(dir.path(), "marker", &format!("touch {}", marker.display()));
         let cancel = Arc::new(CancelToken::default());
         cancel.cancel();
-        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: None }, &RunState::new(), &cancel, &|| {}).unwrap();
+        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: None, progress: None }, &RunState::new(), &cancel, &|| {}).unwrap();
         assert_eq!(finished.ending, Ending::Cancelled);
         assert!(!marker.exists());
     }
@@ -625,7 +780,7 @@ mod tests {
         let cancel = Arc::new(CancelToken::default());
         let worker = {
             let (state, cancel) = (state.clone(), cancel.clone());
-            std::thread::spawn(move || run(&Execution { invocation: &invocation(tool, &[]), watch: None }, &state, &cancel, &|| {}))
+            std::thread::spawn(move || run(&Execution { invocation: &invocation(tool, &[]), watch: None, progress: None }, &state, &cancel, &|| {}))
         };
         while state.log_len() == 0 {
             std::thread::sleep(Duration::from_millis(10));
@@ -643,7 +798,7 @@ mod tests {
         let tool = script(dir.path(), "writer", &format!("for i in 1 2 3; do head -c 1000 /dev/zero >> {out}; sleep 0.2; done", out = output.display()));
         let state = RunState::new();
         let notes = std::sync::atomic::AtomicU32::new(0);
-        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: Some(&output) }, &state, &Arc::new(CancelToken::default()), &|| {
+        let finished = run(&Execution { invocation: &invocation(tool, &[]), watch: Some(&output), progress: None }, &state, &Arc::new(CancelToken::default()), &|| {
             notes.fetch_add(1, Ordering::Relaxed);
         })
         .unwrap();
@@ -666,7 +821,7 @@ mod tests {
         call.env_remove = &["TABLEX_R6_REMOVE_ME"];
         let state = RunState::new();
         state.scrub_secrets(vec!["hunter2-pass".to_owned(), "ab".to_owned()]);
-        run(&Execution { invocation: &call, watch: None }, &state, &Arc::new(CancelToken::default()), &|| {}).unwrap();
+        run(&Execution { invocation: &call, watch: None, progress: None }, &state, &Arc::new(CancelToken::default()), &|| {}).unwrap();
         let lines: Vec<String> = state.range(0..10).into_iter().map(|line| line.text).collect();
         // The two streams are read by two threads: no order between their lines.
         assert!(lines.iter().any(|line| line == "remove=unset set=yes"), "{lines:?}");
@@ -742,7 +897,7 @@ mod tests {
         let cancel = Arc::new(CancelToken::default());
         let worker = {
             let (state, cancel) = (state.clone(), cancel.clone());
-            std::thread::spawn(move || run(&Execution { invocation: &invocation(tool, &[]), watch: None }, &state, &cancel, &|| {}))
+            std::thread::spawn(move || run(&Execution { invocation: &invocation(tool, &[]), watch: None, progress: None }, &state, &cancel, &|| {}))
         };
         while state.log_len() == 0 {
             std::thread::sleep(Duration::from_millis(10));

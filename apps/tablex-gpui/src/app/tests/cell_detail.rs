@@ -1093,17 +1093,15 @@ fn closing_the_detail_panel_on_another_tab_keeps_an_edit_in_progress(cx: &mut Te
 }
 
 #[test]
-fn convert_preview_is_scoped_to_its_tab_cell_and_offered_kinds() {
+fn convert_preview_is_scoped_to_its_tab_and_offered_kinds() {
     use crate::cell_value::ConvertKind::{HexToText, UnixSecondsToIso};
-    let position = CellPosition { row: 1, column: 1 };
-    let chosen = Some((7, position, UnixSecondsToIso));
+    let chosen = Some((7, UnixSecondsToIso));
     let offered = [UnixSecondsToIso, HexToText];
     let scoped = super::results::detail_view::scoped_convert;
-    assert_eq!(scoped(chosen, 7, position, &offered), Some(UnixSecondsToIso));
-    assert_eq!(scoped(chosen, 8, position, &offered), None, "same cell on another tab");
-    assert_eq!(scoped(chosen, 7, CellPosition { row: 2, column: 1 }, &offered), None);
-    assert_eq!(scoped(chosen, 7, position, &[HexToText]), None, "kind no longer offered");
-    assert_eq!(scoped(None, 7, position, &offered), None);
+    assert_eq!(scoped(chosen, 7, &offered), Some(UnixSecondsToIso), "any cell of the tab that offers it");
+    assert_eq!(scoped(chosen, 8, &offered), None, "another tab");
+    assert_eq!(scoped(chosen, 7, &[HexToText]), None, "kind not offered for this cell");
+    assert_eq!(scoped(None, 7, &offered), None);
 }
 
 #[gpui::test]
@@ -2030,6 +2028,8 @@ fn the_cell_detail_panel_in_a_window_follows_the_selection_and_goes_back_when_it
     assert!(other.debug_bounds("cell-detail-panel").is_some(), "the panel renders in its window");
     assert!(other.debug_bounds("cell-detail-row-value").is_some());
     assert_eq!(detail_window_title(&app, visual, tab_id), Some(format!("Row 2 · {tab_title}")));
+    // Linux draws the window's title bar itself (a Wayland desktop may give it none to move it by).
+    assert_eq!(other.debug_bounds("tab-window-title").is_some(), cfg!(target_os = "linux"));
 
     // Only one window: picking Window again brings that one to the front.
     app.update(visual, |this, cx| this.set_cell_detail_placement(tab_id, CellDetailPlacement::Window, cx));
@@ -2201,12 +2201,12 @@ fn the_row_tab_in_the_cell_detail_window_builds_its_viewer_in_that_window_and_ke
 
 /// Opens `tab` of the populated result with the panel at `placement` on `cell`, and puts the keyboard focus on
 /// the grid as a click on it would leave it.
-fn keyboard_detail_app<'a>(
-    cx: &'a mut TestAppContext,
+fn keyboard_detail_app(
+    cx: &mut TestAppContext,
     placement: CellDetailPlacement,
     tab_kind: CellDetailTab,
     cell: CellPosition,
-) -> (gpui::Entity<AppRoot>, &'a mut gpui::VisualTestContext, u64) {
+) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext, u64) {
     let (app, visual) = context_test_app(cx, "result-grid", "populated");
     visual.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(850.0)));
     let tab_id = app.update(visual, |this, cx| {
@@ -2388,6 +2388,11 @@ fn windows_of_their_own_open_floating_so_a_click_in_the_main_window_does_not_bur
     assert_eq!(options.kind, gpui::WindowKind::Floating);
     assert!(options.is_resizable);
     assert_eq!(options.window_min_size, Some(gpui::size(gpui::px(360.0), gpui::px(320.0))));
+    assert_eq!(
+        options.window_decorations,
+        cfg!(target_os = "linux").then_some(gpui::WindowDecorations::Client),
+        "Linux: client-side, with a title bar of its own"
+    );
     assert_eq!(options.titlebar.and_then(|titlebar| titlebar.title), Some("Value".into()));
 }
 

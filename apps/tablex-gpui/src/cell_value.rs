@@ -112,28 +112,33 @@ pub enum ConvertKind {
     UnixMillisToIso,
     IsoToUnixSeconds,
     IsoToUnixMillis,
+    /// A date-time or an epoch integer in another time zone: the unit, the zone a value without an
+    /// offset is read in, the target zone and the pattern are the controls under the preview.
+    TimeZone,
     Base64ToText,
     HexToText,
 }
 
 impl ConvertKind {
-    pub const ALL: [ConvertKind; 6] = [
+    pub const ALL: [ConvertKind; 7] = [
         Self::UnixSecondsToIso,
         Self::UnixMillisToIso,
         Self::IsoToUnixSeconds,
         Self::IsoToUnixMillis,
+        Self::TimeZone,
         Self::Base64ToText,
         Self::HexToText,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::UnixSecondsToIso => "Unix seconds → ISO datetime",
-            Self::UnixMillisToIso => "Unix milliseconds → ISO datetime",
-            Self::IsoToUnixSeconds => "ISO date/time → Unix seconds",
-            Self::IsoToUnixMillis => "ISO date/time → Unix milliseconds",
-            Self::Base64ToText => "Base64 → UTF-8 text",
-            Self::HexToText => "Hex → UTF-8 text",
+            Self::UnixSecondsToIso => "Unix seconds → ISO datetime".into(),
+            Self::UnixMillisToIso => "Unix milliseconds → ISO datetime".into(),
+            Self::IsoToUnixSeconds => "ISO date/time → Unix seconds".into(),
+            Self::IsoToUnixMillis => "ISO date/time → Unix milliseconds".into(),
+            Self::TimeZone => t!("grid.convert_time_zone").to_string(),
+            Self::Base64ToText => "Base64 → UTF-8 text".into(),
+            Self::HexToText => "Hex → UTF-8 text".into(),
         }
     }
 }
@@ -146,10 +151,15 @@ pub fn convert_options(value: &str) -> Vec<ConvertKind> {
     }
     ConvertKind::ALL
         .into_iter()
-        .filter(|kind| convert_preview(*kind, value).is_some())
+        .filter(|kind| match kind {
+            ConvertKind::TimeZone => crate::time_zone::offered(value),
+            kind => convert_preview(*kind, value).is_some(),
+        })
         .collect()
 }
 
+/// The preview of `kind` for `value`; the time zone one with the default controls (the panel passes
+/// the user's, see `time_zone_preview`).
 pub fn convert_preview(kind: ConvertKind, value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -163,6 +173,9 @@ pub fn convert_preview(kind: ConvertKind, value: &str) -> Option<String> {
         ConvertKind::UnixMillisToIso => iso_from_millis(integer_with_digits(value, 12..=14)?),
         ConvertKind::IsoToUnixSeconds => parse_instant(value).map(|millis| (millis.div_euclid(1000)).to_string()),
         ConvertKind::IsoToUnixMillis => parse_instant(value).map(|millis| millis.to_string()),
+        ConvertKind::TimeZone => time_zone_preview(value, &crate::time_zone::TimeFormat::default())
+            .ok()
+            .map(|converted| converted.text),
         ConvertKind::Base64ToText => {
             let unpadded = value.trim_end_matches('=');
             if value.len() < 4
@@ -196,6 +209,14 @@ pub fn convert_preview(kind: ConvertKind, value: &str) -> Option<String> {
             printable_utf8(bytes)
         }
     }
+}
+
+/// The "Date/time → time zone" conversion of `value` with the controls the user set.
+pub fn time_zone_preview(
+    value: &str,
+    format: &crate::time_zone::TimeFormat,
+) -> Result<crate::time_zone::Converted, crate::time_zone::TimeError> {
+    format.resolve()?.convert(crate::time_zone::time_text(value))
 }
 
 fn integer_with_digits(value: &str, digits: std::ops::RangeInclusive<usize>) -> Option<i64> {
@@ -312,6 +333,17 @@ mod tests {
     }
 
     #[test]
+    fn the_time_zone_conversion_uses_the_default_controls_for_a_plain_preview() {
+        // Default controls: read as UTC, shown in this computer's zone, ISO 8601: the offset is
+        // the computer's, so only the shape is pinned here (the zones have their own tests).
+        let text = convert_preview(ConvertKind::TimeZone, "2025-07-09T03:56:19Z").expect("a preview");
+        assert!(text.starts_with("2025-07-0"), "{text}");
+        assert!(convert_preview(ConvertKind::TimeZone, "not a date").is_none());
+        let utc = crate::time_zone::TimeFormat { target: crate::time_zone::Zone::Utc, ..Default::default() };
+        assert_eq!(time_zone_preview("ISODate('2025-07-09T03:56:19.687Z')", &utc).unwrap().text, "2025-07-09T03:56:19.687Z");
+    }
+
+    #[test]
     fn iso_dates_convert_to_unix_time() {
         assert_eq!(
             convert_preview(ConvertKind::IsoToUnixMillis, "2025-07-09T03:56:19.687Z").as_deref(),
@@ -351,14 +383,14 @@ mod tests {
 
     #[test]
     fn only_applicable_conversions_are_listed() {
-        assert_eq!(
-            convert_options("1752033379"),
-            vec![ConvertKind::UnixSecondsToIso]
-        );
-        assert_eq!(
-            convert_options("2025-07-09T03:56:19Z"),
-            vec![ConvertKind::IsoToUnixSeconds, ConvertKind::IsoToUnixMillis]
-        );
+        use ConvertKind::{IsoToUnixMillis, IsoToUnixSeconds, TimeZone, UnixSecondsToIso};
+        assert_eq!(convert_options("1752033379"), vec![UnixSecondsToIso, TimeZone]);
+        assert_eq!(convert_options("2025-07-09T03:56:19Z"), vec![IsoToUnixSeconds, IsoToUnixMillis, TimeZone]);
+        assert_eq!(convert_options("2025-07-09T10:56:19+07:00"), vec![IsoToUnixSeconds, IsoToUnixMillis, TimeZone]);
+        assert_eq!(convert_options("2025-07-09 10:56:19"), vec![IsoToUnixSeconds, IsoToUnixMillis, TimeZone]);
+        // Microseconds are an epoch integer too: only the unit control tells them apart.
+        assert_eq!(convert_options("1752033379687123"), vec![TimeZone]);
+        assert_eq!(convert_options("ISODate('2025-07-09T03:56:19.687Z')"), vec![TimeZone]);
         assert_eq!(
             convert_options("68656c6c6f"),
             vec![ConvertKind::HexToText]

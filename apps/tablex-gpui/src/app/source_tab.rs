@@ -99,6 +99,7 @@ pub(super) fn kind_title(kind: SchemaObjectKind) -> &'static str {
         SchemaObjectKind::Trigger => tstatic!("app_text.trigger"),
         SchemaObjectKind::Type => tstatic!("app_text.type"),
         SchemaObjectKind::Event => tstatic!("app_text.event"),
+        SchemaObjectKind::Package => tstatic!("app_text.package"),
     }
 }
 

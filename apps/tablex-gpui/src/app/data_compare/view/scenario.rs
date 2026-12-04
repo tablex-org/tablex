@@ -71,16 +71,20 @@ impl PageFeed for Table {
     }
 }
 
-struct Tables;
+/// `public` has `payments` (and no `invoices`), `analytics` has `invoices` (and no `payments`): the unmatched of a list of pairs.
+struct Tables {
+    schema: String,
+}
 
 impl Catalog for Tables {
     fn tables(&mut self) -> Result<Vec<String>, String> {
-        Ok(vec!["customers".into(), "customers_archive".into()])
+        let names: &[&str] = if self.schema == "public" { &["customers", "customers_archive", "orders", "payments"] } else { &["customers", "customers_archive", "invoices", "orders"] };
+        Ok(names.iter().map(|name| (*name).to_owned()).collect())
     }
 
     fn describe(&mut self, _: &str) -> Result<Option<TableInfo>, String> {
         let column = |name: &str, data_type: &str, primary_key: bool| TableColumn { name: name.into(), data_type: data_type.into(), nullable: !primary_key, primary_key, ..TableColumn::default() };
-        Ok(Some(TableInfo { columns: vec![column("id", "bigint", true), column("name", "text", false), column("email", "text", false), column("tier", "text", false)], key: vec!["id".into()], unique: vec![], no_rollback: None }))
+        Ok(Some(TableInfo { columns: vec![column("id", "bigint", true), column("name", "text", false), column("email", "text", false), column("tier", "text", false)], key: vec!["id".into()], unique: vec![], no_rollback: None, parents: vec![] }))
     }
 }
 
@@ -88,8 +92,20 @@ impl AppRoot {
     /// Opens the tab on `warehouse.public.customers` over the in-memory tables (`warehouse.analytics.customers` is the target's).
     pub(in crate::app) fn open_scenario_data_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.data_compare_injected = Some(Arc::new(InjectedFeeds {
-            catalog: Box::new(|_| Box::new(Tables)),
-            feed: Box::new(|namespace, _| Box::new(Table(if namespace.schema == "public" { source() } else { target() }))),
+            catalog: Box::new(|namespace| Box::new(Tables { schema: namespace.schema.clone() })),
+            feed: Box::new(|namespace, table| {
+                let public = namespace.schema == "public";
+                Box::new(Table(match table {
+                    // The same rows on both sides.
+                    "customers_archive" => source(),
+                    // The target lacks the last two rows.
+                    "orders" if !public => source()[..4].to_vec(),
+                    "orders" => source(),
+                    // `customers`, and what a query reads.
+                    _ if public => source(),
+                    _ => target(),
+                }))
+            }),
         }));
         let namespace = Namespace { connection: crate::ui_fixture::POSTGRES_ID.to_owned(), database: "warehouse".into(), schema: "public".into() };
         self.open_data_compare(namespace, "customers".into(), window, cx);
@@ -121,5 +137,35 @@ impl DataCompareView {
     pub(in crate::app) fn scenario_script(&mut self, cx: &mut Context<Self>) {
         self.set_included(&[4], true, cx);
         self.preview_script(cx);
+    }
+
+    /// The scope of many tables: every pair that has both sides ticked, compared, the pair `at` shown and the script of the ticked pairs.
+    pub(in crate::app) fn scenario_tables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_scope(super::Scope::Tables, window, cx);
+    }
+
+    pub(in crate::app) fn scenario_tick_all(&mut self, cx: &mut Context<Self>) {
+        self.tick_all(true, cx);
+    }
+
+    pub(in crate::app) fn scenario_show_pair(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.show_pair(at, cx);
+    }
+
+    pub(in crate::app) fn scenario_many_script(&mut self, cx: &mut Context<Self>) {
+        self.many.delete_extra = true;
+        self.preview_many(cx);
+    }
+
+    /// The scope of two queries, typed in.
+    pub(in crate::app) fn scenario_queries(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_scope(super::Scope::Queries, window, cx);
+        self.many.source_query.update(cx, |input, cx| input.set_value("SELECT id, name, email, tier\nFROM public.customers\nWHERE tier IS NOT NULL OR id < 5", window, cx));
+        self.many.target_query.update(cx, |input, cx| input.set_value("SELECT id, name, email, tier\nFROM analytics.customers", window, cx));
+        cx.notify();
+    }
+
+    pub(in crate::app) fn scenario_read_columns(&mut self, cx: &mut Context<Self>) {
+        self.read_query_columns(cx);
     }
 }

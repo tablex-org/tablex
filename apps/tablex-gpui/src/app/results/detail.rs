@@ -9,8 +9,10 @@ pub(in crate::app) struct DetailUiState {
     pub(in crate::app) cell_refusal: Option<(CellPosition, String)>,
     /// Formatted / canonical / raw presentation of JSON-like values.
     pub(in crate::app) value_mode: crate::cell_value::ValueMode,
-    /// Active convert preview, scoped to the tab and cell it was chosen for.
-    pub(in crate::app) convert: Option<(u64, CellPosition, crate::cell_value::ConvertKind)>,
+    /// Active convert preview, scoped to the tab it was chosen on (see `scoped_convert`).
+    pub(in crate::app) convert: Option<(u64, crate::cell_value::ConvertKind)>,
+    /// The controls of the time zone conversion (made when it is first chosen, kept for the tab).
+    pub(in crate::app) time: Option<super::super::time_format_form::TimeFormatForm>,
     /// Hex / Text / Image view of a binary value (see `binary_view`).
     pub(in crate::app) binary: super::binary_view::BinaryViewState,
     /// The Map view of a geometry value (see `map::value`).
@@ -719,6 +721,25 @@ impl AppRoot {
         self.build_cell_detail_with_row(tab, position, None)
     }
 
+    /// The cell as the grid shows it when a zone moves its column, unless it reads as stored (a staged
+    /// edit, a NULL, a value the zone leaves alone).
+    fn shown_in_zone(
+        &self,
+        tab_id: u64,
+        position: CellPosition,
+        source_position: CellPosition,
+        is_null: bool,
+        stored: &str,
+    ) -> Option<cell_detail::ShownIn> {
+        if is_null || self.pending_cell_text(tab_id, position).is_some() {
+            return None;
+        }
+        let marks = self.view(tab_id).grid_ui.zone_marks.clone()?;
+        let mark = marks.get(source_position.column)?.as_ref()?;
+        let text = self.grid(tab_id).cell_text(source_position)?.to_string();
+        (text != stored).then(|| cell_detail::ShownIn { text, zone: mark.zone.to_string() })
+    }
+
     pub(in crate::app) fn build_cell_detail_with_row(
         &self,
         tab: &Tab,
@@ -873,6 +894,7 @@ impl AppRoot {
         if let Some(binary) = &detail.binary {
             detail.length = binary.len;
         }
+        detail.shown_in = self.shown_in_zone(tab.id, position, source_position, detail.is_null, &detail.value);
         Some(detail)
     }
 

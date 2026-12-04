@@ -425,11 +425,12 @@ impl AppRoot {
         };
         let root = cx.entity();
         cx.defer(move |cx| {
+            let window_title = title.clone();
             let options = tab_window_options(title, size, min_size, cx);
             let content_root = root.clone();
             let shown = view.clone();
             let opened = cx.open_window(options, move |window, cx| {
-                let content = cx.new(|cx| ResultsWindow::new(content_root, tab_id, shown, content, window, cx));
+                let content = cx.new(|cx| ResultsWindow::new(content_root, tab_id, shown, content, window_title, window, cx));
                 cx.new(|cx| gpui_component::Root::new(content, window, cx))
             });
             root.update(cx, |this, cx| {
@@ -746,11 +747,17 @@ pub(in crate::app) fn tab_window_options(
         ))),
         titlebar: Some(gpui::TitlebarOptions {
             title: Some(title),
+            // On Linux the window draws its own title bar (see `ResultsWindow`), as the app's does.
+            appears_transparent: cfg!(target_os = "linux"),
             ..Default::default()
         }),
         kind: gpui::WindowKind::Floating,
         is_resizable: true,
         window_min_size: Some(gpui::size(px(min_size.0), px(min_size.1))),
+        app_id: Some("tablex".into()),
+        // A Wayland compositor without server-side decorations (GNOME) gives a window no title bar
+        // of its own: client-side, the window draws one that moves it.
+        window_decorations: cfg!(target_os = "linux").then_some(gpui::WindowDecorations::Client),
         ..Default::default()
     }
 }
@@ -763,6 +770,8 @@ pub(in crate::app) struct ResultsWindow {
     tab_id: u64,
     content: WindowContent,
     view: gpui::AnyView,
+    /// The title its own title bar shows on Linux (the cell detail's follows its cell).
+    title: gpui::SharedString,
     focus: gpui::FocusHandle,
     _root_released: gpui::Subscription,
 }
@@ -773,6 +782,7 @@ impl ResultsWindow {
         tab_id: u64,
         view: gpui::AnyView,
         content: WindowContent,
+        title: gpui::SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -800,6 +810,7 @@ impl ResultsWindow {
             tab_id,
             content,
             view,
+            title,
             focus,
             _root_released: released,
         }
@@ -883,7 +894,50 @@ impl Render for ResultsWindow {
             .flex_col()
             .bg(theme::background())
             .text_color(theme::text())
+            .when(cfg!(target_os = "linux"), |this| this.child(self.render_title_bar(cx)))
             .child(div().flex_1().min_h_0().min_w_0().flex().flex_col().child(body))
+    }
+}
+
+impl ResultsWindow {
+    /// Linux: the window's own title bar (client-side decorations), which moves the window, and
+    /// whose close button gives the content back as the close box does elsewhere.
+    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let title: gpui::SharedString = match self.content {
+            WindowContent::CellDetail => self
+                .root
+                .upgrade()
+                .map(|root| root.read(cx).cell_detail_window_title(self.tab_id).into())
+                .unwrap_or_else(|| self.title.clone()),
+            _ => self.title.clone(),
+        };
+        let content = self.content;
+        let tab_id = self.tab_id;
+        let root = self.root.clone();
+        gpui_component::TitleBar::new()
+            .bg(theme::chrome())
+            .border_b_1()
+            .border_color(theme::border())
+            .on_close_window(move |_, _, cx| {
+                let _ = root.update(cx, |root, cx| match content {
+                    WindowContent::Results => root.bring_results_back(tab_id, cx),
+                    WindowContent::CellDetail => root.close_cell_detail_window(tab_id, cx),
+                    WindowContent::ErrorLog => root.leave_error_log_window(cx),
+                    WindowContent::History => root.leave_history_window(cx),
+                });
+            })
+            .child(
+                div()
+                    .debug_selector(|| "tab-window-title".into())
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .child(div().min_w_0().truncate().text_size(px(12.0)).text_color(theme::text_muted()).child(title)),
+            )
     }
 }
 

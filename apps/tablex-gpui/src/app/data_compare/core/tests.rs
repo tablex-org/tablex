@@ -425,6 +425,50 @@ fn rows() -> Vec<DiffRow> {
 }
 
 #[test]
+fn a_clickhouse_target_changes_rows_with_mutations_and_inserts_with_a_plain_insert() {
+    let options = ScriptOptions { guard_updates: true };
+    let (text, counts) = script_text(&plan(), &target_of(ConnectionKind::Clickhouse, "t"), options, rows().iter()).unwrap();
+    assert!(text.contains("ALTER TABLE `t` DELETE WHERE `id` = 1;") && text.contains("ALTER TABLE `t` DELETE WHERE `id` = 5;"), "{text}");
+    assert!(text.contains("ALTER TABLE `t` UPDATE `name` = 'it''s' WHERE `id` = 2 AND `name` IS NULL;"), "{text}");
+    assert!(text.contains("INSERT INTO `t` (`id`, `name`) VALUES") && !text.contains("DELETE FROM") && !text.starts_with("UPDATE"), "{text}");
+    assert_eq!((counts.deletes, counts.updates, counts.inserts), (2, 1, 2));
+}
+
+#[test]
+fn the_sections_of_several_writers_are_written_in_an_order_the_caller_chooses() {
+    use super::script::ScriptWriter;
+    let options = ScriptOptions { guard_updates: false };
+    let (plan, one, two) = (plan(), target_of(ConnectionKind::Postgres, "one"), target_of(ConnectionKind::Postgres, "two"));
+    let parent = spill_parent();
+    let (spill_one, spill_two) = (super::spill::Spill::create(&parent).unwrap(), super::spill::Spill::create(&parent).unwrap());
+    let mut parts = Vec::new();
+    for (target, spill) in [(&one, &spill_one), (&two, &spill_two)] {
+        let mut writer = ScriptWriter::new(&plan, target, options, Some(spill)).unwrap().with_section_memory(1);
+        for row in rows() {
+            writer.add(&row).unwrap();
+        }
+        parts.push(writer.into_parts().unwrap());
+    }
+    // Every table's deletes (the second first), then every table's inserts (the first first).
+    let mut lines: Vec<String> = Vec::new();
+    let mut emit = |statement: &super::script::Statement| {
+        lines.push(statement.sql.lines().next().unwrap_or_default().to_owned());
+        Ok(())
+    };
+    parts[1].write_deletes(&spill_two, &mut emit).unwrap();
+    parts[0].write_deletes(&spill_one, &mut emit).unwrap();
+    parts[0].write_inserts(&spill_one, &mut emit).unwrap();
+    parts[1].write_inserts(&spill_two, &mut emit).unwrap();
+    assert_eq!(
+        lines,
+        ["DELETE FROM \"two\" WHERE \"id\" = 1", "DELETE FROM \"two\" WHERE \"id\" = 5", "DELETE FROM \"one\" WHERE \"id\" = 1", "DELETE FROM \"one\" WHERE \"id\" = 5", "INSERT INTO \"one\" (\"id\", \"name\") VALUES", "INSERT INTO \"two\" (\"id\", \"name\") VALUES"]
+    );
+    assert_eq!((parts[0].counts.deletes, parts[0].counts.inserts), (2, 2));
+    drop((spill_one, spill_two));
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+#[test]
 fn the_script_is_written_in_the_dialect_of_the_target() {
     let options = ScriptOptions { guard_updates: false };
     let (text, counts) = script_text(&plan(), &target_of(ConnectionKind::Postgres, "t"), options, rows().iter()).unwrap();
@@ -478,7 +522,7 @@ fn merge_pages_by_key_with_the_statement_of_the_reader_and_reads_each_row_once()
     use super::super::read::{side_query, TableInfo};
     use crate::app::data_transfer::Namespace;
     let column = |name: &str, data_type: &str, primary_key: bool| engine_driver_api::sql::TableColumn { name: name.into(), data_type: data_type.into(), nullable: !primary_key, primary_key, ..Default::default() };
-    let info = TableInfo { columns: vec![column("id", "bigint", true), column("name", "text", false)], key: vec!["id".into()], unique: vec![], no_rollback: None };
+    let info = TableInfo { columns: vec![column("id", "bigint", true), column("name", "text", false)], key: vec!["id".into()], unique: vec![], no_rollback: None, parents: vec![] };
     let ns = Namespace { connection: "c".into(), database: "d".into(), schema: "public".into() };
     let query = side_query(ConnectionKind::Postgres, crate::sql_table::SqlDialect::POSTGRES, &ns, "t", &info, &["id", "name"], &["id"]).unwrap();
     assert!(query.keyset.is_some());
@@ -884,7 +928,7 @@ fn a_key_that_is_not_known_to_be_unique_is_read_by_offset_so_a_repeated_key_is_f
     use crate::app::data_transfer::Namespace;
     let column = |name: &str, data_type: &str| engine_driver_api::sql::TableColumn { name: name.into(), data_type: data_type.into(), nullable: true, ..Default::default() };
     // `name` is a typed key the reader could page by, if it were unique: it is not, no constraint holds it.
-    let info = TableInfo { columns: vec![column("id", "bigint"), column("name", "varchar(20)")], key: vec!["id".into()], unique: vec![], no_rollback: None };
+    let info = TableInfo { columns: vec![column("id", "bigint"), column("name", "varchar(20)")], key: vec!["id".into()], unique: vec![], no_rollback: None, parents: vec![] };
     let ns = Namespace { connection: "c".into(), database: "d".into(), schema: "public".into() };
     // A key that holds the primary key is unique, whatever else is in it.
     let query = side_query(ConnectionKind::Postgres, crate::sql_table::SqlDialect::POSTGRES, &ns, "t", &info, &["id", "name"], &["id", "name"]).unwrap();

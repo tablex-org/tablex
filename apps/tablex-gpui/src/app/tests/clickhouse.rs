@@ -89,6 +89,7 @@ fn the_apply_dialog_of_a_clickhouse_tab_uses_the_non_atomic_notice(cx: &mut Test
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: None,
             });
             this.workspace.open_query_tab_with_metadata(
                 "SQL",
@@ -159,6 +160,7 @@ fn live_clickhouse_form_test_connection_and_connect_list_databases(cx: &mut Test
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         });
         this.navigator.set_connections(this.saved_connections.clone());
         id.to_string()

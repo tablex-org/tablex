@@ -163,9 +163,13 @@ pub(in crate::app) struct TransferView {
     pub(super) namespace_select: SelectEntity,
     pub(super) format: FileFormat,
     pub(super) format_select: SelectEntity,
+    /// The compression of a Parquet file (shown when that format is chosen); its choice lives in `format`.
+    pub(super) compression_select: SelectEntity,
     pub(super) folder: gpui::Entity<InputState>,
     pub(super) file_name: gpui::Entity<InputState>,
     pub(super) overwrite: bool,
+    /// The file name an Edit on a task set: kept over the default the wizard makes, until the format is changed.
+    kept_file_name: Option<String>,
     pub(super) sql_dialect_select: SelectEntity,
 
     // ---- mapping
@@ -258,6 +262,7 @@ impl TransferView {
         let connection_select = select_of(connection_labels, current, window, cx);
         let namespace_select = select_of(vec![init.source.label()], 0, window, cx);
         let format_select = select_of(FileFormat::ALL.iter().map(|format| format.label().into()).collect(), 0, window, cx);
+        let compression_select = select_of(vec!["Snappy".into(), t!("data_transfer.no_compression").into()], 0, window, cx);
         let sql_dialect_select = select_of(std::iter::once(t!("data_transfer.this_connection_s").into()).chain(SQL_DIALECTS.iter().map(|(label, _)| (*label).into())).collect(), 0, window, cx);
         let transaction_select = select_of(labels(TRANSACTIONS), 0, window, cx);
         let on_error_select = select_of(labels(ON_ERRORS), 0, window, cx);
@@ -290,9 +295,11 @@ impl TransferView {
             namespace_select,
             format: FileFormat::Csv,
             format_select,
+            compression_select,
             folder: input(t!("data_transfer.folder"), &folder, window, cx),
             file_name: input(t!("data_transfer.file_name"), "", window, cx),
             overwrite: false,
+            kept_file_name: None,
             sql_dialect_select,
             jobs: Vec::new(),
             selected: 0,
@@ -353,9 +360,23 @@ impl TransferView {
         subscriptions.push(cx.subscribe_in(&self.format_select, window, |this: &mut Self, select, event: &SelectEvent<Vec<SharedString>>, window, cx| {
             if matches!(event, SelectEvent::Confirm(Some(_))) {
                 let row = select.read(cx).selected_index(cx).map_or(0, |index| index.row);
-                this.format = FileFormat::ALL.get(row).copied().unwrap_or(FileFormat::Csv);
+                this.format = match FileFormat::ALL.get(row) {
+                    Some(FileFormat::Parquet(_)) => FileFormat::Parquet(this.parquet_compression(cx)),
+                    Some(format) => *format,
+                    None => FileFormat::Csv,
+                };
                 this.message = None;
+                this.kept_file_name = None;
                 this.default_file_name(window, cx);
+                cx.notify();
+            }
+        }));
+        subscriptions.push(cx.subscribe(&self.compression_select, |this: &mut Self, _, event: &SelectEvent<Vec<SharedString>>, cx| {
+            if matches!(event, SelectEvent::Confirm(Some(_))) {
+                if matches!(this.format, FileFormat::Parquet(_)) {
+                    this.format = FileFormat::Parquet(this.parquet_compression(cx));
+                }
+                this.message = None;
                 cx.notify();
             }
         }));
@@ -496,10 +517,19 @@ impl TransferView {
         cx.notify();
     }
 
+    /// The compression the dialog's choice stands for.
+    fn parquet_compression(&self, cx: &Context<Self>) -> engine_export::ParquetCompression {
+        use engine_export::ParquetCompression;
+        match self.compression_select.read(cx).selected_index(cx).map_or(0, |index| index.row) {
+            1 => ParquetCompression::None,
+            _ => ParquetCompression::Snappy,
+        }
+    }
+
     /// The name a file gets while the user has not typed one: the table's (or `query`) with the format's extension.
     pub(super) fn default_file_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let stem = self.tables.iter().find(|table| table.selected).map_or("query".to_owned(), |table| table.name.clone());
-        let name = format!("{}.{}", super::sink::safe_file_stem(&stem), self.format.extension());
+        let name = self.kept_file_name.clone().unwrap_or_else(|| format!("{}.{}", super::sink::safe_file_stem(&stem), self.format.extension()));
         self.file_name.update(cx, |state, cx| state.set_value(name, window, cx));
     }
 
@@ -1192,19 +1222,14 @@ impl TransferView {
         active.into_iter().zip(super::sink::file_names(&names, self.format)).map(|(index, name)| (index, folder.join(name))).collect()
     }
 
-    /// Start: reads the settings and hands the transfer to the app (which gates and, for Production, asks first).
-    pub(super) fn begin_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.run.is_some() || !self.can_leave_mapping() {
-            return;
-        }
-        if self.tables_to_create() > 0 && self.target_kind == TargetKind::Table {
-            return self.create_tables(window, cx);
-        }
+    /// What the wizard is set to run, as a request; why not is put in the message.
+    fn prepare_request(&mut self, cx: &mut Context<Self>) -> Option<super::tab::TransferRequest> {
         let load = match self.load_settings(cx) {
             Ok(load) => load,
             Err(problem) => {
                 self.message = Some(problem.to_string());
-                return cx.notify();
+                cx.notify();
+                return None;
             }
         };
         let mut plans = Vec::new();
@@ -1215,7 +1240,8 @@ impl TransferView {
                     let columns = job.mapped_columns();
                     if columns.is_empty() {
                         self.message = Some(t!("data_transfer.map_at_least_one_column_of_to_a", p1 = job.label).into_owned());
-                        return cx.notify();
+                        cx.notify();
+                        return None;
                     }
                     plans.push(super::job::JobPlan {
                         label: job.label.to_string(),
@@ -1230,16 +1256,16 @@ impl TransferView {
                 let folder = PathBuf::from(self.folder.read(cx).value().trim());
                 for (index, path) in self.file_paths(&folder, cx) {
                     let job = &self.jobs[index];
-                    let types = job.columns.ready().map(|columns| columns.iter().map(|column| (column.name.clone(), column.data_type.clone())).collect()).unwrap_or_default();
+                    let parquet = matches!(self.format, FileFormat::Parquet(_));
+                    let types = job.columns.ready().map(|columns| columns.iter().map(|column| (column.name.clone(), if parquet { super::super::results::column_type::parquet_source_type(Some(self.source_kind), &column.data_type) } else { column.data_type.clone() })).collect()).unwrap_or_default();
                     let table = if job.source_table.is_empty() { "query_result".to_owned() } else { job.source_table.clone() };
                     let schema = Some(self.source.schema.clone()).filter(|schema| !schema.is_empty() && !job.source_table.is_empty());
                     plans.push(super::job::JobPlan { label: job.label.to_string(), query: job.query.clone(), types, sink: JobSink::File { path, sql_table: (schema, table) } });
                 }
             }
         }
-        self.run_labels = plans.iter().map(|plan| plan.label.clone().into()).collect();
         let sql_choice = self.sql_dialect_select.read(cx).selected_index(cx).map_or(0, |index| index.row);
-        let request = super::tab::TransferRequest {
+        Some(super::tab::TransferRequest {
             tab_id: self.tab_id,
             source: self.source.clone(),
             target: (self.target_kind == TargetKind::Table).then(|| self.target.clone()),
@@ -1249,12 +1275,98 @@ impl TransferView {
             overwrite: self.overwrite,
             sql_dialect: sql_choice.checked_sub(1).and_then(|index| SQL_DIALECTS.get(index)).map(|(_, kind)| *kind),
             summary,
-        };
+        })
+    }
+
+    /// Start: reads the settings and hands the transfer to the app (which gates and, for Production, asks first).
+    pub(super) fn begin_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run.is_some() || !self.can_leave_mapping() {
+            return;
+        }
+        if self.tables_to_create() > 0 && self.target_kind == TargetKind::Table {
+            return self.create_tables(window, cx);
+        }
+        let Some(request) = self.prepare_request(cx) else { return };
+        self.run_labels = request.jobs.iter().map(|plan| plan.label.clone().into()).collect();
         self.message = None;
         self.report = None;
         let root = self.root.clone();
         let _ = root.update(cx, |root, cx| root.start_transfer(request, window, cx));
         cx.notify();
+    }
+
+    /// Edit on a task: the wizard is set to what the task was saved with (the tables are read again, so the mapping is the wizard's
+    /// own for the tables as they are now).
+    pub(in crate::app) fn apply_task_settings(&mut self, body: &crate::app::tasks::spec::TransferBody, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::app::tasks::spec::{format_from_id, kind_from_id};
+        match &body.target {
+            None => {
+                let format = format_from_id(&body.format);
+                self.target_kind = TargetKind::File;
+                self.format = format;
+                self.kind_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(1)), window, cx));
+                let row = FileFormat::ALL.iter().position(|known| std::mem::discriminant(known) == std::mem::discriminant(&format)).unwrap_or(0);
+                self.format_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(row)), window, cx));
+                if let FileFormat::Parquet(compression) = format {
+                    let row = usize::from(compression == engine_export::ParquetCompression::None);
+                    self.compression_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(row)), window, cx));
+                }
+                self.folder.update(cx, |state, cx| state.set_value(body.folder.clone(), window, cx));
+                self.default_file_name(window, cx);
+                if !body.file_name.is_empty() {
+                    self.kept_file_name = Some(body.file_name.clone());
+                    self.file_name.update(cx, |state, cx| state.set_value(body.file_name.clone(), window, cx));
+                }
+                self.overwrite = body.overwrite;
+                let row = body.sql_dialect.as_deref().and_then(kind_from_id).and_then(|kind| SQL_DIALECTS.iter().position(|(_, known)| *known == kind)).map_or(0, |at| at + 1);
+                self.sql_dialect_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(row)), window, cx));
+            }
+            Some(target) => self.prefill_target(Namespace::from(target), window, cx),
+        }
+        self.batch_size.update(cx, |state, cx| state.set_value(body.batch_size.max(1).to_string(), window, cx));
+        self.transaction_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(usize::from(body.whole_transaction))), window, cx));
+        self.on_error_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(usize::from(body.skip_errors))), window, cx));
+        cx.notify();
+    }
+
+    /// "Save as Task…": what this transfer is set to, handed to the dialog that asks for the name and the schedule. A table that does
+    /// not exist yet is created by running the transfer once.
+    pub(super) fn save_as_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run.is_some() || !self.can_leave_mapping() {
+            return;
+        }
+        if self.tables_to_create() > 0 && self.target_kind == TargetKind::Table {
+            self.message = Some(t!("tasks.create_tables_first").into_owned());
+            return cx.notify();
+        }
+        let Some(request) = self.prepare_request(cx) else { return };
+        let selected: Vec<String> = self.tables.iter().filter(|table| table.selected).map(|table| table.name.clone()).collect();
+        let wizard = crate::app::tasks::spec::TransferBody {
+            tables: if self.mode == SourceMode::Tables { selected } else { Vec::new() },
+            query: (self.mode == SourceMode::Query).then(|| self.query_text(cx)),
+            folder: self.folder.read(cx).value().trim().to_owned(),
+            file_name: self.file_name.read(cx).value().trim().to_owned(),
+            stamp: self.target_kind == TargetKind::File,
+            ..Default::default()
+        };
+        let body = crate::app::tasks::spec::TransferBody::of(&request, self.source_kind, wizard);
+        let name = match (&body.query, body.tables.as_slice()) {
+            (Some(_), _) => t!("tasks.default_name_query").into_owned(),
+            (None, [only]) => t!("tasks.default_name_table", table = only).into_owned(),
+            _ => t!("tasks.default_name_tables", place = self.source.label()).into_owned(),
+        };
+        let draft = crate::app::tasks::TaskDraft {
+            kind: crate::app::tasks::spec::TaskKind::DataTransfer,
+            connection_id: self.source.connection.clone(),
+            name,
+            writes: request.target.as_ref().map(|target| target.connection.clone()),
+            body: serde_json::to_value(&body).unwrap_or_default(),
+            existing: None,
+            asks_folder: false,
+            asks_script: false,
+        };
+        let tab_id = self.tab_id;
+        let _ = self.root.update(cx, |root, cx| root.open_save_task_from_wizard(tab_id, draft, window, cx));
     }
 
     pub(super) fn refused(&mut self, message: String, cx: &mut Context<Self>) {
@@ -1350,6 +1462,8 @@ pub(in crate::app) struct Snapshot {
     pub(in crate::app) shown: usize,
     pub(in crate::app) target_kind: &'static str,
     pub(in crate::app) format: &'static str,
+    /// The compression of a Parquet file; empty for any other format.
+    pub(in crate::app) compression: &'static str,
     pub(in crate::app) target: Namespace,
     pub(in crate::app) namespaces: Vec<String>,
     pub(in crate::app) connections: Vec<String>,
@@ -1393,6 +1507,11 @@ impl TransferView {
                 TargetKind::File => "file",
             },
             format: self.format.label(),
+            compression: match self.format {
+                FileFormat::Parquet(engine_export::ParquetCompression::Snappy) => "Snappy",
+                FileFormat::Parquet(engine_export::ParquetCompression::None) => "None",
+                _ => "",
+            },
             target: self.target.clone(),
             namespaces: self.namespaces.iter().map(|namespace| namespace.label().to_string()).collect(),
             connections: self.connections.iter().map(|connection| connection.name.to_string()).collect(),
@@ -1451,6 +1570,17 @@ impl TransferView {
     pub(in crate::app) fn set_files_for_test(&mut self, folder: &str, format: FileFormat, window: &mut Window, cx: &mut Context<Self>) {
         self.target_kind = TargetKind::File;
         self.format = format;
+        self.kind_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(1)), window, cx));
+        // The selects show what the model holds (the dialog sets the model from them).
+        let row = FileFormat::ALL.iter().position(|known| std::mem::discriminant(known) == std::mem::discriminant(&format)).unwrap_or(0);
+        self.format_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(row)), window, cx));
+        if let FileFormat::Parquet(compression) = format {
+            let row = match compression {
+                engine_export::ParquetCompression::Snappy => 0,
+                engine_export::ParquetCompression::None => 1,
+            };
+            self.compression_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(row)), window, cx));
+        }
         self.folder.update(cx, |state, cx| state.set_value(folder.to_owned(), window, cx));
         self.default_file_name(window, cx);
         cx.notify();
@@ -1481,6 +1611,13 @@ impl TransferView {
             job.target_name = name.to_owned();
         }
         self.redescribe_target(index, cx);
+    }
+
+    /// What Edit on a task set: the folder, the file name, the batch size and the rows chosen in the transaction and error selects.
+    #[cfg(test)]
+    pub(in crate::app) fn task_settings_for_test(&self, cx: &gpui::App) -> (String, String, String, usize, usize) {
+        let row = |select: &SelectEntity| select.read(cx).selected_index(cx).map_or(0, |index| index.row);
+        (self.folder.read(cx).value().to_string(), self.file_name.read(cx).value().to_string(), self.batch_size.read(cx).value().to_string(), row(&self.transaction_select), row(&self.on_error_select))
     }
 
     pub(in crate::app) fn file_name_for_test(&self, cx: &gpui::App) -> String {

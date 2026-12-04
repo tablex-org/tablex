@@ -72,6 +72,9 @@ pub(super) struct TunnelUi {
     pub(super) settings_override: HashMap<String, SshSettings>,
     /// Secrets of the connections that are open, memory only.
     pub(super) secrets: HashMap<String, SshSecrets>,
+    /// Secrets typed or asked for, by SSH profile (memory only): one prompt serves every connection
+    /// that uses the profile.
+    pub(super) profile_secrets: HashMap<String, SshSecrets>,
     pub(super) live: HashMap<String, LiveTunnel>,
     /// The agent's view of the saved connections (its own driver sessions and tunnels). No agent
     /// session exists in the app yet; the connection save / delete paths already revoke through it.
@@ -115,6 +118,7 @@ impl TunnelUi {
                 prompts,
                 settings_override: HashMap::new(),
                 secrets: HashMap::new(),
+                profile_secrets: HashMap::new(),
                 live: HashMap::new(),
                 agent: None,
                 _quit: None,
@@ -235,6 +239,7 @@ pub(super) fn listen_for_prompts(
         // Closing a tunnel can wait on the network: never on the UI thread.
         let live = std::mem::take(&mut this.tunnel_ui.live);
         this.tunnel_ui.secrets.clear();
+        this.tunnel_ui.profile_secrets.clear();
         async move {
             // One worker closes every tunnel so the SSH goodbye usually goes out, and the quit
             // waits for it at most this long in total, however many tunnels there are.
@@ -269,25 +274,25 @@ pub(super) fn listen_for_prompts(
 }
 
 /// A modal with a decision: the primary button, an optional other one, and Escape = cancel.
-struct Decision {
-    title: String,
-    width: f32,
-    body: Rc<dyn Fn() -> AnyElement>,
+pub(super) struct Decision {
+    pub(super) title: String,
+    pub(super) width: f32,
+    pub(super) body: Rc<dyn Fn() -> AnyElement>,
     /// `(label, selector)`; `None` for an error that can only be closed.
-    ok: Option<(&'static str, &'static str)>,
-    cancel: (&'static str, &'static str),
-    on_ok: WindowCallback,
-    on_cancel: WindowCallback,
+    pub(super) ok: Option<(&'static str, &'static str)>,
+    pub(super) cancel: (&'static str, &'static str),
+    pub(super) on_ok: WindowCallback,
+    pub(super) on_cancel: WindowCallback,
     /// What Enter does: submit like the primary button, or (for the trust question) decline.
     /// Escape always cancels.
-    enter_accepts: bool,
+    pub(super) enter_accepts: bool,
     /// Runs once the decision is made, whichever it was (empties the dialog's inputs).
-    on_done: WindowCallback,
+    pub(super) on_done: WindowCallback,
     /// The input that has the focus when the dialog opens (the dialog shell, when `None`).
-    focus: Option<Entity<InputState>>,
+    pub(super) focus: Option<Entity<InputState>>,
 }
 
-fn open_decision(window: &mut Window, cx: &mut gpui::App, decision: Decision) {
+pub(super) fn open_decision(window: &mut Window, cx: &mut gpui::App, decision: Decision) {
     let decided = Rc::new(Cell::new(false));
     let decision = Rc::new(decision);
     // `open_dialog` focuses the dialog shell: the input takes the focus on the first build only.
@@ -595,15 +600,33 @@ impl AppRoot {
         connect_timeout_secs: u32,
     ) -> OpenRequest {
         let key = saved.id.to_string();
-        let secrets = self
-            .tunnel_ui
-            .secrets
-            .get(&key)
-            .cloned()
-            .unwrap_or_default();
+        let secrets = self.typed_secrets(&key);
         let stored = self.tunnel_ui.settings_override.get(&key).cloned();
+        let zone = self.connection_policy.profile(&key).and_then(|profile| profile.overrides.session_time_zone());
         OpenRequest::saved(saved, uri_override, connect_timeout_secs, secrets)
             .with_stored_ssh(stored)
+            .with_session_time_zone(zone)
+    }
+
+    /// The secrets kept in memory for connection `key`: what was typed or asked for it, and what was
+    /// asked for the SSH profile it uses.
+    pub(super) fn typed_secrets(&self, key: &str) -> SshSecrets {
+        let own = self.tunnel_ui.secrets.get(key).cloned().unwrap_or_default();
+        match self.linked_profile_of(key) {
+            Some(profile) => own.or(self.tunnel_ui.profile_secrets.get(&profile).cloned().unwrap_or_default()),
+            None => own,
+        }
+    }
+
+    /// The SSH profile the saved connection `key` links to, if any (one row of the connection store).
+    pub(super) fn linked_profile_of(&self, key: &str) -> Option<String> {
+        if let Some(settings) = self.tunnel_ui.settings_override.get(key) {
+            return settings.profile_id.clone();
+        }
+        accounts_of(key)
+            .iter()
+            .find_map(|id| engine_storage::connection::get_connection(id).ok().flatten())
+            .and_then(|record| engine_storage::ssh_profiles::profile_id_of(&record.network_settings_json))
     }
 
     /// The tunnel tab of the dialog's form: what is typed wins over what is saved. `None`: the tab
@@ -630,7 +653,11 @@ impl AppRoot {
         } else {
             accounts_of(&connection)
         };
-        let secrets = form.ssh_secrets.secrets(&settings);
+        let mut secrets = form.ssh_secrets.secrets(&settings);
+        // A route from an SSH profile: what was asked for the profile this run counts too.
+        if let Some(profile) = settings.profile_id.as_ref() {
+            secrets = secrets.or(self.tunnel_ui.profile_secrets.get(profile).cloned().unwrap_or_default());
+        }
         Some((settings, secrets, accounts))
     }
 
@@ -645,7 +672,8 @@ impl AppRoot {
             Some((settings, secrets, accounts)) => (Some(settings), secrets, accounts),
             None => (None, SshSecrets::default(), Vec::new()),
         };
-        OpenRequest::form(form.kind, uri, ssh, secrets, accounts)
+        let zone = form.profile.as_ref().and_then(|profile| profile.overrides.session_time_zone());
+        OpenRequest::form(form.kind, uri, ssh, secrets, accounts).with_session_time_zone(zone)
     }
 
     /// The access the connection's other sessions open their own tunnel with. A bastion that
@@ -719,7 +747,7 @@ impl AppRoot {
         )
     }
 
-    fn attempt_is_current(&self, connection: &str, attempt: u64) -> bool {
+    pub(super) fn attempt_is_current(&self, connection: &str, attempt: u64) -> bool {
         self.sessions.generation(connection) == Some(attempt)
             && self.sessions.status(connection) == ConnectionStatus::Connecting
     }
@@ -1170,7 +1198,7 @@ impl AppRoot {
     /// The user declined the password prompt of the parked connect `attempt`: the connection stays
     /// disconnected, what waited for it (queued runs, tree loads) is dropped, and nothing is reported
     /// as an error.
-    fn cancel_password_attempt(&mut self, key: &str, attempt: u64, cx: &mut Context<Self>) {
+    pub(super) fn cancel_password_attempt(&mut self, key: &str, attempt: u64, cx: &mut Context<Self>) {
         if !self.attempt_is_current(key, attempt) {
             return;
         }
@@ -1272,6 +1300,11 @@ impl AppRoot {
         // Only the hop that asked gets the answer.
         let typed = SshSecrets::only(hop, need, secret);
         let entry = self.tunnel_ui.secrets.remove(&key).unwrap_or_default();
+        // A route from an SSH profile: the answer serves every connection that uses the profile.
+        if let Some(profile) = self.linked_profile_of(&key) {
+            let known = self.tunnel_ui.profile_secrets.remove(&profile).unwrap_or_default();
+            self.tunnel_ui.profile_secrets.insert(profile, typed.clone().or(known));
+        }
         self.tunnel_ui.secrets.insert(key, typed.or(entry));
         self.run_driver_connect(saved, uri_override, attempt, cx);
     }

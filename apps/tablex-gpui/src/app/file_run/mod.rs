@@ -21,4 +21,4 @@ pub(in crate::app) mod view;
 
 #[cfg(test)]
 pub(in crate::app) use executor::search_path_sql;
-pub(in crate::app) use tab::{FileRunInit, FileRunViews};
+pub(in crate::app) use tab::{FileRunInit, FileRunViews, ScriptSource};

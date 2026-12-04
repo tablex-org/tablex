@@ -51,12 +51,15 @@ data_compare:
   menu:
     en: Compare Data…
     vi: So sánh dữ liệu…
+  tab_title_scoped:
+    en: Compare Data
+    vi: So sánh dữ liệu
   tab_title:
     en: "Compare %{name}"
     vi: "So sánh %{name}"
   not_supported:
-    en: Data compare works on SQL connections (not ClickHouse, MongoDB or Redis).
-    vi: So sánh dữ liệu dùng được với kết nối SQL (không gồm ClickHouse, MongoDB, Redis).
+    en: Data compare works on SQL connections (not MongoDB or Redis).
+    vi: So sánh dữ liệu dùng được với kết nối SQL (không gồm MongoDB, Redis).
   open_first:
     en: Open the connection first.
     vi: Hãy mở kết nối trước.
@@ -249,3 +252,105 @@ data_compare:
   warn_no_rollback:
     en: "%{table} is stored by %{engine}, an engine that cannot roll back: a failed or stale sync keeps the statements that ran."
     vi: "%{table} được lưu bởi %{engine}, engine không thể hoàn tác: một lần đồng bộ lỗi hoặc đã cũ sẽ giữ lại các câu lệnh đã chạy."
+  scope_table:
+    en: Table
+    vi: Bảng
+  scope_tables:
+    en: Tables
+    vi: Nhiều bảng
+  scope_queries:
+    en: Query results
+    vi: Kết quả truy vấn
+  err_query_empty:
+    en: A query is empty.
+    vi: Một truy vấn đang trống.
+  err_query_duplicate_column:
+    en: "The query returns the column %{column} twice: name each column once (AS …)."
+    vi: "Truy vấn trả về cột %{column} hai lần: hãy đặt tên mỗi cột một lần (AS …)."
+  err_query_no_columns:
+    en: The query returns no columns.
+    vi: Truy vấn không trả về cột nào.
+  err_query_no_shared:
+    en: The two queries return no column with the same name.
+    vi: Hai truy vấn không có cột nào trùng tên.
+  err_columns_not_read:
+    en: Read the columns of the queries first and choose the key.
+    vi: Hãy đọc cột của hai truy vấn và chọn khoá trước.
+  query_label:
+    en: query
+    vi: truy vấn
+  many_progress:
+    en: "%{done} of %{total} tables compared · %{table}"
+    vi: "Đã so sánh %{done}/%{total} bảng · %{table}"
+  pick_pair:
+    en: Tick the tables and press Compare, then click a table to see its differences.
+    vi: Tick các bảng rồi bấm So sánh, sau đó bấm một bảng để xem khác biệt.
+  press_compare_queries:
+    en: Read the columns, choose the key and press Compare.
+    vi: Đọc cột, chọn khoá rồi bấm So sánh.
+  err_clickhouse_execute:
+    en: "ClickHouse changes rows with mutations that report no row count: save or copy the script and run it yourself."
+    vi: "ClickHouse sửa dòng bằng mutation không báo số dòng: hãy lưu hoặc sao chép script rồi tự chạy."
+  shown_count:
+    en: "%{shown} difference%{s} shown"
+    vi: "Đang hiện %{shown} khác biệt%{s}"
+  export_diff:
+    en: Export diff…
+    vi: Xuất khác biệt…
+  exported:
+    en: "%{rows} rows exported to %{path}"
+    vi: "Đã xuất %{rows} dòng ra %{path}"
+  delete_extra:
+    en: Delete rows only in the target
+    vi: Xoá dòng chỉ có ở đích
+  err_nothing_ticked:
+    en: Tick at least one table that has a namesake on both sides.
+    vi: Hãy tick ít nhất một bảng có ở cả hai bên.
+  err_same_schema:
+    en: The source and the target are the same schema.
+    vi: Nguồn và đích là cùng một schema.
+  script_working:
+    en: Reading the tables to write the script…
+    vi: Đang đọc các bảng để viết script…
+  script_too_large:
+    en: The script is too large to copy or open in the editor. Use Save, which writes it straight to a file.
+    vi: Script quá lớn để sao chép hoặc mở trong trình soạn thảo. Hãy dùng Lưu, ghi thẳng ra tệp.
+  query_key:
+    en: "Key:"
+    vi: "Khoá:"
+  query_read_first:
+    en: The key is chosen from the columns the queries return.
+    vi: Khoá được chọn trong các cột mà truy vấn trả về.
+  source_query:
+    en: Source query
+    vi: Truy vấn nguồn
+  target_query:
+    en: Target query
+    vi: Truy vấn đích
+  read_columns:
+    en: Read columns
+    vi: Đọc cột
+  pairs_loading:
+    en: Reading the tables…
+    vi: Đang đọc danh sách bảng…
+  pairs_summary:
+    en: "%{tables} tables, %{ticked} ticked · %{identical} identical, %{differs} differ, %{only_source} only in the source, %{only_target} only in the target, %{errors} failed"
+    vi: "%{tables} bảng, đã tick %{ticked} · %{identical} giống nhau, %{differs} khác nhau, %{only_source} chỉ ở nguồn, %{only_target} chỉ ở đích, %{errors} lỗi"
+  pair_only_source:
+    en: only in the source
+    vi: chỉ ở nguồn
+  pair_only_target:
+    en: only in the target
+    vi: chỉ ở đích
+  pair_running:
+    en: comparing…
+    vi: đang so sánh…
+  pair_identical:
+    en: identical
+    vi: giống nhau
+  pair_differs:
+    en: "differs: %{count} rows"
+    vi: "khác: %{count} dòng"
+  pair_error:
+    en: "error: %{error}"
+    vi: "lỗi: %{error}"

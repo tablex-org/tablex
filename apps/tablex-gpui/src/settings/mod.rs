@@ -187,6 +187,19 @@ choice_enum!(
 );
 
 choice_enum!(
+    /// The date-time patterns of the page: [`DateTimeFormat`] and one more. In the file the extra
+    /// one is a key of its own (`datetime_offset`, see [`Results::datetime_pattern`]), so a release
+    /// that does not know it still reads `datetime_format` (a value it lacks would make it set the
+    /// whole file aside).
+    DateTimePattern {
+        Source => ("source", "As returned by the database"),
+        Iso => ("iso", "YYYY-MM-DD HH:MM:SS"),
+        IsoMillis => ("iso_millis", "YYYY-MM-DD HH:MM:SS.mmm"),
+        WithOffset => ("with_offset", "YYYY-MM-DD HH:MM:SS with offset"),
+    }
+);
+
+choice_enum!(
     /// Text form of binary cells.
     BinaryDisplay {
         Hex => ("hex", "Hexadecimal"),
@@ -631,6 +644,13 @@ pub struct Results {
     pub auto_size_columns: bool,
     pub boolean_display: BooleanDisplay,
     pub datetime_format: DateTimeFormat,
+    /// "With offset" is picked: the pattern with the offset. Written only when on, so an earlier
+    /// release never meets the key; `datetime_format` then holds `source`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub datetime_offset: bool,
+    /// The zone date-times that are instants are shown in: empty (as the database returns them),
+    /// `UTC`, `local` or an IANA name (see `time_zone::Zone`).
+    pub datetime_zone: String,
     pub binary_display: BinaryDisplay,
     pub binary_preview_max: u32,
     pub mongo_json_mode: MongoJsonMode,
@@ -638,6 +658,27 @@ pub struct Results {
     pub export: ExportDefaults,
     /// Draw OpenStreetMap tiles under a map of geometry in SRID 4326 / 3857. Off: the map never touches the network.
     pub map_osm_tiles: bool,
+}
+
+impl Results {
+    /// The date-time pattern the page shows.
+    pub fn datetime_pattern(&self) -> DateTimePattern {
+        match (self.datetime_offset, self.datetime_format) {
+            (true, _) => DateTimePattern::WithOffset,
+            (false, DateTimeFormat::Source) => DateTimePattern::Source,
+            (false, DateTimeFormat::Iso) => DateTimePattern::Iso,
+            (false, DateTimeFormat::IsoMillis) => DateTimePattern::IsoMillis,
+        }
+    }
+
+    pub fn set_datetime_pattern(&mut self, pattern: DateTimePattern) {
+        self.datetime_offset = pattern == DateTimePattern::WithOffset;
+        self.datetime_format = match pattern {
+            DateTimePattern::Source | DateTimePattern::WithOffset => DateTimeFormat::Source,
+            DateTimePattern::Iso => DateTimeFormat::Iso,
+            DateTimePattern::IsoMillis => DateTimeFormat::IsoMillis,
+        };
+    }
 }
 
 impl Default for Results {
@@ -653,6 +694,8 @@ impl Default for Results {
             auto_size_columns: false,
             boolean_display: BooleanDisplay::Text,
             datetime_format: DateTimeFormat::Source,
+            datetime_offset: false,
+            datetime_zone: String::new(),
             binary_display: BinaryDisplay::Hex,
             binary_preview_max: 64,
             mongo_json_mode: MongoJsonMode::Relaxed,
@@ -678,6 +721,8 @@ pub struct QuerySettings {
     pub pg_restore_path: String,
     pub mysqldump_path: String,
     pub mariadb_dump_path: String,
+    pub mongodump_path: String,
+    pub mongorestore_path: String,
     /// Every run is put in the Query History (off: nothing new is recorded; what is there stays).
     pub history_record: bool,
     /// Days a run stays in the Query History; older ones are deleted at start. 0 = forever.
@@ -694,6 +739,8 @@ impl Default for QuerySettings {
             pg_restore_path: String::new(),
             mysqldump_path: String::new(),
             mariadb_dump_path: String::new(),
+            mongodump_path: String::new(),
+            mongorestore_path: String::new(),
             history_record: true,
             history_keep_days: 90,
         }
@@ -708,6 +755,8 @@ impl QuerySettings {
             pg_restore: self.pg_restore_path.clone(),
             mysqldump: self.mysqldump_path.clone(),
             mariadb_dump: self.mariadb_dump_path.clone(),
+            mongodump: self.mongodump_path.clone(),
+            mongorestore: self.mongorestore_path.clone(),
         }
     }
 }
@@ -735,6 +784,8 @@ pub struct Navigation {
     pub restore_tree_state: bool,
     /// Table rows show an estimate of their rows and size (read lazily, one catalog query per folder).
     pub show_table_stats: bool,
+    /// PostgreSQL lists the partitions of a partitioned table under it (its Partitions folder) and not among the tables.
+    pub partitions_under_table: bool,
 }
 
 impl Default for Navigation {
@@ -753,6 +804,7 @@ impl Default for Navigation {
             group_by_driver: false,
             restore_tree_state: true,
             show_table_stats: false,
+            partitions_under_table: true,
         }
     }
 }
@@ -961,6 +1013,25 @@ impl Default for Updates {
     }
 }
 
+/// Settings > Security. The master password itself is not a setting (it is a file next to the app
+/// database, see `engine_connect::vault`); only how long it stays unlocked is.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecuritySettings {
+    /// Lock the saved passwords after this many minutes in which no saved secret was used; 0 never.
+    pub auto_lock_minutes: u32,
+}
+
+impl SecuritySettings {
+    /// The choices of the idle lock, in minutes (0 = never).
+    pub const AUTO_LOCK_CHOICES: [u32; 5] = [0, 5, 15, 30, 60];
+
+    /// `None` when the idle lock is off.
+    pub fn auto_lock(&self) -> Option<std::time::Duration> {
+        (self.auto_lock_minutes > 0).then(|| std::time::Duration::from_secs(u64::from(self.auto_lock_minutes) * 60))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -972,6 +1043,7 @@ pub struct Settings {
     pub navigation: Navigation,
     pub ai: AiSettings,
     pub updates: Updates,
+    pub security: SecuritySettings,
     /// Development / Test / Production plus the user's own (see [`connection`]).
     pub connection_types: Vec<connection::ConnectionType>,
     /// Keyboard shortcut overrides: action id (`workspace.close_tab`) to its
@@ -992,6 +1064,7 @@ impl Default for Settings {
             navigation: Navigation::default(),
             ai: AiSettings::default(),
             updates: Updates::default(),
+            security: SecuritySettings::default(),
             connection_types: connection::ConnectionType::builtins(),
             shortcuts: BTreeMap::new(),
         }
@@ -1079,6 +1152,7 @@ mod tests {
         assert_serde_names_match::<VimClipboard>();
         assert_serde_names_match::<BooleanDisplay>();
         assert_serde_names_match::<DateTimeFormat>();
+        assert_serde_names_match::<DateTimePattern>();
         assert_serde_names_match::<BinaryDisplay>();
         assert_serde_names_match::<MongoJsonMode>();
         assert_serde_names_match::<CopyDefault>();

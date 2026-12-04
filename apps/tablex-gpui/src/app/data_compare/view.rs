@@ -10,7 +10,6 @@
 //! `Arc<Compared>`; "include in the script" is a `Vec<bool>` owned by the grid's delegate. At most 100,000 rows are kept: the rest are
 //! only counted, and the script of a diff that big is made by a second pass that streams it to a file.
 
-use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,13 +26,20 @@ use super::super::structure_edit::apply::{ApplyControl, TableOrigin};
 use super::super::*;
 use super::core::script::{script_statements, text_of, ScriptCounts, ScriptOptions, ScriptTarget, Statement};
 use super::core::spill::Spill;
-use super::core::{build_mapping, CompareError, DiffStore, Plan, Side, Status, Tally};
-use super::read::{side_query, sql_target, TableInfo};
+use super::core::{CompareError, DiffStore, Plan, Side, Status, Tally};
+use super::read::TableInfo;
+use super::pair;
 use super::run::{self, Job, Mode, SideJob};
 use super::RememberedOptions;
+use scopes::Many;
+pub(in crate::app) use scopes::Scope;
 use crate::connections::ConnectionKind;
+use crate::sql_ddl::compare::one_line;
 use crate::sql_ddl::{Change, TableId};
 use crate::sql_table::SqlDialect;
+
+/// What a Production question does once it is answered.
+type Then = Box<dyn FnOnce(&mut DataCompareView, &mut Context<DataCompareView>)>;
 
 /// The most rows Execute hands to the review dialog.
 pub(super) const EXECUTE_LIMIT: u64 = 50_000;
@@ -128,6 +134,8 @@ struct DiffDelegate {
     shown: Vec<usize>,
     /// Whether each kept row is part of the script.
     included: Vec<bool>,
+    /// The rows can be ticked into a script (the scope of one table); the other scopes only show them.
+    selectable: bool,
     empty: SharedString,
 }
 
@@ -142,7 +150,7 @@ impl TableDelegate for DiffDelegate {
 
     fn column(&self, ix: usize, _: &gpui::App) -> Column {
         match ix {
-            0 => Column::new("include", "").width(px(40.0)).movable(false).resizable(false),
+            0 => Column::new("include", "").width(px(if self.selectable { 40.0 } else { 8.0 })).movable(false).resizable(false),
             1 => Column::new("status", t!("data_compare.column_status").into_owned()).width(px(120.0)).movable(false),
             _ => {
                 let name = self.compared.as_ref().and_then(|compared| compared.plan.columns.get(ix - 2)).map(|column| column.name.clone()).unwrap_or_default();
@@ -165,6 +173,7 @@ impl TableDelegate for DiffDelegate {
         let row = &compared.store.rows[index];
         let cell = div().size_full().truncate().text_size(px(12.0)).text_color(theme::text()).debug_selector(move || format!("data-compare-cell-{row_ix}-{col_ix}"));
         match col_ix {
+            0 if !self.selectable => div().into_any_element(),
             0 => {
                 let view = self.view.clone();
                 div()
@@ -262,6 +271,11 @@ pub(in crate::app) struct DataCompareView {
     preview_task: Option<Task<()>>,
     /// The most differing rows a compare keeps (a test makes it small).
     keep: usize,
+    scope: Scope,
+    many: Many,
+    /// What a task being edited ticked and keyed by, until the lists it applies to are read.
+    restore_ticks: Vec<String>,
+    restore_key: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -287,7 +301,7 @@ impl DataCompareView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let delegate = DiffDelegate { view: cx.entity().downgrade(), compared: None, shown: Vec::new(), included: Vec::new(), empty: t!("data_compare.not_compared").into_owned().into() };
+        let delegate = DiffDelegate { view: cx.entity().downgrade(), compared: None, shown: Vec::new(), included: Vec::new(), selectable: true, empty: t!("data_compare.not_compared").into_owned().into() };
         let table = cx.new(|cx| TableState::new(delegate, window, cx).col_resizable(true).col_movable(false).sortable(false).row_header(false));
         // The default target: the same connection (another table, or the same name in another schema).
         let selected_connection = connections.iter().position(|connection| connection.id == source.connection);
@@ -298,7 +312,8 @@ impl DataCompareView {
         let key_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("data_compare.key_placeholder").into_owned()));
         let ignore_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("data_compare.ignore_placeholder").into_owned()));
         let tolerance_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let subscriptions = vec![
+        let many = Many::new(source.clone(), source_kind, connections.iter().map(|connection| connection.name.clone()).collect(), selected_connection, window, cx);
+        let mut subscriptions = vec![
             cx.subscribe_in(&connection_select, window, |this: &mut Self, select, event: &SelectEvent<Vec<SharedString>>, window, cx| {
                 if matches!(event, SelectEvent::Confirm(Some(_))) {
                     let row = select.read(cx).selected_index(cx).map_or(0, |index| index.row);
@@ -328,6 +343,7 @@ impl DataCompareView {
                 }
             }),
         ];
+        subscriptions.extend(scopes::subscribe(&many, window, cx));
         let source_label = format!("{connection_name} \u{00B7} {} \u{00B7} {source_table}", source.label());
         Self {
             root,
@@ -366,6 +382,10 @@ impl DataCompareView {
             tasks: Vec::new(),
             preview_task: None,
             keep: super::core::KEEP_LIMIT,
+            scope: Scope::Table,
+            many,
+            restore_ticks: Vec::new(),
+            restore_key: Vec::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -375,7 +395,10 @@ impl DataCompareView {
     pub(super) fn start(&mut self, source_access: Result<super::read::Access, String>, target_access: Result<super::read::Access, String>, namespaces: Vec<Namespace>, window: &mut Window, cx: &mut Context<Self>) {
         // What a run that crashed left in the temporary folder goes now, not when the next compare spills.
         std::thread::spawn(|| super::core::spill::sweep_stale(&super::core::spill::default_parent()));
-        self.load_source(source_access, window, cx);
+        // A tab a saved task of many tables or of queries opens has no table of its own.
+        if !self.source_table.is_empty() {
+            self.load_source(source_access, window, cx);
+        }
         self.apply_namespaces(namespaces, Some(self.source.clone()), window, cx);
         self.load_tables(target_access, window, cx);
     }
@@ -441,6 +464,9 @@ impl DataCompareView {
     fn choose_connection(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.fill_namespaces(row, None, window, cx);
         self.mark_stale();
+        if self.scope != Scope::Table {
+            self.many_side_changed(cx);
+        }
         cx.notify();
     }
 
@@ -450,6 +476,9 @@ impl DataCompareView {
             let access = self.access(&namespace.connection.clone(), cx);
             self.load_tables(access, window, cx);
             self.mark_stale();
+            if self.scope != Scope::Table {
+                self.many_side_changed(cx);
+            }
             cx.notify();
         }
     }
@@ -482,7 +511,7 @@ impl DataCompareView {
                 match result {
                     Ok(names) => {
                         let labels: Vec<SharedString> = names.iter().cloned().map(SharedString::from).collect();
-                        let same = names.iter().position(|name| *name == this.source_table).filter(|_| this.target.as_ref() != Some(&this.source));
+                        let same = names.iter().position(|name| *name == this.source_table).filter(|_| this.scope == Scope::Table && this.target.as_ref() != Some(&this.source));
                         this.tables = names;
                         this.table_select.update(cx, |select, cx| {
                             select.set_items(labels, window, cx);
@@ -491,6 +520,7 @@ impl DataCompareView {
                         if let Some(row) = same {
                             this.choose_table(row, cx);
                         }
+                        this.rebuild_pairs(cx);
                     }
                     Err(message) => this.notice = Some((message, true)),
                 }
@@ -541,35 +571,50 @@ impl DataCompareView {
             return Err(t!("data_compare.err_same_table").into_owned());
         }
         let target_kind = self.connections.iter().find(|connection| connection.id == target.connection).map(|connection| connection.kind).ok_or_else(|| t!("data_compare.err_no_target").into_owned())?;
-        let key = names_of(&self.key_input.read(cx).value());
-        let excluded: HashSet<String> = names_of(&self.ignore_input.read(cx).value()).into_iter().collect();
-        let tolerance_text = self.tolerance_input.read(cx).value().trim().to_owned();
-        let tolerance = if tolerance_text.is_empty() { 0.0 } else { tolerance_text.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.0).ok_or_else(|| t!("data_compare.err_tolerance").into_owned())? };
-        let mapping = build_mapping(self.source_kind, &source_info.columns, target_kind, &target_info.columns, &key, &excluded, tolerance)?;
+        let options = self.pair_options(names_of(&self.key_input.read(cx).value()), cx)?;
         let dialect_of = |connection: &str, kind: ConnectionKind| self.root.read_with(cx, |root, _| root.sql_dialect_for_connection(connection)).ok().flatten().unwrap_or_else(|| SqlDialect::for_kind(kind));
-        let (source_dialect, target_dialect) = (dialect_of(&self.source.connection, self.source_kind), dialect_of(&target.connection, target_kind));
-        let plan = &mapping.plan;
-        let source_columns: Vec<&str> = plan.columns.iter().map(|column| column.source_name.as_str()).collect();
-        let target_columns: Vec<&str> = plan.columns.iter().map(|column| column.name.as_str()).collect();
-        let source_key: Vec<&str> = plan.key.iter().map(|at| plan.columns[*at].source_name.as_str()).collect();
-        let target_key: Vec<&str> = plan.key.iter().map(|at| plan.columns[*at].name.as_str()).collect();
-        let source_query = side_query(self.source_kind, source_dialect, &self.source, &self.source_table, source_info, &source_columns, &source_key)?;
-        let target_query = side_query(target_kind, target_dialect, &target, &target_table, target_info, &target_columns, &target_key)?;
-        let schema = Some(target.schema.as_str()).filter(|schema| !schema.is_empty());
-        let table = crate::sql_table::qualified_table(target_dialect, schema, &target_table).map_err(|error| error.to_string())?;
-        let connection_name = self.connections.iter().find(|connection| connection.id == target.connection).map(|connection| connection.name.to_string()).unwrap_or_default();
-        let setup = Setup {
-            source: self.source.clone(),
-            source_table: self.source_table.clone(),
-            source_query,
-            target: target.clone(),
-            target_table: target_table.clone(),
-            target_query,
-            no_rollback: target_info.no_rollback.clone(),
-            script_target: ScriptTarget { sql: sql_target(target_kind, target_dialect), table, kind: target_kind },
-            target_label: format!("{connection_name} \u{00B7} {} \u{00B7} {target_table}", target.label()),
+        let connection_name = |id: &str| self.connections.iter().find(|connection| connection.id == id).map(|connection| connection.name.to_string()).unwrap_or_default();
+        let (source_name, target_name) = (connection_name(&self.source.connection), connection_name(&target.connection));
+        let source_side = pair::SideSpec { namespace: &self.source, kind: self.source_kind, dialect: dialect_of(&self.source.connection, self.source_kind), connection_name: &source_name };
+        let target_side = pair::SideSpec { namespace: &target, kind: target_kind, dialect: dialect_of(&target.connection, target_kind), connection_name: &target_name };
+        pair::build(source_side, &self.source_table, source_info, target_side, &target_table, target_info, &options)
+    }
+
+    /// "Save as Task…": the two tables, the key and the options, compared when the task runs; the report is a file, nothing is applied.
+    fn save_as_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scope != Scope::Table {
+            return self.save_scope_as_task(window, cx);
+        }
+        let (mapping, setup) = match self.prepare(cx) {
+            Ok(prepared) => prepared,
+            Err(message) => {
+                self.notice = Some((message, true));
+                return cx.notify();
+            }
         };
-        Ok((mapping, setup))
+        let key: Vec<String> = mapping.plan.key.iter().map(|at| mapping.plan.columns[*at].source_name.clone()).collect();
+        let body = crate::app::tasks::spec::CompareBody {
+            source: crate::app::tasks::spec::NsJson::from(&setup.source),
+            target: crate::app::tasks::spec::NsJson::from(&setup.target),
+            source_table: setup.source_table.clone(),
+            target_table: setup.target_table.clone(),
+            key,
+            ignore: names_of(&self.ignore_input.read(cx).value()),
+            tolerance: mapping.plan.tolerance,
+            ..Default::default()
+        };
+        let draft = crate::app::tasks::TaskDraft {
+            kind: crate::app::tasks::spec::TaskKind::CompareData,
+            connection_id: setup.source.connection.clone(),
+            name: t!("tasks.default_name_data_compare", source = setup.source_table, target = setup.target_table).into_owned(),
+            writes: None,
+            body: serde_json::to_value(&body).unwrap_or_default(),
+            existing: None,
+            asks_folder: true,
+            asks_script: false,
+        };
+        let tab_id = self.tab_id;
+        let _ = self.root.update(cx, |root, cx| root.open_save_task_from_wizard(tab_id, draft, window, cx));
     }
 
     /// The Compare button: checks the options, asks a Production connection first, then reads both tables.
@@ -577,8 +622,12 @@ impl DataCompareView {
         if self.running() {
             return;
         }
+        if self.scope == Scope::Tables {
+            return self.compare_many(window, cx);
+        }
         self.notice = None;
-        let (mapping, setup) = match self.prepare(cx) {
+        let prepared = if self.scope == Scope::Queries { self.prepare_queries(cx) } else { self.prepare(cx) };
+        let (mapping, setup) = match prepared {
             Ok(prepared) => prepared,
             Err(message) => {
                 self.phase = Phase::Failed(message);
@@ -586,16 +635,17 @@ impl DataCompareView {
             }
         };
         let gates: Vec<_> = [&setup.source.connection, &setup.target.connection].into_iter().filter_map(|connection| self.root.read_with(cx, |root, _| root.data_compare_gate(connection)).ok()).filter(|gate| gate.confirm).collect();
+        let then: Then = Box::new(move |this, cx| this.begin(mapping, setup, cx));
         match gates.into_iter().next() {
-            Some(gate) => self.confirm(gate.subject, mapping, setup, window, cx),
-            None => self.begin(mapping, setup, cx),
+            Some(gate) => self.confirm(gate.subject, then, window, cx),
+            None => then(self, cx),
         }
     }
 
     /// The question a Production connection (or one that confirms executions) is asked first: the compare reads every row of both tables.
-    fn confirm(&mut self, subject: String, mapping: super::core::Mapping, setup: Setup, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm(&mut self, subject: String, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
-        let pending = std::rc::Rc::new(std::cell::RefCell::new(Some((mapping, setup))));
+        let pending = std::rc::Rc::new(std::cell::RefCell::new(Some(then)));
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let (view, pending) = (view.clone(), pending.clone());
             dialog
@@ -610,8 +660,8 @@ impl DataCompareView {
                         .child(div().debug_selector(|| "data-compare-confirm-run".into()).child(DialogAction::new().child(Button::new("data-compare-confirm-run").label(t!("data_compare.confirm_run").into_owned()).primary()))),
                 )
                 .on_ok(move |_, _, cx| {
-                    if let Some((mapping, setup)) = pending.borrow_mut().take() {
-                        let _ = view.update(cx, |this, cx| this.begin(mapping, setup, cx));
+                    if let Some(then) = pending.borrow_mut().take() {
+                        let _ = view.update(cx, |this, cx| then(this, cx));
                     }
                     true
                 })
@@ -631,7 +681,7 @@ impl DataCompareView {
         })
     }
 
-    /// Reads both tables on sessions of their own and walks them, off the UI thread.
+    /// Reads both sides on sessions of their own and walks them, off the UI thread.
     fn begin(&mut self, mapping: super::core::Mapping, setup: Setup, cx: &mut Context<Self>) {
         if self.running() {
             return;
@@ -645,6 +695,18 @@ impl DataCompareView {
             }
         };
         let _ = self.root.update(cx, |root, _| root.remember_data_compare_options(RememberedOptions { mode: self.mode, guard_updates: self.guard_updates }));
+        self.spawn_walk(control, move |progress| run::run(job, progress), move |this, run, result, cx| this.compared_arrived(run, result.map(|done| (done, mapping, setup)), cx), cx);
+    }
+
+    /// Runs `work` off the UI thread (it hears the tally after each page, shown at most every 120 ms), then `arrived` with its result
+    /// and the number of the run, which is dropped by whoever starts another.
+    fn spawn_walk<T: Send + 'static>(
+        &mut self,
+        control: Arc<ApplyControl>,
+        work: impl FnOnce(&(dyn Fn(&Tally) + Sync)) -> Result<T, CompareError> + Send + 'static,
+        arrived: impl FnOnce(&mut Self, u64, Result<T, CompareError>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.run += 1;
         let run = self.run;
         self.control = Some(control);
@@ -663,10 +725,17 @@ impl DataCompareView {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
             }
         });
-        let work = cx.background_executor().spawn(async move { smol::unblock(move || run::run(job, &|tally| { let _ = sender.send_blocking(*tally); })).await });
+        let work = cx.background_executor().spawn(async move {
+            smol::unblock(move || {
+                work(&|tally| {
+                    let _ = sender.send_blocking(*tally);
+                })
+            })
+            .await
+        });
         let task = cx.spawn(async move |this, cx| {
             let result = work.await;
-            let _ = this.update(cx, |this, cx| this.compared_arrived(run, result, mapping, setup, cx));
+            let _ = this.update(cx, |this, cx| arrived(this, run, result, cx));
         });
         self.tasks = vec![progress_task, task];
         cx.notify();
@@ -679,14 +748,14 @@ impl DataCompareView {
         }
     }
 
-    fn compared_arrived(&mut self, run: u64, result: Result<run::Done, CompareError>, mapping: super::core::Mapping, setup: Setup, cx: &mut Context<Self>) {
+    fn compared_arrived(&mut self, run: u64, result: Result<(run::Done, super::core::Mapping, Setup), CompareError>, cx: &mut Context<Self>) {
         if run != self.run || !self.running() {
             return;
         }
         self.tasks.clear();
         self.control = None;
         match result {
-            Ok(done) => {
+            Ok((done, mapping, setup)) => {
                 let included: Vec<bool> = done.store.rows.iter().map(|row| row.status != Status::OnlyTarget).collect();
                 let compared = Arc::new(Compared {
                     store: done.store,
@@ -727,6 +796,10 @@ impl DataCompareView {
         if self.running() {
             self.run += 1;
             self.tasks.clear();
+            self.many.progress = None;
+            for row in self.many.rows.iter_mut().filter(|row| row.status == super::core::pairing::PairStatus::Running) {
+                row.status = super::core::pairing::PairStatus::Pending;
+            }
             self.phase = if self.compared.is_some() { Phase::Ready } else { Phase::Idle };
             self.notice = Some((t!("data_compare.cancelled").into_owned(), false));
         }
@@ -739,6 +812,8 @@ impl DataCompareView {
     fn empty_text(&self) -> std::borrow::Cow<'static, str> {
         match (&self.compared, &self.phase) {
             (None, Phase::Failed(_)) => t!("data_compare.failed"),
+            (None, _) if self.scope == Scope::Tables => t!("data_compare.pick_pair"),
+            (None, _) if self.scope == Scope::Queries => t!("data_compare.press_compare_queries"),
             (None, _) if self.target_table.is_some() => t!("data_compare.press_compare"),
             (None, _) => t!("data_compare.not_compared"),
             (Some(compared), _) if compared.tally.differences() == 0 => t!("data_compare.no_differences"),
@@ -784,6 +859,9 @@ impl DataCompareView {
 
     /// Select all / none: the rows the grid shows.
     fn include_shown(&mut self, included: bool, cx: &mut Context<Self>) {
+        if self.scope == Scope::Tables {
+            return self.tick_all(included, cx);
+        }
         let shown = self.table.read(cx).delegate().shown.clone();
         self.set_included(&shown, included, cx);
     }
@@ -810,7 +888,7 @@ impl DataCompareView {
     }
 
     fn header(compared: &Compared, source_label: &str) -> String {
-        let mut header = format!("-- tablex data compare\n-- source: {source_label}\n-- target: {}\n", compared.setup.target_label);
+        let mut header = format!("-- tablex data compare\n-- source: {}\n-- target: {}\n", one_line(source_label), one_line(&compared.setup.target_label));
         if compared.setup.script_target.kind == ConnectionKind::Postgres && compared.plan.columns.iter().any(|column| column.writable && column.identity) {
             header.push_str("-- identity columns are written with OVERRIDING SYSTEM VALUE: their sequences are not advanced (setval them if the table goes on growing)\n");
         }
@@ -818,6 +896,9 @@ impl DataCompareView {
     }
 
     fn preview_script(&mut self, cx: &mut Context<Self>) {
+        if self.scope == Scope::Tables {
+            return self.preview_many(cx);
+        }
         let Some(compared) = self.compared.clone() else { return };
         let work = Self::build(compared, self.included(cx), self.options(self.guard_updates), cx);
         self.preview_task = Some(cx.spawn(async move |this, cx| {
@@ -838,6 +919,9 @@ impl DataCompareView {
     fn refresh_preview(&mut self, cx: &mut Context<Self>) {
         if self.preview.is_none() {
             return;
+        }
+        if self.scope == Scope::Tables {
+            return self.preview_many(cx);
         }
         let Some(compared) = self.compared.clone() else { return };
         let work = Self::build(compared, self.included(cx), self.options(self.guard_updates), cx);
@@ -871,6 +955,9 @@ impl DataCompareView {
     }
 
     fn copy_script(&mut self, cx: &mut Context<Self>) {
+        if self.scope == Scope::Tables {
+            return self.copy_many_script(cx);
+        }
         self.with_script(
             |this, text, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -882,6 +969,9 @@ impl DataCompareView {
     }
 
     fn open_in_editor(&mut self, cx: &mut Context<Self>) {
+        if self.scope == Scope::Tables {
+            return self.open_many_in_editor(cx);
+        }
         let Some(target) = self.compared.as_ref().map(|compared| compared.setup.target.clone()) else { return };
         self.with_script(
             move |this, text, _, cx| {
@@ -893,6 +983,9 @@ impl DataCompareView {
 
     /// Save: the script of the checked rows; a diff too big to keep is made by a second pass that streams it to the file.
     fn save_script(&mut self, cx: &mut Context<Self>) {
+        if self.scope == Scope::Tables {
+            return self.save_many_script(cx);
+        }
         let Some(compared) = self.compared.clone() else { return };
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_default();
         let prompt = cx.prompt_for_new_path(&directory, Some("data-compare.sql"));
@@ -996,6 +1089,11 @@ impl DataCompareView {
             self.notice = Some((t!("data_compare.err_truncated").into_owned(), true));
             return cx.notify();
         }
+        // ClickHouse changes rows with mutations that report no row count, which the review checks its statements against.
+        if compared.setup.script_target.kind == ConnectionKind::Clickhouse {
+            self.notice = Some((t!("data_compare.err_clickhouse_execute").into_owned(), true));
+            return cx.notify();
+        }
         let work = Self::build(Arc::clone(&compared), self.included(cx), self.options(true), cx);
         self.tasks.push(cx.spawn_in(window, async move |this, cx| {
             let built = work.await;
@@ -1085,6 +1183,13 @@ impl DataCompareView {
             included: delegate.included.iter().enumerate().filter(|(_, included)| **included).map(|(index, _)| index).collect(),
             script: self.preview.as_ref().map(|preview| preview.lines.iter().map(|line| line.to_string()).collect()),
             notice: self.notice.clone(),
+            scope: self.scope,
+            pairs: self.many.rows.iter().map(|row| (row.pair.source.clone(), row.pair.target.clone(), row.ticked, row.status.clone())).collect(),
+            selected_pair: self.many.selected,
+            source_tables: self.many.tables.clone(),
+            pairs_loading: self.many.loading || self.tables_loading,
+            query_columns: self.many.columns.as_ref().map(|columns| columns.shared.clone()),
+            query_texts: (self.many.source_query.read(cx).value().to_string(), self.many.target_query.read(cx).value().to_string()),
         }
     }
 }
@@ -1121,7 +1226,18 @@ pub(in crate::app) struct Snapshot {
     pub(in crate::app) included: Vec<usize>,
     pub(in crate::app) script: Option<Vec<String>>,
     pub(in crate::app) notice: Option<(String, bool)>,
+    pub(in crate::app) scope: Scope,
+    /// The list of pairs: source table, target table, ticked, status.
+    pub(in crate::app) pairs: Vec<(Option<String>, Option<String>, bool, super::core::pairing::PairStatus)>,
+    pub(in crate::app) selected_pair: Option<usize>,
+    pub(in crate::app) source_tables: Vec<String>,
+    pub(in crate::app) pairs_loading: bool,
+    /// The columns the queries share and whether each is in the key; `None`: not read.
+    pub(in crate::app) query_columns: Option<Vec<(String, bool)>>,
+    pub(in crate::app) query_texts: (String, String),
 }
+
+mod scopes;
 
 // Only the offscreen sweep (`bench`) uses it.
 #[cfg(all(test, feature = "bench"))]
@@ -1146,10 +1262,24 @@ impl Render for DataCompareView {
             let delegate = self.table.read(cx).delegate();
             (delegate.included.iter().filter(|included| **included).count(), delegate.shown.len())
         };
-        let can_compare = !running && self.source_info.ready().is_some() && self.target_info.ready().is_some();
-        let can_act = !running && compared.is_some() && !self.stale && included_count > 0;
-        let progress = match &self.phase {
-            Phase::Running(tally) => Some(t!("data_compare.progress", source = tally.source_rows, s = crate::i18n::inflect(tally.source_rows, "", "s"), target = tally.target_rows, t = crate::i18n::inflect(tally.target_rows, "", "s"), differences = tally.differences(), d = crate::i18n::inflect(tally.differences(), "", "s")).into_owned()),
+        let scope = self.scope;
+        let ticked = self.many.rows.iter().filter(|row| row.ticked).count();
+        let can_compare = !running
+            && match scope {
+                Scope::Table => self.source_info.ready().is_some() && self.target_info.ready().is_some(),
+                Scope::Tables => ticked > 0 && !self.many.loading && !self.tables_loading,
+                Scope::Queries => self.many.columns.is_some() && self.many.columns.as_ref().is_some_and(|columns| columns.shared.iter().any(|(_, chosen)| *chosen)),
+            };
+        let can_act = !running
+            && match scope {
+                Scope::Table => compared.is_some() && !self.stale && included_count > 0,
+                Scope::Tables => ticked > 0,
+                Scope::Queries => false,
+            };
+        let can_export = !running && compared.is_some() && !self.stale && shown_count > 0;
+        let progress = match (&self.phase, &self.many.progress) {
+            (Phase::Running(_), Some((done, total, name))) => Some(t!("data_compare.many_progress", done = *done, total = *total, table = name.clone()).into_owned()),
+            (Phase::Running(tally), _) => Some(t!("data_compare.progress", source = tally.source_rows, s = crate::i18n::inflect(tally.source_rows, "", "s"), target = tally.target_rows, t = crate::i18n::inflect(tally.target_rows, "", "s"), differences = tally.differences(), d = crate::i18n::inflect(tally.differences(), "", "s")).into_owned()),
             _ => None,
         };
         let message = match (&self.phase, &self.notice) {
@@ -1209,7 +1339,8 @@ impl Render for DataCompareView {
                     .items_center()
                     .gap(px(10.0))
                     .child(Icon::empty().path("icons/git-compare.svg").size(px(16.0)).text_color(theme::accent()))
-                    .child({
+                    .child(self.scope_switch(cx))
+                    .children((scope == Scope::Table).then(|| {
                         let full = SharedString::from(format!("{}: {}", t!("data_compare.source"), self.source_label));
                         let tip = full.clone();
                         div()
@@ -1220,8 +1351,9 @@ impl Render for DataCompareView {
                             .truncate()
                             .child(full)
                             .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-                    }),
+                    })),
             )
+            .children((scope != Scope::Table).then(|| self.source_pickers()))
             .child(
                 div()
                     .flex()
@@ -1231,7 +1363,7 @@ impl Render for DataCompareView {
                     .gap_y(px(6.0))
                     .child(field(t!("data_compare.target"), 180.0, div().debug_selector(|| "data-compare-connection".into()).child(Select::new(&self.connection_select).small().w_full().menu_max_h(px(260.0)))))
                     .child(div().debug_selector(|| "data-compare-namespace".into()).w(px(200.0)).child(Select::new(&self.namespace_select).small().w_full().menu_max_h(px(260.0))))
-                    .child(div().debug_selector(|| "data-compare-table-select".into()).w(px(220.0)).child(Select::new(&self.table_select).small().w_full().menu_max_h(px(260.0)).placeholder(t!("data_compare.pick_table").into_owned())))
+                    .children((scope == Scope::Table).then(|| div().debug_selector(|| "data-compare-table-select".into()).w(px(220.0)).child(Select::new(&self.table_select).small().w_full().menu_max_h(px(260.0)).placeholder(t!("data_compare.pick_table").into_owned()))))
                     .child(
                         Button::new(("data-compare-run", tab_id))
                             .debug_selector(|| "data-compare-run".into())
@@ -1240,6 +1372,15 @@ impl Render for DataCompareView {
                             .primary()
                             .disabled(!can_compare)
                             .on_click(cx.listener(|this, _, window, cx| this.compare(window, cx))),
+                    )
+                    .child(
+                        Button::new(("data-compare-save-task", tab_id))
+                            .debug_selector(|| "data-compare-save-task".into())
+                            .label(t!("tasks.save_as_task"))
+                            .compact()
+                            .ghost()
+                            .disabled(!can_compare)
+                            .on_click(cx.listener(|this, _, window, cx| this.save_as_task(window, cx))),
                     )
                     .child(
                         Button::new(("data-compare-cancel", tab_id))
@@ -1251,6 +1392,7 @@ impl Render for DataCompareView {
                     )
                     .children(progress.map(|text| div().debug_selector(|| "data-compare-progress".into()).text_size(px(11.5)).text_color(theme::text_muted()).child(text))),
             )
+            .children((scope == Scope::Queries).then(|| self.queries_panel(cx)))
             .child(
                 div()
                     .flex()
@@ -1258,15 +1400,22 @@ impl Render for DataCompareView {
                     .items_center()
                     .gap_x(px(14.0))
                     .gap_y(px(6.0))
-                    .child(field(t!("data_compare.key"), 200.0, div().debug_selector(|| "data-compare-key".into()).child(Input::new(&self.key_input).small())))
+                    .children((scope == Scope::Table).then(|| field(t!("data_compare.key"), 200.0, div().debug_selector(|| "data-compare-key".into()).child(Input::new(&self.key_input).small()))))
                     .child(field(t!("data_compare.ignore"), 200.0, div().debug_selector(|| "data-compare-ignore".into()).child(Input::new(&self.ignore_input).small())))
                     .child(field(t!("data_compare.tolerance"), 70.0, div().debug_selector(|| "data-compare-tolerance".into()).child(Input::new(&self.tolerance_input).small())))
                     .child(field(t!("data_compare.mode"), 150.0, div().debug_selector(|| "data-compare-mode".into()).child(Select::new(&self.mode_select).small().w_full().menu_max_h(px(200.0)))))
-                    .child(div().debug_selector(|| "data-compare-guard".into()).child(Checkbox::new(("data-compare-guard-box", tab_id)).label(t!("data_compare.guard").into_owned()).checked(self.guard_updates).on_click(cx.listener(|this, value: &bool, _, cx| {
+                    .children((scope != Scope::Queries).then(|| div().debug_selector(|| "data-compare-guard".into()).child(Checkbox::new(("data-compare-guard-box", tab_id)).label(t!("data_compare.guard").into_owned()).checked(self.guard_updates).on_click(cx.listener(|this, value: &bool, _, cx| {
                         this.guard_updates = *value;
                         this.refresh_preview(cx);
                         cx.notify();
-                    })))),
+                    })))))
+                    .children((scope == Scope::Tables).then(|| {
+                        div().debug_selector(|| "data-compare-delete-extra".into()).child(Checkbox::new(("data-compare-delete-extra-box", tab_id)).label(t!("data_compare.delete_extra").into_owned()).checked(self.many.delete_extra).on_click(cx.listener(|this, value: &bool, _, cx| {
+                            this.many.delete_extra = *value;
+                            this.refresh_preview(cx);
+                            cx.notify();
+                        })))
+                    })),
             );
         let list_bar = div()
             .debug_selector(|| "data-compare-list-bar".into())
@@ -1288,9 +1437,9 @@ impl Render for DataCompareView {
                     .flex()
                     .items_center()
                     .gap(px(12.0))
-                    .child(div().debug_selector(|| "data-compare-count".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("data_compare.counts", checked = included_count, shown = shown_count, s = crate::i18n::inflect(shown_count, "", "s")).into_owned()))
-                    .child(Button::new(("data-compare-all", tab_id)).debug_selector(|| "data-compare-all".into()).label(t!("data_compare.select_all")).compact().ghost().on_click(cx.listener(|this, _, _, cx| this.include_shown(true, cx))))
-                    .child(Button::new(("data-compare-none", tab_id)).debug_selector(|| "data-compare-none".into()).label(t!("data_compare.select_none")).compact().ghost().on_click(cx.listener(|this, _, _, cx| this.include_shown(false, cx)))),
+                    .child(div().debug_selector(|| "data-compare-count".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(if scope == Scope::Table { t!("data_compare.counts", checked = included_count, shown = shown_count, s = crate::i18n::inflect(shown_count, "", "s")).into_owned() } else { t!("data_compare.shown_count", shown = shown_count, s = crate::i18n::inflect(shown_count, "", "s")).into_owned() }))
+                    .children((scope != Scope::Queries).then(|| Button::new(("data-compare-all", tab_id)).debug_selector(|| "data-compare-all".into()).label(t!("data_compare.select_all")).compact().ghost().on_click(cx.listener(|this, _, _, cx| this.include_shown(true, cx)))))
+                    .children((scope != Scope::Queries).then(|| Button::new(("data-compare-none", tab_id)).debug_selector(|| "data-compare-none".into()).label(t!("data_compare.select_none")).compact().ghost().on_click(cx.listener(|this, _, _, cx| this.include_shown(false, cx))))),
             );
         let script: Option<gpui::AnyElement> = self.preview.as_ref().map(|preview| {
             let lines = preview.lines.clone();
@@ -1350,11 +1499,13 @@ impl Render for DataCompareView {
             .gap(px(8.0))
             .border_t_1()
             .border_color(theme::border())
-            .child(button("data-compare-preview", t!("data_compare.preview")).on_click(cx.listener(|this, _, _, cx| this.preview_script(cx))))
-            .child(button("data-compare-execute", t!("data_compare.execute")).danger().on_click(cx.listener(|this, _, window, cx| this.execute(window, cx))))
-            .child(button("data-compare-editor", t!("data_compare.open_editor")).on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))))
-            .child(button("data-compare-copy", t!("data_compare.copy")).on_click(cx.listener(|this, _, _, cx| this.copy_script(cx))))
-            .child(button("data-compare-save", t!("data_compare.save")).on_click(cx.listener(|this, _, _, cx| this.save_script(cx))))
+            .children((scope != Scope::Queries).then(|| button("data-compare-preview", t!("data_compare.preview")).on_click(cx.listener(|this, _, _, cx| this.preview_script(cx)))))
+            // The sync of many tables is a script to read and run, not a run: Execute is the one table's.
+            .children((scope == Scope::Table).then(|| button("data-compare-execute", t!("data_compare.execute")).danger().on_click(cx.listener(|this, _, window, cx| this.execute(window, cx)))))
+            .children((scope != Scope::Queries).then(|| button("data-compare-editor", t!("data_compare.open_editor")).on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx)))))
+            .children((scope != Scope::Queries).then(|| button("data-compare-copy", t!("data_compare.copy")).on_click(cx.listener(|this, _, _, cx| this.copy_script(cx)))))
+            .children((scope != Scope::Queries).then(|| button("data-compare-save", t!("data_compare.save")).on_click(cx.listener(|this, _, _, cx| this.save_script(cx)))))
+            .child(Button::new(("data-compare-export", tab_id)).debug_selector(|| "data-compare-export".into()).label(t!("data_compare.export_diff")).compact().disabled(!can_export).on_click(cx.listener(|this, _, _, cx| this.export_diff(cx))))
             .child(div().flex_1())
             .children(message.map(|(text, failed)| {
                 div().debug_selector(|| "data-compare-message".into()).max_w(px(640.0)).truncate().text_size(px(11.5)).text_color(if failed { theme::danger() } else { theme::text_muted() }).child(text)
@@ -1371,6 +1522,7 @@ impl Render for DataCompareView {
             .text_color(theme::text())
             .child(toolbar)
             .child(list_bar)
+            .children((scope == Scope::Tables).then(|| self.pair_list(cx)))
             .child(div().debug_selector(|| "data-compare-table".into()).flex_1().min_h(px(170.0)).child(DataTable::new(&self.table).stripe(false)))
             .children(script)
             .child(actions)

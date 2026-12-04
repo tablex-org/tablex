@@ -292,6 +292,7 @@ pub(super) fn tab_label_parts(tab: &Tab, compact: bool) -> (std::borrow::Cow<'_,
         TabKind::DriverManager => t!("titlebar.driver_manager"),
         TabKind::ErrorLog => t!("menu.error_log"),
         TabKind::History => t!("history.title"),
+        TabKind::Tasks => t!("tasks.title"),
         // A new query tab is called "Query" whatever the language it was opened in.
         TabKind::Query if tab.title == "Query" => t!("tab_bar.query"),
         _ => Cow::Borrowed(tab.title.as_str()),
@@ -431,17 +432,24 @@ impl AppRoot {
             TabKind::Settings => TabIcon::Plain("icons/settings.svg"),
             TabKind::Diagram => TabIcon::Plain("icons/network.svg"),
             TabKind::Import => TabIcon::Plain("icons/folder-input.svg"),
+            TabKind::MockData => TabIcon::Plain("icons/table-properties.svg"),
             TabKind::Transfer => TabIcon::Plain("icons/arrow-left-right.svg"),
             TabKind::SqlFile => TabIcon::Plain("icons/play.svg"),
             TabKind::Backup => TabIcon::Plain("icons/download.svg"),
             TabKind::Restore => TabIcon::Plain("icons/upload.svg"),
             TabKind::Accounts => TabIcon::Plain("icons/key-round.svg"),
             TabKind::ProcessList => TabIcon::Plain("icons/list-checks.svg"),
+            TabKind::Dashboard => TabIcon::Plain("icons/layout-dashboard.svg"),
+            TabKind::RedisSlowlog => TabIcon::Plain("icons/calendar-clock.svg"),
+            TabKind::RedisPubSub => TabIcon::Plain("icons/arrow-left-right.svg"),
             TabKind::Compare | TabKind::SchemaCompare | TabKind::DataCompare => TabIcon::Plain("icons/git-compare.svg"),
             TabKind::FindData => TabIcon::Plain("icons/search.svg"),
+            TabKind::Profile => TabIcon::Plain("icons/chart-column-big.svg"),
+            TabKind::QueryBuilder => TabIcon::Plain("icons/network.svg"),
             TabKind::Results => TabIcon::Plain("icons/rows-3.svg"),
             TabKind::ErrorLog => TabIcon::Plain("icons/triangle-alert.svg"),
             TabKind::History => TabIcon::Plain("icons/list-ordered.svg"),
+            TabKind::Tasks => TabIcon::Plain("icons/calendar-clock.svg"),
             // The sidebar's glyph of the kind of object it shows.
             TabKind::Source => TabIcon::Plain(
                 match tab.source.as_ref().map(|source| source.kind) {
@@ -499,7 +507,7 @@ fn tab_width(tab: &Tab, compact: bool) -> f32 {
         TabKind::Settings => 140.0,
         TabKind::Diagram => 200.0,
         TabKind::Source => 220.0,
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::DataCompare | TabKind::Results | TabKind::ErrorLog | TabKind::History => 220.0,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => 220.0,
     };
     if compact {
         (full - 40.0f32).max(120.0)
@@ -872,7 +880,7 @@ impl AppRoot {
 
     /// Staged row changes, or structure changes of the Properties edit mode that were not applied.
     fn tab_has_pending_changes(&self, tab_id: u64, cx: &gpui::App) -> bool {
-        self.workspace.tab_has_staged_changes(tab_id) || self.view(tab_id).mongo.document_edit.is_some() || self.structure_draft_count(tab_id, cx) > 0 || self.import_running(tab_id, cx) || self.transfer_running(tab_id, cx) || self.file_run_running(tab_id, cx) || self.backup_running(tab_id, cx) || self.accounts_dirty(tab_id, cx)
+        self.workspace.tab_has_staged_changes(tab_id) || self.view(tab_id).mongo.document_edit.is_some() || self.structure_draft_count(tab_id, cx) > 0 || self.import_running(tab_id, cx) || self.mock_data_running(tab_id, cx) || self.transfer_running(tab_id, cx) || self.file_run_running(tab_id, cx) || self.backup_running(tab_id, cx) || self.accounts_dirty(tab_id, cx)
     }
 
     /// Closes several tabs. Tabs with staged changes are confirmed once,
@@ -2138,7 +2146,7 @@ impl AppRoot {
                 .border_b_1()
                 .border_color(theme::border())
                 .text_color(theme::text_muted())
-                .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
+                .hover(|style| style.bg(theme::tab_hover()).text_color(theme::text()))
         };
         element
             .context_menu(move |menu, window, cx| {

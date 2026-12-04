@@ -1,5 +1,8 @@
 // A release build on Windows is a GUI program: without this it opens a console window next to the app.
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+// Clippy flags a `.into_owned()` that the `t!` expansion of rust_i18n carries (reported at no source line, so it cannot be
+// fixed at the call site); every `t!` call of ours that does the same by hand is written without it.
+#![allow(clippy::unnecessary_to_owned)]
 
 // The interface texts: `t!` with a key like `area.name` reads them in the language of `i18n::code()` (a plain
 // `rust_i18n::t!` would read the process-wide locale, which tests must not share).
@@ -64,6 +67,8 @@ mod connection_import;
 mod connections;
 mod credentials;
 #[cfg(feature = "ui")]
+mod data_dictionary;
+#[cfg(feature = "ui")]
 mod ddl_refresh;
 mod drivers;
 #[cfg(feature = "ui")]
@@ -95,6 +100,10 @@ mod mongo_admin;
 #[path = "../../../rust-engine/crates/dbengine-mongo/src/aggregate/mod.rs"]
 mod mongo_aggregate;
 mod mongo_result;
+#[cfg(feature = "ui")]
+mod mock_data;
+#[cfg(feature = "ui")]
+mod mongo_sample;
 mod mongo_script;
 mod mongo_sql;
 #[cfg(feature = "ui")]
@@ -104,6 +113,7 @@ mod mongo_shell;
 mod navigator;
 #[cfg(feature = "ui")]
 mod panes;
+mod partitions;
 #[cfg(feature = "ui")]
 mod panes_view;
 #[cfg(all(feature = "ui", feature = "perf-diagnostics"))]
@@ -154,6 +164,8 @@ mod sql_write;
 mod ssh_tunnel;
 mod staged_sql;
 mod transaction;
+#[cfg(feature = "ui")]
+mod virtual_keys;
 mod ui_fixture;
 #[cfg(feature = "ui")]
 mod ui_fixture_diagram;
@@ -164,6 +176,7 @@ mod ui_fixture_properties;
 mod ui_fixture_redis;
 #[cfg(feature = "ui")]
 mod ui_fixture_showcase;
+mod time_zone;
 mod ui_scenario;
 #[cfg(feature = "ui")]
 mod vim;

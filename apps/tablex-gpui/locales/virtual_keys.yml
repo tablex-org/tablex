@@ -1,0 +1,74 @@
+_version: 2
+virtual_keys:
+  mark:
+    en: (virtual)
+    vi: (ảo)
+  menu:
+    en: Virtual Keys…
+    vi: Khoá ảo…
+  title:
+    en: Virtual keys
+    vi: Khoá ảo
+  intro:
+    en: "Keys of %{table} that tablex keeps for itself: they are never sent to the server. A virtual primary or unique key lets a table or view without a key be edited; a virtual foreign key can be followed from a cell and shows in the diagram and in Properties."
+    vi: "Các khoá của %{table} mà tablex tự lưu: chúng không bao giờ được gửi lên máy chủ. Khoá chính hoặc khoá duy nhất ảo cho phép sửa bảng hoặc view không có khoá; khoá ngoại ảo có thể đi theo từ một ô và hiện trong sơ đồ và Thuộc tính."
+  none:
+    en: No virtual keys on this table yet.
+    vi: Bảng này chưa có khoá ảo nào.
+  add:
+    en: Add key
+    vi: Thêm khoá
+  remove:
+    en: Remove
+    vi: Xoá
+  add_column:
+    en: Add column
+    vi: Thêm cột
+  column:
+    en: Column
+    vi: Cột
+  target_column:
+    en: Target column
+    vi: Cột đích
+  target_schema:
+    en: Target schema
+    vi: Schema đích
+  target_table:
+    en: Target table
+    vi: Bảng đích
+  kind_primary:
+    en: Primary key
+    vi: Khoá chính
+  kind_unique:
+    en: Unique key
+    vi: Khoá duy nhất
+  kind_foreign:
+    en: Foreign key
+    vi: Khoá ngoại
+  suggested:
+    en: "Suggested foreign keys (from the column names):"
+    vi: "Khoá ngoại gợi ý (theo tên cột):"
+  suggest_add:
+    en: Add
+    vi: Thêm
+  apply_notice:
+    en: "The row key is a virtual key (%{columns}), declared in tablex and not on the server: a change that does not touch exactly one row is rolled back."
+    vi: "Khoá của dòng là khoá ảo (%{columns}), khai báo trong tablex chứ không phải trên máy chủ: thay đổi không tác động đúng một dòng sẽ bị hoàn tác."
+  save_failed:
+    en: "Could not save the virtual key: %{error}"
+    vi: "Không lưu được khoá ảo: %{error}"
+  err_pick_columns:
+    en: Pick a column in every row.
+    vi: Hãy chọn một cột ở mỗi dòng.
+  err_repeated_column:
+    en: A column is picked twice.
+    vi: Có cột được chọn hai lần.
+  err_pick_target:
+    en: Pick the table the key points at.
+    vi: Hãy chọn bảng mà khoá trỏ tới.
+  err_pick_target_columns:
+    en: Pick the target column of every row.
+    vi: Hãy chọn cột đích ở mỗi dòng.
+  describe_failed:
+    en: "Could not read the columns: %{error}"
+    vi: "Không đọc được các cột: %{error}"

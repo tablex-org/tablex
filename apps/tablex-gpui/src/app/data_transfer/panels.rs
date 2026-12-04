@@ -226,6 +226,9 @@ impl TransferView {
                         .items_end()
                         .gap(px(10.0))
                         .child(field(tstatic!("data_transfer.format"), 200.0, div().debug_selector(|| "transfer-format".into()).child(Select::new(&self.format_select).small().w_full())))
+                        .when(matches!(self.format, FileFormat::Parquet(_)), |this| {
+                            this.child(field(tstatic!("data_transfer.compression"), 160.0, div().debug_selector(|| "transfer-compression".into()).child(Select::new(&self.compression_select).small().w_full())))
+                        })
                         .when(self.format == FileFormat::SqlInsert, |this| {
                             this.child(field(tstatic!("data_transfer.sql_dialect"), 200.0, div().debug_selector(|| "transfer-sql-dialect".into()).child(Select::new(&self.sql_dialect_select).small().w_full())))
                         }),
@@ -823,6 +826,7 @@ impl TransferView {
             let cancelling = self.run.as_ref().is_some_and(|run| run.cancelling);
             buttons.push(button("transfer-cancel", t!("data_transfer.cancel_transfer")).danger().disabled(cancelling).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element());
         } else if self.report.is_some() {
+            buttons.push(button("transfer-save-task", t!("tasks.save_as_task")).ghost().on_click(cx.listener(|this, _, window, cx| this.save_as_task(window, cx))).into_any_element());
             buttons.push(button("transfer-again", t!("data_transfer.new_transfer")).ghost().on_click(cx.listener(|this, _, _, cx| this.again(cx))).into_any_element());
             buttons.push(button("transfer-close", t!("data_transfer.close")).primary().on_click(cx.listener(|this, _, window, cx| this.close_tab(window, cx))).into_any_element());
         } else {
@@ -839,6 +843,7 @@ impl TransferView {
                         (TargetKind::Table, 0) => t!("data_transfer.transfer"),
                         (TargetKind::Table, _) => t!("data_transfer.create_tables"),
                     };
+                    buttons.push(button("transfer-save-task", t!("tasks.save_as_task")).ghost().on_click(cx.listener(|this, _, window, cx| this.save_as_task(window, cx))).into_any_element());
                     buttons.push(button("transfer-start", label).primary().on_click(cx.listener(|this, _, window, cx| this.begin_run(window, cx))).into_any_element())
                 }
             }

@@ -63,7 +63,12 @@ impl TlsFamily {
             ConnectionKind::Mysql | ConnectionKind::Mariadb => Some(Self::MySql),
             ConnectionKind::Mongodb => Some(Self::Mongo),
             ConnectionKind::Mssql => Some(Self::SqlServer),
-            ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Redis | ConnectionKind::Clickhouse => None,
+            // TLS is `?tls=true` (and `ca_cert`, `wallet`) in the URI options: no mode list.
+            ConnectionKind::Sqlite
+            | ConnectionKind::Duckdb
+            | ConnectionKind::Redis
+            | ConnectionKind::Clickhouse
+            | ConnectionKind::Oracle => None,
         }
     }
 

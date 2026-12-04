@@ -43,21 +43,15 @@ fn filter_placeholder(tab: PropertiesTab) -> &'static str {
         PropertiesTab::Indexes => tstatic!("properties.filter_indexes"),
         PropertiesTab::References => tstatic!("properties.filter_references"),
         PropertiesTab::Triggers => tstatic!("properties.filter_triggers"),
+        PropertiesTab::Partitions => tstatic!("properties.filter_partitions"),
         PropertiesTab::Ddl => "",
     }
 }
 
 impl AppRoot {
-    /// Runs from `sync_columns_panel` while Properties is open: starts the
-    /// (single) `table_properties` fetch for the current result, keeps the
-    /// active sub-tab valid and builds/refilters its model. Every check is an
-    /// O(1) key comparison; models are built once per fetched result.
-    pub(in crate::app) fn sync_table_properties(
-        &mut self,
-        tab_id: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Starts the (single) `table_properties` fetch for the tab's table when its properties
+    /// are missing or stale. Every check is an O(1) key comparison.
+    pub(in crate::app) fn ensure_table_properties(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let key = {
             let Some(tab) = self.workspace.tab(tab_id) else {
                 return;
@@ -95,7 +89,25 @@ impl AppRoot {
         if let Some(key) = key {
             self.fetch_table_properties(tab_id, key, cx);
         }
+    }
 
+    /// Runs from `sync_columns_panel` while Properties is open: fetches the properties,
+    /// keeps the active sub-tab valid and builds/refilters its model. Models are built
+    /// once per fetched result.
+    pub(in crate::app) fn sync_table_properties(
+        &mut self,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_table_properties(tab_id, cx);
+
+        // The virtual foreign keys of the user are listed beside the server's own, marked.
+        let (virtual_leaving, virtual_reaching) = self
+            .workspace
+            .tab(tab_id)
+            .map(|tab| self.tab_virtual_foreign_keys(tab))
+            .unwrap_or_default();
         let Some(runtime) = self.workspace.runtime_mut(tab_id) else {
             return;
         };
@@ -139,11 +151,19 @@ impl AppRoot {
                 let filter = &panel.filter;
                 let props = &mut panel.props;
                 if !props.tables.contains_key(&list) {
-                    let Some(mut table) = props
-                        .data
-                        .as_deref()
-                        .and_then(|data| PropertyTable::build(list, data))
-                    else {
+                    let schema = props.key.as_ref().map(|key| key.schema.as_str()).unwrap_or_default();
+                    let built = match (list, props.partitions.as_deref()) {
+                        (PropertiesTab::Partitions, Some(partitions)) => Some(PropertyTable::partitions(partitions, schema)),
+                        _ => {
+                            let declared = match list {
+                                PropertiesTab::ForeignKeys => virtual_leaving.as_slice(),
+                                PropertiesTab::References => virtual_reaching.as_slice(),
+                                _ => &[],
+                            };
+                            props.data.as_deref().and_then(|data| PropertyTable::build_with(list, data, declared))
+                        }
+                    };
+                    let Some(mut table) = built else {
                         return;
                     };
                     table.measure_widths(&text_measurer(window));
@@ -209,8 +229,14 @@ impl AppRoot {
             Ok(work) => work,
             Err(error) => return self.apply_table_properties(tab_id, key, Err(error.to_string()), cx),
         };
+        // The partitions of the table (PostgreSQL, MySQL, MariaDB) are not the driver's to describe: read beside it.
+        let partitions = self.spawn_partitions_read(&key, cx);
         cx.spawn(async move |this, cx| {
             let result = work.await;
+            let partitions = match (&result, partitions) {
+                (Ok(_), Some(read)) => read.await.map(std::sync::Arc::new),
+                _ => None,
+            };
             let _ = this.update(cx, |this, cx| {
                 if result.as_ref().is_err_and(DescribeError::is_connection_lost) {
                     this.mark_tab_connection_lost(tab_id);
@@ -218,6 +244,9 @@ impl AppRoot {
                 let result = result.map_err(|error| {
                     crate::sessions::redact_secrets(&error.to_string())
                 });
+                if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
+                    runtime.columns_panel.props.set_partitions(&key, partitions);
+                }
                 this.apply_table_properties(tab_id, key, result, cx);
             });
         })
@@ -312,6 +341,8 @@ impl AppRoot {
             runtime.columns_panel.props.finish(&key, result);
             runtime.columns_panel.apply_pending_tab();
         }
+        // The columns of the virtual foreign keys get the link icon in the grid header, as the server's own do.
+        self.refresh_virtual_fk_state(tab_id);
         self.notify_tab(tab_id, cx);
     }
 
@@ -609,6 +640,7 @@ impl AppRoot {
             (true, PropertiesTab::Indexes) => tstatic!("properties.none_indexes"),
             (true, PropertiesTab::References) => tstatic!("properties.none_references"),
             (true, PropertiesTab::Triggers) => tstatic!("properties.none_triggers"),
+            (true, PropertiesTab::Partitions) => tstatic!("properties.none_partitions"),
             (true, PropertiesTab::Columns) => tstatic!("properties.none_fields"),
             (true, PropertiesTab::Ddl) => tstatic!("properties.none_ddl"),
             (false, PropertiesTab::Keys) => tstatic!("properties.no_match_keys"),
@@ -616,6 +648,7 @@ impl AppRoot {
             (false, PropertiesTab::Indexes) => tstatic!("properties.no_match_indexes"),
             (false, PropertiesTab::References) => tstatic!("properties.no_match_references"),
             (false, PropertiesTab::Triggers) => tstatic!("properties.no_match_triggers"),
+            (false, PropertiesTab::Partitions) => tstatic!("properties.no_match_partitions"),
             (false, PropertiesTab::Columns) => tstatic!("properties.no_match_fields"),
             (false, PropertiesTab::Ddl) => tstatic!("properties.no_match_ddl"),
         };

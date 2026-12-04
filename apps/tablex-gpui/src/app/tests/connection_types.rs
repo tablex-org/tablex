@@ -942,8 +942,8 @@ fn every_overridable_setting_has_a_control_on_the_overrides_tab() {
     use crate::settings::registry::Kind;
     for descriptor in registry::registry().iter().filter(|d| d.overridable) {
         assert!(
-            matches!(descriptor.kind, Kind::Toggle | Kind::Number { .. }),
-            "{}: the Overrides tab edits toggles and numbers; add a control for {:?}",
+            matches!(descriptor.kind, Kind::Toggle | Kind::Number { .. } | Kind::Zone),
+            "{}: the Overrides tab edits toggles, numbers and time zones; add a control for {:?}",
             descriptor.id,
             descriptor.kind
         );

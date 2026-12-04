@@ -326,13 +326,14 @@ impl<'a> SqlRig<'a> {
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: tested_preset(),
             });
             let key = id.to_string();
             let handle = engine_driver_host::DriverLoader
                 .load_verified(&dylib, &driver_sha256(&dylib))
                 .expect("the driver loads");
             let session = handle
-                .connect(&serde_json::json!({ "uri": uri }).to_string())
+                .connect(&engine_connect::preset::driver_connect_request(uri, tested_preset()))
                 .expect("the driver connects");
             let engine_id = session.connection_id();
             // As the connect path records what the connect reply said (the lexer needs the version).
@@ -455,6 +456,16 @@ impl<'a> SqlRig<'a> {
         })
     }
 
+    /// The messages of the error log, for the text of a failed assertion.
+    fn log_text(&self) -> Vec<String> {
+        self.app.read_with(self.visual, |this, _| {
+            (0..this.error_log.log.len())
+                .filter_map(|index| this.error_log.log.get(index))
+                .map(|entry| entry.message.to_string())
+                .collect()
+        })
+    }
+
     fn click(&mut self, selector: &'static str) {
         click_selector_or_commit_mode(self.visual, selector);
     }
@@ -561,6 +572,7 @@ fn every_kind_connects_through_its_driver_and_reports_a_missing_install(
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: None,
             });
             let key = id.to_string();
             this.ensure_connected_with_uri(key.clone(), Some(uri.into()), None, cx);
@@ -629,6 +641,7 @@ fn an_installed_sqlite_driver_connects_and_runs_sql_through_the_driver_route(
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         };
         this.saved_connections.push(saved);
         let key = id.to_string();
@@ -1198,6 +1211,7 @@ impl<'a> ColdRig<'a> {
                 is_pinned: false,
                 disabled: false,
                 ssh_tunnel: false,
+                preset: None,
             });
             let key = id.to_string();
             let tab = this.workspace.open_query_tab_with_metadata(

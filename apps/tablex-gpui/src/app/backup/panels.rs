@@ -139,10 +139,12 @@ impl BackupView {
     fn render_scope_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let scope = self.scope(cx);
         if scope == Scope::Whole {
-            return note("backup-scope-note", t!("backup.every_table_view_and_routine_of_the"), theme::text_muted()).into_any_element();
+            let text = if self.mongo() { t!("backup.every_collection_of_the_database_is_included") } else { t!("backup.every_table_view_and_routine_of_the") };
+            return note("backup-scope-note", text, theme::text_muted()).into_any_element();
         }
         let hint = match scope {
             Scope::Schemas => t!("backup.only_the_schemas_the_navigator_has"),
+            _ if self.mongo() => t!("backup.the_collections_of_the_database_chosen_above"),
             _ => t!("backup.the_tables_of_the_schema_chosen_above"),
         };
         let body = match &self.listing {
@@ -213,6 +215,7 @@ impl BackupView {
     fn render_archive(&self, cx: &mut Context<Self>) -> AnyElement {
         let tab_id = self.tab_id;
         let status = match &self.archive {
+            None if self.mongo() => Some((t!("backup.choose_the_backup_to_restore_mongo").into_owned(), theme::text_muted())),
             None => Some((t!("backup.choose_the_backup_to_restore_a_custom").into_owned(), theme::text_muted())),
             Some(archive) => match &archive.state {
                 ArchiveState::Detecting => Some((t!("backup.looking_at_the_file").into_owned(), theme::text_muted())),
@@ -230,13 +233,14 @@ impl BackupView {
                     .items_center()
                     .gap(px(8.0))
                     .child(Button::new(("backup-file", tab_id)).debug_selector(|| "backup-choose-file".into()).label(t!("backup.choose_backup_file")).compact().on_click(cx.listener(|this, _, window, cx| this.browse_archive(false, window, cx))))
-                    .when(self.postgres(), |this| {
-                        this.child(Button::new(("backup-folder", tab_id)).debug_selector(|| "backup-choose-folder".into()).label(t!("backup.choose_directory_backup")).compact().ghost().on_click(cx.listener(|this, _, window, cx| this.browse_archive(true, window, cx))))
+                    .when(self.postgres() || self.mongo(), |this| {
+                        let label = if self.mongo() { t!("backup.choose_mongo_folder") } else { t!("backup.choose_directory_backup") };
+                        this.child(Button::new(("backup-folder", tab_id)).debug_selector(|| "backup-choose-folder".into()).label(label).compact().ghost().on_click(cx.listener(|this, _, window, cx| this.browse_archive(true, window, cx))))
                     }),
             )
             .children(status.map(|(text, color)| note("backup-archive", text, color)));
         let script = self.script().is_some();
-        if script || !self.postgres() {
+        if script || (!self.postgres() && !self.mongo()) {
             panel = panel.child(
                 div()
                     .debug_selector(|| "backup-script-note".into())
@@ -255,7 +259,15 @@ impl BackupView {
             );
         }
         if self.archive_for_other_server() {
-            panel = panel.child(note("backup-wrong-server", t!("backup.this_is_a_pg_dump_archive_it_restores"), theme::danger()));
+            let mongo_backup = matches!(&self.archive, Some(archive) if matches!(&archive.state, ArchiveState::Ready(kind) if kind.is_mongo()));
+            let text = if mongo_backup { t!("backup.this_is_a_mongodump_backup_it_restores") } else { t!("backup.this_is_a_pg_dump_archive_it_restores") };
+            panel = panel.child(note("backup-wrong-server", text, theme::danger()));
+        }
+        if self.not_a_mongo_backup() {
+            panel = panel.child(note("backup-not-mongo", t!("backup.this_is_not_a_mongodump_backup"), theme::danger()));
+        }
+        if self.mongo() && self.restorable().is_some() {
+            panel = panel.child(note("backup-archive-note", t!("backup.mongorestore_restores_this_backup_next"), theme::text_muted()));
         }
         if self.postgres() && self.restorable().is_some() {
             panel = panel.child(note("backup-archive-note", t!("backup.pg_restore_restores_this_archive_next"), theme::text_muted()));
@@ -292,16 +304,36 @@ impl BackupView {
                     .when(self.shows_compression(cx), |this| this.child(field(t!("backup.compression_0_to_9"), 150.0, div().debug_selector(|| "backup-compression".into()).child(Input::new(&self.compression).small()))))
                     .when(self.shows_jobs(cx), |this| this.child(field(t!("backup.parallel_jobs"), 120.0, div().debug_selector(|| "backup-jobs".into()).child(Input::new(&self.jobs).small())))),
             );
+        } else if backup && self.mongo() {
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(12.0))
+                    .child(field(t!("backup.format"), 300.0, div().debug_selector(|| "backup-format".into()).child(Select::new(&self.format_select).small().w_full())))
+                    .child(field(t!("backup.read_from_read_preference"), 240.0, div().debug_selector(|| "backup-read-preference".into()).child(Select::new(&self.read_preference_select).small().w_full())))
+                    .child(field(t!("backup.parallel_collections"), 300.0, div().debug_selector(|| "backup-jobs".into()).child(Input::new(&self.jobs).small()))),
+            );
         } else if !backup && self.shows_jobs(cx) {
             panel = panel.child(div().flex().child(field(t!("backup.parallel_jobs"), 120.0, div().debug_selector(|| "backup-jobs".into()).child(Input::new(&self.jobs).small()))));
         }
         panel = panel.child(div().debug_selector(|| "backup-flags".into()).flex().flex_col().gap(px(6.0)).children(flags));
+        if self.offers_filter(cx) {
+            panel = panel.child(field(t!("backup.mongo_filter_query_file"), 520.0, div().debug_selector(|| "backup-query".into()).child(Input::new(&self.query).small()))).child(note("backup-query-note", t!("backup.mongo_filter_note"), theme::text_muted()));
+        }
+        if !backup && self.mongo() {
+            panel = panel
+                .child(field(t!("backup.mongo_ns_include"), 520.0, div().debug_selector(|| "backup-ns-include".into()).child(Input::new(&self.ns_include).small())))
+                .child(field(t!("backup.mongo_ns_from"), 520.0, div().debug_selector(|| "backup-ns-from".into()).child(Input::new(&self.ns_from).small())))
+                .child(note("backup-ns-from-note", t!("backup.mongo_ns_from_note"), theme::text_muted()));
+        }
         if backup && self.postgres() && format != PgFormat::Plain {
             panel = panel.child(note("backup-archive-flags-note", t!("backup.dropping_objects_first_and_create"), theme::text_muted()));
         }
         if backup {
             let output = self.output.as_ref().map(|path| path.display().to_string());
-            let output_label = if self.postgres() && format == PgFormat::Directory { t!("backup.output_folder") } else { t!("backup.output_file") };
+            let folder = (self.postgres() && format == PgFormat::Directory) || (self.mongo() && !self.mongo_archive(cx));
+            let output_label = if folder { t!("backup.output_folder") } else { t!("backup.output_file") };
             panel = panel
                 .child(
                     div()
@@ -328,7 +360,7 @@ impl BackupView {
                         ),
                 )
                 .child(note("backup-output-note", t!("backup.the_backup_is_written_next_to_the"), theme::text_muted()));
-        } else {
+        } else if !self.mongo() {
             panel = panel.child(self.render_toc(cx));
         }
         panel
@@ -422,6 +454,16 @@ impl BackupView {
                     .text_size(px(12.0))
                     .text_color(theme::text_muted())
                     .child(counters)
+                    .children(snapshot.collection.clone().map(|name| {
+                        let text = match snapshot.percent {
+                            Some(percent) => t!("backup.on_collection_percent", name = name, percent = percent).into_owned(),
+                            None => name,
+                        };
+                        div().debug_selector(|| "backup-collection".into()).child(text)
+                    }))
+                    .when(snapshot.collections_seen > 0, |this| {
+                        this.child(div().debug_selector(|| "backup-collections".into()).child(t!("backup.collections_started_and_done", done = snapshot.collections_done, seen = snapshot.collections_seen).into_owned()))
+                    })
                     .children(snapshot.last.clone().map(|last| div().truncate().child(last))),
             )
             .child(self.render_log(cx))
@@ -463,6 +505,7 @@ impl BackupView {
         let mut parts = Vec::new();
         parts.extend(report.tool.clone());
         parts.extend(report.via.as_ref().map(|via| t!("backup.through", via = via).into_owned()));
+        parts.extend(report.documents.map(|(restored, failed)| t!("backup.documents_restored_and_failed", restored = grouped(restored), failed = grouped(failed)).into_owned()));
         parts.push(format_duration(report.elapsed));
         parts.join(" \u{00B7} ")
     }
@@ -511,6 +554,7 @@ impl BackupView {
             buttons.push(button("backup-cancel", t!("backup.cancel").into_owned()).danger().disabled(run.cancelling).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element());
         } else if self.report.is_some() {
             let again = if self.mode == Mode::Backup { t!("backup.back_up_again") } else { t!("backup.restore_another") };
+            buttons.push(button("backup-save-task", t!("tasks.save_as_task").into_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.save_as_task(window, cx))).into_any_element());
             buttons.push(button("backup-again", again.into_owned()).ghost().on_click(cx.listener(|this, _, window, cx| this.again(window, cx))).into_any_element());
             buttons.push(button("backup-close", t!("backup.close").into_owned()).on_click(cx.listener(|this, _, window, cx| this.close_tab(window, cx))).into_any_element());
         } else {
@@ -522,6 +566,7 @@ impl BackupView {
                 Step::Settings => buttons.push(button("backup-next", t!("backup.next").into_owned()).primary().on_click(cx.listener(|this, _, window, cx| this.next(window, cx))).into_any_element()),
                 Step::Run => {
                     let ready = matches!(self.tool, ToolState::Found(_)) && self.work(cx).is_ok();
+                    buttons.push(button("backup-save-task", t!("tasks.save_as_task").into_owned()).ghost().disabled(!ready).on_click(cx.listener(|this, _, window, cx| this.save_as_task(window, cx))).into_any_element());
                     buttons.push(button("backup-start", self.operation().into_owned()).primary().disabled(!ready).on_click(cx.listener(|this, _, window, cx| this.begin_run(window, cx))).into_any_element());
                 }
             }

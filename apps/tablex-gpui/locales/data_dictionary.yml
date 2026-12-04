@@ -1,0 +1,194 @@
+_version: 2
+data_dictionary:
+  title:
+    en: "Data dictionary: %{name}"
+    vi: "Từ điển dữ liệu: %{name}"
+  pick_schema:
+    en: Select a schema or database in the navigator first.
+    vi: Hãy chọn một schema hoặc cơ sở dữ liệu trong trình duyệt trước.
+  not_supported:
+    en: A data dictionary covers SQL connections whose driver describes tables, and MongoDB.
+    vi: Từ điển dữ liệu dùng cho kết nối SQL mà driver mô tả được bảng, và MongoDB.
+  open_first:
+    en: "Open the connection first: the tables are read from the server."
+    vi: "Hãy mở kết nối trước: bảng được đọc từ máy chủ."
+  filter:
+    en: Filter the tables
+    vi: Lọc bảng
+  filter_collections:
+    en: Filter the collections
+    vi: Lọc collection
+  select_all:
+    en: All
+    vi: Tất cả
+  select_none:
+    en: None
+    vi: Không
+  loading:
+    en: Reading the tables…
+    vi: Đang đọc danh sách bảng…
+  load_failed:
+    en: "Could not read the tables: %{error}"
+    vi: "Không đọc được danh sách bảng: %{error}"
+  empty:
+    en: No tables or views
+    vi: Không có bảng hoặc view
+  format:
+    en: Format
+    vi: Định dạng
+  include:
+    en: Include
+    vi: Gồm
+  include_indexes:
+    en: Indexes
+    vi: Chỉ mục
+  include_fks:
+    en: Foreign keys
+    vi: Khoá ngoại
+  include_definitions:
+    en: View definitions
+    vi: Định nghĩa view
+  include_rows:
+    en: Row estimates
+    vi: Ước lượng số dòng
+  sample_size:
+    en: Sample size
+    vi: Cỡ mẫu
+  sample_hint:
+    en: "documents per collection (1 to %{max})"
+    vi: "tài liệu mỗi collection (1 đến %{max})"
+  bad_sample:
+    en: "The sample size is a number from 1 to %{max}."
+    vi: "Cỡ mẫu là một số từ 1 đến %{max}."
+  export:
+    en: Export…
+    vi: Xuất…
+  progress:
+    en: "Read %{done} / %{total} objects"
+    vi: "Đã đọc %{done} / %{total} đối tượng"
+  saved:
+    en: "Saved %{path} (%{count} objects)."
+    vi: "Đã lưu %{path} (%{count} đối tượng)."
+  some_failed:
+    en: "%{count} could not be read; the file lists each with its error."
+    vi: "%{count} đối tượng không đọc được; tệp ghi mỗi đối tượng cùng lỗi của nó."
+  open:
+    en: Open
+    vi: Mở
+  reveal:
+    en: Reveal in Finder
+    vi: Hiện trong Finder
+  close:
+    en: Close
+    vi: Đóng
+  write_failed:
+    en: "Could not write %{path}: %{error}"
+    vi: "Không ghi được %{path}: %{error}"
+  gone:
+    en: It no longer exists.
+    vi: Đối tượng không còn nữa.
+  present:
+    en: "%{percent}% of the documents"
+    vi: "%{percent}% số tài liệu"
+  sampled:
+    en: "Sampled, %{count} documents"
+    vi: "Lấy mẫu, %{count} tài liệu"
+  h_title:
+    en: Data dictionary
+    vi: Từ điển dữ liệu
+  h_connection:
+    en: Connection
+    vi: Kết nối
+  h_schema:
+    en: Schema
+    vi: Schema
+  h_database:
+    en: Database
+    vi: Cơ sở dữ liệu
+  h_generated:
+    en: Generated
+    vi: Tạo lúc
+  h_contents:
+    en: Contents
+    vi: Mục lục
+  h_table:
+    en: Table
+    vi: Bảng
+  h_view:
+    en: View
+    vi: View
+  h_materialized_view:
+    en: Materialized view
+    vi: Materialized view
+  h_collection:
+    en: Collection
+    vi: Collection
+  h_rows:
+    en: Rows (estimate)
+    vi: Số dòng (ước lượng)
+  h_columns:
+    en: Columns
+    vi: Cột
+  h_number:
+    en: "#"
+    vi: "#"
+  h_name:
+    en: Name
+    vi: Tên
+  h_type:
+    en: Type
+    vi: Kiểu
+  h_nullable:
+    en: Nullable
+    vi: Cho phép NULL
+  h_default:
+    en: Default
+    vi: Mặc định
+  h_pk:
+    en: PK
+    vi: Khoá chính
+  h_comment:
+    en: Comment
+    vi: Ghi chú
+  h_keys:
+    en: Keys
+    vi: Khoá
+  h_fks:
+    en: Foreign keys
+    vi: Khoá ngoại
+  h_indexes:
+    en: Indexes
+    vi: Chỉ mục
+  h_unique:
+    en: Unique
+    vi: Duy nhất
+  h_method:
+    en: Method
+    vi: Phương thức
+  h_on_delete:
+    en: on delete
+    vi: khi xoá
+  h_on_update:
+    en: on update
+    vi: khi cập nhật
+  h_definition:
+    en: Definition
+    vi: Định nghĩa
+  h_validator:
+    en: Validator
+    vi: Bộ kiểm tra
+  h_error:
+    en: Could not be read
+    vi: Không đọc được
+  h_yes:
+    en: "yes"
+    vi: "có"
+  h_no:
+    en: "no"
+    vi: "không"
+  h_key_primary:
+    en: Primary key
+    vi: Khoá chính
+  h_key_unique:
+    en: Unique key
+    vi: Khoá duy nhất

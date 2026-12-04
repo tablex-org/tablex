@@ -9,9 +9,11 @@ use crate::catalog::{
     CatalogConstraint, CatalogConstraintKind, CatalogForeignKey, CatalogIndex, CatalogTrigger,
     TableProperties,
 };
+use crate::binary_value::format_size;
+use crate::partitions::PartitionRow;
 use gpui::{SharedString, UniformListScrollHandle};
 use gpui_component::input::EditorState;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub const DEFINITION_MAX: f32 = 420.0;
@@ -122,6 +124,7 @@ type RawTable = (Vec<PropertyColumn>, Vec<(Vec<String>, Option<String>)>);
 fn raw_rows(
     tab: PropertiesTab,
     props: &TableProperties,
+    virtual_keys: &[CatalogForeignKey],
 ) -> Option<RawTable> {
     use CellStyle::{Definition, Name, Plain};
     Some(match tab {
@@ -159,8 +162,10 @@ fn raw_rows(
             ],
             props
                 .foreign_keys
-                .as_ref()?
+                .as_deref()
+                .or_else(|| (!virtual_keys.is_empty()).then_some(&[][..]))?
                 .iter()
+                .chain(virtual_keys)
                 .map(|fk| {
                     (
                         vec![
@@ -213,8 +218,10 @@ fn raw_rows(
             ],
             props
                 .references
-                .as_ref()?
+                .as_deref()
+                .or_else(|| (!virtual_keys.is_empty()).then_some(&[][..]))?
                 .iter()
+                .chain(virtual_keys)
                 .map(|fk| {
                     (
                         vec![
@@ -255,15 +262,66 @@ fn raw_rows(
                 })
                 .collect(),
         ),
-        PropertiesTab::Columns | PropertiesTab::Ddl => return None,
+        PropertiesTab::Columns | PropertiesTab::Partitions | PropertiesTab::Ddl => return None,
     })
 }
 
 impl PropertyTable {
     /// Builds the list model of `tab`; columns whose values are all empty are
     /// hidden (the Name column always stays).
+    #[cfg(test)]
     pub fn build(tab: PropertiesTab, props: &TableProperties) -> Option<Self> {
-        let (columns, raw) = raw_rows(tab, props)?;
+        Self::build_with(tab, props, &[])
+    }
+
+    /// [`Self::build`] with the virtual foreign keys of the table (the ones that leave it for the Foreign Keys list, the ones that
+    /// reach it for References; other lists ignore them) listed after the driver's own.
+    pub fn build_with(tab: PropertiesTab, props: &TableProperties, virtual_keys: &[CatalogForeignKey]) -> Option<Self> {
+        Some(Self::from_raw(tab, raw_rows(tab, props, virtual_keys)?))
+    }
+
+    /// The Partitions list: name, method, bound (or the expression the table is partitioned by), rows, data, index, created. A
+    /// MySQL or MariaDB sub-partition is a row of its own, named `partition / sub-partition`; a PostgreSQL partition in another
+    /// schema than the table's (`schema`) says which.
+    pub fn partitions(list: &[PartitionRow], schema: &str) -> Self {
+        use CellStyle::{Name, Plain};
+        let size = |bytes: Option<u64>| bytes.map(|bytes| format_size(usize::try_from(bytes).unwrap_or(usize::MAX))).unwrap_or_default();
+        let columns = vec![
+            column(tstatic!("properties.name"), Name),
+            column(tstatic!("properties.method"), Plain),
+            column(tstatic!("properties.partition_bound"), Plain),
+            column(tstatic!("properties.rows_estimate"), Plain),
+            column(tstatic!("properties.data_size"), Plain),
+            column(tstatic!("properties.index_size"), Plain),
+            column(tstatic!("properties.created"), Plain),
+        ];
+        let raw = list
+            .iter()
+            .map(|row| {
+                let name = match (row.subpartition.is_empty(), row.schema.is_empty() || row.schema == schema) {
+                    (false, _) => format!("{} / {}", row.name, row.subpartition),
+                    (true, true) => row.name.clone(),
+                    (true, false) => format!("{}.{}", row.schema, row.name),
+                };
+                (
+                    vec![
+                        name,
+                        row.shown_method().to_owned(),
+                        collapse(row.bound_or_expression()),
+                        row.rows.map(|rows| rows.to_string()).unwrap_or_default(),
+                        size(row.data),
+                        size(row.index),
+                        row.created.clone(),
+                    ],
+                    Some(row.bound_or_expression().to_owned()),
+                )
+            })
+            .collect();
+        Self::from_raw(PropertiesTab::Partitions, (columns, raw))
+    }
+
+    /// The list model of `tab` from its columns and raw rows.
+    fn from_raw(tab: PropertiesTab, (columns, raw): RawTable) -> Self {
         let keep: Vec<usize> = (0..columns.len())
             .filter(|&index| {
                 index == 0 || raw.is_empty() || raw.iter().any(|(cells, _)| !cells[index].is_empty())
@@ -287,7 +345,7 @@ impl PropertyTable {
             .collect();
         let columns: Vec<PropertyColumn> = keep.iter().map(|&index| columns[index].clone()).collect();
         let filtered: Vec<usize> = (0..rows.len()).collect();
-        Some(Self {
+        Self {
             tab,
             columns: Arc::new(columns),
             rows: Arc::new(rows),
@@ -296,7 +354,7 @@ impl PropertyTable {
             filtered_for: String::new(),
             selected: None,
             scroll: UniformListScrollHandle::new(),
-        })
+        }
     }
 
     /// Sizes every column to `max(header, widest cell) + padding`, capped.
@@ -452,6 +510,12 @@ pub struct PropertiesState {
     /// Set by an explicit refresh; the next sync refetches the same key while
     /// the cached data stays visible.
     pub stale: bool,
+    /// Columns that are part of a foreign key of the table; rebuilt with `data`, read by the
+    /// grid headers (a link icon) every frame.
+    pub fk_columns: HashSet<String>,
+    /// The partitions of the table, when it has any (read by the app beside the driver's description; `None`: the table has
+    /// none, or they could not be read, and the Partitions sub-tab is not shown).
+    pub partitions: Option<Arc<Vec<PartitionRow>>>,
 }
 
 impl PropertiesState {
@@ -459,6 +523,8 @@ impl PropertiesState {
     pub fn begin(&mut self, key: PropertiesKey) {
         if self.key.as_ref().is_none_or(|old| !old.same_table(&key)) {
             self.data = None;
+            self.fk_columns.clear();
+            self.partitions = None;
             self.tables.clear();
             self.revision += 1;
         }
@@ -483,6 +549,7 @@ impl PropertiesState {
         }
         match result {
             Ok(properties) => {
+                self.fk_columns = properties.foreign_keys.iter().flatten().flat_map(|fk| fk.columns.iter().cloned()).collect();
                 self.data = Some(Arc::new(properties));
                 self.revision += 1;
                 self.tables.clear();
@@ -495,9 +562,17 @@ impl PropertiesState {
 
     /// Sub-tabs to show, in order: Columns plus every reported list.
     pub fn visible_tabs(&self) -> impl Iterator<Item = PropertiesTab> + '_ {
-        PropertiesTab::ALL
-            .into_iter()
-            .filter(|tab| tab.available(self.data.as_deref()))
+        PropertiesTab::ALL.into_iter().filter(|tab| {
+            tab.available(self.data.as_deref()) || (*tab == PropertiesTab::Partitions && self.partitions.is_some())
+        })
+    }
+
+    /// Keeps the partitions read for `key` (ignored for a superseded one); the Partitions list is built again.
+    pub fn set_partitions(&mut self, key: &PropertiesKey, partitions: Option<Arc<Vec<PartitionRow>>>) {
+        if self.key.as_ref() == Some(key) && self.partitions != partitions {
+            self.partitions = partitions;
+            self.tables.remove(&PropertiesTab::Partitions);
+        }
     }
 }
 
@@ -595,6 +670,48 @@ mod tests {
             Some("CREATE TRIGGER audit\n    AFTER INSERT ON orders"),
             "the tooltip keeps the full definition"
         );
+    }
+
+    #[test]
+    fn the_partitions_list_names_sub_partitions_and_other_schemas_and_drops_the_columns_nothing_fills() {
+        let row = |schema: &str, name: &str, bound: &str| PartitionRow {
+            schema: schema.into(),
+            name: name.into(),
+            method: "RANGE".into(),
+            bound: bound.into(),
+            rows: Some(5),
+            data: Some(8192),
+            ..Default::default()
+        };
+        let sub = PartitionRow { subpartition: "asp0".into(), sub_method: "HASH".into(), expression: "y".into(), rows: None, data: Some(16_384), ..row("", "a", "") };
+        let list = [row("public", "p1", "FOR VALUES FROM (1) TO (2)"), row("archive", "p2", "DEFAULT"), sub];
+        let table = PropertyTable::partitions(&list, "public");
+        // No index sizes and no creation times: those columns are not shown.
+        assert_eq!(headers(&table), ["Name", "Method", "Bound", "Rows (estimate)", "Data"]);
+        assert_eq!(cells(&table, 0), ["p1", "RANGE", "FOR VALUES FROM (1) TO (2)", "5", "8.0 KB"]);
+        // A partition of another schema says so; a sub-partition shows its own method and, with no bound, what the table is divided by.
+        assert_eq!(cells(&table, 1)[0], "archive.p2");
+        assert_eq!(cells(&table, 2), ["a / asp0", "HASH", "y", "", "16.0 KB"]);
+        assert_eq!(table.rows[0].tooltip.as_deref(), Some("FOR VALUES FROM (1) TO (2)"));
+        assert_eq!(table.title(), "Partitions (3)");
+    }
+
+    #[test]
+    fn the_partitions_sub_tab_is_shown_only_for_what_the_app_read() {
+        let mut state = PropertiesState::default();
+        let key = PropertiesKey { connection: "c".into(), database: "d".into(), schema: "s".into(), object: "t".into(), session: 1 };
+        state.begin(key.clone());
+        assert!(state.finish(&key, Ok(props())));
+        assert!(!state.visible_tabs().any(|tab| tab == PropertiesTab::Partitions));
+        let list = Arc::new(vec![PartitionRow { name: "p1".into(), ..Default::default() }]);
+        state.set_partitions(&key, Some(list.clone()));
+        assert!(state.visible_tabs().any(|tab| tab == PropertiesTab::Partitions));
+        // Another table's answer is not kept, and a new table starts without them.
+        let other = PropertiesKey { object: "u".into(), ..key.clone() };
+        state.set_partitions(&other, None);
+        assert_eq!(state.partitions, Some(list));
+        state.begin(other);
+        assert!(state.partitions.is_none());
     }
 
     #[test]
@@ -727,7 +844,7 @@ mod language_tests {
         let read = |locale: Locale| {
             set(locale);
             let tabs: Vec<&str> = PropertiesTab::ALL.iter().map(|tab| tab.label()).collect();
-            let headers: Vec<&str> = raw_rows(PropertiesTab::ForeignKeys, &TableProperties { foreign_keys: Some(Vec::new()), ..Default::default() })
+            let headers: Vec<&str> = raw_rows(PropertiesTab::ForeignKeys, &TableProperties { foreign_keys: Some(Vec::new()), ..Default::default() }, &[])
                 .map(|(columns, _)| columns.iter().map(|column| column.header).collect())
                 .unwrap_or_else(|| vec!["(none)"]);
             (tabs, headers, yes_no(true))
@@ -735,8 +852,8 @@ mod language_tests {
         let (english_tabs, english_headers, english_yes) = read(Locale::En);
         let (vietnamese_tabs, vietnamese_headers, vietnamese_yes) = read(Locale::Vi);
         set(before);
-        assert_eq!(english_tabs, ["Columns", "Keys", "Foreign Keys", "Indexes", "References", "Triggers", "DDL"]);
-        assert_eq!(vietnamese_tabs, ["Cột", "Khoá", "Khoá ngoại", "Chỉ mục", "Tham chiếu", "Trigger", "DDL"]);
+        assert_eq!(english_tabs, ["Columns", "Keys", "Foreign Keys", "Indexes", "References", "Triggers", "Partitions", "DDL"]);
+        assert_eq!(vietnamese_tabs, ["Cột", "Khoá", "Khoá ngoại", "Chỉ mục", "Tham chiếu", "Trigger", "Phân vùng", "DDL"]);
         assert_eq!(english_headers, ["Name", "Columns", "References", "On Update", "On Delete"]);
         assert_eq!(vietnamese_headers, ["Tên", "Cột", "Tham chiếu", "Khi cập nhật", "Khi xoá"]);
         assert_eq!((english_yes.as_str(), vietnamese_yes.as_str()), ("Yes", "Có"));

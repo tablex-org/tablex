@@ -1585,6 +1585,7 @@ impl AssistantPanel {
 
     /// The always-visible line of a reasoning block or a tool step: a chevron, an optional
     /// state icon, the title and (for a step) its arguments.
+    #[allow(clippy::too_many_arguments)] // each parameter is one input of the row; a parameter struct would only rename the list
     fn disclosure_header(
         &self,
         id: (&'static str, usize),
@@ -3036,6 +3037,7 @@ fn history_menu_width(dock: f32) -> f32 {
     (dock - HISTORY_MENU_INSET).clamp(HISTORY_MENU_MIN, HISTORY_MENU_MAX)
 }
 
+#[allow(clippy::too_many_arguments)] // each parameter is one input of the menu; a parameter struct would only rename the list
 fn history_menu(
     menu: PopupMenu,
     width: f32,

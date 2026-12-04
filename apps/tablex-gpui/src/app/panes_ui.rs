@@ -265,6 +265,9 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // A file tab that may have changed on disk is looked at (off this thread) as it is drawn.
+        self.file_tab_drawn(tab_id, window, cx);
+        let file_banner = self.render_file_banner(tab_id, cx);
         let Some(tab) = self.workspace.tab(tab_id) else {
             return div().into_any_element();
         };
@@ -280,17 +283,24 @@ impl AppRoot {
         let is_welcome = tab.kind == TabKind::Welcome;
         let is_error_log = tab.kind == TabKind::ErrorLog;
         let history = (tab.kind == TabKind::History).then(|| self.history.view.clone()).flatten();
+        let tasks = (tab.kind == TabKind::Tasks).then(|| self.tasks.view.clone()).flatten();
         let is_diagram = tab.kind == TabKind::Diagram;
         let is_source = tab.kind == TabKind::Source;
         let is_compare = tab.kind == TabKind::Compare;
         let import = (tab.kind == TabKind::Import).then(|| self.imports.get(&tab_id).cloned()).flatten();
+        let mock_data = (tab.kind == TabKind::MockData).then(|| self.mock_datas.get(&tab_id).cloned()).flatten();
         let transfer = (tab.kind == TabKind::Transfer).then(|| self.transfers.get(&tab_id).cloned()).flatten();
         let file_run = (tab.kind == TabKind::SqlFile).then(|| self.file_runs.get(&tab_id).cloned()).flatten();
         let backup = matches!(tab.kind, TabKind::Backup | TabKind::Restore).then(|| self.backups.get(&tab_id).cloned()).flatten();
         let accounts = (tab.kind == TabKind::Accounts).then(|| self.accounts.get(&tab_id).cloned()).flatten();
         let process_list = (tab.kind == TabKind::ProcessList).then(|| self.process_lists.get(&tab_id).cloned()).flatten();
+        let dashboard = (tab.kind == TabKind::Dashboard).then(|| self.dashboards.get(&tab_id).cloned()).flatten();
+        let redis_slowlog = (tab.kind == TabKind::RedisSlowlog).then(|| self.redis_slowlogs.get(&tab_id).cloned()).flatten();
+        let redis_pubsub = (tab.kind == TabKind::RedisPubSub).then(|| self.redis_pubsubs.get(&tab_id).cloned()).flatten();
         let schema_compare = (tab.kind == TabKind::SchemaCompare).then(|| self.schema_compares.get(&tab_id).cloned()).flatten();
         let find_data = (tab.kind == TabKind::FindData).then(|| self.find_datas.get(&tab_id).cloned()).flatten();
+        let profile = (tab.kind == TabKind::Profile).then(|| self.profiles.get(&tab_id).cloned()).flatten();
+        let query_builder = (tab.kind == TabKind::QueryBuilder).then(|| self.query_builders.get(&tab_id).cloned()).flatten();
         let data_compare = (tab.kind == TabKind::DataCompare).then(|| self.data_compares.get(&tab_id).cloned()).flatten();
         let connection_tab = (tab.kind == TabKind::Connection).then(|| tab.clone());
         let layout = self.results_layout(tab_id);
@@ -315,6 +325,8 @@ impl AppRoot {
                 Some(source) => self.embed_tab_results(source, cx),
                 None => div().into_any_element(),
             },
+            // A Query Builder tab embeds the result area inside its own view.
+            _ if tab.kind == TabKind::QueryBuilder => div().into_any_element(),
             // An import tab draws its own preview grid inside the wizard.
             results::surface::ResultsLayout::None | results::surface::ResultsLayout::Preview => div().into_any_element(),
             _ if moved => self.render_moved_results_note(tab_id, place, cx),
@@ -448,11 +460,17 @@ impl AppRoot {
         let backup = backup.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let accounts = accounts.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let process_list = process_list.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let dashboard = dashboard.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let redis_slowlog = redis_slowlog.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let redis_pubsub = redis_pubsub.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let schema_compare = schema_compare.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let find_data = find_data.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let profile = profile.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let query_builder = query_builder.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let data_compare = data_compare.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let error_log = is_error_log.then(|| self.render_error_log_tab(window, cx));
         let history = history.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let tasks = tasks.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let driver_manager = if is_driver_manager {
             self.render_driver_manager(window, cx)
         } else {
@@ -530,6 +548,7 @@ impl AppRoot {
                     .on_file_drop_exit(cx.listener(|this, _, _, cx| this.file_drag_left(cx)))
                     .on_drop(cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| this.drop_files_on_tab(tab_id, paths, window, cx)))
             })
+            .children(file_banner)
             .children(editor_area)
             .children(split)
             .child(connection)
@@ -541,15 +560,22 @@ impl AppRoot {
             .children(compare)
             .children(import)
             .children(transfer)
+            .children(mock_data.map(|view| div().flex_1().min_h_0().min_w_0().child(view)))
             .children(file_run)
             .children(backup)
             .children(accounts)
             .children(process_list)
+            .children(dashboard)
+            .children(redis_slowlog)
+            .children(redis_pubsub)
             .children(schema_compare)
             .children(find_data)
+            .children(profile)
+            .children(query_builder)
             .children(data_compare)
             .children(error_log)
             .children(history)
+            .children(tasks)
             .children(result_content)
             .children(drop_highlight)
             .into_any_element()

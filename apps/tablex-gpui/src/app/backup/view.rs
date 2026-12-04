@@ -19,8 +19,8 @@ use super::super::data_transfer::{Namespace, TableNames, TargetConnection};
 use super::super::*;
 use super::model::{ArchiveState, CheckItem, Checklist, Flag, Loading, Mode, Scope, Step, ToolState};
 use super::tab::{RunRequest, Work};
-use crate::backup::command::{Content, MysqlDumpOptions, MysqlScope, OptionsError, PgDumpOptions, PgFormat, PgRestoreOptions, PgScope};
-use crate::backup::job::{DumpOptions, Report};
+use crate::backup::command::{Content, MongoDumpOptions, MongoRestoreOptions, MongoScope, MysqlDumpOptions, MysqlScope, OptionsError, PgDumpOptions, PgFormat, PgRestoreOptions, PgScope, ReadPreference};
+use crate::backup::job::{DumpOptions, Report, RestoreOptions};
 use crate::backup::process::{CancelToken, RunState, Snapshot};
 use crate::backup::toc::{ArchiveKind, Toc};
 
@@ -70,6 +70,20 @@ fn input(placeholder: impl Into<gpui::SharedString>, value: &str, window: &mut W
 
 fn labels<S: Into<SharedString>>(texts: impl IntoIterator<Item = S>) -> Vec<SharedString> {
     texts.into_iter().map(Into::into).collect()
+}
+
+/// The choices of the Format select of a `kind` server: the formats of `pg_dump`, or where `mongodump` writes.
+fn format_labels(kind: ConnectionKind) -> Vec<SharedString> {
+    if kind == ConnectionKind::Mongodb {
+        labels([t!("backup.mongo_folder_format"), t!("backup.mongo_archive_format")])
+    } else {
+        labels(PgFormat::ALL.iter().map(|format| format.label()))
+    }
+}
+
+/// The choices of the read preference select: the server's default, then each mode.
+fn read_preference_labels() -> Vec<SharedString> {
+    std::iter::once(SharedString::from(t!("backup.server_default").into_owned())).chain(ReadPreference::ALL.iter().map(|mode| SharedString::from(mode.mode()))).collect()
 }
 
 /// Where the wizard starts.
@@ -123,9 +137,14 @@ pub(in crate::app) struct BackupView {
     // ---- settings
     pub(super) format_select: SelectEntity,
     pub(super) content_select: SelectEntity,
+    pub(super) read_preference_select: SelectEntity,
     pub(super) flags: HashSet<Flag>,
     pub(super) compression: gpui::Entity<InputState>,
     pub(super) jobs: gpui::Entity<InputState>,
+    /// MongoDB: the filter of a one-collection dump, the namespaces a restore is limited to, and the database it moves.
+    pub(super) query: gpui::Entity<InputState>,
+    pub(super) ns_include: gpui::Entity<InputState>,
+    pub(super) ns_from: gpui::Entity<InputState>,
     pub(super) output: Option<PathBuf>,
     pub(super) toc: Option<Arc<Toc>>,
     pub(super) toc_loading: Loading,
@@ -174,7 +193,7 @@ impl BackupView {
             target,
             namespaces,
             namespace_select,
-            scope_select: select_of(labels(Scope::choices(kind).iter().map(|scope| scope.label())), scope, window, cx),
+            scope_select: select_of(labels(Scope::choices(kind).iter().map(|scope| scope.label_for(kind))), scope, window, cx),
             preselect: tables,
             listing: Loading::Idle,
             list: Checklist::default(),
@@ -182,11 +201,15 @@ impl BackupView {
             list_scroll: gpui::UniformListScrollHandle::new(),
             archive: archive.map(|path| Archive { path, state: ArchiveState::Detecting }),
             archive_generation: 0,
-            format_select: select_of(labels(PgFormat::ALL.iter().map(|format| format.label())), 0, window, cx),
+            format_select: select_of(format_labels(kind), 0, window, cx),
             content_select: select_of(labels(Content::ALL.iter().map(|content| content.label())), 0, window, cx),
+            read_preference_select: select_of(read_preference_labels(), 0, window, cx),
             flags: Flag::defaults(),
             compression: input("default", "", window, cx),
             jobs: input("1", "", window, cx),
+            query: input("{\"status\": \"active\"}", "", window, cx),
+            ns_include: input("shop.orders, shop.*", "", window, cx),
+            ns_from: input("shop", "", window, cx),
             output: None,
             toc: None,
             toc_loading: Loading::Idle,
@@ -231,7 +254,7 @@ impl BackupView {
                 this.reload_list(cx);
             }
         }));
-        for select in [&self.format_select, &self.content_select] {
+        for select in [&self.format_select, &self.content_select, &self.read_preference_select] {
             subscriptions.push(cx.subscribe(select, |this: &mut Self, _, _: &SelectEvent<Vec<SharedString>>, cx| {
                 this.message = None;
                 this.tool = ToolState::Unknown;
@@ -245,7 +268,7 @@ impl BackupView {
                 cx.notify();
             }
         }));
-        for state in [&self.compression, &self.jobs] {
+        for state in [&self.compression, &self.jobs, &self.query, &self.ns_include, &self.ns_from] {
             subscriptions.push(cx.subscribe_in(state, window, |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.message = None;
@@ -274,6 +297,10 @@ impl BackupView {
     }
 
     pub(super) fn format(&self, cx: &gpui::App) -> PgFormat {
+        if self.mongo() {
+            // Not a `pg_dump` format: the first choices stand in, and nothing reads them.
+            return PgFormat::Plain;
+        }
         PgFormat::ALL[self.row(&self.format_select, cx).min(PgFormat::ALL.len() - 1)]
     }
 
@@ -299,6 +326,20 @@ impl BackupView {
         self.kind == ConnectionKind::Postgres
     }
 
+    pub(super) fn mongo(&self) -> bool {
+        self.kind == ConnectionKind::Mongodb
+    }
+
+    /// MongoDB: the backup is one archive file, else a folder.
+    pub(super) fn mongo_archive(&self, cx: &gpui::App) -> bool {
+        self.mongo() && self.row(&self.format_select, cx) == 1
+    }
+
+    /// MongoDB backup: a filter is offered when the scope is the chosen collections and exactly one is chosen.
+    pub(super) fn offers_filter(&self, cx: &gpui::App) -> bool {
+        self.mongo() && self.mode == Mode::Backup && self.scope(cx) == Scope::Tables && self.list.selected() == 1
+    }
+
     /// Whether `flag` can be set now (the format or another option rules it out).
     pub(super) fn flag_enabled(&self, flag: Flag, cx: &gpui::App) -> bool {
         match flag {
@@ -311,20 +352,32 @@ impl BackupView {
     }
 
     /// The options drawn on the Settings step, in order.
-    pub(super) fn visible_flags(&self) -> &'static [Flag] {
-        match (self.mode, self.postgres()) {
+    pub(super) fn visible_flags(&self) -> Vec<Flag> {
+        if self.mongo() {
+            return match self.mode {
+                Mode::Backup => vec![Flag::Gzip],
+                // An archive says by itself whether it is compressed; a folder does not.
+                Mode::Restore => [Flag::Gzip, Flag::MongoDrop, Flag::NoIndexRestore, Flag::StopOnError, Flag::DryRun].into_iter().filter(|flag| *flag != Flag::Gzip || matches!(self.restorable(), Some((_, ArchiveKind::MongoDirectory)))).collect(),
+            };
+        }
+        let flags: &'static [Flag] = match (self.mode, self.postgres()) {
             (Mode::Backup, true) => &[Flag::NoOwner, Flag::NoPrivileges, Flag::Clean, Flag::Create],
             (Mode::Backup, false) => &[Flag::SingleTransaction, Flag::Routines, Flag::Triggers, Flag::Events, Flag::NoData, Flag::AddDropTable, Flag::ExtendedInsert, Flag::CreateDatabase, Flag::AddDropDatabase],
             (Mode::Restore, _) => &[Flag::RestoreClean, Flag::RestoreNoOwner, Flag::RestoreSingleTransaction],
-        }
+        };
+        flags.to_vec()
     }
 
     pub(super) fn shows_compression(&self, cx: &gpui::App) -> bool {
         self.mode == Mode::Backup && self.postgres() && matches!(self.format(cx), PgFormat::Custom | PgFormat::Directory)
     }
 
-    /// Parallel jobs: a directory backup, and the restore of a custom or directory archive (`pg_restore` refuses them for a tar).
+    /// Parallel jobs: a directory backup, and the restore of a custom or directory archive (`pg_restore` refuses them for a tar);
+    /// for MongoDB, the collections a dump reads at once.
     pub(super) fn shows_jobs(&self, cx: &gpui::App) -> bool {
+        if self.mongo() {
+            return self.mode == Mode::Backup;
+        }
         self.postgres()
             && match self.mode {
                 Mode::Backup => self.format(cx) == PgFormat::Directory,
@@ -344,24 +397,31 @@ impl BackupView {
         Self::number(&self.jobs, cx).ok().flatten()
     }
 
-    /// The archive chosen, once it is known to be one `pg_restore` reads: of a PostgreSQL connection (MySQL and MariaDB have
-    /// no archives, and a connection switched to one after the choice leaves nothing to restore).
+    /// The archive chosen, once it is known to be one the server's tool reads: a `pg_dump` archive of a PostgreSQL connection, a
+    /// `mongodump` archive or folder of a MongoDB one (MySQL and MariaDB have no archives, and a connection switched to another
+    /// kind after the choice leaves nothing to restore).
     pub(super) fn restorable(&self) -> Option<(&PathBuf, ArchiveKind)> {
         match &self.archive {
-            Some(Archive { path, state: ArchiveState::Ready(kind) }) if *kind != ArchiveKind::Plain && self.postgres() => Some((path, *kind)),
+            Some(Archive { path, state: ArchiveState::Ready(kind) }) if (kind.is_postgres() && self.postgres()) || (kind.is_mongo() && self.mongo()) => Some((path, *kind)),
             _ => None,
         }
     }
 
-    /// A pg_dump archive chosen for a MySQL or MariaDB connection: it restores into PostgreSQL only.
+    /// An archive of one server chosen for a connection of another: a `pg_dump` archive for MySQL, MariaDB or MongoDB, a `mongodump`
+    /// one for the others.
     pub(super) fn archive_for_other_server(&self) -> bool {
-        matches!(&self.archive, Some(Archive { state: ArchiveState::Ready(kind), .. }) if *kind != ArchiveKind::Plain) && !self.postgres()
+        matches!(&self.archive, Some(Archive { state: ArchiveState::Ready(kind), .. }) if (kind.is_postgres() && !self.postgres()) || (kind.is_mongo() && !self.mongo()))
+    }
+
+    /// A file chosen for a MongoDB connection that is neither a `mongodump` archive nor a dump folder.
+    pub(super) fn not_a_mongo_backup(&self) -> bool {
+        self.mongo() && matches!(&self.archive, Some(Archive { state: ArchiveState::Ready(ArchiveKind::Plain), .. }))
     }
 
     /// An SQL script, which Run SQL File restores: every file of a MySQL or MariaDB connection, a plain dump of PostgreSQL.
     pub(super) fn script(&self) -> Option<&PathBuf> {
         match &self.archive {
-            Some(Archive { path, state: ArchiveState::Ready(ArchiveKind::Plain) }) => Some(path),
+            Some(Archive { path, state: ArchiveState::Ready(ArchiveKind::Plain) }) if !self.mongo() => Some(path),
             _ => None,
         }
     }
@@ -392,8 +452,8 @@ impl BackupView {
             }
             Scope::Tables => {
                 self.listing = Loading::Pending;
-                let target = self.target.clone();
-                let _ = self.root.update(cx, |root, cx| root.transfer_load_tables(&target, cx));
+                let (target, kind) = (self.target.clone(), self.kind);
+                let _ = self.root.update(cx, |root, cx| root.backup_load_tables(&target, kind, cx));
                 self.poll_listing(cx);
             }
         }
@@ -405,8 +465,8 @@ impl BackupView {
         if self.listing != Loading::Pending {
             return;
         }
-        let target = self.target.clone();
-        let Ok(names) = self.root.read_with(cx, |root, _| root.transfer_table_names(&target)) else { return };
+        let (target, kind) = (self.target.clone(), self.kind);
+        let Ok(names) = self.root.read_with(cx, |root, _| root.backup_table_names(&target, kind)) else { return };
         match names {
             TableNames::Loading => {}
             TableNames::Failed(message) => self.listing = Loading::Failed(message),
@@ -510,7 +570,9 @@ impl BackupView {
         let names: Vec<SharedString> = namespaces.iter().map(Namespace::label).collect();
         self.namespaces = namespaces;
         let (select, scope) = (self.namespace_select.clone(), self.scope_select.clone());
-        let scope_labels = labels(Scope::choices(self.kind).iter().map(|scope| scope.label()));
+        let kind = self.kind;
+        let scope_labels = labels(Scope::choices(kind).iter().map(|scope| scope.label_for(kind)));
+        let format = self.format_select.clone();
         select.update(cx, |select, cx| {
             select.set_items(names, window, cx);
             select.set_selected_index(Some(IndexPath::default().row(0)), window, cx);
@@ -518,6 +580,10 @@ impl BackupView {
         // Another kind of server has other choices and other options.
         scope.update(cx, |select, cx| {
             select.set_items(scope_labels, window, cx);
+            select.set_selected_index(Some(IndexPath::default().row(0)), window, cx);
+        });
+        format.update(cx, |select, cx| {
+            select.set_items(format_labels(kind), window, cx);
             select.set_selected_index(Some(IndexPath::default().row(0)), window, cx);
         });
         self.output = None;
@@ -565,7 +631,7 @@ impl BackupView {
                     self.step = Step::Settings;
                     self.message = None;
                     self.tool = ToolState::Unknown;
-                    if self.mode == Mode::Restore {
+                    if self.mode == Mode::Restore && self.postgres() {
                         self.load_toc(cx);
                     }
                 }
@@ -603,7 +669,13 @@ impl BackupView {
     pub(super) fn default_file_name(&self, cx: &gpui::App) -> String {
         let database: String = self.target.database.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') { ch } else { '_' }).collect();
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        let extension = if self.postgres() { self.format(cx).extension() } else { Some("sql") };
+        let extension = if self.postgres() {
+            self.format(cx).extension()
+        } else if self.mongo() {
+            self.mongo_archive(cx).then_some(if self.flag(Flag::Gzip) { "archive.gz" } else { "archive" })
+        } else {
+            Some("sql")
+        };
         match extension {
             Some(extension) => format!("{database}-{stamp}.{extension}"),
             None => format!("{database}-{stamp}"),
@@ -682,6 +754,38 @@ impl BackupView {
         Ok(options)
     }
 
+    fn mongo_dump_options(&self, cx: &gpui::App) -> Result<MongoDumpOptions, SettingsError> {
+        let scope = match self.scope(cx) {
+            Scope::Tables => {
+                let (selected, others): (Vec<&CheckItem>, Vec<&CheckItem>) = self.list.items.iter().partition(|item| item.selected);
+                let names = |items: Vec<&CheckItem>| items.into_iter().map(|item| item.label.to_string()).collect::<Vec<_>>();
+                MongoScope::Collections { selected: names(selected), others: names(others) }
+            }
+            _ => MongoScope::Database,
+        };
+        let parallel_collections = Self::number(&self.jobs, cx).map_err(|()| SettingsError::NotANumber(t!("backup.the_number_of_jobs")))?;
+        let query = self.offers_filter(cx).then(|| self.query.read(cx).value().to_string());
+        let read_preference = self.row(&self.read_preference_select, cx).checked_sub(1).and_then(|row| ReadPreference::ALL.get(row).copied());
+        let options = MongoDumpOptions { scope, archive: self.mongo_archive(cx), gzip: self.flag(Flag::Gzip), query, read_preference, parallel_collections };
+        options.validate()?;
+        Ok(options)
+    }
+
+    fn mongo_restore_options(&self, kind: ArchiveKind, cx: &gpui::App) -> MongoRestoreOptions {
+        let patterns = self.ns_include.read(cx).value().to_string();
+        let from = self.ns_from.read(cx).value().trim().to_owned();
+        MongoRestoreOptions {
+            archive: kind != ArchiveKind::MongoDirectory,
+            gzip: kind == ArchiveKind::MongoGzipArchive || (kind == ArchiveKind::MongoDirectory && self.flag(Flag::Gzip)),
+            drop: self.flag(Flag::MongoDrop),
+            ns_include: patterns.split(',').map(str::trim).filter(|pattern| !pattern.is_empty()).map(str::to_owned).collect(),
+            into: Some(from).filter(|from| !from.is_empty()).map(|from| (from, self.target.database.clone())),
+            no_index_restore: self.flag(Flag::NoIndexRestore),
+            stop_on_error: self.flag(Flag::StopOnError),
+            dry_run: self.flag(Flag::DryRun),
+        }
+    }
+
     fn restore_options(&self, cx: &gpui::App) -> Result<PgRestoreOptions, SettingsError> {
         let jobs = if self.shows_jobs(cx) { Self::number(&self.jobs, cx).map_err(|()| SettingsError::NotANumber(t!("backup.the_number_of_jobs")))? } else { None };
         let options = PgRestoreOptions { clean: self.flag(Flag::RestoreClean), no_owner: self.flag(Flag::RestoreNoOwner), single_transaction: self.flag(Flag::RestoreSingleTransaction), jobs, list_file: None };
@@ -698,18 +802,25 @@ impl BackupView {
     pub(super) fn work(&self, cx: &gpui::App) -> Result<Work, SettingsError> {
         match self.mode {
             Mode::Backup => {
-                let options = if self.postgres() { DumpOptions::Postgres(self.pg_dump_options(cx)?) } else { DumpOptions::Mysql(self.mysql_dump_options(cx)?) };
+                let options = match self.kind {
+                    ConnectionKind::Postgres => DumpOptions::Postgres(self.pg_dump_options(cx)?),
+                    ConnectionKind::Mongodb => DumpOptions::Mongo(self.mongo_dump_options(cx)?),
+                    _ => DumpOptions::Mysql(self.mysql_dump_options(cx)?),
+                };
                 let output = self.output.clone().ok_or(SettingsError::NoOutput)?;
                 Ok(Work::Backup { options, output })
             }
             Mode::Restore => {
-                let (path, _) = self.restorable().ok_or(if self.archive.is_some() { SettingsError::ArchiveNotReady } else { SettingsError::NoArchive })?;
+                let (path, kind) = self.restorable().ok_or(if self.archive.is_some() { SettingsError::ArchiveNotReady } else { SettingsError::NoArchive })?;
+                if self.mongo() {
+                    return Ok(Work::Restore { archive: path.clone(), options: RestoreOptions::Mongo(self.mongo_restore_options(kind, cx)), selection: None });
+                }
                 let selection = match &self.toc {
                     Some(_) if self.list.selected() == 0 => return Err(SettingsError::NothingToRestore),
                     Some(toc) if self.list.selected() < self.list.items.len() => Some((toc.clone(), self.list.selected_ids())),
                     _ => None,
                 };
-                Ok(Work::Restore { archive: path.clone(), options: self.restore_options(cx)?, selection })
+                Ok(Work::Restore { archive: path.clone(), options: RestoreOptions::Postgres(self.restore_options(cx)?), selection })
             }
         }
     }
@@ -784,7 +895,14 @@ impl BackupView {
     pub(super) fn summary_text(&self, work: &Work) -> String {
         match work {
             Work::Backup { output, .. } => t!("backup.a_backup_of_on_to", p1 = self.target.database, p2 = self.connection_name(), p3 = output.display()).into_owned(),
-            Work::Restore { archive, .. } => t!("backup.the_backup_restored_into_on", p1 = archive.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()), p2 = self.target.database, p3 = self.connection_name()).into_owned(),
+            Work::Restore { archive, options, .. } => {
+                let text = t!("backup.the_backup_restored_into_on", p1 = archive.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()), p2 = self.target.database, p3 = self.connection_name()).into_owned();
+                // A drop is the part of a restore that destroys data: the confirmation says so.
+                match options {
+                    RestoreOptions::Mongo(options) if options.drop => format!("{text}, {}", t!("backup.dropping_each_collection_first")),
+                    _ => text,
+                }
+            }
         }
     }
 
@@ -813,6 +931,44 @@ impl BackupView {
         let root = self.root.clone();
         let _ = root.update(cx, |root, cx| root.start_backup_run(request, window, cx));
         cx.notify();
+    }
+
+    /// "Save as Task…": this backup or restore and its options, handed to the dialog that asks for the name and the schedule. A
+    /// restore of chosen entries only cannot be saved: the choice is of one archive's contents.
+    pub(super) fn save_as_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run.is_some() {
+            return;
+        }
+        let work = match self.work(cx) {
+            Ok(work) => work,
+            Err(error) => {
+                self.message = Some(error.to_string());
+                return cx.notify();
+            }
+        };
+        let (kind, options, path) = match &work {
+            super::tab::Work::Backup { options, output } => (crate::app::tasks::spec::TaskKind::Backup, serde_json::to_value(options), output.clone()),
+            super::tab::Work::Restore { selection: Some(_), .. } => {
+                self.message = Some(t!("tasks.restore_selection_not_saved").into_owned());
+                return cx.notify();
+            }
+            super::tab::Work::Restore { archive, options, .. } => (crate::app::tasks::spec::TaskKind::Restore, serde_json::to_value(options), archive.clone()),
+        };
+        let Ok(options) = options else { return };
+        let body = crate::app::tasks::spec::BackupBody { namespace: crate::app::tasks::spec::NsJson::from(&self.target), options, path: path.display().to_string() };
+        let name = if kind == crate::app::tasks::spec::TaskKind::Backup { t!("tasks.default_name_backup", database = self.target.database).into_owned() } else { t!("tasks.default_name_restore", database = self.target.database).into_owned() };
+        let draft = crate::app::tasks::TaskDraft {
+            kind,
+            connection_id: self.target.connection.clone(),
+            name,
+            writes: (kind == crate::app::tasks::spec::TaskKind::Restore).then(|| self.target.connection.clone()),
+            body: serde_json::to_value(&body).unwrap_or_default(),
+            existing: None,
+            asks_folder: false,
+            asks_script: false,
+        };
+        let tab_id = self.tab_id;
+        let _ = self.root.update(cx, |root, cx| root.open_save_task_from_wizard(tab_id, draft, window, cx));
     }
 
     pub(super) fn refused(&mut self, message: String, cx: &mut Context<Self>) {
@@ -988,6 +1144,12 @@ impl BackupView {
         self.kind = kind;
         self.target.database = database.to_owned();
         cx.notify();
+    }
+
+    /// What the confirmation of the run would say, when the settings are valid.
+    #[cfg(unix)]
+    pub(in crate::app) fn summary_for_test(&self, cx: &gpui::App) -> Option<String> {
+        self.work(cx).ok().map(|work| self.summary_text(&work))
     }
 
     /// The rows the filter shows.

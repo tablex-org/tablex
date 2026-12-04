@@ -318,3 +318,120 @@ diagram:
   choose_table:
     en: "Choose the referenced table."
     vi: "Hãy chọn bảng được tham chiếu."
+  missing:
+    en: "Not on the server"
+    vi: "Không còn trên máy chủ"
+  name_empty:
+    en: "Give the diagram a name."
+    vi: "Hãy đặt tên cho sơ đồ."
+  name_long:
+    en: "The name is longer than %{max} characters."
+    vi: "Tên dài hơn %{max} ký tự."
+  name_taken:
+    en: "A diagram named \"%{name}\" exists already on this connection."
+    vi: "Kết nối này đã có sơ đồ tên \"%{name}\"."
+  copy_name:
+    en: "%{name} copy"
+    vi: "%{name} (bản sao)"
+  default_name:
+    en: "Diagram"
+    vi: "Sơ đồ"
+  name_new_prompt:
+    en: "Name of the new diagram"
+    vi: "Tên của sơ đồ mới"
+  name_rename_prompt:
+    en: "New name of the diagram"
+    vi: "Tên mới của sơ đồ"
+  name_placeholder:
+    en: "Diagram name"
+    vi: "Tên sơ đồ"
+  name_ok:
+    en: "OK"
+    vi: "OK"
+  new_title:
+    en: "New Diagram"
+    vi: "Sơ đồ mới"
+  rename_title:
+    en: "Rename Diagram"
+    vi: "Đổi tên sơ đồ"
+  list_title:
+    en: "Diagrams"
+    vi: "Sơ đồ"
+  new_diagram:
+    en: "New Diagram…"
+    vi: "Sơ đồ mới…"
+  table_count_one:
+    en: "1 table"
+    vi: "1 bảng"
+  table_count_many:
+    en: "%{count} tables"
+    vi: "%{count} bảng"
+  open:
+    en: "Open"
+    vi: "Mở"
+  rename:
+    en: "Rename"
+    vi: "Đổi tên"
+  duplicate:
+    en: "Duplicate"
+    vi: "Nhân bản"
+  delete:
+    en: "Delete"
+    vi: "Xoá"
+  delete_confirm:
+    en: "Delete?"
+    vi: "Xoá?"
+  none_yet:
+    en: "No diagrams on this connection yet."
+    vi: "Kết nối này chưa có sơ đồ nào."
+  menu_diagrams:
+    en: "Diagrams…"
+    vi: "Sơ đồ…"
+  menu_new:
+    en: "New Diagram…"
+    vi: "Sơ đồ mới…"
+  add_to:
+    en: "Add to Diagram"
+    vi: "Thêm vào sơ đồ"
+  add_tables_to:
+    en: "Add Tables to Diagram"
+    vi: "Thêm các bảng vào sơ đồ"
+  new_with_tables:
+    en: "New Diagram…"
+    vi: "Sơ đồ mới…"
+  add_table:
+    en: "Add table…"
+    vi: "Thêm bảng…"
+  add_table_tip:
+    en: "Add a table of this connection to the diagram"
+    vi: "Thêm một bảng của kết nối này vào sơ đồ"
+  add_related:
+    en: "Add related tables"
+    vi: "Thêm các bảng liên quan"
+  related_added:
+    en: "Added %{count} related tables."
+    vi: "Đã thêm %{count} bảng liên quan."
+  named_empty:
+    en: "This diagram has no tables yet."
+    vi: "Sơ đồ này chưa có bảng nào."
+  gone:
+    en: "This diagram no longer exists."
+    vi: "Sơ đồ này không còn tồn tại."
+  pick_placeholder:
+    en: "Search the table to add to the diagram"
+    vi: "Tìm bảng để thêm vào sơ đồ"
+  pick_table:
+    en: "Pick a table of the diagram's connection."
+    vi: "Hãy chọn một bảng của kết nối của sơ đồ."
+  pick_connection:
+    en: "Select a SQL connection first."
+    vi: "Hãy chọn một kết nối SQL trước."
+  export_ddl:
+    en: "DDL (CREATE statements)"
+    vi: "DDL (lệnh CREATE)"
+  fmt_ddl:
+    en: "DDL"
+    vi: "DDL"
+  no_ddl:
+    en: "This connection does not give the DDL of its tables."
+    vi: "Kết nối này không cung cấp DDL của các bảng."

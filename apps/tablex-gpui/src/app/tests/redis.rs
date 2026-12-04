@@ -63,7 +63,9 @@ fn redis_get(session: &std::sync::Arc<engine_driver_host::SharedDriverSession>, 
     let lease = guard.acquire_arrow_page(page.page_id, 0, page.row_count).ok()?;
     // SAFETY: the lease holds the Arrow C Data pair the driver exported.
     let imported = unsafe { lease.into_record_batch() }.ok()?;
-    let text = crate::grid_arrow::array_value_to_string(imported.batch.column(0).as_ref(), 0);
+    // The way a Redis tab shows a bulk reply (`AppRoot::binary_display`): text as it is, not `0x` hex.
+    let mut text = String::new();
+    crate::grid_arrow::ArrowCellReader::new(imported.batch.column(0).as_ref(), crate::grid_arrow::BinaryDisplay::ByteString).write_value(0, &mut text);
     drop(imported);
     drop(guard);
     runner.release_page(page.page_id);
@@ -236,6 +238,11 @@ impl<'a> RedisRig<'a> {
 #[gpui::test]
 #[ignore = "needs TABLEX_TEST_REDIS_URI (container tablex-test-redis)"]
 fn live_redis_connects_lists_databases_and_loads_keys_lazily_with_filter(cx: &mut TestAppContext) {
+    redis_connects_lists_databases_and_loads_keys(cx);
+}
+
+/// The body of [`live_redis_connects_lists_databases_and_loads_keys_lazily_with_filter`] (also run by the preset tests of `presets_live.rs`).
+fn redis_connects_lists_databases_and_loads_keys(cx: &mut TestAppContext) {
     let Some(uri) = redis_uri() else { return };
     let mut rig = RedisRig::new(cx, &uri);
     // 22 keys in three namespaces plus one without.
@@ -406,6 +413,11 @@ impl RedisRig<'_> {
 #[gpui::test]
 #[ignore = "needs TABLEX_TEST_REDIS_URI (container tablex-test-redis)"]
 fn live_redis_opens_every_value_type_with_a_typed_view_and_pages(cx: &mut TestAppContext) {
+    redis_opens_every_value_type(cx);
+}
+
+/// The body of [`live_redis_opens_every_value_type_with_a_typed_view_and_pages`] (also run by the preset tests of `presets_live.rs`).
+fn redis_opens_every_value_type(cx: &mut TestAppContext) {
     let Some(uri) = redis_uri() else { return };
     let mut rig = RedisRig::new(cx, &uri);
     rig.exec(&format!(r#"SET {REDIS_PREFIX}json:doc "{{\"name\":\"Ada\",\"tags\":[1,2]}}""#));
@@ -490,6 +502,11 @@ fn live_redis_opens_every_value_type_with_a_typed_view_and_pages(cx: &mut TestAp
 #[gpui::test]
 #[ignore = "needs TABLEX_TEST_REDIS_URI (container tablex-test-redis)"]
 fn live_redis_edits_round_trip_through_the_key_mutations(cx: &mut TestAppContext) {
+    redis_edits_round_trip_through_the_key_mutations(cx);
+}
+
+/// The body of [`live_redis_edits_round_trip_through_the_key_mutations`] (also run by the preset tests of `presets_live.rs`).
+fn redis_edits_round_trip_through_the_key_mutations(cx: &mut TestAppContext) {
     let Some(uri) = redis_uri() else { return };
     let mut rig = RedisRig::new(cx, &uri);
     let (hash, list, set, zset, stream, text) = (

@@ -1186,6 +1186,8 @@ pub(super) fn build_connection_menu(
         })
         .unwrap_or_default();
     let (can_create, history_loading, history_entries, history_error, can_backup, can_accounts, can_process_list) = snapshot;
+    let can_redis_panels = menu_root.update(cx, |this, _| this.redis_panels_supported(&connection_id)).unwrap_or_default();
+    let can_dashboard = menu_root.update(cx, |this, _| this.dashboard_supported(&connection_id)).unwrap_or_default();
 
     // Pin / Unpin leads the menu.
     let menu = super::sidebar_pins::pin_menu_head(
@@ -1417,6 +1419,26 @@ pub(super) fn build_connection_menu(
             }),
     );
 
+    // Export Data Dictionary: offered when the connection has one database to export (the one it connects to).
+    let dictionary_root = menu_root.clone();
+    let dictionary_id = connection_id.clone();
+    let has_dictionary = menu_root.update(cx, |this, _| this.data_dictionary_scope_of(&NavigatorNodeId::Connection { connection: dictionary_id.clone() }).is_some()).unwrap_or(false);
+    let menu = if has_dictionary {
+        menu.item(
+            PopupMenuItem::element(|_, _| div().id("connection-menu-data-dictionary").debug_selector(|| "connection-menu-data-dictionary".into()).child(t!("menu.export_data_dictionary")))
+                .icon(Icon::empty().path("icons/download.svg").size(px(12.0)))
+                .on_click(move |_, window, app| {
+                    let _ = dictionary_root.update(app, |this, cx| {
+                        if let Some(scope) = this.data_dictionary_scope_of(&NavigatorNodeId::Connection { connection: dictionary_id.clone() }) {
+                            this.open_data_dictionary(scope, window, cx);
+                        }
+                    });
+                }),
+        )
+    } else {
+        menu
+    };
+
     // Paste the tables copied in the tree: opens the Data Transfer into this connection (SQL connections only).
     let paste = menu_root
         .update(cx, |this, _| {
@@ -1490,6 +1512,80 @@ pub(super) fn build_connection_menu(
                 let _ = root.update(app, |this, cx| this.open_process_list(&id, window, cx));
             },
         ))
+    } else {
+        menu
+    };
+
+    // Server Dashboard (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis): hidden for the others.
+    let menu = if can_dashboard {
+        let (root, id) = (menu_root.clone(), connection_id.clone());
+        menu.item(super::mongo_admin_view::entry_item(
+            super::mongo_admin_view::Entry {
+                selector: "connection-menu-dashboard",
+                label: t!("menu.dashboard"),
+                icon: Icon::empty().path("icons/layout-dashboard.svg").size(px(12.0)),
+                disabled: None,
+                destructive: false,
+            },
+            move |window, app| {
+                let _ = root.update(app, |this, cx| this.open_dashboard(&id, window, cx));
+            },
+        ))
+    } else {
+        menu
+    };
+
+    // Named diagrams of the connection: open, create, rename, copy, delete.
+    let menu = if menu_root.update(cx, |this, _| this.diagram_connection_supported(&connection_id)).unwrap_or_default() {
+        let (root, id) = (menu_root.clone(), connection_id.clone());
+        menu.item(super::mongo_admin_view::entry_item(
+            super::mongo_admin_view::Entry {
+                selector: "connection-menu-diagrams",
+                label: t!("diagram.menu_diagrams"),
+                icon: Icon::empty().path("icons/network.svg").size(px(12.0)),
+                disabled: None,
+                destructive: false,
+            },
+            move |window, app| {
+                let _ = root.update(app, |this, cx| this.open_diagrams_dialog(&id, window, cx));
+            },
+        ))
+        .item(super::mongo_admin_view::entry_item(
+            super::mongo_admin_view::Entry {
+                selector: "connection-menu-new-diagram",
+                label: t!("diagram.menu_new"),
+                icon: Icon::empty().path("icons/network.svg").size(px(12.0)),
+                disabled: None,
+                destructive: false,
+            },
+            {
+                let (root, id) = (menu_root.clone(), connection_id.clone());
+                move |window, app| {
+                    let target = super::results::diagram::named_dialog::NameFor::New { connection: id.clone(), home: None, tables: Vec::new() };
+                    let _ = root.update(app, |this, cx| this.open_diagram_name_dialog(target, window, cx));
+                }
+            },
+        ))
+    } else {
+        menu
+    };
+
+    // Slowlog and Pub/Sub of a Redis server: hidden for the others.
+    let menu = if can_redis_panels {
+        [
+            ("connection-menu-redis-slowlog", t!("menu.redis_slowlog"), "icons/calendar-clock.svg", true),
+            ("connection-menu-redis-pubsub", t!("menu.redis_pubsub"), "icons/arrow-left-right.svg", false),
+        ]
+        .into_iter()
+        .fold(menu, |menu, (selector, label, icon, slowlog)| {
+            let (root, id) = (menu_root.clone(), connection_id.clone());
+            menu.item(super::mongo_admin_view::entry_item(
+                super::mongo_admin_view::Entry { selector, label, icon: Icon::empty().path(icon).size(px(12.0)), disabled: None, destructive: false },
+                move |window, app| {
+                    let _ = root.update(app, |this, cx| if slowlog { this.open_redis_slowlog(&id, window, cx) } else { this.open_redis_pubsub(&id, window, cx) });
+                },
+            ))
+        })
     } else {
         menu
     };

@@ -1517,7 +1517,7 @@ fn schema_object_names(
         ],
         Type => &[("order_status", None, None), ("money_pair", None, None), ("positive_int", None, None)],
         Event => &[("nightly_cleanup", None, None)],
-        MaterializedView => &[],
+        MaterializedView | Package => &[],
     }
 }
 
@@ -1581,6 +1581,7 @@ pub fn schema_object_source(
         MaterializedView => format!(
             "CREATE MATERIALIZED VIEW {schema}.{name} AS\nSELECT date_trunc('month', created) AS month, sum(total) AS revenue\nFROM {schema}.orders\nGROUP BY 1\nWITH DATA;"
         ),
+        Package => format!("CREATE OR REPLACE PACKAGE {schema}.{name} IS\n    PROCEDURE run;\nEND {name};"),
     })
 }
 
@@ -1594,6 +1595,7 @@ fn connection(id: &str, name: &str, kind: ConnectionKind, uri: &str) -> SavedCon
         is_pinned: false,
         disabled: false,
         ssh_tunnel: false,
+        preset: None,
     }
 }
 

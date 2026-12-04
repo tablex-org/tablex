@@ -461,15 +461,22 @@ impl AppRoot {
         self.properties_edits.remove(&tab_id);
         self.source_tabs.remove(&tab_id);
         self.compare_tabs.remove(&tab_id);
+        self.file_changes.tab_removed(tab_id);
         self.imports.remove(&tab_id);
+        self.mock_datas.remove(&tab_id);
         self.transfers.remove(&tab_id);
         self.file_runs.remove(&tab_id);
         self.cancel_file_run_of_tab(tab_id);
         self.backups.remove(&tab_id);
         self.accounts.remove(&tab_id);
         self.process_lists.remove(&tab_id);
+        self.dashboards.remove(&tab_id);
+        self.redis_slowlogs.remove(&tab_id);
+        self.redis_pubsubs.remove(&tab_id);
         self.schema_compares.remove(&tab_id);
         self.find_datas.remove(&tab_id);
+        self.profiles.remove(&tab_id);
+        self.query_builders.remove(&tab_id);
         self.data_compares.remove(&tab_id);
         self.cancel_backup_of_tab(tab_id);
         self.transfer_create.remove(&tab_id);
@@ -555,6 +562,19 @@ impl AppRoot {
             self.open_discard_dialog(
                 title.into_owned(),
                 body.into_owned(),
+                move |this, _, cx| {
+                    this.close_tab(tab_id, cx);
+                    cx.notify();
+                },
+                window,
+                cx,
+            );
+            return;
+        }
+        if self.mock_data_running(tab_id, cx) {
+            self.open_discard_dialog(
+                t!("mock_data.cancel_the_run").into_owned(),
+                t!("mock_data.the_run_is_still_writing").into_owned(),
                 move |this, _, cx| {
                     this.close_tab(tab_id, cx);
                     cx.notify();
@@ -764,6 +784,7 @@ impl AppRoot {
         self.results_tab_closing(tab_id, cx);
         self.error_log_tab_closing(tab_id, cx);
         self.history_tab_closing(tab_id, cx);
+        self.tasks_tab_closing(tab_id);
         self.auto_refresh.tasks.remove(&tab_id);
         self.query_tasks.started_at.remove(&tab_id);
         if self

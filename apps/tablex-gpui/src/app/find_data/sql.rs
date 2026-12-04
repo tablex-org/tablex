@@ -66,7 +66,7 @@ pub(in crate::app) enum ColKind {
 
 /// Regular expressions are asked of the server: SQLite and SQL Server have none to ask.
 pub(in crate::app) fn supports_regex(kind: ConnectionKind) -> bool {
-    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Clickhouse | ConnectionKind::Duckdb)
+    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Clickhouse | ConnectionKind::Duckdb | ConnectionKind::Oracle)
 }
 
 /// Whether a column of this declared type is searched, and as what. Decided on the base type (`column_type::base_type_head`), never by
@@ -79,7 +79,7 @@ pub(in crate::app) fn column_kind(data_type: &str) -> Option<ColKind> {
     }
     match head.as_str() {
         "char" | "varchar" | "character" | "text" | "tinytext" | "mediumtext" | "longtext" | "nvarchar" | "nchar" | "ntext" | "string" | "fixedstring" | "citext" | "name" | "bpchar" | "clob" | "varchar2"
-        | "nvarchar2" | "utf8" | "large_utf8" | "national" => Some(ColKind::Text),
+        | "nclob" | "nvarchar2" | "utf8" | "large_utf8" | "national" => Some(ColKind::Text),
         _ => match value_kind(data_type) {
             ValueKind::Integer | ValueKind::Decimal | ValueKind::Float => Some(ColKind::Number),
             _ => None,
@@ -133,6 +133,8 @@ fn as_text(kind: ConnectionKind, column: &str, col: ColKind) -> String {
         ConnectionKind::Mssql => format!("CAST({column} AS NVARCHAR(MAX))"),
         ConnectionKind::Clickhouse => format!("toString({column})"),
         ConnectionKind::Duckdb => format!("CAST({column} AS VARCHAR)"),
+        // A JSON column (21c and later) is written out; a number is only compared by value, never as text.
+        ConnectionKind::Oracle => format!("JSON_SERIALIZE({column} RETURNING CLOB)"),
         // JSON is text already.
         ConnectionKind::Sqlite => column.to_owned(),
         _ => format!("CAST({column} AS text)"),
@@ -174,6 +176,12 @@ fn collated(kind: ConnectionKind, subject: &str, case_sensitive: bool) -> String
 
 /// The server's `LIKE` (PostgreSQL, DuckDB: `ILIKE` when case does not matter).
 fn like(kind: ConnectionKind, subject: &str, pattern: &str, case_sensitive: bool) -> String {
+    // Oracle has no `ILIKE`: both sides are upper-cased (`pattern` is `'literal' ESCAPE '!'`, see `like_pattern`).
+    if kind == ConnectionKind::Oracle && !case_sensitive {
+        if let Some((text, escape)) = pattern.rsplit_once(" ESCAPE ") {
+            return format!("UPPER({subject}) LIKE UPPER({text}) ESCAPE {escape}");
+        }
+    }
     let operator = if matches!(kind, ConnectionKind::Postgres | ConnectionKind::Duckdb) && !case_sensitive { "ILIKE" } else { "LIKE" };
     format!("{} {operator} {pattern}", collated(kind, subject, case_sensitive))
 }
@@ -187,6 +195,7 @@ fn regex_match(kind: ConnectionKind, subject: &str, pattern: &str, case_sensitiv
             let pattern = if case_sensitive { pattern.to_owned() } else { format!("(?i){pattern}") };
             format!("match({subject}, {})", literal(kind, &pattern))
         }
+        ConnectionKind::Oracle => format!("REGEXP_LIKE({subject}, {}, '{}')", literal(kind, pattern), if case_sensitive { "c" } else { "i" }),
         _ => {
             let flags = if case_sensitive { String::new() } else { ", 'i'".to_owned() };
             format!("regexp_matches({subject}, {}{flags})", literal(kind, pattern))
@@ -221,14 +230,20 @@ pub(in crate::app) fn predicate(kind: ConnectionKind, column: &str, col: ColKind
         MatchMode::StartsWith if sqlite && cs => format!("instr({subject}, {}) = 1", literal(kind, text)),
         MatchMode::StartsWith => like(kind, subject, &like_pattern(kind, "", text, "%"), cs),
         // A word boundary where the server has regular expressions; else the value with the word between spaces.
-        MatchMode::WholeWord if supports_regex(kind) && !(options.legacy_regex && kind == ConnectionKind::Mysql) => {
+        // Oracle's regular expressions have no `\b`: a whole word is looked for between spaces.
+        MatchMode::WholeWord if supports_regex(kind) && kind != ConnectionKind::Oracle && !(options.legacy_regex && kind == ConnectionKind::Mysql) => {
             let boundary = if kind == ConnectionKind::Postgres { "\\y" } else { "\\b" };
             regex_match(kind, subject, &format!("{boundary}{}{boundary}", regex::escape(text)), cs)
         }
         MatchMode::WholeWord if sqlite && cs => format!("instr(' ' || {subject} || ' ', {}) > 0", literal(kind, &format!(" {text} "))),
         MatchMode::WholeWord if sqlite => format!("(' ' || {subject} || ' ') LIKE {}", like_pattern(kind, "% ", text, " %")),
         MatchMode::WholeWord => {
-            let spaced = if kind == ConnectionKind::Mssql { format!("CONCAT(N' ', {subject}, N' ')") } else { format!("CONCAT(' ', {subject}, ' ')") };
+            let spaced = match kind {
+                ConnectionKind::Mssql => format!("CONCAT(N' ', {subject}, N' ')"),
+                // Oracle's `CONCAT` takes two arguments.
+                ConnectionKind::Oracle => format!("(' ' || {subject} || ' ')"),
+                _ => format!("CONCAT(' ', {subject}, ' ')"),
+            };
             like(kind, &spaced, &like_pattern(kind, "% ", text, " %"), cs)
         }
     }))
@@ -268,7 +283,11 @@ pub(in crate::app) fn plan(kind: ConnectionKind, qualifier: Option<&str>, table:
         return Ok(None);
     }
     let list = selected.iter().map(|name| quote("column", name)).collect::<Result<Vec<_>, _>>()?.join(", ");
-    let (top, limit) = if kind == ConnectionKind::Mssql { (format!("TOP {ROW_LIMIT} "), String::new()) } else { (String::new(), format!("\nLIMIT {ROW_LIMIT}")) };
+    let (top, limit) = match kind {
+        ConnectionKind::Mssql => (format!("TOP {ROW_LIMIT} "), String::new()),
+        ConnectionKind::Oracle => (String::new(), format!("\nFETCH FIRST {ROW_LIMIT} ROWS ONLY")),
+        _ => (String::new(), format!("\nLIMIT {ROW_LIMIT}")),
+    };
     // ClickHouse stops the query itself when it runs longer than the per-table timeout.
     let settings = if kind == ConnectionKind::Clickhouse { format!("\nSETTINGS max_execution_time = {}", TIMEOUT_SECS) } else { String::new() };
     let sql = format!("SELECT {top}{list}\nFROM {from}\nWHERE {}{limit}{settings}", conditions.join("\n   OR "));
@@ -301,7 +320,7 @@ impl Matcher {
     /// The part of `text` that matched, `col` being the kind of the column it is in.
     pub(in crate::app) fn find(&self, text: &str, col: ColKind) -> Option<Range<usize>> {
         if col == ColKind::Number {
-            return (text.trim().parse::<f64>().ok()? == self.number?).then(|| 0..text.len());
+            return (text.trim().parse::<f64>().ok()? == self.number?).then_some(0..text.len());
         }
         self.regex.as_ref()?.find(text).map(|found| found.range())
     }
@@ -424,7 +443,7 @@ pub(in crate::app) fn value_literal(dialect: SqlDialect, binary: BinaryLiteral, 
     if column_type_category(data_type) == ColumnTypeCategory::Binary {
         // The text of a byte string is `0x` and hex digits.
         let hex = text.strip_prefix("0x").unwrap_or(text);
-        return (!hex.is_empty() && hex.len() % 2 == 0 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| binary.literal(hex));
+        return (!hex.is_empty() && hex.len().is_multiple_of(2) && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| binary.literal(hex));
     }
     Some(match filter_kind(data_type) {
         SqlFilterColumnKind::Number if is_numeric_literal(text) => text.to_owned(),
@@ -523,6 +542,24 @@ mod tests {
         assert_eq!(on(ConnectionKind::Clickhouse, MatchMode::Contains, true), "positionUTF8(note, 'ab') > 0");
         assert_eq!(on(ConnectionKind::Clickhouse, MatchMode::StartsWith, true), "startsWith(note, 'ab')");
         assert_eq!(on(ConnectionKind::Clickhouse, MatchMode::StartsWith, false), "positionCaseInsensitiveUTF8(note, 'ab') = 1");
+    }
+
+    #[test]
+    fn oracle_upper_cases_both_sides_has_its_own_regexp_and_fetches_first_rows() {
+        let columns = [column("ID", "NUMBER(10)", true), column("NOTE", "VARCHAR2(40 CHAR)", false), column("DOC", "CLOB", false), column("J", "JSON", false)];
+        let find = |options: &SearchOptions| plan(ConnectionKind::Oracle, Some("SHOP"), "T", &columns, options).unwrap().unwrap().sql;
+        let sql = find(&options("a_b", MatchMode::Contains, false));
+        assert!(sql.starts_with("SELECT \"ID\", \"NOTE\", \"DOC\"\nFROM \"SHOP\".\"T\"\nWHERE "), "{sql}");
+        assert!(sql.contains("UPPER(\"NOTE\") LIKE UPPER('%a!_b%') ESCAPE '!'\n   OR UPPER(\"DOC\") LIKE UPPER('%a!_b%') ESCAPE '!'"), "{sql}");
+        assert!(sql.ends_with("\nFETCH FIRST 50 ROWS ONLY") && !sql.contains("LIMIT"), "{sql}");
+        assert!(find(&options("ab", MatchMode::StartsWith, true)).contains("\"NOTE\" LIKE 'ab%' ESCAPE '!'"));
+        assert!(find(&options("a(b)", MatchMode::Regex, false)).contains("REGEXP_LIKE(\"NOTE\", 'a(b)', 'i')"));
+        assert!(find(&options("a(b)", MatchMode::Regex, true)).contains("REGEXP_LIKE(\"NOTE\", 'a(b)', 'c')"));
+        // No word boundary in Oracle's regular expressions, and its CONCAT takes two arguments: the word is looked for between spaces.
+        assert!(find(&options("ab", MatchMode::WholeWord, true)).contains("(' ' || \"NOTE\" || ' ') LIKE '% ab %' ESCAPE '!'"));
+        let json = SearchOptions { json: true, ..options("x", MatchMode::Contains, true) };
+        assert!(find(&json).contains("JSON_SERIALIZE(\"J\" RETURNING CLOB) LIKE '%x%' ESCAPE '!'"));
+        assert!(supports_regex(ConnectionKind::Oracle));
     }
 
     #[test]

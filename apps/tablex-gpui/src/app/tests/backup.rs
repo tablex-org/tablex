@@ -35,13 +35,15 @@ impl BrTools {
         let script = format!(
             "#!/bin/sh\ncase \"$1\" in --version) echo '{version}'; exit 0;; esac\n\
              root=\"$(dirname \"$0\")/..\"\n\
-             out=''; for a in \"$@\"; do case \"$a\" in --file=*) out=\"${{a#--file=}}\";; --result-file=*) out=\"${{a#--result-file=}}\";; esac; done\n\
+             out=''; for a in \"$@\"; do case \"$a\" in --file=*) out=\"${{a#--file=}}\";; --result-file=*) out=\"${{a#--result-file=}}\";; --out=*) out=\"${{a#--out=}}\";; --archive=*) out=\"${{a#--archive=}}\";; esac; done\n\
              mode() {{ echo \"{mode}\"; }}\n\
              {{ echo \"ARGS=$*\"; echo \"PGPASSFILE=$PGPASSFILE PGSSLMODE=$PGSSLMODE\"; \
                 if [ -n \"$PGPASSFILE\" ]; then echo \"PGPASS_CONTENT=$(cat \"$PGPASSFILE\")\"; echo \"PGPASS_MODE=$(mode \"$PGPASSFILE\")\"; fi; \
-                case \"$1\" in --defaults-file=*) f=\"${{1#--defaults-file=}}\"; echo \"DEFAULTS=$f\"; echo \"DEFAULTS_CONTENT=$(cat \"$f\")\"; echo \"DEFAULTS_MODE=$(mode \"$f\")\";; esac; }} > \"$root/record\"\n\
+                case \"$1\" in --defaults-file=*) f=\"${{1#--defaults-file=}}\"; echo \"DEFAULTS=$f\"; echo \"DEFAULTS_CONTENT=$(cat \"$f\")\"; echo \"DEFAULTS_MODE=$(mode \"$f\")\";; esac; \
+                for a in \"$@\"; do case \"$a\" in --config=*) c=\"${{a#--config=}}\"; echo \"CONFIG=$c\"; echo \"CONFIG_CONTENT=$(cat \"$c\")\"; echo \"CONFIG_MODE=$(mode \"$c\")\";; \
+                --queryFile=*) q=\"${{a#--queryFile=}}\"; echo \"QUERY_CONTENT=$(cat \"$q\")\";; esac; done; }} > \"$root/record\"\n\
              echo $$ > \"$root/pid\"\n\
-             wait_for_go() {{ while [ ! -f \"$root/go\" ]; do sleep 0.05; done; }}\n\
+             wait_for_go() {{ n=0; while [ ! -f \"$root/go\" ]; do [ -d \"$root\" ] || exit 1; n=$((n+1)); [ $n -gt 1200 ] && exit 1; sleep 0.05; done; }}\n\
              {body}\n"
         );
         let path = self.path(name);
@@ -152,7 +154,7 @@ fn br_next(visual: &mut gpui::VisualTestContext) {
 
 /// Runs the wizard to the end: Run, then (the fake tool waits for it) let it go and wait for the report.
 fn br_finish(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tools: &BrTools) -> crate::backup::job::Report {
-    br_wait(app, visual, "the tool to be found", |snapshot| snapshot.tool.starts_with("pg_dump") || snapshot.tool.starts_with("pg_restore") || snapshot.tool.starts_with("mysqldump"));
+    br_wait(app, visual, "the tool to be found", |snapshot| snapshot.tool.starts_with("pg_dump") || snapshot.tool.starts_with("pg_restore") || snapshot.tool.starts_with("mysqldump") || snapshot.tool.starts_with("mongodump"));
     br_click(visual, "backup-start");
     br_wait(app, visual, "the tool to run", |snapshot| snapshot.running || snapshot.report.is_some());
     tools.go();
@@ -287,7 +289,7 @@ fn the_tables_group_and_the_schema_open_a_whole_namespace_backup_and_scope_and_f
     br_next(visual);
     let snapshot = br_snapshot(&app, visual);
     assert_eq!(snapshot.step, "source");
-    assert_eq!(snapshot.message.as_deref(), Some("Select at least one schema or table, or back up the whole database."));
+    assert_eq!(snapshot.message.as_deref(), Some("Select at least one schema, table or collection, or back up the whole database."));
 }
 
 #[gpui::test]
@@ -476,7 +478,7 @@ fn br_add_mysql(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContex
     let (scheme, name) = if kind == ConnectionKind::Mariadb { ("mariadb", "MariaDB fixture") } else { ("mysql", "MySQL fixture") };
     let key_for_app = key.clone();
     app.update(visual, |this, cx| {
-        this.saved_connections.push(SavedConnection { id, name: name.into(), uri: format!("{scheme}://root@127.0.0.1:3306/shop"), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false });
+        this.saved_connections.push(SavedConnection { id, name: name.into(), uri: format!("{scheme}://root@127.0.0.1:3306/shop"), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None });
         this.driver_runtime.session_uris.insert(key_for_app, engine_connect::records::RuntimeUri::new(format!("{scheme}://root:{BR_PASSWORD}@127.0.0.1:3306/shop?ssl-mode=REQUIRED&ssl-ca=/etc/ca.pem")));
         let mut settings = (**this.settings).clone();
         settings.query.mysqldump_path = tools.path("mysqldump").display().to_string();
@@ -1207,7 +1209,7 @@ fn live_r6_postgresql_scopes_a_too_old_tool_and_a_cancel_on_a_blocked_dump() {
     let out = tempfile::tempdir().unwrap();
     let paths = ToolPaths { pg_dump: format!("{BR_PG_BIN}/pg_dump"), ..Default::default() };
     let connection = || ToolConnection {
-        saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "live".into(), uri: pg.uri.clone(), kind: ConnectionKind::Postgres, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false },
+        saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "live".into(), uri: pg.uri.clone(), kind: ConnectionKind::Postgres, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None },
         live_uri: Some(engine_connect::records::RuntimeUri::new(pg.uri.clone())),
         tunnel: None,
     };
@@ -1384,7 +1386,7 @@ fn br_my_register(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestCont
     let key = id.to_string();
     let (uri, dump, key_for_app, kind) = (my.uri.clone(), my.dump.clone(), key.clone(), my.kind);
     app.update(visual, |this, cx| {
-        this.saved_connections.push(SavedConnection { id, name: "live".into(), uri: uri.clone(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false });
+        this.saved_connections.push(SavedConnection { id, name: "live".into(), uri: uri.clone(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None });
         this.driver_runtime.session_uris.insert(key_for_app, engine_connect::records::RuntimeUri::new(uri));
         let mut settings = (**this.settings).clone();
         settings.query.mysqldump_path = dump;
@@ -1464,7 +1466,7 @@ fn br_live_my(cx: &mut TestAppContext, kind: ConnectionKind) {
     use crate::backup::job::{run_backup, BackupJob, DumpOptions, ToolConnection};
     use crate::backup::process::{CancelToken, RunState};
     let paths = crate::backup::tools::ToolPaths { mysqldump: my.dump.clone(), ..Default::default() };
-    let connection = |uri: &str| ToolConnection { saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "live".into(), uri: my.uri.clone(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false }, live_uri: Some(engine_connect::records::RuntimeUri::new(uri)), tunnel: None };
+    let connection = |uri: &str| ToolConnection { saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "live".into(), uri: my.uri.clone(), kind, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None }, live_uri: Some(engine_connect::records::RuntimeUri::new(uri)), tunnel: None };
     let run = |uri: &str, options: MysqlDumpOptions, output: std::path::PathBuf| {
         let job = BackupJob { connection: connection(uri), database: source.clone(), options: DumpOptions::Mysql(options), output, paths: paths.clone(), server_major: None, dirs: Default::default() };
         run_backup(job, &crate::backup::tools::Locator::system(), &RunState::new(), &std::sync::Arc::new(CancelToken::default()), &|| {})
@@ -1609,7 +1611,7 @@ fn live_r6_postgresql_through_the_ssh_tunnel_backs_up_and_closes_the_tunnel() {
     let output = dir.path().join("through.dump");
     let job = BackupJob {
         connection: ToolConnection {
-            saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "tunnelled".into(), uri: uri.clone(), kind: ConnectionKind::Postgres, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: true },
+            saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "tunnelled".into(), uri: uri.clone(), kind: ConnectionKind::Postgres, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: true, preset: None },
             live_uri: Some(engine_connect::records::RuntimeUri::new(uri.clone())),
             tunnel: Some(access),
         },
@@ -1871,7 +1873,7 @@ fn live_r6_postgresql_a_database_whose_name_is_a_connection_string_is_dumped_by_
     let paths = crate::backup::tools::ToolPaths { pg_dump: format!("{BR_PG_BIN}/pg_dump"), ..Default::default() };
     let job = BackupJob {
         connection: ToolConnection {
-            saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "live".into(), uri: pg.uri.clone(), kind: ConnectionKind::Postgres, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false },
+            saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "live".into(), uri: pg.uri.clone(), kind: ConnectionKind::Postgres, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None },
             live_uri: Some(engine_connect::records::RuntimeUri::new(pg.uri.clone())),
             tunnel: None,
         },
@@ -1885,4 +1887,278 @@ fn live_r6_postgresql_a_database_whose_name_is_a_connection_string_is_dumped_by_
     let report = run_backup(job, &crate::backup::tools::Locator::system(), &RunState::new(), &std::sync::Arc::new(CancelToken::default()), &|| {});
     assert_eq!(report.outcome, BrOutcome::Completed, "{report:?}");
     assert!(std::fs::read_to_string(&output).unwrap().contains("cf_r6_marker"));
+}
+
+// ---- MongoDB --------------------------------------------------------------------------------------------------------------
+
+const BR_MONGO: &str = crate::ui_fixture::MONGO_ID;
+const BR_MONGO_DUMP: &str = "echo '2024-05-01T10:00:00.000+0000\twriting fixture_db_0.a to archive' >&2\nwait_for_go\nprintf 'archive' > \"$out\"\necho '2024-05-01T10:00:01.000+0000\tdone dumping fixture_db_0.a (3 documents)' >&2\nexit 0";
+const BR_MONGO_RESTORE: &str = "echo '2024-05-01T10:01:00.000+0000\trestoring shop.orders from archive' >&2\nwait_for_go\necho '2024-05-01T10:01:05.000+0000\t10 document(s) restored successfully. 0 document(s) failed to restore.' >&2\nexit 0";
+
+/// The Mongo fixture connection with the fake `mongodump` / `mongorestore` set in Settings, its session's own address carrying a
+/// password, and its first database (and that database's collections) loaded in the navigator.
+fn br_mongo(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext, BrTools) {
+    let (app, visual, tools) = br_pg(cx);
+    tools.install("mongodump", "mongodump version: 100.9.4", BR_MONGO_DUMP);
+    tools.install("mongorestore", "mongorestore version: 100.9.4", BR_MONGO_RESTORE);
+    app.update(visual, |this, cx| {
+        let mut settings = (**this.settings).clone();
+        settings.query.mongodump_path = tools.path("mongodump").display().to_string();
+        settings.query.mongorestore_path = tools.path("mongorestore").display().to_string();
+        *this.settings = std::sync::Arc::new(settings);
+        this.driver_runtime.session_uris.insert(BR_MONGO.into(), engine_connect::records::RuntimeUri::new(format!("mongodb://ann:{BR_PASSWORD}@127.0.0.1:27017/fixture_db_0?authSource=admin")));
+        let root = NavigatorNodeId::Connection { connection: BR_MONGO.into() };
+        this.apply_scenario_expansion(&root);
+        if let Some(database) = this.navigator.loaded_children(&root).and_then(|children| children.first().cloned()) {
+            this.apply_scenario_expansion(&database);
+        }
+        cx.notify();
+    });
+    settle(visual);
+    (app, visual, tools)
+}
+
+/// Next to the Settings step, then through the output chooser to the Run step.
+fn br_choose_output_and_run_step(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, output: &std::path::Path) {
+    br_click(visual, "backup-choose-output");
+    let chosen = output.to_owned();
+    visual.simulate_new_path_selection(move |_| Some(chosen.clone()));
+    settle(visual);
+    br_wait(app, visual, "the output to be chosen", |snapshot| snapshot.output.is_some());
+    br_next(visual);
+    br_wait(app, visual, "the tool to be found", |snapshot| snapshot.tool.starts_with("mongodump"));
+}
+
+#[gpui::test]
+fn a_mongo_backup_leaves_out_the_unchecked_collections_and_gives_the_tool_its_address_only_in_a_private_file(cx: &mut TestAppContext) {
+    let (app, visual, tools) = br_mongo(cx);
+    let out = tempfile::tempdir().unwrap();
+    let output = out.path().join("fixture.archive.gz");
+    br_open_connection(&app, visual, BrMode::Backup, BR_MONGO);
+
+    // The wizard of a MongoDB connection: its databases, collections instead of tables, no schemas.
+    let snapshot = br_snapshot(&app, visual);
+    assert_eq!((snapshot.mode, snapshot.step), (BrMode::Backup, "source"));
+    assert_eq!((snapshot.target.connection.as_str(), snapshot.target.database.as_str(), snapshot.target.schema.as_str()), (BR_MONGO, "fixture_db_0", ""));
+    assert!(snapshot.connections.iter().any(|name| name == "Mongo fixture"), "{:?}", snapshot.connections);
+    assert_eq!(app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().title.clone()), "Backup fixture_db_0");
+    assert!(visual.debug_bounds("backup-scope-note").is_some(), "the whole database is the default");
+    br_choose(visual, "backup-scope", 1);
+    br_wait(&app, visual, "the collections to be listed", |snapshot| !snapshot.listed.is_empty());
+    let listed = br_snapshot(&app, visual).listed;
+    assert!(listed.len() >= 2 && listed.iter().all(|(_, selected)| !selected), "{listed:?}");
+    let left_out = listed[0].0.clone();
+    br_click(visual, "backup-select-all");
+    br_click_item(visual, 0);
+    let chosen = br_snapshot(&app, visual).listed;
+    assert_eq!((chosen[0].1, chosen[1].1), (false, true), "{chosen:?}");
+
+    // Settings: where mongodump writes, gzip, the replica set member, the collections read at once; a filter needs one collection.
+    br_next(visual);
+    assert_eq!(br_snapshot(&app, visual).step, "settings");
+    for selector in ["backup-format", "backup-read-preference", "backup-jobs", "backup-flag-gzip", "backup-choose-output"] {
+        assert!(visual.debug_bounds(selector).is_some(), "{selector}");
+    }
+    for selector in ["backup-compression", "backup-content", "backup-query", "backup-flag-no-owner"] {
+        assert!(visual.debug_bounds(selector).is_none(), "{selector} is not for MongoDB, or for one collection only");
+    }
+    br_choose(visual, "backup-format", 1);
+    br_click(visual, "backup-flag-gzip");
+    br_choose(visual, "backup-read-preference", 3);
+    oa_type(visual, "backup-jobs", "2");
+    br_choose_output_and_run_step(&app, visual, &output);
+    assert!(visual.debug_bounds("backup-secret-note").is_some());
+
+    br_click(visual, "backup-start");
+    br_wait(&app, visual, "the tool to name its first collection", |snapshot| snapshot.progress.as_ref().is_some_and(|progress| progress.collections_seen >= 1));
+    // The window reads the counters when the worker tells it: drawn a moment after the tool printed.
+    wait_until(visual, "the collection to be drawn", |visual| visual.debug_bounds("backup-collection").is_some() && visual.debug_bounds("backup-collections").is_some());
+    assert!(visual.debug_bounds("backup-cancel").is_some());
+    tools.go();
+    br_wait(&app, visual, "the run to end", |snapshot| snapshot.report.is_some());
+    let report = br_snapshot(&app, visual).report.unwrap();
+    assert_eq!((report.operation, report.outcome.clone()), (BrOperation::Backup, BrOutcome::Completed), "{report:?}");
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "archive");
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "no unfinished file beside the backup");
+    assert!(report.tool.as_deref().is_some_and(|tool| tool.starts_with("mongodump 100.9.4")));
+
+    let record = tools.record();
+    let args = record.lines().next().unwrap();
+    for part in ["--db=fixture_db_0".to_owned(), format!("--excludeCollection={left_out}"), "--archive=".into(), "--gzip".into(), "--readPreference=secondary".into(), "--numParallelCollections=2".into()] {
+        assert!(args.contains(part.as_str()), "{part} in {args}");
+    }
+    assert!(!args.contains(BR_PASSWORD) && !args.contains("mongodb://") && !args.contains("--collection="), "{args}");
+    assert!(record.contains(&format!("CONFIG_CONTENT=uri: \"mongodb://ann:{BR_PASSWORD}@127.0.0.1:27017/?authSource=admin\"")) && record.contains("CONFIG_MODE=600"), "{record}");
+    let config = record.lines().find_map(|line| line.strip_prefix("CONFIG=")).unwrap();
+    assert!(!std::path::Path::new(config).exists(), "the config file is gone after the run");
+    assert!(!br_snapshot(&app, visual).log.join("\n").contains(BR_PASSWORD));
+    assert!(visual.debug_bounds("backup-summary").is_some() && visual.debug_bounds("backup-kept").is_some());
+}
+
+#[gpui::test]
+fn a_mongo_backup_of_one_collection_takes_a_filter_and_the_wizard_refuses_one_that_is_not_json(cx: &mut TestAppContext) {
+    let (app, visual, tools) = br_mongo(cx);
+    let out = tempfile::tempdir().unwrap();
+    let output = out.path().join("fixture-dump");
+    br_open_connection(&app, visual, BrMode::Backup, BR_MONGO);
+    br_choose(visual, "backup-scope", 1);
+    br_wait(&app, visual, "the collections to be listed", |snapshot| !snapshot.listed.is_empty());
+    br_click_item(visual, 0);
+    br_next(visual);
+    // Exactly one collection selected: the filter is offered; the default is a folder.
+    assert!(visual.debug_bounds("backup-query").is_some() && visual.debug_bounds("backup-flag-gzip").is_some());
+    oa_type(visual, "backup-query", "{status: active}");
+    br_click(visual, "backup-choose-output");
+    let chosen = output.clone();
+    visual.simulate_new_path_selection(move |_| Some(chosen.clone()));
+    settle(visual);
+    br_wait(&app, visual, "the output to be chosen", |snapshot| snapshot.output.is_some());
+    br_next(visual);
+    assert_eq!(br_snapshot(&app, visual).step, "settings");
+    assert_eq!(br_snapshot(&app, visual).message.as_deref(), Some("The filter must be a JSON object in Extended JSON, like {\"status\": \"active\"}."));
+    oa_type(visual, "backup-query", "{\"status\": \"active\"}");
+    br_next(visual);
+    let snapshot = br_snapshot(&app, visual);
+    assert_eq!((snapshot.step, snapshot.message.as_deref()), ("run", None), "the filter typed is read as typed");
+    br_wait(&app, visual, "the tool to be found", |snapshot| snapshot.tool.starts_with("mongodump"));
+    tools.install("mongodump", "mongodump version: 100.9.4", "mkdir -p \"$out/fixture_db_0\"\nprintf 'bson' > \"$out/fixture_db_0/a.bson\"\nexit 0");
+    let report = br_finish(&app, visual, &tools);
+    assert_eq!(report.outcome, BrOutcome::Completed, "{report:?}");
+    assert!(output.join("fixture_db_0/a.bson").is_file(), "a folder backup is moved into place when complete");
+    let record = tools.record();
+    let args = record.lines().next().unwrap();
+    assert!(args.contains("--collection=") && args.contains("--out=") && args.contains("--queryFile=") && !args.contains("active"), "{args}");
+    assert!(record.contains("QUERY_CONTENT={\"status\": \"active\"}"), "{record}");
+}
+
+#[gpui::test]
+fn a_mongo_restore_drop_on_a_production_connection_asks_first_and_moves_a_database(cx: &mut TestAppContext) {
+    use crate::settings::connection::PRODUCTION;
+    let (app, visual, tools) = br_mongo(cx);
+    let archive_dir = tempfile::tempdir().unwrap();
+    let archive = archive_dir.path().join("shop.archive");
+    std::fs::write(&archive, [0x6d, 0xe2, 0x99, 0x81, 0, 0, 0, 0]).unwrap();
+    publish_types(&app, visual, false);
+    give_profile(&app, visual, BR_MONGO, typed(PRODUCTION));
+
+    br_open_connection(&app, visual, BrMode::Restore, BR_MONGO);
+    assert!(visual.did_prompt_for_paths(), "Restore asks the platform for the backup");
+    assert!(visual.debug_bounds("backup-choose-folder").is_some(), "a mongodump folder is a backup too");
+    let chosen = archive.clone();
+    visual.simulate_path_prompt_response(move |_| Some(vec![chosen.clone()]));
+    settle(visual);
+    br_wait(&app, visual, "the archive to be read", |snapshot| snapshot.archive.as_ref().is_some_and(|(_, state)| state == "mongodump archive"));
+    assert!(visual.debug_bounds("backup-archive-note").is_some() && visual.debug_bounds("backup-script-note").is_none() && visual.debug_bounds("backup-wrong-server").is_none());
+    br_next(visual);
+    assert_eq!(br_snapshot(&app, visual).step, "settings");
+    for selector in ["backup-flag-mongo-drop", "backup-flag-no-index-restore", "backup-flag-stop-on-error", "backup-flag-dry-run", "backup-ns-include", "backup-ns-from"] {
+        assert!(visual.debug_bounds(selector).is_some(), "{selector}");
+    }
+    for selector in ["backup-toc", "backup-flag-gzip", "backup-flag-restore-clean"] {
+        assert!(visual.debug_bounds(selector).is_none(), "{selector}: an archive says by itself if it is compressed, and mongorestore has no contents list");
+    }
+    br_click(visual, "backup-flag-mongo-drop");
+    br_click(visual, "backup-flag-no-index-restore");
+    oa_type(visual, "backup-ns-from", "shop");
+    br_next(visual);
+    br_wait(&app, visual, "the tool to be found", |snapshot| snapshot.tool.starts_with("mongorestore 100.9.4"));
+    let summary = app.read_with(visual, |this, cx| this.backups.values().next().unwrap().read(cx).summary_for_test(cx)).expect("the settings are valid");
+    assert!(summary.contains("dropping each collection first"), "{summary}");
+
+    // Production asks first, and says what it drops.
+    br_click(visual, "backup-start");
+    assert!(visual.debug_bounds("backup-confirm").is_some(), "Production asks for its confirmation");
+    assert!(!br_snapshot(&app, visual).running && !tools.record().contains("--config"), "declined or not yet answered: nothing ran");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    br_wait(&app, visual, "the restore to run", |snapshot| snapshot.running);
+    br_wait(&app, visual, "the first collection", |snapshot| snapshot.progress.as_ref().is_some_and(|progress| progress.collection.as_deref() == Some("shop.orders")));
+    tools.go();
+    br_wait(&app, visual, "the restore to end", |snapshot| snapshot.report.is_some());
+    let report = br_snapshot(&app, visual).report.unwrap();
+    assert_eq!((report.operation, report.outcome.clone(), report.documents), (BrOperation::Restore, BrOutcome::Completed, Some((10, 0))), "{report:?}");
+    let record = tools.record();
+    let args = record.lines().next().unwrap();
+    for part in [format!("--archive={}", archive.display()), "--drop".into(), "--noIndexRestore".into(), "--nsInclude=shop.*".into(), "--nsFrom=shop.*".into(), "--nsTo=fixture_db_0.*".into()] as [String; 6] {
+        assert!(args.contains(part.as_str()), "{part} in {args}");
+    }
+    assert!(!args.contains(BR_PASSWORD) && record.contains("CONFIG_MODE=600"), "{record}");
+    assert!(visual.debug_bounds("backup-stats").is_some());
+
+    // A file that is no mongodump backup is told so, and the next step stays shut.
+    br_click(visual, "backup-again");
+    let plain = archive_dir.path().join("notes.txt");
+    std::fs::write(&plain, "not a backup").unwrap();
+    visual.simulate_path_prompt_response(move |_| Some(vec![plain.clone()]));
+    settle(visual);
+    br_wait(&app, visual, "the file to be read", |snapshot| snapshot.archive.as_ref().is_some_and(|(path, state)| path.ends_with("notes.txt") && state == "SQL script"));
+    assert!(visual.debug_bounds("backup-not-mongo").is_some() && !br_snapshot(&app, visual).can_leave_source);
+}
+
+// ---- live: MongoDB (the real mongodump and mongorestore) -----------------------------------------------------------------
+//
+// A mongod of its own, seeded with the database `tablex_b8_src` (collection `orders`: three documents, two of them `"status": "open"`;
+// collection `items`: two documents):
+//
+//   TABLEX_TEST_MONGO_URI=mongodb://127.0.0.1:PORT \
+//   TABLEX_B8_MONGODUMP=/path/to/mongodump TABLEX_B8_MONGORESTORE=/path/to/mongorestore \
+//     cargo test -p tablex-gpui live_b8 -- --ignored --test-threads=1
+
+#[test]
+#[ignore = "needs TABLEX_TEST_MONGO_URI (a mongod of its own, seeded with tablex_b8_src) and TABLEX_B8_MONGODUMP / TABLEX_B8_MONGORESTORE"]
+fn live_b8_mongodb_dump_restores_into_another_database_with_the_same_counts_and_a_filter() {
+    use crate::backup::command::{MongoDumpOptions, MongoRestoreOptions, MongoScope};
+    use crate::backup::job::{run_backup, run_restore, BackupJob, DumpOptions, RestoreJob, RestoreOptions, ToolConnection};
+    use crate::backup::process::{CancelToken, RunState};
+    let (Ok(uri), Ok(dump), Ok(restore)) = (std::env::var("TABLEX_TEST_MONGO_URI"), std::env::var("TABLEX_B8_MONGODUMP"), std::env::var("TABLEX_B8_MONGORESTORE")) else {
+        eprintln!("skipped: set TABLEX_TEST_MONGO_URI, TABLEX_B8_MONGODUMP and TABLEX_B8_MONGORESTORE");
+        return;
+    };
+    let connection = || ToolConnection {
+        saved: SavedConnection { id: uuid::Uuid::new_v4(), name: "live".into(), uri: uri.clone(), kind: ConnectionKind::Mongodb, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None },
+        live_uri: Some(engine_connect::records::RuntimeUri::new(uri.clone())),
+        tunnel: None,
+    };
+    let paths = crate::backup::tools::ToolPaths { mongodump: dump, mongorestore: restore, ..Default::default() };
+    let locator = crate::backup::tools::Locator::system();
+    let out = tempfile::tempdir().unwrap();
+    let dump_to = |options: MongoDumpOptions, name: &str| {
+        let output = out.path().join(name);
+        let state = RunState::new();
+        let job = BackupJob { connection: connection(), database: "tablex_b8_src".into(), options: DumpOptions::Mongo(options), output: output.clone(), paths: paths.clone(), server_major: None, dirs: Default::default() };
+        let report = run_backup(job, &locator, &state, &std::sync::Arc::new(CancelToken::default()), &|| {});
+        assert_eq!(report.outcome, BrOutcome::Completed, "{report:?} {:?}", state.range(0..40));
+        (output, state.snapshot())
+    };
+    let restore_from = |backup: &std::path::Path, options: MongoRestoreOptions| {
+        let state = RunState::new();
+        let job = RestoreJob { connection: connection(), database: "tablex_b8_copy".into(), archive: backup.to_owned(), options: RestoreOptions::Mongo(options), selection: None, paths: paths.clone(), server_major: None, dirs: Default::default() };
+        let report = run_restore(job, &locator, &state, &std::sync::Arc::new(CancelToken::default()), &|| {});
+        assert_eq!(report.outcome, BrOutcome::Completed, "{report:?} {:?}", state.range(0..40));
+        report
+    };
+    let into = Some(("tablex_b8_src".to_owned(), "tablex_b8_copy".to_owned()));
+
+    // The whole database into a gzip archive: both collections, then restored under another name with the same counts.
+    let (archive, snapshot) = dump_to(MongoDumpOptions { archive: true, gzip: true, ..Default::default() }, "src.archive.gz");
+    assert_eq!(snapshot.collections_done, 2, "{snapshot:?}");
+    assert_eq!(crate::backup::toc::detect_archive(&archive).unwrap(), crate::backup::toc::ArchiveKind::MongoGzipArchive);
+    let report = restore_from(&archive, MongoRestoreOptions { archive: true, gzip: true, into: into.clone(), ..Default::default() });
+    assert_eq!(report.documents, Some((5, 0)), "{report:?}");
+    // Again with the drop option: the collections are replaced, not doubled.
+    let report = restore_from(&archive, MongoRestoreOptions { archive: true, gzip: true, drop: true, into: into.clone(), ..Default::default() });
+    assert_eq!(report.documents, Some((5, 0)), "{report:?}");
+
+    // One collection with a filter into a folder: only the matching documents are written, and a folder restores with --dir.
+    let options = MongoDumpOptions { scope: MongoScope::Collections { selected: vec!["orders".into()], others: vec!["items".into()] }, query: Some("{\"status\": \"open\"}".into()), ..Default::default() };
+    let (folder, _) = dump_to(options, "orders-open");
+    assert_eq!(crate::backup::toc::detect_archive(&folder).unwrap(), crate::backup::toc::ArchiveKind::MongoDirectory);
+    let report = restore_from(&folder, MongoRestoreOptions { drop: true, into, ..Default::default() });
+    assert_eq!(report.documents, Some((2, 0)), "{report:?}");
+
+    // Several collections into a folder: one run, one file each.
+    let options = MongoDumpOptions { scope: MongoScope::Collections { selected: vec!["orders".into(), "items".into()], others: Vec::new() }, ..Default::default() };
+    let (both, snapshot) = dump_to(options, "both");
+    assert_eq!(snapshot.collections_done, 2);
+    assert!(both.join("tablex_b8_src/orders.bson").is_file() && both.join("tablex_b8_src/items.bson").is_file());
 }

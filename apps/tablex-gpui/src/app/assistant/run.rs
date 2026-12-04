@@ -140,7 +140,7 @@ impl Shared {
 
     /// A write waits for the user's answer (the approver, on the worker thread).
     pub(super) fn ask(&self, question: Question) {
-        self.update(Update::Ask(question));
+        self.update(Update::Ask(Box::new(question)));
     }
 
     /// Everything queued so far; the next push wakes the UI thread again.

@@ -56,6 +56,7 @@ fn push_file_connection(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTe
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         });
         id.to_string()
     })

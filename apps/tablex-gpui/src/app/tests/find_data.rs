@@ -96,15 +96,14 @@ fn fd_row(values: &[Option<&str>]) -> Vec<Option<String>> {
 /// customers (2 hits) and orders (1 hit) have rows; products has none; notes has no primary key; logs has nothing to search.
 fn fd_server() -> FdState {
     let keyed = |text: &[&str]| -> Vec<TableColumn> { std::iter::once(fd_column("id", "integer", true)).chain(text.iter().map(|name| fd_column(name, "text", false))).collect() };
-    let mut server = FdServer::default();
-    server.tables = vec![
+    let server = FdServer { tables: vec![
         ("customers".into(), keyed(&["name", "email"]), vec![fd_row(&[Some("12"), Some("Acme Corporation"), None]), fd_row(&[Some("48"), Some("Zed"), Some("billing@acme.example")])]),
         ("events".into(), keyed(&["payload"]), Vec::new()),
         ("logs".into(), vec![fd_column("id", "integer", true), fd_column("created", "timestamp", false)], Vec::new()),
         ("notes".into(), vec![fd_column("note", "text", false)], vec![fd_row(&[Some("acme says hi")])]),
         ("orders".into(), keyed(&["note"]), vec![fd_row(&[Some("3021"), Some("Deliver to the Acme dock")])]),
         ("products".into(), keyed(&["title"]), Vec::new()),
-    ];
+    ], ..FdServer::default() };
     std::sync::Arc::new(std::sync::Mutex::new(server))
 }
 
@@ -335,6 +334,7 @@ fn the_mode_select_the_case_box_and_the_json_box_change_the_statement_and_regex_
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         });
         cx.notify();
     });

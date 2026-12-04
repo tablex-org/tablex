@@ -661,12 +661,12 @@ fn live_navigator_smoke(
     assert!(databases.contains(&database), "{database} in {databases:?}");
     rig.expand(&database_node(&key, &database));
     let schemas = rig.tree_children(&database_node(&key, &database));
-    assert!(!schemas.is_empty(), "the database has a schema level: {schemas:?}");
+    assert!(!schemas.is_empty(), "the database has a schema level: {schemas:?} {:?}", rig.navigator_errors());
     let schema = if schemas.contains(&"public".to_string()) { "public".to_string() } else { database.clone() };
     rig.expand(&schema_node(&key, &database, &schema));
     let tables = group_node(&key, &database, &schema, ObjectGroup::Tables);
     rig.expand(&tables);
-    assert!(rig.tree_children(&tables).contains(&table.to_string()), "{:?}", rig.tree_children(&tables));
+    assert!(rig.tree_children(&tables).contains(&table.to_string()), "{:?} {:?} in {schema} of {schemas:?}", rig.tree_children(&tables), rig.navigator_errors());
     let object = object_node(&key, &database, &schema, table);
     rig.expand(&object);
     assert_eq!(rig.tree_children(&object), ["Columns", "Indexes", "Constraints", "Foreign Keys", "Triggers"]);

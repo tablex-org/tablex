@@ -819,6 +819,16 @@ settings:
           iso_millis:
             en: "YYYY-MM-DD HH:MM:SS.mmm"
             vi: "YYYY-MM-DD HH:MM:SS.mmm"
+          with_offset:
+            en: "YYYY-MM-DD HH:MM:SS with offset"
+            vi: "YYYY-MM-DD HH:MM:SS có độ lệch"
+      datetime_zone:
+        title:
+          en: Show date-times in
+          vi: Hiển thị ngày giờ theo
+        description:
+          en: The time zone of date-times that carry an offset or are instants (timestamptz, datetimeoffset, MySQL and MariaDB TIMESTAMP, MongoDB dates). Values without a zone (DATETIME, timestamp without time zone) are never moved.
+          vi: Múi giờ của các giá trị ngày giờ có độ lệch hoặc là một thời điểm (timestamptz, datetimeoffset, TIMESTAMP của MySQL và MariaDB, ngày của MongoDB). Giá trị không có múi giờ (DATETIME, timestamp without time zone) không bao giờ bị dịch.
       binary_display:
         title:
           en: Binary values
@@ -985,6 +995,20 @@ settings:
         description:
           en: The mariadb-dump program to back up MariaDB with. Empty looks for it on your PATH and in the usual install folders.
           vi: Chương trình mariadb-dump dùng để sao lưu MariaDB. Để trống thì tìm trong PATH và các thư mục cài đặt thường dùng.
+      mongodump_path:
+        title:
+          en: mongodump
+          vi: mongodump
+        description:
+          en: The mongodump program (MongoDB Database Tools 100.3 or newer) to back up MongoDB with. Empty looks for it on your PATH and in the usual install folders.
+          vi: Chương trình mongodump (MongoDB Database Tools 100.3 trở lên) dùng để sao lưu MongoDB. Để trống thì tìm trong PATH và các thư mục cài đặt thường dùng.
+      mongorestore_path:
+        title:
+          en: mongorestore
+          vi: mongorestore
+        description:
+          en: The mongorestore program to restore MongoDB backups with. Empty looks for it like mongodump.
+          vi: Chương trình mongorestore dùng để khôi phục bản sao lưu MongoDB. Để trống thì tìm giống như mongodump.
     navigation:
       connection_sort:
         title:
@@ -1069,6 +1093,13 @@ settings:
         description:
           en: Table rows show an estimate of their rows and size, read from the server's catalog once per folder.
           vi: Các dòng bảng hiện ước tính số dòng và dung lượng, đọc từ danh mục của máy chủ một lần cho mỗi thư mục.
+      partitions_under_table:
+        title:
+          en: Show partitions under their table
+          vi: Hiện phân vùng bên dưới bảng của nó
+        description:
+          en: PostgreSQL lists the partitions of a partitioned table in its Partitions folder, not among the tables.
+          vi: PostgreSQL liệt kê các phân vùng của bảng phân vùng trong thư mục Phân vùng của nó, không liệt kê cùng các bảng.
       table_double_click:
         title:
           en: Double-click a table
@@ -1324,3 +1355,88 @@ access_notice:
   open_settings:
     en: Open AI settings
     vi: Mở cài đặt AI
+ssh_profiles:
+  nav:
+    en: "SSH Profiles"
+    vi: "Hồ sơ SSH"
+  description:
+    en: "Reusable SSH tunnels. A connection can pick one on its Tunnel tab; editing a profile changes every connection that uses it."
+    vi: "Các tunnel SSH dùng lại được. Một kết nối có thể chọn một hồ sơ ở tab Tunnel; sửa hồ sơ sẽ đổi mọi kết nối đang dùng nó."
+  empty:
+    en: "No SSH profiles yet"
+    vi: "Chưa có hồ sơ SSH nào"
+  add:
+    en: "Add profile"
+    vi: "Thêm hồ sơ"
+  edit:
+    en: "Edit"
+    vi: "Sửa"
+  duplicate:
+    en: "Duplicate"
+    vi: "Nhân bản"
+  delete:
+    en: "Delete"
+    vi: "Xoá"
+  test:
+    en: "Test"
+    vi: "Thử"
+  testing:
+    en: "Testing…"
+    vi: "Đang thử…"
+  copy_suffix:
+    en: "%{name} copy"
+    vi: "%{name} (bản sao)"
+  jumps_one:
+    en: "1 jump host"
+    vi: "1 máy chủ nhảy"
+  jumps_other:
+    en: "%{count} jump hosts"
+    vi: "%{count} máy chủ nhảy"
+  used_by_none:
+    en: "not used"
+    vi: "chưa dùng"
+  used_by_one:
+    en: "used by 1 connection"
+    vi: "dùng bởi 1 kết nối"
+  used_by_other:
+    en: "used by %{count} connections"
+    vi: "dùng bởi %{count} kết nối"
+  delete_title:
+    en: "Delete SSH profile"
+    vi: "Xoá hồ sơ SSH"
+  delete_unused:
+    en: "Delete the SSH profile '%{name}'? Its saved passwords are removed too."
+    vi: "Xoá hồ sơ SSH '%{name}'? Mật khẩu đã lưu của nó cũng bị xoá."
+  delete_used:
+    en: "The SSH profile '%{name}' is used by: %{names}. Deleting it copies its settings into each of these connections, so they keep working on their own."
+    vi: "Hồ sơ SSH '%{name}' đang được dùng bởi: %{names}. Xoá sẽ sao chép cài đặt của nó vào từng kết nối này để chúng vẫn chạy riêng."
+  delete_secrets_failed:
+    en: "The SSH profile '%{name}' was not deleted: its saved passwords could not be copied to '%{connection}' (%{error}). Fix that and delete it again."
+    vi: "Hồ sơ SSH '%{name}' chưa bị xoá: không sao chép được mật khẩu đã lưu của nó sang '%{connection}' (%{error}). Hãy xử lý rồi xoá lại."
+  duplicate_secrets_failed:
+    en: "The copy was made without the saved passwords of its source: %{error}"
+    vi: "Bản sao được tạo nhưng không có mật khẩu đã lưu của bản gốc: %{error}"
+  delete_confirm:
+    en: "Delete"
+    vi: "Xoá"
+  detach_and_delete:
+    en: "Detach and delete"
+    vi: "Tách ra và xoá"
+  cancel:
+    en: "Cancel"
+    vi: "Huỷ"
+  failed:
+    en: "SSH profile: %{error}"
+    vi: "Hồ sơ SSH: %{error}"
+  reconnect_title:
+    en: "SSH profile saved"
+    vi: "Đã lưu hồ sơ SSH"
+  reconnect_message:
+    en: "Open connections keep their current tunnel until they reconnect."
+    vi: "Các kết nối đang mở giữ tunnel hiện tại cho đến khi kết nối lại."
+  reconnect_one:
+    en: "Reconnect 1 connection"
+    vi: "Kết nối lại 1 kết nối"
+  reconnect_other:
+    en: "Reconnect %{count} connections"
+    vi: "Kết nối lại %{count} kết nối"

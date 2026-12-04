@@ -40,7 +40,7 @@ pub(in crate::app) enum FeedSource {
 }
 
 impl FeedSource {
-    fn open(self, control: &Arc<ApplyControl>) -> Result<Box<dyn PageFeed + Send>, String> {
+    pub(super) fn open(self, control: &Arc<ApplyControl>) -> Result<Box<dyn PageFeed + Send>, String> {
         match self {
             Self::Driver { spec, read_only, kind, database } => PageReader::open(*spec, Arc::clone(control), read_only, kind, database).map(|reader| Box::new(reader) as Box<dyn PageFeed + Send>).map_err(|error| error.to_string()),
             #[cfg(test)]

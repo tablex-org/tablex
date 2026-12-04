@@ -83,7 +83,7 @@ fn d2_snapshot() -> DiagramSnapshot {
 }
 
 fn d2_key() -> DiagramKey {
-    DiagramKey { connection: "c".into(), database: "db".into(), schema: Some("public".into()), table: None }
+    DiagramKey { connection: "c".into(), database: "db".into(), schema: Some("public".into()), table: None, named: None }
 }
 
 /// A schema `DiagramView` over [`d2_snapshot`] with the app's key bindings.

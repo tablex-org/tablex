@@ -1,23 +1,25 @@
-//! The file side of a transfer: CSV, JSON, SQL INSERT and XLSX written one row at a time, so a table of any size
+//! The file side of a transfer: CSV, JSON, SQL INSERT, XML, Parquet and XLSX written one row at a time, so a table of any size
 //! costs the memory of a buffer, never of its rows.
 //!
 //! Cells arrive as the text the result grid shows (`None` is a SQL NULL) next to the type of their column, and the
 //! type decides how the text is written: a JSON number is a number only when the text is one, a text that looks
 //! like a number stays a string, a NULL is `null` / the NULL text / an empty XLSX cell, never the word. The formats
 //! reuse what the app already has: the CSV quoting and NULL rules of the copy dialog (`DsvOptions`), the SQL literal
-//! rules of "Copy as SQL INSERT" (`sql_literal`, `SqlTarget`) and the XLSX writer of `engine-export`.
+//! rules of "Copy as SQL INSERT" (`sql_literal`, `SqlTarget`) and the XLSX, XML and Parquet writers of `engine-export` (a Parquet
+//! file gets typed columns from the column types, see `parquet_type`; a row group is written as it fills).
 //!
 //! A text format is written to a part file of its own (`.<name>.<random>.part` beside it, never a name the user may have) and
 //! renamed when the table is done, so a file that exists is complete, and an export that fails, is cancelled or is dropped
-//! leaves nothing behind. An XLSX workbook is written when it is finished.
+//! leaves nothing behind. An XLSX workbook is written when it is finished; XML and Parquet are written to the part file by the
+//! `engine-export` writer, and renamed like the others.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use engine_export::{ExportCell, ExportDialect, ExportFormat, TableExporter};
+use engine_export::{ExportCell, ExportDialect, ExportFormat, ParquetCompression, TableExporter};
 
-use super::super::results::column_type::{value_kind, ValueKind};
+use super::super::results::column_type::{parquet_type, value_kind, ValueKind};
 use super::super::results::copy::{sql_literal, unique_column_names, DsvOptions, SqlTarget};
 
 /// A text format writes in chunks this big.
@@ -35,10 +37,14 @@ pub(in crate::app) enum FileFormat {
     Json,
     SqlInsert,
     Xlsx,
+    Xml,
+    Parquet(ParquetCompression),
 }
 
 impl FileFormat {
-    pub(in crate::app) const ALL: [Self; 4] = [Self::Csv, Self::Json, Self::SqlInsert, Self::Xlsx];
+    /// What the format list of the dialog offers; Parquet starts with the default compression, which the dialog's own
+    /// choice then replaces.
+    pub(in crate::app) const ALL: [Self; 6] = [Self::Csv, Self::Json, Self::SqlInsert, Self::Xlsx, Self::Xml, Self::Parquet(ParquetCompression::Snappy)];
 
     pub(in crate::app) fn label(self) -> &'static str {
         match self {
@@ -46,6 +52,8 @@ impl FileFormat {
             Self::Json => "JSON",
             Self::SqlInsert => "SQL INSERT",
             Self::Xlsx => "XLSX",
+            Self::Xml => "XML",
+            Self::Parquet(_) => "Parquet",
         }
     }
 
@@ -55,6 +63,8 @@ impl FileFormat {
             Self::Json => "json",
             Self::SqlInsert => "sql",
             Self::Xlsx => "xlsx",
+            Self::Xml => "xml",
+            Self::Parquet(_) => "parquet",
         }
     }
 }
@@ -84,6 +94,8 @@ pub(in crate::app) enum SinkError {
     /// A name the dialect cannot quote, or a CSV setting it cannot use.
     Refused(String),
     Xlsx(String),
+    /// The XML or Parquet writer failed (a value its column type cannot hold, a disk that is full).
+    Writer(String),
 }
 
 impl std::fmt::Display for SinkError {
@@ -93,6 +105,7 @@ impl std::fmt::Display for SinkError {
             Self::Io { path, source } => write!(f, "Could not write {}: {source}", path.display()),
             Self::Refused(message) => f.write_str(message),
             Self::Xlsx(message) => write!(f, "Could not write the workbook: {message}"),
+            Self::Writer(message) => write!(f, "Could not write the file: {message}"),
         }
     }
 }
@@ -167,6 +180,8 @@ enum Body {
     Json { out: BufWriter<File>, keys: Vec<String> },
     Sql { out: BufWriter<File>, target: SqlTarget, head: String, in_statement: usize },
     Xlsx { exporter: Box<TableExporter> },
+    /// XML and Parquet: the typed cells go to the `engine-export` writer.
+    Writer { exporter: Box<TableExporter> },
 }
 
 /// One cell of a row of a file.
@@ -294,8 +309,20 @@ impl FileSink {
                     .map_err(SinkError::Xlsx)?;
                 Body::Xlsx { exporter: Box::new(exporter) }
             }
+            FileFormat::Xml => {
+                let exporter = TableExporter::create(&part_file, ExportFormat::Xml, ExportDialect::Postgres, String::new(), names.iter().map(|name| (*name).to_owned()).collect())
+                    .map_err(SinkError::Writer)?;
+                Body::Writer { exporter: Box::new(exporter) }
+            }
+            FileFormat::Parquet(compression) => {
+                // Repeated names are made unique in the order they come, like the JSON of a copy.
+                let (unique, _) = unique_column_names(names.iter().copied());
+                let typed = unique.into_iter().zip(columns).map(|(name, column)| (name, parquet_type(&column.data_type))).collect();
+                let exporter = TableExporter::create_parquet(&part_file, typed, compression).map_err(SinkError::Writer)?;
+                Body::Writer { exporter: Box::new(exporter) }
+            }
         };
-        if format == FileFormat::Xlsx {
+        if matches!(format, FileFormat::Xlsx | FileFormat::Xml | FileFormat::Parquet(_)) {
             guard.0 = Some(part_file);
         }
         Ok(Self { path: path.to_owned(), part: guard, overwrite, body, columns: columns.to_vec(), kinds, rows: 0, truncated: 0 })
@@ -382,6 +409,16 @@ impl FileSink {
                 self.truncated += cut;
                 exporter.write_cells(&row).map_err(SinkError::Xlsx)?;
             }
+            Body::Writer { exporter } => {
+                let row: Vec<ExportCell<'_>> = cells
+                    .iter()
+                    .map(|cell| match cell {
+                        Cell::Null => ExportCell::Null,
+                        Cell::Text(text) | Cell::Bytes(text) => ExportCell::Text(text),
+                    })
+                    .collect();
+                exporter.write_cells(&row).map_err(SinkError::Writer)?;
+            }
         }
         self.rows += 1;
         Ok(())
@@ -405,6 +442,9 @@ impl FileSink {
             }
             Body::Xlsx { exporter } => {
                 exporter.finish().map_err(SinkError::Xlsx)?;
+            }
+            Body::Writer { exporter } => {
+                exporter.finish().map_err(SinkError::Writer)?;
             }
         }
         if let Some(temp) = part.path() {
@@ -782,5 +822,129 @@ mod tests {
         let names = vec!["caf\u{e9}".to_owned(), "cafe\u{301}".to_owned(), "CAF\u{c9}".to_owned(), "other".to_owned()];
         assert_eq!(file_names(&names, FileFormat::Csv), ["caf\u{e9}.csv", "cafe\u{301}_2.csv", "CAF\u{c9}_3.csv", "other.csv"]);
     }
-}
 
+    #[test]
+    fn column_types_become_parquet_types_and_what_would_not_fit_stays_text() {
+        use engine_export::ParquetType as P;
+        for (data_type, expected) in [
+            ("bigint", P::Int64),
+            ("integer", P::Int64),
+            ("int4", P::Int64),
+            ("int64", P::Int64),
+            ("bigint unsigned", P::Text),
+            ("uint64", P::Text),
+            ("int128", P::Text),
+            ("double precision", P::Float64),
+            ("float4", P::Float64),
+            ("boolean", P::Bool),
+            ("numeric(10,2)", P::Decimal { precision: 10, scale: 2 }),
+            ("decimal(38, 0)", P::Decimal { precision: 38, scale: 0 }),
+            ("numeric", P::Text),
+            ("numeric(50,2)", P::Text),
+            ("NUMBER(10)", P::Int64),
+            ("NUMBER(18)", P::Int64),
+            ("NUMBER(19)", P::Text),
+            ("NUMBER(10,2)", P::Decimal { precision: 10, scale: 2 }),
+            ("NUMBER(38,10)", P::Decimal { precision: 38, scale: 10 }),
+            ("NUMBER(5,-2)", P::Text),
+            ("NUMBER(2,5)", P::Text),
+            ("NUMBER", P::Text),
+            ("NUMBER(*,0)", P::Text),
+            ("NUMBER(*,2)", P::Text),
+            ("DATE", P::Date),
+            ("TIMESTAMP(6)", P::Timestamp { utc: false }),
+            ("TIMESTAMP(6) WITH TIME ZONE", P::Timestamp { utc: true }),
+            ("date", P::Date),
+            ("timestamp without time zone", P::Timestamp { utc: false }),
+            ("timestamp(3) with time zone", P::Timestamp { utc: true }),
+            ("timestamptz", P::Timestamp { utc: true }),
+            ("datetime", P::Timestamp { utc: false }),
+            ("time", P::Text),
+            ("bytea", P::Binary),
+            ("longblob", P::Binary),
+            ("jsonb", P::Text),
+            ("uuid", P::Text),
+            ("varchar(20)", P::Text),
+            ("", P::Text),
+        ] {
+            assert_eq!(parquet_type(data_type), expected, "{data_type}");
+        }
+    }
+
+    #[test]
+    fn an_oracle_date_is_a_parquet_timestamp_and_no_other_engines_is() {
+        use super::super::super::results::column_type::parquet_source_type;
+        use crate::connections::ConnectionKind;
+        use engine_export::ParquetType as P;
+        assert_eq!(parquet_type(&parquet_source_type(Some(ConnectionKind::Oracle), "DATE")), P::Timestamp { utc: false });
+        assert_eq!(parquet_type(&parquet_source_type(Some(ConnectionKind::Sqlite), "DATE")), P::Date);
+        assert_eq!(parquet_type(&parquet_source_type(Some(ConnectionKind::Postgres), "date")), P::Date);
+        assert_eq!(parquet_type(&parquet_source_type(None, "DATE")), P::Date);
+    }
+
+    #[test]
+    fn parquet_files_get_typed_columns_unique_names_and_nulls_and_leave_no_part_behind() {
+        use arrow_array::cast::AsArray;
+        use arrow_array::types::{Decimal128Type, Int64Type};
+        use arrow_schema::DataType;
+        use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.parquet");
+        let mut columns = columns();
+        columns.push(SinkColumn { name: "id".into(), data_type: "int4".into() });
+        columns.push(SinkColumn { name: "seen".into(), data_type: "timestamp with time zone".into() });
+        let mut sink = FileSink::create(&path, FileFormat::Parquet(ParquetCompression::None), &columns, &DsvOptions::default(), None, false).unwrap();
+        assert!(!path.exists() && parts_in(dir.path()).len() == 1, "written to a part file until it is finished");
+        sink.write_row(&cells(&[Some("1"), Some("Ada, \"Jr\""), Some("12.50"), Some("t"), Some("{\"a\": 1}"), Some("0x0aff"), Some("9"), Some("2024-02-29 12:00:00+00")])).unwrap();
+        sink.write_row(&cells(&[Some("2"), None, None, None, None, None, None, None])).unwrap();
+        let summary = sink.finish().unwrap();
+        assert_eq!(summary.rows, 2);
+        assert!(parts_in(dir.path()).is_empty() && summary.size > 0);
+
+        let builder = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&path).unwrap()).unwrap();
+        let schema = builder.schema().clone();
+        let names: Vec<_> = schema.fields().iter().map(|field| field.name().as_str()).collect();
+        assert_eq!(names, ["id", "name", "price", "ok", "doc", "raw", "id_2", "seen"]);
+        let types: Vec<_> = schema.fields().iter().map(|field| field.data_type().clone()).collect();
+        assert_eq!(types[0], DataType::Int64);
+        assert_eq!(types[2], DataType::Decimal128(10, 2));
+        assert_eq!(types[3], DataType::Boolean);
+        assert_eq!((types[4].clone(), types[5].clone()), (DataType::Utf8, DataType::Binary));
+        let batch = builder.build().unwrap().next().unwrap().unwrap();
+        assert_eq!(batch.column(0).as_primitive::<Int64Type>().values(), &[1, 2]);
+        assert_eq!(batch.column(1).as_string::<i32>().value(0), "Ada, \"Jr\"");
+        assert_eq!(batch.column(2).as_primitive::<Decimal128Type>().value(0), 1250);
+        assert!(batch.column(3).as_boolean().value(0));
+        assert_eq!(batch.column(5).as_binary::<i32>().value(0), [0x0a, 0xff]);
+        assert!(batch.columns().iter().skip(1).all(|column| column.is_null(1)), "the NULLs are kept");
+    }
+
+    #[test]
+    fn a_parquet_value_its_type_cannot_hold_fails_the_file_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.parquet");
+        let columns = vec![SinkColumn { name: "n".into(), data_type: "integer".into() }];
+        let mut sink = FileSink::create(&path, FileFormat::Parquet(ParquetCompression::Snappy), &columns, &DsvOptions::default(), None, false).unwrap();
+        let error = sink.write_row(&cells(&[Some("twelve")])).unwrap_err();
+        assert!(matches!(error, SinkError::Writer(_)) && error.to_string().contains("\"n\""), "{error}");
+        sink.abandon();
+        assert!(!path.exists() && parts_in(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn xml_files_are_well_formed_with_nulls_and_valid_element_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.xml");
+        let columns = vec![SinkColumn { name: "id".into(), data_type: "bigint".into() }, SinkColumn { name: "first name".into(), data_type: "text".into() }];
+        let mut sink = FileSink::create(&path, FileFormat::Xml, &columns, &DsvOptions::default(), None, false).unwrap();
+        sink.write_row(&cells(&[Some("1"), Some("a <b> & \"c\"")])).unwrap();
+        sink.write_row(&cells(&[Some("2"), None])).unwrap();
+        assert_eq!(sink.finish().unwrap().rows, 2);
+        assert!(parts_in(dir.path()).is_empty());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut reader = quick_xml::Reader::from_str(&text);
+        while !matches!(reader.read_event().expect("well formed"), quick_xml::events::Event::Eof) {}
+        assert!(text.contains("<first_name name=\"first name\">a &lt;b&gt; &amp; \"c\"</first_name>"), "{text}");
+        assert!(text.contains("<first_name name=\"first name\" null=\"true\"/>"), "{text}");
+    }
+}

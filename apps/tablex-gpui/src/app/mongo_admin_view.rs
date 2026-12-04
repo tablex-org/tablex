@@ -74,6 +74,8 @@ struct MenuSnapshot {
     caps: MongoAdminCaps,
     can_query: bool,
     can_aggregate: bool,
+    /// Generate Test Data is offered: a writable connection.
+    can_generate: bool,
     default_database: Option<String>,
 }
 
@@ -88,12 +90,14 @@ fn snapshot(
             .navigator
             .supports_action(&target.id, false, NavigatorAction::NewQuery),
         can_aggregate: this.mongo_supports_aggregate(&target.connection),
+        can_generate: this.mock_data_collection_of(&target.connection, &target.database, target.collection.as_deref()).is_some(),
         default_database: this.mongo_default_database(&target.connection),
     })
     .unwrap_or(MenuSnapshot {
         caps: MongoAdminCaps::default(),
         can_query: false,
         can_aggregate: false,
+        can_generate: false,
         default_database: None,
     })
 }
@@ -273,15 +277,28 @@ pub(super) fn build_mongo_node_menu(
                 },
             )
         };
-        menu.item(view_data)
-            .item(new_tab)
-            .item(query)
-            .item(aggregation)
-            .item(indexes)
-            .item(new_index)
-            .item(rename)
-            .item(clone)
-            .item(refresh)
+        // Generate Test Data: a wizard tab that fills the collection with made-up documents.
+        let generate = {
+            let (root, target) = (root.clone(), target.clone());
+            entry_item(
+                Entry {
+                    selector: "mongo-menu-generate-data",
+                    label: t!("menu.generate_test_data"),
+                    icon: Icon::empty().path("icons/table-properties.svg").size(px(12.0)),
+                    disabled: None,
+                    destructive: false,
+                },
+                move |window, app| {
+                    let origin = root.read_with(app, |this, _| this.mock_data_collection_of(&target.connection, &target.database, target.collection.as_deref())).ok().flatten();
+                    if let Some(origin) = origin {
+                        let _ = root.update(app, |this, cx| this.open_mock_data(origin, window, cx));
+                    }
+                },
+            )
+        };
+        let menu = menu.item(view_data).item(new_tab).item(query).item(aggregation).item(indexes).item(new_index).item(rename).item(clone);
+        let menu = if snapshot.can_generate { menu.item(generate) } else { menu };
+        menu.item(refresh)
             .separator()
             .item(drop)
     } else {
@@ -359,8 +376,29 @@ pub(super) fn build_mongo_node_menu(
                 },
             )
         };
+        let data_dictionary = {
+            let (root, id) = (root.clone(), target.id.clone());
+            entry_item(
+                Entry {
+                    selector: "mongo-menu-data-dictionary",
+                    label: t!("menu.export_data_dictionary"),
+                    icon: glyph(SidebarGlyph::Database),
+                    disabled: None,
+                    destructive: false,
+                },
+                move |window, app| {
+                    let id = id.clone();
+                    let _ = root.update(app, |this, cx| {
+                        if let Some(scope) = this.data_dictionary_scope_of(&id) {
+                            this.open_data_dictionary(scope, window, cx);
+                        }
+                    });
+                },
+            )
+        };
         menu.item(query)
             .item(new_collection)
+            .item(data_dictionary)
             .item(default_item)
             .item(refresh)
             .separator()
@@ -894,6 +932,8 @@ struct IndexManager {
     keys: Vec<KeyRow>,
     name: gpui::Entity<InputState>,
     ttl: gpui::Entity<InputState>,
+    /// The server takes `expireAfterSeconds` (the connection's preset does not turn it off).
+    ttl_supported: bool,
     unique: bool,
     sparse: bool,
     _subscriptions: Vec<Subscription>,
@@ -1284,12 +1324,14 @@ impl IndexManager {
                                 })),
                         ),
                     )
-                    .child(
-                        div()
-                            .w(px(190.0))
-                            .debug_selector(|| "mongo-index-ttl".into())
-                            .child(Input::new(&self.ttl)),
-                    ),
+                    .when(self.ttl_supported, |this| {
+                        this.child(
+                            div()
+                                .w(px(190.0))
+                                .debug_selector(|| "mongo-index-ttl".into())
+                                .child(Input::new(&self.ttl)),
+                        )
+                    }),
             )
             .when_some(self.form_error.clone(), |this, error| {
                 this.child(
@@ -1366,6 +1408,11 @@ impl AppRoot {
             cx.notify();
             return;
         }
+        let ttl_supported = !self
+            .saved_connections
+            .iter()
+            .find(|saved| saved.matches_id(&target.connection))
+            .is_some_and(|saved| saved.has_quirk(engine_connect::preset::Quirk::NoTtlIndexes));
         let root = cx.entity().downgrade();
         let view = cx.new(|cx| {
             let table = cx.new(|cx| {
@@ -1406,6 +1453,7 @@ impl AppRoot {
                 keys: Vec::new(),
                 name,
                 ttl,
+                ttl_supported,
                 unique: false,
                 sparse: false,
                 _subscriptions: vec![select_subscription],

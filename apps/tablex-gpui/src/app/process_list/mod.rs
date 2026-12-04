@@ -49,6 +49,13 @@ pub(super) fn pl(english: &str) -> std::borrow::Cow<'static, str> {
         "Login" => t!("process_list.col_login"),
         "Status" => t!("process_list.col_status"),
         "Program" => t!("process_list.col_program"),
+        "Blocked by" => t!("process_list.col_blocked_by"),
+        "Lock type" => t!("process_list.col_lock_type"),
+        "Object" => t!("process_list.col_object"),
+        "Mode" => t!("process_list.col_mode"),
+        "Granted" => t!("process_list.col_granted"),
+        "Details" => t!("process_list.col_lock_detail"),
+        "Waiting since" => t!("process_list.col_waiting_since"),
         "Cancel Query" => t!("process_list.cancel_query"),
         "Kill Session" => t!("process_list.kill_session"),
         "Cancel this query?" => t!("process_list.q_cancel_query"),
@@ -102,7 +109,7 @@ impl GateCache {
 impl AppRoot {
     /// Whether the connection has sessions to list (PostgreSQL, MySQL, MariaDB, ClickHouse).
     pub(in crate::app) fn process_list_supported(&self, connection: &str) -> bool {
-        self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| ProcessEngine::of(saved.kind).is_some())
+        self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| ProcessEngine::for_connection(saved).is_some())
     }
 
     /// What `connection`'s settings allow: read-only refuses, Production asks for its confirmation.
@@ -161,7 +168,7 @@ impl AppRoot {
 
     /// "Process List" of a connection: its tab (one per connection), read from the server.
     pub(in crate::app) fn open_process_list(&mut self, connection: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let engine = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| ProcessEngine::of(saved.kind));
+        let engine = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(ProcessEngine::for_connection);
         let engine = match engine {
             None => return self.process_list_notice(tstatic!("process_list.this_connection_no_longer_exists"), cx),
             Some(None) => return self.process_list_notice(tstatic!("process_list.process_list_covers_postgresql_mysql"), cx),

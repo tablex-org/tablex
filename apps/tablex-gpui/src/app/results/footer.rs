@@ -478,7 +478,7 @@ impl AppRoot {
                 match self.pending_cell_text(tab_id, display) {
                     Some(text) => Some(text.to_string()),
                     None => (!grid.cell_is_null(position))
-                        .then(|| grid.cell_text(position).map(|text| text.to_string()))
+                        .then(|| grid.full_cell_text(position))
                         .flatten(),
                 }
             },

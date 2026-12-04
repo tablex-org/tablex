@@ -222,7 +222,7 @@ fn export_dropdown_is_disabled_without_a_result_and_lists_formats_with_one(cx: &
     assert!(script_rows(&app, visual) > 0);
     visual.simulate_click(trigger.center(), Default::default());
     settle(visual);
-    for selector in ["script-export-csv", "script-export-json", "script-export-xlsx"] {
+    for selector in ["script-export-csv", "script-export-json", "script-export-xlsx", "script-export-xml", "script-export-parquet"] {
         assert!(visual.debug_bounds(selector).is_some(), "{selector} is offered");
     }
     visual.simulate_keystrokes("escape");

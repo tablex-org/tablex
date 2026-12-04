@@ -547,7 +547,7 @@ impl AppRoot {
                 match event {
                     // The sentence the chat shows; it holds neither the key nor the request.
                     ChatEvent::Failed(error) => {
-                        this.report_error(Area::App, None, t!("assistant.log_error", message = error.message).into_owned());
+                        this.report_error(Area::App, None, t!("assistant.log_error", message = error.message));
                     }
                     ChatEvent::Asking(asking) => {
                         this.assistant.asking = *asking;
@@ -559,7 +559,7 @@ impl AppRoot {
                         this.report_error(
                             Area::App,
                             None,
-                            t!("assistant.log_not_kept", why = why).into_owned(),
+                            t!("assistant.log_not_kept", why = why),
                         );
                     }
                 }
@@ -828,6 +828,10 @@ impl AppRoot {
         let status = self.assistant_status(chat.read(cx).scope());
         chat.update(cx, |chat, cx| chat.set_status(status, cx));
         let readiness = chat.read(cx).status().readiness.clone();
+        // The key is behind the master password: ask for it; the key is checked again once it is given.
+        if matches!(readiness, Readiness::KeyUnavailable(_)) && self.vault_status() == crate::credentials::VaultStatus::Locked {
+            self.request_unlock(None, None, cx);
+        }
         if readiness != Readiness::Ready {
             return SendOutcome::NotReady(readiness);
         }
