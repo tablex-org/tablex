@@ -133,6 +133,15 @@ pub struct ServerQuirks {
     /// `transaction_timestamp()` differs from `statement_timestamp()` outside a transaction block too, so the
     /// driver asks `SHOW transaction_status` whether a block is open.
     pub transaction_status_variable: bool,
+    /// The server has neither `transaction_timestamp()` nor `SHOW transaction_status` (Materialize, QuestDB): the driver cannot tell
+    /// whether the session is inside a transaction, and takes it for outside one.
+    pub no_transaction_probe: bool,
+    /// The server's `pg_catalog` is partial (no privilege functions, no `pg_constraint`, `pg_index`, ...): schemas, tables, views
+    /// and columns are read from `information_schema`, and keys, indexes and triggers are not read at all.
+    pub information_schema_catalog: bool,
+    /// The server takes no `LIMIT .. OFFSET ..` on a subquery with a column alias list (QuestDB): a read is not wrapped to be paged,
+    /// it runs as written and the rows before the page are skipped here.
+    pub no_subquery_paging: bool,
 }
 
 const TRIGGER_DEFINITION: &str = "pg_get_triggerdef(trigger_class.oid, true)";
@@ -162,6 +171,9 @@ impl ServerQuirks {
                 "no-trigger-definitions" => quirks.no_trigger_definitions = true,
                 "no-generated-columns" => quirks.no_generated_columns = true,
                 "transaction-status-variable" => quirks.transaction_status_variable = true,
+                "no-transaction-probe" => quirks.no_transaction_probe = true,
+                "information-schema-catalog" => quirks.information_schema_catalog = true,
+                "no-subquery-paging" => quirks.no_subquery_paging = true,
                 _ => {}
             }
         }
@@ -174,6 +186,13 @@ const POSTGRES_LIST_DATABASES_SQL: &str = "SELECT datname
      WHERE datallowconn
        AND NOT datistemplate
        AND has_database_privilege(datname, 'CONNECT')
+     ORDER BY datname";
+
+/// The databases that accept connections, with no privilege check (for a server that has none to ask).
+const POSTGRES_LIST_DATABASES_NAMES_SQL: &str = "SELECT datname
+     FROM pg_database
+     WHERE datallowconn
+       AND NOT datistemplate
      ORDER BY datname";
 
 /// Every database the navigator lists (not a template, accepting connections) with whether the
@@ -497,17 +516,26 @@ impl PostgresConn {
     /// Like [`Self::list_databases`], but also the databases the user may not connect to, each with
     /// whether it may.
     pub async fn list_databases_with_access(&self) -> Result<Vec<(String, bool)>, String> {
-        let rows = self
-            .client
-            .query(POSTGRES_LIST_DATABASE_ACCESS_SQL, &[])
-            .await
-            .map_err(|e| e.to_string())?;
-        rows.iter()
-            .map(|row| {
-                let allowed: Option<bool> = catalog_cell(row, 1)?;
-                Ok((catalog_cell(row, 0)?, allowed.unwrap_or(true)))
-            })
-            .collect()
+        match self.client.query(POSTGRES_LIST_DATABASE_ACCESS_SQL, &[]).await {
+            Ok(rows) => rows
+                .iter()
+                .map(|row| {
+                    let allowed: Option<bool> = catalog_cell(row, 1)?;
+                    Ok((catalog_cell(row, 0)?, allowed.unwrap_or(true)))
+                })
+                .collect(),
+            // A server without the privilege functions (Materialize, QuestDB) cannot say which databases the user may connect to:
+            // every database that accepts connections is listed as connectable.
+            Err(error) if error.as_db_error().is_some() => {
+                let rows = self
+                    .client
+                    .query(POSTGRES_LIST_DATABASES_NAMES_SQL, &[])
+                    .await
+                    .map_err(|e| e.to_string())?;
+                rows.iter().map(|row| Ok((catalog_cell(row, 0)?, true))).collect()
+            }
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     pub async fn create_database(&self, name: &str) -> Result<(), crate::error::DbEngineError> {
@@ -980,6 +1008,9 @@ impl PostgresConn {
     }
 
     pub async fn list_schemas(&self, db: &str) -> Result<Vec<String>, String> {
+        if self.quirks.information_schema_catalog {
+            return self.simple_schemas(db).await;
+        }
         let client = self.client_for_database(db).await?;
         let rows = client
             .query(
@@ -1085,6 +1116,10 @@ impl PostgresConn {
         schema: &str,
         table: &str,
     ) -> Result<Vec<SqlColumn>, String> {
+        if self.quirks.information_schema_catalog {
+            let columns = self.simple_columns(db, schema, Some(table)).await?;
+            return Ok(columns.into_iter().map(|(_, _, column)| column).collect());
+        }
         let rows = self
             .client_for_database(db)
             .await?
@@ -1932,6 +1967,16 @@ mod tests {
     }
 
     #[test]
+    fn the_quirks_of_a_server_with_a_partial_catalog_are_known_by_their_ids() {
+        let quirks = ServerQuirks::from_ids(["no-transaction-probe", "information-schema-catalog", "no-subquery-paging", "from-the-future"]);
+        assert!(quirks.no_transaction_probe && quirks.information_schema_catalog && quirks.no_subquery_paging);
+        assert!(!quirks.no_trigger_definitions && !quirks.no_generated_columns && !quirks.transaction_status_variable);
+        // The statements of a real PostgreSQL are not touched by them.
+        assert_eq!(&*quirks.adapt(POSTGRES_TABLE_TRIGGERS_SQL), POSTGRES_TABLE_TRIGGERS_SQL);
+        assert_eq!(ServerQuirks::from_ids(["from-the-future"]), ServerQuirks::default());
+    }
+
+    #[test]
     fn a_server_without_a_catalog_feature_gets_the_statement_without_it() {
         let plain = ServerQuirks::default();
         assert!(matches!(plain.adapt(POSTGRES_TABLE_TRIGGERS_SQL), std::borrow::Cow::Borrowed(_)), "no copy for a real PostgreSQL");
@@ -2134,6 +2179,9 @@ impl PostgresConn {
         schema: &str,
         table: &str,
     ) -> Result<SqlTableProperties, String> {
+        if self.quirks.information_schema_catalog {
+            return self.simple_table_properties(db, schema, table).await;
+        }
         let client = self.client_for_database(db).await?;
         let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&schema, &table];
         let triggers_sql = self.quirks.adapt(POSTGRES_TABLE_TRIGGERS_SQL);
@@ -2243,6 +2291,8 @@ impl PostgresConn {
         })
     }
 }
+
+include!("postgres_simple.rs");
 
 /// A [`POSTGRES_TABLE_COLUMNS_SQL`] row (columns 0 to 7) with its comment from `column_comments`.
 fn postgres_column_from_row(

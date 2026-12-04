@@ -432,6 +432,9 @@ pub(crate) async fn session_scope(
     client: &Client,
     quirks: crate::db::postgres::ServerQuirks,
 ) -> Result<Scope, tokio_postgres::Error> {
+    if quirks.no_transaction_probe {
+        return Ok(Scope::Own);
+    }
     let (sql, inside_text) = if quirks.transaction_status_variable {
         ("SHOW transaction_status", None)
     } else {

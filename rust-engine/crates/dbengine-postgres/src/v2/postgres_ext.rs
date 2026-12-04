@@ -266,6 +266,10 @@ impl PostgresConn {
         after: Option<(&str, i32)>,
         limit: i64,
     ) -> Result<Vec<(String, i32, SqlColumn)>, String> {
+        if self.quirks().information_schema_catalog {
+            let columns = self.simple_columns(db, schema, None).await?;
+            return Ok(simple_columns_page(columns, after, usize::try_from(limit).unwrap_or(usize::MAX)));
+        }
         let (table, ordinal) = match after {
             Some((table, ordinal)) => (Some(table), ordinal),
             None => (None, 0),
@@ -308,6 +312,9 @@ impl PostgresConn {
         after: Option<&str>,
         limit: i64,
     ) -> Result<(Vec<(String, SqlObjectKind, SqlTableProperties)>, bool), String> {
+        if self.quirks().information_schema_catalog {
+            return self.simple_schema_properties_page(db, schema, after, limit).await;
+        }
         let client = self.client_for_database(db).await?;
         let fail = |error: tokio_postgres::Error| postgres_error_detail(&error);
         let mut objects = client
@@ -423,6 +430,11 @@ impl PostgresConn {
         offset: i64,
         limit: i64,
     ) -> Result<Vec<(SqlObject, Option<String>)>, String> {
+        if self.quirks().information_schema_catalog {
+            let objects = self.simple_objects(db, schema).await?;
+            let (offset, limit) = (usize::try_from(offset).unwrap_or(usize::MAX), usize::try_from(limit).unwrap_or(usize::MAX));
+            return Ok(simple_objects_page(objects, filter, relkind, offset, limit));
+        }
         let pattern = filter
             .filter(|filter| !filter.is_empty())
             .map(pg_like_contains_pattern);
@@ -449,6 +461,52 @@ impl PostgresConn {
             );
         }
         Ok(objects)
+    }
+}
+
+impl PostgresConn {
+    /// [`Self::v2_schema_properties_page`] for a server whose catalog is read from `information_schema`: the objects of the schema in
+    /// binary name order after `after`, `limit` of them, each with its columns and a `CREATE` of them.
+    async fn simple_schema_properties_page(
+        &self,
+        db: &str,
+        schema: &str,
+        after: Option<&str>,
+        limit: i64,
+    ) -> Result<(Vec<(String, SqlObjectKind, SqlTableProperties)>, bool), String> {
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        let mut objects = self.simple_objects(db, schema).await?;
+        objects.sort_by(|a, b| a.0.cmp(&b.0));
+        objects.retain(|(name, _)| after.is_none_or(|after| name.as_str() > after));
+        let more = objects.len() > limit;
+        objects.truncate(limit);
+        let mut columns: HashMap<String, Vec<SqlColumn>> = HashMap::new();
+        for (table, _, column) in self.simple_columns(db, schema, None).await? {
+            columns.entry(table).or_default().push(column);
+        }
+        let page = objects
+            .into_iter()
+            .filter_map(|(name, relkind)| {
+                let kind = SqlObjectKind::from_postgres_relkind(relkind)?;
+                let columns = columns.remove(&name).unwrap_or_default();
+                let ddl = if relkind == "r" {
+                    build_postgres_table_ddl(schema, &name, &columns, &[], &[], &[], &[], None, &[])
+                } else {
+                    String::new()
+                };
+                let properties = SqlTableProperties {
+                    columns,
+                    constraints: Vec::new(),
+                    foreign_keys: Vec::new(),
+                    indexes: Vec::new(),
+                    references: Vec::new(),
+                    triggers: Vec::new(),
+                    ddl,
+                };
+                Some((name, kind, properties))
+            })
+            .collect();
+        Ok((page, more))
     }
 }
 

@@ -283,6 +283,9 @@ pub(crate) fn open_query(
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let mut decision = decide(sql, confirmed, read_only, request.offset)?;
+    if connection.inner.quirks().no_subquery_paging && decision.plan == Plan::Wrapped {
+        decision.plan = Plan::ClientPaged;
+    }
     // Capability `query.run_to_end`: the one statement runs as written and to its end, whatever it is.
     if request
         .payload
