@@ -386,3 +386,34 @@ fn the_chord_works_right_after_a_tab_was_closed_by_its_x_or_the_close_chord(cx: 
     settle(rig.visual);
     assert_eq!(ro_active(&rig).2, "select 2", "back after the close chord");
 }
+
+/// User report: with the tabs grouped by connection, picking a tab by a click (no focus anywhere) and
+/// closing it, the last of its group, by its x, the chord brought nothing back.
+#[gpui::test]
+fn the_chord_brings_back_the_last_tab_of_a_group_closed_by_its_x(cx: &mut TestAppContext) {
+    use crate::sidebar_preferences::TabGroupBy;
+    for rows in [false, true] {
+        let (app, visual) = tb_app(cx);
+        let sqlite = tb_open(&app, visual, "sq", crate::ui_fixture::SQLITE_ID, "main");
+        let pg = tb_open(&app, visual, "pg", crate::ui_fixture::POSTGRES_ID, "warehouse");
+        tb_set_group_by(&app, visual, TabGroupBy::Connection);
+        if rows {
+            app.update(visual, |this, cx| this.toggle_tab_rows(cx));
+            tb_settle(visual);
+        }
+        app.update(visual, |this, cx| this.activate_tab_ui(pg, cx));
+        tb_settle(visual);
+        let close = Box::leak(format!("tab-close-{pg}").into_boxed_str());
+        click_debug_button(visual, close);
+        tb_settle(visual);
+        let alive = app.read_with(visual, |this, _| this.workspace.tab(pg).is_some());
+        assert!(!alive, "closed by its x (rows: {rows})");
+        visual.executor().advance_clock(super::shell::IDLE_FOCUS_DELAY * 2);
+        tb_settle(visual);
+        visual.simulate_keystrokes(&ro_chord());
+        tb_settle(visual);
+        let active = app.read_with(visual, |this, _| this.workspace.active_tab().map(|tab| (tab.title.clone(), tab.connection_id.clone())));
+        assert_eq!(active, Some(("pg".to_string(), crate::ui_fixture::POSTGRES_ID.to_string())), "the group's tab is back (rows: {rows})");
+        let _ = sqlite;
+    }
+}

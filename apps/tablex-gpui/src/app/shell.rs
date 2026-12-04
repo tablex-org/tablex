@@ -50,9 +50,14 @@ impl Default for ShellState {
 pub(super) const IDLE_FOCUS_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
 impl AppRoot {
-    /// Once: when nothing in the window has the keyboard focus, it goes to the app's idle focus.
+    /// Keeps the app's shortcuts working: gpui sends the keys of a window where nothing has the focus
+    /// to the root above the app, which has none of them. So a window with no focus at all (at start,
+    /// after a click on a tab, after the focused tab was closed) gives it to the app's idle focus.
     fn keep_keyboard_focus_in_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shell.idle_focus.is_some() {
+        if let Some((handle, _)) = &self.shell.idle_focus {
+            if window.focused(cx).is_none() {
+                window.focus(handle, cx);
+            }
             return;
         }
         let handle = cx.focus_handle();
@@ -72,6 +77,9 @@ impl AppRoot {
             })
             .detach();
         });
+        if window.focused(cx).is_none() {
+            window.focus(&handle, cx);
+        }
         self.shell.idle_focus = Some((handle, lost));
     }
 
