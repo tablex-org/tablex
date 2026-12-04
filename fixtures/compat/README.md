@@ -215,6 +215,17 @@ tunnel save of that build keeps the key. No table, column or migration. `assert_
 settings, and removing it gives the record back. The v0.1.16 set holds a TiDB connection (MySQL driver) and a CockroachDB one
 (PostgreSQL driver), checked in `assert_connections`.
 
+### 0.1.17 adds more presets
+
+Twelve more presets use the same key, with the same compatibility: Amazon Redshift, Neon, Supabase, Materialize and QuestDB
+(PostgreSQL driver), SingleStore, StarRocks, Apache Doris and PlanetScale (MySQL driver), Azure SQL Database (SQL Server driver),
+Amazon ElastiCache and Amazon MemoryDB (Redis driver). The ids are `redshift`, `neon`, `supabase`, `materialize`, `questdb`,
+`singlestore`, `starrocks`, `doris`, `planetscale`, `azuresql`, `elasticache` and `memorydb`. Nothing else is stored: the preset's
+quirks are not saved, they follow the id each time the connection opens, and the connect request carries them to the driver as
+`quirks` (the PostgreSQL and MySQL drivers 0.1.8 and 0.1.6 read the new ones; an older driver ignores the key and every id it does not
+know). `assert_presets_change_nothing_for_old_connections` loops over every preset of the build, so the new ids are in it; no new
+v0.1.17 set is recorded here until a 0.1.17 build has written one.
+
 ### 0.1.16 adds the optional master password
 
 Turning it on adds one file, `master.vault`, to the app data directory (format and version in `engine_connect::vault`), moves the
