@@ -3,10 +3,24 @@ name = "engine-export"
 version = "0.1.0"
 edition = "2021"
 
-# Client-free table export (CSV / JSON / XLSX / SQL INSERT writers). Shared by
+# Client-free table export (CSV / JSON / XLSX / XML / Parquet / SQL INSERT writers). Shared by
 # the GPUI app and the Swift-side `dbengine`, which re-exports it.
+[features]
+# The Parquet writer (the `parquet` and arrow crates). Off by default: only the app asks for it, so the drivers and the
+# Swift-side `dbengine` do not link it. Without it `create_parquet` returns an error.
+parquet = ["dep:parquet", "dep:arrow-array", "dep:arrow-schema", "dep:arrow-cast"]
+
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # `constant_memory`: a worksheet is written row by row to a temporary file, so an export holds one row, not the sheet.
 rust_xlsxwriter = { version = "0.100", features = ["constant_memory"] }
+# arrow 60, the version of the rest of the workspace. `snap` is the one codec offered next to none (`zstd` links C code and cost 1+ MB).
+parquet = { version = "60", default-features = false, features = ["arrow", "snap"], optional = true }
+arrow-array = { version = "60", optional = true }
+arrow-schema = { version = "60", optional = true }
+arrow-cast = { version = "60", optional = true }
+
+[dev-dependencies]
+# Reads the XML an export wrote, to check it is well formed.
+quick-xml = "0.41"

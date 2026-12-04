@@ -32,6 +32,8 @@ arrow-cast = "60"
 arrow-schema = "60"
 bson = "2.13"
 chrono = "0.4"
+# Time zones for display (IANA names, daylight saving); default features: the zone database is bundled on Windows.
+jiff = "1.0"
 regex = "1"
 # The line diff of two DDLs (the crate gpui-component's own diff view is built on; it shows a patch, it does not make one).
 similar = { version = "2.7", features = ["unicode"] }
@@ -44,7 +46,7 @@ engine-agent = { path = "../../rust-engine/crates/engine-agent" }
 engine-ai = { path = "../../rust-engine/crates/engine-ai" }
 engine-driver-host = { path = "../../rust-engine/crates/engine-driver-host" }
 engine-driver-api = { path = "../../rust-engine/crates/engine-driver-api" }
-engine-export = { path = "../../rust-engine/crates/engine-export" }
+engine-export = { path = "../../rust-engine/crates/engine-export", features = ["parquet"] }
 # SSH tunnels (russh, ring backend): the connect flow opens one per driver session.
 engine-net = { path = "../../rust-engine/crates/engine-net" }
 # Explain plan viewer: the per-dialect EXPLAIN statement builder and plan parser (pure, no I/O).
@@ -65,18 +67,18 @@ percent-encoding = "2"
 uuid = { version = "0.8", features = ["v4"] }
 
 dirs = "5"
-gpui = { package = "gpui-pre", version = "=0.3.14", optional = true }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", optional = true, features = ["font-kit"] }
-gpui-component = { version = "=0.11.0", optional = true }
+gpui = { package = "gpui-pre", version = "=0.3.15", optional = true }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", optional = true, features = ["font-kit"] }
+gpui-component = { version = "=0.12.0", optional = true }
 # SelectableText: plain text the window-level text selection can select (not re-exported by gpui-component).
-gpui-base = { version = "=0.11.0", optional = true }
+gpui-base = { version = "=0.12.0", optional = true }
 # The app's own translations (`locales/`), by the crate gpui-component uses for its strings (shared locale and
 # an `extend!` of its keys). `sys-locale` reads the macOS preferred language (already in the tree through gpui).
 rust-i18n = { version = "4.2.2", optional = true }
 sys-locale = { version = "0.3.2", optional = true }
 # CompletionItem types of the editor's CompletionProvider (already in the tree via gpui-component).
 lsp-types = { version = "0.97.0", optional = true }
-resvg = { version = "=0.46.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+resvg = { version = "=0.49.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 # No `http2` / `charset` (on by default): the app talks to GitHub and AI provider endpoints, which all speak HTTP/1.1,
 # and reads UTF-8 bodies only. Leaving them out drops `h2` (~130 KiB of code) from the release binary.
 zed_reqwest = { package = "zed-reqwest", version = "0.12.15-zed", default-features = false, features = ["blocking", "default-tls", "macos-system-configuration"] }
@@ -111,12 +113,15 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 # Linux windowing backends: the platform crate pulls `gpui_linux` without default
 # features, so Wayland and X11 have to be requested here.
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", optional = true, features = ["wayland", "x11"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", optional = true, features = ["wayland", "x11"] }
 
 [dev-dependencies]
 arrow-array = "60"
 arrow-schema = "60"
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+# Read back the Parquet and XML files an export wrote (both already in the lock file through `engine-export`).
+parquet = { version = "60", default-features = false, features = ["arrow", "snap"] }
+quick-xml = "0.41"
+gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 # Live DDL tests (`sql_ddl::live`, ignored without TABLEX_TEST_*_URI): the same
 # harness the driver crates use to load a driver and talk to a test server.

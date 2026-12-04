@@ -156,6 +156,7 @@ dependencies = [
  "blake2",
  "cpufeatures 0.3.0",
  "password-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -821,7 +822,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "time",
- "uuid 1.23.1",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -1511,6 +1512,7 @@ dependencies = [
  "arrow-select",
  "duckdb",
  "engine-driver-kit",
+ "engine-export",
  "serde_json",
  "tempfile",
 ]
@@ -1589,7 +1591,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
- "uuid 1.23.1",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -1615,6 +1617,24 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "dbengine-oracle"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-schema",
+ "engine-driver-api",
+ "engine-driver-conformance",
+ "engine-driver-host",
+ "engine-driver-kit",
+ "oracledb",
+ "percent-encoding",
+ "rustls",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -1987,6 +2007,7 @@ version = "0.1.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
+ "argon2",
  "base64 0.22.1",
  "dirs",
  "engine-agent",
@@ -2071,6 +2092,11 @@ dependencies = [
 name = "engine-export"
 version = "0.1.0"
 dependencies = [
+ "arrow-array",
+ "arrow-cast",
+ "arrow-schema",
+ "parquet",
+ "quick-xml",
  "rust_xlsxwriter",
  "serde",
  "serde_json",
@@ -2719,7 +2745,7 @@ dependencies = [
  "idna",
  "ipnet",
  "jni",
- "rand 0.10.1",
+ "rand 0.10.4",
  "thiserror 2.0.18",
  "tinyvec",
  "tokio",
@@ -2739,7 +2765,7 @@ dependencies = [
  "jni",
  "once_cell",
  "prefix-trie",
- "rand 0.10.1",
+ "rand 0.10.4",
  "ring",
  "thiserror 2.0.18",
  "tinyvec",
@@ -2764,7 +2790,7 @@ dependencies = [
  "ndk-context",
  "once_cell",
  "parking_lot",
- "rand 0.10.1",
+ "rand 0.10.4",
  "resolv-conf",
  "smallvec",
  "system-configuration",
@@ -3568,7 +3594,7 @@ dependencies = [
  "portable-atomic",
  "smallvec",
  "tagptr",
- "uuid 1.23.1",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -3631,7 +3657,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "typed-builder",
- "uuid 1.23.1",
+ "uuid 1.29.3",
  "webpki-roots",
 ]
 
@@ -3720,7 +3746,7 @@ dependencies = [
  "lru 0.18.5",
  "mysql_common 0.37.3",
  "percent-encoding",
- "rand 0.10.1",
+ "rand 0.10.4",
  "rustls",
  "serde",
  "socket2 0.6.3",
@@ -3768,7 +3794,7 @@ dependencies = [
  "subprocess",
  "thiserror 1.0.69",
  "time",
- "uuid 1.23.1",
+ "uuid 1.29.3",
  "zstd",
 ]
 
@@ -3795,7 +3821,7 @@ dependencies = [
  "sha1 0.10.6",
  "sha2 0.10.9",
  "thiserror 2.0.18",
- "uuid 1.23.1",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -3890,7 +3916,7 @@ checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
 dependencies = [
  "num-integer",
  "num-traits",
- "rand 0.10.1",
+ "rand 0.10.4",
  "rand_core 0.10.1",
 ]
 
@@ -4043,6 +4069,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "oracledb"
+version = "26.0.0-beta.6"
+dependencies = [
+ "aes 0.9.3",
+ "arrow-array",
+ "arrow-schema",
+ "base16ct",
+ "base64ct",
+ "cbc",
+ "chrono",
+ "md-5 0.11.0",
+ "pbkdf2 0.13.0",
+ "pkcs8",
+ "rand 0.10.4",
+ "rustls",
+ "sha1 0.11.0",
+ "sha2 0.11.0",
+ "uuid 1.29.3",
+ "webpki-roots",
+ "whoami",
+]
+
+[[package]]
 name = "ordered-stream"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4105,7 +4154,7 @@ dependencies = [
  "delegate",
  "futures",
  "log",
- "rand 0.10.1",
+ "rand 0.10.4",
  "sha2 0.11.0",
  "thiserror 2.0.18",
  "tokio",
@@ -4140,6 +4189,32 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link",
+]
+
+[[package]]
+name = "parquet"
+version = "60.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6701f0dd63f5ee23a0f1f2865ff76825c301759d6ab649e3e5686cc32d066957"
+dependencies = [
+ "ahash",
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-data",
+ "arrow-ipc",
+ "arrow-schema",
+ "arrow-select",
+ "base64 0.23.1",
+ "bytes",
+ "chrono",
+ "half",
+ "hashbrown 0.17.1",
+ "num-bigint 0.5.1",
+ "num-integer",
+ "num-traits",
+ "seq-macro",
+ "snap",
+ "twox-hash 2.1.5",
 ]
 
 [[package]]
@@ -4427,7 +4502,7 @@ dependencies = [
  "hmac 0.13.0",
  "md-5 0.11.0",
  "memchr",
- "rand 0.10.1",
+ "rand 0.10.4",
  "sha2 0.11.0",
  "stringprep",
 ]
@@ -4576,6 +4651,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4625,9 +4709,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.1"
+version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2e8e8bcc7961af1fdac401278c6a831614941f6164ee3bf4ce61b7edb162207"
+checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
 dependencies = [
  "chacha20",
  "getrandom 0.4.2",
@@ -4949,7 +5033,7 @@ dependencies = [
  "pkcs5",
  "pkcs8",
  "polyval 0.7.3",
- "rand 0.10.1",
+ "rand 0.10.4",
  "rand_core 0.10.1",
  "ring",
  "rsa",
@@ -5255,6 +5339,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
+name = "seq-macro"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bc711410fbe7399f390ca1c3b60ad0f53f80e95c5eb935e52268a0e2cd49acc"
+
+[[package]]
 name = "serde"
 version = "1.0.228"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5528,6 +5618,12 @@ dependencies = [
  "borsh",
  "serde_core",
 ]
+
+[[package]]
+name = "snap"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
 
 [[package]]
 name = "socket2"
@@ -5930,7 +6026,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -6021,7 +6117,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tracing",
- "uuid 1.23.1",
+ "uuid 1.29.3",
  "zeroize",
 ]
 
@@ -6158,7 +6254,7 @@ dependencies = [
  "pin-project-lite",
  "postgres-protocol",
  "postgres-types",
- "rand 0.10.1",
+ "rand 0.10.4",
  "socket2 0.6.3",
  "tokio",
  "tokio-util",
@@ -6559,9 +6655,9 @@ dependencies = [
 
 [[package]]
 name = "uuid"
-version = "1.23.1"
+version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddd74a9687298c6858e9b88ec8935ec45d22e8fd5e6394fa1bd4e99a87789c76"
+checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
  "getrandom 0.4.2",
  "js-sys",
@@ -7305,7 +7401,7 @@ dependencies = [
  "serde_repr",
  "tracing",
  "uds_windows",
- "uuid 1.23.1",
+ "uuid 1.29.3",
  "windows-sys 0.61.2",
  "winnow",
  "zbus_macros",
@@ -7517,9 +7613,9 @@ dependencies = [
 
 [[package]]
 name = "zstd-sys"
-version = "2.1.2+zstd.1.5.7"
+version = "2.2.0+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "481ada9c543b2323cbb7bbdbb5249177fbf0188ed959ed2c15e4b22421c84ed3"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
 dependencies = [
  "cc",
  "pkg-config",

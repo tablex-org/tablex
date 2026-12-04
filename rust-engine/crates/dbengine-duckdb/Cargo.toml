@@ -24,3 +24,5 @@ serde_json = "1.0"
 
 [dev-dependencies]
 tempfile = "3.14"
+# Reads back the Parquet file the exporter wrote (tests/parquet_export.rs).
+engine-export = { path = "../engine-export", features = ["parquet"] }

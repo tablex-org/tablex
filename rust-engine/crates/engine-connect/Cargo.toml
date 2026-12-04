@@ -20,6 +20,8 @@ engine-net = { path = "../engine-net" }
 engine-storage = { path = "../engine-storage" }
 aes = { version = "0.8", default-features = false, features = ["zeroize"] }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
+# The master password vault's key derivation (Argon2id); already in the lock file through ssh-key.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 base64 = "0.22"
 dirs = "5"
 getrandom = "0.2"
