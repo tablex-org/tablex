@@ -34,9 +34,13 @@ pub(super) struct DriverRuntime {
     /// The server version each live session reported (MySQL numeric form), for the SQL lexer:
     /// versioned `/*!N ... */` comments are code or comment depending on it.
     pub(super) server_versions: HashMap<String, u32>,
-    /// The zone each live MySQL or MariaDB session renders its `TIMESTAMP` values in, as the server
-    /// said after it connected (see `column_time::detect_session_zone`).
+    /// The zone each live MySQL or MariaDB connection's shared session renders its `TIMESTAMP` values in,
+    /// as the server says (see `column_time::detect_session_zone`): asked after it connected, and again
+    /// after a statement of the session set `time_zone`.
     pub(super) session_zones: HashMap<String, crate::time_zone::Zone>,
+    /// The zone a session of that connection starts in (what the server said right after it connected):
+    /// the zone a tab's own session has until a statement of it sets another.
+    pub(super) connect_zones: HashMap<String, crate::time_zone::Zone>,
     pub(super) query_operations: HashMap<u64, DriverQueryOperation>,
     /// The sessions of SQL tabs in manual commit mode, by tab id (see `app::transaction`). A tab
     /// without one uses its connection's session in `sessions`.
@@ -716,6 +720,8 @@ impl AppRoot {
             operation,
         } = prepared;
         let operation_id = operation.operation_id;
+        // The session the statement runs on: a `SET time_zone` changes the zone of this one.
+        let zone_session = Arc::clone(&session);
         self.driver_runtime.query_operations.insert(tab_id, operation);
         let database = (!request.database.is_empty()).then(|| request.database.clone());
         let request_json = serde_json::to_string(&engine_driver_api::QueryRequest {
@@ -786,6 +792,9 @@ impl AppRoot {
                     if page.columns.is_empty() { page.total_count.filter(|_| page.total_is_exact) } else { Some(page.row_count) }
                 });
                 this.tx_statement_finished(tab_id, tx_run, rows, result.as_ref().err(), cx);
+                if result.is_ok() {
+                    this.note_time_zone_statement(&run_request, &zone_session, cx);
+                }
                 this.transactions_report(reporting, |this| this.finish_driver_sql_run(run, run_request, result, cx));
                 // A script ends in `land_script`; a single statement ends here.
                 if !this.is_script_run(tab_id, run) {

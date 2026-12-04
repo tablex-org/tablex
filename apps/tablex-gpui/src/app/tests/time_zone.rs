@@ -448,27 +448,71 @@ fn a_column_format_reads_a_value_without_an_offset_in_the_connections_session_zo
     set(visual, None);
     app.update(visual, |this, _| this.driver_runtime.session_zones.insert(id.into(), Zone::Named("-05:00".into())));
     assert_eq!(read_as(visual), Zone::Named("-05:00".into()));
+    // After a `SET time_zone` the server's answer wins over what the connection asked for.
+    set(visual, Some("Asia/Tokyo"));
+    assert_eq!(read_as(visual), Zone::Named("-05:00".into()));
 }
 
 #[gpui::test]
 fn a_zone_that_lands_is_kept_for_the_session_it_was_asked_of_and_dropped_for_one_that_is_gone(cx: &mut TestAppContext) {
     let db = SqliteDb::new(ITEMS_SEED);
     let mut rig = SqlRig::sqlite(cx, &db);
-    let (app, key, session) = (rig.app.clone(), rig.key.clone(), rig.session.clone());
+    let (app, tab, key, session) = (rig.app.clone(), rig.tab, rig.key.clone(), rig.session.clone());
     let zone = |name: &str| Some(Zone::Named(name.into()));
-    let kept = |rig: &SqlRig<'_>| rig.app.read_with(rig.visual, |this, _| this.session_zone_of(&rig.key).cloned());
-    let land = |rig: &mut SqlRig<'_>, answer: Option<Zone>| {
+    let of = |rig: &SqlRig<'_>| rig.app.read_with(rig.visual, |this, _| this.session_zone_of(tab, &key).cloned());
+    let land = |rig: &mut SqlRig<'_>, answer: Option<Zone>, at_connect: bool| {
         let (key, session) = (rig.key.clone(), session.clone());
-        rig.app.update(rig.visual, |this, cx| this.session_zone_detected(&key, &session, answer, cx));
+        rig.app.update(rig.visual, |this, cx| this.session_zone_detected(&key, &session, answer, at_connect, cx));
     };
-    land(&mut rig, zone("+07:00"));
-    assert_eq!(kept(&rig), zone("+07:00"));
+    // Right after the connect: the shared session's zone, and the one a new session starts in.
+    land(&mut rig, zone("+07:00"), true);
+    assert_eq!(of(&rig), zone("+07:00"));
+    assert_eq!(app.read_with(rig.visual, |this, _| this.driver_runtime.connect_zones.get(&key).cloned()), zone("+07:00"));
+    // After a `SET time_zone` of the shared session: the connection's zone moves, the one new sessions start in does not.
+    land(&mut rig, zone("-05:00"), false);
+    assert_eq!(of(&rig), zone("-05:00"));
+    assert_eq!(app.read_with(rig.visual, |this, _| this.driver_runtime.connect_zones.get(&key).cloned()), zone("+07:00"));
     // The server not saying which zone: none is assumed.
-    land(&mut rig, None);
-    assert_eq!(kept(&rig), None);
-    land(&mut rig, zone("+01:00"));
+    land(&mut rig, None, false);
+    assert_eq!(of(&rig), None);
+    land(&mut rig, zone("+01:00"), false);
     // The session went away (a disconnect, or a reconnect that registered another): its answer is not kept.
     app.update(rig.visual, |this, _| this.driver_runtime.sessions.remove(&key));
-    land(&mut rig, zone("+09:00"));
-    assert_eq!(kept(&rig), zone("+01:00"));
+    land(&mut rig, zone("+09:00"), true);
+    assert_eq!(app.read_with(rig.visual, |this, _| this.driver_runtime.session_zones.get(&key).cloned()), zone("+01:00"));
+    assert_eq!(app.read_with(rig.visual, |this, _| this.driver_runtime.connect_zones.get(&key).cloned()), zone("+07:00"));
+}
+
+#[gpui::test]
+fn a_tabs_own_session_keeps_its_own_zone_and_the_shared_one_is_left_alone(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(ITEMS_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    let (a, key, shared) = (rig.tab, rig.key.clone(), rig.session.clone());
+    let zone = |name: &str| Some(Zone::Named(name.into()));
+    let app = rig.app.clone();
+    app.update(rig.visual, |this, _| {
+        this.driver_runtime.connect_zones.insert(key.clone(), Zone::Named("+07:00".into()));
+        this.driver_runtime.session_zones.insert(key.clone(), Zone::Named("+07:00".into()));
+    });
+    rig.click("tx-mode-manual");
+    rig.run_on(a, "INSERT INTO items(name) VALUES ('own')");
+    let own = app.read_with(rig.visual, |this, _| this.driver_runtime.tab_sessions.get(&a).expect("a session of its own").session.clone());
+    let other = rig.second_tab();
+    let of = |rig: &SqlRig<'_>, tab: u64| rig.app.read_with(rig.visual, |this, _| this.session_zone_of(tab, &key).cloned());
+    // A new session starts in the zone connections start in.
+    assert_eq!(of(&rig, a), zone("+07:00"));
+    // `SET time_zone` on the tab's session: that tab reads in the new zone, the other tab (shared session) does not.
+    let land = |rig: &mut SqlRig<'_>, session: &std::sync::Arc<engine_driver_host::SharedDriverSession>, answer: Option<Zone>| {
+        let (key, session) = (rig.key.clone(), session.clone());
+        rig.app.update(rig.visual, |this, cx| this.session_zone_detected(&key, &session, answer, false, cx));
+    };
+    land(&mut rig, &own, zone("Asia/Tokyo"));
+    assert_eq!(of(&rig, a), zone("Asia/Tokyo"));
+    assert_eq!(of(&rig, other), zone("+07:00"));
+    land(&mut rig, &own, None);
+    assert_eq!(of(&rig, a), None, "the server did not say: not the connection's zone");
+    // `SET time_zone` on the shared session: the tab on its own session is not moved.
+    land(&mut rig, &shared, zone("-05:00"));
+    assert_eq!(of(&rig, other), zone("-05:00"));
+    assert_eq!(of(&rig, a), None);
 }

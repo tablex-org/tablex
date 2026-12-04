@@ -290,27 +290,34 @@ impl AppRoot {
         TimeFormat { target: zone, pattern, ..TimeFormat::default() }
     }
 
-    /// The zone a MySQL or MariaDB session of `connection` renders its `TIMESTAMP` values in, as
-    /// the server said after it connected (see [`detect_session_zone`]).
-    pub(in crate::app) fn session_zone_of(&self, connection: &str) -> Option<&Zone> {
-        self.driver_runtime.session_zones.get(connection)
+    /// The zone the MySQL or MariaDB session the tab `tab_id` reads on renders its `TIMESTAMP` values in,
+    /// as the server said (see [`detect_session_zone`]): its own session's, else the connection's shared one.
+    pub(in crate::app) fn session_zone_of(&self, tab_id: u64, connection: &str) -> Option<&Zone> {
+        match self.own_session(tab_id, connection) {
+            Some(own) => match &own.zone {
+                Some(zone) => zone.as_ref(),
+                None => self.driver_runtime.connect_zones.get(connection),
+            },
+            None => self.driver_runtime.session_zones.get(connection),
+        }
     }
 
-    /// The zone a column's dialog starts with for reading a value without an offset: the one the
-    /// connection's sessions run in (its session time zone) when this build knows it by name, else UTC.
+    /// The zone a column's dialog starts with for reading a value without an offset: the zone the server
+    /// said the connection's shared session runs in (MySQL and MariaDB: it follows a `SET time_zone`), else
+    /// the connection's session time zone when this build knows it by name, else UTC.
     pub(in crate::app) fn default_read_as(&self, connection: &str) -> Zone {
-        self.connection_policy
-            .profile(connection)
-            .and_then(|profile| profile.overrides.session_time_zone())
-            .map(Zone::from)
-            .filter(|zone| match zone {
-                Zone::Named(name) => time_zone::is_zone_name(name) || time_zone::parse_offset(name).is_some(),
-                Zone::Utc => true,
-                Zone::Keep | Zone::Local => false,
-            })
-            // Else the zone the server said its session runs in (MySQL and MariaDB).
-            .or_else(|| self.session_zone_of(connection).cloned())
-            .unwrap_or_default()
+        self.driver_runtime.session_zones.get(connection).cloned().unwrap_or_else(|| {
+            self.connection_policy
+                .profile(connection)
+                .and_then(|profile| profile.overrides.session_time_zone())
+                .map(Zone::from)
+                .filter(|zone| match zone {
+                    Zone::Named(name) => time_zone::is_zone_name(name) || time_zone::parse_offset(name).is_some(),
+                    Zone::Utc => true,
+                    Zone::Keep | Zone::Local => false,
+                })
+                .unwrap_or_default()
+        })
     }
 
     /// Gives the tab's grid page the conversions of its date-time columns: the column's own format
@@ -337,7 +344,7 @@ impl AppRoot {
         // A MySQL or MariaDB TIMESTAMP is an instant the server writes in its session's zone
         // (without an offset): read in that zone, it moves like any instant. A DATETIME has no zone.
         let session_timestamp = self
-            .session_zone_of(&connection)
+            .session_zone_of(tab_id, &connection)
             .and_then(|zone| resolve(TimeFormat { read_as: zone.clone(), ..instant_format.clone() }));
         let instant = resolve(instant_format);
         let from_connection = self.connection_zone_override(&connection);
@@ -529,36 +536,73 @@ impl AppRoot {
 }
 
 impl AppRoot {
-    /// Asks the session `session` of `connection`, just connected, for its time zone off the UI thread, and
-    /// shows the results in it when the answer lands.
-    pub(in crate::app) fn detect_session_zone_later(&mut self, connection: String, session: Arc<engine_driver_host::SharedDriverSession>, cx: &mut Context<Self>) {
+    /// Asks `session` of `connection` for its time zone off the UI thread, and shows the results in it
+    /// when the answer lands. `at_connect`: the session just connected, so its zone is also the one a
+    /// session of the connection starts in.
+    pub(in crate::app) fn detect_session_zone_later(
+        &mut self,
+        connection: String,
+        session: Arc<engine_driver_host::SharedDriverSession>,
+        at_connect: bool,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             let probe = Arc::clone(&session);
             let zone = cx.background_executor().spawn(async move { smol::unblock(move || detect_session_zone(&probe)).await }).await;
-            let _ = this.update(cx, |this, cx| this.session_zone_detected(&connection, &session, zone, cx));
+            let _ = this.update(cx, |this, cx| this.session_zone_detected(&connection, &session, zone, at_connect, cx));
         })
         .detach();
     }
 
-    /// The answer of [`Self::detect_session_zone_later`]. Dropped when `session` is no longer the connection's
-    /// (it disconnected, or the connection reconnected, meanwhile).
+    /// The answer of [`Self::detect_session_zone_later`]. Dropped when the session is no longer the shared
+    /// session of the connection or a tab's own (it disconnected, or the connection reconnected, meanwhile).
     pub(in crate::app) fn session_zone_detected(
         &mut self,
         connection: &str,
         session: &Arc<engine_driver_host::SharedDriverSession>,
         zone: Option<Zone>,
+        at_connect: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.driver_runtime.sessions.get(connection).is_some_and(|shared| Arc::ptr_eq(shared, session)) {
-            return;
+        fn put(zones: &mut HashMap<String, Zone>, connection: &str, zone: Option<Zone>) -> bool {
+            match zone {
+                Some(zone) => zones.insert(connection.to_owned(), zone.clone()) != Some(zone),
+                None => zones.remove(connection).is_some(),
+            }
         }
-        let zones = &mut self.driver_runtime.session_zones;
-        let changed = match zone {
-            Some(zone) => zones.insert(connection.to_owned(), zone.clone()) != Some(zone),
-            None => zones.remove(connection).is_some(),
+        let runtime = &mut self.driver_runtime;
+        let changed = if runtime.sessions.get(connection).is_some_and(|shared| Arc::ptr_eq(shared, session)) {
+            if at_connect {
+                put(&mut runtime.connect_zones, connection, zone.clone());
+            }
+            put(&mut runtime.session_zones, connection, zone)
+        } else if let Some(own) = runtime.tab_sessions.values_mut().find(|own| own.connection == connection && Arc::ptr_eq(&own.session, session)) {
+            let changed = own.zone.as_ref() != Some(&zone);
+            own.zone = Some(zone);
+            changed
+        } else {
+            return;
         };
         if changed {
             self.refresh_time_displays(cx);
+        }
+    }
+
+    /// After a statement of the tab `tab_id`, run on `session`, ended well: when it set the session's
+    /// `time_zone` (MySQL and MariaDB), the server's answer for that session is asked again. A tab on a
+    /// session of its own changes that session's zone only; on the shared one, the connection's.
+    pub(in crate::app) fn note_time_zone_statement(&mut self, request: &SqlRun, session: &Arc<engine_driver_host::SharedDriverSession>, cx: &mut Context<Self>) {
+        if request.kind != RunKind::Sql {
+            return;
+        }
+        let Some(kind) = self.saved_of(&request.connection).map(|saved| saved.kind).filter(|kind| matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb)) else {
+            return;
+        };
+        let Some(comments) = super::smart_commit::comments_of(kind, &self.sql_lex(request.tab_id)) else {
+            return;
+        };
+        if super::file_run::head::sets_time_zone(request.sql.as_bytes(), comments) {
+            self.detect_session_zone_later(request.connection.clone(), Arc::clone(session), false, cx);
         }
     }
 }

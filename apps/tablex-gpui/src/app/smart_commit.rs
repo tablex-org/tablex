@@ -55,7 +55,7 @@ fn any(word: &str, list: &[&str]) -> bool {
 /// How MySQL and MariaDB read comments, as the lexer the session reads with (`lex`) does: the server's
 /// version decides which versioned comments are code, `ANSI_QUOTES` which quote names. `None` for the
 /// other kinds.
-fn comments_of(kind: ConnectionKind, lex: &SqlLexOptions) -> Option<Comments> {
+pub(super) fn comments_of(kind: ConnectionKind, lex: &SqlLexOptions) -> Option<Comments> {
     matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb).then_some(Comments {
         version: lex.server_version,
         mariadb: kind == ConnectionKind::Mariadb,

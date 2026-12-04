@@ -217,6 +217,60 @@ fn tzl_timestamp_moves_from_an_offset_session(cx: &mut TestAppContext, (variable
 }
 
 #[gpui::test]
+#[ignore = "needs TABLEX_TEST_MYSQL_URI (a MySQL of its own)"]
+fn live_mysql_a_set_time_zone_of_the_session_moves_what_is_read(cx: &mut TestAppContext) {
+    tzl_set_time_zone(cx, TZL_MYSQL);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MARIADB_URI (a MariaDB of its own)"]
+fn live_mariadb_a_set_time_zone_of_the_session_moves_what_is_read(cx: &mut TestAppContext) {
+    tzl_set_time_zone(cx, TZL_MARIADB);
+}
+
+/// Waits until the zone the tab reads TIMESTAMP values in is `expected`.
+fn tzl_wait_zone(rig: &mut SqlRig<'_>, expected: &'static str) {
+    let (app, tab, key) = (rig.app.clone(), rig.tab, rig.key.clone());
+    wait_until(rig.visual, expected, |visual| {
+        app.read_with(visual, |this, _| this.session_zone_of(tab, &key) == Some(&Zone::Named(expected.into())))
+    });
+    settle(rig.visual);
+}
+
+fn tzl_set_time_zone(cx: &mut TestAppContext, (variable, kind, package): TzlServer) {
+    let Some(uri) = tzl_uri(variable, kind, "+07:00") else {
+        eprintln!("skipped: set {variable}");
+        return;
+    };
+    let mut rig = SqlRig::new(cx, kind, package, &uri);
+    // The zone asked after the connect lands by itself (off the UI thread).
+    let (key, session) = (rig.key.clone(), rig.session.clone());
+    rig.app.update(rig.visual, |this, cx| this.detect_session_zone_later(key, session, true, cx));
+    tzl_wait_zone(&mut rig, "+07:00");
+    rig.run("CREATE TEMPORARY TABLE tz_live (at TIMESTAMP NULL)");
+    rig.wait_not_running("create");
+    rig.run("INSERT INTO tz_live VALUES ('2024-01-02 04:04:05')");
+    rig.wait_not_running("insert");
+    tzl_set_zone(&mut rig, "UTC", crate::settings::DateTimePattern::WithOffset);
+    assert_eq!(tzl_first(&mut rig, "SELECT at FROM tz_live"), "2024-01-02 04:04:05", "the session reads it in +07:00");
+    assert_eq!(tzl_shown(&mut rig), "2024-01-01 21:04:05+00:00");
+    // `SET time_zone`: the server's text changes, and so does the zone it is read in: the instant stays.
+    rig.run("SET time_zone = '+09:00'");
+    rig.wait_not_running("set");
+    tzl_wait_zone(&mut rig, "+09:00");
+    assert_eq!(tzl_first(&mut rig, "SELECT at FROM tz_live"), "2024-01-02 06:04:05");
+    assert_eq!(tzl_shown(&mut rig), "2024-01-01 21:04:05+00:00");
+    // In a script, behind a comment, spelled the other way, with another assignment before it.
+    rig.run("SELECT 1; -- zone\n/* again */ set @@session.autocommit = 1, @@SESSION.TIME_ZONE = '-03:00'");
+    rig.wait_not_running("script");
+    tzl_wait_zone(&mut rig, "-03:00");
+    assert_eq!(tzl_first(&mut rig, "SELECT at FROM tz_live"), "2024-01-01 18:04:05");
+    assert_eq!(tzl_shown(&mut rig), "2024-01-01 21:04:05+00:00");
+    // What the app holds is what the server says.
+    assert_eq!(tzl_detect_session_zone(&mut rig), Some(Zone::Named("-03:00".into())));
+}
+
+#[gpui::test]
 #[ignore = "needs TABLEX_TEST_CLICKHOUSE_URI (a ClickHouse of its own, 23.6 or later)"]
 fn live_clickhouse_session_timezone_setting(cx: &mut TestAppContext) {
     let Some(uri) = tzl_uri("TABLEX_TEST_CLICKHOUSE_URI", ConnectionKind::Clickhouse, "Asia/Tokyo") else {

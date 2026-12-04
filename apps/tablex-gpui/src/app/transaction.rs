@@ -81,6 +81,10 @@ pub(super) struct TabSession {
     /// The database the open transaction lives on (PostgreSQL keeps a client per database): set
     /// when a transaction opens, and what Commit / Rollback and the other statements must match.
     pub(super) database: String,
+    /// MySQL and MariaDB: the zone this session renders its `TIMESTAMP` values in once a statement of the
+    /// tab has set `time_zone` (`Some(None)`: the server did not say which). `None`: none has, so it is
+    /// the zone connections start in (`DriverRuntime::connect_zones`).
+    pub(super) zone: Option<Option<crate::time_zone::Zone>>,
     /// Workers that still run something on this session (a statement the user cancelled keeps
     /// running until the driver stops it): Commit / Rollback wait for none.
     inflight: Arc<AtomicU32>,
@@ -938,6 +942,7 @@ impl AppRoot {
                 handle,
                 connection,
                 database,
+                zone: None,
                 inflight: Arc::new(AtomicU32::new(0)),
                 tunnel,
             });

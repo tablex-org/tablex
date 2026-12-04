@@ -436,6 +436,83 @@ pub(in crate::app) fn session_statement(text: &[u8], comments: Option<Comments>)
     }
 }
 
+/// Where the next assignment of a `SET a = 1, b = 2` list starts: after the first comma that is outside quotes,
+/// comments and parentheses. `None` at the end of the statement (a `;` or the text's end).
+fn next_assignment(text: &[u8]) -> Option<&[u8]> {
+    let (mut at, mut depth) = (0, 0_u32);
+    while let Some(&byte) = text.get(at) {
+        match byte {
+            b'\'' | b'"' | b'`' => {
+                at += 1;
+                while let Some(&found) = text.get(at) {
+                    at += 1;
+                    if found == b'\\' && byte != b'`' {
+                        at += 1;
+                    } else if found == byte {
+                        break;
+                    }
+                }
+                continue;
+            }
+            b'-' if text[at..].starts_with(b"--") => at += text[at..].iter().position(|&found| found == b'\n').unwrap_or(text.len() - at),
+            b'#' => at += text[at..].iter().position(|&found| found == b'\n').unwrap_or(text.len() - at),
+            b'/' if text[at..].starts_with(b"/*") => at += text[at..].windows(2).position(|pair| pair == b"*/").map_or(text.len() - at, |end| end + 2),
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => return Some(&text[at + 1..]),
+            b';' => return None,
+            _ => {}
+        }
+        at += 1;
+    }
+    None
+}
+
+/// `text` without `prefix` (any case), when it starts with it.
+fn strip<'a>(text: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    starts_with_ignore_case(text, prefix).then(|| &text[prefix.len()..])
+}
+
+/// Whether the assignment that starts `text` (after `SET` or a comma) sets the session's `time_zone`: `time_zone =`,
+/// `session time_zone =`, `@@time_zone =`, `@@session.time_zone :=`; not `GLOBAL`, `PERSIST`, `@user_variable`
+/// or a name that only starts with `time_zone`.
+fn assigns_time_zone(text: &[u8], comments: Comments) -> bool {
+    fn skip(text: &[u8], comments: Comments) -> &[u8] {
+        Words::new(text, Some(comments)).rest()
+    }
+    let mut rest = skip(text, comments);
+    if let Some(scoped) = strip(rest, b"@@") {
+        rest = strip(scoped, b"session.").or_else(|| strip(scoped, b"local.")).unwrap_or(scoped);
+    } else if let Some(after) = [&b"session"[..], b"local"].into_iter().find_map(|scope| strip(rest, scope).filter(|after| after.first().is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'/'))) {
+        rest = skip(after, comments);
+    }
+    let Some(after) = strip(rest, b"time_zone") else { return false };
+    if after.first().is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$' | b'.')) {
+        return false;
+    }
+    let after = skip(after, comments);
+    strip(after, b":").unwrap_or(after).first() == Some(&b'=')
+}
+
+/// Whether the statement changes the session's `time_zone` (MySQL and MariaDB): `SET time_zone = '+01:00'`,
+/// `SET SESSION time_zone = ...`, `SET @@session.time_zone = ...`, one of several assignments (`SET autocommit = 1,
+/// time_zone = 'UTC'`), inside a versioned comment. Not `SET GLOBAL time_zone`, `SET STATEMENT time_zone = ... FOR`,
+/// `SET @x = @@time_zone`.
+pub(in crate::app) fn sets_time_zone(text: &[u8], comments: Comments) -> bool {
+    let mut words = Words::new(text, Some(comments));
+    if !words.word_is(b"set") {
+        return false;
+    }
+    let mut assignment = Some(words.rest());
+    while let Some(text) = assignment {
+        if assigns_time_zone(text, comments) {
+            return true;
+        }
+        assignment = next_assignment(text);
+    }
+    false
+}
+
 /// The database a `USE name` selects.
 pub(in crate::app) fn use_target(text: &[u8], comments: Comments) -> Option<String> {
     let mut words = Words::new(text, Some(comments));
@@ -487,6 +564,50 @@ mod tests {
         }
         assert_eq!(transaction_of(b"BEGIN", Some(MARIADB)), Some(Transaction::Begin));
         assert_eq!(transaction_of(b"/*M!100100 BEGIN */", Some(MARIADB)), Some(Transaction::Begin));
+    }
+
+    #[test]
+    fn a_statement_that_sets_the_sessions_time_zone_is_told_from_the_ones_that_only_mention_it() {
+        for yes in [
+            "SET time_zone = '+01:00'",
+            "set TIME_ZONE='Asia/Tokyo'",
+            "SET   time_zone   :=   'UTC'",
+            "SET SESSION time_zone = 'UTC'",
+            "SET LOCAL time_zone = 'UTC'",
+            "SET @@time_zone = 'UTC'",
+            "SET @@session.time_zone = '+00:00'",
+            "SET @@LOCAL.time_zone = '+00:00'",
+            "-- zone\n/* c */ SET /* d */ time_zone /* e */ = 'UTC'",
+            "SET autocommit = 1, time_zone = 'UTC'",
+            "SET NAMES utf8mb4, @a = ',', @@session.time_zone = '-03:00'",
+            "SET @a = f(1, 2), time_zone = 'UTC';",
+            "/*!40103 SET TIME_ZONE='+00:00' */",
+            "SET time_zone = @old_time_zone",
+        ] {
+            assert!(sets_time_zone(yes.as_bytes(), MYSQL), "{yes}");
+        }
+        assert!(sets_time_zone(b"/*M!100000 SET time_zone = 'UTC' */", MARIADB));
+        for no in [
+            "SELECT 1",
+            "",
+            "SET GLOBAL time_zone = 'UTC'",
+            "SET @@global.time_zone = 'UTC'",
+            "SET PERSIST time_zone = 'UTC'",
+            "SET STATEMENT time_zone = 'UTC' FOR SELECT NOW()",
+            "SET @old_time_zone = @@time_zone",
+            "SET @@session.time_zone_x = 1",
+            "SET time_zones = 1",
+            "SET sql_mode = 'time_zone = 1'",
+            "SET @a = ', time_zone = 1'",
+            "SET @a = 1 -- , time_zone = 1\n, @b = 2",
+            "SET autocommit = 1; SELECT 1",
+            "SET time_zone",
+            "SELECT 'SET time_zone = 1'",
+            "/*!99999 SET time_zone = 'UTC' */",
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        ] {
+            assert!(!sets_time_zone(no.as_bytes(), MYSQL), "{no}");
+        }
     }
 
     #[test]

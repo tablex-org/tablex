@@ -613,7 +613,9 @@ impl AppRoot {
                         }
                         // The zone a TIMESTAMP is read in is the new session's: the old one is forgotten until
                         // it is asked for (below), so a stale zone never stays if that does not come.
-                        if this.driver_runtime.session_zones.remove(&connection_key_task).is_some() {
+                        let zone_forgotten = this.driver_runtime.session_zones.remove(&connection_key_task).is_some()
+                            | this.driver_runtime.connect_zones.remove(&connection_key_task).is_some();
+                        if zone_forgotten {
                             this.refresh_time_displays(cx);
                         }
                         this.driver_runtime
@@ -626,7 +628,7 @@ impl AppRoot {
                         // Asked after the connection is reported connected, off the UI thread: a server that
                         // does not answer leaves the connection usable.
                         if asks_session_zone {
-                            this.detect_session_zone_later(connection_key_task.clone(), Arc::clone(&session), cx);
+                            this.detect_session_zone_later(connection_key_task.clone(), Arc::clone(&session), true, cx);
                         }
                         this.driver_runtime
                             .sessions
@@ -1460,6 +1462,7 @@ impl AppRoot {
         self.driver_runtime.capabilities.remove(connection_id);
         self.driver_runtime.server_versions.remove(connection_id);
         self.driver_runtime.session_zones.remove(connection_id);
+        self.driver_runtime.connect_zones.remove(connection_id);
         self.driver_runtime.session_handles.remove(connection_id);
         self.driver_runtime.session_uris.remove(connection_id);
         self.sync_sidebar_connections(cx);
