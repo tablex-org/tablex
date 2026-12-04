@@ -1083,6 +1083,19 @@ impl AppRoot {
         range: crate::grid::CellRange,
         max_bytes: usize,
     ) -> Result<CopyData, String> {
+        self.collect_copy_context_rows(tab_id, range, max_bytes, false)
+    }
+
+    /// [`Self::collect_copy_context_range_up_to`]; with `skip_staged` the rows staged for insert are left out (an
+    /// export writes what is stored), otherwise they are cells like the others, holding what the insert sends (a
+    /// column it leaves to the server is empty).
+    pub(in crate::app) fn collect_copy_context_rows(
+        &self,
+        tab_id: u64,
+        range: crate::grid::CellRange,
+        max_bytes: usize,
+        skip_staged: bool,
+    ) -> Result<CopyData, String> {
         let tab = self.workspace.tab(tab_id).ok_or("No result tab")?;
         let grid = self.grid(tab_id);
         let range = range.normalized();
@@ -1114,11 +1127,16 @@ impl AppRoot {
         let mut rows = Vec::with_capacity(keys.capacity());
         let mut total = 0usize;
         for row in range.start.row..=range.end.row {
+            let staged = grid.is_staged_row(row);
+            if staged && skip_staged {
+                continue;
+            }
             if let (Some(pk), Some(column)) = (primary_key, source_key) {
                 let position = CellPosition { row, column };
-                let key_text = grid
-                    .full_cell_text(position)
-                    .ok_or("Primary key unavailable")?;
+                let key_text = match staged {
+                    true => self.staged_insert_source_text(tab.id, row, column).unwrap_or_default(),
+                    false => grid.full_cell_text(position).ok_or("Primary key unavailable")?,
+                };
                 keys.push(self.copy_cell(
                     tab.id,
                     sql,
@@ -1156,7 +1174,7 @@ impl AppRoot {
                 };
                 let missing = !sql && found.is_none();
                 let raw = found
-                    .or_else(|| missing.then(String::new))
+                    .or_else(|| (missing || staged).then(String::new))
                     .ok_or("Full selected cell value unavailable")?;
                 total = total
                     .checked_add(raw.len())
@@ -1183,8 +1201,10 @@ impl AppRoot {
                         _ => None,
                     }
                 });
+                let staged_null = staged.then(|| self.staged_insert_cell_is_null(tab.id, display_position));
                 let is_null = pending_null
                     .or(mongo_null)
+                    .or(staged_null)
                     .unwrap_or_else(|| grid.cell_is_null(position));
                 let type_name = if sql {
                     self.sql_edit_data_type(tab.id, *source_column, row)

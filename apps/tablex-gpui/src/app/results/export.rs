@@ -185,7 +185,8 @@ impl AppRoot {
                     .range
                     .ok_or("Select cells to export")?
             };
-            let data = self.collect_copy_context_range_up_to(tab_id, range, usize::MAX)?;
+            // What is stored: a row staged for insert is not saved data yet.
+            let data = self.collect_copy_context_rows(tab_id, range, usize::MAX, true)?;
             if format == ContextExportFormat::Sql {
                 self.validate_sql_copy_context(
                     tab_id,

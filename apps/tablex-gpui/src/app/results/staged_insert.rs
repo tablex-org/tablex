@@ -25,6 +25,14 @@ impl AppRoot {
         request.values.iter().find(|(sent, _)| sent == name).map(|(_, value)| value)
     }
 
+    /// What the staged insert shown at display `row` sends for `source_column`, as text.
+    pub(in crate::app) fn staged_insert_source_text(&self, tab_id: u64, row: usize, source_column: usize) -> Option<String> {
+        let runtime = self.workspace.runtime(tab_id)?;
+        let (_, request) = runtime.staged_insert_at(row)?;
+        let name = runtime.grid.column_name(source_column)?;
+        request.values.iter().find(|(sent, _)| sent == name).map(|(_, value)| value_text(value))
+    }
+
     /// The text of the cell at display `position` when it belongs to a staged insert that sends a value for it.
     pub(in crate::app) fn staged_insert_cell_text(
         &self,
