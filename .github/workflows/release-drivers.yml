@@ -691,10 +691,10 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           platform=()
-          for tarball in tarballs/*.tgz; do
+          for tarball in ./tarballs/*.tgz; do
             [[ "${tarball}" == */tablex-mcp-server-*.tgz ]] || platform+=("${tarball}")
           done
-          for tarball in "${platform[@]}" tarballs/tablex-mcp-server-*.tgz; do
+          for tarball in "${platform[@]}" ./tarballs/tablex-mcp-server-*.tgz; do
             name="$(tar -xzOf "${tarball}" package/package.json | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(p.name+"@"+p.version)')"
             if npm view "${name}" version >/dev/null 2>&1; then
               echo "${name} is already on npm; skipped"
