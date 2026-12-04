@@ -268,6 +268,14 @@ fn tzl_set_time_zone(cx: &mut TestAppContext, (variable, kind, package): TzlServ
     assert_eq!(tzl_shown(&mut rig), "2024-01-01 21:04:05+00:00");
     // What the app holds is what the server says.
     assert_eq!(tzl_detect_session_zone(&mut rig), Some(Zone::Named("-03:00".into())));
+    // A tab on a session of its own starts in the zone the connection started in, not in the one the shared session was set to.
+    let tab = rig.tab;
+    rig.click("tx-mode-manual");
+    rig.run_on(tab, "SELECT @@session.time_zone");
+    assert_eq!(rig.tab_cell(tab), "+07:00", "a new session of the connection has the connection's zone");
+    let key = rig.key.clone();
+    let zones = rig.app.read_with(rig.visual, |this, _| (this.session_zone_of(tab, &key).cloned(), this.driver_runtime.session_zones.get(&key).cloned()));
+    assert_eq!(zones, (Some(Zone::Named("+07:00".into())), Some(Zone::Named("-03:00".into()))));
 }
 
 #[gpui::test]

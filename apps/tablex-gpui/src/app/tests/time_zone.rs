@@ -492,15 +492,17 @@ fn a_tabs_own_session_keeps_its_own_zone_and_the_shared_one_is_left_alone(cx: &m
     let app = rig.app.clone();
     app.update(rig.visual, |this, _| {
         this.driver_runtime.connect_zones.insert(key.clone(), Zone::Named("+07:00".into()));
-        this.driver_runtime.session_zones.insert(key.clone(), Zone::Named("+07:00".into()));
+        // A `SET time_zone` of the shared session moved it away from the zone connections start in.
+        this.driver_runtime.session_zones.insert(key.clone(), Zone::Named("-05:00".into()));
     });
     rig.click("tx-mode-manual");
     rig.run_on(a, "INSERT INTO items(name) VALUES ('own')");
     let own = app.read_with(rig.visual, |this, _| this.driver_runtime.tab_sessions.get(&a).expect("a session of its own").session.clone());
     let other = rig.second_tab();
     let of = |rig: &SqlRig<'_>, tab: u64| rig.app.read_with(rig.visual, |this, _| this.session_zone_of(tab, &key).cloned());
-    // A new session starts in the zone connections start in.
+    // A new session starts in the zone connections start in, not in the one the shared session was set to.
     assert_eq!(of(&rig, a), zone("+07:00"));
+    assert_eq!(of(&rig, other), zone("-05:00"));
     // `SET time_zone` on the tab's session: that tab reads in the new zone, the other tab (shared session) does not.
     let land = |rig: &mut SqlRig<'_>, session: &std::sync::Arc<engine_driver_host::SharedDriverSession>, answer: Option<Zone>| {
         let (key, session) = (rig.key.clone(), session.clone());
@@ -508,11 +510,11 @@ fn a_tabs_own_session_keeps_its_own_zone_and_the_shared_one_is_left_alone(cx: &m
     };
     land(&mut rig, &own, zone("Asia/Tokyo"));
     assert_eq!(of(&rig, a), zone("Asia/Tokyo"));
-    assert_eq!(of(&rig, other), zone("+07:00"));
+    assert_eq!(of(&rig, other), zone("-05:00"));
     land(&mut rig, &own, None);
     assert_eq!(of(&rig, a), None, "the server did not say: not the connection's zone");
     // `SET time_zone` on the shared session: the tab on its own session is not moved.
-    land(&mut rig, &shared, zone("-05:00"));
-    assert_eq!(of(&rig, other), zone("-05:00"));
+    land(&mut rig, &shared, zone("+01:00"));
+    assert_eq!(of(&rig, other), zone("+01:00"));
     assert_eq!(of(&rig, a), None);
 }
