@@ -21,6 +21,10 @@ fn open_shortcuts_page(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTes
 
 /// Click a chip (or Record) and type the chord.
 fn record_chord(visual: &mut gpui::VisualTestContext, button: String, keys: &str) {
+    // A click outside the window does nothing: the list is longer on macOS (more shortcuts).
+    let bounds = visual.debug_bounds(Box::leak(button.clone().into_boxed_str())).unwrap_or_else(|| panic!("{button} is drawn"));
+    let viewport = visual.update(|window, _| window.viewport_size());
+    assert!(bounds.bottom() <= viewport.height, "{button} is below the window ({bounds:?}, {viewport:?})");
     click(visual, button);
     visual.simulate_keystrokes(keys);
     settle(visual);
@@ -421,7 +425,7 @@ fn escape_cancels_recording_and_reset_and_remove_edit_the_draft(cx: &mut TestApp
     );
     record_chord(
         visual,
-        "shortcut-chip-sidebar.edit_connection-0".into(),
+        "shortcut-chip-workspace.open_settings-0".into(),
         &primary("shift-j"),
     );
     assert_eq!(draft_shortcuts(&app, visual).len(), 2);
