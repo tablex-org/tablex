@@ -35,7 +35,9 @@ chrono = "0.4"
 # Time zones for display (IANA names, daylight saving); default features: the zone database is bundled on Windows.
 jiff = "1.0"
 regex = "1"
-# The line diff of two DDLs (the crate gpui-component's own diff view is built on; it shows a patch, it does not make one).
+# The line diff of two texts (Myers, no deadline, minimal and fast on big inputs).
+imara-diff = "0.2"
+# The patch of it (the crate gpui-component's own diff view is built on; it shows a patch, it does not make one).
 similar = { version = "2.7", features = ["unicode"] }
 # Format SQL (token based, guarded by `sql_format`: the built-in formatter). Its only dependencies are `winnow` and
 # `unicode_categories`.
