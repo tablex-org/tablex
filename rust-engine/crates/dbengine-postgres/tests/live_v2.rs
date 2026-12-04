@@ -1552,6 +1552,16 @@ fn inserts_report_the_key_columns_the_server_filled_in() {
     h.exec("DROP ROLE tablex_wo_test");
     assert!(done.expect("the insert lands").inserted_keys.is_empty(), "no SELECT privilege: no key");
 
+    // Row-level security whose SELECT policy hides the new row would make RETURNING fail: no key, the insert lands.
+    h.exec("CREATE TABLE {s}.rls_items (id serial PRIMARY KEY, name text)");
+    h.exec("ALTER TABLE {s}.rls_items ENABLE ROW LEVEL SECURITY");
+    h.exec("ALTER TABLE {s}.rls_items FORCE ROW LEVEL SECURITY");
+    h.exec("CREATE POLICY rls_items_insert ON {s}.rls_items FOR INSERT WITH CHECK (true)");
+    let done = h.mutate("batch", Some("rls_items"), identity.clone(), batch(vec![insert(json!({"name": "r"}))]));
+    h.exec("ALTER TABLE {s}.rls_items NO FORCE ROW LEVEL SECURITY");
+    assert!(done.expect("the insert lands").inserted_keys.is_empty(), "row-level security: no key");
+    assert_eq!(h.scalar("SELECT count(*)::text FROM {s}.rls_items"), "1");
+
     // Not asked (a bulk load): nothing is read back.
     let silent = h
         .mutate("batch", Some("serial_items"), identity.clone(), json!({"changes": [insert(json!({"name": "q"}))]}))
