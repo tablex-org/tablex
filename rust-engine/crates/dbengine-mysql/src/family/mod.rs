@@ -93,6 +93,10 @@ pub struct MyQuirks {
     /// The server does not take `LIMIT` on `UPDATE` and `DELETE` (StarRocks, Apache Doris): a keyed change on a table without
     /// transactions is counted by its key first, and is sent without the `LIMIT 1`.
     pub no_dml_limit: bool,
+    /// The server has no `START TRANSACTION READ ONLY` (StarRocks, Apache Doris): a later page of a read runs as it is, without the
+    /// read-only scope that guards a re-run against a side effect. A read an agent asked to run read-only (`payload.read_only`) still
+    /// asks for the scope, and the server's refusal is its answer.
+    pub no_read_only_scope: bool,
 }
 
 impl MyQuirks {
@@ -104,6 +108,7 @@ impl MyQuirks {
                 "unique-key-is-primary" => quirks.unique_key_is_primary = true,
                 "no-prepared-statements" => quirks.no_prepared_statements = true,
                 "no-dml-limit" => quirks.no_dml_limit = true,
+                "no-read-only-scope" => quirks.no_read_only_scope = true,
                 _ => {}
             }
         }
@@ -294,8 +299,8 @@ mod tests {
 
     #[test]
     fn a_server_that_keys_by_unique_key_reads_its_unique_columns_as_the_primary_key() {
-        let quirks = MyQuirks::from_ids(["from-the-future", "unique-key-is-primary", "no-prepared-statements", "no-dml-limit"]);
-        assert!(quirks.unique_key_is_primary && quirks.no_prepared_statements && quirks.no_dml_limit);
+        let quirks = MyQuirks::from_ids(["from-the-future", "unique-key-is-primary", "no-prepared-statements", "no-dml-limit", "no-read-only-scope"]);
+        assert!(quirks.unique_key_is_primary && quirks.no_prepared_statements && quirks.no_dml_limit && quirks.no_read_only_scope);
         let sql = "SELECT COLUMN_NAME, COLUMN_KEY FROM information_schema.COLUMNS".to_owned();
         assert_eq!(
             quirks.adapt(sql.clone()),

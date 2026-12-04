@@ -350,7 +350,9 @@ async fn attempt(
             "a transaction is open on this session, so the statement cannot run READ ONLY",
         )));
     }
-    let read_only = wants_read_only && !in_user_transaction;
+    // A server with no READ ONLY transactions runs a later page as it is (never a read an agent asked to be read-only).
+    let no_scope = state.quirks.no_read_only_scope && !force_read_only;
+    let read_only = wants_read_only && !in_user_transaction && !no_scope;
     mark.check(Area::Query).map_err(RunError::Refused)?;
     if read_only {
         *transaction = true;
