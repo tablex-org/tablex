@@ -2030,6 +2030,7 @@ fn the_cell_detail_panel_in_a_window_follows_the_selection_and_goes_back_when_it
     assert_eq!(detail_window_title(&app, visual, tab_id), Some(format!("Row 2 · {tab_title}")));
     // Linux draws the window's title bar itself (a Wayland desktop may give it none to move it by).
     assert_eq!(other.debug_bounds("tab-window-title").is_some(), cfg!(target_os = "linux"));
+    assert_eq!(other.debug_bounds("cell-detail-close").is_some(), !cfg!(target_os = "linux"), "one close button: the title bar's on Linux");
 
     // Only one window: picking Window again brings that one to the front.
     app.update(visual, |this, cx| this.set_cell_detail_placement(tab_id, CellDetailPlacement::Window, cx));
@@ -2108,7 +2109,12 @@ fn the_cell_detail_window_is_picked_from_the_placement_menu_and_closes_with_the_
     let mut other = cell_detail_window_context(&app, visual, tab_id);
 
     // Closing the panel in its window closes the window; the panel is docked again when it reopens.
-    click_debug_button(&mut other, "cell-detail-close");
+    // On Linux the window's title bar has the close button, which does this.
+    if cfg!(target_os = "linux") {
+        app.update(visual, |this, cx| this.close_window_content(crate::app::results::placement::WindowContent::CellDetail, tab_id, cx));
+    } else {
+        click_debug_button(&mut other, "cell-detail-close");
+    }
     settle(visual);
     assert_eq!(window_count(visual), 1, "the window went with the panel");
     app.read_with(visual, |this, _| {

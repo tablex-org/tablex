@@ -761,7 +761,10 @@ impl AppRoot {
                     }),
             )
             .child(div().flex_shrink_0().child(placement))
-            .child(wrap("cell-detail-close", close));
+            // In a window of its own on Linux, the window's title bar has the close button.
+            .when(!(cfg!(target_os = "linux") && self.cell_detail_in_window(tab_id)), |this| {
+                this.child(wrap("cell-detail-close", close))
+            });
 
         let metadata_label_width = if panel_is_bottom { 44.0 } else { 64.0 };
         let metadata_row = |selector: &'static str,

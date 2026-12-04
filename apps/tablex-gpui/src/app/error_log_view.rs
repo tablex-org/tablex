@@ -1301,12 +1301,15 @@ impl AppRoot {
             )
             .child(ui::separator())
             .child(self.render_error_log_place_menu(place, cx))
-            .child(
-                results::placement::panel_icon_button("error-log-close", Icon::new(IconName::Close), chrome)
-                    .tooltip(t!("grid.close_panel"))
-                    .debug_selector(|| "error-log-close".to_string())
-                    .on_click(cx.listener(|this, _, _, cx| this.close_error_log(cx))),
-            );
+            // In a window of its own on Linux, the window's title bar has the close button.
+            .when(!(cfg!(target_os = "linux") && self.error_log_wants_window()), |this| {
+                this.child(
+                    results::placement::panel_icon_button("error-log-close", Icon::new(IconName::Close), chrome)
+                        .tooltip(t!("grid.close_panel"))
+                        .debug_selector(|| "error-log-close".to_string())
+                        .on_click(cx.listener(|this, _, _, cx| this.close_error_log(cx))),
+                )
+            });
 
         let pills = SeverityFilter::ALL.into_iter().fold(
             div()

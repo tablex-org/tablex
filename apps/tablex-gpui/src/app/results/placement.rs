@@ -143,7 +143,7 @@ struct DetailWindow {
 
 /// What a window of its own shows for a tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum WindowContent {
+pub(in crate::app) enum WindowContent {
     Results,
     CellDetail,
     /// The app's Error Log (not a tab's: `tab_id` is 0, which no tab has).
@@ -515,8 +515,19 @@ impl AppRoot {
     }
 
     /// The Error Log is open and set to be in a window of its own.
-    fn error_log_wants_window(&self) -> bool {
+    pub(in crate::app) fn error_log_wants_window(&self) -> bool {
         self.error_log.open && self.error_log_place() == crate::settings::ErrorLogPlace::Window
+    }
+
+    /// The close button of a window's own title bar (Linux): the panel's own close, which the
+    /// panel hides in that window; the results, which have none, go back to their tab.
+    pub(in crate::app) fn close_window_content(&mut self, content: WindowContent, tab_id: u64, cx: &mut Context<Self>) {
+        match content {
+            WindowContent::Results => self.bring_results_back(tab_id, cx),
+            WindowContent::CellDetail => self.close_cell_detail_panel(tab_id, cx),
+            WindowContent::ErrorLog => self.close_error_log(cx),
+            WindowContent::History => self.leave_history_window(cx),
+        }
     }
 
     /// The window that shows the Error Log.
@@ -900,8 +911,9 @@ impl Render for ResultsWindow {
 }
 
 impl ResultsWindow {
-    /// Linux: the window's own title bar (client-side decorations), which moves the window, and
-    /// whose close button gives the content back as the close box does elsewhere.
+    /// Linux: the window's own title bar (client-side decorations), which moves the window. Its
+    /// close button is the panel's own close (the panel hides its button here, so one X remains);
+    /// the results, which have none, go back to their tab.
     fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let title: gpui::SharedString = match self.content {
             WindowContent::CellDetail => self
@@ -919,12 +931,7 @@ impl ResultsWindow {
             .border_b_1()
             .border_color(theme::border())
             .on_close_window(move |_, _, cx| {
-                let _ = root.update(cx, |root, cx| match content {
-                    WindowContent::Results => root.bring_results_back(tab_id, cx),
-                    WindowContent::CellDetail => root.close_cell_detail_window(tab_id, cx),
-                    WindowContent::ErrorLog => root.leave_error_log_window(cx),
-                    WindowContent::History => root.leave_history_window(cx),
-                });
+                let _ = root.update(cx, |root, cx| root.close_window_content(content, tab_id, cx));
             })
             .child(
                 div()

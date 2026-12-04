@@ -1239,7 +1239,12 @@ fn the_window_place_opens_a_window_with_the_entries_and_closing_it_goes_back(cx:
     // the next toggle opens the window again.
     pick_error_log_place(visual, "window");
     let mut other = error_log_window_context(&app, visual);
-    click_debug_button(&mut other, "error-log-close");
+    // On Linux the window's title bar has the close button, which does this.
+    if cfg!(target_os = "linux") {
+        app.update(visual, |this, cx| this.close_window_content(crate::app::results::placement::WindowContent::ErrorLog, 0, cx));
+    } else {
+        click_debug_button(&mut other, "error-log-close");
+    }
     settle(visual);
     assert_eq!(error_log_window_count(visual), 1);
     assert_eq!(error_log_place_of(&app, visual), ErrorLogPlace::Window);
