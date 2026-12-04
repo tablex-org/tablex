@@ -338,6 +338,10 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("fk-nav-menu", "connection-tree", "sample", sweep_fk_nav),
     ("compare-values", "connection-tree", "sample", |c| sweep_compare_values(c, false)),
     ("compare-values-unified", "connection-tree", "sample", |c| sweep_compare_values(c, true)),
+    ("compare-delta-dates", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, None)),
+    ("compare-delta-time", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, Some("2024-10-05 13:27:35"))),
+    ("compare-delta-numbers", "connection-tree", "sample", |c| sweep_compare_delta(c, 5, None)),
+    ("footer-span", "connection-tree", "sample", sweep_footer_span),
     ("virtual-keys-dialog", "connection-tree", "sample", |c| sweep_virtual_keys(c, "dialog")),
     ("virtual-keys-dialog-foreign", "connection-tree", "sample", |c| sweep_virtual_keys(c, "foreign")),
     ("virtual-keys-grid", "connection-tree", "sample", |c| sweep_virtual_keys(c, "grid")),
@@ -1530,6 +1534,50 @@ fn sweep_compare_values(c: &mut SweepCapture, unified: bool) -> Result<(), Strin
         });
         c.settle();
     }
+    c.shot(&name, c.handle)
+}
+
+/// The delta chip of a values compare on `orders`: rows 0 and 1 of `column` (4 is `created`, a date; 5 is `score`, a float), or the cell of
+/// row 0 against the clipboard `clipboard`.
+fn sweep_compare_delta(c: &mut SweepCapture, column: usize, clipboard: Option<&str>) -> Result<(), String> {
+    sweep_open_orders(c);
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        let selection = this.av().grid_ui.selection.clone();
+        selection.borrow_mut().select(CellPosition { row: 0, column });
+        if clipboard.is_none() {
+            selection.borrow_mut().extend_to(CellPosition { row: 1, column });
+        }
+        let tab_id = this.active_id();
+        match clipboard {
+            Some(text) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+                this.compare_grid_with_clipboard(tab_id, None, cx);
+            }
+            None => this.compare_grid_values(tab_id, cx),
+        }
+    });
+    for _ in 0..20 {
+        c.settle();
+        if c.with_app(|this, _, _| this.compare_tabs.values().any(|state| state.values.as_ref().is_some_and(|values| values.result.is_some()))) {
+            break;
+        }
+    }
+    c.shot(&name, c.handle)
+}
+
+/// The footer of `orders` with the dates of `created` (rows 0 to 5) and the floats of `score` selected: the numbers and the span of the
+/// dates, side by side.
+fn sweep_footer_span(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_open_orders(c);
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        let selection = this.av().grid_ui.selection.clone();
+        selection.borrow_mut().select(CellPosition { row: 0, column: 4 });
+        selection.borrow_mut().extend_to(CellPosition { row: 5, column: 5 });
+        cx.notify();
+    });
+    c.settle();
     c.shot(&name, c.handle)
 }
 
