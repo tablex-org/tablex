@@ -10,6 +10,46 @@ fn profiles_db() -> std::path::PathBuf {
     engine_storage::app_db::default_path()
 }
 
+/// The ids (prefixes) of the connection rows these tests write straight into the app database.
+const WRITTEN_CONNECTIONS: [&str; 2] = ["BBBBBBBB-0000-4000", "CCCCCCCC-0000-4000"];
+
+/// The profiles table and the connection rows these tests write sit in the app database, which the engine reads
+/// at its default path (the connect path and the secret lookup take no path of ours): under `cargo test` every
+/// test of the binary shares it. So each of these tests holds this for its whole run, and starts and ends with
+/// those rows gone.
+struct ProfilesDb(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+static PROFILES_DB: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+impl ProfilesDb {
+    fn take() -> Self {
+        // A test that failed while holding it poisons the lock; the rows are scrubbed anyway.
+        let guard = PROFILES_DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::scrub();
+        Self(guard)
+    }
+
+    /// Never panics: it also runs while a failed test unwinds.
+    fn scrub() {
+        let db = profiles_db();
+        for profile in ssh_profile_store::list(&db).unwrap_or_default() {
+            let _ = ssh_profile_store::delete(&db, &profile.id);
+        }
+        let own_id = crate::ui_fixture::POSTGRES_ID;
+        for record in engine_storage::connection::list_connections().unwrap_or_default() {
+            if record.id.eq_ignore_ascii_case(own_id) || WRITTEN_CONNECTIONS.iter().any(|prefix| record.id.starts_with(prefix)) {
+                let _ = engine_storage::connection::delete_connection(&record.id);
+            }
+        }
+    }
+}
+
+impl Drop for ProfilesDb {
+    fn drop(&mut self) {
+        Self::scrub();
+    }
+}
+
 fn profile_by_name(name: &str) -> Option<SshProfile> {
     ssh_profile_store::list(&profiles_db()).unwrap().into_iter().find(|profile| profile.name == name)
 }
@@ -75,6 +115,7 @@ fn pick_profile(visual: &mut gpui::VisualTestContext, name: &str) {
 #[gpui::test]
 fn ssh_profiles_the_settings_page_adds_edits_duplicates_tests_and_deletes_a_profile(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     profiles_page(&app, visual);
 
@@ -158,6 +199,7 @@ fn ssh_profiles_the_settings_page_adds_edits_duplicates_tests_and_deletes_a_prof
 #[gpui::test]
 fn ssh_profiles_a_profile_in_use_is_detached_into_its_connections_before_it_is_deleted(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     let shared = stored_profile("Shared in use", "shared.example.com");
     // Two connections of the app database link to it, one more has a route of its own.
@@ -214,6 +256,7 @@ fn ssh_profiles_a_delete_that_cannot_copy_the_secrets_stops_and_says_so(cx: &mut
     use crate::credentials::{CredentialStore as _, SecretKind};
     cx.dispatcher.allow_parking();
     let kit = VaultKit::new();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     let store = kit.for_app();
     app.update(visual, |this, _| this.connection_ui.credentials = store);
@@ -262,6 +305,7 @@ fn ssh_profiles_a_delete_that_cannot_copy_the_secrets_stops_and_says_so(cx: &mut
 #[gpui::test]
 fn ssh_profiles_a_profile_whose_settings_cannot_be_read_can_still_be_deleted(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     let record = engine_storage::ssh_profiles::SshProfileRecord { id: "broken-profile".into(), name: "Broken one".into(), settings_json: "not json".into(), created_at: 1.0, updated_at: 1.0 };
     engine_storage::ssh_profiles::upsert(&profiles_db(), &record, &|_, _| None).unwrap();
@@ -276,6 +320,7 @@ fn ssh_profiles_a_profile_whose_settings_cannot_be_read_can_still_be_deleted(cx:
 #[gpui::test]
 fn ssh_profiles_two_connections_use_one_profile_and_an_edit_shows_in_both_dialogs(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     let shared = stored_profile("Shared route", "first.example.com");
     keep_both_fixture_connections(&app, visual);
@@ -332,6 +377,7 @@ fn ssh_profiles_two_connections_use_one_profile_and_an_edit_shows_in_both_dialog
 #[gpui::test]
 fn ssh_profiles_detach_keeps_the_route_as_the_connections_own_and_editable(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     stored_profile("Detach me", "detach.example.com");
     let pg = crate::ui_fixture::POSTGRES_ID;
@@ -363,6 +409,7 @@ fn ssh_profiles_detach_keeps_the_route_as_the_connections_own_and_editable(cx: &
 #[gpui::test]
 fn ssh_profiles_save_as_profile_turns_a_route_into_a_profile_and_links_it_only_on_that_click(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     let pg = crate::ui_fixture::POSTGRES_ID;
     let inputs = open_fixture_dialog(&app, visual, pg);
@@ -389,6 +436,7 @@ fn ssh_profiles_save_as_profile_turns_a_route_into_a_profile_and_links_it_only_o
 #[gpui::test]
 fn ssh_profiles_a_connection_whose_profile_was_deleted_says_so_and_a_save_as_profile_keeps_typed_secrets_with_the_profile(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     // A link to a profile that is not there: the tab says so and the route stays the snapshot.
     let gone = SshProfile::new("gone-profile".into(), "Old bastion".into(), &agent_route("old.example.com"), 1.0);
@@ -427,6 +475,7 @@ fn ssh_profiles_a_connection_whose_profile_was_deleted_says_so_and_a_save_as_pro
 #[gpui::test]
 fn ssh_profiles_editing_a_profile_offers_to_reconnect_the_open_connections_that_use_it(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     let shared = stored_profile("Reconnect me", "r1.example.com");
     let pg = crate::ui_fixture::POSTGRES_ID;
@@ -467,6 +516,7 @@ fn ssh_profiles_editing_a_profile_offers_to_reconnect_the_open_connections_that_
 #[gpui::test]
 fn ssh_profiles_the_secret_asked_for_a_profile_serves_every_connection_that_uses_it(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
+    let _profiles = ProfilesDb::take();
     let (app, visual) = dialog_app(cx);
     let shared = stored_profile("Asked once", "asked.example.com");
     let (pg, redis) = (crate::ui_fixture::POSTGRES_ID, crate::ui_fixture::MONGO_ID);
