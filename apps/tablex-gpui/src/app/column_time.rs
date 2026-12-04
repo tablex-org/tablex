@@ -275,7 +275,7 @@ impl AppRoot {
     /// for a naive column (the pattern only) and for an instant (the pattern and the zone). `None`
     /// where nothing changes.
     /// The settings' format of an instant column (and the connection's override of its zone).
-    fn default_instant_format(&self, connection: &str) -> TimeFormat {
+    pub(in crate::app) fn default_instant_format(&self, connection: &str) -> TimeFormat {
         let results = &self.settings.results;
         let zone = match self.connection_policy.profile(connection).and_then(|profile| profile.overrides.get(engine_connect::profile::DATETIME_ZONE)) {
             Some(OverrideValue::Text(text)) => Zone::from(text.clone()),

@@ -319,6 +319,10 @@ impl GridSource for ArrowGridSource {
         Some(value)
     }
 
+    fn time_columns(&self) -> Option<Arc<TimeColumns>> {
+        self.time.read().ok().and_then(|slot| slot.clone())
+    }
+
     fn set_time_columns(&self, columns: Option<Arc<TimeColumns>>) {
         if let Ok(mut slot) = self.time.write() {
             *slot = columns.filter(|columns| columns.any());

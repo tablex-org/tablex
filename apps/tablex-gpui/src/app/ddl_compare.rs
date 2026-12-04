@@ -358,6 +358,7 @@ impl AppRoot {
                 })
         };
         let nulls = values.as_ref().map_or((false, false), |view| view.null);
+        let delta = values.as_ref().and_then(|view| view.delta.clone());
         let legend = div()
             .debug_selector(|| "compare-legend".into())
             .flex_shrink_0()
@@ -420,7 +421,7 @@ impl AppRoot {
             .child(
                 Self::properties_toolbar(
                     if values.is_some() { t!("grid.compare_values").into_owned() } else { t!("sidebar.compare_title").into_owned() },
-                    div().flex_1(),
+                    div().flex_1().flex().items_center().when_some(delta, |this, delta| this.child(Self::delta_chip(tab_id, delta, cx))),
                 )
                 .child(actions),
             )

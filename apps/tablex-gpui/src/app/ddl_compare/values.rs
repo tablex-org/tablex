@@ -11,7 +11,7 @@
 //! sizes, a SHA-256 of each and the offset of the first difference are shown.
 
 use super::*;
-use crate::grid::CellRange;
+use crate::grid::{CellRange, GridSource as _};
 use gpui_component::checkbox::Checkbox;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -35,11 +35,26 @@ pub(in crate::app) struct ValueSide {
     pub(in crate::app) null: bool,
     /// The clipboard had no text to take.
     missing: bool,
+    /// How the grid reads the column of a cell it shows as a date (an epoch integer is then a date, see
+    /// `value_delta::Side::time`); `None` for every other side.
+    time: Option<Arc<crate::time_zone::Resolved>>,
+    /// The cell is from a binary float column.
+    float: bool,
 }
 
 impl ValueSide {
     fn blank(label: String) -> Self {
-        Self { label, text: Arc::from(""), bytes: None, size: 0, null: false, missing: false }
+        Self { label, text: Arc::from(""), bytes: None, size: 0, null: false, missing: false, time: None, float: false }
+    }
+
+    /// What the column of a grid cell says about how its text reads (see [`Self::time`], [`Self::float`]).
+    fn with_column(self, time: Option<Arc<crate::time_zone::Resolved>>, float: bool) -> Self {
+        Self { time, float, ..self }
+    }
+
+    /// The delta of two sides that are short scalars of one kind; `None` for NULL, binary and clipboard-less ones.
+    fn delta_side(&self) -> Option<crate::value_delta::Side<'_>> {
+        (!self.null && !self.missing && self.bytes.is_none()).then(|| crate::value_delta::Side { text: &self.text, time: self.time.as_deref(), float: self.float })
     }
 
     pub(in crate::app) fn text(label: String, text: Arc<str>) -> Self {
@@ -276,6 +291,11 @@ pub(in crate::app) struct ValuesCompare {
     pub(in crate::app) options: CompareOptions,
     /// What the last diff found; `None` until the first one is made.
     pub(in crate::app) result: Option<ValueResult>,
+    /// How far apart the two values are, when both are short scalars of one kind; made from the held values, so only a
+    /// swap changes it.
+    pub(in crate::app) delta: Option<crate::value_delta::ValueDelta>,
+    /// Reads a date-time without a zone against one that has it: the zone the app shows date-times in.
+    display: crate::time_zone::Resolved,
 }
 
 /// What the tab draws of a [`ValuesCompare`].
@@ -284,6 +304,8 @@ pub(in crate::app) struct View {
     pub(in crate::app) json: bool,
     /// Which sides are NULL (left, right).
     pub(in crate::app) null: (bool, bool),
+    /// The chip of the toolbar.
+    pub(in crate::app) delta: Option<crate::value_delta::ValueDelta>,
     /// The diff is shown and the whitespace is the only difference.
     pub(in crate::app) whitespace_only: bool,
     /// What takes the place of the diff: the selector of the note and its lines.
@@ -291,12 +313,23 @@ pub(in crate::app) struct View {
 }
 
 impl ValuesCompare {
+    pub(in crate::app) fn new(left: ValueSide, right: ValueSide, display: crate::time_zone::Resolved) -> Self {
+        let mut values = Self { left, right, options: CompareOptions::default(), result: None, delta: None, display };
+        values.make_delta();
+        values
+    }
+
+    fn make_delta(&mut self) {
+        self.delta = self.left.delta_side().zip(self.right.delta_side()).and_then(|(left, right)| crate::value_delta::between(&left, &right, &self.display));
+    }
+
     pub(in crate::app) fn view(&self) -> View {
         let whitespace_only = matches!(self.result.as_ref().map(|result| &result.outcome), Some(ValueOutcome::Patch { whitespace_only: true, .. }));
         View {
             options: self.options,
             json: self.result.as_ref().is_some_and(|result| result.json),
             null: (self.left.null, self.right.null),
+            delta: self.delta.clone(),
             whitespace_only,
             note: self.note(),
         }
@@ -406,7 +439,10 @@ impl AppRoot {
             Some(json) => Arc::from(json),
             None => detail.value.clone(),
         };
-        Ok(ValueSide::text(label, text))
+        let (source, grid) = (self.source_column_for_display(tab.id, position.column), self.grid(tab.id));
+        let time = source.and_then(|source| grid.source().time_columns()?.get(source).cloned()).map(Arc::new);
+        let float = source.and_then(|source| self.resolved_column_type(tab.id, source)).is_some_and(|type_name| super::super::results::column_type::value_kind(&type_name) == super::super::results::column_type::ValueKind::Float);
+        Ok(ValueSide::text(label, text).with_column(time, float))
     }
 
     /// A row of a document store as a side: the document as relaxed Extended JSON, keys in order.
@@ -512,6 +548,7 @@ impl AppRoot {
     /// Opens the compare tab of `left` and `right` and makes the first diff.
     fn open_value_compare(&mut self, connection: &str, left: ValueSide, right: ValueSide, cx: &mut Context<Self>) {
         let title = t!("grid.compare_values").into_owned();
+        let display = self.compare_display_reader(connection);
         let tab_id = self.workspace.open_compare_tab(connection, &title);
         let state = DdlCompareState {
             left: CompareSide { id: None, label: left.label.clone() },
@@ -521,7 +558,7 @@ impl AppRoot {
             additions: 0,
             deletions: 0,
             diff: None,
-            values: Some(ValuesCompare { left, right, options: CompareOptions::default(), result: None }),
+            values: Some(ValuesCompare::new(left, right, display)),
             fetch: 0,
             task: None,
         };
@@ -530,6 +567,17 @@ impl AppRoot {
         self.activate_tab_ui(tab_id, cx);
         self.notify_chrome(cx);
         cx.notify();
+    }
+
+    /// How a date-time without a zone is read against one with a zone: in the zone the app shows date-times in (UTC when it
+    /// shows them as the database returned them).
+    fn compare_display_reader(&self, connection: &str) -> crate::time_zone::Resolved {
+        use crate::time_zone::{TimeFormat, Zone};
+        let zone = match self.default_instant_format(connection).target {
+            Zone::Keep => Zone::Utc,
+            zone => zone,
+        };
+        TimeFormat { read_as: zone.clone(), target: zone, ..TimeFormat::default() }.resolve().unwrap_or_else(|_| crate::time_zone::Resolved::utc())
     }
 
     /// Makes the diff of the values the tab holds, off the UI thread; an older one still running is dropped.
@@ -594,8 +642,33 @@ impl AppRoot {
         let Some(values) = state.values.as_mut() else { return };
         std::mem::swap(&mut values.left, &mut values.right);
         std::mem::swap(&mut state.left.label, &mut state.right.label);
+        values.make_delta();
         self.diff_values(tab_id, cx);
         cx.notify();
+    }
+
+    /// The distance between the two values (`Right is 3 h 12 m 5 s later`): a quiet chip after the title; a click copies the exact
+    /// value (the duration as ISO 8601, the number as plain decimal), the tooltip has the exact span and both values.
+    pub(super) fn delta_chip(tab_id: u64, delta: crate::value_delta::ValueDelta, cx: &mut Context<Self>) -> impl IntoElement {
+        let (tooltip, copy) = (delta.tooltip, delta.copy);
+        div()
+            .id(("compare-delta", tab_id))
+            .debug_selector(|| "compare-delta".into())
+            .px(px(8.0))
+            .py(px(1.0))
+            .rounded(px(4.0))
+            .bg(theme::accent_surface())
+            .text_size(px(11.0))
+            .text_color(theme::text())
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::selected()))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
+            .on_click(cx.listener(move |_, _, window, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                window.push_notification(t!("delta.copied"), cx);
+            }))
+            .child(delta.text)
     }
 
     /// The switches of a values compare: Split / Unified, Format JSON, Sort keys, Ignore whitespace, Swap.

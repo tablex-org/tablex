@@ -114,6 +114,11 @@ pub trait GridSource {
     /// Takes `&self` (the page is shared); a source without date-time handling ignores it.
     fn set_time_columns(&self, _columns: Option<std::sync::Arc<crate::time_zone::TimeColumns>>) {}
 
+    /// What [`Self::set_time_columns`] last set (`None`: no column is converted).
+    fn time_columns(&self) -> Option<std::sync::Arc<crate::time_zone::TimeColumns>> {
+        None
+    }
+
     #[cfg(test)]
     fn row_values(&self, row: usize) -> Vec<(String, String)>;
 
