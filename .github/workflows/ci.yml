@@ -124,6 +124,16 @@ jobs:
       - name: cargo check (root workspace)
         run: cargo check --workspace --all-targets
 
+      # macOS keeps every driver library it loaded (one with thread-locals is never unloaded), and
+      # each copy holds one of its 512 thread-local keys for good: in one process the tests that
+      # install the real driver from a folder of their own run out of keys and dyld aborts. nextest
+      # runs each test in a process of its own.
+      - name: Install cargo-nextest (macOS)
+        if: runner.os == 'macOS'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.152
+
       - name: cargo test -p tablex-gpui
         continue-on-error: ${{ matrix.experimental }}
         # The debug-build window render (`AppRoot::render` + `render_navigator`) has ~1 MiB of stack
@@ -131,7 +141,13 @@ jobs:
         # 2 MiB default test-thread stack overflows on Windows. The stack is reserved, not committed.
         env:
           RUST_MIN_STACK: "16777216"
-        run: cargo test -p tablex-gpui
+        shell: bash
+        run: |
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            cargo nextest run -p tablex-gpui --no-fail-fast
+          else
+            cargo test -p tablex-gpui
+          fi
 
       # Builds the SQLite driver itself (a nested cargo build into rust-engine/target/test-drivers)
       # and uses an in-memory credential store, so it needs no installed drivers and no keychain.
