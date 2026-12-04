@@ -1496,7 +1496,7 @@ fn inserts_report_the_key_columns_the_server_filled_in() {
     h.exec("INSERT INTO {s}.serial_items (id, name) VALUES (40, 'old')");
     h.exec("SELECT setval(pg_get_serial_sequence('{s}.serial_items', 'id'), 40)");
     let identity = serde_json::to_value(SqlTableIdentity { schema: Some(h.schema.clone()) }).unwrap();
-    let batch = |changes: Vec<Value>| json!({ "changes": changes });
+    let batch = |changes: Vec<Value>| json!({ "changes": changes, "report_inserted_keys": true });
     let insert = |values: Value| json!({"op": "insert", "values": values});
 
     // A mix: ids the server makes, an id given, an update between them.
@@ -1531,15 +1531,34 @@ fn inserts_report_the_key_columns_the_server_filled_in() {
     assert_eq!(keys, (1..=5).map(|n| json!({"id": n.to_string()})).collect::<Vec<_>>());
 
     // A key of another type prints as the server prints it.
-    let done = h.mutate("insert", Some("uuid_items"), identity.clone(), insert(json!({"name": "u"}))).expect("uuid");
+    let done = h.mutate("batch", Some("uuid_items"), identity.clone(), batch(vec![insert(json!({"name": "u"}))])).expect("uuid");
     assert_eq!(done.inserted_keys.len(), 1);
     let id = done.inserted_keys[0]["id"].as_str().expect("a string").to_owned();
     assert_eq!(h.scalar(&format!("SELECT name FROM {{s}}.uuid_items WHERE id = '{id}'")), "u");
 
+    // A table the user cannot select from gets no key (RETURNING would be refused), and the insert still lands.
+    h.exec("CREATE TABLE {s}.writeonly (id serial PRIMARY KEY, name text)");
+    h.exec("CREATE ROLE tablex_wo_test NOLOGIN");
+    h.exec("GRANT USAGE ON SCHEMA {s} TO tablex_wo_test");
+    h.exec("GRANT INSERT ON {s}.writeonly TO tablex_wo_test");
+    h.exec("GRANT USAGE ON SEQUENCE {s}.writeonly_id_seq TO tablex_wo_test");
+    h.exec("SET ROLE tablex_wo_test");
+    let done = h.mutate("batch", Some("writeonly"), identity.clone(), batch(vec![insert(json!({"name": "w"}))]));
+    h.exec("RESET ROLE");
+    h.exec("DROP OWNED BY tablex_wo_test");
+    h.exec("DROP ROLE tablex_wo_test");
+    assert!(done.expect("the insert lands").inserted_keys.is_empty(), "no SELECT privilege: no key");
+
+    // Not asked (a bulk load): nothing is read back.
+    let silent = h
+        .mutate("batch", Some("serial_items"), identity.clone(), json!({"changes": [insert(json!({"name": "q"}))]}))
+        .expect("silent");
+    assert!(silent.inserted_keys.is_empty());
+
     // Nothing to report: a table without a key, every key given, and updates only.
-    let done = h.mutate("insert", Some("nokey"), identity.clone(), insert(json!({"a": 1}))).expect("nokey");
+    let done = h.mutate("batch", Some("nokey"), identity.clone(), batch(vec![insert(json!({"a": 1}))])).expect("nokey");
     assert!(done.inserted_keys.is_empty());
-    let done = h.mutate("insert", Some("serial_items"), identity.clone(), insert(json!({"id": 500, "name": "z"}))).expect("given");
+    let done = h.mutate("batch", Some("serial_items"), identity.clone(), batch(vec![insert(json!({"id": 500, "name": "z"}))])).expect("given");
     assert!(done.inserted_keys.is_empty());
     let done = h
         .mutate("update", Some("serial_items"), identity, json!({"op": "update", "key": {"id": 500}, "values": {"name": "y"}}))

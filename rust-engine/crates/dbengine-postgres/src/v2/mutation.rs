@@ -33,7 +33,10 @@
 //! The result's `affected_rows` is the total over all statements; the
 //! connection's open pages are invalidated. Its `inserted_keys` hold, per insert, the primary key
 //! columns the insert left to the server (`RETURNING "id"::text`: the text the column prints, as a JSON
-//! string); the table's key is read from the catalog once, inside the transaction.
+//! string); the table's key is read from the catalog once, inside the transaction. Only a `batch` whose payload
+//! sets `report_inserted_keys` is answered so. `RETURNING` needs the SELECT privilege and is refused by a rule
+//! that does something else instead of the insert, so a table the user cannot select from, or one with such a
+//! rule, gets no key (the host then reads the page again).
 //!
 //! # Transactions
 //!
@@ -283,9 +286,8 @@ pub(crate) fn mutate(
         return create_database(connection, request, operation);
     }
     let statements = join_inserts(build_statements(request)?);
-    let key_table = statements
-        .iter()
-        .any(is_insert)
+    // Only a batch that asks reads keys back (a bulk load does not, so its inserts stay as they were).
+    let key_table = (request.wants_inserted_keys() && statements.iter().any(is_insert))
         .then(|| target_of(request))
         .transpose()?;
     let database = connection
@@ -497,6 +499,8 @@ async fn key_columns(client: &Client, schema: &str, table: &str) -> Result<Vec<S
             "SELECT a.attname::text FROM pg_index i \
              JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) \
              WHERE i.indrelid = $1::text::regclass AND i.indisprimary \
+               AND has_table_privilege(i.indrelid, 'SELECT') \
+               AND NOT EXISTS (SELECT 1 FROM pg_rewrite r WHERE r.ev_class = i.indrelid AND r.ev_type = '3' AND r.is_instead) \
              ORDER BY array_position(i.indkey::int2[], a.attnum)",
             &[&quote_qualified_table(schema, table)],
         )
