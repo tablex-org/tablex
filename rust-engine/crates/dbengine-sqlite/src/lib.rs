@@ -486,7 +486,7 @@ impl DriverBackend for SqliteBackend {
             connection.broken.store(true, Ordering::Release);
         }
         match result {
-            Ok(affected) => Ok(MutationOutcome::new(affected)),
+            Ok((affected, keys)) => Ok(MutationOutcome::new(affected).with_inserted_keys(keys)),
             Err(mutation::Failure::Contract { code, message }) => {
                 Err(BackendError::with_code(code, message))
             }

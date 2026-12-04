@@ -182,6 +182,8 @@ enum Target {
 pub(crate) struct Column {
     name: String,
     declared: String,
+    /// Part of the primary key.
+    primary_key: bool,
 }
 
 impl Column {
@@ -234,16 +236,25 @@ pub(crate) struct TableInfo {
 
 impl TableInfo {
     pub(crate) fn load(conn: &Connection, table: &str) -> rusqlite::Result<Self> {
-        let mut statement = conn.prepare("SELECT name, type FROM pragma_table_info(?)")?;
+        let mut statement = conn.prepare("SELECT name, type, pk FROM pragma_table_info(?)")?;
         let columns = statement
             .query_map([table], |row| {
                 Ok(Column {
                     name: row.get(0)?,
                     declared: row.get(1)?,
+                    primary_key: row.get::<_, i64>(2)? > 0,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(Self { columns })
+    }
+
+    /// The single `INTEGER PRIMARY KEY` column, which SQLite fills with the new row's rowid when an
+    /// insert leaves it out or gives NULL. (Any other key is the caller's to give.)
+    fn rowid_alias(&self) -> Option<&Column> {
+        let mut keys = self.columns.iter().filter(|column| column.primary_key);
+        let key = keys.next().filter(|key| key.declared.trim().eq_ignore_ascii_case("INTEGER"))?;
+        keys.next().is_none().then_some(key)
     }
 
     /// Column names are case-insensitive in SQLite.
@@ -458,7 +469,7 @@ fn current_classes(
 #[cfg(test)]
 pub(crate) fn apply(conn: &Connection, table: &str, change: &SqlRowChange) -> Result<u64, Failure> {
     let info = TableInfo::load(conn, table)?;
-    apply_with(conn, table, &info, change)
+    apply_with(conn, table, &info, change).map(|(changed, _)| changed)
 }
 
 fn apply_with(
@@ -466,7 +477,7 @@ fn apply_with(
     table: &str,
     info: &TableInfo,
     change: &SqlRowChange,
-) -> Result<u64, Failure> {
+) -> Result<(u64, Option<Map<String, serde_json::Value>>), Failure> {
     let table_sql = quote_identifier(table);
     // An unknown column name is left to SQLite's own error.
     let cell = |column: &str, class: Class, value: &serde_json::Value| {
@@ -475,6 +486,7 @@ fn apply_with(
                 Cow::Owned(Column {
                     name: column.to_owned(),
                     declared: String::new(),
+                    primary_key: false,
                 })
             },
             Cow::Borrowed,
@@ -552,26 +564,47 @@ fn apply_with(
             codes::MUTATION_NO_ROWS_AFFECTED,
             format!("{} on `{table}` affected no rows", change.op.kind()),
         )),
-        1 => Ok(1),
-        many if change.op != SqlRowOp::Insert => Err(contract(
+        many if many > 1 && change.op != SqlRowOp::Insert => Err(contract(
             codes::MUTATION_IDENTITY_NOT_UNIQUE,
             format!(
                 "the key matches {many} rows of `{table}`; refusing to {} more than one",
                 change.op.kind()
             ),
         )),
-        _ => Ok(1),
+        _ => {
+            // The key the new row got: the rowid, when the key is the rowid's alias and the insert did not give it.
+            let inserted = (change.op == SqlRowOp::Insert).then(|| {
+                let mut key = Map::new();
+                if let Some(alias) = info.rowid_alias() {
+                    let given = change
+                        .values
+                        .iter()
+                        .any(|(column, value)| column.eq_ignore_ascii_case(&alias.name) && !value.is_null());
+                    if !given {
+                        key.insert(alias.name.clone(), conn.last_insert_rowid().into());
+                    }
+                }
+                key
+            });
+            Ok((1, inserted))
+        }
     }
 }
 
 /// Applies every change in order; the first failure aborts. The failing
 /// change's index is prefixed to batch errors.
-pub(crate) fn apply_all(conn: &Connection, plan: &Plan) -> Result<u64, Failure> {
+///
+/// Also returns, per insert in order, the key the server gave the new row (see `apply_with`).
+pub(crate) fn apply_all(
+    conn: &Connection,
+    plan: &Plan,
+) -> Result<(u64, Vec<Map<String, serde_json::Value>>), Failure> {
     let batch = plan.changes.len() > 1;
     let info = TableInfo::load(conn, &plan.table)?;
     let mut affected = 0;
+    let mut keys = Vec::new();
     for (index, change) in plan.changes.iter().enumerate() {
-        affected += apply_with(conn, &plan.table, &info, change).map_err(|failure| {
+        let (changed, inserted) = apply_with(conn, &plan.table, &info, change).map_err(|failure| {
             if !batch {
                 return failure;
             }
@@ -582,8 +615,10 @@ pub(crate) fn apply_all(conn: &Connection, plan: &Plan) -> Result<u64, Failure> 
                 Failure::Sqlite(error) => Failure::Sqlite(error),
             }
         })?;
+        affected += changed;
+        keys.extend(inserted);
     }
-    Ok(affected)
+    Ok((affected, keys))
 }
 
 /// Runs a clean-up statement that must not be lost to a stray `sqlite3_interrupt`: a cancel
@@ -880,7 +915,7 @@ mod tests {
             ],
         );
         let (applied, broken) = in_savepoint(&conn, "sp1", |conn| apply_all(conn, &ok));
-        assert_eq!(applied.unwrap(), 3);
+        assert_eq!(applied.unwrap().0, 3);
         assert!(!broken);
         assert_eq!(count(&conn, "SELECT qty FROM items WHERE id = 1"), 10);
         let failing = plan(
@@ -1418,5 +1453,43 @@ mod tests {
         done.unwrap();
         assert_eq!(stored(&conn, "u", "v", 1), ("integer".into(), "10".into()));
         assert_eq!(stored(&conn, "u", "v", 2), ("text".into(), "'20'".into()));
+    }
+
+    #[test]
+    fn an_insert_reports_the_rowid_it_gave_a_rowid_key_and_nothing_else() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, name TEXT);
+             CREATE TABLE tagged (tag TEXT PRIMARY KEY, n INT);
+             CREATE TABLE pair (a INTEGER, b INTEGER, PRIMARY KEY (a, b));
+             INSERT INTO events (id, name) VALUES (40, 'old');",
+        )
+        .unwrap();
+        let batch = plan(
+            "events",
+            vec![
+                json!({"op": "insert", "values": {"name": "a"}}),
+                json!({"op": "update", "key": {"id": 40}, "values": {"name": "b"}}),
+                json!({"op": "insert", "values": {"id": null, "name": "c"}}),
+                json!({"op": "insert", "values": {"id": 7, "name": "given"}}),
+                json!({"op": "insert", "values": {}}),
+            ],
+        );
+        let (done, _) = in_savepoint(&conn, "sp", |conn| apply_all(conn, &batch));
+        let (affected, keys) = done.unwrap();
+        assert_eq!(affected, 5);
+        // One entry per insert, in order: the generated id when the insert left it out or gave NULL.
+        let key = |id: i64| json!({ "id": id }).as_object().cloned().unwrap();
+        assert_eq!(keys, vec![key(41), key(42), Map::new(), key(43)]);
+        // A key that is not the rowid, or spans columns, is the caller's to give: nothing to report.
+        for (table, values) in [("tagged", json!({"tag": "x"})), ("pair", json!({"a": 1, "b": 2}))] {
+            let insert = plan(table, vec![json!({"op": "insert", "values": values})]);
+            let (done, _) = in_savepoint(&conn, "sp", |conn| apply_all(conn, &insert));
+            assert_eq!(done.unwrap().1, vec![Map::new()], "{table}");
+        }
+        // Only updates and deletes: no entries.
+        let edit = plan("events", vec![json!({"op": "delete", "key": {"id": 7}})]);
+        let (done, _) = in_savepoint(&conn, "sp", |conn| apply_all(conn, &edit));
+        assert!(done.unwrap().1.is_empty());
     }
 }
