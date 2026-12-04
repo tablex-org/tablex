@@ -140,10 +140,43 @@ pub fn set(locale: Locale) -> bool {
     CURRENT.with(|current| current.set(locale));
     // gpui-component keeps its locale in a process global: tests (one per thread) only touch it when
     // they change the language, so side-by-side tests that never do cannot disturb the one that does.
+    #[cfg(test)]
+    if changed && locale != Locale::En {
+        component_locale::take_turn();
+    }
     if changed || cfg!(not(test)) {
         gpui_component::set_locale(locale.code());
     }
+    #[cfg(test)]
+    if changed && locale == Locale::En {
+        component_locale::give_turn();
+    }
     changed
+}
+
+/// Tests that switch the language also take turns: a test that leaves English holds the turn until it is back on English
+/// (or its thread ends), so two of them never set and read the global of gpui-component against each other.
+#[cfg(test)]
+mod component_locale {
+    use std::cell::RefCell;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static TURN: Mutex<()> = Mutex::new(());
+    thread_local! {
+        static HELD: RefCell<Option<MutexGuard<'static, ()>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn take_turn() {
+        HELD.with_borrow_mut(|held| {
+            if held.is_none() {
+                *held = Some(TURN.lock().unwrap_or_else(PoisonError::into_inner));
+            }
+        });
+    }
+
+    pub(super) fn give_turn() {
+        HELD.with_borrow_mut(|held| *held = None);
+    }
 }
 
 /// Applies the setting: the app's locale and gpui-component's. Returns whether the language changed.
