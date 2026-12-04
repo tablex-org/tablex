@@ -492,7 +492,9 @@ fn target_of(request: &MutationRequest) -> Result<(String, String), BackendError
     Ok((schema.to_owned(), table.to_owned()))
 }
 
-/// The primary key columns of `schema.table`, in key order (none for a view or a table without a key).
+/// The primary key columns of `schema.table`, in key order (none for a view or a table without a key). None either
+/// where `RETURNING` could fail an insert that succeeds without it: no SELECT privilege, an INSTEAD rule on INSERT,
+/// or row-level security (a SELECT policy that hides the new row makes `INSERT ... RETURNING` fail).
 async fn key_columns(client: &Client, schema: &str, table: &str) -> Result<Vec<String>, tokio_postgres::Error> {
     let rows = client
         .query(
@@ -501,6 +503,7 @@ async fn key_columns(client: &Client, schema: &str, table: &str) -> Result<Vec<S
              WHERE i.indrelid = $1::text::regclass AND i.indisprimary \
                AND has_table_privilege(i.indrelid, 'SELECT') \
                AND NOT EXISTS (SELECT 1 FROM pg_rewrite r WHERE r.ev_class = i.indrelid AND r.ev_type = '3' AND r.is_instead) \
+               AND NOT EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = i.indrelid AND c.relrowsecurity) \
              ORDER BY array_position(i.indkey::int2[], a.attnum)",
             &[&quote_qualified_table(schema, table)],
         )
