@@ -949,6 +949,11 @@ impl WorkspaceState {
             .map(|tab| tab.id)
     }
 
+    /// Whether [`Self::reopen_tab`] can restore `saved` (or an open twin of it exists).
+    pub fn can_reopen(&self, saved: &crate::gpui_session::SessionTab) -> bool {
+        tab_kind_of(saved).is_some()
+    }
+
     /// Opens a saved tab in the focused pane and activates it (a fresh id and runtime, like
     /// [`Self::restore_snapshot`]). `None` when the saved tab cannot be restored.
     pub fn reopen_tab(&mut self, saved: &crate::gpui_session::SessionTab) -> Option<u64> {

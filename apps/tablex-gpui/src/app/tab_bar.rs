@@ -251,6 +251,7 @@ pub(super) enum TabCommand {
     SplitDown,
     MoveToOtherPane,
     ClosePane,
+    ReopenClosedTab,
 }
 
 /// Snapshot of what the context menu of a tab offers; also the unit the
@@ -274,6 +275,8 @@ pub(super) struct TabMenuState {
     pub(super) can_split: bool,
     /// More than one pane is open: Move to Other Pane / Close Pane apply.
     pub(super) multi_pane: bool,
+    /// "Reopen Closed Tab" would bring a tab back (or show the open one it duplicates).
+    pub(super) can_reopen: bool,
 }
 
 /// Label split into the object name and its muted `@database[.schema]`
@@ -1075,6 +1078,7 @@ impl AppRoot {
                 .and_then(|pane| self.workspace.panes().pane(pane))
                 .is_some_and(|pane| pane.tabs().len() > 1),
             multi_pane: self.workspace.panes().pane_count() > 1,
+            can_reopen: self.can_reopen_closed_tab(),
         })
     }
 
@@ -1149,6 +1153,7 @@ impl AppRoot {
                 }
                 cx.notify();
             }
+            TabCommand::ReopenClosedTab => self.reopen_closed_tab(cx),
         }
     }
 
@@ -2639,11 +2644,13 @@ pub(super) fn tab_menu_entries(state: &TabMenuState) -> Vec<TabMenuEntry> {
         ));
     }
     entries.push(E::item(state.close_label, TabCommand::CloseTab, close));
+    entries.push(E::Separator);
+    entries.push(reopen_entry(state.can_reopen));
     entries
 }
 
 /// Entries of the empty tab-bar area menu (after its "Group tabs by" label).
-pub(super) fn bar_menu_entries(group_by: TabGroupBy, compact: bool) -> Vec<TabMenuEntry> {
+pub(super) fn bar_menu_entries(group_by: TabGroupBy, compact: bool, can_reopen: bool) -> Vec<TabMenuEntry> {
     let mut entries: Vec<TabMenuEntry> = group_by_entries(group_by);
     entries.push(TabMenuEntry::Separator);
     entries.push(TabMenuEntry::item(
@@ -2659,7 +2666,13 @@ pub(super) fn bar_menu_entries(group_by: TabGroupBy, compact: bool) -> Vec<TabMe
             TabGlyph::Minimize
         }),
     ));
+    entries.push(TabMenuEntry::Separator);
+    entries.push(reopen_entry(can_reopen));
     entries
+}
+
+fn reopen_entry(can_reopen: bool) -> TabMenuEntry {
+    TabMenuEntry::item("Reopen Closed Tab", TabCommand::ReopenClosedTab, MenuIcon::Named("reopen")).disabled(!can_reopen)
 }
 
 fn group_by_entries(current: TabGroupBy) -> Vec<TabMenuEntry> {
@@ -2714,11 +2727,14 @@ fn menu_item(
         MenuIcon::None => item,
         MenuIcon::Glyph(glyph) => item.icon(Icon::new(*glyph)),
         MenuIcon::Named("close") => item.icon(Icon::new(IconName::Close)),
+        MenuIcon::Named("reopen") => item.icon(Icon::new(IconName::Undo2)),
         MenuIcon::Named(_) => item.icon(Icon::new(IconName::Copy)),
     };
-    if command == TabCommand::CloseTab {
-        // Shows the Cmd-W hint; the click handler above still wins.
-        item = item.action(Box::new(CloseActiveTab));
+    // Shows the key binding; the click handler above still wins.
+    match command {
+        TabCommand::CloseTab => item = item.action(Box::new(CloseActiveTab)),
+        TabCommand::ReopenClosedTab => item = item.action(Box::new(ReopenClosedTab)),
+        _ => {}
     }
     Some(item)
 }
@@ -2836,7 +2852,7 @@ fn bar_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let Some((group_by, compact, tab_id)) = root
+    let Some((group_by, compact, can_reopen, tab_id)) = root
         .update(cx, |this, _| {
             let representative = this
                 .workspace
@@ -2847,6 +2863,7 @@ fn bar_menu(
             (
                 this.workspace.group_by_of(pane),
                 this.shell.tab_bar.compact_titles,
+                this.can_reopen_closed_tab(),
                 representative,
             )
         })
@@ -2855,7 +2872,7 @@ fn bar_menu(
         return menu;
     };
     let menu = menu.item(PopupMenuItem::label(tab_menu_text("Group tabs by")));
-    let entries = bar_menu_entries(group_by, compact);
+    let entries = bar_menu_entries(group_by, compact, can_reopen);
     append_entries(menu, &root, tab_id, group_by, &entries, window, cx)
 }
 

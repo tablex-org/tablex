@@ -819,14 +819,25 @@ impl AppRoot {
         self.tab_views.remove(&tab_id);
     }
 
+    /// Whether "Reopen Closed Tab" has a tab to bring back: one whose connection (if it had one) still
+    /// exists and that can be restored.
+    pub(super) fn can_reopen_closed_tab(&self) -> bool {
+        self.shell
+            .closed_tabs
+            .iter()
+            .any(|saved| self.connection_exists(&saved.connection_id) && self.workspace.can_reopen(saved))
+    }
+
+    fn connection_exists(&self, connection_id: &str) -> bool {
+        connection_id.is_empty() || self.saved_connections.iter().any(|connection| connection.matches_id(connection_id))
+    }
+
     /// "Reopen Closed Tab": brings back the tab closed last, in the focused pane (or shows the open
     /// tab it would duplicate). A tab whose connection is gone is dropped and the one closed before
     /// it is tried. Nothing to reopen does nothing.
     pub(super) fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
         while let Some(saved) = self.shell.closed_tabs.pop_back() {
-            if !saved.connection_id.is_empty()
-                && !self.saved_connections.iter().any(|connection| connection.matches_id(&saved.connection_id))
-            {
+            if !self.connection_exists(&saved.connection_id) {
                 continue;
             }
             // Already open (the same file, Welcome, the same table...): that one, not a twin.

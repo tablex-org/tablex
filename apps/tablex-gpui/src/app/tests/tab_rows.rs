@@ -138,7 +138,7 @@ fn the_toggle_is_not_in_any_menu_and_never_scrolls_away(cx: &mut TestAppContext)
     for entries in [
         tb_menu_entries(&app, visual, tabs.sq[1]),
         app.read_with(visual, |this, _| {
-            tab_bar::bar_menu_entries(this.workspace.group_by(), false)
+            tab_bar::bar_menu_entries(this.workspace.group_by(), false, false)
         }),
     ] {
         assert!(

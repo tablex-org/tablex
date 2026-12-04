@@ -82,6 +82,9 @@ menu:
     close_tabs_to_the_right:
       en: Close Tabs to the Right
       vi: Đóng các tab bên phải
+    reopen_closed_tab:
+      en: Reopen Closed Tab
+      vi: Mở lại tab đã đóng
     close_tab_group:
       en: Close Tab Group
       vi: Đóng nhóm tab

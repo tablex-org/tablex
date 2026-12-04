@@ -647,6 +647,80 @@ fn tabbar_cmd_w_closes_the_active_tab_and_the_menu_shows_the_hint(cx: &mut TestA
     });
 }
 
+fn tb_reopen_disabled(entries: &[tab_bar::TabMenuEntry]) -> bool {
+    entries
+        .iter()
+        .find_map(|entry| match entry {
+            tab_bar::TabMenuEntry::Item { label: "Reopen Closed Tab", disabled, .. } => Some(*disabled),
+            _ => None,
+        })
+        .expect("the menu offers Reopen Closed Tab")
+}
+
+fn tb_bar_reopen_disabled(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> bool {
+    tb_reopen_disabled(&app.read_with(visual, |this, _| {
+        tab_bar::bar_menu_entries(this.workspace.group_by(), false, this.can_reopen_closed_tab())
+    }))
+}
+
+fn tb_titles(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> Vec<String> {
+    app.read_with(visual, |this, _| this.workspace.tabs().iter().map(|tab| tab.title.clone()).collect())
+}
+
+#[gpui::test]
+fn tabbar_reopen_closed_tab_is_in_the_tab_menu_and_the_bar_menu(cx: &mut TestAppContext) {
+    let (app, visual) = tb_app(cx);
+    let a = tb_open(&app, visual, "A", "", "");
+    let b = tb_open(&app, visual, "B", "", "");
+    let c = tb_open(&app, visual, "C", "", "");
+    assert!(tb_reopen_disabled(&tb_menu_entries(&app, visual, a)), "nothing closed yet");
+    assert!(tb_bar_reopen_disabled(&app, visual));
+
+    // Close B through its own menu, then bring it back from another tab's menu.
+    tb_pick_tab_menu(&app, visual, b, "Close Tab");
+    assert!(!tb_titles(&app, visual).contains(&"B".to_string()));
+    assert!(!tb_reopen_disabled(&tb_menu_entries(&app, visual, a)), "a closed tab can come back");
+    assert!(!tb_bar_reopen_disabled(&app, visual));
+    tb_pick_tab_menu(&app, visual, a, "Reopen Closed Tab");
+    assert!(tb_titles(&app, visual).contains(&"B".to_string()), "B is back");
+    assert!(tb_reopen_disabled(&tb_menu_entries(&app, visual, c)), "the history is used up");
+
+    // The same entry in the menu of the empty part of the strip.
+    tb_pick_tab_menu(&app, visual, c, "Close Tab");
+    assert!(!tb_titles(&app, visual).contains(&"C".to_string()));
+    let tail = visual.debug_bounds("workspace-tab-tail").expect("empty tab-bar area is a hit target");
+    tb_right_click(visual, tail.center());
+    // Items: None, Connection, Database, Shorten Tab Titles, Reopen Closed Tab (the first down skips the label).
+    for _ in 0..5 {
+        visual.simulate_keystrokes("down");
+    }
+    visual.simulate_keystrokes("enter");
+    tb_settle(visual);
+    assert!(tb_titles(&app, visual).contains(&"C".to_string()), "C is back");
+    assert!(tb_bar_reopen_disabled(&app, visual));
+}
+
+#[gpui::test]
+fn tabbar_reopen_closed_tab_is_disabled_when_only_tabs_of_a_deleted_connection_are_left(cx: &mut TestAppContext) {
+    let (app, visual) = tb_app(cx);
+    let a = tb_open(&app, visual, "A", "", "");
+    let ghost = tb_open(&app, visual, "Ghost", "no-such-connection", "");
+    tb_pick_tab_menu(&app, visual, ghost, "Close Tab");
+    assert_eq!(app.read_with(visual, |this, _| this.shell.closed_tabs.len()), 1, "the tab was remembered");
+    assert!(tb_reopen_disabled(&tb_menu_entries(&app, visual, a)), "its connection is gone");
+    assert!(tb_bar_reopen_disabled(&app, visual));
+
+    // A reopenable tab closed after it makes the entry usable again; the ghost stays unreachable.
+    let b = tb_open(&app, visual, "B", "", "");
+    tb_pick_tab_menu(&app, visual, b, "Close Tab");
+    assert!(!tb_reopen_disabled(&tb_menu_entries(&app, visual, a)));
+    assert!(!tb_bar_reopen_disabled(&app, visual));
+    tb_pick_tab_menu(&app, visual, a, "Reopen Closed Tab");
+    assert!(tb_titles(&app, visual).contains(&"B".to_string()));
+    assert!(tb_reopen_disabled(&tb_menu_entries(&app, visual, a)), "only the ghost is left");
+    assert!(tb_bar_reopen_disabled(&app, visual));
+}
+
 #[gpui::test]
 fn tabbar_group_by_setting_persists_through_the_bar_menu(cx: &mut TestAppContext) {
     let (app, visual) = tb_app(cx);
@@ -1116,7 +1190,7 @@ fn tabbar_context_menu_entries_follow_tab_kind_and_pin_state(cx: &mut TestAppCon
     assert!(has(&connection_labels, "Locate in Sidebar"));
     assert!(!has(&connection_labels, "Duplicate Tab") && !has(&connection_labels, "Rename Tab"));
 
-    // Order: title toggle .. Copy Name .. Pin .. group-by .. close entries .. Close Tab.
+    // Order: title toggle .. Copy Name .. Pin .. group-by .. close entries .. Close Tab .. Reopen Closed Tab.
     let entries = tb_menu_entries(&app, visual, query);
     let mut kinds = entries.iter().map(|entry| match entry {
         tab_bar::TabMenuEntry::Separator => "sep",
@@ -1124,10 +1198,12 @@ fn tabbar_context_menu_entries_follow_tab_kind_and_pin_state(cx: &mut TestAppCon
         tab_bar::TabMenuEntry::Item { .. } => "item",
     });
     // title toggle | pin + group-by | split | close entries (the split section
-    // is there because the pane holds several tabs).
-    assert_eq!(kinds.clone().filter(|kind| *kind == "sep").count(), 3);
+    // is there because the pane holds several tabs) | Reopen Closed Tab.
+    assert_eq!(kinds.clone().filter(|kind| *kind == "sep").count(), 4);
     assert_eq!(kinds.next(), Some("item"));
-    assert_eq!(tb_labels(&entries).last(), Some(&"Close Tab"));
+    let labels = tb_labels(&entries);
+    assert_eq!(labels.last(), Some(&"Reopen Closed Tab"));
+    assert_eq!(labels[labels.len() - 2], "Close Tab");
 
     // "Close Tab Group" exists only while grouping is on.
     assert!(!has(&query_labels, "Close Tab Group"));
