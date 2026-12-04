@@ -1648,6 +1648,28 @@ mod tests {
         form
     }
 
+    /// A service that takes only TLS (or has it on by default): a new connection to its host is made with TLS, by the form's default
+    /// for PostgreSQL and MySQL, by the driver's for SQL Server (encrypted and verified), and by the Secure switch the dialog sets
+    /// when the tile is picked for Redis.
+    #[test]
+    fn a_service_preset_that_takes_only_tls_connects_with_it_to_a_remote_host() {
+        use engine_connect::preset::PRESETS;
+        assert!(PRESETS.iter().filter(|preset| preset.tls).count() >= 7);
+        for preset in PRESETS.iter().filter(|preset| preset.tls) {
+            let mut form = remote(preset.kind, "db.example.com");
+            form.preset = Some(preset);
+            form.secure = preset.kind == ConnectionKind::Redis;
+            let uri = form.persisted_uri().unwrap();
+            match preset.kind {
+                ConnectionKind::Postgres => assert!(uri.ends_with("sslmode=require"), "{}: {uri}", preset.id),
+                ConnectionKind::Mysql => assert!(uri.ends_with("ssl-mode=REQUIRED"), "{}: {uri}", preset.id),
+                ConnectionKind::Redis => assert!(uri.starts_with("rediss://"), "{}: {uri}", preset.id),
+                ConnectionKind::Mssql => assert!(!uri.contains("encrypt=false") && !uri.contains("trustServerCertificate"), "{}: {uri}", preset.id),
+                other => panic!("{}: {other:?} has no TLS default", preset.id),
+            }
+        }
+    }
+
     #[test]
     fn a_new_connection_to_a_remote_host_requires_tls_unless_the_form_chose_otherwise() {
         let uri = |form: &ConnectionFormState| form.persisted_uri().unwrap();

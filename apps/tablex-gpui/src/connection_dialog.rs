@@ -852,6 +852,10 @@ impl ConnectionDialogInputs {
                 replace_input(input, &chosen.map(pick).unwrap_or_default(), window, cx);
             }
         }
+        // A Redis service that takes only TLS (ElastiCache, MemoryDB) starts with Secure on; the other kinds default their own TLS.
+        if kind == ConnectionKind::Redis {
+            self.secure.set(chosen.is_some_and(|preset| preset.tls));
+        }
     }
 
     /// Capture: chooses the tile `id` the way a click on it does.
@@ -3219,7 +3223,9 @@ fn picker_button(
         selected.kind.set(kind);
         selected.preset.set(entry.preset());
         on_select(kind, entry.preset(), window, cx);
-        category.set(category_for_kind(kind));
+        // The tile's own category: a preset sits in another one than its kind's (TimescaleDB, Redshift), and the
+        // selection would leave the list on screen otherwise.
+        category.set(entry.category);
         if event.click_count() >= 2 {
             step.set(ConnectionDialogStep::Config);
         }
@@ -3694,6 +3700,91 @@ mod tests {
         // Typing a URL of another kind drops a preset that does not fit it.
         cx.update(|window, app| inputs.switch_kind(ConnectionKind::Mysql, window, app));
         assert_eq!(inputs.preset.get(), None);
+    }
+
+    /// The presets of the cloud, analytics and cache services: each tile is in its category, fills the port, user and
+    /// database of its service, and a Redis service that takes only TLS starts with Secure on (the URI says `rediss://`).
+    #[gpui::test]
+    fn the_service_presets_start_with_their_own_defaults_and_tls(cx: &mut TestAppContext) {
+        cx.update(|app| {
+            gpui_component::init(app);
+            app.set_reduce_motion(true);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(crate::app::AppRoot::new_for_test);
+            gpui_component::Root::new(view, window, cx)
+        });
+        let app = cx.cx.read(|app| {
+            root.read(app).view().clone().downcast::<crate::app::AppRoot>().expect("root should contain AppRoot")
+        });
+        let holder = Rc::new(RefCell::new(None));
+        let held = holder.clone();
+        cx.update(|window, app| {
+            let form = ConnectionFormState::new(ConnectionKind::Postgres);
+            let inputs = ConnectionDialogInputs::new(window, app, &form, &Arc::new(Settings::default()));
+            held.borrow_mut().replace(inputs.clone());
+            window.open_dialog(app, move |dialog, _, _| dialog.w(px(880.0)).title("New Connection").child(inputs.render()));
+        });
+        fn settle(app: &Entity<crate::app::AppRoot>, cx: &mut gpui::VisualTestContext) {
+            for _ in 0..2 {
+                app.update(cx, |_, cx| cx.notify());
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        }
+        fn click(app: &Entity<crate::app::AppRoot>, cx: &mut gpui::VisualTestContext, selector: String) {
+            let selector: &'static str = Box::leak(selector.into_boxed_str());
+            let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is shown"));
+            cx.simulate_click(bounds.center(), Default::default());
+            settle(app, cx);
+        }
+        settle(&app, cx);
+        let inputs = holder.borrow().clone().expect("the dialog's inputs");
+        let category_slug = |category: connection_picker_catalog::PickerCategory| {
+            match category {
+                connection_picker_catalog::PickerCategory::Relational => "relational",
+                connection_picker_catalog::PickerCategory::Analytics => "analytics",
+                connection_picker_catalog::PickerCategory::DocsCacheSearch => "docs-cache-search",
+                _ => unreachable!("no service preset in this category"),
+            }
+        };
+
+        for (id, port, user, database) in [
+            ("redshift", "5439", "awsuser", "dev"),
+            ("neon", "5432", "neondb_owner", "neondb"),
+            ("supabase", "5432", "postgres", "postgres"),
+            ("singlestore", "3306", "root", ""),
+            ("planetscale", "3306", "", ""),
+            ("azuresql", "1433", "", ""),
+            ("elasticache", "6379", "", ""),
+            ("memorydb", "6379", "", ""),
+        ] {
+            let entry = connection_picker_catalog::all_entries().iter().find(|entry| entry.id == id).copied().expect("a tile");
+            click(&app, cx, format!("connection-picker-category-{}", category_slug(entry.category)));
+            click(&app, cx, format!("connection-picker-{id}"));
+            let chosen = inputs.preset.get().expect(id);
+            assert_eq!((chosen.id, chosen.kind, Some(chosen.kind) == entry.kind), (id, inputs.kind.get(), true), "{id}");
+            assert_eq!(
+                (text_of(cx, &inputs.port), text_of(cx, &inputs.username), text_of(cx, &inputs.database)),
+                (port.to_string(), user.to_string(), database.to_string()),
+                "{id}"
+            );
+            assert!(inputs.picker_selection_is_visible(), "{id}");
+            // Secure is the Redis switch: on for a service that takes only TLS, off for the plain kind and every other kind.
+            assert_eq!(inputs.secure.get(), chosen.kind == ConnectionKind::Redis && chosen.tls, "{id}");
+        }
+
+        // A new connection to ElastiCache is `rediss://`; the plain Redis tile takes it back.
+        click(&app, cx, "connection-picker-elasticache".to_string());
+        cx.update(|window, app| {
+            replace_input(&inputs.name, "Sessions", window, app);
+            replace_input(&inputs.host, "cache.example.com", window, app);
+            inputs.use_uri.set(false);
+        });
+        let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Redis)));
+        assert_eq!(form.runtime_uri().unwrap(), "rediss://cache.example.com:6379");
+        click(&app, cx, "connection-picker-redis".to_string());
+        assert!(!inputs.secure.get());
     }
 
     #[gpui::test]

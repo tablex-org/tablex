@@ -153,7 +153,7 @@ impl PickerEntry {
     }
 }
 
-const CATALOG: [PickerEntry; 28] = [
+const CATALOG: [PickerEntry; 36] = [
     PickerEntry {
         id: "mysql",
         label: "MySQL",
@@ -274,6 +274,41 @@ const CATALOG: [PickerEntry; 28] = [
         monogram: "DO",
     },
     PickerEntry {
+        id: "singlestore",
+        label: "SingleStore",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Mysql),
+        monogram: "S2",
+    },
+    PickerEntry {
+        id: "planetscale",
+        label: "PlanetScale",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Mysql),
+        monogram: "PS",
+    },
+    PickerEntry {
+        id: "neon",
+        label: "Neon",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "NE",
+    },
+    PickerEntry {
+        id: "supabase",
+        label: "Supabase",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "SB",
+    },
+    PickerEntry {
+        id: "azuresql",
+        label: "Azure SQL Database",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Mssql),
+        monogram: "AZ",
+    },
+    PickerEntry {
         id: "custom-postgresql",
         label: "Custom (PostgreSQL)",
         category: PickerCategory::Relational,
@@ -293,6 +328,13 @@ const CATALOG: [PickerEntry; 28] = [
         category: PickerCategory::Analytics,
         kind: Some(ConnectionKind::Duckdb),
         monogram: "DK",
+    },
+    PickerEntry {
+        id: "redshift",
+        label: "Amazon Redshift",
+        category: PickerCategory::Analytics,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "RS",
     },
     PickerEntry {
         id: "timescaledb",
@@ -349,6 +391,20 @@ const CATALOG: [PickerEntry; 28] = [
         category: PickerCategory::DocsCacheSearch,
         kind: Some(ConnectionKind::Redis),
         monogram: "KD",
+    },
+    PickerEntry {
+        id: "elasticache",
+        label: "Amazon ElastiCache",
+        category: PickerCategory::DocsCacheSearch,
+        kind: Some(ConnectionKind::Redis),
+        monogram: "EC",
+    },
+    PickerEntry {
+        id: "memorydb",
+        label: "Amazon MemoryDB",
+        category: PickerCategory::DocsCacheSearch,
+        kind: Some(ConnectionKind::Redis),
+        monogram: "MD",
     },
 ];
 
@@ -424,7 +480,7 @@ mod tests {
         let labels = entries(PickerCategory::Relational)
             .map(|entry| entry.label)
             .collect::<Vec<_>>();
-        assert_eq!(labels.len(), 18);
+        assert_eq!(labels.len(), 23);
         assert_eq!(
             labels,
             vec![
@@ -445,9 +501,40 @@ mod tests {
                 "InterSystems Caché",
                 "Custom (MySQL)",
                 "Dolt",
+                "SingleStore",
+                "PlanetScale",
+                "Neon",
+                "Supabase",
+                "Azure SQL Database",
                 "Custom (PostgreSQL)",
             ]
         );
+    }
+
+    #[test]
+    fn every_preset_has_one_tile_of_its_kind_and_the_service_ones_sit_in_their_category() {
+        for preset in preset::PRESETS {
+            let tiles: Vec<_> = all_entries().iter().filter(|entry| entry.id == preset.id).collect();
+            assert_eq!(tiles.len(), 1, "{}", preset.id);
+            assert_eq!((tiles[0].kind, tiles[0].label), (Some(preset.kind), preset.label), "{}", preset.id);
+            assert!(tiles[0].is_available(&DriverAvailability::default()), "{}", preset.id);
+        }
+        for (id, category) in [
+            ("singlestore", PickerCategory::Relational),
+            ("planetscale", PickerCategory::Relational),
+            ("neon", PickerCategory::Relational),
+            ("supabase", PickerCategory::Relational),
+            ("azuresql", PickerCategory::Relational),
+            ("redshift", PickerCategory::Analytics),
+            ("elasticache", PickerCategory::DocsCacheSearch),
+            ("memorydb", PickerCategory::DocsCacheSearch),
+        ] {
+            assert!(entries(category).any(|entry| entry.id == id), "{id} in {category:?}");
+        }
+        // A tile of a preset needs the driver of its kind, like the kind's own tile.
+        let no_postgres = DriverAvailability::known(ids(&["mysql"]), ids(&[]));
+        assert!(!available_entries(PickerCategory::Analytics, &no_postgres).any(|entry| entry.id == "redshift"));
+        assert!(available_entries(PickerCategory::Relational, &no_postgres).any(|entry| entry.id == "planetscale"));
     }
 
     #[test]
