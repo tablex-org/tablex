@@ -11,6 +11,12 @@ use engine_net::Secret;
 
 use crate::records::{resolve_runtime_uri_from, RuntimeUri, SavedConnection};
 
+/// The id under which the wallet password typed for an Oracle connection is kept (its own entry: a
+/// connection has a password and a wallet password).
+pub fn wallet_key(connection: &str) -> String {
+    format!("{}#wallet", connection.to_ascii_lowercase())
+}
+
 /// Connection id to the password typed for it. Cheap to clone: clones share the passwords.
 #[derive(Clone, Default)]
 pub struct SessionPasswords(Arc<Mutex<HashMap<String, Secret>>>);

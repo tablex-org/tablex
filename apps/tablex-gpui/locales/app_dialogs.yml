@@ -39,6 +39,12 @@ app_dialogs:
   password_for:
     en: "Password for %{p1}"
     vi: "Mật khẩu của %{p1}"
+  wallet_password_required:
+    en: "Wallet password required"
+    vi: "Cần mật khẩu của wallet"
+  wallet_password_for:
+    en: "The wallet of %{p1} is locked: enter the password of its key."
+    vi: "Wallet của %{p1} đang bị khoá: nhập mật khẩu của khoá."
   connection_cancelled_no_ssh_secret:
     en: "Connection cancelled: no SSH secret entered"
     vi: "Kết nối đã bị huỷ: chưa nhập bí mật SSH"

@@ -416,7 +416,7 @@ pub(super) fn save_connection_record(
                 .save(SecretKind::WalletPassword, &record.id, &wallet)
                 .map_err(|error| format!("Could not save wallet password: {error}"))?,
             Some(_) => {}
-            None if saving && !crate::connections::uri_has_wallet(&record.uri) => store
+            None if !crate::connections::uri_has_wallet(&record.uri) => store
                 .delete(SecretKind::WalletPassword, &record.id)
                 .map_err(|error| format!("Could not clear wallet password: {error}"))?,
             None => {}
@@ -1575,6 +1575,9 @@ impl AppRoot {
                 .is_none_or(|new| new.uri != old.uri || new.kind != old.kind);
             if changed {
                 self.connection_ui.session_passwords.clear(&old.id.to_string());
+                self.connection_ui
+                    .session_passwords
+                    .clear(&engine_connect::session_passwords::wallet_key(&old.id.to_string()));
             }
         }
         *self.saved_connections = saved;
@@ -2117,7 +2120,7 @@ impl AppRoot {
                         // What the sessions of its tabs connect with changed: they reconnect.
                         let reconnect = original_record.as_ref().and_then(|original| {
                             let saved = form.clone().to_record(current_time(), Some(original)).ok()?;
-                            let typed = !form.password.is_empty() || !form.ssh_secrets.secrets(&form.ssh.clone().unwrap_or_default()).is_empty();
+                            let typed = !form.password.is_empty() || form.wallet_password_from_uri().is_some() || !form.ssh_secrets.secrets(&form.ssh.clone().unwrap_or_default()).is_empty();
                             (typed
                                 || saved.uri != original.uri
                                 || saved.db_type != original.db_type
@@ -2138,6 +2141,16 @@ impl AppRoot {
                                     this.connection_ui.session_passwords.clear(&key);
                                 } else {
                                     this.connection_ui.session_passwords.set(&key, &form.password);
+                                }
+                            }
+                            if let (Some(id), Some(wallet)) = (form.id, form.wallet_password_from_uri()) {
+                                // The same for an Oracle wallet's password: not saved, it is kept for this run
+                                // (a saved one is read from the credential store).
+                                let key = engine_connect::session_passwords::wallet_key(&id.to_string());
+                                if engine_connect::key_home::passwords_saved() {
+                                    this.connection_ui.session_passwords.clear(&key);
+                                } else {
+                                    this.connection_ui.session_passwords.set(&key, &wallet);
                                 }
                             }
                             if let (Some(id), Some(())) = (form.id, reconnect) {

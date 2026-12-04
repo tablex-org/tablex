@@ -823,7 +823,11 @@ impl AppRoot {
                     );
                 }
             }
-            other => self.fail_driver_connect(&key, attempt, other, cx),
+            other => {
+                if !self.ask_for_wallet_password(&saved, &uri_override, attempt, &other, cx) {
+                    self.fail_driver_connect(&key, attempt, other, cx);
+                }
+            }
         }
     }
 
@@ -1085,14 +1089,31 @@ impl AppRoot {
         on_cancel: RootCallback,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.ask_for_typed_password(saved, false, on_connect, on_cancel, cx)
+    }
+
+    /// [`Self::ask_for_password`] for the password of an Oracle connection's wallet (`wallet`): the same prompt
+    /// with its own words, kept for this run (and saved, when asked) under the wallet's own name.
+    pub(super) fn ask_for_typed_password(
+        &mut self,
+        saved: &SavedConnection,
+        wallet: bool,
+        on_connect: RootCallback,
+        on_cancel: RootCallback,
+        cx: &mut Context<Self>,
+    ) -> bool {
         #[cfg(test)]
-        self.tunnel_ui.opened_dialogs.push("db-password");
+        self.tunnel_ui.opened_dialogs.push(if wallet { "wallet-password" } else { "db-password" });
         let root = cx.entity().downgrade();
         let saved = saved.clone();
         self.with_ui_window(cx, move |window, cx| {
             let input = cx.new(|cx| InputState::new(window, cx).masked(true));
             let keep = Rc::new(Cell::new(false));
-            let label = t!("app_dialogs.password_for", p1 = saved.name).into_owned();
+            let label = if wallet {
+                t!("app_dialogs.wallet_password_for", p1 = saved.name).into_owned()
+            } else {
+                t!("app_dialogs.password_for", p1 = saved.name).into_owned()
+            };
             let (body_input, body_keep) = (input.clone(), keep.clone());
             let (ok_root, cancel_root) = (root.clone(), root);
             let (ok_input, ok_keep) = (input.clone(), keep.clone());
@@ -1100,7 +1121,7 @@ impl AppRoot {
                 window,
                 cx,
                 Decision {
-                    title: t!("app_dialogs.password_required").into(),
+                    title: (if wallet { t!("app_dialogs.wallet_password_required") } else { t!("app_dialogs.password_required") }).into(),
                     width: 460.0,
                     body: Rc::new(move || {
                         let keep = body_keep.clone();
@@ -1140,7 +1161,11 @@ impl AppRoot {
                         let (saved, keep, on_connect) =
                             (saved.clone(), ok_keep.get(), on_connect.clone());
                         let _ = ok_root.update(cx, |this, cx| {
-                            this.keep_typed_password(&saved, password.expose(), keep, cx);
+                            if wallet {
+                                this.keep_typed_wallet_password(&saved, password.expose(), keep);
+                            } else {
+                                this.keep_typed_password(&saved, password.expose(), keep, cx);
+                            }
                             on_connect(this, cx);
                         });
                     }),
@@ -1193,6 +1218,69 @@ impl AppRoot {
             self.report_warning(Area::Connect, Some(&key), message);
         }
         self.refresh_saved_connections(cx);
+    }
+
+    /// The wallet password typed in the prompt: kept in memory for this run; with "Save password" also in
+    /// the credential store (under the wallet's own name, the connection's record is not touched).
+    pub(super) fn keep_typed_wallet_password(&mut self, saved: &SavedConnection, password: &str, save: bool) {
+        let key = saved.id.to_string();
+        self.connection_ui
+            .session_passwords
+            .set(&engine_connect::session_passwords::wallet_key(&key), password);
+        if !save || password.is_empty() {
+            return;
+        }
+        let account = crate::connections::storage_connection_id(&key);
+        if let Err(error) = self.connection_ui.credentials.save(crate::credentials::SecretKind::WalletPassword, &account, password) {
+            let message = t!("app_dialogs.could_not_save_connection_password", error = error).into_owned();
+            self.report_warning(Area::Connect, Some(&key), message);
+        }
+    }
+
+    /// The connect failed because the wallet's key needs a password nobody gave (or the wrong one): asks for it
+    /// once (the attempt stays `Connecting` until the answer) and connects again. `false` when this is not that
+    /// failure, the connection connects with an address given by the caller, the password was typed for this
+    /// run already (it is wrong: the failure stands), or there is no window to ask in.
+    fn ask_for_wallet_password(
+        &mut self,
+        saved: &SavedConnection,
+        uri_override: &Option<RuntimeUri>,
+        attempt: u64,
+        failure: &ConnectFailure,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = saved.id.to_string();
+        let wallet_key = engine_connect::session_passwords::wallet_key(&key);
+        let ConnectFailure::Message(message) = failure else { return false };
+        if uri_override.is_some()
+            || saved.kind != ConnectionKind::Oracle
+            || !crate::connections::uri_has_wallet(&saved.uri)
+            || !message.to_ascii_lowercase().contains("password for wallet file")
+            || self.connection_ui.session_passwords.contains(&wallet_key)
+            || self.connection_ui.background_connect
+        {
+            return false;
+        }
+        let (connect_key, cancel_key) = (key.clone(), key);
+        let retry_saved = saved.clone();
+        self.ask_for_typed_password(
+            saved,
+            true,
+            Rc::new(move |this, cx| {
+                if !this.attempt_is_current(&connect_key, attempt) {
+                    return;
+                }
+                let latest = this
+                    .saved_connections
+                    .iter()
+                    .find(|candidate| candidate.matches_id(&connect_key))
+                    .cloned()
+                    .unwrap_or_else(|| retry_saved.clone());
+                this.continue_connect(latest, None, attempt, cx);
+            }),
+            Rc::new(move |this, cx| this.cancel_password_attempt(&cancel_key, attempt, cx)),
+            cx,
+        )
     }
 
     /// The user declined the password prompt of the parked connect `attempt`: the connection stays

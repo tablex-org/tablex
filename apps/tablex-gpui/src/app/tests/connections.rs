@@ -935,3 +935,121 @@ fn a_connection_saved_by_0_1_16_with_its_wallet_password_in_the_address_connects
     assert_eq!(keys.load(SecretKind::WalletPassword, &moved.id).unwrap().as_deref(), Some("old!pw"));
     assert_eq!(wallet_of(&connect_uri(&moved)).as_deref(), Some("old!pw"));
 }
+
+#[test]
+fn an_oracle_wallet_password_typed_for_this_run_is_used_instead_of_a_saved_one_and_is_never_written() {
+    use crate::credentials::{CredentialStore as _, SecretKind};
+    let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());
+    let session = engine_connect::session_passwords::SessionPasswords::default();
+    let record = engine_storage::connection::SavedConnectionRecord {
+        id: uuid::Uuid::new_v4().to_string().to_uppercase(),
+        name: "Wallet".into(),
+        uri: "oracle://scott@db.example.com:2484/svc?wallet=%2Fw".into(),
+        db_type: crate::connections::DB_TYPE_ORACLE.into(),
+        color_hex: "#34C759".into(),
+        save_password: false,
+        save_proxy_password: false,
+        network_settings_json: "{}".into(),
+        is_pinned: false,
+        last_connected: None,
+        created_at: 1.0,
+        updated_at: 1.0,
+        connection_type: String::new(),
+        overrides_json: String::new(),
+    };
+    let saved = SavedConnection::from_record(&record);
+    let connector = engine_connect::connect::Connector::new(std::sync::Arc::new(engine_driver_host::InstalledDriverStore::new(std::env::temp_dir().join("tablex-wallet-test-drivers"))))
+        .with_credentials(keys.clone())
+        .with_session_passwords(session.clone());
+    let wallet_of = |connector: &engine_connect::connect::Connector| {
+        let uri = connector.saved_uri(&saved).unwrap();
+        url::Url::parse(uri.expose_for_test()).unwrap().query_pairs().find(|(key, _)| key == "walletpassword").map(|(_, value)| value.into_owned())
+    };
+    let wallet_key = engine_connect::session_passwords::wallet_key(&saved.id.to_string());
+    assert_eq!(wallet_of(&connector), None);
+    session.set(&wallet_key, "typed 1");
+    assert_eq!(wallet_of(&connector).as_deref(), Some("typed 1"));
+    keys.write(SecretKind::WalletPassword, &record.id, "saved").unwrap();
+    assert_eq!(wallet_of(&connector).as_deref(), Some("typed 1"), "the one typed for this run wins");
+    session.clear(&wallet_key);
+    assert_eq!(wallet_of(&connector).as_deref(), Some("saved"));
+}
+
+#[test]
+fn removing_the_wallet_from_a_connection_deletes_its_saved_password_also_while_passwords_are_not_saved() {
+    use crate::credentials::{CredentialStore as _, SecretKind};
+    for saving in [true, false] {
+        let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());
+        let mut form = wallet_form(WALLET_URI, true);
+        let stored = save_wallet_form(&mut form, None, &keys, true);
+        assert!(keys.load(SecretKind::WalletPassword, &stored.id).unwrap().is_some());
+        let mut again = ConnectionFormState::from_saved(&SavedConnection::from_record(&stored));
+        again.uri_options = "tls=true".into();
+        let stored = save_wallet_form(&mut again, Some(&stored), &keys, saving);
+        assert_eq!(keys.load(SecretKind::WalletPassword, &stored.id).unwrap(), None, "saving={saving}");
+    }
+}
+
+#[gpui::test]
+fn a_locked_wallet_asks_for_its_password_once_and_other_failures_do_not(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = sidebar_test_app(cx);
+    settle(visual);
+    let id = uuid::Uuid::new_v4();
+    let saved = SavedConnection {
+        id,
+        name: "wallet-db".into(),
+        uri: "oracle://scott@db.example.com:2484/svc?wallet=%2Fw".into(),
+        kind: ConnectionKind::Oracle,
+        save_password: false,
+        is_pinned: false,
+        disabled: false,
+        ssh_tunnel: false,
+        preset: None,
+    };
+    let key = id.to_string();
+    let wallet_key = engine_connect::session_passwords::wallet_key(&key);
+    let fail = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, text: &str| {
+        let (saved, text, key) = (saved.clone(), text.to_owned(), key.clone());
+        app.update(visual, |this, cx| {
+            this.saved_connections.push(saved.clone());
+            let attempt = this.sessions.begin_connect(&key).expect("a connect starts");
+            this.handle_connect_failure(saved, None, attempt, engine_connect::tunnel::ssh::ConnectFailure::Message(text), cx);
+        });
+        settle(visual);
+    };
+    let asked = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| this.tunnel_ui.opened_dialogs.iter().filter(|name| **name == "wallet-password").count())
+    };
+    let locked = "password for wallet file ewallet.pem is missing or invalid: decryption error";
+    fail(&app, visual, "ORA-01017: invalid username/password");
+    assert_eq!(asked(&app, visual), 0, "another failure is only shown");
+    app.update(visual, |this, _| this.sessions.disconnect(&key));
+    fail(&app, visual, locked);
+    assert_eq!(asked(&app, visual), 1);
+    // The one typed for this run was wrong: the failure stands, nobody is asked in a loop.
+    app.update(visual, |this, _| {
+        this.sessions.disconnect(&key);
+        this.keep_typed_wallet_password(&saved, "typed", false);
+        assert!(this.connection_ui.session_passwords.contains(&wallet_key));
+    });
+    fail(&app, visual, locked);
+    assert_eq!(asked(&app, visual), 1);
+}
+
+#[gpui::test]
+fn the_wallet_password_typed_in_the_prompt_is_saved_only_when_asked(cx: &mut TestAppContext) {
+    use crate::credentials::{CredentialStore as _, SecretKind};
+    let (app, visual) = sidebar_test_app(cx);
+    let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());
+    let id = uuid::Uuid::new_v4();
+    let saved = SavedConnection { id, name: "w".into(), uri: "oracle://u@h:1/s?wallet=%2Fw".into(), kind: ConnectionKind::Oracle, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None };
+    let for_app: std::sync::Arc<dyn crate::credentials::CredentialStore + Send + Sync> = keys.clone();
+    app.update(visual, |this, _| {
+        this.connection_ui.credentials = for_app;
+        this.keep_typed_wallet_password(&saved, "once", false);
+    });
+    assert_eq!(keys.load(SecretKind::WalletPassword, &id.to_string().to_uppercase()).unwrap(), None);
+    app.update(visual, |this, _| this.keep_typed_wallet_password(&saved, "kept", true));
+    assert_eq!(keys.load(SecretKind::WalletPassword, &id.to_string().to_uppercase()).unwrap().as_deref(), Some("kept"));
+}

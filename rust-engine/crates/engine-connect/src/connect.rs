@@ -556,8 +556,27 @@ impl Connector {
     pub fn saved_uri(&self, saved: &SavedConnection) -> Result<RuntimeUri, String> {
         let session = self.session_passwords.get(&saved.id.to_string());
         resolve_runtime_uri_with(saved, &*self.credentials, session.as_ref().map(Secret::expose))
-            .map(RuntimeUri::new)
+            .map(|uri| RuntimeUri::new(self.with_session_wallet(saved, uri)))
             .map_err(|error| error.to_string())
+    }
+
+    /// The wallet password typed for this run for an Oracle connection that names a wallet (see
+    /// [`crate::session_passwords::wallet_key`]): what a connection that does not save passwords has.
+    fn session_wallet(&self, saved: &SavedConnection) -> Option<Secret> {
+        if saved.kind != ConnectionKind::Oracle || !crate::records::uri_has_wallet(&saved.uri) {
+            return None;
+        }
+        self.session_passwords
+            .get(&crate::session_passwords::wallet_key(&saved.id.to_string()))
+            .filter(|secret| !secret.is_empty())
+    }
+
+    /// `uri` with the wallet password typed for this run, which wins over a saved one.
+    fn with_session_wallet(&self, saved: &SavedConnection, uri: String) -> String {
+        match self.session_wallet(saved) {
+            Some(wallet) => crate::records::with_wallet_password(&uri, wallet.expose()),
+            None => uri,
+        }
     }
 
     #[must_use]
@@ -721,13 +740,17 @@ impl Connector {
         };
         // Only an Oracle connection that names a wallet has a wallet password to read.
         let saved = SavedConnection::from_record(record);
-        let wallet = self
-            .load_saved(
-                saved.kind == ConnectionKind::Oracle && crate::records::uri_has_wallet(&saved.uri),
-                SecretKind::WalletPassword,
-                &accounts,
-            )?
-            .filter(|secret| !secret.is_empty());
+        // The one typed for this run wins, and then the store is not asked.
+        let wallet = match self.session_wallet(&saved) {
+            Some(typed) => Some(typed),
+            None => self
+                .load_saved(
+                    saved.kind == ConnectionKind::Oracle && crate::records::uri_has_wallet(&saved.uri),
+                    SecretKind::WalletPassword,
+                    &accounts,
+                )?
+                .filter(|secret| !secret.is_empty()),
+        };
         Ok(SavedSecrets { database, wallet, ssh })
     }
 
@@ -775,14 +798,17 @@ impl Connector {
         };
         let uri = match uri {
             UriSource::Given(uri) => uri,
-            UriSource::Saved(saved) => RuntimeUri::new(resolve_runtime_uri_with(
-                &saved,
-                &*self.credentials,
-                self.session_passwords
-                    .get(&saved.id.to_string())
-                    .as_ref()
-                    .map(Secret::expose),
-            )?),
+            UriSource::Saved(saved) => {
+                let uri = resolve_runtime_uri_with(
+                    &saved,
+                    &*self.credentials,
+                    self.session_passwords
+                        .get(&saved.id.to_string())
+                        .as_ref()
+                        .map(Secret::expose),
+                )?;
+                RuntimeUri::new(self.with_session_wallet(&saved, uri))
+            }
         };
         let uri = RuntimeUri::new(with_default_connect_timeout(
             uri.expose().to_owned(),
