@@ -96,6 +96,7 @@ mod key_home_ui;
 mod master_password;
 mod object_actions;
 mod panel_drag;
+mod window_buttons;
 mod panes_ui;
 mod params;
 mod process_list;

@@ -274,7 +274,8 @@ impl Render for AppRoot {
                     .pr(px(8.0))
                     .child(self.render_updates_button(cx))
                     .child(self.render_theme_button(cx)),
-            );
+            )
+            .children(super::window_buttons::extra_window_buttons(window, cx));
 
         // The left pane replays its last frame unless it was notified (see `SidebarView`). A change that is
         // only found here (state written during this render or since the pane last drew) cannot be notified

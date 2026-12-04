@@ -942,7 +942,7 @@ impl ResultsWindow {
 }
 
 impl Render for ResultsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Drawing this window made it `AppRoot`'s current window (the results update `AppRoot`
         // while they render); the app's window takes that back once this frame is done.
         let root = self.root.entity_id();
@@ -1020,7 +1020,7 @@ impl Render for ResultsWindow {
             .text_color(theme::text())
             // Linux: the results have no header to move their window by, so the window draws a
             // title bar; the panels' own headers move theirs (see `move_window_on_linux`).
-            .when(cfg!(target_os = "linux") && results, |this| this.child(self.render_title_bar(cx)))
+            .when(cfg!(target_os = "linux") && results, |this| this.child(self.render_title_bar(window, cx)))
             .child(div().flex_1().min_h_0().min_w_0().flex().flex_col().child(body))
     }
 }
@@ -1028,7 +1028,7 @@ impl Render for ResultsWindow {
 impl ResultsWindow {
     /// Linux: the results window's own title bar (client-side decorations), which moves the window;
     /// its close button gives the results back to their tab, as the close box does elsewhere.
-    fn render_title_bar(&self, _: &mut Context<Self>) -> impl IntoElement {
+    fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab_id = self.tab_id;
         let root = self.root.clone();
         gpui_component::TitleBar::new()
@@ -1050,6 +1050,7 @@ impl ResultsWindow {
                     .overflow_hidden()
                     .child(div().min_w_0().truncate().text_size(px(12.0)).text_color(theme::text_muted()).child(self.title.clone())),
             )
+            .children(crate::app::window_buttons::extra_window_buttons(window, cx))
     }
 }
 
