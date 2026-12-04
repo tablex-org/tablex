@@ -1636,7 +1636,7 @@ mod tests {
         assert_eq!(plan.collection, "audit-log");
         assert_eq!(plan.skip, 2);
         assert_eq!(plan.limit, Some(10));
-        assert_eq!(plan.filter.get_bool("active").unwrap(), true);
+        assert!(plan.filter.get_bool("active").unwrap());
         assert_eq!(
             inspect_read_script("db.users.findOne({})").unwrap().limit,
             Some(1)
@@ -1793,7 +1793,7 @@ mod tests {
         match plan {
             MongoQueryPlan::CountDocuments { collection, filter } => {
                 assert_eq!(collection, "users");
-                assert_eq!(filter.get_bool("isActive").unwrap(), true);
+                assert!(filter.get_bool("isActive").unwrap());
             }
             _ => panic!("Expected CountDocuments plan"),
         }

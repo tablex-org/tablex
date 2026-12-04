@@ -30,9 +30,39 @@ pub fn sqlite_rows(payload: &str) -> PlanRows {
     }
 }
 
+/// Rows of an Oracle fixture: the `PLAN_TABLE` columns the driver's statement selects.
+pub fn oracle_rows(payload: &str) -> PlanRows {
+    PlanRows {
+        columns: [
+            "ID",
+            "PARENT_ID",
+            "OPERATION",
+            "OPTIONS",
+            "OBJECT_OWNER",
+            "OBJECT_NAME",
+            "COST",
+            "CARDINALITY",
+            "BYTES",
+            "ACCESS_PREDICATES",
+            "FILTER_PREDICATES",
+        ]
+        .map(String::from)
+        .to_vec(),
+        rows: payload
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| l.split('\t').map(|c| Some(c.to_string()).filter(|c| !c.is_empty())).collect())
+            .collect(),
+    }
+}
+
 pub fn parse_fixture(dialect: ExplainDialect, mode: ExplainMode, path: &str) -> Plan {
     let payload = fixture_payload(path);
-    let rows = if dialect == ExplainDialect::Sqlite { sqlite_rows(&payload) } else { cell(&payload) };
+    let rows = match dialect {
+        ExplainDialect::Sqlite => sqlite_rows(&payload),
+        ExplainDialect::Oracle => oracle_rows(&payload),
+        _ => cell(&payload),
+    };
     Plan::parse(dialect, mode, &rows).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 

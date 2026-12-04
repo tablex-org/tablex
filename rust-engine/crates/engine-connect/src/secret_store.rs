@@ -50,6 +50,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use zeroize::Zeroizing;
 
 use crate::credentials::{CredentialError, CredentialStore, SecretKind, MASTER_KEY_ACCOUNT, RESET_ACTION};
+use crate::vault::VaultStatus;
 use crate::platform::CREDENTIAL_STORE_LABEL;
 
 const KEY_LEN: usize = 32;
@@ -102,6 +103,8 @@ struct Entry {
 #[derive(Default)]
 struct State {
     key: Option<Key>,
+    /// When the key was last asked for: what the idle lock of the master password goes by.
+    last_used: Option<std::time::Instant>,
 }
 
 pub struct EncryptedStore {
@@ -320,14 +323,24 @@ impl EncryptedStore {
     /// The master key, from memory or else read once from the OS. A key that got into memory
     /// meanwhile wins over the one just read.
     fn key(&self) -> Result<Option<Key>, CredentialError> {
-        let cached = self.state().key.clone();
+        let cached = {
+            let mut state = self.state();
+            state.last_used = Some(std::time::Instant::now());
+            state.key.clone()
+        };
         if cached.is_some() {
             return Ok(cached);
         }
         let Some(key) = self.read_key()? else {
             return Ok(None);
         };
-        Ok(Some(self.state().key.get_or_insert(key).clone()))
+        let mut state = self.state();
+        // A lock that came while the OS was asked wins: the key just read is not cached (the lock
+        // forgets the key after the vault is locked, so this check and that order leave no gap).
+        if self.os.vault_status() == VaultStatus::Locked {
+            return Err(CredentialError::Locked);
+        }
+        Ok(Some(state.key.get_or_insert(key).clone()))
     }
 
     /// Drops the key kept in memory (the key moved to another home): the next operation reads it
@@ -340,6 +353,10 @@ impl EncryptedStore {
     /// there by someone else is never rolled back.
     fn install_key(&self, stale: Option<&Key>, key: &Key) {
         let mut state = self.state();
+        // Never into a locked store: see `key`.
+        if self.os.vault_status() == VaultStatus::Locked {
+            return;
+        }
         if state.key.is_none() || state.key.as_deref() == stale.map(|stale| &**stale) {
             state.key = Some(key.clone());
         }
@@ -632,6 +649,12 @@ impl EncryptedStore {
     /// read. A damaged or newer database is an error, not repaired: the file holds more than the
     /// secrets.
     pub fn reset(&self) -> Result<Vec<String>, CredentialError> {
+        // "Forgot the master password": the vault goes (without the password), so the fresh key
+        // below is made in the OS store as for a store that never had a master password.
+        if self.os.vault_status() != VaultStatus::Off {
+            self.os.vault_forget()?;
+            self.forget_key();
+        }
         let path = self.path()?;
         let at = |what: &'static str| move |source| db_error(path, what, source);
         let mut conn = app_db::open(path).map_err(open_error)?;
@@ -663,6 +686,41 @@ impl EncryptedStore {
             }
         }
         Ok(leftovers)
+    }
+
+    /// Deletes the items of earlier versions (one OS item per secret) of every secret that has a
+    /// row in the table: what the master password must not leave behind. Items that have no row
+    /// are not touched (they were never copied: an older tablex may still need them). What could
+    /// not be deleted is said, one text each.
+    fn purge_legacy_items(&self) -> Vec<String> {
+        let mut left = Vec::new();
+        let names = (|| -> Result<Vec<String>, CredentialError> {
+            let path = self.path()?;
+            let Some(conn) = Self::open_existing(path)? else {
+                return Ok(Vec::new());
+            };
+            let mut stmt = conn
+                .prepare("SELECT name FROM secrets WHERE name != ?1")
+                .map_err(|source| db_error(path, "read", source))?;
+            let rows = stmt
+                .query_map([CHECK_NAME], |row| row.get::<_, String>(0))
+                .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+                .map_err(|source| db_error(path, "read", source))?;
+            Ok(rows)
+        })();
+        let names = match names {
+            Ok(names) => names,
+            Err(failure) => return vec![format!("the saved secrets could not be listed: {failure}")],
+        };
+        let kinds = SecretKind::ALL.into_iter().chain([SecretKind::AiApiKey]);
+        for name in names {
+            let Some((service, account)) = name.split_once(':') else { continue };
+            let Some(kind) = kinds.clone().find(|kind| kind.service() == service) else { continue };
+            if let Err(failure) = self.os.delete(kind, account) {
+                left.push(format!("{service}: {failure}"));
+            }
+        }
+        left
     }
 
     /// Every account an item of an earlier version could be under (see [`Self::reset`]), and what
@@ -755,6 +813,76 @@ impl CredentialStore for EncryptedStore {
     fn reset(&self) -> Result<Vec<String>, CredentialError> {
         Self::reset(self)
     }
+
+    fn vault_status(&self) -> VaultStatus {
+        self.os.vault_status()
+    }
+
+    /// The master password on: the items of earlier versions are copied into the table first (a
+    /// refusal or a failure there stops everything, nothing changed), then the key moves into the
+    /// vault, and only when the vault reads back are the OS items of the copied secrets deleted.
+    /// The answer is what the OS would not let go.
+    fn vault_enable(&self, password: &str) -> Result<Vec<String>, CredentialError> {
+        if self.os.vault_status() != VaultStatus::Off {
+            return Err(error("the master password is already on"));
+        }
+        crate::vault::check_new_password(password)?;
+        let copy = self.copy_legacy_items()?;
+        if copy.stopped || copy.failed > 0 {
+            return Err(error(
+                "some saved passwords of earlier versions could not be copied, so the master password was not turned on; nothing was changed",
+            ));
+        }
+        // The vault is on once this answers, with or without old key copies it could not remove.
+        let mut left = self.os.vault_enable(password)?;
+        // The key is the same, now served by the vault: the next read asks it.
+        self.forget_key();
+        self.state().last_used = Some(std::time::Instant::now());
+        left.extend(self.purge_legacy_items());
+        Ok(left)
+    }
+
+    fn vault_unlock(&self, password: &str) -> Result<(), CredentialError> {
+        self.os.vault_unlock(password)?;
+        let mut state = self.state();
+        state.key = None;
+        state.last_used = Some(std::time::Instant::now());
+        Ok(())
+    }
+
+    fn vault_lock(&self) {
+        self.os.vault_lock();
+        self.forget_key();
+    }
+
+    fn vault_idle_remaining(&self, now: std::time::Instant, idle: std::time::Duration) -> Option<std::time::Duration> {
+        if self.os.vault_status() != VaultStatus::Unlocked {
+            return None;
+        }
+        // An unlocked vault whose key was not used yet counts from now.
+        let idle_for = self.state().last_used.map_or(std::time::Duration::ZERO, |last| now.saturating_duration_since(last));
+        Some(idle.saturating_sub(idle_for))
+    }
+
+    fn vault_lock_if_idle(&self, now: std::time::Instant, idle: std::time::Duration) -> bool {
+        if self.vault_idle_remaining(now, idle).is_some_and(|left| left.is_zero()) {
+            self.vault_lock();
+            return true;
+        }
+        false
+    }
+
+    fn vault_change(&self, old: &str, new: &str) -> Result<(), CredentialError> {
+        self.os.vault_change(old, new)?;
+        self.forget_key();
+        Ok(())
+    }
+
+    fn vault_disable(&self, password: &str) -> Result<(), CredentialError> {
+        self.os.vault_disable(password)?;
+        self.forget_key();
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -783,6 +911,11 @@ mod tests {
         /// Runs once, after a legacy (non master key) item was read: another process acting
         /// while this one waited on the OS.
         after_legacy_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        /// The master password is on and locked: the key reads fail with `Locked`.
+        locked: AtomicBool,
+        /// Runs once, after the master key was read: a lock coming while this process waited on
+        /// the OS.
+        after_key_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl Os {
@@ -806,12 +939,21 @@ mod tests {
             if kind == SecretKind::MasterKey && self.deny_key_read.load(Ordering::SeqCst) {
                 return Err(CredentialError::Platform("user canceled".into()));
             }
+            if kind == SecretKind::MasterKey && self.locked.load(Ordering::SeqCst) {
+                return Err(CredentialError::Locked);
+            }
             let found = self
                 .items
                 .lock()
                 .unwrap()
                 .get(&(kind, account.to_owned()))
                 .cloned();
+            if kind == SecretKind::MasterKey {
+                let hook = self.after_key_read.lock().unwrap().take();
+                if let Some(hook) = hook {
+                    hook();
+                }
+            }
             if kind != SecretKind::MasterKey && found.is_some() && self.refuse_legacy.load(Ordering::SeqCst) {
                 self.refused_loads.fetch_add(1, Ordering::SeqCst);
                 return Err(CredentialError::UserRefused);
@@ -845,6 +987,16 @@ mod tests {
             }
             self.items.lock().unwrap().remove(&(kind, account.to_owned()));
             Ok(())
+        }
+        fn vault_status(&self) -> VaultStatus {
+            if self.locked.load(Ordering::SeqCst) {
+                VaultStatus::Locked
+            } else {
+                VaultStatus::Off
+            }
+        }
+        fn vault_lock(&self) {
+            self.locked.store(true, Ordering::SeqCst);
         }
     }
 
@@ -1740,6 +1892,23 @@ mod tests {
         store.write(DB, "after", "ok").unwrap();
         assert_eq!(fx.store().load(DB, "after").unwrap().as_deref(), Some("ok"));
         all_entries_open(&fx);
+    }
+
+    #[test]
+    fn a_lock_that_comes_while_the_key_is_being_read_is_not_undone_by_the_read() {
+        let fx = Fixture::new();
+        let store = Arc::new(fx.store());
+        store.write(DB, "a", "one").unwrap();
+        store.forget_key();
+        // The lock arrives after the OS answered and before the answer is cached.
+        let locking = Arc::clone(&store);
+        *fx.os.after_key_read.lock().unwrap() = Some(Box::new(move || locking.vault_lock()));
+        assert!(matches!(store.key(), Err(CredentialError::Locked)));
+        assert!(store.state().key.is_none(), "the key read before the lock is not kept");
+        assert!(matches!(store.load(DB, "a"), Err(CredentialError::Locked)));
+        // The same for a key put back by a retry of a failed decrypt.
+        store.install_key(None, &Zeroizing::new([6u8; KEY_LEN]));
+        assert!(store.state().key.is_none());
     }
 
     #[test]

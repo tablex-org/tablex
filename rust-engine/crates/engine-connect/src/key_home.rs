@@ -33,13 +33,21 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use crate::credentials::{CredentialError, CredentialStore, SecretKind, MASTER_KEY_ACCOUNT, RESET_ACTION};
+use crate::vault::{self, KdfParams, Key, VaultStatus};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use zeroize::Zeroizing;
 
 /// The file that records the choice, in the app data directory.
 pub const CHOICE_FILE: &str = "key-home";
 /// The master key file of [`Home::File`], in the app data directory.
 pub const KEY_FILE: &str = "master.key";
+/// The master password vault ([`crate::vault`]), in the app data directory. While it exists the
+/// key lives there, whatever the choice says; the choice is where the key goes back to when the
+/// master password is turned off.
+pub const VAULT_FILE: &str = "master.vault";
 
 /// Whether this platform can keep the key anywhere but the OS store: Linux and the other Unix
 /// systems, where a Secret Service may simply not run. Never macOS (the Keychain is always there)
@@ -97,6 +105,10 @@ pub struct KeyHomeStore<S> {
     os: S,
     dir: Option<PathBuf>,
     fallback: bool,
+    vault_params: KdfParams,
+    /// The key out of the vault while it is unlocked: the only copy in memory of what the
+    /// password protects (the encrypted store keeps its own and drops it when it locks).
+    vault_key: Mutex<Option<Key>>,
 }
 
 impl<S: CredentialStore> KeyHomeStore<S> {
@@ -104,7 +116,47 @@ impl<S: CredentialStore> KeyHomeStore<S> {
     /// the file home cannot be used); `fallback` whether homes other than the OS store exist (see
     /// [`FALLBACK_SUPPORTED`]; with `false` the choice file is not even looked at).
     pub fn new(os: S, dir: Option<PathBuf>, fallback: bool) -> Self {
-        Self { os, dir, fallback }
+        Self { os, dir, fallback, vault_params: KdfParams::default(), vault_key: Mutex::new(None) }
+    }
+
+    /// The Argon2 cost new vaults are made with (tests use [`KdfParams::FOR_TESTS`]).
+    #[must_use]
+    pub fn with_vault_params(mut self, params: KdfParams) -> Self {
+        self.vault_params = params;
+        self
+    }
+
+    fn vault_memory(&self) -> MutexGuard<'_, Option<Key>> {
+        self.vault_key.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The vault file, whether it exists or not.
+    pub fn vault_path(&self) -> Option<PathBuf> {
+        self.dir.as_deref().map(|dir| dir.join(VAULT_FILE))
+    }
+
+    /// Whether the master password is on: the vault file is there.
+    fn vault_on(&self) -> bool {
+        self.vault_path().is_some_and(|path| path.exists())
+    }
+
+    fn read_vault(&self) -> Result<Vec<u8>, CredentialError> {
+        let path = self.vault_path().ok_or_else(|| error("there is no application data directory"))?;
+        std::fs::read(&path).map_err(|source| error(format!("cannot read {}: {source}", path.display())))
+    }
+
+    /// Writes the vault file atomically and reads it back: it must open with `password` and hold
+    /// `key`, or the write is an error.
+    fn write_vault(&self, password: &str, key: &Key) -> Result<(), CredentialError> {
+        let bytes = vault::seal(password, key, self.vault_params)?;
+        write_private(self.dir()?, VAULT_FILE, &bytes)?;
+        let held = self.read_vault().ok().and_then(|back| vault::open(&back, password).ok());
+        #[cfg(test)]
+        let held = if tests::READ_BACK_FAILS.with(std::cell::Cell::get) { None } else { held };
+        if held.as_deref() != Some(&**key) {
+            return Err(error(format!("{VAULT_FILE} could not be read back, so the master password was not set")));
+        }
+        Ok(())
     }
 
     fn dir(&self) -> Result<&Path, CredentialError> {
@@ -161,6 +213,10 @@ impl<S: CredentialStore> KeyHomeStore<S> {
     /// What to ask at the start; same cost as [`Self::needs_choice`] plus a count of the secrets.
     /// A table that cannot be read counts as empty here: a switch reads it again and says why not.
     pub fn need(&self) -> Need {
+        // The key is in the vault: nothing to ask about the keyring.
+        if self.vault_on() {
+            return Need::Nothing;
+        }
         if !(self.fallback && matches!(self.home(), Ok(Home::Keyring)) && !self.os.available()) {
             return Need::Nothing;
         }
@@ -245,6 +301,9 @@ impl<S: CredentialStore> KeyHomeStore<S> {
     pub fn switch(&self, target: Home) -> Result<(), CredentialError> {
         if !self.fallback {
             return Err(error("the master key can only live in the system keyring on this platform"));
+        }
+        if self.vault_on() {
+            return Err(error("the master key is in the master password vault: turn the master password off first"));
         }
         let current = self.home()?;
         match target {
@@ -333,7 +392,7 @@ impl<S: CredentialStore> KeyHomeStore<S> {
 /// renamed over) and private: the directory 0700 (a disk that refuses the chmod of an existing
 /// one of ours that others cannot write in does not fail the write), the file 0600 from its
 /// creation on.
-fn write_private(dir: &Path, name: &str, text: &str) -> Result<(), CredentialError> {
+fn write_private(dir: &Path, name: &str, text: impl AsRef<[u8]>) -> Result<(), CredentialError> {
     let at = |what: &str, path: &Path, source: std::io::Error| {
         error(format!("cannot {what} {}: {source}", path.display()))
     };
@@ -355,7 +414,7 @@ fn write_private(dir: &Path, name: &str, text: &str) -> Result<(), CredentialErr
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut file = options.open(&tmp)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(text.as_ref())?;
         file.sync_all()?;
         std::fs::rename(&tmp, dir.join(name))
     })();
@@ -370,6 +429,19 @@ fn write_private(dir: &Path, name: &str, text: &str) -> Result<(), CredentialErr
     Ok(())
 }
 
+/// The key out of its base64 text, in wiped buffers.
+fn decode_key(text: &str) -> Result<Key, CredentialError> {
+    let mut buffer = Zeroizing::new([0u8; vault::KEY_LEN + 16]);
+    match STANDARD.decode_slice(text.trim(), &mut buffer[..]) {
+        Ok(len) if len == vault::KEY_LEN => {
+            let mut key = Zeroizing::new([0u8; vault::KEY_LEN]);
+            key.copy_from_slice(&buffer[..vault::KEY_LEN]);
+            Ok(key)
+        }
+        _ => Err(error("the master key is damaged, so it cannot be moved into the vault")),
+    }
+}
+
 /// The file and the choice hold the one master key: no other account lives there.
 fn check_master_key_account(account: &str) -> Result<(), CredentialError> {
     if account == MASTER_KEY_ACCOUNT {
@@ -381,6 +453,18 @@ fn check_master_key_account(account: &str) -> Result<(), CredentialError> {
 
 impl<S: CredentialStore> CredentialStore for KeyHomeStore<S> {
     fn load(&self, kind: SecretKind, account: &str) -> Result<Option<String>, CredentialError> {
+        if self.vault_on() {
+            // The secrets are in the table, never in the OS store while the vault is on.
+            if kind != SecretKind::MasterKey {
+                return Ok(None);
+            }
+            check_master_key_account(account)?;
+            return self
+                .vault_memory()
+                .as_ref()
+                .map(|key| Some(STANDARD.encode(&key[..])))
+                .ok_or(CredentialError::Locked);
+        }
         if kind != SecretKind::MasterKey {
             return self.os.load(kind, account);
         }
@@ -393,6 +477,14 @@ impl<S: CredentialStore> CredentialStore for KeyHomeStore<S> {
     }
 
     fn write(&self, kind: SecretKind, account: &str, password: &str) -> Result<(), CredentialError> {
+        if self.vault_on() {
+            // The key is never made or replaced behind the vault's back.
+            return Err(if self.vault_memory().is_none() {
+                CredentialError::Locked
+            } else {
+                error("the master password is on: nothing is written to the system credential store")
+            });
+        }
         if kind != SecretKind::MasterKey {
             return self.os.write(kind, account, password);
         }
@@ -409,6 +501,9 @@ impl<S: CredentialStore> CredentialStore for KeyHomeStore<S> {
             return self.os.delete(kind, account);
         }
         check_master_key_account(account)?;
+        if self.vault_on() {
+            return Err(error("the master key is in the vault: turn the master password off first"));
+        }
         match self.home()? {
             Home::Keyring => self.os.delete(kind, account),
             Home::File => match std::fs::remove_file(self.key_file()?) {
@@ -422,7 +517,8 @@ impl<S: CredentialStore> CredentialStore for KeyHomeStore<S> {
 
     fn contains(&self, kind: SecretKind, account: &str) -> Result<bool, CredentialError> {
         if kind != SecretKind::MasterKey {
-            return self.os.contains(kind, account);
+            // With the vault on the per-secret items of earlier versions are not looked at.
+            return if self.vault_on() { Ok(false) } else { self.os.contains(kind, account) };
         }
         Ok(self.load(kind, account)?.is_some())
     }
@@ -432,12 +528,155 @@ impl<S: CredentialStore> CredentialStore for KeyHomeStore<S> {
     }
 
     fn key_file(&self) -> Option<PathBuf> {
-        matches!(self.home(), Ok(Home::File)).then(|| self.key_path()).flatten()
+        (!self.vault_on() && matches!(self.home(), Ok(Home::File))).then(|| self.key_path()).flatten()
     }
 
     fn stray_key_file(&self) -> Option<PathBuf> {
         let path = self.key_path()?;
-        (matches!(self.home(), Ok(Home::Keyring)) && self.fallback && path.is_file()).then_some(path)
+        (!self.vault_on() && matches!(self.home(), Ok(Home::Keyring)) && self.fallback && path.is_file())
+            .then_some(path)
+    }
+
+    fn vault_status(&self) -> VaultStatus {
+        if !self.vault_on() {
+            VaultStatus::Off
+        } else if self.vault_memory().is_some() {
+            VaultStatus::Unlocked
+        } else {
+            VaultStatus::Locked
+        }
+    }
+
+    /// Moves the key into a new vault locked by `password`. The vault is written and read back
+    /// before the old home is touched; the old home is cleared last, and a copy that cannot be
+    /// cleared is named in the answer (the vault is on regardless).
+    fn vault_enable(&self, password: &str) -> Result<Vec<String>, CredentialError> {
+        vault::check_new_password(password)?;
+        if self.vault_on() {
+            return Err(error("the master password is already on"));
+        }
+        let home = self.home()?;
+        if home == Home::NoSave {
+            return Err(error("passwords are not being saved (Don't save passwords): nothing to protect"));
+        }
+        let (file, os) = (self.read_file()?, self.read_os()?);
+        let key: Key = match self.the_key(file.as_ref(), os.as_ref())? {
+            Some(text) => decode_key(&text)?,
+            None => match self.secrets()? {
+                0 => vault::new_key()?,
+                secrets => {
+                    return Err(CredentialError::MasterKeyMissing {
+                        secrets,
+                        file: self.dir()?.join(engine_storage::app_db::FILE_NAME),
+                        key_file: None,
+                        stray_key_file: None,
+                    })
+                }
+            },
+        };
+        if let Err(failure) = self.write_vault(password, &key) {
+            // A vault that did not read back is not left lying around.
+            if let Some(path) = self.vault_path() {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(failure);
+        }
+        *self.vault_memory() = Some(key);
+        // The vault holds the key: the old homes let go of it.
+        let mut left = Vec::new();
+        if os.is_some() {
+            if let Err(failure) = self.os.delete(SecretKind::MasterKey, MASTER_KEY_ACCOUNT) {
+                left.push(format!("the key in the {}: {failure}", crate::platform::CREDENTIAL_STORE_LABEL));
+            }
+        }
+        if file.is_some() {
+            if let Err(failure) = std::fs::remove_file(self.key_file()?) {
+                left.push(format!("{KEY_FILE}: {failure}"));
+            }
+        }
+        // The vault is on whatever is left: the answer says what, never an error (see the trait).
+        Ok(left)
+    }
+
+    fn vault_unlock(&self, password: &str) -> Result<(), CredentialError> {
+        if !self.vault_on() {
+            return Err(error("the master password is not on"));
+        }
+        let key = vault::open(&self.read_vault()?, password)?;
+        *self.vault_memory() = Some(key);
+        // With the vault on the OS store keeps nothing of the key: a plain copy that an enable could
+        // not remove goes now (asked without reading it, so no prompt), or is said.
+        if self.os.contains(SecretKind::MasterKey, MASTER_KEY_ACCOUNT).unwrap_or(false) {
+            if let Err(failure) = self.os.delete(SecretKind::MasterKey, MASTER_KEY_ACCOUNT) {
+                eprintln!("[tablex] the old copy of the master key in the {} could not be removed: {failure}", crate::platform::CREDENTIAL_STORE_LABEL);
+            }
+        }
+        Ok(())
+    }
+
+    fn vault_lock(&self) {
+        *self.vault_memory() = None;
+    }
+
+    fn vault_change(&self, old: &str, new: &str) -> Result<(), CredentialError> {
+        vault::check_new_password(new)?;
+        if !self.vault_on() {
+            return Err(error("the master password is not on"));
+        }
+        let before = self.read_vault()?;
+        let key = vault::open(&before, old)?;
+        // A new salt and nonce, and the parameters of today. The old file stays until the new one
+        // is renamed over it (atomically) and reads back; a new one that does not read back goes
+        // and the old bytes return, so the file is what the user is told: the old password.
+        if let Err(failure) = self.write_vault(new, &key) {
+            if let Ok(dir) = self.dir() {
+                let _ = write_private(dir, VAULT_FILE, &before);
+            }
+            return Err(failure);
+        }
+        *self.vault_memory() = Some(key);
+        Ok(())
+    }
+
+    /// The key goes back to the home the choice names (the keyring by default); the vault file is
+    /// removed only after that home reads it back.
+    fn vault_disable(&self, password: &str) -> Result<(), CredentialError> {
+        if !self.vault_on() {
+            return Err(error("the master password is not on"));
+        }
+        let key = vault::open(&self.read_vault()?, password)?;
+        let text = Zeroizing::new(STANDARD.encode(&key[..]));
+        match self.home()? {
+            Home::Keyring => {
+                if !self.os.available() {
+                    return Err(CredentialError::NoKeyring);
+                }
+                self.os.write(SecretKind::MasterKey, MASTER_KEY_ACCOUNT, &text)?;
+                if self.read_os()?.as_deref() != Some(text.as_str()) {
+                    return Err(error("the key could not be read back from the system keyring, so the master password stays on"));
+                }
+            }
+            Home::File => {
+                self.write_file(&text)?;
+                if self.read_file()?.as_deref() != Some(text.as_str()) {
+                    return Err(error(format!("{KEY_FILE} could not be read back, so the master password stays on")));
+                }
+            }
+            Home::NoSave => return Err(error("passwords are not being saved: choose where to keep the key first")),
+        }
+        self.vault_forget()
+    }
+
+    fn vault_forget(&self) -> Result<(), CredentialError> {
+        if let Some(path) = self.vault_path() {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => return Err(error(format!("cannot remove {}: {source}", path.display()))),
+            }
+        }
+        *self.vault_memory() = None;
+        Ok(())
     }
 }
 
@@ -448,6 +687,11 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
+    thread_local! {
+        /// Makes the read-back of a vault file just written fail (see `write_vault`).
+        pub(super) static READ_BACK_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     /// The OS store: items in memory, and a switch for "no Secret Service runs".
     #[derive(Default)]
     struct Os {
@@ -455,6 +699,8 @@ mod tests {
         down: AtomicBool,
         /// A locked collection: reads fail with something other than "no Secret Service".
         locked: AtomicBool,
+        /// Every delete fails (an item the OS will not let go).
+        fail_delete: AtomicBool,
     }
 
     impl Os {
@@ -483,6 +729,9 @@ mod tests {
         fn delete(&self, kind: SecretKind, account: &str) -> Result<(), CredentialError> {
             if self.down.load(Ordering::SeqCst) {
                 return Err(CredentialError::NoKeyring);
+            }
+            if self.fail_delete.load(Ordering::SeqCst) {
+                return Err(CredentialError::Platform("item is in use".into()));
             }
             self.items.lock().unwrap().remove(&(kind, account.to_owned()));
             Ok(())
@@ -517,6 +766,45 @@ mod tests {
 
     const DB: SecretKind = SecretKind::Database;
     const KEY: SecretKind = SecretKind::MasterKey;
+    const PASSWORD: &str = "correct horse battery";
+
+    fn fast_homes(fx: &Fixture) -> KeyHomeStore<Arc<Os>> {
+        KeyHomeStore::new(Arc::clone(&fx.os), Some(fx.data_dir()), true).with_vault_params(KdfParams::FOR_TESTS)
+    }
+
+    #[test]
+    fn an_old_key_copy_that_stays_is_an_answer_not_an_error_and_goes_at_the_next_unlock() {
+        let fx = Fixture::new();
+        let homes = Arc::new(fast_homes(&fx));
+        fx.secrets(&homes).write(DB, "a", "first").unwrap();
+        assert!(fx.os.has_key());
+        fx.os.fail_delete.store(true, Ordering::SeqCst);
+        let left = homes.vault_enable(PASSWORD).unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(homes.vault_status(), VaultStatus::Unlocked);
+        assert!(fx.os.has_key(), "the copy is still there");
+        fx.os.fail_delete.store(false, Ordering::SeqCst);
+        homes.vault_lock();
+        homes.vault_unlock(PASSWORD).unwrap();
+        assert!(!fx.os.has_key(), "the unlock removed the plain copy");
+    }
+
+    #[test]
+    fn a_password_change_that_does_not_read_back_leaves_the_old_password_working() {
+        let fx = Fixture::new();
+        let homes = Arc::new(fast_homes(&fx));
+        fx.secrets(&homes).write(DB, "a", "first").unwrap();
+        homes.vault_enable(PASSWORD).unwrap();
+        let before = std::fs::read(homes.vault_path().unwrap()).unwrap();
+        READ_BACK_FAILS.with(|fails| fails.set(true));
+        let failed = homes.vault_change(PASSWORD, "another long password");
+        READ_BACK_FAILS.with(|fails| fails.set(false));
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(homes.vault_path().unwrap()).unwrap(), before, "the old file is back");
+        homes.vault_lock();
+        assert!(matches!(homes.vault_unlock("another long password"), Err(CredentialError::WrongPassword)));
+        homes.vault_unlock(PASSWORD).unwrap();
+    }
 
     #[test]
     fn a_missing_secret_service_is_told_apart_from_a_locked_or_failing_one() {
@@ -923,7 +1211,7 @@ mod tests {
                 let dir = fx.data_dir();
                 scope.spawn(move || {
                     for _ in 0..20 {
-                        write_private(&dir, KEY_FILE, &format!("key{n}")).unwrap();
+                        write_private(&dir, KEY_FILE, format!("key{n}")).unwrap();
                     }
                 });
             }

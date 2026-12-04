@@ -295,6 +295,7 @@ fn forget_node_pins(ids: &[String]) {
     let db = app_db::default_path();
     for id in ids {
         let _ = crate::pinned_nodes::remove_connection(&db, id);
+        let _ = crate::virtual_keys::remove_connection(&db, id);
     }
 }
 
@@ -666,8 +667,24 @@ mod tests {
         assert!(crate::pinned_nodes::list(&db, "conn-1").unwrap().is_empty());
         assert_eq!(crate::pinned_nodes::list(&db, "conn-2").unwrap(), ["orders"]);
         crate::pinned_nodes::pin(&db, "conn-2", "users").unwrap();
+        // So do its virtual keys.
+        let virtual_key = crate::virtual_keys::VirtualKey {
+            id: 0,
+            database: String::new(),
+            schema: String::new(),
+            table: "orders".into(),
+            kind: crate::virtual_keys::Kind::Unique,
+            name: "vk".into(),
+            columns: vec!["a".into()],
+            ref_database: String::new(),
+            ref_schema: String::new(),
+            ref_table: String::new(),
+            ref_columns: Vec::new(),
+        };
+        crate::virtual_keys::add(&db, "conn-2", &virtual_key, 1.0).unwrap();
         delete_connections_batch(&["conn-2".to_string()]).expect("delete batch");
         assert!(crate::pinned_nodes::list(&db, "conn-2").unwrap().is_empty());
+        assert!(crate::virtual_keys::list(&db, "conn-2").unwrap().is_empty());
     }
 
     #[test]

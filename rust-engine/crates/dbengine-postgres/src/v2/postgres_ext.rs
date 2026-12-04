@@ -6,6 +6,8 @@
 /// One page of tables/views/materialized views, with an optional
 /// case-insensitive literal name filter pushed into SQL (both `LIMIT` and
 /// `OFFSET` are bound) and an optional `relkind` (`m`: only materialized views). Same predicate and order as [`POSTGRES_SQL_OBJECTS_SQL`].
+/// `$6` true leaves out the partitions of a partitioned table (`relispartition`, which a server that has no
+/// partitions may leave NULL), in SQL so the pages stay full.
 const POSTGRES_V2_OBJECTS_PAGE_SQL: &str = "SELECT c.relname::text, c.relkind::text,
             obj_description(c.oid, 'pg_class')::text
      FROM pg_class c
@@ -15,6 +17,7 @@ const POSTGRES_V2_OBJECTS_PAGE_SQL: &str = "SELECT c.relname::text, c.relkind::t
        AND has_table_privilege(c.oid, 'SELECT')
        AND ($2::text IS NULL OR c.relname ILIKE $2::text)
        AND ($5::text IS NULL OR c.relkind::text = $5::text)
+       AND (NOT $6::boolean OR NOT COALESCE(c.relispartition, false))
      ORDER BY c.relkind, c.relname
      LIMIT $3 OFFSET $4";
 
@@ -198,6 +201,7 @@ impl PostgresConn {
             database_clients: Mutex::new(HashMap::new()),
             mutation_lock: Mutex::new(()),
             connect_setup: Some(V2_SESSION_SETUP),
+            quirks: ServerQuirks::default(),
         })
     }
 
@@ -231,6 +235,7 @@ impl PostgresConn {
             database_clients: Mutex::new(HashMap::new()),
             mutation_lock: Mutex::new(()),
             connect_setup: Some(V2_SESSION_SETUP),
+            quirks: self.quirks(),
         })
     }
 
@@ -268,7 +273,7 @@ impl PostgresConn {
         let rows = self
             .client_for_database(db)
             .await?
-            .query(POSTGRES_V2_SCHEMA_COLUMNS_SQL, &[&schema, &table, &ordinal, &limit])
+            .query(&*self.quirks().adapt(POSTGRES_V2_SCHEMA_COLUMNS_SQL), &[&schema, &table, &ordinal, &limit])
             .await
             .map_err(|error| postgres_error_detail(&error))?;
         rows.iter()
@@ -322,8 +327,9 @@ impl PostgresConn {
             .map(|row| catalog_cell(row, 0))
             .collect::<Result<_, String>>()?;
         let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&schema, &names];
+        let props_columns_sql = self.quirks().adapt(POSTGRES_V2_PROPS_COLUMNS_SQL);
         let (column_rows, constraint_rows, foreign_key_rows, index_rows, comment_rows) = tokio::try_join!(
-            client.query(POSTGRES_V2_PROPS_COLUMNS_SQL, params),
+            client.query(&*props_columns_sql, params),
             client.query(POSTGRES_V2_PROPS_CONSTRAINTS_SQL, params),
             client.query(POSTGRES_V2_PROPS_FOREIGN_KEYS_SQL, params),
             client.query(POSTGRES_V2_PROPS_INDEXES_SQL, params),
@@ -406,12 +412,14 @@ impl PostgresConn {
         Ok((page, more))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn v2_list_objects_page(
         &self,
         db: &str,
         schema: &str,
         filter: Option<&str>,
         relkind: Option<&str>,
+        exclude_partitions: bool,
         offset: i64,
         limit: i64,
     ) -> Result<Vec<(SqlObject, Option<String>)>, String> {
@@ -423,7 +431,7 @@ impl PostgresConn {
             .await?
             .query(
                 POSTGRES_V2_OBJECTS_PAGE_SQL,
-                &[&schema, &pattern, &limit, &offset, &relkind],
+                &[&schema, &pattern, &limit, &offset, &relkind, &exclude_partitions],
             )
             .await
             .map_err(|error| postgres_error_detail(&error))?;

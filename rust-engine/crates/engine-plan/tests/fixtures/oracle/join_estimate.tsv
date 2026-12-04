@@ -1,0 +1,15 @@
+-- server: Oracle Database 23ai Free 23.26 (gvenzl/oracle-free:23-slim, FREEPDB1), tables of 2,000 and 20,000 rows with statistics gathered, an index on orders.customer_id
+-- columns: id, parent_id, operation, options, object_owner, object_name, cost, cardinality, bytes, access_predicates, filter_predicates (tab separated, an empty cell is NULL; the rows of PLAN_TABLE of the last EXPLAIN PLAN, as the driver reads them)
+-- statement: EXPLAIN PLAN SET STATEMENT_ID = 'tablex_plan' FOR SELECT "c"."NAME", COUNT(*) AS n, SUM("o"."TOTAL") AS total FROM "TABLEX"."CUSTOMERS" "c" INNER JOIN "TABLEX"."ORDERS" "o" ON "o"."CUSTOMER_ID" = "c"."ID" WHERE "c"."ID" < 300 AND "o"."TOTAL" > 100 GROUP BY "c"."NAME" ORDER BY total DESC
+0		SELECT STATEMENT				32	20	380		
+1	0	SORT	ORDER BY			32	20	380		
+2	1	HASH	GROUP BY			32	20	380		
+3	2	HASH JOIN				29	6920	131480	"o"."CUSTOMER_ID"="c"."ID"	
+4	3	NESTED LOOPS				29	6920	131480		
+5	4	NESTED LOOPS								
+6	5	STATISTICS COLLECTOR								
+7	6	TABLE ACCESS	BY INDEX ROWID BATCHED	TABLEX	CUSTOMERS	4	299	2990		
+8	7	INDEX	RANGE SCAN	TABLEX	SYS_C008925	2	299		"c"."ID"<300	
+9	5	INDEX	RANGE SCAN	TABLEX	IX_ORDERS_CUST				"o"."CUSTOMER_ID"="c"."ID"	"o"."CUSTOMER_ID"<300
+10	4	TABLE ACCESS	BY INDEX ROWID	TABLEX	ORDERS	25	23	207		"o"."TOTAL">100
+11	3	TABLE ACCESS	FULL	TABLEX	ORDERS	25	11567	104103		"o"."CUSTOMER_ID"<300 AND "o"."TOTAL">100

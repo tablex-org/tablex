@@ -156,7 +156,12 @@ impl DriverBackend for PostgresBackend {
         })
         .map_err(BackendError::new)?
         .map_err(|_| BackendError::new("PostgreSQL connection timed out"))??;
-        Ok(PgConnection::new(inner))
+        // What the server lacks, as the app knows it (a connection preset's quirks); an older app
+        // sends none.
+        let quirks = crate::db::postgres::ServerQuirks::from_ids(
+            request.extra.get("quirks").and_then(|ids| ids.as_array()).into_iter().flatten().filter_map(|id| id.as_str()),
+        );
+        Ok(PgConnection::new(inner.with_quirks(quirks)))
     }
 
     /// `server_version_num` in the numeric form MySQL reports, so the overview shows `16.2.0`.

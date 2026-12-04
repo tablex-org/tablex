@@ -27,6 +27,7 @@ members = [
     "crates/dbengine-clickhouse",
     "crates/dbengine-duckdb",
     "crates/dbengine-mssql",
+    "crates/dbengine-oracle",
     "crates/dbengine",
 ]
 

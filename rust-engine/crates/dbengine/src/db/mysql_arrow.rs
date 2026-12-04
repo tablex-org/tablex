@@ -85,7 +85,7 @@ pub fn rows_to_record_batch(rows: Vec<Row>) -> Result<RecordBatch, String> {
 
     let mut fields = Vec::with_capacity(columns.len());
     let mut arrays: Vec<ArrayRef> = Vec::with_capacity(columns.len());
-    for (column, column_values) in columns.iter().zip(values.into_iter()) {
+    for (column, column_values) in columns.iter().zip(values) {
         let data_type = arrow_type_for_mysql_column(column.column_type(), column.flags());
         fields.push(Field::new(
             column.name_str().as_ref(),

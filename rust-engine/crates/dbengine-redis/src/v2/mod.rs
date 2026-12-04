@@ -6,8 +6,9 @@
 //!
 //! # Capabilities
 //!
-//! `navigator`, `query.arrow_c_data`, `query.redis_key`, `query.redis_command`
-//! and one `mutation.<kind>` token per mutation kind (see [`mutation`]). Editors
+//! `navigator`, `query.arrow_c_data`, `query.redis_key`, `query.redis_command`,
+//! `query.redis_slowlog`, `query.redis_pubsub` and one `mutation.<kind>` token per
+//! mutation kind (see [`mutation`]; `slowlog_reset` is one of them). Editors
 //! `["redis_command"]`, navigator kinds `["database", "key"]`, no `sql_dialect`.
 //! `operation.cancel` is deliberately **not** advertised: Redis has no statement
 //! cancel, and a blocking command cannot be interrupted without closing the
@@ -68,6 +69,9 @@
 //!   `offset`/`limit` slice the reply; only read-only (`Allowed`) commands can
 //!   be paged past offset 0, because paging re-runs the command.
 //!
+//! * `redis.slowlog` — the server's slowlog and its settings, see [`slowlog`].
+//! * `redis.pubsub` — Pub/Sub as a long poll on a dedicated session, see [`pubsub`].
+//!
 //! # Binary safety
 //!
 //! Byte strings (keys, hash fields, values, members, list items) are Arrow
@@ -93,6 +97,8 @@ mod command;
 mod key_page;
 mod mutation;
 mod navigator;
+pub(crate) mod pubsub;
+mod slowlog;
 
 use crate::{RedisConn, RUNTIME};
 use arrow_array::RecordBatch;
@@ -141,6 +147,9 @@ impl DriverBackend for RedisBackend {
             Capability::QueryArrowCData,
             Capability::QueryRedisKey,
             Capability::QueryRedisCommand,
+            Capability::QueryRedisSlowlog,
+            Capability::QueryRedisPubsub,
+            Capability::MutationSlowlogReset,
         ];
         features.extend_from_slice(mutation::CAPABILITIES);
         let mut capabilities = DriverCapabilities::new(
@@ -201,10 +210,21 @@ impl DriverBackend for RedisBackend {
                     command::run(&mut active, &plan, request).await
                 })
             }
+            "redis.slowlog" => {
+                let plan = slowlog::Plan::from_request(request)?;
+                timed(async {
+                    let mut active = lock(connection, operation).await?;
+                    slowlog::run(&mut active, &plan).await
+                })
+            }
+            "redis.pubsub" => {
+                let plan = pubsub::Plan::from_request(request)?;
+                timed(pubsub::poll(connection, &plan, operation))
+            }
             other => Err(BackendError::with_code(
                 "query.unsupported",
                 format!(
-                    "Redis accepts kind=redis.key, redis.key_info or redis.command, got `{other}`"
+                    "Redis accepts kind=redis.key, redis.key_info, redis.command, redis.slowlog or redis.pubsub, got `{other}`"
                 ),
             )),
         }
@@ -228,6 +248,13 @@ impl DriverBackend for RedisBackend {
         request: &MutationRequest,
         operation: &mut OperationGuard<'_>,
     ) -> Result<MutationOutcome, BackendError> {
+        if request.kind == "slowlog_reset" {
+            let affected = timed_mutation(async {
+                let mut active = lock(connection, operation).await?;
+                slowlog::reset(&mut active).await
+            })?;
+            return Ok(MutationOutcome::new(affected));
+        }
         let plan = mutation::Plan::from_request(request)?;
         plan.check_server(connection.server_major)?;
         let affected = timed_mutation(async {
@@ -358,6 +385,9 @@ mod tests {
         assert!(capabilities.has(Capability::QueryArrowCData));
         assert!(capabilities.has(Capability::QueryRedisKey));
         assert!(capabilities.has(Capability::QueryRedisCommand));
+        assert!(capabilities.has(Capability::QueryRedisSlowlog));
+        assert!(capabilities.has(Capability::QueryRedisPubsub));
+        assert!(capabilities.supports_mutation_kind("slowlog_reset"));
         assert!(!capabilities.has(Capability::OperationCancel));
         assert!(!capabilities.has(Capability::QuerySql));
         assert!(capabilities.sql_dialect.is_none());

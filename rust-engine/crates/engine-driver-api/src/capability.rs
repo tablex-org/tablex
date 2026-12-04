@@ -96,6 +96,11 @@ capabilities! {
     // Added for the key browser (additive): rename a key, remove list items by value.
     MutationRenameKey => "mutation.rename_key",
     MutationLrem => "mutation.lrem",
+    // Redis 0.1.3: `redis.slowlog` (the slowlog of the server) and `redis.pubsub` (a long-poll over a dedicated session's
+    // subscriptions) query kinds, and the `slowlog_reset` mutation.
+    QueryRedisSlowlog => "query.redis_slowlog",
+    QueryRedisPubsub => "query.redis_pubsub",
+    MutationSlowlogReset => "mutation.slowlog_reset",
     // SQL drivers: one `MutationRequest` of kind `batch` applies a list of
     // `sql::SqlRowChange`s atomically (all-or-nothing "Apply All").
     MutationBatch => "mutation.batch",
@@ -208,7 +213,7 @@ impl CapabilitySet {
 mod tests {
     use super::*;
 
-    const REDIS_MUTATIONS: [(&str, Capability); 17] = [
+    const REDIS_MUTATIONS: [(&str, Capability); 18] = [
         ("set_string", Capability::MutationSetString),
         ("set_ttl", Capability::MutationSetTtl),
         ("delete_key", Capability::MutationDeleteKey),
@@ -226,6 +231,7 @@ mod tests {
         ("xdel", Capability::MutationXdel),
         ("rename_key", Capability::MutationRenameKey),
         ("lrem", Capability::MutationLrem),
+        ("slowlog_reset", Capability::MutationSlowlogReset),
     ];
 
     #[test]
@@ -238,7 +244,7 @@ mod tests {
             assert_eq!(token.parse::<Capability>(), Ok(capability));
             assert_eq!(capability.to_string(), token);
         }
-        assert_eq!(Capability::ALL.len(), 51);
+        assert_eq!(Capability::ALL.len(), 54);
     }
 
     #[test]
@@ -250,6 +256,14 @@ mod tests {
         assert_eq!(
             "query.redis_command".parse::<Capability>(),
             Ok(Capability::QueryRedisCommand)
+        );
+        assert_eq!(
+            Capability::parse("query.redis_slowlog"),
+            Some(Capability::QueryRedisSlowlog)
+        );
+        assert_eq!(
+            Capability::parse("query.redis_pubsub"),
+            Some(Capability::QueryRedisPubsub)
         );
         let set = CapabilitySet::from_tokens(["mutation.hset", "query.redis_key"]);
         assert!(set.contains(Capability::MutationHset));

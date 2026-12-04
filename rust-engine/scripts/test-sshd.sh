@@ -17,9 +17,16 @@
 #   cargo test --manifest-path rust-engine/Cargo.toml -p engine-net --test live -- --ignored --test-threads=1
 set -euo pipefail
 
-NAME=tablex-test-sshd
-IMAGE=tablex-test-sshd:local
+# Every name below can be overridden, to run a second bastion next to the default one (a worker's own
+# container on a shared box): TABLEX_TEST_SSHD_NAME, TABLEX_TEST_SSHD_PORT, TABLEX_TEST_SSHD_DIR,
+# TABLEX_TEST_SSHD_BASE (the pinned alpine tag the image is built on) and TABLEX_TEST_SSHD_NETWORK (an
+# existing docker network to join instead of reaching the databases through host.docker.internal; then
+# TABLEX_TEST_SSHD_DB_HOST / TABLEX_TEST_SSHD_DB_PORT name the database as the bastion sees it).
+NAME=${TABLEX_TEST_SSHD_NAME:-tablex-test-sshd}
+IMAGE=${NAME}:local
 PORT=${TABLEX_TEST_SSHD_PORT:-52222}
+BASE=${TABLEX_TEST_SSHD_BASE:-alpine:3}
+NETWORK=${TABLEX_TEST_SSHD_NETWORK:-}
 USER_NAME=tablex
 DIR=${TABLEX_TEST_SSHD_DIR:-${TMPDIR:-/tmp}/tablex-test-sshd}
 ENV_FILE=$DIR/env
@@ -30,8 +37,9 @@ random() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 
 build_image() {
   docker image inspect "$IMAGE" >/dev/null 2>&1 && return
-  docker build -q -t "$IMAGE" - <<'DOCKERFILE'
-FROM alpine:3
+  docker build -q -t "$IMAGE" --build-arg "BASE=$BASE" - <<'DOCKERFILE'
+ARG BASE=alpine:3
+FROM ${BASE}
 RUN apk add --no-cache openssh-server openssh-server-pam linux-pam \
  && adduser -D -s /bin/sh tablex \
  && install -d -m 700 -o tablex -g tablex /home/tablex/.ssh \
@@ -75,9 +83,10 @@ start() {
     printf 'SSH_PASSWORD=%s\nAUTHORIZED_KEYS_B64=%s\n' "$PASSWORD" "$(base64 < "$DIR/authorized_keys" | tr -d '\n')" \
       > "$DIR/container.env"
   )
+  if [ -n "$NETWORK" ]; then NET_ARGS=(--network "$NETWORK"); else NET_ARGS=(--add-host host.docker.internal:host-gateway); fi
   docker run -d --name "$NAME" \
     -p "127.0.0.1:$PORT:22" \
-    --add-host host.docker.internal:host-gateway \
+    "${NET_ARGS[@]}" \
     --env-file "$DIR/container.env" \
     "$IMAGE" >/dev/null
   rm -f "$DIR/container.env"
@@ -104,6 +113,8 @@ export TABLEX_TEST_SSHD_HOST_PUB=$DIR/host_ed25519.pub
 export TABLEX_TEST_SSHD_CONTAINER=$NAME
 export TABLEX_TEST_SSHD_PG=host.docker.internal:55432
 export TABLEX_TEST_SSHD_REDIS=host.docker.internal:56379
+${TABLEX_TEST_SSHD_DB_HOST:+export TABLEX_TEST_SSHD_DB_HOST=$TABLEX_TEST_SSHD_DB_HOST}
+${TABLEX_TEST_SSHD_DB_PORT:+export TABLEX_TEST_SSHD_DB_PORT=$TABLEX_TEST_SSHD_DB_PORT}
 ENV
   )
   echo "$NAME ready on 127.0.0.1:$PORT (env: $ENV_FILE)"

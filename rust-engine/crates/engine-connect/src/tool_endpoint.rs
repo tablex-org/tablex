@@ -1,4 +1,4 @@
-//! Where a native client tool (`pg_dump`, `mysqldump`, ...) connects, read from a connection's URI inside this crate so
+//! Where a native client tool (`pg_dump`, `mysqldump`, `mongodump`, ...) connects, read from a connection's URI inside this crate so
 //! that the URI's text, which carries the password, never leaves it: the caller gets the parts, and the password as a
 //! [`Secret`] that it can only read to write the tool's own private file.
 
@@ -69,7 +69,7 @@ pub enum ToolEndpointError {
 impl std::fmt::Display for ToolEndpointError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::UnsupportedKind(_) => f.write_str("Native backup tools exist for PostgreSQL, MySQL and MariaDB connections."),
+            Self::UnsupportedKind(_) => f.write_str("Native backup tools exist for PostgreSQL, MySQL, MariaDB and MongoDB connections."),
             Self::Invalid => f.write_str("The connection's address could not be read."),
             Self::Scheme(scheme) => write!(f, "The connection's address starts with {scheme}://, which does not belong to this kind of connection."),
         }
@@ -134,9 +134,108 @@ impl RuntimeUri {
     }
 }
 
+/// A MongoDB URI for `mongodump` and `mongorestore`, which take the whole address (in a private config file) rather than its parts.
+pub struct MongoToolUri {
+    /// The address without a database in its path: the tools take the database as `--db`, and a database in the URI would conflict with
+    /// it (and make `mongorestore` restore that database only). Carries the password: wiped when dropped.
+    pub uri: zeroize::Zeroizing<String>,
+    /// The database the URI named (decoded), empty when it named none.
+    pub database: String,
+}
+
+impl std::fmt::Debug for MongoToolUri {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MongoToolUri").field("database", &self.database).finish_non_exhaustive()
+    }
+}
+
+/// Takes the database out of the path of a MongoDB URI: `(the URI without it, the database decoded)`. The authentication source
+/// defaults to that database, so it is kept as an `authSource` option when the URI has credentials and none.
+pub fn split_mongo_database(uri: &str) -> (String, String) {
+    let Some((scheme, rest)) = uri.split_once("://") else { return (uri.to_owned(), String::new()) };
+    let (before_query, query) = match rest.split_once('?') {
+        Some((before, query)) => (before, Some(query)),
+        None => (rest, None),
+    };
+    let (authority, path) = before_query.split_once('/').unwrap_or((before_query, ""));
+    let mut query = query.map(str::to_owned);
+    let credentials = authority.contains('@');
+    let has_auth_source = query.as_deref().is_some_and(|query| query.split('&').any(|part| part.split_once('=').map_or(part, |(name, _)| name).eq_ignore_ascii_case("authSource")));
+    if !path.is_empty() && credentials && !has_auth_source {
+        let source = format!("authSource={path}");
+        query = Some(match query.filter(|query| !query.is_empty()) {
+            Some(query) => format!("{query}&{source}"),
+            None => source,
+        });
+    }
+    let stripped = match query {
+        Some(query) => format!("{scheme}://{authority}/?{query}"),
+        None => format!("{scheme}://{authority}/"),
+    };
+    (stripped, decoded(path))
+}
+
+fn mongo_scheme_ok(kind: ConnectionKind, uri: &str) -> Result<(), ToolEndpointError> {
+    if kind != ConnectionKind::Mongodb {
+        return Err(ToolEndpointError::UnsupportedKind(kind));
+    }
+    match uri.split_once("://") {
+        Some(("mongodb" | "mongodb+srv", _)) => Ok(()),
+        Some((scheme, _)) => Err(ToolEndpointError::Scheme(scheme.to_owned())),
+        None => Err(ToolEndpointError::Invalid),
+    }
+}
+
+impl RuntimeUri {
+    /// The address `mongodump` / `mongorestore` connect to for this MongoDB URI (any other kind is refused). `mongodb+srv://` works
+    /// here; only a tunnel cannot carry it.
+    pub fn tool_uri(&self, kind: ConnectionKind) -> Result<MongoToolUri, ToolEndpointError> {
+        mongo_scheme_ok(kind, self.expose())?;
+        let (uri, database) = split_mongo_database(self.expose());
+        Ok(MongoToolUri { uri: zeroize::Zeroizing::new(uri), database })
+    }
+
+    /// [`Self::tool_uri`] through a tunnel of its own, opened from `access` (blocking), and the tunnel, which has to outlive the tool.
+    pub fn tool_uri_through(&self, kind: ConnectionKind, access: &TunnelAccess) -> Result<(MongoToolUri, SessionTunnel), ToolTunnelError> {
+        mongo_scheme_ok(kind, self.expose()).map_err(ToolTunnelError::Endpoint)?;
+        let (rewritten, tunnel) = ssh::open_for_session(access, kind, self.expose()).map_err(ToolTunnelError::Tunnel)?;
+        let rewritten = zeroize::Zeroizing::new(rewritten);
+        let (uri, database) = split_mongo_database(&rewritten);
+        Ok((MongoToolUri { uri: zeroize::Zeroizing::new(uri), database }, tunnel))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mongodb_uri_loses_its_database_and_keeps_the_authentication_source() {
+        let split = |uri: &str| split_mongo_database(uri);
+        assert_eq!(split("mongodb://ann:p%40ss@h1:27017,h2:27017/shop?replicaSet=rs0"), ("mongodb://ann:p%40ss@h1:27017,h2:27017/?replicaSet=rs0&authSource=shop".to_owned(), "shop".to_owned()));
+        assert_eq!(split("mongodb://ann:pw@h/shop?authSource=admin&tls=true"), ("mongodb://ann:pw@h/?authSource=admin&tls=true".to_owned(), "shop".to_owned()));
+        assert_eq!(split("mongodb://ann:pw@h/shop?AUTHSOURCE=admin"), ("mongodb://ann:pw@h/?AUTHSOURCE=admin".to_owned(), "shop".to_owned()));
+        assert_eq!(split("mongodb://ann:pw@h/shop"), ("mongodb://ann:pw@h/?authSource=shop".to_owned(), "shop".to_owned()));
+        // No credentials: the database is only a default, and there is no login that needs it.
+        assert_eq!(split("mongodb://h:27017/my%20db"), ("mongodb://h:27017/".to_owned(), "my db".to_owned()));
+        assert_eq!(split("mongodb://h"), ("mongodb://h/".to_owned(), String::new()));
+        assert_eq!(split("mongodb://ann:pw@h?directConnection=true"), ("mongodb://ann:pw@h/?directConnection=true".to_owned(), String::new()));
+        assert_eq!(split("mongodb+srv://u:p@cluster.example.com/db?retryWrites=true"), ("mongodb+srv://u:p@cluster.example.com/?retryWrites=true&authSource=db".to_owned(), "db".to_owned()));
+    }
+
+    #[test]
+    fn only_a_mongodb_uri_is_given_to_the_mongo_tools_and_its_debug_text_has_no_secret() {
+        let uri = RuntimeUri::new("mongodb://ann:hunter2-pass@h/shop?tlsCertificateKeyFilePassword=key-pass");
+        let tool = uri.tool_uri(ConnectionKind::Mongodb).unwrap();
+        assert_eq!(tool.database, "shop");
+        assert!(tool.uri.contains("hunter2-pass") && tool.uri.contains("key-pass"), "the private file needs them");
+        let shown = format!("{tool:?}");
+        assert!(!shown.contains("hunter2") && !shown.contains("key-pass"), "{shown}");
+        assert_eq!(uri.tool_uri(ConnectionKind::Postgres).unwrap_err(), ToolEndpointError::UnsupportedKind(ConnectionKind::Postgres));
+        assert_eq!(RuntimeUri::new("redis://h").tool_uri(ConnectionKind::Mongodb).unwrap_err(), ToolEndpointError::Scheme("redis".into()));
+        assert_eq!(RuntimeUri::new("not a uri").tool_uri(ConnectionKind::Mongodb).unwrap_err(), ToolEndpointError::Invalid);
+        assert!(RuntimeUri::new("mongodb+srv://u:p@cluster.example.com/db").tool_uri(ConnectionKind::Mongodb).is_ok());
+    }
 
     #[test]
     fn the_parts_come_out_decoded_and_the_password_stays_a_secret() {

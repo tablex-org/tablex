@@ -552,6 +552,19 @@ fn diagrams_import_by_file_name_and_skip_what_is_not_a_diagram() {
     assert_eq!(documents::count(&db, documents::DIAGRAM).unwrap(), 1, "not imported twice");
 }
 
+#[test]
+fn documents_of_a_kind_list_by_name_and_named_diagrams_do_not_mix_with_layouts() {
+    let fx = Fixture::new();
+    let db = fx.db();
+    documents::put(&db, documents::NAMED_DIAGRAM, "b", "{\"n\":2}").unwrap();
+    documents::put(&db, documents::NAMED_DIAGRAM, "a", "{\"n\":1}").unwrap();
+    documents::put(&db, documents::DIAGRAM, "0123456789abcdef01234567", "{}").unwrap();
+    let listed = documents::list(&db, documents::NAMED_DIAGRAM).unwrap();
+    assert_eq!(listed, vec![("a".to_string(), "{\"n\":1}".to_string()), ("b".to_string(), "{\"n\":2}".to_string())]);
+    assert_eq!(documents::count(&db, documents::DIAGRAM).unwrap(), 1);
+    assert!(documents::list(&db, "no-such-kind").unwrap().is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_diagram_file_that_cannot_be_read_is_skipped_by_name_and_tried_again_at_the_next_start() {
@@ -819,7 +832,8 @@ fn import_check_of_a_copy_of_real_data() {
     let new_count = |table: &str| -> i64 {
         app_db::open(&db).unwrap().query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
     };
-    let stores: [(&str, PathBuf, Vec<(&str, bool)>, Box<dyn Fn() -> Result<(), String>>); 4] = [
+    type Store<'a> = (&'a str, PathBuf, Vec<(&'a str, bool)>, Box<dyn Fn() -> Result<(), String>>);
+    let stores: [Store<'_>; 4] = [
         (
             "connections",
             app.join("connections.db"),

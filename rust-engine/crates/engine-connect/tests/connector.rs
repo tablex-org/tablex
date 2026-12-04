@@ -1082,6 +1082,38 @@ fn a_keychain_that_would_ask_the_user_fails_the_agent_open_with_the_authorize_hi
     assert!(error.message.contains("--authorize-keychain"), "{}", error.message);
 }
 
+/// The MCP path with a master password on: the real encrypted store and key home over temporary
+/// files, locked (as a fresh `tablex-mcp` process is: the key is only in the app's memory). The
+/// open fails at once with `credentials.locked`, names "unlock tablex", and asks nobody.
+#[test]
+fn a_saved_password_behind_a_locked_master_password_fails_the_agent_open_as_locked() {
+    use engine_connect::credentials::fake::SyncMemoryStore;
+    use engine_connect::key_home::KeyHomeStore;
+    use engine_connect::secret_store::EncryptedStore;
+    use engine_connect::vault::KdfParams;
+    const VAULTED: &str = "7A1B2C3D-0000-4000-8000-000000000015";
+    upsert_connection(&postgres_record(VAULTED, "{}")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let make = || {
+        let homes = KeyHomeStore::new(Arc::new(SyncMemoryStore::default()), Some(dir.path().to_owned()), false)
+            .with_vault_params(KdfParams::FOR_TESTS);
+        EncryptedStore::new(Box::new(Arc::new(homes)), Some(dir.path().join(engine_storage::app_db::FILE_NAME)))
+    };
+    let app = make();
+    app.write(SecretKind::Database, &VAULTED.to_uppercase(), "needle-vault-password").unwrap();
+    app.vault_enable("correct horse battery").unwrap();
+    // A new process: locked.
+    let locked = Arc::new(make());
+    let (_, layer) = agent_over(locked.clone(), Arc::clone(&env().drivers), "vaulted-pg.json");
+    let outcome = layer.call("open_session", json!({"connection_id": VAULTED.to_lowercase()}));
+    let ToolOutcome::Failure(error) = outcome else {
+        panic!("a locked vault must not open a session");
+    };
+    assert_eq!(error.code, "credentials.locked", "{}", error.message);
+    assert!(error.message.contains("unlock tablex"), "{}", error.message);
+    assert!(!error.message.contains("needle-vault-password"), "{}", error.message);
+}
+
 #[test]
 fn every_saved_item_is_read_once_per_open_and_the_masks_come_from_that_read() {
     use engine_connect::tunnel::ssh::fake::{unknown_host, FakeOpener};
@@ -1394,4 +1426,54 @@ fn a_password_typed_for_this_run_is_used_and_masked_for_a_connection_that_saves_
 
     passwords.clear(TYPED);
     assert_eq!(connector.saved_uri(&saved).unwrap().expose_for_test(), plain.expose_for_test());
+}
+
+fn linked_record(id: &str, profile: &engine_connect::tunnel::profile::SshProfile) -> SavedConnectionRecord {
+    let linked = SshSettings { enabled: true, ..Default::default() }.linked_to(profile);
+    record(id, &sqlite_uri("linked.db"), &linked.write_into("{}"), "", "")
+}
+
+fn password_profile(id: &str, name: &str) -> engine_connect::tunnel::profile::SshProfile {
+    let route = SshSettings {
+        enabled: true,
+        host: "bastion.example.com".into(),
+        user: "ops".into(),
+        ..SshSettings::default()
+    };
+    engine_connect::tunnel::profile::SshProfile::new(id.into(), name.into(), &route, 1.0)
+}
+
+#[test]
+fn a_connection_linked_to_a_deleted_ssh_profile_fails_closed_with_the_profile_name() {
+    env();
+    let profile = password_profile("gone-profile", "Prod bastion");
+    // The profile was never saved here (or was deleted): the snapshot in the connection is not used.
+    let linked = linked_record("7D1C0E55-2C79-4D8B-9B19-3A1F0B6A2222", &profile);
+    upsert_connection(&linked).unwrap();
+    let failure = connector().open("7D1C0E55-2C79-4D8B-9B19-3A1F0B6A2222", &prompts()).expect_err("must not connect");
+    assert_eq!(
+        failure.message(),
+        "This connection uses SSH profile 'Prod bastion', which no longer exists"
+    );
+}
+
+#[test]
+fn the_saved_secrets_of_a_linked_connection_are_read_from_its_profile_and_the_connections_own_are_ignored() {
+    env();
+    let db = engine_storage::app_db::default_path();
+    let profile = password_profile("shared-profile", "Shared");
+    engine_connect::tunnel::profile::save(&db, &profile).unwrap();
+    let keys = Arc::new(Keys::default());
+    keys.write(SecretKind::SshPassword, "sshprofile:shared-profile", "profile-password").unwrap();
+    keys.write(SecretKind::SshPassword, &ID.to_lowercase(), "connection-password").unwrap();
+    let connector = Connector::new(Arc::clone(&env().drivers)).with_credentials(keys.clone() as Arc<dyn CredentialStore + Send + Sync>);
+    let mut linked = linked_record(ID, &profile);
+    linked.id = ID.into();
+    let secrets = connector.read_saved_secrets(&linked).unwrap().mask_texts();
+    assert!(secrets.contains(&"profile-password".into()), "the profile's secret is used");
+    assert!(!secrets.contains(&"connection-password".into()), "the connection's own account is not asked");
+    // The same connection with its own route reads its own account, as before.
+    let own = record(ID, &sqlite_uri("own.db"), &SshSettings { enabled: true, host: "b".into(), ..Default::default() }.write_into("{}"), "", "");
+    let secrets = connector.read_saved_secrets(&own).unwrap().mask_texts();
+    assert!(secrets.contains(&"connection-password".into()) && !secrets.contains(&"profile-password".into()));
 }

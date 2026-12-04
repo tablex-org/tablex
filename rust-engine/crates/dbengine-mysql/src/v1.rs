@@ -99,11 +99,15 @@ pub extern "C" fn dbengine_shutdown() -> *mut c_char {
     success_json(&serde_json::json!({ "ok": true }))
 }
 
+/// # Safety
+/// `s` is null or a string this library returned and has not freed yet.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_free_string(s: *mut c_char) {
     unsafe { engine_ffi_util::free_string(s) };
 }
 
+/// # Safety
+/// `uri` and `_name` point to NUL-terminated strings that stay valid for the call.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_connect(uri: *const c_char, _name: *const c_char) -> *mut c_char {
     let uri = match cstr(uri) {
@@ -147,6 +151,8 @@ pub extern "C" fn dbengine_list_databases(conn_id: u64) -> *mut c_char {
     with_conn(conn_id, |conn| RUNTIME.block_on(conn.list_databases()))
 }
 
+/// # Safety
+/// `db` points to a NUL-terminated string that stays valid for the call.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_list_collections(conn_id: u64, db: *const c_char) -> *mut c_char {
     let db = match cstr(db) {
@@ -156,11 +162,15 @@ pub unsafe extern "C" fn dbengine_list_collections(conn_id: u64, db: *const c_ch
     with_conn(conn_id, |conn| RUNTIME.block_on(conn.list_tables(&db)))
 }
 
+/// # Safety
+/// Takes no pointer; it is `unsafe` like the rest of the exported C surface.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_server_info(conn_id: u64) -> *mut c_char {
     with_conn(conn_id, |conn| RUNTIME.block_on(conn.server_info()))
 }
 
+/// # Safety
+/// `db` and `sql` point to NUL-terminated strings that stay valid for the call.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_execute_mysql_sql_arrow(
     conn_id: u64,
@@ -189,6 +199,8 @@ pub unsafe extern "C" fn dbengine_execute_mysql_sql_arrow(
     }
 }
 
+/// # Safety
+/// `schema` and `array` are null or the pointers this library returned, each freed once.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_free_arrow_cdata(
     schema: *mut FFI_ArrowSchema,

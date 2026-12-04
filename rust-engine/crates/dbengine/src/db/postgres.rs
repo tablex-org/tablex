@@ -118,6 +118,55 @@ pub struct PostgresConn {
     /// SQL sent on every client right after it connects, before anything else
     /// (the v2 driver's session settings; `None` for the native engine).
     connect_setup: Option<&'static str>,
+    /// What the server lacks (a preset's quirks, sent by the app with the connect request).
+    quirks: ServerQuirks,
+}
+
+/// Catalog features a PostgreSQL-compatible server does not have. Every statement that needs one
+/// has a form without it ([`Self::adapt`]); the default (a real PostgreSQL) changes nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServerQuirks {
+    /// No `pg_get_triggerdef`: triggers are listed with an empty definition.
+    pub no_trigger_definitions: bool,
+    /// No `pg_attribute.attgenerated` (before PostgreSQL 12): no column is a generated one.
+    pub no_generated_columns: bool,
+    /// `transaction_timestamp()` differs from `statement_timestamp()` outside a transaction block too, so the
+    /// driver asks `SHOW transaction_status` whether a block is open.
+    pub transaction_status_variable: bool,
+}
+
+const TRIGGER_DEFINITION: &str = "pg_get_triggerdef(trigger_class.oid, true)";
+const GENERATED_COLUMN: &str = "a.attgenerated <> ''";
+
+impl ServerQuirks {
+    /// `sql` for this server: a catalog statement with what the server lacks taken out.
+    pub fn adapt(self, sql: &'static str) -> std::borrow::Cow<'static, str> {
+        if self == Self::default() {
+            return sql.into();
+        }
+        let mut text = std::borrow::Cow::Borrowed(sql);
+        if self.no_trigger_definitions && text.contains(TRIGGER_DEFINITION) {
+            text = text.replace(TRIGGER_DEFINITION, "''::text").into();
+        }
+        if self.no_generated_columns && text.contains(GENERATED_COLUMN) {
+            text = text.replace(GENERATED_COLUMN, "false").into();
+        }
+        text
+    }
+
+    /// The `quirks` ids of a connect request; an id this build does not know is ignored.
+    pub fn from_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut quirks = Self::default();
+        for id in ids {
+            match id {
+                "no-trigger-definitions" => quirks.no_trigger_definitions = true,
+                "no-generated-columns" => quirks.no_generated_columns = true,
+                "transaction-status-variable" => quirks.transaction_status_variable = true,
+                _ => {}
+            }
+        }
+        quirks
+    }
 }
 
 const POSTGRES_LIST_DATABASES_SQL: &str = "SELECT datname
@@ -404,7 +453,18 @@ impl PostgresConn {
             database_clients: Mutex::new(HashMap::new()),
             mutation_lock: Mutex::new(()),
             connect_setup: None,
+            quirks: ServerQuirks::default(),
         })
+    }
+
+    /// This connection on a server with `quirks`.
+    pub fn with_quirks(mut self, quirks: ServerQuirks) -> Self {
+        self.quirks = quirks;
+        self
+    }
+
+    pub fn quirks(&self) -> ServerQuirks {
+        self.quirks
     }
 
     /// Runs `connect_setup` on a client that just connected. A server that does
@@ -730,7 +790,7 @@ impl PostgresConn {
         );
 
         let column_rows = client
-            .query(POSTGRES_TABLE_COLUMNS_SQL, &[&schema, &table])
+            .query(&*self.quirks.adapt(POSTGRES_TABLE_COLUMNS_SQL), &[&schema, &table])
             .await
             .map_err(|e| e.to_string())?;
         eprintln!(
@@ -750,7 +810,7 @@ impl PostgresConn {
             .await
             .map_err(|e| e.to_string())?;
         let trigger_rows = client
-            .query(POSTGRES_TABLE_TRIGGERS_SQL, &[&schema, &table])
+            .query(&*self.quirks.adapt(POSTGRES_TABLE_TRIGGERS_SQL), &[&schema, &table])
             .await
             .map_err(|e| e.to_string())?;
 
@@ -1028,7 +1088,7 @@ impl PostgresConn {
         let rows = self
             .client_for_database(db)
             .await?
-            .query(POSTGRES_TABLE_COLUMNS_SQL, &[&schema, &table])
+            .query(&*self.quirks.adapt(POSTGRES_TABLE_COLUMNS_SQL), &[&schema, &table])
             .await
             .map_err(|e| e.to_string())?;
 
@@ -1872,6 +1932,19 @@ mod tests {
     }
 
     #[test]
+    fn a_server_without_a_catalog_feature_gets_the_statement_without_it() {
+        let plain = ServerQuirks::default();
+        assert!(matches!(plain.adapt(POSTGRES_TABLE_TRIGGERS_SQL), std::borrow::Cow::Borrowed(_)), "no copy for a real PostgreSQL");
+        let quirks = ServerQuirks::from_ids(["no-trigger-definitions", "no-generated-columns", "from-the-future"]);
+        assert!(quirks.no_trigger_definitions && quirks.no_generated_columns);
+        let triggers = quirks.adapt(POSTGRES_TABLE_TRIGGERS_SQL);
+        assert!(!triggers.contains("pg_get_triggerdef") && triggers.contains("''::text AS definition"), "{triggers}");
+        let columns = quirks.adapt(POSTGRES_TABLE_COLUMNS_SQL);
+        assert!(!columns.contains("attgenerated") && columns.contains("false AS is_generated"), "{columns}");
+        assert_eq!(ServerQuirks::from_ids(["from-the-future"]), plain);
+    }
+
+    #[test]
     fn table_metadata_empty_json_has_expected_sections() {
         let json = empty_table_metadata_json();
         assert!(json["columns"].is_array());
@@ -2063,6 +2136,8 @@ impl PostgresConn {
     ) -> Result<SqlTableProperties, String> {
         let client = self.client_for_database(db).await?;
         let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&schema, &table];
+        let triggers_sql = self.quirks.adapt(POSTGRES_TABLE_TRIGGERS_SQL);
+        let columns_sql = self.quirks.adapt(POSTGRES_TABLE_COLUMNS_SQL);
         let fail = |error: tokio_postgres::Error| postgres_error_detail(&error);
 
         let (
@@ -2076,12 +2151,12 @@ impl PostgresConn {
             comment_rows,
         ) = tokio::try_join!(
             client.query_opt(POSTGRES_PROPS_OBJECT_SQL, params),
-            client.query(POSTGRES_TABLE_COLUMNS_SQL, params),
+            client.query(&*columns_sql, params),
             client.query(POSTGRES_PROPS_CONSTRAINTS_SQL, params),
             client.query(POSTGRES_PROPS_FOREIGN_KEYS_SQL, params),
             client.query(POSTGRES_PROPS_REFERENCES_SQL, params),
             client.query(POSTGRES_PROPS_INDEXES_SQL, params),
-            client.query(POSTGRES_TABLE_TRIGGERS_SQL, params),
+            client.query(&*triggers_sql, params),
             client.query(POSTGRES_PROPS_COLUMN_COMMENTS_SQL, params),
         )
         .map_err(fail)?;

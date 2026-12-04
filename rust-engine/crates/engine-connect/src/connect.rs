@@ -42,8 +42,8 @@ use crate::profile::{self, ConnectionProfile, ProfileSettings};
 use crate::session_passwords::SessionPasswords;
 use crate::records::{
     display_connection_id, resolve_runtime_uri_from, resolve_runtime_uri_with,
-    storage_connection_id, with_default_connect_timeout, ConnectionKind, RuntimeUri,
-    SavedConnection,
+    storage_connection_id, with_default_connect_timeout, with_session_time_zone, ConnectionKind,
+    RuntimeUri, SavedConnection,
 };
 use crate::tunnel::ssh::{
     self, ConnectFailure, EngineOpener, HostKeyRequest, SecretRequest, SessionTunnel,
@@ -253,9 +253,19 @@ pub struct OpenRequest {
     /// The global connect timeout; `0` leaves the URI alone.
     pub(crate) connect_timeout_secs: u32,
     pub(crate) tunnel: TunnelInput,
+    /// The session time zone of the connection (see [`with_session_time_zone`]); `None`: the server's.
+    pub(crate) session_time_zone: Option<String>,
 }
 
 impl OpenRequest {
+    /// The time zone the sessions of this connection run in: a zone name or an offset. Only the kinds
+    /// that take one (PostgreSQL, MySQL, MariaDB, ClickHouse) use it.
+    #[must_use]
+    pub fn with_session_time_zone(mut self, zone: Option<String>) -> Self {
+        self.session_time_zone = zone;
+        self
+    }
+
     /// A saved connection: its URI (or `uri_override`, a URI the user just typed for it), its saved
     /// password, its tunnel as the record says. If the record says tunnelled, nothing else can turn
     /// the tunnel off.
@@ -274,6 +284,7 @@ impl OpenRequest {
             },
             connect_timeout_secs,
             tunnel,
+            session_time_zone: None,
         }
     }
 
@@ -299,6 +310,7 @@ impl OpenRequest {
             uri: UriSource::Given(uri),
             connect_timeout_secs: 0,
             tunnel: TunnelInput::form(ssh, secrets, accounts),
+            session_time_zone: None,
         }
     }
 }
@@ -418,15 +430,27 @@ impl std::fmt::Debug for Connection {
 
 /// The stored tunnel settings of a connection. `Ok(None)`: there is no record under any spelling of
 /// the id. A store error or unreadable settings are errors, not "no tunnel".
-fn read_stored_settings(accounts: &[String]) -> Result<Option<SshSettings>, ssh::SettingsError> {
+fn read_stored_settings(accounts: &[String]) -> Result<Option<SshSettings>, String> {
     for id in accounts {
         let record = engine_storage::connection::get_connection(id)
-            .map_err(|error| ssh::SettingsError(format!("the connection store failed: {error}")))?;
+            .map_err(|error| ssh::SettingsError(format!("the connection store failed: {error}")).to_string())?;
         if let Some(record) = record {
-            return SshSettings::parse(&record.network_settings_json).map(Some);
+            return SshSettings::parse(&record.network_settings_json)
+                .map(Some)
+                .map_err(|error| error.to_string());
         }
     }
     Ok(None)
+}
+
+/// The route a connect uses: the settings themselves, or, when they link to an SSH profile, the
+/// profile's route (a profile that is gone or cannot be read stops the connect, with the reason).
+fn resolve_profile(settings: SshSettings) -> Result<SshSettings, String> {
+    if settings.profile_id.is_none() {
+        return Ok(settings);
+    }
+    crate::tunnel::profile::resolve_at(&engine_storage::app_db::default_path(), &settings)
+        .map_err(|error| error.to_string())
 }
 
 /// The single check before a driver URI is used: a connection that is flagged as tunnelled never
@@ -656,11 +680,16 @@ impl Connector {
         record: &SavedConnectionRecord,
     ) -> Result<SavedSecrets, CredentialError> {
         let accounts = accounts_of(&record.id);
-        let settings = SshSettings::parse(&record.network_settings_json).ok();
+        // A route that cannot be read or resolved reads no secrets: the connect itself stops on it.
+        let settings = SshSettings::parse(&record.network_settings_json)
+            .ok()
+            .and_then(|settings| resolve_profile(settings).ok());
+        let secret_accounts =
+            settings.as_ref().map_or_else(|| accounts.clone(), |settings| settings.secret_accounts(&accounts));
         let mut ssh = SshSecrets::default();
         for (hop, need) in settings.iter().flat_map(SshSettings::saved_slots) {
             let hop_accounts: Vec<String> =
-                accounts.iter().map(|account| hop.account(account)).collect();
+                secret_accounts.iter().map(|account| hop.account(account)).collect();
             if let Some(secret) = self
                 .load_saved(true, hop.kind(need), &hop_accounts)?
                 .filter(|secret| !secret.is_empty())
@@ -710,10 +739,15 @@ impl Connector {
             uri,
             connect_timeout_secs,
             tunnel,
+            session_time_zone,
         } = request;
         // However the URI was given, a record saved as tunnelled requires a tunnel.
         let expected =
             tunnel.expected || matches!(&uri, UriSource::Saved(saved) if saved.ssh_tunnel);
+        let preset = match &uri {
+            UriSource::Saved(saved) => saved.preset,
+            UriSource::Given(_) => None,
+        };
         let uri = match uri {
             UriSource::Given(uri) => uri,
             UriSource::Saved(saved) => RuntimeUri::new(resolve_runtime_uri_with(
@@ -730,10 +764,14 @@ impl Connector {
             kind,
             connect_timeout_secs,
         ));
+        let uri = match session_time_zone {
+            Some(zone) => RuntimeUri::new(with_session_time_zone(uri.expose().to_owned(), kind, &zone)),
+            None => uri,
+        };
         let handle = load_driver(&self.store, kind.driver_id(), uri.expose())?;
         let access = self.resolve_tunnel(TunnelInput { expected, ..tunnel }, prompts)?;
         let (session, live) =
-            self.connect_session(&handle, kind, uri.expose(), access, expected, prompts)?;
+            self.connect_session(&handle, kind, uri.expose(), access, expected, preset, prompts)?;
         let connection_id = session.connection_id();
         Ok(Connection {
             session,
@@ -766,6 +804,7 @@ impl Connector {
             uri.expose(),
             access,
             saved.ssh_tunnel,
+            saved.preset,
             prompts,
         )
     }
@@ -824,9 +863,10 @@ impl Connector {
                     ))
                 }
                 Ok(None) => return Ok(None),
-                Err(error) => return Err(ConnectFailure::Message(error.to_string())),
+                Err(error) => return Err(ConnectFailure::Message(error)),
             },
         };
+        let settings = resolve_profile(settings).map_err(ConnectFailure::Message)?;
         if !settings.routed() {
             return if input.expected {
                 Err(ConnectFailure::Message(
@@ -877,6 +917,7 @@ impl Connector {
     }
 
     /// The tunnel (when there is one), the guard and the driver connect of one session.
+    #[allow(clippy::too_many_arguments)] // each is one input of the one place a driver is connected
     fn connect_session(
         &self,
         handle: &Arc<DriverHandle>,
@@ -884,6 +925,7 @@ impl Connector {
         uri: &str,
         access: Option<TunnelAccess>,
         expected: bool,
+        preset: Option<&crate::preset::Preset>,
         prompts: &Arc<dyn TunnelPrompts>,
     ) -> Result<(DriverSession, Option<LiveTunnel>), ConnectFailure> {
         let (connect_uri, live) = match access {
@@ -899,7 +941,7 @@ impl Connector {
         // The one place the driver URI is produced: a connection that is configured for a tunnel
         // never reaches the driver without one.
         guard_direct(expected, &live)?;
-        let request_json = serde_json::json!({ "uri": connect_uri }).to_string();
+        let request_json = crate::preset::driver_connect_request(&connect_uri, preset);
         let session = handle
             .connect(&request_json)
             .map_err(|error| driver_connect_failure(error.to_string(), live.as_ref()))?;
@@ -1061,6 +1103,9 @@ impl AgentConnections {
         // The Keychain would have to ask the user: only the one-time authorisation fixes it.
         if matches!(error, CredentialError::InteractionNotAllowed) {
             return AgentError::driver("credentials.keychain_access_needed", self.connector.keychain_access_needed(), false);
+        }
+        if matches!(error, CredentialError::Locked) {
+            return AgentError::driver("credentials.locked", credentials::LOCKED_FOR_AGENTS.to_owned(), false);
         }
         let mut text = format!(
             "the credential store could not be read ({error}), so the session was not opened"
@@ -2172,6 +2217,18 @@ mod tests {
             .with_credential_hint("the master key hint".into());
         let text = located.credentials_unavailable(&CredentialError::InteractionNotAllowed).to_string();
         assert!(text.contains(&format!("run {command} in a terminal")), "{text}");
+        assert!(!text.contains("master key hint"), "{text}");
+    }
+
+    #[test]
+    fn a_locked_master_password_is_its_own_agent_error_that_says_unlock_tablex_and_does_not_prompt() {
+        let rig = rig(Scripted::default());
+        let hinted = AgentConnections::new(rig.connector.clone(), rig.dyn_prompts())
+            .with_credential_hint("the master key hint".into());
+        let error = hinted.credentials_unavailable(&CredentialError::Locked);
+        assert_eq!(error.code(), "credentials.locked");
+        let text = error.to_string();
+        assert!(text.contains("unlock tablex") && text.contains("master password is on"), "{text}");
         assert!(!text.contains("master key hint"), "{text}");
     }
 

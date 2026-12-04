@@ -22,6 +22,7 @@ use crate::{ExplainDialect, ExplainError, ExplainMode, ExplainStatement, PlanFor
 /// | SQLite | `EXPLAIN QUERY PLAN s` | refused |
 /// | ClickHouse | `EXPLAIN json = 1, actions = 1, indexes = 1 s` | refused |
 /// | DuckDB | `EXPLAIN (FORMAT JSON) s` | `EXPLAIN ANALYZE (FORMAT JSON) s` |
+/// | Oracle | `EXPLAIN PLAN SET STATEMENT_ID = '…' FOR s;` then a `SELECT` of the `PLAN_TABLE` rows | refused |
 pub fn explain_sql(
     dialect: ExplainDialect,
     mode: ExplainMode,
@@ -48,6 +49,9 @@ pub fn explain_sql(
     }
 
     let body = statement[single.range.clone()].trim();
+    if dialect == ExplainDialect::Oracle {
+        return Ok(ExplainStatement { sql: oracle_script(body), format: PlanFormat::Rows });
+    }
     let (prefix, format) = match (dialect, mode) {
         (ExplainDialect::Postgres, ExplainMode::Estimate) => ("EXPLAIN (FORMAT JSON)", PlanFormat::Json),
         (ExplainDialect::Postgres, ExplainMode::Analyze) => {
@@ -62,6 +66,23 @@ pub fn explain_sql(
         (ExplainDialect::ClickHouse, _) => ("EXPLAIN json = 1, actions = 1, indexes = 1", PlanFormat::Json),
         (ExplainDialect::DuckDb, ExplainMode::Estimate) => ("EXPLAIN (FORMAT JSON)", PlanFormat::Json),
         (ExplainDialect::DuckDb, ExplainMode::Analyze) => ("EXPLAIN ANALYZE (FORMAT JSON)", PlanFormat::Json),
+        (ExplainDialect::Oracle, _) => unreachable!("built above"),
     };
     Ok(ExplainStatement { sql: format!("{prefix} {body}"), format })
+}
+
+/// The id the plan's rows are filed under (`PLAN_TABLE` is private to the session since 12c).
+pub(crate) const ORACLE_STATEMENT_ID: &str = "tablex_plan";
+
+/// Two statements for the driver's script run, whose page is the rows of the last one: the plan of `body` is written to
+/// `PLAN_TABLE` (nothing is executed), then its newest rows are read back. `plan_id` picks the last plan of the id, so rows
+/// of earlier explains in the session are not mixed in and nothing has to be deleted.
+fn oracle_script(body: &str) -> String {
+    format!(
+        "EXPLAIN PLAN SET STATEMENT_ID = '{ORACLE_STATEMENT_ID}' FOR {body};\n\
+         SELECT id, parent_id, operation, options, object_owner, object_name, cost, cardinality, bytes, \
+         access_predicates, filter_predicates FROM plan_table \
+         WHERE statement_id = '{ORACLE_STATEMENT_ID}' \
+         AND plan_id = (SELECT MAX(plan_id) FROM plan_table WHERE statement_id = '{ORACLE_STATEMENT_ID}') ORDER BY id"
+    )
 }

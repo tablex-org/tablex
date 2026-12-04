@@ -3834,7 +3834,7 @@ impl Ended {
                 let seconds = idle.as_secs();
                 if seconds == 0 {
                     format!("was rolled back after {} ms idle", idle.as_millis())
-                } else if seconds >= 60 && seconds % 60 == 0 {
+                } else if seconds >= 60 && seconds.is_multiple_of(60) {
                     format!("was rolled back after {} minutes idle", seconds / 60)
                 } else {
                     format!("was rolled back after {seconds} seconds idle")

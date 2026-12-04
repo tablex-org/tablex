@@ -79,6 +79,7 @@ mod tests {
             is_pinned: false,
             disabled: false,
             ssh_tunnel: false,
+            preset: None,
         }
     }
 

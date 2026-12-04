@@ -120,9 +120,14 @@ impl Plan {
             _ => {}
         }
         if is_unsupported(&args) {
+            let hint = if is_pubsub_verb(verb) {
+                "; use the Pub/Sub panel"
+            } else {
+                ""
+            };
             return Err(BackendError::with_code(
                 "query.unsupported",
-                format!("Redis command `{verb}` blocks or changes the shared connection"),
+                format!("Redis command `{verb}` blocks or changes the shared connection{hint}"),
             ));
         }
         if safety != RedisCommandSafety::Allowed && request.offset > 0 {
@@ -133,6 +138,14 @@ impl Plan {
         }
         Ok(Self { db, args })
     }
+}
+
+/// Verbs the Pub/Sub panel (`redis.pubsub`) covers on its own connection.
+fn is_pubsub_verb(verb: &str) -> bool {
+    matches!(
+        verb.to_ascii_uppercase().as_str(),
+        "SUBSCRIBE" | "PSUBSCRIBE" | "UNSUBSCRIBE" | "PUNSUBSCRIBE"
+    )
 }
 
 fn is_unsupported(args: &[String]) -> bool {

@@ -1252,7 +1252,7 @@ mod tests {
             let page = triggers(serde_json::json!({"database": "main", "kind": kind}), None, 0);
             assert!(page.nodes.is_empty(), "{kind}");
         }
-        let unknown = list(&conn, &request(None, serde_json::json!({"database": "main", "kind": "package"}), None, 0));
+        let unknown = list(&conn, &request(None, serde_json::json!({"database": "main", "kind": "cluster"}), None, 0));
         assert_eq!(unknown.unwrap_err().code.as_deref(), Some("navigator.bad_request"));
     }
 

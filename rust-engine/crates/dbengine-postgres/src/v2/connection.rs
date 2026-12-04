@@ -425,15 +425,28 @@ pub(crate) enum Scope {
 /// starts while `statement_timestamp()` moves with every command, so over the
 /// simple protocol (one command, one implicit transaction outside a block) they
 /// differ exactly inside a block. A transaction that already failed rejects the
-/// probe (25P02): that is "inside" as well.
-pub(crate) async fn session_scope(client: &Client) -> Result<Scope, tokio_postgres::Error> {
-    match client
-        .simple_query("SELECT transaction_timestamp() <> statement_timestamp()")
-        .await
-    {
+/// probe (25P02): that is "inside" as well. A server where they differ outside a
+/// block too (`quirks.transaction_status_variable`) is asked `SHOW transaction_status`
+/// instead: `NoTxn` is outside, anything else (`Open`, `Aborted`) inside.
+pub(crate) async fn session_scope(
+    client: &Client,
+    quirks: crate::db::postgres::ServerQuirks,
+) -> Result<Scope, tokio_postgres::Error> {
+    let (sql, inside_text) = if quirks.transaction_status_variable {
+        ("SHOW transaction_status", None)
+    } else {
+        ("SELECT transaction_timestamp() <> statement_timestamp()", Some("t"))
+    };
+    match client.simple_query(sql).await {
         Ok(messages) => {
             let inside = messages.iter().any(|message| {
-                matches!(message, SimpleQueryMessage::Row(row) if row.try_get(0).ok().flatten() == Some("t"))
+                matches!(message, SimpleQueryMessage::Row(row) if {
+                    let value = row.try_get(0).ok().flatten();
+                    match inside_text {
+                        Some(text) => value == Some(text),
+                        None => value.is_some_and(|status| status != "NoTxn"),
+                    }
+                })
             });
             Ok(if inside { Scope::Savepoint } else { Scope::Own })
         }

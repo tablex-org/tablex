@@ -343,6 +343,7 @@ pub(crate) enum Copying<'a> {
 /// `order_by` is an SQL ordering of the old rows; `how` says what a row does that meets one with
 /// its key (for [`Copying::Skip`] this also holds between two old rows: the first is kept). A
 /// table the old file does not have is nothing to copy.
+#[allow(clippy::too_many_arguments)] // each parameter is one input of the copy; a parameter struct would only rename the list
 pub(crate) fn copy_table(
     old: &Connection,
     path: &Path,

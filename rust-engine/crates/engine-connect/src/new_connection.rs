@@ -147,6 +147,7 @@ pub fn address_key(uri: &str) -> String {
         "clickhouse" | "http" => 8123,
         "https" => 8443,
         "sqlserver" | "mssql" => 1433,
+        "oracle" => 1521,
         _ => 0,
     });
     format!("{host}:{port}")
@@ -339,6 +340,13 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
                 Some(("trustServerCertificate", "true"))
             }
             (ConnectionKind::Mssql, Tls::VerifyFull) => Some(("encrypt", "true")),
+            // TCPS checks the certificate against the public roots (and `ca_cert` / `wallet`); the
+            // client cannot accept an unchecked one, so `require` is refused like MongoDB's.
+            (ConnectionKind::Oracle, Tls::Disable) => None,
+            (ConnectionKind::Oracle, Tls::VerifyFull) => Some(("tls", "true")),
+            (ConnectionKind::Oracle, Tls::Require) => {
+                return Err("Oracle `options.tls` is `disable` or `verify_full`: `require` would accept any certificate (a private CA goes in the `ca_cert` URI parameter)".into())
+            }
             (ConnectionKind::Sqlite | ConnectionKind::Duckdb, _) => None,
         };
         if let Some((key, value)) = pair {
@@ -473,6 +481,7 @@ mod tests {
             (ConnectionKind::Redis, "redis"),
             (ConnectionKind::Clickhouse, "clickhouse"),
             (ConnectionKind::Mssql, "sqlserver"),
+            (ConnectionKind::Oracle, "oracle"),
         ] {
             let record = build_record(&fields(kind), ID, 0.0).unwrap();
             assert!(record.uri.starts_with(&format!("{scheme}://app@db.local:5432/shop")), "{}", record.uri);

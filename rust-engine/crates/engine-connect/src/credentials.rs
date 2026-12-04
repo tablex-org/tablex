@@ -11,6 +11,7 @@
 //! encrypted table. Secrets are never logged; errors carry only the store's own message.
 
 use crate::platform::CREDENTIAL_STORE_LABEL;
+pub use crate::vault::VaultStatus;
 
 /// Service identifiers, matching Swift `SecretKind` raw values.
 const DB_SERVICE: &str = "tablex.connection.password";
@@ -46,6 +47,13 @@ pub enum SecretKind {
 /// account plus the index, under the SSH password / passphrase services.
 pub fn jump_account(account: &str, index: usize) -> String {
     format!("{account}#jump{index}")
+}
+
+/// The account of the secrets of the SSH profile `id` (its jump hosts add `#jump{n}`, see
+/// [`jump_account`]): under the same services as a connection's, never under a connection's id, so
+/// deleting a connection (`delete_all`) leaves them alone.
+pub fn profile_account(id: &str) -> String {
+    format!("sshprofile:{id}")
 }
 
 impl SecretKind {
@@ -110,7 +118,21 @@ pub enum CredentialError {
     InteractionNotAllowed,
     /// The user answered the OS's question with Deny or Cancel (the macOS Keychain dialog).
     UserRefused,
+    /// The master password is on and tablex is locked: the key of the saved secrets is not in
+    /// memory. The app asks for the password; a process that cannot ask (`tablex-mcp`) fails.
+    Locked,
+    /// The master password typed is not the one of the vault.
+    WrongPassword,
     Platform(String),
+}
+
+impl From<crate::vault::VaultError> for CredentialError {
+    fn from(error: crate::vault::VaultError) -> Self {
+        match error {
+            crate::vault::VaultError::WrongPassword => Self::WrongPassword,
+            other => Self::Platform(other.to_string()),
+        }
+    }
 }
 
 /// What an agent is told when [`CredentialError::InteractionNotAllowed`] stops an open (its code is
@@ -125,6 +147,14 @@ pub fn keychain_access_needed(command: Option<&str>) -> String {
         command.unwrap_or("`tablex-mcp --authorize-keychain`"),
     )
 }
+
+/// What an agent is told when the master password is on and the saved secrets are locked (its code
+/// is `credentials.locked`). `tablex-mcp` is a process of its own: the key is unlocked in the
+/// app's memory only, and a server that never asks for a password cannot unlock it.
+pub const LOCKED_FOR_AGENTS: &str = "the master password is on in tablex, so saved passwords are locked: unlock tablex, then \
+     use a connection that does not rely on a saved password. tablex-mcp cannot read the saved passwords while the master \
+     password is on (it never asks for it); turn the master password off in tablex (Settings > Security) to let agents \
+     use saved passwords";
 
 impl std::fmt::Display for CredentialError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -181,6 +211,10 @@ impl std::fmt::Display for CredentialError {
                 "macOS would have to ask before it hands the item over (or the login keychain is locked)",
             ),
             Self::UserRefused => f.write_str("access to the item was refused"),
+            Self::Locked => f.write_str(
+                "tablex is locked by the master password: unlock it (command palette > Unlock tablex) to use the saved passwords",
+            ),
+            Self::WrongPassword => f.write_str("the master password is not right"),
             Self::Platform(message) => f.write_str(message),
         }
     }
@@ -279,6 +313,54 @@ pub trait CredentialStore {
         None
     }
 
+    /// Where the master password stands: [`VaultStatus::Off`] for every store that has no vault.
+    fn vault_status(&self) -> VaultStatus {
+        VaultStatus::Off
+    }
+
+    /// Turns the master password on: the key of the secrets moves into the vault file, locked by
+    /// `password`, and the OS keeps nothing of it. The answer is what could not be removed from
+    /// the OS store afterwards (the vault is on regardless); an error means nothing was changed
+    /// (or, when the text says so, that an old copy of the key could not be removed).
+    fn vault_enable(&self, _password: &str) -> Result<Vec<String>, CredentialError> {
+        Err(vault_unsupported())
+    }
+
+    /// Reads the key out of the vault into memory.
+    fn vault_unlock(&self, _password: &str) -> Result<(), CredentialError> {
+        Err(vault_unsupported())
+    }
+
+    /// Drops the key from memory; the secrets can not be read until the next unlock.
+    fn vault_lock(&self) {}
+
+    /// How long until the idle lock: `idle` after the key was last used, counted at `now` (the
+    /// clock is the caller's: tests pass their own). `None` when there is nothing to lock (no
+    /// master password, or already locked); zero when it is due.
+    fn vault_idle_remaining(&self, _now: std::time::Instant, _idle: std::time::Duration) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// Locks when the key was last used at least `idle` before `now`. Whether it locked.
+    fn vault_lock_if_idle(&self, _now: std::time::Instant, _idle: std::time::Duration) -> bool {
+        false
+    }
+
+    /// Locks the vault with a new password (asks the old one).
+    fn vault_change(&self, _old: &str, _new: &str) -> Result<(), CredentialError> {
+        Err(vault_unsupported())
+    }
+
+    /// Turns the master password off: the key goes back to the OS store (asks the password).
+    fn vault_disable(&self, _password: &str) -> Result<(), CredentialError> {
+        Err(vault_unsupported())
+    }
+
+    /// Deletes the vault file without the password ("Forgot it", part of [`Self::reset`]).
+    fn vault_forget(&self) -> Result<(), CredentialError> {
+        Ok(())
+    }
+
     /// Stores `password`; an empty one clears the entry instead.
     fn save(&self, kind: SecretKind, account: &str, password: &str) -> Result<(), CredentialError> {
         if password.is_empty() {
@@ -344,6 +426,37 @@ impl<T: CredentialStore + ?Sized> CredentialStore for std::sync::Arc<T> {
     fn stray_key_file(&self) -> Option<std::path::PathBuf> {
         (**self).stray_key_file()
     }
+    fn vault_status(&self) -> VaultStatus {
+        (**self).vault_status()
+    }
+    fn vault_enable(&self, password: &str) -> Result<Vec<String>, CredentialError> {
+        (**self).vault_enable(password)
+    }
+    fn vault_unlock(&self, password: &str) -> Result<(), CredentialError> {
+        (**self).vault_unlock(password)
+    }
+    fn vault_lock(&self) {
+        (**self).vault_lock();
+    }
+    fn vault_lock_if_idle(&self, now: std::time::Instant, idle: std::time::Duration) -> bool {
+        (**self).vault_lock_if_idle(now, idle)
+    }
+    fn vault_idle_remaining(&self, now: std::time::Instant, idle: std::time::Duration) -> Option<std::time::Duration> {
+        (**self).vault_idle_remaining(now, idle)
+    }
+    fn vault_change(&self, old: &str, new: &str) -> Result<(), CredentialError> {
+        (**self).vault_change(old, new)
+    }
+    fn vault_disable(&self, password: &str) -> Result<(), CredentialError> {
+        (**self).vault_disable(password)
+    }
+    fn vault_forget(&self) -> Result<(), CredentialError> {
+        (**self).vault_forget()
+    }
+}
+
+fn vault_unsupported() -> CredentialError {
+    CredentialError::Platform("this credential store has no master password".into())
 }
 
 /// Where the master key lives: the OS credential store, or on Linux a file or nowhere when the
@@ -521,6 +634,37 @@ pub mod fake {
         pub items: RefCell<HashMap<(SecretKind, String), String>>,
         pub failing: Option<SecretKind>,
         pub unavailable: bool,
+    }
+
+    /// An in-memory OS store that can be shared between threads (the key home and the encrypted
+    /// store of an app test): items, and switches for "no Secret Service" and "this delete fails".
+    #[derive(Default)]
+    pub struct SyncMemoryStore {
+        pub items: std::sync::Mutex<HashMap<(SecretKind, String), String>>,
+        pub failing_delete: std::sync::atomic::AtomicBool,
+    }
+
+    impl SyncMemoryStore {
+        pub fn items(&self) -> std::sync::MutexGuard<'_, HashMap<(SecretKind, String), String>> {
+            self.items.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        }
+    }
+
+    impl CredentialStore for SyncMemoryStore {
+        fn load(&self, kind: SecretKind, account: &str) -> Result<Option<String>, CredentialError> {
+            Ok(self.items().get(&(kind, account.to_string())).cloned())
+        }
+        fn write(&self, kind: SecretKind, account: &str, password: &str) -> Result<(), CredentialError> {
+            self.items().insert((kind, account.to_string()), password.to_string());
+            Ok(())
+        }
+        fn delete(&self, kind: SecretKind, account: &str) -> Result<(), CredentialError> {
+            if self.failing_delete.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(CredentialError::Platform("keychain locked".into()));
+            }
+            self.items().remove(&(kind, account.to_string()));
+            Ok(())
+        }
     }
 
     impl CredentialStore for MemoryStore {

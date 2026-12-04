@@ -51,6 +51,7 @@ pub enum ExplainDialect {
     Sqlite,
     ClickHouse,
     DuckDb,
+    Oracle,
 }
 
 impl ExplainDialect {
@@ -63,6 +64,7 @@ impl ExplainDialect {
             Self::Sqlite => "SQLite",
             Self::ClickHouse => "ClickHouse",
             Self::DuckDb => "DuckDB",
+            Self::Oracle => "Oracle",
         }
     }
 
@@ -78,6 +80,7 @@ impl ExplainDialect {
             Self::ClickHouse => SqlLexOptions::clickhouse(),
             // DuckDB's own PEG tokenizer (this build has no PostgreSQL parser).
             Self::DuckDb => SqlLexOptions::duckdb(),
+            Self::Oracle => SqlLexOptions::oracle(),
         }
     }
 
@@ -101,7 +104,7 @@ pub enum PlanFormat {
     Json,
     /// Indented `-> ...` text (MySQL `EXPLAIN ANALYZE`) in the first column.
     Tree,
-    /// One result row per plan step (SQLite: `id`, `parent`, `notused`, `detail`).
+    /// One result row per plan step (SQLite: `id`, `parent`, `notused`, `detail`; Oracle: the `PLAN_TABLE` columns).
     Rows,
 }
 

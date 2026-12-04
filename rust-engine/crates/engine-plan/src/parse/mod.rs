@@ -4,6 +4,7 @@ pub(crate) mod clickhouse;
 pub(crate) mod duckdb;
 pub(crate) mod mysql;
 pub(crate) mod mysql_tree;
+pub(crate) mod oracle;
 pub(crate) mod postgres;
 pub(crate) mod sqlite;
 

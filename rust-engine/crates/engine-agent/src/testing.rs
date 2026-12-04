@@ -507,6 +507,9 @@ impl Session for FakeSession {
     }
 }
 
+/// A transaction approval request: its id, and the statements when it is a commit.
+pub type TransactionAsk = Option<(String, Option<Vec<String>>)>;
+
 /// An approver with a fixed answer that remembers what it was asked.
 pub struct ScriptedApprover {
     pub decision: ApprovalDecision,
@@ -517,7 +520,7 @@ pub struct ScriptedApprover {
     /// The database of each approval request.
     pub databases: Mutex<Vec<Option<String>>>,
     /// The transaction of each approval request: its id, and the statements when it is a commit.
-    pub transactions: Mutex<Vec<Option<(String, Option<Vec<String>>)>>>,
+    pub transactions: Mutex<Vec<TransactionAsk>>,
     /// The answer to a commit question, when it differs from `decision`.
     pub commit_decision: Mutex<Option<ApprovalDecision>>,
 }

@@ -8,7 +8,10 @@ pub mod legacy;
 pub mod paths;
 pub mod pinned_nodes;
 pub mod private_fs;
+pub mod ssh_profiles;
+pub mod tasks;
 pub mod view_state;
+pub mod virtual_keys;
 
 #[cfg(test)]
 mod import_tests;

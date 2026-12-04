@@ -216,7 +216,7 @@ impl Catalog {
             SchemaObjectKind::Trigger => Some(TRIGGERS_SQL),
             SchemaObjectKind::Type => Some(TYPES_SQL),
             // Table-like (listed with the tables and views) or MySQL's.
-            SchemaObjectKind::MaterializedView | SchemaObjectKind::Event => None,
+            SchemaObjectKind::MaterializedView | SchemaObjectKind::Event | SchemaObjectKind::Package => None,
         }
     }
 
@@ -371,7 +371,7 @@ pub(crate) async fn source(
         SchemaObjectKind::MaterializedView => {
             client.query_opt(MATERIALIZED_VIEW_SOURCE_SQL, &[&schema, &name]).await
         }
-        SchemaObjectKind::Event => return Ok(None),
+        SchemaObjectKind::Event | SchemaObjectKind::Package => return Ok(None),
     }
     .map_err(|error| v2_error_detail(&error))?;
     let Some(row) = row else {

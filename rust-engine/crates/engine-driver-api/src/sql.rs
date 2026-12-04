@@ -213,6 +213,8 @@ pub enum SchemaObjectKind {
     /// PostgreSQL enum, composite and domain types.
     Type,
     Event,
+    /// An Oracle package (its specification and body).
+    Package,
 }
 
 impl SchemaObjectKind {
@@ -226,6 +228,7 @@ impl SchemaObjectKind {
             Self::Trigger => "trigger",
             Self::Type => "type",
             Self::Event => "event",
+            Self::Package => "package",
         }
     }
 
@@ -239,6 +242,7 @@ impl SchemaObjectKind {
             "trigger" => Some(Self::Trigger),
             "type" => Some(Self::Type),
             "event" => Some(Self::Event),
+            "package" => Some(Self::Package),
             _ => None,
         }
     }
@@ -607,6 +611,7 @@ mod tests {
             SchemaObjectKind::Trigger,
             SchemaObjectKind::Type,
             SchemaObjectKind::Event,
+            SchemaObjectKind::Package,
         ] {
             assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.as_str()));
             assert_eq!(SchemaObjectKind::parse(kind.as_str()), Some(kind));

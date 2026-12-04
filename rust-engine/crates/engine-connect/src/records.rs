@@ -18,6 +18,7 @@ pub const DB_TYPE_REDIS: &str = "redis";
 pub const DB_TYPE_CLICKHOUSE: &str = "clickhouse";
 pub const DB_TYPE_DUCKDB: &str = "duckdb";
 pub const DB_TYPE_MSSQL: &str = "mssql";
+pub const DB_TYPE_ORACLE: &str = "oracle";
 
 pub fn missing_password_error() -> String {
     format!(
@@ -55,6 +56,7 @@ pub enum ConnectionKind {
     Clickhouse,
     Duckdb,
     Mssql,
+    Oracle,
 }
 
 impl ConnectionKind {
@@ -69,6 +71,7 @@ impl ConnectionKind {
             DB_TYPE_CLICKHOUSE => Some(Self::Clickhouse),
             DB_TYPE_DUCKDB => Some(Self::Duckdb),
             DB_TYPE_MSSQL => Some(Self::Mssql),
+            DB_TYPE_ORACLE => Some(Self::Oracle),
             _ => None,
         }
     }
@@ -85,6 +88,7 @@ impl ConnectionKind {
             Self::Clickhouse => "clickhouse",
             Self::Duckdb => "duckdb",
             Self::Mssql => "sqlserver",
+            Self::Oracle => "oracle",
         }
     }
 
@@ -102,6 +106,7 @@ impl ConnectionKind {
             Self::Clickhouse => DB_TYPE_CLICKHOUSE,
             Self::Duckdb => DB_TYPE_DUCKDB,
             Self::Mssql => DB_TYPE_MSSQL,
+            Self::Oracle => DB_TYPE_ORACLE,
         }
     }
 
@@ -117,6 +122,7 @@ impl ConnectionKind {
                 | Self::Clickhouse
                 | Self::Duckdb
                 | Self::Mssql
+                | Self::Oracle
         )
     }
 
@@ -149,6 +155,9 @@ pub struct SavedConnection {
     /// connection flagged like this is never connected without one; settings that cannot be read
     /// count as flagged.
     pub ssh_tunnel: bool,
+    /// The database the connection was made for, when it is not the driver's own (TiDB on the
+    /// MySQL driver, ...): its quirks and label. `None` for a plain connection of the kind.
+    pub preset: Option<&'static crate::preset::Preset>,
 }
 
 impl SavedConnection {
@@ -166,7 +175,13 @@ impl SavedConnection {
             // A switch that cannot be read is not "off": the connect then fails on it.
             ssh_tunnel: crate::tunnel::ssh::SshSettings::parse(&record.network_settings_json)
                 .map_or(true, |settings| settings.routed()),
+            preset: crate::preset::of_network_json(&record.network_settings_json),
         }
+    }
+
+    /// `true` when this connection's engine has `quirk` (see [`crate::preset::Quirk`]).
+    pub fn has_quirk(&self, quirk: crate::preset::Quirk) -> bool {
+        self.preset.is_some_and(|preset| preset.has(quirk))
     }
 
     pub fn matches_id(&self, value: &str) -> bool {
@@ -490,6 +505,13 @@ fn redacted_network_settings(
         // Mirrors `save_password = false`: the copy does not inherit saved secrets.
         safe.insert("saveSecrets".into(), serde_json::Value::Bool(false));
         if section == "ssh" {
+            // The profile's name is shown, and is how an import finds the profile again. The id is
+            // an app-local link: only a duplicate in this app keeps it, a file never carries it.
+            for (key, wanted) in [("profileName", true), ("profileId", keep_ssh_enabled)] {
+                if let Some(value) = object.get(key).filter(|value| wanted && value.is_string()) {
+                    safe.insert(key.into(), value.clone());
+                }
+            }
             if let Some(jumps) = object.get("jumps") {
                 safe.insert(
                     "jumps".into(),
@@ -556,7 +578,34 @@ struct ConnectionConfig {
     network_settings: serde_json::Value,
 }
 
+/// The network settings of an exported connection with the route of its SSH profile written into
+/// them (the file has no profile table to link to) and the link itself removed; the profile's name
+/// stays, for an import to find a profile of the same route. A profile that cannot be read leaves the
+/// snapshot the connection holds, which has the same route. Nothing else changes.
+fn inline_profile_route(
+    network_json: &str,
+    find: &dyn Fn(&str) -> Result<Option<crate::tunnel::profile::SshProfile>, String>,
+) -> String {
+    let Ok(settings) = crate::tunnel::ssh::SshSettings::parse(network_json) else {
+        return network_json.to_owned();
+    };
+    if settings.profile_id.is_none() {
+        return network_json.to_owned();
+    }
+    let resolved = settings.resolve(find).unwrap_or_else(|_| settings.clone());
+    crate::tunnel::ssh::SshSettings { profile_id: None, ..resolved }.write_into(network_json)
+}
+
 pub fn export_connection_configs(records: &[SavedConnectionRecord]) -> Result<Vec<u8>, String> {
+    let db = engine_storage::app_db::default_path();
+    export_connection_configs_with(records, &|id| crate::tunnel::profile::get(&db, id))
+}
+
+/// [`export_connection_configs`] with the lookup of the SSH profiles a connection links to.
+pub fn export_connection_configs_with(
+    records: &[SavedConnectionRecord],
+    find: &dyn Fn(&str) -> Result<Option<crate::tunnel::profile::SshProfile>, String>,
+) -> Result<Vec<u8>, String> {
     let connections = records
         .iter()
         .map(|record| {
@@ -565,7 +614,10 @@ pub fn export_connection_configs(records: &[SavedConnectionRecord]) -> Result<Ve
                 db_type: record.db_type.clone(),
                 uri: public_connection_uri(&record.uri)?,
                 color_hex: record.color_hex.clone(),
-                network_settings: redacted_network_settings(&record.network_settings_json, false)?,
+                network_settings: redacted_network_settings(
+                    &inline_profile_route(&record.network_settings_json, find),
+                    false,
+                )?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -576,9 +628,48 @@ pub fn export_connection_configs(records: &[SavedConnectionRecord]) -> Result<Ve
     .map_err(|_| "Could not encode connection configuration".into())
 }
 
+/// The staged settings of an imported connection: linked to the profile of the file's
+/// `profileName` when one of that name has the same servers (the tunnel and the proxy stay off, as
+/// for every import), else the route stays inline and the name is dropped. A profile with a proxy is
+/// never linked here: its proxy would come back on with it.
+fn relink_profile(network_json: &str, profiles: &[crate::tunnel::profile::SshProfile]) -> String {
+    use crate::tunnel::ssh::SshSettings;
+    let Ok(staged) = SshSettings::parse(network_json) else {
+        return network_json.to_owned();
+    };
+    if staged.profile_name.is_empty() {
+        return network_json.to_owned();
+    }
+    let same = profiles.iter().find(|profile| {
+        profile.name == staged.profile_name
+            && !profile.settings.proxy.enabled
+            && profile.settings.same_servers(&staged)
+    });
+    match same {
+        Some(profile) => staged.linked_to(profile).write_into(network_json),
+        None => SshSettings { profile_name: String::new(), ..staged }.write_into(network_json),
+    }
+}
+
 pub fn stage_connection_configs(
     json: &[u8],
     timestamp: f64,
+) -> Result<Vec<SavedConnectionRecord>, String> {
+    // The profile table is only read for a file that names a profile.
+    let names_a_profile = std::str::from_utf8(json).is_ok_and(|text| text.contains("\"profileName\""));
+    let profiles = if names_a_profile {
+        crate::tunnel::profile::list(&engine_storage::app_db::default_path()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    stage_connection_configs_with(json, timestamp, &profiles)
+}
+
+/// [`stage_connection_configs`] with the SSH profiles a connection may be linked to.
+pub fn stage_connection_configs_with(
+    json: &[u8],
+    timestamp: f64,
+    profiles: &[crate::tunnel::profile::SshProfile],
 ) -> Result<Vec<SavedConnectionRecord>, String> {
     if json.len() > 1_048_576 {
         return Err("Connection configuration is too large".into());
@@ -639,6 +730,7 @@ pub fn stage_connection_configs(
             if incoming != redacted_network_settings(&settings, false)? {
                 return Err("Connection configuration contains network credentials".into());
             }
+            let settings = relink_profile(&settings, profiles);
             Ok(SavedConnectionRecord {
                 id: Uuid::new_v4().to_string().to_ascii_uppercase(),
                 name: config.name.trim().into(),
@@ -790,6 +882,7 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
         // The driver also accepts the plain HTTP(S) interface URLs.
         ConnectionKind::Clickhouse => matches!(scheme, "clickhouse" | "http" | "https"),
         ConnectionKind::Mssql => matches!(scheme, "sqlserver" | "mssql"),
+        ConnectionKind::Oracle => scheme == "oracle",
     };
     if !scheme_ok {
         return Err(format!(
@@ -1048,7 +1141,7 @@ pub fn with_default_postgres_database(uri: String) -> String {
 }
 
 /// The URI schemes [`redact_secrets`] treats as the start of a connection string (lowercase).
-const URI_MARKERS: [&str; 15] = [
+const URI_MARKERS: [&str; 16] = [
     "postgres://",
     "postgresql://",
     "sqlite://",
@@ -1062,6 +1155,7 @@ const URI_MARKERS: [&str; 15] = [
     "clickhouse://",
     "sqlserver://",
     "mssql://",
+    "oracle://",
     "http://",
     "https://",
 ];
@@ -1233,6 +1327,102 @@ pub fn with_default_connect_timeout(uri: String, kind: ConnectionKind, seconds: 
     uri
 }
 
+/// Whether `zone` can be a session time zone: a zone name or an offset (`UTC`, `Asia/Tokyo`,
+/// `+07:00`, `-03:30`), a name's characters and nothing else, so it can be put inside a quoted
+/// statement or a URI without escaping.
+pub fn is_session_time_zone(zone: &str) -> bool {
+    !zone.is_empty()
+        && zone.len() <= 64
+        && zone.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_+-/:".contains(&byte))
+}
+
+/// Whether a connection of `kind` takes `zone` as its session time zone: ClickHouse's `session_timezone`
+/// (23.6 or later) takes an IANA name, never an offset.
+pub fn takes_session_time_zone(kind: ConnectionKind, zone: &str) -> bool {
+    is_session_time_zone(zone) && !(kind == ConnectionKind::Clickhouse && zone.starts_with(['+', '-']))
+}
+
+/// The kinds whose sessions take a time zone from tablex (see [`with_session_time_zone`]).
+pub const fn supports_session_time_zone(kind: ConnectionKind) -> bool {
+    matches!(
+        kind,
+        ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Clickhouse
+    )
+}
+
+/// Puts the connection's session time zone into its URI, the way each driver takes it: PostgreSQL as the
+/// startup option `-c TimeZone=<zone>` (the session's `SET TIME ZONE`), MySQL and MariaDB as `time_zone=`
+/// (the driver runs `SET time_zone = '<zone>'` on each connection it opens), ClickHouse as the
+/// `session_timezone` setting. Other kinds, an empty or malformed zone, and a URI that sets the zone
+/// itself are left as they are; a PostgreSQL URI with startup `options` of its own gets the zone added.
+pub fn with_session_time_zone(uri: String, kind: ConnectionKind, zone: &str) -> String {
+    let zone = zone.trim();
+    if !supports_session_time_zone(kind) || !is_session_time_zone(zone) {
+        return uri;
+    }
+    let encode = |text: &str| -> String {
+        text.bytes()
+            .map(|byte| {
+                if byte.is_ascii_alphanumeric() || b"_-./:".contains(&byte) {
+                    char::from(byte).to_string()
+                } else {
+                    format!("%{byte:02X}")
+                }
+            })
+            .collect()
+    };
+    let (key, value) = match kind {
+        ConnectionKind::Postgres => ("options", encode(&format!("-c TimeZone={}", postgres_time_zone(zone)))),
+        ConnectionKind::Clickhouse => ("session_timezone", encode(zone)),
+        _ => ("time_zone", encode(zone)),
+    };
+    let mut uri = uri;
+    let mut found = None;
+    if let Some(query_start) = uri.find('?').map(|at| at + 1) {
+        let mut offset = query_start;
+        for pair in uri[query_start..].split('&') {
+            if pair.split('=').next().is_some_and(|name| name.eq_ignore_ascii_case(key)) {
+                found = Some((offset, offset + pair.len()));
+                break;
+            }
+            offset += pair.len() + 1;
+        }
+    }
+    match found {
+        // PostgreSQL's `options` already holds the URI's own startup options (a search_path, a pooler's
+        // endpoint): the zone is added to them, unless they set one. The value stays percent-encoded as it is.
+        Some((start, end)) if kind == ConnectionKind::Postgres => {
+            let own = uri[start..end].replace("%3D", "=").replace("%3d", "=").to_ascii_lowercase();
+            if !own.contains("timezone=") {
+                uri.insert_str(end, &format!("%20{value}"));
+            }
+        }
+        Some(_) => {}
+        None => {
+            uri.push(if uri.contains('?') { '&' } else { '?' });
+            uri.push_str(&format!("{key}={value}"));
+        }
+    }
+    uri
+}
+
+/// The zone as PostgreSQL's `TimeZone` setting reads it. A name stays as it is; an offset (`+07:00`) would be
+/// read as a POSIX zone, whose sign is the other way round (`UTC-7`), so it becomes the quoted POSIX form
+/// (`<+07:00>-07:00`), exact for half and quarter hours too.
+fn postgres_time_zone(zone: &str) -> String {
+    let Some((sign, digits)) = zone.split_at_checked(1).filter(|(sign, _)| matches!(*sign, "+" | "-")) else {
+        return zone.to_owned();
+    };
+    let (hours, minutes) = digits.split_once(':').unwrap_or((digits, ""));
+    let digits_only = |text: &str, most: usize| !text.is_empty() && text.len() <= most && text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits_only(hours, 2) || !(minutes.is_empty() || digits_only(minutes, 2) && minutes.len() == 2) {
+        return zone.to_owned();
+    }
+    let amount = if minutes.is_empty() || minutes == "00" { hours.to_owned() } else { format!("{hours}:{minutes}") };
+    let opposite = if sign == "+" { '-' } else { '+' };
+    format!("<{sign}{amount}>{opposite}{amount}")
+}
+
 /// A plain saved record for tests in other modules (and the app's, with the `testing` feature).
 #[cfg(any(test, feature = "testing"))]
 pub fn tests_record_for(id: &str) -> SavedConnectionRecord {
@@ -1309,6 +1499,62 @@ mod tests {
             with("sqlite:///x.db".into(), ConnectionKind::Sqlite, 9),
             "sqlite:///x.db"
         );
+    }
+
+    #[test]
+    fn the_session_time_zone_goes_into_the_uri_the_way_each_driver_takes_it() {
+        use super::with_session_time_zone as with;
+        assert_eq!(
+            with("postgres://u@h/db".into(), ConnectionKind::Postgres, "Asia/Tokyo"),
+            "postgres://u@h/db?options=-c%20TimeZone%3DAsia/Tokyo"
+        );
+        assert_eq!(
+            with("postgres://u@h/db?sslmode=require".into(), ConnectionKind::Postgres, "+07:00"),
+            "postgres://u@h/db?sslmode=require&options=-c%20TimeZone%3D%3C%2B07%3E-07"
+        );
+        // An offset is sent as the POSIX form, whose sign is the other way round, so +07:00 is not read as UTC-7.
+        for (zone, posix) in [
+            ("+07:00", "<+07>-07"),
+            ("-03:00", "<-03>+03"),
+            ("+05:30", "<+05:30>-05:30"),
+            ("+05:45", "<+05:45>-05:45"),
+            ("-9:30", "<-9:30>+9:30"),
+            ("+7", "<+7>-7"),
+            ("UTC", "UTC"),
+            ("Asia/Tokyo", "Asia/Tokyo"),
+        ] {
+            assert_eq!(super::postgres_time_zone(zone), posix, "{zone}");
+        }
+        assert_eq!(with("mysql://h/db".into(), ConnectionKind::Mysql, "UTC"), "mysql://h/db?time_zone=UTC");
+        assert_eq!(with("mariadb://h/db?x=1".into(), ConnectionKind::Mariadb, "-03:30"), "mariadb://h/db?x=1&time_zone=-03:30");
+        assert_eq!(
+            with("clickhouse://h/db".into(), ConnectionKind::Clickhouse, "Europe/Paris"),
+            "clickhouse://h/db?session_timezone=Europe/Paris"
+        );
+        // The URI's own option wins; other kinds, an empty zone and anything that is not a name stay as they are.
+        let own = "postgres://u@h/db?options=-c%20TimeZone%3DUTC";
+        assert_eq!(with(own.into(), ConnectionKind::Postgres, "Asia/Tokyo"), own);
+        let own = "postgres://u@h/db?options=-c%20timezone=UTC&sslmode=require";
+        assert_eq!(with(own.into(), ConnectionKind::Postgres, "Asia/Tokyo"), own);
+        // Startup options of its own get the zone added to them, wherever `options` stands in the query.
+        assert_eq!(
+            with("postgres://u@h/db?options=-c%20search_path%3Dapp".into(), ConnectionKind::Postgres, "Asia/Tokyo"),
+            "postgres://u@h/db?options=-c%20search_path%3Dapp%20-c%20TimeZone%3DAsia/Tokyo"
+        );
+        assert_eq!(
+            with("postgres://u@h/db?sslmode=require&options=endpoint%3Dep-1&application_name=x".into(), ConnectionKind::Postgres, "-03:30"),
+            "postgres://u@h/db?sslmode=require&options=endpoint%3Dep-1%20-c%20TimeZone%3D%3C-03:30%3E%2B03:30&application_name=x"
+        );
+        let own = "mysql://h/db?time_zone=UTC";
+        assert_eq!(with(own.into(), ConnectionKind::Mysql, "+02:00"), own);
+        assert_eq!(with("sqlserver://h".into(), ConnectionKind::Mssql, "UTC"), "sqlserver://h");
+        for bad in ["", "  ", "UTC'; DROP", "a b", "x\"y", "é"] {
+            assert_eq!(with("mysql://h/db".into(), ConnectionKind::Mysql, bad), "mysql://h/db", "{bad:?}");
+        }
+        assert!(super::is_session_time_zone("America/Argentina/Buenos_Aires") && super::is_session_time_zone("-03:30"));
+        use super::takes_session_time_zone as takes;
+        assert!(takes(ConnectionKind::Clickhouse, "Asia/Tokyo") && takes(ConnectionKind::Postgres, "+07:00") && takes(ConnectionKind::Mysql, "-03:30"));
+        assert!(!takes(ConnectionKind::Clickhouse, "+07:00") && !takes(ConnectionKind::Clickhouse, "-03:30") && !takes(ConnectionKind::Postgres, "a b"));
     }
 
     #[test]
@@ -2285,5 +2531,107 @@ mod tests {
         ] {
             assert_eq!(sanitized_uri(uri).unwrap(), expected, "{uri}");
         }
+    }
+
+    // --- SSH profiles: duplicate, export and import --------------------------------------------
+
+    fn profile_route() -> crate::tunnel::ssh::SshSettings {
+        crate::tunnel::ssh::SshSettings {
+            enabled: true,
+            host: "bastion.example.com".into(),
+            port: "2200".into(),
+            user: "deploy".into(),
+            auth: crate::tunnel::ssh::SshAuthMethod::Agent,
+            jumps: vec![crate::tunnel::route::JumpSettings {
+                host: "gate.example.com".into(),
+                user: "hop".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn profile(name: &str) -> crate::tunnel::profile::SshProfile {
+        crate::tunnel::profile::SshProfile::new("p-1".into(), name.into(), &profile_route(), 1.0)
+    }
+
+    fn linked_record() -> SavedConnectionRecord {
+        let mut source = record(
+            "11111111-1111-1111-1111-111111111111",
+            "Behind a profile",
+            DB_TYPE_POSTGRESQL,
+            "postgresql://alice@db.example.com/app",
+        );
+        let linked = crate::tunnel::ssh::SshSettings { enabled: true, remote_host: "10.0.0.9".into(), ..Default::default() }
+            .linked_to(&profile("Prod"));
+        source.network_settings_json = linked.write_into("{}");
+        source
+    }
+
+    #[test]
+    fn duplicating_a_linked_connection_keeps_the_link() {
+        let copied = duplicate_record(&linked_record(), "22222222-2222-2222-2222-222222222222", 1.0).unwrap();
+        let ssh = crate::tunnel::ssh::SshSettings::parse(&copied.network_settings_json).unwrap();
+        assert_eq!((ssh.profile_id.as_deref(), ssh.profile_name.as_str()), (Some("p-1"), "Prod"));
+        assert_eq!((ssh.host.as_str(), ssh.remote_host.as_str()), ("bastion.example.com", "10.0.0.9"));
+        assert!(ssh.enabled, "a local duplicate keeps working");
+    }
+
+    #[test]
+    fn an_exported_linked_connection_carries_the_route_and_the_profile_name_but_no_link_or_secret() {
+        let profiles = [profile("Prod")];
+        let mut stale = linked_record();
+        // The snapshot is stale: the file gets the profile's route.
+        stale.network_settings_json = stale.network_settings_json.replace("bastion.example.com", "stale.example.com");
+        let find = |id: &str| Ok(profiles.iter().find(|profile| profile.id == id).cloned());
+        let export = export_connection_configs_with(&[stale], &find).unwrap();
+        let text = String::from_utf8(export.clone()).unwrap();
+        assert!(!text.contains("profileId") && !text.contains("p-1"), "{text}");
+        assert!(!text.contains("stale.example.com"), "the profile's route is inlined: {text}");
+        let value: serde_json::Value = serde_json::from_slice(&export).unwrap();
+        let ssh = &value["connections"][0]["network_settings"]["ssh"];
+        assert_eq!(
+            (ssh["host"].as_str(), ssh["profileName"].as_str(), ssh["isEnabled"].as_bool()),
+            (Some("bastion.example.com"), Some("Prod"), Some(false))
+        );
+        assert_eq!(ssh["jumps"][0]["host"], "gate.example.com");
+        assert_eq!(value["version"], 1, "the bundle stays version 1");
+        // A profile that cannot be read: the snapshot of the connection travels instead.
+        let broken = export_connection_configs_with(&[linked_record()], &|_| Err("db".into())).unwrap();
+        assert!(String::from_utf8(broken).unwrap().contains("bastion.example.com"));
+    }
+
+    #[test]
+    fn a_file_cannot_link_a_connection_to_a_profile_by_id() {
+        let export = export_connection_configs_with(&[linked_record()], &|_| Ok(Some(profile("Prod")))).unwrap();
+        let smuggled = String::from_utf8(export)
+            .unwrap()
+            .replace("\"profileName\"", "\"profileId\": \"p-1\", \"profileName\"");
+        assert!(stage_connection_configs_with(smuggled.as_bytes(), 1.0, &[profile("Prod")]).is_err());
+    }
+
+    #[test]
+    fn an_import_links_to_a_profile_only_when_the_name_and_the_servers_match() {
+        let export = export_connection_configs_with(&[linked_record()], &|_| Ok(Some(profile("Prod")))).unwrap();
+        let stage = |profiles: &[crate::tunnel::profile::SshProfile]| {
+            let staged = stage_connection_configs_with(&export, 1.0, profiles).unwrap();
+            crate::tunnel::ssh::SshSettings::parse(&staged[0].network_settings_json).unwrap()
+        };
+        let linked = stage(&[profile("Prod")]);
+        assert_eq!(linked.profile_id.as_deref(), Some("p-1"));
+        assert!(!linked.enabled, "the tunnel is off after an import, as always");
+        // Another name, or the same name for other servers: the route stays inline.
+        let mut moved = profile("Prod");
+        moved.settings.host = "elsewhere.example.com".into();
+        for other in [vec![profile("Other")], vec![moved], Vec::new()] {
+            let inline = stage(&other);
+            assert_eq!(inline.profile_id, None);
+            assert_eq!(inline.profile_name, "", "the name means nothing without the link");
+            assert_eq!((inline.host.as_str(), inline.jumps.len()), ("bastion.example.com", 1));
+        }
+        // A profile with a proxy would bring the proxy back on with the link: not linked.
+        let mut proxied = profile("Prod");
+        proxied.settings.proxy.enabled = true;
+        assert_eq!(stage(&[proxied]).profile_id, None);
     }
 }

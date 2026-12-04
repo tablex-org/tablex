@@ -1,4 +1,4 @@
-//! Ready-made fixtures for PostgreSQL, MySQL/MariaDB, SQLite, DuckDB, ClickHouse and SQL Server.
+//! Ready-made fixtures for PostgreSQL, MySQL/MariaDB, SQLite, DuckDB, ClickHouse, SQL Server and Oracle.
 
 use crate::fixture::{MutationTarget, Scratch, SqlFixture};
 use engine_driver_api::sql::SqlObjectRef;
@@ -962,5 +962,182 @@ impl SqlFixture for MssqlFixture {
     }
     fn drop_database(&self, name: &str) -> Vec<String> {
         vec![format!("DROP DATABASE IF EXISTS {name}")]
+    }
+}
+
+/// Oracle: the scratch is a user (a schema), created and dropped by the privileged test user.
+///
+/// The test URI must be a user that may create and drop users, grant on its tables and run
+/// `ALTER SYSTEM CANCEL SQL` (`SYSTEM`). Oracle folds an unquoted name to upper case, so the
+/// scratch and its tables are upper case on the server and [`norm`](SqlFixture::norm) maps them
+/// back to the suite's spelling. There is no `CREATE DATABASE`; Oracle has no data-modifying CTE
+/// and no `INSERT ... RETURNING` of a result set, and an `INSTEAD OF` trigger's row count cannot
+/// express the zero-row insert.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OracleFixture;
+
+impl SqlFixture for OracleFixture {
+    fn label(&self) -> &str {
+        "oracle"
+    }
+    fn driver_id(&self) -> &str {
+        "oracle"
+    }
+    fn identifier_quote(&self) -> &str {
+        "\""
+    }
+    fn supports_schemas(&self) -> bool {
+        true
+    }
+    fn supports_create_database(&self) -> bool {
+        false
+    }
+    fn norm(&self, name: &str) -> String {
+        name.to_lowercase()
+    }
+    fn begin(&self) -> &str {
+        "SET TRANSACTION READ WRITE"
+    }
+    fn admin_uri(&self, uri: &str) -> Option<String> {
+        Some(uri.to_owned())
+    }
+    fn admin_setup(&self, _uri: &str) -> Vec<String> {
+        // The first `DBMS_METADATA.GET_DDL` of a table with a primary and a foreign key on a fresh
+        // server takes seconds (the server parses the metadata queries): warm it up, so the
+        // "metadata is not blocked" timing measures the driver and not that.
+        vec![
+            "BEGIN EXECUTE IMMEDIATE 'DROP TABLE tablex_warm_c PURGE'; EXCEPTION WHEN OTHERS THEN NULL; END;".into(),
+            "BEGIN EXECUTE IMMEDIATE 'DROP TABLE tablex_warm_p PURGE'; EXCEPTION WHEN OTHERS THEN NULL; END;".into(),
+            "CREATE TABLE tablex_warm_p (a NUMBER(10) PRIMARY KEY, b VARCHAR2(10))".into(),
+            "CREATE TABLE tablex_warm_c (a NUMBER(10) PRIMARY KEY, p NUMBER(10) REFERENCES tablex_warm_p (a), CHECK (a > 0))".into(),
+            "SELECT DBMS_METADATA.GET_DDL('TABLE', 'TABLEX_WARM_C') FROM dual".into(),
+            "DROP TABLE tablex_warm_c PURGE".into(),
+            "DROP TABLE tablex_warm_p PURGE".into(),
+        ]
+    }
+    fn current_database_query(&self) -> String {
+        "SELECT SYS_CONTEXT('USERENV', 'CON_NAME') FROM dual".into()
+    }
+    fn scratch_name(&self, unique: &str) -> String {
+        format!("CF_{}", unique.to_uppercase())
+    }
+    fn create_scratch(&self, scratch: &Scratch) -> Vec<String> {
+        vec![
+            format!("CREATE USER {} IDENTIFIED BY \"Tablex_cf_1\"", scratch.name),
+            format!("GRANT UNLIMITED TABLESPACE TO {}", scratch.name),
+        ]
+    }
+    fn drop_scratch(&self, scratch: &Scratch) -> Vec<String> {
+        // Idempotent: ORA-01918 (the user does not exist) is the answer to a second drop.
+        vec![format!(
+            "BEGIN EXECUTE IMMEDIATE 'DROP USER {} CASCADE'; EXCEPTION WHEN OTHERS THEN IF SQLCODE != -1918 THEN RAISE; END IF; END;",
+            scratch.name
+        )]
+    }
+    fn create_tables(&self, scratch: &Scratch) -> Vec<String> {
+        let s = &scratch.name;
+        vec![
+            format!("CREATE TABLE {s}.items (tenant NUMBER(10) NOT NULL, id NUMBER(10) NOT NULL, name VARCHAR2(100) NULL, qty NUMBER(10) NULL, PRIMARY KEY (tenant, id))"),
+            format!("CREATE TABLE {s}.refs (id NUMBER(10) PRIMARY KEY, tenant NUMBER(10) NOT NULL, item_id NUMBER(10) NOT NULL, FOREIGN KEY (tenant, item_id) REFERENCES {s}.items (tenant, id))"),
+            format!("CREATE TABLE {s}.notes (owner VARCHAR2(20) NULL, body VARCHAR2(50) NULL)"),
+            format!("CREATE TABLE {s}.dups (k NUMBER(10), v NUMBER(10))"),
+        ]
+    }
+    fn table(&self, scratch: &Scratch, table: &str) -> String {
+        format!("{}.{table}", scratch.name)
+    }
+    fn numbers(&self, n: u64) -> String {
+        format!("SELECT level AS n FROM dual CONNECT BY level <= {n} ORDER BY n")
+    }
+    fn slow_query(&self, seconds: u32) -> String {
+        // A three-way join of `n` rows each, with a condition no row meets: CPU work of about
+        // `seconds` on the test server (about 40 million combinations a second), finite, and
+        // broken by a cancel or a `CANCEL SQL` while it runs (a wait on a lock or in
+        // `DBMS_SESSION.SLEEP` is not broken by the in-band interrupt the client sends).
+        let n = (f64::from(seconds) * 4e7).cbrt().ceil() as u64;
+        format!(
+            "WITH t AS (SELECT level AS l FROM dual CONNECT BY level <= {n}) \
+             SELECT COUNT(*) AS r FROM t a, t b, t c WHERE a.l + b.l + c.l < 0"
+        )
+    }
+    fn backend_id_query(&self) -> String {
+        "SELECT SYS_CONTEXT('USERENV', 'SID') || ',' || s.serial# FROM v$session s WHERE s.sid = SYS_CONTEXT('USERENV', 'SID')".into()
+    }
+    fn interrupt_backend_statement(&self, id: &str) -> String {
+        format!("ALTER SYSTEM CANCEL SQL '{id}'")
+    }
+    fn write_statements(&self, scratch: &Scratch) -> Vec<String> {
+        let t = self.table(scratch, "items");
+        vec![
+            format!("INSERT INTO {t} (tenant, id, name, qty) VALUES (9, 1, 'w1', 1)"),
+            format!("INSERT INTO {t} (tenant, id, name, qty) VALUES (9, 2, 'w2', 2)"),
+            format!("INSERT INTO {t} (tenant, id, name, qty) VALUES (9, 3, 'w3', 3)"),
+        ]
+    }
+    fn write_returning_statements(&self, _scratch: &Scratch) -> Vec<String> {
+        Vec::new()
+    }
+    fn grant_statement(&self, scratch: &Scratch) -> String {
+        format!("GRANT SELECT ON {} TO PUBLIC", self.table(scratch, "items"))
+    }
+    fn returning_write(&self, scratch: &Scratch, tenant: u32) -> Option<String> {
+        let t = self.table(scratch, "items");
+        Some(format!(
+            "INSERT INTO {t} (tenant, id, name, qty) SELECT {tenant}, level, 'n' || level, level FROM dual CONNECT BY level <= 3; \
+             SELECT tenant, id FROM {t} WHERE tenant = {tenant} ORDER BY id"
+        ))
+    }
+    fn bulk_object_statements(&self, scratch: &Scratch, count: u32) -> Option<Vec<String>> {
+        let s = &scratch.name;
+        // One loop per 1 000 tables keeps every call short.
+        Some(
+            (1..=count)
+                .step_by(1000)
+                .map(|from| {
+                    let to = (from + 999).min(count);
+                    format!(
+                        "BEGIN FOR i IN {from}..{to} LOOP EXECUTE IMMEDIATE 'CREATE TABLE {s}.b' || i || ' (c NUMBER)'; END LOOP; END;"
+                    )
+                })
+                .collect(),
+        )
+    }
+    fn slow_mutation_setup(&self, scratch: &Scratch, _uri: &str) -> Option<Vec<String>> {
+        let s = &scratch.name;
+        Some(vec![
+            format!("CREATE TABLE {s}.slow (id NUMBER(10))"),
+            format!(
+                "CREATE OR REPLACE TRIGGER {s}.slow_insert AFTER INSERT ON {s}.slow DECLARE n NUMBER; BEGIN \
+                 SELECT COUNT(*) INTO n FROM (SELECT level AS l FROM dual CONNECT BY level <= 800) a, \
+                 (SELECT level AS l FROM dual CONNECT BY level <= 800) b, (SELECT level AS l FROM dual CONNECT BY level <= 800) c \
+                 WHERE a.l + b.l + c.l < 0; END;"
+            ),
+        ])
+    }
+    fn navigator_tables_request(&self, scratch: &Scratch) -> Value {
+        json!({
+            "parent": null,
+            "database": scratch.database,
+            "payload": {"database": scratch.database, "schema": scratch.name},
+            "cursor": null,
+            "limit": 0
+        })
+    }
+    fn object_ref(&self, scratch: &Scratch, table: &str) -> SqlObjectRef {
+        SqlObjectRef {
+            database: Some(scratch.database.clone()),
+            schema: Some(scratch.name.clone()),
+            object: table.to_uppercase(),
+        }
+    }
+    fn mutation_target(&self, scratch: &Scratch, table: &str) -> MutationTarget {
+        MutationTarget {
+            database: None,
+            object: table.to_uppercase(),
+            identity: json!({"schema": scratch.name}),
+        }
+    }
+    fn drop_database(&self, _name: &str) -> Vec<String> {
+        Vec::new()
     }
 }

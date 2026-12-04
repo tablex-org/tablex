@@ -44,6 +44,13 @@ struct RedisConn {
     /// Major version of the server (`INFO server`), `0` when it did not say.
     #[cfg(feature = "abi-v2")]
     pub(crate) server_major: u32,
+    /// The client the connection was made from: `redis.pubsub` opens its own subscription connection from it (same
+    /// address, TLS and credentials).
+    #[cfg(feature = "abi-v2")]
+    pub(crate) client: redis::Client,
+    /// The subscription connection of `redis.pubsub`, opened by its first call.
+    #[cfg(feature = "abi-v2")]
+    pub(crate) pubsub: Mutex<Option<v2::pubsub::PubSubState>>,
 }
 
 /// `redis_version:7.0.5` -> `7`.
@@ -122,6 +129,10 @@ impl RedisConn {
             url: url.to_string(),
             #[cfg(feature = "abi-v2")]
             server_major,
+            #[cfg(feature = "abi-v2")]
+            client,
+            #[cfg(feature = "abi-v2")]
+            pubsub: Mutex::new(None),
         })
     }
 

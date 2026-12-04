@@ -131,6 +131,16 @@ impl SqlLexOptions {
         }
     }
 
+    /// Oracle: `'…'` strings (`q'[…]'` is not read), `"…"` identifiers, `--` and `/* */` comments (not nested).
+    pub const fn oracle() -> Self {
+        let mut options = Self::postgres();
+        options.dollar_quotes = false;
+        options.e_strings = false;
+        options.nested_block_comments = false;
+        options.line_comment_ends_at_cr = false;
+        options
+    }
+
     /// DuckDB (its PEG parser's tokenizer, `src/parser/peg/tokenizer`): PostgreSQL's strings,
     /// dollar quotes and nested block comments, plus `` `…` `` identifiers (`` ` `` ends a word
     /// and opens a name wherever a token starts) and the word and number rules of

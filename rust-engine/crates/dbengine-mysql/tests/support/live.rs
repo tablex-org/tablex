@@ -2901,7 +2901,7 @@ fn schema_objects_list_by_kind_and_show_their_source() {
         Err(LoaderError::DriverRejected { ref code, .. }) if code == "describe.not_found"
     ));
     let bad = session.list_nav_nodes(
-        &json!({"parent": null, "database": database, "payload": {"database": database, "kind": "package"}, "cursor": null, "limit": 10})
+        &json!({"parent": null, "database": database, "payload": {"database": database, "kind": "cluster"}, "cursor": null, "limit": 10})
             .to_string(),
     );
     assert!(matches!(bad, Err(LoaderError::DriverRejected { ref code, .. }) if code == "navigator.bad_request"), "{bad:?}");

@@ -275,6 +275,9 @@ pub const CONNECT_TIMEOUT_SECS: &str = "query.connect_timeout_secs";
 pub const PAGE_SIZE: &str = "results.page_size";
 pub const KEEP_ALIVE_SECS: &str = "query.keep_alive_secs";
 pub const CONFIRM_DANGEROUS: &str = "editor.confirm_dangerous";
+/// The zone date-times that are instants are shown in (text: empty = as the database returns them, `UTC`,
+/// `local` or an IANA name). Display only: the app reads it, [`Effective`] has no use for it.
+pub const DATETIME_ZONE: &str = "results.datetime_zone";
 /// How far an AI agent may go on the connection (see [`AgentLevel`]).
 pub const AGENT_ACCESS: &str = "agent.access";
 /// The databases an AI agent may use on the connection: names separated by commas (`app,reports`).
@@ -283,6 +286,11 @@ pub const AGENT_ACCESS: &str = "agent.access";
 pub const AGENT_DATABASES: &str = "agent.databases";
 /// The user's note on the connection, shown to an AI agent in the connection list.
 pub const CONNECTION_NOTES: &str = "connection.notes";
+
+/// The time zone the connection's sessions run in (stored beside the overrides, not a setting):
+/// text, a zone name or an offset; absent or empty = the server's own (see
+/// [`crate::records::with_session_time_zone`]).
+pub const SESSION_TIME_ZONE: &str = "connection.session_time_zone";
 
 /// The most characters of a note an agent is shown.
 const NOTES_MAX_CHARS: usize = 1000;
@@ -328,6 +336,17 @@ impl Overrides {
         }
     }
 
+    /// The session time zone ([`SESSION_TIME_ZONE`]) when it is set and usable.
+    pub fn session_time_zone(&self) -> Option<String> {
+        match self.get(SESSION_TIME_ZONE)? {
+            OverrideValue::Text(text) => {
+                let text = text.trim();
+                crate::records::is_session_time_zone(text).then(|| text.to_owned())
+            }
+            _ => None,
+        }
+    }
+
     /// The user's note on the connection ([`CONNECTION_NOTES`]).
     pub fn notes(&self) -> Option<String> {
         match self.get(CONNECTION_NOTES)? {
@@ -361,13 +380,14 @@ pub const fn supports_database_scope(kind: ConnectionKind) -> bool {
 pub const DEFAULT_KEEP_ALIVE_SECS: u32 = 60;
 
 /// Every setting a connection can override, by id.
-pub const OVERRIDABLE_IDS: [&str; 6] = [
+pub const OVERRIDABLE_IDS: [&str; 7] = [
     QUERY_TIMEOUT_SECS,
     CONNECT_TIMEOUT_SECS,
     KEEP_ALIVE_SECS,
     PAGE_SIZE,
     CONFIRM_DANGEROUS,
     AGENT_ACCESS,
+    DATETIME_ZONE,
 ];
 
 /// How far an AI agent (the in-app assistant, `tablex-mcp`) may go on a connection. The stored ids are
@@ -1100,6 +1120,8 @@ impl Globals {
                 self.page_size = whole_in(value, PAGE_SIZE_LIMITS).unwrap_or(self.page_size)
             }
             (CONFIRM_DANGEROUS, OverrideValue::Bool(on)) => self.confirm_dangerous = *on,
+            // Display only: the app reads the zone itself (`AppRoot::default_time_formats`).
+            (DATETIME_ZONE, _) => {}
             _ => {}
         }
     }
@@ -2556,7 +2578,7 @@ mod tests {
             !shown.contains("hunter2") && !shown.contains("alice"),
             "{shown}"
         );
-        record.db_type = "oracle".into();
+        record.db_type = "firebird".into();
         assert_eq!(settings.agent_info(&record), None, "no driver serves it");
     }
 }

@@ -572,7 +572,7 @@ async fn read_only_page(
     // Not cancellable, but not unbounded either: on a server that stopped answering, the wait
     // ends `CANCEL_GRACE` after the cancel was first seen (nothing is sent to cancel it).
     let opened = unarmed_within(CANCEL_GRACE, cancel_requested, async {
-        let scope = session_scope(client).await?;
+        let scope = session_scope(client, connection.inner.quirks()).await?;
         let (begin, end) = read_only_scope(scope, force_read_only);
         // From here the scope may exist on the server, even if `begin` fails.
         let begun = client.batch_execute(&begin).await;

@@ -61,7 +61,7 @@ pub enum PlanError {
     UnixSocket,
     /// More than one host in a kind that cannot forward several.
     MultipleHosts(ConnectionKind),
-    /// Redis / ClickHouse: no way to keep verifying the real name yet.
+    /// Redis / ClickHouse / Oracle: no way to keep verifying the real name yet.
     TlsUnsupported(ConnectionKind),
     MongoSrv,
     MongoTls,
@@ -83,6 +83,7 @@ fn kind_name(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Clickhouse => "ClickHouse",
         ConnectionKind::Duckdb => "DuckDB",
         ConnectionKind::Mssql => "SQL Server",
+        ConnectionKind::Oracle => "Oracle",
     }
 }
 
@@ -188,6 +189,7 @@ impl TunnelPlan {
             ConnectionKind::Redis => redis_target(&parts)?,
             ConnectionKind::Clickhouse => clickhouse_target(&parts)?,
             ConnectionKind::Mssql => mssql_target(&parts)?,
+            ConnectionKind::Oracle => oracle_target(&parts)?,
             ConnectionKind::Mongodb => mongodb_target(&parts)?,
         };
         Ok(Self {
@@ -218,6 +220,9 @@ impl TunnelPlan {
                 .build(),
             ConnectionKind::Mongodb => rewrite_mongodb(&parts, *address),
             ConnectionKind::Mssql => rewrite_mssql(&parts, *address),
+            ConnectionKind::Oracle => parts
+                .with_endpoint(&address.ip().to_string(), address.port())
+                .build(),
             ConnectionKind::Sqlite | ConnectionKind::Duckdb => {
                 return Err(PlanError::NoNetworkEndpoint(self.kind))
             }
@@ -713,6 +718,7 @@ fn rewrite_mysql(parts: &Parts<'_>, local: SocketAddr) -> String {
 // ---------------------------------------------------------------------------------------------
 
 const MSSQL_PORT: u16 = 1433;
+const ORACLE_PORT: u16 = 1521;
 
 fn mssql_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
     if !matches!(parts.scheme, "sqlserver" | "mssql") {
@@ -720,6 +726,31 @@ fn mssql_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
     }
     let entry = network_host(parts.single_host(ConnectionKind::Mssql)?)?;
     Ok(Endpoint::new(entry.name, entry.port.unwrap_or(MSSQL_PORT)))
+}
+
+fn oracle_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
+    if parts.scheme != "oracle" {
+        return Err(PlanError::InvalidUri("the scheme is not oracle://"));
+    }
+    // The driver lowercases a key and drops its `_`, so `connectString` and `CONNECT_STRING` count too.
+    let key = |pair: &Pair| pair.key.replace('_', "");
+    let pairs = parts.pairs();
+    if pairs.iter().any(|pair| key(pair) == "connectstring") {
+        return Err(PlanError::InvalidUri(
+            "a tunnel needs the host and port of the URI, not a `connect_string`",
+        ));
+    }
+    // The driver lets the last of `tls` / `ssl` win; TCPS would check the certificate against 127.0.0.1.
+    let tls = pairs
+        .iter()
+        .rev()
+        .find(|pair| matches!(key(pair).as_str(), "tls" | "ssl"))
+        .is_some_and(|pair| is_truthy(&pair.value));
+    if tls {
+        return Err(PlanError::TlsUnsupported(ConnectionKind::Oracle));
+    }
+    let entry = network_host(parts.single_host(ConnectionKind::Oracle)?)?;
+    Ok(Endpoint::new(entry.name, entry.port.unwrap_or(ORACLE_PORT)))
 }
 
 fn rewrite_mssql(parts: &Parts<'_>, local: SocketAddr) -> String {
@@ -1224,6 +1255,42 @@ mod tests {
             .1,
             8123
         );
+    }
+
+    // --- Oracle -----------------------------------------------------------------------------
+
+    #[test]
+    fn oracle_connect_string_in_any_spelling_is_refused() {
+        for uri in [
+            "oracle://u:p@ora.example.com/svc?connect_string=x",
+            "oracle://u:p@ora.example.com/svc?connectString=x",
+            "oracle://u:p@ora.example.com/svc?CONNECTSTRING=x",
+            "oracle://u:p@ora.example.com/svc?Connect_String=x",
+        ] {
+            assert!(matches!(refusal(ConnectionKind::Oracle, uri), PlanError::InvalidUri(_)), "{uri}");
+        }
+        assert_eq!(
+            target(ConnectionKind::Oracle, "oracle://u:p@ora.example.com/svc"),
+            ("ora.example.com".into(), 1521)
+        );
+    }
+
+    #[test]
+    fn oracle_tls_is_refused_through_a_tunnel() {
+        for uri in [
+            "oracle://u:p@ora.example.com/svc?tls=true",
+            "oracle://u:p@ora.example.com/svc?ssl=1",
+            "oracle://u:p@ora.example.com/svc?TLS=YES",
+            "oracle://u:p@ora.example.com/svc?tls=false&ssl=on",
+        ] {
+            assert_eq!(
+                refusal(ConnectionKind::Oracle, uri),
+                PlanError::TlsUnsupported(ConnectionKind::Oracle),
+                "{uri}"
+            );
+        }
+        // The last switch wins, as in the driver.
+        assert_eq!(target(ConnectionKind::Oracle, "oracle://u:p@ora.example.com/svc?tls=true&tls=false").1, 1521);
     }
 
     // --- MongoDB ----------------------------------------------------------------------------

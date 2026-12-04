@@ -343,7 +343,7 @@ async fn run_transaction(
     let mut open: Option<(String, String)> = None;
     let (mut begun, mut own) = (false, false);
     let work = async {
-        let scope = session_scope(&client)
+        let scope = session_scope(&client, connection.inner.quirks())
             .await
             .map_err(|error| statement_error(&error, cancel_requested))?;
         armed.check("mutation")?;

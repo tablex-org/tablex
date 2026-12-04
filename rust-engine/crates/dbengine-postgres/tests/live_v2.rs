@@ -545,6 +545,48 @@ fn navigator_levels_filter_and_cursor_paging() {
     assert_eq!(rejected_code(&error), "navigator.bad_request");
 }
 
+/// `payload.exclude_partitions` leaves the partitions of a partitioned table out of the object
+/// list, in SQL: the parent stays, a plain table stays, and 500 partitions do not make a short
+/// page. Without the key (a client that predates it) every partition is listed.
+#[test]
+#[ignore = "needs TABLEX_TEST_PG_URI (dedicated PostgreSQL test server)"]
+fn exclude_partitions_hides_children_and_keeps_pages_full() {
+    let uri = pg_uri();
+    let mut h = Harness::new(&uri);
+    h.exec("CREATE TABLE {s}.events (id int, n int) PARTITION BY RANGE (n)");
+    for part in 0..500 {
+        h.exec(&format!(
+            "CREATE TABLE {{s}}.events_p{part:03} PARTITION OF {{s}}.events FOR VALUES FROM ({part}) TO ({})",
+            part + 1
+        ));
+    }
+    h.exec("CREATE TABLE {s}.plain_a (id int)");
+    h.exec("CREATE TABLE {s}.plain_b (id int)");
+    let schema = h.schema.clone();
+    let current = h.scalar("SELECT current_database()");
+    let request = |exclude: Option<bool>, cursor: Option<&str>, limit: u64| {
+        let mut payload = json!({"database": current, "schema": schema});
+        if let Some(exclude) = exclude {
+            payload["exclude_partitions"] = json!(exclude);
+        }
+        json!({"parent": null, "database": current, "payload": payload, "cursor": cursor, "limit": limit})
+    };
+    // A client that does not ask sees every table, partitions included.
+    assert_eq!(names(&h.nav(request(None, None, 1000))).len(), 503);
+    assert_eq!(names(&h.nav(request(Some(false), None, 1000))).len(), 503);
+    // Asking leaves the parent and the plain tables.
+    assert_eq!(
+        names(&h.nav(request(Some(true), None, 1000))),
+        ["events", "plain_a", "plain_b"]
+    );
+    // Pages stay full: no page is cut short by rows that were filtered after the fact.
+    let first = h.nav(request(Some(true), None, 2));
+    assert_eq!(names(&first), ["events", "plain_a"]);
+    let second = h.nav(request(Some(true), first.next_cursor.as_deref(), 2));
+    assert_eq!(names(&second), ["plain_b"]);
+    assert!(second.next_cursor.is_none());
+}
+
 // ---------------------------------------------------------------------------
 // queries
 // ---------------------------------------------------------------------------
@@ -1770,7 +1812,7 @@ fn schema_objects_list_by_kind_and_show_their_source() {
     let error = h.session.describe_object(&serde_json::to_value(&missing).unwrap()).unwrap_err();
     assert_eq!(rejected_code(&error), "describe.not_found");
     let bad = h.session.list_nav_nodes(
-        &json!({"parent": null, "database": database, "payload": {"database": database, "schema": schema, "kind": "package"},
+        &json!({"parent": null, "database": database, "payload": {"database": database, "schema": schema, "kind": "cluster"},
                 "cursor": null, "limit": 10})
         .to_string(),
     );

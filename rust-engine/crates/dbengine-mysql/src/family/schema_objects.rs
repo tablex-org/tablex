@@ -52,9 +52,10 @@ pub(super) fn listing(
              WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'SEQUENCE'",
             "TABLE_NAME",
         ),
-        SchemaObjectKind::Sequence | SchemaObjectKind::Type | SchemaObjectKind::MaterializedView => {
-            return None
-        }
+        SchemaObjectKind::Sequence
+        | SchemaObjectKind::Type
+        | SchemaObjectKind::MaterializedView
+        | SchemaObjectKind::Package => return None,
     })
 }
 

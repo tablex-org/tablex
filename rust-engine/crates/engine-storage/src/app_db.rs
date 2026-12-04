@@ -35,6 +35,9 @@
 //! | `saved_aggregates` | [`crate::aggregate`] |
 //! | `connection_view_state` | [`crate::view_state`] |
 //! | `pinned_nodes` | the sidebar rows pinned to the top of their siblings ([`crate::pinned_nodes`]) |
+//! | `ssh_profiles` | the reusable SSH tunnel profiles connections link to ([`crate::ssh_profiles`]) |
+//! | `tasks`, `task_runs` | the saved tasks with their schedule, and the history of their runs ([`crate::tasks`]) |
+//! | `virtual_keys` | the primary, unique and foreign keys a user declared, never sent to the server ([`crate::virtual_keys`]) |
 //! | `documents` | JSON documents of the app: workspace session, update check, diagram layouts ([`crate::documents`]) |
 //! | `assistant_conversations` | the assistant's kept conversations ([`crate::documents`]) |
 //! | `imports` | one row per store whose old file was moved in ([`crate::legacy`]) |
@@ -209,6 +212,66 @@ const MIGRATIONS: &[&str] = &[
     // nullable: `min_reader_version` stays at 5, an older build ignores the column (its inserts and
     // selects name their columns) and a row it wrote has none.
     "ALTER TABLE query_history ADD COLUMN conn_name TEXT",
+    // 9: the reusable SSH tunnel profiles (see `crate::ssh_profiles`): one row per profile, its route
+    // as the JSON of a connection's network settings. Additive: `min_reader_version` stays at 5, an
+    // older build ignores the table and reads the snapshot of the route in each linked connection.
+    "CREATE TABLE ssh_profiles (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        settings_json TEXT NOT NULL,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    )",
+    // 10: the saved tasks and the history of their runs (see `crate::tasks`). Additive:
+    // `min_reader_version` stays at 5, an older build ignores both tables. `settings_json` and
+    // `schedule_json` are versioned JSON that keeps the keys a newer build adds.
+    "CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        settings_json TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        run_missed INTEGER NOT NULL,
+        notify_success INTEGER NOT NULL,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    );
+    CREATE TABLE task_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL,
+        started_at REAL NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        started_by TEXT NOT NULL,
+        row_count INTEGER,
+        bytes INTEGER,
+        message TEXT NOT NULL,
+        log TEXT NOT NULL,
+        output_path TEXT NOT NULL
+    );
+    CREATE INDEX idx_task_runs_task ON task_runs(task_id, started_at DESC)",
+    // 11: the virtual keys of a connection (see `crate::virtual_keys`): a primary, unique or foreign
+    // key a user declared on a table or view, kept here and never sent to the server. Additive:
+    // `min_reader_version` stays at 5, an older build ignores the table (a connection it deletes
+    // leaves its rows behind; ids are never reused, so they are never read again).
+    "CREATE TABLE virtual_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id TEXT NOT NULL,
+        database TEXT NOT NULL,
+        schema_name TEXT NOT NULL,
+        table_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        columns_json TEXT NOT NULL,
+        ref_database TEXT NOT NULL,
+        ref_schema TEXT NOT NULL,
+        ref_table TEXT NOT NULL,
+        ref_columns_json TEXT NOT NULL,
+        created_at REAL NOT NULL
+    );
+    CREATE INDEX idx_virtual_keys_connection ON virtual_keys(connection_id)",
 ];
 
 /// The schema steps, for the tests of a store that start from an earlier schema.

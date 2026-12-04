@@ -635,6 +635,8 @@ impl MyConnection {
         let config = F::CONFIG;
         let normalized = normalize_uri(uri)
             .map_err(|message| BackendError::with_code("connect.bad_request", message))?;
+        let (normalized, time_zone) = split_time_zone(&normalized)
+            .map_err(|message| BackendError::with_code("connect.bad_request", message))?;
         let (url, mut tls) = TlsParams::from_url(&normalized)?;
         let opts = Opts::from_url(&url).map_err(|_| {
             BackendError::with_code(
@@ -653,7 +655,14 @@ impl MyConnection {
             // The session talks utf8mb4: run on every connection this URI opens
             // (the session, the catalog and the `KILL QUERY` ones) and again
             // after any `reset`.
-            .init(vec![SET_NAMES])
+            .init(
+                std::iter::once(SET_NAMES.to_owned())
+                    // The session time zone the connection asked for: a named zone needs the server's
+                    // time zone tables, and a server without them refuses the connection with its own
+                    // message (`Unknown or incorrect time zone`).
+                    .chain(time_zone.map(|zone| format!("SET time_zone = '{zone}'")))
+                    .collect::<Vec<_>>(),
+            )
             .tcp_keepalive(Some(TCP_KEEPALIVE))
             .into();
         let current_db = opts.db_name().map(str::to_owned);
@@ -974,6 +983,34 @@ pub(super) fn normalize_uri(uri: &str) -> Result<String, String> {
     Err("URI must start with mysql:// or mariadb://".to_owned())
 }
 
+/// Takes the `time_zone` parameter (the session time zone tablex adds to the URI of a connection that
+/// has one) out of the URL's query, which `mysql_async` would refuse. The value is a zone name or an
+/// offset (`UTC`, `Asia/Tokyo`, `+07:00`) and nothing else: it ends up inside a quoted `SET`.
+pub(super) fn split_time_zone(url: &str) -> Result<(String, Option<String>), String> {
+    let Some((base, query)) = url.split_once('?') else {
+        return Ok((url.to_owned(), None));
+    };
+    let mut zone = None;
+    let mut kept = Vec::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_encoding::percent_decode_str(name).decode_utf8_lossy() != "time_zone" {
+            kept.push(pair);
+            continue;
+        }
+        let value = percent_encoding::percent_decode_str(value).decode_utf8_lossy().into_owned();
+        let valid = !value.is_empty()
+            && value.len() <= 64
+            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_+-/:".contains(&byte));
+        if !valid {
+            return Err("the time_zone option must be a zone name or an offset such as UTC, Asia/Tokyo or +07:00".to_owned());
+        }
+        zone = Some(value);
+    }
+    let rest = if kept.is_empty() { base.to_owned() } else { format!("{base}?{}", kept.join("&")) };
+    Ok((rest, zone))
+}
+
 pub(super) fn other_error(message: &str) -> mysql_async::Error {
     mysql_async::Error::Other(message.into())
 }
@@ -1096,6 +1133,23 @@ mod tests {
             ("8.x.1", None),
         ] {
             assert_eq!(server_version_number(version), number, "{version:?}");
+        }
+    }
+
+    #[test]
+    fn the_session_time_zone_leaves_the_url_and_is_checked() {
+        assert_eq!(split_time_zone("mysql://h/db").unwrap(), ("mysql://h/db".to_owned(), None));
+        assert_eq!(
+            split_time_zone("mysql://h/db?ssl-mode=required&time_zone=Asia%2FTokyo&x=1").unwrap(),
+            ("mysql://h/db?ssl-mode=required&x=1".to_owned(), Some("Asia/Tokyo".to_owned()))
+        );
+        assert_eq!(
+            split_time_zone("mysql://h/db?time_zone=%2B07%3A00").unwrap(),
+            ("mysql://h/db".to_owned(), Some("+07:00".to_owned()))
+        );
+        // Anything that could leave the quotes of the `SET` is refused.
+        for bad in ["", "a'b", "x%27%3B%20DROP", "UTC%20", "a".repeat(65).as_str()] {
+            assert!(split_time_zone(&format!("mysql://h/db?time_zone={bad}")).is_err(), "{bad}");
         }
     }
 

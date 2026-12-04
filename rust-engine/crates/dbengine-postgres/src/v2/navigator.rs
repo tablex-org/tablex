@@ -28,6 +28,10 @@
 //! Extra payload key `filter`: case-insensitive literal substring on object
 //! names (object level only), pushed into SQL with bound parameters.
 //!
+//! Extra payload key `exclude_partitions: true` (object level only): leaves out the partitions of a
+//! partitioned table (`pg_class.relispartition`), which the client lists under their parent. Done in
+//! SQL, so a page stays full. A driver that predates the key lists them as tables.
+//!
 //! Extra payload key `kind` (object level only): one of
 //! `engine_driver_api::sql::SchemaObjectKind`'s names. `materialized_view` lists
 //! only the materialized views (table-like nodes); `function`, `procedure`,
@@ -94,6 +98,8 @@ enum Level<'a> {
         schema: &'a str,
         filter: Option<&'a str>,
         kind: Option<SchemaObjectKind>,
+        /// `payload.exclude_partitions`: leave out the partitions of a partitioned table.
+        exclude_partitions: bool,
     },
     Columns {
         database: &'a str,
@@ -161,6 +167,11 @@ fn level(request: &NavigatorRequest) -> Result<Level<'_>, BackendError> {
             schema,
             filter: payload_str(request, "filter"),
             kind: object_kind(request)?,
+            exclude_partitions: request
+                .payload
+                .as_ref()
+                .and_then(|payload| payload.get("exclude_partitions"))
+                == Some(&Value::Bool(true)),
         },
         (Some(database), Some(schema), Some(object)) => Level::Columns {
             database,
@@ -262,6 +273,7 @@ pub(crate) fn list(
                     schema,
                     filter,
                     kind,
+                    exclude_partitions,
                 } => {
                     // One extra row tells whether another page exists.
                     let offset = i64::try_from(offset).unwrap_or(i64::MAX);
@@ -270,7 +282,15 @@ pub(crate) fn list(
                         None | Some(SchemaObjectKind::MaterializedView) => {
                             let relkind = kind.map(|_| "m");
                             inner
-                                .v2_list_objects_page(database, schema, filter, relkind, offset, fetch)
+                                .v2_list_objects_page(
+                                    database,
+                                    schema,
+                                    filter,
+                                    relkind,
+                                    exclude_partitions,
+                                    offset,
+                                    fetch,
+                                )
                                 .await?
                                 .iter()
                                 .map(|(object, comment)| {
@@ -579,7 +599,23 @@ mod tests {
                 database: "app",
                 schema: "public",
                 filter: Some("ord"),
-                kind: None
+                kind: None,
+                exclude_partitions: false
+            }
+        );
+        let excluded = request(
+            None,
+            Some("app"),
+            Some(json!({"database": "app", "schema": "public", "exclude_partitions": true})),
+        );
+        assert_eq!(
+            level(&excluded).unwrap(),
+            Level::Objects {
+                database: "app",
+                schema: "public",
+                filter: None,
+                kind: None,
+                exclude_partitions: true
             }
         );
         let functions = request(
@@ -593,13 +629,14 @@ mod tests {
                 database: "app",
                 schema: "public",
                 filter: None,
-                kind: Some(SchemaObjectKind::Function)
+                kind: Some(SchemaObjectKind::Function),
+                exclude_partitions: false
             }
         );
         let unknown = request(
             None,
             Some("app"),
-            Some(json!({"database": "app", "schema": "public", "kind": "package"})),
+            Some(json!({"database": "app", "schema": "public", "kind": "cluster"})),
         );
         assert_eq!(
             level(&unknown).unwrap_err().code.as_deref(),

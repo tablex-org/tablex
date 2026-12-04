@@ -54,7 +54,12 @@ fn driver_path() -> &'static PathBuf {
             "Redis v2 driver build failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        target_dir.join("release").join("libdbengine_redis.dylib")
+        let file = if cfg!(target_os = "macos") {
+            "libdbengine_redis.dylib"
+        } else {
+            "libdbengine_redis.so"
+        };
+        target_dir.join("release").join(file)
     })
 }
 
@@ -1823,4 +1828,356 @@ fn key_info_rename_key_and_lrem() {
         )
         .unwrap_err();
     assert!(matches!(absent, LoaderError::DriverRejected { .. }));
+}
+
+/// An integer cell of a typed page (`None` when null).
+fn int(batch: &RecordBatch, column: &str, row: usize) -> Option<i64> {
+    let array = batch.column_by_name(column).expect("column");
+    (!array.is_null(row)).then(|| array.as_primitive::<Int64Type>().value(row))
+}
+
+/// A text cell of a typed page (`None` when null).
+fn text(batch: &RecordBatch, column: &str, row: usize) -> Option<String> {
+    let array = batch.column_by_name(column).expect("column");
+    (!array.is_null(row)).then(|| array.as_string::<i32>().value(row).to_owned())
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI"]
+fn slowlog_lists_entries_summarises_and_resets() {
+    let mut fixture = Fixture::new("slowlog");
+    let capabilities = fixture.session.capabilities().clone();
+    for capability in [
+        Capability::QueryRedisSlowlog,
+        Capability::QueryRedisPubsub,
+        Capability::MutationSlowlogReset,
+    ] {
+        assert!(capabilities.has(capability), "{capability}");
+    }
+    assert!(capabilities.supports_mutation_kind("slowlog_reset"));
+
+    let old: Vec<String> = redis::cmd("CONFIG")
+        .arg("GET")
+        .arg("slowlog-log-slower-than")
+        .query(&mut fixture.redis)
+        .expect("read the threshold");
+    let _: () = redis::cmd("CONFIG")
+        .arg("SET")
+        .arg("slowlog-log-slower-than")
+        .arg(0)
+        .query(&mut fixture.redis)
+        .expect("log every command");
+    let _: () = redis::cmd("SLOWLOG")
+        .arg("RESET")
+        .query(&mut fixture.redis)
+        .unwrap();
+    let key = fixture.key("slow");
+    let _: () = redis::cmd("SET")
+        .arg(&key)
+        .arg("v")
+        .query(&mut fixture.redis)
+        .unwrap();
+    let _: () = redis::cmd("SET")
+        .arg(&key)
+        .arg(&b"\xac\xed\x00"[..])
+        .query(&mut fixture.redis)
+        .unwrap();
+
+    let summary = fixture
+        .query(
+            "redis.slowlog",
+            None,
+            serde_json::json!({"action": "summary"}),
+            0,
+            0,
+        )
+        .expect("summary");
+    assert_eq!(summary.row_count, 1);
+    let batch = fixture.batch(&summary);
+    assert!(int(&batch, "len", 0).unwrap() >= 2);
+    assert_eq!(int(&batch, "log_slower_than", 0), Some(0));
+    assert!(int(&batch, "max_len", 0).unwrap() >= 128);
+
+    let page = fixture
+        .query(
+            "redis.slowlog",
+            None,
+            serde_json::json!({"action": "get", "count": 10}),
+            0,
+            0,
+        )
+        .expect("get");
+    assert_eq!(
+        column_names(&page),
+        [
+            "id",
+            "time",
+            "duration_us",
+            "command",
+            "client",
+            "client_name"
+        ]
+    );
+    let batch = fixture.batch(&page);
+    let commands: Vec<String> = (0..batch.num_rows())
+        .filter_map(|row| text(&batch, "command", row))
+        .collect();
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.starts_with("SET ") && c.ends_with("\\xac\\xed\\x00")),
+        "{commands:?}"
+    );
+    // Newest first.
+    let ids: Vec<i64> = (0..batch.num_rows())
+        .filter_map(|row| int(&batch, "id", row))
+        .collect();
+    assert!(ids.windows(2).all(|pair| pair[0] > pair[1]), "{ids:?}");
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    assert!((now_ms - int(&batch, "time", 0).unwrap()).abs() < 120_000);
+    let capped = fixture
+        .query("redis.slowlog", None, serde_json::json!({"count": 1}), 0, 0)
+        .expect("count 1");
+    assert_eq!(capped.row_count, 1);
+    assert_eq!(
+        code(
+            fixture
+                .query(
+                    "redis.slowlog",
+                    None,
+                    serde_json::json!({"action": "nope"}),
+                    0,
+                    0
+                )
+                .err()
+                .unwrap()
+        ),
+        "query.bad_request"
+    );
+
+    let reset = fixture
+        .mutate(
+            "slowlog_reset",
+            serde_json::json!({}),
+            serde_json::json!({}),
+        )
+        .expect("reset");
+    assert!(reset.affected_rows >= 2, "{}", reset.affected_rows);
+    let len: i64 = redis::cmd("SLOWLOG")
+        .arg("LEN")
+        .query(&mut fixture.redis)
+        .unwrap();
+    // At threshold 0 the reset's own bookkeeping commands may be logged again.
+    assert!(len <= 3, "{len}");
+
+    let _: () = redis::cmd("CONFIG")
+        .arg("SET")
+        .arg("slowlog-log-slower-than")
+        .arg(&old[1])
+        .query(&mut fixture.redis)
+        .expect("restore the threshold");
+    let _: () = redis::cmd("SLOWLOG")
+        .arg("RESET")
+        .query(&mut fixture.redis)
+        .unwrap();
+}
+
+fn poll(fixture: &mut Fixture, payload: serde_json::Value) -> (RecordBatch, std::time::Duration) {
+    let started = Instant::now();
+    let page = fixture
+        .query("redis.pubsub", None, payload, 0, 0)
+        .expect("poll");
+    let elapsed = started.elapsed();
+    (fixture.batch(&page), elapsed)
+}
+
+fn publish(client: &redis::Client, channel: &str, payload: &[u8]) -> i64 {
+    let mut connection = client.get_connection().expect("publisher");
+    redis::cmd("PUBLISH")
+        .arg(channel)
+        .arg(payload)
+        .query(&mut connection)
+        .expect("publish")
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI"]
+fn pubsub_polls_channel_and_pattern_messages_in_order_and_unsubscribes() {
+    let mut fixture = Fixture::new("pubsub");
+    let client = redis::Client::open(uri()).expect("publisher client");
+    let channel = fixture.key("news");
+    let pattern = format!("{}*", fixture.key("alert."));
+    let alert = fixture.key("alert.fire");
+
+    // No messages: the poll returns after the wait with no rows.
+    let (batch, elapsed) = poll(
+        &mut fixture,
+        serde_json::json!({"subscribe": [channel], "psubscribe": [pattern], "wait_ms": 200}),
+    );
+    assert_eq!(batch.num_rows(), 0);
+    assert!(
+        elapsed >= std::time::Duration::from_millis(150),
+        "{elapsed:?}"
+    );
+    let empty = fixture
+        .query(
+            "redis.pubsub",
+            None,
+            serde_json::json!({"wait_ms": 0}),
+            0,
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        column_names(&empty),
+        [
+            "seq",
+            "received_ms",
+            "kind",
+            "pattern",
+            "channel",
+            "payload",
+            "truncated",
+            "dropped"
+        ]
+    );
+
+    // A poll returns as soon as a message is buffered, long before its wait ends.
+    let publisher = {
+        let (client, channel) = (client.clone(), channel.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            assert_eq!(publish(&client, &channel, b"first"), 1);
+        })
+    };
+    let (batch, elapsed) = poll(&mut fixture, serde_json::json!({"wait_ms": 1000}));
+    publisher.join().unwrap();
+    assert_eq!(batch.num_rows(), 1);
+    assert!(
+        elapsed < std::time::Duration::from_millis(800),
+        "{elapsed:?}"
+    );
+    assert_eq!(text(&batch, "kind", 0).as_deref(), Some("message"));
+    assert_eq!(bytes(&batch, 5, 0), b"first");
+    assert_eq!(text(&batch, "pattern", 0), None);
+
+    // Both kinds, in order, with binary payloads intact.
+    assert_eq!(publish(&client, &channel, b"second"), 1);
+    assert_eq!(publish(&client, &alert, &[0xff, 0x00, b'x']), 1);
+    assert_eq!(publish(&client, &channel, b"third"), 1);
+    let (batch, _) = poll(
+        &mut fixture,
+        serde_json::json!({"wait_ms": 1000, "max": 10}),
+    );
+    let kinds: Vec<_> = (0..batch.num_rows())
+        .map(|r| text(&batch, "kind", r).unwrap())
+        .collect();
+    assert_eq!(kinds, ["message", "pmessage", "message"]);
+    assert_eq!(
+        text(&batch, "pattern", 1).as_deref(),
+        Some(pattern.as_str())
+    );
+    assert_eq!(bytes(&batch, 4, 1), alert.as_bytes());
+    assert_eq!(bytes(&batch, 5, 1), [0xff, 0x00, b'x']);
+    let seqs: Vec<_> = (0..batch.num_rows())
+        .map(|r| int(&batch, "seq", r).unwrap())
+        .collect();
+    assert_eq!(seqs, [2, 3, 4]);
+    assert_eq!(int(&batch, "dropped", 0), Some(0));
+
+    // Subscribing again is a no-op (the whole wanted set may be sent every call); `max` limits the page.
+    for n in 0..5 {
+        publish(&client, &channel, format!("m{n}").as_bytes());
+    }
+    let (batch, _) = poll(
+        &mut fixture,
+        serde_json::json!({"subscribe": [channel], "wait_ms": 1000, "max": 2}),
+    );
+    assert_eq!(batch.num_rows(), 2);
+    let (batch, _) = poll(&mut fixture, serde_json::json!({"wait_ms": 1000}));
+    assert_eq!(batch.num_rows(), 3);
+    assert_eq!(texts(&batch, 5), ["m2", "m3", "m4"]);
+
+    // Unsubscribe: the server stops delivering.
+    let (batch, _) = poll(
+        &mut fixture,
+        serde_json::json!({"unsubscribe": [channel], "punsubscribe": [pattern], "wait_ms": 100}),
+    );
+    assert_eq!(batch.num_rows(), 0);
+    assert_eq!(publish(&client, &channel, b"nobody"), 0);
+    assert_eq!(publish(&client, &alert, b"nobody"), 0);
+
+    // The console still refuses SUBSCRIBE and points to the panel.
+    let refused = fixture
+        .command(&format!("SUBSCRIBE {channel}"), true, 0, 0)
+        .expect_err("refused");
+    match refused {
+        LoaderError::DriverRejected { code, message, .. } => {
+            assert_eq!(code, "query.unsupported");
+            assert!(message.contains("Pub/Sub panel"), "{message}");
+        }
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI"]
+fn pubsub_drops_the_oldest_when_nobody_polls_and_ends_with_the_session() {
+    let mut fixture = Fixture::new("pubsubcap");
+    let client = redis::Client::open(uri()).expect("publisher client");
+    let channel = fixture.key("flood");
+    let (batch, _) = poll(
+        &mut fixture,
+        serde_json::json!({"subscribe": [channel], "wait_ms": 0}),
+    );
+    assert_eq!(batch.num_rows(), 0);
+
+    // 20 000 messages of 1 KiB with no poll: the buffer keeps the newest 10 000.
+    let mut publisher = client.get_connection().expect("publisher");
+    let payload = vec![b'x'; 1024];
+    let mut batch_of_publishes = redis::pipe();
+    for _ in 0..20_000 {
+        batch_of_publishes
+            .cmd("PUBLISH")
+            .arg(&channel)
+            .arg(&payload)
+            .ignore();
+    }
+    batch_of_publishes
+        .query::<()>(&mut publisher)
+        .expect("publish 20 000");
+    std::thread::sleep(std::time::Duration::from_millis(1_000));
+    let (batch, _) = poll(
+        &mut fixture,
+        serde_json::json!({"wait_ms": 1000, "max": 1000}),
+    );
+    assert_eq!(batch.num_rows(), 1000);
+    let dropped = int(&batch, "dropped", 0).unwrap();
+    assert!(dropped >= 10_000, "{dropped}");
+    // The page starts after the gap: seq is not 1.
+    assert_eq!(int(&batch, "seq", 0), Some(dropped + 1));
+
+    // Closing the session ends the subscription on the server.
+    let numsub = |connection: &mut redis::Connection| -> i64 {
+        let reply: Vec<redis::Value> = redis::cmd("PUBSUB")
+            .arg("NUMSUB")
+            .arg(&channel)
+            .query(connection)
+            .expect("numsub");
+        redis::from_redis_value(&reply[1]).expect("count")
+    };
+    assert_eq!(numsub(&mut publisher), 1);
+    fixture.session.disconnect().expect("disconnect");
+    let mut left = 1;
+    for _ in 0..20 {
+        left = numsub(&mut publisher);
+        if left == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(left, 0, "the subscription went with the session");
 }

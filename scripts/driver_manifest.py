@@ -155,6 +155,7 @@ DRIVER_META = {
     "clickhouse": ("analytics", "ClickHouse column-store analytics database over the HTTP interface."),
     "duckdb": ("analytics", "DuckDB embedded analytical database files, read and written in place."),
     "mssql": ("sql", "SQL Server and Azure SQL over TDS, with SQL logins and TLS."),
+    "oracle": ("sql", "Oracle Database over its own protocol, with TLS and no Oracle Client libraries."),
 }
 
 

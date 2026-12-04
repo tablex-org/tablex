@@ -276,20 +276,31 @@ unsafe fn list_nav_nodes_unguarded(
         Ok(value) => value,
         Err(error) => return error_envelope("navigator.bad_request", &error.to_string()),
     };
-    let (driver, revision) = match driver_snapshot(connection_id) {
-        Ok(snapshot) => snapshot,
-        Err(error) => return error_envelope("navigator.not_connected", error),
-    };
-    let page = match driver.list_nav_nodes(&request) {
-        Ok(page) => page,
-        Err(error) => return error_envelope("navigator.failed", &error),
-    };
-    match revision_is_current(connection_id, revision) {
-        Ok(true) => success_json(serde_json::to_value(&page).expect("navigator page serializes")),
-        Ok(false) => error_envelope("navigator.stale", "connection changed during request"),
-        Err(error) => error_envelope("navigator.not_connected", error),
+    // A change that lands while the listing runs (a database or collection just created, which is
+    // exactly what the app lists again afterwards) may have missed it. The listing keeps no state,
+    // so it is read again instead of being refused; only a connection that changes on every try
+    // gets `navigator.stale`.
+    for _ in 0..NAVIGATOR_LISTING_TRIES {
+        let (driver, revision) = match driver_snapshot(connection_id) {
+            Ok(snapshot) => snapshot,
+            Err(error) => return error_envelope("navigator.not_connected", error),
+        };
+        let page = match driver.list_nav_nodes(&request) {
+            Ok(page) => page,
+            Err(error) => return error_envelope("navigator.failed", &error),
+        };
+        match revision_is_current(connection_id, revision) {
+            Ok(true) => return success_json(serde_json::to_value(&page).expect("navigator page serializes")),
+            Ok(false) => {}
+            Err(error) => return error_envelope("navigator.not_connected", error),
+        }
     }
+    error_envelope("navigator.stale", "connection changed during request")
 }
+
+/// How many times a navigator listing is read while the connection keeps changing under it.
+#[cfg(feature = "abi-v2")]
+const NAVIGATOR_LISTING_TRIES: usize = 3;
 
 #[cfg(feature = "abi-v2")]
 #[no_mangle]
@@ -1323,6 +1334,156 @@ mod tests {
         assert!(capabilities.has(Capability::DatabaseCreate));
         assert!(capabilities.has_any_mutation() && capabilities.has_any_export());
         assert!(capabilities.sql_dialect.is_none());
+    }
+
+    /// A backend whose database listing is overtaken by a change (the revision moves) the first
+    /// `changes` times it runs, the way a create finishing while the navigator lists does.
+    struct ChangingListing {
+        connection_id: u64,
+        changes: AtomicU64,
+        listed: Arc<AtomicU64>,
+    }
+
+    impl MongoBackend for ChangingListing {
+        fn list_database_names(&self) -> Result<Vec<String>, String> {
+            self.listed.fetch_add(1, Ordering::Relaxed);
+            if self.changes.load(Ordering::Relaxed) > 0 {
+                self.changes.fetch_sub(1, Ordering::Relaxed);
+                *SESSION.get().unwrap().lock().unwrap().revisions.get_mut(&self.connection_id).unwrap() += 1;
+            }
+            Ok(vec!["fixture_db".into()])
+        }
+        fn create_database(&self, _name: &str) -> Result<(), crate::driver::CreateDatabaseError> {
+            Err(crate::driver::CreateDatabaseError::Rejected("unused".into()))
+        }
+        fn list_collection_names(&self, _database: &str) -> Result<Vec<String>, String> {
+            Err("unused".into())
+        }
+        fn find_documents(
+            &self, _database: &str, _collection: &str, _filter: bson::Document, _sort: bson::Document,
+            _projection: Option<bson::Document>, _offset: u64, _limit: u64,
+        ) -> Result<FindDocuments, String> {
+            Err("unused".into())
+        }
+        fn insert_document(&self, _database: &str, _collection: &str, _document: bson::Document) -> Result<u64, String> {
+            Err("unused".into())
+        }
+        fn update_document(
+            &self, _database: &str, _collection: &str, _filter: bson::Document, _update: bson::Document,
+        ) -> Result<u64, String> {
+            Err("unused".into())
+        }
+        fn delete_document(&self, _database: &str, _collection: &str, _filter: bson::Document) -> Result<u64, String> {
+            Err("unused".into())
+        }
+    }
+
+    /// Lists the databases of a connection whose first `changes` listings are overtaken by a change:
+    /// the response, and how many times the backend was asked.
+    fn list_databases_while_changing(changes: u64) -> (serde_json::Value, u64) {
+        let _serial = test_serial();
+        let init = dbengine_init();
+        unsafe { dbengine_free_string(init) };
+        let id = NEXT_TEST_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
+        let _cleanup = TestConnectionCleanup([id, u64::MAX]);
+        let listed = Arc::new(AtomicU64::new(0));
+        let backend = ChangingListing { connection_id: id, changes: AtomicU64::new(changes), listed: listed.clone() };
+        {
+            let mut session = SESSION.get().unwrap().lock().unwrap();
+            session.drivers.insert(id, Arc::new(MongoDriver::from_backend(Box::new(backend))));
+            session.revisions.insert(id, 0);
+        }
+        let request = CString::new(r#"{"parent":null,"database":null,"cursor":null,"limit":100}"#).unwrap();
+        let response = unsafe { dbengine_list_nav_nodes(id, request.as_ptr()) };
+        let json = serde_json::from_str(unsafe { CStr::from_ptr(response) }.to_str().unwrap()).unwrap();
+        unsafe { dbengine_free_string(response) };
+        (json, listed.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn a_navigator_listing_overtaken_by_a_change_is_read_again() {
+        let (response, listed) = list_databases_while_changing(1);
+        assert_eq!(response["ok"], true, "{response}");
+        assert_eq!(response["value"]["nodes"][0]["label"], "fixture_db");
+        assert_eq!(listed, 2);
+    }
+
+    /// Against a disposable server: databases are created while another thread lists them, and no
+    /// listing is refused as stale. `TABLEX_TEST_MONGO_URI=mongodb://127.0.0.1:PORT cargo test -p
+    /// dbengine-mongo --features abi-v2 live_navigator -- --ignored`
+    #[test]
+    #[ignore = "needs TABLEX_TEST_MONGO_URI pointing at a disposable mongod"]
+    fn live_navigator_listings_survive_databases_created_meanwhile() {
+        let _serial = test_serial();
+        let uri = std::env::var("TABLEX_TEST_MONGO_URI").expect("TABLEX_TEST_MONGO_URI");
+        let call = |response: *mut c_char| -> serde_json::Value {
+            let json = serde_json::from_str(unsafe { CStr::from_ptr(response) }.to_str().unwrap()).unwrap();
+            unsafe { dbengine_free_string(response) };
+            json
+        };
+        let init = dbengine_init();
+        unsafe { dbengine_free_string(init) };
+        let request = CString::new(serde_json::json!({ "uri": uri }).to_string()).unwrap();
+        let connected = call(unsafe { dbengine_connect(request.as_ptr()) });
+        let id = connected["value"]["connection_id"].as_u64().expect("connected");
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let lister = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let request = CString::new(r#"{"parent":null,"database":null,"cursor":null,"limit":100}"#).unwrap();
+                let (mut listings, mut errors) = (0, Vec::new());
+                while !stop.load(Ordering::Relaxed) {
+                    let response = call(unsafe { dbengine_list_nav_nodes(id, request.as_ptr()) });
+                    listings += 1;
+                    if response["ok"] != true {
+                        errors.push(response["error"].to_string());
+                    }
+                }
+                (listings, errors)
+            })
+        };
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let names: Vec<String> = (0..20).map(|index| format!("tablex_nav_{stamp}_{index}")).collect();
+        for (index, name) in names.iter().enumerate() {
+            let request = CString::new(
+                serde_json::json!({
+                    "operation_id": index + 1, "kind": "create_database", "database": name, "object": null,
+                    "identity": null, "payload": null
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let created = call(unsafe { dbengine_mutate(id, request.as_ptr()) });
+            assert_eq!(created["ok"], true, "{created}");
+        }
+        stop.store(true, Ordering::Relaxed);
+        let (listings, errors) = lister.join().unwrap();
+        let request = CString::new(r#"{"parent":null,"database":null,"cursor":null,"limit":100}"#).unwrap();
+        let last = call(unsafe { dbengine_list_nav_nodes(id, request.as_ptr()) });
+        for name in &names {
+            let drop_request = CString::new(
+                serde_json::json!({
+                    "operation_id": 100, "kind": "drop_database", "database": name, "object": null,
+                    "identity": null, "payload": null
+                })
+                .to_string(),
+            )
+            .unwrap();
+            drop(call(unsafe { dbengine_mutate(id, drop_request.as_ptr()) }));
+        }
+        drop(call(dbengine_disconnect(id)));
+        eprintln!("{listings} listings while {} databases were created", names.len());
+        assert!(errors.is_empty(), "{errors:?}");
+        let listed = last["value"]["nodes"].as_array().expect("nodes");
+        assert!(names.iter().all(|name| listed.iter().any(|node| node["label"] == name.as_str())), "{last}");
+    }
+
+    #[test]
+    fn a_navigator_listing_that_keeps_changing_ends_stale_after_a_few_tries() {
+        let (response, listed) = list_databases_while_changing(u64::MAX);
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], "navigator.stale");
+        assert_eq!(listed, NAVIGATOR_LISTING_TRIES as u64);
     }
 
     struct TestConnectionCleanup([u64; 2]);

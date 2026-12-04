@@ -47,6 +47,12 @@ pub const UPDATE_CHECK: &str = "update-check";
 pub const UPDATE_CHECK_NAME: &str = "state";
 /// One document per diagram.
 pub const DIAGRAM: &str = "diagram";
+/// One document per named (free-form) diagram; the name is the diagram's own id, so a rename never
+/// moves the document. A build that does not know the kind never reads it.
+pub const NAMED_DIAGRAM: &str = "named-diagram";
+/// One document per connection: how its date-time and epoch columns are shown (the name is the
+/// connection's id). A build that does not know the kind never reads it.
+pub const COLUMN_TIME: &str = "column-time";
 
 /// The largest conversation body kept (and the largest old file imported).
 pub const MAX_CONVERSATION_BYTES: usize = 8 * 1024 * 1024;
@@ -246,6 +252,20 @@ pub fn rename(db: &Path, kind: &str, from: &str, to: &str) -> Result<bool, AppDb
         .map_err(at(db))?;
     tx.commit().map_err(at(db))?;
     Ok(moved > 0)
+}
+
+/// Every document of `kind` as `(name, json)`, ordered by name.
+pub fn list(db: &Path, kind: &str) -> Result<Vec<(String, String)>, AppDbError> {
+    let conn = open_kind(db, kind)?;
+    let mut statement = conn
+        .prepare("SELECT name, json FROM documents WHERE kind = ?1 ORDER BY name")
+        .map_err(at(db))?;
+    let rows = statement
+        .query_map([kind], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(at(db))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(at(db))?;
+    Ok(rows)
 }
 
 /// How many documents of `kind` there are.

@@ -26,6 +26,7 @@ fn all_fixtures() -> Vec<(D, M, String)> {
         (D::Sqlite, "sqlite"),
         (D::ClickHouse, "clickhouse"),
         (D::DuckDb, "duckdb"),
+        (D::Oracle, "oracle"),
     ] {
         let path = format!("{}/tests/fixtures/{dir}", env!("CARGO_MANIFEST_DIR"));
         for entry in std::fs::read_dir(path).unwrap() {
@@ -41,7 +42,7 @@ fn all_fixtures() -> Vec<(D, M, String)> {
 #[test]
 fn every_fixture_has_a_header_and_parses() {
     let fixtures = all_fixtures();
-    assert_eq!(fixtures.len(), 40);
+    assert_eq!(fixtures.len(), 41);
     for (d, m, path) in fixtures {
         let full = format!("{}/tests/fixtures/{path}", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(full).unwrap();
@@ -97,6 +98,7 @@ fn node_counts_and_roots() {
         ("clickhouse/index_estimate.json", M::Estimate, D::ClickHouse, 3, "Expression"),
         ("duckdb/join_estimate.json", M::Estimate, D::DuckDb, 11, "Top N"),
         ("duckdb/join_analyze.json", M::Analyze, D::DuckDb, 14, "Result Collector"),
+        ("oracle/join_estimate.tsv", M::Estimate, D::Oracle, 12, "SELECT STATEMENT"),
     ];
     for (path, mode, dialect, count, root) in expected {
         let plan = parse_fixture(dialect, mode, path);
@@ -346,6 +348,28 @@ fn sqlite_rows() {
     assert_eq!(p.nodes.iter().filter(|n| n.parent.is_none()).count(), 5);
     assert!(p.raw.starts_with("2\t0\t0\tCO-ROUTINE big\n"));
     assert!(p.nodes.iter().all(|n| n.total_cost.is_none()));
+}
+
+#[test]
+fn oracle_plan_table_rows() {
+    let p = parse_fixture(D::Oracle, M::Estimate, "oracle/join_estimate.tsv");
+    // A cost is cumulative: the root's is the whole plan's.
+    approx(p.total_cost, 32.0);
+    let sort = &p.nodes[1];
+    assert_eq!((sort.operation.as_str(), sort.depth, sort.parent), ("SORT ORDER BY", 1, Some(0)));
+    let scan = find(&p, "INDEX RANGE SCAN", Some("TABLEX.SYS_C008925"));
+    assert_eq!(scan.detail.as_deref(), Some("access: \"c\".\"ID\"<300"));
+    approx(scan.est_rows, 299.0);
+    // A step with no cost of its own (a statistics collector) has none; a join keeps its access predicate.
+    assert_eq!(find(&p, "STATISTICS COLLECTOR", None).total_cost, None);
+    let join = find(&p, "HASH JOIN", None);
+    assert_eq!(join.detail.as_deref(), Some("access: \"o\".\"CUSTOMER_ID\"=\"c\".\"ID\""));
+    let full = find(&p, "TABLE ACCESS FULL", Some("TABLEX.ORDERS"));
+    assert_eq!(full.detail.as_deref(), Some("filter: \"o\".\"CUSTOMER_ID\"<300 AND \"o\".\"TOTAL\">100"));
+    assert!(full.props.iter().any(|(k, v)| k == "Bytes" && v == "104103"));
+    assert!(p.nodes.iter().all(|n| n.actual_rows.is_none()) && p.total_time_ms.is_none());
+    // The children of a node are in the order of their ids.
+    assert_eq!(p.nodes.iter().filter(|n| n.parent == Some(3)).map(|n| n.operation.as_str()).collect::<Vec<_>>(), ["NESTED LOOPS", "TABLE ACCESS FULL"]);
 }
 
 #[test]

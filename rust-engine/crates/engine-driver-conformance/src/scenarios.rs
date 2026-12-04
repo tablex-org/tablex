@@ -10,6 +10,16 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+/// `name` the way the suite spells the fixed tables and columns (`items`, `tenant`): a fixture
+/// whose server folds names (Oracle upper-cases them) maps the server's spelling back.
+fn spelled(ctx: &Ctx, name: &str) -> String {
+    ctx.fixture.norm(name)
+}
+
+fn spelled_all<'a>(ctx: &Ctx, names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    names.into_iter().map(|name| spelled(ctx, name)).collect()
+}
+
 pub type ScenarioFn = fn(&Ctx) -> Check;
 
 /// `(name, rule it checks, implementation)`.
@@ -486,10 +496,10 @@ fn tables_page(conn: &mut Conn, request: &Value, what: &str) -> Result<Navigator
         .map_err(|e| Failure::Fail(format!("{what}: {}", crate::harness::describe(&e))))
 }
 
-fn node<'a>(page: &'a NavigatorPage, label: &str) -> Result<&'a NavigatorNode, Failure> {
+fn node<'a>(ctx: &Ctx, page: &'a NavigatorPage, label: &str) -> Result<&'a NavigatorNode, Failure> {
     page.nodes
         .iter()
-        .find(|node| node.label == label)
+        .find(|node| spelled(ctx, &node.label) == label)
         .ok_or_else(|| {
             Failure::Fail(format!(
                 "no node {label:?}; got {:?}",
@@ -503,7 +513,7 @@ fn navigator_payloads(ctx: &Ctx) -> Check {
     let mut conn = ctx.connect()?;
     let request = ctx.fixture.navigator_tables_request(&scratch.scratch);
     let page = tables_page(&mut conn, &request, "list tables")?;
-    let items = node(&page, "items")?;
+    let items = node(ctx, &page, "items")?;
     ensure!(
         matches!(items.kind.as_str(), "table"),
         "items has kind {:?}",
@@ -552,7 +562,7 @@ fn navigator_payloads(ctx: &Ctx) -> Check {
         }),
         "expand table",
     )?;
-    let names: Vec<_> = columns.nodes.iter().map(|n| n.label.as_str()).collect();
+    let names = spelled_all(ctx, columns.nodes.iter().map(|n| n.label.as_str()));
     ensure!(
         names == ["tenant", "id", "name", "qty"],
         "columns of items: {names:?}"
@@ -575,7 +585,8 @@ fn navigator_payloads(ctx: &Ctx) -> Check {
             "column payload name {:?}",
             column.column
         );
-        let key = matches!(column.column.as_str(), "tenant" | "id");
+        let column_name = spelled(ctx, &column.column);
+        let key = matches!(column_name.as_str(), "tenant" | "id");
         ensure!(
             column.details.primary_key == key,
             "{}: primary_key {} (expected {key})",
@@ -583,7 +594,7 @@ fn navigator_payloads(ctx: &Ctx) -> Check {
             column.details.primary_key
         );
         ensure!(
-            column.details.nullable == matches!(column.column.as_str(), "name" | "qty"),
+            column.details.nullable == matches!(column_name.as_str(), "name" | "qty"),
             "{}: nullable {}",
             column.column,
             column.details.nullable
@@ -674,7 +685,7 @@ fn navigator_filter(ctx: &Ctx) -> Check {
             &with_filter(filter),
             &format!("filter {filter:?}"),
         )?;
-        let got: Vec<_> = labels(&page).into_iter().collect();
+        let got: Vec<_> = labels(&page).into_iter().map(|label| spelled(ctx, &label)).collect();
         ensure!(
             got == expected,
             "filter {filter:?} returned {got:?}, expected {expected:?}"
@@ -1169,20 +1180,21 @@ fn describe_object(ctx: &Ctx) -> Check {
         .map_err(|e| Failure::Fail(format!("describe items: {}", crate::harness::describe(&e))))?;
     let properties: TableProperties = serde_json::from_value(value.clone())
         .map_err(|e| Failure::Fail(format!("response is not TableProperties: {e}: {value}")))?;
-    let names: Vec<_> = properties.columns.iter().map(|c| c.name.as_str()).collect();
+    let names = spelled_all(ctx, properties.columns.iter().map(|c| c.name.as_str()));
     ensure!(
         names == ["tenant", "id", "name", "qty"],
         "columns {names:?}"
     );
     for column in &properties.columns {
+        let name = spelled(ctx, &column.name);
         ensure!(
-            column.primary_key == matches!(column.name.as_str(), "tenant" | "id"),
+            column.primary_key == matches!(name.as_str(), "tenant" | "id"),
             "{}: primary_key {}",
             column.name,
             column.primary_key
         );
         ensure!(
-            column.nullable == matches!(column.name.as_str(), "name" | "qty"),
+            column.nullable == matches!(name.as_str(), "name" | "qty"),
             "{}: nullable {}",
             column.name,
             column.nullable
@@ -1191,7 +1203,7 @@ fn describe_object(ctx: &Ctx) -> Check {
     let keys = properties.keys.as_ref().ok_or("keys is absent")?;
     ensure!(
         keys.iter()
-            .any(|key| key.kind == ConstraintKind::PrimaryKey && key.columns == ["tenant", "id"]),
+            .any(|key| key.kind == ConstraintKind::PrimaryKey && spelled_all(ctx, key.columns.iter().map(String::as_str)) == ["tenant", "id"]),
         "no composite primary key in {keys:?}"
     );
     if ctx.fixture.supports_foreign_keys() {
@@ -1207,14 +1219,14 @@ fn describe_object(ctx: &Ctx) -> Check {
         ensure!(
             foreign_keys
                 .iter()
-                .any(|fk| fk.referenced_table.ends_with("items")
-                    && fk.columns == ["tenant", "item_id"]
-                    && fk.referenced_columns == ["tenant", "id"]),
+                .any(|fk| spelled(ctx, &fk.referenced_table).ends_with("items")
+                    && spelled_all(ctx, fk.columns.iter().map(String::as_str)) == ["tenant", "item_id"]
+                    && spelled_all(ctx, fk.referenced_columns.iter().map(String::as_str)) == ["tenant", "id"]),
             "no composite foreign key to items in {foreign_keys:?}"
         );
         if let Some(references) = properties.references.as_ref() {
             ensure!(
-                references.iter().any(|fk| fk.table.ends_with("refs")),
+                references.iter().any(|fk| spelled(ctx, &fk.table).ends_with("refs")),
                 "items.references should list refs: {references:?}"
             );
         }

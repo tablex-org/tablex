@@ -1,3 +1,6 @@
+#[cfg(feature = "parquet")]
+mod parquet_sink;
+
 use serde::Serialize;
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -9,6 +12,35 @@ pub enum ExportFormat {
     Json,
     Xlsx,
     SqlInsert,
+    /// `<rows><row><column>value</column>…</row></rows>`, see [`xml_name`].
+    Xml,
+    /// Typed columns (see [`ParquetType`]); needs the `parquet` feature.
+    Parquet,
+}
+
+/// The type a column of a Parquet file has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParquetType {
+    Bool,
+    Int64,
+    Float64,
+    /// An exact decimal (`precision` at most 38): a value with more fraction digits than `scale` is an error, never rounded.
+    Decimal { precision: u8, scale: i8 },
+    Date,
+    /// Microseconds since the epoch; a text with no offset is read as UTC. `utc`: the column is an instant (`timestamptz`).
+    Timestamp { utc: bool },
+    /// Bytes: `0x` and hex digits, or the text itself.
+    Binary,
+    /// Also JSON and everything the other types cannot hold exactly.
+    Text,
+}
+
+/// How the pages of a Parquet file are compressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ParquetCompression {
+    #[default]
+    Snappy,
+    None,
 }
 
 impl ExportFormat {
@@ -18,6 +50,8 @@ impl ExportFormat {
             "json" => Ok(Self::Json),
             "xlsx" => Ok(Self::Xlsx),
             "sql_insert" => Ok(Self::SqlInsert),
+            "xml" => Ok(Self::Xml),
+            "parquet" => Ok(Self::Parquet),
             other => Err(format!("unsupported export format: {other}")),
         }
     }
@@ -62,6 +96,8 @@ enum ExportTarget {
         workbook: Box<rust_xlsxwriter::Workbook>,
         path: PathBuf,
     },
+    #[cfg(feature = "parquet")]
+    Parquet(Box<parquet_sink::ParquetSink>),
 }
 
 impl TableExporter {
@@ -74,6 +110,10 @@ impl TableExporter {
     ) -> Result<Self, String> {
         if format == ExportFormat::SqlInsert && dialect == ExportDialect::Mongo {
             return Err("SQL INSERT export is only available for SQL databases".to_string());
+        }
+        if format == ExportFormat::Parquet {
+            let columns = columns.into_iter().map(|name| (name, ParquetType::Text)).collect();
+            return Self::create_parquet(path, columns, ParquetCompression::default());
         }
         let target = if format == ExportFormat::Xlsx {
             ExportTarget::Xlsx {
@@ -97,22 +137,68 @@ impl TableExporter {
         Ok(exporter)
     }
 
+    /// A Parquet file whose columns have the given types. Rows are written with [`Self::write_cells`], one at a time; the
+    /// writer keeps one batch and one row group of them.
+    pub fn create_parquet(
+        path: impl AsRef<Path>,
+        columns: Vec<(String, ParquetType)>,
+        compression: ParquetCompression,
+    ) -> Result<Self, String> {
+        #[cfg(feature = "parquet")]
+        {
+            let sink = parquet_sink::ParquetSink::create(path.as_ref(), &columns, compression)?;
+            Ok(Self {
+                target: ExportTarget::Parquet(Box::new(sink)),
+                format: ExportFormat::Parquet,
+                dialect: ExportDialect::Postgres,
+                table_name: String::new(),
+                columns: columns.into_iter().map(|(name, _)| name).collect(),
+                rows_written: 0,
+            })
+        }
+        #[cfg(not(feature = "parquet"))]
+        {
+            let _ = (path, columns, compression);
+            Err("this build cannot write Parquet files".to_string())
+        }
+    }
+
     pub fn write_rows(&mut self, rows: &[Vec<String>]) -> Result<(), String> {
         for row in rows {
+            if matches!(self.format, ExportFormat::Xml | ExportFormat::Parquet) {
+                // The word `null` is a NULL here, as in the JSON and SQL writers.
+                let cells: Vec<ExportCell<'_>> =
+                    row.iter().map(|value| if value == "null" { ExportCell::Null } else { ExportCell::Text(value) }).collect();
+                self.write_cells(&cells)?;
+                continue;
+            }
             match self.format {
                 ExportFormat::Csv => self.write_csv_row(row)?,
                 ExportFormat::Json => self.write_json_row(row)?,
                 ExportFormat::SqlInsert => self.write_sql_row(row)?,
                 ExportFormat::Xlsx => self.write_xlsx_row(row)?,
+                ExportFormat::Xml | ExportFormat::Parquet => unreachable!("written through write_cells"),
             }
             self.rows_written += 1;
         }
         Ok(())
     }
 
-    /// Writes typed rows. An XLSX sheet gets numbers, booleans and blanks as such; the text formats get the words
-    /// `null`, `true` and `false` for NULL and booleans, as [`Self::write_rows`] reads them.
+    /// Writes typed rows. An XLSX sheet gets numbers, booleans and blanks as such, a Parquet file the typed values of its
+    /// columns, an XML file `null="true"` for a NULL; the other text formats get the words `null`, `true` and `false` for
+    /// NULL and booleans, as [`Self::write_rows`] reads them.
     pub fn write_cells(&mut self, row: &[ExportCell<'_>]) -> Result<(), String> {
+        #[cfg(feature = "parquet")]
+        if let ExportTarget::Parquet(sink) = &mut self.target {
+            sink.write_cells(row)?;
+            self.rows_written += 1;
+            return Ok(());
+        }
+        if self.format == ExportFormat::Xml {
+            self.write_xml_row(row)?;
+            self.rows_written += 1;
+            return Ok(());
+        }
         if let (ExportFormat::Xlsx, ExportTarget::Xlsx { workbook, .. }) = (self.format, &mut self.target) {
             let worksheet = workbook
                 .worksheet_from_index(0)
@@ -165,13 +251,19 @@ impl TableExporter {
                 .text_writer()?
                 .write_all(b";\n")
                 .map_err(|error| error.to_string())?,
+            ExportFormat::Xml => self
+                .text_writer()?
+                .write_all(b"</rows>\n")
+                .map_err(|error| error.to_string())?,
             _ => {}
         }
-        match &mut self.target {
-            ExportTarget::Text(writer) => writer.flush().map_err(|error| error.to_string())?,
-            ExportTarget::Xlsx { workbook, path } => {
+        match self.target {
+            ExportTarget::Text(mut writer) => writer.flush().map_err(|error| error.to_string())?,
+            ExportTarget::Xlsx { mut workbook, path } => {
                 workbook.save(path).map_err(|error| error.to_string())?
             }
+            #[cfg(feature = "parquet")]
+            ExportTarget::Parquet(sink) => sink.finish()?,
         }
         Ok(self.rows_written)
     }
@@ -191,7 +283,11 @@ impl TableExporter {
                 .text_writer()?
                 .write_all(b"[")
                 .map_err(|error| error.to_string()),
-            ExportFormat::SqlInsert => Ok(()),
+            ExportFormat::SqlInsert | ExportFormat::Parquet => Ok(()),
+            ExportFormat::Xml => self
+                .text_writer()?
+                .write_all(b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rows>\n")
+                .map_err(|error| error.to_string()),
             ExportFormat::Xlsx => {
                 if let ExportTarget::Xlsx { workbook, .. } = &mut self.target {
                     // One row at a time goes to a temporary file: the sheet is never held (rows are written in order).
@@ -294,10 +390,83 @@ impl TableExporter {
         Ok(())
     }
 
+    fn write_xml_row(&mut self, row: &[ExportCell<'_>]) -> Result<(), String> {
+        let mut line = String::from("  <row>\n");
+        for (index, name) in self.columns.iter().enumerate() {
+            let (element, changed) = xml_name(name);
+            line.push_str("    <");
+            line.push_str(&element);
+            if changed {
+                line.push_str(" name=\"");
+                push_xml_escaped(&mut line, name, true);
+                line.push('"');
+            }
+            match row.get(index).copied().unwrap_or(ExportCell::Null) {
+                ExportCell::Null => line.push_str(" null=\"true\"/>\n"),
+                ExportCell::Text(text) | ExportCell::Number(text) => {
+                    line.push('>');
+                    push_xml_escaped(&mut line, text, false);
+                    line.push_str("</");
+                    line.push_str(&element);
+                    line.push_str(">\n");
+                }
+                ExportCell::Bool(value) => {
+                    line.push_str(if value { ">true</" } else { ">false</" });
+                    line.push_str(&element);
+                    line.push_str(">\n");
+                }
+            }
+        }
+        line.push_str("  </row>\n");
+        self.text_writer()?.write_all(line.as_bytes()).map_err(|error| error.to_string())
+    }
+
     fn text_writer(&mut self) -> Result<&mut BufWriter<File>, String> {
         match &mut self.target {
             ExportTarget::Text(writer) => Ok(writer),
             ExportTarget::Xlsx { .. } => Err("text writer requested for XLSX export".to_string()),
+            #[cfg(feature = "parquet")]
+            ExportTarget::Parquet(_) => Err("text writer requested for Parquet export".to_string()),
+        }
+    }
+}
+
+/// `name` as an XML element name, and whether it had to change: a character a name cannot hold becomes `_`, and a name
+/// that cannot start with its first character (a digit, `-`, `.`) or is empty gets a `_` in front. A name that is
+/// already valid is returned as it is.
+pub fn xml_name(name: &str) -> (String, bool) {
+    let start = |c: char| {
+        matches!(c, 'A'..='Z' | '_' | 'a'..='z' | '\u{C0}'..='\u{D6}' | '\u{D8}'..='\u{F6}' | '\u{F8}'..='\u{2FF}'
+            | '\u{370}'..='\u{37D}' | '\u{37F}'..='\u{1FFF}' | '\u{200C}'..='\u{200D}' | '\u{2070}'..='\u{218F}'
+            | '\u{2C00}'..='\u{2FEF}' | '\u{3001}'..='\u{D7FF}' | '\u{F900}'..='\u{FDCF}' | '\u{FDF0}'..='\u{FFFD}'
+            | '\u{10000}'..='\u{EFFFF}')
+    };
+    let part = |c: char| start(c) || matches!(c, '-' | '.' | '0'..='9' | '\u{B7}' | '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}');
+    let mut valid = String::with_capacity(name.len() + 1);
+    if !name.chars().next().is_some_and(start) {
+        valid.push('_');
+    }
+    valid.extend(name.chars().map(|c| if part(c) { c } else { '_' }));
+    let changed = valid != name;
+    (valid, changed)
+}
+
+/// Appends `text` with what XML cannot hold escaped: `&`, `<`, `>`, a carriage return (so a reader does not fold it into a
+/// line feed) and, in an attribute, the quote, tab and line feed. A character XML 1.0 forbids (control characters other
+/// than tab, line feed and carriage return, U+FFFE, U+FFFF) becomes U+FFFD.
+fn push_xml_escaped(out: &mut String, text: &str, attribute: bool) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\r' => out.push_str("&#13;"),
+            '"' if attribute => out.push_str("&quot;"),
+            '\t' if attribute => out.push_str("&#9;"),
+            '\n' if attribute => out.push_str("&#10;"),
+            '\t' | '\n' => out.push(c),
+            c if c < ' ' || c == '\u{FFFE}' || c == '\u{FFFF}' => out.push('\u{FFFD}'),
+            c => out.push(c),
         }
     }
 }
@@ -429,5 +598,113 @@ mod tests {
         let output = std::fs::read_to_string(&path).expect("read export");
         assert_eq!(output, "id,name\n1,\"Ada, Jr.\"\n");
         let _ = std::fs::remove_file(path);
+    }
+
+    fn xml_file(columns: &[&str], rows: &[Vec<ExportCell<'_>>]) -> String {
+        let path = std::env::temp_dir().join(format!("engine-export-xml-{}-{}.xml", std::process::id(), rows.len()));
+        let mut exporter = TableExporter::create(
+            &path,
+            ExportFormat::Xml,
+            ExportDialect::Postgres,
+            "t".into(),
+            columns.iter().map(|name| (*name).to_string()).collect(),
+        )
+        .expect("create exporter");
+        for row in rows {
+            exporter.write_cells(row).expect("write row");
+        }
+        assert_eq!(exporter.finish().expect("finish export"), rows.len());
+        let text = std::fs::read_to_string(&path).expect("read export");
+        let _ = std::fs::remove_file(path);
+        text
+    }
+
+    /// The names of the elements of a document in order (an end tag is `/name`); `Err` when it is not well formed
+    /// (mismatched tags, a bad entity or a bad attribute).
+    fn xml_elements(text: &str) -> Result<Vec<String>, String> {
+        use quick_xml::events::Event;
+        let mut reader = quick_xml::Reader::from_str(text);
+        let mut names = Vec::new();
+        loop {
+            match reader.read_event().map_err(|error| error.to_string())? {
+                Event::Eof => return Ok(names),
+                Event::Start(start) => {
+                    start.attributes().try_for_each(|attribute| attribute.map(|_| ())).map_err(|error| error.to_string())?;
+                    names.push(String::from_utf8_lossy(start.name().as_ref()).into_owned());
+                }
+                Event::Empty(start) => {
+                    start.attributes().try_for_each(|attribute| attribute.map(|_| ())).map_err(|error| error.to_string())?;
+                    names.push(String::from_utf8_lossy(start.name().as_ref()).into_owned());
+                    names.push(format!("/{}", String::from_utf8_lossy(start.name().as_ref())));
+                }
+                Event::End(end) => names.push(format!("/{}", String::from_utf8_lossy(end.name().as_ref()))),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn xml_names_are_made_valid_and_say_whether_they_changed() {
+        assert_eq!(xml_name("user_id"), ("user_id".to_string(), false));
+        assert_eq!(xml_name("名前"), ("名前".to_string(), false));
+        assert_eq!(xml_name("first name"), ("first_name".to_string(), true));
+        assert_eq!(xml_name("1st"), ("_1st".to_string(), true));
+        assert_eq!(xml_name("-x"), ("_-x".to_string(), true));
+        assert_eq!(xml_name(""), ("_".to_string(), true));
+        assert_eq!(xml_name("a:b"), ("a_b".to_string(), true));
+        assert_eq!(xml_name("a<b>&\"c"), ("a_b___c".to_string(), true));
+        assert_eq!(xml_name("count(*)"), ("count___".to_string(), true));
+        assert_eq!(xml_name("x.y-z"), ("x.y-z".to_string(), false));
+    }
+
+    #[test]
+    fn xml_export_is_well_formed_with_nulls_escapes_and_original_names() {
+        let text = xml_file(
+            &["id", "first name", "note\"<&", "ok"],
+            &[
+                vec![ExportCell::Number("1"), ExportCell::Text("Ada"), ExportCell::Text("a < b && c > \"d\" 'e'"), ExportCell::Bool(true)],
+                vec![ExportCell::Number("2"), ExportCell::Null, ExportCell::Text(""), ExportCell::Bool(false)],
+                vec![ExportCell::Number("3"), ExportCell::Text("line\r\nbreak\ttab"), ExportCell::Text("bell\u{7} nul\u{0} é 日本 😀"), ExportCell::Null],
+            ],
+        );
+        assert!(text.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rows>\n"));
+        assert!(text.ends_with("</rows>\n"));
+        let elements = xml_elements(&text).expect("well formed");
+        assert_eq!(elements.iter().filter(|name| *name == "row").count(), 3);
+        assert_eq!(elements.iter().filter(|name| *name == "id").count(), 3);
+        // The original name is kept in an attribute, escaped; a name that was valid has none.
+        assert!(text.contains("<note___ name=\"note&quot;&lt;&amp;\">a &lt; b &amp;&amp; c &gt; \"d\" 'e'</note___>"), "{text}");
+        assert!(text.contains("<id>1</id>") && text.contains("<ok>true</ok>") && text.contains("<ok>false</ok>"), "{text}");
+        // A NULL is an empty element with null="true"; an empty text is not a NULL.
+        assert!(text.contains("<first_name name=\"first name\" null=\"true\"/>"), "{text}");
+        assert!(text.contains("<ok null=\"true\"/>"), "{text}");
+        assert!(text.contains("<note___ name=\"note&quot;&lt;&amp;\"></note___>"), "{text}");
+        // A carriage return is a character reference, so a reader keeps it; what XML 1.0 forbids becomes U+FFFD.
+        assert!(text.contains("line&#13;\nbreak\ttab"), "{text}");
+        assert!(text.contains("bell\u{FFFD} nul\u{FFFD} é 日本 😀"), "{text}");
+    }
+
+    #[test]
+    fn xml_export_of_no_rows_and_of_text_rows_is_well_formed() {
+        assert_eq!(xml_elements(&xml_file(&["a"], &[])).expect("well formed"), ["rows", "/rows"]);
+        let path = std::env::temp_dir().join(format!("engine-export-xml-text-{}.xml", std::process::id()));
+        let mut exporter = TableExporter::create(&path, ExportFormat::Xml, ExportDialect::Postgres, "t".into(), vec!["a".into(), "b".into()]).unwrap();
+        exporter.write_rows(&[vec!["x".into(), "null".into()]]).unwrap();
+        assert_eq!(exporter.finish().unwrap(), 1);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("<a>x</a>") && text.contains("<b null=\"true\"/>"), "{text}");
+        assert!(xml_elements(&text).is_ok());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_document_that_is_not_well_formed_is_caught_by_the_checker() {
+        assert!(xml_elements("<rows><row></rows>").is_err());
+    }
+
+    #[test]
+    fn xml_and_parquet_are_export_format_names() {
+        assert_eq!(ExportFormat::parse("xml"), Ok(ExportFormat::Xml));
+        assert_eq!(ExportFormat::parse("parquet"), Ok(ExportFormat::Parquet));
     }
 }

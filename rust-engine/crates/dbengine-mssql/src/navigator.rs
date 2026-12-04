@@ -324,7 +324,12 @@ async fn objects(
             "q.name",
             "''",
         ),
-        Some(SchemaObjectKind::MaterializedView | SchemaObjectKind::Type | SchemaObjectKind::Event) => {
+        Some(
+            SchemaObjectKind::MaterializedView
+            | SchemaObjectKind::Type
+            | SchemaObjectKind::Event
+            | SchemaObjectKind::Package,
+        ) => {
             return Ok(NavigatorPage {
                 nodes: Vec::new(),
                 next_cursor: None,
@@ -516,7 +521,7 @@ mod tests {
         // A table's own request wins over the flag.
         let one = request(None, Some("app"), Some(json!({"schema": "dbo", "object": "t", "columns": true})));
         assert!(matches!(level(&one).unwrap(), Level::Columns { .. }));
-        let unknown = request(None, Some("app"), Some(json!({"schema": "dbo", "kind": "package"})));
+        let unknown = request(None, Some("app"), Some(json!({"schema": "dbo", "kind": "cluster"})));
         assert_eq!(level(&unknown).unwrap_err().code.as_deref(), Some("navigator.bad_request"));
         assert!(level(&request(None, None, Some(json!({"schema": "dbo"})))).is_err());
     }

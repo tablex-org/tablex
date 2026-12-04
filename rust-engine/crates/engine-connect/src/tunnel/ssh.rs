@@ -102,6 +102,13 @@ pub struct SshSettings {
     /// SSH servers dialled before the bastion, first dialled first (at most `engine_net::MAX_JUMPS`).
     pub jumps: Vec<JumpSettings>,
     pub proxy: ProxySettings,
+    /// The SSH profile the route comes from (`ssh.profileId`). The fields above then hold a
+    /// snapshot of the profile's route (what an older build connects with); a connect uses
+    /// [`Self::resolve`], which takes the route from the profile.
+    pub profile_id: Option<String>,
+    /// The profile's name when the snapshot was written (display, and the message of a profile that
+    /// was deleted).
+    pub profile_name: String,
 }
 
 impl Default for SshSettings {
@@ -120,6 +127,8 @@ impl Default for SshSettings {
             save_secrets: true,
             jumps: Vec::new(),
             proxy: ProxySettings::default(),
+            profile_id: None,
+            profile_name: String::new(),
         }
     }
 }
@@ -219,6 +228,10 @@ impl SshSettings {
         settings.allow_legacy_algorithms = flag_of(&ssh, "allowLegacyAlgorithms").unwrap_or(false);
         settings.save_secrets = flag_of(&ssh, "saveSecrets").unwrap_or(true);
         settings.jumps = parse_jumps(&ssh)?;
+        settings.profile_id = text_of(&ssh, "profileId")
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty());
+        settings.profile_name = text_of(&ssh, "profileName").unwrap_or_default();
         Ok(settings)
     }
 
@@ -258,6 +271,19 @@ impl SshSettings {
                 "jumps".into(),
                 Value::Array(self.jumps.iter().map(JumpSettings::to_json).collect()),
             );
+        }
+        match &self.profile_id {
+            Some(id) => {
+                ssh.insert("profileId".into(), json!(id));
+            }
+            None => {
+                ssh.remove("profileId");
+            }
+        }
+        if self.profile_name.is_empty() {
+            ssh.remove("profileName");
+        } else {
+            ssh.insert("profileName".into(), json!(self.profile_name));
         }
         root.insert("ssh".into(), Value::Object(ssh));
         if self.proxy != ProxySettings::default() || root.contains_key("proxy") {
@@ -651,6 +677,8 @@ impl SshSecrets {
         settings: &SshSettings,
     ) -> Self {
         let mut secrets = Self::default();
+        // A route that comes from a profile keeps its secrets under the profile's account.
+        let accounts = settings.secret_accounts(accounts);
         for (hop, need) in settings.saved_slots() {
             let saved = accounts
                 .iter()

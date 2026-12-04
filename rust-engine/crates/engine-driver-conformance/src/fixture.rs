@@ -57,6 +57,13 @@ pub trait SqlFixture: Sync {
     fn identifier_quote(&self) -> &str;
     fn supports_schemas(&self) -> bool;
 
+    /// A table or column name as the server reports it, spelled the way the suite writes the
+    /// fixed schema above (`items`, `tenant`): the identity for a server that keeps the case it
+    /// was given, lower case for one that folds unquoted names to upper case (Oracle).
+    fn norm(&self, name: &str) -> String {
+        name.to_owned()
+    }
+
     /// Whether the dialect has `CREATE DATABASE` (`database.create`,
     /// `create_database` mutations). `false` (SQLite: a database is a file) makes
     /// the `capabilities` scenario require that the token is *not* advertised and

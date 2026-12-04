@@ -313,7 +313,8 @@ impl RoutineKind {
             SchemaObjectKind::Event => Some(Self::Event),
             SchemaObjectKind::MaterializedView
             | SchemaObjectKind::Sequence
-            | SchemaObjectKind::Type => None,
+            | SchemaObjectKind::Type
+            | SchemaObjectKind::Package => None,
         }
     }
 }

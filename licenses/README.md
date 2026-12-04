@@ -18,10 +18,12 @@ with the client library of its database, which keeps its own licence:
 | DuckDB | `duckdb`, DuckDB | MIT |
 | SQL Server | `tiberius` (vendored in `rust-engine/vendor/tiberius`, changed) | MIT OR Apache-2.0 |
 | ClickHouse | none (HTTP with `ureq`) | MIT OR Apache-2.0 |
+| Oracle | `oracledb` (Oracle's own pure-Rust client, vendored in `rust-engine/vendor/oracledb`, changed; no Oracle Client libraries) | UPL-1.0 OR Apache-2.0 |
 
 ## Vendored code
 
 | Crate | Where | Licence | Change |
 | --- | --- | --- | --- |
 | `tiberius` 0.13.0 | `rust-engine/vendor/tiberius` | MIT OR Apache-2.0 | see its `PATCHES.md` |
-| `gpui-pre-macros` 0.3.14 | `vendor/gpui-pre-macros` | Apache-2.0 | proc macros (build time only); test teardown changed, see its `PATCHES.md` |
+| `oracledb` 26.0.0-beta.6 | `rust-engine/vendor/oracledb` | UPL-1.0 OR Apache-2.0 | see its `PATCHES.md` |
+| `gpui-pre-macros` 0.3.15 | `vendor/gpui-pre-macros` | Apache-2.0 | proc macros (build time only); test teardown changed, see its `PATCHES.md` |
