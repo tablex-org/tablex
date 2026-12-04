@@ -328,6 +328,14 @@ fn mutations_and_describe_through_the_exported_symbols() {
         "the id was given: nothing to report: {inserted}"
     );
     // A batch of inserts that leave the rowid key out gets the ids back, in order.
+    let changes = json!([
+        {"op": "insert", "values": {"name": "e"}},
+        {"op": "update", "key": {"id": 1}, "values": {"name": "c"}},
+        {"op": "insert", "values": {"name": "f"}},
+    ]);
+    // Only when it is asked for.
+    let silent = mutate(19, "batch", json!({ "changes": changes }));
+    assert!(silent["value"].get("inserted_keys").is_none(), "{silent}");
     let generated = mutate(
         20,
         "batch",
@@ -335,9 +343,9 @@ fn mutations_and_describe_through_the_exported_symbols() {
             {"op": "insert", "values": {"name": "b"}},
             {"op": "update", "key": {"id": 1}, "values": {"name": "c"}},
             {"op": "insert", "values": {"name": "d"}},
-        ]}),
+        ], "report_inserted_keys": true}),
     );
-    assert_eq!(generated["value"]["inserted_keys"], json!([{"id": 2}, {"id": 3}]), "{generated}");
+    assert_eq!(generated["value"]["inserted_keys"], json!([{"id": 4}, {"id": 5}]), "{generated}");
     let missing = mutate(
         3,
         "update",

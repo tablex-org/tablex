@@ -66,6 +66,8 @@ fn contract(code: &'static str, message: impl Into<String>) -> Failure {
 pub(crate) struct Plan {
     pub(crate) table: String,
     pub(crate) changes: Vec<SqlRowChange>,
+    /// The host asked for the rowids the inserts got (`SqlBatch::report_inserted_keys`).
+    pub(crate) report_keys: bool,
 }
 
 impl Plan {
@@ -110,7 +112,7 @@ impl Plan {
             .clone()
             .filter(|table| !table.is_empty())
             .ok_or_else(|| bad("a mutation needs the table in `object`".into()))?;
-        Ok(Self { table, changes })
+        Ok(Self { table, changes, report_keys: request.wants_inserted_keys() })
     }
 }
 
@@ -234,6 +236,9 @@ impl Column {
 #[derive(Debug, Default)]
 pub(crate) struct TableInfo {
     columns: Vec<Column>,
+    /// The primary key has an index of its own: the key is not the rowid's alias (`INTEGER PRIMARY KEY DESC`, a
+    /// `WITHOUT ROWID` table).
+    pk_index: bool,
 }
 
 impl TableInfo {
@@ -248,12 +253,20 @@ impl TableInfo {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Self { columns })
+        let pk_index: i64 = conn.query_row(
+            "SELECT count(*) FROM pragma_index_list(?) WHERE origin = 'pk'",
+            [table],
+            |row| row.get(0),
+        )?;
+        Ok(Self { columns, pk_index: pk_index > 0 })
     }
 
     /// The single `INTEGER PRIMARY KEY` column, which SQLite fills with the new row's rowid when an
     /// insert leaves it out or gives NULL. (Any other key is the caller's to give.)
     fn rowid_alias(&self) -> Option<&Column> {
+        if self.pk_index {
+            return None;
+        }
         let mut keys = self.columns.iter().filter(|column| column.primary_key);
         let key = keys.next().filter(|key| key.declared.trim().eq_ignore_ascii_case("INTEGER"))?;
         keys.next().is_none().then_some(key)
@@ -618,7 +631,9 @@ pub(crate) fn apply_all(
             }
         })?;
         affected += changed;
-        keys.extend(inserted);
+        if plan.report_keys {
+            keys.extend(inserted);
+        }
     }
     Ok((affected, keys))
 }
@@ -698,6 +713,7 @@ mod tests {
         Plan {
             table: table.into(),
             changes: changes.into_iter().map(change).collect(),
+            report_keys: true,
         }
     }
 
@@ -1483,8 +1499,23 @@ mod tests {
         // One entry per insert, in order: the generated id when the insert left it out or gave NULL.
         let key = |id: i64| json!({ "id": id }).as_object().cloned().unwrap();
         assert_eq!(keys, vec![key(41), key(42), Map::new(), key(43)]);
+        // Not asked: nothing is reported.
+        let silent = Plan { report_keys: false, ..plan("events", vec![json!({"op": "insert", "values": {"name": "z"}})]) };
+        let (done, _) = in_savepoint(&conn, "sp", |conn| apply_all(conn, &silent));
+        assert!(done.unwrap().1.is_empty());
         // A key that is not the rowid, or spans columns, is the caller's to give: nothing to report.
-        for (table, values) in [("tagged", json!({"tag": "x"})), ("pair", json!({"a": 1, "b": 2}))] {
+        conn.execute_batch(
+            "CREATE TABLE descending (id INTEGER PRIMARY KEY DESC, v INT);
+             CREATE TABLE norowid (id INTEGER PRIMARY KEY, v INT) WITHOUT ROWID;",
+        )
+        .unwrap();
+        for (table, values) in [
+            ("tagged", json!({"tag": "x"})),
+            ("pair", json!({"a": 1, "b": 2})),
+            // `INTEGER PRIMARY KEY DESC` is not the rowid's alias, and a WITHOUT ROWID table has none.
+            ("descending", json!({"v": 1})),
+            ("norowid", json!({"id": 5, "v": 1})),
+        ] {
             let insert = plan(table, vec![json!({"op": "insert", "values": values})]);
             let (done, _) = in_savepoint(&conn, "sp", |conn| apply_all(conn, &insert));
             assert_eq!(done.unwrap().1, vec![Map::new()], "{table}");
