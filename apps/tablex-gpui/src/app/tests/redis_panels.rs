@@ -813,8 +813,15 @@ fn closing_the_tab_ends_the_session_and_the_loop_and_so_does_disconnecting(cx: &
     rig.wait_rows(1);
     rig.app.update(rig.visual, |this, cx| this.disconnect_connection(RP, cx));
     settle(rig.visual);
-    let server = rig.server.clone();
-    wait_until(rig.visual, "the session to be let go", |_| server.lock().unwrap().closed >= 1);
+    let (server, view) = (rig.server.clone(), rig.pubsub());
+    // A poll that was on its way when the connection closed may open a session of its own before it sees the close
+    // (the view lets that one go too): wait until it is over, so what is counted below is what the reopen does.
+    wait_until(rig.visual, "the session and any poll in flight to be let go", |visual| {
+        let state = server.lock().unwrap();
+        state.closed >= 1 && state.closed == state.opened && !view.read_with(visual, |view, cx| view.snapshot(cx).polling)
+    });
+    // The tab's session is let go when the view drops, which a handle here would hold back.
+    drop(view);
     assert!(rig.ps().error.is_some_and(|text| text.contains("closed")));
     assert_eq!(rig.ps().rows.len(), 1, "what arrived stays on screen");
     let polls = rig.server.lock().unwrap().polls.len();
@@ -822,16 +829,18 @@ fn closing_the_tab_ends_the_session_and_the_loop_and_so_does_disconnecting(cx: &
     settle(rig.visual);
     assert_eq!(rig.server.lock().unwrap().polls.len(), polls, "nothing polls while the connection is closed");
     rig.server.lock().unwrap().channels.clear();
+    let before = rig.server.lock().unwrap().opened;
     rp_reconnect(&mut rig);
     let server = rig.server.clone();
     wait_until(rig.visual, "the subscription to be sent to a new session", |_| server.lock().unwrap().channels.contains("news"));
-    assert_eq!(rig.server.lock().unwrap().opened, 2);
+    assert_eq!(rig.server.lock().unwrap().opened, before + 1, "one new session");
     // Closing the tab: the session goes and nothing polls again.
     let tab_id = rig.app.read_with(rig.visual, |this, _| this.workspace.active_tab().unwrap().id);
+    let closed = rig.server.lock().unwrap().closed;
     rig.app.update(rig.visual, |this, cx| this.close_tab(tab_id, cx));
     settle(rig.visual);
     let server = rig.server.clone();
-    wait_until(rig.visual, "both sessions to be let go", |_| server.lock().unwrap().closed >= 2);
+    wait_until(rig.visual, "the new session to be let go", |_| server.lock().unwrap().closed > closed);
     let polls = rig.server.lock().unwrap().polls.len();
     rig.visual.cx.executor().advance_clock(std::time::Duration::from_secs(2));
     settle(rig.visual);
