@@ -23,11 +23,11 @@ pub struct PaginationState {
     /// on screen until that run's result arrives (a refused, failed or
     /// cancelled run leaves it alone).
     pending_page: Option<u64>,
-    /// Rows an Apply deleted from the page on screen without reading it again: the rows after them moved up, so
-    /// every page after the first starts that many rows earlier (a Next would otherwise skip them). Kept until the
-    /// first page is read again or the paging is reset. Rows an Apply inserted in place are not counted: one may
-    /// show again on a later page (a duplicate, never a loss).
-    removed_in_place: u64,
+    /// Rows an Apply deleted from a page on screen without reading it again, as (page, rows): the rows after them
+    /// moved up, so every LATER page starts that many rows earlier (a Next would otherwise skip them); that page and
+    /// the ones before it keep their start. Kept until the first page is read again or the paging is reset. Rows an
+    /// Apply inserted in place are not counted: one may show again on a later page (a duplicate, never a loss).
+    removed_in_place: Vec<(u64, u64)>,
 }
 
 impl Default for PaginationState {
@@ -44,13 +44,20 @@ impl PaginationState {
             has_next: false,
             exact_total: None,
             pending_page: None,
-            removed_in_place: 0,
+            removed_in_place: Vec::new(),
         }
     }
 
     /// An Apply took `rows` out of the page on screen in place: the pages after it start that many rows earlier.
     pub fn note_rows_removed_in_place(&mut self, rows: usize) {
-        self.removed_in_place = self.removed_in_place.saturating_add(rows as u64);
+        if rows == 0 {
+            return;
+        }
+        let page = self.page;
+        match self.removed_in_place.iter_mut().find(|(at, _)| *at == page) {
+            Some((_, count)) => *count = count.saturating_add(rows as u64),
+            None => self.removed_in_place.push((page, rows as u64)),
+        }
     }
 
     pub fn page(&self) -> u64 {
@@ -67,7 +74,12 @@ impl PaginationState {
 
     pub fn offset_of(&self, page: u64) -> i64 {
         let rows = page.saturating_mul(self.page_size as u64);
-        let rows = if page == 0 { 0 } else { rows.saturating_sub(self.removed_in_place) };
+        let removed = self
+            .removed_in_place
+            .iter()
+            .filter(|(at, _)| *at < page)
+            .fold(0u64, |sum, (_, count)| sum.saturating_add(*count));
+        let rows = rows.saturating_sub(removed);
         rows.min(i64::MAX as u64) as i64
     }
 
@@ -99,7 +111,7 @@ impl PaginationState {
             self.page = page;
             // The first page read again starts from row 0: what was removed from a page before is behind it.
             if page == 0 {
-                self.removed_in_place = 0;
+                self.removed_in_place.clear();
             }
         }
     }
@@ -179,7 +191,7 @@ impl PaginationState {
     pub fn reset(&mut self) {
         self.page = 0;
         self.pending_page = None;
-        self.removed_in_place = 0;
+        self.removed_in_place.clear();
     }
 }
 
@@ -416,6 +428,23 @@ mod tests {
         // More removed than the page start: never below row 0.
         pagination.note_rows_removed_in_place(500);
         assert_eq!(pagination.offset_of(1), 0);
+    }
+
+    #[test]
+    fn rows_removed_from_a_later_page_leave_the_pages_before_it_where_they_were() {
+        let mut pagination = PaginationState::new(50);
+        // On page 2 (rows 100..150), three rows were deleted in place.
+        pagination.begin_page(2);
+        pagination.set_driver_page(None, false, true);
+        pagination.note_rows_removed_in_place(3);
+        // Previous goes back to the same rows as before; Next skips none.
+        assert_eq!((pagination.offset_of(0), pagination.offset_of(1), pagination.offset_of(2)), (0, 50, 100));
+        assert_eq!(pagination.offset_of(3), 147);
+        // On page 1 two more: page 2 and later move up by them too.
+        pagination.begin_page(1);
+        pagination.set_driver_page(None, false, true);
+        pagination.note_rows_removed_in_place(2);
+        assert_eq!((pagination.offset_of(1), pagination.offset_of(2), pagination.offset_of(3)), (50, 98, 145));
     }
 
     #[test]
