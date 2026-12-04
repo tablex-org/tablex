@@ -28,13 +28,16 @@ pub enum Quirk {
     TransactionStatusVariable,
     /// The server rejects the `expireAfterSeconds` index option: the New Index form has no TTL field.
     NoTtlIndexes,
+    /// The server has no partitioned tables (no `pg_class.relispartition`): the Partitions folder and tab are not offered, and the
+    /// partitions of a table are not left out of the Tables list.
+    NoPartitions,
 }
 
 impl Quirk {
     /// The id the driver is told in the connect request (`quirks`), for a quirk a driver works around.
     pub const fn driver_id(self) -> Option<&'static str> {
         match self {
-            Self::NoProcessList | Self::NoTtlIndexes => None,
+            Self::NoProcessList | Self::NoTtlIndexes | Self::NoPartitions => None,
             Self::NoTriggerDefinitions => Some("no-trigger-definitions"),
             Self::NoGeneratedColumns => Some("no-generated-columns"),
             Self::TransactionStatusVariable => Some("transaction-status-variable"),
@@ -55,6 +58,10 @@ pub struct Preset {
     pub user: &'static str,
     /// The database of a new connection (`""` = the driver's own default).
     pub database: &'static str,
+    /// The service takes only TLS connections, or has TLS on by default (a managed cloud service). A new connection starts
+    /// with it on: the Secure switch of a Redis connection (`rediss://`). PostgreSQL, MySQL and SQL Server connections to a
+    /// remote host already start with TLS.
+    pub tls: bool,
     pub quirks: &'static [Quirk],
 }
 
@@ -82,6 +89,7 @@ pub const PRESETS: &[Preset] = &[
         port: 4000,
         user: "root",
         database: "",
+        tls: false,
         quirks: &[],
     },
     Preset {
@@ -91,6 +99,7 @@ pub const PRESETS: &[Preset] = &[
         port: 5433,
         user: "yugabyte",
         database: "yugabyte",
+        tls: false,
         quirks: &[Quirk::NoGeneratedColumns],
     },
     Preset {
@@ -100,6 +109,7 @@ pub const PRESETS: &[Preset] = &[
         port: 26257,
         user: "root",
         database: "defaultdb",
+        tls: false,
         quirks: &[Quirk::NoProcessList, Quirk::NoTriggerDefinitions, Quirk::TransactionStatusVariable],
     },
     Preset {
@@ -109,6 +119,7 @@ pub const PRESETS: &[Preset] = &[
         port: 6379,
         user: "",
         database: "",
+        tls: false,
         quirks: &[],
     },
     Preset {
@@ -118,6 +129,7 @@ pub const PRESETS: &[Preset] = &[
         port: 27017,
         user: "",
         database: "",
+        tls: false,
         quirks: &[Quirk::NoTtlIndexes],
     },
     Preset {
@@ -127,6 +139,7 @@ pub const PRESETS: &[Preset] = &[
         port: 5432,
         user: "postgres",
         database: "",
+        tls: false,
         quirks: &[],
     },
     Preset {
@@ -136,6 +149,7 @@ pub const PRESETS: &[Preset] = &[
         port: 3306,
         user: "root",
         database: "",
+        tls: false,
         quirks: &[Quirk::NoProcessList],
     },
     Preset {
@@ -145,6 +159,7 @@ pub const PRESETS: &[Preset] = &[
         port: 6379,
         user: "",
         database: "",
+        tls: false,
         quirks: &[],
     },
     Preset {
@@ -154,6 +169,87 @@ pub const PRESETS: &[Preset] = &[
         port: 6379,
         user: "",
         database: "",
+        tls: false,
+        quirks: &[],
+    },
+    Preset {
+        id: "redshift",
+        label: "Amazon Redshift",
+        kind: ConnectionKind::Postgres,
+        port: 5439,
+        user: "awsuser",
+        database: "dev",
+        tls: true,
+        quirks: &[Quirk::NoProcessList, Quirk::NoTriggerDefinitions, Quirk::NoGeneratedColumns, Quirk::NoPartitions],
+    },
+    Preset {
+        id: "neon",
+        label: "Neon",
+        kind: ConnectionKind::Postgres,
+        port: 5432,
+        user: "neondb_owner",
+        database: "neondb",
+        tls: true,
+        quirks: &[],
+    },
+    Preset {
+        id: "supabase",
+        label: "Supabase",
+        kind: ConnectionKind::Postgres,
+        port: 5432,
+        user: "postgres",
+        database: "postgres",
+        tls: true,
+        quirks: &[],
+    },
+    Preset {
+        id: "singlestore",
+        label: "SingleStore",
+        kind: ConnectionKind::Mysql,
+        port: 3306,
+        user: "root",
+        database: "",
+        tls: false,
+        quirks: &[],
+    },
+    Preset {
+        id: "planetscale",
+        label: "PlanetScale",
+        kind: ConnectionKind::Mysql,
+        port: 3306,
+        user: "",
+        database: "",
+        tls: true,
+        quirks: &[Quirk::NoProcessList],
+    },
+    Preset {
+        id: "azuresql",
+        label: "Azure SQL Database",
+        kind: ConnectionKind::Mssql,
+        port: 1433,
+        user: "",
+        database: "",
+        tls: true,
+        quirks: &[],
+    },
+    Preset {
+        id: "elasticache",
+        label: "Amazon ElastiCache",
+        kind: ConnectionKind::Redis,
+        port: 6379,
+        user: "",
+        database: "",
+        tls: true,
+        quirks: &[],
+    },
+    Preset {
+        id: "memorydb",
+        label: "Amazon MemoryDB",
+        kind: ConnectionKind::Redis,
+        port: 6379,
+        user: "",
+        database: "",
+        tls: true,
         quirks: &[],
     },
 ];
@@ -233,6 +329,48 @@ mod tests {
             request(Some(cockroach)),
             serde_json::json!({ "uri": "postgresql://h", "quirks": ["no-trigger-definitions", "transaction-status-variable"] })
         );
+    }
+
+    #[test]
+    fn a_service_preset_names_its_driver_and_what_a_new_connection_starts_with() {
+        use ConnectionKind::{Mssql, Mysql, Postgres, Redis};
+        for (id, kind, port, user, database, tls) in [
+            ("redshift", Postgres, 5439, "awsuser", "dev", true),
+            ("neon", Postgres, 5432, "neondb_owner", "neondb", true),
+            ("supabase", Postgres, 5432, "postgres", "postgres", true),
+            ("singlestore", Mysql, 3306, "root", "", false),
+            ("planetscale", Mysql, 3306, "", "", true),
+            ("azuresql", Mssql, 1433, "", "", true),
+            ("elasticache", Redis, 6379, "", "", true),
+            ("memorydb", Redis, 6379, "", "", true),
+        ] {
+            let preset = by_id(id).unwrap_or_else(|| panic!("{id} is a preset"));
+            assert_eq!((preset.kind, preset.port, preset.user, preset.database, preset.tls), (kind, port, user, database, tls), "{id}");
+        }
+    }
+
+    /// What a server lacks is a quirk only where a feature of the app would break. Redshift is a PostgreSQL 8 fork: no session list
+    /// the Process List reads, no triggers, no generated columns, no partitioned tables. PlanetScale is a Vitess cluster behind a MySQL
+    /// endpoint: it does not list or end the sessions of a connection.
+    #[test]
+    fn the_service_presets_turn_off_what_their_server_lacks() {
+        for (id, quirks) in [
+            ("redshift", &[Quirk::NoProcessList, Quirk::NoTriggerDefinitions, Quirk::NoGeneratedColumns, Quirk::NoPartitions][..]),
+            ("planetscale", &[Quirk::NoProcessList]),
+            ("neon", &[]),
+            ("supabase", &[]),
+            ("singlestore", &[]),
+            ("azuresql", &[]),
+            ("elasticache", &[]),
+            ("memorydb", &[]),
+        ] {
+            assert_eq!(by_id(id).unwrap().quirks, quirks, "{id}");
+        }
+        // Only the PostgreSQL driver is told anything; no other driver of this build knows a quirk.
+        for preset in PRESETS.iter().filter(|preset| preset.kind != ConnectionKind::Postgres) {
+            assert_eq!(preset.driver_quirks().count(), 0, "{}", preset.id);
+        }
+        assert_eq!(by_id("redshift").unwrap().driver_quirks().collect::<Vec<_>>(), ["no-trigger-definitions", "no-generated-columns"]);
     }
 
     #[test]
