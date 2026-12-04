@@ -292,6 +292,8 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("grid-copy-menu-default", "result-grid", "populated", |c| sweep_copy_menu(c, &[("down", 7)])),
     ("grid-cell-menu-top", "result-grid", "populated", |c| sweep_cell_menu(c, false)),
     ("grid-cell-menu-bottom", "result-grid", "populated", |c| sweep_cell_menu(c, true)),
+    ("grid-clone-staged", "result-grid", "populated", |c| sweep_clone_row(c, false)),
+    ("grid-clone-blocked-menu", "result-grid", "populated", |c| sweep_clone_row(c, true)),
     ("grid-copy-menu-mongo", "mongo-grid", "populated", |c| sweep_copy_menu(c, &[])),
     ("data-compare", "connection-tree", "sample", |c| sweep_data_compare(c, true)),
     ("data-compare-options", "connection-tree", "sample", |c| sweep_data_compare(c, false)),
@@ -1366,6 +1368,30 @@ fn sweep_copy_menu(c: &mut SweepCapture, steps: &[(&str, usize)]) -> Result<(), 
             c.key(key);
         }
     }
+    c.shot(&name, c.handle)
+}
+
+/// Clone as New Row on the first row: the staged insert at the end of the grid (`blocked` false), or the cell menu of a driver
+/// that does not say which columns are generated, with the reason under the disabled entry.
+fn sweep_clone_row(c: &mut SweepCapture, blocked: bool) -> Result<(), String> {
+    let name = c.name.clone();
+    c.settle();
+    c.with_app(|this, _, _| {
+        let tab_id = this.active_id();
+        for column in &mut this.workspace.runtime_mut(tab_id).unwrap().structure_columns {
+            column.is_generated = Some(false);
+            column.auto_increment = (!blocked).then_some(column.primary_key);
+        }
+    });
+    if blocked {
+        sweep_right_click_cell(c, &[200.0, 260.0, 330.0, 380.0, 420.0, 470.0])?;
+        return c.shot(&name, c.handle);
+    }
+    c.with_app(|this, window, cx| {
+        let tab_id = this.active_id();
+        this.clone_context_sql_row(tab_id, 0, window, cx);
+    });
+    c.settle();
     c.shot(&name, c.handle)
 }
 
