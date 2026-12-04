@@ -10,10 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
 
 /// The releases whose records say how the install was accepted (`source`, `previousSource`).
-const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14"];
+const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
 
 /// The folder the fixture's absolute record paths are under (a made-up user's data dir); the test
 /// replaces it with its temporary directory.
@@ -324,4 +324,56 @@ fn the_installed_tool_of_v0_1_13_is_read_and_a_changed_executable_is_not_trusted
 
     fs::write(&executable, b"another file of another size").unwrap();
     assert!(store.installed("tablex-mcp").unwrap().is_none(), "the file is not the one the record names");
+}
+
+/// What the v0.1.15 set holds beside the earlier ones: the SQL Server driver 0.1.2 (a catalog install, under
+/// its two URI schemes) in the driver store, and `tablex-mcp` 0.1.12 as the installed tool.
+#[test]
+fn the_sql_server_driver_and_the_mcp_tool_of_v0_1_15_are_read_as_installed() {
+    use engine_driver_host::ToolStore;
+    let (_temp, base, _old) = rig("v0.1.15", |temp| temp.join("tablex"));
+    let records = InstalledDriverStore::new(&base).load_all().unwrap();
+    let mssql = &records["mssql"];
+    assert_eq!((mssql.version.as_str(), mssql.source, mssql.previous_source, mssql.disabled), ("0.1.2", Some(InstallSource::Catalog), None, false));
+    assert_eq!(mssql.uri_schemes, ["sqlserver", "mssql"]);
+    assert!(mssql.path.starts_with(&base) && mssql.path.is_file());
+
+    let temp = tempfile::tempdir().unwrap();
+    let tools = temp.path().join("tablex").join("tools");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/compat/v0.1.15/tablex/tools/tablex-mcp");
+    fs::create_dir_all(tools.join("tablex-mcp")).unwrap();
+    let store = ToolStore::new(&tools);
+    fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
+    fs::copy(fixture.join("tablex-mcp"), store.executable_path("tablex-mcp").unwrap()).unwrap();
+    let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.15 is installed");
+    assert_eq!((record.version.as_str(), record.size_bytes, record.installed_at.as_str()), ("0.1.12", 55, "2026-12-02T09:20:00Z"));
+}
+
+/// What the v0.1.16 set holds beside the earlier ones: the Oracle driver 0.1.0 (a catalog install, URI scheme `oracle`) in the
+/// driver store next to the SQL Server one, and `tablex-mcp` 0.1.13 as the installed tool.
+#[test]
+fn the_oracle_driver_and_the_mcp_tool_of_v0_1_16_are_read_as_installed() {
+    use engine_driver_host::ToolStore;
+    let (_temp, base, _old) = rig("v0.1.16", |temp| temp.join("tablex"));
+    let store = InstalledDriverStore::new(&base);
+    let records = store.load_all().unwrap();
+    assert_eq!(records.keys().map(String::as_str).collect::<Vec<_>>(), ["duckdb", "mongodb", "mssql", "oracle", "sqlite"]);
+    let oracle = &records["oracle"];
+    assert_eq!((oracle.version.as_str(), oracle.source, oracle.previous_source, oracle.disabled, oracle.app_abi_version), ("0.1.0", Some(InstallSource::Catalog), None, false, 2));
+    assert_eq!(oracle.uri_schemes, ["oracle"]);
+    assert!(oracle.path.starts_with(&base) && oracle.path.is_file());
+    assert_eq!(records["mssql"].version, "0.1.2", "the record of the release before is still there");
+    // A write that touches another record keeps the Oracle one as it was.
+    assert!(store.set_disabled("sqlite", false).unwrap());
+    assert_eq!(store.load_all().unwrap()["oracle"], *oracle);
+
+    let temp = tempfile::tempdir().unwrap();
+    let tools = temp.path().join("tablex").join("tools");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/compat/v0.1.16/tablex/tools/tablex-mcp");
+    fs::create_dir_all(tools.join("tablex-mcp")).unwrap();
+    let store = ToolStore::new(&tools);
+    fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
+    fs::copy(fixture.join("tablex-mcp"), store.executable_path("tablex-mcp").unwrap()).unwrap();
+    let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.16 is installed");
+    assert_eq!((record.version.as_str(), record.size_bytes, record.installed_at.as_str()), ("0.1.13", 55, "2026-12-04T09:20:00Z"));
 }

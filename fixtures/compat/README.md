@@ -22,6 +22,8 @@ v0.1.10/
     logs/errors.log            error log
     key-home, master.key       (v0.1.11 on) the Linux choice to keep the key in a file, and that file
                                (the same fake master key)
+    master.vault               (v0.1.16 on) the master password on: the 130-byte vault holding that same key,
+                               and no `master.key` (the key moved into the vault)
   config/TableX/               <config dir>/TableX (a folder of its own here: the data dir is
                                `tablex`, and macOS compares names without case)
     grid-copy-default.json, snowflake/worker.json
@@ -38,6 +40,38 @@ statement with its password masked, `ai.approve_in_app_only`, `appearance.histor
 `appearance.error_log_float` in `settings.json`, an imported driver (`source: developer`) in the driver
 store, `tools/tablex-mcp/` (the installed tool: `installed.json` and a stub executable), and the audit log
 `audit.jsonl` of `tablex-mcp`.
+
+From v0.1.15 on: history runs with the name of their connection (`query_history.conn_name`, one of a connection
+that is gone), `ai.ask_every_change`, `results.map_osm_tiles`, `link_with_editor` in the sidebar preferences, and the
+SQL Server driver in the driver store.
+
+From v0.1.16 on the sets also hold what that release added (the details of each item follow, and the sets of older releases
+are checked against each of them too): in `tablex.db` an SSH profile (`ssh_profiles`, migration 9), a task with two runs
+(`tasks`, `task_runs`, migration 10) and three virtual keys (`virtual_keys`, migration 11), the documents of the kinds
+`named-diagram` and `column-time`, connections with a preset, with time zone overrides and one that links to the SSH profile,
+the secrets of that profile; in `settings.json` the time zone settings (`results.datetime_zone`, `results.datetime_offset`), the two
+MongoDB tool paths (`query.mongodump_path`, `query.mongorestore_path`), `navigation.partitions_under_table` and
+`security.auto_lock_minutes`; the Oracle driver in the driver store and `tablex-mcp` 0.1.13; and the master password on
+(`master.vault`). Sidebar preferences and the session did not change.
+
+Named (free-form) diagrams, one document each of the kind `named-diagram` in the `documents` table
+of `tablex.db` (name: the diagram's id; no schema change, so `min_reader_version` is what it was). Its JSON is a
+diagram document (`key.named` holds the id, `database` and `schema` of the key are empty) with `name`, `members`
+(the tables, each `database` / `schema` / `table`) and `home` (where its new tables go) on top of the layout fields. An
+earlier release never reads the kind and never writes one, so the sets of older releases hold none; the test
+`named_diagrams_are_added_to_the_database_of_every_release_without_touching_its_layouts` checks that on each set
+and pins the stored form. A named diagram's layout and notes live in the same document and follow the rules of the
+diagram layouts (unknown fields are kept, a newer `version` is left alone).
+
+Time zones (0.1.16): `results.datetime_zone` (text: empty, `UTC`, `local` or an IANA name) and `results.datetime_offset`
+(written only when on; the pattern "with offset" keeps `results.datetime_format` at `source`, which an earlier release
+reads) in `settings.json`; the overrides `results.datetime_zone` and `connection.session_time_zone` in a connection's
+`overrides_json` (unknown overrides are skipped, never an error); and one document per connection of the kind
+`column-time` in the `documents` table of `tablex.db` (name: the connection's id; no schema change): `version`,
+`columns` (`database`, `schema`, `table`, `column`, `format` with `unit`: `auto`, `seconds`, `millis`, `micros` or `nanos`, `read_as`, `target`, `pattern`), unknown
+fields kept and written back, a newer `version` or an unreadable document left alone. An earlier release never reads the
+kind and never writes one, so the sets of older releases hold none (the unit tests of `app::column_time` and
+`app::tests::time_zone` pin the stored forms).
 
 ## What checks them
 
@@ -117,6 +151,97 @@ this set is what makes 0.1.15 check the files of 0.1.14 (`ai.ask_every_change`, 
 `query_history.conn_name` are new in 0.1.15 and read as empty or default in it; a 0.1.14 reader still
 opens the migrated database, `min_reader_version` stays at 5; the config dir `TableX/` is adopted under the
 lowercase name, see `platform.rs`).
+
+### v0.1.15 was generated from the v0.1.15 tag
+
+The two generators (with the data added for 0.1.15: three history runs that keep the name of their connection,
+one of a connection that is not saved any more (`query_history.conn_name`, migration 8), `ai.ask_every_change`;
+`results.map_osm_tiles` and `link_with_editor` come from the generic loops) were run in a checkout of the `v0.1.15`
+tag on the Linux box, so `tablex.db` (schema 8), the settings, the sidebar preferences, the session and the audit log
+are what that build writes. By hand: `Drivers/v2/` is the v0.1.14 one with the SQL Server driver 0.1.2 added (a
+catalog install, ids sorted) and the two markers moved on, and `tools/tablex-mcp/installed.json` is the v0.1.14 one
+at version 0.1.12 (same 55-byte stub). The OpenStreetMap tile cache is not persisted data and is not in the set.
+
+### v0.1.16 was generated from the 0.1.16 tree, before its tag
+
+The two generators (with the data added for 0.1.16, below) were run on the Linux box on the tree that became 0.1.16, so
+`tablex.db` (schema 11), the settings, the sidebar preferences, the session, the audit log, `master.vault` and the documents
+are what that build writes. The vault has a random salt and nonce: do not generate the set a second time, edit the files that
+need it. By hand: `Drivers/v2/` is the v0.1.15 one with the Oracle driver 0.1.0 added (a catalog install, ids sorted) and the two
+markers moved on, and `tools/tablex-mcp/installed.json` is the v0.1.15 one at version 0.1.13 (same 55-byte stub).
+
+### 0.1.16 adds the `ssh_profiles` table (migration 9)
+
+The reusable SSH tunnel profiles. Every set before is checked by `the_ssh_profiles_table_of_0_1_16_comes_in_empty_and_touches_no_connection`
+(`engine-storage`: the table arrives empty, no connection row is rewritten, `min_reader_version` stays so the release that wrote
+the file opens it again) and `assert_inline_ssh_is_what_it_was` (`engine-connect`: a connection with its tunnel inline links to
+no profile, resolves to itself and finds its saved secrets under its own account; making a profile from it and deleting the
+profile again gives back the same route). The v0.1.16 set holds the profile `shared-bastion` (a bastion with a key file and
+one jump host, `ssh_profiles.settings_json` in the form of a connection's network settings, no link of its own), the connection
+"Billing via shared bastion" that links to it (`ssh.profileId` and `ssh.profileName` in its `network_settings_json`, with the route
+as a snapshot beside it, which is what an older build connects with), and the profile's secrets under their own account
+(`sshprofile:shared-bastion` and its `#jump0`, never under a connection's id). `assert_ssh_profile_and_virtual_keys_of_0_1_16`
+(`engine-connect`) reads the profile, the link and the secrets and deletes the profile again (the route is copied back into the
+connection); `the_v0_1_16_set_holds_rows_in_the_tables_of_migrations_9_to_11_and_opens_unchanged` (`engine-storage`) pins the row.
+
+### 0.1.16 adds the `tasks` and `task_runs` tables (migration 10)
+
+Saved tasks and their run history. Every set before is checked by
+`the_task_tables_of_0_1_16_come_in_empty_and_change_nothing_else` (`engine-storage`: both tables arrive empty, every table that
+was there keeps its rows, `min_reader_version` stays). `settings_json` and `schedule_json` are versioned JSON (`v` key) that keeps
+the keys it does not know. The v0.1.16 set holds the task "Nightly cleanup" (a SQL script, daily at 02:30, written by the app's own
+`spec::settings_json` and `Schedule::to_json`) and two runs of it, one that worked and a later one that failed. The app reads it in
+`the_task_of_v0_1_16_reads_with_its_schedule_and_body_and_keeps_the_keys_it_does_not_know` (`tablex-gpui`), the rows in
+`engine-storage`.
+
+### 0.1.16 adds the `virtual_keys` table (migration 11)
+
+The primary, unique and foreign keys a user declares on a table or view, kept in tablex only (never sent to the server), one row per
+key, keyed by connection id + database + schema + table. Additive: `min_reader_version` stays at 5, so the release that wrote the file
+opens it again and ignores the table (a connection that release deletes leaves its rows behind; connection ids are never reused).
+Every set before is checked by `the_virtual_keys_table_of_0_1_16_comes_in_empty_and_changes_nothing_else` (`engine-storage`: the table
+arrives empty, every table that was there keeps its rows, also after a key was declared, `min_reader_version` stays). The keys are
+not part of the exported connection configuration (that file holds only name, type, URI, color and network settings). The v0.1.16 set
+holds a primary and a foreign key on `public.order_exports` of the shop connection and a unique key on a database without schemas
+(analytics, empty schema); `assert_ssh_profile_and_virtual_keys_of_0_1_16` (`engine-connect`) and the `engine-storage` test above
+check them.
+
+### 0.1.16 adds connection presets
+
+A preset (TiDB, YugabyteDB, CockroachDB, TimescaleDB, Dolt, Valkey, Dragonfly, KeyDB, FerretDB) is one more key, `preset`, at the top of
+`network_settings_json`; `db_type` stays the driver kind, so an older tablex opens the connection as a plain one of that kind, and a
+tunnel save of that build keeps the key. No table, column or migration. `assert_presets_change_nothing_for_old_connections`
+(`engine-connect`, every set) pins it: an old connection names no preset, a preset round-trips through the store beside the tunnel
+settings, and removing it gives the record back. The v0.1.16 set holds a TiDB connection (MySQL driver) and a CockroachDB one
+(PostgreSQL driver), checked in `assert_connections`.
+
+### 0.1.16 adds the optional master password
+
+Turning it on adds one file, `master.vault`, to the app data directory (format and version in `engine_connect::vault`), moves the
+master key of the `secrets` table out of the OS credential store (or `master.key`) into it, and sets `security.auto_lock_minutes` in
+`settings.json` (absent reads as 0). The `secrets` table and every other table are unchanged: no migration, and a user who never
+turns it on has none of this, so every set before stays valid as it is. An older tablex that opens data with the vault on finds no
+master key (and no per-secret items: they are deleted when it is turned on), so connections that saved their password ask for it on
+connect; it never overwrites the vault or the table. Turning the master password off puts the key back and the data reads as
+before. The unit checks are `engine-connect/tests/vault_store.rs`. The v0.1.16 set is a vault-on one, made by the app's own
+`KeyHomeStore::vault_enable` over the usual set: `master.vault` is 130 bytes (`TXVAULT\0`, format 1, Argon2id with 64 MiB, 3
+passes, 1 lane), it holds the same fake master key as the other sets (so the sealed secrets are the same) and opens with the made-up
+password `example-master-password` (`FIXTURE_PASSWORD` in `engine-connect/tests/upgrade_compat.rs`, which also documents it), a
+wrong one is `WrongPassword`, `master.key` is gone and `key-home` still says `file`. `assert_vault` checks the file, that a new
+process starts locked, and that the secrets (the connections' and the SSH profile's) read after the unlock.
+
+### 0.1.16 adds the time zone settings and the column time formats
+
+The settings and the two overrides are described above. The v0.1.16 `settings.json` has `results.datetime_zone` `UTC`,
+`results.datetime_offset` `true` with `results.datetime_format` `source`, `query.mongodump_path` / `mongorestore_path`,
+`navigation.partitions_under_table` `false` and `security.auto_lock_minutes` 15 (checked by
+`the_files_of_v0_1_16_hold_the_time_zone_settings_the_mongo_tools_the_partitions_switch_and_the_idle_lock`, which also reads the
+v0.1.15 file: none of them, defaults, and a save writes no `datetime_offset`). The connection "Reports (Berlin time)" has the overrides
+`results.datetime_zone` (`Europe/Berlin`) and `connection.session_time_zone` (`+02:00`), checked in `assert_connections`. The set holds
+two `column-time` documents (the shop connection with an epoch-millisecond column shown in Berlin with its offset and a date-time
+column read in a named zone, the analytics connection with a column of a database without schemas), written by the app's own
+`ColumnTimeDoc`; `the_column_time_documents_of_v0_1_16_read_back_and_an_earlier_set_gains_one_without_touching_its_layouts` reads them
+and adds one to each earlier set. The set also holds the named diagram of the paragraph above.
 
 ### v0.1.10 was reconstructed, not generated
 

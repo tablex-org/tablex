@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 /// The data of a release only grows: change no value below once a fixture set holds it, add new
 /// rows (the checks look each expected row up, so a later set may hold more).
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
 
 /// The master key of the fixtures' secrets: made up, used only here (base64 of 32 bytes `0x24`).
 const FIXTURE_KEY: &str = "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ=";
@@ -42,6 +42,7 @@ const SSH_JSON: &str = r#"{"ssh":{"isEnabled":true,"host":"bastion.example.com",
 
 /// Everything below is the data of the fixture sets; the generator writes it, the tests read it
 /// back. Values are made up (example.com hosts, fake names).
+#[allow(clippy::too_many_arguments)] // one parameter per column of the saved record the fixture writes
 fn record(
     id: &str,
     name: &str,
@@ -80,7 +81,7 @@ fn connections() -> Vec<SavedConnectionRecord> {
         record(CACHE, "Cache", "redis://:@redis.example.com:6379", "redis", "#F59E0B", false, "", "", "{}"),
         record(EVENTS, "Events", "clickhouse://default@ch.example.com:9000/events", "clickhouse", "", false, "", "", "{}"),
         record(LEGACY, "Old reports", "mariadb://root@maria.example.com:3306/legacy", "mariadb", "#A855F7", false, "", "", "{}"),
-        // A type this build does not drive: kept, shown disabled, never deleted.
+        // A type an earlier build did not drive (Oracle, driven since 0.1.16): kept, never deleted.
         record(UNKNOWN_TYPE, "Unsupported server", "oracle://app@ora.example.com:1521/xe", "oracle", "#64748B", false, "", "", "{}"),
     ]
 }
@@ -143,6 +144,112 @@ const RUNS_V0_1_13: &[RunRow] = &[
     (CACHE, "0", "", "SET session:def 1", None, 1, "data_change", 1, 1_700_000_900.0),
     (SHOP, "shop", "", "SELECT dblink_connect('host=pg2.example.com user=app password=***')", None, 9, "query", 1, 1_700_001_000.0),
 ];
+
+/// A connection that is not saved any more: its runs keep the name it had (`query_history.conn_name`, 0.1.15).
+const RETIRED: &str = "AAAAAAAA-0000-4000-8000-000000000010";
+
+/// A run of v0.1.15 with the name of its connection: `(connection, name, database, statement, rows, time)`.
+/// Expected in the sets from v0.1.15 on; the runs of the releases before carry no name.
+const RUNS_V0_1_15: &[(&str, &str, &str, &str, i64, f64)] = &[
+    (SHOP, "Shop (production)", "shop", "SELECT count(*) FROM orders", 1, 1_700_001_100.0),
+    (CACHE, "Cache", "0", "GET session:ghi", 1, 1_700_001_200.0),
+    (RETIRED, "Retired staging", "staging", "SELECT 1 AS still_named", 1, 1_700_001_300.0),
+];
+
+/// What v0.1.16 saves that the releases before did not. Expected in the sets from v0.1.16 on.
+const TIDB: &str = "AAAAAAAA-0000-4000-8000-000000000011";
+const COCKROACH: &str = "AAAAAAAA-0000-4000-8000-000000000012";
+const BERLIN: &str = "AAAAAAAA-0000-4000-8000-000000000013";
+const LINKED: &str = "AAAAAAAA-0000-4000-8000-000000000014";
+
+/// The SSH profile `LINKED` points at (`ssh_profiles`, migration 9).
+const PROFILE: &str = "shared-bastion";
+const PROFILE_NAME: &str = "Shared bastion (via gate)";
+
+/// The master password of the v0.1.16 set's `master.vault`: made up, used only here and by the generator. The vault holds
+/// `FIXTURE_KEY` (the key the secrets are sealed with), so the vault-on set reads the same secrets as the others.
+const FIXTURE_PASSWORD: &str = "example-master-password";
+
+/// The route of the profile: a bastion with a key file and one jump host. No secret in it.
+fn profile_route() -> engine_connect::tunnel::ssh::SshSettings {
+    use engine_connect::tunnel::route::JumpSettings;
+    use engine_connect::tunnel::ssh::{SshAuthMethod, SshSettings};
+    SshSettings {
+        enabled: true,
+        host: "bastion.example.com".into(),
+        port: "2200".into(),
+        user: "deploy".into(),
+        auth: SshAuthMethod::KeyFile,
+        key_path: "/keys/id_shared".into(),
+        jumps: vec![JumpSettings { host: "gate.example.com".into(), user: "hop".into(), ..Default::default() }],
+        ..Default::default()
+    }
+}
+
+/// The network settings of `LINKED`: its own remote end, the link to the profile and the snapshot of the route beside it.
+fn linked_network() -> String {
+    use engine_connect::tunnel::profile::SshProfile;
+    use engine_connect::tunnel::ssh::SshSettings;
+    let profile = SshProfile::new(PROFILE.into(), PROFILE_NAME.into(), &profile_route(), 1_700_000_000.0);
+    SshSettings { enabled: true, remote_host: "billing-db.internal.example.com".into(), remote_port: "5432".into(), ..Default::default() }
+        .linked_to(&profile)
+        .write_into("{}")
+}
+
+/// The overrides of `BERLIN`, as the connection dialog writes them: the zone the grid shows date-times in and the
+/// time zone of the connection's sessions.
+fn berlin_overrides() -> String {
+    use engine_connect::profile::{OverrideValue, Overrides, DATETIME_ZONE, SESSION_TIME_ZONE};
+    let mut overrides = Overrides::default();
+    overrides.set(DATETIME_ZONE, OverrideValue::Text("Europe/Berlin".into()));
+    overrides.set(SESSION_TIME_ZONE, OverrideValue::Text("+02:00".into()));
+    overrides.to_json()
+}
+
+/// Connections of v0.1.16: two presets (the driver kind stays in `db_type`, the preset id is a key of the network
+/// settings), one with the time zone overrides, and one that links to an SSH profile.
+fn connections_v0_1_16() -> Vec<SavedConnectionRecord> {
+    use engine_connect::preset;
+    vec![
+        record(TIDB, "Orders TiDB", "mysql://root@tidb.example.com:4000/orders", "mysql", "#F97316", false, "development", "", &preset::write_into("{}", preset::by_id("tidb"))),
+        record(COCKROACH, "Ledger CockroachDB", "postgresql://root@crdb.example.com:26257/defaultdb?sslmode=require", "postgresql", "", false, "test", "", &preset::write_into("{}", preset::by_id("cockroachdb"))),
+        record(BERLIN, "Reports (Berlin time)", "postgresql://reporting@pg-berlin.example.com:5432/reports", "postgresql", "#8B5CF6", false, "test", &berlin_overrides(), "{}"),
+        record(LINKED, "Billing via shared bastion", "postgresql://billing@billing-db.internal.example.com:5432/billing", "postgresql", "#EF4444", false, "production", "", &linked_network()),
+    ]
+}
+
+/// The secrets of the SSH profile, under its own account (never a connection's): `(kind, account, value)`.
+fn secrets_v0_1_16() -> Vec<(SecretKind, String, &'static str)> {
+    let account = engine_connect::credentials::profile_account(PROFILE);
+    vec![
+        (SecretKind::SshPassphrase, account.clone(), "example-profile-passphrase"),
+        (SecretKind::SshPassword, jump_account(&account, 0), "example-profile-jump-password"),
+    ]
+}
+
+/// The secrets a set of `version` holds.
+fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
+    let mut all = secrets();
+    if since(version, "v0.1.16") {
+        all.extend(secrets_v0_1_16());
+    }
+    all
+}
+
+/// A virtual key (`virtual_keys`, migration 11): `(connection, kind, database, schema, table, name, columns, target
+/// database, schema, table, columns, created_at)`.
+type KeyRow = (&'static str, engine_storage::virtual_keys::Kind, &'static str, &'static str, &'static str, &'static str, &'static [&'static str], &'static str, &'static str, &'static str, &'static [&'static str], f64);
+
+/// A primary key on a table without one, a foreign key between two tables, and a unique key on a database without
+/// schemas (the part the engine has no use for is empty).
+fn virtual_keys_v0_1_16() -> Vec<KeyRow> {
+    use engine_storage::virtual_keys::Kind;
+    vec![
+        (SHOP, Kind::Primary, "shop", "public", "order_exports", "order_exports_pk", &["id"], "", "", "", &[], 1_700_002_000.0),
+        (SHOP, Kind::Foreign, "shop", "public", "order_exports", "order_exports_customer", &["customer_id"], "shop", "public", "customers", &["id"], 1_700_002_100.0),
+        (ANALYTICS, Kind::Unique, "analytics", "", "daily_totals", "daily_totals_uq", &["day", "metric"], "", "", "", &[], 1_700_002_200.0),
+    ]
+}
 
 fn projects() -> Vec<ProjectRecord> {
     vec![
@@ -329,7 +436,52 @@ fn generate_fixture_set() {
         };
         history::record_in(&history_conn, &run, *at).unwrap();
     }
+    // Since v0.1.15: the runs keep the name of their connection (one of a connection that is gone).
+    for (conn_uuid, name, database, filter, rows, at) in RUNS_V0_1_15 {
+        let run = history::Record {
+            conn_uuid,
+            database,
+            collection: "",
+            filter,
+            project: "",
+            sort: "",
+            skip: 0,
+            limit: 0,
+            max_time_ms: 0,
+            result_count: *rows,
+            error: None,
+            duration_ms: Some(2),
+            kind: "query",
+            conn_name: Some(name),
+        };
+        history::record_in(&history_conn, &run, *at).unwrap();
+    }
     drop(history_conn);
+    // Since v0.1.16: the SSH profile (saved before the connection links to it, as the app does), the connections with
+    // a preset, time zone overrides and the link, and the virtual keys.
+    {
+        use engine_connect::tunnel::profile::{self as ssh_profile, SshProfile};
+        use engine_storage::virtual_keys::{self, VirtualKey};
+        ssh_profile::save(&db, &SshProfile::new(PROFILE.into(), PROFILE_NAME.into(), &profile_route(), 1_700_000_000.0)).unwrap();
+        connection::upsert_connections_batch(&connections_v0_1_16()).unwrap();
+        for (conn, kind, database, schema, table, name, columns, ref_database, ref_schema, ref_table, ref_columns, at) in virtual_keys_v0_1_16() {
+            let strings = |list: &[&str]| list.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
+            let key = VirtualKey {
+                id: 0,
+                database: database.into(),
+                schema: schema.into(),
+                table: table.into(),
+                kind,
+                name: name.into(),
+                columns: strings(columns),
+                ref_database: ref_database.into(),
+                ref_schema: ref_schema.into(),
+                ref_table: ref_table.into(),
+                ref_columns: strings(ref_columns),
+            };
+            virtual_keys::add(&db, conn, &key, at).unwrap();
+        }
+    }
     for (conn, state) in VIEW_STATE {
         view_state::save_state(conn, state).unwrap();
     }
@@ -337,13 +489,18 @@ fn generate_fixture_set() {
         pinned_nodes::pin(&db, conn, node).unwrap();
     }
     let store = secret_store(&db);
-    for (kind, account, value) in secrets() {
+    for (kind, account, value) in secrets_of("v0.1.16") {
         store.write(kind, &account, value).unwrap();
     }
     // Since v0.1.11 (Linux without a keyring): the key in a file of the data dir, chosen once.
     let data_dir = db.parent().unwrap();
     std::fs::write(data_dir.join(key_home::CHOICE_FILE), "file").unwrap();
     std::fs::write(data_dir.join(key_home::KEY_FILE), FIXTURE_KEY).unwrap();
+    // Since v0.1.16: the master password turned on. The app's own store moves the key (the same `FIXTURE_KEY`, so the
+    // secrets above stay readable) from `master.key` into `master.vault`, locked by `FIXTURE_PASSWORD`; the choice file stays.
+    let homes = KeyHomeStore::new(Os::default(), Some(data_dir.to_path_buf()), true);
+    assert!(homes.vault_enable(FIXTURE_PASSWORD).unwrap().is_empty());
+    assert!(!data_dir.join(key_home::KEY_FILE).exists(), "the key left its file");
     // One file: fold the write-ahead log in so no `-wal` / `-shm` is left beside it.
     let conn = app_db::open(&db).unwrap();
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
@@ -368,7 +525,14 @@ fn assert_connections(version: &str) {
     assert_eq!(by_id[CACHE].kind, ConnectionKind::Redis);
     assert_eq!(by_id[EVENTS].kind, ConnectionKind::Clickhouse);
     assert_eq!(by_id[LEGACY].kind, ConnectionKind::Mariadb);
-    assert!(by_id[UNKNOWN_TYPE].disabled, "an unknown type is listed disabled, not dropped");
+    // The record every released set holds for "a type this build does not drive" is an Oracle one: the
+    // releases before the Oracle driver listed it disabled, this build drives it, and it must load
+    // as that kind with its data intact.
+    assert_eq!((by_id[UNKNOWN_TYPE].kind, by_id[UNKNOWN_TYPE].disabled), (ConnectionKind::Oracle, false), "{version}");
+    // A type no build drives is still listed disabled, not dropped.
+    let mut unknown = loaded.iter().find(|record| record.id == UNKNOWN_TYPE).unwrap().clone();
+    unknown.db_type = "firebird".into();
+    assert!(SavedConnection::from_record(&unknown).disabled, "an unknown type is listed disabled, not dropped");
     assert!(!by_id[ANALYTICS].ssh_tunnel);
     assert_eq!(records::try_load_saved_records().unwrap(), loaded);
     if since(version, "v0.1.12") {
@@ -399,6 +563,28 @@ fn assert_connections(version: &str) {
         let copy = loaded.iter().find(|record| record.id == SHOP_COPY).unwrap();
         assert_eq!(copy.overrides_json, r#"{"agent.access":"schema","query.query_timeout_secs":30}"#, "{version}");
         assert_eq!(engine_connect::profile::ConnectionProfile::from_record(copy).agent_level(), Some(engine_connect::profile::AgentLevel::Schema), "{version}");
+    }
+
+    if since(version, "v0.1.16") {
+        for expected in connections_v0_1_16() {
+            assert_eq!(loaded.iter().find(|record| record.id == expected.id), Some(&expected), "{version}: saved connection {}", expected.name);
+        }
+        // A preset is the one key `preset` of the network settings; the driver kind stays what an older build drives.
+        for (id, preset, kind) in [(TIDB, "tidb", ConnectionKind::Mysql), (COCKROACH, "cockroachdb", ConnectionKind::Postgres)] {
+            assert_eq!((by_id[id].preset.map(|found| found.id), by_id[id].kind), (Some(preset), kind), "{version}: {id}");
+            let record = loaded.iter().find(|record| record.id == id).unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&record.network_settings_json).unwrap(), serde_json::json!({ "preset": preset }), "{version}");
+        }
+        // The overrides are stored as the text the dialog writes; an unknown key is skipped by a build that lacks it.
+        use engine_connect::profile::{OverrideValue, Overrides, DATETIME_ZONE};
+        let berlin = loaded.iter().find(|record| record.id == BERLIN).unwrap();
+        assert_eq!(berlin.overrides_json, r#"{"connection.session_time_zone":"+02:00","results.datetime_zone":"Europe/Berlin"}"#, "{version}");
+        let overrides = Overrides::from_json(&berlin.overrides_json);
+        assert_eq!(overrides.get(DATETIME_ZONE), Some(&OverrideValue::Text("Europe/Berlin".into())), "{version}");
+        assert_eq!(overrides.session_time_zone().as_deref(), Some("+02:00"), "{version}");
+        assert_eq!(overrides.to_json(), berlin.overrides_json, "{version}: written back as it was");
+        let uri = records::with_session_time_zone(berlin.uri.clone(), by_id[BERLIN].kind, "+02:00");
+        assert!(uri.ends_with("?options=-c%20TimeZone%3D%3C%2B02%3E-02"), "{version}: {uri}");
     }
 
     let loaded_projects = connection::list_projects().unwrap();
@@ -452,6 +638,27 @@ fn assert_other_stores(version: &str, db: &Path) {
         // The rows the earlier releases' code writes (no duration, no error) are runs that worked.
         let carts = all.iter().find(|entry| entry.filter == r#"{"open":true}"#).unwrap();
         assert_eq!((carts.status.as_deref(), carts.error.as_deref(), carts.duration_ms), (Some("ok"), None, None), "{version}");
+        // The name of the connection is kept with a run from v0.1.15 on; no run before has one made up. The
+        // run of a connection that is not saved any more still says which one it was.
+        let named = all.iter().filter(|entry| entry.conn_name.is_some()).count();
+        if since(version, "v0.1.15") {
+            for (conn_uuid, name, database, filter, rows, at) in RUNS_V0_1_15 {
+                let found = all
+                    .iter()
+                    .find(|entry| entry.conn_uuid == *conn_uuid && entry.database == *database && entry.filter == *filter)
+                    .unwrap_or_else(|| panic!("{version}: named run {filter}"));
+                assert_eq!(
+                    (found.conn_name.as_deref(), found.status.as_deref(), found.kind.as_deref(), found.result_count, found.timestamp),
+                    (Some(*name), Some("ok"), Some("query"), *rows, *at),
+                    "{version}: named run {filter}"
+                );
+            }
+            assert_eq!(named, RUNS_V0_1_15.len(), "{version}");
+            assert_eq!(history::stored_connection_name_in(&conn, RETIRED).unwrap().as_deref(), Some("Retired staging"), "{version}");
+            assert!(connection::get_connection(RETIRED).unwrap().is_none(), "{version}: the connection of that run is gone");
+        } else {
+            assert_eq!(named, 0, "{version}");
+        }
     }
     for (conn, state) in VIEW_STATE {
         assert_eq!(view_state::load_state(conn).unwrap().as_deref(), Some(*state), "{version}: view state");
@@ -466,7 +673,7 @@ fn assert_other_stores(version: &str, db: &Path) {
 
 fn assert_secrets(version: &str, db: &Path) {
     let store = secret_store(db);
-    for (kind, account, value) in secrets() {
+    for (kind, account, value) in secrets_of(version) {
         assert_eq!(store.load(kind, &account).unwrap().as_deref(), Some(value), "{version}: secret {kind:?} {account}");
     }
     assert_eq!(store.load(SecretKind::Database, LOCAL).unwrap(), None, "no password was saved for the file connection");
@@ -476,14 +683,47 @@ fn assert_secrets(version: &str, db: &Path) {
 /// opens the sealed secrets with no OS store at all.
 fn assert_key_home(version: &str, db: &Path) {
     let data_dir = db.parent().unwrap();
+    if data_dir.join(key_home::VAULT_FILE).exists() {
+        return assert_vault(version, db);
+    }
+    assert!(!since(version, "v0.1.16"), "{version}: the set has the master password on");
     if !data_dir.join(key_home::CHOICE_FILE).exists() {
         return;
     }
     let homes = || KeyHomeStore::new(Os::default(), Some(data_dir.to_path_buf()), true);
     assert_eq!(homes().home().unwrap(), Home::File, "{version}: the key home");
     let store = EncryptedStore::new(Box::new(homes()), Some(db.to_path_buf()));
-    for (kind, account, value) in secrets() {
+    for (kind, account, value) in secrets_of(version) {
         assert_eq!(store.load(kind, &account).unwrap().as_deref(), Some(value), "{version}: secret {kind:?} {account} through the key file");
+    }
+}
+
+/// The set of a release that has the master password on (v0.1.16): `master.vault` is the 130 bytes of the format
+/// (`TXVAULT`, version 1, Argon2id 64 MiB / 3 passes / 1 lane), it opens with the made-up password and holds `FIXTURE_KEY`,
+/// a wrong password is told from damage, the key file it replaced is gone and the choice file stays. Through the key home
+/// the secrets are locked until the password is typed, and then read as in every other set.
+fn assert_vault(version: &str, db: &Path) {
+    use engine_connect::vault::{self, KdfParams, VaultError};
+    let data_dir = db.parent().unwrap();
+    assert!(since(version, "v0.1.16"), "{version}: only a release from 0.1.16 on has a vault");
+    assert!(!data_dir.join(key_home::KEY_FILE).exists(), "{version}: the key is in the vault, not in a file");
+    assert_eq!(std::fs::read_to_string(data_dir.join(key_home::CHOICE_FILE)).unwrap(), "file", "{version}");
+    let bytes = std::fs::read(data_dir.join(key_home::VAULT_FILE)).unwrap();
+    assert_eq!((bytes.len(), &bytes[..8], bytes[8]), (130, b"TXVAULT\0".as_slice(), 1), "{version}: magic and format version");
+    assert_eq!(vault::params_of(&bytes).unwrap(), KdfParams { memory_kib: 64 * 1024, iterations: 3, lanes: 1 }, "{version}");
+    let key = vault::open(&bytes, FIXTURE_PASSWORD).unwrap();
+    assert_eq!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &key[..]), FIXTURE_KEY, "{version}: the vault holds the key of the secrets");
+    assert_eq!(vault::open(&bytes, "not the password").unwrap_err(), VaultError::WrongPassword, "{version}");
+
+    let homes = std::sync::Arc::new(KeyHomeStore::new(Os::default(), Some(data_dir.to_path_buf()), true));
+    let store = EncryptedStore::new(Box::new(std::sync::Arc::clone(&homes)), Some(db.to_path_buf()));
+    assert_eq!(homes.vault_status(), engine_connect::credentials::VaultStatus::Locked, "{version}: a new process starts locked");
+    let (kind, account, _) = secrets_of(version).remove(0);
+    assert!(matches!(store.load(kind, &account), Err(CredentialError::Locked)), "{version}");
+    assert_eq!(homes.vault_unlock("not the password").unwrap_err(), CredentialError::WrongPassword, "{version}");
+    homes.vault_unlock(FIXTURE_PASSWORD).unwrap();
+    for (kind, account, value) in secrets_of(version) {
+        assert_eq!(store.load(kind, &account).unwrap().as_deref(), Some(value), "{version}: secret {kind:?} {account} through the vault");
     }
 }
 
@@ -509,6 +749,180 @@ fn every_released_version_loads_and_survives_a_round_trip() {
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{version} did not run");
     }
+}
+
+/// 0.1.16 (SSH profiles, migration 9): a connection of an earlier release has its tunnel inline and
+/// links to no profile. It reads, resolves, finds its saved secrets and connects exactly as before;
+/// only a user who makes a profile from it changes anything, and deleting that profile gives the
+/// connection back the route it had.
+fn assert_inline_ssh_is_what_it_was(version: &str, db: &Path) {
+    use engine_connect::tunnel::profile::{self, SshProfile};
+    use engine_connect::tunnel::ssh::{SecretHop, SecretNeed, SshAuthMethod, SshSecrets, SshSettings};
+
+    // The sets before 0.1.16 have no profile; the v0.1.16 set has one, and only `LINKED` links to it (its snapshot is the
+    // profile's route, so it resolves to itself too).
+    let has_profile = since(version, "v0.1.16");
+    for record in connection::list_connections().unwrap() {
+        if let Ok(settings) = SshSettings::parse(&record.network_settings_json) {
+            let linked = has_profile && record.id == LINKED;
+            assert_eq!(settings.profile_id.as_deref(), linked.then_some(PROFILE), "{version}: {}", record.name);
+            assert_eq!(profile::resolve_at(db, &settings).unwrap(), settings, "{version}: {} resolves to itself", record.name);
+        }
+    }
+    assert_eq!(profile::list(db).unwrap().len(), usize::from(has_profile), "{version}: no profile is made up");
+    assert_eq!(profile::link_counts(db).unwrap().len(), usize::from(has_profile), "{version}");
+
+    let shop = connection::get_connection(SHOP).unwrap().unwrap();
+    let before = SshSettings::parse(&shop.network_settings_json).unwrap();
+    assert!(before.enabled && before.host == "bastion.example.com" && before.auth == SshAuthMethod::KeyFile, "{version}");
+    // The saved secrets are found under the connection's own account.
+    let found = SshSecrets::load(&secret_store(db), &engine_connect::connect::accounts_of(SHOP), &before);
+    assert_eq!(
+        found.get(SecretHop::Bastion, SecretNeed::Passphrase).map(|secret| secret.expose().to_owned()).as_deref(),
+        Some("example-ssh-passphrase"),
+        "{version}"
+    );
+
+    // Save as profile: the connection links and keeps a snapshot an older build connects with.
+    let made = SshProfile::new("compat-profile".into(), "Shared bastion".into(), &before, 5.0);
+    profile::save(db, &made).unwrap();
+    let mut linked = shop.clone();
+    linked.network_settings_json = before.linked_to(&made).write_into(&shop.network_settings_json);
+    connection::upsert_connection(&linked).unwrap();
+    let stored = connection::get_connection(SHOP).unwrap().unwrap();
+    let snapshot = SshSettings::parse(&stored.network_settings_json).unwrap();
+    assert_eq!(snapshot.profile_id.as_deref(), Some("compat-profile"), "{version}");
+    assert_eq!((snapshot.host.as_str(), snapshot.port.as_str(), snapshot.user.as_str()), (before.host.as_str(), before.port.as_str(), before.user.as_str()), "{version}");
+    assert_eq!(profile::resolve_at(db, &snapshot).unwrap(), snapshot, "{version}: the profile has the connection's route");
+    assert_eq!(profile::link_counts(db).unwrap().get("compat-profile"), Some(&1), "{version}");
+    assert_eq!(
+        SshSecrets::load(&secret_store(db), &engine_connect::connect::accounts_of(SHOP), &profile::resolve_at(db, &snapshot).unwrap())
+            .get(SecretHop::Bastion, SecretNeed::Passphrase)
+            .map(|secret| secret.expose().to_owned()),
+        None,
+        "{version}: a linked route looks under the profile's account, not the connection's"
+    );
+
+    // Deleting the profile copies the route back: the connection is what it was.
+    assert_eq!(profile::delete(db, "compat-profile").unwrap(), [SHOP]);
+    let back = SshSettings::parse(&connection::get_connection(SHOP).unwrap().unwrap().network_settings_json).unwrap();
+    assert_eq!(back, before, "{version}: Save as profile, then delete, gives the inline route back");
+    // The others were never touched.
+    for record in connection::list_connections().unwrap().iter().filter(|record| record.id != SHOP && record.id != LINKED) {
+        assert!(!record.network_settings_json.contains("profileId"), "{version}: {}", record.name);
+    }
+}
+
+/// 0.1.16 (connection presets): a connection of an earlier release names no preset and reads as a
+/// plain connection of its kind. A preset is one key of `network_settings_json`; saving it keeps the
+/// kind in `db_type`, the tunnel settings and every other key, and a build that does not know the key
+/// (an older tablex, or a newer one's id this build lacks) still reads the connection as a plain one:
+/// the route parses, the key survives that build's own saves, and the kind is unchanged.
+fn assert_presets_change_nothing_for_old_connections(version: &str) {
+    use engine_connect::preset;
+    use engine_connect::tunnel::ssh::SshSettings;
+
+    // The sets before 0.1.16 name no preset; the v0.1.16 one has two connections that do.
+    let named: &[(&str, &str)] = if since(version, "v0.1.16") { &[(TIDB, "tidb"), (COCKROACH, "cockroachdb")] } else { &[] };
+    let before = connection::list_connections().unwrap();
+    for record in &before {
+        let expected = named.iter().find(|(id, _)| *id == record.id).map(|(_, preset)| *preset);
+        assert_eq!(preset::of_network_json(&record.network_settings_json).map(|found| found.id), expected, "{version}: {}", record.name);
+        assert_eq!(SavedConnection::from_record(record).preset.map(|found| found.id), expected, "{version}: {}", record.name);
+    }
+
+    let shop = connection::get_connection(SHOP).unwrap().unwrap();
+    // Every preset this build knows, not one of them: each is the same one key beside the tunnel settings.
+    for chosen in preset::PRESETS {
+        let mut marked = shop.clone();
+        marked.network_settings_json = preset::write_into(&shop.network_settings_json, Some(chosen));
+        connection::upsert_connection(&marked).unwrap();
+        let stored = connection::get_connection(SHOP).unwrap().unwrap();
+        assert_eq!(SavedConnection::from_record(&stored).preset, Some(chosen), "{version}");
+        assert_eq!(stored.db_type, shop.db_type, "{version}: the driver kind is what an older build reads");
+        // The tunnel is what it was, with or without the key; a build that does not know the key keeps it.
+        assert_eq!(SshSettings::parse(&stored.network_settings_json).unwrap(), SshSettings::parse(&shop.network_settings_json).unwrap(), "{version}");
+        let resaved = SshSettings::parse(&stored.network_settings_json).unwrap().write_into(&stored.network_settings_json);
+        assert_eq!(preset::of_network_json(&resaved), Some(chosen), "{version}: another build's save keeps the key");
+
+        // Removing the preset gives the record back.
+        let cleared = preset::write_into(&stored.network_settings_json, None);
+        assert_eq!(SavedConnection::from_record(&SavedConnectionRecord { network_settings_json: cleared, ..stored }).preset, None, "{version}");
+    }
+    connection::upsert_connection(&shop).unwrap();
+}
+
+/// 0.1.16 (SSH profiles, virtual keys): in the v0.1.16 set `LINKED` links to the profile with its route as a snapshot, the
+/// profile (a bastion with a key file and a jump host) reads, its secrets are under its own account and a connect finds them,
+/// and deleting the profile copies the route into the connection. The virtual keys of the set read back as they were
+/// declared. The earlier sets hold neither.
+fn assert_ssh_profile_and_virtual_keys_of_0_1_16(version: &str, db: &Path) {
+    use engine_connect::tunnel::profile;
+    use engine_connect::tunnel::ssh::{SecretHop, SecretNeed, SshAuthMethod, SshSecrets, SshSettings};
+    use engine_storage::virtual_keys;
+
+    let keys = virtual_keys::list_all(db).unwrap();
+    if !since(version, "v0.1.16") {
+        assert!(keys.is_empty(), "{version}: no virtual key is made up");
+        return;
+    }
+    // The keys, in the order they were declared, each as it was written.
+    let strings = |list: &[&str]| list.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
+    let expected: Vec<_> = virtual_keys_v0_1_16()
+        .into_iter()
+        .enumerate()
+        .map(|(index, (conn, kind, database, schema, table, name, columns, ref_database, ref_schema, ref_table, ref_columns, _))| {
+            let key = virtual_keys::VirtualKey {
+                id: index as i64 + 1,
+                database: database.into(),
+                schema: schema.into(),
+                table: table.into(),
+                kind,
+                name: name.into(),
+                columns: strings(columns),
+                ref_database: ref_database.into(),
+                ref_schema: ref_schema.into(),
+                ref_table: ref_table.into(),
+                ref_columns: strings(ref_columns),
+            };
+            (conn.to_owned(), key)
+        })
+        .collect();
+    assert_eq!(keys, expected, "{version}: virtual keys");
+    assert_eq!(virtual_keys::list(db, SHOP).unwrap().len(), 2, "{version}");
+    assert_eq!(virtual_keys::list(db, ANALYTICS).unwrap().len(), 1, "{version}");
+
+    // The profile and the link.
+    let found = profile::get(db, PROFILE).unwrap().expect("the profile");
+    assert_eq!((found.name.as_str(), found.created_at, found.updated_at), (PROFILE_NAME, 1_700_000_000.0, 1_700_000_000.0), "{version}");
+    let route = &found.settings;
+    assert_eq!((route.host.as_str(), route.port.as_str(), route.user.as_str(), route.auth, route.key_path.as_str()), ("bastion.example.com", "2200", "deploy", SshAuthMethod::KeyFile, "/keys/id_shared"), "{version}");
+    assert_eq!(route.jumps.len(), 1, "{version}");
+    assert_eq!((route.jumps[0].host.as_str(), route.jumps[0].port.as_str(), route.jumps[0].user.as_str()), ("gate.example.com", "22", "hop"), "{version}");
+    assert!(route.remote_host.is_empty() && route.profile_id.is_none(), "{version}: a profile holds the route only");
+    assert_eq!(profile::link_counts(db).unwrap().get(PROFILE), Some(&1), "{version}");
+    assert_eq!(profile::linked_to(db, PROFILE).unwrap().iter().map(|linked| linked.id.as_str()).collect::<Vec<_>>(), [LINKED], "{version}");
+
+    let record = connection::get_connection(LINKED).unwrap().unwrap();
+    assert_eq!(record.network_settings_json, linked_network(), "{version}: as the app writes it");
+    let linked = SshSettings::parse(&record.network_settings_json).unwrap();
+    assert_eq!((linked.profile_id.as_deref(), linked.profile_name.as_str()), (Some(PROFILE), PROFILE_NAME), "{version}");
+    assert_eq!((linked.remote_host.as_str(), linked.remote_port.as_str(), linked.enabled), ("billing-db.internal.example.com", "5432", true), "{version}");
+    // The snapshot is the profile's route: an older build, which knows no profile, connects with it.
+    assert_eq!((linked.host.as_str(), linked.user.as_str(), linked.jumps.len()), ("bastion.example.com", "deploy", 1), "{version}");
+    let resolved = profile::resolve_at(db, &linked).unwrap();
+    assert_eq!(resolved, linked, "{version}");
+    // The secrets are under the profile's account, not the connection's.
+    let secrets = SshSecrets::load(&secret_store(db), &engine_connect::connect::accounts_of(LINKED), &resolved);
+    assert_eq!(secrets.get(SecretHop::Bastion, SecretNeed::Passphrase).map(|secret| secret.expose().to_owned()).as_deref(), Some("example-profile-passphrase"), "{version}");
+    assert_eq!(secrets.get(SecretHop::Jump(0), SecretNeed::Password).map(|secret| secret.expose().to_owned()).as_deref(), Some("example-profile-jump-password"), "{version}");
+    assert!(secret_store(db).load(SecretKind::SshPassphrase, LINKED).unwrap().is_none(), "{version}: nothing under the connection's own account");
+
+    // Deleting the profile copies its route into the connection and unlinks it.
+    assert_eq!(profile::delete(db, PROFILE).unwrap(), [LINKED], "{version}");
+    let detached = SshSettings::parse(&connection::get_connection(LINKED).unwrap().unwrap().network_settings_json).unwrap();
+    assert_eq!((detached.profile_id, detached.host.as_str(), detached.jumps.len(), detached.remote_host.as_str()), (None, "bastion.example.com", 1, "billing-db.internal.example.com"), "{version}");
+    assert!(profile::list(db).unwrap().is_empty(), "{version}");
 }
 
 fn check_version(version: &str) {
@@ -543,11 +957,14 @@ fn check_version(version: &str) {
     let pinned_before = pinned_nodes::list_all(&db).unwrap();
     assert!(pinned_before.iter().any(|(c, n)| c == ORDERS && n == r#"["database","orders"]"#));
     assert_eq!(pinned_nodes::list(&db, SHOP).unwrap(), [PINS[0].1.to_owned(), PINS[1].1.to_owned()]);
-    for (kind, account, value) in secrets() {
+    for (kind, account, value) in secrets_of(version) {
         assert_eq!(secret_store(&db).load(kind, &account).unwrap().as_deref(), Some(value));
     }
     assert_eq!(secret_store(&db).load(SecretKind::Database, LOCAL).unwrap().as_deref(), Some("example-new-password"));
     // Nothing needs the generator's constants any more: the old entries are still found.
     assert!(history::fetch_entries(ORDERS, "orders", "carts", 100).unwrap().len() >= 3);
     assert!(aggregate::list_aggregates(ORDERS, "orders").unwrap().len() >= 2);
+    assert_inline_ssh_is_what_it_was(version, &db);
+    assert_presets_change_nothing_for_old_connections(version);
+    assert_ssh_profile_and_virtual_keys_of_0_1_16(version, &db);
 }

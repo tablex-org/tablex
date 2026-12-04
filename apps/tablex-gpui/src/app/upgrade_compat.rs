@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -131,6 +131,9 @@ fn other_value(descriptor: &SettingDescriptor) -> SettingValue {
             SettingValue::Number(if (value - min).abs() > f64::EPSILON { *min } else { *max })
         }
         (Kind::Text { .. } | Kind::Font | Kind::Model, SettingValue::Text(value)) => SettingValue::Text(format!("{value}x")),
+        (Kind::Zone, SettingValue::Text(value)) => {
+            SettingValue::Text(if value == "UTC" { String::new() } else { "UTC".into() })
+        }
         (Kind::Choice { options }, SettingValue::Choice(value)) => {
             SettingValue::Choice(options.iter().map(|(id, _)| *id).rev().find(|id| id != value).unwrap())
         }
@@ -184,6 +187,11 @@ fn populated_settings() -> Settings {
     // above, is written beside `error_log_place`, which an older release reads).
     settings.ai.approve_in_app_only = true;
     settings.appearance.history_detail_place = Some(crate::settings::HistoryDetailPlace::Window);
+    // Since v0.1.15: ask before every agent change (`results.map_osm_tiles` is on the page, set above).
+    settings.ai.ask_every_change = true;
+    // Since v0.1.16: the idle lock of the master password (the zone, the pattern with an offset, the MongoDB tools and the
+    // partitions switch are rows of the registry, set above).
+    settings.security.auto_lock_minutes = 15;
     settings.ai.mcp_tools = Some(json!(["list_connections", "list_tables", "execute_query"]));
     settings.ai.mcp_databases = Some(json!({"Orders DB": ["shop", "reports"], SHOP: ["analytics"]}));
     settings.connection_types.push(engine_connect::profile::ConnectionType {
@@ -417,6 +425,9 @@ fn generate_fixture_set() {
     super::updates::check::State { last_check: Some(1_700_000_000), skipped: Some("0.1.9".into()) }.save(&db).unwrap();
     generate_conversation(&db);
     generate_diagram(&tablex);
+    generate_named_diagram(&tablex);
+    generate_column_times(&db);
+    generate_tasks(&db);
     generate_audit_log(&tablex.join("audit.jsonl"));
 
     let root = tablex.join("Projects").join("General");
@@ -508,7 +519,105 @@ fn generate_conversation(db: &Path) {
 }
 
 fn diagram_key() -> super::results::diagram::store::DiagramKey {
-    super::results::diagram::store::DiagramKey { connection: SHOP.into(), database: "shop".into(), schema: Some("public".into()), table: None }
+    super::results::diagram::store::DiagramKey { connection: SHOP.into(), database: "shop".into(), schema: Some("public".into()), table: None, named: None }
+}
+
+fn generate_named_diagram(tablex: &Path) {
+    use super::results::diagram::store::{Home, LayoutStore, Member, NamedDiagram};
+    let mut diagram = NamedDiagram::new(SHOP, "Orders and customers", Some(Home { database: "shop".into(), schema: Some("public".into()) }));
+    diagram.id = "0123456789ab".into();
+    diagram.members = vec![
+        Member { database: "shop".into(), schema: Some("public".into()), table: "orders".into() },
+        Member { database: "shop".into(), schema: Some("crm".into()), table: "customers".into() },
+    ];
+    LayoutStore::new(tablex.to_path_buf()).insert_named(&diagram).unwrap();
+}
+
+/// The formats of the `column-time` documents of 0.1.16: `(connection, [(column, format)])`. An integer column read as epoch
+/// milliseconds and shown in Berlin with its offset, a date-time column read in a named zone, and the time columns of a database
+/// without schemas.
+fn column_times() -> Vec<(&'static str, Vec<(super::column_time::ColumnKey, crate::time_zone::TimeFormat)>)> {
+    use super::column_time::ColumnKey;
+    use crate::time_zone::{Pattern, TimeFormat, Unit, Zone};
+    let key = |database: &str, schema: &str, table: &str, column: &str| ColumnKey { database: database.into(), schema: schema.into(), table: table.into(), column: column.into() };
+    vec![
+        (
+            SHOP,
+            vec![
+                (key("shop", "public", "orders", "created_at_ms"), TimeFormat { unit: Unit::Millis, read_as: Zone::Utc, target: Zone::Named("Europe/Berlin".into()), pattern: Pattern::DateTimeOffset }),
+                (key("shop", "public", "orders", "shipped_at"), TimeFormat { unit: Unit::Auto, read_as: Zone::Named("America/New_York".into()), target: Zone::Local, pattern: Pattern::DateTimeZone }),
+            ],
+        ),
+        (ANALYTICS, vec![(key("analytics", "", "daily_totals", "day_epoch"), TimeFormat { unit: Unit::Seconds, read_as: Zone::Utc, target: Zone::Utc, pattern: Pattern::Iso })]),
+    ]
+}
+
+/// One document per connection, written by the app's own document type.
+fn generate_column_times(db: &Path) {
+    for (connection, columns) in column_times() {
+        let mut doc = super::column_time::ColumnTimeDoc::default();
+        for (key, format) in columns {
+            doc.set(&key, Some(format)).unwrap();
+        }
+        doc.save(db, connection).unwrap();
+    }
+}
+
+const TASK_ID: &str = "0b7e4f2a-6c1d-4a35-9e08-3d5f7a9c1b24";
+
+/// The task of the 0.1.16 set: a SQL script on a daily schedule, in the stored forms the app writes (the versioned settings
+/// with the body of its kind, the versioned schedule).
+fn task_record() -> engine_storage::tasks::TaskRecord {
+    use super::tasks::schedule::Schedule;
+    use super::tasks::spec::{settings_json, NsJson, ScriptBody, TaskKind};
+    let body = ScriptBody {
+        namespace: NsJson { connection: SHOP.into(), database: "shop".into(), schema: "public".into() },
+        source: "text".into(),
+        sql: "DELETE FROM order_exports WHERE created_at < now() - interval '30 days';".into(),
+        transactions: "whole".into(),
+        ..ScriptBody::default()
+    };
+    engine_storage::tasks::TaskRecord {
+        id: TASK_ID.into(),
+        name: "Nightly cleanup".into(),
+        kind: TaskKind::RunScript.id().into(),
+        connection_id: SHOP.into(),
+        settings_json: settings_json(None, &body, false),
+        schedule_json: Schedule::Daily { hour: 2, minute: 30 }.to_json(None),
+        enabled: true,
+        run_missed: true,
+        notify_success: false,
+        created_at: 1_700_003_000.0,
+        updated_at: 1_700_003_000.0,
+    }
+}
+
+/// Its history: a run that worked and a later one that failed.
+fn task_runs() -> Vec<engine_storage::tasks::TaskRun> {
+    let run = |started_at, duration_ms, outcome: &str, started_by: &str, row_count, message: &str, log: &str| engine_storage::tasks::TaskRun {
+        id: 0,
+        task_id: TASK_ID.into(),
+        started_at,
+        duration_ms,
+        outcome: outcome.into(),
+        started_by: started_by.into(),
+        row_count,
+        bytes: None,
+        message: message.into(),
+        log: log.into(),
+        output_path: String::new(),
+    };
+    vec![
+        run(1_700_003_100.0, 840, "ok", "schedule", Some(12), "12 rows deleted", "DELETE 12"),
+        run(1_700_003_200.0, 31, "failed", "manual", None, "connection refused", "could not connect to server"),
+    ]
+}
+
+fn generate_tasks(db: &Path) {
+    engine_storage::tasks::save(db, &task_record()).unwrap();
+    for run in task_runs() {
+        engine_storage::tasks::add_run(db, &run).unwrap();
+    }
 }
 
 fn generate_diagram(tablex: &Path) {
@@ -542,7 +651,8 @@ fn settings_of_every_release_load_with_every_value_and_survive_a_save() {
         // A file that approves only in the app and has no word about asking keeps the user asked
         // about every change, which is written down once.
         let asks_now = old["ai"]["approve_in_app_only"] == true && old["ai"].get("ask_every_change").is_none();
-        assert_eq!(loaded.settings.ai.ask_every_change, asks_now, "{version}");
+        // A file that says it (v0.1.15 on) is read as it says.
+        assert_eq!(loaded.settings.ai.ask_every_change, old["ai"]["ask_every_change"].as_bool().unwrap_or(asks_now), "{version}");
         assert_eq!(loaded.needs_save, stale || asks_now, "{version}: only a file of an older schema is written back");
         assert_eq!(std::fs::read(&path).unwrap(), original, "{version}: loading does not write");
         assert!(!tablex.join("settings.json.corrupt").exists(), "{version}: the file was set aside as corrupt");
@@ -773,6 +883,39 @@ fn the_diagram_layouts_of_every_release_load_and_keep_what_a_later_release_wrote
         // Written back it is the same, so the next open finds the same positions.
         store.save(&key, &saved).unwrap();
         assert_eq!(store.load(&key).unwrap(), Some(saved), "{version}");
+    }
+}
+
+/// Named diagrams (0.1.16) live in a document kind of their own: no earlier release wrote one, an
+/// earlier release never reads one, the database schema did not change, and the stored form is pinned.
+#[test]
+fn named_diagrams_are_added_to_the_database_of_every_release_without_touching_its_layouts() {
+    use super::results::diagram::store::{Home, LayoutStore, Member, NamedDiagram};
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let store = LayoutStore::new(tablex.clone());
+        let before = store.list_named().unwrap();
+        assert_eq!(before.is_empty(), !["v0.1.16"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
+        let layouts = super::results::diagram::store::stored_diagrams(&tablex);
+        assert!(layouts > 0, "{version}");
+        let mut diagram = NamedDiagram::new(SHOP, "Orders and customers", Some(Home { database: "shop".into(), schema: Some("public".into()) }));
+        diagram.members = vec![Member { database: "shop".into(), schema: Some("public".into()), table: "orders".into() }];
+        store.insert_named(&diagram).unwrap();
+        assert_eq!(super::results::diagram::store::stored_diagrams(&tablex), layouts, "{version}: the layout documents are untouched");
+        let after = store.list_named().unwrap();
+        assert_eq!(after.len(), before.len() + 1, "{version}");
+        assert!(after.contains(&diagram), "{version}");
+        // The old layout of the same connection still loads beside it.
+        assert!(store.load(&diagram_key()).unwrap().is_some(), "{version}");
+
+        // The stored form: what a later release must keep reading.
+        let raw: serde_json::Value = serde_json::from_str(&store.raw(&diagram.key()).unwrap()).unwrap();
+        assert_eq!(raw["key"], serde_json::json!({"connection": SHOP, "database": "", "schema": null, "table": null, "named": diagram.id}));
+        assert_eq!(raw["name"], "Orders and customers");
+        assert_eq!(raw["members"], serde_json::json!([{"database": "shop", "schema": "public", "table": "orders"}]));
+        assert_eq!(raw["home"], serde_json::json!({"database": "shop", "schema": "public"}));
+        assert_eq!(raw["version"], 1);
     }
 }
 
@@ -1087,6 +1230,183 @@ fn the_files_of_v0_1_14_gain_ask_every_change_and_link_with_editor_and_lose_noth
     assert_survives("v0.1.14", "sidebar-preferences.json", &old, &read_json(&sidebar));
 }
 
+/// What the v0.1.15 set holds: the settings 0.1.15 added (`ai.ask_every_change`, `results.map_osm_tiles`) and the
+/// sidebar preference `link_with_editor`, all away from their defaults. They load as written, need no save, and
+/// `tablex-mcp` reads the asking from the same file.
+#[test]
+fn the_files_of_v0_1_15_hold_ask_every_change_the_map_tiles_and_link_with_editor() {
+    let dir = copy_of("v0.1.15");
+    let tablex = dir.path().join("tablex");
+    let path = tablex.join("settings.json");
+    let old = read_json(&path);
+    assert_eq!((&old["schema_version"], &old["ai"]["ask_every_change"], &old["results"]["map_osm_tiles"]), (&json!(7), &json!(true), &json!(true)));
+    let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false));
+    assert!(loaded.settings.ai.ask_every_change && loaded.settings.results.map_osm_tiles);
+    assert!(engine_connect::profile::ask_every_change_in_effect(Some(&path)));
+    let sidebar = tablex.join("sidebar-preferences.json");
+    assert_eq!(read_json(&sidebar)["link_with_editor"], true);
+    assert!(SidebarPreferences::load(&sidebar).unwrap().link_with_editor);
+}
+
+/// What the v0.1.16 set holds in `settings.json`: the time zone settings (`results.datetime_zone`, and the pattern with an
+/// offset, which keeps `datetime_format` at `source` so a release that does not know it still reads the file), the two MongoDB
+/// tools, the partitions switch and the idle lock of the master password, all away from their defaults. They load as written
+/// and need no save; the sets before hold none of them, read as the defaults, and a save writes no `datetime_offset`.
+#[test]
+fn the_files_of_v0_1_16_hold_the_time_zone_settings_the_mongo_tools_the_partitions_switch_and_the_idle_lock() {
+    use crate::settings::DateTimePattern;
+    let dir = copy_of("v0.1.16");
+    let tablex = dir.path().join("tablex");
+    let path = tablex.join("settings.json");
+    let old = read_json(&path);
+    assert_eq!(old["schema_version"], 7);
+    assert_eq!((&old["results"]["datetime_zone"], &old["results"]["datetime_offset"], &old["results"]["datetime_format"]), (&json!("UTC"), &json!(true), &json!("source")));
+    assert_eq!((&old["query"]["mongodump_path"], &old["query"]["mongorestore_path"], &old["navigation"]["partitions_under_table"], &old["security"]["auto_lock_minutes"]), (&json!("x"), &json!("x"), &json!(false), &json!(15)));
+
+    let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false));
+    let settings = &loaded.settings;
+    assert_eq!((settings.results.datetime_pattern(), settings.results.datetime_zone.as_str()), (DateTimePattern::WithOffset, "UTC"));
+    assert_eq!((settings.query.mongodump_path.as_str(), settings.query.mongorestore_path.as_str(), settings.navigation.partitions_under_table), ("x", "x", false));
+    assert_eq!(settings.security.auto_lock(), Some(std::time::Duration::from_secs(15 * 60)));
+    // What the file of a connection may override: the zone (a valid value of the setting) and the session zone, which is no setting.
+    let berlin = engine_connect::profile::Overrides::from_json(r#"{"connection.session_time_zone":"+02:00","results.datetime_zone":"Europe/Berlin"}"#);
+    use crate::settings::connection::OverridesExt as _;
+    assert!(berlin.validate().is_ok());
+
+    store::save(&path, settings).unwrap();
+    let written = read_json(&path);
+    assert_survives("v0.1.16", "settings.json", &old, &written);
+    let again = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+    assert_eq!((again.notice, again.needs_save), (None, false));
+    assert_eq!(again.settings, loaded.settings);
+
+    // The set before has none of them.
+    let dir = copy_of("v0.1.15");
+    let tablex = dir.path().join("tablex");
+    let path = tablex.join("settings.json");
+    let old = read_json(&path);
+    for (section, key) in [("results", "datetime_zone"), ("results", "datetime_offset"), ("query", "mongodump_path"), ("navigation", "partitions_under_table")] {
+        assert!(old[section].get(key).is_none(), "{section}.{key}");
+    }
+    assert!(old.get("security").is_none());
+    let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+    let settings = &loaded.settings;
+    assert_eq!((settings.results.datetime_zone.as_str(), settings.results.datetime_offset, settings.query.mongodump_path.as_str()), ("", false, ""));
+    assert!(settings.navigation.partitions_under_table && settings.security.auto_lock().is_none());
+    store::save(&path, settings).unwrap();
+    assert!(read_json(&path)["results"].get("datetime_offset").is_none(), "written only when on, so an earlier release never meets it");
+}
+
+/// The `column-time` documents (one per connection, `documents` table, no schema change): the sets before 0.1.16 hold none, the
+/// v0.1.16 set two, each as the app's document type writes it. They load, a save writes the same text, a format added to a set
+/// that has none touches no layout, and the stored form is pinned.
+#[test]
+fn the_column_time_documents_of_v0_1_16_read_back_and_an_earlier_set_gains_one_without_touching_its_layouts() {
+    use super::column_time::{ColumnKey, ColumnTimeDoc};
+    use crate::time_zone::{Pattern, TimeFormat, Unit, Zone};
+    use engine_storage::documents::COLUMN_TIME;
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let db = tablex.join(engine_storage::app_db::FILE_NAME);
+        let has = *version == "v0.1.16";
+        assert_eq!(documents::count(&db, COLUMN_TIME).unwrap(), if has { 2 } else { 0 }, "{version}");
+        let layouts = super::results::diagram::store::stored_diagrams(&tablex);
+        if has {
+            for (connection, columns) in column_times() {
+                let before = documents::get(&db, COLUMN_TIME, connection).unwrap().unwrap();
+                let doc = ColumnTimeDoc::load(&db, connection);
+                for (key, format) in &columns {
+                    assert_eq!(doc.find(key), Some(format), "{version}: {connection} {key:?}");
+                }
+                let mut again = doc.clone();
+                again.set(&columns[0].0, Some(columns[0].1.clone())).unwrap();
+                again.save(&db, connection).unwrap();
+                assert_eq!(documents::get(&db, COLUMN_TIME, connection).unwrap().unwrap(), before, "{version}: written back as it was");
+            }
+            // The stored form: what a later release must keep reading.
+            let raw: Value = serde_json::from_str(&documents::get(&db, COLUMN_TIME, SHOP).unwrap().unwrap()).unwrap();
+            assert_eq!(raw["version"], 1);
+            assert_eq!(
+                raw["columns"][0],
+                json!({"database": "shop", "schema": "public", "table": "orders", "column": "created_at_ms",
+                       "format": {"unit": "millis", "read_as": "UTC", "target": "Europe/Berlin", "pattern": "date_time_offset"}})
+            );
+            assert_eq!(raw["columns"][1]["format"], json!({"unit": "auto", "read_as": "America/New_York", "target": "local", "pattern": "date_time_zone"}));
+        } else {
+            let key = ColumnKey { database: "shop".into(), schema: "public".into(), table: "orders".into(), column: "created_at_ms".into() };
+            let mut doc = ColumnTimeDoc::load(&db, SHOP);
+            assert!(doc.find(&key).is_none(), "{version}");
+            doc.set(&key, Some(TimeFormat { unit: Unit::Millis, read_as: Zone::Utc, target: Zone::Named("Europe/Berlin".into()), pattern: Pattern::DateTimeOffset })).unwrap();
+            doc.save(&db, SHOP).unwrap();
+            assert_eq!(documents::count(&db, COLUMN_TIME).unwrap(), 1, "{version}");
+            assert!(ColumnTimeDoc::load(&db, SHOP).find(&key).is_some(), "{version}");
+        }
+        assert_eq!(super::results::diagram::store::stored_diagrams(&tablex), layouts, "{version}: the layouts are untouched");
+        assert!(super::results::diagram::store::LayoutStore::new(tablex.clone()).load(&diagram_key()).unwrap().is_some(), "{version}");
+    }
+}
+
+/// The tasks of 0.1.16 (`tasks` and `task_runs`, migration 10; the app owns what the two JSON columns mean). The v0.1.16 set holds
+/// one task (a SQL script, daily at 02:30) with two runs: it reads as a task of its kind with its body and schedule, a save that
+/// changes the schedule or the body keeps the keys this build does not know, and no password is in it. The sets before have none.
+#[test]
+fn the_task_of_v0_1_16_reads_with_its_schedule_and_body_and_keeps_the_keys_it_does_not_know() {
+    use super::tasks::schedule::Schedule;
+    use super::tasks::spec::{settings_json, ScriptBody, Task, TaskKind};
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
+        let tasks = engine_storage::tasks::list(&db).unwrap();
+        if *version != "v0.1.16" {
+            assert!(tasks.is_empty(), "{version}");
+            continue;
+        }
+        assert_eq!(tasks, [task_record()], "{version}: as the app writes it");
+        let task = Task::from_record(tasks[0].clone()).expect("a task of a kind this build knows");
+        assert_eq!((task.kind, task.schedule, task.allow_production()), (TaskKind::RunScript, Schedule::Daily { hour: 2, minute: 30 }, false));
+        let body: ScriptBody = task.body().unwrap();
+        assert_eq!((body.namespace.connection.as_str(), body.namespace.database.as_str(), body.source.as_str(), body.transactions.as_str()), (SHOP, "shop", "text", "whole"));
+        assert!(body.sql.starts_with("DELETE FROM order_exports"));
+        assert!(!tasks[0].settings_json.to_lowercase().contains("password"));
+        // The stored forms: a versioned object each.
+        let settings: Value = serde_json::from_str(&tasks[0].settings_json).unwrap();
+        assert_eq!((&settings["v"], &settings["allow_production"], &settings["namespace"]["database"]), (&json!(1), &json!(false), &json!("shop")));
+        assert_eq!(serde_json::from_str::<Value>(&tasks[0].schedule_json).unwrap(), json!({"v": 1, "kind": "daily", "time": "02:30"}));
+        // A build that adds keys to either object: the next save of this build keeps them.
+        let mut newer: Value = serde_json::from_str(&tasks[0].schedule_json).unwrap();
+        newer["future"] = json!({"timezone": "kept"});
+        let newer = newer.to_string();
+        let edited: Value = serde_json::from_str(&Schedule::Weekly { days: super::tasks::schedule::Days::WEEKDAYS, hour: 3, minute: 0 }.to_json(Some(&newer))).unwrap();
+        assert_eq!((&edited["future"], &edited["kind"], &edited["time"]), (&json!({"timezone": "kept"}), &json!("weekly"), &json!("03:00")));
+        let mut newer: Value = serde_json::from_str(&tasks[0].settings_json).unwrap();
+        newer["future_option"] = json!(7);
+        let rewritten: Value = serde_json::from_str(&settings_json(Some(&newer.to_string()), &body, true)).unwrap();
+        assert_eq!((&rewritten["future_option"], &rewritten["allow_production"], &rewritten["sql"]), (&json!(7), &json!(true), &json!(body.sql)));
+        // A task of a kind a newer build adds stays in the database and is not shown.
+        let mut future = tasks[0].clone();
+        future.kind = "kind_from_the_future".into();
+        assert!(Task::from_record(future).is_none());
+
+        let runs = engine_storage::tasks::runs(&db, TASK_ID).unwrap();
+        let expected = task_runs();
+        assert_eq!(runs.iter().map(|run| (run.started_at, run.outcome.as_str(), run.started_by.as_str(), run.row_count, run.message.as_str())).collect::<Vec<_>>(), [
+            (expected[1].started_at, "failed", "manual", None, "connection refused"),
+            (expected[0].started_at, "ok", "schedule", Some(12), "12 rows deleted"),
+        ]);
+        // Saving it again (an edit) keeps the runs and the creation time.
+        let mut edit = tasks[0].clone();
+        edit.enabled = false;
+        edit.updated_at += 5.0;
+        engine_storage::tasks::save(&db, &edit).unwrap();
+        let saved = engine_storage::tasks::get(&db, TASK_ID).unwrap().unwrap();
+        assert_eq!((saved.enabled, saved.created_at), (false, tasks[0].created_at));
+        assert_eq!(engine_storage::tasks::runs(&db, TASK_ID).unwrap().len(), 2);
+    }
+}
+
 /// The audit log of `tablex-mcp` in the data dir (v0.1.13 set): the Query History reads its MCP calls,
 /// newest first, with the refusals and the approval as they were written, and does not write to it.
 #[test]
@@ -1186,14 +1506,18 @@ fn the_files_of_v0_1_9_load_with_every_value_and_the_settings_added_since_read_a
             "editor.vim_ctrl_keys",
             "editor.vim_ignore_case",
             "editor.vim_smart_case",
+            "results.datetime_zone",
             "results.map_osm_tiles",
             "query.history_record",
             "query.history_keep_days",
+            "query.mongodump_path",
+            "query.mongorestore_path",
             "navigation.connection_double_click",
             "navigation.expand_on_connect",
             "navigation.group_by_driver",
             "navigation.restore_tree_state",
             "navigation.show_table_stats",
+            "navigation.partitions_under_table",
         ]
     );
     let settings = &loaded.settings;

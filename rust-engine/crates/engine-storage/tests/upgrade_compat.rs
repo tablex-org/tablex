@@ -12,7 +12,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
+
+/// Whether a set was written by `first` or later.
+fn since(version: &str, first: &str) -> bool {
+    VERSIONS.iter().position(|known| *known == version) >= VERSIONS.iter().position(|known| *known == first)
+}
+
+/// The sets written before 0.1.16, which have none of the tables of migrations 9 to 11.
+fn before_0_1_16() -> impl Iterator<Item = &'static &'static str> {
+    VERSIONS.iter().filter(|version| !since(version, "v0.1.16"))
+}
 
 fn fixture_db(version: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -147,6 +157,12 @@ fn the_fixtures_hold_every_kind_of_row_they_are_meant_to() {
             let count = rows.get(table).map_or(0, Vec::len);
             assert!(count > 0, "{version}: the fixture has no row in `{table}`");
         }
+        // What 0.1.16 added (migrations 9 to 11): its set holds a row in each, the earlier sets have no such table.
+        for table in ["ssh_profiles", "tasks", "task_runs", "virtual_keys"] {
+            let count = rows.get(table).map(Vec::len);
+            assert_eq!(count.is_some_and(|count| count > 0), since(version, "v0.1.16"), "{version}: `{table}`");
+            assert_eq!(count.is_some(), since(version, "v0.1.16"), "{version}: `{table}` exists");
+        }
     }
 }
 
@@ -255,8 +271,13 @@ fn the_query_history_of_an_earlier_release_loads_and_is_searched_after_the_migra
         assert_eq!(all.len() as i64, total, "{version}: every row loads");
         // v0.1.12 on wrote the status, the duration and the kind itself (a failed run keeps its error).
         let writes_status = VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.12");
+        // v0.1.15 on keeps the name of the connection with a run (three runs in its set).
+        let named_rows = VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.15");
+        assert_eq!(all.iter().filter(|entry| entry.conn_name.is_some()).count(), if named_rows { 3 } else { 0 }, "{version}");
         for entry in &all {
-            assert_eq!(entry.conn_name, None, "{version}: no connection name is made up for an old row");
+            if !named_rows {
+                assert_eq!(entry.conn_name, None, "{version}: no connection name is made up for an old row");
+            }
             assert!(entry.kind.is_some(), "{version}: the kind is read from the statement");
             if writes_status {
                 assert!(matches!(entry.status.as_deref(), Some("ok" | "failed")), "{version}: {entry:?}");
@@ -319,7 +340,7 @@ fn the_history_connection_name_of_0_1_15_is_an_empty_last_column_that_0_1_14_ign
 
     drop(app_db::open(&path).unwrap());
 
-    assert_eq!(user_version(&path), 8);
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "migration 8 is part of the current schema");
     assert_eq!(min_reader_version(&path), minimum, "0.1.14 reads the file: the minimum stays at its own schema or below");
     assert!(minimum <= 7);
     let after = columns(&path)["query_history"].clone();
@@ -339,6 +360,190 @@ fn the_history_connection_name_of_0_1_15_is_an_empty_last_column_that_0_1_14_ign
         .query_row("SELECT filter FROM query_history WHERE conn_uuid = 'c' AND timestamp = 4000000000.0", [], |row| row.get(0))
         .unwrap();
     assert_eq!(filter, "SELECT 1");
+}
+
+/// What 0.1.16 adds to the database (migration 9): the `ssh_profiles` table, empty. Every set of an earlier
+/// release opens with it, keeps its connections as they were (the inline SSH settings are not touched: a
+/// connection only links to a profile when the user saves one from it), and `min_reader_version` stays, so
+/// the release that wrote the file opens it again.
+#[test]
+fn the_ssh_profiles_table_of_0_1_16_comes_in_empty_and_touches_no_connection() {
+    for version in before_0_1_16() {
+        let (_dir, path) = copy_of(version);
+        let before = dump(&path);
+        let minimum = min_reader_version(&path);
+        assert!(!columns(&path).contains_key("ssh_profiles"), "{version}");
+
+        drop(app_db::open(&path).unwrap());
+
+        let columns = columns(&path);
+        assert_eq!(
+            columns["ssh_profiles"],
+            ["id", "name", "settings_json", "created_at", "updated_at"],
+            "{version}"
+        );
+        let after = dump(&path);
+        assert_eq!(after["ssh_profiles"].len(), 0, "{version}: no profile is made up");
+        assert_eq!(after["saved_connections"], before["saved_connections"], "{version}: no connection is rewritten");
+        assert_eq!(min_reader_version(&path), minimum, "{version}: the release that wrote the file still opens it");
+        assert!(engine_storage::ssh_profiles::list(&path).unwrap().is_empty(), "{version}");
+        assert!(engine_storage::ssh_profiles::link_counts(&path).unwrap().is_empty(), "{version}: no connection links to a profile");
+    }
+}
+
+/// What 0.1.16 adds to the database (migration 10): the `tasks` and `task_runs` tables, empty. Every set of an
+/// earlier release opens with them and nothing else changes: every table that was there keeps its rows
+/// (`dump` of each, compared before and after), and `min_reader_version` stays, so the release that wrote the
+/// file opens it again.
+#[test]
+fn the_task_tables_of_0_1_16_come_in_empty_and_change_nothing_else() {
+    for version in before_0_1_16() {
+        let (_dir, path) = copy_of(version);
+        let before = dump(&path);
+        let before_columns = columns(&path);
+        let minimum = min_reader_version(&path);
+        assert!(!before_columns.contains_key("tasks") && !before_columns.contains_key("task_runs"), "{version}");
+
+        drop(app_db::open(&path).unwrap());
+
+        let columns = columns(&path);
+        assert_eq!(
+            columns["tasks"],
+            ["id", "name", "kind", "connection_id", "settings_json", "schedule_json", "enabled", "run_missed", "notify_success", "created_at", "updated_at"],
+            "{version}"
+        );
+        assert_eq!(
+            columns["task_runs"],
+            ["id", "task_id", "started_at", "duration_ms", "outcome", "started_by", "row_count", "bytes", "message", "log", "output_path"],
+            "{version}"
+        );
+        // The columns an earlier migration added to a table (query_history) are left out of the comparison.
+        let after = dump_columns(&path, Some(&before_columns));
+        assert_eq!((after["tasks"].len(), after["task_runs"].len()), (0, 0), "{version}: no task is made up");
+        for (table, rows) in &before {
+            assert_eq!(&after[table], rows, "{version}: {table} is as it was");
+        }
+        assert_eq!(min_reader_version(&path), minimum, "{version}: the release that wrote the file still opens it");
+        assert!(engine_storage::tasks::list(&path).unwrap().is_empty(), "{version}");
+        assert!(engine_storage::tasks::last_runs(&path).unwrap().is_empty(), "{version}");
+    }
+}
+
+/// What 0.1.16 adds to the database (migration 11): the `virtual_keys` table, empty. Every set of an earlier
+/// release opens with it and nothing else changes (every table that was there keeps its rows), and
+/// `min_reader_version` stays, so the release that wrote the file opens it again. A key declared afterwards
+/// does not touch what an older build reads.
+#[test]
+fn the_virtual_keys_table_of_0_1_16_comes_in_empty_and_changes_nothing_else() {
+    for version in before_0_1_16() {
+        let (_dir, path) = copy_of(version);
+        let before = dump(&path);
+        let before_columns = columns(&path);
+        let minimum = min_reader_version(&path);
+        assert!(!before_columns.contains_key("virtual_keys"), "{version}");
+
+        drop(app_db::open(&path).unwrap());
+
+        let columns = columns(&path);
+        assert_eq!(
+            columns["virtual_keys"],
+            ["id", "connection_id", "database", "schema_name", "table_name", "kind", "name", "columns_json", "ref_database", "ref_schema", "ref_table", "ref_columns_json", "created_at"],
+            "{version}"
+        );
+        let after = dump_columns(&path, Some(&before_columns));
+        assert_eq!(after["virtual_keys"].len(), 0, "{version}: no key is made up");
+        for (table, rows) in &before {
+            assert_eq!(&after[table], rows, "{version}: {table} is as it was");
+        }
+        assert_eq!(min_reader_version(&path), minimum, "{version}: the release that wrote the file still opens it");
+        assert!(engine_storage::virtual_keys::list_all(&path).unwrap().is_empty(), "{version}");
+
+        // A key declared on a connection of the set is stored and read back; the rows of the tables
+        // an older release reads stay as they were.
+        let connection = before["saved_connections"].first().map(|row| row[0].clone()).unwrap_or_else(|| "c".into());
+        let key = engine_storage::virtual_keys::VirtualKey {
+            id: 0,
+            database: String::new(),
+            schema: "public".into(),
+            table: "t".into(),
+            kind: engine_storage::virtual_keys::Kind::Primary,
+            name: "vk".into(),
+            columns: vec!["a".into()],
+            ref_database: String::new(),
+            ref_schema: String::new(),
+            ref_table: String::new(),
+            ref_columns: Vec::new(),
+        };
+        engine_storage::virtual_keys::add(&path, &connection, &key, 1.0).unwrap();
+        assert_eq!(engine_storage::virtual_keys::list(&path, &connection).unwrap().len(), 1, "{version}");
+        let again = dump_columns(&path, Some(&before_columns));
+        for (table, rows) in &before {
+            assert_eq!(&again[table], rows, "{version}: {table} is as it was after a key was declared");
+        }
+        assert_eq!(min_reader_version(&path), minimum, "{version}");
+    }
+}
+
+/// The v0.1.16 set holds rows in the tables of migrations 9 to 11 (an SSH profile, a task with two runs, three virtual
+/// keys). It is at the current schema, opening it changes nothing, `min_reader_version` stays what the release wrote (so the
+/// release before, which ignores the three tables, still opens the file), and each store reads its rows back.
+#[test]
+fn the_v0_1_16_set_holds_rows_in_the_tables_of_migrations_9_to_11_and_opens_unchanged() {
+    use engine_storage::virtual_keys::{Kind, VirtualKey};
+    let (_dir, path) = copy_of("v0.1.16");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION);
+    assert_eq!(min_reader_version(&path), 5, "an additive migration leaves the minimum where it was");
+    let before = dump(&path);
+    assert_eq!([before["ssh_profiles"].len(), before["tasks"].len(), before["task_runs"].len(), before["virtual_keys"].len()], [1, 1, 2, 3]);
+
+    drop(app_db::open(&path).unwrap());
+    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(min_reader_version(&path), 5);
+
+    let profiles = engine_storage::ssh_profiles::list(&path).unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!((profiles[0].id.as_str(), profiles[0].name.as_str(), profiles[0].created_at), ("shared-bastion", "Shared bastion (via gate)", 1_700_000_000.0));
+    let route: serde_json::Value = serde_json::from_str(&profiles[0].settings_json).unwrap();
+    assert!(route["ssh"]["host"] == "bastion.example.com" && route["ssh"]["port"] == "2200" && route["ssh"]["authMethod"] == "key", "{route}");
+    assert_eq!(route["ssh"]["jumps"][0]["host"], "gate.example.com");
+    assert!(route["ssh"].get("profileId").is_none(), "a profile holds the route, not a link");
+    assert_eq!(engine_storage::ssh_profiles::link_counts(&path).unwrap().get("shared-bastion"), Some(&1), "one connection links to it");
+
+    let tasks = engine_storage::tasks::list(&path).unwrap();
+    assert_eq!(tasks.len(), 1);
+    let task = &tasks[0];
+    assert_eq!((task.name.as_str(), task.kind.as_str(), task.connection_id.as_str()), ("Nightly cleanup", "run_script", "aaaaaaaa-0000-4000-8000-000000000001"));
+    assert_eq!((task.enabled, task.run_missed, task.notify_success), (true, true, false));
+    let (settings, schedule): (serde_json::Value, serde_json::Value) = (serde_json::from_str(&task.settings_json).unwrap(), serde_json::from_str(&task.schedule_json).unwrap());
+    assert!(settings["v"] == 1 && settings["allow_production"] == false, "{settings}");
+    assert_eq!(schedule, serde_json::json!({"v": 1, "kind": "daily", "time": "02:30"}));
+    let runs = engine_storage::tasks::runs(&path, &task.id).unwrap();
+    assert_eq!(runs.iter().map(|run| (run.outcome.as_str(), run.started_by.as_str(), run.row_count)).collect::<Vec<_>>(), [("failed", "manual", None), ("ok", "schedule", Some(12))], "newest first");
+    assert_eq!(engine_storage::tasks::last_runs(&path).unwrap()[&task.id].outcome, "failed");
+
+    let key = |id, kind, database: &str, schema: &str, table: &str, name: &str, columns: &[&str], target: (&str, &str, &str, &[&str])| VirtualKey {
+        id,
+        database: database.into(),
+        schema: schema.into(),
+        table: table.into(),
+        kind,
+        name: name.into(),
+        columns: columns.iter().map(|column| (*column).to_owned()).collect(),
+        ref_database: target.0.into(),
+        ref_schema: target.1.into(),
+        ref_table: target.2.into(),
+        ref_columns: target.3.iter().map(|column| (*column).to_owned()).collect(),
+    };
+    let shop = "AAAAAAAA-0000-4000-8000-000000000001".to_owned();
+    let analytics = "AAAAAAAA-0000-4000-8000-000000000003".to_owned();
+    assert_eq!(
+        engine_storage::virtual_keys::list_all(&path).unwrap(),
+        [
+            (shop.clone(), key(1, Kind::Primary, "shop", "public", "order_exports", "order_exports_pk", &["id"], ("", "", "", &[]))),
+            (shop, key(2, Kind::Foreign, "shop", "public", "order_exports", "order_exports_customer", &["customer_id"], ("shop", "public", "customers", &["id"]))),
+            (analytics, key(3, Kind::Unique, "analytics", "", "daily_totals", "daily_totals_uq", &["day", "metric"], ("", "", "", &[]))),
+        ]
+    );
 }
 
 /// The Kind filter of the manager (v0.1.13): a read also finds the rows of the releases before, that
