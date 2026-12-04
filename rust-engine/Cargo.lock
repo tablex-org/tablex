@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "dbengine-mariadb"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "arrow",
  "arrow-array",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "dbengine-mysql"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "arrow",
  "arrow-array",
@@ -1639,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "dbengine-postgres"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arrow",
  "arrow-array",
