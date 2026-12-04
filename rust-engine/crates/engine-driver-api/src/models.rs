@@ -273,6 +273,15 @@ pub struct MutationRequest {
     pub payload: serde_json::Value,
 }
 
+impl MutationRequest {
+    /// Whether the host asked for the keys the server gives inserted rows: a `batch` whose payload sets
+    /// `report_inserted_keys` (see `sql::SqlBatch`). Anything else is answered as before the field existed.
+    pub fn wants_inserted_keys(&self) -> bool {
+        self.kind == "batch"
+            && self.payload.get("report_inserted_keys").and_then(serde_json::Value::as_bool) == Some(true)
+    }
+}
+
 #[cfg(test)]
 mod create_database_tests {
     use super::*;

@@ -385,6 +385,11 @@ pub struct SqlRowChange {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SqlBatch {
     pub changes: Vec<SqlRowChange>,
+    /// Ask the driver for the keys the server gave the inserted rows (`MutationResult::inserted_keys`). Off unless
+    /// set: a driver then behaves as it always did (an insert of many rows may be joined into one statement, no
+    /// `RETURNING`), so a bulk load pays nothing for it. Additive: a driver that predates it ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report_inserted_keys: bool,
 }
 
 /// `describe_object` response; mirrors the application's catalog model.

@@ -371,6 +371,35 @@ fn mutation_result_inserted_keys_are_additive_in_both_directions() {
 }
 
 #[test]
+fn a_batch_asks_for_inserted_keys_only_when_it_says_so() {
+    use engine_driver_api::sql::SqlBatch;
+    let request = |payload: serde_json::Value| MutationRequest {
+        operation_id: OperationId(1),
+        kind: "batch".into(),
+        database: None,
+        object: Some("t".into()),
+        identity: serde_json::Value::Null,
+        payload,
+    };
+    // Not asked: the field is absent from the wire, and an older driver sees the old payload.
+    let plain = SqlBatch { changes: Vec::new(), report_inserted_keys: false };
+    assert_eq!(serde_json::to_value(&plain).unwrap(), serde_json::json!({"changes": []}));
+    assert!(!request(serde_json::to_value(&plain).unwrap()).wants_inserted_keys());
+    // Asked.
+    let asked = SqlBatch { changes: Vec::new(), report_inserted_keys: true };
+    let payload = serde_json::to_value(&asked).unwrap();
+    assert_eq!(payload["report_inserted_keys"], true);
+    assert!(request(payload.clone()).wants_inserted_keys());
+    // An older host's payload parses as not asked.
+    let old: SqlBatch = serde_json::from_str(r#"{"changes":[]}"#).unwrap();
+    assert!(!old.report_inserted_keys);
+    // Only a batch asks.
+    let mut single = request(payload);
+    single.kind = "insert".into();
+    assert!(!single.wants_inserted_keys());
+}
+
+#[test]
 fn cancellation_is_operation_scoped() {
     let request = CancelRequest {
         operation_id: OperationId(77),

@@ -1605,7 +1605,7 @@ impl AppRoot {
             database: Some(tab.database.clone()).filter(|database| !database.is_empty()),
             object: Some(tab.collection.clone()),
             identity: serde_json::to_value(identity)?,
-            payload: serde_json::to_value(SqlBatch { changes })?,
+            payload: serde_json::to_value(SqlBatch { changes, report_inserted_keys: true })?,
         })
     }
 
