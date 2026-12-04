@@ -20,6 +20,9 @@ const MAX_READBACK_ROWS: usize = 500;
 /// How long the read-back waits for a busy session (`READBACK_LOCK_ATTEMPTS` tries, `READBACK_LOCK_WAIT` apart).
 const READBACK_LOCK_ATTEMPTS: u32 = 10;
 const READBACK_LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+/// How long the read-back may take before it is cancelled and the page is read again instead: the tab's Apply must
+/// not wait on it for long.
+const READBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A row of the page after the Apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +131,10 @@ pub(in crate::app) fn plan_in_place(
     deleted.sort_unstable();
     deleted.dedup();
     for edit in edits {
+        // The row is read back by the key it had: an edit that changes a key column moves it to another.
+        if key_columns.iter().any(|key| key.name == edit.request.column) {
+            return None;
+        }
         if deleted.binary_search(&edit.row).is_err() && !fresh_of_row.contains_key(&edit.row) {
             fresh_of_row.insert(edit.row, keys.len());
             keys.push(edit.key.clone());
@@ -221,6 +228,11 @@ pub(in crate::app) fn splice_plan(
             rows_of_key.get(&tuple).copied()
         })
         .collect::<Option<_>>()?;
+    // Two rows of the page cannot be one row read back.
+    let mut seen = std::collections::HashSet::new();
+    if !fresh_rows.iter().all(|row| seen.insert(*row)) {
+        return None;
+    }
     let rows: Vec<SpliceRow> = plan
         .rows
         .iter()
@@ -286,9 +298,13 @@ impl AppRoot {
             Err(_) => return self.finish_in_place(tab_id, plan, None, edits, rows, cx),
         };
         let PreparedDriverQuery { session, runner, operation } = prepared;
+        let operation_id = operation.operation_id;
+        // Registered like the Apply's own: the tab's Cancel reaches it (the page is then read again), and so does the
+        // time limit below.
+        self.driver_runtime.query_operations.insert(tab_id, operation);
         let request = serde_json::to_string(&engine_driver_api::QueryRequest {
             kind: "sql".into(),
-            operation_id: operation.operation_id,
+            operation_id,
             database: Some(tab.database.clone()).filter(|database| !database.is_empty()),
             object: None,
             offset: 0,
@@ -298,8 +314,6 @@ impl AppRoot {
         .expect("a read-back request serializes");
         let work = cx.background_executor().spawn(async move {
             smol::unblock(move || {
-                // Held until the request is over: the operation stays registered, the page goes back after.
-                let _operation = operation;
                 let page = runner.open_query(&request)?;
                 let session_for_guard = Arc::clone(&session);
                 // The Apply has landed and waits for this only a moment: a session that stays busy (a long navigator
@@ -334,10 +348,27 @@ impl AppRoot {
         let task = cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                // Only this read-back's own operation: a Cancel already took it.
+                if this.driver_runtime.query_operations.get(&tab_id).is_some_and(|operation| operation.operation_id == operation_id) {
+                    this.driver_runtime.query_operations.remove(&tab_id);
+                }
                 this.finish_in_place(tab_id, plan, result.ok(), edits, rows, cx);
             });
         });
         task.detach();
+        // The time limit: a read-back still going after it is cancelled, which ends it as a failure and the page is
+        // read again.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(READBACK_TIMEOUT).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.driver_runtime.query_operations.get(&tab_id).is_some_and(|operation| operation.operation_id == operation_id) {
+                    if let Some(operation) = this.driver_runtime.query_operations.remove(&tab_id) {
+                        cancel_driver_operation(operation, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// Puts the Apply's result on the page on screen. Without `fresh` rows when nothing was to be read; a failed
@@ -371,12 +402,23 @@ impl AppRoot {
             self.finish_sql_apply_with(tab_id, &edits, &rows, Ok(()), Vec::new(), false, cx);
             return;
         };
+        // The row at the top of the view, to keep it there: the pixel offset would move the view by the rows deleted
+        // above it.
+        let scroll = self.view(tab_id).grid_scroll.clone();
+        let offset = scroll.0.borrow().base_handle.offset();
+        let top = (-f32::from(offset.y)).max(0.0);
+        let first = (top / theme::ROW_HEIGHT) as usize;
+        let into_row = top - first as f32 * theme::ROW_HEIGHT;
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.sql_apply_running = false;
             reconcile_submitted_sql_batch(runtime, &edits, &rows);
             runtime.applied_rows = None;
             runtime.grid = GridState::new(GridContentSource::Arrow(source));
+            // The pages after this one start where the rows left by the deletions now are.
+            runtime.pagination.note_rows_removed_in_place(plan.deleted.len());
         }
+        let first = first - plan.deleted.partition_point(|row| *row < first);
+        scroll.0.borrow().base_handle.set_offset(gpui::point(offset.x, gpui::px(-(first as f32 * theme::ROW_HEIGHT + into_row))));
         // The selection keeps its place among the rows that are left.
         let count = self.grid(tab_id).row_count();
         let remap = |position: CellPosition| CellPosition {
@@ -563,6 +605,37 @@ mod tests {
         )
         .unwrap();
         assert!(source.spliced(&other, &rows).is_none());
+    }
+
+    #[test]
+    fn an_edit_of_a_key_column_or_two_rows_read_back_as_one_make_the_page_reload() {
+        let page = grid(&[(1, "a"), (2, "b")]);
+        let edit = |column: &str, key: i64| crate::workspace::PendingCellEdit {
+            row: 0,
+            column: 0,
+            original_text: "1".into(),
+            original_is_null: false,
+            display_text: "9".into(),
+            request: crate::staged_sql::UpdateCellRequest {
+                database: String::new(),
+                schema: String::new(),
+                table: String::new(),
+                key_column: "id".into(),
+                key_value: MutationValue::Number(key.to_string()),
+                column: column.into(),
+                value: MutationValue::Text("9".into()),
+            },
+            key: serde_json::json!({"id": key}).as_object().cloned().unwrap(),
+        };
+        // The row is read back by the key it had: an edit of the key moves it elsewhere.
+        assert!(plan_in_place(&page, &structure(), &[edit("id", 1)], &[], &[]).is_none());
+        assert!(plan_in_place(&page, &structure(), &[edit("name", 1)], &[], &[]).is_some());
+        // Two entries that find the same row read back (two edits of rows with one key).
+        let mut second = edit("name", 1);
+        second.row = 1;
+        let plan = plan_in_place(&page, &structure(), &[edit("name", 1), second], &[], &[]).expect("a plan");
+        let GridContentSource::Arrow(source) = page.source() else { panic!() };
+        assert!(splice_plan(&plan, source, &batch(&[(1, "x")])).is_none());
     }
 
     #[test]

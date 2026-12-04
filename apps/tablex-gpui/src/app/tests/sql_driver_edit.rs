@@ -271,7 +271,7 @@ fn driver_route_apply_sends_edit_insert_and_delete_as_one_batch_and_persists(cx:
             {"op": "update", "key": {"id": 1}, "values": {"name": "alpha", "qty": 10}},
             {"op": "insert", "values": {"name": "new", "qty": 7}},
             {"op": "delete", "key": {"id": 3}},
-        ]}),
+        ], "report_inserted_keys": true}),
         "one update per row, then the row operations in staging order"
     );
 
@@ -419,7 +419,7 @@ fn a_composite_primary_key_table_is_edited_by_its_whole_key(cx: &mut TestAppCont
         serde_json::json!({"changes": [
             {"op": "update", "key": {"tenant": 1, "sku": "b"}, "values": {"name": "TWO"}},
             {"op": "delete", "key": {"tenant": 2, "sku": "a"}},
-        ]}),
+        ], "report_inserted_keys": true}),
         "every primary-key column identifies the row"
     );
 

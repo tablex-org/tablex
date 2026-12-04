@@ -229,7 +229,7 @@ fn a_composite_key_edit_and_delete_hit_the_rows_they_were_staged_on_after_a_reor
         serde_json::json!({"changes": [
             {"op": "update", "key": {"tenant": 1, "id": 2}, "values": {"name": "B!"}},
             {"op": "delete", "key": {"tenant": 1, "id": 4}},
-        ]}),
+        ], "report_inserted_keys": true}),
         "the keys captured at staging, not whatever the grid shows now"
     );
     rig.apply();

@@ -854,3 +854,85 @@ fn the_blocked_reason_fits_the_menu_and_offers_the_driver_update(cx: &mut TestAp
         assert_eq!(this.driver_ui.selected.as_deref(), Some("sqlite"));
     });
 }
+
+/// Rows deleted in place leave the pages after them where they were: the rows that moved up are still reached by Next.
+#[gpui::test]
+fn next_after_an_in_place_delete_does_not_skip_the_rows_that_moved_up(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    rig.delete_row(0);
+    rig.delete_row(1);
+    rig.delete_row(2);
+    let marks = rig.run_marks();
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.run_marks(), marks, "no re-query");
+    let page = rig.id_names();
+    assert_eq!((page.len(), page[0].0.as_str()), (47, "4"));
+    // Next: the first row of page 2 is the one after the page's last row (id 50), not three rows further.
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, cx| this.page_tab_query(tab, true, cx));
+    rig.wait_not_running("the next page");
+    let next = rig.id_names();
+    assert_eq!(next[0].0, "51", "{:?}", &next[..3]);
+    assert_eq!(next.len(), 40);
+}
+
+/// A deletion above the top of the view does not move what the user is looking at: the row at the top stays there.
+#[gpui::test]
+fn deleting_rows_above_the_view_keeps_the_top_row_in_place(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    let row_height = crate::theme::ROW_HEIGHT;
+    // Scrolled to row 12, a little into it.
+    app.update(rig.visual, |this, _| {
+        this.view(tab).grid_scroll.0.borrow().base_handle.set_offset(gpui::point(gpui::px(0.0), gpui::px(-(12.0 * row_height + 5.0))));
+    });
+    settle(rig.visual);
+    rig.delete_row(2);
+    rig.delete_row(3);
+    rig.apply();
+    rig.wait_apply_finished();
+    let offset = rig.scroll_offset();
+    // Row 12 (id 13) was at the top; two rows above it are gone, so it is row 10 now, still 5 px in.
+    let top = -f32::from(offset.y);
+    assert_eq!((top / row_height) as usize, 10, "{top}");
+    assert!((top - 10.0 * row_height - 5.0).abs() < 0.5, "{top}");
+    assert_eq!(rig.id_names()[10].0, "13");
+}
+
+/// Copying a selection that includes a staged row copies what the row sends (a column left to the server is empty); an
+/// export skips the staged row, a copy keeps it.
+#[gpui::test]
+fn copy_reads_the_values_of_a_staged_row_and_export_leaves_it_out(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    rig.clone_row_from_menu(10, 1);
+    assert_eq!(rig.staged_rows(), [11]);
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    let range = crate::grid::CellRange {
+        start: CellPosition { row: 10, column: 0 },
+        end: CellPosition { row: 12, column: 2 },
+    };
+    app.read_with(rig.visual, |this, _| {
+        // A copy: the loaded rows and the staged one between them (no id, the name and the date it was cloned with).
+        let copy = this.collect_copy_context_rows(tab, range, usize::MAX, false).expect("a copy including a staged row");
+        let texts: Vec<Vec<String>> = copy.rows.iter().map(|row| row.iter().map(|cell| cell.plain_text().to_owned()).collect()).collect();
+        assert_eq!(texts.len(), 3);
+        assert_eq!(texts[0], ["11", "row 11", "11"]);
+        assert_eq!(texts[1], ["", "row 11", "11"], "the staged row: the id is left to the server");
+        assert_eq!(texts[2], ["12", "row 12", "12"]);
+        // An export: what is stored.
+        let export = this.collect_copy_context_rows(tab, range, usize::MAX, true).expect("an export");
+        let texts: Vec<Vec<String>> = export.rows.iter().map(|row| row.iter().map(|cell| cell.plain_text().to_owned()).collect()).collect();
+        assert_eq!(texts, [["11", "row 11", "11"], ["12", "row 12", "12"]]);
+        // The whole page, as Export Page asks.
+        let page = crate::grid::CellRange {
+            start: CellPosition { row: 0, column: 0 },
+            end: CellPosition { row: this.grid(tab).row_count() - 1, column: 2 },
+        };
+        assert_eq!(this.collect_copy_context_rows(tab, page, usize::MAX, true).unwrap().rows.len(), 50);
+        assert_eq!(this.collect_copy_context_rows(tab, page, usize::MAX, false).unwrap().rows.len(), 51);
+    });
+}

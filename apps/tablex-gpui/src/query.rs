@@ -23,6 +23,11 @@ pub struct PaginationState {
     /// on screen until that run's result arrives (a refused, failed or
     /// cancelled run leaves it alone).
     pending_page: Option<u64>,
+    /// Rows an Apply deleted from the page on screen without reading it again: the rows after them moved up, so
+    /// every page after the first starts that many rows earlier (a Next would otherwise skip them). Kept until the
+    /// first page is read again or the paging is reset. Rows an Apply inserted in place are not counted: one may
+    /// show again on a later page (a duplicate, never a loss).
+    removed_in_place: u64,
 }
 
 impl Default for PaginationState {
@@ -39,7 +44,13 @@ impl PaginationState {
             has_next: false,
             exact_total: None,
             pending_page: None,
+            removed_in_place: 0,
         }
+    }
+
+    /// An Apply took `rows` out of the page on screen in place: the pages after it start that many rows earlier.
+    pub fn note_rows_removed_in_place(&mut self, rows: usize) {
+        self.removed_in_place = self.removed_in_place.saturating_add(rows as u64);
     }
 
     pub fn page(&self) -> u64 {
@@ -55,8 +66,9 @@ impl PaginationState {
     }
 
     pub fn offset_of(&self, page: u64) -> i64 {
-        page.saturating_mul(self.page_size as u64)
-            .min(i64::MAX as u64) as i64
+        let rows = page.saturating_mul(self.page_size as u64);
+        let rows = if page == 0 { 0 } else { rows.saturating_sub(self.removed_in_place) };
+        rows.min(i64::MAX as u64) as i64
     }
 
     /// The page a Next click would fetch, without moving to it.
@@ -85,6 +97,10 @@ impl PaginationState {
     fn commit_page(&mut self) {
         if let Some(page) = self.pending_page.take() {
             self.page = page;
+            // The first page read again starts from row 0: what was removed from a page before is behind it.
+            if page == 0 {
+                self.removed_in_place = 0;
+            }
         }
     }
 
@@ -163,6 +179,7 @@ impl PaginationState {
     pub fn reset(&mut self) {
         self.page = 0;
         self.pending_page = None;
+        self.removed_in_place = 0;
     }
 }
 
@@ -379,6 +396,27 @@ mod tests {
     use super::{
         PaginationState, QueryRunId, QueryState, QueryStatus, QueryTaskRegistry,
     };
+
+    #[test]
+    fn rows_removed_in_place_move_the_start_of_the_later_pages_until_the_first_page_is_read_again() {
+        let mut pagination = PaginationState::new(50);
+        assert_eq!((pagination.offset_of(0), pagination.offset_of(1), pagination.offset_of(2)), (0, 50, 100));
+        // Three rows were deleted from the page on screen: the rows after them moved up.
+        pagination.note_rows_removed_in_place(3);
+        assert_eq!((pagination.offset_of(0), pagination.offset_of(1), pagination.offset_of(2)), (0, 47, 97));
+        pagination.note_rows_removed_in_place(2);
+        assert_eq!(pagination.offset_of(1), 45);
+        // Reading the first page again starts over.
+        pagination.begin_page(0);
+        pagination.set_driver_page(None, false, true);
+        assert_eq!(pagination.offset_of(1), 50);
+        pagination.note_rows_removed_in_place(4);
+        pagination.reset();
+        assert_eq!(pagination.offset_of(1), 50);
+        // More removed than the page start: never below row 0.
+        pagination.note_rows_removed_in_place(500);
+        assert_eq!(pagination.offset_of(1), 0);
+    }
 
     #[test]
     fn a_failed_run_keeps_what_it_ran_until_the_next_run_or_a_new_state() {

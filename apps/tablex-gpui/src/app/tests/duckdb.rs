@@ -131,7 +131,7 @@ fn duckdb_apply_sends_edit_insert_and_delete_as_one_batch_and_persists(cx: &mut 
             {"op": "update", "key": {"id": 1}, "values": {"name": "alpha", "qty": 10}},
             {"op": "insert", "values": {"name": "new", "qty": 7}},
             {"op": "delete", "key": {"id": 3}},
-        ]}),
+        ], "report_inserted_keys": true}),
         "one update per row, then the row operations in staging order"
     );
 

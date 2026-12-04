@@ -90,7 +90,7 @@ fn a_table_without_a_key_is_edited_by_the_virtual_key_and_the_apply_dialog_says_
     assert_eq!(rig.staged(), (1, 0));
     assert_eq!(
         rig.batch_request().payload,
-        serde_json::json!({"changes": [{"op": "update", "key": {"msg": "one"}, "values": {"customer_id": 70}}]}),
+        serde_json::json!({"changes": [{"op": "update", "key": {"msg": "one"}, "values": {"customer_id": 70}}], "report_inserted_keys": true}),
         "the virtual key is the WHERE of the update"
     );
     assert_eq!(db.sql(VK_DUMP), "a:7:one|b:8:two|c:7:three", "nothing is written before Apply");
