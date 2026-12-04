@@ -31,7 +31,9 @@
 //!   `query.cancelled`.
 //!
 //! The result's `affected_rows` is the total over all statements; the
-//! connection's open pages are invalidated.
+//! connection's open pages are invalidated. Its `inserted_keys` hold, per insert, the primary key
+//! columns the insert left to the server (`RETURNING "id"::text`: the text the column prints, as a JSON
+//! string); the table's key is read from the catalog once, inside the transaction.
 //!
 //! # Transactions
 //!
@@ -281,17 +283,23 @@ pub(crate) fn mutate(
         return create_database(connection, request, operation);
     }
     let statements = join_inserts(build_statements(request)?);
+    let key_table = statements
+        .iter()
+        .any(is_insert)
+        .then(|| target_of(request))
+        .transpose()?;
     let database = connection
         .database_or_default(request.database.as_deref())
         .to_owned();
     let operation_id = operation.operation_id();
     let active = operation.activate(connection.lock_gate("mutation")?)?;
     let cancel_requested = || active.cancel_requested();
-    let affected_rows = runtime::block_on(run_transaction(
+    let (affected_rows, inserted_keys) = runtime::block_on(run_transaction(
         connection,
         operation_id,
         &database,
         &statements,
+        key_table.as_ref().map(|(schema, table)| (schema.as_str(), table.as_str())),
         &cancel_requested,
     ))
     .map_err(BackendError::new)?
@@ -301,7 +309,7 @@ pub(crate) fn mutate(
         }
     })?;
     drop(active);
-    Ok(MutationOutcome::new(affected_rows))
+    Ok(MutationOutcome::new(affected_rows).with_inserted_keys(inserted_keys))
 }
 
 /// The classified failure of one statement inside the transaction.
@@ -327,8 +335,10 @@ async fn run_transaction(
     operation: OperationId,
     database: &str,
     statements: &[Statement],
+    // The schema and table the inserts write to, to read the key the server fills in (`None`: nothing to report).
+    key_table: Option<(&str, &str)>,
     cancel_requested: &dyn Fn() -> bool,
-) -> Result<u64, BackendError> {
+) -> Result<(u64, Vec<Map<String, Value>>), BackendError> {
     let client = connection
         .inner
         .v2_client(database)
@@ -376,7 +386,13 @@ async fn run_transaction(
         }
         begun = true;
         armed.check("mutation")?;
-        apply(&client, &armed, statements, cancel_requested).await
+        let key_columns = match key_table {
+            Some((schema, table)) => key_columns(&client, schema, table)
+                .await
+                .map_err(|error| statement_error(&error, cancel_requested))?,
+            None => Vec::new(),
+        };
+        apply(&client, &armed, statements, &key_columns, cancel_requested).await
     };
     let Ok(applied) = armed.watch(work).await else {
         // The server is not answering: no undo or commit can reach it.
@@ -396,8 +412,8 @@ async fn run_transaction(
             undo(connection, &client, &abort, true).await;
             Err(cancelled("mutation"))
         }
-        Ok(affected) => match client.batch_execute(&commit).await {
-            Ok(()) => Ok(affected),
+        Ok(done) => match client.batch_execute(&commit).await {
+            Ok(()) => Ok(done),
             Err(error) => {
                 undo(connection, &client, &abort, true).await;
                 Err(if own && commit_outcome_unknown(&error) {
@@ -450,25 +466,82 @@ async fn undo(connection: &PgConnection, client: &Client, abort: &str, must_undo
     }
 }
 
+fn is_insert(statement: &Statement) -> bool {
+    statement.sql.starts_with("INSERT INTO ")
+}
+
+/// The `schema` and table a request writes to.
+fn target_of(request: &MutationRequest) -> Result<(String, String), BackendError> {
+    let table = request
+        .object
+        .as_deref()
+        .filter(|table| !table.is_empty())
+        .ok_or_else(|| bad_request("mutation needs `object` (the table name)"))?;
+    let identity: SqlTableIdentity = match &request.identity {
+        Value::Null => SqlTableIdentity::default(),
+        other => serde_json::from_value(other.clone())
+            .map_err(|error| bad_request(format!("invalid mutation identity: {error}")))?,
+    };
+    let schema = identity
+        .schema
+        .as_deref()
+        .filter(|schema| !schema.is_empty())
+        .unwrap_or(DEFAULT_SCHEMA);
+    Ok((schema.to_owned(), table.to_owned()))
+}
+
+/// The primary key columns of `schema.table`, in key order (none for a view or a table without a key).
+async fn key_columns(client: &Client, schema: &str, table: &str) -> Result<Vec<String>, tokio_postgres::Error> {
+    let rows = client
+        .query(
+            "SELECT a.attname::text FROM pg_index i \
+             JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) \
+             WHERE i.indrelid = $1::text::regclass AND i.indisprimary \
+             ORDER BY array_position(i.indkey::int2[], a.attnum)",
+            &[&quote_qualified_table(schema, table)],
+        )
+        .await?;
+    rows.iter().map(|row| row.try_get(0)).collect()
+}
+
 async fn apply(
     client: &Client,
     armed: &ArmedCancel,
     statements: &[Statement],
+    key_columns: &[String],
     cancel_requested: &dyn Fn() -> bool,
-) -> Result<u64, BackendError> {
+) -> Result<(u64, Vec<Map<String, Value>>), BackendError> {
     let mut total = 0u64;
+    let mut inserted_keys = Vec::new();
     // The full chunks of a joined insert share one statement text: prepared once.
-    let mut last: Option<(&str, tokio_postgres::Statement)> = None;
+    let mut last: Option<(String, tokio_postgres::Statement)> = None;
     for statement in statements {
         armed.check("mutation")?;
+        // An insert asks for the key columns it did not give: the server fills them in.
+        let returning: Vec<&str> = if is_insert(statement) {
+            key_columns
+                .iter()
+                .filter(|column| !statement.columns.contains(column))
+                .map(String::as_str)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let sql = match returning.is_empty() {
+            true => statement.sql.clone(),
+            false => {
+                let list: Vec<String> = returning.iter().map(|column| format!("{}::text", quote_ident(column))).collect();
+                format!("{} RETURNING {}", statement.sql, list.join(", "))
+            }
+        };
         let prepared = match &last {
-            Some((sql, prepared)) if *sql == statement.sql => prepared.clone(),
+            Some((prepared_sql, prepared)) if *prepared_sql == sql => prepared.clone(),
             _ => {
                 let prepared = client
-                    .prepare(&statement.sql)
+                    .prepare(&sql)
                     .await
                     .map_err(|error| statement_error(&error, cancel_requested))?;
-                last = Some((&statement.sql, prepared.clone()));
+                last = Some((sql, prepared.clone()));
                 prepared
             }
         };
@@ -481,14 +554,36 @@ async fn apply(
             param.check_exactness(ty, &statement.place_of(index))?;
         }
         armed.check("mutation")?;
-        let affected = client
-            .execute(&prepared, &params)
-            .await
-            .map_err(|error| statement_error(&error, cancel_requested))?;
+        let affected = if returning.is_empty() {
+            let affected = client
+                .execute(&prepared, &params)
+                .await
+                .map_err(|error| statement_error(&error, cancel_requested))?;
+            if is_insert(statement) {
+                inserted_keys.resize(inserted_keys.len() + statement.rows as usize, Map::new());
+            }
+            affected
+        } else {
+            let rows = client
+                .query(&prepared, &params)
+                .await
+                .map_err(|error| statement_error(&error, cancel_requested))?;
+            for row in &rows {
+                let mut key = Map::new();
+                for (index, column) in returning.iter().enumerate() {
+                    let text: Option<String> = row.try_get(index).map_err(|error| statement_error(&error, cancel_requested))?;
+                    if let Some(text) = text {
+                        key.insert((*column).to_owned(), Value::String(text));
+                    }
+                }
+                inserted_keys.push(key);
+            }
+            rows.len() as u64
+        };
         statement.check_affected(affected)?;
         total = total.saturating_add(affected);
     }
-    Ok(total)
+    Ok((total, inserted_keys))
 }
 
 fn create_database(
@@ -572,24 +667,10 @@ fn bad_request(message: impl Into<String>) -> BackendError {
 
 /// The statements of a row-mutation request, in order (see the module docs).
 pub(crate) fn build_statements(request: &MutationRequest) -> Result<Vec<Statement>, BackendError> {
-    let table = request
-        .object
-        .as_deref()
-        .filter(|table| !table.is_empty())
-        .ok_or_else(|| bad_request("mutation needs `object` (the table name)"))?;
-    let identity: SqlTableIdentity = match &request.identity {
-        Value::Null => SqlTableIdentity::default(),
-        other => serde_json::from_value(other.clone())
-            .map_err(|error| bad_request(format!("invalid mutation identity: {error}")))?,
-    };
-    let schema = identity
-        .schema
-        .as_deref()
-        .filter(|schema| !schema.is_empty())
-        .unwrap_or(DEFAULT_SCHEMA);
-    check_identifier(schema, "schema")?;
-    check_identifier(table, "table")?;
-    let target = quote_qualified_table(schema, table);
+    let (schema, table) = target_of(request)?;
+    check_identifier(&schema, "schema")?;
+    check_identifier(&table, "table")?;
+    let target = quote_qualified_table(&schema, &table);
 
     let changes: Vec<SqlRowChange> = match request.kind.as_str() {
         "batch" => {
@@ -1117,9 +1198,11 @@ mod tests {
                 OperationId(operation),
                 "",
                 &statements,
+                None,
                 &cancel_requested,
             ))
             .unwrap()
+            .map(|(affected, _)| affected)
         };
         // Cancelled only after the statement completed: rolled back, not committed.
         let error = run(1, 1).expect_err("cancelled");

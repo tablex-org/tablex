@@ -1482,6 +1482,71 @@ fn insert_update_delete_run_in_a_transaction_and_roll_back_on_failure() {
     );
 }
 
+/// Inserts report the key columns they left to the server (serial, identity, a default), in the order of the batch's
+/// inserts, also when the inserts are joined into one statement; a key the insert gave is not reported.
+#[test]
+#[ignore = "needs TABLEX_TEST_PG_URI (dedicated PostgreSQL test server)"]
+fn inserts_report_the_key_columns_the_server_filled_in() {
+    let uri = pg_uri();
+    let mut h = Harness::new(&uri);
+    h.exec("CREATE TABLE {s}.serial_items (id serial PRIMARY KEY, name text)");
+    h.exec("CREATE TABLE {s}.pair_items (tenant int NOT NULL, id bigint GENERATED ALWAYS AS IDENTITY, name text, PRIMARY KEY (tenant, id))");
+    h.exec("CREATE TABLE {s}.uuid_items (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text)");
+    h.exec("CREATE TABLE {s}.nokey (a int, b int)");
+    h.exec("INSERT INTO {s}.serial_items (id, name) VALUES (40, 'old')");
+    h.exec("SELECT setval(pg_get_serial_sequence('{s}.serial_items', 'id'), 40)");
+    let identity = serde_json::to_value(SqlTableIdentity { schema: Some(h.schema.clone()) }).unwrap();
+    let batch = |changes: Vec<Value>| json!({ "changes": changes });
+    let insert = |values: Value| json!({"op": "insert", "values": values});
+
+    // A mix: ids the server makes, an id given, an update between them.
+    let done = h
+        .mutate(
+            "batch",
+            Some("serial_items"),
+            identity.clone(),
+            batch(vec![
+                insert(json!({"name": "a"})),
+                json!({"op": "update", "key": {"id": 40}, "values": {"name": "b"}}),
+                insert(json!({"name": "c"})),
+                insert(json!({"id": 100, "name": "given"})),
+                insert(json!({})),
+            ]),
+        )
+        .expect("batch");
+    let keys: Vec<Value> = done.inserted_keys.into_iter().map(Value::Object).collect();
+    assert_eq!(keys, [json!({"id": "41"}), json!({"id": "42"}), json!({}), json!({"id": "43"})]);
+    assert_eq!(h.scalar("SELECT string_agg(id::text || name, ',' ORDER BY id) FROM {s}.serial_items WHERE id > 40"), "41a,42c,100given");
+
+    // Joined inserts (same columns) come back one entry per row, in order; a composite key reports its missing part.
+    let done = h
+        .mutate(
+            "batch",
+            Some("pair_items"),
+            identity.clone(),
+            batch((1..=5).map(|n| insert(json!({"tenant": 7, "name": format!("n{n}")}))).collect()),
+        )
+        .expect("joined");
+    let keys: Vec<Value> = done.inserted_keys.into_iter().map(Value::Object).collect();
+    assert_eq!(keys, (1..=5).map(|n| json!({"id": n.to_string()})).collect::<Vec<_>>());
+
+    // A key of another type prints as the server prints it.
+    let done = h.mutate("insert", Some("uuid_items"), identity.clone(), insert(json!({"name": "u"}))).expect("uuid");
+    assert_eq!(done.inserted_keys.len(), 1);
+    let id = done.inserted_keys[0]["id"].as_str().expect("a string").to_owned();
+    assert_eq!(h.scalar(&format!("SELECT name FROM {{s}}.uuid_items WHERE id = '{id}'")), "u");
+
+    // Nothing to report: a table without a key, every key given, and updates only.
+    let done = h.mutate("insert", Some("nokey"), identity.clone(), insert(json!({"a": 1}))).expect("nokey");
+    assert!(done.inserted_keys.is_empty());
+    let done = h.mutate("insert", Some("serial_items"), identity.clone(), insert(json!({"id": 500, "name": "z"}))).expect("given");
+    assert!(done.inserted_keys.is_empty());
+    let done = h
+        .mutate("update", Some("serial_items"), identity, json!({"op": "update", "key": {"id": 500}, "values": {"name": "y"}}))
+        .expect("update");
+    assert!(done.inserted_keys.is_empty());
+}
+
 #[test]
 #[ignore = "needs TABLEX_TEST_PG_URI (dedicated PostgreSQL test server)"]
 fn create_database_succeeds_once_and_is_rejected_twice() {
