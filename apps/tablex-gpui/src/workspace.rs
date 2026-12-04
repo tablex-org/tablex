@@ -463,6 +463,14 @@ impl TabRuntime {
             || self.sql_apply_running
     }
 
+    /// The staged SQL inserts, in the order they were staged.
+    pub fn staged_inserts(&self) -> impl Iterator<Item = &crate::staged_sql::InsertRowRequest> {
+        self.pending_sql_rows.iter().filter_map(|row| match row {
+            PendingSqlRow::Insert(request) => Some(request),
+            PendingSqlRow::Delete { .. } => None,
+        })
+    }
+
     /// Marks display rows of the grid on screen after a partial Apply: `rows`
     /// were committed (their cells still show the old values), `unknown` may
     /// have been (a driver that lost the answer for them).

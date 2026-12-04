@@ -46,6 +46,23 @@ pub(in crate::app) fn finish_sql_clone_draft(
     Ok(request)
 }
 
+/// The values of a staged insert as the pretty JSON object the insert editor takes.
+fn insert_request_json(request: &InsertRowRequest) -> Option<String> {
+    let values = request
+        .values
+        .iter()
+        .map(|(name, value)| {
+            let json = match value {
+                MutationValue::Null => serde_json::Value::Null,
+                MutationValue::Text(value) | MutationValue::Number(value) => serde_json::Value::String(value.clone()),
+                MutationValue::Boolean(value) => serde_json::Value::Bool(*value),
+            };
+            (name.clone(), json)
+        })
+        .collect::<serde_json::Map<_, _>>();
+    serde_json::to_string_pretty(&values).ok()
+}
+
 const APPLY_ATOMIC_NOTICE: &str =
     "All staged SQL changes commit together or roll back together. Cancel preserves them.";
 const APPLY_NON_ATOMIC_NOTICE: &str = "This database has no transactions: the changes are checked first but applied one after another, so a failure part-way can leave some of them applied. Cancel preserves them.";
@@ -407,16 +424,22 @@ impl AppRoot {
         if self.refuse_read_only_edit(tab_id, cx) {
             return;
         }
-        if let Some(runtime) = self
+        let Some(runtime) = self
             .workspace
             .runtime_mut(tab_id)
             .filter(|runtime| !runtime.sql_apply_running)
-        {
-            runtime
-                .pending_sql_rows
-                .push(crate::workspace::PendingSqlRow::Insert(request));
-            self.notify_tab(tab_id, cx);
-        }
+        else {
+            return;
+        };
+        runtime
+            .pending_sql_rows
+            .push(crate::workspace::PendingSqlRow::Insert(request));
+        // The staged inserts end the grid: bring the new one into view.
+        let last = runtime.grid.row_count() + runtime.staged_inserts().count() - 1;
+        self.view(tab_id)
+            .grid_scroll
+            .scroll_to_item(last, gpui::ScrollStrategy::Nearest);
+        self.notify_tab(tab_id, cx);
     }
 
     pub(in crate::app) fn stage_sql_delete(
@@ -633,7 +656,7 @@ impl AppRoot {
         if columns.is_empty() {
             return;
         }
-        self.open_sql_insert_row_editor_with_default(tab, columns, "{}".into(), None, window, cx);
+        self.open_sql_insert_row_editor_with_default(tab, columns, "{}".into(), None, None, window, cx);
     }
 
     pub(in crate::app) fn open_sql_clone_draft_editor(
@@ -654,21 +677,7 @@ impl AppRoot {
         else {
             return;
         };
-        let values = request
-            .values
-            .iter()
-            .map(|(name, value)| {
-                let json = match value {
-                    MutationValue::Null => serde_json::Value::Null,
-                    MutationValue::Text(value) | MutationValue::Number(value) => {
-                        serde_json::Value::String(value.clone())
-                    }
-                    MutationValue::Boolean(value) => serde_json::Value::Bool(*value),
-                };
-                (name.clone(), json)
-            })
-            .collect::<serde_json::Map<_, _>>();
-        let Ok(default_json) = serde_json::to_string_pretty(&values) else {
+        let Some(default_json) = insert_request_json(&request) else {
             return;
         };
         self.open_sql_insert_row_editor_with_default(
@@ -676,17 +685,61 @@ impl AppRoot {
             columns,
             default_json,
             Some((request, missing)),
+            None,
             window,
             cx,
         );
     }
 
+    /// Opens the staged insert number `index` (among the staged inserts) in the insert editor; saving
+    /// replaces it.
+    pub(in crate::app) fn open_staged_sql_insert_editor(
+        &mut self,
+        tab_id: u64,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.workspace.tab(tab_id).cloned() else {
+            return;
+        };
+        let Some(runtime) = self.workspace.runtime(tab_id).filter(|runtime| !runtime.sql_apply_running) else {
+            return;
+        };
+        let Some(default_json) = runtime.staged_inserts().nth(index).and_then(insert_request_json) else {
+            return;
+        };
+        let columns = runtime.structure_columns.clone();
+        self.open_sql_insert_row_editor_with_default(tab, columns, default_json, None, Some(index), window, cx);
+    }
+
+    pub(in crate::app) fn replace_staged_sql_insert(&mut self, tab_id: u64, index: usize, request: InsertRowRequest, cx: &mut Context<Self>) {
+        let Some(runtime) = self.workspace.runtime_mut(tab_id).filter(|runtime| !runtime.sql_apply_running) else {
+            return;
+        };
+        if let Some(slot) = runtime
+            .pending_sql_rows
+            .iter_mut()
+            .filter_map(|row| match row {
+                crate::workspace::PendingSqlRow::Insert(request) => Some(request),
+                _ => None,
+            })
+            .nth(index)
+        {
+            *slot = request;
+        }
+        self.notify_tab(tab_id, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)] // each parameter is one input of the editor; a parameter struct would only rename the list
     fn open_sql_insert_row_editor_with_default(
         &mut self,
         tab: Tab,
         columns: Vec<crate::catalog::CatalogColumn>,
         default_json: String,
         clone_draft: Option<(InsertRowRequest, Vec<String>)>,
+        // The staged insert this editor replaces (its number among the staged inserts).
+        replace: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -713,6 +766,8 @@ impl AppRoot {
                 .width((window.viewport_size().width - px(48.0)).min(px(640.0)))
                 .title(if clone_draft.is_some() {
                     format!("Clone as new row in {}", tab.collection)
+                } else if replace.is_some() {
+                    format!("Edit staged insert into {}", tab.collection)
                 } else {
                     format!("Stage insert into {}", tab.collection)
                 })
@@ -756,7 +811,10 @@ impl AppRoot {
                             return false;
                         }
                     };
-                    let _ = root.update(cx, |this, cx| this.stage_sql_insert(request, tab_id, cx));
+                    let _ = root.update(cx, |this, cx| match replace {
+                        Some(index) => this.replace_staged_sql_insert(tab_id, index, request, cx),
+                        None => this.stage_sql_insert(request, tab_id, cx),
+                    });
                     true
                 })
         });

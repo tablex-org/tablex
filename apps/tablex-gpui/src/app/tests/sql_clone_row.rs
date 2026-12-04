@@ -266,3 +266,95 @@ fn a_disabled_clone_says_exactly_why_in_one_line(cx: &mut TestAppContext) {
         assert!(line != key.as_str() && !line.is_empty(), "{key}");
     }
 }
+
+/// The staged insert is a row of the grid: it follows the loaded rows, scrolled into view, with the
+/// server-filled column empty; Discard removes it; Apply inserts it and the reload shows it.
+#[gpui::test]
+fn a_cloned_row_is_shown_at_the_end_of_the_grid_until_discard_or_apply(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(
+        "CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT, created_ms INTEGER); \
+         WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 90) \
+         INSERT INTO events(name, created_ms) SELECT 'row ' || x, x FROM n;",
+    );
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    rig.open_restored_table(("main", "main"), "events", "", "");
+    rig.wait_structure();
+    let loaded = rig.rows();
+    assert_eq!(loaded, 90);
+    let selector: &'static str = Box::leak(format!("grid-body-cell-{loaded}-1").into_boxed_str());
+    assert!(rig.visual.debug_bounds(selector).is_none(), "nothing is staged yet");
+
+    rig.clone_row_from_menu(0, 1);
+    assert_eq!(rig.staged_inserts().len(), 1);
+    // The grid only paints the rows in view: the staged row is painted, so it was scrolled to.
+    rig.wait_rendered(selector);
+    let cell = rig.visual.debug_bounds(selector).expect("the staged row is painted");
+    let header = rig.visual.debug_bounds("grid-header-gutter").expect("the grid is painted");
+    assert!(cell.top() >= header.bottom() && cell.bottom() <= gpui::px(850.0), "{cell:?} {header:?}");
+    let gutter_mark: &'static str = Box::leak(format!("pending-delete-row-{loaded}").into_boxed_str());
+    let mark = rig.visual.debug_bounds(gutter_mark).expect("the gutter");
+    assert!(mark.size.width > gpui::px(0.0), "the gutter marks the insert");
+    assert_eq!(rig.rows(), loaded, "the loaded page is untouched");
+
+    // Discard removes it.
+    click_debug_button(rig.visual, "discard-edit");
+    settle(rig.visual);
+    assert!(rig.staged_inserts().is_empty());
+    assert!(rig.visual.debug_bounds(selector).is_none(), "the staged row is gone");
+
+    // Apply inserts it; the reload shows it as a loaded row.
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, _| this.view(tab).grid_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top));
+    settle(rig.visual);
+    rig.clone_row_from_menu(0, 1);
+    assert_eq!(rig.staged_inserts().len(), 1);
+    rig.apply();
+    rig.wait_apply_finished();
+    rig.wait_not_running("the reload after Apply");
+    assert_eq!(rig.rows(), loaded + 1);
+    assert!(rig.staged_inserts().is_empty());
+    assert_eq!(db.sql("SELECT count(*) FROM events"), "91");
+    assert_eq!(db.sql("SELECT name FROM events WHERE id = 91"), "row 1");
+}
+
+/// Double-clicking a staged row opens the insert editor on it (Escape leaves the row as it was); saving the editor
+/// replaces that row instead of adding another.
+#[gpui::test]
+fn a_staged_insert_is_edited_in_place(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(
+        "CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT, created_ms INTEGER); \
+         INSERT INTO events(name, created_ms) VALUES ('alpha', 1), ('b', 2), ('c', 3);",
+    );
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    rig.open_restored_table(("main", "main"), "events", "", "");
+    rig.wait_structure();
+    rig.clone_row_from_menu(0, 1);
+    let before = rig.staged_inserts();
+    rig.double_click_cell(3, 1);
+    settle(rig.visual);
+    assert!(rig.visual.debug_bounds("document-editor").is_some(), "the insert editor opens");
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    assert!(rig.visual.debug_bounds("document-editor").is_none(), "Escape closes it");
+    assert_eq!(rig.staged_inserts(), before, "and leaves the row as it was");
+    // What the editor's Stage Insert does with a row it was opened on.
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, cx| {
+        let mut request = this.workspace.runtime(tab).unwrap().staged_inserts().next().cloned().unwrap();
+        for (name, value) in &mut request.values {
+            if name == "name" {
+                *value = crate::staged_sql::MutationValue::Text("edited".into());
+            }
+        }
+        this.replace_staged_sql_insert(tab, 0, request, cx);
+    });
+    let staged = rig.staged_inserts();
+    assert_eq!(staged.len(), 1, "replaced, not added: {staged:?}");
+    let values = staged[0].clone().unwrap();
+    assert!(
+        values.iter().any(|(name, value)| name == "name" && *value == crate::staged_sql::MutationValue::Text("edited".into())),
+        "{values:?}"
+    );
+}
