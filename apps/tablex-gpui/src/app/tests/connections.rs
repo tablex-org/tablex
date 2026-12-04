@@ -801,3 +801,137 @@ fn the_driver_store_is_in_the_app_folder_like_the_one_tablex_mcp_opens(cx: &mut 
     assert_eq!(Some(base.clone()), crate::platform::app_data_dir());
     assert!(base.ends_with("tablex"), "{}", base.display());
 }
+
+/// An Oracle connection's form with a wallet and a wallet password typed in its URL, in memory.
+fn wallet_form(uri: &str, use_uri: bool) -> ConnectionFormState {
+    let mut form = ConnectionFormState {
+        id: Some(uuid::Uuid::new_v4()),
+        name: "Wallet".into(),
+        kind: ConnectionKind::Oracle,
+        uri: uri.into(),
+        use_uri,
+        save_password: true,
+        ..Default::default()
+    };
+    if !use_uri {
+        form.parse_uri_fields();
+    }
+    form
+}
+
+const WALLET_URI: &str = "oracle://scott:tiger@db.example.com:2484/svc?tls=true&wallet=%2Fw&walletpassword=p%40ss%26w";
+
+/// Saves `form` the way the dialog does (the record, then the secrets) in an in-memory store.
+fn save_wallet_form(
+    form: &mut ConnectionFormState,
+    original: Option<&engine_storage::connection::SavedConnectionRecord>,
+    keys: &std::sync::Arc<connection_ui::MemoryCredentials>,
+    saving: bool,
+) -> engine_storage::connection::SavedConnectionRecord {
+    let store: std::sync::Arc<dyn crate::credentials::CredentialStore + Send + Sync> = keys.clone();
+    let record = form.to_record_saving(1.0, original, saving).unwrap();
+    connection_ui::save_connection_record(form, record, original, &store, saving).unwrap();
+    engine_storage::connection::get_connection(&form.id.unwrap().to_string().to_uppercase()).unwrap().unwrap()
+}
+
+#[test]
+fn an_oracle_wallet_password_is_saved_as_a_secret_and_never_in_the_saved_connection() {
+    use crate::credentials::{CredentialStore as _, SecretKind};
+    for use_uri in [true, false] {
+        let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());
+        let mut form = wallet_form(WALLET_URI, use_uri);
+        let stored = save_wallet_form(&mut form, None, &keys, true);
+        assert!(stored.uri.contains("wallet=%2Fw") && stored.uri.contains("tls=true"), "the other options stay: {}", stored.uri);
+        for secret in ["walletpassword", "p%40ss", "p@ss", "tiger"] {
+            assert!(!stored.uri.contains(secret), "{secret} in the saved address {}", stored.uri);
+        }
+        assert_eq!(keys.load(SecretKind::WalletPassword, &stored.id).unwrap().as_deref(), Some("p@ss&w"));
+        assert_eq!(keys.load(SecretKind::Database, &stored.id).unwrap().as_deref(), Some("tiger"));
+
+        // Edited again without typing it: the saved one stays, and the form's own address does not have it.
+        let mut again = ConnectionFormState::from_saved(&SavedConnection::from_record(&stored));
+        assert_eq!(again.wallet_password_from_uri(), None);
+        let stored = save_wallet_form(&mut again, Some(&stored), &keys, true);
+        assert_eq!(keys.load(SecretKind::WalletPassword, &stored.id).unwrap().as_deref(), Some("p@ss&w"));
+        // Typed again: it is replaced.
+        again.uri_options.push_str("&wallet_password=new");
+        let stored = save_wallet_form(&mut again, Some(&stored), &keys, true);
+        assert_eq!(keys.load(SecretKind::WalletPassword, &stored.id).unwrap().as_deref(), Some("new"));
+        assert!(!stored.uri.contains("new"));
+        // The wallet taken out of the connection takes its password along.
+        again.uri_options = "tls=true".into();
+        let stored = save_wallet_form(&mut again, Some(&stored), &keys, true);
+        assert_eq!(keys.load(SecretKind::WalletPassword, &stored.id).unwrap(), None);
+    }
+}
+
+#[test]
+fn an_oracle_wallet_password_is_not_written_while_passwords_are_not_saved_and_never_kept_in_the_address() {
+    use crate::credentials::{CredentialStore as _, SecretKind};
+    let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());
+    let mut form = wallet_form(WALLET_URI, true);
+    let stored = save_wallet_form(&mut form, None, &keys, false);
+    assert!(!stored.uri.contains("walletpassword") && !stored.uri.contains("p%40ss"), "{}", stored.uri);
+    assert_eq!(keys.load(SecretKind::WalletPassword, &stored.id).unwrap(), None);
+}
+
+#[test]
+fn the_dialog_connects_with_the_saved_wallet_password_when_the_form_types_none() {
+    let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());
+    let mut form = wallet_form(WALLET_URI, true);
+    let stored = save_wallet_form(&mut form, None, &keys, true);
+    let uri_of = |form: &ConnectionFormState| {
+        let base = engine_connect::records::RuntimeUri::new(form.runtime_uri().unwrap());
+        connection_ui::with_saved_wallet_password(base, form, Some(&stored), || keys.clone()).expose_for_test().to_owned()
+    };
+    let wallet_of = |uri: &str| url::Url::parse(uri).unwrap().query_pairs().find(|(key, _)| key == "walletpassword").map(|(_, value)| value.into_owned());
+    // The saved connection as it was saved: the saved wallet password is in the address it connects with.
+    let mut again = ConnectionFormState::from_saved(&SavedConnection::from_record(&stored));
+    again.password = "tiger".into();
+    assert_eq!(wallet_of(&uri_of(&again)).as_deref(), Some("p@ss&w"));
+    // One typed in the form is the one used.
+    again.uri_options.push_str("&walletpassword=typed");
+    assert_eq!(wallet_of(&uri_of(&again)).as_deref(), Some("typed"));
+    // The form of another wallet is not the saved connection: its password is not sent along.
+    let mut moved = ConnectionFormState::from_saved(&SavedConnection::from_record(&stored));
+    moved.password = "tiger".into();
+    moved.uri_options = "wallet=%2Felsewhere".into();
+    assert_eq!(wallet_of(&uri_of(&moved)), None);
+}
+
+#[test]
+fn a_connection_saved_by_0_1_16_with_its_wallet_password_in_the_address_connects_and_a_new_one_is_not_asked_twice() {
+    use crate::credentials::{CredentialStore as _, SecretKind};
+    let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());
+    let old = engine_storage::connection::SavedConnectionRecord {
+        id: uuid::Uuid::new_v4().to_string().to_uppercase(),
+        name: "Old".into(),
+        uri: "oracle://scott@db.example.com:2484/svc?wallet=%2Fw&walletpassword=old%21pw".into(),
+        db_type: crate::connections::DB_TYPE_ORACLE.into(),
+        color_hex: "#34C759".into(),
+        save_password: true,
+        save_proxy_password: false,
+        network_settings_json: "{}".into(),
+        is_pinned: false,
+        last_connected: None,
+        created_at: 1.0,
+        updated_at: 1.0,
+        connection_type: String::new(),
+        overrides_json: String::new(),
+    };
+    keys.write(SecretKind::Database, &old.id, "tiger").unwrap();
+    let connector = engine_connect::connect::Connector::new(std::sync::Arc::new(engine_driver_host::InstalledDriverStore::new(std::env::temp_dir().join("tablex-wallet-test-drivers"))))
+        .with_credentials(keys.clone());
+    let connect_uri = |record: &engine_storage::connection::SavedConnectionRecord| {
+        connector.saved_uri(&SavedConnection::from_record(record)).unwrap().expose_for_test().to_owned()
+    };
+    let wallet_of = |uri: &str| url::Url::parse(uri).unwrap().query_pairs().find(|(key, _)| key == "walletpassword").map(|(_, value)| value.into_owned());
+    // As 0.1.16 saved it: nothing in the store, the address carries it, and it connects as before.
+    assert_eq!(wallet_of(&connect_uri(&old)).as_deref(), Some("old!pw"));
+    // Opened and saved again, the password moves into the store, and the connection still connects with it.
+    let mut form = ConnectionFormState::from_saved(&SavedConnection::from_record(&old));
+    let moved = save_wallet_form(&mut form, Some(&old), &keys, true);
+    assert!(!moved.uri.contains("walletpassword") && !moved.uri.contains("old"), "{}", moved.uri);
+    assert_eq!(keys.load(SecretKind::WalletPassword, &moved.id).unwrap().as_deref(), Some("old!pw"));
+    assert_eq!(wallet_of(&connect_uri(&moved)).as_deref(), Some("old!pw"));
+}

@@ -328,14 +328,26 @@ pub struct LiveTunnel {
 #[derive(Debug, Clone, Default)]
 pub struct SavedSecrets {
     database: Option<Secret>,
+    /// Oracle: the password of the connection's wallet.
+    wallet: Option<Secret>,
     ssh: SshSecrets,
 }
 
 impl SavedSecrets {
     /// The exact texts to scrub from error messages and audit lines: the database password in the
-    /// forms its runtime URI carries, then every SSH password and key passphrase and the proxy
-    /// password.
+    /// forms its runtime URI carries, the wallet password likewise, then every SSH password and key
+    /// passphrase and the proxy password.
     pub fn mask_texts(&self) -> Vec<SecretText> {
+        let wallet = self.wallet.iter().flat_map(|secret| {
+            let text = secret.expose();
+            let mut forms = Vec::new();
+            if !text.is_empty() {
+                forms = crate::records::encoded_password_forms(text);
+                forms.push(url::form_urlencoded::byte_serialize(text.as_bytes()).collect());
+                forms.push(text.to_owned());
+            }
+            forms
+        });
         let database = self.database.iter().flat_map(|secret| {
             let text = secret.expose();
             let forms = if text.is_empty() {
@@ -351,7 +363,7 @@ impl SavedSecrets {
             .ssh
             .iter()
             .map(|secret| secret.expose().to_owned());
-        database.chain(ssh).map(SecretText::new).collect()
+        database.chain(wallet).chain(ssh).map(SecretText::new).collect()
     }
 }
 
@@ -664,7 +676,11 @@ impl Connector {
             );
         };
         let password = preread.database.as_ref().map(Secret::expose);
-        let uri = RuntimeUri::new(resolve_runtime_uri_from(&saved, password)?);
+        let mut uri = resolve_runtime_uri_from(&saved, password)?;
+        if let Some(wallet) = &preread.wallet {
+            uri = crate::records::with_wallet_password(&uri, wallet.expose());
+        }
+        let uri = RuntimeUri::new(uri);
         let mut request = OpenRequest::saved(saved, Some(uri), connect_timeout_secs, preread.ssh);
         request.tunnel.preread = true;
         self.open_request(request, prompts)
@@ -703,7 +719,16 @@ impl Connector {
             // Typed for this run, not saved: used (and masked) like a saved one.
             self.session_passwords.get(&display_connection_id(&record.id))
         };
-        Ok(SavedSecrets { database, ssh })
+        // Only an Oracle connection that names a wallet has a wallet password to read.
+        let saved = SavedConnection::from_record(record);
+        let wallet = self
+            .load_saved(
+                saved.kind == ConnectionKind::Oracle && crate::records::uri_has_wallet(&saved.uri),
+                SecretKind::WalletPassword,
+                &accounts,
+            )?
+            .filter(|secret| !secret.is_empty());
+        Ok(SavedSecrets { database, wallet, ssh })
     }
 
     /// The first spelling of the id the store has `kind` under; asks nothing when not `wanted`.
@@ -1906,9 +1931,18 @@ mod tests {
         let mut ssh = SshSecrets::default();
         ssh.set(SecretHop::Jump(1), SecretNeed::Password, Secret::new("jump-needle"));
         ssh.set(SecretHop::Proxy, SecretNeed::Password, Secret::new("proxy-needle"));
-        let saved = SavedSecrets { database: None, ssh };
+        let saved = SavedSecrets { database: None, wallet: None, ssh };
         let masks = saved.mask_texts();
         assert_eq!(masks.len(), 2);
+    }
+
+    #[test]
+    fn the_wallet_password_is_scrubbed_in_every_form_a_uri_or_a_message_carries_it() {
+        let saved = SavedSecrets { database: None, wallet: Some(Secret::new("w@l let")), ssh: SshSecrets::default() };
+        // The forms a password has in a URI, then the form encoding of a wallet password, then the text itself.
+        let forms = crate::records::encoded_password_forms("w@l let").len();
+        assert_eq!(saved.mask_texts().len(), forms + 2);
+        assert!(SavedSecrets::default().mask_texts().is_empty());
     }
 
     #[test]

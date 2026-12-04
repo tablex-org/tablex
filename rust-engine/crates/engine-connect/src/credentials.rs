@@ -18,6 +18,7 @@ const DB_SERVICE: &str = "tablex.connection.password";
 const PROXY_SERVICE: &str = "tablex.connection.proxy.password";
 const SSH_PASSWORD_SERVICE: &str = "tablex.connection.ssh.password";
 const SSH_PASSPHRASE_SERVICE: &str = "tablex.connection.ssh.passphrase";
+const WALLET_PASSWORD_SERVICE: &str = "tablex.connection.wallet.password";
 /// The AI assistant's provider API key (the account is the provider id, not a connection id).
 const AI_API_KEY_SERVICE: &str = "tablex.ai.api_key";
 /// The accounts of [`SecretKind::AiApiKey`]: the provider ids of the assistant's settings. What
@@ -35,6 +36,9 @@ pub enum SecretKind {
     SshPassword,
     /// The passphrase of the SSH tunnel's private key file.
     SshPassphrase,
+    /// Oracle: the password that unlocks the encrypted key of the connection's wallet
+    /// (`walletpassword` in the URI the driver reads; never kept in the saved URI).
+    WalletPassword,
     /// The AI assistant's API key; the account is the provider id (`anthropic`). Not a connection
     /// secret: it is not in [`SecretKind::ALL`], so deleting a connection never touches it.
     AiApiKey,
@@ -58,11 +62,12 @@ pub fn profile_account(id: &str) -> String {
 
 impl SecretKind {
     /// The secrets that belong to a connection (what `delete_all` clears).
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Database,
         Self::Proxy,
         Self::SshPassword,
         Self::SshPassphrase,
+        Self::WalletPassword,
     ];
 
     pub(crate) fn service(self) -> &'static str {
@@ -71,6 +76,7 @@ impl SecretKind {
             Self::Proxy => PROXY_SERVICE,
             Self::SshPassword => SSH_PASSWORD_SERVICE,
             Self::SshPassphrase => SSH_PASSPHRASE_SERVICE,
+            Self::WalletPassword => WALLET_PASSWORD_SERVICE,
             Self::AiApiKey => AI_API_KEY_SERVICE,
             Self::MasterKey => MASTER_KEY_SERVICE,
         }

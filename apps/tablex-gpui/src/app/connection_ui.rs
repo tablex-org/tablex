@@ -219,7 +219,42 @@ pub(super) fn connection_dialog_height(viewport_height: gpui::Pixels) -> gpui::P
     px(600.0_f32.min(available))
 }
 
+/// The address a form connects with (the Test button, a run that connects from the dialog): the password it
+/// says or the saved one, and for an Oracle wallet the saved password of the wallet when the form types none.
 pub(super) fn runtime_uri_for_form(
+    form: &ConnectionFormState,
+    original_record: Option<&engine_storage::connection::SavedConnectionRecord>,
+    session: &SessionPasswords,
+) -> Result<RuntimeUri, String> {
+    let uri = password_uri_for_form(form, original_record, session)?;
+    Ok(with_saved_wallet_password(uri, form, original_record, engine_connect::credentials::default_store))
+}
+
+/// `uri` with the wallet password saved for the connection `original_record`, when the form is an Oracle
+/// connection that names a wallet, types no password for it, and is that connection (the same address). The
+/// store is opened only then. One that cannot be read leaves the address as it is: the connect then says what
+/// the driver says.
+pub(super) fn with_saved_wallet_password<S: CredentialStore>(
+    uri: RuntimeUri,
+    form: &ConnectionFormState,
+    original_record: Option<&engine_storage::connection::SavedConnectionRecord>,
+    store: impl FnOnce() -> S,
+) -> RuntimeUri {
+    let Some(record) = original_record.filter(|record| {
+        form.kind == ConnectionKind::Oracle
+            && form.wallet_password_from_uri().is_none()
+            && crate::connections::uri_has_wallet(&record.uri)
+            && form.persisted_uri().is_ok_and(|persisted| crate::connections::persisted_uris_match(form.kind, &record.uri, &persisted))
+    }) else {
+        return uri;
+    };
+    match crate::connections::saved_wallet_password(&SavedConnection::from_record(record), &store()) {
+        Ok(Some(wallet)) => uri.with_wallet_password(&wallet),
+        _ => uri,
+    }
+}
+
+fn password_uri_for_form(
     form: &ConnectionFormState,
     original_record: Option<&engine_storage::connection::SavedConnectionRecord>,
     session: &SessionPasswords,
@@ -371,6 +406,21 @@ pub(super) fn save_connection_record(
         store
             .delete(SecretKind::Database, &record.id)
             .map_err(|error| format!("Could not clear connection password: {error}"))?;
+    }
+    // An Oracle wallet's password is a secret of its own: typed in the URL options (`walletpassword=`), it is
+    // moved into the store here and the saved URI never has it. Not typed, the saved one stays, for as long as
+    // the connection names a wallet.
+    if form.kind == ConnectionKind::Oracle {
+        match form.wallet_password_from_uri() {
+            Some(wallet) if saving => store
+                .save(SecretKind::WalletPassword, &record.id, &wallet)
+                .map_err(|error| format!("Could not save wallet password: {error}"))?,
+            Some(_) => {}
+            None if saving && !crate::connections::uri_has_wallet(&record.uri) => store
+                .delete(SecretKind::WalletPassword, &record.id)
+                .map_err(|error| format!("Could not clear wallet password: {error}"))?,
+            None => {}
+        }
     }
     if let Some(ssh) = form.ssh.as_ref().filter(|ssh| ssh.profile_id.is_none()) {
         let old = original_record.map(|original| {

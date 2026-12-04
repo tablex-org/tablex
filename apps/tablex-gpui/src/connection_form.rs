@@ -637,6 +637,16 @@ impl ConnectionFormState {
             connections::password_option_of_uri(&uri)
         })
     }
+
+    /// Oracle: the wallet password the URI carries (`walletpassword=` in the URL options). Like the
+    /// password it goes to the credential store when the connection is saved, and stays out of the
+    /// saved URI.
+    pub(crate) fn wallet_password_from_uri(&self) -> Option<String> {
+        if self.kind != ConnectionKind::Oracle {
+            return None;
+        }
+        connections::wallet_password_option_of_uri(&self.effective_uri().ok()?)
+    }
 }
 
 /// The database a saved address names in its path (`None` when it names none).

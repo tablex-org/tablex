@@ -250,8 +250,18 @@ mod tests {
     }
 
     #[test]
+    fn the_wallet_password_the_app_adds_at_connect_time_is_read_as_it_was_encoded() {
+        // The app form-encodes the saved wallet password into the connect URI (`walletpassword=`).
+        let config = parse("oracle://u:p@h:2484/s?tls=true&wallet=/w&walletpassword=a%26b%3Dc+d%25%C3%A9%2B");
+        assert_eq!(config.wallet_password.as_deref(), Some("a&b=c d%é+"));
+        assert_eq!(parse("oracle://u:p@h/s?wallet=/w&wallet_password=x").wallet_password.as_deref(), Some("x"));
+        assert_eq!(parse("oracle://u:p@h/s?wallet=/w").wallet_password, None);
+    }
+
+    #[test]
     fn debug_never_shows_the_password() {
-        let text = format!("{:?}", parse("oracle://u:hunter2@h/s"));
-        assert!(!text.contains("hunter2"), "{text}");
+        let config = parse("oracle://u:hunter2@h/s?wallet=/w&walletpassword=sesame");
+        let text = format!("{config:?}");
+        assert!(!text.contains("hunter2") && !text.contains("sesame"), "{text}");
     }
 }

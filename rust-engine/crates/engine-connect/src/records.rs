@@ -259,14 +259,65 @@ pub fn normalize_uri_scheme(uri: &str) -> String {
 /// credential store like the userinfo password, and a saved URI never keeps them.
 const PASSWORD_OPTIONS: [&str; 3] = ["password", "passwd", "pwd"];
 
-/// `query` (the raw text after `?`) without its password options, and the value of the first one
-/// (percent-decoded). The other options keep their exact text.
+/// Whether the query option `key` is Oracle's `walletpassword` (the Oracle driver reads the name
+/// in any case, with or without the underscore: `wallet_password`).
+fn is_wallet_password_key(key: &str) -> bool {
+    key.replace('_', "").eq_ignore_ascii_case("walletpassword")
+}
+
+/// The value of the URI's query option `name` (any case, `_` ignored), read as the Oracle driver
+/// reads it (form decoding). `None` when it is absent or empty.
+fn oracle_option_of_uri(uri: &str, name: &str) -> Option<String> {
+    let query = uri.split('#').next()?.split_once('?')?.1;
+    url::form_urlencoded::parse(query.as_bytes())
+        .find(|(key, value)| !value.is_empty() && key.replace('_', "").eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.into_owned())
+}
+
+/// The wallet password an Oracle URI carries as the query option `walletpassword` (or
+/// `wallet_password`), if any: the form moves it into the credential store, and a saved URI never
+/// keeps it (see [`sanitized_uri`]).
+pub fn wallet_password_option_of_uri(uri: &str) -> Option<String> {
+    oracle_option_of_uri(uri, "walletpassword")
+}
+
+/// Whether the Oracle URI names a wallet (`wallet=`): only then a wallet password means anything.
+pub fn uri_has_wallet(uri: &str) -> bool {
+    oracle_option_of_uri(uri, "wallet").is_some()
+}
+
+/// `uri` with `password` as its wallet password option (`walletpassword=`), replacing the one it
+/// has. The password is form-encoded, as the Oracle driver reads its options.
+pub fn with_wallet_password(uri: &str, password: &str) -> String {
+    let (before_fragment, fragment) = uri.split_once('#').map_or((uri, None), |(a, b)| (a, Some(b)));
+    let (base, query) = before_fragment.split_once('?').unwrap_or((before_fragment, ""));
+    let mut out = base.to_owned();
+    out.push('?');
+    for pair in query.split('&').filter(|pair| !pair.is_empty() && !is_wallet_password_key(pair.split_once('=').map_or(pair, |(key, _)| key))) {
+        out.push_str(pair);
+        out.push('&');
+    }
+    out.push_str("walletpassword=");
+    out.extend(url::form_urlencoded::byte_serialize(password.as_bytes()));
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
+}
+
+/// `query` (the raw text after `?`) without its password options (an Oracle wallet password too),
+/// and the value of the first of the passwords (percent-decoded). The other options keep their
+/// exact text.
 fn split_password_option(query: &str) -> (String, Option<String>) {
     let mut password = None;
     let kept: Vec<&str> = query
         .split('&')
         .filter(|pair| {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            if is_wallet_password_key(key) {
+                return false;
+            }
             if !PASSWORD_OPTIONS.iter().any(|option| key.eq_ignore_ascii_case(option)) {
                 return true;
             }
@@ -294,7 +345,7 @@ fn without_password_option(uri: &str) -> String {
     let (kept, password) = split_password_option(query);
     let any_option = query.split('&').any(|pair| {
         let key = pair.split_once('=').map_or(pair, |(key, _)| key);
-        PASSWORD_OPTIONS.iter().any(|option| key.eq_ignore_ascii_case(option))
+        PASSWORD_OPTIONS.iter().any(|option| key.eq_ignore_ascii_case(option)) || is_wallet_password_key(key)
     });
     if password.is_none() && !any_option {
         return uri.to_owned();
@@ -1028,6 +1079,12 @@ impl RuntimeUri {
         &self.0
     }
 
+    /// This address with `password` as its Oracle wallet password (see [`with_wallet_password`]).
+    #[must_use]
+    pub fn with_wallet_password(&self, password: &str) -> Self {
+        Self::new(with_wallet_password(&self.0, password))
+    }
+
     /// The text, for tests only.
     #[cfg(any(test, feature = "testing"))]
     pub fn expose_for_test(&self) -> &str {
@@ -1099,7 +1156,36 @@ pub(crate) fn resolve_runtime_uri_with(
     } else {
         session.map(str::to_owned)
     };
-    resolve_runtime_uri_from(conn, password.as_deref())
+    let uri = resolve_runtime_uri_from(conn, password.as_deref())?;
+    Ok(match load_wallet_password(conn, store)? {
+        Some(wallet) => with_wallet_password(&uri, &wallet),
+        None => uri,
+    })
+}
+
+/// [`load_wallet_password`] for a front end (the dialog's Test button).
+pub fn saved_wallet_password(conn: &SavedConnection, store: &dyn CredentialStore) -> Result<Option<String>, String> {
+    load_wallet_password(conn, store).map_err(|error| error.to_string())
+}
+
+/// The wallet password saved for an Oracle connection that names a wallet (read the way the
+/// password is: the record's id in capitals, else in lowercase). A connection without a wallet
+/// reads nothing: a store that is locked does not matter to it.
+fn load_wallet_password(conn: &SavedConnection, store: &dyn CredentialStore) -> Result<Option<String>, RuntimeUriError> {
+    if conn.kind != ConnectionKind::Oracle || !uri_has_wallet(&conn.uri) {
+        return Ok(None);
+    }
+    let account = conn.id.to_string();
+    let load = |account: &str| match store.load(SecretKind::WalletPassword, account) {
+        Ok(password) => Ok(password),
+        Err(credentials::CredentialError::NoKeyring) => Ok(None),
+        Err(error) => Err(RuntimeUriError::Store(error.to_string())),
+    };
+    let found = match load(&account.to_uppercase())? {
+        Some(password) => Some(password),
+        None => load(&account)?,
+    };
+    Ok(found.filter(|password| !password.is_empty()))
 }
 
 /// The connectable URI of a saved connection from a password that was already read (`None`: the
@@ -2633,5 +2719,145 @@ mod tests {
         let mut proxied = profile("Prod");
         proxied.settings.proxy.enabled = true;
         assert_eq!(stage(&[proxied]).profile_id, None);
+    }
+}
+
+#[cfg(test)]
+mod wallet_password_tests {
+    use super::*;
+    use crate::credentials::fake::MemoryStore;
+    use engine_storage::connection::SavedConnectionRecord;
+
+    const ID: &str = "ABCDEFAB-1234-4ABC-8DEF-0123456789AB";
+
+    fn oracle(uri: &str) -> SavedConnection {
+        SavedConnection::from_record(&SavedConnectionRecord {
+            id: ID.into(),
+            name: "n".into(),
+            uri: uri.into(),
+            db_type: DB_TYPE_ORACLE.into(),
+            color_hex: String::new(),
+            save_password: true,
+            save_proxy_password: false,
+            network_settings_json: "{}".into(),
+            is_pinned: false,
+            last_connected: None,
+            created_at: 0.0,
+            updated_at: 0.0,
+            connection_type: String::new(),
+            overrides_json: String::new(),
+        })
+    }
+
+    fn store(wallet: Option<&str>) -> MemoryStore {
+        let store = MemoryStore::default();
+        store.items.borrow_mut().insert((SecretKind::Database, ID.into()), "db-pw".into());
+        if let Some(wallet) = wallet {
+            store.items.borrow_mut().insert((SecretKind::WalletPassword, ID.into()), wallet.into());
+        }
+        store
+    }
+
+    /// What the Oracle driver reads out of `uri` (its form decoding of the query).
+    fn query_of(uri: &str, name: &str) -> Option<String> {
+        url::Url::parse(uri).unwrap().query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned())
+    }
+
+    #[test]
+    fn a_saved_uri_never_keeps_the_wallet_password() {
+        for spelling in ["walletpassword", "wallet_password", "WalletPassword", "WALLET_PASSWORD"] {
+            let uri = format!("oracle://scott:tiger@db.example.com:2484/svc?tls=true&wallet=/w&{spelling}=p%40ss+w&role=sysdba");
+            assert_eq!(wallet_password_option_of_uri(&uri).as_deref(), Some("p@ss w"), "{spelling}");
+            let saved = sanitized_uri(&uri).unwrap();
+            assert_eq!(saved, "oracle://scott@db.example.com:2484/svc?tls=true&wallet=/w&role=sysdba", "{spelling}");
+            assert_eq!(wallet_password_option_of_uri(&saved), None);
+            // Changing only the wallet password is not another server.
+            assert!(persisted_uris_match(ConnectionKind::Oracle, &uri, "oracle://scott@db.example.com:2484/svc?tls=true&wallet=/w&role=sysdba"));
+        }
+        // Only the wallet password goes: an empty one too, and every other option stays as it was.
+        assert_eq!(sanitized_uri("oracle://u@h/svc?walletpassword=").unwrap(), "oracle://u@h/svc");
+        assert_eq!(sanitized_uri("oracle://u@h/svc?walletpassword=x").unwrap(), "oracle://u@h/svc");
+        assert_eq!(sanitized_uri("oracle://u@h/svc?wallet=/w&application=a%20b").unwrap(), "oracle://u@h/svc?wallet=/w&application=a%20b");
+        // The shareable copy has none either.
+        assert!(!public_connection_uri("oracle://u@h/svc?wallet=/w&walletpassword=x").unwrap().contains("walletpassword"));
+    }
+
+    #[test]
+    fn a_wallet_password_is_put_into_a_uri_as_the_driver_reads_it() {
+        let uri = with_wallet_password("oracle://u:p@h:2484/svc?tls=true&wallet=/w", "a&b=c d%é+");
+        assert_eq!(query_of(&uri, "walletpassword").as_deref(), Some("a&b=c d%é+"));
+        assert_eq!(query_of(&uri, "wallet").as_deref(), Some("/w"));
+        assert_eq!(query_of(&uri, "tls").as_deref(), Some("true"));
+        // The one a URI had is replaced, whatever its spelling; the fragment stays last.
+        let replaced = with_wallet_password("oracle://u@h/svc?wallet_password=old&wallet=/w#frag", "new");
+        assert_eq!(replaced, "oracle://u@h/svc?wallet=/w&walletpassword=new#frag");
+        assert_eq!(with_wallet_password("oracle://u@h/svc", "x"), "oracle://u@h/svc?walletpassword=x");
+    }
+
+    #[test]
+    fn the_saved_wallet_password_goes_into_the_connect_uri_and_nowhere_else() {
+        let saved = oracle("oracle://scott@db.example.com:2484/svc?tls=true&wallet=/w");
+        let uri = resolve_runtime_uri_with(&saved, &store(Some("w@llet pw")), None).unwrap();
+        assert_eq!(query_of(&uri, "walletpassword").as_deref(), Some("w@llet pw"));
+        assert_eq!(url::Url::parse(&uri).unwrap().password(), Some("db-pw"));
+        // The record itself holds neither.
+        assert!(!saved.uri.contains("pw") && !saved.uri.contains("walletpassword"));
+        // The id in lowercase is found too (the other spelling secrets were saved under).
+        let lower = MemoryStore::default();
+        lower.items.borrow_mut().insert((SecretKind::Database, ID.to_lowercase()), "db-pw".into());
+        lower.items.borrow_mut().insert((SecretKind::WalletPassword, ID.to_lowercase()), "low".into());
+        assert_eq!(query_of(&resolve_runtime_uri_with(&saved, &lower, None).unwrap(), "walletpassword").as_deref(), Some("low"));
+        // A wallet that was never given a password connects as it did.
+        let none = resolve_runtime_uri_with(&saved, &store(None), None).unwrap();
+        assert_eq!(query_of(&none, "walletpassword"), None);
+    }
+
+    #[test]
+    fn a_connection_saved_by_0_1_16_with_the_password_in_its_uri_still_connects() {
+        let old = oracle("oracle://scott@db.example.com:2484/svc?wallet=/w&walletpassword=old%21pw");
+        // Nothing in the store: the URI is used as it is.
+        let uri = resolve_runtime_uri_with(&old, &store(None), None).unwrap();
+        assert_eq!(query_of(&uri, "walletpassword").as_deref(), Some("old!pw"));
+        // Once the secret is saved (the next save of the connection moves it), the store wins.
+        let uri = resolve_runtime_uri_with(&old, &store(Some("new")), None).unwrap();
+        assert_eq!(query_of(&uri, "walletpassword").as_deref(), Some("new"));
+        assert_eq!(uri.matches("walletpassword").count(), 1, "{uri}");
+    }
+
+    #[test]
+    fn a_wallet_password_never_reaches_an_error_text() {
+        for text in [
+            "connect failed: walletpassword=hunter2 rejected",
+            "options: tls=true&wallet_password=hunter2&role=sysdba",
+            "oracle://u:pw@h:2484/svc?wallet=/w&walletpassword=hunter2 refused",
+        ] {
+            assert!(!redact_secrets(text).contains("hunter2"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_connection_without_a_wallet_never_asks_the_store_for_one() {
+        struct Counting(std::cell::Cell<u32>);
+        impl CredentialStore for Counting {
+            fn load(&self, kind: SecretKind, _: &str) -> Result<Option<String>, credentials::CredentialError> {
+                if kind == SecretKind::WalletPassword {
+                    self.0.set(self.0.get() + 1);
+                    return Err(credentials::CredentialError::Platform("locked".into()));
+                }
+                Ok(Some("db-pw".into()))
+            }
+            fn write(&self, _: SecretKind, _: &str, _: &str) -> Result<(), credentials::CredentialError> {
+                Ok(())
+            }
+            fn delete(&self, _: SecretKind, _: &str) -> Result<(), credentials::CredentialError> {
+                Ok(())
+            }
+        }
+        let counting = Counting(std::cell::Cell::new(0));
+        assert!(resolve_runtime_uri_with(&oracle("oracle://u@h:1521/svc"), &counting, None).is_ok());
+        assert_eq!(counting.0.get(), 0);
+        // With a wallet a store that cannot be read is said, not taken for "no password".
+        let error = resolve_runtime_uri_with(&oracle("oracle://u@h:1521/svc?wallet=/w"), &counting, None).unwrap_err();
+        assert!(matches!(error, RuntimeUriError::Store(_)), "{error:?}");
     }
 }

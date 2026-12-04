@@ -515,7 +515,8 @@ impl EncryptedStore {
             let accounts = crate::connect::accounts_of(id);
             let jumps = crate::tunnel::ssh::SshSettings::parse(network)
                 .map_or(engine_net::MAX_JUMPS, |ssh| ssh.jumps.len().min(engine_net::MAX_JUMPS));
-            for kind in SecretKind::ALL {
+            // The wallet password is newer than the items of the OS store this copies: none exists there.
+            for kind in SecretKind::ALL.into_iter().filter(|kind| *kind != SecretKind::WalletPassword) {
                 slots.push((kind, accounts.clone()));
             }
             for index in 0..jumps {
