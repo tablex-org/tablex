@@ -717,6 +717,10 @@ fn navigator_lists_databases_objects_and_columns_with_cursor_paging() {
         .unwrap()
         .starts_with("int"));
     assert_eq!(columns[1].subtitle.as_deref(), Some("varchar(20)"));
+    // The listing says which columns the server fills (none of these): a client leaves them out of a clone.
+    assert!(typed
+        .iter()
+        .all(|node| node.details.is_generated == Some(false) && node.details.auto_increment == Some(false)));
     // The node id alone is enough to expand a table.
     let by_id = nav(&mut session, None, Some(&table_node.id), None, 0);
     assert_eq!(by_id.nodes.len(), 3);

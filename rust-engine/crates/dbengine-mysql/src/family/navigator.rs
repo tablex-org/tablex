@@ -146,7 +146,7 @@ fn schema_columns_query(
     limit: u64,
 ) -> (String, Vec<mysql_async::Value>) {
     let mut sql = String::from(
-        "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY \
+        "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, EXTRA \
          FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?",
     );
     let mut params: Vec<mysql_async::Value> = vec![database.into()];
@@ -180,7 +180,7 @@ fn schema_columns_page(
     let (sql, params) = schema_columns_query(&database, after, limit);
     let failed = |error: mysql_async::Error| BackendError::new(describe_error(&error));
     let sql = connection.quirks().adapt(sql);
-    let mut rows: Vec<(String, i64, String, String, String, String)> = connection
+    let mut rows: Vec<(String, i64, String, String, String, String, String)> = connection
         .with_meta("navigator.not_connected", async |conn| {
             conn.exec(sql, params).await.map_err(failed)
         })?;
@@ -191,8 +191,8 @@ fn schema_columns_page(
     Ok(NavigatorPage {
         nodes: rows
             .into_iter()
-            .map(|(table, _, name, data_type, nullable, key)| {
-                column_node(&database, &table, name, data_type, &nullable, &key)
+            .map(|(table, _, name, data_type, nullable, key, extra)| {
+                column_node(&database, &table, name, data_type, &nullable, &key, &extra)
             })
             .collect(),
         next_cursor: next_cursor.flatten(),
@@ -325,12 +325,12 @@ pub(super) fn list_nav_nodes(
                 .collect())
         }
         Target::Columns { database, table } => {
-            let rows: Vec<(String, String, String, String)> =
+            let rows: Vec<(String, String, String, String, String)> =
                 conn.exec(sql, params).await.map_err(failed)?;
             Ok(rows
                 .into_iter()
-                .map(|(name, data_type, nullable, key)| {
-                    column_node(database, table, name, data_type, &nullable, &key)
+                .map(|(name, data_type, nullable, key, extra)| {
+                    column_node(database, table, name, data_type, &nullable, &key, &extra)
                 })
                 .collect())
         }
@@ -378,7 +378,7 @@ fn query_for(
             " AND",
         ),
         Target::Columns { database, table } => (
-            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY \
+            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, EXTRA \
              FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?"
                 .to_owned(),
             vec![database.as_str().into(), table.as_str().into()],
@@ -464,7 +464,10 @@ fn column_node(
     data_type: String,
     nullable: &str,
     key: &str,
+    extra: &str,
 ) -> NavigatorNode {
+    // What a clone or an insert has to leave out: the columns the server fills.
+    let (generated, auto_increment) = describe::extra_flags(&extra.to_ascii_lowercase());
     NavigatorNode {
         id: format!("column:{database}:{table}:{name}"),
         kind: "column".into(),
@@ -480,6 +483,8 @@ fn column_node(
                 data_type,
                 nullable: nullable.eq_ignore_ascii_case("YES"),
                 primary_key: key == "PRI",
+                is_generated: Some(generated),
+                auto_increment: Some(auto_increment),
                 ..TableColumn::default()
             },
         })
@@ -651,13 +656,25 @@ mod tests {
         assert!(object_node("app", "v".into(), "VIEW", Some("VIEW")).payload.get("comment").is_none());
         assert_eq!(object_node("app", "v".into(), "VIEW", Some("a view")).payload["comment"], "a view");
         assert_eq!(object_node("app", "s".into(), "SYSTEM VIEW", None).kind, "view");
-        let column = column_node("app", "t", "id".into(), "int".into(), "NO", "PRI");
+        let column = column_node("app", "t", "id".into(), "int".into(), "NO", "PRI", "auto_increment");
         // The payload is a SqlColumnNode and round-trips through the shared type.
         let typed: SqlColumnNode = serde_json::from_value(column.payload.clone()).unwrap();
         assert_eq!(typed.object, object_ref("app", "t"));
         assert_eq!(typed.column, "id");
         assert_eq!(typed.details.data_type, "int");
         assert!(typed.details.primary_key && !typed.details.nullable);
+        // The server-filled flags ride along, so a client knows which columns an insert leaves out.
+        assert_eq!(typed.details.auto_increment, Some(true));
+        assert_eq!(typed.details.is_generated, Some(false));
+        let plain = column_node("app", "t", "n".into(), "int".into(), "YES", "", "");
+        let plain: SqlColumnNode = serde_json::from_value(plain.payload).unwrap();
+        assert_eq!((plain.details.is_generated, plain.details.auto_increment), (Some(false), Some(false)));
+        let stored = column_node("app", "t", "g".into(), "int".into(), "YES", "", "STORED GENERATED");
+        let stored: SqlColumnNode = serde_json::from_value(stored.payload).unwrap();
+        assert_eq!(stored.details.is_generated, Some(true));
+        let expression = column_node("app", "t", "d".into(), "int".into(), "YES", "", "DEFAULT_GENERATED");
+        let expression: SqlColumnNode = serde_json::from_value(expression.payload).unwrap();
+        assert_eq!(expression.details.is_generated, Some(false));
         assert_eq!(column.payload["primary_key"], true);
         assert_eq!(column.payload["nullable"], false);
         assert!(!column.has_children);

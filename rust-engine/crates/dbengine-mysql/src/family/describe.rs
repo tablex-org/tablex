@@ -364,13 +364,22 @@ async fn columns(
     Ok(rows.into_iter().map(|row| column_of(dialect, row)).collect())
 }
 
+/// `(generated, auto_increment)` from a column's lowercase `EXTRA`: a `DEFAULT_GENERATED` default is no
+/// generated column.
+pub(super) fn extra_flags(extra_lower: &str) -> (bool, bool) {
+    (
+        extra_lower.contains("generated") && !extra_lower.contains("default_generated"),
+        extra_lower.contains("auto_increment"),
+    )
+}
+
 /// What `information_schema.COLUMNS` says of one column, as the contract has it.
 fn column_of(
     dialect: Dialect,
     (name, column_type, data_type, nullable, key, default, extra, generation, comment, character_set, collation): ColumnRow,
 ) -> TableColumn {
     let extra_lower = extra.to_ascii_lowercase();
-    let generated = extra_lower.contains("generated") && !extra_lower.contains("default_generated");
+    let (generated, auto_increment) = extra_flags(&extra_lower);
     let generation = generation.filter(|expression| !expression.is_empty());
     let default_expression = if generated {
         generation.clone()
@@ -384,7 +393,7 @@ fn column_of(
         primary_key: key == "PRI",
         is_generated: Some(generated),
         default_expression,
-        auto_increment: Some(extra_lower.contains("auto_increment")),
+        auto_increment: Some(auto_increment),
         comment: Some(comment).filter(|comment| !comment.is_empty()),
         attributes: Some(ColumnAttributes {
             character_set: character_set.filter(|set| !set.is_empty()),
