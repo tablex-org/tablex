@@ -66,11 +66,14 @@ impl PanelDrag {
 struct PanelDragGhost {
     title: SharedString,
     icon: &'static str,
+    /// Where the header was grabbed, from its top left: gpui draws the ghost at the pointer minus this,
+    /// so the chip is pushed back by it to sit at the pointer instead of far left of it on a wide header.
+    grab: gpui::Point<gpui::Pixels>,
 }
 
 impl Render for PanelDragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let chip = div()
             .h(px(28.0))
             .px(px(10.0))
             .flex()
@@ -84,7 +87,8 @@ impl Render for PanelDragGhost {
             .text_color(theme::text())
             .shadow_md()
             .child(Icon::empty().path(self.icon).size(px(13.0)).text_color(theme::text_muted()))
-            .child(self.title.clone())
+            .child(self.title.clone());
+        div().pl(self.grab.x + px(10.0)).pt((self.grab.y - px(14.0)).max(px(0.0))).child(chip)
     }
 }
 
@@ -159,7 +163,7 @@ pub(in crate::app) fn panel_drag_source<E: gpui::StatefulInteractiveElement>(
     root: gpui::WeakEntity<AppRoot>,
     panel: DraggedPanel,
 ) -> E {
-    element.on_drag(PanelDrag { panel }, move |drag, _, window, cx| {
+    element.on_drag(PanelDrag { panel }, move |drag, grab, window, cx| {
         let panel = drag.panel;
         let viewport = window.viewport_size();
         let release_root = root.clone();
@@ -174,7 +178,7 @@ pub(in crate::app) fn panel_drag_source<E: gpui::StatefulInteractiveElement>(
                 let _ = release_root.update(app, |this, cx| this.panel_drag_ended(cx));
             })
             .detach();
-            PanelDragGhost { title, icon }
+            PanelDragGhost { title, icon, grab }
         })
     })
 }
