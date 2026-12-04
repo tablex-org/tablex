@@ -1321,6 +1321,8 @@ impl AppRoot {
             self.notify_tab(tab_id, cx);
             return false;
         }
+        // The new session may come from another driver: its answer about the columns can differ.
+        self.reload_table_structure(tab_id, cx);
         self.run_tab_query(tab_id, cx);
         self.workspace.runtime(tab_id).is_some_and(|runtime| {
             matches!(

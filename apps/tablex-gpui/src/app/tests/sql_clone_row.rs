@@ -358,3 +358,53 @@ fn a_staged_insert_is_edited_in_place(cx: &mut TestAppContext) {
         "{values:?}"
     );
 }
+
+/// Refresh reads the table's columns again: a driver that did not report the generated columns and was
+/// updated enables the entry without closing the tab.
+#[gpui::test]
+fn refresh_reloads_the_structure_so_the_clone_entry_follows_the_driver(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(
+        "CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT, created_ms INTEGER); \
+         INSERT INTO events(name, created_ms) VALUES ('alpha', 1), ('b', 2), ('c', 3);",
+    );
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    rig.open_restored_table(("main", "main"), "events", "", "");
+    rig.wait_structure();
+    assert!(rig.clone_available());
+    // What the old driver said: no answer about the generated columns.
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, _| {
+        for column in &mut this.workspace.runtime_mut(tab).unwrap().structure_columns {
+            column.auto_increment = None;
+        }
+    });
+    assert!(!rig.clone_available());
+    app.update_in(rig.visual, |this, window, cx| this.refresh_tab_results(tab, window, cx));
+    wait_until(rig.visual, "the entry to follow the reloaded structure", |visual| {
+        app.read_with(visual, |this, _| this.sql_clone_available(tab))
+    });
+}
+
+/// A reconnect (the connection comes back with an updated driver) re-reads the columns of its table tabs
+/// along with their result.
+#[gpui::test]
+fn a_stale_table_tab_reloads_its_structure_with_its_result(cx: &mut TestAppContext) {
+    let db = SqliteDb::new("CREATE TABLE events(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO events(name) VALUES ('a');");
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.open_restored_table(("main", "main"), "events", "", "");
+    rig.wait_structure();
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, _| {
+        for column in &mut this.workspace.runtime_mut(tab).unwrap().structure_columns {
+            column.auto_increment = None;
+        }
+    });
+    assert!(!rig.clone_available());
+    app.update(rig.visual, |this, cx| {
+        this.rerun_stale_tab(tab, cx);
+    });
+    wait_until(rig.visual, "the structure to be read again", |visual| {
+        app.read_with(visual, |this, _| this.sql_clone_available(tab))
+    });
+}

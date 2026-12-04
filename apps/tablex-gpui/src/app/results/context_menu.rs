@@ -956,6 +956,8 @@ impl AppRoot {
         let has_pending = runtime.has_staged_changes()
             || view.grid_ui.inline_edit.is_some()
             || view.detail_ui.edit.is_some();
+        // A refresh also reads the table's columns again (the driver may have changed).
+        self.reload_table_structure(tab_id, cx);
         if !has_pending {
             self.rerun_shown_result(tab_id, false, cx);
             return;

@@ -1050,6 +1050,22 @@ impl AppRoot {
         }) {
             return;
         }
+        self.reload_table_structure(tab_id, cx);
+    }
+
+    /// Reads the columns of a table-data tab again: a driver that was updated or a table that was
+    /// altered says something else than what the tab loaded. Asked for by a refresh and by a
+    /// reconnect, never by a render. A no-op while a load is in flight.
+    pub(super) fn reload_table_structure(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.workspace.tab(tab_id) else {
+            return;
+        };
+        if !tab.query_mode.is_table_data()
+            || tab.connection_id.is_empty()
+            || self.workspace.runtime(tab_id).is_none_or(|runtime| runtime.structure_loading)
+        {
+            return;
+        }
         let (connection, database, schema, object) = (
             tab.connection_id.clone(),
             tab.database.clone(),
