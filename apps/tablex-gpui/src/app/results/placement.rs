@@ -143,7 +143,7 @@ struct DetailWindow {
 
 /// What a window of its own shows for a tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum WindowContent {
+enum WindowContent {
     Results,
     CellDetail,
     /// The app's Error Log (not a tab's: `tab_id` is 0, which no tab has).
@@ -515,19 +515,8 @@ impl AppRoot {
     }
 
     /// The Error Log is open and set to be in a window of its own.
-    pub(in crate::app) fn error_log_wants_window(&self) -> bool {
+    fn error_log_wants_window(&self) -> bool {
         self.error_log.open && self.error_log_place() == crate::settings::ErrorLogPlace::Window
-    }
-
-    /// The close button of a window's own title bar (Linux): the panel's own close, which the
-    /// panel hides in that window; the results, which have none, go back to their tab.
-    pub(in crate::app) fn close_window_content(&mut self, content: WindowContent, tab_id: u64, cx: &mut Context<Self>) {
-        match content {
-            WindowContent::Results => self.bring_results_back(tab_id, cx),
-            WindowContent::CellDetail => self.close_cell_detail_panel(tab_id, cx),
-            WindowContent::ErrorLog => self.close_error_log(cx),
-            WindowContent::History => self.leave_history_window(cx),
-        }
     }
 
     /// The window that shows the Error Log.
@@ -781,7 +770,7 @@ pub(in crate::app) struct ResultsWindow {
     tab_id: u64,
     content: WindowContent,
     view: gpui::AnyView,
-    /// The title its own title bar shows on Linux (the cell detail's follows its cell).
+    /// The title the results window's own title bar shows on Linux.
     title: gpui::SharedString,
     focus: gpui::FocusHandle,
     _root_released: gpui::Subscription,
@@ -905,25 +894,17 @@ impl Render for ResultsWindow {
             .flex_col()
             .bg(theme::background())
             .text_color(theme::text())
-            .when(cfg!(target_os = "linux"), |this| this.child(self.render_title_bar(cx)))
+            // Linux: the results have no header to move their window by, so the window draws a
+            // title bar; the panels' own headers move theirs (see `move_window_on_linux`).
+            .when(cfg!(target_os = "linux") && results, |this| this.child(self.render_title_bar(cx)))
             .child(div().flex_1().min_h_0().min_w_0().flex().flex_col().child(body))
     }
 }
 
 impl ResultsWindow {
-    /// Linux: the window's own title bar (client-side decorations), which moves the window. Its
-    /// close button is the panel's own close (the panel hides its button here, so one X remains);
-    /// the results, which have none, go back to their tab.
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let title: gpui::SharedString = match self.content {
-            WindowContent::CellDetail => self
-                .root
-                .upgrade()
-                .map(|root| root.read(cx).cell_detail_window_title(self.tab_id).into())
-                .unwrap_or_else(|| self.title.clone()),
-            _ => self.title.clone(),
-        };
-        let content = self.content;
+    /// Linux: the results window's own title bar (client-side decorations), which moves the window;
+    /// its close button gives the results back to their tab, as the close box does elsewhere.
+    fn render_title_bar(&self, _: &mut Context<Self>) -> impl IntoElement {
         let tab_id = self.tab_id;
         let root = self.root.clone();
         gpui_component::TitleBar::new()
@@ -931,7 +912,7 @@ impl ResultsWindow {
             .border_b_1()
             .border_color(theme::border())
             .on_close_window(move |_, _, cx| {
-                let _ = root.update(cx, |root, cx| root.close_window_content(content, tab_id, cx));
+                let _ = root.update(cx, |root, cx| root.bring_results_back(tab_id, cx));
             })
             .child(
                 div()
@@ -943,8 +924,18 @@ impl ResultsWindow {
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
-                    .child(div().min_w_0().truncate().text_size(px(12.0)).text_color(theme::text_muted()).child(title)),
+                    .child(div().min_w_0().truncate().text_size(px(12.0)).text_color(theme::text_muted()).child(self.title.clone())),
             )
+    }
+}
+
+/// Linux: a panel in a window of its own (client-side decorations, no title bar) moves the window
+/// by the empty part of its header, as a popup moves by it.
+pub(in crate::app) fn move_window_on_linux<E: gpui::InteractiveElement + gpui::Styled>(element: E, in_window: bool) -> E {
+    if cfg!(target_os = "linux") && in_window {
+        element.cursor_grab().on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.start_window_move())
+    } else {
+        element
     }
 }
 

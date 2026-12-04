@@ -738,13 +738,16 @@ impl AppRoot {
             .pr(px(4.0))
             .child(tab_strip)
             // Spacer between tabs and controls; in popup mode it is the
-            // title-bar drag handle.
+            // title-bar drag handle, and in a window of its own on Linux it moves the window.
             .child(
-                div()
-                    .debug_selector(|| "cell-detail-drag-handle".into())
-                    .flex_1()
-                    .min_w(px(8.0))
-                    .h_full()
+                super::placement::move_window_on_linux(
+                    div()
+                        .debug_selector(|| "cell-detail-drag-handle".into())
+                        .flex_1()
+                        .min_w(px(8.0))
+                        .h_full(),
+                    self.cell_detail_in_window(tab_id),
+                )
                     .when(panel_is_popup, |this| {
                         this.cursor_grab().on_mouse_down(
                             gpui::MouseButton::Left,
@@ -761,10 +764,7 @@ impl AppRoot {
                     }),
             )
             .child(div().flex_shrink_0().child(placement))
-            // In a window of its own on Linux, the window's title bar has the close button.
-            .when(!(cfg!(target_os = "linux") && self.cell_detail_in_window(tab_id)), |this| {
-                this.child(wrap("cell-detail-close", close))
-            });
+            .child(wrap("cell-detail-close", close));
 
         let metadata_label_width = if panel_is_bottom { 44.0 } else { 64.0 };
         let metadata_row = |selector: &'static str,

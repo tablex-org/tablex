@@ -1607,7 +1607,8 @@ impl HistoryView {
         results::placement::panel_header("history-preview-header", panel_place(place))
             .child(results::placement::panel_title(t!("history.pane_title").into_owned()))
             .child(
-                div()
+                // In a window of its own on Linux the empty part of the header moves the window.
+                results::placement::move_window_on_linux(div(), place == HistoryDetailPlace::Window)
                     .debug_selector(|| "history-preview-drag".into())
                     .flex_1()
                     .min_w(px(8.0))
