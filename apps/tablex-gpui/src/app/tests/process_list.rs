@@ -1433,9 +1433,11 @@ fn pl_live_blocking(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'st
     let connect = || handle.connect(&serde_json::json!({ "uri": uri }).to_string()).map(DriverCatalog::of_session).unwrap_or_else(|error| panic!("a connection: {error}"));
     let mssql = kind == ConnectionKind::Mssql;
     let mut setup = connect();
-    let drop_table = if mssql { "IF OBJECT_ID('pl_b2_live') IS NOT NULL DROP TABLE pl_b2_live" } else { "DROP TABLE IF EXISTS pl_b2_live" };
-    for sql in [drop_table, "CREATE TABLE pl_b2_live (id int PRIMARY KEY, v int)", "INSERT INTO pl_b2_live VALUES (1, 0)"] {
-        setup.run(sql).unwrap_or_else(|error| panic!("{sql}: {error}"));
+    // The table is this test's own: the blocked update and the blocked ALTER of a server run side by side.
+    let table = format!("pl_b2_{}", &uuid::Uuid::new_v4().to_simple().to_string()[..10]);
+    let drop_table = if mssql { format!("IF OBJECT_ID('{table}') IS NOT NULL DROP TABLE {table}") } else { format!("DROP TABLE IF EXISTS {table}") };
+    for sql in [drop_table.clone(), format!("CREATE TABLE {table} (id int PRIMARY KEY, v int)"), format!("INSERT INTO {table} VALUES (1, 0)")] {
+        setup.run(&sql).unwrap_or_else(|error| panic!("{sql}: {error}"));
     }
     rig.open(&key);
     assert!(rig.snapshot().error.is_none(), "{:?}", rig.snapshot());
@@ -1443,10 +1445,10 @@ fn pl_live_blocking(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'st
     // A: a transaction that holds what B wants.
     let mut a = connect();
     a.run(if mssql { "BEGIN TRAN" } else { "BEGIN" }).expect("A begins");
-    a.run(if metadata { "SELECT * FROM pl_b2_live" } else { "UPDATE pl_b2_live SET v = v + 1 WHERE id = 1" }).expect("A takes its lock");
+    a.run(&if metadata { format!("SELECT * FROM {table}") } else { format!("UPDATE {table} SET v = v + 1 WHERE id = 1") }).expect("A takes its lock");
     // B waits for it, on a second connection.
     let tag = format!("tagpl{}", &uuid::Uuid::new_v4().to_simple().to_string()[..10]);
-    let statement = if metadata { format!("ALTER TABLE pl_b2_live ADD c INT /* {tag} */") } else { format!("UPDATE pl_b2_live SET v = v + 1 WHERE id = 1 /* {tag} */") };
+    let statement = if metadata { format!("ALTER TABLE {table} ADD c INT /* {tag} */") } else { format!("UPDATE {table} SET v = v + 1 WHERE id = 1 /* {tag} */") };
     let mut b = connect();
     let (sender, receiver) = std::sync::mpsc::channel();
     let started = std::time::Instant::now();
@@ -1457,7 +1459,7 @@ fn pl_live_blocking(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'st
 
     // The tab finds B waiting on A.
     // (By the table's name: SQL Server's text of a statement may not keep its comment.)
-    oa_type(rig.visual, "process-list-filter", "pl_b2_live");
+    oa_type(rig.visual, "process-list-filter", &table);
     let mut waiting = None;
     for _ in 0..40 {
         rig.click("process-list-refresh");
@@ -1528,7 +1530,7 @@ fn pl_live_blocking(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'st
     };
     assert!(result.is_ok(), "B ran to the end once A was gone: {result:?}");
     rig.wait_idle();
-    setup.run(drop_table).expect("cleanup");
+    setup.run(&drop_table).expect("cleanup");
 }
 
 #[gpui::test]
