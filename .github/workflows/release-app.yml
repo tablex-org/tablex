@@ -261,8 +261,10 @@ jobs:
       # Native builds only: the host of rustc must be the target, or an emulated x86_64 rustup on the Arm
       # runner would quietly build x64 exes (the paths below are those of a native build).
       - name: Check the toolchain host
+        # Read the whole output first: `grep -q` stops at the match, and rustc then fails writing the rest.
         run: |
-          rustc -vV | grep -Fq "host: ${{ matrix.target }}"
+          host="$(rustc -vV)"
+          grep -Fq "host: ${{ matrix.target }}" <<<"${host}"
 
       # ring 0.17 compiles its C code with clang on aarch64-pc-windows-msvc (its build.rs: "On Windows
       # AArch64 we currently must use Clang"). The runner image has LLVM 20 installed
