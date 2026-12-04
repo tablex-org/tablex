@@ -22,6 +22,8 @@ pub(in crate::app) fn single_line_editor(
         // One line has nothing to fold, and the fold column would push the text right.
         .folding(false)
         .soft_wrap(false)
+        // No rows below the only line: with the default room the box scrolls down and shows a scrollbar.
+        .scroll_beyond_last_line(Some(0))
         .default_value(value)
         .completion(completion, window, cx)
 }

@@ -778,3 +778,25 @@ fn closing_a_tab_frees_the_editors_it_made(cx: &mut TestAppContext) {
     let alive: Vec<&str> = editors.iter().filter(|(_, editor)| editor.upgrade().is_some()).map(|(name, _)| *name).collect();
     assert!(alive.is_empty(), "still alive after their tabs closed: {alive:?}");
 }
+
+#[gpui::test]
+fn the_wheel_does_not_scroll_the_one_line_where_box_down(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = sql_table_app(cx);
+    sql_table_type(visual, "sql-where-field", "id > 10 AND status = 'active'");
+    let field = visual.debug_bounds("sql-where-field").expect("WHERE field");
+    for dy in [-80.0, -400.0] {
+        visual.simulate_event(gpui::ScrollEvent {
+            position: field.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(dy))),
+            ..Default::default()
+        });
+        settle(visual);
+    }
+    let offset = app.update_in(visual, |this, window, cx| {
+        // Returns the box the bar already shows.
+        let editor = this.sql_table_input(tab_id, results::sql_table::SqlField::Where, window, cx);
+        editor.read(cx).scroll_offset()
+    });
+    // A box of one line has nothing below it: no room to scroll into, so no scrollbar either.
+    assert_eq!(offset.y, gpui::px(0.0), "the WHERE box scrolled down to {offset:?}");
+}
