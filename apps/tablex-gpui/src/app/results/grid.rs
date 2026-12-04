@@ -1207,8 +1207,13 @@ impl AppRoot {
                             .icon(cell_menu_icon("icons/circle-plus.svg"))
                             .disabled(true),
                     )
-                    .label(t!("grid.sql_clone_needs_complete"))
-                    .label(t!("grid.generated_default_metadata"))
+                    .label(
+                        gate_root
+                            .read_with(&*cx, |this, _| this.sql_clone_blocker(tab_id))
+                            .ok()
+                            .flatten()
+                            .map_or_else(String::new, |blocker| blocker.reason().into_owned()),
+                    )
                 })
                 .when(can_stage_row || can_sql_database_sort, |menu| {
                     menu.when(!can_stage_row, |menu| menu.separator())

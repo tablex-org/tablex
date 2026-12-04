@@ -67,32 +67,79 @@ pub(in crate::app) struct PreparedSqlDelete {
     pub(in crate::app) key: crate::workspace::RowKey,
 }
 
+/// Why Clone as New Row is unavailable on a table result; the menu shows [`Self::reason`] under the
+/// disabled entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum CloneBlocker {
+    /// The table's columns are not loaded (yet).
+    Loading,
+    /// Reading the table's columns failed.
+    StructureFailed,
+    /// The driver does not say which columns the server fills (generated, auto-increment).
+    NoMetadata,
+    Applying,
+    /// The tab's statement is not a plain `SELECT` of the table.
+    NotPlainSelect,
+}
+
+impl CloneBlocker {
+    pub(in crate::app) fn reason(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Loading => t!("grid.clone_blocked_loading"),
+            Self::StructureFailed => t!("grid.clone_blocked_structure"),
+            Self::NoMetadata => t!("grid.clone_blocked_metadata"),
+            Self::Applying => t!("grid.clone_blocked_applying"),
+            Self::NotPlainSelect => t!("grid.clone_blocked_query"),
+        }
+    }
+}
+
 impl AppRoot {
     pub(in crate::app) fn sql_clone_available(&self, tab_id: u64) -> bool {
-        let Some(tab) = self.workspace.tab(tab_id) else {
-            return false;
+        self.sql_sort_available(tab_id) && self.sql_clone_blocker(tab_id).is_none()
+    }
+
+    /// What keeps a clone of a row of this table result from being staged, if anything. A table
+    /// with no key, a composite key or a key the user fills is no blocker: the clone is a staged
+    /// insert of the row's values, minus the columns the server fills, and the key columns the
+    /// server does not fill are asked for in the draft.
+    pub(in crate::app) fn sql_clone_blocker(&self, tab_id: u64) -> Option<CloneBlocker> {
+        let Some((tab, runtime)) = self
+            .workspace
+            .tab(tab_id)
+            .and_then(|tab| Some((tab, self.workspace.runtime(tab_id)?)))
+        else {
+            return Some(CloneBlocker::Loading);
         };
-        let Some(runtime) = self.workspace.runtime(tab.id) else {
-            return false;
-        };
-        self.sql_sort_available(tab_id)
-            && !runtime.sql_apply_running
-            && self.single_sql_primary_key(tab.id).is_ok()
-            && runtime
-                .structure_columns
-                .iter()
-                .all(|column| column.is_generated.is_some() && column.auto_increment.is_some())
-            && runtime.grid.column_name(0).is_some_and(|column| {
-                super::context_menu::sorted_sql_query(
-                    self.sql_table_dialect(tab),
-                    &tab.sql,
-                    &self.sql_row_schema(tab),
-                    &tab.collection,
-                    column,
-                    false,
-                )
-                .is_ok()
-            })
+        if runtime.sql_apply_running {
+            return Some(CloneBlocker::Applying);
+        }
+        if runtime.structure_columns.is_empty() {
+            return Some(if runtime.structure_loading || runtime.structure_error.is_none() {
+                CloneBlocker::Loading
+            } else {
+                CloneBlocker::StructureFailed
+            });
+        }
+        if runtime
+            .structure_columns
+            .iter()
+            .any(|column| column.is_generated.is_none() || column.auto_increment.is_none())
+        {
+            return Some(CloneBlocker::NoMetadata);
+        }
+        let plain_select = runtime.grid.column_name(0).is_some_and(|column| {
+            super::context_menu::sorted_sql_query(
+                self.sql_table_dialect(tab),
+                &tab.sql,
+                &self.sql_row_schema(tab),
+                &tab.collection,
+                column,
+                false,
+            )
+            .is_ok()
+        });
+        (!plain_select).then_some(CloneBlocker::NotPlainSelect)
     }
     pub(in crate::app) fn sql_row_schema(&self, tab: &Tab) -> String {
         tab.schema.clone().unwrap_or_else(|| {
@@ -258,15 +305,6 @@ impl AppRoot {
             .ok_or("Table structure unavailable")?;
         if runtime.sql_apply_running {
             return Err("Wait for SQL Apply to finish".into());
-        }
-        if runtime
-            .structure_columns
-            .iter()
-            .filter(|column| column.primary_key)
-            .count()
-            != 1
-        {
-            return Err("SQL clone requires exactly one primary key".into());
         }
         if runtime.structure_columns.is_empty()
             || runtime

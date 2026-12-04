@@ -1,6 +1,6 @@
 use super::results::context_menu::GenerateKind;
 use super::results::copy::{CopyFormat, CopyScope};
-use super::results::mutations::CloneSqlRow;
+use super::results::mutations::{CloneBlocker, CloneSqlRow};
 
 #[gpui::test]
 fn resized_column_survives_a_real_refresh_click(cx: &mut TestAppContext) {

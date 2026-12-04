@@ -85,7 +85,7 @@ impl SqlRig<'_> {
         self.app.update(self.visual, |this, cx| {
             let target = this.workspace.tab_mut(tab).unwrap();
             target.database = database;
-            target.schema = Some(schema);
+            target.schema = Some(schema).filter(|schema| !schema.is_empty());
             target.collection = table.clone();
             target.query_mode = Some(QueryMode::SqlTable);
             target.applied_where = where_clause.clone();

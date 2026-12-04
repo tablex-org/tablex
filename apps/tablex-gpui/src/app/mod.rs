@@ -1137,6 +1137,7 @@ mod tests {
     include!("tests/driver_manager.rs");
     include!("tests/driver_manager_live.rs");
     include!("tests/sql_driver_edit.rs");
+    include!("tests/sql_clone_row.rs");
     include!("tests/sql_review_fixes.rs");
     include!("tests/sql_navigator.rs");
     include!("tests/schema_columns.rs");

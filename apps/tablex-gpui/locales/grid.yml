@@ -165,12 +165,21 @@ grid:
   clone_as_new_row:
     en: Clone as New Row
     vi: Nhân bản thành dòng mới
-  sql_clone_needs_complete:
-    en: SQL clone needs complete
-    vi: Nhân bản SQL cần đủ
-  generated_default_metadata:
-    en: generated/default metadata.
-    vi: siêu dữ liệu tự sinh/mặc định.
+  clone_blocked_loading:
+    en: Loading the table structure…
+    vi: Đang tải cấu trúc bảng…
+  clone_blocked_structure:
+    en: The table structure could not be read.
+    vi: Không đọc được cấu trúc bảng.
+  clone_blocked_metadata:
+    en: This driver does not say which columns are generated or auto-numbered.
+    vi: Trình điều khiển này không cho biết cột nào tự sinh hoặc tự tăng.
+  clone_blocked_applying:
+    en: Wait for the staged changes to finish applying.
+    vi: Chờ các thay đổi đã chuẩn bị áp dụng xong.
+  clone_blocked_query:
+    en: The tab's query is not a plain SELECT of this table.
+    vi: Truy vấn của tab không phải SELECT đơn giản của bảng này.
   delete_row:
     en: Delete Row…
     vi: Xoá dòng…
