@@ -17,7 +17,8 @@ use engine_driver_kit::api::sql::{
 use engine_driver_kit::api::NavigatorNode;
 use engine_driver_kit::BackendError;
 use mysql_async::prelude::Queryable;
-use mysql_async::{Conn, Row};
+use super::inline::MetaConn;
+use mysql_async::Row;
 use serde_json::Value;
 
 /// `(select, name column)` of the objects of `kind` in a database: the select
@@ -185,7 +186,7 @@ pub(super) fn describe(
 }
 
 async fn source(
-    conn: &mut Conn,
+    conn: &mut MetaConn<'_>,
     statement: &str,
     reference: &SchemaObjectRef,
     database: &str,

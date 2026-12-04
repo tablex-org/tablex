@@ -37,7 +37,6 @@ use engine_driver_kit::api::sql::{
 };
 use engine_driver_kit::api::{NavigatorNode, NavigatorPage, NavigatorRequest};
 use engine_driver_kit::BackendError;
-use mysql_async::prelude::Queryable;
 use serde_json::{json, Value};
 use std::fmt::Write;
 
@@ -180,6 +179,7 @@ fn schema_columns_page(
     let limit = nav_rows(request.limit);
     let (sql, params) = schema_columns_query(&database, after, limit);
     let failed = |error: mysql_async::Error| BackendError::new(describe_error(&error));
+    let sql = connection.quirks().adapt(sql);
     let mut rows: Vec<(String, i64, String, String, String, String)> = connection
         .with_meta("navigator.not_connected", async |conn| {
             conn.exec(sql, params).await.map_err(failed)
@@ -232,8 +232,9 @@ fn schema_properties_page(
         0 => DEFAULT_PROPERTIES_ROWS,
         limit => limit.min(MAX_PROPERTIES_ROWS),
     };
+    let quirks = connection.quirks();
     let (objects, more) = connection.with_meta("navigator.not_connected", async |conn| {
-        describe::schema_properties_page(conn, dialect, &database, after, limit).await
+        describe::schema_properties_page(conn, dialect, quirks, &database, after, limit).await
     })?;
     let next_cursor = more
         .then(|| objects.last().map(|(name, ..)| schema_properties_cursor(name)))
@@ -301,6 +302,7 @@ pub(super) fn list_nav_nodes(
     let limit = nav_rows(request.limit);
     // One lookahead row tells whether another page follows.
     let (sql, params) = query_for(&target, offset, limit, filter_of(request));
+    let sql = connection.quirks().adapt(sql);
     let failed = |error: mysql_async::Error| BackendError::new(describe_error(&error));
     // The catalog connection: never waits behind a running user statement.
     let nodes = connection.with_meta("navigator.not_connected", async |conn| match &target {

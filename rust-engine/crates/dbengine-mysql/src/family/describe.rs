@@ -11,14 +11,15 @@
 
 use super::conn::describe_error;
 use super::sql::{push_ident, push_qualified};
-use super::{Dialect, MyConnection};
+use super::{Dialect, MyConnection, MyQuirks};
 use engine_driver_kit::api::sql::{
     ColumnAttributes, ConstraintKind, SqlObjectRef, TableColumn, TableConstraint, TableForeignKey,
     TableIndex, TableProperties, TableTrigger,
 };
 use engine_driver_kit::BackendError;
 use mysql_async::prelude::Queryable;
-use mysql_async::{Conn, Row};
+use super::inline::MetaConn;
+use mysql_async::Row;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -51,8 +52,9 @@ pub(super) fn describe_object(
         .filter(|database| !database.is_empty())
         .or_else(|| connection.current_database())
         .ok_or_else(|| BackendError::with_code("describe.bad_request", "no database selected"))?;
+    let quirks = connection.quirks();
     let properties = connection.with_meta("describe.not_connected", async |conn| {
-        load(conn, dialect, &database, &object.object).await
+        load(conn, dialect, quirks, &database, &object.object).await
     })?;
     serde_json::to_value(properties).map_err(|error| BackendError::new(error.to_string()))
 }
@@ -62,8 +64,9 @@ fn failed(error: mysql_async::Error) -> BackendError {
 }
 
 async fn load(
-    conn: &mut Conn,
+    conn: &mut MetaConn<'_>,
     dialect: Dialect,
+    quirks: MyQuirks,
     database: &str,
     object: &str,
 ) -> Result<TableProperties, BackendError> {
@@ -84,7 +87,7 @@ async fn load(
     };
     let is_view = table_type.contains("VIEW");
 
-    let columns = columns(conn, dialect, database, object).await?;
+    let columns = columns(conn, dialect, quirks, database, object).await?;
     let ddl = ddl(conn, database, object, is_view).await;
     if is_view {
         return Ok(TableProperties {
@@ -114,8 +117,9 @@ async fn load(
 /// keys of all its tables, whatever its size; the rows of each table go through the builders
 /// [`load`] uses. As the contract says, `references`, `triggers` and `ddl` are left out (`None`).
 pub(super) async fn schema_properties_page(
-    conn: &mut Conn,
+    conn: &mut MetaConn<'_>,
     dialect: Dialect,
+    quirks: MyQuirks,
     database: &str,
     after: Option<&str>,
     limit: u64,
@@ -147,14 +151,14 @@ pub(super) async fn schema_properties_page(
     };
     let column_rows: Vec<BulkColumnRow> = conn
         .exec(
-            format!(
+            quirks.adapt(format!(
                 "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_KEY, \
                  COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT, \
                  CHARACTER_SET_NAME, COLLATION_NAME, TABLE_NAME \
                  FROM information_schema.COLUMNS \
                  WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) \
                  ORDER BY TABLE_NAME, ORDINAL_POSITION"
-            ),
+            )),
             params(),
         )
         .await
@@ -187,7 +191,7 @@ pub(super) async fn schema_properties_page(
         Dialect::MariaDb => " AND cc.TABLE_NAME = tc.TABLE_NAME",
         Dialect::MySql => "",
     };
-    let checks: Vec<(String, String, String)> = conn
+    let checks: Result<Vec<(String, String, String)>, _> = conn
         .exec(
             format!(
                 "SELECT cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE, tc.TABLE_NAME \
@@ -200,24 +204,26 @@ pub(super) async fn schema_properties_page(
             ),
             params(),
         )
-        .await
-        .map_err(failed)?;
+        .await;
+    let checks = no_checks_without_the_view(checks)?;
     let expression = match dialect {
         Dialect::MySql => "EXPRESSION",
         Dialect::MariaDb => "NULL",
     };
-    let index_rows: Vec<BulkIndexRow> = conn
-        .exec(
-            format!(
-                "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, {expression}, INDEX_TYPE, TABLE_NAME \
-                 FROM information_schema.STATISTICS \
-                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) \
-                 ORDER BY TABLE_NAME, INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX"
-            ),
-            params(),
+    let index_sql = |expression: &str| {
+        format!(
+            "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, {expression}, INDEX_TYPE, TABLE_NAME \
+             FROM information_schema.STATISTICS \
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) \
+             ORDER BY TABLE_NAME, INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX"
         )
-        .await
-        .map_err(failed)?;
+    };
+    let index_rows: Result<Vec<BulkIndexRow>, _> = conn.exec(index_sql(expression), params()).await;
+    // A MySQL-compatible server without functional key parts (before 8.0.13, StarRocks, Apache Doris) has no `EXPRESSION` column.
+    let index_rows: Vec<BulkIndexRow> = match index_rows {
+        Err(error) if missing_column(&error) => conn.exec(index_sql("NULL"), params()).await.map_err(failed)?,
+        other => other.map_err(failed)?,
+    };
     let foreign_key_rows: Vec<ForeignKeyRow> = conn
         .exec(
             format!(
@@ -335,18 +341,22 @@ type ColumnRow = (
 );
 
 async fn columns(
-    conn: &mut Conn,
+    conn: &mut MetaConn<'_>,
     dialect: Dialect,
+    quirks: MyQuirks,
     database: &str,
     object: &str,
 ) -> Result<Vec<TableColumn>, BackendError> {
     let rows: Vec<ColumnRow> = conn
         .exec(
-            "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_KEY, \
-             COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT, \
-             CHARACTER_SET_NAME, COLLATION_NAME \
-             FROM information_schema.COLUMNS \
-             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            quirks.adapt(
+                "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_KEY, \
+                 COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT, \
+                 CHARACTER_SET_NAME, COLLATION_NAME \
+                 FROM information_schema.COLUMNS \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
+                    .to_owned(),
+            ),
             (database, object),
         )
         .await
@@ -452,7 +462,7 @@ fn column_list(columns: &[String]) -> String {
 }
 
 async fn keys(
-    conn: &mut Conn,
+    conn: &mut MetaConn<'_>,
     dialect: Dialect,
     database: &str,
     object: &str,
@@ -481,7 +491,7 @@ async fn keys(
         Dialect::MariaDb => " AND cc.TABLE_NAME = tc.TABLE_NAME",
         Dialect::MySql => "",
     };
-    let checks: Vec<(String, String)> = conn
+    let checks: Result<Vec<(String, String)>, _> = conn
         .exec(
             format!(
                 "SELECT cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE \
@@ -494,9 +504,40 @@ async fn keys(
             ),
             (database, object),
         )
-        .await
-        .map_err(failed)?;
-    Ok(build_keys(declared, members, checks))
+        .await;
+    Ok(build_keys(declared, members, no_checks_without_the_view(checks)?))
+}
+
+/// The answer of the `CHECK_CONSTRAINTS` read. A server that has no such view (MySQL before 8.0.16, StarRocks, Apache Doris, ...) has no
+/// check constraints to list: that is not an error, and the rest of the table's keys are still described.
+fn no_checks_without_the_view<T>(answer: Result<Vec<T>, mysql_async::Error>) -> Result<Vec<T>, BackendError> {
+    match answer {
+        Err(error) if missing_view(&error) => Ok(Vec::new()),
+        other => other.map_err(failed),
+    }
+}
+
+/// Whether the server says a column does not exist: error 1054, or the words of the general analysis error of StarRocks and Apache
+/// Doris (`Column 'EXPRESSION' cannot be resolved`).
+fn missing_column(error: &mysql_async::Error) -> bool {
+    match error {
+        mysql_async::Error::Server(server) => {
+            let message = server.message.to_ascii_lowercase();
+            server.code == 1054 || message.contains("cannot be resolved") || message.contains("unknown column")
+        }
+        _ => false,
+    }
+}
+
+/// Whether the server says a table or view of `information_schema` does not exist: error 1109 (unknown table in a schema), 1146 (no
+/// such table), 1051 (unknown table, as Apache Doris says it) or, as StarRocks says it under its general analysis error, the words.
+fn missing_view(error: &mysql_async::Error) -> bool {
+    match error {
+        mysql_async::Error::Server(server) => {
+            matches!(server.code, 1109 | 1146 | 1051) || server.message.to_ascii_lowercase().contains("unknown table")
+        }
+        _ => false,
+    }
 }
 
 fn build_keys(
@@ -548,7 +589,7 @@ fn build_keys(
 type IndexRow = (String, i64, Option<String>, Option<String>, String);
 
 async fn indexes(
-    conn: &mut Conn,
+    conn: &mut MetaConn<'_>,
     dialect: Dialect,
     database: &str,
     object: &str,
@@ -559,18 +600,20 @@ async fn indexes(
         Dialect::MySql => "EXPRESSION",
         Dialect::MariaDb => "NULL",
     };
-    let rows: Vec<IndexRow> = conn
-        .exec(
-            format!(
-                "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, {expression}, INDEX_TYPE \
-                 FROM information_schema.STATISTICS \
-                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
-                 ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX"
-            ),
-            (database, object),
+    let index_sql = |expression: &str| {
+        format!(
+            "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, {expression}, INDEX_TYPE \
+             FROM information_schema.STATISTICS \
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
+             ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX"
         )
-        .await
-        .map_err(failed)?;
+    };
+    let rows: Result<Vec<IndexRow>, _> = conn.exec(index_sql(expression), (database, object)).await;
+    // A MySQL-compatible server without functional key parts (before 8.0.13, StarRocks, Apache Doris) has no `EXPRESSION` column.
+    let rows: Vec<IndexRow> = match rows {
+        Err(error) if missing_column(&error) => conn.exec(index_sql("NULL"), (database, object)).await.map_err(failed)?,
+        other => other.map_err(failed)?,
+    };
     Ok(build_indexes(rows))
 }
 
@@ -644,7 +687,7 @@ type ForeignKeyRow = (
 );
 
 async fn foreign_keys(
-    conn: &mut Conn,
+    conn: &mut MetaConn<'_>,
     database: &str,
     object: &str,
     direction: Direction,
@@ -730,7 +773,7 @@ fn build_foreign_keys(rows: Vec<ForeignKeyRow>, current: &str) -> Vec<TableForei
 }
 
 async fn triggers(
-    conn: &mut Conn,
+    conn: &mut MetaConn<'_>,
     database: &str,
     object: &str,
 ) -> Result<Vec<TableTrigger>, BackendError> {
@@ -765,7 +808,7 @@ async fn triggers(
 
 /// `SHOW CREATE TABLE|VIEW`. `None` when the server refuses (a view the user
 /// may not `SHOW CREATE`, a system view): the DDL tab then shows nothing.
-async fn ddl(conn: &mut Conn, database: &str, object: &str, is_view: bool) -> Option<String> {
+async fn ddl(conn: &mut MetaConn<'_>, database: &str, object: &str, is_view: bool) -> Option<String> {
     let mut statement = String::from(if is_view {
         "SHOW CREATE VIEW "
     } else {
@@ -779,6 +822,38 @@ async fn ddl(conn: &mut Conn, database: &str, object: &str, is_view: bool) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn server_error(code: u16, message: &str) -> mysql_async::Error {
+        mysql_async::Error::Server(mysql_async::ServerError { code, message: message.into(), state: "HY000".into() })
+    }
+
+    #[test]
+    fn a_missing_check_constraints_view_is_no_checks_and_any_other_error_still_fails() {
+        // MySQL before 8.0.16 (1109), a table that is gone (1146), Apache Doris (1051) and StarRocks (its general analysis error).
+        for error in [
+            server_error(1109, "Unknown table 'CHECK_CONSTRAINTS' in information_schema"),
+            server_error(1146, "Table 'information_schema.CHECK_CONSTRAINTS' doesn't exist"),
+            server_error(1051, "errCode = 2, detailMessage = Unknown table 'check_constraints'"),
+            server_error(5502, "Getting analyzing error. Detail message: Unknown table 'information_schema.CHECK_CONSTRAINTS'."),
+        ] {
+            assert!(missing_view(&error), "{error}");
+            assert_eq!(no_checks_without_the_view::<(String, String)>(Err(error)).unwrap(), Vec::new());
+        }
+        for error in [server_error(1142, "SELECT command denied to user"), server_error(1064, "You have an error in your SQL syntax")] {
+            assert!(!missing_view(&error), "{error}");
+            assert!(no_checks_without_the_view::<(String, String)>(Err(error)).is_err());
+        }
+        let rows = vec![("c".to_owned(), "x > 0".to_owned())];
+        assert_eq!(no_checks_without_the_view(Ok(rows.clone())).unwrap(), rows);
+    }
+
+    #[test]
+    fn a_missing_expression_column_is_told_from_other_errors() {
+        assert!(missing_column(&server_error(1054, "Unknown column 'EXPRESSION' in 'field list'")));
+        assert!(missing_column(&server_error(1064, "Getting analyzing error. Detail message: Column 'EXPRESSION' cannot be resolved.")));
+        assert!(!missing_column(&server_error(1142, "SELECT command denied to user")));
+        assert!(!missing_column(&server_error(1064, "You have an error in your SQL syntax")));
+    }
 
     #[test]
     fn defaults_are_normalised_to_sql_per_dialect() {

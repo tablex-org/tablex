@@ -50,6 +50,7 @@
 
 mod conn;
 mod describe;
+mod inline;
 mod mutate;
 mod navigator;
 mod query;
@@ -77,6 +78,46 @@ use std::marker::PhantomData;
 pub enum Dialect {
     MySql,
     MariaDb,
+}
+
+/// What a MySQL-compatible server does not do like MySQL, as the app knows it (a connection preset's quirks, sent in the connect
+/// request as `quirks`). The default, a real MySQL or MariaDB, changes nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MyQuirks {
+    /// `COLUMN_KEY = 'UNI'` marks the key columns of a unique-key table (Apache Doris: no `PRIMARY` key, and the server enforces and
+    /// updates by the unique key), so they are the primary key the grid edits by.
+    pub unique_key_is_primary: bool,
+    /// The server cannot prepare statements except a one-row `SELECT` by key (Apache Doris): the catalog is read, and the keyed
+    /// changes are sent, as text with the values inline (see [`inline`]).
+    pub no_prepared_statements: bool,
+    /// The server does not take `LIMIT` on `UPDATE` and `DELETE` (StarRocks, Apache Doris): a keyed change on a table without
+    /// transactions is counted by its key first, and is sent without the `LIMIT 1`.
+    pub no_dml_limit: bool,
+}
+
+impl MyQuirks {
+    /// The `quirks` ids of a connect request; an id this build does not know is ignored.
+    pub fn from_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut quirks = Self::default();
+        for id in ids {
+            match id {
+                "unique-key-is-primary" => quirks.unique_key_is_primary = true,
+                "no-prepared-statements" => quirks.no_prepared_statements = true,
+                "no-dml-limit" => quirks.no_dml_limit = true,
+                _ => {}
+            }
+        }
+        quirks
+    }
+
+    /// `sql` for this server: a statement that reads `COLUMN_KEY` reads the primary-key flag the way the server has it.
+    pub fn adapt(self, sql: String) -> String {
+        if self.unique_key_is_primary && sql.contains("COLUMN_KEY") {
+            sql.replace("COLUMN_KEY", "REPLACE(COLUMN_KEY, 'UNI', 'PRI')")
+        } else {
+            sql
+        }
+    }
 }
 
 /// Static description of one server flavor.
@@ -163,7 +204,13 @@ impl<F: Flavor> DriverBackend for Backend<F> {
     }
 
     fn connect(request: &ConnectRequest) -> Result<MyConnection, BackendError> {
-        MyConnection::connect::<F>(&request.uri)
+        MyConnection::connect::<F>(
+            &request.uri,
+            // An older app, or a connection with no preset, sends none; an id this build does not know is ignored.
+            MyQuirks::from_ids(
+                request.extra.get("quirks").and_then(|ids| ids.as_array()).into_iter().flatten().filter_map(|id| id.as_str()),
+            ),
+        )
     }
 
     /// The advertised dialect with the session's real `sql_mode` state
@@ -244,6 +291,21 @@ impl<F: Flavor> DriverBackend for Backend<F> {
 mod tests {
     use super::*;
     use engine_driver_kit::ExportedSymbols;
+
+    #[test]
+    fn a_server_that_keys_by_unique_key_reads_its_unique_columns_as_the_primary_key() {
+        let quirks = MyQuirks::from_ids(["from-the-future", "unique-key-is-primary", "no-prepared-statements", "no-dml-limit"]);
+        assert!(quirks.unique_key_is_primary && quirks.no_prepared_statements && quirks.no_dml_limit);
+        let sql = "SELECT COLUMN_NAME, COLUMN_KEY FROM information_schema.COLUMNS".to_owned();
+        assert_eq!(
+            quirks.adapt(sql.clone()),
+            "SELECT COLUMN_NAME, REPLACE(COLUMN_KEY, 'UNI', 'PRI') FROM information_schema.COLUMNS"
+        );
+        // A real MySQL or MariaDB, and an app that sends no quirk, get the statement as it is.
+        assert_eq!(MyQuirks::default().adapt(sql.clone()), sql);
+        assert_eq!(MyQuirks::from_ids(["from-the-future"]), MyQuirks::default());
+        assert_eq!(MyQuirks::default().adapt("SELECT 1".into()), "SELECT 1");
+    }
 
     struct Probe;
     impl Flavor for Probe {

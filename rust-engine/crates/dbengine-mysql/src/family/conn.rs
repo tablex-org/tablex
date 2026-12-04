@@ -134,6 +134,8 @@ pub(super) struct ConnState {
     /// Set (shared with [`MyConnection`]) once the connection was closed as
     /// untrustworthy; catalog calls then fail with `not_connected` too.
     broken: Arc<AtomicBool>,
+    /// What the server lacks (see [`super::MyQuirks`]): the keyed changes of the session read it.
+    pub(super) quirks: super::MyQuirks,
 }
 
 impl ConnState {
@@ -424,6 +426,8 @@ pub struct MyConnection {
     kills_in_flight: Arc<AtomicUsize>,
     /// Wakes [`ActiveMark::watch`] when a cancel is requested.
     wake: Arc<Notify>,
+    /// What the server lacks, as the app knows it (a connection preset's quirks).
+    quirks: super::MyQuirks,
 }
 
 /// Cross-thread cancel handle: enough to open a second connection and kill the
@@ -631,7 +635,7 @@ fn request_cancel(running: &AtomicU64, token: u64) -> bool {
 }
 
 impl MyConnection {
-    pub(super) fn connect<F: Flavor>(uri: &str) -> Result<Self, BackendError> {
+    pub(super) fn connect<F: Flavor>(uri: &str, quirks: super::MyQuirks) -> Result<Self, BackendError> {
         let config = F::CONFIG;
         let normalized = normalize_uri(uri)
             .map_err(|message| BackendError::with_code("connect.bad_request", message))?;
@@ -707,6 +711,7 @@ impl MyConnection {
                 lex_stale: false,
                 charset_stale: false,
                 broken: Arc::clone(&broken),
+                quirks,
             }),
             meta: Mutex::new(MetaState { conn: None }),
             closed: AtomicBool::new(false),
@@ -717,7 +722,12 @@ impl MyConnection {
             running: Arc::new(AtomicU64::new(0)),
             kills_in_flight: Arc::new(AtomicUsize::new(0)),
             wake: Arc::new(Notify::new()),
+            quirks,
         })
+    }
+
+    pub(super) fn quirks(&self) -> super::MyQuirks {
+        self.quirks
     }
 
     /// The lexer options the session runs under, as read from its `sql_mode`
@@ -826,7 +836,7 @@ impl MyConnection {
     pub(super) fn with_meta<T>(
         &self,
         not_connected_code: &'static str,
-        work: impl AsyncFnOnce(&mut Conn) -> Result<T, BackendError>,
+        work: impl AsyncFnOnce(&mut super::inline::MetaConn<'_>) -> Result<T, BackendError>,
     ) -> Result<T, BackendError> {
         let closed = || BackendError::with_code(not_connected_code, "connection closed");
         // A connection that was closed as untrustworthy is not served metadata
@@ -855,7 +865,7 @@ impl MyConnection {
                     meta.conn = Some(conn);
                 }
                 let conn = meta.conn.as_mut().ok_or_else(closed)?;
-                work(conn).await
+                work(&mut super::inline::MetaConn::new(conn, self.quirks.no_prepared_statements)).await
             })
             .await
         });
@@ -1209,7 +1219,7 @@ mod tests {
             "set TABLEX_TEST_MYSQL_URI and/or TABLEX_TEST_MARIADB_URI"
         );
         for uri in uris {
-            let connection = MyConnection::connect::<Probe>(&uri).expect("connect");
+            let connection = MyConnection::connect::<Probe>(&uri, Default::default()).expect("connect");
             let mut state = connection.lock(Area::Query).expect("lock");
             let mark = connection.mark_running(OperationId(41));
             let canceller = connection.canceller();
@@ -1313,6 +1323,7 @@ mod tests {
                 lex_stale: false,
                 charset_stale: false,
                 broken: Arc::new(AtomicBool::new(false)),
+                quirks: Default::default(),
             }),
             meta: Mutex::new(MetaState { conn: None }),
             closed: AtomicBool::new(false),
@@ -1323,6 +1334,7 @@ mod tests {
             running: Arc::new(AtomicU64::new(0)),
             kills_in_flight: Arc::new(AtomicUsize::new(0)),
             wake: Arc::new(Notify::new()),
+            quirks: Default::default(),
         };
         let mark = connection.mark_running(OperationId(7));
         assert!(request_cancel(
@@ -1418,6 +1430,7 @@ mod tests {
                 lex_stale: false,
                 charset_stale: false,
                 broken: Arc::clone(&broken),
+                quirks: Default::default(),
             }),
             meta: Mutex::new(MetaState { conn: None }),
             closed: AtomicBool::new(false),
@@ -1428,6 +1441,7 @@ mod tests {
             running: Arc::default(),
             kills_in_flight: Arc::default(),
             wake: Arc::default(),
+            quirks: Default::default(),
         }
     }
 

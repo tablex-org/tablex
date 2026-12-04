@@ -65,6 +65,7 @@ use super::conn::{
     Area, ConnState, ER_QUERY_INTERRUPTED,
 };
 use super::sql::{count_sql, create_database_sql, delete_sql, insert_sql, update_sql};
+use super::inline::{exec_drop_on, exec_first_on, exec_on};
 use super::MyConnection;
 use engine_driver_kit::api::sql::{codes, SqlBatch, SqlRowChange, SqlRowOp, SqlTableIdentity};
 use engine_driver_kit::api::{DriverCapabilities, MutationRequest};
@@ -727,12 +728,14 @@ type SchemaRow = (
 /// also be paired with the engine of `users`: [`same_table`] keeps only the
 /// pairs whose two sides name the same table byte for byte.
 async fn load_schema(state: &mut ConnState, target: &Target) -> mysql_async::Result<TableSchema> {
+    let inline = state.quirks.no_prepared_statements;
     let conn = state
         .conn
         .as_mut()
         .ok_or_else(|| other_error("connection closed"))?;
-    let rows: Vec<JoinedSchemaRow> = conn
-        .exec(
+    let rows: Vec<JoinedSchemaRow> = exec_on(
+        conn,
+        inline,
             "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, \
                     t.ENGINE, DATABASE(), @@lower_case_table_names, t.TABLE_SCHEMA, t.TABLE_NAME \
              FROM information_schema.COLUMNS c \
@@ -1055,9 +1058,9 @@ async fn run_statement(
     } else {
         Params::Positional(values)
     };
+    let inline = state.quirks.no_prepared_statements;
     match state.conn.as_mut() {
-        Some(conn) => conn
-            .exec_drop(sql, params)
+        Some(conn) => exec_drop_on(conn, inline, sql, params)
             .await
             .map(|()| conn.affected_rows()),
         None => Err(other_error("connection closed")),
@@ -1214,6 +1217,7 @@ async fn one_guarded(
     mark: &ActiveMark<'_>,
 ) -> Result<u64, Stopped> {
     mark.check(Area::Mutation).map_err(Stopped::Refused)?;
+    let (inline, no_limit) = (state.quirks.no_prepared_statements, state.quirks.no_dml_limit);
     let mut sql = statement.sql.clone();
     if let Some(count_sql) = &statement.count_sql {
         let key = values[statement.key_start..].to_vec();
@@ -1221,8 +1225,7 @@ async fn one_guarded(
             .conn
             .as_mut()
             .ok_or_else(|| Stopped::Db(other_error("connection closed")))?;
-        let matched: Option<u64> = conn
-            .exec_first(count_sql, Params::Positional(key))
+        let matched: Option<u64> = exec_first_on(conn, inline, count_sql, Params::Positional(key))
             .await
             .map_err(Stopped::Db)?;
         match matched.unwrap_or(0) {
@@ -1240,7 +1243,10 @@ async fn one_guarded(
                 )))
             }
         }
-        sql.push_str(" LIMIT 1");
+        // The pre-count above is the guard on a server that takes no `LIMIT` on an `UPDATE` or `DELETE`.
+        if !no_limit {
+            sql.push_str(" LIMIT 1");
+        }
         mark.check(Area::Mutation).map_err(Stopped::Refused)?;
     }
     let affected = run_statement(state, sql, values).await.map_err(|error| {
