@@ -7,9 +7,13 @@
 //! bar's own controls, and look and act like `TitleBar`'s (its `WindowControl`). A layout that has
 //! them already gets nothing extra.
 
-use gpui::{div, App, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, WindowButton, WindowButtonLayout};
+use gpui::{App, Window};
+#[cfg(target_os = "linux")]
+use gpui::{div, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, WindowButton, WindowButtonLayout};
+#[cfg(target_os = "linux")]
 use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable as _, TITLE_BAR_HEIGHT};
 
+#[cfg(target_os = "linux")]
 /// The buttons of `layout` that are not on either side, in the order they go before close: minimize,
 /// then maximize. Only those the window supports.
 pub(in crate::app) fn missing_buttons(layout: &WindowButtonLayout, supported: gpui::WindowControls) -> Vec<WindowButton> {
@@ -21,11 +25,15 @@ pub(in crate::app) fn missing_buttons(layout: &WindowButtonLayout, supported: gp
         .collect()
 }
 
-/// The missing buttons of this window's title bar, or `None` (not Linux, or nothing missing).
-pub(in crate::app) fn extra_window_buttons(window: &Window, cx: &App) -> Option<impl IntoElement> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
+/// Elsewhere the platform draws the window's buttons.
+#[cfg(not(target_os = "linux"))]
+pub(in crate::app) fn extra_window_buttons(_: &Window, _: &App) -> Option<gpui::AnyElement> {
+    None
+}
+
+/// The missing buttons of this window's title bar, or `None` when nothing is missing.
+#[cfg(target_os = "linux")]
+pub(in crate::app) fn extra_window_buttons(window: &Window, cx: &App) -> Option<gpui::AnyElement> {
     let layout = cx.button_layout().unwrap_or_else(WindowButtonLayout::linux_default);
     let buttons = missing_buttons(&layout, window.window_controls());
     if buttons.is_empty() {
@@ -65,10 +73,10 @@ pub(in crate::app) fn extra_window_buttons(window: &Window, cx: &App) -> Option<
                 }
             })
             .child(Icon::new(icon).small())
-    })))
+    })).into_any_element())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
