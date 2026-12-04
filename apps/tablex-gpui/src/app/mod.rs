@@ -1130,6 +1130,7 @@ mod tests {
     include!("tests/sql_driver.rs");
     include!("tests/fk_nav.rs");
     include!("tests/value_compare.rs");
+    include!("tests/value_delta.rs");
     include!("tests/recovery.rs");
     include!("tests/script_run.rs");
     include!("tests/explain.rs");
