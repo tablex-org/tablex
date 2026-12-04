@@ -21,6 +21,10 @@ pub(super) struct ShellState {
     /// The window's close request is routed through the discard guard (installed once, on the
     /// first frame).
     pub(super) close_guarded: bool,
+    /// Where the keyboard focus goes when nothing in the window has it (the focused tab or panel was
+    /// closed): without it gpui sends keys from the window root, above the app, and none of the app's
+    /// shortcuts (reopen a tab, close one, the palette...) answers. Set on the first frame.
+    pub(super) idle_focus: Option<(gpui::FocusHandle, gpui::Subscription)>,
 }
 
 impl Default for ShellState {
@@ -37,11 +41,40 @@ impl Default for ShellState {
             window_title: SharedString::default(),
             fixed_window_title: false,
             close_guarded: false,
+            idle_focus: None,
         }
     }
 }
 
+/// How long a focus that went nowhere is left alone before the app takes it back.
+pub(super) const IDLE_FOCUS_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
 impl AppRoot {
+    /// Once: when nothing in the window has the keyboard focus, it goes to the app's idle focus.
+    fn keep_keyboard_focus_in_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.idle_focus.is_some() {
+            return;
+        }
+        let handle = cx.focus_handle();
+        let target = handle.clone();
+        // A focus can be "nowhere" for a frame on purpose (a panel focused before it is first drawn),
+        // and a panel's own fallback (the grid, the editor) may come later: so this looks again a moment
+        // after, and only takes the focus when the keys still reach nothing (no key context at all).
+        let lost = cx.on_focus_lost(window, move |_, window, cx| {
+            let target = target.clone();
+            cx.spawn_in(window, async move |_, cx| {
+                cx.background_executor().timer(IDLE_FOCUS_DELAY).await;
+                let _ = cx.update(|window, cx| {
+                    if window.context_stack().is_empty() {
+                        window.focus(&target, cx);
+                    }
+                });
+            })
+            .detach();
+        });
+        self.shell.idle_focus = Some((handle, lost));
+    }
+
     /// "tablex 0.1.0 - <active tab> · <connection>"; just the app and version with no tab.
     pub(super) fn window_title(&self) -> SharedString {
         let app = concat!("tablex ", env!("CARGO_PKG_VERSION"));
@@ -204,6 +237,7 @@ impl Render for AppRoot {
                 .map(|root| root.downgrade());
         }
         self.guard_window_close(window, cx);
+        self.keep_keyboard_focus_in_app(window, cx);
         self.check_key_home(window, cx);
         self.show_access_notice(window, cx);
         self.schedule_session_save(cx);
@@ -701,6 +735,11 @@ impl Render for AppRoot {
             .flex()
             .flex_col()
             .bg(theme::background())
+            // The focus of last resort: no size, so no click lands on it and takes the focus from
+            // where it is; inside the root, so the root's actions hear the keys.
+            .when_some(self.shell.idle_focus.as_ref(), |this, (handle, _)| {
+                this.child(div().absolute().size_0().track_focus(handle).debug_selector(|| "app-idle-focus".into()))
+            })
             // Global Cmd-S: the dialog itself silently ignores non-SQL tabs,
             // so this never hijacks keystrokes from unrelated inputs.
             .on_action(cx.listener(|this, _: &SaveActiveSql, window, cx| {

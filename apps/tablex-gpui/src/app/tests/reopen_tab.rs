@@ -355,3 +355,34 @@ fn a_closed_welcome_or_table_tab_that_is_open_again_shows_the_open_one(cx: &mut 
     let tables = rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.collection == "orders" && tab.query_mode.is_table_data()).count());
     assert_eq!(tables, 1);
 }
+
+/// What a user does: the tab closed by its x (or the close chord) while its editor had the focus, and
+/// the chord pressed right away, with the focus wherever closing left it.
+#[gpui::test]
+fn the_chord_works_right_after_a_tab_was_closed_by_its_x_or_the_close_chord(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let other = rig.tab(ConnectionKind::Postgres, "select 1");
+    let tab = rig.tab(ConnectionKind::Postgres, "select 2");
+    sql_select(&mut rig, tab, 0..0);
+    let close = Box::leak(format!("tab-close-{tab}").into_boxed_str());
+    click_debug_button(rig.visual, close);
+    settle(rig.visual);
+    assert_eq!(ro_active(&rig).0, other, "closed by its x");
+    // The app takes back a focus that went nowhere a moment after.
+    rig.visual.executor().advance_clock(super::shell::IDLE_FOCUS_DELAY * 2);
+    settle(rig.visual);
+    rig.visual.simulate_keystrokes(&ro_chord());
+    settle(rig.visual);
+    assert_eq!(ro_active(&rig).2, "select 2", "back after the x");
+
+    let (back, _, _) = ro_active(&rig);
+    sql_select(&mut rig, back, 0..0);
+    rig.visual.simulate_keystrokes(&sql_primary("w"));
+    settle(rig.visual);
+    assert_eq!(ro_active(&rig).0, other, "closed by the chord");
+    rig.visual.executor().advance_clock(super::shell::IDLE_FOCUS_DELAY * 2);
+    settle(rig.visual);
+    rig.visual.simulate_keystrokes(&ro_chord());
+    settle(rig.visual);
+    assert_eq!(ro_active(&rig).2, "select 2", "back after the close chord");
+}
