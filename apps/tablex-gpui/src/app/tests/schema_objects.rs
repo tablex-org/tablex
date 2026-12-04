@@ -651,7 +651,7 @@ fn live_postgres_objects(cx: &mut TestAppContext) {
         let groups = rig.tree_children(&schema);
         assert_eq!(
             groups,
-            ["Tables", "Views", "Materialized Views", "Functions", "Procedures", "Sequences", "Triggers", "Types"]
+            ["Tables", "Views", "Materialized Views", "Functions", "Procedures", "Sequences", "Triggers", "Types", "Extensions"]
         );
         let listed = |rig: &mut SqlRig<'_>, group: ObjectGroup| {
             let id = group_node(&key, &database, &scratch, group);
