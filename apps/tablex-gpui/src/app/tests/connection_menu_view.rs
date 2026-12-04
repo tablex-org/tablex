@@ -74,12 +74,23 @@ fn right_click_row(visual: &mut gpui::VisualTestContext, index: usize) {
 }
 
 fn click_debug_button(visual: &mut gpui::VisualTestContext, selector: &'static str) {
-    // Toasts stack top right under the toolbar, over the first row of whatever page is open: a person waits for one to
-    // go or closes it, a test clears them before it clicks.
-    visual.update(|window, cx| {
-        use gpui_component::WindowExt as _;
-        window.clear_notifications(cx);
-    });
+    // Toasts stack top right under the toolbar, over the first row of whatever page is open (three of them reach the editor's
+    // header): a person waits for one to go or closes it, a test clears them and draws again before it clicks, else the click is
+    // aimed with the bounds of a frame that still has them and lands on one.
+    for _ in 0..5 {
+        let left = visual.update(|window, cx| {
+            use gpui_component::WindowExt as _;
+            window.clear_notifications(cx);
+            window.notifications(cx).len()
+        });
+        // They leave with a short animation of their own.
+        visual.cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+        if left == 0 {
+            break;
+        }
+    }
     let bounds = visual
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is rendered"));
