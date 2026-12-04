@@ -170,9 +170,15 @@ pub struct Page<C = ()> {
 }
 
 /// Result of [`DriverBackend::mutate`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutationOutcome {
     pub affected_rows: u64,
+    /// The primary key values the server assigned to each inserted row of the
+    /// request, in order (see [`MutationResult::inserted_keys`]); empty when the
+    /// backend does not report them.
+    ///
+    /// [`MutationResult::inserted_keys`]: engine_driver_api::MutationResult::inserted_keys
+    pub inserted_keys: Vec<serde_json::Map<String, serde_json::Value>>,
     /// Drop every open page of the connection and report their ids to the host
     /// (their rows may be stale after a write). The safe default: a kit page
     /// is an arbitrary result set that does not record the tables it read, so
@@ -186,8 +192,19 @@ impl MutationOutcome {
     pub fn new(affected_rows: u64) -> Self {
         Self {
             affected_rows,
+            inserted_keys: Vec::new(),
             invalidate_pages: true,
         }
+    }
+
+    /// Reports the key values the server assigned to the request's inserted rows, one
+    /// entry per insert. Nothing is reported when no entry has a value.
+    #[must_use]
+    pub fn with_inserted_keys(mut self, keys: Vec<serde_json::Map<String, serde_json::Value>>) -> Self {
+        if keys.iter().any(|entry| !entry.is_empty()) {
+            self.inserted_keys = keys;
+        }
+        self
     }
 
     /// Keeps the connection's open pages (the mutation cannot affect them).

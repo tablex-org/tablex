@@ -523,6 +523,7 @@ impl<B: DriverBackend> Driver<B> {
             Ok(MutationResult {
                 affected_rows: outcome.affected_rows,
                 invalidated_page_ids,
+                inserted_keys: outcome.inserted_keys,
             })
         })
     }

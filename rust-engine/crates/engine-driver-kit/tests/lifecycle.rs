@@ -309,6 +309,7 @@ fn mutate_invalidates_pages_unless_the_backend_keeps_them() {
     let result = ok_value(mutate("insert", 11));
     assert_eq!(result["affected_rows"], 2);
     assert_eq!(result["invalidated_page_ids"], json!([a, b]));
+    assert!(result.get("inserted_keys").is_none(), "nothing reported: the field is not sent");
     assert!(driver
         .acquire_arrow_page(connection, a, 0, 1)
         .array
@@ -316,6 +317,22 @@ fn mutate_invalidates_pages_unless_the_backend_keeps_them() {
     let survivor = driver.acquire_arrow_page(other, c, 0, 1);
     assert_eq!(survivor.row_count, 1);
     release(survivor);
+}
+
+#[test]
+fn mutate_reports_the_keys_a_backend_gives_and_omits_empty_ones() {
+    let driver = driver();
+    let connection = connect_ok(&driver);
+    let mutate = |kind: &str, op: u64| {
+        let request = cstring(&json!({
+            "operation_id": op, "kind": kind, "database": null, "object": "t",
+            "identity": null, "payload": null,
+        }));
+        // SAFETY: `request` is a live NUL-terminated string.
+        take(unsafe { driver.mutate(connection, request.as_ptr()) })
+    };
+    assert_eq!(ok_value(mutate("keys", 20))["inserted_keys"], json!([{"id": 5}, {}]));
+    assert!(ok_value(mutate("no_keys", 21)).get("inserted_keys").is_none());
 }
 
 #[test]

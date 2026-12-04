@@ -250,6 +250,12 @@ impl DriverBackend for Mock {
         match request.kind.as_str() {
             "panic" => panic!("mutate boom"),
             "keep" => Ok(MutationOutcome::new(1).keep_pages()),
+            "keys" => Ok(MutationOutcome::new(2).with_inserted_keys(vec![
+                serde_json::json!({"id": 5}).as_object().cloned().unwrap(),
+                serde_json::Map::new(),
+            ])),
+            // Entries that all say nothing are not sent.
+            "no_keys" => Ok(MutationOutcome::new(1).with_inserted_keys(vec![serde_json::Map::new()])),
             _ => Ok(MutationOutcome::new(2)),
         }
     }

@@ -330,6 +330,7 @@ fn mutation_contract_keeps_database_payload_opaque() {
     let result = MutationResult {
         affected_rows: 1,
         invalidated_page_ids: vec![42, 43],
+        inserted_keys: Vec::new(),
     };
 
     let request_value = serde_json::to_value(request).expect("mutation request serializes");
@@ -341,6 +342,32 @@ fn mutation_contract_keeps_database_payload_opaque() {
         result_value["invalidated_page_ids"],
         serde_json::json!([42, 43])
     );
+}
+
+#[test]
+fn mutation_result_inserted_keys_are_additive_in_both_directions() {
+    // A driver that predates the field: the host reads an empty list.
+    let old: MutationResult =
+        serde_json::from_str(r#"{"affected_rows":2,"invalidated_page_ids":[1]}"#).unwrap();
+    assert!(old.inserted_keys.is_empty());
+    // A driver that has nothing to report does not send it, so an older host sees the old shape.
+    assert_eq!(
+        serde_json::to_value(&old).unwrap(),
+        serde_json::json!({"affected_rows": 2, "invalidated_page_ids": [1]})
+    );
+    // A host that predates the field ignores it (a reader of only the two old fields).
+    #[derive(serde::Deserialize)]
+    struct OldResult {
+        affected_rows: u64,
+        invalidated_page_ids: Vec<u64>,
+    }
+    let new = r#"{"affected_rows":1,"invalidated_page_ids":[],"inserted_keys":[{"id":7},{}]}"#;
+    let seen: OldResult = serde_json::from_str(new).unwrap();
+    assert_eq!((seen.affected_rows, seen.invalidated_page_ids.len()), (1, 0));
+    let parsed: MutationResult = serde_json::from_str(new).unwrap();
+    assert_eq!(parsed.inserted_keys.len(), 2);
+    assert_eq!(parsed.inserted_keys[0]["id"], 7);
+    assert!(parsed.inserted_keys[1].is_empty());
 }
 
 #[test]

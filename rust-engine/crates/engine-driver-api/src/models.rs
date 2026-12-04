@@ -302,6 +302,16 @@ mod create_database_tests {
 pub struct MutationResult {
     pub affected_rows: u64,
     pub invalidated_page_ids: Vec<u64>,
+    /// Per `insert` change of a SQL `batch` (or the one `insert`), in the order
+    /// they were given, the primary key column values the server assigned to the
+    /// new row: an auto-increment id, a default, a generated value. A column
+    /// the entry leaves out has the value the request gave it. Empty when the
+    /// driver does not report them (every driver before this field, and the
+    /// ones that cannot), otherwise exactly one entry per insert; an entry may
+    /// be empty. Additive: an older host ignores it, and a host that finds it
+    /// empty reads the row back some other way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserted_keys: Vec<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
