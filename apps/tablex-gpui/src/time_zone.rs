@@ -167,6 +167,26 @@ pub struct Converted {
     pub later: Option<String>,
 }
 
+/// What a date-time text stands for before any zone is applied to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// An epoch integer (`offset` `None`) or a date-time that names its offset (seconds east of UTC).
+    Instant { at: Timestamp, offset: Option<i32> },
+    /// A wall clock with no zone; `date_only`: no time of day was written.
+    Wall { civil: DateTime, date_only: bool },
+}
+
+impl Reading {
+    /// The wall clock as if it were UTC: the distance between two wall clocks is the same in any zone that does
+    /// not change its clocks between them.
+    pub fn as_utc(self) -> Option<Timestamp> {
+        match self {
+            Self::Instant { at, .. } => Some(at),
+            Self::Wall { civil, .. } => Offset::UTC.to_timestamp(civil).ok(),
+        }
+    }
+}
+
 /// A [`TimeFormat`] with its zones looked up.
 #[derive(Debug, Clone)]
 pub struct Resolved {
@@ -199,6 +219,18 @@ impl TimeFormat {
 }
 
 impl Resolved {
+    /// Reads a wall clock as UTC and shows instants in UTC: what a value is read and written in when nothing says otherwise.
+    pub fn utc() -> Self {
+        Self {
+            unit: Unit::Auto,
+            read_as: None,
+            read_label: "UTC".into(),
+            target: Some(TimeZone::UTC),
+            target_label: "UTC".into(),
+            pattern: Pattern::DateTime,
+        }
+    }
+
     /// The zone this format moves a date-time to, `None` when it keeps the value's own.
     pub fn shown_in(&self) -> Option<&str> {
         self.target.as_ref().map(|_| self.target_label.as_str())
@@ -239,7 +271,18 @@ impl Resolved {
             // No offset and nothing to convert to: the wall clock as it is.
             return Ok(Converted { text: self.write_wall(civil, None, source_digits), later: None });
         };
-        let (timestamp, later) = match &self.read_as {
+        let (timestamp, later) = self.locate_wall(civil)?;
+        Ok(Converted {
+            text: self.write(target, Some(&self.target_label), timestamp, source_digits),
+            later: later.map(|later| self.write(target, Some(&self.target_label), later, source_digits)),
+        })
+    }
+
+    /// The instant of a wall clock that names no offset, read in the zone this format reads such values in
+    /// (UTC when it has none); a wall clock that happened twice gives the earlier instant and, as the second
+    /// value, the later one.
+    fn locate_wall(&self, civil: DateTime) -> Result<(Timestamp, Option<Timestamp>), TimeError> {
+        Ok(match &self.read_as {
             None => (Offset::UTC.to_timestamp(civil).map_err(|_| TimeError::OutOfRange)?, None),
             Some(zone) => match zone.to_ambiguous_timestamp(civil).offset() {
                 AmbiguousOffset::Unambiguous { offset } => {
@@ -253,11 +296,52 @@ impl Resolved {
                     after.to_timestamp(civil).ok(),
                 ),
             },
-        };
-        Ok(Converted {
-            text: self.write(target, Some(&self.target_label), timestamp, source_digits),
-            later: later.map(|later| self.write(target, Some(&self.target_label), later, source_digits)),
         })
+    }
+
+    /// How `text` reads, without placing a wall clock in a zone (an epoch integer is read by this format's
+    /// unit).
+    pub fn reading(&self, text: &str) -> Result<Reading, TimeError> {
+        let text = time_text(text);
+        if let Some(at) = parse_epoch(text, self.unit)? {
+            return Ok(Reading::Instant { at, offset: None });
+        }
+        let (civil, offset, _) = parse_wall(text).ok_or(TimeError::NotATime)?;
+        match offset {
+            Some(offset) => {
+                let at = Offset::from_seconds(offset)
+                    .and_then(|offset| offset.to_timestamp(civil))
+                    .map_err(|_| TimeError::OutOfRange)?;
+                Ok(Reading::Instant { at, offset: Some(offset) })
+            }
+            None => Ok(Reading::Wall { civil, date_only: text.len() == 10 }),
+        }
+    }
+
+    /// The instant `text` stands for as the grid reads it: an epoch by the unit, an offset as written, a wall
+    /// clock in the zone this format reads such values in. `date_only`: the text is a date alone.
+    pub fn instant(&self, text: &str) -> Result<(Timestamp, bool), TimeError> {
+        match self.reading(text)? {
+            Reading::Instant { at, .. } => Ok((at, false)),
+            Reading::Wall { civil, date_only } => Ok((self.locate_wall(civil)?.0, date_only)),
+        }
+    }
+
+    /// The zone a wall clock is read in (`UTC` when the format has none).
+    pub fn read_zone(&self) -> &str {
+        if self.read_as.is_some() {
+            &self.read_label
+        } else {
+            "UTC"
+        }
+    }
+
+    /// `at` written the way this format shows a date-time, in the zone it shows (UTC when it keeps the value's
+    /// own); a fraction only as long as it needs to be.
+    pub fn show_instant(&self, at: Timestamp) -> String {
+        let nanos = at.subsec_nanosecond();
+        let digits = if nanos == 0 { 0 } else { (1..=9u8).find(|digits| nanos % 10_i32.pow(u32::from(9 - digits)) == 0).unwrap_or(9) };
+        self.write(self.target.as_ref().unwrap_or(&TimeZone::UTC), Some(&self.target_label), at, digits)
     }
 
     /// `timestamp` as the wall clock of `zone`.

@@ -1,0 +1,71 @@
+_version: 2
+delta:
+  left:
+    en: Left
+    vi: Bên trái
+  right:
+    en: Right
+    vi: Bên phải
+  left_utc:
+    en: Left (UTC)
+    vi: Bên trái (UTC)
+  right_utc:
+    en: Right (UTC)
+    vi: Bên phải (UTC)
+  same_time:
+    en: Same time
+    vi: Cùng thời điểm
+  later:
+    en: "Right is %{span} later"
+    vi: "Bên phải muộn hơn %{span}"
+  earlier:
+    en: "Right is %{span} earlier"
+    vi: "Bên phải sớm hơn %{span}"
+  days:
+    en: "%{n} day%{s}"
+    vi: "%{n} ngày%{s}"
+  hours:
+    en: "%{n} h"
+    vi: "%{n} giờ"
+  minutes:
+    en: "%{n} m"
+    vi: "%{n} phút"
+  seconds:
+    en: "%{n} s"
+    vi: "%{n} giây"
+  note_utc:
+    en: "The offsets differ: compared as instants, in UTC."
+    vi: "Độ lệch múi giờ khác nhau: so sánh như các thời điểm, theo UTC."
+  note_zone:
+    en: "The value without a zone is read in %{zone}."
+    vi: "Giá trị không có múi giờ được hiểu theo %{zone}."
+  exact_span:
+    en: "Exact span: %{seconds} s (%{iso})"
+    vi: "Khoảng chính xác: %{seconds} giây (%{iso})"
+  number:
+    en: "Right − Left = %{diff}%{percent}"
+    vi: "Phải − Trái = %{diff}%{percent}"
+  equal:
+    en: Equal
+    vi: Bằng nhau
+  equal_numbers:
+    en: Equal as numbers
+    vi: Bằng nhau về giá trị
+  exact_difference:
+    en: Difference
+    vi: Chênh lệch
+  span:
+    en: "Span %{span}"
+    vi: "Khoảng %{span}"
+  gap:
+    en: "Gap %{span}"
+    vi: "Cách %{span}"
+  earliest:
+    en: Earliest
+    vi: Sớm nhất
+  latest:
+    en: Latest
+    vi: Muộn nhất
+  copied:
+    en: Copied
+    vi: Đã sao chép

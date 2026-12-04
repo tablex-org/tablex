@@ -39,15 +39,15 @@ pub struct SelectionStats {
 
 /// An exact decimal: `mantissa * 10^-scale`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Decimal {
-    mantissa: i128,
-    scale: u32,
+pub(crate) struct Decimal {
+    pub(crate) mantissa: i128,
+    pub(crate) scale: u32,
 }
 
 impl Decimal {
     /// `[+-]digits[.digits]`; `None` for an exponent, a special value or more
     /// digits than an `i128` holds.
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let (negative, unsigned) = match text.strip_prefix('-') {
             Some(rest) => (true, rest),
             None => (false, text.strip_prefix('+').unwrap_or(text)),
@@ -74,7 +74,7 @@ impl Decimal {
     }
 
     /// Both mantissas at the larger scale; `None` when that overflows.
-    fn aligned(self, other: Self) -> Option<(i128, i128, u32)> {
+    pub(crate) fn aligned(self, other: Self) -> Option<(i128, i128, u32)> {
         let scale = self.scale.max(other.scale);
         let lift = |value: Self| {
             10i128
@@ -120,7 +120,7 @@ impl Decimal {
     }
 
     /// Plain digits without trailing fractional zeros.
-    fn text(self) -> String {
+    pub(crate) fn text(self) -> String {
         let digits = self.mantissa.unsigned_abs().to_string();
         let scale = self.scale as usize;
         let padded = format!("{digits:0>width$}", width = scale + 1);
@@ -329,7 +329,7 @@ pub fn parse_numeric(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-fn format_number(value: f64) -> String {
+pub(crate) fn format_number(value: f64) -> String {
     if value == value.trunc() && value.abs() < 1e15 {
         return format!("{}", value as i64);
     }

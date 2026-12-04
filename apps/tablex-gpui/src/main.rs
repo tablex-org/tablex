@@ -177,6 +177,8 @@ mod ui_fixture_redis;
 #[cfg(feature = "ui")]
 mod ui_fixture_showcase;
 mod time_zone;
+#[cfg(feature = "ui")]
+mod value_delta;
 mod ui_scenario;
 #[cfg(feature = "ui")]
 mod vim;
