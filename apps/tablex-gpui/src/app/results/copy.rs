@@ -243,6 +243,9 @@ pub(in crate::app) struct CopyCell {
     /// The document has no such field (or a staged `$unset` removes it): a blank cell, copied as
     /// an empty field in the delimited formats and left out of a JSON row. Not a NULL.
     missing: bool,
+    /// A staged row's cell the insert leaves to the server (shown as auto): left out of a copied INSERT's columns,
+    /// empty in every other format.
+    unset: bool,
 }
 
 impl CopyCell {
@@ -261,7 +264,13 @@ impl CopyCell {
             },
             form: Self::sql_form(raw, data_type, is_null),
             missing: false,
+            unset: false,
         }
+    }
+
+    /// This cell, as one the staged insert it comes from leaves to the server.
+    fn left_to_server(self) -> Self {
+        Self { unset: true, ..self }
     }
 
     /// As [`Self::new`], for a value the engine cannot take back as SQL text.
@@ -720,27 +729,41 @@ impl CopyData {
                 if selected.is_empty() {
                     return Err("No insertable columns selected".into());
                 }
-                let names = selected
+                // What Apply sends: a staged row's unset cells are not in its column list. Consecutive rows with
+                // the same columns share one INSERT (all rows, when none is staged).
+                let mut statements: Vec<(Vec<usize>, Vec<String>)> = Vec::new();
+                for row in &self.rows {
+                    let present = selected
+                        .iter()
+                        .map(|(index, _)| *index)
+                        .filter(|index| !row[*index].unset)
+                        .collect::<Vec<_>>();
+                    if present.is_empty() {
+                        return Err("A new row with no values has no INSERT to copy".into());
+                    }
+                    let literals = present
+                        .iter()
+                        .map(|index| row[*index].sql(target))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let literals = format!("({})", literals.join(", "));
+                    match statements.last_mut() {
+                        Some((columns, values)) if *columns == present => values.push(literals),
+                        _ => statements.push((present, vec![literals])),
+                    }
+                }
+                let table = self.qualified_sql_table()?;
+                statements
                     .iter()
-                    .map(|(_, name)| target.quote(name))
-                    .collect::<Result<Vec<_>, _>>()?
-                    .join(", ");
-                let values = self
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        let literals = selected
+                    .map(|(present, values)| {
+                        let names = present
                             .iter()
-                            .map(|(index, _)| row[*index].sql(target))
-                            .collect::<Result<Vec<_>, _>>()?;
-                        Ok(format!("({})", literals.join(", ")))
+                            .map(|index| target.quote(&self.columns[*index]))
+                            .collect::<Result<Vec<_>, _>>()?
+                            .join(", ");
+                        Ok(format!("INSERT INTO {table} ({names}) VALUES\n{};", values.join(",\n")))
                     })
                     .collect::<Result<Vec<_>, String>>()?
-                    .join(",\n");
-                format!(
-                    "INSERT INTO {} ({names}) VALUES\n{values};",
-                    self.qualified_sql_table()?
-                )
+                    .join("\n")
             }
             CopyFormat::SqlUpdate => {
                 let key = self
@@ -1220,6 +1243,9 @@ impl AppRoot {
                     is_null && !missing,
                 );
                 cell.missing = missing;
+                if staged && self.staged_insert_cell_text(tab.id, display_position).is_none() {
+                    cell = cell.left_to_server();
+                }
                 cells.push(cell);
             }
             rows.push(cells);
@@ -1580,6 +1606,39 @@ mod tests {
         assert!(missing_metadata.format(CopyFormat::SqlInsert).is_err());
         assert!(missing_metadata.format(CopyFormat::SqlUpdate).is_err());
         assert!(missing_metadata.format(CopyFormat::SqlSelect).is_err());
+    }
+
+    #[test]
+    fn an_insert_leaves_out_the_cells_a_staged_row_leaves_to_the_server() {
+        let data = |rows| CopyData {
+            columns: vec!["id".into(), "name".into()],
+            rows,
+            table: "t".into(),
+            schema: Some("s".into()),
+            key_column: Some("id".into()),
+            keys: vec![],
+            target: SqlTarget::POSTGRES,
+        };
+        let loaded = || vec![CopyCell::new("1", "int64", false), CopyCell::new("a", "text", false)];
+        let staged = |name_is_null| {
+            vec![CopyCell::new("", "int64", false).left_to_server(), CopyCell::new("", "text", name_is_null)]
+        };
+        let rows = vec![loaded(), staged(true), staged(true), loaded()];
+        assert_eq!(
+            data(rows).format(CopyFormat::SqlInsert).unwrap(),
+            "INSERT INTO \"s\".\"t\" (\"id\", \"name\") VALUES\n(1, 'a');\n\
+             INSERT INTO \"s\".\"t\" (\"name\") VALUES\n(NULL),\n(NULL);\n\
+             INSERT INTO \"s\".\"t\" (\"id\", \"name\") VALUES\n(1, 'a');"
+        );
+        // Other formats read the unset cell as empty, as before.
+        let one = data(vec![staged(false)]);
+        assert_eq!(one.format(CopyFormat::Csv).unwrap(), "\"\",\"\"");
+        // A row that sets nothing has no INSERT to copy.
+        let nothing = data(vec![vec![
+            CopyCell::new("", "int64", false).left_to_server(),
+            CopyCell::new("", "text", false).left_to_server(),
+        ]]);
+        assert!(nothing.format(CopyFormat::SqlInsert).is_err());
     }
 
     #[test]

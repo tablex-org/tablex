@@ -923,6 +923,15 @@ fn copy_reads_the_values_of_a_staged_row_and_export_leaves_it_out(cx: &mut TestA
         assert_eq!(texts[0], ["11", "row 11", "11"]);
         assert_eq!(texts[1], ["", "row 11", "11"], "the staged row: the id is left to the server");
         assert_eq!(texts[2], ["12", "row 12", "12"]);
+        // Copy as SQL INSERT: what Apply sends, so the id the server fills is left out of the staged row's columns.
+        let insert = copy.format(CopyFormat::SqlInsert).expect("an INSERT including a staged row");
+        let inserts: Vec<&str> = insert.split('\n').collect();
+        assert_eq!(inserts.len(), 6, "{insert}");
+        assert!(inserts[0].ends_with("(\"id\", \"name\", \"created_ms\") VALUES"), "{insert}");
+        assert_eq!(inserts[1], "(11, 'row 11', 11);");
+        assert!(inserts[2].ends_with("(\"name\", \"created_ms\") VALUES"), "{insert}");
+        assert_eq!(inserts[3], "('row 11', 11);", "the staged row has no id and no ''");
+        assert_eq!(inserts[5], "(12, 'row 12', 12);");
         // An export: what is stored.
         let export = this.collect_copy_context_rows(tab, range, usize::MAX, true).expect("an export");
         let texts: Vec<Vec<String>> = export.rows.iter().map(|row| row.iter().map(|cell| cell.plain_text().to_owned()).collect()).collect();
@@ -934,5 +943,15 @@ fn copy_reads_the_values_of_a_staged_row_and_export_leaves_it_out(cx: &mut TestA
         };
         assert_eq!(this.collect_copy_context_rows(tab, page, usize::MAX, true).unwrap().rows.len(), 50);
         assert_eq!(this.collect_copy_context_rows(tab, page, usize::MAX, false).unwrap().rows.len(), 51);
+    });
+    // A cell the user sets to NULL stays NULL in the INSERT; the other formats keep reading the unset id as empty.
+    rig.select(11, 2);
+    rig.app.update_in(rig.visual, |this, window, cx| this.set_context_selection_null(this.active_id(), window, cx));
+    settle(rig.visual);
+    app.read_with(rig.visual, |this, _| {
+        let copy = this.collect_copy_context_rows(tab, range, usize::MAX, false).unwrap();
+        let insert = copy.format(CopyFormat::SqlInsert).unwrap();
+        assert!(insert.contains("(\"name\", \"created_ms\") VALUES\n('row 11', NULL);"), "{insert}");
+        assert_eq!(copy.format(CopyFormat::Csv).unwrap().lines().nth(1).unwrap(), "\"\",row 11,", "{insert}");
     });
 }
