@@ -495,9 +495,6 @@ grid:
   compare_tab:
     en: Compare
     vi: So sánh
-  compare_open_in_tab:
-    en: Open in Tab
-    vi: Mở trong tab
   compare_select_two_cells:
     en: Select two cells to compare
     vi: Chọn hai ô để so sánh

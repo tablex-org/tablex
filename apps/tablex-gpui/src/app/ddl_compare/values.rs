@@ -926,14 +926,6 @@ impl AppRoot {
         self.open_value_compare(&tab.connection_id, left, Self::clipboard_side(cx), CompareOptions::default(), cx);
     }
 
-    /// "Open in Tab" of the Compare tab of the Value panel: the same two values as the workspace Compare Values tab.
-    pub(in crate::app) fn open_panel_compare_in_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some(values) = self.panel_compares.get(&tab_id).and_then(|panel| panel.state.values.as_ref()) else { return };
-        let (left, right, options) = (values.left.clone(), values.right.clone(), CompareOptions { split: true, ..values.options });
-        let Some(connection) = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()) else { return };
-        self.open_value_compare(&connection, left, right, options, cx);
-    }
-
     /// Opens the compare tab of `left` and `right` and makes the first diff. A Compare Values tab that is open is used again
     /// (what it held is replaced), so the tabs do not pile up.
     fn open_value_compare(&mut self, connection: &str, left: ValueSide, right: ValueSide, options: CompareOptions, cx: &mut Context<Self>) {

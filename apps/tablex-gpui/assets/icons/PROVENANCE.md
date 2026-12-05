@@ -98,9 +98,6 @@ per-kind row icon colors.
 transpose, screenshot preflight, clone/delete, export, refresh). Disabled
 menu entries name their blocker in footer labels; no fake capability.
 
-`external-link.svg` (the Open in Tab of a values compare) is copied verbatim from
-the Lucide set of `gpui-kit-assets 0.12.0`.
-
 `pin.svg`, `minimize-2.svg`, `maximize-2.svg` and `crosshair.svg` are copied
 verbatim from the same pinned `gpui-kit-assets 0.6.6` Lucide set for the
 workspace tab bar (pinned-tab glyph, Shorten/Show Full Tab Titles, Locate in

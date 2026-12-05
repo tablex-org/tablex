@@ -121,7 +121,7 @@ fn two_selected_cells_compare_in_the_value_panel_as_two_cards_that_swap(cx: &mut
     let patch = patch.unwrap();
     assert!(patch.contains("\n-pending\n") && patch.contains("\n+active\n"), "{patch}");
     // Two short values: a card each, no diff, no names line, no counts.
-    for selector in ["cell-detail-compare", "compare-cards", "compare-card-left", "compare-card-right", "compare-options", "compare-swap", "cell-detail-compare-tab", "cell-detail-compare-open-in-tab"] {
+    for selector in ["cell-detail-compare", "compare-cards", "compare-card-left", "compare-card-right", "compare-options", "compare-swap", "cell-detail-compare-tab"] {
         assert!(visual.debug_bounds(selector).is_some(), "{selector} is drawn");
     }
     for selector in ["compare-diff", "compare-legend", "compare-counts", "compare-refresh", "compare-card-same"] {
@@ -534,36 +534,26 @@ fn two_selected_documents_compare_as_sorted_relaxed_json_in_a_document_store(cx:
 }
 
 #[gpui::test]
-fn open_in_tab_opens_the_compare_as_a_tab_and_the_next_one_uses_that_tab_again(cx: &mut TestAppContext) {
-    let (app, visual, orders) = sql_table_app(cx);
-    let tabs = app.read_with(visual, |this, _| this.workspace.tabs().len());
-    vc_menu(visual, (1, 2), (2, 2));
-    vc_click(visual, "compare-values");
-    let panel = vc_tab(&app, visual);
-    vc_wait_diffed(&app, visual, panel);
-    assert!(visual.debug_bounds("cell-detail-compare-open-in-tab").is_some());
+fn a_second_editor_compare_uses_the_compare_values_tab_again(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let editor_tab = rig.tab(ConnectionKind::Postgres, "select 1");
+    sql_select(&mut rig, editor_tab, 0..0);
+    vc_set_clipboard(rig.visual, "select 2");
+    rig.visual.update(|window, cx| window.dispatch_action(Box::new(CompareEditorWithClipboard), cx));
+    settle(rig.visual);
+    let tab = vc_workspace_tab(&rig.app, rig.visual);
+    vc_wait_diffed(&rig.app, rig.visual, tab);
+    let tabs = rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().len());
 
-    // One tab, the full Compare Values one, in split view; the panel keeps its compare.
-    vc_click(visual, "cell-detail-compare-open-in-tab");
-    assert_eq!(app.read_with(visual, |this, _| this.workspace.tabs().len()), tabs + 1);
-    let tab = vc_workspace_tab(&app, visual);
-    vc_wait_diffed(&app, visual, tab);
-    assert_eq!(vc_labels(&app, visual, tab), ("status \u{00B7} row 2".to_owned(), "status \u{00B7} row 3".to_owned()));
-    assert_eq!(vc_mode(&app, visual, tab), gpui_component::diff::DiffMode::Split);
-    assert!(visual.debug_bounds("compare-tab").is_some());
-    app.read_with(visual, |this, _| assert!(this.panel_compares.contains_key(&orders)));
-
-    // Another pair, Open in Tab again: the same tab, with the new pair.
-    vc_back_to(&app, visual, orders);
-    vc_click_cell(visual, 0, 2, Default::default());
-    vc_click_cell(visual, 1, 2, gpui::Modifiers::shift());
-    vc_wait_diffed(&app, visual, panel);
-    vc_click(visual, "cell-detail-compare-open-in-tab");
-    assert_eq!(app.read_with(visual, |this, _| this.workspace.tabs().len()), tabs + 1, "no second tab");
-    assert_eq!(vc_workspace_tab(&app, visual), tab, "the tab of the first one");
-    vc_wait_diffed(&app, visual, tab);
-    assert_eq!(vc_labels(&app, visual, tab), ("status \u{00B7} row 1".to_owned(), "status \u{00B7} row 2".to_owned()));
-    assert!(vc_found(&app, visual, tab).2.unwrap().contains("\n-NULL\n"));
+    // Back in the editor, another clipboard: the same tab, with the new pair.
+    vc_back_to(&rig.app, rig.visual, editor_tab);
+    vc_set_clipboard(rig.visual, "select 3");
+    rig.visual.update(|window, cx| window.dispatch_action(Box::new(CompareEditorWithClipboard), cx));
+    settle(rig.visual);
+    assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().len()), tabs, "no second tab");
+    assert_eq!(vc_workspace_tab(&rig.app, rig.visual), tab, "the tab of the first one");
+    vc_wait_diffed(&rig.app, rig.visual, tab);
+    assert!(vc_found(&rig.app, rig.visual, tab).2.unwrap().contains("\n+select 3\n"));
 }
 
 #[gpui::test]
