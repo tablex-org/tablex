@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -896,7 +896,7 @@ fn named_diagrams_are_added_to_the_database_of_every_release_without_touching_it
         let tablex = dir.path().join("tablex");
         let store = LayoutStore::new(tablex.clone());
         let before = store.list_named().unwrap();
-        assert_eq!(before.is_empty(), !["v0.1.16"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
+        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         assert!(layouts > 0, "{version}");
         let mut diagram = NamedDiagram::new(SHOP, "Orders and customers", Some(Home { database: "shop".into(), schema: Some("public".into()) }));
@@ -1299,6 +1299,44 @@ fn the_files_of_v0_1_16_hold_the_time_zone_settings_the_mongo_tools_the_partitio
     assert!(read_json(&path)["results"].get("datetime_offset").is_none(), "written only when on, so an earlier release never meets it");
 }
 
+/// 0.1.17 changed no setting, no sidebar field and no session field: the Value panel's Tab place is a tab that is never
+/// saved (`TabKind::CellDetail`, left out of the session), the places a dragged side panel can land in are the ones the
+/// Error Log and the Query History already stored, and the new presets and the wallet password live in the app database
+/// (`engine-connect`'s test). So the three files of the v0.1.17 set are what the generators wrote for v0.1.16: the same
+/// values at the same places, every one of them read back, and the session holds no tab of a kind that is not saved.
+#[test]
+fn the_files_of_v0_1_17_add_no_setting_no_sidebar_field_and_no_session_field() {
+    let (new, old) = (copy_of("v0.1.17"), copy_of("v0.1.16"));
+    for file in ["settings.json", "sidebar-preferences.json"] {
+        let (new, old) = (read_json(&new.path().join("tablex").join(file)), read_json(&old.path().join("tablex").join(file)));
+        let mut places = Vec::new();
+        changed_places("", &old, &new, &mut places);
+        changed_places("", &new, &old, &mut places);
+        assert!(places.is_empty(), "{file}: differs from the v0.1.16 file at {places:?}");
+    }
+    let session = |dir: &tempfile::TempDir| {
+        let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
+        serde_json::from_str::<Value>(&documents::get(&db, documents::SESSION, documents::SESSION_NAME).unwrap().unwrap()).unwrap()
+    };
+    let (new_session, old_session) = (session(&new), session(&old));
+    assert_eq!(new_session, old_session, "the session of the v0.1.17 set is the one of v0.1.16");
+    let kinds: Vec<&str> = new_session["tabs"].as_array().unwrap().iter().filter_map(|tab| tab["kind"].as_str()).collect();
+    assert!(!kinds.is_empty() && kinds.iter().all(|kind| !["cell-detail", "cell_detail", "results"].contains(kind)), "{kinds:?}");
+
+    // The places a panel dragged to a side or a tab can have in the file are values this build reads as they are.
+    let tablex = new.path().join("tablex");
+    let path = tablex.join("settings.json");
+    for (key, value) in [("error_log_place", "tab"), ("error_log_place", "right"), ("history_detail_place", "bottom"), ("history_detail_place", "right")] {
+        let mut file = read_json(&path);
+        file["appearance"][key] = json!(value);
+        std::fs::write(&path, file.to_string()).unwrap();
+        let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+        assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false), "{key} {value}");
+        let written: Value = serde_json::from_slice(&store::encode(&loaded.settings).unwrap()).unwrap();
+        assert_eq!(written["appearance"][key], json!(value), "{key} {value}");
+    }
+}
+
 /// The `column-time` documents (one per connection, `documents` table, no schema change): the sets before 0.1.16 hold none, the
 /// v0.1.16 set two, each as the app's document type writes it. They load, a save writes the same text, a format added to a set
 /// that has none touches no layout, and the stored form is pinned.
@@ -1311,7 +1349,7 @@ fn the_column_time_documents_of_v0_1_16_read_back_and_an_earlier_set_gains_one_w
         let dir = copy_of(version);
         let tablex = dir.path().join("tablex");
         let db = tablex.join(engine_storage::app_db::FILE_NAME);
-        let has = *version == "v0.1.16";
+        let has = ["v0.1.16", "v0.1.17"].contains(version);
         assert_eq!(documents::count(&db, COLUMN_TIME).unwrap(), if has { 2 } else { 0 }, "{version}");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         if has {
@@ -1360,7 +1398,7 @@ fn the_task_of_v0_1_16_reads_with_its_schedule_and_body_and_keeps_the_keys_it_do
         let dir = copy_of(version);
         let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
         let tasks = engine_storage::tasks::list(&db).unwrap();
-        if *version != "v0.1.16" {
+        if !["v0.1.16", "v0.1.17"].contains(version) {
             assert!(tasks.is_empty(), "{version}");
             continue;
         }

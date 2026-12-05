@@ -10,10 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
 
 /// The releases whose records say how the install was accepted (`source`, `previousSource`).
-const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
+const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
 
 /// The folder the fixture's absolute record paths are under (a made-up user's data dir); the test
 /// replaces it with its temporary directory.
@@ -375,5 +375,45 @@ fn the_oracle_driver_and_the_mcp_tool_of_v0_1_16_are_read_as_installed() {
     fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
     fs::copy(fixture.join("tablex-mcp"), store.executable_path("tablex-mcp").unwrap()).unwrap();
     let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.16 is installed");
+    assert_eq!((record.version.as_str(), record.size_bytes, record.installed_at.as_str()), ("0.1.13", 55, "2026-12-04T09:20:00Z"));
+}
+
+/// What the v0.1.17 set holds beside the earlier ones: the PostgreSQL driver 0.1.8 and the MySQL and MariaDB drivers 0.1.6 (catalog
+/// installs, each under its URI scheme(s)) in the driver store, `tablex-mcp` still 0.1.13 as the installed tool. The format of a
+/// record did not change; the records of the release before are all still there as they were.
+#[test]
+fn the_postgres_mysql_and_mariadb_drivers_and_the_mcp_tool_of_v0_1_17_are_read_as_installed() {
+    use engine_driver_host::ToolStore;
+    let (_temp, base, _old) = rig("v0.1.17", |temp| temp.join("tablex"));
+    let store = InstalledDriverStore::new(&base);
+    let records = store.load_all().unwrap();
+    assert_eq!(records.keys().map(String::as_str).collect::<Vec<_>>(), ["duckdb", "mariadb", "mongodb", "mssql", "mysql", "oracle", "postgres", "sqlite"]);
+    for (id, version, schemes) in [("postgres", "0.1.8", &["postgres", "postgresql"][..]), ("mysql", "0.1.6", &["mysql"]), ("mariadb", "0.1.6", &["mariadb"])] {
+        let record = &records[id];
+        assert_eq!((record.version.as_str(), record.source, record.previous_source, record.disabled, record.app_abi_version), (version, Some(InstallSource::Catalog), None, false, 2), "{id}");
+        assert_eq!(record.uri_schemes, schemes, "{id}");
+        assert!(record.path.starts_with(&base) && record.path.is_file(), "{id}");
+    }
+    assert_eq!((records["oracle"].version.as_str(), records["mssql"].version.as_str()), ("0.1.0", "0.1.2"), "the records of the releases before are still there");
+    // A write that touches another record keeps the new ones as they were.
+    assert!(store.set_disabled("sqlite", false).unwrap());
+    for id in ["postgres", "mysql", "mariadb"] {
+        assert_eq!(store.load_all().unwrap()[id], records[id], "{id}");
+    }
+    // The install of a newer version keeps the then-current one for the way back.
+    let mut next = records["postgres"].clone();
+    next.version = "0.1.9".into();
+    next.path = base.join("Drivers/v2/postgres/0.1.9/libdbengine_postgres.dylib");
+    store.save_installed(next).unwrap();
+    assert_eq!(store.record("postgres").unwrap().unwrap().previous_version.as_deref(), Some("0.1.8"));
+
+    let temp = tempfile::tempdir().unwrap();
+    let tools = temp.path().join("tablex").join("tools");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/compat/v0.1.17/tablex/tools/tablex-mcp");
+    fs::create_dir_all(tools.join("tablex-mcp")).unwrap();
+    let store = ToolStore::new(&tools);
+    fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
+    fs::copy(fixture.join("tablex-mcp"), store.executable_path("tablex-mcp").unwrap()).unwrap();
+    let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.17 is installed");
     assert_eq!((record.version.as_str(), record.size_bytes, record.installed_at.as_str()), ("0.1.13", 55, "2026-12-04T09:20:00Z"));
 }

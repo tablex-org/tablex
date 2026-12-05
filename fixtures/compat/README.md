@@ -54,6 +54,12 @@ MongoDB tool paths (`query.mongodump_path`, `query.mongorestore_path`), `navigat
 `security.auto_lock_minutes`; the Oracle driver in the driver store and `tablex-mcp` 0.1.13; and the master password on
 (`master.vault`). Sidebar preferences and the session did not change.
 
+From v0.1.17 on: in `tablex.db` five connections with a preset that release added (`redshift`, `starrocks`, `questdb`, `azuresql`,
+`elasticache`), an Oracle connection with a wallet and its wallet password (a sealed secret of its own kind,
+`SecretKind::WalletPassword`; the saved URI holds none); in the driver store the PostgreSQL 0.1.8, MySQL 0.1.6 and MariaDB 0.1.6
+drivers; `tablex-mcp` stays 0.1.13; the master password is on, as in v0.1.16. The schema (still 11), `settings.json`, the sidebar
+preferences and the session did not change: the three files are the ones of v0.1.16.
+
 Named (free-form) diagrams, one document each of the kind `named-diagram` in the `documents` table
 of `tablex.db` (name: the diagram's id; no schema change, so `min_reader_version` is what it was). Its JSON is a
 diagram document (`key.named` holds the id, `database` and `schema` of the key are empty) with `name`, `members`
@@ -170,6 +176,43 @@ are what that build writes. The vault has a random salt and nonce: do not genera
 need it. By hand: `Drivers/v2/` is the v0.1.15 one with the Oracle driver 0.1.0 added (a catalog install, ids sorted) and the two
 markers moved on, and `tools/tablex-mcp/installed.json` is the v0.1.15 one at version 0.1.13 (same 55-byte stub).
 
+### v0.1.17 was generated from the 0.1.17 tree, before its tag
+
+The two generators (with the data added for 0.1.17, below) were run on the Linux box on the tree that became 0.1.17, so
+`tablex.db` (schema 11, `min_reader_version` 5), the settings, the sidebar preferences, the session, the audit log, `master.vault` and
+the documents are what that build writes. The vault has a random salt and nonce: do not generate the set a second time, edit the files
+that need it. As in v0.1.16 the master password is on (`master.key` is gone, `key-home` says `file`), with the same made-up password.
+By hand: `Drivers/v2/` is the v0.1.16 one with the PostgreSQL driver 0.1.8, the MySQL driver 0.1.6 and the MariaDB driver 0.1.6 added
+(catalog installs, ids sorted) and the two markers moved on; the records already there (a developer-installed DuckDB, a rolled-back
+MongoDB, a disabled SQLite, the SQL Server and Oracle drivers) are kept as they were, because the checks of every set rely on them. The
+drivers of 0.1.17 changed no field of a record: only their versions. `tools/tablex-mcp/installed.json` is the v0.1.16 one (tablex-mcp
+stays 0.1.13, same 55-byte stub).
+
+What 0.1.17 changed in what is stored, all of it checked on every set:
+
+* **Twelve presets** (above): no table, column or migration. Covered by `assert_presets_change_nothing_for_old_connections` (every preset
+  of the build, on every set) and `assert_connections` (the five of the v0.1.17 set).
+* **The wallet password of an Oracle connection** (below).
+* **Settings, sidebar preferences, session: unchanged.** The Value panel's new Tab place is a tab that is never saved
+  (`TabKind::CellDetail` is left out of the session), and dragging a side panel to a place writes the Error Log's and the Query
+  History's existing place values. `the_files_of_v0_1_17_add_no_setting_no_sidebar_field_and_no_session_field` (`tablex-gpui`) pins that the
+  three files are the v0.1.16 ones and that the places read back.
+* **Driver store: versions only** (`the_postgres_mysql_and_mariadb_drivers_and_the_mcp_tool_of_v0_1_17_are_read_as_installed`).
+* **Database schema: unchanged** (`the_v0_1_17_set_is_at_the_schema_of_v0_1_16_and_only_holds_more_rows`, `engine-storage`).
+
+### 0.1.17 adds the wallet password of an Oracle connection
+
+`SecretKind::WalletPassword` (service `tablex.connection.wallet.password`, account: the connection's id) is a secret of its own in the
+`secrets` table (one more sealed item, no schema change): the password that unlocks the key of the wallet an Oracle connection names
+(`wallet=` in its URI). The saved URI never holds it any more (`walletpassword=` / `wallet_password=` is taken out when the form saves);
+a connection that 0.1.16 saved with the password in its URI keeps connecting with it until it is saved once (unit tests of `records.rs`).
+An older build never reads the item, and one that opens a URI without the option connects without a wallet password, as before the
+connection had one. Every set before holds none (and its Oracle connection names no wallet): `assert_wallet_password_of_0_1_17`
+(`engine-connect`, every set) checks that a connection without a wallet never asks the store for one. The v0.1.17 set holds the
+connection "Ledger Oracle (wallet)" (`wallet=/wallets/ledger`, no password in the URI) and its wallet password
+`example-wallet-password`; the check reads it back through the store, puts it into the connect URI once and takes it away with the
+connection's other secrets.
+
 ### 0.1.16 adds the `ssh_profiles` table (migration 9)
 
 The reusable SSH tunnel profiles. Every set before is checked by `the_ssh_profiles_table_of_0_1_16_comes_in_empty_and_touches_no_connection`
@@ -223,8 +266,10 @@ Amazon ElastiCache and Amazon MemoryDB (Redis driver). The ids are `redshift`, `
 `singlestore`, `starrocks`, `doris`, `planetscale`, `azuresql`, `elasticache` and `memorydb`. Nothing else is stored: the preset's
 quirks are not saved, they follow the id each time the connection opens, and the connect request carries them to the driver as
 `quirks` (the PostgreSQL and MySQL drivers 0.1.8 and 0.1.6 read the new ones; an older driver ignores the key and every id it does not
-know). `assert_presets_change_nothing_for_old_connections` loops over every preset of the build, so the new ids are in it; no new
-v0.1.17 set is recorded here until a 0.1.17 build has written one.
+know). `assert_presets_change_nothing_for_old_connections` loops over every preset of the build, so the new ids are in it. The v0.1.17 set
+holds five of the twelve (Redshift and QuestDB on the PostgreSQL driver, StarRocks on the MySQL one, Azure SQL Database on the SQL
+Server one, ElastiCache on the Redis one with a `rediss://` address, which is how the Secure switch is saved), each as the one key
+`preset` in `network_settings_json` and the driver kind in `db_type`; `assert_connections` (`engine-connect`) reads them.
 
 ### 0.1.16 adds the optional master password
 

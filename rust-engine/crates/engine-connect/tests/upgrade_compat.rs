@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 /// The data of a release only grows: change no value below once a fixture set holds it, add new
 /// rows (the checks look each expected row up, so a later set may hold more).
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
 
 /// The master key of the fixtures' secrets: made up, used only here (base64 of 32 bytes `0x24`).
 const FIXTURE_KEY: &str = "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ=";
@@ -227,11 +227,52 @@ fn secrets_v0_1_16() -> Vec<(SecretKind, String, &'static str)> {
     ]
 }
 
+/// What v0.1.17 saves that the releases before did not. Expected in the sets from v0.1.17 on.
+const REDSHIFT: &str = "AAAAAAAA-0000-4000-8000-000000000015";
+const STARROCKS: &str = "AAAAAAAA-0000-4000-8000-000000000016";
+const QUESTDB: &str = "AAAAAAAA-0000-4000-8000-000000000017";
+const AZURE: &str = "AAAAAAAA-0000-4000-8000-000000000018";
+const ELASTICACHE: &str = "AAAAAAAA-0000-4000-8000-000000000019";
+const WALLET: &str = "AAAAAAAA-0000-4000-8000-00000000001A";
+
+/// The presets 0.1.17 added that the set holds a connection of: `(connection, preset id, driver kind)`.
+const PRESETS_V0_1_17: [(&str, &str, ConnectionKind); 5] = [
+    (REDSHIFT, "redshift", ConnectionKind::Postgres),
+    (STARROCKS, "starrocks", ConnectionKind::Mysql),
+    (QUESTDB, "questdb", ConnectionKind::Postgres),
+    (AZURE, "azuresql", ConnectionKind::Mssql),
+    (ELASTICACHE, "elasticache", ConnectionKind::Redis),
+];
+
+/// Connections of v0.1.17: five of the twelve presets it added (the driver kind stays in `db_type`, the preset id is the one
+/// key `preset` of the network settings, nothing of its quirks is saved), and an Oracle one with a wallet, whose wallet password
+/// is in the secret store and not in the URI.
+fn connections_v0_1_17() -> Vec<SavedConnectionRecord> {
+    use engine_connect::preset;
+    let with = |id: &str| preset::write_into("{}", preset::by_id(id));
+    vec![
+        record(REDSHIFT, "Warehouse Redshift", "postgresql://awsuser@redshift.example.com:5439/dev?sslmode=require", "postgresql", "#2563EB", false, "test", "", &with("redshift")),
+        record(STARROCKS, "Events StarRocks", "mysql://root@starrocks.example.com:9030/events?ssl-mode=REQUIRED", "mysql", "", false, "development", "", &with("starrocks")),
+        record(QUESTDB, "Ticks QuestDB", "postgresql://admin@questdb.example.com:8812/qdb", "postgresql", "#D946EF", false, "development", "", &with("questdb")),
+        record(AZURE, "Sales Azure SQL", "sqlserver://sales_app@sales.example.com:1433/sales?encrypt=true", "mssql", "#0EA5E9", false, "test", "", &with("azuresql")),
+        record(ELASTICACHE, "Sessions ElastiCache", "rediss://sessions.example.com:6379", "redis", "", false, "test", "", &with("elasticache")),
+        record(WALLET, "Ledger Oracle (wallet)", "oracle://ledger_app@ora-wallet.example.com:2484/ledger?tls=true&wallet=/wallets/ledger", "oracle", "#F97316", false, "production", "", "{}"),
+    ]
+}
+
+/// The wallet password of `WALLET` (`SecretKind::WalletPassword`, new in 0.1.17), under the connection's own account.
+fn secrets_v0_1_17() -> Vec<(SecretKind, String, &'static str)> {
+    vec![(SecretKind::WalletPassword, WALLET.into(), "example-wallet-password")]
+}
+
 /// The secrets a set of `version` holds.
 fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
     let mut all = secrets();
     if since(version, "v0.1.16") {
         all.extend(secrets_v0_1_16());
+    }
+    if since(version, "v0.1.17") {
+        all.extend(secrets_v0_1_17());
     }
     all
 }
@@ -482,6 +523,8 @@ fn generate_fixture_set() {
             virtual_keys::add(&db, conn, &key, at).unwrap();
         }
     }
+    // Since v0.1.17: five of the new presets and an Oracle connection with a wallet (its password is a secret of its own).
+    connection::upsert_connections_batch(&connections_v0_1_17()).unwrap();
     for (conn, state) in VIEW_STATE {
         view_state::save_state(conn, state).unwrap();
     }
@@ -489,7 +532,7 @@ fn generate_fixture_set() {
         pinned_nodes::pin(&db, conn, node).unwrap();
     }
     let store = secret_store(&db);
-    for (kind, account, value) in secrets_of("v0.1.16") {
+    for (kind, account, value) in secrets_of("v0.1.17") {
         store.write(kind, &account, value).unwrap();
     }
     // Since v0.1.11 (Linux without a keyring): the key in a file of the data dir, chosen once.
@@ -585,6 +628,24 @@ fn assert_connections(version: &str) {
         assert_eq!(overrides.to_json(), berlin.overrides_json, "{version}: written back as it was");
         let uri = records::with_session_time_zone(berlin.uri.clone(), by_id[BERLIN].kind, "+02:00");
         assert!(uri.ends_with("?options=-c%20TimeZone%3D%3C%2B02%3E-02"), "{version}: {uri}");
+    }
+
+    if since(version, "v0.1.17") {
+        for expected in connections_v0_1_17() {
+            assert_eq!(loaded.iter().find(|record| record.id == expected.id), Some(&expected), "{version}: saved connection {}", expected.name);
+            // A saved URI is one the validation takes and the saving leaves as it is (the wallet one holds no wallet password).
+            assert!(records::validate_uri(by_id[expected.id.as_str()].kind, &expected.uri).is_ok(), "{version}: {}", expected.uri);
+            assert_eq!(records::sanitized_uri(&expected.uri).unwrap(), expected.uri, "{version}: {}", expected.uri);
+        }
+        // The new presets are the one key `preset`, beside which the driver kind stays what an older build drives.
+        for (id, preset, kind) in PRESETS_V0_1_17 {
+            assert_eq!((by_id[id].preset.map(|found| found.id), by_id[id].kind), (Some(preset), kind), "{version}: {id}");
+            let record = loaded.iter().find(|record| record.id == id).unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&record.network_settings_json).unwrap(), serde_json::json!({ "preset": preset }), "{version}");
+        }
+        // The Secure switch of the Redis preset is the scheme of the saved URI; an older build reads `rediss://` as it does here.
+        assert!(by_id[ELASTICACHE].uri.starts_with("rediss://"), "{version}");
+        assert_eq!((by_id[WALLET].kind, by_id[WALLET].disabled, by_id[WALLET].preset.is_none()), (ConnectionKind::Oracle, false, true), "{version}");
     }
 
     let loaded_projects = connection::list_projects().unwrap();
@@ -822,8 +883,14 @@ fn assert_presets_change_nothing_for_old_connections(version: &str) {
     use engine_connect::preset;
     use engine_connect::tunnel::ssh::SshSettings;
 
-    // The sets before 0.1.16 name no preset; the v0.1.16 one has two connections that do.
-    let named: &[(&str, &str)] = if since(version, "v0.1.16") { &[(TIDB, "tidb"), (COCKROACH, "cockroachdb")] } else { &[] };
+    // The sets before 0.1.16 name no preset; the v0.1.16 one has two connections that do, the v0.1.17 one five more.
+    let mut named: Vec<(&str, &str)> = Vec::new();
+    if since(version, "v0.1.16") {
+        named.extend([(TIDB, "tidb"), (COCKROACH, "cockroachdb")]);
+    }
+    if since(version, "v0.1.17") {
+        named.extend(PRESETS_V0_1_17.iter().map(|(id, preset, _)| (*id, *preset)));
+    }
     let before = connection::list_connections().unwrap();
     for record in &before {
         let expected = named.iter().find(|(id, _)| *id == record.id).map(|(_, preset)| *preset);
@@ -925,6 +992,33 @@ fn assert_ssh_profile_and_virtual_keys_of_0_1_16(version: &str, db: &Path) {
     assert!(profile::list(db).unwrap().is_empty(), "{version}");
 }
 
+/// 0.1.17 (the wallet password of an Oracle connection, `SecretKind::WalletPassword`): a connection of an earlier release has
+/// none, and one without a wallet never asks the store for one. The v0.1.17 set holds one under the id of `WALLET`: the saved
+/// URI names the wallet but holds no password, the secret reads back, it goes into the connect URI once, and deleting the
+/// connection's secrets takes it along. No table changes: it is one more row of `secrets`, which an older build never reads.
+fn assert_wallet_password_of_0_1_17(version: &str, db: &Path) {
+    let store = secret_store(db);
+    let saved = |id: &str| SavedConnection::from_record(&connection::get_connection(id).unwrap().unwrap());
+    // The Oracle connection every set holds names no wallet: nothing is read for it.
+    assert_eq!(records::saved_wallet_password(&saved(UNKNOWN_TYPE), &store).unwrap(), None, "{version}");
+    assert_eq!(store.load(SecretKind::WalletPassword, UNKNOWN_TYPE).unwrap(), None, "{version}");
+    if !since(version, "v0.1.17") {
+        assert!(connection::get_connection(WALLET).unwrap().is_none(), "{version}: no wallet connection");
+        return;
+    }
+    let wallet = saved(WALLET);
+    assert!(records::uri_has_wallet(&wallet.uri) && records::wallet_password_option_of_uri(&wallet.uri).is_none(), "{version}: {}", wallet.uri);
+    assert_eq!(records::saved_wallet_password(&wallet, &store).unwrap().as_deref(), Some("example-wallet-password"), "{version}");
+    let uri = records::with_wallet_password(&wallet.uri, "example-wallet-password");
+    assert_eq!(records::wallet_password_option_of_uri(&uri).as_deref(), Some("example-wallet-password"), "{version}");
+    assert_eq!(records::sanitized_uri(&uri).unwrap(), wallet.uri, "{version}: a save puts the password back into the store, not the URI");
+    // The connection's own password and the wallet's are two secrets.
+    assert_eq!(store.load(SecretKind::Database, WALLET).unwrap(), None, "{version}");
+    store.delete_all(WALLET).unwrap();
+    assert_eq!(store.load(SecretKind::WalletPassword, WALLET).unwrap(), None, "{version}: deleting the connection's secrets takes it");
+    assert_eq!(records::saved_wallet_password(&wallet, &store).unwrap(), None, "{version}");
+}
+
 fn check_version(version: &str) {
     let _turn = serial();
     let (_dir, db) = use_fixture(version);
@@ -967,4 +1061,5 @@ fn check_version(version: &str) {
     assert_inline_ssh_is_what_it_was(version, &db);
     assert_presets_change_nothing_for_old_connections(version);
     assert_ssh_profile_and_virtual_keys_of_0_1_16(version, &db);
+    assert_wallet_password_of_0_1_17(version, &db);
 }

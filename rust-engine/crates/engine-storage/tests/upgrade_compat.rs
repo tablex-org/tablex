@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
 
 /// Whether a set was written by `first` or later.
 fn since(version: &str, first: &str) -> bool {
@@ -544,6 +544,35 @@ fn the_v0_1_16_set_holds_rows_in_the_tables_of_migrations_9_to_11_and_opens_unch
             (analytics, key(3, Kind::Unique, "analytics", "", "daily_totals", "daily_totals_uq", &["day", "metric"], ("", "", "", &[]))),
         ]
     );
+}
+
+/// 0.1.17 added no migration: its set has the tables and columns of the v0.1.16 one, is at the current schema, opens unchanged and
+/// keeps `min_reader_version` where it was (so 0.1.16 opens it again). What is new in it is rows: six more connections (five
+/// presets and an Oracle one with a wallet) and one more sealed secret, the wallet password.
+#[test]
+fn the_v0_1_17_set_is_at_the_schema_of_v0_1_16_and_only_holds_more_rows() {
+    let (_old_dir, old_path) = copy_of("v0.1.16");
+    let (_dir, path) = copy_of("v0.1.17");
+    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
+    assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.17 raised the minimum");
+    assert_eq!(columns(&path), columns(&old_path));
+    assert_eq!(schema(&path), schema(&old_path));
+    let before = dump(&path);
+    drop(app_db::open(&path).unwrap());
+    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(min_reader_version(&path), 5);
+
+    let old = dump(&old_path);
+    assert_eq!(before["saved_connections"].len(), old["saved_connections"].len() + 6);
+    assert_eq!(before["secrets"].len(), old["secrets"].len() + 1, "the wallet password is one more item of the same table");
+    // Every row of the v0.1.16 connections is in it as it was.
+    for row in &old["saved_connections"] {
+        assert!(before["saved_connections"].contains(row), "{row:?}");
+    }
+    // The tables of migrations 9 to 11 hold what the v0.1.16 set held (no new profile, task or key).
+    for table in ["ssh_profiles", "tasks", "task_runs", "virtual_keys"] {
+        assert_eq!(before[table].len(), old[table].len(), "`{table}`");
+    }
 }
 
 /// The Kind filter of the manager (v0.1.13): a read also finds the rows of the releases before, that
