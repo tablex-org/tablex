@@ -60,6 +60,19 @@ impl PaginationState {
         }
     }
 
+    /// An Apply changed the page on screen in place: `removed` rows left it and `inserted` rows stayed in it, so it has
+    /// `page_rows` now. A known total follows (`+ inserted - removed`) and so does whether a next page is left; one
+    /// that is not known keeps what the page said.
+    pub fn note_rows_changed_in_place(&mut self, removed: usize, inserted: usize, page_rows: usize) {
+        self.note_rows_removed_in_place(removed);
+        let Some(total) = self.exact_total.filter(|_| removed + inserted > 0) else {
+            return;
+        };
+        let total = total.saturating_sub(removed as u64).saturating_add(inserted as u64);
+        self.exact_total = Some(total);
+        self.has_next = (self.offset().max(0) as u64).saturating_add(page_rows as u64) < total;
+    }
+
     pub fn page(&self) -> u64 {
         self.page
     }
@@ -428,6 +441,67 @@ mod tests {
         // More removed than the page start: never below row 0.
         pagination.note_rows_removed_in_place(500);
         assert_eq!(pagination.offset_of(1), 0);
+    }
+
+    #[test]
+    fn a_known_total_follows_the_rows_an_apply_removed_and_inserted_in_place() {
+        // 120 rows, 50 a page: page 0 shows 50 and has a next page.
+        let page_zero = || {
+            let mut pagination = PaginationState::new(50);
+            pagination.set_page_result_count(50, Some(120), true);
+            pagination
+        };
+        let mut pagination = page_zero();
+        pagination.note_rows_changed_in_place(2, 0, 48);
+        assert_eq!(pagination.exact_total_count(), Some(118));
+        assert!(pagination.has_next());
+        assert_eq!(pagination.offset_of(1), 48, "the next page starts where the rows left by the deletions are");
+        let mut pagination = page_zero();
+        pagination.note_rows_changed_in_place(0, 1, 51);
+        assert_eq!(pagination.exact_total_count(), Some(121));
+        assert!(pagination.has_next());
+        // Both together, and edits alone change nothing.
+        let mut pagination = page_zero();
+        pagination.note_rows_changed_in_place(2, 1, 49);
+        assert_eq!(pagination.exact_total_count(), Some(119));
+        pagination.note_rows_changed_in_place(0, 0, 49);
+        assert_eq!(pagination.exact_total_count(), Some(119));
+        assert!(pagination.has_next());
+        // The last page of 100 rows: an insert there adds a row, still no next page.
+        let last = || {
+            let mut pagination = PaginationState::new(50);
+            pagination.begin_page(1);
+            pagination.set_page_result_count(50, Some(100), true);
+            assert!(!pagination.has_next());
+            pagination
+        };
+        let mut pagination = last();
+        pagination.note_rows_changed_in_place(0, 1, 51);
+        assert_eq!((pagination.exact_total_count(), pagination.has_next()), (Some(101), false));
+        let mut pagination = last();
+        pagination.note_rows_changed_in_place(2, 0, 48);
+        assert_eq!((pagination.exact_total_count(), pagination.has_next()), (Some(98), false));
+        // A next page that only the deleted rows made: 51 rows, page 0 of 50 shows 50; one deleted leaves 50 in all,
+        // and the page (49 rows) still has the row that was on the next page behind it...
+        let mut pagination = PaginationState::new(50);
+        pagination.set_page_result_count(50, Some(51), true);
+        pagination.note_rows_changed_in_place(1, 0, 49);
+        assert_eq!((pagination.exact_total_count(), pagination.has_next()), (Some(50), true));
+        // ...and deleting them all leaves none.
+        let mut pagination = PaginationState::new(50);
+        pagination.set_page_result_count(50, Some(50), true);
+        assert!(!pagination.has_next());
+        pagination.note_rows_changed_in_place(50, 0, 0);
+        assert_eq!((pagination.exact_total_count(), pagination.has_next()), (Some(0), false));
+        // A total that is not known stays unknown and the next page keeps what the driver said.
+        let mut pagination = PaginationState::new(50);
+        pagination.set_driver_page(None, false, true);
+        pagination.note_rows_changed_in_place(2, 1, 49);
+        assert_eq!((pagination.exact_total_count(), pagination.has_next()), (None, true));
+        let mut pagination = PaginationState::new(50);
+        pagination.set_driver_page(None, false, false);
+        pagination.note_rows_changed_in_place(0, 1, 51);
+        assert_eq!((pagination.exact_total_count(), pagination.has_next()), (None, false));
     }
 
     #[test]

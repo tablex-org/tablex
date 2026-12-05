@@ -878,6 +878,47 @@ fn next_after_an_in_place_delete_does_not_skip_the_rows_that_moved_up(cx: &mut T
     assert_eq!(next.len(), 40);
 }
 
+/// The paging follows the rows an Apply deleted and inserted in place: a known table total (90) goes down by the deleted
+/// rows and up by the inserted one, and the page still has a next page.
+#[gpui::test]
+fn apply_in_place_moves_the_known_total_by_the_rows_deleted_and_inserted(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    let state = |rig: &SqlRig<'_>| {
+        rig.app.read_with(rig.visual, |this, _| {
+            let pagination = &this.workspace.runtime(tab).unwrap().pagination;
+            (pagination.exact_total_count(), pagination.has_next())
+        })
+    };
+    // This driver reports no total for a table page: seed the one a driver that counts would have reported.
+    assert_eq!(state(&rig), (None, true));
+    app.update(rig.visual, |this, _| this.workspace.runtime_mut(tab).unwrap().pagination.set_driver_page(Some(90), true, true));
+    assert_eq!(state(&rig), (Some(90), true));
+    rig.delete_row(2);
+    rig.delete_row(3);
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.rows(), 48);
+    assert_eq!(state(&rig), (Some(88), true));
+    rig.clone_row_from_menu(10, 1);
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.rows(), 49);
+    assert_eq!(state(&rig), (Some(89), true));
+    // An edit alone changes neither.
+    rig.edit_cell(3, 1, "edited");
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(state(&rig), (Some(89), true));
+    // Next starts after the rows the page still shows of the first 50 (the clone is not one of them): the table has
+    // 89 rows, so the second page ends the paging.
+    app.update(rig.visual, |this, cx| this.page_tab_query(tab, true, cx));
+    rig.wait_not_running("the next page");
+    assert_eq!(rig.id_names().len(), 89 - 48);
+    assert!(!state(&rig).1);
+}
+
 /// A deletion above the top of the view does not move what the user is looking at: the row at the top stays there.
 #[gpui::test]
 fn deleting_rows_above_the_view_keeps_the_top_row_in_place(cx: &mut TestAppContext) {

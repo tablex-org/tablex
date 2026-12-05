@@ -414,8 +414,11 @@ impl AppRoot {
             reconcile_submitted_sql_batch(runtime, &edits, &rows);
             runtime.applied_rows = None;
             runtime.grid = GridState::new(GridContentSource::Arrow(source));
-            // The pages after this one start where the rows left by the deletions now are.
-            runtime.pagination.note_rows_removed_in_place(plan.deleted.len());
+            // The pages after this one start where the rows left by the deletions now are; a known total and the
+            // next page follow the rows removed and inserted.
+            let inserted = rows.iter().filter(|pending| matches!(pending, crate::workspace::PendingSqlRow::Insert { .. })).count();
+            let page_rows = runtime.grid.row_count();
+            runtime.pagination.note_rows_changed_in_place(plan.deleted.len(), inserted, page_rows);
         }
         let first = first - plan.deleted.partition_point(|row| *row < first);
         scroll.0.borrow().base_handle.set_offset(gpui::point(offset.x, gpui::px(-(first as f32 * theme::ROW_HEIGHT + into_row))));
