@@ -919,6 +919,56 @@ fn apply_in_place_moves_the_known_total_by_the_rows_deleted_and_inserted(cx: &mu
     assert!(!state(&rig).1);
 }
 
+/// The export flow (the grid's Export entries) with a staged row among the rows: the files hold the stored rows only,
+/// for the whole page and for a selection that spans the staged row.
+#[gpui::test]
+fn exporting_a_page_with_a_staged_row_writes_the_stored_rows_only(cx: &mut TestAppContext) {
+    use super::results::export::ContextExportFormat;
+    let db = SqliteDb::new(NINETY_ROWS);
+    let mut rig = ninety_rig(cx, &db);
+    rig.clone_row_from_menu(10, 1);
+    assert_eq!(rig.staged_rows(), [11]);
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, _| {
+        this.set_staged_insert_value(tab, 11, "name", Some(MutationValue::Text("STAGED-ROW".into()))).unwrap();
+    });
+    let dir = std::env::temp_dir().join(format!("tablex-staged-export-{}", uuid::Uuid::new_v4()));
+    app.update(rig.visual, |this, _| std::sync::Arc::make_mut(&mut this.settings).results.export.folder = dir.display().to_string());
+    let export = |rig: &mut SqlRig<'_>, format: ContextExportFormat, extension: &str, whole_page: bool| -> String {
+        let _ = std::fs::remove_dir_all(&dir);
+        rig.app.update_in(rig.visual, |this, window, cx| this.export_context_selection(this.active_id(), format, whole_page, window, cx));
+        rig.visual.run_until_parked();
+        let file = std::fs::read_dir(&dir)
+            .unwrap_or_else(|error| panic!("the export folder: {error}"))
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == extension))
+            .unwrap_or_else(|| panic!("a .{extension} file in the export folder"));
+        std::fs::read_to_string(file).unwrap()
+    };
+    // The whole page: 50 stored rows and the header, not the 51st (the staged one).
+    let csv = export(&mut rig, ContextExportFormat::CsvWithHeaders, "csv", true);
+    assert_eq!(csv.lines().count(), 51, "{csv}");
+    assert!(!csv.contains("STAGED-ROW"), "{csv}");
+    let json: serde_json::Value = serde_json::from_str(&export(&mut rig, ContextExportFormat::Json, "json", true)).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 50);
+    assert!(!json.to_string().contains("STAGED-ROW"));
+    let sql = export(&mut rig, ContextExportFormat::Sql, "sql", true);
+    assert_eq!(sql.matches("(\"id\", \"name\", \"created_ms\")").count(), 1, "{sql}");
+    assert_eq!(sql.matches("\n(").count(), 50, "{sql}");
+    assert!(!sql.contains("STAGED-ROW"), "{sql}");
+    // A selection from row 10 to 12 spans the staged row (display row 11): the two stored rows around it.
+    rig.select(10, 0);
+    app.update(rig.visual, |this, _| {
+        let range = crate::grid::CellRange { start: CellPosition { row: 10, column: 0 }, end: CellPosition { row: 12, column: 2 } };
+        this.view(tab).grid_ui.selection.borrow_mut().range = Some(range);
+    });
+    let csv = export(&mut rig, ContextExportFormat::Csv, "csv", false);
+    assert_eq!(csv.lines().collect::<Vec<_>>(), ["id,name,created_ms", "11,row 11,11", "12,row 12,12"], "{csv}");
+    // The staged row is still staged and the page was not read again.
+    assert_eq!(rig.staged_rows(), [11]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A deletion above the top of the view does not move what the user is looking at: the row at the top stays there.
 #[gpui::test]
 fn deleting_rows_above_the_view_keeps_the_top_row_in_place(cx: &mut TestAppContext) {
