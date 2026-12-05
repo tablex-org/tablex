@@ -25,6 +25,8 @@ const HEX_BYTES: usize = 1 << 20;
 const LONG_LINE_BYTES: usize = 64 << 10;
 /// Two single-line values up to this many bytes each are shown as two cards with the changed words marked, not as a diff.
 const INLINE_BYTES: usize = 1 << 10;
+/// Two values up to this many bytes each are diffed on the UI thread (well under a millisecond), the rest off it.
+const SYNC_DIFF_BYTES: usize = 16 << 10;
 /// A draft above this is not read per frame to tell whether it differs from the stored value.
 const DRAFT_CHECK_BYTES: usize = 64 << 10;
 
@@ -980,6 +982,13 @@ impl AppRoot {
         let (left, right, options) = (values.left.clone(), values.right.clone(), values.options);
         state.fetch += 1;
         let fetch = state.fetch;
+        // Two small values are diffed at once: a frame without their result would show the view of the last pair, then this one.
+        if left.size.max(right.size) <= SYNC_DIFF_BYTES {
+            state.task = None;
+            let result = compare_values(&left, &right, options);
+            self.values_diffed(key, fetch, result, cx);
+            return;
+        }
         let work = cx.background_executor().spawn(async move { compare_values(&left, &right, options) });
         state.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
