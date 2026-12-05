@@ -25,10 +25,12 @@
 //! matches SQL NULL (`<=>`).
 //!
 //! Only a `batch` that sets `report_inserted_keys` gets `inserted_keys` (a bulk load, which does not, joins its
-//! inserts and reads nothing back). The result's `inserted_keys` hold, per insert of the request in order, the id the server gave an insert that
-//! leaves the table's `AUTO_INCREMENT` column out (or gives NULL or 0): the statement's `last_insert_id`. Such an
-//! insert is never joined with others, so its id is exact; the other inserts get an empty entry, and nothing is
-//! reported for a table without an auto-increment column.
+//! inserts and reads nothing back). The result's `inserted_keys` hold, per insert of the request in order, the
+//! table's `AUTO_INCREMENT` value of the row: the statement's `last_insert_id` when the insert leaves the column out
+//! (or gives NULL or 0), the value the insert gives otherwise (the server leaves `LAST_INSERT_ID()` alone then). Such
+//! an insert is never joined with others, so its id is exact; a table without an auto-increment column reports
+//! empty entries. A trigger that rewrites the key afterwards is not seen:
+//! the host does not find the row by the reported key and reads the page again.
 //!
 //! Failure codes: `mutation.bad_request` (malformed, empty key, empty update,
 //! `op` not the kind, options on `create_database`), `mutation.invalid_value` (a
@@ -115,9 +117,10 @@ pub(super) struct Statement {
     pub rows: usize,
     /// The index of the batch's change the statement starts at (set when the batch is run).
     pub first_change: usize,
-    /// For a single-row insert that leaves the table's `AUTO_INCREMENT` column to the server (set when the batch is
-    /// run): that column, whose new value the statement's `last_insert_id` is. Such an insert is not joined with
-    /// others, so its id is exact.
+    /// For a single-row insert into a table with an `AUTO_INCREMENT` column (set when the batch asks for the keys):
+    /// that column. Its value for the row is the statement's `last_insert_id` when the insert leaves it to the
+    /// server, else the value the insert gives it (MySQL leaves `LAST_INSERT_ID()` alone then). Such an insert is
+    /// not joined with others, so the id is exact.
     pub key_column: Option<String>,
 }
 
@@ -732,19 +735,40 @@ struct Tally {
 
 impl Tally {
     /// Counts `statement`'s `affected` rows; an insert adds one key entry per row, the id the server
-    /// generated (`last_insert_id`) where the statement has a key column.
+    /// generated (`last_insert_id`) where the statement has a key column and leaves it to the server, the value
+    /// the insert gave it otherwise.
     fn add(&mut self, statement: &Statement, affected: u64, last_insert_id: u64) {
         self.affected += affected;
         if statement.expect != Expect::AtLeastOne {
             return;
         }
         let mut key = serde_json::Map::new();
-        if let (Some(column), true) = (&statement.key_column, last_insert_id > 0) {
-            key.insert(column.clone(), Json::from(last_insert_id));
+        if let Some(column) = &statement.key_column {
+            let id = match leaves_to_server(statement, column) {
+                true => (last_insert_id > 0).then(|| Json::from(last_insert_id)),
+                false => given_value(statement, column),
+            };
+            if let Some(id) = id {
+                key.insert(column.clone(), id);
+            }
         }
         self.inserted_keys.push(key);
         let rows = self.inserted_keys.len() + statement.rows.saturating_sub(1);
         self.inserted_keys.resize(rows, serde_json::Map::new());
+    }
+}
+
+/// The value an insert gives `column`, as a number (its text read as one when it is a string); `None` when it is not
+/// a number, which the app then reads back by reloading the page.
+fn given_value(statement: &Statement, column: &str) -> Option<Json> {
+    let param = statement.params.iter().find(|param| param.column.eq_ignore_ascii_case(column))?;
+    match &param.value {
+        Json::Number(_) => Some(param.value.clone()),
+        Json::String(text) => {
+            let text = text.trim();
+            text.parse::<i64>().map(Json::from).or_else(|_| text.parse::<u64>().map(Json::from)).ok()
+        }
+        _ => None,
     }
 }
 
@@ -1091,7 +1115,7 @@ async fn execute(
         })?;
         statement.first_change = index;
         if let Some(column) = auto_increment.as_deref() {
-            if statement.expect == Expect::AtLeastOne && leaves_to_server(&statement, column) {
+            if statement.expect == Expect::AtLeastOne {
                 statement.key_column = Some(column.to_owned());
             }
         }
@@ -2302,5 +2326,38 @@ mod tests {
         assert_eq!(tally.affected, 6);
         let keys: Vec<Json> = tally.inserted_keys.into_iter().map(Json::Object).collect();
         assert_eq!(keys, vec![json!({"id": 41}), json!({}), json!({}), json!({}), json!({})]);
+    }
+
+    #[test]
+    fn an_insert_that_gives_the_auto_increment_value_reports_that_value_not_the_last_insert_id() {
+        let keyed = |values: Json| {
+            let mut statement = insert_of(values);
+            statement.key_column = Some("id".into());
+            statement
+        };
+        let mut tally = Tally::default();
+        // The server left LAST_INSERT_ID() at 41, from the row before.
+        tally.add(&keyed(json!({"name": "a"})), 1, 41);
+        tally.add(&keyed(json!({"id": 500, "name": "b"})), 1, 41);
+        tally.add(&keyed(json!({"id": "501", "name": "c"})), 1, 41);
+        tally.add(&keyed(json!({"id": 18446744073709551615u64})), 1, 41);
+        // A zero or NULL is the server's to fill: last_insert_id is its row.
+        tally.add(&keyed(json!({"id": 0})), 1, 42);
+        tally.add(&keyed(json!({"id": null})), 1, 43);
+        // A value that is no number is not reported: the host reads the page again.
+        tally.add(&keyed(json!({"id": "abc"})), 1, 41);
+        let keys: Vec<Json> = tally.inserted_keys.into_iter().map(Json::Object).collect();
+        assert_eq!(
+            keys,
+            vec![
+                json!({"id": 41}),
+                json!({"id": 500}),
+                json!({"id": 501}),
+                json!({"id": 18446744073709551615u64}),
+                json!({"id": 42}),
+                json!({"id": 43}),
+                json!({}),
+            ]
+        );
     }
 }

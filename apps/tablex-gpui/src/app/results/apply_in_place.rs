@@ -639,6 +639,18 @@ mod tests {
     }
 
     #[test]
+    fn a_key_a_trigger_rewrote_is_not_found_by_the_read_back_and_the_page_reloads() {
+        let page = grid(&[(1, "a")]).with_staged_rows(vec![1]);
+        let pending = [insert(&[("id", MutationValue::Number("7".into())), ("name", MutationValue::Text("x".into()))], 1)];
+        let plan = plan_in_place(&page, &structure(), &[], &pending, &[reported(7)]).expect("a plan");
+        let GridContentSource::Arrow(source) = page.source() else { panic!() };
+        // The stored row has the id the trigger made, not the one reported.
+        assert!(splice_plan(&plan, source, &batch(&[])).is_none());
+        assert!(splice_plan(&plan, source, &batch(&[(1007, "x")])).is_none());
+        assert!(splice_plan(&plan, source, &batch(&[(7, "x")])).is_some());
+    }
+
+    #[test]
     fn a_row_that_cannot_be_identified_makes_the_page_reload() {
         let page = grid(&[(1, "a")]).with_staged_rows(vec![1]);
         let pending = [insert(&[("name", MutationValue::Text("x".into()))], 1)];

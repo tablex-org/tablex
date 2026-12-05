@@ -1948,7 +1948,8 @@ fn batches_apply_in_order_in_one_transaction_all_or_nothing() {
 }
 
 /// An insert that leaves the `AUTO_INCREMENT` key to the server reports the id it got, in the order of the batch's
-/// inserts; a given id, a table without such a column and a joined run of inserts report nothing.
+/// inserts; an insert that gives the id reports the given one (the server leaves LAST_INSERT_ID() alone), and a table
+/// without such a column reports nothing.
 #[test]
 #[ignore = "needs a live server (see module docs)"]
 fn inserts_report_the_auto_increment_ids_they_got() {
@@ -1957,19 +1958,24 @@ fn inserts_report_the_auto_increment_ids_they_got() {
     let table = unique("genkey");
     let plain = unique("gennokey");
     let myisam = unique("genmyisam");
-    let _cleanup = Cleanup(vec![table.clone(), plain.clone(), myisam.clone()]);
+    let trigger = unique("gentrigger");
+    let _cleanup = Cleanup(vec![table.clone(), plain.clone(), myisam.clone(), trigger.clone()]);
     admin_exec(&[
         &format!("CREATE TABLE `{database}`.`{table}` (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20))"),
         &format!("CREATE TABLE `{database}`.`{plain}` (id INT NOT NULL PRIMARY KEY, name VARCHAR(20))"),
         &format!("CREATE TABLE `{database}`.`{myisam}` (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20)) ENGINE=MyISAM"),
         &format!("INSERT INTO `{database}`.`{table}` (id, name) VALUES (40, 'old')"),
+        &format!("CREATE TABLE `{database}`.`{trigger}` (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20))"),
+        &format!(
+            "CREATE TRIGGER `{database}`.`{trigger}_bi` BEFORE INSERT ON `{database}`.`{trigger}` FOR EACH ROW SET NEW.id = NEW.id + 1000"
+        ),
     ]);
     let mut session = connect();
     let keys = |result: engine_driver_api::MutationResult| -> Vec<Value> {
         result.inserted_keys.into_iter().map(Value::Object).collect()
     };
 
-    // Inserts that leave the id out, give NULL, or give it: the first two report, the last does not.
+    // Inserts that leave the id out, give NULL, or give it: the first two report last_insert_id, the third the id it gave.
     let done = apply_batch_reporting(
         &mut session,
         &table,
@@ -1982,7 +1988,7 @@ fn inserts_report_the_auto_increment_ids_they_got() {
         ],
     )
     .unwrap();
-    assert_eq!(keys(done), [json!({"id": 41}), json!({"id": 42}), json!({}), json!({"id": 101})]);
+    assert_eq!(keys(done), [json!({"id": 41}), json!({"id": 42}), json!({"id": 100}), json!({"id": 101})]);
     assert_eq!(
         admin_rows(&format!("SELECT id, name FROM `{database}`.`{table}` WHERE id > 40 ORDER BY id")),
         [
@@ -2006,14 +2012,28 @@ fn inserts_report_the_auto_increment_ids_they_got() {
     assert!(bulk.inserted_keys.is_empty());
     assert_eq!(bulk.affected_rows, 5);
 
-    // Inserts that give every id are joined and report nothing.
+    // Inserts that give every id report the ids they gave.
     let given = apply_batch_reporting(
         &mut session,
         &table,
         (200..205).map(|id| change(Insert, json!(null), json!({"id": id, "name": "g"}))).collect(),
     )
     .unwrap();
-    assert!(given.inserted_keys.is_empty());
+    assert_eq!(keys(given), (200..205).map(|id| json!({"id": id})).collect::<Vec<_>>());
+
+    // A trigger that rewrites the id is not seen: the reported id is the one given, and no row has it, so the host
+    // does not find the row by that key and reads the page again.
+    let rewritten = apply_batch_reporting(
+        &mut session,
+        &trigger,
+        vec![change(Insert, json!(null), json!({"id": 7, "name": "t"}))],
+    )
+    .unwrap();
+    assert_eq!(keys(rewritten), [json!({"id": 7})]);
+    assert_eq!(
+        admin_rows(&format!("SELECT id FROM `{database}`.`{trigger}`")),
+        [[Some("1007".into())]]
+    );
 
     // A table with no auto-increment column reports nothing; neither does a table without transactions say less.
     let plain_done =
