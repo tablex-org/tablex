@@ -1966,12 +1966,14 @@ fn allow_keychain_access_runs_the_tool_one_at_a_time_and_shows_its_outcome(cx: &
     assert_eq!(state(visual).1.as_deref(), Some("Keychain access is allowed for 2 connections."));
     assert_eq!(notifications(visual), before + 1);
 
-    // A failing run shows what the tool said on stderr, and can be started again.
+    // A failing run shows what the tool said on stderr, and can be started again. The first toast
+    // hides by itself after a few seconds, which a slow runner can reach mid-run: clear it first.
+    visual.update(|window, cx| window.clear_notifications(cx));
     set_tool(visual, &bad);
     click_debug_button(visual, selector);
     wait_until(visual, "the failed run to end", |visual| !state(visual).0 && calls().lines().count() == 2);
     assert_eq!(state(visual).1.as_deref(), Some("access was not kept: choose Always Allow"));
-    assert_eq!(notifications(visual), before + 2);
+    assert_eq!(notifications(visual), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
