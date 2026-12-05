@@ -338,6 +338,8 @@ pub(in crate::app) struct View {
     pub(in crate::app) note: Option<(&'static str, Vec<String>)>,
     /// The two values are the same and the view shows the value, every line unchanged.
     pub(in crate::app) identical: bool,
+    /// What the view shows is a line on each side at most: no line numbers, no line counts.
+    pub(in crate::app) one_line: bool,
 }
 
 impl ValuesCompare {
@@ -361,6 +363,13 @@ impl ValuesCompare {
             whitespace_only,
             note: self.note(),
             identical: self.result.as_ref().is_some_and(|result| result.unchanged.is_some()),
+            one_line: self.result.as_ref().is_some_and(|result| {
+                let shown = match &result.outcome {
+                    ValueOutcome::Patch { patch, .. } => Some(patch.as_str()),
+                    _ => result.unchanged.as_deref(),
+                };
+                shown.is_some_and(|patch| patch.lines().filter(|line| !line.starts_with("--- ") && !line.starts_with("+++ ") && !line.starts_with("@@")).count() <= 2)
+            }),
         }
     }
 
@@ -938,6 +947,79 @@ impl AppRoot {
         values.make_delta();
         self.diff_values(key, cx);
         self.notify_compare(key, cx);
+    }
+
+    /// The compare's controls in the Value panel's header, as icons: Unified and Split, the options (a menu: Ignore whitespace, and
+    /// Format JSON and Sort keys when the values are JSON), Swap and Copy. `None` while the panel holds no values compare.
+    pub(in crate::app) fn panel_compare_actions(&self, tab_id: u64, cx: &mut Context<Self>) -> Option<Div> {
+        use super::super::results::placement::panel_icon_button;
+        let key = CompareKey::Panel(tab_id);
+        let state = self.compare_state(key)?;
+        let view = state.values.as_ref()?.view();
+        let has_patch = state.patch.is_some();
+        let options = view.options;
+        let chrome = super::super::results::detail_view::chrome_button_variant(false, cx);
+        let wrap = |selector: &'static str, button: Button| div().debug_selector(move || selector.into()).flex_shrink_0().child(button);
+        let mode = |selector: &'static str, icon: &'static str, tooltip: Cow<'static, str>, split: bool| {
+            wrap(
+                selector,
+                panel_icon_button((selector, tab_id), Icon::empty().path(icon), chrome)
+                    .selected(options.split == split)
+                    .tooltip(tooltip)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_compare_split(key, split, cx))),
+            )
+        };
+        let root = cx.entity().downgrade();
+        let json = view.json;
+        let menu = panel_icon_button(("compare-options", tab_id), Icon::empty().path("icons/sliders-horizontal.svg"), chrome)
+            .selected(options.ignore_whitespace || (json && (!options.format_json || options.sort_keys)))
+            .tooltip(t!("ddl.compare_options"))
+            .dropdown_menu(move |menu, _, _| {
+                let item = |selector: &'static str, label: Cow<'static, str>, checked: bool, toggle: Toggle| {
+                    let root = root.clone();
+                    let label = label.into_owned();
+                    PopupMenuItem::element(move |_, _| {
+                        let label = label.clone();
+                        div().debug_selector(move || selector.into()).child(label)
+                    })
+                    .checked(checked)
+                    .on_click(move |_, _, app| {
+                        let _ = root.update(app, |this, cx| this.toggle_compare_option(key, toggle, cx));
+                    })
+                };
+                let menu = if json {
+                    menu.item(item("compare-format-json", t!("ddl.format_json"), options.format_json, Toggle::FormatJson))
+                        .when(options.format_json, |menu| menu.item(item("compare-sort-keys", t!("ddl.sort_keys"), options.sort_keys, Toggle::SortKeys)))
+                        .separator()
+                } else {
+                    menu
+                };
+                menu.item(item("compare-ignore-whitespace", t!("ddl.ignore_whitespace"), options.ignore_whitespace, Toggle::IgnoreWhitespace))
+            });
+        Some(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(2.0))
+                .child(mode("compare-unified", "icons/rows-2.svg", t!("ddl.unified"), false))
+                .child(mode("compare-split", "icons/columns-2.svg", t!("ddl.split"), true))
+                .child(div().debug_selector(|| "compare-options".into()).flex_shrink_0().child(menu))
+                .child(wrap(
+                    "compare-swap",
+                    panel_icon_button(("compare-swap", tab_id), Icon::empty().path("icons/arrow-left-right.svg"), chrome)
+                        .tooltip(t!("ddl.swap"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.swap_compare_sides(key, cx))),
+                ))
+                .child(wrap(
+                    "compare-copy",
+                    panel_icon_button(("compare-copy", tab_id), Icon::empty().path("icons/copy.svg"), chrome)
+                        .tooltip(t!("ddl.copy_patch"))
+                        .disabled(!has_patch)
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy_compare(key, cx))),
+                ))
+                .child(div().w(px(1.0)).h(px(14.0)).mx(px(2.0)).bg(theme::border())),
+        )
     }
 
     /// Redraws what shows the compare: the workspace tab, or the result tab whose panel it is in.

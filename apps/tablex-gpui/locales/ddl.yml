@@ -195,6 +195,12 @@ ddl:
   swap:
     en: Swap
     vi: Đổi bên
+  compare_options:
+    en: Compare options
+    vi: Tuỳ chọn so sánh
+  copy_patch:
+    en: Copy the difference
+    vi: Sao chép phần khác nhau
   clipboard:
     en: Clipboard
     vi: Clipboard

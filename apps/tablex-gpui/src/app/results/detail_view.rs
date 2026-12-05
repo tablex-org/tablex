@@ -780,13 +780,13 @@ impl AppRoot {
                         )
                     }),
             )
-            // The compare of the panel as the Compare Values tab.
+            // The compare's own controls, then the compare as the Compare Values tab.
             .when(state.tab == CellDetailTab::Compare, |this| {
-                this.child(wrap(
+                this.children(self.panel_compare_actions(tab_id, cx)).child(wrap(
                     "cell-detail-compare-open-in-tab",
                     super::placement::panel_icon_button(
                         ("cell-detail-compare-open-in-tab", tab_id),
-                        Icon::empty().path(super::placement::PanelPlace::Tab.icon()),
+                        Icon::empty().path("icons/external-link.svg"),
                         chrome_button_variant(false, cx),
                     )
                     .tooltip(t!("grid.compare_open_in_tab"))

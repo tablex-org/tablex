@@ -121,10 +121,17 @@ fn two_selected_cells_compare_in_the_value_panel_that_switches_to_split_and_swap
     assert_eq!((added, removed), (1, 1), "{patch:?}");
     let patch = patch.unwrap();
     assert!(patch.contains("\n-pending\n") && patch.contains("\n+active\n"), "{patch}");
-    for selector in ["cell-detail-compare", "compare-diff", "compare-legend", "compare-counts", "compare-split", "compare-unified", "compare-format-json", "compare-sort-keys", "compare-ignore-whitespace", "compare-swap", "compare-copy", "cell-detail-compare-tab", "cell-detail-compare-open-in-tab"] {
+    for selector in ["cell-detail-compare", "compare-diff", "compare-legend", "compare-split", "compare-unified", "compare-options", "compare-swap", "compare-copy", "cell-detail-compare-tab", "cell-detail-compare-open-in-tab"] {
         assert!(visual.debug_bounds(selector).is_some(), "{selector} is drawn");
     }
     assert!(visual.debug_bounds("compare-refresh").is_none(), "values have nothing to fetch again");
+    assert!(visual.debug_bounds("compare-counts").is_none(), "a line against a line: no line counts");
+    // The options are a menu of the header; the values are no JSON, so Ignore whitespace is all it has.
+    vc_click(visual, "compare-options");
+    assert!(visual.debug_bounds("compare-ignore-whitespace").is_some());
+    assert!(visual.debug_bounds("compare-format-json").is_none() && visual.debug_bounds("compare-sort-keys").is_none());
+    visual.simulate_keystrokes("escape");
+    settle(visual);
     assert_eq!(vc_labels(&app, visual, tab), ("status \u{00B7} row 2".to_owned(), "status \u{00B7} row 3".to_owned()));
     assert_eq!(vc_mode(&app, visual, tab), DiffMode::Unified, "the narrow panel starts in one column");
 

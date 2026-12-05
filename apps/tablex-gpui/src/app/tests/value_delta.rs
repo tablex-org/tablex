@@ -62,6 +62,7 @@ fn two_timestamp_cells_show_how_far_apart_they_are_and_swap_flips_it(cx: &mut Te
     vc_wait_diffed(&app, visual, tab);
     assert_eq!(vd_delta(&app, visual, tab).unwrap().0, "Right is 150 days 19 h 55 m earlier");
     assert_eq!(vd_delta(&app, visual, tab).unwrap().2, "-P150DT19H55M54.75S");
+    vc_click(visual, "compare-options");
     vc_click(visual, "compare-ignore-whitespace");
     vc_wait_diffed(&app, visual, tab);
     assert_eq!(vd_delta(&app, visual, tab).unwrap().0, "Right is 150 days 19 h 55 m earlier");

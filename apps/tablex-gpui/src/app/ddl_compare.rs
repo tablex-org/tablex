@@ -423,6 +423,8 @@ impl AppRoot {
         };
         let nulls = values.as_ref().map_or((false, false), |view| view.null);
         let delta = values.as_ref().and_then(|view| view.delta.clone());
+        let in_panel = matches!(key, CompareKey::Panel(_));
+        let one_line = values.as_ref().is_some_and(|view| view.one_line);
         let legend = div()
             .debug_selector(|| "compare-legend".into())
             .flex_shrink_0()
@@ -438,7 +440,10 @@ impl AppRoot {
             .child(side("\u{2212}", left, theme::danger(), nulls.0.then_some("compare-null-left")))
             .child(side("+", right, theme::success(), nulls.1.then_some("compare-null-right")))
             .child(div().flex_1())
-            .when(values.as_ref().is_some_and(|view| view.identical), |this| {
+            // In the panel, how far apart the two are closes the line of their names (it wraps under them when narrow).
+            .when_some(delta.clone().filter(|_| in_panel), |this, delta| this.child(Self::delta_chip(key, delta, cx)))
+            // A chip that says how far apart the two are already says they are the same ("Same time").
+            .when(values.as_ref().is_some_and(|view| view.identical) && !(in_panel && delta.is_some()), |this| {
                 this.child(
                     div()
                         .debug_selector(|| "compare-identical-note".into())
@@ -454,7 +459,7 @@ impl AppRoot {
             .when(values.as_ref().is_some_and(|view| view.whitespace_only && view.note.is_none()), |this| {
                 this.child(div().debug_selector(|| "compare-whitespace-note".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("ddl.only_whitespace_differs").into_owned()))
             })
-            .when(status == CompareStatus::Ready && (values.is_none() || has_patch), |this| {
+            .when(status == CompareStatus::Ready && (values.is_none() || has_patch) && !(in_panel && one_line), |this| {
                 this.child(div().debug_selector(|| "compare-counts".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("sidebar.compare_counts", added = counts.0, removed = counts.1).into_owned()))
             });
         let note = |selector: &'static str, text: String, color: gpui::Rgba| {
@@ -482,55 +487,30 @@ impl AppRoot {
                 .min_h_0()
                 .font_family("Menlo")
                 .text_size(px(12.0))
-                .child(Diff::new(&diff).header_visible(false).soft_wrap(values.is_some()).h_full())
+                .child(
+                    Diff::new(&diff)
+                        .header_visible(false)
+                        .soft_wrap(values.is_some())
+                        // Two values have no hunks to tell apart: a thin line, not `@@ -1 +1 @@`; one line has no number to read.
+                        .when(values.is_some(), |diff| diff.hunk_separator(gpui_component::diff::DiffHunkSeparator::Simple))
+                        .line_number(!one_line)
+                        .h_full(),
+                )
                 .into_any_element(),
             (CompareStatus::Ready, None) => note("compare-identical", t!("sidebar.compare_identical").into_owned(), theme::text_muted()),
             (CompareStatus::Failed(error), _) => note("compare-error", error.clone(), theme::danger()),
             _ => note("compare-loading", t!("sidebar.compare_loading").into_owned(), theme::text_muted()),
         };
-        // The Value panel is narrow and its tab already says Compare: no title, the modes and the icon actions on one line,
-        // the options under them.
-        let toolbar = match (key, values.as_ref()) {
-            (CompareKey::Panel(_), Some(view)) => div()
-                .debug_selector(|| "compare-panel-toolbar".into())
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .px(px(8.0))
-                .py(px(6.0))
-                .border_b_1()
-                .border_color(theme::border())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(Self::value_modes(key, view, cx))
-                        .child(div().flex_1())
-                        .child(Self::swap_button(key, true, cx))
-                        .child(wrap(
-                            "compare-copy",
-                            Button::new(("compare-copy", tab_id))
-                                .icon(Icon::empty().path("icons/copy.svg").size(px(14.0)))
-                                .with_size(Size::Small)
-                                .compact()
-                                .ghost()
-                                .tooltip(t!("menu.copy"))
-                                .disabled(!has_patch)
-                                .on_click(cx.listener(move |this, _, _, cx| this.copy_compare(key, cx))),
-                        )),
+        // In the Value panel the controls are icons of the panel's header (`panel_compare_actions`): no toolbar of its own.
+        let toolbar = match key {
+            CompareKey::Panel(_) if values.is_some() => None,
+            _ => Some(
+                Self::properties_toolbar(
+                    if values.is_some() { t!("grid.compare_values").into_owned() } else { t!("sidebar.compare_title").into_owned() },
+                    div().flex_1().flex().items_center().when_some(delta.clone().filter(|_| matches!(key, CompareKey::Tab(_))), |this, delta| this.child(Self::delta_chip(key, delta, cx))),
                 )
-                // How far apart the two are gets a line of its own: it is the answer, and a long one does not fit beside the modes.
-                .when_some(delta, |this, delta| this.child(div().flex().child(Self::delta_chip(key, delta, cx))))
-                .child(Self::value_checks(key, view, cx))
-                .into_any_element(),
-            _ => Self::properties_toolbar(
-                if values.is_some() { t!("grid.compare_values").into_owned() } else { t!("sidebar.compare_title").into_owned() },
-                div().flex_1().flex().items_center().when_some(delta, |this, delta| this.child(Self::delta_chip(key, delta, cx))),
-            )
-            .child(actions)
-            .into_any_element(),
+                .child(actions),
+            ),
         };
         div()
             .flex_1()
@@ -539,7 +519,7 @@ impl AppRoot {
             .flex()
             .flex_col()
             .bg(theme::background())
-            .child(toolbar)
+            .children(toolbar)
             .child(legend)
             .child(body)
     }
