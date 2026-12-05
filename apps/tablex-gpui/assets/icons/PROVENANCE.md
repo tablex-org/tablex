@@ -13,6 +13,20 @@ geometry; there are no scripts, stylesheets, images, or remote references.
 | CockroachDB | `cockroachlabs.svg` | [simple-icons/icons/cockroachlabs.svg](https://github.com/simple-icons/simple-icons/blob/5d5d4d1d28cbb00b21770bb69d8112da52211a95/icons/cockroachlabs.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/5d5d4d1d28cbb00b21770bb69d8112da52211a95/LICENSE.md) |
 | Cloud Spanner | `cloud-spanner.svg` | [simple-icons/icons/googlecloudspanner.svg](https://github.com/simple-icons/simple-icons/blob/5d5d4d1d28cbb00b21770bb69d8112da52211a95/icons/googlecloudspanner.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/5d5d4d1d28cbb00b21770bb69d8112da52211a95/LICENSE.md) |
 | DuckDB | `duckdb.svg` | [simple-icons/icons/duckdb.svg](https://github.com/simple-icons/simple-icons/blob/5d5d4d1d28cbb00b21770bb69d8112da52211a95/icons/duckdb.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/5d5d4d1d28cbb00b21770bb69d8112da52211a95/LICENSE.md) |
+| TiDB | `tidb.svg` | [simple-icons/icons/tidb.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/tidb.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| YugabyteDB | `yugabytedb.svg` | [devicon/icons/yugabytedb/yugabytedb-original.svg](https://github.com/devicons/devicon/blob/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/yugabytedb/yugabytedb-original.svg) | [MIT](https://github.com/devicons/devicon/blob/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/LICENSE) |
+| SingleStore | `singlestore.svg` | [simple-icons/icons/singlestore.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/singlestore.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| PlanetScale | `planetscale.svg` | [simple-icons/icons/planetscale.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/planetscale.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| Neon | `neon.svg` | [simple-icons/icons/neon.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/neon.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| Supabase | `supabase.svg` | [simple-icons/icons/supabase.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/supabase.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| Azure SQL Database | `azure-sql.svg` | [devicon/icons/azuresqldatabase/azuresqldatabase-original.svg](https://github.com/devicons/devicon/blob/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/azuresqldatabase/azuresqldatabase-original.svg) | [MIT](https://github.com/devicons/devicon/blob/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/LICENSE) |
+| Apache Doris | `apache-doris.svg` | [simple-icons/icons/apachedoris.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/apachedoris.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| TimescaleDB | `timescale.svg` | [simple-icons/icons/timescale.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/timescale.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| FerretDB | `ferretdb.svg` | [simple-icons/icons/ferretdb.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/ferretdb.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| StarRocks | `starrocks.svg` | [StarRocks/starrocks docs/docusaurus/static/img/logo.svg](https://github.com/StarRocks/starrocks/blob/dc32bd9590f68f0a7d2f82a45f6ff3f20f7bb30c/docs/docusaurus/static/img/logo.svg) | [Apache 2.0](https://github.com/StarRocks/starrocks/blob/dc32bd9590f68f0a7d2f82a45f6ff3f20f7bb30c/LICENSE.txt) |
+| QuestDB | `questdb.svg` | [questdb/documentation static/favicon.svg](https://github.com/questdb/documentation/blob/5ee827a901204997c54498781655b42d20ca68c3/static/favicon.svg) | [Apache 2.0](https://github.com/questdb/documentation/blob/5ee827a901204997c54498781655b42d20ca68c3/LICENSE.txt) |
+| Valkey | `valkey.svg` | [valkey-io/valkey-io.github.io static/img/Valkey-logo.svg](https://github.com/valkey-io/valkey-io.github.io/blob/c1f6e28a000e0d68baa7624bf338662e32de61f0/static/img/Valkey-logo.svg) | [BSD 3-Clause](https://github.com/valkey-io/valkey-io.github.io/blob/c1f6e28a000e0d68baa7624bf338662e32de61f0/LICENSE) |
+| Materialize | `materialize.svg` | [MaterializeInc/materialize console/img/materialize-mark-grayscale.svg](https://github.com/MaterializeInc/materialize/blob/533ec3db30d0977f284bf0da3ea54e61f14dbff6/console/img/materialize-mark-grayscale.svg); the logomark of the [Materialize brand guide](https://materialize.com/brand-guide/) | Trademark of Materialize, Inc., used as its brand guide offers it |
 
 `sql-server.svg` (devicon, MIT, above) is the icon of the SQL Server connection kind everywhere:
 the picker tile, the connection rows of the sidebar, the connection form and the command palette.
@@ -25,6 +39,22 @@ and the Light theme. `duckdb.svg` is filled with DuckDB's yellow `#FFF000` for
 the same reason; its geometry is the unmodified Simple Icons path. The
 Simple Icons files are CC0; the DuckDB name and logo remain the trademark of
 their owner (the DuckDB Foundation), shown only to name the database.
+
+The Simple Icons marks of TiDB, SingleStore, Neon, Supabase and TimescaleDB are filled with
+each vendor's brand color from Simple Icons' own data (`#DC150B`, `#AA00FF`, `#34D59A`,
+`#3FCF8E`, `#FDB515`). PlanetScale's (`#000000`) and FerretDB's (`#042133`) colors do not
+read on the dark surface, so both are a neutral grey `#8B8B8B`; Apache Doris' `#444FD9` is
+lightened to `#6670E6` for the same reason. Geometry is unmodified. The YugabyteDB and Azure
+SQL Database files are devicon's unmodified color logos. Each name and logo remains the
+trademark of its owner, shown only to name the database.
+
+The StarRocks and QuestDB files are the vendors' own marks, unmodified. Valkey's `#123678` and
+Materialize's `#111` do not read on the dark surface, so Valkey's is lightened to `#5577D6` and
+Materialize's grayscale mark is a neutral grey `#8B8B8B`; geometry is unmodified.
+
+Amazon Redshift, ElastiCache and MemoryDB keep their monograms: AWS's service icons are offered for
+architecture diagrams, not as product marks in an app. Dragonfly (no brand page; its repository's
+license is source-available) and KeyDB (no logo file published) keep theirs too.
 
 `status-dot.svg` is an original filled circle drawn for this app: the connecting dot of a sidebar row,
 painted in the status color and faded by the window's own animation clock.

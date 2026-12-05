@@ -216,6 +216,20 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
         "icons/link.svg" => Some(include_bytes!("../assets/icons/link.svg")),
         "icons/minus.svg" => Some(include_bytes!("../assets/icons/minus.svg")),
         "icons/dolt.svg" => Some(include_bytes!("../assets/icons/dolt.svg")),
+        "icons/apache-doris.svg" => Some(include_bytes!("../assets/icons/apache-doris.svg")),
+        "icons/azure-sql.svg" => Some(include_bytes!("../assets/icons/azure-sql.svg")),
+        "icons/ferretdb.svg" => Some(include_bytes!("../assets/icons/ferretdb.svg")),
+        "icons/neon.svg" => Some(include_bytes!("../assets/icons/neon.svg")),
+        "icons/planetscale.svg" => Some(include_bytes!("../assets/icons/planetscale.svg")),
+        "icons/singlestore.svg" => Some(include_bytes!("../assets/icons/singlestore.svg")),
+        "icons/supabase.svg" => Some(include_bytes!("../assets/icons/supabase.svg")),
+        "icons/tidb.svg" => Some(include_bytes!("../assets/icons/tidb.svg")),
+        "icons/timescale.svg" => Some(include_bytes!("../assets/icons/timescale.svg")),
+        "icons/yugabytedb.svg" => Some(include_bytes!("../assets/icons/yugabytedb.svg")),
+        "icons/materialize.svg" => Some(include_bytes!("../assets/icons/materialize.svg")),
+        "icons/questdb.svg" => Some(include_bytes!("../assets/icons/questdb.svg")),
+        "icons/starrocks.svg" => Some(include_bytes!("../assets/icons/starrocks.svg")),
+        "icons/valkey.svg" => Some(include_bytes!("../assets/icons/valkey.svg")),
         "icons/iris.svg" => Some(include_bytes!("../assets/icons/iris.svg")),
         "icons/informix.svg" => Some(include_bytes!("../assets/icons/informix.svg")),
         "icons/db2.svg" => Some(include_bytes!("../assets/icons/db2.svg")),
@@ -424,6 +438,17 @@ mod tests {
             "icons/duckdb.svg",
             "icons/cockroachlabs.svg",
             "icons/cloud-spanner.svg",
+            "icons/apache-doris.svg",
+            "icons/ferretdb.svg",
+            "icons/neon.svg",
+            "icons/planetscale.svg",
+            "icons/singlestore.svg",
+            "icons/supabase.svg",
+            "icons/tidb.svg",
+            "icons/timescale.svg",
+            "icons/yugabytedb.svg",
+            "icons/valkey.svg",
+            "icons/materialize.svg",
         ] {
             assert!(
                 fill_contrast(path, [31.0, 32.0, 35.0]) >= 3.0,
@@ -436,7 +461,18 @@ mod tests {
     /// that reads on the Light picker surface as well as the Dark one.
     #[test]
     fn single_color_brand_assets_are_also_visible_on_the_light_surface() {
-        for path in ["icons/mysql.svg", "icons/mysql-mark.svg", "icons/mariadb.svg", "icons/cockroachlabs.svg"] {
+        for path in [
+            "icons/mysql.svg",
+            "icons/mysql-mark.svg",
+            "icons/mariadb.svg",
+            "icons/cockroachlabs.svg",
+            // Brands whose own colour is black or near-black: a neutral grey instead, or a lighter tint of it.
+            "icons/apache-doris.svg",
+            "icons/ferretdb.svg",
+            "icons/planetscale.svg",
+            "icons/valkey.svg",
+            "icons/materialize.svg",
+        ] {
             assert!(
                 fill_contrast(path, [244.0, 245.0, 247.0]) >= 3.0,
                 "brand asset has insufficient contrast on the light picker surface: {path}"

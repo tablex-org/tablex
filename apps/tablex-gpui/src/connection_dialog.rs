@@ -3567,12 +3567,27 @@ mod tests {
             ("iris", "icons/iris.svg"),
             ("intersystems-cache", "icons/iris.svg"),
             ("dolt", "icons/dolt.svg"),
+            ("tidb", "icons/tidb.svg"),
+            ("yugabytedb", "icons/yugabytedb.svg"),
+            ("singlestore", "icons/singlestore.svg"),
+            ("planetscale", "icons/planetscale.svg"),
+            ("neon", "icons/neon.svg"),
+            ("supabase", "icons/supabase.svg"),
+            ("azuresql", "icons/azure-sql.svg"),
+            ("doris", "icons/apache-doris.svg"),
+            ("timescaledb", "icons/timescale.svg"),
+            ("ferretdb", "icons/ferretdb.svg"),
+            ("materialize", "icons/materialize.svg"),
+            ("questdb", "icons/questdb.svg"),
+            ("starrocks", "icons/starrocks.svg"),
+            ("valkey", "icons/valkey.svg"),
         ] {
             let entry = connection_picker_catalog::all_entries()
                 .iter()
                 .find(|entry| entry.id == id)
                 .expect("catalog entry should exist");
             assert_eq!(picker_logo_asset(*entry), Some(asset));
+            assert!(crate::assets::asset(asset).is_some(), "{asset} is not in the asset source");
         }
         // JDBCX's logo embeds a raster image, which the SVG renderer here
         // does not draw, so it keeps its monogram.
