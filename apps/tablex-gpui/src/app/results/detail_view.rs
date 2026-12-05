@@ -419,6 +419,12 @@ impl AppRoot {
                 "icons/list-checks.svg",
                 t!("grid.row"),
             ),
+            CellDetailTab::Compare => (
+                "cell-detail-compare-tab",
+                "cell-detail-compare-tab-close",
+                "icons/git-compare.svg",
+                t!("grid.compare_tab"),
+            ),
         };
         // The only open tab is the panel's title: its icon and label, no tab chrome and no close
         // button of its own (the panel's close button ends the panel).
@@ -774,6 +780,21 @@ impl AppRoot {
                         )
                     }),
             )
+            // The compare of the panel as the Compare Values tab.
+            .when(state.tab == CellDetailTab::Compare, |this| {
+                this.child(wrap(
+                    "cell-detail-compare-open-in-tab",
+                    super::placement::panel_icon_button(
+                        ("cell-detail-compare-open-in-tab", tab_id),
+                        Icon::empty().path(super::placement::PanelPlace::Tab.icon()),
+                        chrome_button_variant(false, cx),
+                    )
+                    .tooltip(t!("grid.compare_open_in_tab"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_panel_compare_in_tab(tab_id, cx);
+                    })),
+                ))
+            })
             .child(div().flex_shrink_0().child(placement))
             // In a tab the tab's own x closes the panel: a second x in the header would be one too many.
             .when(!self.cell_detail_in_tab(tab_id), |this| this.child(wrap("cell-detail-close", close)));
@@ -1192,6 +1213,7 @@ impl AppRoot {
         // The label never shrinks or wraps; when the panel is too narrow for
         // the label and every control on one line, the controls wrap onto
         // further right-aligned lines instead of squeezing the label.
+        let draft_differs = editing && self.draft_differs_from_original(tab_id, cx);
         let value_controls = div()
             .debug_selector(|| "cell-detail-value-controls".into())
             .ml_auto()
@@ -1274,6 +1296,14 @@ impl AppRoot {
                     icon_action("cell-detail-copy-value", "icons/copy.svg", t!("grid.copy_value"), cx)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.copy_cell_detail_value(tab_id, cx);
+                        })),
+                ))
+            })
+            .when(editing && draft_differs, |this| {
+                this.child(div().debug_selector(|| "cell-detail-compare-original".into()).child(
+                    icon_action("cell-detail-compare-original", "icons/git-compare.svg", t!("grid.compare_with_original"), cx)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.compare_draft_with_original(tab_id, cx);
                         })),
                 ))
             })
@@ -1571,6 +1601,15 @@ impl AppRoot {
                 cell_detail_empty_state("cell-detail-empty", t!("grid.select_a_cell_in_the_grid"))
             }
             CellDetailTab::Row => self.render_cell_detail_row(tab_id, state, cx),
+            CellDetailTab::Compare if !self.panel_compares.contains_key(&tab_id) => {
+                cell_detail_empty_state("cell-detail-compare-empty", t!("grid.compare_select_two_cells"))
+            }
+            CellDetailTab::Compare => div()
+                .debug_selector(|| "cell-detail-compare".into())
+                .size_full()
+                .flex()
+                .child(self.compare_body(super::super::ddl_compare::CompareKey::Panel(tab_id), cx))
+                .into_any_element(),
                     };
         let body = div().flex_1().min_h_0().child(body_content);
         // Measures the rendered panel width (layout-driven: window size, left

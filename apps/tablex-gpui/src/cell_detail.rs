@@ -182,6 +182,8 @@ pub enum CellDetailTab {
     Details,
     Column,
     Row,
+    /// Two values compared (see `app::ddl_compare::values`); holds no saved state of its own, so a session never restores it.
+    Compare,
 }
 
 /// How the Row tab presents the selected row.

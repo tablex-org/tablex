@@ -852,6 +852,7 @@ impl AppRoot {
                     } else {
                         this.select_grid_cell(tab_id, position);
                     }
+                    this.follow_panel_compare(tab_id, cx);
                     this.notify_tab(tab_id, cx);
                 }),
             )
@@ -869,6 +870,7 @@ impl AppRoot {
                         }
                         None => grid_ui.context_cell = None,
                     }
+                    this.follow_panel_compare(tab_id, cx);
                     this.notify_tab(tab_id, cx);
                 }),
             )
@@ -2021,6 +2023,7 @@ impl AppRoot {
                         if next != current {
                             this.refresh_cell_detail_target(tab_id, next);
                         }
+                        this.follow_panel_compare(tab_id, cx);
                         cx.stop_propagation();
                         this.notify_tab(tab_id, cx);
                     }))
@@ -2051,6 +2054,7 @@ impl AppRoot {
                             column: columns - 1,
                         });
                         drop(selection);
+                        this.follow_panel_compare(tab_id, cx);
                         this.notify_tab(tab_id, cx);
                     }))
                     .on_action(cx.listener(move |this, _: &EditGridCell, window, cx| {

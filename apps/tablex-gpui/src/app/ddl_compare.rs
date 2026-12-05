@@ -10,7 +10,9 @@
 //! The tab holds what was fetched and is never persisted. Refresh fetches both again. No migration script is made.
 //!
 //! The same tab compares two values too (`values`): two cells of a grid, a cell and the clipboard, the editor's text and the
-//! clipboard. It then has no source to fetch again; the diff is made off the UI thread, split or unified, with toggles.
+//! clipboard. It then has no source to fetch again; the diff is made off the UI thread, split or unified, with toggles. A compare
+//! of grid values shows in the Compare tab of the result tab's Value panel (one per result tab, see [`PanelCompare`]) and can be
+//! opened as a workspace tab from there.
 
 pub(super) mod values;
 
@@ -25,6 +27,45 @@ pub(super) enum CompareStatus {
     Loading,
     Ready,
     Failed(String),
+}
+
+/// Which compare a call is about: the workspace Compare tab `Tab(id)`, or the compare of the Value panel of result tab `Panel(id)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum CompareKey {
+    Tab(u64),
+    Panel(u64),
+}
+
+impl CompareKey {
+    /// The tab the compare belongs to (for the ids of its elements).
+    pub(super) fn id(self) -> u64 {
+        match self {
+            Self::Tab(id) | Self::Panel(id) => id,
+        }
+    }
+}
+
+/// What a compare of the Value panel is made of, which says what a new selection recompares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CompareSource {
+    /// Exactly two selected cells.
+    TwoCells,
+    /// Exactly two selected rows of a document store.
+    Documents,
+    /// The marked value against the one selected cell.
+    Marked,
+    /// The one selected cell against the clipboard.
+    Clipboard,
+    /// The one selected cell that has a change staged on it, against its stored value.
+    Original,
+}
+
+/// The values compare of one result tab, shown in the Compare tab of its Value panel.
+pub(super) struct PanelCompare {
+    pub(super) state: DdlCompareState,
+    pub(super) source: CompareSource,
+    /// The cells it compares: a selection of the same cells is not diffed again.
+    pub(super) at: crate::grid::CellRange,
 }
 
 /// One side of a compare.
@@ -47,7 +88,7 @@ pub(super) struct DdlCompareState {
     /// What a compare of two values holds (the values, the toggles, what the last diff found); `None` for a DDL or a file.
     pub(super) values: Option<values::ValuesCompare>,
     /// Orders fetches: the answer of an older one is dropped.
-    fetch: u64,
+    pub(super) fetch: u64,
     task: Option<Task<()>>,
 }
 
@@ -298,16 +339,39 @@ impl AppRoot {
         cx.notify();
     }
 
-    fn copy_compare(&self, tab_id: u64, cx: &mut Context<Self>) {
-        if let Some(patch) = self.compare_tabs.get(&tab_id).and_then(|state| state.patch.clone()) {
+    /// The state of the compare `key` names.
+    pub(super) fn compare_state(&self, key: CompareKey) -> Option<&DdlCompareState> {
+        match key {
+            CompareKey::Tab(id) => self.compare_tabs.get(&id),
+            CompareKey::Panel(id) => self.panel_compares.get(&id).map(|panel| &panel.state),
+        }
+    }
+
+    pub(super) fn compare_state_mut(&mut self, key: CompareKey) -> Option<&mut DdlCompareState> {
+        match key {
+            CompareKey::Tab(id) => self.compare_tabs.get_mut(&id),
+            CompareKey::Panel(id) => self.panel_compares.get_mut(&id).map(|panel| &mut panel.state),
+        }
+    }
+
+    fn copy_compare(&self, key: CompareKey, cx: &mut Context<Self>) {
+        if let Some(patch) = self.compare_state(key).and_then(|state| state.patch.clone()) {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(patch));
         }
     }
 
     /// The content of a compare tab: the toolbar (what is compared, Copy, Refresh) over the diff, or the state the fetch is in.
     pub(super) fn render_compare_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let Some(state) = self.compare_tabs.get(&tab_id) else {
-            return div().id(("compare-tab", tab_id)).flex_1();
+        let body = if self.compare_tabs.contains_key(&tab_id) { self.compare_body(CompareKey::Tab(tab_id), cx) } else { div().flex_1() };
+        body.id(("compare-tab", tab_id)).debug_selector(|| "compare-tab".into())
+    }
+
+    /// What a compare shows, in the workspace tab and in the Value panel alike: the toolbar (the delta chip, the value controls,
+    /// Copy, and Refresh for a DDL) and the legend over the diff, or the state it is in. Empty without the state.
+    pub(super) fn compare_body(&self, key: CompareKey, cx: &mut Context<Self>) -> Div {
+        let tab_id = key.id();
+        let Some(state) = self.compare_state(key) else {
+            return div().flex_1();
         };
         let (status, diff, has_patch) = (state.status.clone(), state.diff.clone(), state.patch.is_some());
         let (left, right) = (state.left.label.clone(), state.right.label.clone());
@@ -323,10 +387,10 @@ impl AppRoot {
             .flex_wrap()
             .items_center()
             .gap(px(6.0))
-            .when_some(values.as_ref(), |this, view| this.child(Self::value_controls(tab_id, view, cx)))
+            .when_some(values.as_ref(), |this, view| this.child(Self::value_controls(key, view, cx)))
             .child(wrap(
                 "compare-copy",
-                button("compare-copy", "icons/copy.svg", t!("menu.copy"), has_patch).on_click(cx.listener(move |this, _, _, cx| this.copy_compare(tab_id, cx))),
+                button("compare-copy", "icons/copy.svg", t!("menu.copy"), has_patch).on_click(cx.listener(move |this, _, _, cx| this.copy_compare(key, cx))),
             ))
             .when(values.is_none(), |this| {
                 this.child(wrap(
@@ -363,8 +427,10 @@ impl AppRoot {
             .debug_selector(|| "compare-legend".into())
             .flex_shrink_0()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(16.0))
+            .gap_x(px(16.0))
+            .gap_y(px(2.0))
             .px(px(12.0))
             .py(px(4.0))
             .border_b_1()
@@ -422,22 +488,58 @@ impl AppRoot {
             (CompareStatus::Failed(error), _) => note("compare-error", error.clone(), theme::danger()),
             _ => note("compare-loading", t!("sidebar.compare_loading").into_owned(), theme::text_muted()),
         };
+        // The Value panel is narrow and its tab already says Compare: no title, the modes and the icon actions on one line,
+        // the options under them.
+        let toolbar = match (key, values.as_ref()) {
+            (CompareKey::Panel(_), Some(view)) => div()
+                .debug_selector(|| "compare-panel-toolbar".into())
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .px(px(8.0))
+                .py(px(6.0))
+                .border_b_1()
+                .border_color(theme::border())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(Self::value_modes(key, view, cx))
+                        .child(div().flex_1())
+                        .child(Self::swap_button(key, true, cx))
+                        .child(wrap(
+                            "compare-copy",
+                            Button::new(("compare-copy", tab_id))
+                                .icon(Icon::empty().path("icons/copy.svg").size(px(14.0)))
+                                .with_size(Size::Small)
+                                .compact()
+                                .ghost()
+                                .tooltip(t!("menu.copy"))
+                                .disabled(!has_patch)
+                                .on_click(cx.listener(move |this, _, _, cx| this.copy_compare(key, cx))),
+                        )),
+                )
+                // How far apart the two are gets a line of its own: it is the answer, and a long one does not fit beside the modes.
+                .when_some(delta, |this, delta| this.child(div().flex().child(Self::delta_chip(key, delta, cx))))
+                .child(Self::value_checks(key, view, cx))
+                .into_any_element(),
+            _ => Self::properties_toolbar(
+                if values.is_some() { t!("grid.compare_values").into_owned() } else { t!("sidebar.compare_title").into_owned() },
+                div().flex_1().flex().items_center().when_some(delta, |this, delta| this.child(Self::delta_chip(key, delta, cx))),
+            )
+            .child(actions)
+            .into_any_element(),
+        };
         div()
-            .id(("compare-tab", tab_id))
-            .debug_selector(|| "compare-tab".into())
             .flex_1()
             .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
             .bg(theme::background())
-            .child(
-                Self::properties_toolbar(
-                    if values.is_some() { t!("grid.compare_values").into_owned() } else { t!("sidebar.compare_title").into_owned() },
-                    div().flex_1().flex().items_center().when_some(delta, |this, delta| this.child(Self::delta_chip(tab_id, delta, cx))),
-                )
-                .child(actions),
-            )
+            .child(toolbar)
             .child(legend)
             .child(body)
     }

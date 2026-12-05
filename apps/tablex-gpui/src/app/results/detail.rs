@@ -332,6 +332,7 @@ impl AppRoot {
         if tab_kind == CellDetailTab::Details || !self.cell_detail_open(tab_id) {
             self.discard_detail_edit_of_tab(tab_id);
         }
+        self.forget_closed_panel_compare(tab_id);
         self.notify_tab(tab_id, cx);
     }
 
@@ -347,6 +348,7 @@ impl AppRoot {
         if keep != CellDetailTab::Details {
             self.discard_detail_edit_of_tab(tab_id);
         }
+        self.forget_closed_panel_compare(tab_id);
         self.notify_tab(tab_id, cx);
     }
 
@@ -385,6 +387,7 @@ impl AppRoot {
             runtime.cell_detail.close();
         }
         self.discard_detail_edit_of_tab(tab_id);
+        self.forget_closed_panel_compare(tab_id);
         self.notify_tab(tab_id, cx);
     }
 

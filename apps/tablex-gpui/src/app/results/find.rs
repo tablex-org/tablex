@@ -399,6 +399,7 @@ impl AppRoot {
             }
             None => {}
         }
+        self.follow_panel_compare(tab_id, cx);
         self.notify_tab(tab_id, cx);
     }
 

@@ -23,6 +23,8 @@ pub(in crate::app) const MAX_SIDE_BYTES: usize = 8 << 20;
 const HEX_BYTES: usize = 1 << 20;
 /// A single text line above this has no word diff, only a summary.
 const LONG_LINE_BYTES: usize = 64 << 10;
+/// A draft above this is not read per frame to tell whether it differs from the stored value.
+const DRAFT_CHECK_BYTES: usize = 64 << 10;
 
 /// One side of a compare: a value (text, bytes or NULL) and what it is called in the legend.
 #[derive(Clone, Debug)]
@@ -409,6 +411,8 @@ pub(in crate::app) struct CompareMenu {
     /// Exactly two cells are selected.
     pub(in crate::app) two_cells: bool,
     pub(in crate::app) one_cell: bool,
+    /// The one selected cell has a change staged on it.
+    pub(in crate::app) original: bool,
     /// A document store with exactly two rows selected.
     pub(in crate::app) two_documents: bool,
     /// The name of the marked value, when there is one.
@@ -438,6 +442,7 @@ impl AppRoot {
         CompareMenu {
             two_cells: rows * columns == 2,
             one_cell: rows * columns == 1,
+            original: rows * columns == 1 && self.compare_range(tab_id).is_some_and(|range| self.cell_has_staged_change(tab_id, range.start)),
             two_documents: document_store && rows == 2,
             marked: self.compare_marked.as_ref().map(|marked| marked.menu.clone()),
         }
@@ -464,14 +469,110 @@ impl AppRoot {
             }
         }
         // A document or an array of a document store reads as Extended JSON: it parses, so it can be formatted and its keys ordered.
-        let text = match detail.formatted_json.as_deref().filter(|_| tab.query_mode.is_mongo_find()) {
+        // (A staged edit of the cell is its own text: the JSON is of the stored value.)
+        let text = match detail.formatted_json.as_deref().filter(|_| tab.query_mode.is_mongo_find() && self.pending_cell_text(tab.id, position).is_none()) {
             Some(json) => Arc::from(json),
             None => detail.value.clone(),
         };
+        Ok(self.with_column_hints(tab, position, ValueSide::text(label, text)))
+    }
+
+    /// `side` with what the column of the cell at `position` says about how its text reads (a date, a float).
+    fn with_column_hints(&self, tab: &Tab, position: CellPosition, side: ValueSide) -> ValueSide {
         let (source, grid) = (self.source_column_for_display(tab.id, position.column), self.grid(tab.id));
         let time = source.and_then(|source| grid.source().time_columns()?.get(source).cloned()).map(Arc::new);
         let float = source.and_then(|source| self.resolved_column_type(tab.id, source)).is_some_and(|type_name| super::super::results::column_type::value_kind(&type_name) == super::super::results::column_type::ValueKind::Float);
-        Ok(ValueSide::text(label, text).with_column(time, float))
+        side.with_column(time, float)
+    }
+
+    /// Whether the cell at display `position` has a change staged on it that Apply would write (a new row has no stored value).
+    pub(in crate::app) fn cell_has_staged_change(&self, tab_id: u64, position: CellPosition) -> bool {
+        !self.grid(tab_id).is_staged_row(position.row) && self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.pending_cell_text(position).is_some())
+    }
+
+    /// The stored value of the cell at `position`, as the page holds it: what a staged change or a draft is compared with.
+    fn stored_side(&self, tab: &Tab, position: CellPosition, label: String) -> Result<ValueSide, String> {
+        let no_value = || t!("grid.compare_no_value").into_owned();
+        let grid = self.grid(tab.id);
+        let source_column = self.source_column_for_display(tab.id, position.column).ok_or_else(no_value)?;
+        let source = CellPosition { row: position.row, column: source_column };
+        if tab.query_mode.is_mongo_find() {
+            if self.mongo_row_loading(tab.id, position.row) {
+                return Err(t!("grid.compare_row_loading").into_owned());
+            }
+            let fields = self.mongo_row_fields(tab.id, position.row)?;
+            let name = grid.column_name(source_column).ok_or_else(no_value)?;
+            return Ok(match fields.fields.iter().find(|field| field.name == name) {
+                Some(field) if field.value.is_null() => ValueSide::null(label),
+                Some(field) => ValueSide::text(label, Arc::from(mongo_detail_value(field))),
+                // A field the document does not have: nothing, not NULL.
+                None => ValueSide::text(label, Arc::from("")),
+            });
+        }
+        if grid.cell_is_null(source) {
+            return Ok(ValueSide::null(label));
+        }
+        if let Some(bytes) = self.stored_bytes(tab, source_column, source) {
+            return Ok(if bytes.len() > MAX_SIDE_BYTES { ValueSide::oversized(label, bytes.len()) } else { ValueSide::bytes(label, &bytes) });
+        }
+        let text = grid.full_cell_text(source).or_else(|| grid.cell_text(source).map(|text| text.to_string())).ok_or_else(no_value)?;
+        Ok(self.with_column_hints(tab, position, ValueSide::text(label, Arc::from(text))))
+    }
+
+    /// The bytes of a binary cell as the page holds them (real bytes, or PostgreSQL's `\x` text); `None` for any other cell.
+    fn stored_bytes(&self, tab: &Tab, source_column: usize, source: CellPosition) -> Option<Vec<u8>> {
+        use crate::binary_value::{from_hex_form, HexForm};
+        if tab.query_mode.is_mongo() || tab.query_mode.is_redis() {
+            return None;
+        }
+        let grid = self.grid(tab.id);
+        if let Some(bytes) = grid.cell_bytes(source) {
+            return Some(bytes.to_vec());
+        }
+        if grid.native_type(source_column) == Some("bytea") {
+            return from_hex_form(grid.cell_str(source)?, HexForm::PgBytea);
+        }
+        None
+    }
+
+    /// The cell at `position` as a staged change leaves it against what the page holds: `(Original, Edited)`.
+    fn original_sides(&self, tab: &Tab, position: CellPosition) -> Result<(ValueSide, ValueSide), String> {
+        let mut edited = self.grid_side(tab, position, false)?;
+        let place = std::mem::take(&mut edited.label);
+        edited.label = format!("{place} \u{00B7} {}", t!("grid.compare_edited"));
+        let stored = self.stored_side(tab, position, format!("{place} \u{00B7} {}", t!("grid.compare_original")))?;
+        Ok((stored, edited))
+    }
+
+    /// The draft typed in the Value panel's editor of the cell at `position` as a side: bytes when the cell is binary and the draft
+    /// reads as bytes, else its text.
+    fn draft_side(&self, tab: &Tab, position: CellPosition, draft: &str, label: String) -> ValueSide {
+        let source_column = self.source_column_for_display(tab.id, position.column);
+        let bytes = source_column.and_then(|column| {
+            let source = CellPosition { row: position.row, column };
+            let form = self.binary_column_form(tab, position.row, column, self.grid(tab.id).cell_bytes(source).is_some())?;
+            self.stored_bytes(tab, column, source)?;
+            crate::binary_value::from_hex_form(draft, form)
+        });
+        match bytes {
+            Some(bytes) => ValueSide::bytes(label, &bytes),
+            None => self.with_column_hints(tab, position, ValueSide::text(label, Arc::from(draft))),
+        }
+    }
+
+    /// Whether the draft in the Value panel's editor differs from the stored value of its cell: what the panel's Compare with
+    /// Original button needs. A draft of a big value is taken to differ (reading it per frame would cost more than the button).
+    pub(in crate::app) fn draft_differs_from_original(&self, tab_id: u64, cx: &gpui::App) -> bool {
+        let Some(edit) = self.view(tab_id).detail_ui.edit.as_ref() else { return false };
+        if edit.seed_text.len() > DRAFT_CHECK_BYTES {
+            return true;
+        }
+        let Some(tab) = self.workspace.tab(tab_id) else { return false };
+        match self.stored_side(tab, edit.position, String::new()) {
+            Ok(stored) if stored.bytes.is_some() => true,
+            Ok(stored) => edit.editor.value(cx).as_ref() != if stored.null { "" } else { stored.text.as_ref() },
+            Err(_) => false,
+        }
     }
 
     /// A row of a document store as a side: the document as relaxed Extended JSON, keys in order.
@@ -500,37 +601,122 @@ impl AppRoot {
         self.workspace.tab(tab_id).cloned()
     }
 
+    /// Whether the selection `range` of `tab_id` is one `source` compares.
+    fn compare_fits(&self, tab_id: u64, source: CompareSource, range: CellRange) -> bool {
+        let (rows, columns) = (range.end.row - range.start.row + 1, range.end.column - range.start.column + 1);
+        match source {
+            CompareSource::TwoCells => rows * columns == 2,
+            // A document compare needs a document store.
+            CompareSource::Documents => rows == 2 && self.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_mongo_find()),
+            CompareSource::Marked => rows * columns == 1 && self.compare_marked.is_some(),
+            CompareSource::Clipboard => rows * columns == 1,
+            CompareSource::Original => rows * columns == 1 && self.cell_has_staged_change(tab_id, range.start),
+        }
+    }
+
+    /// The two sides `source` makes of the cells `at` of `tab`.
+    fn panel_sides(&self, tab: &Tab, source: CompareSource, at: CellRange, cx: &gpui::App) -> Result<(ValueSide, ValueSide), String> {
+        match source {
+            CompareSource::TwoCells => Ok((self.grid_side(tab, at.start, false)?, self.grid_side(tab, at.end, false)?)),
+            CompareSource::Documents => Ok((self.document_side(tab, at.start.row)?, self.document_side(tab, at.end.row)?)),
+            CompareSource::Marked => {
+                let marked = self.compare_marked.as_ref().map(|marked| marked.side.clone()).ok_or_else(|| t!("grid.compare_no_value").into_owned())?;
+                Ok((marked, self.grid_side(tab, at.start, true)?))
+            }
+            CompareSource::Clipboard => Ok((self.grid_side(tab, at.start, false)?, Self::clipboard_side(cx))),
+            CompareSource::Original => self.original_sides(tab, at.start),
+        }
+    }
+
+    /// Compares the cells `at` of `tab_id` in the Compare tab of its Value panel. `open` is a command (the panel's Compare tab opens
+    /// and is shown); else it is the panel following the selection (the tab stays as it is).
+    fn compare_in_panel(&mut self, tab_id: u64, source: CompareSource, at: CellRange, open: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.compare_tab_of(tab_id) else { return };
+        match self.panel_sides(&tab, source, at, cx) {
+            Ok((left, right)) => self.show_panel_compare(tab_id, source, at, left, right, open, cx),
+            Err(error) => self.compare_refused(tab_id, error, cx),
+        }
+    }
+
+    /// Makes `left` against `right` what the Compare tab of the Value panel of `tab_id` shows, and diffs them.
+    #[allow(clippy::too_many_arguments)]
+    fn show_panel_compare(&mut self, tab_id: u64, source: CompareSource, at: CellRange, left: ValueSide, right: ValueSide, open: bool, cx: &mut Context<Self>) {
+        let Some(connection) = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()) else { return };
+        let display = self.compare_display_reader(&connection);
+        let mut values = ValuesCompare::new(left, right, display);
+        match self.panel_compares.get_mut(&tab_id) {
+            // The view and the toggles stay as the user left them.
+            Some(panel) => {
+                values.options = panel.state.values.as_ref().map_or(values.options, |held| held.options);
+                panel.state.left.label = values.left.label.clone();
+                panel.state.right.label = values.right.label.clone();
+                panel.state.values = Some(values);
+                (panel.source, panel.at) = (source, at);
+            }
+            // The panel is narrow: it starts in one column.
+            None => {
+                values.options.split = false;
+                let state = DdlCompareState {
+                    left: CompareSide { id: None, label: values.left.label.clone() },
+                    right: CompareSide { id: None, label: values.right.label.clone() },
+                    status: CompareStatus::Loading,
+                    patch: None,
+                    additions: 0,
+                    deletions: 0,
+                    diff: None,
+                    values: Some(values),
+                    fetch: 0,
+                    task: None,
+                };
+                self.panel_compares.insert(tab_id, PanelCompare { state, source, at });
+            }
+        }
+        self.diff_values(CompareKey::Panel(tab_id), cx);
+        if open {
+            self.open_cell_detail_tab(tab_id, CellDetailTab::Compare, cx);
+        } else {
+            self.notify_tab(tab_id, cx);
+        }
+    }
+
+    /// The selection of `tab_id` changed: while the Compare tab of its Value panel is open, it compares what the selection now is
+    /// by the same source, when the selection is one the source takes and other cells than the ones compared. Any other selection
+    /// leaves the last compare shown.
+    pub(in crate::app) fn follow_panel_compare(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some((source, at)) = self.panel_compares.get(&tab_id).map(|panel| (panel.source, panel.at)) else { return };
+        let Some(range) = self.compare_range(tab_id) else { return };
+        if range != at && self.compare_fits(tab_id, source, range) {
+            self.compare_in_panel(tab_id, source, range, false, cx);
+        }
+    }
+
+    /// Drops the compare of the Value panel of `tab_id` once its Compare tab is no longer open.
+    pub(in crate::app) fn forget_closed_panel_compare(&mut self, tab_id: u64) {
+        if self.panel_compares.is_empty() {
+            return;
+        }
+        let open = self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.cell_detail.open && runtime.cell_detail.opened_tabs.contains(&CellDetailTab::Compare));
+        if !open {
+            self.panel_compares.remove(&tab_id);
+        }
+    }
+
     /// "Compare Values": the two selected cells.
     pub(in crate::app) fn compare_grid_values(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let (Some(tab), Some(range)) = (self.compare_tab_of(tab_id), self.compare_range(tab_id)) else { return };
-        let cells: Vec<_> = range.cells().collect();
-        let [first, second] = cells[..] else { return };
-        match (self.grid_side(&tab, first, false), self.grid_side(&tab, second, false)) {
-            (Ok(left), Ok(right)) => self.open_value_compare(&tab.connection_id, left, right, cx),
-            (Err(error), _) | (_, Err(error)) => self.compare_refused(tab_id, error, cx),
-        }
+        let Some(range) = self.compare_range(tab_id).filter(|range| self.compare_fits(tab_id, CompareSource::TwoCells, *range)) else { return };
+        self.compare_in_panel(tab_id, CompareSource::TwoCells, range, true, cx);
     }
 
     /// "Compare Documents": the two selected rows of a document store.
     pub(in crate::app) fn compare_grid_documents(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let (Some(tab), Some(range)) = (self.compare_tab_of(tab_id), self.compare_range(tab_id)) else { return };
-        if range.end.row != range.start.row + 1 {
-            return;
-        }
-        match (self.document_side(&tab, range.start.row), self.document_side(&tab, range.end.row)) {
-            (Ok(left), Ok(right)) => self.open_value_compare(&tab.connection_id, left, right, cx),
-            (Err(error), _) | (_, Err(error)) => self.compare_refused(tab_id, error, cx),
-        }
+        let Some(range) = self.compare_range(tab_id).filter(|range| self.compare_fits(tab_id, CompareSource::Documents, *range)) else { return };
+        self.compare_in_panel(tab_id, CompareSource::Documents, range, true, cx);
     }
 
     /// "Compare with Clipboard": the cell at `position` (the cell detail passes its own), else the one selected cell.
     pub(in crate::app) fn compare_grid_with_clipboard(&mut self, tab_id: u64, position: Option<CellPosition>, cx: &mut Context<Self>) {
-        let Some(tab) = self.compare_tab_of(tab_id) else { return };
         let Some(position) = position.or_else(|| self.single_selected_cell(tab_id)) else { return };
-        match self.grid_side(&tab, position, false) {
-            Ok(left) => self.open_value_compare(&tab.connection_id, left, Self::clipboard_side(cx), cx),
-            Err(error) => self.compare_refused(tab_id, error, cx),
-        }
+        self.compare_in_panel(tab_id, CompareSource::Clipboard, CellRange { start: position, end: position }, true, cx);
     }
 
     /// "Mark for Compare": keeps the selected cell's value for "Compare with Marked", in this tab or another.
@@ -548,12 +734,31 @@ impl AppRoot {
 
     /// "Compare with Marked": the marked value against the selected cell.
     pub(in crate::app) fn compare_grid_with_marked(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let (Some(tab), Some(position)) = (self.compare_tab_of(tab_id), self.single_selected_cell(tab_id)) else { return };
-        let Some(marked) = self.compare_marked.as_ref().map(|marked| marked.side.clone()) else { return };
-        match self.grid_side(&tab, position, true) {
-            Ok(right) => self.open_value_compare(&tab.connection_id, marked, right, cx),
-            Err(error) => self.compare_refused(tab_id, error, cx),
-        }
+        let Some(range) = self.compare_range(tab_id).filter(|range| self.compare_fits(tab_id, CompareSource::Marked, *range)) else { return };
+        self.compare_in_panel(tab_id, CompareSource::Marked, range, true, cx);
+    }
+
+    /// "Compare with Original": the one selected cell with a change staged on it, against its stored value.
+    pub(in crate::app) fn compare_grid_with_original(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(range) = self.compare_range(tab_id).filter(|range| self.compare_fits(tab_id, CompareSource::Original, *range)) else { return };
+        self.compare_in_panel(tab_id, CompareSource::Original, range, true, cx);
+    }
+
+    /// "Compare with Original" of the Value panel's editor: the draft typed there against the stored value of its cell. The sides
+    /// are those of the moment of the click (the draft is not followed while it is typed; the button runs it again).
+    pub(in crate::app) fn compare_draft_with_original(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let (Some(tab), Some(edit)) = (self.compare_tab_of(tab_id), self.view(tab_id).detail_ui.edit.as_ref()) else { return };
+        let (position, draft) = (edit.position, edit.editor.value(cx).to_string());
+        let (original, place) = match self.grid_side(&tab, position, false) {
+            Ok(side) => (side.label.clone(), side.label),
+            Err(error) => return self.compare_refused(tab_id, error, cx),
+        };
+        let stored = match self.stored_side(&tab, position, format!("{original} \u{00B7} {}", t!("grid.compare_original"))) {
+            Ok(stored) => stored,
+            Err(error) => return self.compare_refused(tab_id, error, cx),
+        };
+        let edited = self.draft_side(&tab, position, &draft, format!("{place} \u{00B7} {}", t!("grid.compare_edited")));
+        self.show_panel_compare(tab_id, CompareSource::Original, CellRange { start: position, end: position }, stored, edited, true, cx);
     }
 
     /// The palette's "Compare Cell with Clipboard": the one selected cell of the results the active tab shows.
@@ -571,28 +776,48 @@ impl AppRoot {
         let Some(tab) = self.workspace.active_tab().filter(|tab| assistant::is_sql_editor(tab)).cloned() else { return };
         let text = self.editor_text_for_assistant(tab.id, &tab.sql, cx);
         let left = ValueSide::text(tab.title.clone(), Arc::from(text));
-        self.open_value_compare(&tab.connection_id, left, Self::clipboard_side(cx), cx);
+        self.open_value_compare(&tab.connection_id, left, Self::clipboard_side(cx), CompareOptions::default(), cx);
     }
 
-    /// Opens the compare tab of `left` and `right` and makes the first diff.
-    fn open_value_compare(&mut self, connection: &str, left: ValueSide, right: ValueSide, cx: &mut Context<Self>) {
+    /// "Open in Tab" of the Compare tab of the Value panel: the same two values as the workspace Compare Values tab.
+    pub(in crate::app) fn open_panel_compare_in_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(values) = self.panel_compares.get(&tab_id).and_then(|panel| panel.state.values.as_ref()) else { return };
+        let (left, right, options) = (values.left.clone(), values.right.clone(), CompareOptions { split: true, ..values.options });
+        let Some(connection) = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()) else { return };
+        self.open_value_compare(&connection, left, right, options, cx);
+    }
+
+    /// Opens the compare tab of `left` and `right` and makes the first diff. A Compare Values tab that is open is used again
+    /// (what it held is replaced), so the tabs do not pile up.
+    fn open_value_compare(&mut self, connection: &str, left: ValueSide, right: ValueSide, options: CompareOptions, cx: &mut Context<Self>) {
         let title = t!("grid.compare_values").into_owned();
         let display = self.compare_display_reader(connection);
-        let tab_id = self.workspace.open_compare_tab(connection, &title);
+        let reused = self.workspace.tabs().iter().map(|tab| tab.id).find(|id| self.compare_tabs.get(id).is_some_and(|state| state.values.is_some()));
+        let tab_id = match reused {
+            Some(id) => {
+                if let Some(tab) = self.workspace.tab_mut(id) {
+                    tab.connection_id = connection.to_owned();
+                }
+                id
+            }
+            None => self.workspace.open_compare_tab(connection, &title),
+        };
+        let mut values = ValuesCompare::new(left, right, display);
+        values.options = options;
         let state = DdlCompareState {
-            left: CompareSide { id: None, label: left.label.clone() },
-            right: CompareSide { id: None, label: right.label.clone() },
+            left: CompareSide { id: None, label: values.left.label.clone() },
+            right: CompareSide { id: None, label: values.right.label.clone() },
             status: CompareStatus::Loading,
             patch: None,
             additions: 0,
             deletions: 0,
             diff: None,
-            values: Some(ValuesCompare::new(left, right, display)),
+            values: Some(values),
             fetch: 0,
             task: None,
         };
         self.compare_tabs.insert(tab_id, state);
-        self.diff_values(tab_id, cx);
+        self.diff_values(CompareKey::Tab(tab_id), cx);
         self.activate_tab_ui(tab_id, cx);
         self.notify_chrome(cx);
         cx.notify();
@@ -609,9 +834,9 @@ impl AppRoot {
         TimeFormat { read_as: zone.clone(), target: zone, ..TimeFormat::default() }.resolve().unwrap_or_else(|_| crate::time_zone::Resolved::utc())
     }
 
-    /// Makes the diff of the values the tab holds, off the UI thread; an older one still running is dropped.
-    fn diff_values(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some(state) = self.compare_tabs.get_mut(&tab_id) else { return };
+    /// Makes the diff of the values the compare holds, off the UI thread; an older one still running is dropped.
+    fn diff_values(&mut self, key: CompareKey, cx: &mut Context<Self>) {
+        let Some(state) = self.compare_state_mut(key) else { return };
         let Some(values) = &state.values else { return };
         let (left, right, options) = (values.left.clone(), values.right.clone(), values.options);
         state.fetch += 1;
@@ -619,12 +844,12 @@ impl AppRoot {
         let work = cx.background_executor().spawn(async move { compare_values(&left, &right, options) });
         state.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
-            let _ = this.update(cx, |this, cx| this.values_diffed(tab_id, fetch, result, cx));
+            let _ = this.update(cx, |this, cx| this.values_diffed(key, fetch, result, cx));
         }));
     }
 
-    fn values_diffed(&mut self, tab_id: u64, fetch: u64, result: ValueResult, cx: &mut Context<Self>) {
-        let Some(state) = self.compare_tabs.get_mut(&tab_id).filter(|state| state.fetch == fetch) else { return };
+    fn values_diffed(&mut self, key: CompareKey, fetch: u64, result: ValueResult, cx: &mut Context<Self>) {
+        let Some(state) = self.compare_state_mut(key).filter(|state| state.fetch == fetch) else { return };
         state.task = None;
         let Some(split) = state.values.as_ref().map(|values| values.options.split) else { return };
         let patch = match &result.outcome {
@@ -644,49 +869,57 @@ impl AppRoot {
         if let Some(values) = state.values.as_mut() {
             values.result = Some(result);
         }
-        cx.notify();
+        self.notify_compare(key, cx);
     }
 
     /// Split / Unified: only the view changes.
-    pub(in crate::app) fn set_compare_split(&mut self, tab_id: u64, split: bool, cx: &mut Context<Self>) {
-        let Some(state) = self.compare_tabs.get_mut(&tab_id) else { return };
+    pub(in crate::app) fn set_compare_split(&mut self, key: CompareKey, split: bool, cx: &mut Context<Self>) {
+        let Some(state) = self.compare_state_mut(key) else { return };
         let Some(values) = state.values.as_mut() else { return };
         values.options.split = split;
         if let Some(diff) = &state.diff {
             diff.update(cx, |diff, cx| diff.set_mode(if split { DiffMode::Split } else { DiffMode::Unified }, cx));
         }
-        cx.notify();
+        self.notify_compare(key, cx);
     }
 
-    pub(in crate::app) fn toggle_compare_option(&mut self, tab_id: u64, toggle: Toggle, cx: &mut Context<Self>) {
-        let Some(values) = self.compare_tabs.get_mut(&tab_id).and_then(|state| state.values.as_mut()) else { return };
+    pub(in crate::app) fn toggle_compare_option(&mut self, key: CompareKey, toggle: Toggle, cx: &mut Context<Self>) {
+        let Some(values) = self.compare_state_mut(key).and_then(|state| state.values.as_mut()) else { return };
         let options = &mut values.options;
         match toggle {
             Toggle::FormatJson => options.format_json = !options.format_json,
             Toggle::SortKeys => options.sort_keys = !options.sort_keys,
             Toggle::IgnoreWhitespace => options.ignore_whitespace = !options.ignore_whitespace,
         }
-        self.diff_values(tab_id, cx);
-        cx.notify();
+        self.diff_values(key, cx);
+        self.notify_compare(key, cx);
     }
 
     /// Swap: the left side becomes the right one.
-    pub(in crate::app) fn swap_compare_sides(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some(state) = self.compare_tabs.get_mut(&tab_id) else { return };
+    pub(in crate::app) fn swap_compare_sides(&mut self, key: CompareKey, cx: &mut Context<Self>) {
+        let Some(state) = self.compare_state_mut(key) else { return };
         let Some(values) = state.values.as_mut() else { return };
         std::mem::swap(&mut values.left, &mut values.right);
         std::mem::swap(&mut state.left.label, &mut state.right.label);
         values.make_delta();
-        self.diff_values(tab_id, cx);
-        cx.notify();
+        self.diff_values(key, cx);
+        self.notify_compare(key, cx);
+    }
+
+    /// Redraws what shows the compare: the workspace tab, or the result tab whose panel it is in.
+    fn notify_compare(&mut self, key: CompareKey, cx: &mut Context<Self>) {
+        match key {
+            CompareKey::Tab(_) => cx.notify(),
+            CompareKey::Panel(tab_id) => self.notify_tab(tab_id, cx),
+        }
     }
 
     /// The distance between the two values (`Right is 3 h 12 m 5 s later`): a quiet chip after the title; a click copies the exact
     /// value (the duration as ISO 8601, the number as plain decimal), the tooltip has the exact span and both values.
-    pub(super) fn delta_chip(tab_id: u64, delta: crate::value_delta::ValueDelta, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn delta_chip(key: CompareKey, delta: crate::value_delta::ValueDelta, cx: &mut Context<Self>) -> impl IntoElement {
         let (tooltip, copy) = (delta.tooltip, delta.copy);
         div()
-            .id(("compare-delta", tab_id))
+            .id(("compare-delta", key.id()))
             .debug_selector(|| "compare-delta".into())
             .px(px(8.0))
             .py(px(1.0))
@@ -706,48 +939,65 @@ impl AppRoot {
     }
 
     /// The switches of a values compare: Split / Unified, Format JSON, Sort keys, Ignore whitespace, Swap.
-    pub(super) fn value_controls(tab_id: u64, view: &View, cx: &mut Context<Self>) -> Div {
-        let options = view.options;
+    pub(super) fn value_controls(key: CompareKey, view: &View, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(Self::value_modes(key, view, cx))
+            .child(Self::value_checks(key, view, cx))
+            .child(Self::swap_button(key, false, cx))
+    }
+
+    /// Split and Unified, side by side.
+    pub(super) fn value_modes(key: CompareKey, view: &View, cx: &mut Context<Self>) -> Div {
+        let (options, tab_id) = (view.options, key.id());
         let segment = |id: &'static str, label: Cow<'static, str>, on: bool, split: bool| {
             div().debug_selector(move || id.into()).child(
-                Button::new((id, tab_id)).compact().ghost().selected(on).label(label).on_click(cx.listener(move |this, _, _, cx| this.set_compare_split(tab_id, split, cx))),
+                Button::new((id, tab_id)).compact().ghost().selected(on).label(label).on_click(cx.listener(move |this, _, _, cx| this.set_compare_split(key, split, cx))),
             )
         };
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .child(segment("compare-split", t!("ddl.split"), options.split, true))
+            .child(segment("compare-unified", t!("ddl.unified"), !options.split, false))
+    }
+
+    /// Format JSON, Sort keys and Ignore whitespace.
+    pub(super) fn value_checks(key: CompareKey, view: &View, cx: &mut Context<Self>) -> Div {
+        let (options, tab_id) = (view.options, key.id());
         let check = |id: &'static str, label: Cow<'static, str>, checked: bool, enabled: bool, toggle: Toggle| {
             div().debug_selector(move || id.into()).child(
                 Checkbox::new((id, tab_id))
                     .label(label.into_owned())
                     .checked(checked)
                     .disabled(!enabled)
-                    .on_click(cx.listener(move |this, _: &bool, _, cx| this.toggle_compare_option(tab_id, toggle, cx))),
+                    .on_click(cx.listener(move |this, _: &bool, _, cx| this.toggle_compare_option(key, toggle, cx))),
             )
         };
         div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(segment("compare-split", t!("ddl.split"), options.split, true))
-                    .child(segment("compare-unified", t!("ddl.unified"), !options.split, false)),
-            )
+            .gap_x(px(12.0))
+            .gap_y(px(4.0))
             .child(check("compare-format-json", t!("ddl.format_json"), options.format_json && view.json, view.json, Toggle::FormatJson))
             .child(check("compare-sort-keys", t!("ddl.sort_keys"), options.sort_keys && options.format_json && view.json, view.json && options.format_json, Toggle::SortKeys))
             .child(check("compare-ignore-whitespace", t!("ddl.ignore_whitespace"), options.ignore_whitespace, true, Toggle::IgnoreWhitespace))
-            .child(
-                div().debug_selector(|| "compare-swap".into()).child(
-                    Button::new(("compare-swap", tab_id))
-                        .icon(Icon::empty().path("icons/arrow-left-right.svg").size(px(14.0)))
-                        .label(t!("ddl.swap"))
-                        .with_size(Size::Small)
-                        .compact()
-                        .outline()
-                        .on_click(cx.listener(move |this, _, _, cx| this.swap_compare_sides(tab_id, cx))),
-                ),
-            )
+    }
+
+    /// Swap: labelled in the tab, an icon with a tooltip in the narrow panel.
+    pub(super) fn swap_button(key: CompareKey, icon_only: bool, cx: &mut Context<Self>) -> Div {
+        let button = Button::new(("compare-swap", key.id()))
+            .icon(Icon::empty().path("icons/arrow-left-right.svg").size(px(14.0)))
+            .with_size(Size::Small)
+            .compact()
+            .on_click(cx.listener(move |this, _, _, cx| this.swap_compare_sides(key, cx)));
+        let button = if icon_only { button.ghost().tooltip(t!("ddl.swap")) } else { button.outline().label(t!("ddl.swap")) };
+        div().debug_selector(|| "compare-swap".into()).child(button)
     }
 }
 
@@ -787,6 +1037,9 @@ pub(in crate::app) fn append_menu(
         if let Some(marked) = items.marked {
             menu = menu.item(item("compare-with-marked", t!("grid.compare_with_marked", name = marked).into_owned(), AppRoot::compare_grid_with_marked));
         }
+    }
+    if items.original {
+        menu = menu.item(item("compare-with-original", t!("grid.compare_with_original").into_owned(), AppRoot::compare_grid_with_original));
     }
     menu
 }

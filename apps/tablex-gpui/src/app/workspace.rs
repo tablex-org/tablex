@@ -499,6 +499,7 @@ impl AppRoot {
         self.properties_edits.remove(&tab_id);
         self.source_tabs.remove(&tab_id);
         self.compare_tabs.remove(&tab_id);
+        self.panel_compares.remove(&tab_id);
         self.file_changes.tab_removed(tab_id);
         self.imports.remove(&tab_id);
         self.mock_datas.remove(&tab_id);
@@ -838,7 +839,12 @@ impl AppRoot {
             TabKind::Results => ClosedTab::Results { owner: self.results_source(tab_id)? },
             TabKind::CellDetail => {
                 let owner = self.cell_detail_source(tab_id)?;
-                ClosedTab::CellDetail { owner, panel: self.workspace.runtime(owner)?.cell_detail.tab }
+                // A compare holds nothing to bring back: the panel comes back on its Value tab.
+                let panel = match self.workspace.runtime(owner)?.cell_detail.tab {
+                    CellDetailTab::Compare => CellDetailTab::Details,
+                    panel => panel,
+                };
+                ClosedTab::CellDetail { owner, panel }
             }
             TabKind::Compare => {
                 let state = self.compare_tabs.get(&tab_id)?;

@@ -270,6 +270,8 @@ pub struct AppRoot {
     partitions: partitions::PartitionsState,
     /// The state of each DDL compare tab (see `ddl_compare`).
     compare_tabs: HashMap<u64, ddl_compare::DdlCompareState>,
+    /// The values compare of the Value panel of each result tab (see `ddl_compare::values`).
+    panel_compares: HashMap<u64, ddl_compare::PanelCompare>,
     /// The value marked for "Compare with Marked" (see `ddl_compare::values`).
     compare_marked: Option<ddl_compare::values::Marked>,
     /// The banner and the running check of each tab bound to a `.sql` file (see `file_changed`).
@@ -617,6 +619,7 @@ impl AppRoot {
             #[cfg(test)]
             accounts_injected: None,
             compare_tabs: HashMap::new(),
+            panel_compares: HashMap::new(),
             compare_marked: None,
             file_changes: Default::default(),
             table_stats: sidebar_epoch.watch(Default::default()),

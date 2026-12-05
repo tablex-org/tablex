@@ -3,15 +3,15 @@
 // real clicks and the Compare Values item of the cell menu. The reading and the arithmetic are proved in `value_delta`.
 
 /// The delta of the compare tab `tab_id`: `(chip text, tooltip, what a click copies)`; `None` when the tab has no chip.
-fn vd_delta(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tab_id: u64) -> Option<(String, String, String)> {
+fn vd_delta(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tab_id: ddl_compare::CompareKey) -> Option<(String, String, String)> {
     let drawn = visual.debug_bounds("compare-delta").is_some();
-    let held = app.read_with(visual, |this, _| this.compare_tabs[&tab_id].values.as_ref().and_then(|values| values.delta.clone()));
+    let held = app.read_with(visual, |this, _| this.compare_state(tab_id).unwrap().values.as_ref().and_then(|values| values.delta.clone()));
     assert_eq!(drawn, held.is_some(), "the chip is drawn exactly when there is a delta");
     held.map(|delta| (delta.text, delta.tooltip, delta.copy))
 }
 
 /// Compares the cells from `from` to `to` of the page through the cell menu; returns the compare tab.
-fn vd_compare(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, from: (usize, usize), to: (usize, usize)) -> u64 {
+fn vd_compare(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, from: (usize, usize), to: (usize, usize)) -> ddl_compare::CompareKey {
     vc_menu(visual, from, to);
     vc_click(visual, "compare-values");
     let tab = vc_tab(app, visual);
@@ -20,7 +20,7 @@ fn vd_compare(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext,
 }
 
 /// Compares the cell at `at` with the clipboard `text` through the cell menu; returns the compare tab.
-fn vd_compare_clipboard(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, at: (usize, usize), text: &str) -> u64 {
+fn vd_compare_clipboard(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, at: (usize, usize), text: &str) -> ddl_compare::CompareKey {
     vc_click_cell(visual, at.0, at.1, Default::default());
     vc_set_clipboard(visual, text);
     vc_right_click(visual, at.0, at.1);
@@ -30,12 +30,9 @@ fn vd_compare_clipboard(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTe
     tab
 }
 
-/// Back to the result tab `result`, with the compare tab `compare` closed.
-fn vd_close_compare(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, result: u64, compare: u64) {
-    app.update(visual, |this, cx| {
-        this.close_tab(compare, cx);
-        this.workspace.activate_tab(result);
-    });
+/// The compare of the panel of the result tab `result` closed with its tab of the panel.
+fn vd_close_compare(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, result: u64, _compare: ddl_compare::CompareKey) {
+    app.update(visual, |this, cx| this.close_cell_detail_tab(result, CellDetailTab::Compare, cx));
     settle(visual);
 }
 

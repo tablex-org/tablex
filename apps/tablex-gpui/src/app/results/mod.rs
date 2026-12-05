@@ -795,6 +795,7 @@ impl AppRoot {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.cell_detail.close();
         }
+        self.forget_closed_panel_compare(tab_id);
         let view = self.view_mut(tab_id);
         view.grid_ui.visible_columns = derived.visible_columns;
         view.grid_ui.pinned = derived.pinned;

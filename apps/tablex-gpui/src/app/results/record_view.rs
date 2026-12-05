@@ -126,6 +126,7 @@ impl AppRoot {
         self.view(tab_id)
             .grid_scroll
             .scroll_to_item(position.row, gpui::ScrollStrategy::Nearest);
+        self.follow_panel_compare(tab_id, cx);
         self.notify_tab(tab_id, cx);
     }
 
@@ -152,6 +153,7 @@ impl AppRoot {
         self.view(tab_id)
             .record_scroll
             .scroll_to_item(field, gpui::ScrollStrategy::Nearest);
+        self.follow_panel_compare(tab_id, cx);
         self.notify_tab(tab_id, cx);
     }
 

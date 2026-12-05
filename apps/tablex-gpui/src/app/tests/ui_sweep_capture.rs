@@ -340,12 +340,14 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("data-dictionary-mongo", "connection-tree", "sample", |c| sweep_data_dictionary(c, true)),
     ("ssh-profiles-page", "connection-tree", "sample", sweep_ssh_profiles_page),
     ("fk-nav-menu", "connection-tree", "sample", sweep_fk_nav),
-    ("compare-values", "connection-tree", "sample", |c| sweep_compare_values(c, false)),
-    ("compare-values-unified", "connection-tree", "sample", |c| sweep_compare_values(c, true)),
+    ("compare-values", "connection-tree", "sample", |c| sweep_compare_values(c, false, false)),
+    ("compare-values-unified", "connection-tree", "sample", |c| sweep_compare_values(c, true, false)),
+    ("compare-values-bottom", "connection-tree", "sample", |c| sweep_compare_values(c, true, true)),
     ("compare-delta-dates", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, None)),
     ("compare-delta-time", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, Some("2024-10-05 13:27:35"))),
     ("compare-delta-numbers", "connection-tree", "sample", |c| sweep_compare_delta(c, 5, None)),
     ("compare-identical", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, Some("2024-10-04"))),
+    ("compare-original", "connection-tree", "sample", sweep_compare_original),
     ("footer-span", "connection-tree", "sample", sweep_footer_span),
     ("virtual-keys-dialog", "connection-tree", "sample", |c| sweep_virtual_keys(c, "dialog")),
     ("virtual-keys-dialog-foreign", "connection-tree", "sample", |c| sweep_virtual_keys(c, "foreign")),
@@ -1598,14 +1600,15 @@ fn sweep_fk_nav(c: &mut SweepCapture) -> Result<(), String> {
     c.shot(&name, c.handle)
 }
 
-/// B6: two cells of `status` selected, the cell menu (Compare Values), then the diff tab.
-fn sweep_compare_values(c: &mut SweepCapture, unified: bool) -> Result<(), String> {
+/// B6: two cells of `status` selected, the cell menu (Compare Values), then the diff in the Compare tab of the Value panel, which starts
+/// in one column (`unified`; else Split is switched on) at the right, or at the bottom.
+fn sweep_compare_values(c: &mut SweepCapture, unified: bool, bottom: bool) -> Result<(), String> {
     sweep_open_orders(c);
     let name = c.name.clone();
     c.mouse(740.0, 253.0, gpui::MouseButton::Left);
     c.mouse_with(740.0, 279.0, gpui::MouseButton::Left, gpui::Modifiers::shift());
     c.mouse_with(740.0, 279.0, gpui::MouseButton::Right, Default::default());
-    if !unified {
+    if !unified && !bottom {
         c.shot(&format!("{name}-menu"), c.handle)?;
         c.key("escape");
     }
@@ -1613,16 +1616,18 @@ fn sweep_compare_values(c: &mut SweepCapture, unified: bool) -> Result<(), Strin
         let tab_id = this.active_id();
         this.compare_grid_values(tab_id, cx);
     });
-    for _ in 0..20 {
-        c.settle();
-        if c.with_app(|this, _, _| this.compare_tabs.values().any(|state| state.values.as_ref().is_some_and(|values| values.result.is_some()))) {
-            break;
-        }
-    }
-    if unified {
+    sweep_wait_panel_compare(c);
+    if !unified {
         c.with_app(|this, _, cx| {
             let tab_id = this.active_id();
-            this.set_compare_split(tab_id, false, cx);
+            this.set_compare_split(crate::app::ddl_compare::CompareKey::Panel(tab_id), true, cx);
+        });
+        c.settle();
+    }
+    if bottom {
+        c.with_app(|this, _, cx| {
+            let tab_id = this.active_id();
+            this.set_cell_detail_placement(tab_id, CellDetailPlacement::Bottom, cx);
         });
         c.settle();
     }
@@ -1649,13 +1654,44 @@ fn sweep_compare_delta(c: &mut SweepCapture, column: usize, clipboard: Option<&s
             None => this.compare_grid_values(tab_id, cx),
         }
     });
+    sweep_wait_panel_compare(c);
+    c.shot(&name, c.handle)
+}
+
+/// Compare with Original on `orders`: a staged edit of row 1, column 1, the cell menu that offers it, then the panel.
+fn sweep_compare_original(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_open_orders(c);
+    let name = c.name.clone();
+    let editor = c.with_app(|this, window, cx| {
+        let tab_id = this.active_id();
+        this.begin_inline_edit(tab_id, 1, 1, window, cx);
+        this.av().grid_ui.inline_edit.as_ref().map(|edit| edit.editor.clone())
+    });
+    let editor = editor.ok_or("no inline editor")?;
+    c.cx.update_window(c.handle, |_, window, app| match (editor.as_input(), editor.as_textarea()) {
+        (Some(input), _) => input.update(app, |state, cx| state.set_value("an edited value", window, cx)),
+        (_, Some(area)) => area.update(app, |state, cx| state.set_value("an edited value", window, cx)),
+        _ => {}
+    })
+    .map_err(|error| error.to_string())?;
+    c.with_app(|this, window, cx| {
+        let tab_id = this.active_id();
+        this.commit_inline_edit(tab_id, InlineEditExit::Submit, Some(window), cx);
+        this.av().grid_ui.selection.borrow_mut().select(CellPosition { row: 1, column: 1 });
+        this.compare_grid_with_original(tab_id, cx);
+    });
+    sweep_wait_panel_compare(c);
+    c.shot(&name, c.handle)
+}
+
+/// Runs until the compare of the Value panel has its diff.
+fn sweep_wait_panel_compare(c: &mut SweepCapture) {
     for _ in 0..20 {
         c.settle();
-        if c.with_app(|this, _, _| this.compare_tabs.values().any(|state| state.values.as_ref().is_some_and(|values| values.result.is_some()))) {
+        if c.with_app(|this, _, _| this.panel_compares.values().any(|panel| panel.state.values.as_ref().is_some_and(|values| values.result.is_some()))) {
             break;
         }
     }
-    c.shot(&name, c.handle)
 }
 
 /// The footer of `orders` with the dates of `created` (rows 0 to 5) and the floats of `score` selected: the numbers and the span of the
