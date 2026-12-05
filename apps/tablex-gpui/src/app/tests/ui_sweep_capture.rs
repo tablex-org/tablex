@@ -1066,7 +1066,8 @@ fn sweep_connection_url(c: &mut SweepCapture) -> Result<(), String> {
     c.shot_all(&format!("{name}-revealed"))
 }
 
-/// The type picker with the presets in it (Relational, then Docs/Cache/Search with a preset chosen), then the form of a preset.
+/// The type picker with the presets in it (Relational, Docs/Cache/Search, Analytics and Time series, each with a preset chosen),
+/// then the form of a preset.
 fn sweep_connection_presets(c: &mut SweepCapture) -> Result<(), String> {
     let inputs = c
         .with_app(|this, _, _| this.connection_ui.last_inputs.clone())
@@ -1078,6 +1079,12 @@ fn sweep_connection_presets(c: &mut SweepCapture) -> Result<(), String> {
     c.with_app(|_, window, cx| inputs.pick_tile("valkey", window, cx));
     c.settle();
     c.shot_all(&format!("{name}-docs"))?;
+    c.with_app(|_, window, cx| inputs.pick_tile("starrocks", window, cx));
+    c.settle();
+    c.shot_all(&format!("{name}-analytics"))?;
+    c.with_app(|_, window, cx| inputs.pick_tile("questdb", window, cx));
+    c.settle();
+    c.shot_all(&format!("{name}-time-series"))?;
     c.with_app(|_, window, cx| {
         inputs.pick_tile("cockroachdb", window, cx);
         inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx);
