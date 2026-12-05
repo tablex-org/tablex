@@ -421,6 +421,11 @@ impl AppRoot {
                     )
                 })
         };
+        // Two short one-line values in the panel: two cards in place of the names and the diff.
+        let cards = values.as_ref().filter(|_| matches!(key, CompareKey::Panel(_)) && status == CompareStatus::Ready).and_then(|view| Self::value_cards(key, view, (left.clone(), right.clone()), cx));
+        if let Some(cards) = cards {
+            return div().flex_1().min_w_0().min_h_0().flex().flex_col().bg(theme::background()).child(cards);
+        }
         let nulls = values.as_ref().map_or((false, false), |view| view.null);
         let delta = values.as_ref().and_then(|view| view.delta.clone());
         let in_panel = matches!(key, CompareKey::Panel(_));

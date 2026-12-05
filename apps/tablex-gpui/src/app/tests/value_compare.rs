@@ -98,8 +98,7 @@ fn vc_back_to(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext,
 }
 
 #[gpui::test]
-fn two_selected_cells_compare_in_the_value_panel_that_switches_to_split_and_swaps(cx: &mut TestAppContext) {
-    use gpui_component::diff::DiffMode;
+fn two_selected_cells_compare_in_the_value_panel_as_two_cards_that_swap(cx: &mut TestAppContext) {
     let (app, visual, orders) = sql_table_app(cx);
     // `status` of rows 1 and 2: two cells, one above the other.
     vc_menu(visual, (1, 2), (2, 2));
@@ -121,27 +120,26 @@ fn two_selected_cells_compare_in_the_value_panel_that_switches_to_split_and_swap
     assert_eq!((added, removed), (1, 1), "{patch:?}");
     let patch = patch.unwrap();
     assert!(patch.contains("\n-pending\n") && patch.contains("\n+active\n"), "{patch}");
-    for selector in ["cell-detail-compare", "compare-diff", "compare-legend", "compare-split", "compare-unified", "compare-options", "compare-swap", "compare-copy", "cell-detail-compare-tab", "cell-detail-compare-open-in-tab"] {
+    // Two short values: a card each, no diff, no names line, no counts.
+    for selector in ["cell-detail-compare", "compare-cards", "compare-card-left", "compare-card-right", "compare-options", "compare-swap", "cell-detail-compare-tab", "cell-detail-compare-open-in-tab"] {
         assert!(visual.debug_bounds(selector).is_some(), "{selector} is drawn");
     }
-    assert!(visual.debug_bounds("compare-refresh").is_none(), "values have nothing to fetch again");
-    assert!(visual.debug_bounds("compare-counts").is_none(), "a line against a line: no line counts");
-    // The options are a menu of the header; the values are no JSON, so Ignore whitespace is all it has.
+    for selector in ["compare-diff", "compare-legend", "compare-counts", "compare-refresh", "compare-card-same"] {
+        assert!(visual.debug_bounds(selector).is_none(), "{selector} is not drawn");
+    }
+    // The left card is above the right one.
+    let (left, right) = (visual.debug_bounds("compare-card-left").unwrap(), visual.debug_bounds("compare-card-right").unwrap());
+    assert!(left.bottom() < right.top(), "{left:?} above {right:?}");
+    // The menu of the header: no Unified / Split for two cards, no JSON switches for no JSON; Ignore whitespace and Copy.
     vc_click(visual, "compare-options");
-    assert!(visual.debug_bounds("compare-ignore-whitespace").is_some());
-    assert!(visual.debug_bounds("compare-format-json").is_none() && visual.debug_bounds("compare-sort-keys").is_none());
+    assert!(visual.debug_bounds("compare-ignore-whitespace").is_some() && visual.debug_bounds("compare-copy").is_some());
+    for selector in ["compare-unified", "compare-split", "compare-format-json", "compare-sort-keys"] {
+        assert!(visual.debug_bounds(selector).is_none(), "{selector} is not offered");
+    }
     visual.simulate_keystrokes("escape");
     settle(visual);
+    assert!(visual.debug_bounds("compare-ignore-whitespace").is_none(), "Escape closes the menu");
     assert_eq!(vc_labels(&app, visual, tab), ("status \u{00B7} row 2".to_owned(), "status \u{00B7} row 3".to_owned()));
-    assert_eq!(vc_mode(&app, visual, tab), DiffMode::Unified, "the narrow panel starts in one column");
-
-    // Split, and back to unified.
-    vc_click(visual, "compare-split");
-    assert_eq!(vc_mode(&app, visual, tab), DiffMode::Split);
-    app.read_with(visual, |this, _| assert!(this.compare_state(tab).unwrap().values.as_ref().unwrap().options.split));
-    vc_click(visual, "compare-unified");
-    assert_eq!(vc_mode(&app, visual, tab), DiffMode::Unified);
-    vc_click(visual, "compare-split");
 
     // Swap: the right value is now the left one, the patch turns around, the view stays.
     vc_click(visual, "compare-swap");
@@ -151,9 +149,10 @@ fn two_selected_cells_compare_in_the_value_panel_that_switches_to_split_and_swap
     let patch = patch.unwrap();
     assert!(patch.contains("\n-active\n") && patch.contains("\n+pending\n"), "{patch}");
     assert_eq!(vc_labels(&app, visual, tab), ("status \u{00B7} row 3".to_owned(), "status \u{00B7} row 2".to_owned()));
-    assert_eq!(vc_mode(&app, visual, tab), DiffMode::Split);
+    assert!(visual.debug_bounds("compare-cards").is_some());
 
-    // Copy hands out the patch.
+    // Copy, in the menu, hands out the patch.
+    vc_click(visual, "compare-options");
     vc_click(visual, "compare-copy");
     assert_eq!(visual.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(patch.as_str()));
 }
@@ -217,10 +216,10 @@ fn a_null_cell_compares_as_null_with_a_badge_and_the_same_value_is_identical(cx:
     vc_click(visual, "compare-with-clipboard");
     let tab = vc_tab(&app, visual);
     vc_wait_diffed(&app, visual, tab);
-    // The legend says so and the view shows the value itself, unchanged on both sides; there is no patch to copy.
+    // One card holds the value for both, and a note says they are the same; there is no patch to copy.
     assert!(visual.debug_bounds("compare-identical-note").is_some(), "the cell and the clipboard are the same");
     assert!(visual.debug_bounds("compare-identical").is_none(), "no bare sentence in place of the value");
-    assert!(visual.debug_bounds("compare-diff").is_some(), "the value is shown");
+    assert!(visual.debug_bounds("compare-card-same").is_some() && visual.debug_bounds("compare-card-left").is_none(), "the value is shown once");
     assert_eq!(vc_found(&app, visual, tab), (0, 0, None));
     assert!(visual.debug_bounds("compare-counts").is_none());
     let unchanged = app.read_with(visual, |this, _| this.compare_state(tab).unwrap().values.as_ref().and_then(|values| values.result.as_ref()?.unchanged.clone()));
@@ -280,7 +279,7 @@ fn a_marked_value_compares_with_a_cell_of_another_tab_and_follows_the_selection(
     });
     assert!(left.starts_with("orders \u{00B7} name \u{00B7} row 3"), "{left}");
     assert!(right.starts_with("fixture_table_01 \u{00B7} ") && right.ends_with("row 1"), "{right}");
-    assert!(visual.debug_bounds("compare-diff").is_some());
+    assert!(visual.debug_bounds("compare-cards").is_some(), "two short values: two cards");
 
     // One other cell: the marked value against it. Two cells leave it as it is.
     vc_click_cell(visual, 1, 0, Default::default());
@@ -520,7 +519,18 @@ fn two_selected_documents_compare_as_sorted_relaxed_json_in_a_document_store(cx:
         }
         assert_eq!((state.left.label.as_str(), state.right.label.as_str()), ("row 1", "row 2"));
     });
-    assert!(visual.debug_bounds("compare-diff").is_some(), "two different documents show a diff");
+    assert!(visual.debug_bounds("compare-diff").is_some() && visual.debug_bounds("compare-cards").is_none(), "two different documents show a diff");
+
+    // Several lines: the menu offers one column or two; the narrow panel starts in one.
+    use gpui_component::diff::DiffMode;
+    assert_eq!(vc_mode(&app, visual, tab), DiffMode::Unified, "the narrow panel starts in one column");
+    vc_click(visual, "compare-options");
+    vc_click(visual, "compare-split");
+    assert_eq!(vc_mode(&app, visual, tab), DiffMode::Split);
+    app.read_with(visual, |this, _| assert!(this.compare_state(tab).unwrap().values.as_ref().unwrap().options.split));
+    vc_click(visual, "compare-options");
+    vc_click(visual, "compare-unified");
+    assert_eq!(vc_mode(&app, visual, tab), DiffMode::Unified);
 }
 
 #[gpui::test]

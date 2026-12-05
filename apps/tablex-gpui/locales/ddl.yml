@@ -168,6 +168,9 @@ ddl:
   values_identical:
     en: The two values are identical.
     vi: Hai giá trị giống hệt nhau.
+  empty_value:
+    en: Empty
+    vi: Rỗng
   values_identical_short:
     en: Identical
     vi: Giống nhau

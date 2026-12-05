@@ -23,6 +23,8 @@ pub(in crate::app) const MAX_SIDE_BYTES: usize = 8 << 20;
 const HEX_BYTES: usize = 1 << 20;
 /// A single text line above this has no word diff, only a summary.
 const LONG_LINE_BYTES: usize = 64 << 10;
+/// Two single-line values up to this many bytes each are shown as two cards with the changed words marked, not as a diff.
+const INLINE_BYTES: usize = 1 << 10;
 /// A draft above this is not read per frame to tell whether it differs from the stored value.
 const DRAFT_CHECK_BYTES: usize = 64 << 10;
 
@@ -158,6 +160,103 @@ pub(in crate::app) struct ValueResult {
     /// For two identical values: a patch with every line as context, so the view shows the value itself instead of an empty
     /// page. `None` for every other outcome (and Copy hands out nothing).
     pub(in crate::app) unchanged: Option<String>,
+    /// Two short single-line texts: what each card shows and which of it changed.
+    pub(in crate::app) inline: Option<Arc<Inline>>,
+}
+
+/// Two short one-line values as the narrow panel shows them: each text with the byte ranges that are not in the other one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct Inline {
+    pub(in crate::app) left: String,
+    pub(in crate::app) right: String,
+    pub(in crate::app) left_changes: Vec<std::ops::Range<usize>>,
+    pub(in crate::app) right_changes: Vec<std::ops::Range<usize>>,
+}
+
+/// The words of a line: runs of letters and digits, runs of whitespace, and every other character alone (`2026-03-31 08:14`
+/// is `2026`, `-`, `03`, `-`, `31`, ` `, `08`, `:`, `14`): a changed number or name is marked whole, not as stray letters.
+fn words(text: &str) -> Vec<&str> {
+    let kind = |c: char| if c.is_alphanumeric() || c == '_' { 0 } else if c.is_whitespace() { 1 } else { 2 };
+    let mut words = Vec::new();
+    let mut start = 0;
+    let mut last: Option<u8> = None;
+    for (at, c) in text.char_indices() {
+        let k = kind(c);
+        if last.is_some_and(|last| last != k || k == 2) {
+            words.push(&text[start..at]);
+            start = at;
+        }
+        last = Some(k);
+    }
+    if start < text.len() {
+        words.push(&text[start..]);
+    }
+    words
+}
+
+/// What of `left` and of `right` is not in the other: the changed words as byte ranges, two ranges a character apart joined into
+/// one. Two texts with less than a quarter in common are changed as a whole (a scatter of marks tells nothing).
+fn inline_changes(left: &str, right: &str) -> (Vec<std::ops::Range<usize>>, Vec<std::ops::Range<usize>>) {
+    let (a, b) = (words(left), words(right));
+    let starts = |words: &[&str]| {
+        let mut starts = Vec::with_capacity(words.len() + 1);
+        let mut at = 0;
+        for word in words {
+            starts.push(at);
+            at += word.len();
+        }
+        starts.push(at);
+        starts
+    };
+    let (sa, sb) = (starts(&a), starts(&b));
+    let mut input = imara_diff::InternedInput::default();
+    input.update_before(a.iter().copied());
+    input.update_after(b.iter().copied());
+    let mut diff = imara_diff::Diff::compute(imara_diff::Algorithm::Myers, &input);
+    diff.postprocess_no_heuristic(&input);
+    let (mut left_changes, mut right_changes) = (Vec::new(), Vec::new());
+    let push = |ranges: &mut Vec<std::ops::Range<usize>>, range: std::ops::Range<usize>, text: &str| {
+        if range.is_empty() {
+            return;
+        }
+        match ranges.last_mut() {
+            Some(last) if text[last.end..range.start].chars().count() <= 1 => last.end = range.end,
+            _ => ranges.push(range),
+        }
+    };
+    let mut changed = 0;
+    for hunk in diff.hunks() {
+        let (old, new) = (hunk.before.start as usize..hunk.before.end as usize, hunk.after.start as usize..hunk.after.end as usize);
+        changed += sa[old.end] - sa[old.start];
+        push(&mut left_changes, sa[old.start]..sa[old.end], left);
+        push(&mut right_changes, sb[new.start]..sb[new.end], right);
+    }
+    let same = left.len() - changed;
+    if same * 4 < left.len().max(right.len()) {
+        let whole = |text: &str| if text.is_empty() { Vec::new() } else { std::iter::once(0..text.len()).collect() };
+        return (whole(left), whole(right));
+    }
+    (left_changes, right_changes)
+}
+
+/// The cards of two short one-line texts, `None` for anything longer; a NULL side shows no text and marks nothing.
+fn inline(left: &ValueSide, right: &ValueSide, l: &str, r: &str) -> Option<Arc<Inline>> {
+    // The line diff reads a text without its last line ending, and so do the cards (the collapsed texts end with one).
+    let (l, r) = (l.strip_suffix('\n').unwrap_or(l), r.strip_suffix('\n').unwrap_or(r));
+    let short = |text: &str| text.len() <= INLINE_BYTES && !text.contains('\n');
+    if !short(l) || !short(r) {
+        return None;
+    }
+    let (mut left_changes, mut right_changes) = if l == r { Default::default() } else { inline_changes(l, r) };
+    let whole = |text: &str| if text.is_empty() { Vec::new() } else { std::iter::once(0..text.len()).collect() };
+    match (left.null, right.null) {
+        (true, true) => (left_changes, right_changes) = Default::default(),
+        (true, false) => (left_changes, right_changes) = (Vec::new(), whole(r)),
+        (false, true) => (left_changes, right_changes) = (whole(l), Vec::new()),
+        _ => {}
+    }
+    let text = |side: &ValueSide, text: &str| if side.null { String::new() } else { text.to_owned() };
+    Some(Arc::new(Inline { left: text(left, l), right: text(right, r), left_changes, right_changes }))
 }
 
 /// A patch of `text` against itself: one hunk of context lines, no change.
@@ -239,7 +338,7 @@ fn hex_dump(bytes: &[u8]) -> String {
 
 /// The diff of two values. Runs off the UI thread (a side can be 8 MiB).
 pub(in crate::app) fn compare_values(left: &ValueSide, right: &ValueSide, options: CompareOptions) -> ValueResult {
-    let done = |outcome| ValueResult { outcome, json: false, unchanged: None };
+    let done = |outcome| ValueResult { outcome, json: false, unchanged: None, inline: None };
     if left.missing || right.missing {
         return done(ValueOutcome::ClipboardEmpty);
     }
@@ -286,9 +385,9 @@ fn compare_text(left: &ValueSide, right: &ValueSide, options: CompareOptions) ->
         let sorted = |text: &str, pretty: String| if options.sort_keys { json_sorted(text).unwrap_or(pretty) } else { pretty };
         (l, r) = (Cow::Owned(sorted(&l, pretty_left)), Cow::Owned(sorted(&r, pretty_right)));
     }
-    let done = |outcome| ValueResult { outcome, json, unchanged: None };
+    let done = |outcome| ValueResult { outcome, json, unchanged: None, inline: None };
     // Identical: the value as the view would have shown it, every line unchanged.
-    let same = |shown: &str| ValueResult { unchanged: Some(unchanged_patch(shown)), ..done(ValueOutcome::Identical) };
+    let same = |shown: &str| ValueResult { unchanged: Some(unchanged_patch(shown)), inline: inline(left, right, shown, shown), ..done(ValueOutcome::Identical) };
     // A single long line has no useful word diff.
     let long_line = |text: &str| text.len() > LONG_LINE_BYTES && !text.contains('\n');
     if long_line(&l) || long_line(&r) {
@@ -300,14 +399,16 @@ fn compare_text(left: &ValueSide, right: &ValueSide, options: CompareOptions) ->
     let (collapsed_left, collapsed_right) = (collapse_whitespace(&l), collapse_whitespace(&r));
     let whitespace_only = collapsed_left == collapsed_right;
     if !options.ignore_whitespace {
-        return done(ValueOutcome::Patch { patch, whitespace_only });
+        return ValueResult { inline: inline(left, right, &l, &r), ..done(ValueOutcome::Patch { patch, whitespace_only }) };
     }
-    done(if whitespace_only {
-        ValueOutcome::WhitespaceOnly
-    } else {
-        // The patch of the collapsed texts; the sides are never empty here, so it exists.
-        unified_patch_as(&collapsed_left, &collapsed_right, ("a/left.txt", "b/right.txt")).map_or(ValueOutcome::Identical, |patch| ValueOutcome::Patch { patch, whitespace_only: false })
-    })
+    if whitespace_only {
+        return done(ValueOutcome::WhitespaceOnly);
+    }
+    // The patch of the collapsed texts; the sides are never empty here, so it exists.
+    match unified_patch_as(&collapsed_left, &collapsed_right, ("a/left.txt", "b/right.txt")) {
+        Some(patch) => ValueResult { inline: inline(left, right, &collapsed_left, &collapsed_right), ..done(ValueOutcome::Patch { patch, whitespace_only: false }) },
+        None => done(ValueOutcome::Identical),
+    }
 }
 
 /// What a values compare tab holds.
@@ -340,6 +441,8 @@ pub(in crate::app) struct View {
     pub(in crate::app) identical: bool,
     /// What the view shows is a line on each side at most: no line numbers, no line counts.
     pub(in crate::app) one_line: bool,
+    /// Two short one-line values: the panel shows them as two cards instead of a diff.
+    pub(in crate::app) inline: Option<Arc<Inline>>,
 }
 
 impl ValuesCompare {
@@ -363,6 +466,7 @@ impl ValuesCompare {
             whitespace_only,
             note: self.note(),
             identical: self.result.as_ref().is_some_and(|result| result.unchanged.is_some()),
+            inline: self.result.as_ref().and_then(|result| result.inline.clone()),
             one_line: self.result.as_ref().is_some_and(|result| {
                 let shown = match &result.outcome {
                     ValueOutcome::Patch { patch, .. } => Some(patch.as_str()),
@@ -949,52 +1053,51 @@ impl AppRoot {
         self.notify_compare(key, cx);
     }
 
-    /// The compare's controls in the Value panel's header, as icons: Unified and Split, the options (a menu: Ignore whitespace, and
-    /// Format JSON and Sort keys when the values are JSON), Swap and Copy. `None` while the panel holds no values compare.
+    /// The compare's controls in the Value panel's header: Swap, and a menu of the rest (Unified and Split while a diff is shown,
+    /// Format JSON and Sort keys when the values are JSON, Ignore whitespace, Copy the difference). `None` while the panel holds
+    /// no values compare.
     pub(in crate::app) fn panel_compare_actions(&self, tab_id: u64, cx: &mut Context<Self>) -> Option<Div> {
         use super::super::results::placement::panel_icon_button;
         let key = CompareKey::Panel(tab_id);
         let state = self.compare_state(key)?;
         let view = state.values.as_ref()?.view();
         let has_patch = state.patch.is_some();
-        let options = view.options;
+        let (options, json, cards) = (view.options, view.json, view.inline.is_some() && view.note.is_none());
         let chrome = super::super::results::detail_view::chrome_button_variant(false, cx);
-        let wrap = |selector: &'static str, button: Button| div().debug_selector(move || selector.into()).flex_shrink_0().child(button);
-        let mode = |selector: &'static str, icon: &'static str, tooltip: Cow<'static, str>, split: bool| {
-            wrap(
-                selector,
-                panel_icon_button((selector, tab_id), Icon::empty().path(icon), chrome)
-                    .selected(options.split == split)
-                    .tooltip(tooltip)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_compare_split(key, split, cx))),
-            )
-        };
         let root = cx.entity().downgrade();
-        let json = view.json;
-        let menu = panel_icon_button(("compare-options", tab_id), Icon::empty().path("icons/sliders-horizontal.svg"), chrome)
-            .selected(options.ignore_whitespace || (json && (!options.format_json || options.sort_keys)))
+        let menu = panel_icon_button(("compare-options", tab_id), Icon::empty().path("icons/ellipsis.svg"), chrome)
             .tooltip(t!("ddl.compare_options"))
             .dropdown_menu(move |menu, _, _| {
-                let item = |selector: &'static str, label: Cow<'static, str>, checked: bool, toggle: Toggle| {
+                let item = |selector: &'static str, label: Cow<'static, str>, run: fn(&mut AppRoot, CompareKey, &mut Context<AppRoot>)| {
                     let root = root.clone();
                     let label = label.into_owned();
                     PopupMenuItem::element(move |_, _| {
                         let label = label.clone();
                         div().debug_selector(move || selector.into()).child(label)
                     })
-                    .checked(checked)
                     .on_click(move |_, _, app| {
-                        let _ = root.update(app, |this, cx| this.toggle_compare_option(key, toggle, cx));
+                        let _ = root.update(app, |this, cx| run(this, key, cx));
                     })
                 };
-                let menu = if json {
-                    menu.item(item("compare-format-json", t!("ddl.format_json"), options.format_json, Toggle::FormatJson))
-                        .when(options.format_json, |menu| menu.item(item("compare-sort-keys", t!("ddl.sort_keys"), options.sort_keys, Toggle::SortKeys)))
+                // Two cards have no columns to choose between.
+                let menu = if cards {
+                    menu
+                } else {
+                    menu.item(item("compare-unified", t!("ddl.unified"), |this, key, cx| this.set_compare_split(key, false, cx)).checked(!options.split))
+                        .item(item("compare-split", t!("ddl.split"), |this, key, cx| this.set_compare_split(key, true, cx)).checked(options.split))
                         .separator()
+                };
+                let menu = if json {
+                    menu.item(item("compare-format-json", t!("ddl.format_json"), |this, key, cx| this.toggle_compare_option(key, Toggle::FormatJson, cx)).checked(options.format_json))
+                        .when(options.format_json, |menu| {
+                            menu.item(item("compare-sort-keys", t!("ddl.sort_keys"), |this, key, cx| this.toggle_compare_option(key, Toggle::SortKeys, cx)).checked(options.sort_keys))
+                        })
                 } else {
                     menu
                 };
-                menu.item(item("compare-ignore-whitespace", t!("ddl.ignore_whitespace"), options.ignore_whitespace, Toggle::IgnoreWhitespace))
+                menu.item(item("compare-ignore-whitespace", t!("ddl.ignore_whitespace"), |this, key, cx| this.toggle_compare_option(key, Toggle::IgnoreWhitespace, cx)).checked(options.ignore_whitespace))
+                    .separator()
+                    .item(item("compare-copy", t!("ddl.copy_patch"), |this, key, cx| this.copy_compare(key, cx)).icon(Icon::empty().path("icons/copy.svg")).disabled(!has_patch))
             });
         Some(
             div()
@@ -1002,23 +1105,152 @@ impl AppRoot {
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(2.0))
-                .child(mode("compare-unified", "icons/rows-2.svg", t!("ddl.unified"), false))
-                .child(mode("compare-split", "icons/columns-2.svg", t!("ddl.split"), true))
+                .child(
+                    div().debug_selector(|| "compare-swap".into()).flex_shrink_0().child(
+                        panel_icon_button(("compare-swap", tab_id), Icon::empty().path("icons/arrow-left-right.svg"), chrome)
+                            .tooltip(t!("ddl.swap"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.swap_compare_sides(key, cx))),
+                    ),
+                )
                 .child(div().debug_selector(|| "compare-options".into()).flex_shrink_0().child(menu))
-                .child(wrap(
-                    "compare-swap",
-                    panel_icon_button(("compare-swap", tab_id), Icon::empty().path("icons/arrow-left-right.svg"), chrome)
-                        .tooltip(t!("ddl.swap"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.swap_compare_sides(key, cx))),
-                ))
-                .child(wrap(
-                    "compare-copy",
-                    panel_icon_button(("compare-copy", tab_id), Icon::empty().path("icons/copy.svg"), chrome)
-                        .tooltip(t!("ddl.copy_patch"))
-                        .disabled(!has_patch)
-                        .on_click(cx.listener(move |this, _, _, cx| this.copy_compare(key, cx))),
-                ))
-                .child(div().w(px(1.0)).h(px(14.0)).mx(px(2.0)).bg(theme::border())),
+                .child(div().w(px(1.0)).h(px(14.0)).mx(px(4.0)).bg(theme::border())),
+        )
+    }
+
+    /// Two short one-line values in the Value panel: a card for each, named by a letter and its label, the changed words marked
+    /// (red on the left, green on the right), then how far apart they are; two identical values share one card. `None` when the
+    /// values are not such a pair (the panel shows the diff).
+    pub(super) fn value_cards(key: CompareKey, view: &View, labels: (String, String), cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use gpui::{Hsla, HighlightStyle, StyledText};
+        let inline = view.inline.clone().filter(|_| view.note.is_none())?;
+        let tint = |color: gpui::Rgba, opacity: f32| Hsla::from(color).opacity(opacity);
+        let name = |letter: &'static str, color: gpui::Rgba, label: String, null: Option<&'static str>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .size(px(16.0))
+                        .rounded(px(4.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(tint(color, 0.16))
+                        .text_color(color)
+                        .text_size(px(10.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child(letter),
+                )
+                .child(div().min_w_0().truncate().text_size(px(11.0)).text_color(theme::text_muted()).child(label))
+                .when_some(null, |this, selector| {
+                    this.child(
+                        div()
+                            .debug_selector(move || selector.into())
+                            .flex_shrink_0()
+                            .px(px(4.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(theme::border())
+                            .text_size(px(10.0))
+                            .text_color(theme::text_muted())
+                            .child("NULL"),
+                    )
+                })
+        };
+        let card = |selector: &'static str, text: &str, changes: &[std::ops::Range<usize>], color: gpui::Rgba, null: bool| {
+            let quiet = |text: Cow<'static, str>| div().italic().text_color(theme::text_faint()).child(text.into_owned()).into_any_element();
+            let body = if null {
+                quiet(Cow::Borrowed("NULL"))
+            } else if text.is_empty() {
+                quiet(t!("ddl.empty_value"))
+            } else {
+                let mark = HighlightStyle { background_color: Some(tint(color, 0.30)), ..Default::default() };
+                StyledText::new(text.to_owned()).with_highlights(changes.iter().map(|range| (range.clone(), mark))).into_any_element()
+            };
+            div()
+                .debug_selector(move || selector.into())
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::border())
+                .bg(theme::surface())
+                .px(px(10.0))
+                .py(px(8.0))
+                .font_family("Menlo")
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(theme::text())
+                .child(body)
+        };
+        let (left, right) = labels;
+        let (null_left, null_right) = view.null;
+        let null = |on: bool, selector: &'static str| on.then_some(selector);
+        let identical = view.identical;
+        let footer = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .when_some(view.delta.clone(), |this, delta| this.child(Self::delta_chip(key, delta, cx)))
+            // A chip that says how far apart the two are already says they are the same ("Same time").
+            .when(identical && view.delta.is_none(), |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "compare-identical-note".into())
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(theme::text_muted())
+                        .child(Icon::empty().path("icons/check.svg").size(px(12.0)).text_color(theme::success()))
+                        .child(t!("ddl.values_identical_short").into_owned()),
+                )
+            })
+            .when(view.whitespace_only, |this| {
+                this.child(div().debug_selector(|| "compare-whitespace-note".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("ddl.only_whitespace_differs").into_owned()))
+            });
+        let side = |gap: bool| div().flex().flex_col().gap(px(4.0)).when(gap, |this| this.mt(px(6.0)));
+        let content = if identical {
+            div()
+                .child(
+                    side(false)
+                        .child(name("A", theme::danger(), left, null(null_left, "compare-null-left")))
+                        .child(name("B", theme::success(), right, null(null_right, "compare-null-right")))
+                        .child(card("compare-card-same", &inline.left, &[], theme::success(), null_left)),
+                )
+        } else {
+            div()
+                .child(side(false).child(name("A", theme::danger(), left, null(null_left, "compare-null-left"))).child(card(
+                    "compare-card-left",
+                    &inline.left,
+                    &inline.left_changes,
+                    theme::danger(),
+                    null_left,
+                )))
+                .child(side(true).child(name("B", theme::success(), right, null(null_right, "compare-null-right"))).child(card(
+                    "compare-card-right",
+                    &inline.right,
+                    &inline.right_changes,
+                    theme::success(),
+                    null_right,
+                )))
+        };
+        Some(
+            div()
+                .id(("compare-cards", key.id()))
+                .debug_selector(|| "compare-cards".into())
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(12.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(content)
+                .child(footer)
+                .into_any_element(),
         )
     }
 
@@ -1311,5 +1543,52 @@ mod tests {
     fn an_empty_clipboard_is_its_own_outcome() {
         let result = compare_values(&side("x"), &ValueSide::missing("Clipboard".into()), CompareOptions::default());
         assert_eq!(result.outcome, ValueOutcome::ClipboardEmpty);
+    }
+
+    /// The marked text of each side, joined by `|`.
+    fn marks(text: &str, ranges: &[std::ops::Range<usize>]) -> String {
+        ranges.iter().map(|range| &text[range.clone()]).collect::<Vec<_>>().join("|")
+    }
+
+    #[test]
+    fn two_short_lines_mark_the_changed_words_whole() {
+        let inline = |l: &str, r: &str| compare_values(&side(l), &side(r), CompareOptions::default()).inline.expect("two short lines");
+        // A time: the hour and the minutes, joined over the colon between them; the date is the same.
+        let found = inline("2026-03-31 08:14:00", "2026-03-31 15:27:00");
+        assert_eq!(marks(&found.left, &found.left_changes), "08:14");
+        assert_eq!(marks(&found.right, &found.right_changes), "15:27");
+        // A word is marked whole, not the letters that happen to differ; what is only on one side is marked there.
+        let found = inline("status pending review", "status active review now");
+        assert_eq!(marks(&found.left, &found.left_changes), "pending");
+        assert_eq!(marks(&found.right, &found.right_changes), "active| now");
+        // Little in common: each side as a whole.
+        let found = inline("pending", "active");
+        assert_eq!((marks(&found.left, &found.left_changes), marks(&found.right, &found.right_changes)), ("pending".to_owned(), "active".to_owned()));
+        // The same: nothing marked, one text.
+        let found = inline("customer-002", "customer-002");
+        assert!(found.left_changes.is_empty() && found.right_changes.is_empty() && found.left == "customer-002");
+        // Letters beyond ASCII stay whole characters.
+        let found = inline("Hồ Chí Minh", "Hà Nội Minh");
+        assert_eq!(marks(&found.right, &found.right_changes), "Hà Nội");
+    }
+
+    #[test]
+    fn a_null_side_shows_no_text_and_the_other_is_marked_whole() {
+        let found = compare_values(&ValueSide::null("n".into()), &side("pending"), CompareOptions::default()).inline.expect("short");
+        assert_eq!((found.left.as_str(), found.left_changes.len()), ("", 0));
+        assert_eq!(marks(&found.right, &found.right_changes), "pending");
+    }
+
+    #[test]
+    fn several_lines_long_lines_and_formatted_json_have_no_cards() {
+        let options = CompareOptions::default();
+        assert!(compare_values(&side("a\nb"), &side("a\nc"), options).inline.is_none());
+        assert!(compare_values(&side(&"x".repeat(INLINE_BYTES + 1)), &side("y"), options).inline.is_none());
+        // Formatted, a JSON object is several lines.
+        assert!(compare_values(&side(r#"{"a":1}"#), &side(r#"{"a":2}"#), options).inline.is_none());
+        // Whitespace ignored: the collapsed texts are what is marked.
+        let ignore = CompareOptions { ignore_whitespace: true, ..options };
+        let found = compare_values(&side("a  b c"), &side("a b d"), ignore).inline.expect("short");
+        assert_eq!((found.left.as_str(), marks(&found.right, &found.right_changes).as_str()), ("a b c", "d"));
     }
 }
