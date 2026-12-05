@@ -146,9 +146,14 @@ fn a_null_cell_compares_as_null_with_a_badge_and_the_same_value_is_identical(cx:
     vc_click(visual, "compare-with-clipboard");
     let tab = vc_tab(&app, visual);
     vc_wait_diffed(&app, visual, tab);
-    assert!(visual.debug_bounds("compare-identical").is_some(), "the cell and the clipboard are the same");
-    assert!(visual.debug_bounds("compare-diff").is_none());
-    assert_eq!(vc_found(&app, visual, tab).2, None);
+    // The legend says so and the view shows the value itself, unchanged on both sides; there is no patch to copy.
+    assert!(visual.debug_bounds("compare-identical-note").is_some(), "the cell and the clipboard are the same");
+    assert!(visual.debug_bounds("compare-identical").is_none(), "no bare sentence in place of the value");
+    assert!(visual.debug_bounds("compare-diff").is_some(), "the value is shown");
+    assert_eq!(vc_found(&app, visual, tab), (0, 0, None));
+    assert!(visual.debug_bounds("compare-counts").is_none());
+    let unchanged = app.read_with(visual, |this, _| this.compare_tabs[&tab].values.as_ref().and_then(|values| values.result.as_ref()?.unchanged.clone()));
+    assert_eq!(unchanged.as_deref(), Some("--- a/left.txt\n+++ b/right.txt\n@@ -1 +1 @@\n customer-002\n"));
 }
 
 #[gpui::test]
@@ -229,7 +234,7 @@ fn the_toggles_work_on_json_and_whitespace(cx: &mut TestAppContext) {
     // Sort keys: the same document.
     vc_click(rig.visual, "compare-sort-keys");
     vc_wait_diffed(&rig.app, rig.visual, tab);
-    assert!(rig.rendered("compare-identical"), "sorted, the two are the same document");
+    assert!(rig.rendered("compare-identical-note") && rig.rendered("compare-diff"), "sorted, the two are the same document, shown once formatted");
     vc_click(rig.visual, "compare-sort-keys");
     vc_wait_diffed(&rig.app, rig.visual, tab);
     assert!(rig.rendered("compare-diff"));

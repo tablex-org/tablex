@@ -372,6 +372,19 @@ impl AppRoot {
             .child(side("\u{2212}", left, theme::danger(), nulls.0.then_some("compare-null-left")))
             .child(side("+", right, theme::success(), nulls.1.then_some("compare-null-right")))
             .child(div().flex_1())
+            .when(values.as_ref().is_some_and(|view| view.identical), |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "compare-identical-note".into())
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(theme::text_muted())
+                        .child(Icon::empty().path("icons/check.svg").size(px(12.0)).text_color(theme::success()))
+                        .child(t!("ddl.values_identical_short").into_owned()),
+                )
+            })
             .when(values.as_ref().is_some_and(|view| view.whitespace_only && view.note.is_none()), |this| {
                 this.child(div().debug_selector(|| "compare-whitespace-note".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("ddl.only_whitespace_differs").into_owned()))
             })

@@ -345,6 +345,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("compare-delta-dates", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, None)),
     ("compare-delta-time", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, Some("2024-10-05 13:27:35"))),
     ("compare-delta-numbers", "connection-tree", "sample", |c| sweep_compare_delta(c, 5, None)),
+    ("compare-identical", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, Some("2024-10-04"))),
     ("footer-span", "connection-tree", "sample", sweep_footer_span),
     ("virtual-keys-dialog", "connection-tree", "sample", |c| sweep_virtual_keys(c, "dialog")),
     ("virtual-keys-dialog-foreign", "connection-tree", "sample", |c| sweep_virtual_keys(c, "foreign")),

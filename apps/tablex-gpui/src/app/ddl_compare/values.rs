@@ -153,6 +153,24 @@ pub(in crate::app) struct ValueResult {
     pub(in crate::app) outcome: ValueOutcome,
     /// Both sides are JSON (the Format JSON switch means something).
     pub(in crate::app) json: bool,
+    /// For two identical values: a patch with every line as context, so the view shows the value itself instead of an empty
+    /// page. `None` for every other outcome (and Copy hands out nothing).
+    pub(in crate::app) unchanged: Option<String>,
+}
+
+/// A patch of `text` against itself: one hunk of context lines, no change.
+fn unchanged_patch(text: &str) -> String {
+    let text = with_final_newline(text);
+    let lines = text.lines().count().max(1);
+    let range = if lines == 1 { "1".to_owned() } else { format!("1,{lines}") };
+    let mut patch = String::with_capacity(text.len() + lines + 48);
+    let _ = writeln!(patch, "--- a/left.txt\n+++ b/right.txt\n@@ -{range} +{range} @@");
+    for line in text.lines() {
+        patch.push(' ');
+        patch.push_str(line);
+        patch.push('\n');
+    }
+    patch
 }
 
 /// `text` re-indented, every token as it is stored.
@@ -219,7 +237,7 @@ fn hex_dump(bytes: &[u8]) -> String {
 
 /// The diff of two values. Runs off the UI thread (a side can be 8 MiB).
 pub(in crate::app) fn compare_values(left: &ValueSide, right: &ValueSide, options: CompareOptions) -> ValueResult {
-    let done = |outcome| ValueResult { outcome, json: false };
+    let done = |outcome| ValueResult { outcome, json: false, unchanged: None };
     if left.missing || right.missing {
         return done(ValueOutcome::ClipboardEmpty);
     }
@@ -227,7 +245,11 @@ pub(in crate::app) fn compare_values(left: &ValueSide, right: &ValueSide, option
         return done(ValueOutcome::TooLarge { left: left.size, right: right.size });
     }
     if left.bytes.is_some() || right.bytes.is_some() {
-        return done(compare_binary(left, right));
+        let outcome = compare_binary(left, right);
+        let unchanged = (outcome == ValueOutcome::Identical)
+            .then(|| left.raw().filter(|bytes| bytes.len() <= HEX_BYTES).map(|bytes| unchanged_patch(&hex_dump(bytes))))
+            .flatten();
+        return ValueResult { unchanged, ..done(outcome) };
     }
     compare_text(left, right, options)
 }
@@ -262,14 +284,16 @@ fn compare_text(left: &ValueSide, right: &ValueSide, options: CompareOptions) ->
         let sorted = |text: &str, pretty: String| if options.sort_keys { json_sorted(text).unwrap_or(pretty) } else { pretty };
         (l, r) = (Cow::Owned(sorted(&l, pretty_left)), Cow::Owned(sorted(&r, pretty_right)));
     }
-    let done = |outcome| ValueResult { outcome, json };
+    let done = |outcome| ValueResult { outcome, json, unchanged: None };
+    // Identical: the value as the view would have shown it, every line unchanged.
+    let same = |shown: &str| ValueResult { unchanged: Some(unchanged_patch(shown)), ..done(ValueOutcome::Identical) };
     // A single long line has no useful word diff.
     let long_line = |text: &str| text.len() > LONG_LINE_BYTES && !text.contains('\n');
     if long_line(&l) || long_line(&r) {
         return done(summary(left, right, false));
     }
     let Some(patch) = unified_patch_as(&l, &r, ("a/left.txt", "b/right.txt")) else {
-        return done(if left.null == right.null { ValueOutcome::Identical } else { ValueOutcome::NullVsText });
+        return if left.null == right.null { same(&l) } else { done(ValueOutcome::NullVsText) };
     };
     let (collapsed_left, collapsed_right) = (collapse_whitespace(&l), collapse_whitespace(&r));
     let whitespace_only = collapsed_left == collapsed_right;
@@ -310,6 +334,8 @@ pub(in crate::app) struct View {
     pub(in crate::app) whitespace_only: bool,
     /// What takes the place of the diff: the selector of the note and its lines.
     pub(in crate::app) note: Option<(&'static str, Vec<String>)>,
+    /// The two values are the same and the view shows the value, every line unchanged.
+    pub(in crate::app) identical: bool,
 }
 
 impl ValuesCompare {
@@ -332,6 +358,7 @@ impl ValuesCompare {
             delta: self.delta.clone(),
             whitespace_only,
             note: self.note(),
+            identical: self.result.as_ref().is_some_and(|result| result.unchanged.is_some()),
         }
     }
 
@@ -341,6 +368,8 @@ impl ValuesCompare {
         let one = |selector, text: Cow<'static, str>| Some((selector, vec![text.into_owned()]));
         match outcome {
             ValueOutcome::Patch { .. } => None,
+            // The view shows the value itself, and the legend says it is the same on both sides.
+            ValueOutcome::Identical if self.result.as_ref().is_some_and(|result| result.unchanged.is_some()) => None,
             ValueOutcome::Identical => one("compare-identical", t!("ddl.values_identical")),
             ValueOutcome::WhitespaceOnly => one("compare-whitespace-only", t!("ddl.only_whitespace_differs")),
             ValueOutcome::NullVsText => one("compare-null-vs-text", t!("ddl.null_vs_text")),
@@ -602,11 +631,16 @@ impl AppRoot {
             ValueOutcome::Patch { patch, .. } => Some(patch.clone()),
             _ => None,
         };
+        let unchanged = patch.is_none() && result.unchanged.is_some();
         let mode = if split { DiffMode::Split } else { DiffMode::Unified };
-        state.status = match state.show_patch(patch, None, mode, cx) {
+        state.status = match state.show_patch(patch.or_else(|| result.unchanged.clone()), None, mode, cx) {
             Ok(()) => CompareStatus::Ready,
             Err(error) => CompareStatus::Failed(error),
         };
+        // The unchanged lines are only shown: there is no patch to copy.
+        if unchanged {
+            state.patch = None;
+        }
         if let Some(values) = state.values.as_mut() {
             values.result = Some(result);
         }
