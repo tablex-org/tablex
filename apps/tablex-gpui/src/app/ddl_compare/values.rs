@@ -404,6 +404,17 @@ pub(in crate::app) struct Marked {
     pub(in crate::app) side: ValueSide,
     /// `column · row n`: what the menu item names it.
     pub(in crate::app) menu: String,
+    /// The cell it was read from, outlined in its grid while the rows stay where they were; `None` once they moved (a new page,
+    /// a refresh, a sort): the value is still marked, the cell is no longer known.
+    pub(in crate::app) cell: Option<MarkedCell>,
+}
+
+/// Where a marked value sits: a loaded row (staged rows not counted, so staging one above it does not move it) and a source column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct MarkedCell {
+    pub(in crate::app) tab_id: u64,
+    pub(in crate::app) loaded_row: usize,
+    pub(in crate::app) source_column: usize,
 }
 
 /// What the cell menu offers for the current selection.
@@ -725,11 +736,34 @@ impl AppRoot {
         match self.grid_side(&tab, position, true) {
             Ok(side) => {
                 let menu = side.label.strip_prefix(&format!("{} \u{00B7} ", tab.title)).unwrap_or(&side.label).to_owned();
-                self.compare_marked = Some(Marked { side, menu });
+                let grid = self.grid(tab_id);
+                let cell = (!grid.is_staged_row(position.row))
+                    .then(|| self.source_column_for_display(tab_id, position.column))
+                    .flatten()
+                    .map(|source_column| MarkedCell { tab_id, loaded_row: position.row - grid.staged_before(position.row), source_column });
+                let previous = self.compare_marked.replace(Marked { side, menu, cell }).and_then(|marked| marked.cell);
+                // The outline leaves the cell marked before, in its own tab.
+                if let Some(previous) = previous.filter(|previous| previous.tab_id != tab_id) {
+                    self.notify_tab(previous.tab_id, cx);
+                }
                 self.notify_tab(tab_id, cx);
             }
             Err(error) => self.compare_refused(tab_id, error, cx),
         }
+    }
+
+    /// The rows of `tab_id` moved (a new page, a refresh, a sort): the marked value stays, its outline goes.
+    pub(in crate::app) fn forget_marked_cell(&mut self, tab_id: u64) {
+        if let Some(marked) = self.compare_marked.as_mut().filter(|marked| marked.cell.is_some_and(|cell| cell.tab_id == tab_id)) {
+            marked.cell = None;
+        }
+    }
+
+    /// The source column of the marked cell in `row` of `tab_id`, when it is there.
+    pub(in crate::app) fn marked_column_in_row(&self, tab_id: u64, row: usize) -> Option<usize> {
+        let cell = self.compare_marked.as_ref()?.cell.filter(|cell| cell.tab_id == tab_id)?;
+        let grid = self.grid(tab_id);
+        (!grid.is_staged_row(row) && row - grid.staged_before(row) == cell.loaded_row).then_some(cell.source_column)
     }
 
     /// "Compare with Marked": the marked value against the selected cell.

@@ -453,6 +453,16 @@ impl AppRoot {
         let find = &view.grid_ui.find;
         let find_row = find.matches.row_cells(row);
         let find_current = find.current_cell();
+        // The cell marked for compare, outlined so it can be found again (at most one per grid).
+        let marked_column = self.marked_column_in_row(tab_id, row);
+        // The cells the Value panel compares now (what a Compare with Marked, Clipboard or Original reads, or the two cells),
+        // outlined so they stay found when the selection moves on; a compare of documents is of whole rows and gets none.
+        let compared = self
+            .panel_compares
+            .get(&tab_id)
+            .filter(|panel| panel.source != crate::app::ddl_compare::CompareSource::Documents)
+            .map(|panel| panel.at.normalized())
+            .filter(|range| range.start.row <= row && row <= range.end.row);
         let pinned_segment = crate::grid::ColumnSegment {
             columns: 0..frozen,
             spacer: 0.0,
@@ -608,8 +618,34 @@ impl AppRoot {
                     } else if in_selection {
                         cell = cell.bg(theme::accent_surface());
                     }
-                    if in_selection || find_is_current {
+                    // A marked or compared cell shows its own outline instead of the selection's: the two would mix (the
+                    // marked cell is the selected one right after Mark, the target right after a compare).
+                    let is_marked = marked_column == Some(source_column);
+                    let is_compared = !is_marked && compared.is_some_and(|range| range.contains(position));
+                    if (in_selection || find_is_current) && !is_marked && !is_compared {
                         cell = cell.border_1().border_color(theme::accent());
+                    }
+                    if is_compared {
+                        cell = cell.relative().child(
+                            div()
+                                .debug_selector(move || format!("grid-compared-cell-{row}-{column}"))
+                                .absolute()
+                                .inset_0()
+                                .border_2()
+                                .border_dashed()
+                                .border_color(theme::success()),
+                        );
+                    }
+                    if is_marked {
+                        cell = cell.relative().child(
+                            div()
+                                .debug_selector(move || format!("grid-marked-cell-{row}-{column}"))
+                                .absolute()
+                                .inset_0()
+                                .border_2()
+                                .border_dashed()
+                                .border_color(theme::warning()),
+                        );
                     }
                 }
                 let hoverable = !in_selection

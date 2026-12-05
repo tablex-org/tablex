@@ -348,6 +348,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("compare-delta-numbers", "connection-tree", "sample", |c| sweep_compare_delta(c, 5, None)),
     ("compare-identical", "connection-tree", "sample", |c| sweep_compare_delta(c, 4, Some("2024-10-04"))),
     ("compare-original", "connection-tree", "sample", sweep_compare_original),
+    ("compare-marked", "connection-tree", "sample", sweep_compare_marked),
     ("footer-span", "connection-tree", "sample", sweep_footer_span),
     ("virtual-keys-dialog", "connection-tree", "sample", |c| sweep_virtual_keys(c, "dialog")),
     ("virtual-keys-dialog-foreign", "connection-tree", "sample", |c| sweep_virtual_keys(c, "foreign")),
@@ -1679,6 +1680,21 @@ fn sweep_compare_original(c: &mut SweepCapture) -> Result<(), String> {
         this.commit_inline_edit(tab_id, InlineEditExit::Submit, Some(window), cx);
         this.av().grid_ui.selection.borrow_mut().select(CellPosition { row: 1, column: 1 });
         this.compare_grid_with_original(tab_id, cx);
+    });
+    sweep_wait_panel_compare(c);
+    c.shot(&name, c.handle)
+}
+
+/// Mark for Compare on `orders` row 1, column 1, then Compare with Marked on row 3: the marked cell keeps its outline.
+fn sweep_compare_marked(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_open_orders(c);
+    let name = c.name.clone();
+    c.with_app(|this, _, cx| {
+        let tab_id = this.active_id();
+        this.av().grid_ui.selection.borrow_mut().select(CellPosition { row: 1, column: 1 });
+        this.mark_grid_value(tab_id, cx);
+        this.av().grid_ui.selection.borrow_mut().select(CellPosition { row: 3, column: 1 });
+        this.compare_grid_with_marked(tab_id, cx);
     });
     sweep_wait_panel_compare(c);
     c.shot(&name, c.handle)

@@ -1562,6 +1562,7 @@ impl AppRoot {
             runtime.cell_detail.close();
         }
         self.forget_closed_panel_compare(tab_id);
+        self.forget_marked_cell(tab_id);
         let grid_ui = &mut self.view_mut(tab_id).grid_ui;
         grid_ui.selection.borrow_mut().clear();
         grid_ui.context_cell = None;
@@ -1711,6 +1712,7 @@ impl AppRoot {
             runtime.cell_detail.close();
         }
         self.forget_closed_panel_compare(tab_id);
+        self.forget_marked_cell(tab_id);
         let grid_ui = &mut self.view_mut(tab_id).grid_ui;
         grid_ui.selection.borrow_mut().clear();
         grid_ui.context_cell = None;
@@ -1778,6 +1780,7 @@ impl AppRoot {
             runtime.cell_detail.close();
         }
         self.forget_closed_panel_compare(tab_id);
+        self.forget_marked_cell(tab_id);
         let grid_ui = &mut self.view_mut(tab_id).grid_ui;
         grid_ui.selection.borrow_mut().clear();
         grid_ui.context_cell = None;

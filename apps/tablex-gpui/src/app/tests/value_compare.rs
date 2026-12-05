@@ -285,6 +285,48 @@ fn a_marked_value_compares_with_a_cell_of_another_tab_and_follows_the_selection(
 }
 
 #[gpui::test]
+fn the_marked_cell_is_outlined_until_its_rows_move(cx: &mut TestAppContext) {
+    let (app, visual, orders) = sql_table_app(cx);
+    assert!(visual.debug_bounds("grid-marked-cell-2-1").is_none());
+    vc_menu(visual, (2, 1), (2, 1));
+    vc_click(visual, "mark-for-compare");
+    assert!(visual.debug_bounds("grid-marked-cell-2-1").is_some(), "the marked cell is outlined");
+
+    // Marking another cell moves the outline.
+    vc_menu(visual, (1, 2), (1, 2));
+    vc_click(visual, "mark-for-compare");
+    assert!(visual.debug_bounds("grid-marked-cell-2-1").is_none());
+    assert!(visual.debug_bounds("grid-marked-cell-1-2").is_some());
+
+    // Compare with Marked: the cell it is compared with gets an outline of its own, and keeps it when the selection
+    // moves to more cells than a compare takes.
+    vc_menu(visual, (3, 2), (3, 2));
+    vc_click(visual, "compare-with-marked");
+    let tab = vc_tab(&app, visual);
+    vc_wait_diffed(&app, visual, tab);
+    assert!(visual.debug_bounds("grid-compared-cell-3-2").is_some(), "the target is outlined");
+    assert!(visual.debug_bounds("grid-marked-cell-1-2").is_some(), "the marked cell keeps its own");
+    assert!(visual.debug_bounds("grid-compared-cell-1-2").is_none(), "one outline per cell");
+    // One other cell is the new target (the compare follows it); more cells than that leave it where it is.
+    vc_click_cell(visual, 0, 0, Default::default());
+    vc_wait_diffed(&app, visual, tab);
+    assert!(visual.debug_bounds("grid-compared-cell-3-2").is_none());
+    assert!(visual.debug_bounds("grid-compared-cell-0-0").is_some(), "the outline follows the target");
+    vc_click_cell(visual, 2, 1, gpui::Modifiers::shift());
+    assert!(visual.debug_bounds("grid-compared-cell-0-0").is_some(), "still the compared cell");
+
+    // A sort moves the rows: the value stays marked, the outline goes.
+    app.update_in(visual, |this, window, cx| this.sort_column_page(orders, 1, true, window, cx));
+    settle(visual);
+    assert!(visual.debug_bounds("grid-marked-cell-1-2").is_none());
+    assert!(visual.debug_bounds("grid-compared-cell-0-0").is_none(), "the compare closed with the panel");
+    app.read_with(visual, |this, _| {
+        let marked = this.compare_marked.as_ref().expect("still marked");
+        assert!(marked.cell.is_none());
+    });
+}
+
+#[gpui::test]
 fn a_compare_with_the_clipboard_follows_the_selected_cell_and_reads_the_clipboard_again(cx: &mut TestAppContext) {
     let (app, visual, orders) = sql_table_app(cx);
     vc_set_clipboard(visual, "customer-003");
