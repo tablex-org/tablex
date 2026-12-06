@@ -80,6 +80,10 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
     let base = base.split_whitespace().collect::<Vec<_>>().join(" ");
     let int = |bits: u8| Kind::Int { bits, unsigned };
     let mysql = matches!(server, ConnectionKind::Mysql | ConnectionKind::Mariadb);
+    // Db2 keeps bytes in character types marked `for bit data`.
+    if base.ends_with("for bit data") {
+        return Kind::Bytes;
+    }
     match base.as_str() {
         "tinyint" if mysql && args == "1" => Kind::Bool,
         "bool" | "boolean" | "bit" => Kind::Bool,
@@ -104,7 +108,7 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
         "float" if mysql => Kind::Float32,
         "float" | "double" | "double precision" | "float8" | "float64" | "binary_double" => Kind::Float64,
         "numeric" | "decimal" | "dec" | "money" | "smallmoney" | "number" | "decimal32" | "decimal64" | "decimal128" | "decimal256" | "bignumeric" => decimal_or_int(&base, &args, server),
-        "text" | "varchar" | "char" | "character varying" | "character" | "bpchar" | "nvarchar" | "nchar" | "ntext" | "varchar2" | "nvarchar2" | "clob" | "nclob" | "tinytext" | "mediumtext" | "longtext" | "string" | "fixedstring" | "enum" | "enum8" | "enum16" | "set" | "citext" | "name" | "xml" | "inet" | "cidr" | "macaddr" | "interval" | "long" | "rowid" | "urowid" | "sysname" | "ltree" | "tsvector" | "bit varying" | "varbit" => Kind::Text,
+        "text" | "varchar" | "char" | "character varying" | "character" | "graphic" | "vargraphic" | "long varchar" | "long vargraphic" | "dbclob" | "bpchar" | "nvarchar" | "nchar" | "ntext" | "varchar2" | "nvarchar2" | "clob" | "nclob" | "tinytext" | "mediumtext" | "longtext" | "string" | "fixedstring" | "enum" | "enum8" | "enum16" | "set" | "citext" | "name" | "xml" | "inet" | "cidr" | "macaddr" | "interval" | "long" | "rowid" | "urowid" | "sysname" | "ltree" | "tsvector" | "bit varying" | "varbit" => Kind::Text,
         "bytea" | "blob" | "tinyblob" | "mediumblob" | "longblob" | "binary" | "varbinary" | "image" | "raw" | "long raw" | "bfile" | "bytes" => Kind::Bytes,
         "date" | "date32" => Kind::Date,
         "time" | "time without time zone" | "time with time zone" | "timetz" => Kind::Time,
@@ -494,6 +498,11 @@ mod tests {
         assert_eq!(kind("TIMESTAMP(6) WITH TIME ZONE", Oracle), Kind::DateTimeTz);
         assert_eq!(kind("CLOB", Oracle), Kind::Text);
         assert_eq!(kind("RAW(16)", Oracle), Kind::Bytes);
+        assert_eq!(kind("VARCHAR(16) FOR BIT DATA", Db2), Kind::Bytes);
+        assert_eq!(kind("VARGRAPHIC(20)", Db2), Kind::Text);
+        assert_eq!(kind("DBCLOB(1M)", Db2), Kind::Text);
+        assert_eq!(kind("DECFLOAT(34)", Db2), Kind::Decimal);
+        assert_eq!(kind("TIMESTAMP(12)", Db2), Kind::DateTime);
     }
 
     #[test]

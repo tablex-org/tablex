@@ -55,6 +55,7 @@ pub fn queries(subject: &Subject) -> Vec<Query> {
         ConnectionKind::Clickhouse => clickhouse(subject, &place, &name),
         ConnectionKind::Mssql => mssql(subject, &place, column.as_deref()),
         ConnectionKind::Oracle => oracle(subject, &place, &name),
+        ConnectionKind::Db2 => db2(subject, &place, &name),
         ConnectionKind::Mongodb | ConnectionKind::Redis => return Vec::new(),
     };
     if let Some(column) = &column {
@@ -248,6 +249,29 @@ fn oracle(subject: &Subject, place: &str, name: &str) -> Vec<Query> {
     out
 }
 
+/// Db2 records what a view, a materialized query table or a routine reads in `SYSCAT.TABDEP` and
+/// `SYSCAT.ROUTINEDEP`, and a table's triggers in `SYSCAT.TRIGGERS`.
+fn db2(subject: &Subject, place: &str, name: &str) -> Vec<Query> {
+    let mut out = vec![
+        required(format!(
+            "SELECT 'used_by', CASE dtype WHEN 'V' THEN 'view' WHEN 'S' THEN 'matview' ELSE 'routine' END, tabschema, tabname, 'catalog', '' \
+             FROM syscat.tabdep WHERE bschema = {place} AND bname = {name} FETCH FIRST {LIMIT} ROWS ONLY"
+        )),
+        required(format!(
+            "SELECT 'used_by', 'routine', routineschema, specificname, 'catalog', '' \
+             FROM syscat.routinedep WHERE bschema = {place} AND bname = {name} FETCH FIRST {LIMIT} ROWS ONLY"
+        )),
+        required(format!("SELECT 'used_by', 'trigger', trigschema, trigname, 'catalog', '' FROM syscat.triggers WHERE tabschema = {place} AND tabname = {name} FETCH FIRST {LIMIT} ROWS ONLY")),
+    ];
+    if subject.is_view {
+        out.push(required(format!(
+            "SELECT 'uses', CASE btype WHEN 'V' THEN 'view' WHEN 'S' THEN 'matview' WHEN 'T' THEN 'table' ELSE 'routine' END, bschema, bname, 'catalog', '' \
+             FROM syscat.tabdep WHERE tabschema = {place} AND tabname = {name} AND btype IN ('T', 'V', 'S') FETCH FIRST {LIMIT} ROWS ONLY"
+        )));
+    }
+    out
+}
+
 /// Columns of the same name in other tables: only the name is the same.
 fn same_name(kind: ConnectionKind, place: &str, name: &str, column: &str) -> String {
     match kind {
@@ -274,6 +298,10 @@ fn same_name(kind: ConnectionKind, place: &str, name: &str, column: &str) -> Str
         ConnectionKind::Oracle => format!(
             "SELECT 'related', 'column', owner, table_name, 'name', column_name FROM all_tab_columns \
              WHERE column_name = {column} AND NOT (owner = {place} AND table_name = {name}) AND owner NOT IN ('SYS', 'SYSTEM') AND ROWNUM <= {LIMIT}"
+        ),
+        ConnectionKind::Db2 => format!(
+            "SELECT 'related', 'column', tabschema, tabname, 'name', colname FROM syscat.columns \
+             WHERE colname = {column} AND NOT (tabschema = {place} AND tabname = {name}) AND tabschema NOT LIKE 'SYS%' FETCH FIRST {LIMIT} ROWS ONLY"
         ),
         ConnectionKind::Mongodb | ConnectionKind::Redis => String::new(),
     }
