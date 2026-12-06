@@ -30,7 +30,7 @@ type TextSelect = SelectState<SearchableVec<String>>;
 pub(in crate::app) struct ColumnChoice {
     name: String,
     comment: Option<String>,
-    /// Every row has the comment's line (empty for a column with none) when any column has a comment: the list
+    /// Every row has the height of a name with the comment's line under it when any column has a comment: the list
     /// measures one row and gives all the same height.
     two_lines: bool,
 }
@@ -50,19 +50,21 @@ impl gpui_component::select::SelectItem for ColumnChoice {
     }
 
     fn render(&self, _: &mut Window, _: &mut gpui::App) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .child(self.name.clone())
-            .children(self.two_lines.then(|| {
-                div()
-                    .debug_selector(|| "sql-filter-column-comment".into())
-                    .h(px(14.0))
-                    .text_size(px(11.0))
-                    .text_color(theme::text_muted())
-                    .truncate()
-                    .child(self.comment.clone().unwrap_or_default())
-            }))
+        let mut row = div().flex().flex_col();
+        // A column with no comment takes the height of the comment's line as space above and under its name,
+        // so the name sits in the middle of its row, not against the comment of the row above.
+        if self.two_lines && self.comment.is_none() {
+            row = row.py(px(7.0));
+        }
+        row.child(self.name.clone()).children(self.comment.clone().filter(|_| self.two_lines).map(|comment| {
+            div()
+                .debug_selector(|| "sql-filter-column-comment".into())
+                .h(px(14.0))
+                .text_size(px(11.0))
+                .text_color(theme::text_muted())
+                .truncate()
+                .child(comment)
+        }))
     }
 
     fn value(&self) -> &String {
