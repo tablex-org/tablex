@@ -129,6 +129,7 @@ mod platform;
 #[cfg(feature = "ui")]
 mod properties_model;
 mod query;
+mod query_timing;
 mod query_mode;
 mod redis;
 mod saved_sql;

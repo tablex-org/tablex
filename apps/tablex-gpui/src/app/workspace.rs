@@ -180,6 +180,8 @@ pub(super) struct QueryTaskState {
     /// One run per tab waiting for its driver connection to open.
     pub(super) pending_runs: HashMap<u64, PendingRun>,
     pub(super) started_at: HashMap<u64, (crate::query::QueryRunId, Instant)>,
+    /// The stages the worker of a tab's SQL run measured, until its result is applied.
+    pub(super) stages: HashMap<u64, (crate::query::QueryRunId, crate::query_timing::QueryStages)>,
     pub(super) registry: QueryTaskRegistry,
     /// The run a page button started, and its direction (`true` = next): the
     /// footer spins that button while the run is the tab's current one.
@@ -896,6 +898,7 @@ impl AppRoot {
         self.tasks_tab_closing(tab_id);
         self.auto_refresh.tasks.remove(&tab_id);
         self.query_tasks.started_at.remove(&tab_id);
+        self.query_tasks.stages.remove(&tab_id);
         if self
             .shell
             .tab_bar
@@ -1084,6 +1087,8 @@ impl AppRoot {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.last_query_ms =
                 Some(started_at.elapsed().as_millis().min(u64::MAX as u128) as u64);
+            // The stages belong to the run that ended; a run that measures none shows none.
+            runtime.last_query_stages = None;
         }
     }
 

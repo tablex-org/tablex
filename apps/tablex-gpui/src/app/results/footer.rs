@@ -594,6 +594,13 @@ impl AppRoot {
             }));
 
         let summary = fetched_text(self.grid(tab_id).loaded_row_count(), pagination.has_next(), last_query_ms);
+        // Where the time went, for the tooltip of the summary: only when the run measured stages.
+        let timing_tooltip = self
+            .workspace
+            .runtime(tab_id)
+            .and_then(|runtime| runtime.last_query_stages)
+            .filter(|stages| !stages.is_empty())
+            .map(|stages| timing_text(&stages, last_query_ms));
         let root = cx.entity().downgrade();
         let can_sql_export = self.sql_sort_available(tab_id);
         let refresh_button = DropdownButton::new(("result-refresh", tab_id))
@@ -1270,8 +1277,12 @@ impl AppRoot {
             .child(
                 // The fetched count is never cut: the selection gives way first.
                 div()
+                    .id(("result-status-summary", tab_id))
                     .debug_selector(|| "result-status-summary".into())
                     .flex_shrink_0()
+                    .when_some(timing_tooltip, |this, text| {
+                        this.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx))
+                    })
                     .child(ui::numbers_mono(&summary, &mono))
                     .on_prepaint(self.footer_probe(tab_id, FooterPart::Fetched, cx)),
             )
@@ -1323,6 +1334,25 @@ fn fetched_text(rows: usize, more: bool, milliseconds: Option<u64>) -> String {
         Some(milliseconds) => format!("{count} \u{b7} {milliseconds} ms"),
         None => count,
     }
+}
+
+/// The tooltip of the time in the footer: the title, a line per stage the run measured and the total the footer shows.
+pub(in crate::app) fn timing_text(stages: &crate::query_timing::QueryStages, total_ms: Option<u64>) -> String {
+    use crate::query_timing::{duration_text, Stage};
+    let mut lines = vec![t!("grid.timing_title").into_owned()];
+    for (stage, time) in stages.measured() {
+        let label = match stage {
+            Stage::Waiting => t!("grid.timing_waiting"),
+            Stage::Server => t!("grid.timing_server"),
+            Stage::Read => t!("grid.timing_read"),
+            Stage::Prepare => t!("grid.timing_prepare"),
+        };
+        lines.push(format!("{label}: {}", duration_text(time)));
+    }
+    if let Some(total) = total_ms {
+        lines.push(t!("grid.timing_total", time = format!("{total} ms")).into_owned());
+    }
+    lines.join("\n")
 }
 
 /// What the selection is, without the "Selected:" label: `16 cells \u{b7} 4 rows`.

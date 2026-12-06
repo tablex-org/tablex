@@ -444,6 +444,24 @@ grid:
   copy_as_converted:
     en: Copy as Converted
     vi: Sao chép dạng đã đổi
+  timing_title:
+    en: Where the time went
+    vi: Thời gian đi đâu
+  timing_waiting:
+    en: Waiting for the connection
+    vi: Chờ kết nối
+  timing_server:
+    en: Server running the query and sending the rows
+    vi: Máy chủ chạy truy vấn và gửi các dòng
+  timing_read:
+    en: Reading the rows
+    vi: Đọc các dòng
+  timing_prepare:
+    en: Preparing the grid
+    vi: Dựng lưới
+  timing_total:
+    en: "Shown in the footer: %{time}"
+    vi: "Hiện ở chân bảng: %{time}"
   convert_time_zone:
     en: Date/time → time zone
     vi: Ngày giờ → múi giờ

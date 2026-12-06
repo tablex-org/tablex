@@ -724,6 +724,10 @@ impl AppRoot {
         let zone_session = Arc::clone(&session);
         self.driver_runtime.query_operations.insert(tab_id, operation);
         let database = (!request.database.is_empty()).then(|| request.database.clone());
+        // What the worker measures of this run (see `query_timing`), read when it is done.
+        let run_started = self.query_tasks.started_at.get(&tab_id).filter(|(started, _)| *started == run).map(|(_, at)| *at);
+        let stages = Arc::new(std::sync::Mutex::new(crate::query_timing::QueryStages::default()));
+        let worker_stages = Arc::clone(&stages);
         let request_json = serde_json::to_string(&engine_driver_api::QueryRequest {
             kind: request.kind.query_kind().0.into(),
             operation_id,
@@ -739,6 +743,13 @@ impl AppRoot {
         // exists for exactly this.
         let task = cx.background_executor().spawn(async move {
             smol::unblock(move || {
+                let note = |set: &dyn Fn(&mut crate::query_timing::QueryStages)| {
+                    if let Ok(mut stages) = worker_stages.lock() {
+                        set(&mut stages);
+                    }
+                };
+                let worker_started = Instant::now();
+                note(&|stages| stages.waiting = run_started.map(|started| worker_started.saturating_duration_since(started)));
                 let _in_flight = in_flight;
                 let session_for_guard = Arc::clone(&session);
                 if let Some((begin, kind)) = begin {
@@ -751,7 +762,10 @@ impl AppRoot {
                         }
                     }
                 }
+                let opening = Instant::now();
                 let page = runner.open_query(&request_json)?;
+                note(&|stages| stages.server = Some(opening.elapsed()));
+                let reading = Instant::now();
                 // A poisoned lock after `open_query` must not leak the page.
                 let mut session = session.lock().map_err(|_| {
                     runner.release_page(page.page_id);
@@ -764,6 +778,7 @@ impl AppRoot {
                 // SAFETY: the lease holds the Arrow C Data pair the driver
                 // exported for this page; import consumes it once.
                 let imported = unsafe { lease.into_record_batch() }?;
+                note(&|stages| stages.read = Some(reading.elapsed()));
                 Ok::<_, DriverQueryError>((page, imported, page_guard))
             })
             .await
@@ -786,7 +801,9 @@ impl AppRoot {
                 });
                 return;
             }
+            let measured = stages.lock().map(|stages| *stages).unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
+                this.query_tasks.stages.insert(tab_id, (run, measured));
                 // Rows it returned, or (a command) affected when the driver knows.
                 let rows = result.as_ref().ok().and_then(|(page, ..)| {
                     if page.columns.is_empty() { page.total_count.filter(|_| page.total_is_exact) } else { Some(page.row_count) }
@@ -897,8 +914,10 @@ impl AppRoot {
         // Landing the result ends the flag: read it first. Only a statement typed in a SQL editor can
         // change what a schema lists; a page, a refresh, a table browse or a Mongo run cannot.
         let from_editor = self.workspace.runtime(request.tab_id).is_some_and(|runtime| runtime.editor_run_pending);
+        let preparing = Instant::now();
         let applied =
             self.apply_driver_arrow_query_result(request.tab_id, run, request.connection.clone(), result);
+        self.note_query_stages(request.tab_id, run, applied, preparing.elapsed());
         if applied {
             if from_editor && request.kind == RunKind::Sql && self.explain_dialect_of(request.tab_id).is_some() {
                 self.note_ddl_run(request.tab_id, &request.sql);
@@ -915,6 +934,17 @@ impl AppRoot {
                 (_, None, Some(error)) => self.record_query_failure(&request, &error, elapsed, cx),
                 _ => {}
             }
+        }
+    }
+
+    /// Keeps where the time of the run went for the footer's tooltip: what the worker measured and `prepare`, the time
+    /// the result took to become the grid. Nothing for a result that was not shown.
+    fn note_query_stages(&mut self, tab_id: u64, run: crate::query::QueryRunId, applied: bool, prepare: Duration) {
+        let measured = self.query_tasks.stages.remove(&tab_id).filter(|(measured_run, _)| *measured_run == run);
+        let (true, Some((_, mut stages))) = (applied, measured) else { return };
+        stages.prepare = Some(prepare);
+        if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+            runtime.last_query_stages = Some(stages);
         }
     }
 

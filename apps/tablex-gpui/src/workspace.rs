@@ -278,6 +278,8 @@ pub struct TabRuntime {
     /// Refresh cadence in seconds; `None` means refresh is off.
     pub auto_refresh_seconds: Option<u64>,
     pub last_query_ms: Option<u64>,
+    /// Where the time of the last SQL run went, for the footer's tooltip: only the stages that run measured.
+    pub last_query_stages: Option<crate::query_timing::QueryStages>,
     pub last_executed_query: Option<String>,
     /// The SQL statement of the run in flight. It becomes `last_executed_query`
     /// (what paging re-sends) only when its result is shown, so a refused,
@@ -387,6 +389,7 @@ impl Default for TabRuntime {
             columns_panel: Default::default(),
             auto_refresh_seconds: None,
             last_query_ms: None,
+            last_query_stages: None,
             last_executed_query: None,
             pending_sql: None,
             context_sql_sort: None,

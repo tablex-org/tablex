@@ -726,6 +726,32 @@ fn run_select_fills_the_grid_and_records_history(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_driver_run_keeps_where_its_time_went_and_a_failed_one_keeps_none(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(ITEMS_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    let tab = rig.tab;
+    rig.run("SELECT id, name FROM items ORDER BY id");
+    rig.wait_status("the SELECT", |status| matches!(status, crate::query::QueryStatus::Ready { rows: 5 }));
+    let stages = rig.app.read_with(rig.visual, |this, _| this.workspace.runtime(tab).unwrap().last_query_stages);
+    let stages = stages.expect("the run measured its stages");
+    // The SQL worker measures every stage of a driver run.
+    for (name, time) in [("waiting", stages.waiting), ("server", stages.server), ("read", stages.read), ("prepare", stages.prepare)] {
+        assert!(time.is_some(), "{name} is measured: {stages:?}");
+    }
+    let text = results::footer::timing_text(&stages, Some(7));
+    assert!(text.starts_with("Where the time went\nWaiting for the connection: "), "{text}");
+    assert!(text.ends_with("Shown in the footer: 7 ms"), "{text}");
+    assert_eq!(text.lines().count(), 6, "{text}");
+    // A run that fails shows no breakdown of its own, and the old one is gone with its result.
+    rig.run("SELECT * FROM no_such_table");
+    rig.wait_not_running("the failing SELECT");
+    rig.app.read_with(rig.visual, |this, _| {
+        assert!(this.workspace.runtime(tab).unwrap().last_query_stages.is_none());
+        assert!(this.query_tasks.stages.get(&tab).is_none_or(|(_, stages)| stages.prepare.is_none()));
+    });
+}
+
+#[gpui::test]
 fn failed_statement_is_an_error_with_its_driver_code_and_is_recorded_with_its_error(cx: &mut TestAppContext) {
     let db = SqliteDb::new(ITEMS_SEED);
     let mut rig = SqlRig::sqlite(cx, &db);
