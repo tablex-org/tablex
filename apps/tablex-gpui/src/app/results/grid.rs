@@ -1144,6 +1144,33 @@ impl AppRoot {
                                     move |submenu, _, _| format_menu(submenu, false)
                                 },
                             );
+                            // The "View as" conversions of the value, as text: disabled when none applies.
+                            let converted = copy_root
+                                .read_with(&*cx, |this, _| this.converted_copy_options(tab_id))
+                                .unwrap_or_default();
+                            let submenu = if converted.is_empty() {
+                                submenu.item(
+                                    PopupMenuItem::new(t!("grid.copy_as_converted"))
+                                        .icon(cell_menu_icon("icons/arrow-left-right.svg"))
+                                        .disabled(true),
+                                )
+                            } else {
+                                let root = copy_root.clone();
+                                submenu.submenu_with_icon(
+                                    Some(cell_menu_icon("icons/arrow-left-right.svg")),
+                                    t!("grid.copy_as_converted"),
+                                    window,
+                                    cx,
+                                    move |submenu, _, _| {
+                                        converted.iter().fold(submenu.scrollable(true), |submenu, kind| {
+                                            let (root, kind) = (root.clone(), *kind);
+                                            submenu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, app| {
+                                                let _ = root.update(app, |this, cx| this.copy_converted_to_clipboard(tab_id, kind, cx));
+                                            }))
+                                        })
+                                    },
+                                )
+                            };
                             // SQL formats need a connected, unambiguous table result:
                             // a disabled row on any other SQL result, none on a
                             // connection that never speaks SQL (MongoDB, Redis).

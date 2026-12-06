@@ -1315,6 +1315,81 @@ impl AppRoot {
         self.finish_copy(tab_id, result, cx);
     }
 
+    /// The cells "Copy as Converted" works on: the selection, else the cell the menu was opened on.
+    fn converted_copy_range(&self, tab_id: u64) -> Option<crate::grid::CellRange> {
+        let view = self.view(tab_id);
+        let selected = view.grid_ui.selection.borrow().range.map(|range| range.normalized());
+        selected.or_else(|| view.grid_ui.context_cell.map(|cell| crate::grid::CellRange { start: cell, end: cell }))
+    }
+
+    /// The "View as" conversions "Copy as Converted" offers: those that apply to the value of the cell the menu
+    /// was opened on (an image is not text, so it is not copied).
+    pub(in crate::app) fn converted_copy_options(&self, tab_id: u64) -> Vec<crate::cell_value::ConvertKind> {
+        let view = self.view(tab_id);
+        let cell = view.grid_ui.context_cell.or_else(|| self.converted_copy_range(tab_id).map(|range| range.start));
+        let Some(source) = cell.and_then(|cell| Some((cell.row, self.source_column_for_display(tab_id, cell.column)?))) else {
+            return Vec::new();
+        };
+        let grid = self.grid(tab_id);
+        let position = CellPosition { row: source.0, column: source.1 };
+        if grid.cell_is_null(position) {
+            return Vec::new();
+        }
+        let Some(text) = grid.full_cell_text(position).or_else(|| grid.cell_text(position).map(|text| text.to_string())) else {
+            return Vec::new();
+        };
+        crate::cell_value::convert_options(&text).into_iter().filter(|kind| !kind.is_image()).collect()
+    }
+
+    /// The selected cells with `kind` applied to each value it applies to (the others as stored): one value as it
+    /// is, several as tab-separated rows.
+    pub(in crate::app) fn converted_copy_text(
+        &self,
+        tab_id: u64,
+        kind: crate::cell_value::ConvertKind,
+    ) -> Result<String, String> {
+        let range = self.converted_copy_range(tab_id).ok_or("Select cells first")?;
+        let data = self.collect_copy_context_range(tab_id, range)?;
+        let zones: Vec<Option<crate::time_zone::Resolved>> = (range.start.column..=range.end.column)
+            .map(|column| {
+                let source = self.source_column_for_display(tab_id, column)?;
+                self.view_as_display_zone(tab_id, source)
+            })
+            .collect();
+        let single = data.rows.len() == 1 && data.columns.len() == 1;
+        let tsv = DsvOptions::single('\t', false);
+        let lines: Vec<String> = data
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .enumerate()
+                    .map(|(index, cell)| {
+                        let converted = crate::cell_value::convert_copy(
+                            kind,
+                            cell.plain_text(),
+                            zones.get(index).and_then(Option::as_ref),
+                        );
+                        let text = converted.as_deref().unwrap_or_else(|| cell.plain_text());
+                        if single { text.to_owned() } else { tsv.field(text).into_owned() }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+
+    pub(in crate::app) fn copy_converted_to_clipboard(
+        &mut self,
+        tab_id: u64,
+        kind: crate::cell_value::ConvertKind,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self.converted_copy_text(tab_id, kind).map(CopyOutput::text);
+        self.finish_copy(tab_id, result, cx);
+    }
+
     /// Writes a copy to the clipboard; the status row says what went wrong, or
     /// that column names were renamed in a JSON text.
     fn finish_copy(

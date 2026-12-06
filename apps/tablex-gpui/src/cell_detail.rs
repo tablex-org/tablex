@@ -277,6 +277,8 @@ pub struct CellDetail {
     /// Set when the grid shows this date-time in another zone ("Show date-times in", the column's
     /// format or the connection's): the panel shows it the same way and names the stored value.
     pub shown_in: Option<ShownIn>,
+    /// The "View as" conversions that apply to the value, worked out once when the cell is selected.
+    pub convert_options: Vec<crate::cell_value::ConvertKind>,
 }
 
 /// A date-time as the grid shows it in another zone.
@@ -312,6 +314,7 @@ impl CellDetail {
             binary_form: None,
             geo: None,
             shown_in: None,
+            convert_options: Vec::new(),
         }
     }
 }
@@ -668,6 +671,7 @@ pub fn build_cell_detail(
         binary_form: None,
         geo: None,
         shown_in: None,
+        convert_options: if is_null { Vec::new() } else { crate::cell_value::convert_options(&value) },
     }
 }
 

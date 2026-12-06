@@ -105,90 +105,145 @@ pub fn value_text(
     }
 }
 
-/// Display-only conversions offered by the "Convert preview" menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Display-only conversions offered by the "View as" menu (see `value_view`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConvertKind {
-    UnixSecondsToIso,
-    UnixMillisToIso,
+    /// A Unix timestamp (s, ms, µs or ns by its magnitude) as a date-time in the display zone and in UTC.
+    UnixTimestamp,
     IsoToUnixSeconds,
     IsoToUnixMillis,
     /// A date-time or an epoch integer in another time zone: the unit, the zone a value without an
     /// offset is read in, the target zone and the pattern are the controls under the preview.
     TimeZone,
+    JsonPretty,
+    JsonCompact,
+    XmlPretty,
+    XmlCompact,
     Base64ToText,
+    Base64ToImage,
+    Base64ToHex,
     HexToText,
+    UrlDecode,
+    UrlEncode,
+    RadixDec,
+    RadixHex,
+    RadixBin,
+    RadixOct,
 }
 
 impl ConvertKind {
-    pub const ALL: [ConvertKind; 7] = [
-        Self::UnixSecondsToIso,
-        Self::UnixMillisToIso,
+    pub const ALL: [ConvertKind; 18] = [
+        Self::UnixTimestamp,
         Self::IsoToUnixSeconds,
         Self::IsoToUnixMillis,
         Self::TimeZone,
+        Self::JsonPretty,
+        Self::JsonCompact,
+        Self::XmlPretty,
+        Self::XmlCompact,
         Self::Base64ToText,
+        Self::Base64ToImage,
+        Self::Base64ToHex,
         Self::HexToText,
+        Self::UrlDecode,
+        Self::UrlEncode,
+        Self::RadixDec,
+        Self::RadixHex,
+        Self::RadixBin,
+        Self::RadixOct,
     ];
 
     pub fn label(self) -> String {
         match self {
-            Self::UnixSecondsToIso => "Unix seconds → ISO datetime".into(),
-            Self::UnixMillisToIso => "Unix milliseconds → ISO datetime".into(),
-            Self::IsoToUnixSeconds => "ISO date/time → Unix seconds".into(),
-            Self::IsoToUnixMillis => "ISO date/time → Unix milliseconds".into(),
-            Self::TimeZone => t!("grid.convert_time_zone").to_string(),
-            Self::Base64ToText => "Base64 → UTF-8 text".into(),
-            Self::HexToText => "Hex → UTF-8 text".into(),
+            Self::UnixTimestamp => t!("grid.view_as_unix_timestamp"),
+            Self::IsoToUnixSeconds => t!("grid.view_as_iso_to_seconds"),
+            Self::IsoToUnixMillis => t!("grid.view_as_iso_to_millis"),
+            Self::TimeZone => t!("grid.convert_time_zone"),
+            Self::JsonPretty => t!("grid.view_as_json_pretty"),
+            Self::JsonCompact => t!("grid.view_as_json_compact"),
+            Self::XmlPretty => t!("grid.view_as_xml_pretty"),
+            Self::XmlCompact => t!("grid.view_as_xml_compact"),
+            Self::Base64ToText => t!("grid.view_as_base64_text"),
+            Self::Base64ToImage => t!("grid.view_as_base64_image"),
+            Self::Base64ToHex => t!("grid.view_as_base64_hex"),
+            Self::HexToText => t!("grid.view_as_hex_text"),
+            Self::UrlDecode => t!("grid.view_as_url_decode"),
+            Self::UrlEncode => t!("grid.view_as_url_encode"),
+            Self::RadixDec => t!("grid.view_as_radix_dec"),
+            Self::RadixHex => t!("grid.view_as_radix_hex"),
+            Self::RadixBin => t!("grid.view_as_radix_bin"),
+            Self::RadixOct => t!("grid.view_as_radix_oct"),
         }
+        .to_string()
+    }
+
+    /// Whether the conversion makes an image rather than text.
+    pub fn is_image(self) -> bool {
+        self == Self::Base64ToImage
     }
 }
 
-/// Conversions that apply to `value`, in menu order. Empty for most values.
+/// Longest text the format conversions work on: the JSON formatting limit of the panel.
+const MAX_CONVERT_LENGTH: usize = crate::cell_detail::MAX_JSON_FORMAT_LENGTH;
+
+/// Conversions that apply to `value`, in menu order. Empty for most values. A conversion that would give the text
+/// it was given (pretty JSON that already is) is not offered.
 pub fn convert_options(value: &str) -> Vec<ConvertKind> {
-    // Cheap early exit: none of the conversions apply to long text.
-    if value.len() > 4096 {
+    // Cheap early exit: a Base64 image is the only conversion of a text this long.
+    if value.len() > crate::binary_value::PREVIEW_CAP_BYTES / 3 * 4 {
         return Vec::new();
     }
+    let short = value.len() <= 4096;
+    let medium = value.len() <= MAX_CONVERT_LENGTH;
     ConvertKind::ALL
         .into_iter()
         .filter(|kind| match kind {
-            ConvertKind::TimeZone => crate::time_zone::offered(value),
-            kind => convert_preview(*kind, value).is_some(),
+            ConvertKind::Base64ToImage => crate::value_view::base64_image(value).is_some(),
+            ConvertKind::TimeZone => short && crate::time_zone::offered(value),
+            ConvertKind::JsonPretty | ConvertKind::JsonCompact | ConvertKind::XmlPretty | ConvertKind::XmlCompact => {
+                medium && convert_preview(*kind, value, None).is_some_and(|text| text != value.trim())
+            }
+            ConvertKind::RadixDec | ConvertKind::RadixHex | ConvertKind::RadixBin | ConvertKind::RadixOct => {
+                short && convert_preview(*kind, value, None).is_some_and(|text| text != value.trim())
+            }
+            // A date-time with a space in it is not text to encode.
+            ConvertKind::UrlEncode => short && !crate::time_zone::offered(value) && convert_preview(*kind, value, None).is_some(),
+            kind => short && convert_preview(*kind, value, None).is_some(),
         })
         .collect()
 }
 
-/// The preview of `kind` for `value`; the time zone one with the default controls (the panel passes
-/// the user's, see `time_zone_preview`).
-pub fn convert_preview(kind: ConvertKind, value: &str) -> Option<String> {
+/// The preview of `kind` for `value`; `display` is the zone date-times are shown in (the time zone one uses the
+/// default controls, the panel passes the user's, see `time_zone_preview`). An image conversion previews as a
+/// line saying what the image is.
+pub fn convert_preview(kind: ConvertKind, value: &str, display: Option<&crate::time_zone::Resolved>) -> Option<String> {
+    use crate::value_view as view;
     let value = value.trim();
     if value.is_empty() {
         return None;
     }
     match kind {
-        ConvertKind::UnixSecondsToIso => {
-            let seconds = integer_with_digits(value, 9..=11)?;
-            iso_from_millis(seconds.checked_mul(1000)?)
-        }
-        ConvertKind::UnixMillisToIso => iso_from_millis(integer_with_digits(value, 12..=14)?),
+        ConvertKind::UnixTimestamp => view::unix_timestamp(value, display).map(|lines| lines.join("\n")),
         ConvertKind::IsoToUnixSeconds => parse_instant(value).map(|millis| (millis.div_euclid(1000)).to_string()),
         ConvertKind::IsoToUnixMillis => parse_instant(value).map(|millis| millis.to_string()),
         ConvertKind::TimeZone => time_zone_preview(value, &crate::time_zone::TimeFormat::default())
             .ok()
             .map(|converted| converted.text),
-        ConvertKind::Base64ToText => {
-            let unpadded = value.trim_end_matches('=');
-            if value.len() < 4
-                || !value.len().is_multiple_of(4)
-                || value.len() - unpadded.len() > 2
-                || !unpadded
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
-            {
-                return None;
+        ConvertKind::JsonPretty => view::json_pretty(value),
+        ConvertKind::JsonCompact => view::json_compact(value),
+        ConvertKind::XmlPretty => view::xml_pretty(value),
+        ConvertKind::XmlCompact => view::xml_compact(value),
+        ConvertKind::Base64ToText => printable_utf8(view::decode_base64(value)?),
+        ConvertKind::Base64ToImage => view::base64_image(value).map(|(bytes, image)| {
+            let size = crate::binary_value::format_size(bytes.len());
+            match crate::binary_value::image_dimensions(&bytes, image) {
+                Some((width, height)) => format!("{} {width}×{height} · {size}", image.label()),
+                None => format!("{} · {size}", image.label()),
             }
-            let bytes = bson::Binary::from_base64(value, None).ok()?.bytes;
-            printable_utf8(bytes)
+        }),
+        ConvertKind::Base64ToHex => {
+            let bytes = view::decode_base64(value)?;
+            Some(crate::binary_value::to_hex_form(&bytes, crate::binary_value::HexForm::ZeroX))
         }
         ConvertKind::HexToText => {
             let digits = value
@@ -208,7 +263,29 @@ pub fn convert_preview(kind: ConvertKind, value: &str) -> Option<String> {
                 .collect::<Option<Vec<u8>>>()?;
             printable_utf8(bytes)
         }
+        ConvertKind::UrlDecode => view::url_decode(value),
+        ConvertKind::UrlEncode => view::url_encode(value),
+        ConvertKind::RadixDec => view::radix(value, view::Radix::Dec),
+        ConvertKind::RadixHex => view::radix(value, view::Radix::Hex),
+        ConvertKind::RadixBin => view::radix(value, view::Radix::Bin),
+        ConvertKind::RadixOct => view::radix(value, view::Radix::Oct),
     }
+}
+
+/// What "Copy as converted" puts on the clipboard for `value`: the preview (a timestamp: the one line of the display
+/// zone, UTC when that is the display zone too), `None` for an image and for a value the conversion does not apply to.
+pub fn convert_copy(kind: ConvertKind, value: &str, display: Option<&crate::time_zone::Resolved>) -> Option<String> {
+    if kind.is_image() {
+        return None;
+    }
+    let text = convert_preview(kind, value, display)?;
+    Some(match kind {
+        ConvertKind::UnixTimestamp => {
+            let line = text.lines().next()?;
+            line.rsplit_once(" (").map_or(line, |(date, _)| date).to_owned()
+        }
+        _ => text,
+    })
 }
 
 /// The "Date/time → time zone" conversion of `value` with the controls the user set.
@@ -217,19 +294,6 @@ pub fn time_zone_preview(
     format: &crate::time_zone::TimeFormat,
 ) -> Result<crate::time_zone::Converted, crate::time_zone::TimeError> {
     format.resolve()?.convert(crate::time_zone::time_text(value))
-}
-
-fn integer_with_digits(value: &str, digits: std::ops::RangeInclusive<usize>) -> Option<i64> {
-    let unsigned = value.strip_prefix('-').unwrap_or(value);
-    if !digits.contains(&unsigned.len()) || !unsigned.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    value.parse().ok()
-}
-
-fn iso_from_millis(millis: i64) -> Option<String> {
-    chrono::DateTime::<chrono::Utc>::from_timestamp_millis(millis)
-        .map(|date| date.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
 }
 
 /// Milliseconds since the Unix epoch; timestamps without an offset are UTC.
@@ -318,27 +382,38 @@ mod tests {
 
     #[test]
     fn unix_timestamps_convert_to_iso_datetimes() {
+        let preview = |value| convert_preview(ConvertKind::UnixTimestamp, value, None);
+        assert_eq!(preview("1752033379").as_deref(), Some("2025-07-09T03:56:19Z (UTC)"));
+        assert_eq!(preview("1752033379687").as_deref(), Some("2025-07-09T03:56:19.687Z (UTC)"));
+        assert_eq!(preview("1752033379687123").as_deref(), Some("2025-07-09T03:56:19.687123Z (UTC)"));
+        // Wrong magnitude for a unit, or not an integer.
+        assert!(preview("42").is_none());
+        assert!(preview("17520x3379").is_none());
+        // The display zone leads, UTC follows; a copy takes the display zone's line only.
+        let zone = crate::time_zone::TimeFormat {
+            target: crate::time_zone::Zone::Named("+07:00".into()),
+            pattern: crate::time_zone::Pattern::Iso,
+            ..Default::default()
+        }
+        .resolve()
+        .unwrap();
         assert_eq!(
-            convert_preview(ConvertKind::UnixSecondsToIso, "1752033379").as_deref(),
-            Some("2025-07-09T03:56:19Z")
+            convert_preview(ConvertKind::UnixTimestamp, "1752033379", Some(&zone)).as_deref(),
+            Some("2025-07-09T10:56:19+07:00 (+07:00)\n2025-07-09T03:56:19Z (UTC)")
         );
         assert_eq!(
-            convert_preview(ConvertKind::UnixMillisToIso, "1752033379687").as_deref(),
-            Some("2025-07-09T03:56:19.687Z")
+            convert_copy(ConvertKind::UnixTimestamp, "1752033379", Some(&zone)).as_deref(),
+            Some("2025-07-09T10:56:19+07:00")
         );
-        // Wrong magnitude for the requested unit.
-        assert!(convert_preview(ConvertKind::UnixSecondsToIso, "1752033379687").is_none());
-        assert!(convert_preview(ConvertKind::UnixMillisToIso, "42").is_none());
-        assert!(convert_preview(ConvertKind::UnixSecondsToIso, "17520x3379").is_none());
     }
 
     #[test]
     fn the_time_zone_conversion_uses_the_default_controls_for_a_plain_preview() {
         // Default controls: read as UTC, shown in this computer's zone, ISO 8601: the offset is
         // the computer's, so only the shape is pinned here (the zones have their own tests).
-        let text = convert_preview(ConvertKind::TimeZone, "2025-07-09T03:56:19Z").expect("a preview");
+        let text = convert_preview(ConvertKind::TimeZone, "2025-07-09T03:56:19Z", None).expect("a preview");
         assert!(text.starts_with("2025-07-0"), "{text}");
-        assert!(convert_preview(ConvertKind::TimeZone, "not a date").is_none());
+        assert!(convert_preview(ConvertKind::TimeZone, "not a date", None).is_none());
         let utc = crate::time_zone::TimeFormat { target: crate::time_zone::Zone::Utc, ..Default::default() };
         assert_eq!(time_zone_preview("ISODate('2025-07-09T03:56:19.687Z')", &utc).unwrap().text, "2025-07-09T03:56:19.687Z");
     }
@@ -346,57 +421,80 @@ mod tests {
     #[test]
     fn iso_dates_convert_to_unix_time() {
         assert_eq!(
-            convert_preview(ConvertKind::IsoToUnixMillis, "2025-07-09T03:56:19.687Z").as_deref(),
+            convert_preview(ConvertKind::IsoToUnixMillis, "2025-07-09T03:56:19.687Z", None).as_deref(),
             Some("1752033379687")
         );
         assert_eq!(
-            convert_preview(ConvertKind::IsoToUnixSeconds, "2025-07-09 03:56:19").as_deref(),
+            convert_preview(ConvertKind::IsoToUnixSeconds, "2025-07-09 03:56:19", None).as_deref(),
             Some("1752033379")
         );
         assert_eq!(
-            convert_preview(ConvertKind::IsoToUnixMillis, "2025-07-09").as_deref(),
+            convert_preview(ConvertKind::IsoToUnixMillis, "2025-07-09", None).as_deref(),
             Some("1752019200000")
         );
-        assert!(convert_preview(ConvertKind::IsoToUnixMillis, "not a date").is_none());
+        assert!(convert_preview(ConvertKind::IsoToUnixMillis, "not a date", None).is_none());
     }
 
     #[test]
     fn base64_and_hex_decode_only_to_printable_text() {
         assert_eq!(
-            convert_preview(ConvertKind::Base64ToText, "aGVsbG8gd29ybGQ=").as_deref(),
+            convert_preview(ConvertKind::Base64ToText, "aGVsbG8gd29ybGQ=", None).as_deref(),
             Some("hello world")
         );
         assert_eq!(
-            convert_preview(ConvertKind::HexToText, "68656c6c6f").as_deref(),
+            convert_preview(ConvertKind::HexToText, "68656c6c6f", None).as_deref(),
             Some("hello")
         );
         assert_eq!(
-            convert_preview(ConvertKind::HexToText, "0x68656c6c6f").as_deref(),
+            convert_preview(ConvertKind::HexToText, "0x68656c6c6f", None).as_deref(),
             Some("hello")
         );
         // Binary payloads, bad padding and plain numbers are not offered.
-        assert!(convert_preview(ConvertKind::Base64ToText, "//79/A==").is_none());
-        assert!(convert_preview(ConvertKind::Base64ToText, "hello").is_none());
-        assert!(convert_preview(ConvertKind::HexToText, "1234").is_none());
-        assert!(convert_preview(ConvertKind::HexToText, "abc").is_none());
+        assert!(convert_preview(ConvertKind::Base64ToText, "//79/A==", None).is_none());
+        assert!(convert_preview(ConvertKind::Base64ToText, "hello", None).is_none());
+        assert!(convert_preview(ConvertKind::HexToText, "1234", None).is_none());
+        assert!(convert_preview(ConvertKind::HexToText, "abc", None).is_none());
     }
 
     #[test]
     fn only_applicable_conversions_are_listed() {
-        use ConvertKind::{IsoToUnixMillis, IsoToUnixSeconds, TimeZone, UnixSecondsToIso};
-        assert_eq!(convert_options("1752033379"), vec![UnixSecondsToIso, TimeZone]);
+        use ConvertKind::*;
+        assert_eq!(convert_options("1752033379"), vec![UnixTimestamp, TimeZone, RadixHex, RadixBin, RadixOct]);
         assert_eq!(convert_options("2025-07-09T03:56:19Z"), vec![IsoToUnixSeconds, IsoToUnixMillis, TimeZone]);
         assert_eq!(convert_options("2025-07-09T10:56:19+07:00"), vec![IsoToUnixSeconds, IsoToUnixMillis, TimeZone]);
         assert_eq!(convert_options("2025-07-09 10:56:19"), vec![IsoToUnixSeconds, IsoToUnixMillis, TimeZone]);
-        // Microseconds are an epoch integer too: only the unit control tells them apart.
-        assert_eq!(convert_options("1752033379687123"), vec![TimeZone]);
+        // Microseconds are an epoch integer: read as such by magnitude (the time zone control takes a unit).
+        assert_eq!(convert_options("1752033379687123"), vec![UnixTimestamp, TimeZone, RadixHex, RadixBin, RadixOct]);
         assert_eq!(convert_options("ISODate('2025-07-09T03:56:19.687Z')"), vec![TimeZone]);
-        assert_eq!(
-            convert_options("68656c6c6f"),
-            vec![ConvertKind::HexToText]
-        );
-        assert!(convert_options("plain text value").is_empty());
+        assert_eq!(convert_options("68656c6c6f"), vec![HexToText]);
+        assert_eq!(convert_options("255"), vec![RadixHex, RadixBin, RadixOct]);
+        assert_eq!(convert_options("0xff"), vec![RadixDec, RadixBin, RadixOct]);
+        assert_eq!(convert_options(r#"{"a":1,"b":[2]}"#), vec![JsonPretty]);
+        assert_eq!(convert_options("{\n  \"a\": 1\n}"), vec![JsonCompact, UrlEncode]);
+        assert_eq!(convert_options("<a><b>1</b></a>"), vec![XmlPretty]);
+        assert_eq!(convert_options("<a>\n  <b>1</b>\n</a>"), vec![XmlCompact, UrlEncode]);
+        assert_eq!(convert_options("aGVsbG8gd29ybGQ="), vec![Base64ToText, Base64ToHex]);
+        assert_eq!(convert_options("a%20b"), vec![UrlDecode]);
+        assert_eq!(convert_options("a=b&c=d%3D"), vec![UrlDecode, UrlEncode]);
+        assert_eq!(convert_options("a b"), vec![UrlEncode]);
+        assert!(convert_options("plain").is_empty());
         assert!(convert_options("").is_empty());
+        // A long text offers the format conversions up to the JSON limit, nothing else.
+        let long = format!("[{}0]", "1,".repeat(3000));
+        assert_eq!(convert_options(&long), vec![JsonPretty]);
+        assert!(convert_options(&"x".repeat(60_000)).is_empty());
+    }
+
+    #[test]
+    fn view_as_copies_the_converted_text_and_not_an_image() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        assert_eq!(convert_options(png), vec![ConvertKind::Base64ToImage, ConvertKind::Base64ToHex]);
+        assert_eq!(convert_preview(ConvertKind::Base64ToImage, png, None).as_deref(), Some("PNG 1×1 · 70 B"));
+        assert!(convert_copy(ConvertKind::Base64ToImage, png, None).is_none());
+        assert_eq!(convert_copy(ConvertKind::Base64ToText, "aGVsbG8=", None).as_deref(), Some("hello"));
+        assert_eq!(convert_copy(ConvertKind::RadixHex, "255", None).as_deref(), Some("0xff"));
+        assert_eq!(convert_copy(ConvertKind::Base64ToHex, "aGVsbG8=", None).as_deref(), Some("0x68656c6c6f"));
+        assert!(convert_copy(ConvertKind::JsonPretty, "plain", None).is_none());
     }
 
     #[test]

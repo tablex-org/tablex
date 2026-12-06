@@ -10,17 +10,14 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The convert preview applies to the tab it was chosen on, and follows the selection there: every
-/// cell whose value the kind is offered for shows it, the others their original value (the choice
-/// stays for the next cell that takes it).
+/// The "View as" choice of a column follows the selection down it: every cell whose value the kind is
+/// offered for shows it, the others their original value (the choice stays for the next cell that takes it).
 pub(in crate::app) fn scoped_convert(
-    convert: Option<(u64, crate::cell_value::ConvertKind)>,
-    tab_id: u64,
+    convert: &HashMap<usize, crate::cell_value::ConvertKind>,
+    source_column: usize,
     options: &[crate::cell_value::ConvertKind],
 ) -> Option<crate::cell_value::ConvertKind> {
-    convert
-        .filter(|(convert_tab, kind)| *convert_tab == tab_id && options.contains(kind))
-        .map(|(_, kind)| kind)
+    convert.get(&source_column).copied().filter(|kind| options.contains(kind))
 }
 
 impl AppRoot {
@@ -900,19 +897,25 @@ impl AppRoot {
         let json_like = detail.formatted_json.is_some();
         let mode = self.view(tab_id).detail_ui.value_mode;
         let binary = detail.binary.as_ref().filter(|_| !editing);
-        let convert_options = if editing || detail.is_null || detail.binary.is_some() {
-            Vec::new()
-        } else {
-            crate::cell_value::convert_options(&detail.value)
-        };
+        let convert_options = if editing { Vec::new() } else { detail.convert_options.clone() };
+        let source_column = detail.source_column;
         let active_convert = scoped_convert(
-            self.view(tab_id).detail_ui.convert,
-            tab_id,
+            &self.view(tab_id).detail_ui.convert,
+            detail.source_column,
             &convert_options,
         );
+        let display_zone = active_convert
+            .filter(|kind| *kind == crate::cell_value::ConvertKind::UnixTimestamp)
+            .and_then(|_| self.view_as_display_zone(tab_id, detail.source_column));
         let convert_preview = active_convert
             .filter(|kind| *kind != crate::cell_value::ConvertKind::TimeZone)
-            .and_then(|kind| crate::cell_value::convert_preview(kind, &detail.value).map(|text| (kind, text)));
+            .and_then(|kind| {
+                crate::cell_value::convert_preview(kind, &detail.value, display_zone.as_ref()).map(|text| (kind, text))
+            });
+        // A Base64 value viewed as an image: the picture goes in the value box, as a binary value's does.
+        let converted_image = active_convert
+            .filter(|kind| kind.is_image())
+            .and_then(|_| self.converted_image(tab_id, detail));
         // The time zone conversion: its controls and what they make of the value.
         let time_zone_view = self
             .view(tab_id)
@@ -975,6 +978,8 @@ impl AppRoot {
             self.render_geo_value(tab_id)
         } else if let Some(binary) = binary {
             self.render_binary_value(tab_id, detail, binary, panel_width, cx)
+        } else if let Some(image) = &converted_image {
+            self.render_binary_value(tab_id, detail, image, panel_width, cx)
         } else if let (true, Some(viewer)) =
             (json_like, self.view(tab_id).json_views.cell_value.as_ref())
         {
@@ -1055,7 +1060,7 @@ impl AppRoot {
             .min_w(px(0.0))
             .p(px(if geo_shown {
                 0.0
-            } else if json_like || editing || binary.is_some() {
+            } else if json_like || editing || binary.is_some() || converted_image.is_some() {
                 2.0
             } else {
                 8.0
@@ -1152,7 +1157,7 @@ impl AppRoot {
                                 let root = root.clone();
                                 move |_, _, app| {
                                     let _ = root.update(app, |this, cx| {
-                                        this.view_mut(tab_id).detail_ui.convert = None;
+                                        this.view_mut(tab_id).detail_ui.convert.remove(&source_column);
                                         this.notify_tab(tab_id, cx);
                                     });
                                 }
@@ -1175,8 +1180,7 @@ impl AppRoot {
                                             );
                                             this.view_mut(tab_id).detail_ui.time = Some(form);
                                         }
-                                        this.view_mut(tab_id).detail_ui.convert =
-                                            Some((tab_id, kind));
+                                        this.view_mut(tab_id).detail_ui.convert.insert(source_column, kind);
                                         this.notify_tab(tab_id, cx);
                                     });
                                 }),
@@ -1376,14 +1380,20 @@ impl AppRoot {
                         .child(
                             div()
                                 .text_color(theme::text_muted())
-                                .child(format!("Preview · {}", kind.label())),
+                                .child(t!("grid.view_as_preview", kind = kind.label()).to_string()),
                         )
                         .child(
+                            // A long or many-lined conversion (pretty JSON, XML) scrolls inside the chip; the
+                            // clipboard gets the whole text.
                             div()
+                                .id(("cell-detail-convert-text", tab_id))
+                                .debug_selector(|| "cell-detail-convert-text".into())
+                                .max_h(px(220.0))
+                                .overflow_y_scroll()
                                 .font_family("Menlo")
                                 .text_color(theme::text())
                                 .whitespace_normal()
-                                .child(text),
+                                .child(crate::cell_detail::preview_value(&text).0.into_owned()),
                         ),
                 )
             })
@@ -1403,7 +1413,7 @@ impl AppRoot {
                         .child(
                             div()
                                 .text_color(theme::text_muted())
-                                .child(format!("Preview · {}", crate::cell_value::ConvertKind::TimeZone.label())),
+                                .child(t!("grid.view_as_preview", kind = crate::cell_value::ConvertKind::TimeZone.label()).to_string()),
                         )
                         .child(match result {
                             Ok(converted) => div()

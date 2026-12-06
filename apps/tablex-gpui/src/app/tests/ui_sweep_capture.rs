@@ -3078,7 +3078,7 @@ fn sweep_time_zone(c: &mut SweepCapture, what: &str) -> Result<(), String> {
                 let form = crate::app::time_format_form::TimeFormatForm::new(&format, window, cx);
                 let view = this.view_mut(tab);
                 view.detail_ui.time = Some(form);
-                view.detail_ui.convert = Some((tab, crate::cell_value::ConvertKind::TimeZone));
+                view.detail_ui.convert.insert(position.column, crate::cell_value::ConvertKind::TimeZone);
                 cx.notify();
                 Some(position)
             });

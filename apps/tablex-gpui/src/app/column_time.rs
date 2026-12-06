@@ -290,6 +290,16 @@ impl AppRoot {
         TimeFormat { target: zone, pattern, ..TimeFormat::default() }
     }
 
+    /// The zone and pattern "View as" writes a Unix timestamp of `source_column` in: what the grid shows that
+    /// column in (its own format), else what the settings and the connection's override give an instant.
+    pub(in crate::app) fn view_as_display_zone(&self, tab_id: u64, source_column: usize) -> Option<Resolved> {
+        let own = self.grid(tab_id).source().time_columns().and_then(|columns| columns.get(source_column).cloned());
+        own.or_else(|| {
+            let connection = &self.workspace.tab(tab_id)?.connection_id;
+            self.default_instant_format(connection).resolve().ok()
+        })
+    }
+
     /// The zone the MySQL or MariaDB session the tab `tab_id` reads on renders its `TIMESTAMP` values in,
     /// as the server said (see [`detect_session_zone`]): its own session's, else the connection's shared one.
     pub(in crate::app) fn session_zone_of(&self, tab_id: u64, connection: &str) -> Option<&Zone> {

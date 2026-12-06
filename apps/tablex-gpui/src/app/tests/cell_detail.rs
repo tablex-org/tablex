@@ -1098,15 +1098,15 @@ fn closing_the_detail_panel_on_another_tab_keeps_an_edit_in_progress(cx: &mut Te
 }
 
 #[test]
-fn convert_preview_is_scoped_to_its_tab_and_offered_kinds() {
-    use crate::cell_value::ConvertKind::{HexToText, UnixSecondsToIso};
-    let chosen = Some((7, UnixSecondsToIso));
-    let offered = [UnixSecondsToIso, HexToText];
+fn view_as_choice_is_kept_per_column_and_only_where_the_kind_is_offered() {
+    use crate::cell_value::ConvertKind::{HexToText, UnixTimestamp};
+    let chosen = std::collections::HashMap::from([(3, UnixTimestamp)]);
+    let offered = [UnixTimestamp, HexToText];
     let scoped = super::results::detail_view::scoped_convert;
-    assert_eq!(scoped(chosen, 7, &offered), Some(UnixSecondsToIso), "any cell of the tab that offers it");
-    assert_eq!(scoped(chosen, 8, &offered), None, "another tab");
-    assert_eq!(scoped(chosen, 7, &[HexToText]), None, "kind not offered for this cell");
-    assert_eq!(scoped(None, 7, &offered), None);
+    assert_eq!(scoped(&chosen, 3, &offered), Some(UnixTimestamp), "any cell of the column that offers it");
+    assert_eq!(scoped(&chosen, 4, &offered), None, "another column");
+    assert_eq!(scoped(&chosen, 3, &[HexToText]), None, "kind not offered for this cell");
+    assert_eq!(scoped(&Default::default(), 3, &offered), None);
 }
 
 #[gpui::test]

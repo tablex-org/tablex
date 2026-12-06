@@ -181,6 +181,8 @@ mod ui_fixture_showcase;
 mod time_zone;
 #[cfg(feature = "ui")]
 mod value_delta;
+#[cfg(feature = "ui")]
+mod value_view;
 mod ui_scenario;
 #[cfg(feature = "ui")]
 mod vim;

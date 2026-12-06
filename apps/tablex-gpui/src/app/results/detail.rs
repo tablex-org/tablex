@@ -9,14 +9,25 @@ pub(in crate::app) struct DetailUiState {
     pub(in crate::app) cell_refusal: Option<(CellPosition, String)>,
     /// Formatted / canonical / raw presentation of JSON-like values.
     pub(in crate::app) value_mode: crate::cell_value::ValueMode,
-    /// Active convert preview, scoped to the tab it was chosen on (see `scoped_convert`).
-    pub(in crate::app) convert: Option<(u64, crate::cell_value::ConvertKind)>,
+    /// The "View as" choice of each column (by source column) of this tab, kept while the tab lives: any cell of
+    /// the column that the kind applies to shows it (see `scoped_convert`).
+    pub(in crate::app) convert: HashMap<usize, crate::cell_value::ConvertKind>,
+    /// The picture of a Base64 value viewed as an image, made once per selection.
+    pub(in crate::app) converted_image: std::cell::RefCell<Option<ConvertedImage>>,
     /// The controls of the time zone conversion (made when it is first chosen, kept for the tab).
     pub(in crate::app) time: Option<super::super::time_format_form::TimeFormatForm>,
     /// Hex / Text / Image view of a binary value (see `binary_view`).
     pub(in crate::app) binary: super::binary_view::BinaryViewState,
     /// The Map view of a geometry value (see `map::value`).
     pub(in crate::app) geo: super::map::GeoValueState,
+}
+
+/// The image a Base64 value is viewed as: made from the cell's text once, not on every frame.
+pub(in crate::app) struct ConvertedImage {
+    pub(in crate::app) position: CellPosition,
+    /// The text it was made from (the cell's value is one `Arc` until the selection is rebuilt).
+    pub(in crate::app) value: Arc<str>,
+    pub(in crate::app) binary: crate::cell_detail::BinaryDetail,
 }
 
 /// Plain text values use a textarea; JSON-like values use the code editor so
@@ -906,9 +917,44 @@ impl AppRoot {
         detail.geo = self.cell_geo_hint(tab, position.row, source_column);
         if let Some(binary) = &detail.binary {
             detail.length = binary.len;
+            detail.convert_options.clear();
         }
         detail.shown_in = self.shown_in_zone(tab.id, position, source_position, detail.is_null, &detail.value);
         Some(detail)
+    }
+
+    /// The picture a Base64 value is viewed as, as a binary value the binary view draws (`None` when the text is
+    /// not an image). Made once per selected cell and kept for the frames that follow.
+    pub(in crate::app) fn converted_image(
+        &self,
+        tab_id: u64,
+        detail: &CellDetail,
+    ) -> Option<crate::cell_detail::BinaryDetail> {
+        let ui = &self.view(tab_id).detail_ui;
+        if let Some(made) = ui.converted_image.borrow().as_ref() {
+            if made.position == detail.position && Arc::ptr_eq(&made.value, &detail.value) {
+                return Some(made.binary.clone());
+            }
+        }
+        let (bytes, kind) = crate::value_view::base64_image(&detail.value)?;
+        let format = match kind {
+            crate::binary_value::ImageKind::Png => gpui::ImageFormat::Png,
+            crate::binary_value::ImageKind::Jpeg => gpui::ImageFormat::Jpeg,
+            crate::binary_value::ImageKind::Gif => gpui::ImageFormat::Gif,
+            crate::binary_value::ImageKind::Webp => gpui::ImageFormat::Webp,
+            crate::binary_value::ImageKind::Bmp => gpui::ImageFormat::Bmp,
+        };
+        let binary = crate::cell_detail::BinaryDetail {
+            len: bytes.len(),
+            owned: Some(Arc::from(bytes.as_slice())),
+            form: crate::binary_value::HexForm::ZeroX,
+            image: Some(kind),
+            dimensions: crate::binary_value::image_dimensions(&bytes, kind),
+            picture: Some(Arc::new(gpui::Image::from_bytes(format, bytes))),
+        };
+        *ui.converted_image.borrow_mut() =
+            Some(ConvertedImage { position: detail.position, value: detail.value.clone(), binary: binary.clone() });
+        Some(binary)
     }
 
     /// Whether the tab's cells are the byte values the panel previews: SQL

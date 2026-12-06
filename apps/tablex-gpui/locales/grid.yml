@@ -385,8 +385,65 @@ grid:
     en: Preview truncated; edit to inspect the full value.
     vi: Bản xem trước đã bị cắt; hãy sửa để xem toàn bộ giá trị.
   convert_preview:
-    en: Convert preview
-    vi: Đổi dạng xem
+    en: View as
+    vi: Xem dưới dạng
+  view_as_unix_timestamp:
+    en: Unix timestamp → date-time
+    vi: Unix timestamp → ngày giờ
+  view_as_iso_to_seconds:
+    en: ISO date/time → Unix seconds
+    vi: Ngày giờ ISO → Unix giây
+  view_as_iso_to_millis:
+    en: ISO date/time → Unix milliseconds
+    vi: Ngày giờ ISO → Unix mili giây
+  view_as_json_pretty:
+    en: JSON pretty
+    vi: JSON dễ đọc
+  view_as_json_compact:
+    en: JSON compact
+    vi: JSON gọn
+  view_as_xml_pretty:
+    en: XML pretty
+    vi: XML dễ đọc
+  view_as_xml_compact:
+    en: XML compact
+    vi: XML gọn
+  view_as_base64_text:
+    en: Base64 → UTF-8 text
+    vi: Base64 → văn bản UTF-8
+  view_as_base64_image:
+    en: Base64 → image
+    vi: Base64 → ảnh
+  view_as_base64_hex:
+    en: Base64 → hex
+    vi: Base64 → hex
+  view_as_hex_text:
+    en: Hex → UTF-8 text
+    vi: Hex → văn bản UTF-8
+  view_as_url_decode:
+    en: URL decode
+    vi: Giải mã URL
+  view_as_url_encode:
+    en: URL encode
+    vi: Mã hoá URL
+  view_as_radix_dec:
+    en: Integer → decimal
+    vi: Số nguyên → thập phân
+  view_as_radix_hex:
+    en: Integer → hex
+    vi: Số nguyên → hex
+  view_as_radix_bin:
+    en: Integer → binary
+    vi: Số nguyên → nhị phân
+  view_as_radix_oct:
+    en: Integer → octal
+    vi: Số nguyên → bát phân
+  view_as_preview:
+    en: "View as · %{kind}"
+    vi: "Xem dưới dạng · %{kind}"
+  copy_as_converted:
+    en: Copy as Converted
+    vi: Sao chép dạng đã đổi
   convert_time_zone:
     en: Date/time → time zone
     vi: Ngày giờ → múi giờ
