@@ -148,6 +148,7 @@ pub fn address_key(uri: &str) -> String {
         "https" => 8443,
         "sqlserver" | "mssql" => 1433,
         "oracle" => 1521,
+        "db2" => 50000,
         _ => 0,
     });
     format!("{host}:{port}")
@@ -347,6 +348,12 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
             (ConnectionKind::Oracle, Tls::Require) => {
                 return Err("Oracle `options.tls` is `disable` or `verify_full`: `require` would accept any certificate (a private CA goes in the `ca_cert` URI parameter)".into())
             }
+            // Same as Oracle: the driver checks the certificate (`ca_cert` for a private CA).
+            (ConnectionKind::Db2, Tls::Disable) => None,
+            (ConnectionKind::Db2, Tls::VerifyFull) => Some(("tls", "true")),
+            (ConnectionKind::Db2, Tls::Require) => {
+                return Err("Db2 `options.tls` is `disable` or `verify_full`: `require` would accept any certificate (a private CA goes in the `ca_cert` URI parameter)".into())
+            }
             (ConnectionKind::Sqlite | ConnectionKind::Duckdb, _) => None,
         };
         if let Some((key, value)) = pair {
@@ -482,6 +489,7 @@ mod tests {
             (ConnectionKind::Clickhouse, "clickhouse"),
             (ConnectionKind::Mssql, "sqlserver"),
             (ConnectionKind::Oracle, "oracle"),
+            (ConnectionKind::Db2, "db2"),
         ] {
             let record = build_record(&fields(kind), ID, 0.0).unwrap();
             assert!(record.uri.starts_with(&format!("{scheme}://app@db.local:5432/shop")), "{}", record.uri);

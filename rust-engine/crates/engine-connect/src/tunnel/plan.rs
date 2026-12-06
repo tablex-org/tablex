@@ -84,6 +84,7 @@ fn kind_name(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Duckdb => "DuckDB",
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
+        ConnectionKind::Db2 => "Db2",
     }
 }
 
@@ -190,6 +191,7 @@ impl TunnelPlan {
             ConnectionKind::Clickhouse => clickhouse_target(&parts)?,
             ConnectionKind::Mssql => mssql_target(&parts)?,
             ConnectionKind::Oracle => oracle_target(&parts)?,
+            ConnectionKind::Db2 => db2_target(&parts)?,
             ConnectionKind::Mongodb => mongodb_target(&parts)?,
         };
         Ok(Self {
@@ -220,7 +222,7 @@ impl TunnelPlan {
                 .build(),
             ConnectionKind::Mongodb => rewrite_mongodb(&parts, *address),
             ConnectionKind::Mssql => rewrite_mssql(&parts, *address),
-            ConnectionKind::Oracle => parts
+            ConnectionKind::Oracle | ConnectionKind::Db2 => parts
                 .with_endpoint(&address.ip().to_string(), address.port())
                 .build(),
             ConnectionKind::Sqlite | ConnectionKind::Duckdb => {
@@ -719,6 +721,7 @@ fn rewrite_mysql(parts: &Parts<'_>, local: SocketAddr) -> String {
 
 const MSSQL_PORT: u16 = 1433;
 const ORACLE_PORT: u16 = 1521;
+const DB2_PORT: u16 = 50000;
 
 fn mssql_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
     if !matches!(parts.scheme, "sqlserver" | "mssql") {
@@ -751,6 +754,25 @@ fn oracle_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
     }
     let entry = network_host(parts.single_host(ConnectionKind::Oracle)?)?;
     Ok(Endpoint::new(entry.name, entry.port.unwrap_or(ORACLE_PORT)))
+}
+
+fn db2_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
+    if parts.scheme != "db2" {
+        return Err(PlanError::InvalidUri("the scheme is not db2://"));
+    }
+    // The driver lowercases a key and drops its `_`; the last of `tls` / `ssl` wins, and TLS
+    // would check the certificate against 127.0.0.1.
+    let tls = parts
+        .pairs()
+        .iter()
+        .rev()
+        .find(|pair| matches!(pair.key.replace('_', "").as_str(), "tls" | "ssl"))
+        .is_some_and(|pair| is_truthy(&pair.value));
+    if tls {
+        return Err(PlanError::TlsUnsupported(ConnectionKind::Db2));
+    }
+    let entry = network_host(parts.single_host(ConnectionKind::Db2)?)?;
+    Ok(Endpoint::new(entry.name, entry.port.unwrap_or(DB2_PORT)))
 }
 
 fn rewrite_mssql(parts: &Parts<'_>, local: SocketAddr) -> String {
@@ -1291,6 +1313,22 @@ mod tests {
         }
         // The last switch wins, as in the driver.
         assert_eq!(target(ConnectionKind::Oracle, "oracle://u:p@ora.example.com/svc?tls=true&tls=false").1, 1521);
+    }
+
+    // --- Db2 --------------------------------------------------------------------------------
+
+    #[test]
+    fn db2_tls_is_refused_through_a_tunnel_and_the_port_defaults() {
+        for uri in ["db2://u:p@db.example.com/SAMPLE?tls=true", "db2://u:p@db.example.com/SAMPLE?SSL=1"] {
+            assert_eq!(
+                refusal(ConnectionKind::Db2, uri),
+                PlanError::TlsUnsupported(ConnectionKind::Db2),
+                "{uri}"
+            );
+        }
+        assert_eq!(target(ConnectionKind::Db2, "db2://u:p@db.example.com/SAMPLE"), ("db.example.com".into(), 50000));
+        assert_eq!(target(ConnectionKind::Db2, "db2://u:p@db.example.com:50443/SAMPLE?tls=true&tls=false").1, 50443);
+        assert!(matches!(refusal(ConnectionKind::Db2, "oracle://u@h/SAMPLE"), PlanError::InvalidUri(_)));
     }
 
     // --- MongoDB ----------------------------------------------------------------------------

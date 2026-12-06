@@ -19,6 +19,7 @@ pub const DB_TYPE_CLICKHOUSE: &str = "clickhouse";
 pub const DB_TYPE_DUCKDB: &str = "duckdb";
 pub const DB_TYPE_MSSQL: &str = "mssql";
 pub const DB_TYPE_ORACLE: &str = "oracle";
+pub const DB_TYPE_DB2: &str = "db2";
 
 pub fn missing_password_error() -> String {
     format!(
@@ -57,6 +58,7 @@ pub enum ConnectionKind {
     Duckdb,
     Mssql,
     Oracle,
+    Db2,
 }
 
 impl ConnectionKind {
@@ -72,6 +74,7 @@ impl ConnectionKind {
             DB_TYPE_DUCKDB => Some(Self::Duckdb),
             DB_TYPE_MSSQL => Some(Self::Mssql),
             DB_TYPE_ORACLE => Some(Self::Oracle),
+            DB_TYPE_DB2 => Some(Self::Db2),
             _ => None,
         }
     }
@@ -89,6 +92,7 @@ impl ConnectionKind {
             Self::Duckdb => "duckdb",
             Self::Mssql => "sqlserver",
             Self::Oracle => "oracle",
+            Self::Db2 => "db2",
         }
     }
 
@@ -107,6 +111,7 @@ impl ConnectionKind {
             Self::Duckdb => DB_TYPE_DUCKDB,
             Self::Mssql => DB_TYPE_MSSQL,
             Self::Oracle => DB_TYPE_ORACLE,
+            Self::Db2 => DB_TYPE_DB2,
         }
     }
 
@@ -123,6 +128,7 @@ impl ConnectionKind {
                 | Self::Duckdb
                 | Self::Mssql
                 | Self::Oracle
+                | Self::Db2
         )
     }
 
@@ -934,6 +940,7 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
         ConnectionKind::Clickhouse => matches!(scheme, "clickhouse" | "http" | "https"),
         ConnectionKind::Mssql => matches!(scheme, "sqlserver" | "mssql"),
         ConnectionKind::Oracle => scheme == "oracle",
+        ConnectionKind::Db2 => scheme == "db2",
     };
     if !scheme_ok {
         return Err(format!(
@@ -1227,7 +1234,7 @@ pub fn with_default_postgres_database(uri: String) -> String {
 }
 
 /// The URI schemes [`redact_secrets`] treats as the start of a connection string (lowercase).
-const URI_MARKERS: [&str; 16] = [
+const URI_MARKERS: [&str; 17] = [
     "postgres://",
     "postgresql://",
     "sqlite://",
@@ -1242,6 +1249,7 @@ const URI_MARKERS: [&str; 16] = [
     "sqlserver://",
     "mssql://",
     "oracle://",
+    "db2://",
     "http://",
     "https://",
 ];
