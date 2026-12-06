@@ -9,6 +9,7 @@
 //! TABLEX_TEST_MARIADB_URI=mariadb://tablex:tablex@127.0.0.1:53307/tablex \
 //! TABLEX_TEST_CLICKHOUSE_URI=clickhouse://tablex:tablex@127.0.0.1:58123/tablex \
 //! TABLEX_TEST_ORACLE_URI='oracle://system:<password>@127.0.0.1:1521/FREEPDB1' \
+//! TABLEX_TEST_DB2_URI='db2://db2inst1:<password>@127.0.0.1:50000/TESTDB' \
 //!   cargo test -p tablex-gpui --bin tablex-gpui sql_ddl::live -- --ignored --nocapture --test-threads=1
 //! ```
 //!
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use engine_driver_api::sql::{ConstraintKind, TableProperties};
-use engine_driver_conformance::fixtures::{ClickHouseFixture, MysqlFixture, OracleFixture, PostgresFixture, SqliteFixture};
+use engine_driver_conformance::fixtures::{ClickHouseFixture, Db2Fixture, MysqlFixture, OracleFixture, PostgresFixture, SqliteFixture};
 use engine_driver_conformance::harness::{Conn, Ctx, Failure};
 use engine_driver_conformance::{build_release_dylib, SqlFixture};
 use serde_json::json;
@@ -80,10 +81,10 @@ impl Env {
     }
 
     fn describe(&self, conn: &mut Conn<'_>, table: &str) -> Result<TableProperties, String> {
-        let schema = matches!(self.kind, ConnectionKind::Postgres | ConnectionKind::Oracle).then(|| self.namespace.clone()).flatten();
+        let schema = matches!(self.kind, ConnectionKind::Postgres | ConnectionKind::Oracle | ConnectionKind::Db2).then(|| self.namespace.clone()).flatten();
         let database = match self.kind {
             ConnectionKind::Postgres => self.database.clone(),
-            ConnectionKind::Sqlite | ConnectionKind::Oracle => None,
+            ConnectionKind::Sqlite | ConnectionKind::Oracle | ConnectionKind::Db2 => None,
             _ => self.namespace.clone(),
         };
         let value = conn
@@ -197,8 +198,16 @@ fn scenario(env: &Env, conn: &mut Conn<'_>, unique: &str) {
     }
 
     // 2. alter: add / alter / rename / drop columns, indexes, foreign key, primary key, rename the table
-    let mut draft = Draft::default();
     let t = env.table(&orders);
+    // Db2 refuses to rename a table a foreign key involves (SQL0750N), and a rename runs before the drops of a change-set: the key
+    // goes in a change-set of its own first.
+    let key_first = env.kind == ConnectionKind::Db2 && caps.foreign_keys;
+    if key_first {
+        let mut first = Draft::default();
+        first.push(Change::DropForeignKey { table: t.clone(), name: fk_name.clone() });
+        env.apply(conn, &first);
+    }
+    let mut draft = Draft::default();
     draft.push(Change::AddColumn {
         table: t.clone(),
         column: ColumnSpec {
@@ -242,7 +251,9 @@ fn scenario(env: &Env, conn: &mut Conn<'_>, unique: &str) {
         });
     }
     if caps.foreign_keys {
-        draft.push(Change::DropForeignKey { table: t.clone(), name: fk_name.clone() });
+        if !key_first {
+            draft.push(Change::DropForeignKey { table: t.clone(), name: fk_name.clone() });
+        }
         draft.push(Change::AddForeignKey {
             table: t.clone(),
             foreign_key: ForeignKeySpec {
@@ -467,6 +478,20 @@ fn oracle_applies_what_it_can_and_stops_at_a_failing_statement() {
         dylib("dbengine-oracle", "dbengine_oracle", &[]),
         ConnectionKind::Oracle,
         Types { id: "NUMBER(19)", text: "VARCHAR2(200)", short: "VARCHAR2(50)" },
+        true,
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_DB2_URI (a Db2 server of its own, a user with DBADM)"]
+fn db2_applies_a_change_set_and_rolls_back_a_failing_one() {
+    let Some(uri) = uri("TABLEX_TEST_DB2_URI") else { return };
+    run(
+        &Db2Fixture,
+        &uri,
+        dylib("dbengine-db2", "dbengine_db2", &[]),
+        ConnectionKind::Db2,
+        Types { id: "BIGINT", text: "VARCHAR(200)", short: "VARCHAR(50)" },
         true,
     );
 }

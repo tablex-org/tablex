@@ -18,7 +18,7 @@
 //! closed behind the user's back: it stays and the next load says what is missing.
 
 mod create;
-mod create_templates;
+pub(in crate::app) mod create_templates;
 mod duplicate_dialog;
 mod generate_sql;
 mod host;
