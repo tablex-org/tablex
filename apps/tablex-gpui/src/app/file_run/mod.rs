@@ -11,7 +11,7 @@
 //!
 //! The file is cut into statements by `crate::sql_script`, which knows nothing of the app.
 
-mod executor;
+pub(in crate::app) mod executor;
 pub(in crate::app) mod file_drop;
 pub(in crate::app) mod head;
 mod panels;

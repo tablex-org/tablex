@@ -19,6 +19,7 @@ pub(in crate::app) enum StaticAction {
     SaveSqlFileAs,
     OpenSqlFile,
     RunSqlFile,
+    RunOnDatabases,
     OpenDataFile,
     OpenProjectFolder,
     NewProject,
@@ -90,13 +91,14 @@ pub(in crate::app) enum StaticAction {
 }
 
 impl StaticAction {
-    pub(super) const ALL: [Self; 86] = [
+    pub(super) const ALL: [Self; 87] = [
         Self::NewQuery,
         Self::NewConnection,
         Self::SaveQuery,
         Self::SaveSqlFileAs,
         Self::OpenSqlFile,
         Self::RunSqlFile,
+        Self::RunOnDatabases,
         Self::OpenDataFile,
         Self::OpenProjectFolder,
         Self::NewProject,
@@ -193,6 +195,7 @@ impl StaticAction {
             Self::SaveSqlFileAs => rust_i18n::t!("command_palette.save_sql_file_as.title", locale = locale),
             Self::OpenSqlFile => rust_i18n::t!("command_palette.open_sql_file.title", locale = locale),
             Self::RunSqlFile => rust_i18n::t!("command_palette.run_sql_file.title", locale = locale),
+            Self::RunOnDatabases => rust_i18n::t!("command_palette.run_on_databases.title", locale = locale),
             Self::OpenDataFile => rust_i18n::t!("command_palette.open_data_file.title", locale = locale),
             Self::OpenProjectFolder => rust_i18n::t!("project.palette_open_title", locale = locale),
             Self::NewProject => rust_i18n::t!("project.palette_new_title", locale = locale),
@@ -302,6 +305,7 @@ impl StaticAction {
             Self::SaveSqlFileAs => rust_i18n::t!("command_palette.save_sql_file_as.detail", locale = locale),
             Self::OpenSqlFile => rust_i18n::t!("command_palette.open_sql_file.detail", locale = locale),
             Self::RunSqlFile => rust_i18n::t!("command_palette.run_sql_file.detail", locale = locale),
+            Self::RunOnDatabases => rust_i18n::t!("command_palette.run_on_databases.detail", locale = locale),
             Self::OpenDataFile => rust_i18n::t!("command_palette.open_data_file.detail", locale = locale),
             Self::OpenProjectFolder => rust_i18n::t!("project.palette_open_detail", locale = locale),
             Self::NewProject => rust_i18n::t!("project.palette_new_detail", locale = locale),
@@ -381,6 +385,7 @@ impl StaticAction {
             Self::SaveSqlFileAs => "write export file disk",
             Self::OpenSqlFile => "load import file disk script",
             Self::RunSqlFile => "execute large dump restore script file stream",
+            Self::RunOnDatabases => "run execute statement script several multiple many databases schemas connections tenants parallel batch migrate",
             Self::OpenDataFile => "csv tsv json ndjson jsonl parquet duckdb import read table file spreadsheet",
             Self::OpenProjectFolder => "team git repository share folder connections queries open",
             Self::NewProject => "team git repository share folder connections queries create",
@@ -459,6 +464,7 @@ impl StaticAction {
             Self::SaveSqlFileAs => "icons/download.svg",
             Self::OpenSqlFile => "icons/folder-open.svg",
             Self::RunSqlFile => "icons/play.svg",
+            Self::RunOnDatabases => "icons/database.svg",
             Self::OpenDataFile => "icons/folder-open.svg",
             Self::OpenProjectFolder => "icons/folder-open.svg",
             Self::NewProject => "icons/folder-plus.svg",
@@ -534,6 +540,7 @@ impl StaticAction {
             Self::SaveSqlFileAs => app.save_sql_file_as(window, cx),
             Self::OpenSqlFile => app.open_sql_file(window, cx),
             Self::RunSqlFile => app.run_sql_file_from_context(window, cx),
+            Self::RunOnDatabases => app.run_on_databases_from_tab(None, window, cx),
             Self::OpenDataFile => app.open_data_file(window, cx),
             Self::OpenProjectFolder => app.open_project_folder(window, cx),
             Self::NewProject => app.new_project(window, cx),

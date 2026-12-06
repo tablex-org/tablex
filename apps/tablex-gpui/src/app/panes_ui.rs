@@ -316,6 +316,7 @@ impl AppRoot {
         let redis_pubsub = (tab.kind == TabKind::RedisPubSub).then(|| self.redis_pubsubs.get(&tab_id).cloned()).flatten();
         let schema_compare = (tab.kind == TabKind::SchemaCompare).then(|| self.schema_compares.get(&tab_id).cloned()).flatten();
         let find_data = (tab.kind == TabKind::FindData).then(|| self.find_datas.get(&tab_id).cloned()).flatten();
+        let multi_run = (tab.kind == TabKind::MultiRun).then(|| self.multi_runs.get(&tab_id).cloned()).flatten();
         let profile = (tab.kind == TabKind::Profile).then(|| self.profiles.get(&tab_id).cloned()).flatten();
         let query_builder = (tab.kind == TabKind::QueryBuilder).then(|| self.query_builders.get(&tab_id).cloned()).flatten();
         let data_compare = (tab.kind == TabKind::DataCompare).then(|| self.data_compares.get(&tab_id).cloned()).flatten();
@@ -482,6 +483,7 @@ impl AppRoot {
         let redis_pubsub = redis_pubsub.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let schema_compare = schema_compare.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let find_data = find_data.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let multi_run = multi_run.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let profile = profile.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let query_builder = query_builder.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let data_compare = data_compare.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
@@ -588,6 +590,7 @@ impl AppRoot {
             .children(redis_pubsub)
             .children(schema_compare)
             .children(find_data)
+            .children(multi_run)
             .children(profile)
             .children(query_builder)
             .children(data_compare)
@@ -831,6 +834,18 @@ impl AppRoot {
                                 .on_click(cx.listener(move |this, _, window, cx| this.run_sql_file_from_tab(Some(tab_id), window, cx))),
                         )
                         .child(
+                            Button::new(("run-on-databases", tab_id))
+                                .small()
+                                .flex_shrink_0()
+                                .debug_selector(|| "run-on-databases".into())
+                                .icon(Icon::empty().path("icons/database.svg").size(px(12.0)))
+                                .compact()
+                                .ghost()
+                                .accessibility_label(t!("multi_run.menu"))
+                                .tooltip(t!("multi_run.tooltip"))
+                                .on_click(cx.listener(move |this, _, window, cx| this.run_on_databases_from_tab(Some(tab_id), window, cx))),
+                        )
+                        .child(
                             Button::new("save-sql-script")
                                 .small()
                                 .flex_shrink_0()
@@ -909,8 +924,11 @@ impl AppRoot {
                     let _ = history.update(app, |this, cx| this.toggle_history(tab_id, cx));
                 }));
                 if !redis {
-                    let (file, save) = (root.clone(), root.clone());
+                    let (file, save, databases) = (root.clone(), root.clone(), root.clone());
                     menu = menu
+                        .item(item("more-run-on-databases", t!("multi_run.menu").into_owned()).on_click(move |_, window, app| {
+                            let _ = databases.update(app, |this, cx| this.run_on_databases_from_tab(Some(tab_id), window, cx));
+                        }))
                         .item(item("more-run-sql-file", t!("editor.run_sql_file").into_owned()).on_click(move |_, window, app| {
                             let _ = file.update(app, |this, cx| this.run_sql_file_from_tab(Some(tab_id), window, cx));
                         }))

@@ -230,7 +230,7 @@ impl DependenciesDialog {
             Phase::Ready(report) => Some(Arc::clone(report)),
             _ => None,
         };
-        Snapshot { loading: matches!(self.phase, Phase::Loading), error: match &self.phase { Phase::Failed(error) => Some(error.clone()), _ => None }, report, shown: self.rows.iter().filter(|row| matches!(row, Row::Item(_))).count(), show_possible: self.show_possible }
+        Snapshot { loading: matches!(self.phase, Phase::Loading), report, shown: self.rows.iter().filter(|row| matches!(row, Row::Item(_))).count(), show_possible: self.show_possible }
     }
 }
 
@@ -238,7 +238,6 @@ impl DependenciesDialog {
 #[cfg(test)]
 pub(in crate::app) struct Snapshot {
     pub(in crate::app) loading: bool,
-    pub(in crate::app) error: Option<String>,
     pub(in crate::app) report: Option<Arc<Report>>,
     /// The items on screen (the possible ones are hidden when the box is off).
     pub(in crate::app) shown: usize,
@@ -483,6 +482,6 @@ fn read_catalogs(source: Result<StatsSource, String>, subject: &Subject, connect
     let items = dependencies::items_from_rows(subject, &rows);
     let words = [Some(subject.name.as_str()), subject.column.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
     let filter = engine_storage::history::HistoryFilter { text: words, scopes: vec![engine_storage::history::Scope { conn_uuid: connection.to_owned(), databases: Vec::new() }], ..Default::default() };
-    let statements = engine_storage::history::search(&filter, None, HISTORY_LIMIT).ok().map(|entries| entries.into_iter().map(|entry| HistoryStatement { text: entry.filter, at: entry.timestamp }).collect());
+    let statements = engine_storage::history::search(&filter, None, HISTORY_LIMIT).ok().map(|entries| entries.into_iter().map(|entry| HistoryStatement { text: entry.filter }).collect());
     Ok((items, statements, notes))
 }

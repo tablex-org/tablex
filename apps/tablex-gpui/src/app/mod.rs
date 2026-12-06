@@ -83,6 +83,7 @@ mod error_log_view;
 mod explain;
 mod menus;
 mod mongo_admin;
+mod multi_run;
 mod mongo_admin_view;
 mod mongo_index_tree;
 mod mongo_script;
@@ -258,6 +259,14 @@ pub struct AppRoot {
     mock_datas: mock_data::MockViews,
     /// The wizard of each SQL file run tab (see `file_run`).
     file_runs: file_run::FileRunViews,
+    /// The tab of each Run on Databases (see `multi_run`), the run each one holds (kept from the moment its worker starts), and the
+    /// targets chosen for each SQL editor tab.
+    multi_runs: multi_run::MultiRunViews,
+    multi_run_controls: HashMap<u64, Arc<multi_run::runner::Run>>,
+    multi_run_targets: HashMap<u64, Vec<data_transfer::Namespace>>,
+    /// Test double: where the sessions of a Run on Databases come from.
+    #[cfg(test)]
+    multi_run_injected: Option<Arc<multi_run::InjectedOpen>>,
     /// The SQL editor tab a `.sql` file is being dragged over (its drop highlight).
     file_drop_tab: Option<u64>,
     /// The cancel handle of each SQL file run in flight, kept from the moment its worker starts.
@@ -640,6 +649,11 @@ impl AppRoot {
             imports: HashMap::new(),
             mock_datas: HashMap::new(),
             file_runs: HashMap::new(),
+            multi_runs: HashMap::new(),
+            multi_run_controls: HashMap::new(),
+            multi_run_targets: HashMap::new(),
+            #[cfg(test)]
+            multi_run_injected: None,
             file_drop_tab: None,
             file_run_controls: HashMap::new(),
             backups: HashMap::new(),
@@ -1152,6 +1166,10 @@ mod tests {
     mod object_dependencies_ui {
         use super::*;
         include!("tests/object_dependencies.rs");
+    }
+    mod multi_run_ui {
+        use super::*;
+        include!("tests/multi_run.rs");
     }
     mod profile_ui {
         use super::*;

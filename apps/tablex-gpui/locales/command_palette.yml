@@ -42,6 +42,13 @@ command_palette:
     detail:
       en: "Run a .sql file of any size on a connection, without opening it"
       vi: "Chạy tệp .sql có kích thước bất kỳ trên một kết nối, không cần mở tệp"
+  run_on_databases:
+    title:
+      en: "Run on Databases"
+      vi: "Chạy trên nhiều CSDL"
+    detail:
+      en: "Run the statements of the SQL editor on several databases or connections at once"
+      vi: "Chạy các câu lệnh của trình soạn SQL trên nhiều cơ sở dữ liệu hoặc kết nối cùng lúc"
   open_data_file:
     title:
       en: "Open Data File"

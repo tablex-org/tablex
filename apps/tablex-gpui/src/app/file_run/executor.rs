@@ -78,6 +78,8 @@ pub(in crate::app) struct DriverExecutor {
     database: Option<String>,
     /// MySQL and MariaDB: how a `USE` hidden in a versioned comment is read.
     mysql: Option<Comments>,
+    /// The driver runs a statement exactly as written (capability `query.run_to_end`); else it pages it as usual.
+    run_to_end: bool,
     /// This session's own SSH tunnel, when the connection has one. Declared last: it goes after the session
     /// has disconnected through it.
     _tunnel: Option<engine_connect::connect::LiveTunnel>,
@@ -87,8 +89,15 @@ impl DriverExecutor {
     /// Blocking: opens the session on `database`, and for PostgreSQL puts `schema` first on the search path (the rest of the
     /// path stays: `public` and `"$user"` are still found).
     pub(in crate::app) fn open(spec: SessionSpec, kind: ConnectionKind, database: Option<String>, schema: Option<&str>, control: Arc<ApplyControl>) -> Result<Self, OpenError> {
+        Self::open_with(spec, kind, database, schema, control, true)
+    }
+
+    /// [`Self::open`]; `strict: false` also takes a driver that cannot run a statement as written (ClickHouse): its statements are paged as
+    /// usual, which is all a run that keeps a result set to look at needs.
+    pub(in crate::app) fn open_with(spec: SessionSpec, kind: ConnectionKind, database: Option<String>, schema: Option<&str>, control: Arc<ApplyControl>, strict: bool) -> Result<Self, OpenError> {
         let handle = Arc::clone(&spec.handle);
-        if !handle.capabilities().has(Capability::QueryRunToEnd) {
+        let run_to_end = handle.capabilities().has(Capability::QueryRunToEnd);
+        if strict && !run_to_end {
             return Err(OpenError::DriverTooOld);
         }
         let (session, tunnel) = spec.open().map_err(OpenError::Session)?;
@@ -97,7 +106,7 @@ impl DriverExecutor {
             mariadb: kind == ConnectionKind::Mariadb,
             ansi_quotes: session.connection_dialect().is_some_and(|dialect| dialect.double_quote_identifiers),
         });
-        let mut executor = Self { session, handle, control, kind, database: database.filter(|database| !database.is_empty()), mysql, _tunnel: tunnel };
+        let mut executor = Self { session, handle, control, kind, database: database.filter(|database| !database.is_empty()), mysql, run_to_end, _tunnel: tunnel };
         if let (ConnectionKind::Postgres, Some(schema)) = (kind, schema.filter(|schema| !schema.is_empty())) {
             executor.put_schema_first(schema).map_err(|failure| OpenError::Schema { schema: schema.to_owned(), failure })?;
         }
@@ -138,8 +147,15 @@ impl DriverExecutor {
         }
     }
 
-    /// Sends `sql` as an operation the Cancel button can reach (`cancellable`; not COMMIT and ROLLBACK).
+    /// Sends `sql` as an operation the Cancel button can reach (`cancellable`; not COMMIT and ROLLBACK), and lets its page go.
     fn send(&mut self, sql: &str, cancellable: bool) -> Result<QueryPage, Failure> {
+        let page = self.send_page(sql, cancellable, 1)?;
+        let _ = self.session.release_page(page.page_id);
+        Ok(page)
+    }
+
+    /// [`Self::send`] that keeps the page (the first `keep` rows of what the statement returns) until the caller releases it.
+    fn send_page(&mut self, sql: &str, cancellable: bool, keep: u64) -> Result<QueryPage, Failure> {
         if cancellable && self.control.is_cancelled() {
             return Err(Failure::Cancelled);
         }
@@ -157,15 +173,28 @@ impl DriverExecutor {
             database: self.database.as_deref(),
             object: None,
             offset: 0,
-            limit: 1,
-            payload: Payload { sql, run_to_end: true, confirmed: true },
+            limit: keep,
+            payload: Payload { sql, run_to_end: self.run_to_end, confirmed: true },
         };
         let json = serde_json::to_string(&request).map_err(|error| Failure::Lost(error.to_string()));
         let page = json.and_then(|json| self.session.open_query(&json).map_err(|error| self.failure(&error)));
         self.control.clear_running();
-        let page = page?;
+        page
+    }
+
+    /// Runs `sql` and keeps what it did: the first `keep` rows of the result set it returns, or the rows it changed. The page of rows is
+    /// read into the grid's own source and let go.
+    pub(in crate::app) fn run_capturing(&mut self, sql: &str, keep: u64) -> Result<(Option<crate::grid_arrow::ArrowGridSource>, u64), Failure> {
+        let page = self.send_page(sql, true, keep)?;
+        let result_set = !page.columns.is_empty();
+        let grid = result_set
+            .then(|| self.session.acquire_arrow_page(page.page_id, 0, page.row_count).ok())
+            .flatten()
+            // SAFETY: the lease holds the Arrow C Data pair the driver exported for this page; import consumes it once.
+            .and_then(|lease| unsafe { lease.into_record_batch() }.ok())
+            .map(|imported| crate::grid_arrow::ArrowGridSource::from_imported_page(imported).with_binary_display(crate::grid_arrow::BinaryDisplay::Hex));
         let _ = self.session.release_page(page.page_id);
-        Ok(page)
+        Ok((grid, if result_set { 0 } else { page.total_count.unwrap_or(0) }))
     }
 
     /// `\c[onnect] [-reuse-previous=on|off] dbname`: the next statements go to `dbname`. A user, host or port after the name is

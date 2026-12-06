@@ -305,8 +305,6 @@ pub fn items_from_properties(subject: &Subject, properties: &TableProperties) ->
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistoryStatement {
     pub text: String,
-    /// Epoch seconds.
-    pub at: f64,
 }
 
 /// The statements of the history that name the table (and the column): possible, since the history says what was typed, not what it did.

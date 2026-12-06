@@ -72,6 +72,10 @@ pub enum TabKind {
     /// Two schemas compared and a script that makes the target like the source: the source's connection is in the tab's identity
     /// fields; the view is a `SchemaCompareView` entity of the app. Never persisted: it is a read of two servers.
     SchemaCompare,
+    /// The statements of a SQL editor run on several databases or connections (Run on Databases): the connection, database and schema
+    /// of the editor are in the tab's identity fields, its statements in `sql`; the view is a `MultiRunView` entity of the app. Never
+    /// persisted: it holds sessions and transactions that a restart does not resume.
+    MultiRun,
     /// A value searched for in the tables of a schema (Find Data): the connection is in the tab's identity fields; the view is a
     /// `FindDataView` entity of the app. Never persisted: it is a read of the server.
     FindData,
@@ -771,7 +775,7 @@ fn session_tab(tab: &Tab) -> Option<crate::gpui_session::SessionTab> {
         // Singleton utility tab; reopened on demand.
         TabKind::DriverManager | TabKind::Settings => return None,
         // A wizard over a file and a load in flight: nothing to restore.
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::MultiRun | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
     };
     Some(SessionTab {
         kind: kind.into(),
@@ -1535,6 +1539,18 @@ impl WorkspaceState {
         let id = self.open_tab_with_kind(TabKind::SchemaCompare, title.to_string());
         if let Some(tab) = self.active_tab_mut() {
             tab.connection_id = connection_id.to_string();
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens a Run on Databases tab (a new one every time) for the editor's namespace (`schema` in `database` of the connection).
+    pub fn open_multi_run_tab(&mut self, connection_id: &str, database: &str, schema: Option<&str>, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::MultiRun, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+            tab.database = database.to_string();
+            tab.schema = schema.map(str::to_string);
         }
         self.normalize();
         id

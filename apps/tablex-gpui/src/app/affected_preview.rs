@@ -888,6 +888,13 @@ pub(super) struct RowsDelegate {
     source: ArrowGridSource,
 }
 
+impl RowsDelegate {
+    /// A table over `source` (the Run on Databases results use it too).
+    pub(super) fn new(source: ArrowGridSource) -> Self {
+        Self { source }
+    }
+}
+
 impl TableDelegate for RowsDelegate {
     fn columns_count(&self, _: &gpui::App) -> usize {
         self.source.column_count()

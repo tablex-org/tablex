@@ -1,0 +1,218 @@
+_version: 2
+multi_run:
+  menu:
+    en: Run on Databases…
+    vi: Chạy trên nhiều cơ sở dữ liệu…
+  tab_title:
+    en: Run on Databases
+    vi: Chạy trên nhiều CSDL
+  tooltip:
+    en: Run the statements on several databases or connections at once
+    vi: Chạy câu lệnh trên nhiều cơ sở dữ liệu hoặc kết nối cùng lúc
+  no_statement:
+    en: Type a statement in the SQL editor first.
+    vi: Hãy nhập một câu lệnh trong trình soạn SQL trước.
+  no_editor:
+    en: Open a SQL editor on a connection first.
+    vi: Hãy mở một trình soạn SQL trên một kết nối trước.
+  statements:
+    en: "%{count} statements"
+    vi: "%{count} câu lệnh"
+  statement_one:
+    en: 1 statement
+    vi: 1 câu lệnh
+  targets:
+    en: Targets
+    vi: Đích chạy
+  targets_chosen:
+    en: "%{chosen} of %{total} chosen"
+    vi: "Đã chọn %{chosen} / %{total}"
+  select_all:
+    en: All
+    vi: Tất cả
+  select_none:
+    en: None
+    vi: Bỏ chọn
+  not_loaded:
+    en: "Its databases are not loaded: expand the connection in the navigator."
+    vi: "Chưa tải các cơ sở dữ liệu của nó: hãy mở rộng kết nối trong trình duyệt."
+  on_error:
+    en: When a target fails
+    vi: Khi một đích lỗi
+  on_error_stop:
+    en: Stop at the first error
+    vi: Dừng ở lỗi đầu tiên
+  on_error_continue:
+    en: Continue with the others
+    vi: Tiếp tục với các đích khác
+  parallel:
+    en: At a time
+    vi: Cùng lúc
+  transaction:
+    en: Manual transaction per target
+    vi: Giao dịch thủ công cho mỗi đích
+  transaction_hint:
+    en: Each target keeps its transaction open until you commit all or roll back all at the end. A target that fails is rolled back at once.
+    vi: Mỗi đích giữ giao dịch mở cho đến khi bạn xác nhận tất cả hoặc huỷ tất cả ở cuối. Đích bị lỗi được huỷ ngay.
+  transaction_unavailable:
+    en: "%{name} has no transactions: the option is off while it is chosen."
+    vi: "%{name} không có giao dịch: tuỳ chọn này tắt khi nó được chọn."
+  implicit_commit:
+    en: "MySQL and MariaDB commit by themselves at DDL statements: a rollback does not undo those."
+    vi: "MySQL và MariaDB tự xác nhận ở các câu lệnh DDL: huỷ giao dịch không hoàn tác được chúng."
+  run:
+    en: "Run on %{count} targets"
+    vi: "Chạy trên %{count} đích"
+  run_one:
+    en: Run on 1 target
+    vi: Chạy trên 1 đích
+  cancel:
+    en: Cancel all
+    vi: Huỷ tất cả
+  cancelling:
+    en: Cancelling…
+    vi: Đang huỷ…
+  commit_all:
+    en: Commit all
+    vi: Xác nhận tất cả
+  rollback_all:
+    en: Roll back all
+    vi: Huỷ tất cả giao dịch
+  close:
+    en: Close
+    vi: Đóng
+  col_target:
+    en: Target
+    vi: Đích
+  col_status:
+    en: Status
+    vi: Trạng thái
+  col_result:
+    en: Result
+    vi: Kết quả
+  col_time:
+    en: Time
+    vi: Thời gian
+  col_error:
+    en: Error / transaction
+    vi: Lỗi / giao dịch
+  status_waiting:
+    en: Waiting
+    vi: Đang chờ
+  status_running:
+    en: Running
+    vi: Đang chạy
+  status_done:
+    en: Done
+    vi: Xong
+  status_failed:
+    en: Failed
+    vi: Lỗi
+  status_skipped:
+    en: Skipped
+    vi: Bỏ qua
+  status_cancelled:
+    en: Cancelled
+    vi: Đã huỷ
+  result_statements:
+    en: "%{count} ran"
+    vi: "%{count} đã chạy"
+  result_rows_changed:
+    en: "%{rows} rows changed"
+    vi: "%{rows} dòng đổi"
+  result_rows:
+    en: "%{rows} rows"
+    vi: "%{rows} dòng"
+  tx_open:
+    en: Transaction open
+    vi: Giao dịch đang mở
+  tx_committed:
+    en: Committed
+    vi: Đã xác nhận
+  tx_rolled_back:
+    en: Rolled back
+    vi: Đã huỷ giao dịch
+  tx_commit_failed:
+    en: "Commit refused, rolled back: %{error}"
+    vi: "Xác nhận bị từ chối, đã huỷ: %{error}"
+  summary_done:
+    en: "Ran on %{done} of %{total} targets."
+    vi: "Đã chạy trên %{done} / %{total} đích."
+  summary_failed:
+    en: "%{failed} failed."
+    vi: "%{failed} lỗi."
+  summary_skipped:
+    en: "%{skipped} skipped."
+    vi: "%{skipped} bị bỏ qua."
+  summary_cancelled:
+    en: "%{cancelled} cancelled."
+    vi: "%{cancelled} bị huỷ."
+  pending_transactions:
+    en: "%{count} transactions are open: commit them all or roll them all back."
+    vi: "%{count} giao dịch đang mở: hãy xác nhận tất cả hoặc huỷ tất cả."
+  detail_none:
+    en: Click a target to see what it returned.
+    vi: Bấm một đích để xem nó trả về gì.
+  detail_no_rows:
+    en: "No result set. %{rows} rows changed."
+    vi: "Không có tập kết quả. %{rows} dòng đổi."
+  detail_waiting:
+    en: Not run yet.
+    vi: Chưa chạy.
+  detail_skipped:
+    en: "Not run: an earlier target failed and the run stops at the first error."
+    vi: "Không chạy: một đích trước đó bị lỗi và lần chạy dừng ở lỗi đầu tiên."
+  detail_cancelled:
+    en: Cancelled.
+    vi: Đã huỷ.
+  kept_rows:
+    en: "The first %{rows} rows of the last result set."
+    vi: "%{rows} dòng đầu của tập kết quả cuối."
+  confirm_title:
+    en: Run on several targets?
+    vi: Chạy trên nhiều đích?
+  confirm_title_write:
+    en: Change data on several targets?
+    vi: Đổi dữ liệu trên nhiều đích?
+  confirm_body:
+    en: "The statements will run on:\n%{targets}\n\n%{summary}"
+    vi: "Các câu lệnh sẽ chạy trên:\n%{targets}\n\n%{summary}"
+  confirm_run:
+    en: Run
+    vi: Chạy
+  refused_read_only:
+    en: "%{what} cannot run here: %{message}"
+    vi: "%{what} không chạy được ở đây: %{message}"
+  refused_connection:
+    en: "The connection %{name} cannot take part: %{reason}"
+    vi: "Kết nối %{name} không tham gia được: %{reason}"
+  refused_not_open:
+    en: it is not open
+    vi: nó chưa mở
+  refused_not_sql:
+    en: it is not a SQL connection
+    vi: nó không phải kết nối SQL
+  refused_in_memory:
+    en: an in-memory SQLite database is not shared between sessions
+    vi: cơ sở dữ liệu SQLite trong bộ nhớ không dùng chung giữa các phiên
+  refused_no_target:
+    en: Choose at least one target.
+    vi: Hãy chọn ít nhất một đích.
+  refused_session:
+    en: "Could not prepare a session for %{name}: %{error}"
+    vi: "Không chuẩn bị được phiên cho %{name}: %{error}"
+  close_running_title:
+    en: Cancel the run?
+    vi: Huỷ lần chạy?
+  close_running_body:
+    en: The statements are still running on several targets. Closing the tab cancels them and rolls back what is open.
+    vi: Các câu lệnh vẫn đang chạy trên nhiều đích. Đóng tab sẽ huỷ chúng và huỷ các giao dịch đang mở.
+  close_open_title:
+    en: Roll back the open transactions?
+    vi: Huỷ các giao dịch đang mở?
+  close_open_body:
+    en: "%{count} transactions are still open. Closing the tab rolls them back."
+    vi: "%{count} giao dịch vẫn đang mở. Đóng tab sẽ huỷ chúng."
+  logged_failures:
+    en: "Run on Databases: %{failed} of %{total} targets failed (%{first})."
+    vi: "Chạy trên nhiều CSDL: %{failed} / %{total} đích bị lỗi (%{first})."

@@ -77,6 +77,7 @@ impl Language {
         }
     }
 
+    #[cfg(test)]
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|language| language.id() == id)
     }

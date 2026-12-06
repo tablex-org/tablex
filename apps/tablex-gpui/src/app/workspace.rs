@@ -517,6 +517,8 @@ impl AppRoot {
         self.transfers.remove(&tab_id);
         self.file_runs.remove(&tab_id);
         self.cancel_file_run_of_tab(tab_id);
+        self.multi_runs.remove(&tab_id);
+        self.cancel_multi_run_of_tab(tab_id);
         self.backups.remove(&tab_id);
         self.accounts.remove(&tab_id);
         self.process_lists.remove(&tab_id);
@@ -593,6 +595,23 @@ impl AppRoot {
             self.open_discard_dialog(
                 t!("app_dialogs.cancel_the_run").into_owned(),
                 t!("app_dialogs.the_sql_file_is_still_running_closing").into_owned(),
+                move |this, _, cx| {
+                    this.close_tab(tab_id, cx);
+                    cx.notify();
+                },
+                window,
+                cx,
+            );
+            return;
+        }
+        if let Some(busy) = self.multi_run_busy(tab_id) {
+            let (title, body) = match busy {
+                multi_run::MultiRunBusy::Running => (t!("multi_run.close_running_title").into_owned(), t!("multi_run.close_running_body").into_owned()),
+                multi_run::MultiRunBusy::OpenTransactions(count) => (t!("multi_run.close_open_title").into_owned(), t!("multi_run.close_open_body", count = count).into_owned()),
+            };
+            self.open_discard_dialog(
+                title,
+                body,
                 move |this, _, cx| {
                     this.close_tab(tab_id, cx);
                     cx.notify();
@@ -865,6 +884,8 @@ impl AppRoot {
             TabKind::MockData => utility(None, self.mock_data_origin_of_tab(tab_id, cx)?.object),
             TabKind::Profile => utility(None, tab.collection.clone()),
             TabKind::FindData => utility(self.find_datas.get(&tab_id).and_then(|view| view.read(cx).namespace()), String::new()),
+            // The statements ride along: the tab comes back fresh, on the same statements.
+            TabKind::MultiRun => utility(None, tab.sql.clone()),
             TabKind::SchemaCompare => utility(self.schema_compares.get(&tab_id).map(|view| view.read(cx).source()), String::new()),
             TabKind::DataCompare => match self.data_compares.get(&tab_id).map(|view| view.read(cx).source()) {
                 Some((source, table)) => utility(Some(source), table.to_owned()),
@@ -1045,6 +1066,7 @@ impl AppRoot {
                     _ => self.open_data_compare(place, object.to_owned(), window, cx),
                 }
             }
+            TabKind::MultiRun => self.reopen_multi_run(namespace, object.to_owned(), window, cx),
             TabKind::Import => self.open_import_data(origin(), window, cx),
             TabKind::MockData => self.open_mock_data(origin(), window, cx),
             TabKind::Transfer => self.open_data_transfer(TransferInit { source: namespace, tables: Vec::new(), all: false, to_file: false, query: None }, window, cx),

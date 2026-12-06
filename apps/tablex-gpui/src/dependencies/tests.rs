@@ -189,9 +189,9 @@ fn for_a_column_only_the_keys_and_triggers_that_involve_it_are_listed() {
 fn the_history_is_possible_and_names_the_table_and_the_column() {
     let mut subject = subject(ConnectionKind::Postgres, "public", "orders");
     let statements = vec![
-        HistoryStatement { text: "SELECT id, total\nFROM orders WHERE total > 10".into(), at: 1.0 },
-        HistoryStatement { text: "SELECT * FROM orders_archive".into(), at: 2.0 },
-        HistoryStatement { text: "SELECT email FROM customers".into(), at: 3.0 },
+        HistoryStatement { text: "SELECT id, total\nFROM orders WHERE total > 10".into() },
+        HistoryStatement { text: "SELECT * FROM orders_archive".into() },
+        HistoryStatement { text: "SELECT email FROM customers".into() },
     ];
     let table = items_from_history(&subject, &statements);
     assert_eq!(table.len(), 1);
@@ -202,7 +202,7 @@ fn the_history_is_possible_and_names_the_table_and_the_column() {
     subject.column = Some("total".into());
     assert_eq!(items_from_history(&subject, &statements).len(), 1);
     // A long statement is cut for the row, not for what opens.
-    let long = HistoryStatement { text: format!("SELECT orders.{}", "x".repeat(200)), at: 0.0 };
+    let long = HistoryStatement { text: format!("SELECT orders.{}", "x".repeat(200)) };
     subject.column = None;
     let items = items_from_history(&subject, std::slice::from_ref(&long));
     assert!(items[0].name.ends_with('\u{2026}') && items[0].name.chars().count() == 91 && matches!(&items[0].open, Open::Text { text, .. } if *text == long.text));

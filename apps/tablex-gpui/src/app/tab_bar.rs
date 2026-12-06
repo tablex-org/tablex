@@ -447,6 +447,7 @@ impl AppRoot {
             TabKind::RedisPubSub => TabIcon::Plain("icons/arrow-left-right.svg"),
             TabKind::Compare | TabKind::SchemaCompare | TabKind::DataCompare => TabIcon::Plain("icons/git-compare.svg"),
             TabKind::FindData => TabIcon::Plain("icons/search.svg"),
+            TabKind::MultiRun => TabIcon::Plain("icons/database.svg"),
             TabKind::Profile => TabIcon::Plain("icons/chart-column-big.svg"),
             TabKind::QueryBuilder => TabIcon::Plain("icons/network.svg"),
             TabKind::Results => TabIcon::Plain("icons/rows-3.svg"),
@@ -512,7 +513,7 @@ fn tab_width(tab: &Tab, compact: bool) -> f32 {
         TabKind::Settings => 140.0,
         TabKind::Diagram => 200.0,
         TabKind::Source => 220.0,
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => 220.0,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::MultiRun | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => 220.0,
     };
     if compact {
         (full - 40.0f32).max(120.0)
@@ -888,7 +889,7 @@ impl AppRoot {
 
     /// Staged row changes, or structure changes of the Properties edit mode that were not applied.
     fn tab_has_pending_changes(&self, tab_id: u64, cx: &gpui::App) -> bool {
-        self.workspace.tab_has_staged_changes(tab_id) || self.view(tab_id).mongo.document_edit.is_some() || self.structure_draft_count(tab_id, cx) > 0 || self.import_running(tab_id, cx) || self.mock_data_running(tab_id, cx) || self.transfer_running(tab_id, cx) || self.file_run_running(tab_id, cx) || self.backup_running(tab_id, cx) || self.accounts_dirty(tab_id, cx)
+        self.workspace.tab_has_staged_changes(tab_id) || self.view(tab_id).mongo.document_edit.is_some() || self.structure_draft_count(tab_id, cx) > 0 || self.import_running(tab_id, cx) || self.mock_data_running(tab_id, cx) || self.transfer_running(tab_id, cx) || self.file_run_running(tab_id, cx) || self.multi_run_busy(tab_id).is_some() || self.backup_running(tab_id, cx) || self.accounts_dirty(tab_id, cx)
     }
 
     /// Closes several tabs. Tabs with staged changes are confirmed once,
