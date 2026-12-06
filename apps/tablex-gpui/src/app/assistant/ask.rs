@@ -397,7 +397,7 @@ pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
 }
 
 /// The text of a menu row in the interface language (the rows carry their English label).
-fn menu_label(label: &'static str) -> std::borrow::Cow<'static, str> {
+pub(in crate::app) fn menu_label(label: &'static str) -> std::borrow::Cow<'static, str> {
     match label {
         "Cut" => t!("menu.cut"),
         "Copy" => t!("menu.copy"),

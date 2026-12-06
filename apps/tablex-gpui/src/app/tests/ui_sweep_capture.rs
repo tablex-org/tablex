@@ -373,6 +373,25 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("project-query-tab", "connection-tree", "sample", |c| sweep_project(c, "query-tab")),
     ("project-connect-error", "connection-tree", "sample", |c| sweep_project(c, "connect-error")),
     ("project-welcome", "connection-tree", "sample", |c| sweep_project(c, "welcome")),
+    ("v018-editor-menu", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, false)),
+    ("v018-editor-menu-text", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, true)),
+    ("v018-snippets-page", "connection-tree", "sample", |c| sweep_v018_snippets(c, false)),
+    ("v018-snippet-dialog", "connection-tree", "sample", |c| sweep_v018_snippets(c, true)),
+    ("v018-completion-snippet", "connection-tree", "sample", sweep_v018_completion),
+    ("v018-unknown-column", "connection-tree", "sample", |c| sweep_v018_unknown(c, true)),
+    ("v018-unknown-table", "connection-tree", "sample", |c| sweep_v018_unknown(c, false)),
+    ("v018-format-error", "connection-tree", "sample", sweep_v018_format_error),
+    ("v018-view-as-timestamp", "result-grid", "populated", |c| sweep_v018_view_as(c, 0, Some(crate::cell_value::ConvertKind::UnixTimestamp))),
+    ("v018-view-as-json", "result-grid", "populated", |c| sweep_v018_view_as(c, 1, Some(crate::cell_value::ConvertKind::JsonPretty))),
+    ("v018-view-as-image", "result-grid", "populated", |c| sweep_v018_view_as(c, 2, Some(crate::cell_value::ConvertKind::Base64ToImage))),
+    ("v018-timing-tooltip", "connection-tree", "sample", sweep_v018_timing),
+    ("v018-header-comment", "connection-tree", "sample", |c| sweep_v018_comments(c, false)),
+    ("v018-filter-comment", "connection-tree", "sample", |c| sweep_v018_comments(c, true)),
+    ("v018-chart-other", "result-grid", "populated", sweep_v018_chart_other),
+    ("v018-redis-filter", "redis", "sample", sweep_v018_redis_filter),
+    ("v018-redis-download", "redis", "sample", sweep_v018_redis_download),
+    ("v018-export-menu", "connection-tree", "sample", sweep_v018_export_menu),
+    ("v018-settings-xlsx", "settings-ai", "sample", |c| sweep_v018_settings_scrolled(c, "results.export_xlsx_sql_sheet")),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -3133,4 +3152,406 @@ fn sweep_time_zone_connection(c: &mut SweepCapture, tab: crate::connection_dialo
     c.settle();
     let name = c.name.clone();
     c.shot_all(&name)
+}
+
+
+// ---- 0.1.18: the SQL editor's tools, snippets, diagnostics, "View as", timing, comments, charts, Redis, export ----
+
+/// Where the clicks of these jobs land (points of the 1360 x 860 window; the headless window cannot say where an element is).
+const V018_VIEW_AS_BUTTON: (f32, f32) = (1221.0, 473.0);
+const V018_SORT_BUTTON_NAME: (f32, f32) = (645.0, 157.0);
+const V018_FILTER_BUTTON: (f32, f32) = (333.0, 127.0);
+const V018_FILTER_COLUMN: (f32, f32) = (435.0, 213.0);
+const V018_FOOTER_SUMMARY: (f32, f32) = (300.0, 826.0);
+const V018_EXPORT_BUTTON: (f32, f32) = (1222.0, 799.0);
+const V018_REDIS_DOWNLOAD: (f32, f32) = (1052.0, 127.0);
+/// The first character of the editor's first line, and the size of a character and of a line.
+/// How far the Results page is wheeled to bring its Copy and export group in view.
+const V018_SETTINGS_SCROLL: f32 = 1200.0;
+const V018_EDITOR_TEXT: (f32, f32, f32, f32) = (315.0, 157.0, 8.0, 20.0);
+
+/// A window of the sweep's own that shows one menu: the stand-in for a native menu (macOS draws its own, which no offscreen
+/// render reaches), made from the same rows with the drawn menu the other platforms use.
+struct SweepMenuView(gpui::Entity<gpui_component::menu::PopupMenu>);
+
+impl gpui::Render for SweepMenuView {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        gpui::div().size_full().bg(theme::background()).p(gpui::px(16.0)).child(gpui::div().w(gpui::px(260.0)).child(self.0.clone()))
+    }
+}
+
+fn sweep_popup(rows: Vec<crate::app::assistant::MenuRow>, window: &mut gpui::Window, cx: &mut gpui::App) -> gpui::Entity<gpui_component::menu::PopupMenu> {
+    use gpui_component::menu::{PopupMenu, PopupMenuItem};
+    PopupMenu::build(window, cx, move |menu, window, cx| {
+        rows.into_iter().fold(menu, |menu, row| match row.action {
+            Some(action) => menu.item(PopupMenuItem::new(crate::app::assistant::menu_label(row.label)).action(action).disabled(row.disabled)),
+            None if !row.submenu.is_empty() => {
+                let submenu = sweep_popup(row.submenu, window, cx);
+                menu.item(PopupMenuItem::submenu(crate::app::assistant::menu_label(row.label), submenu).disabled(row.disabled))
+            }
+            None => menu.separator(),
+        })
+    })
+}
+
+/// A key pressed in `window` (not the app's own).
+fn sweep_key_in(c: &mut SweepCapture, window: gpui::AnyWindowHandle, key: &str) {
+    let os = c.cx.update(|app| app.platform_info().os);
+    let keystroke = gpui::Keystroke::parse_with_os(key, os).expect("a keystroke");
+    c.cx.update_window(window, |_, window, app| window.dispatch_keystroke(keystroke, app)).unwrap();
+    c.settle();
+}
+
+/// The SQL editor's right-click menu, as the drawn menu shows its rows; with `text`, walked down to Text and into it.
+fn sweep_v018_editor_menu(c: &mut SweepCapture, text: bool) -> Result<(), String> {
+    use gpui::Focusable as _;
+    c.settle();
+    let rows = crate::app::assistant::editor_menu_rows(
+        crate::app::assistant::Editing { cut: true, copy: true, paste: true },
+        crate::app::assistant::EditorAsks { explain: true, fix: true },
+    );
+    let window = c
+        .cx
+        .open_window(gpui::size(gpui::px(760.0), gpui::px(560.0)), |window, cx| {
+            let menu = sweep_popup(rows, window, cx);
+            menu.focus_handle(cx).focus(window, cx);
+            let view = cx.new(|_| SweepMenuView(menu));
+            cx.new(|cx| gpui_component::Root::new(view, window, cx))
+        })
+        .map_err(|error| format!("the window does not open: {error}"))?;
+    let window: gpui::AnyWindowHandle = window.into();
+    c.settle();
+    if text {
+        // Cut, Copy, Paste, Select All, Format SQL, Text.
+        for _ in 0..6 {
+            sweep_key_in(c, window, "down");
+        }
+        sweep_key_in(c, window, "right");
+    }
+    let name = c.name.clone();
+    c.shot(&name, window)
+}
+
+/// A snippet source of the sweep: what a project's `snippets/` folder brings.
+struct SweepSnippets;
+
+impl crate::snippets::SnippetSource for SweepSnippets {
+    fn name(&self) -> String {
+        "shop project".into()
+    }
+
+    fn read(&self) -> Vec<crate::snippets::Snippet> {
+        vec![crate::snippets::Snippet {
+            id: String::new(),
+            name: "Active orders".into(),
+            prefix: "actord".into(),
+            body: "select * from orders where status = 'active' limit ${1:10};".into(),
+            origin: crate::snippets::Origin::Source("shop project".into()),
+        }]
+    }
+}
+
+/// The user's snippets and the project's, in memory only (never the user's file).
+fn sweep_v018_set_snippets(this: &mut AppRoot, cx: &mut gpui::Context<AppRoot>) -> Result<(), String> {
+    use crate::snippets::Snippet;
+    this.snippets = snippets_ui::SnippetsUi::new(None);
+    this.save_user_snippet(Snippet::new("Count rows", "cnt", "select count(*) from $0;"), cx)?;
+    this.save_user_snippet(Snippet::new("Top ten of a table", "top10", "select *\nfrom ${1:table_name}\norder by ${2:id} desc\nlimit 10;"), cx)?;
+    this.save_user_snippet(Snippet::new("Rows per status", "perstatus", "select status, count(*) as n\nfrom orders\ngroup by status\norder by n desc;"), cx)?;
+    this.add_snippet_source(Arc::new(SweepSnippets), cx);
+    Ok(())
+}
+
+/// Settings > Snippets with three user snippets and one of a project (read only); with `dialog`, the edit dialog over it.
+fn sweep_v018_snippets(c: &mut SweepCapture, dialog: bool) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| {
+        sweep_v018_set_snippets(this, cx)?;
+        this.open_snippets_manager(window, cx);
+        if dialog {
+            let existing = this.snippets.user.iter().find(|snippet| snippet.prefix == "top10").cloned();
+            this.open_snippet_dialog(existing, String::new(), window, cx);
+        }
+        Ok::<_, String>(())
+    })?;
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// A query tab on the fixture's PostgreSQL `public` schema, its tables loaded, the editor focused.
+fn sweep_v018_query_editor(c: &mut SweepCapture) -> Result<gpui::Entity<EditorState>, String> {
+    c.settle();
+    let opened = c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        let schema = NavigatorNodeId::Schema { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into() };
+        let opened = this.open_new_query_for_node(&schema, cx);
+        for group in [ObjectGroup::Tables, ObjectGroup::Views, ObjectGroup::MaterializedViews] {
+            let id = navigator::object_group_id(crate::ui_fixture::POSTGRES_ID, "warehouse", "public", group);
+            if this.navigator.loaded_children(&id).is_some() {
+                continue;
+            }
+            if let Some(request) = this.navigator.toggle_expansion(&id).request {
+                if let Some(generation) = this.navigator.load_generation(&request) {
+                    this.navigator.apply_load(&request, generation, Ok(Vec::new()));
+                }
+            }
+        }
+        // The columns of `orders`, as the sidebar and the completion have them once it is open.
+        let orders = NavigatorNodeId::Object { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into() };
+        this.apply_scenario_expansion(&orders);
+        if let Some(folder) = orders.table_folder(crate::navigator::TableFolder::Columns) {
+            this.apply_scenario_expansion(&folder);
+        }
+        this.navigator.toggle_expansion(&orders);
+        opened
+    });
+    if !opened {
+        return Err("no query tab opened on the fixture schema".into());
+    }
+    c.settle();
+    c.with_app(|this, window, cx| {
+        let tab = this.workspace.active_tab()?.id;
+        let editor = this.query_editors.by_tab.get(&tab)?.clone();
+        editor.update(cx, |state, cx| state.focus(window, cx));
+        Some(editor)
+    })
+    .ok_or_else(|| "the query tab has no editor".into())
+}
+
+/// The completion list with a snippet in it (its prefix typed), then one of the project's.
+fn sweep_v018_completion(c: &mut SweepCapture) -> Result<(), String> {
+    let _editor = sweep_v018_query_editor(c)?;
+    c.with_app(|this, _, cx| sweep_v018_set_snippets(this, cx))?;
+    c.type_text("cn");
+    let name = c.name.clone();
+    c.shot(&name, c.handle)?;
+    c.key("escape");
+    c.key("cmd-a");
+    c.type_text("act");
+    c.shot(&format!("{name}-project"), c.handle)
+}
+
+fn sweep_hover_at(c: &mut SweepCapture, (x, y): (f32, f32)) -> Result<(), String> {
+    let at = gpui::point(gpui::px(x), gpui::px(y));
+    c.cx.update_window(c.handle, |_, window, app| {
+        window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() }), app);
+    })
+    .map_err(|error| error.to_string())?;
+    c.settle();
+    c.settle();
+    Ok(())
+}
+
+/// The squiggle of an unknown column (or table), then the pointer on it for the tooltip.
+fn sweep_v018_unknown(c: &mut SweepCapture, column: bool) -> Result<(), String> {
+    let _editor = sweep_v018_query_editor(c)?;
+    let (text, word_at) = if column {
+        ("select o.stauts, o.id, nme from orders o where flag = 1", "select o.".len())
+    } else {
+        ("select * from orders_x", "select * from ".len())
+    };
+    c.type_text(text);
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)?;
+    let (x, y, width, _) = V018_EDITOR_TEXT;
+    sweep_hover_at(c, (x + width * (word_at as f32 + 2.0), y))?;
+    c.shot(&format!("{name}-hover"), c.handle)
+}
+
+/// Format SQL on a text it cannot format: the caret at the error, the underline, the message with line and column.
+fn sweep_v018_format_error(c: &mut SweepCapture) -> Result<(), String> {
+    let editor = sweep_v018_query_editor(c)?;
+    c.with_app(|_, window, cx| {
+        editor.update(cx, |state, cx| {
+            state.set_value("select a,\n  b from t\nwhere name = 'abc", window, cx);
+            state.set_selected_range(0..0, cx);
+            state.focus(window, cx);
+        })
+    });
+    c.settle();
+    c.with_app(|this, window, cx| this.format_sql(window, cx));
+    for _ in 0..3 {
+        c.settle();
+    }
+    let name = c.name.clone();
+    c.shot(&name, c.handle)?;
+    let (x, y, width, line) = V018_EDITOR_TEXT;
+    sweep_hover_at(c, (x + width * 17.0, y + line * 2.0))?;
+    c.shot(&format!("{name}-hover"), c.handle)
+}
+
+/// A page of text values of the kinds "View as" converts: a Unix timestamp, a JSON text, a Base64 picture.
+fn sweep_v018_view_as_batch() -> arrow_array::RecordBatch {
+    use base64::Engine as _;
+    let mut picture = image::RgbaImage::new(120, 80);
+    for (x, y, pixel) in picture.enumerate_pixels_mut() {
+        *pixel = image::Rgba([(x * 2) as u8, (y * 3) as u8, 160, 255]);
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).expect("a PNG");
+    let picture = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    let column = |values: [&str; 3]| Arc::new(arrow_array::StringArray::from(values.iter().map(|value| Some((*value).to_owned())).collect::<Vec<_>>())) as arrow_array::ArrayRef;
+    let schema = Arc::new(arrow_schema::Schema::new(
+        ["created_ms", "payload", "avatar"].iter().map(|name| arrow_schema::Field::new(*name, arrow_schema::DataType::Utf8, true)).collect::<Vec<_>>(),
+    ));
+    arrow_array::RecordBatch::try_new(
+        schema,
+        vec![
+            column(["1752033379687", "1752033380000", "plain"]),
+            column([r#"{"id":42,"name":"Ada","tags":["a","b"],"active":true}"#, r#"{"id":43}"#, "plain"]),
+            column([&picture, "plain", "plain"]),
+        ],
+    )
+    .expect("a valid batch")
+}
+
+/// The Value panel on a value that "View as" converts: the menu open, then the conversion chosen.
+fn sweep_v018_view_as(c: &mut SweepCapture, column: usize, kind: Option<crate::cell_value::ConvertKind>) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, _, cx| {
+        this.set_active_grid(GridState::new(GridContentSource::Arrow(ArrowGridSource::new(vec![Arc::new(sweep_v018_view_as_batch())]))));
+        this.reset_active_view();
+        Arc::make_mut(&mut this.settings).results.datetime_zone = "+07:00".into();
+        let tab = this.active_id();
+        if let Some(runtime) = this.workspace.runtime_mut(tab) {
+            runtime.cell_detail.right_width = 340.0;
+        }
+        this.select_grid_cell(tab, crate::grid::CellPosition { row: 0, column });
+        this.open_cell_detail_tab(tab, CellDetailTab::Details, cx);
+        this.set_cell_detail_placement(tab, CellDetailPlacement::Right, cx);
+        this.refresh_cell_detail(tab);
+        cx.notify();
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&format!("{name}-panel"), c.handle)?;
+    c.mouse(V018_VIEW_AS_BUTTON.0, V018_VIEW_AS_BUTTON.1, gpui::MouseButton::Left);
+    c.shot(&format!("{name}-menu"), c.handle)?;
+    c.key("escape");
+    if let Some(kind) = kind {
+        c.with_app(|this, _, cx| {
+            let tab = this.active_id();
+            this.view_mut(tab).detail_ui.convert.insert(column, kind);
+            this.notify_tab(tab, cx);
+        });
+        c.settle();
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// The tooltip of the time in the result footer: where the query's time went.
+fn sweep_v018_timing(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_open_orders(c);
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        if let Some(runtime) = this.workspace.runtime_mut(tab) {
+            runtime.last_query_ms = Some(87);
+            runtime.last_query_stages = Some(crate::query_timing::QueryStages {
+                waiting: Some(Duration::from_millis(3)),
+                server: Some(Duration::from_millis(52)),
+                read: Some(Duration::from_millis(9)),
+                prepare: Some(Duration::from_micros(400)),
+            });
+        }
+        cx.notify();
+    });
+    c.settle();
+    sweep_hover_at(c, V018_FOOTER_SUMMARY)?;
+    sweep_hover_at(c, (V018_FOOTER_SUMMARY.0 + 2.0, V018_FOOTER_SUMMARY.1))?;
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// `orders` with comments on three columns: the sort menu of a commented header, or the filter's column list.
+fn sweep_v018_comments(c: &mut SweepCapture, filter: bool) -> Result<(), String> {
+    sweep_open_orders(c);
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        let comments = [("name", "Who placed the order, as typed at the checkout"), ("status", "Lifecycle state of the order"), ("score", "Risk score, 0 to 1")];
+        for column in &mut this.workspace.runtime_mut(tab).unwrap().structure_columns {
+            if let Some((_, comment)) = comments.iter().find(|(name, _)| *name == column.name) {
+                column.comment = Some((*comment).to_owned());
+            }
+        }
+        this.notify_tab(tab, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    if filter {
+        c.mouse(V018_FILTER_BUTTON.0, V018_FILTER_BUTTON.1, gpui::MouseButton::Left);
+        c.shot(&format!("{name}-popover"), c.handle)?;
+        c.mouse(V018_FILTER_COLUMN.0, V018_FILTER_COLUMN.1, gpui::MouseButton::Left);
+    } else {
+        c.mouse(V018_SORT_BUTTON_NAME.0, V018_SORT_BUTTON_NAME.1, gpui::MouseButton::Left);
+    }
+    c.shot(&name, c.handle)
+}
+
+/// A bar chart split by a column with 24 values: the 11 largest series and Other (13), with its note.
+fn sweep_v018_chart_other(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, _, cx| {
+        this.set_active_grid(GridState::new(GridContentSource::Arrow(ArrowGridSource::new(vec![Arc::new(sales_batch(600))]))));
+        this.reset_active_view();
+        let tab = this.active_id();
+        this.toggle_chart_presentation(tab, cx);
+    });
+    for _ in 0..3 {
+        c.settle();
+    }
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        this.view_mut(tab).chart.edit_spec_for_test(|spec| spec.series_by = Some(1));
+        this.notify_tab(tab, cx);
+    });
+    for _ in 0..3 {
+        c.settle();
+    }
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The Filter Keys dialog of a Redis database, with the Delimiter field.
+fn sweep_v018_redis_filter(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| {
+        let db0 = NavigatorNodeId::Provider { connection: crate::ui_fixture::REDIS_ID.into(), node: "database:0".into() };
+        this.open_redis_filter_dialog(db0, window, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// A Redis key tab with the Download menu open.
+fn sweep_v018_redis_download(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&format!("{name}-tab"), c.handle)?;
+    c.mouse(V018_REDIS_DOWNLOAD.0, V018_REDIS_DOWNLOAD.1, gpui::MouseButton::Left);
+    c.shot(&name, c.handle)
+}
+
+/// The footer's Export menu: HTML with the other formats.
+fn sweep_v018_export_menu(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_open_orders(c);
+    c.mouse(V018_EXPORT_BUTTON.0, V018_EXPORT_BUTTON.1, gpui::MouseButton::Left);
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// A setting far down its page: the page is scrolled with the wheel to the end (the headless window does not scroll to a row).
+fn sweep_v018_settings_scrolled(c: &mut SweepCapture, id: &'static str) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| this.settings_jump_to(id, window, cx));
+    c.settle();
+    let scroll = gpui::ScrollEvent { position: gpui::point(gpui::px(800.0), gpui::px(500.0)), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-V018_SETTINGS_SCROLL))), ..Default::default() };
+    c.cx.update_window(c.handle, |_, window, app| window.dispatch_event(gpui::PlatformInput::Scroll(scroll), app)).map_err(|error| error.to_string())?;
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
 }
