@@ -1164,6 +1164,7 @@ mod tests {
     include!("tests/value_compare.rs");
     include!("tests/value_delta.rs");
     include!("tests/view_as.rs");
+    include!("tests/column_comments.rs");
     include!("tests/recovery.rs");
     include!("tests/script_run.rs");
     include!("tests/explain.rs");

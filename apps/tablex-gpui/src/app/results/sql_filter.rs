@@ -25,11 +25,64 @@ use gpui_component::select::{Select, SelectEvent, SearchableVec, SelectState};
 // search box but never filters.
 type TextSelect = SelectState<SearchableVec<String>>;
 
+/// A column in the filter's column list: its name, and under it the comment the column has (searched too).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct ColumnChoice {
+    name: String,
+    comment: Option<String>,
+    /// Every row has the comment's line (empty for a column with none) when any column has a comment: the list
+    /// measures one row and gives all the same height.
+    two_lines: bool,
+}
+
+#[cfg(test)]
+impl ColumnChoice {
+    pub(in crate::app) fn new(name: &str, comment: Option<&str>, two_lines: bool) -> Self {
+        Self { name: name.to_owned(), comment: comment.map(str::to_owned), two_lines }
+    }
+}
+
+impl gpui_component::select::SelectItem for ColumnChoice {
+    type Value = String;
+
+    fn title(&self) -> gpui::SharedString {
+        self.name.clone().into()
+    }
+
+    fn render(&self, _: &mut Window, _: &mut gpui::App) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .child(self.name.clone())
+            .children(self.two_lines.then(|| {
+                div()
+                    .debug_selector(|| "sql-filter-column-comment".into())
+                    .h(px(14.0))
+                    .text_size(px(11.0))
+                    .text_color(theme::text_muted())
+                    .truncate()
+                    .child(self.comment.clone().unwrap_or_default())
+            }))
+    }
+
+    fn value(&self) -> &String {
+        &self.name
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        let query = query.to_lowercase();
+        self.name.to_lowercase().contains(&query)
+            || self.comment.as_ref().is_some_and(|comment| comment.to_lowercase().contains(&query))
+    }
+}
+
+type ColumnSelect = SelectState<SearchableVec<ColumnChoice>>;
+
 /// Editors of one rule row. Created lazily while the popover is open and
 /// dropped with the rule, so memory is proportional to the rules shown.
 #[derive(Clone)]
 struct RuleEditors {
-    column: gpui::Entity<TextSelect>,
+    column: gpui::Entity<ColumnSelect>,
     mode: gpui::Entity<TextSelect>,
     value: gpui::Entity<InputState>,
     end_value: gpui::Entity<InputState>,
@@ -40,7 +93,7 @@ struct RuleEditors {
 pub(in crate::app) struct SqlFilterUiState {
     rows: HashMap<(u64, u64), RuleEditors>,
     /// Column list last pushed into each tab's column selects.
-    columns: HashMap<u64, Vec<String>>,
+    columns: HashMap<u64, Vec<ColumnChoice>>,
 }
 
 impl SqlFilterUiState {
@@ -73,7 +126,7 @@ impl SqlFilterUiState {
 
 #[cfg(test)]
 pub(in crate::app) type RuleEditorsView = (
-    gpui::Entity<TextSelect>,
+    gpui::Entity<ColumnSelect>,
     gpui::Entity<TextSelect>,
     gpui::Entity<InputState>,
 );
@@ -357,7 +410,7 @@ impl AppRoot {
         &mut self,
         tab_id: u64,
         rule: &SqlFilterRule,
-        columns: &[String],
+        columns: &[ColumnChoice],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> RuleEditors {
@@ -366,7 +419,7 @@ impl AppRoot {
             return editors.clone();
         }
         let rule_id = rule.id;
-        let column_ix = columns.iter().position(|name| *name == rule.column);
+        let column_ix = columns.iter().position(|choice| choice.name == rule.column);
         let column = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(columns.to_vec()),
@@ -378,7 +431,7 @@ impl AppRoot {
         });
         cx.subscribe(
             &column,
-            move |this: &mut Self, _, event: &SelectEvent<SearchableVec<String>>, cx| {
+            move |this: &mut Self, _, event: &SelectEvent<SearchableVec<ColumnChoice>>, cx| {
                 if let SelectEvent::Confirm(Some(name)) = event {
                     let name = name.clone();
                     this.update_sql_filter_rule(tab_id, rule_id, move |rule| rule.column = name, cx);
@@ -489,7 +542,7 @@ impl AppRoot {
         &mut self,
         tab_id: u64,
         rules: &[SqlFilterRule],
-        columns: &[String],
+        columns: &[ColumnChoice],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -793,14 +846,23 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tab_id = tab.id;
-        let mut columns = self.sql_filter_columns(tab_id);
+        let mut names = self.sql_filter_columns(tab_id);
         let rules = tab.table_filter.rules.clone();
         // A restored rule can name a column before any result is loaded.
         for rule in &rules {
-            if !rule.column.is_empty() && !columns.contains(&rule.column) {
-                columns.push(rule.column.clone());
+            if !rule.column.is_empty() && !names.contains(&rule.column) {
+                names.push(rule.column.clone());
             }
         }
+        let comments = self.column_comments(tab_id);
+        let two_lines = names.iter().any(|name| comments.contains_key(name.as_str()));
+        let columns: Vec<ColumnChoice> = names
+            .into_iter()
+            .map(|name| {
+                let comment = comments.get(name.as_str()).map(|comment| (*comment).to_owned());
+                ColumnChoice { name, comment, two_lines }
+            })
+            .collect();
         let editors: Vec<RuleEditors> = rules
             .iter()
             .map(|rule| self.sql_filter_editors(tab_id, rule, &columns, window, cx))

@@ -145,6 +145,20 @@ fn blocked_text(blocked: &Blocked) -> Option<SharedString> {
 }
 
 impl AppRoot {
+    /// The comments of the columns of the tab's table (the table metadata already loaded), by column name; a
+    /// column with none is not in it.
+    pub(in crate::app) fn column_comments(&self, tab_id: u64) -> HashMap<&str, &str> {
+        let Some(runtime) = self.workspace.runtime(tab_id) else { return HashMap::new() };
+        runtime
+            .structure_columns
+            .iter()
+            .filter_map(|column| {
+                let comment = column.comment.as_deref()?.trim();
+                (!comment.is_empty()).then_some((column.name.as_str(), comment))
+            })
+            .collect()
+    }
+
     /// The foreign-key columns of a table-data tab's table, for the header's link icon.
     pub(in crate::app) fn fk_columns(&self, tab_id: u64) -> Option<&HashSet<String>> {
         self.workspace.tab(tab_id).filter(|tab| tab.query_mode.is_table_data())?;

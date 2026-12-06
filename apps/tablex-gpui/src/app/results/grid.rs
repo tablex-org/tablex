@@ -236,6 +236,21 @@ pub(in crate::app) fn sort_menu_items(
     ]
 }
 
+/// The first row of a header menu for a column that has a comment: its name, the comment under it.
+pub(in crate::app) fn column_comment_item(name: gpui::SharedString, comment: gpui::SharedString) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .debug_selector(|| "grid-header-menu-comment".into())
+            .max_w(px(280.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme::text()).truncate().child(name.clone()))
+            .child(div().text_size(px(11.0)).text_color(theme::text_muted()).whitespace_normal().child(comment.clone()))
+    })
+    .disabled(true)
+}
+
 /// The sort button at the right end of a header's name row; its menu is
 /// [`sort_menu_items`].
 fn header_sort_button(
@@ -243,6 +258,7 @@ fn header_sort_button(
     column: usize,
     sort: ColumnSort,
     root: gpui::WeakEntity<AppRoot>,
+    comment: Option<(gpui::SharedString, gpui::SharedString)>,
 ) -> impl IntoElement {
     let (path, color, state) = match (sort.database, sort.page) {
         (Some(descending), _) => (
@@ -270,9 +286,15 @@ fn header_sort_button(
         })
         .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
             // Built when the menu opens, so the checks follow the sort then.
+            let menu = menu.min_w(px(220.0)).check_side(gpui_component::Side::Right);
+            // The column's comment under its name, when it has one.
+            let menu = match &comment {
+                Some((name, comment)) => menu.item(column_comment_item(name.clone(), comment.clone())).separator(),
+                None => menu,
+            };
             sort_menu_items(tab_id, column, sort, &root)
                 .into_iter()
-                .fold(menu.min_w(px(220.0)).check_side(gpui_component::Side::Right), |menu, item| menu.item(item))
+                .fold(menu, |menu, item| menu.item(item))
         })
         .on_open_change(move |open, _, app| {
             let _ = open_root.update(app, |this, cx| {
@@ -1641,6 +1663,7 @@ impl AppRoot {
             .is_some_and(|tab| tab.query_mode.is_table_data());
         let header_sort = self.header_sort(tab_id);
         let fk_columns = self.fk_columns(tab_id);
+        let column_comments = self.column_comments(tab_id);
         let zone_marks = view.grid_ui.zone_marks.clone();
         let can_database_sort = can_stage_row || can_sql_sort;
         let pinned_segment = crate::grid::ColumnSegment {
@@ -1825,6 +1848,9 @@ impl AppRoot {
                                     column,
                                     column_sort,
                                     pin_menu.root.clone(),
+                                    column_comments
+                                        .get(column_name.as_str())
+                                        .map(|comment| (column_name.clone().into(), (*comment).to_owned().into())),
                                 )),
                         ))
                         .child({
