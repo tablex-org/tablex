@@ -31,6 +31,26 @@ pub(super) enum AfterSave {
     CloseTab,
 }
 
+/// Why a format was refused, in the language of the interface (the guard's own text is English); the text of any
+/// other error as it is.
+pub(super) fn format_reason(error: &FormatError) -> String {
+    use crate::sql_format::guard::GuardViolation;
+    let violation = match error {
+        FormatError::Refused(violation) => violation,
+        FormatError::Disagreement(disagreement) => &disagreement.violation,
+        other => return other.to_string(),
+    };
+    match violation {
+        GuardViolation::Unterminated => t!("editor.format_reason_unterminated"),
+        GuardViolation::ExecutableComment => t!("editor.format_reason_executable_comment"),
+        GuardViolation::TokenCount { before, after } => t!("editor.format_reason_token_count", before = before, after = after),
+        GuardViolation::TokenChanged { index } => t!("editor.format_reason_token_changed", token = index + 1),
+        GuardViolation::Spacing { index } => t!("editor.format_reason_spacing", token = index + 1),
+        GuardViolation::CommentChanged { index } => t!("editor.format_reason_comment", token = index + 1),
+    }
+    .into_owned()
+}
+
 /// A `.sql` file dropped in from the OS: where it opens in an editor, and where the Run SQL File
 /// wizard takes it when it is too big for one.
 pub(super) struct DroppedFile {
@@ -140,8 +160,8 @@ impl AppRoot {
             }
             Err(error @ FormatError::Refused(_)) => {
                 let message = match self.point_at_format_error(tab_id, &text, &target, &error, window, cx) {
-                    Some((line, column)) => t!("editor.format_left_unchanged_at", line = line, column = column, error = error),
-                    None => t!("editor.format_left_unchanged", error = error),
+                    Some((line, column)) => t!("editor.format_left_unchanged_at", line = line, column = column, error = format_reason(&error)),
+                    None => t!("editor.format_left_unchanged", error = format_reason(&error)),
                 };
                 window.push_notification(message.into_owned(), cx);
                 return;
@@ -189,7 +209,7 @@ impl AppRoot {
         let before = &text[..at.start];
         let line = before.matches('\n').count() + 1;
         let column = before.rsplit('\n').next().map_or(0, |line| line.chars().count()) + 1;
-        let why = error.to_string();
+        let why = format_reason(error);
         super::sql_diagnostics::set_editor_diagnostics(&editor, &[(at.clone(), why, gpui_component::highlighter::DiagnosticSeverity::Error)], cx);
         editor.update(cx, |state, cx| {
             state.set_selected_range(at.start..at.start, cx);

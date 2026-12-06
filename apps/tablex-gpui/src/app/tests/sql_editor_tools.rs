@@ -330,6 +330,21 @@ fn a_formatter_that_names_a_line_and_a_column_gets_the_caret_there(cx: &mut Test
     assert_eq!(diagnostics_of(&editor, rig.visual).len(), 1);
 }
 
+/// The reason of a refused format is in the language of the interface, not the guard's English.
+#[test]
+fn the_reason_of_a_refused_format_is_in_the_language_of_the_interface() {
+    use crate::sql_format::guard::GuardViolation;
+    let error = crate::sql_format::FormatError::Refused(GuardViolation::TokenChanged { index: 2 });
+    crate::i18n::set(crate::i18n::Locale::En);
+    assert_eq!(crate::app::sql_editor::format_reason(&error), "the formatter changed token 3 of the statement");
+    crate::i18n::set(crate::i18n::Locale::Vi);
+    assert_eq!(crate::app::sql_editor::format_reason(&error), "trình định dạng đã đổi token thứ 3 của câu lệnh");
+    let unclosed = crate::sql_format::FormatError::Refused(GuardViolation::Unterminated);
+    assert!(crate::app::sql_editor::format_reason(&unclosed).contains("chưa được đóng"));
+    crate::i18n::set(crate::i18n::Locale::En);
+    assert_eq!(crate::app::sql_editor::format_reason(&crate::sql_format::FormatError::Failed("x".into())), "x");
+}
+
 fn diagnostics_of(editor: &gpui::Entity<EditorState>, visual: &gpui::VisualTestContext) -> Vec<(std::ops::Range<usize>, String)> {
     visual.cx.read(|cx| {
         editor

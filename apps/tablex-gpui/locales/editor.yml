@@ -504,6 +504,24 @@ editor:
   format_failed_at:
     en: "Format SQL failed at line %{line}, column %{column}: %{error}."
     vi: "Định dạng SQL thất bại ở dòng %{line}, cột %{column}: %{error}."
+  format_reason_unterminated:
+    en: "a string, quoted name or comment is not closed"
+    vi: "một chuỗi, tên trong dấu nháy hoặc chú thích chưa được đóng"
+  format_reason_executable_comment:
+    en: "a /*! ... */ comment is code to the server and cannot be re-laid safely"
+    vi: "chú thích /*! ... */ là mã máy chủ sẽ chạy nên không thể dàn lại an toàn"
+  format_reason_token_count:
+    en: "the formatter changed the number of tokens (%{before} became %{after})"
+    vi: "trình định dạng đã đổi số lượng token (%{before} thành %{after})"
+  format_reason_token_changed:
+    en: "the formatter changed token %{token} of the statement"
+    vi: "trình định dạng đã đổi token thứ %{token} của câu lệnh"
+  format_reason_spacing:
+    en: "the formatter changed spacing that matters next to token %{token}"
+    vi: "trình định dạng đã đổi khoảng trắng có ý nghĩa cạnh token thứ %{token}"
+  format_reason_comment:
+    en: "the formatter changed or moved a comment before token %{token}"
+    vi: "trình định dạng đã đổi hoặc dời một chú thích trước token thứ %{token}"
   text_tool:
     expand_star:
       title:
