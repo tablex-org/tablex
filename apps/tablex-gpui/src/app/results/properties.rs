@@ -388,6 +388,7 @@ impl AppRoot {
         self.completion_foreign_keys
             .forget(|key| key.covered_by(connection, database, schema, object));
         self.quick_preview.forget();
+        self.object_dependencies.forget();
         self.schema_columns.forget(
             |key| {
                 key.connection == *connection

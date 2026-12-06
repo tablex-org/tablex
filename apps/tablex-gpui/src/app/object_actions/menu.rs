@@ -92,6 +92,8 @@ pub(in crate::app) enum ObjectMenuItem {
     RunSqlFile,
     /// The table or view written as a type of a programming language.
     GenerateCode,
+    /// What the table, view or column uses and what uses it.
+    Dependencies,
     /// Back the database up with the server's native tool (a table row: that table).
     Backup,
     /// Restore a backup into the database with the server's native tool.
@@ -159,6 +161,7 @@ impl ObjectMenuItem {
             Self::DataDictionary => t!("menu.export_data_dictionary"),
             Self::RunSqlFile => t!("menu.run_sql_file"),
             Self::GenerateCode => t!("codegen.menu"),
+            Self::Dependencies => t!("deps.menu"),
             Self::Backup => t!("menu.backup"),
             Self::Restore => t!("menu.restore"),
             Self::NewNamespace(NamespaceKind::Schema) => t!("menu.new_schema"),
@@ -209,6 +212,7 @@ impl ObjectMenuItem {
             Self::DataDictionary => "object-menu-data-dictionary",
             Self::RunSqlFile => "object-menu-run-file",
             Self::GenerateCode => "object-menu-generate-code",
+            Self::Dependencies => "object-menu-dependencies",
             Self::Backup => "object-menu-backup",
             Self::Restore => "object-menu-restore",
             Self::NewNamespace(NamespaceKind::Schema) => "object-menu-new-schema",
@@ -244,6 +248,7 @@ impl ObjectMenuItem {
             Self::ExportData | Self::DataDictionary => Icon::empty().path("icons/download.svg").size(px(12.0)),
             Self::RunSqlFile => Icon::empty().path("icons/play.svg").size(px(12.0)),
             Self::GenerateCode => Icon::empty().path("icons/braces.svg").size(px(12.0)),
+            Self::Dependencies => Icon::empty().path("icons/network.svg").size(px(12.0)),
             Self::Backup => Icon::empty().path("icons/download.svg").size(px(12.0)),
             Self::Restore => Icon::empty().path("icons/upload.svg").size(px(12.0)),
             Self::NewNamespace(_) => glyph(SidebarGlyph::Database),
@@ -391,6 +396,7 @@ impl AppRoot {
         let build_query = self.query_builder_start_of(id).map(|_| ObjectMenuItem::BuildQuery);
         let profile = self.profile_target_of(id).map(|_| ObjectMenuItem::ProfileTable);
         let virtual_keys = self.virtual_keys_target_of(id).map(|_| ObjectMenuItem::VirtualKeys);
+        let dependencies = self.dependencies_origin_of(id).map(|_| ObjectMenuItem::Dependencies);
         let data_dictionary = self.data_dictionary_scope_of(id).map(|_| ObjectMenuItem::DataDictionary);
         let compare_schema = self.schema_compare_namespace_of(id).map(|_| if self.schema_compare_pair(id).is_some() { ObjectMenuItem::CompareSchemas } else { ObjectMenuItem::CompareSchemaWith });
         // The namespace's own Rename and Drop, where the dialect has them for this kind of row.
@@ -421,11 +427,8 @@ impl AppRoot {
             NavigatorNodeId::Column { database, schema, object, .. } => {
                 let table = NavigatorNodeId::Object { connection: connection.clone(), database: database.clone(), schema: schema.clone(), object: object.clone() };
                 // A view's columns are not edited with ALTER TABLE.
-                if matches!(ObjectKind::of(self.navigator.object_kind(&table)), Some(ObjectKind::Table)) {
-                    vec![ObjectMenuItem::RenameColumn, ObjectMenuItem::DropColumn]
-                } else {
-                    Vec::new()
-                }
+                let editable = matches!(ObjectKind::of(self.navigator.object_kind(&table)), Some(ObjectKind::Table));
+                editable.then_some([ObjectMenuItem::RenameColumn, ObjectMenuItem::DropColumn]).into_iter().flatten().chain(dependencies).collect()
             }
             NavigatorNodeId::Object { .. } => match ObjectKind::of(self.navigator.object_kind(id)) {
                 Some(ObjectKind::Table) => [ObjectMenuItem::CopyObjects, compare]
@@ -437,6 +440,7 @@ impl AppRoot {
                     .chain(virtual_keys)
                     .chain(build_query)
                     .chain([ObjectMenuItem::GenerateCode])
+                    .chain(dependencies)
                     .chain(backup.then_some(ObjectMenuItem::Backup))
                     .chain([ObjectMenuItem::DuplicateTable, ObjectMenuItem::Truncate, ObjectMenuItem::Rename(ObjectKind::Table), ObjectMenuItem::Drop(ObjectKind::Table)])
                     .collect(),
@@ -446,6 +450,7 @@ impl AppRoot {
                     .chain(virtual_keys)
                     .chain(build_query)
                     .chain([ObjectMenuItem::GenerateCode])
+                    .chain(dependencies)
                     .chain(caps.rename_view.then_some(ObjectMenuItem::Rename(kind)))
                     .chain([ObjectMenuItem::Drop(kind)])
                     .collect(),

@@ -1,0 +1,80 @@
+_version: 2
+deps:
+  menu:
+    en: Dependencies…
+    vi: Phụ thuộc…
+  title:
+    en: "Dependencies · %{name}"
+    vi: "Phụ thuộc · %{name}"
+  uses:
+    en: Uses
+    vi: Dùng
+  used_by:
+    en: Used by
+    vi: Được dùng bởi
+  related:
+    en: Same name elsewhere
+    vi: Cùng tên ở nơi khác
+  grade_certain:
+    en: Certain
+    vi: Chắc chắn
+  grade_likely:
+    en: Likely
+    vi: Nhiều khả năng
+  grade_possible:
+    en: Possible
+    vi: Có thể
+  kind_foreign_key:
+    en: Foreign key
+    vi: Khoá ngoại
+  kind_table:
+    en: Table
+    vi: Bảng
+  kind_view:
+    en: View
+    vi: View
+  kind_materialized_view:
+    en: Materialized view
+    vi: Materialized view
+  kind_routine:
+    en: Routine
+    vi: Hàm / thủ tục
+  kind_trigger:
+    en: Trigger
+    vi: Trigger
+  kind_column:
+    en: Column
+    vi: Cột
+  kind_history:
+    en: History
+    vi: Lịch sử
+  show_possible:
+    en: Show possible
+    vi: Hiện cả "có thể"
+  refresh:
+    en: Refresh
+    vi: Làm mới
+  loading:
+    en: Reading the catalogs…
+    vi: Đang đọc danh mục…
+  failed:
+    en: "Could not read the dependencies: %{error}"
+    vi: "Không đọc được các phụ thuộc: %{error}"
+  empty:
+    en: Nothing was found that uses it, or that it uses.
+    vi: Không tìm thấy gì dùng nó, hay được nó dùng.
+  legend:
+    en: "Certain: a foreign key or the server's own dependency record. Likely: a definition that names it with its schema, or a column of a table the server says it depends on. Possible: only the name matches, or a statement of the history. Click a row to open it."
+    vi: "Chắc chắn: khoá ngoại hoặc bản ghi phụ thuộc của chính máy chủ. Nhiều khả năng: định nghĩa gọi nó kèm schema, hoặc cột của bảng mà máy chủ nói là có phụ thuộc. Có thể: chỉ trùng tên, hoặc một câu lệnh trong lịch sử. Bấm vào một dòng để mở."
+  note_catalog_views:
+    en: "This server has no dependency catalog for views (%{error}): definitions were searched as text, so the views are likely or possible, not certain."
+    vi: "Máy chủ này không có danh mục phụ thuộc cho view (%{error}): định nghĩa được tìm như văn bản, nên view chỉ ở mức nhiều khả năng hoặc có thể."
+  note_same_name:
+    en: "The columns of the same name could not be read (%{error})."
+    vi: "Không đọc được các cột cùng tên (%{error})."
+  note_no_session:
+    en: "The catalogs could not be read (%{error}): only the foreign keys, the triggers and the history are shown."
+    vi: "Không đọc được danh mục (%{error}): chỉ hiện khoá ngoại, trigger và lịch sử."
+  note_history:
+    en: The query history could not be read.
+    vi: Không đọc được lịch sử truy vấn.

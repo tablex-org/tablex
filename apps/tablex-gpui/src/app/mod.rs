@@ -96,6 +96,7 @@ mod tasks;
 mod key_home_ui;
 mod master_password;
 mod object_actions;
+mod object_dependencies;
 mod panel_drag;
 mod window_buttons;
 mod panes_ui;
@@ -393,6 +394,8 @@ pub struct AppRoot {
     schema_columns: schema_columns::SchemaColumnsCache,
     /// The card of a table's structure that Space shows, and the descriptions it read (see `quick_preview`).
     quick_preview: quick_preview::QuickPreviewState,
+    /// The dependencies read for the open dialogs, kept until the tree refreshes (see `object_dependencies`).
+    object_dependencies: object_dependencies::DependenciesState,
     completion_loads: completion::CompletionLoads,
     format_ui: sql_editor::FormatUi,
     /// The user's snippets and the snippet sources, offered by the completion.
@@ -727,6 +730,7 @@ impl AppRoot {
             virtual_keys: crate::virtual_keys::Registry::default(),
             schema_columns: schema_columns::SchemaColumnsCache::default(),
             quick_preview: Default::default(),
+            object_dependencies: Default::default(),
             completion_loads: completion::CompletionLoads::default(),
             format_ui: sql_editor::FormatUi::default(),
             snippets: snippets_ui::SnippetsUi::new(if scenario_enabled {
@@ -1144,6 +1148,10 @@ mod tests {
     mod quick_preview_ui {
         use super::*;
         include!("tests/quick_preview.rs");
+    }
+    mod object_dependencies_ui {
+        use super::*;
+        include!("tests/object_dependencies.rs");
     }
     mod profile_ui {
         use super::*;

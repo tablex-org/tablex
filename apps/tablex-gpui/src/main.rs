@@ -72,6 +72,8 @@ mod credentials;
 mod data_dictionary;
 #[cfg(feature = "ui")]
 mod ddl_refresh;
+#[cfg(feature = "ui")]
+mod dependencies;
 mod drivers;
 #[cfg(feature = "ui")]
 mod error_log;

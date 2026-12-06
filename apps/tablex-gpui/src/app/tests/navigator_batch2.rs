@@ -345,7 +345,7 @@ fn the_menus_offer_what_each_dialect_can_do_and_hide_the_rest(cx: &mut TestAppCo
         // A schema row never offers a database drop and a database row never a schema drop.
         assert!(!has(&schema_items, ObjectMenuItem::DropNamespace(Ns::Database)) && !has(&database_items, ObjectMenuItem::DropNamespace(Ns::Schema)), "{kind:?}");
         let column_items = items(&app, visual, kind, &column);
-        assert_eq!(column_items == [ObjectMenuItem::RenameColumn, ObjectMenuItem::DropColumn], columns, "{kind:?} column");
+        assert_eq!(column_items == [ObjectMenuItem::RenameColumn, ObjectMenuItem::DropColumn, ObjectMenuItem::Dependencies], columns, "{kind:?} column");
         assert_eq!(ops(&app, visual, &table), table_ops, "{kind:?} table maintenance");
         assert_eq!(ops(&app, visual, &schema), schema_ops, "{kind:?} schema maintenance");
         assert_eq!(ops(&app, visual, &database), database_ops, "{kind:?} database maintenance");
@@ -355,7 +355,7 @@ fn the_menus_offer_what_each_dialect_can_do_and_hide_the_rest(cx: &mut TestAppCo
     let views = b2_pg_tables(&app, visual, ObjectGroup::Views);
     if let Some(view) = views.first() {
         let view_column = NavigatorNodeId::Column { connection: OA_PG.into(), database: "warehouse".into(), schema: "public".into(), object: view.clone(), column: "id".into() };
-        assert!(items(&app, visual, Postgres, &view_column).is_empty());
+        assert_eq!(items(&app, visual, Postgres, &view_column), [ObjectMenuItem::Dependencies]);
         assert!(ops(&app, visual, &oa_pg_object(view)).is_empty());
     }
     // A Mongo row has none of it.
@@ -506,13 +506,13 @@ fn a_column_is_renamed_and_dropped_from_its_row_and_the_folder_follows(cx: &mut 
     });
     settle(rig.visual);
     assert_eq!(rig.tree_children(&folder), ["id", "name"]);
-    // A view's columns have no entries.
+    // A view's columns are not renamed or dropped with ALTER TABLE: their only entry is the dependencies.
     let view = oa_table(&rig, "item_names");
     rig.expand(&view);
     let view_folder = NavigatorNodeId::TableFolder { connection: key.clone(), database: "main".into(), schema: "main".into(), object: "item_names".into(), folder: crate::navigator::TableFolder::Columns };
     rig.expand(&view_folder);
     let view_column = NavigatorNodeId::Column { connection: key.clone(), database: "main".into(), schema: "main".into(), object: "item_names".into(), column: "name".into() };
-    assert!(rig.app.read_with(rig.visual, |this, _| this.object_menu_items(&view_column)).is_empty());
+    assert_eq!(rig.app.read_with(rig.visual, |this, _| this.object_menu_items(&view_column)), [crate::app::object_actions::ObjectMenuItem::Dependencies]);
 }
 
 // ---- C. maintenance ------------------------------------------------------------------------------------------------------
