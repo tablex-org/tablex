@@ -1015,6 +1015,18 @@ fn build_registry() -> Vec<SettingDescriptor> {
             |s, v| s.results.export.header = v,
             d,
         ),
+        toggle(
+            place!("results.export_xlsx_sql_sheet", Results, "Copy and export", "XLSX: add a sheet with the SQL", "An XLSX export gets a second sheet with the statement that made the result (and, for all the result sets of a script, one row per statement)."),
+            |s| s.results.export.xlsx_sql_sheet,
+            |s, v| s.results.export.xlsx_sql_sheet = v,
+            d,
+        ),
+        toggle(
+            place!("results.export_xlsx_comment_headers", Results, "Copy and export", "XLSX: column comments as headers", "An XLSX export writes the comment of each column as its header, and the name where a column has no comment."),
+            |s| s.results.export.xlsx_comment_headers,
+            |s, v| s.results.export.xlsx_comment_headers = v,
+            d,
+        ),
         text(
             place!("results.export_null_text", Results, "Copy and export", "Export NULL text", "What a NULL is written as in CSV exports."),
             32,

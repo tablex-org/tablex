@@ -8504,6 +8504,7 @@ dependencies = [
  "roxmltree 0.21.1",
  "rusqlite",
  "rust-i18n",
+ "rust_xlsxwriter",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -8518,6 +8519,7 @@ dependencies = [
  "uuid 0.8.2",
  "windows-sys 0.61.2",
  "zed-reqwest",
+ "zip",
 ]
 
 [[package]]

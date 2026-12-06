@@ -37,6 +37,7 @@ pub(super) mod sql_columns;
 pub(super) mod sql_filter;
 pub(super) mod sql_table;
 pub(super) mod staged_insert;
+pub(super) mod xlsx_book;
 
 pub(super) use column_type::grid_column_type_color;
 use detail::DetailUiState;

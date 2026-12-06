@@ -666,8 +666,11 @@ impl AppRoot {
             .dropdown_menu({
                 let root = cx.entity().downgrade();
                 let can_transfer = self.transfer_available(tab_id);
+                // A script that returned several result sets can leave as one workbook.
+                let result_sets = self.workspace.runtime(tab_id).and_then(|runtime| runtime.script.as_ref()).map_or(0, |view| view.results.len());
                 move |menu, _, _| {
                     let transfer_root = root.clone();
+                    let sets_root = root.clone();
                     super::export::ContextExportFormat::ALL
                         .iter()
                         .filter(|(format, _)| {
@@ -694,6 +697,14 @@ impl AppRoot {
                                         });
                                     },
                                 ),
+                            )
+                        })
+                        .when(result_sets > 1, |menu| {
+                            menu.separator().item(
+                                PopupMenuItem::new(t!("grid.export_all_result_sets", count = result_sets))
+                                    .on_click(move |_, window, app| {
+                                        let _ = sets_root.update(app, |this, cx| this.export_all_result_sets(tab_id, window, cx));
+                                    }),
                             )
                         })
                         .when(can_transfer, |menu| {

@@ -62,6 +62,9 @@ engine-connect = { path = "../../rust-engine/crates/engine-connect" }
 engine-mongo-script = { path = "../../rust-engine/crates/engine-mongo-script" }
 engine-storage = { path = "../../rust-engine/crates/engine-storage" }
 serde = { version = "1", features = ["derive"] }
+# XLSX workbooks of several sheets (the result sets of a script run, the SQL sheet): `engine-export` writes one sheet, and
+# links this same crate (same version and feature, so the binary holds one copy).
+rust_xlsxwriter = { version = "0.100", features = ["constant_memory"] }
 serde_json = { version = "1", features = ["raw_value"] }
 smol = "2"
 url = "2"
@@ -127,6 +130,8 @@ parquet = { version = "60", default-features = false, features = ["arrow", "snap
 quick-xml = "0.41"
 gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
+# Reads back the XLSX workbooks an export wrote (a zip; already in the lock file through `rust_xlsxwriter`).
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # Live DDL tests (`sql_ddl::live`, ignored without TABLEX_TEST_*_URI): the same
 # harness the driver crates use to load a driver and talk to a test server.
 engine-driver-conformance = { path = "../../rust-engine/crates/engine-driver-conformance" }

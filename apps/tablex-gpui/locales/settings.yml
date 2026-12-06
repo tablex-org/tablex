@@ -924,6 +924,20 @@ settings:
         description:
           en: Write column names as the first row of CSV exports.
           vi: Ghi tên cột ở dòng đầu của tệp CSV xuất ra.
+      export_xlsx_sql_sheet:
+        title:
+          en: "XLSX: add a sheet with the SQL"
+          vi: "XLSX: thêm một sheet chứa SQL"
+        description:
+          en: An XLSX export gets a second sheet with the statement that made the result (and, for all the result sets of a script, one row per statement).
+          vi: Tệp XLSX xuất ra có thêm sheet thứ hai chứa câu lệnh đã tạo ra kết quả (với tất cả kết quả của một script, mỗi câu lệnh một dòng).
+      export_xlsx_comment_headers:
+        title:
+          en: "XLSX: column comments as headers"
+          vi: "XLSX: dùng chú thích cột làm tiêu đề"
+        description:
+          en: An XLSX export writes the comment of each column as its header, and the name where a column has no comment.
+          vi: Tệp XLSX xuất ra ghi chú thích của mỗi cột làm tiêu đề, và dùng tên cột khi cột không có chú thích.
       export_null_text:
         title:
           en: Export NULL text

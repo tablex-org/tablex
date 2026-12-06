@@ -572,6 +572,7 @@ fn xlsx_export_writes_a_null_as_an_empty_string_not_the_text_null() {
         results::export::ContextExportFormat::Xlsx,
         &crate::settings::ExportDefaults::default(),
         &[],
+        &results::export::ExportExtras::default(),
     )
     .unwrap();
     assert_eq!((rows, notice), (1, None));

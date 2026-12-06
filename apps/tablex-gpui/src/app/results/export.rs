@@ -6,6 +6,7 @@ pub(in crate::app) enum ContextExportFormat {
     CsvWithHeaders,
     Json,
     Markdown,
+    Html,
     Sql,
     Text,
     Xlsx,
@@ -22,9 +23,65 @@ impl ContextExportFormat {
         (Self::Json, "JSON"),
         (Self::Xml, "XML"),
         (Self::Markdown, "Markdown"),
+        (Self::Html, "HTML"),
         (Self::Sql, "SQL INSERT"),
         (Self::Text, "Text with Headers"),
     ];
+}
+
+/// What an export adds to the data (the XLSX options of Settings -> Copy and export, and the HTML title).
+#[derive(Clone, Debug, Default)]
+pub(in crate::app) struct ExportExtras {
+    /// The statement that made the result: an XLSX workbook gets a sheet with it.
+    pub sql: Option<String>,
+    /// The XLSX column headers when they are not the column names (the columns' comments).
+    pub headers: Option<Vec<String>>,
+}
+
+/// A standalone HTML page with the data as a table: the cells are text, a NULL is marked and the markup escaped.
+fn write_html(path: &std::path::Path, data: &super::copy::CopyData, title: &str) -> Result<(), String> {
+    use super::copy::xml_escape;
+    use std::io::Write as _;
+    let file = std::fs::File::create(path).map_err(|error| error.to_string())?;
+    let mut writer = std::io::BufWriter::new(file);
+    let written = (|| -> std::io::Result<()> {
+        write!(
+            writer,
+            "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n<style>\n\
+             body{{font:13px/1.4 system-ui,sans-serif;margin:24px;color:#17202a;background:#fff}}\n\
+             table{{border-collapse:collapse}}\n\
+             th,td{{border:1px solid #cbd2dc;padding:4px 10px;text-align:left;vertical-align:top;white-space:pre-wrap}}\n\
+             th{{background:#e8ebef;position:sticky;top:0}}\n\
+             tr:nth-child(even) td{{background:#f7f8fa}}\n\
+             td.null{{color:#8a94a3;font-style:italic}}\n\
+             @media (prefers-color-scheme:dark){{body{{color:#e6e9ee;background:#14171c}}th,td{{border-color:#2f3640}}th{{background:#222831}}tr:nth-child(even) td{{background:#191d23}}td.null{{color:#7d8794}}}}\n\
+             </style>\n</head>\n<body>\n<table>\n<thead><tr>",
+            xml_escape(title)
+        )?;
+        for name in &data.columns {
+            write!(writer, "<th>{}</th>", xml_escape(name))?;
+        }
+        writer.write_all(b"</tr></thead>\n<tbody>\n")?;
+        for row in &data.rows {
+            writer.write_all(b"<tr>")?;
+            for cell in row {
+                if cell.is_null() {
+                    writer.write_all(b"<td class=\"null\">NULL</td>")?;
+                } else {
+                    write!(writer, "<td>{}</td>", xml_escape(cell.plain_text()))?;
+                }
+            }
+            writer.write_all(b"</tr>\n")?;
+        }
+        writer.write_all(b"</tbody>\n</table>\n</body>\n</html>\n")?;
+        writer.flush()
+    })();
+    if let Err(error) = written {
+        drop(writer);
+        let _ = std::fs::remove_file(path);
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
 /// Writes `data` to `path`; the rows written and, for JSON, a note when
@@ -38,7 +95,12 @@ pub(in crate::app) fn export_context_data(
     format: ContextExportFormat,
     defaults: &crate::settings::ExportDefaults,
     data_types: &[String],
+    extras: &ExportExtras,
 ) -> Result<(usize, Option<String>), String> {
+    if format == ContextExportFormat::Html {
+        write_html(path, data, if data.table.is_empty() { "Result" } else { &data.table })?;
+        return Ok((data.rows.len(), None));
+    }
     // The delimited formats are written row by row to the file.
     let dsv = match format {
         ContextExportFormat::Csv | ContextExportFormat::CsvWithHeaders => {
@@ -66,12 +128,25 @@ pub(in crate::app) fn export_context_data(
         return Ok((data.rows.len(), None));
     }
     if format == ContextExportFormat::Xlsx {
+        let columns = extras.headers.clone().filter(|headers| headers.len() == data.columns.len()).unwrap_or_else(|| data.columns.clone());
+        // With the sheet of the SQL the workbook has two sheets: the one writer that makes those.
+        if let Some(sql) = &extras.sql {
+            let sheet = super::xlsx_book::Sheet {
+                name: if data.table.is_empty() { "Result".into() } else { data.table.clone() },
+                columns,
+                rows: data.rows.iter().map(|row| row.iter().map(|cell| (!cell.is_null()).then(|| cell.plain_text().to_owned())).collect()).collect(),
+            };
+            let statements = [(sheet.name.clone(), sql.clone())];
+            return super::xlsx_book::write_workbook(path, &[sheet], &statements).map(|rows| (rows, None)).inspect_err(|_| {
+                let _ = std::fs::remove_file(path);
+            });
+        }
         let mut writer = TableExporter::create(
             path,
             ExportFormat::Xlsx,
             ExportDialect::Postgres,
             data.table.clone(),
-            data.columns.clone(),
+            columns,
         )?;
         for row in &data.rows {
             let values = row
@@ -117,7 +192,8 @@ pub(in crate::app) fn export_context_data(
         ContextExportFormat::Json => super::copy::CopyFormat::Json,
         ContextExportFormat::Markdown => super::copy::CopyFormat::Markdown,
         ContextExportFormat::Sql => super::copy::CopyFormat::SqlInsert,
-        ContextExportFormat::Csv
+        ContextExportFormat::Html
+        | ContextExportFormat::Csv
         | ContextExportFormat::CsvWithHeaders
         | ContextExportFormat::Text
         | ContextExportFormat::Xlsx
@@ -139,6 +215,7 @@ struct ExportJob {
     format: ContextExportFormat,
     defaults: crate::settings::ExportDefaults,
     data_types: Vec<String>,
+    extras: ExportExtras,
 }
 
 impl AppRoot {
@@ -197,6 +274,7 @@ impl AppRoot {
                 ContextExportFormat::Csv | ContextExportFormat::CsvWithHeaders => "csv",
                 ContextExportFormat::Json => "json",
                 ContextExportFormat::Markdown => "md",
+                ContextExportFormat::Html => "html",
                 ContextExportFormat::Sql => "sql",
                 ContextExportFormat::Text => "txt",
                 ContextExportFormat::Xlsx => "xlsx",
@@ -216,6 +294,22 @@ impl AppRoot {
             } else {
                 Vec::new()
             };
+            // The XLSX options: a sheet with the statement, the columns' comments as the header row.
+            let mut extras = ExportExtras::default();
+            if format == ContextExportFormat::Xlsx {
+                if self.settings.results.export.xlsx_sql_sheet {
+                    extras.sql = self
+                        .workspace
+                        .runtime(tab_id)
+                        .and_then(|runtime| runtime.last_executed_query.clone())
+                        .or_else(|| Some(tab.sql.clone()))
+                        .filter(|sql| !sql.trim().is_empty());
+                }
+                if self.settings.results.export.xlsx_comment_headers {
+                    let comments = self.column_comments(tab_id);
+                    extras.headers = Some(data.columns.iter().map(|name| comments.get(name.as_str()).map_or_else(|| name.clone(), |comment| (*comment).to_owned())).collect());
+                }
+            }
             let safe_table = tab
                 .collection
                 .chars()
@@ -243,7 +337,7 @@ impl AppRoot {
                     uuid::Uuid::new_v4(),
                     ext
                 ));
-            Ok::<_, String>(ExportJob { path, data, format, defaults: self.settings.results.export.clone(), data_types })
+            Ok::<_, String>(ExportJob { path, data, format, defaults: self.settings.results.export.clone(), data_types, extras })
         })();
         let job = match job {
             Ok(job) => job,
@@ -254,13 +348,53 @@ impl AppRoot {
         };
         window.push_notification(format!("Exporting {} row{}\u{2026}", job.data.rows.len(), if job.data.rows.len() == 1 { "" } else { "s" }), cx);
         let task = cx.background_executor().spawn(async move {
-            let ExportJob { path, data, format, defaults, data_types } = job;
+            let ExportJob { path, data, format, defaults, data_types, extras } = job;
             let written = path
                 .parent()
                 .ok_or_else(|| "Export directory unavailable".to_string())
                 .and_then(|folder| std::fs::create_dir_all(folder).map_err(|error| error.to_string()))
-                .and_then(|()| export_context_data(&path, &data, format, &defaults, &data_types));
+                .and_then(|()| export_context_data(&path, &data, format, &defaults, &data_types, &extras));
             written.map(|(rows, notice)| (rows, notice, path))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| this.export_finished(tab_id, result, window, cx));
+        })
+        .detach();
+    }
+
+    /// The result sets of the tab's script run (two or more), as the sheets of one workbook, with the sheet of the
+    /// statements that made them when the setting asks for it. The cells are read here, on the UI thread, one pass over
+    /// the pages the run kept; the file is written in the background.
+    pub(in crate::app) fn export_all_result_sets(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let job = (|| {
+            let view = self.workspace.runtime(tab_id).and_then(|runtime| runtime.script.as_ref()).ok_or("This run has no result sets")?;
+            let (sheets, statements) = script_workbook(view, self.settings.results.export.xlsx_sql_sheet);
+            if sheets.is_empty() {
+                return Err("This run has no result sets".to_string());
+            }
+            let folder = Some(self.settings.results.export.folder.trim())
+                .filter(|folder| !folder.is_empty())
+                .map(std::path::PathBuf::from)
+                .or_else(crate::platform::exports_dir)
+                .ok_or("Downloads directory unavailable")?;
+            Ok::<_, String>((folder.join(format!("results-{}.xlsx", uuid::Uuid::new_v4())), sheets, statements))
+        })();
+        let (path, sheets, statements) = match job {
+            Ok(job) => job,
+            Err(error) => {
+                self.export_finished(tab_id, Err(error), window, cx);
+                return;
+            }
+        };
+        window.push_notification(format!("Exporting {} result sets\u{2026}", sheets.len()), cx);
+        let task = cx.background_executor().spawn(async move {
+            std::fs::create_dir_all(path.parent().ok_or_else(|| "Export directory unavailable".to_string())?).map_err(|error| error.to_string())?;
+            super::xlsx_book::write_workbook(&path, &sheets, &statements)
+                .map(|written| (written, None, path.clone()))
+                .inspect_err(|_| {
+                    let _ = std::fs::remove_file(&path);
+                })
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -300,6 +434,36 @@ impl AppRoot {
     }
 }
 
+/// The sheets of the run's result sets (named like their tabs, "Result 1"...) and, when `with_sql`, the statements
+/// that made each.
+fn script_workbook(view: &crate::script_run::ScriptView, with_sql: bool) -> (Vec<super::xlsx_book::Sheet>, Vec<(String, String)>) {
+    use crate::grid::{CellPosition, GridSource as _};
+    let mut sheets = Vec::new();
+    let mut statements = Vec::new();
+    for (index, result) in view.results.iter().enumerate() {
+        let source = &result.source;
+        let columns: Vec<String> = (0..source.column_count()).map(|column| source.column_name(column).unwrap_or_default().to_owned()).collect();
+        let rows = (0..source.row_count())
+            .map(|row| {
+                (0..columns.len())
+                    .map(|column| {
+                        let position = CellPosition { row, column };
+                        (!source.cell_is_null(position)).then(|| source.full_cell_text(position).or_else(|| source.cell_text(position).map(|text| text.to_string())).unwrap_or_default())
+                    })
+                    .collect()
+            })
+            .collect();
+        let name = format!("Result {}", index + 1);
+        if with_sql {
+            if let Some(report) = view.statement_of(index) {
+                statements.push((name.clone(), report.sql.clone()));
+            }
+        }
+        sheets.push(super::xlsx_book::Sheet { name, columns, rows });
+    }
+    (sheets, statements)
+}
+
 #[cfg(test)]
 mod export_selection_tests {
     use super::*;
@@ -322,7 +486,8 @@ mod export_selection_tests {
                 &data,
                 ContextExportFormat::CsvWithHeaders,
                 &crate::settings::ExportDefaults::default(),
-                &[]
+                &[],
+                &ExportExtras::default()
             )
             .unwrap()
             .0,
@@ -338,7 +503,8 @@ mod export_selection_tests {
                 &data,
                 ContextExportFormat::Xlsx,
                 &crate::settings::ExportDefaults::default(),
-                &[]
+                &[],
+                &ExportExtras::default()
             )
             .unwrap()
             .0,
@@ -346,5 +512,124 @@ mod export_selection_tests {
         );
         assert!(std::fs::metadata(&path).unwrap().len() > 0);
         std::fs::remove_file(path).unwrap();
+    }
+
+    fn two_column_data() -> super::super::copy::CopyData {
+        use super::super::copy::CopyCell;
+        super::super::copy::CopyData {
+            columns: vec!["id".into(), "note <b>".into()],
+            rows: vec![
+                vec![CopyCell::new("1", "int64", false), CopyCell::new("a & <i>b</i>", "text", false)],
+                vec![CopyCell::new("2", "int64", false), CopyCell::new("", "text", true)],
+            ],
+            table: "orders".into(),
+            schema: None,
+            key_column: None,
+            keys: vec![],
+            target: super::super::copy::SqlTarget::POSTGRES,
+        }
+    }
+
+    fn sheet_names_and_strings(path: &std::path::Path) -> (Vec<String>, String) {
+        use std::io::Read as _;
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        // The strings are shared ones, or inline in the sheets (the single-sheet writer is constant-memory).
+        let files: Vec<String> = archive.file_names().filter_map(Result::ok).filter(|name| name.starts_with("xl/worksheets/") || name == "xl/sharedStrings.xml").map(|name| name.into_owned()).collect();
+        let mut read = |name: &str| {
+            let mut text = String::new();
+            archive.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+            text
+        };
+        let workbook = read("xl/workbook.xml");
+        let names = workbook.split("<sheet name=\"").skip(1).filter_map(|part| part.split('"').next()).map(str::to_owned).collect();
+        let strings = files.iter().map(|name| read(name)).collect::<Vec<_>>().join("\n");
+        (names, strings)
+    }
+
+    #[test]
+    fn html_export_is_a_standalone_page_with_the_markup_escaped_and_a_null_marked() {
+        let path = std::env::temp_dir().join(format!("tablex-export-{}.html", uuid::Uuid::new_v4()));
+        let (rows, _) = export_context_data(&path, &two_column_data(), ContextExportFormat::Html, &Default::default(), &[], &ExportExtras::default()).unwrap();
+        assert_eq!(rows, 2);
+        let html = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(html.starts_with("<!DOCTYPE html>") && html.trim_end().ends_with("</html>"), "{html}");
+        assert!(html.contains("<meta charset=\"utf-8\">") && html.contains("<title>orders</title>"));
+        assert!(html.contains("<th>id</th><th>note &lt;b&gt;</th>"), "{html}");
+        assert!(html.contains("<td>a &amp; &lt;i&gt;b&lt;/i&gt;</td>"), "{html}");
+        assert!(html.contains("<td class=\"null\">NULL</td>"), "a NULL is marked, not an empty text");
+        assert_eq!(html.matches("<tr>").count(), 3, "the header row and two rows");
+        assert!(!html.contains("<script"));
+        assert_eq!(ContextExportFormat::ALL.iter().find(|(format, _)| *format == ContextExportFormat::Html).map(|(_, label)| *label), Some("HTML"));
+    }
+
+    #[test]
+    fn xlsx_export_adds_the_sql_sheet_and_writes_the_comments_as_headers() {
+        let data = two_column_data();
+        let extras = ExportExtras { sql: Some("SELECT id, note FROM orders".into()), headers: Some(vec!["Order number".into(), "Customer's note".into()]) };
+        let path = std::env::temp_dir().join(format!("tablex-export-{}.xlsx", uuid::Uuid::new_v4()));
+        let (rows, _) = export_context_data(&path, &data, ContextExportFormat::Xlsx, &Default::default(), &[], &extras).unwrap();
+        assert_eq!(rows, 2);
+        let (names, strings) = sheet_names_and_strings(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(names, ["orders", "SQL"]);
+        for text in ["Order number", "Customer&apos;s note", "SELECT id, note FROM orders"] {
+            assert!(strings.contains(text) || strings.contains(&text.replace("&apos;", "'")), "{text} in {strings}");
+        }
+        assert!(!strings.contains(">id<"), "the comment replaces the column name");
+        // Headers alone leave one sheet; neither option is the export as it was.
+        let headers_only = ExportExtras { sql: None, headers: extras.headers.clone() };
+        let (_, _) = export_context_data(&path, &data, ContextExportFormat::Xlsx, &Default::default(), &[], &headers_only).unwrap();
+        let (names, strings) = sheet_names_and_strings(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(strings.contains("Order number"));
+        // A header list of another length is not used (the names stay).
+        let wrong = ExportExtras { sql: None, headers: Some(vec!["only one".into()]) };
+        export_context_data(&path, &data, ContextExportFormat::Xlsx, &Default::default(), &[], &wrong).unwrap();
+        assert!(sheet_names_and_strings(&path).1.contains(">id<"));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_result_sets_of_a_run_are_the_sheets_of_one_workbook_with_their_statements() {
+        use crate::script_run::{ResultPage, ScriptResult, ScriptTab, ScriptView, StatementReport, StatementStatus};
+        let source = |values: &[i64]| {
+            let schema = std::sync::Arc::new(arrow_schema::Schema::new(vec![arrow_schema::Field::new("n", arrow_schema::DataType::Int64, true)]));
+            let column = std::sync::Arc::new(arrow_array::Int64Array::from(values.iter().map(|value| (*value >= 0).then_some(*value)).collect::<Vec<_>>())) as arrow_array::ArrayRef;
+            crate::grid_arrow::ArrowGridSource::new(vec![std::sync::Arc::new(arrow_array::RecordBatch::try_new(schema, vec![column]).unwrap())])
+        };
+        let report = |sql: &str, result: Option<usize>| StatementReport {
+            range: 0..sql.len(),
+            sql: sql.into(),
+            status: StatementStatus::Ok,
+            rows: None,
+            affected: None,
+            duration: None,
+            result,
+            rows_not_kept: false,
+        };
+        let view = ScriptView {
+            // A statement without a result set sits between the two that have one.
+            reports: vec![report("SELECT 1", Some(0)), report("SET x = 1", None), report("SELECT n FROM t", Some(1))],
+            results: vec![
+                ScriptResult { statement: 0, source: source(&[1]), page: ResultPage::default(), pinned: vec![] },
+                ScriptResult { statement: 2, source: source(&[5, -1]), page: ResultPage::default(), pinned: vec![] },
+            ],
+            shown: ScriptTab::Result(0),
+            tabs: vec![],
+            summary: "".into(),
+        };
+        let (sheets, statements) = script_workbook(&view, true);
+        assert_eq!(sheets.iter().map(|sheet| sheet.name.as_str()).collect::<Vec<_>>(), ["Result 1", "Result 2"]);
+        assert_eq!(sheets[1].rows, vec![vec![Some("5".to_string())], vec![None]], "a NULL is a blank cell");
+        assert_eq!(statements, [("Result 1".to_string(), "SELECT 1".to_string()), ("Result 2".to_string(), "SELECT n FROM t".to_string())]);
+        assert!(script_workbook(&view, false).1.is_empty(), "no statements without the option");
+        let path = std::env::temp_dir().join(format!("tablex-export-{}.xlsx", uuid::Uuid::new_v4()));
+        assert_eq!(super::super::xlsx_book::write_workbook(&path, &sheets, &statements).unwrap(), 3);
+        let (names, strings) = sheet_names_and_strings(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(names, ["Result 1", "Result 2", "SQL"]);
+        assert!(strings.contains("SELECT n FROM t"));
     }
 }

@@ -162,6 +162,12 @@ grid:
   screenshot_selected_cells:
     en: Screenshot Selected Cells
     vi: Chụp ảnh các ô đã chọn
+  copy_as_image:
+    en: Copy as Image
+    vi: Sao chép dạng ảnh
+  save_as_image:
+    en: Save as Image…
+    vi: Lưu thành ảnh…
   clone_as_new_row:
     en: Clone as New Row
     vi: Nhân bản thành dòng mới
@@ -444,6 +450,9 @@ grid:
   copy_as_converted:
     en: Copy as Converted
     vi: Sao chép dạng đã đổi
+  export_all_result_sets:
+    en: "All %{count} Result Sets to One Workbook (XLSX)"
+    vi: "Cả %{count} kết quả vào một workbook (XLSX)"
   timing_title:
     en: Where the time went
     vi: Thời gian đi đâu

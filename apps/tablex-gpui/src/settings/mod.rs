@@ -622,6 +622,10 @@ pub struct ExportDefaults {
     pub null_text: String,
     /// Target folder; empty = the platform downloads folder.
     pub folder: String,
+    /// An XLSX export gets a second sheet with the SQL that made the result.
+    pub xlsx_sql_sheet: bool,
+    /// An XLSX export writes the columns' comments as its header row (the name where a column has none).
+    pub xlsx_comment_headers: bool,
 }
 
 impl Default for ExportDefaults {
@@ -631,6 +635,8 @@ impl Default for ExportDefaults {
             header: true,
             null_text: String::new(),
             folder: String::new(),
+            xlsx_sql_sheet: false,
+            xlsx_comment_headers: false,
         }
     }
 }
