@@ -146,6 +146,7 @@ mod snippets_ui;
 mod sql_diagnostics;
 mod sql_editor;
 mod text_tools;
+mod sql_image;
 mod structure_edit;
 mod virtual_keys;
 mod tab_bar;
@@ -1166,6 +1167,7 @@ mod tests {
     include!("tests/view_as.rs");
     include!("tests/column_comments.rs");
     include!("tests/export_extras.rs");
+    include!("tests/images.rs");
     include!("tests/recovery.rs");
     include!("tests/script_run.rs");
     include!("tests/explain.rs");

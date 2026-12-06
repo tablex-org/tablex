@@ -331,14 +331,23 @@ impl super::super::AppRoot {
         &self,
         tab_id: u64,
     ) -> Result<SnapshotBounds, String> {
-        let view = self.view(tab_id);
-        let range = view
+        let range = self
+            .view(tab_id)
             .grid_ui
             .selection
             .borrow()
             .range
             .ok_or("Select cells to capture")?
             .normalized();
+        self.snapshot_range_bounds(tab_id, range)
+    }
+
+    fn snapshot_range_bounds(
+        &self,
+        tab_id: u64,
+        range: crate::grid::CellRange,
+    ) -> Result<SnapshotBounds, String> {
+        let view = self.view(tab_id);
         if range.end.row >= self.grid(tab_id).row_count()
             || range.end.column >= self.display_column_count(tab_id)
         {
@@ -351,15 +360,115 @@ impl super::super::AppRoot {
         &self,
         tab_id: u64,
     ) -> Result<SnapshotTable, String> {
-        self.snapshot_selected_bounds(tab_id)?;
-        let view = self.view(tab_id);
-        let range = view
+        let range = self
+            .view(tab_id)
             .grid_ui
             .selection
             .borrow()
             .range
             .ok_or("Select cells to capture")?
             .normalized();
+        self.prepare_range_snapshot(tab_id, range)
+    }
+
+    /// The cells "Copy as Image" and "Save as Image" take: the selection, else the whole page on screen.
+    fn prepare_image_snapshot(&self, tab_id: u64) -> Result<SnapshotTable, String> {
+        let selected = self.view(tab_id).grid_ui.selection.borrow().range.map(|range| range.normalized());
+        let range = match selected {
+            Some(range) => range,
+            None => crate::grid::CellRange {
+                start: crate::grid::CellPosition { row: 0, column: 0 },
+                end: crate::grid::CellPosition {
+                    row: self.grid(tab_id).row_count().checked_sub(1).ok_or("No rows to capture")?,
+                    column: self.display_column_count(tab_id).checked_sub(1).ok_or("No columns to capture")?,
+                },
+            },
+        };
+        self.prepare_range_snapshot(tab_id, range)
+    }
+
+    /// "Copy as Image": the selected cells (the page when nothing is selected) as a PNG on the clipboard. The
+    /// picture is made on the background executor.
+    pub(in crate::app) fn copy_snapshot_image(&mut self, tab_id: u64, cx: &mut gpui::Context<Self>) {
+        let table = match self.prepare_image_snapshot(tab_id) {
+            Ok(table) => table,
+            Err(error) => return self.snapshot_failed(tab_id, error, cx),
+        };
+        cx.spawn(async move |this, cx| {
+            match cx.background_executor().spawn(async move { table.render_png() }).await {
+                Ok(png) => {
+                    let _ = cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png))));
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| this.snapshot_failed(tab_id, error, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// "Save as Image": the same picture, to a PNG file the user names.
+    pub(in crate::app) fn save_snapshot_image(&mut self, tab_id: u64, cx: &mut gpui::Context<Self>) {
+        let table = match self.prepare_image_snapshot(tab_id) {
+            Ok(table) => table,
+            Err(error) => return self.snapshot_failed(tab_id, error, cx),
+        };
+        cx.spawn(async move |this, cx| {
+            match cx.background_executor().spawn(async move { table.render_png() }).await {
+                Ok(png) => {
+                    let _ = this.update(cx, |this, cx| this.save_png_with_prompt(Arc::new(png), "result.png", Some(tab_id), cx));
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| this.snapshot_failed(tab_id, error, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn snapshot_failed(&mut self, tab_id: u64, error: String, cx: &mut gpui::Context<Self>) {
+        self.report_error(crate::app::Area::Export, None, &error);
+        self.view_mut(tab_id).detail_ui.error = Some(error);
+        self.notify_tab(tab_id, cx);
+    }
+
+    /// Asks where to save `png` (a .png path) and writes it there, never over a file that exists. A failure goes to the
+    /// Error Log, and to the tab's status line when the picture is of a result tab's cells.
+    pub(in crate::app) fn save_png_with_prompt(&mut self, png: Arc<Vec<u8>>, file_name: &str, tab: Option<u64>, cx: &mut gpui::Context<Self>) {
+        let directory = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
+        let prompt = cx.prompt_for_new_path(&directory, Some(file_name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = prompt.await else { return };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")) {
+                        return Err("Choose a .png destination".to_string());
+                    }
+                    write_png_new(&path, &png)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let error = result.err();
+                if let Some(error) = &error {
+                    this.report_error(crate::app::Area::Export, None, error.clone());
+                }
+                if let Some(tab) = tab {
+                    this.view_mut(tab).detail_ui.error = error;
+                    this.notify_tab(tab, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn prepare_range_snapshot(
+        &self,
+        tab_id: u64,
+        range: crate::grid::CellRange,
+    ) -> Result<SnapshotTable, String> {
+        self.snapshot_range_bounds(tab_id, range)?;
+        let view = self.view(tab_id);
         let widths = view
             .grid_ui
             .layout

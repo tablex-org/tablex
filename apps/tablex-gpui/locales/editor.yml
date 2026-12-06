@@ -15,6 +15,18 @@ editor:
   compare_selection_with_clipboard:
     en: Compare Selection with Clipboard
     vi: So sánh vùng chọn với clipboard
+  copy_as_image:
+    en: Copy as Image
+    vi: Sao chép dạng ảnh
+  save_as_image:
+    en: Save as Image…
+    vi: Lưu thành ảnh…
+  image_needs_selection:
+    en: Select some SQL to make an image of it.
+    vi: Hãy chọn một đoạn SQL để tạo ảnh.
+  image_too_large:
+    en: The selection is too large for an image (at most 400 lines of 240 characters).
+    vi: Vùng chọn quá lớn để tạo ảnh (tối đa 400 dòng, mỗi dòng 240 ký tự).
   vim_normal:
     en: NORMAL
     vi: NORMAL

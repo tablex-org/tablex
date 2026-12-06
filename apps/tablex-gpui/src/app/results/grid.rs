@@ -1166,33 +1166,6 @@ impl AppRoot {
                                     move |submenu, _, _| format_menu(submenu, false)
                                 },
                             );
-                            // The "View as" conversions of the value, as text: disabled when none applies.
-                            let converted = copy_root
-                                .read_with(&*cx, |this, _| this.converted_copy_options(tab_id))
-                                .unwrap_or_default();
-                            let submenu = if converted.is_empty() {
-                                submenu.item(
-                                    PopupMenuItem::new(t!("grid.copy_as_converted"))
-                                        .icon(cell_menu_icon("icons/arrow-left-right.svg"))
-                                        .disabled(true),
-                                )
-                            } else {
-                                let root = copy_root.clone();
-                                submenu.submenu_with_icon(
-                                    Some(cell_menu_icon("icons/arrow-left-right.svg")),
-                                    t!("grid.copy_as_converted"),
-                                    window,
-                                    cx,
-                                    move |submenu, _, _| {
-                                        converted.iter().fold(submenu.scrollable(true), |submenu, kind| {
-                                            let (root, kind) = (root.clone(), *kind);
-                                            submenu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, app| {
-                                                let _ = root.update(app, |this, cx| this.copy_converted_to_clipboard(tab_id, kind, cx));
-                                            }))
-                                        })
-                                    },
-                                )
-                            };
                             // SQL formats need a connected, unambiguous table result:
                             // a disabled row on any other SQL result, none on a
                             // connection that never speaks SQL (MongoDB, Redis).
@@ -1215,7 +1188,12 @@ impl AppRoot {
                             };
                             let dsv_root = dsv_root.clone();
                             let default_root = default_root.clone();
-                            submenu
+                            // The "View as" conversions of the value, as text: disabled when none applies.
+                            let converted = copy_root
+                                .read_with(&*cx, |this, _| this.converted_copy_options(tab_id))
+                                .unwrap_or_default();
+                            let converted_root = copy_root.clone();
+                            let submenu = submenu
                                 .separator()
                                 .item(
                                     PopupMenuItem::new(t!("grid.configure_dsv"))
@@ -1240,7 +1218,30 @@ impl AppRoot {
                                                 }))
                                             })
                                     },
+                                );
+                            // After the rest, so what the menu already had keeps its place.
+                            if converted.is_empty() {
+                                submenu.separator().item(
+                                    PopupMenuItem::new(t!("grid.copy_as_converted"))
+                                        .icon(cell_menu_icon("icons/arrow-left-right.svg"))
+                                        .disabled(true),
                                 )
+                            } else {
+                                submenu.separator().submenu_with_icon(
+                                    Some(cell_menu_icon("icons/arrow-left-right.svg")),
+                                    t!("grid.copy_as_converted"),
+                                    window,
+                                    cx,
+                                    move |submenu, _, _| {
+                                        converted.iter().fold(submenu.scrollable(true), |submenu, kind| {
+                                            let (root, kind) = (converted_root.clone(), *kind);
+                                            submenu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, app| {
+                                                let _ = root.update(app, |this, cx| this.copy_converted_to_clipboard(tab_id, kind, cx));
+                                            }))
+                                        })
+                                    },
+                                )
+                            }
                         }
                     },
                 )
@@ -1452,6 +1453,28 @@ impl AppRoot {
                                             }),
                                     )
                                 })
+                                // The selected cells (the page when none are) as a picture.
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new(t!("grid.copy_as_image"))
+                                        .icon(cell_menu_icon("icons/camera.svg"))
+                                        .on_click({
+                                            let root = export_root.clone();
+                                            move |_, _, app| {
+                                                let _ = root.update(app, |this, cx| this.copy_snapshot_image(tab_id, cx));
+                                            }
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(t!("grid.save_as_image"))
+                                        .icon(cell_menu_icon("icons/download.svg"))
+                                        .on_click({
+                                            let root = export_root.clone();
+                                            move |_, _, app| {
+                                                let _ = root.update(app, |this, cx| this.save_snapshot_image(tab_id, cx));
+                                            }
+                                        }),
+                                )
                         }
                     },
                 )

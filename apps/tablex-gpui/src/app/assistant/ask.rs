@@ -21,7 +21,8 @@ use super::session::{Readiness, SendOutcome};
 use super::*;
 use crate::app::text_tools::RunTextTool;
 use crate::app::{
-    AddSnippetFromSelection, AssistantExplain, AssistantFix, AssistantOptimise, CompareEditorWithClipboard, FormatSql, LocateInSidebar,
+    AddSnippetFromSelection, AssistantExplain, AssistantFix, AssistantOptimise, CompareEditorWithClipboard, CopyEditorSelectionAsImage, FormatSql,
+    LocateInSidebar, SaveEditorSelectionAsImage,
 };
 use crate::sql_text::TextTool;
 use crate::navigator::NavigatorNodeId;
@@ -372,6 +373,9 @@ pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
         item(tstatic!("editor.locate_in_sidebar"), Box::new(LocateInSidebar), false),
         item(tstatic!("editor.add_snippet_from_selection"), Box::new(AddSnippetFromSelection), !editing.copy),
         item("Compare Selection with Clipboard", Box::new(CompareEditorWithClipboard), false),
+        // A picture of the selected SQL, coloured as the editor shows it.
+        item("Copy as Image", Box::new(CopyEditorSelectionAsImage), !editing.copy),
+        item("Save as Image\u{2026}", Box::new(SaveEditorSelectionAsImage), !editing.copy),
     ];
     if asks.explain {
         rows.push(separator());
@@ -401,6 +405,8 @@ fn menu_label(label: &'static str) -> std::borrow::Cow<'static, str> {
         "Select All" => t!("menu.select_all_2"),
         "Format SQL" => t!("assistant.menu_format_sql"),
         "Compare Selection with Clipboard" => t!("editor.compare_selection_with_clipboard"),
+        "Copy as Image" => t!("editor.copy_as_image"),
+        "Save as Image\u{2026}" => t!("editor.save_as_image"),
         "Assistant: Explain" => t!("assistant.menu_explain"),
         "Assistant: Fix" => t!("assistant.menu_fix"),
         "Assistant: Optimise" => t!("assistant.menu_optimise"),
@@ -1015,7 +1021,9 @@ mod tests {
                 ("Locate in Sidebar", false),
                 // Needs a selection.
                 ("Add Snippet from Selection", true),
-                ("Compare Selection with Clipboard", false)
+                ("Compare Selection with Clipboard", false),
+                ("Copy as Image", true),
+                ("Save as Image\u{2026}", true)
             ]
         );
         // A SQL editor on a connection: Explain and Optimise.
@@ -1025,6 +1033,7 @@ mod tests {
         };
         let rows = labels(SELECTED, asks);
         assert_eq!(&rows[..2], [("Cut", false), ("Copy", false)]);
+        assert_eq!(&rows[6..8], [("Copy as Image", false), ("Save as Image\u{2026}", false)], "a selection can be pictured");
         assert_eq!(
             &rows[8..],
             [

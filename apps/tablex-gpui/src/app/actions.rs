@@ -29,6 +29,8 @@ gpui::actions!(
         CompareEditorWithClipboard,
         LocateInSidebar,
         AddSnippetFromSelection,
+        CopyEditorSelectionAsImage,
+        SaveEditorSelectionAsImage,
         RunActiveQuery,
         RunScript,
         RunFromCursor,

@@ -847,6 +847,12 @@ impl Render for AppRoot {
             .on_action(cx.listener(|this, _: &AddSnippetFromSelection, window, cx| {
                 this.add_snippet_from_selection(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &CopyEditorSelectionAsImage, window, cx| {
+                this.editor_selection_as_image(sql_image::ImageTarget::Clipboard, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveEditorSelectionAsImage, window, cx| {
+                this.editor_selection_as_image(sql_image::ImageTarget::File, window, cx);
+            }))
             .child(title_bar)
             .child(global_toolbar)
             .child(div().flex().flex_1().min_h_0().child(shell));
