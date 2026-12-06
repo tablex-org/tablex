@@ -648,6 +648,8 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
         "table_stats_missing",
         "table_stats_of",
         "table_stats_supported",
+        // A table row's hover card (`quick_preview`): which rows have one is read from the tree and the connections.
+        "quick_preview_row",
         "stats_key",
         "stats_stamp",
         // An open table asks, while the pane draws, whether its namespace's partitioned tables were read: what it shows changes

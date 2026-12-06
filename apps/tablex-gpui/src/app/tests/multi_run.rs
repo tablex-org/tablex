@@ -269,7 +269,7 @@ fn a_run_lists_every_target_with_its_status_rows_and_time_and_a_result_set_opens
     }
     // At most 4 at a time (the default), and more than one: they run in parallel.
     let most = rig.world.max_in_flight.load(SeqCst);
-    assert!(most <= 4 && most >= 2, "ran {most} at a time");
+    assert!((2..=4).contains(&most), "ran {most} at a time");
     // Each target ran both statements on its own session, in order.
     let log = rig.log();
     assert_eq!(log.iter().filter(|line| line.ends_with(":UPDATE orders SET status = 'x'")).count(), total);
@@ -537,7 +537,7 @@ fn live_postgres_run_on_two_databases_in_parallel_with_a_manual_transaction_comm
 #[gpui::test]
 fn on_a_real_driver_the_statements_go_to_a_session_of_their_own_and_the_rows_come_back_in_the_grid(cx: &mut TestAppContext) {
     let db = SqliteDb::new(ACTIONS_SEED);
-    let mut rig = oa_rig(cx, &db);
+    let rig = oa_rig(cx, &db);
     let (app, key) = (rig.app.clone(), rig.key.clone());
     let editor = app.update(rig.visual, |this, _| {
         let mut settings = (**this.settings).clone();

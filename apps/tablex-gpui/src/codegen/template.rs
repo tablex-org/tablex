@@ -160,7 +160,7 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-fn render_nodes<'a>(nodes: &[Node], stack: &mut Vec<&'a Context>, out: &mut String) {
+fn render_nodes(nodes: &[Node], stack: &mut Vec<&Context>, out: &mut String) {
     for node in nodes {
         match node {
             Node::Text(text) => out.push_str(text),

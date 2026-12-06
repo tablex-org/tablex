@@ -126,7 +126,8 @@ impl GenerateCodeDialog {
         self.output = codegen::render(&self.table, self.server, self.language, self.naming, &source).map_err(|error| error.to_string());
         if let Ok(text) = &self.output {
             let text = text.clone();
-            if self.preview.read(cx).value().to_string() != text {
+            let current = self.preview.read(cx).value();
+            if &*current != text.as_str() {
                 self.preview.update(cx, |editor, cx| editor.set_value(text, window, cx));
             }
         }

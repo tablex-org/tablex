@@ -2290,7 +2290,7 @@ impl AppRoot {
                         element = element.hover(move |style| style.bg(row_hover));
                         // A table, view or materialized view: hovering it for a moment shows its columns and estimates (see `quick_preview`),
                         // the same card Space shows.
-                        if matches!(row.id, NavigatorNodeId::Object { .. }) && this.quick_preview_supported(&row.id) {
+                        if matches!(row.id, NavigatorNodeId::Object { .. }) && this.quick_preview_row(&row.id) {
                             if stats_row {
                                 let hover_id = row.id.clone();
                                 element = element.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {

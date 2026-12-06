@@ -287,13 +287,14 @@ fn pick_commit_mode(visual: &mut gpui::VisualTestContext, item: &'static str) {
     settle(visual);
 }
 
-const HEADER_CONTROLS: [&str; 9] = [
+const HEADER_CONTROLS: [&str; 10] = [
     "tx-mode",
     "tx-state",
     "run-query",
     "explain-dropdown",
     "query-history",
     "run-sql-file",
+    "run-on-databases",
     "save-sql-script",
     "editor-more",
     "editor-header",
@@ -349,11 +350,11 @@ fn the_sql_editor_header_never_leaves_its_panel_beside_the_results_or_below_them
         seen_collapsed |= visual.debug_bounds("editor-more").is_some();
         // Collapsed means Explain, History, Run SQL file and Save are in the menu, not drawn.
         if visual.debug_bounds("editor-more").is_some() {
-            for gone in ["explain-dropdown", "query-history", "run-sql-file", "save-sql-script"] {
+            for gone in ["explain-dropdown", "query-history", "run-sql-file", "run-on-databases", "save-sql-script"] {
                 assert!(visual.debug_bounds(gone).is_none(), "{what}: {gone} moved into the menu");
             }
         } else {
-            for kept in ["explain-dropdown", "query-history", "run-sql-file", "save-sql-script"] {
+            for kept in ["explain-dropdown", "query-history", "run-sql-file", "run-on-databases", "save-sql-script"] {
                 assert!(visual.debug_bounds(kept).is_some(), "{what}: {kept} fits, so it is drawn");
             }
         }
@@ -364,7 +365,7 @@ fn the_sql_editor_header_never_leaves_its_panel_beside_the_results_or_below_them
     pick_results_place(visual, "below");
     assert_header_fits(visual, "Below layout");
     assert!(visual.debug_bounds("editor-more").is_none(), "the whole width fits everything");
-    for kept in ["explain-dropdown", "query-history", "run-sql-file", "save-sql-script"] {
+    for kept in ["explain-dropdown", "query-history", "run-sql-file", "run-on-databases", "save-sql-script"] {
         assert!(visual.debug_bounds(kept).is_some(), "{kept} is drawn below");
     }
 }
@@ -390,7 +391,7 @@ fn the_header_is_measured_again_when_run_becomes_cancel_and_back(cx: &mut TestAp
     };
     // A width where "Run" fits in full and "Cancel" does not.
     let mut found = None;
-    for width in (780..=1180).rev().step_by(10) {
+    for width in (780..=1400).rev().step_by(10) {
         visual.simulate_resize(gpui::size(gpui::px(width as f32), gpui::px(850.0)));
         settle_all(visual);
         if visual.debug_bounds("editor-more").is_some() {
@@ -425,7 +426,7 @@ fn the_collapsed_header_menu_holds_the_buttons_that_do_not_fit(cx: &mut TestAppC
     click_debug_button(visual, "editor-more");
     settle(visual);
     let more = status_bounds(visual, "editor-more");
-    for item in ["more-explain", "more-explain-analyze", "more-history", "more-run-sql-file", "more-save"] {
+    for item in ["more-explain", "more-explain-analyze", "more-history", "more-run-sql-file", "more-run-on-databases", "more-save"] {
         let item_bounds = status_bounds(visual, item);
         assert!(item_bounds.top() >= more.bottom() - gpui::px(1.0), "{item} opens below the button");
         assert!(item_bounds.right() <= visual.update(|window, _| window.viewport_size().width), "{item} is on screen");

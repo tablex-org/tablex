@@ -342,7 +342,17 @@ fn sqlite_finds_the_views_and_triggers_that_name_a_table_and_the_tables_a_view_r
 #[test]
 #[ignore]
 fn print_queries() {
-    for (kind, place) in [(ConnectionKind::Postgres, "public"), (ConnectionKind::Mysql, "shop"), (ConnectionKind::Mariadb, "shop")] {
+    let places = [
+        (ConnectionKind::Postgres, "public"),
+        (ConnectionKind::Mysql, "shop"),
+        (ConnectionKind::Mariadb, "shop"),
+        (ConnectionKind::Clickhouse, "shop"),
+        (ConnectionKind::Mssql, "dbo"),
+        (ConnectionKind::Oracle, "SHOP"),
+        (ConnectionKind::Duckdb, "main"),
+        (ConnectionKind::Sqlite, "main"),
+    ];
+    for (kind, place) in places {
         for (is_view, name, column) in [(false, "orders", None), (true, "v_big", None), (false, "orders", Some("total"))] {
             let subject = Subject { kind, place: place.into(), name: name.into(), is_view, column: column.map(str::to_owned) };
             for query in queries(&subject) {

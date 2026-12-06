@@ -78,9 +78,6 @@ multi_run:
   rollback_all:
     en: Roll back all
     vi: Huỷ tất cả giao dịch
-  close:
-    en: Close
-    vi: Đóng
   col_target:
     en: Target
     vi: Đích
@@ -180,9 +177,6 @@ multi_run:
   confirm_run:
     en: Run
     vi: Chạy
-  refused_read_only:
-    en: "%{what} cannot run here: %{message}"
-    vi: "%{what} không chạy được ở đây: %{message}"
   refused_connection:
     en: "The connection %{name} cannot take part: %{reason}"
     vi: "Kết nối %{name} không tham gia được: %{reason}"

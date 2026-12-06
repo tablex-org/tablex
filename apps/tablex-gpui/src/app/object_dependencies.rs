@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use gpui::{uniform_list, Entity, Task, UniformListScrollHandle, WeakEntity};
+use gpui::{uniform_list, Task, UniformListScrollHandle, WeakEntity};
 use gpui_component::dialog::DialogFooter;
 
 use super::data_transfer::Namespace;
@@ -31,7 +31,7 @@ thread_local! {
 
 /// The dialog opened last (tests read it and drive it).
 #[cfg(test)]
-pub(in crate::app) fn last_dialog() -> Option<Entity<DependenciesDialog>> {
+pub(in crate::app) fn last_dialog() -> Option<gpui::Entity<DependenciesDialog>> {
     LAST_DIALOG.with(|last| last.borrow().as_ref().and_then(WeakEntity::upgrade))
 }
 

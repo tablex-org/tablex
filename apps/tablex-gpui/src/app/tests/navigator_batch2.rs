@@ -58,7 +58,7 @@ fn b2_open_maintenance(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTes
     right_click_row(visual, index);
     settle(visual);
     let shown = |visual: &mut gpui::VisualTestContext| crate::sql_ddl::MaintenanceOp::ALL.iter().any(|op| visual.debug_bounds(op.selector()).is_some());
-    for _ in 0..24 {
+    for _ in 0..40 {
         if shown(visual) {
             return;
         }

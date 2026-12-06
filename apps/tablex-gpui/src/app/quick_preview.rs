@@ -225,10 +225,17 @@ impl AppRoot {
 }
 
 impl AppRoot {
-    /// Whether the row `id` can show a card: a table, view or materialized view of a SQL connection whose driver describes tables.
+    /// Whether the row `id` is one that shows a card: a table, view or materialized view of a SQL connection. What the tree draws
+    /// reads only this (the tree and the connections: what it asks is watched); a driver that cannot describe a table says so in the card.
+    pub(in crate::app) fn quick_preview_row(&self, id: &NavigatorNodeId) -> bool {
+        let NavigatorNodeId::Object { connection, .. } = id else { return false };
+        ObjectKind::of(self.navigator.object_kind(id)).is_some() && self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| crate::sql_ddl::dialect_for(saved.kind).is_some())
+    }
+
+    /// [`Self::quick_preview_row`] on a connection whose driver describes tables: what Space (and a test) asks.
     pub(in crate::app) fn quick_preview_supported(&self, id: &NavigatorNodeId) -> bool {
         let NavigatorNodeId::Object { connection, .. } = id else { return false };
-        ObjectKind::of(self.navigator.object_kind(id)).is_some() && self.schema_compare_supported(connection)
+        self.quick_preview_row(id) && self.schema_compare_supported(connection)
     }
 
     /// Starts the read of the columns of the row `id` for `card`: from what is loaded when there is any, else on the driver's session.
