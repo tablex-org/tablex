@@ -107,7 +107,7 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
         "real" | "float4" | "float32" | "binary_float" => Kind::Float32,
         "float" if mysql => Kind::Float32,
         "float" | "double" | "double precision" | "float8" | "float64" | "binary_double" => Kind::Float64,
-        "numeric" | "decimal" | "dec" | "money" | "smallmoney" | "number" | "decimal32" | "decimal64" | "decimal128" | "decimal256" | "bignumeric" => decimal_or_int(&base, &args, server),
+        "numeric" | "decimal" | "dec" | "decfloat" | "money" | "smallmoney" | "number" | "decimal32" | "decimal64" | "decimal128" | "decimal256" | "bignumeric" => decimal_or_int(&base, &args, server),
         "text" | "varchar" | "char" | "character varying" | "character" | "graphic" | "vargraphic" | "long varchar" | "long vargraphic" | "dbclob" | "bpchar" | "nvarchar" | "nchar" | "ntext" | "varchar2" | "nvarchar2" | "clob" | "nclob" | "tinytext" | "mediumtext" | "longtext" | "string" | "fixedstring" | "enum" | "enum8" | "enum16" | "set" | "citext" | "name" | "xml" | "inet" | "cidr" | "macaddr" | "interval" | "long" | "rowid" | "urowid" | "sysname" | "ltree" | "tsvector" | "bit varying" | "varbit" => Kind::Text,
         "bytea" | "blob" | "tinyblob" | "mediumblob" | "longblob" | "binary" | "varbinary" | "image" | "raw" | "long raw" | "bfile" | "bytes" => Kind::Bytes,
         "date" | "date32" => Kind::Date,
