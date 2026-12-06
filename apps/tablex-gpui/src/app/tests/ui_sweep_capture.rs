@@ -361,6 +361,18 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("time-zone-settings", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.datetime_zone")),
     ("time-zone-session", "new-connection", "sample", |c| sweep_time_zone_connection(c, crate::connection_dialog::ConfigTab::Advanced)),
     ("time-zone-override", "new-connection", "sample", |c| sweep_time_zone_connection(c, crate::connection_dialog::ConfigTab::Overrides)),
+    ("project-trusted", "connection-tree", "sample", |c| sweep_project(c, "trusted")),
+    ("project-header-menu", "connection-tree", "sample", |c| sweep_project(c, "header-menu")),
+    ("project-untrusted", "connection-tree", "sample", |c| sweep_project(c, "untrusted")),
+    ("project-untrusted-menu", "connection-tree", "sample", |c| sweep_project(c, "untrusted-menu")),
+    ("project-read-only", "connection-tree", "sample", |c| sweep_project(c, "read-only")),
+    ("project-commit-dialog", "connection-tree", "sample", |c| sweep_project(c, "commit")),
+    ("project-commit-dialog-many", "connection-tree", "sample", |c| sweep_project(c, "commit-many")),
+    ("project-connection-menu", "connection-tree", "sample", |c| sweep_project(c, "connection-menu")),
+    ("project-connection-menu-remove", "connection-tree", "sample", |c| sweep_project(c, "project-connection-menu")),
+    ("project-query-tab", "connection-tree", "sample", |c| sweep_project(c, "query-tab")),
+    ("project-connect-error", "connection-tree", "sample", |c| sweep_project(c, "connect-error")),
+    ("project-welcome", "connection-tree", "sample", |c| sweep_project(c, "welcome")),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -2176,6 +2188,252 @@ fn sweep_file_changed(c: &mut SweepCapture, missing: bool) -> Result<(), String>
     let shot = c.shot(&name, c.handle);
     let _ = std::fs::remove_dir_all(&dir);
     shot
+}
+
+// ---- team projects (see `app/project`) -----------------------------------------------------------------------------------
+
+/// The temporary folder of a sweep project, its Git repositories and its remote; removed when dropped.
+struct SweepProjectDir(std::path::PathBuf);
+
+impl Drop for SweepProjectDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `git args` in `dir`, on no user or system configuration (nothing of the user's is read or written).
+fn sweep_git(dir: &std::path::Path, args: &[&str]) -> Result<(), String> {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .map_err(|error| format!("git {args:?}: {error}"))?;
+    if out.status.success() { Ok(()) } else { Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr))) }
+}
+
+fn sweep_write(dir: &std::path::Path, relative: &str, text: &str) -> Result<(), String> {
+    let path = dir.join(relative);
+    std::fs::create_dir_all(path.parent().ok_or("no parent")?).map_err(|error| error.to_string())?;
+    std::fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// How a sweep project is made.
+#[derive(Clone, Copy, PartialEq)]
+enum SweepProjectKind {
+    /// In a repository with a bare remote: one commit ahead, one behind, four changed files.
+    Git,
+    /// A folder of a newer format (`format = 2`), in no repository.
+    Newer,
+    /// A small folder in no repository (what the Welcome page lists as a recent project).
+    Small,
+}
+
+/// A project named `name` in a new temporary folder: connections (one with `${VAR}`s, one that is not TOML), queries
+/// in sub-folders, and for `Git` a repository with its remote and a teammate's commit waiting. Returns the folder
+/// of the project, canonical (the app keys a project by it).
+fn sweep_project_folder(name: &str, kind: SweepProjectKind) -> Result<(SweepProjectDir, std::path::PathBuf), String> {
+    use engine_connect::project as pf;
+    let base = std::fs::canonicalize(std::env::temp_dir()).map_err(|error| error.to_string())?.join(format!("tablex-sweep-project-{}", uuid::Uuid::new_v4()));
+    let guard = SweepProjectDir(base.clone());
+    let (remote, mine, theirs) = (base.join("remote.git"), base.join("mine"), base.join("theirs"));
+    let project = if kind == SweepProjectKind::Git { mine.join("shop") } else { base.join(name) };
+    std::fs::create_dir_all(&project).map_err(|error| error.to_string())?;
+    pf::create(&project, name).map_err(|error| error.to_string())?;
+    if kind == SweepProjectKind::Newer {
+        sweep_write(&project, pf::MANIFEST_FILE, &format!("name = \"{name}\"\nformat = 2\nlayout = \"v2\"\n"))?;
+    }
+    if kind == SweepProjectKind::Small {
+        sweep_write(&project, "connections/ledger.toml", "name = \"Ledger\"\ntype = \"sqlite\"\npath = \"ledger.db\"\n")?;
+        sweep_write(&project, "queries/month-end.sql", "select 1;\n")?;
+    } else {
+        sweep_write(&project, "connections/orders.toml", "name = \"Orders\"\ntype = \"postgresql\"\nhost = \"db.example.com\"\nport = 5432\ndatabase = \"orders\"\nuser = \"app\"\n\n[ssh]\nenabled = true\nhost = \"bastion.example.com\"\nuser = \"deploy\"\n")?;
+        sweep_write(&project, "connections/reports.toml", "name = \"Reports\"\ntype = \"sqlite\"\npath = \"reports.db\"\ncolor = \"#E5484D\"\nproduction = true\n")?;
+        sweep_write(&project, "connections/staging.toml", "name = \"Staging\"\ntype = \"postgresql\"\nhost = \"${SWEEP_STAGING_HOST}\"\nport = \"${SWEEP_STAGING_PORT:-5432}\"\ndatabase = \"orders\"\nuser = \"${SWEEP_STAGING_USER:-app}\"\n")?;
+        sweep_write(&project, "connections/broken.toml", "name = \"Legacy\"\ntype = [unclosed\n")?;
+        for (path, text) in [
+            ("queries/daily.sql", "-- tablex: connection=reports\nselect count(*) from orders;\n"),
+            ("queries/loose.sql", "select 2;\n"),
+            ("queries/analytics/funnel.sql", "select 3;\n"),
+            ("queries/reports/weekly.sql", "-- tablex: connection=reports\nselect date_trunc('week', created_at) as week, sum(total)\nfrom orders\ngroup by 1\norder by 1;\n"),
+            ("queries/reports/monthly/q1.sql", "select 4;\n"),
+        ] {
+            sweep_write(&project, path, text)?;
+        }
+    }
+    if kind == SweepProjectKind::Git {
+        std::fs::create_dir_all(&remote).map_err(|error| error.to_string())?;
+        sweep_git(&remote, &["init", "--bare", "-b", "main"])?;
+        sweep_git(&mine, &["init", "-b", "main"])?;
+        let configure = |dir: &std::path::Path, who: &str| -> Result<(), String> {
+            sweep_git(dir, &["config", "user.name", who])?;
+            sweep_git(dir, &["config", "user.email", "sweep@example.invalid"])?;
+            sweep_git(dir, &["config", "commit.gpgsign", "false"])
+        };
+        configure(&mine, "Sweep")?;
+        sweep_git(&mine, &["remote", "add", "origin", remote.to_str().ok_or("path")?])?;
+        sweep_git(&mine, &["add", "-A"])?;
+        sweep_git(&mine, &["commit", "-m", "first"])?;
+        sweep_git(&mine, &["push", "-u", "origin", "main"])?;
+        sweep_git(&base, &["clone", remote.to_str().ok_or("path")?, "theirs"])?;
+        configure(&theirs, "Mate")?;
+        sweep_write(&theirs, "shop/queries/support/tickets.sql", "select 5;\n")?;
+        sweep_git(&theirs, &["add", "-A"])?;
+        sweep_git(&theirs, &["commit", "-m", "add the support query"])?;
+        sweep_git(&theirs, &["push"])?;
+        // One commit of mine, not pushed; then the teammate's is fetched (one behind); then edits not committed.
+        sweep_write(&project, "queries/loose.sql", "select 22;\n")?;
+        sweep_git(&mine, &["commit", "-am", "tune the loose query"])?;
+        sweep_git(&mine, &["fetch"])?;
+        sweep_write(&project, "queries/daily.sql", "-- tablex: connection=reports\nselect count(*), sum(total) from orders;\n")?;
+        sweep_write(&project, "queries/reports/quarterly.sql", "select 6;\n")?;
+        sweep_write(&project, "connections/billing.toml", "name = \"Billing\"\ntype = \"postgresql\"\nhost = \"billing.example.com\"\ndatabase = \"billing\"\nuser = \"app\"\n")?;
+        std::fs::remove_file(project.join("queries/analytics/funnel.sql")).map_err(|error| error.to_string())?;
+    }
+    let project = std::fs::canonicalize(&project).map_err(|error| error.to_string())?;
+    Ok((guard, project))
+}
+
+impl SweepCapture {
+    /// Waits (for real: the scan runs on a thread) until every open project has been read, its Git state too when it has one.
+    fn project_scanned(&mut self, git: bool) {
+        for _ in 0..80 {
+            self.settle();
+            if self.with_app(|this, _, _| this.projects.idle() && this.projects.open.iter().all(|open| !git || open.git.is_some())) {
+                break;
+            }
+        }
+        self.settle();
+    }
+
+    /// Opens the project at `root` (trusting it first when `trusted`) and waits for its scan.
+    fn project_open(&mut self, root: &std::path::Path, trusted: bool, git: bool) {
+        self.with_app(|this, _, cx| {
+            if trusted {
+                this.trust_project(root, cx);
+            }
+            this.open_project_at(root.to_owned(), cx);
+        });
+        self.project_scanned(git);
+    }
+
+    /// The app on a project state file of its own (in the temporary data dir), nothing remembered.
+    fn project_fresh_state(&mut self) {
+        let state = test_data::private_file("projects.json");
+        self.with_app(|this, _, _| this.projects = project::ProjectUi::for_test(state));
+        self.settle();
+    }
+
+    /// A right click on the row `id` of the tree, which opens its menu.
+    fn right_click_row(&mut self, id: &NavigatorNodeId) {
+        let y = sweep_row_y(self, id);
+        self.mouse(SWEEP_TREE_X, y, gpui::MouseButton::Right);
+    }
+}
+
+fn sweep_project(c: &mut SweepCapture, case: &str) -> Result<(), String> {
+    use SweepProjectKind::{Git, Newer, Small};
+    if std::process::Command::new("git").arg("--version").output().is_err() {
+        return Err("no git on the PATH".into());
+    }
+    let name = c.name.clone();
+    c.project_fresh_state();
+    let header = |root: &std::path::Path| NavigatorNodeId::ProjectSection { project: root.to_string_lossy().into_owned() };
+    match case {
+        "trusted" | "header-menu" | "commit" | "commit-many" | "connection-menu" | "project-connection-menu" | "query-tab" | "connect-error" => {
+            let (_dir, root) = sweep_project_folder("Shop", Git)?;
+            c.project_open(&root, true, true);
+            let key = root.to_string_lossy().into_owned();
+            match case {
+                "trusted" => c.shot(&name, c.handle),
+                "header-menu" => {
+                    c.right_click_row(&header(&root));
+                    c.shot(&name, c.handle)
+                }
+                "commit" | "commit-many" => {
+                    if case == "commit-many" {
+                        for n in 1..=14 {
+                            sweep_write(&root, &format!("queries/reports/report-{n:02}.sql"), "select 1;\n")?;
+                        }
+                    }
+                    c.with_app(|this, _, cx| this.open_commit_dialog(&key, cx));
+                    c.project_scanned(true);
+                    c.shot(&format!("{name}-empty"), c.handle)?;
+                    c.type_text("tune the daily query, add the quarterly one");
+                    c.shot(&name, c.handle)
+                }
+                "connection-menu" => {
+                    // Right click on a connection of the app (not the project's): Add to Project with the open project.
+                    c.right_click_row(&NavigatorNodeId::Connection { connection: crate::ui_fixture::POSTGRES_ID.into() });
+                    let downs = std::env::var("TABLEX_SWEEP_DOWNS").ok().and_then(|value| value.parse().ok()).unwrap_or(23);
+                    for _ in 0..downs {
+                        c.key("down");
+                    }
+                    c.key("right");
+                    c.shot(&name, c.handle)
+                }
+                "project-connection-menu" => {
+                    let orders = c.with_app(|this, _, _| this.saved_connections.iter().find(|saved| saved.name == "Orders").map(|saved| saved.id.to_string())).ok_or("no Orders")?;
+                    c.right_click_row(&NavigatorNodeId::Connection { connection: orders });
+                    c.shot(&name, c.handle)
+                }
+                "query-tab" => {
+                    c.with_app(|this, _, cx| this.open_project_query(&key, "queries/reports/weekly.sql", None, cx));
+                    for _ in 0..4 {
+                        c.settle();
+                    }
+                    c.shot_all(&name)
+                }
+                _ => {
+                    // Connecting a connection whose file names a variable that is not set (no fixture service: the real gate runs).
+                    let staging = c.with_app(|this, _, _| this.saved_connections.iter().find(|saved| saved.name == "Staging").map(|saved| saved.id.to_string())).ok_or("no Staging")?;
+                    c.with_app(|this, _, cx| {
+                        this.scenario_ui.service = None;
+                        this.ensure_connected(staging.clone(), None, cx);
+                    });
+                    c.settle();
+                    c.shot_all(&name)
+                }
+            }
+        }
+        "untrusted" => {
+            // Opening a folder nobody trusted asks first; "Not Now" leaves it open with its tunnel off.
+            let (_dir, root) = sweep_project_folder("Shop", Git)?;
+            c.project_open(&root, false, true);
+            c.shot(&format!("{name}-dialog"), c.handle)?;
+            c.key("escape");
+            c.shot(&name, c.handle)
+        }
+        "untrusted-menu" => {
+            let (_dir, root) = sweep_project_folder("Shop", Git)?;
+            c.project_open(&root, false, true);
+            c.key("escape");
+            c.right_click_row(&header(&root));
+            c.shot(&name, c.handle)
+        }
+        "read-only" => {
+            let (_dir, root) = sweep_project_folder("Roadmap", Newer)?;
+            c.project_open(&root, true, false);
+            c.shot(&name, c.handle)?;
+            c.right_click_row(&header(&root));
+            c.shot(&format!("{name}-menu"), c.handle)
+        }
+        "welcome" => {
+            // Two projects opened and closed again are the recent ones; a third is open.
+            let (_first, ledger) = sweep_project_folder("Ledger", Small)?;
+            let (_second, billing) = sweep_project_folder("Billing", Small)?;
+            let (_third, shop) = sweep_project_folder("Shop", Git)?;
+            for root in [&ledger, &billing] {
+                c.project_open(root, true, false);
+                c.with_app(|this, _, cx| this.close_project(&root.to_string_lossy(), cx));
+                c.settle();
+            }
+            c.project_open(&shop, true, true);
+            c.shot(&name, c.handle)
+        }
+        other => Err(format!("unknown project case {other}")),
+    }
 }
 
 /// Column Profile on the fixture's `orders`, seeded (no server): `whole` the table read whole with a number selected (its histogram);
