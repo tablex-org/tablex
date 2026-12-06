@@ -7,6 +7,7 @@
 //! | [`platform`] | where tablex keeps its files; the OS credential store's name |
 //! | [`records`] | the saved connection model, kinds, URI helpers, export / duplicate redaction |
 //! | [`preset`] | connection presets: a database that speaks a driver's protocol (TiDB, CockroachDB, ...), its defaults and quirks |
+//! | [`project`] | a team project: a folder of connection files without secrets and saved queries, kept in Git |
 //! | [`new_connection`] | the record of a connection made from plain values (`tablex-mcp`'s `add_connection`) |
 //! | [`credentials`] | the secret store trait, the OS store (legacy items) and [`credentials::default_store`] |
 //! | [`key_home`] | where the master key lives: the OS store, or on Linux a private file, or nowhere |
@@ -35,6 +36,7 @@ pub mod new_connection;
 pub mod platform;
 pub mod preset;
 pub mod profile;
+pub mod project;
 pub mod records;
 pub mod secret_store;
 pub mod session_passwords;

@@ -273,6 +273,24 @@ impl AppRoot {
             )
             .child(
                 row_button(
+                    "welcome-open-project",
+                    "welcome-open-project".into(),
+                    icon("icons/folder-open.svg"),
+                    t!("project.menu_open"),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.open_project_folder(window, cx))),
+            )
+            .child(
+                row_button(
+                    "welcome-new-project",
+                    "welcome-new-project".into(),
+                    icon("icons/folder-plus.svg"),
+                    t!("project.menu_new"),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
+            )
+            .child(
+                row_button(
                     "welcome-import",
                     "welcome-import".into(),
                     icon("icons/download.svg"),
@@ -305,6 +323,17 @@ impl AppRoot {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_driver_manager(cx))),
             );
+        // The projects opened before and not open now: one click opens them again.
+        let start = start.children(self.projects.recent().into_iter().take(RECENT_LIMIT).enumerate().map(|(index, path)| {
+            let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+            row_button(
+                ("welcome-recent-project", index),
+                format!("welcome-recent-project-{index}"),
+                icon("icons/folder-open.svg"),
+                t!("project.welcome_recent", name = name),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.open_project_at(path.clone(), cx)))
+        }));
 
         let recent = recent_connections(&self.saved_connections, &self.welcome.last_used, RECENT_LIMIT);
         let recent_section = section("welcome-recent", ts!("welcome.recent")).children(if recent.is_empty() {

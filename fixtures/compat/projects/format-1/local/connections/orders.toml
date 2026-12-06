@@ -1,0 +1,5 @@
+host = "localhost"
+user = "me"
+save_password = true
+[ssh]
+enabled = false

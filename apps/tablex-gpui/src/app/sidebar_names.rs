@@ -120,7 +120,7 @@ impl AppRoot {
                 }
             }
             NavigatorNodeId::TableItem { .. } => self.navigator.label(id).map(str::to_owned),
-            NavigatorNodeId::ObjectGroup { .. } | NavigatorNodeId::TableFolder { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } => None,
+            NavigatorNodeId::ObjectGroup { .. } | NavigatorNodeId::TableFolder { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
         };
         Ok(text)
     }

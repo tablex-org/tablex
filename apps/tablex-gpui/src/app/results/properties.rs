@@ -380,6 +380,8 @@ impl AppRoot {
             | NavigatorNodeId::Driver { .. }
             | NavigatorNodeId::BookmarkSection
             | NavigatorNodeId::Bookmark { .. }
+            | NavigatorNodeId::ProjectSection { .. }
+            | NavigatorNodeId::ProjectEntry { .. }
             | NavigatorNodeId::SchemaObject { .. }
             | NavigatorNodeId::Provider { .. } => return,
         };

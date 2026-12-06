@@ -494,7 +494,7 @@ pub fn duplicate_record(
 /// proxy). `keep_ssh_enabled` is for a local duplicate (the user's own tunnel and proxy keep
 /// working; like the database password, their secrets are not copied and the copy asks for them);
 /// an exported or imported file always comes back with the tunnel **and** the proxy switched off.
-fn redacted_network_settings(
+pub fn redacted_network_settings(
     json: &str,
     keep_ssh_enabled: bool,
 ) -> Result<serde_json::Value, String> {

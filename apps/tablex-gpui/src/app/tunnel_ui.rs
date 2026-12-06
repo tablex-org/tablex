@@ -601,7 +601,8 @@ impl AppRoot {
     ) -> OpenRequest {
         let key = saved.id.to_string();
         let secrets = self.typed_secrets(&key);
-        let stored = self.tunnel_ui.settings_override.get(&key).cloned();
+        // A project's connection has its route in its file, not in the connection database.
+        let stored = self.tunnel_ui.settings_override.get(&key).cloned().or_else(|| self.project_stored_ssh(&key));
         let zone = self.connection_policy.profile(&key).and_then(|profile| profile.overrides.session_time_zone());
         OpenRequest::saved(saved, uri_override, connect_timeout_secs, secrets)
             .with_stored_ssh(stored)
@@ -1180,7 +1181,7 @@ impl AppRoot {
 
     /// The password typed in the prompt: kept in memory for this run; with "Save password" also in
     /// the credential store, and the record says it is saved (as the connection dialog does).
-    fn keep_typed_password(
+    pub(super) fn keep_typed_password(
         &mut self,
         saved: &SavedConnection,
         password: &str,
@@ -1190,6 +1191,22 @@ impl AppRoot {
         let key = saved.id.to_string();
         self.connection_ui.session_passwords.set(&key, password);
         if !save || password.is_empty() {
+            return;
+        }
+        // A project's connection: the password goes to the credential store and "keep it" to the user's local file.
+        if let Some((root, slug)) = self.project_slot_of(&key) {
+            let record = self.project_record(&key);
+            let saved_password = record.ok_or_else(|| "the connection is gone".to_owned()).and_then(|record| {
+                self.connection_ui
+                    .credentials
+                    .save(crate::credentials::SecretKind::Database, &record.id, password)
+                    .map_err(|error| t!("app_dialogs.could_not_save_connection_password", error = error).into_owned())
+                    .and_then(|()| engine_connect::project::set_save_password(&root, &slug, true).map_err(|error| error.to_string()))
+            });
+            if let Err(message) = saved_password {
+                self.report_warning(Area::Connect, Some(&key), message);
+            }
+            self.reload_project_now(&root, cx);
             return;
         }
         let storage_id = crate::connections::storage_connection_id(&key);

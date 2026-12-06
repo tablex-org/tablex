@@ -1,0 +1,161 @@
+_version: 2
+project:
+  menu_open:
+    en: Open Project Folder…
+    vi: Mở thư mục dự án…
+  menu_new:
+    en: New Project…
+    vi: Dự án mới…
+  palette_open_title:
+    en: Open Project Folder
+    vi: Mở thư mục dự án
+  palette_open_detail:
+    en: "Open a team project: a folder of connections and queries kept in Git"
+    vi: Mở một dự án nhóm, là thư mục chứa kết nối và truy vấn lưu trong Git
+  palette_new_title:
+    en: New Project
+    vi: Dự án mới
+  palette_new_detail:
+    en: Make a project folder to share connections and queries through Git
+    vi: Tạo thư mục dự án để chia sẻ kết nối và truy vấn qua Git
+  welcome_recent:
+    en: "Project %{name}"
+    vi: "Dự án %{name}"
+  open_prompt:
+    en: Open project
+    vi: Mở dự án
+  cannot_open:
+    en: "Could not open the project %{path}: %{error}"
+    vi: "Không mở được dự án %{path}: %{error}"
+  cannot_write:
+    en: "Could not write %{path}: %{error}"
+    vi: "Không ghi được %{path}: %{error}"
+  opened_read_only:
+    en: This project was made by a newer tablex. It is open read-only.
+    vi: Dự án này do bản tablex mới hơn tạo ra. Dự án được mở ở chế độ chỉ đọc.
+  unreadable:
+    en: cannot be read
+    vi: không đọc được
+  read_only:
+    en: read-only
+    vi: chỉ đọc
+  not_trusted:
+    en: not trusted
+    vi: chưa tin cậy
+  detached:
+    en: detached
+    vi: tách rời
+  git_state:
+    en: "%{branch} ↑%{ahead} ↓%{behind}"
+    vi: "%{branch} ↑%{ahead} ↓%{behind}"
+  git_changed:
+    en: "%{count} changed"
+    vi: "%{count} thay đổi"
+  git_busy:
+    en: "%{op}…"
+    vi: "%{op}…"
+  git_failed:
+    en: "git %{op} failed: %{error}"
+    vi: "git %{op} thất bại: %{error}"
+  op_pull:
+    en: pull
+    vi: pull
+  op_push:
+    en: push
+    vi: push
+  op_refresh:
+    en: refresh
+    vi: làm mới
+  op_commit:
+    en: commit
+    vi: commit
+  pulled:
+    en: Pulled the latest changes.
+    vi: Đã pull các thay đổi mới nhất.
+  pushed:
+    en: Pushed your commits.
+    vi: Đã push các commit của bạn.
+  committed:
+    en: Committed the changes of the project.
+    vi: Đã commit các thay đổi của dự án.
+  pull:
+    en: Pull
+    vi: Pull
+  commit:
+    en: Commit…
+    vi: Commit…
+  push:
+    en: Push
+    vi: Push
+  refresh:
+    en: Refresh
+    vi: Làm mới
+  close:
+    en: Close Project
+    vi: Đóng dự án
+  copy_path:
+    en: Copy Path
+    vi: Sao chép đường dẫn
+  nothing_to_commit:
+    en: There is nothing to commit in this project.
+    vi: Dự án này không có gì để commit.
+  commit_title:
+    en: Commit
+    vi: Commit
+  commit_files:
+    en: "These %{count} files of the project will be committed:"
+    vi: "%{count} tệp này của dự án sẽ được commit:"
+  commit_more:
+    en: "…and %{count} more"
+    vi: "…và %{count} tệp nữa"
+  commit_message:
+    en: Commit message
+    vi: Nội dung commit
+  commit_ok:
+    en: Commit
+    vi: Commit
+  commit_needs_message:
+    en: Write a commit message first.
+    vi: Hãy viết nội dung commit trước.
+  trust_menu:
+    en: Trust This Project…
+    vi: Tin cậy dự án này…
+  trust_title:
+    en: "Trust the project %{name}?"
+    vi: "Tin cậy dự án %{name}?"
+  trust_body:
+    en: This folder comes from other people. Until you trust it, its SSH tunnels and proxies stay off and connecting asks first. tablex never runs anything from it.
+    vi: Thư mục này đến từ người khác. Khi chưa tin cậy, các đường hầm SSH và proxy của nó sẽ tắt và việc kết nối sẽ hỏi trước. tablex không bao giờ chạy gì từ thư mục này.
+  trust:
+    en: Trust
+    vi: Tin cậy
+  trust_not_now:
+    en: Not Now
+    vi: Để sau
+  untrusted_connect:
+    en: This project is not trusted yet. Trust it from its menu to connect.
+    vi: Dự án này chưa được tin cậy. Hãy tin cậy từ menu của dự án để kết nối.
+  connect_cancelled:
+    en: The project was not trusted, so the connection was not opened.
+    vi: Dự án chưa được tin cậy nên kết nối chưa được mở.
+  unknown_connection:
+    en: "This query names the connection %{slug}, which is not in this project."
+    vi: "Truy vấn này nêu kết nối %{slug}, nhưng dự án không có kết nối đó."
+  add_to_project:
+    en: Add to Project
+    vi: Thêm vào dự án
+  cannot_add:
+    en: Only a connection saved in tablex can be added to a project.
+    vi: Chỉ kết nối đã lưu trong tablex mới thêm được vào dự án.
+  cannot_add_error:
+    en: "Could not add the connection to the project: %{error}"
+    vi: "Không thêm được kết nối vào dự án: %{error}"
+  added:
+    en: "Added %{name} to the project as connections/%{slug}.toml. Its password is not copied: everyone enters their own."
+    vi: "Đã thêm %{name} vào dự án thành connections/%{slug}.toml. Mật khẩu không được sao chép: mỗi người tự nhập mật khẩu của mình."
+  remove_connection:
+    en: Remove from Project
+    vi: Gỡ khỏi dự án
+  remove_body:
+    en: "Remove %{name} from the project? Its file %{file} is deleted, so your team loses it with the next push."
+    vi: "Gỡ %{name} khỏi dự án? Tệp %{file} sẽ bị xoá, nên cả nhóm sẽ mất kết nối này sau lần push tiếp theo."

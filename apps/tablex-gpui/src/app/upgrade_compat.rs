@@ -1590,3 +1590,89 @@ fn the_files_of_v0_1_9_load_with_every_value_and_the_settings_added_since_read_a
     assert_eq!(session.active, Some(1));
     assert!(session.tree.is_empty(), "added in 0.1.11");
 }
+
+// ---- team projects (0.1.18): the project folder and `projects.json` of format 1 -------------------------------------------
+
+/// The project folder of `fixtures/compat/projects/format-1`, copied (the code under test writes), with this user's local
+/// overrides put where they live (`.tablex-local/`: a folder git would ignore in the fixtures themselves).
+fn project_fixture() -> (tempfile::TempDir, PathBuf) {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/compat/projects/format-1");
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    copy_dir(&base.join("project"), &project);
+    copy_dir(&base.join("local"), &project.join(".tablex-local"));
+    (dir, project)
+}
+
+#[test]
+fn a_project_folder_of_format_1_reads_with_every_value_and_keeps_what_it_does_not_know() {
+    use engine_connect::project as pf;
+    let (_dir, root) = project_fixture();
+    let project = pf::load(&root).unwrap();
+    assert_eq!((project.name().as_str(), project.manifest.format, project.read_only), ("Example Shop", 1, false));
+    assert_eq!(project.id, "7f3c9a52-0b1e-4c1d-9a55-4f0f0f0e0001");
+    assert_eq!(project.manifest.extra.get("team_note").and_then(|value| value.as_str()), Some("keys this version does not know are kept"));
+    let env = |name: &str| (name == "SHOP_DB_USER").then(|| "app".to_owned());
+    let rows = project.connections(true, &env);
+    assert_eq!(rows.iter().map(|row| row.slug.as_str()).collect::<Vec<_>>(), ["cache", "local-db", "orders"]);
+    assert!(rows.iter().all(|row| row.error.is_none()), "{:?}", rows.iter().map(|row| &row.error).collect::<Vec<_>>());
+    let by = |slug: &str| rows.iter().find(|row| row.slug == slug).unwrap();
+
+    // orders: the file's fields, the references resolved, this user's local overrides on top.
+    let orders = &by("orders").record;
+    assert_eq!((orders.name.as_str(), orders.db_type.as_str(), orders.color_hex.as_str()), ("Orders (read replica)", "postgresql", "#E5484D"));
+    assert!(orders.uri.starts_with("postgres://me@localhost:5432/orders?") && orders.uri.contains("sslmode=require"), "{}", orders.uri);
+    assert_eq!(orders.connection_type, "production");
+    assert!(orders.save_password, "the local file said to keep the password");
+    assert_eq!(orders.overrides_json, "", "agent access is never read from a file");
+    let ssh = engine_connect::tunnel::ssh::SshSettings::parse(&orders.network_settings_json).unwrap();
+    assert!(!ssh.enabled, "the local file turned this machine's tunnel off");
+    assert_eq!((ssh.host.as_str(), ssh.user.as_str(), ssh.remote_host.as_str(), ssh.remote_port.as_str(), ssh.jumps.len()), ("bastion.example.com", "deploy", "db.internal.example.com", "5432", 1));
+    assert_eq!(ssh.proxy.host, "proxy.example.com");
+    // The other two: a seed list as its URI, a file database relative to the project.
+    assert_eq!(by("cache").record.uri, "mongodb://a.example.com:27017,b.example.com:27017/cache?replicaSet=rs0");
+    assert_eq!(by("local-db").record.uri, format!("sqlite://{}/data/local.db", root.display()));
+    // The id is the project's and the slug's, the same on every run and in every older or newer build that reads it.
+    assert_eq!(orders.id, pf::connection_id(&project.id, "orders").to_string().to_uppercase());
+    // With the variable not set (and no local override of the user) the connection is still listed, and says which one.
+    let without_local = project_fixture();
+    std::fs::remove_dir_all(without_local.1.join(".tablex-local")).unwrap();
+    let unset = pf::load(&without_local.1).unwrap().connections(true, &|_| None);
+    let error = unset.iter().find(|row| row.slug == "orders").unwrap().error.clone().unwrap();
+    assert_eq!(error, pf::ProjectError::MissingEnv { name: "SHOP_DB_USER".into(), file: "connections/orders.toml".into() });
+
+    // Saving what the form returned for an untouched connection changes no byte; one change changes one line, and the
+    // references, the unknown keys and the order stay.
+    let before = std::fs::read_to_string(root.join("connections/orders.toml")).unwrap();
+    let old = pf::ConnectionFile::from_record(&by("orders").record).unwrap();
+    pf::save_connection(&root, "orders", &old, &old).unwrap();
+    let unchanged = std::fs::read_to_string(root.join("connections/orders.toml")).unwrap();
+    assert_eq!(unchanged.lines().filter(|line| !line.starts_with('#')).collect::<Vec<_>>(), before.lines().filter(|line| !line.starts_with('#')).collect::<Vec<_>>());
+    let mut new = old.clone();
+    new.database = Some("orders_v2".into());
+    pf::save_connection(&root, "orders", &old, &new).unwrap();
+    let after = std::fs::read_to_string(root.join("connections/orders.toml")).unwrap();
+    assert!(after.contains("database = \"orders_v2\"") && after.contains("host = \"${SHOP_DB_HOST:-db.example.com}\"") && after.contains("user = \"${SHOP_DB_USER}\"") && after.contains("custom_team_key = \"kept\""), "{after}");
+    assert!(after.contains("[[ssh.jumps]]") && after.contains("private_key_path = \"~/.ssh/id_ed25519\"") && !after.contains("localhost") && !after.contains("save_password"), "local values never reach the shared file:\n{after}");
+    // The unknown manifest key is still there after the manifest is written by this build (a new connection rewrites nothing of it).
+    assert!(std::fs::read_to_string(root.join("tablex-project.toml")).unwrap().contains("team_note"));
+}
+
+#[test]
+fn the_projects_state_file_of_format_1_reads_and_keeps_the_keys_of_newer_builds() {
+    use engine_connect::project::ProjectsState;
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/compat/projects/format-1/projects.json");
+    let state = ProjectsState::load(&base).unwrap();
+    assert_eq!((state.version, state.open.as_slice(), state.recent.len()), (1, ["/work/shop".to_owned()].as_slice(), 2));
+    assert!(state.is_trusted(Path::new("/work/shop"), Some(Path::new("/work"))));
+    assert!(!state.is_trusted(Path::new("/work/shop"), None), "trust is per folder and repository");
+    assert!(state.is_trusted(Path::new("/work/older"), None));
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("projects.json");
+    state.save(&copy).unwrap();
+    assert_eq!(ProjectsState::load(&copy).unwrap(), state);
+    assert_survives("projects-format-1", "projects.json", &read_json(&base), &read_json(&copy));
+    // A file of a build that wrote something else is not replaced by an empty list.
+    std::fs::write(&copy, "[1, 2]").unwrap();
+    assert!(ProjectsState::load(&copy).is_err());
+}

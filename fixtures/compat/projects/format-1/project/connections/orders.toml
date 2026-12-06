@@ -1,0 +1,34 @@
+# A tablex project connection. No secret goes in this file: the password is kept in the OS credential store.
+name = "Orders (read replica)"
+type = "postgresql"
+host = "${SHOP_DB_HOST:-db.example.com}"
+port = 5432
+database = "orders"
+user = "${SHOP_DB_USER}"
+color = "#E5484D"
+production = true
+folder = "Team"
+custom_team_key = "kept"
+
+[options]
+sslmode = "require"
+
+[ssh]
+enabled = true
+host = "bastion.example.com"
+port = 22
+user = "deploy"
+auth_method = "key"
+private_key_path = "~/.ssh/id_ed25519"
+remote_host = "db.internal.example.com"
+remote_port = 5432
+
+[[ssh.jumps]]
+host = "jump.example.com"
+user = "jumper"
+
+[proxy]
+enabled = false
+kind = "socks5"
+host = "proxy.example.com"
+port = 1080

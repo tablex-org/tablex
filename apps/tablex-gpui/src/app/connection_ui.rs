@@ -385,6 +385,18 @@ pub(super) fn save_connection_record(
 ) -> Result<(), String> {
     engine_storage::connection::upsert_connection(&record)
         .map_err(|error| format!("Could not save connection: {error}"))?;
+    save_connection_secrets(form, &record, original_record, store, saving)
+}
+
+/// What the form says about the connection's secrets, written to the credential store under the record's id
+/// (the record itself is stored by the caller: in the connection database, or for a project's connection in its file).
+pub(super) fn save_connection_secrets(
+    form: &ConnectionFormState,
+    record: &engine_storage::connection::SavedConnectionRecord,
+    original_record: Option<&engine_storage::connection::SavedConnectionRecord>,
+    store: &Arc<dyn CredentialStore + Send + Sync>,
+    saving: bool,
+) -> Result<(), String> {
     // After "Don't save passwords" nothing is written, and what an earlier run saved stays unless
     // the connection moved to another server (the record then lost its flag): a new server must not
     // inherit the old one's secret. Only an uncheck while passwords are saved clears it otherwise.
@@ -468,6 +480,7 @@ fn read_and_save_dialog_form(
     original_record: Option<&engine_storage::connection::SavedConnectionRecord>,
     require_password: bool,
     store: &Arc<dyn CredentialStore + Send + Sync>,
+    project: Option<&super::project::ProjectSave>,
     cx: &gpui::App,
 ) -> Result<ConnectionFormState, String> {
     let mut form = if require_password {
@@ -481,7 +494,11 @@ fn read_and_save_dialog_form(
     }
     let saving = engine_connect::key_home::passwords_saved();
     let record = form.to_record_saving(current_time(), original_record, saving)?;
-    save_connection_record(&form, record, original_record, store, saving)?;
+    match project {
+        // A project's connection is written to its file, not to the connection database.
+        Some(project) => project.save(&form, record, original_record, store, saving)?,
+        None => save_connection_record(&form, record, original_record, store, saving)?,
+    }
     Ok(form)
 }
 
@@ -537,7 +554,8 @@ impl AppRoot {
         attempt: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.ask_unlock_for_attempt(&saved, &uri_override, attempt, cx)
+        if self.gate_project_connect(&saved, &uri_override, attempt, cx)
+            || self.ask_unlock_for_attempt(&saved, &uri_override, attempt, cx)
             || self.ask_password_for_attempt(&saved, &uri_override, attempt, cx)
             || self.prompt_missing_driver(&saved, &uri_override, attempt, cx)
         {
@@ -1536,7 +1554,7 @@ impl AppRoot {
         if self.scenario_ui.service.is_some() {
             return true;
         }
-        let records = match engine_storage::connection::list_connections() {
+        let mut records = match engine_storage::connection::list_connections() {
             Ok(records) => records,
             Err(error) => {
                 self.sidebar.notice = Some(format!("Could not refresh connections: {error}"));
@@ -1550,7 +1568,10 @@ impl AppRoot {
             }
         };
         self.settings_ui.connections_unreadable = false;
-        let saved = records.iter().map(SavedConnection::from_record).collect();
+        // The open projects' connections are rows of the list too (they are never stored).
+        records.extend(self.projects.records());
+        let mut saved: Vec<SavedConnection> = records.iter().map(SavedConnection::from_record).collect();
+        self.projects.adjust(&mut saved);
         self.welcome = super::welcome::WelcomeState::from_records(&records);
         *self.connection_policy = connection_policy::ConnectionPolicy::from_records(&records);
         // A connection's own "Show date-times in" may have changed.
@@ -1598,6 +1619,11 @@ impl AppRoot {
             self.disconnect_connection(&removed, cx);
         }
         self.sidebar.reload_colors();
+        for record in self.projects.records() {
+            if let Ok(id) = uuid::Uuid::parse_str(&record.id) {
+                self.sidebar.set_color(id.to_string(), record.color_hex);
+            }
+        }
         self.sync_connection_output_limits();
         self.release_idle_own_sessions(cx);
         self.navigator
@@ -1622,6 +1648,10 @@ impl AppRoot {
     }
 
     pub(super) fn toggle_connection_pin(&mut self, connection_id: &str, cx: &mut Context<Self>) {
+        // A project's connection is a file, not a stored row: nothing to pin.
+        if self.is_project_connection(connection_id) {
+            return;
+        }
         // A scenario never writes the user's store: its pin lasts for the run.
         if self.scenario_ui.service.is_some() {
             if let Some(connection) = self
@@ -1696,12 +1726,16 @@ impl AppRoot {
             return;
         }
         let root = cx.entity().downgrade();
+        let project_file = self.project_connection_file(&connection_id);
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
             let connection_id = connection_id.clone();
             dialog
                 .title(t!("menu.delete_connection"))
-                .child(t!("connection_dialog.delete_confirm", name = connection.name).into_owned())
+                .child(match &project_file {
+                    Some(file) => t!("project.remove_body", name = connection.name.clone(), file = file.clone()).into_owned(),
+                    None => t!("connection_dialog.delete_confirm", name = connection.name).into_owned(),
+                })
                 .button_props(
                     gpui_component::dialog::DialogButtonProps::default().ok_text(t!("sidebar.delete")),
                 )
@@ -1729,7 +1763,13 @@ impl AppRoot {
             return Err("A tab of this connection has an open transaction: commit or roll it back first.".into());
         }
         let storage_id = crate::connections::storage_connection_id(connection_id);
-        if let Err(error) = engine_storage::connection::delete_connection(&storage_id) {
+        // A project's connection is a file of its project; any other is a row of the connection database.
+        let removed = if self.is_project_connection(connection_id) {
+            self.remove_project_connection_file(connection_id)
+        } else {
+            engine_storage::connection::delete_connection(&storage_id).map_err(|error| error.to_string())
+        };
+        if let Err(error) = removed {
             let message = format!("Could not delete connection: {error}");
             self.sidebar.notice = Some(message.clone());
             self.report_error(Area::Connect, Some(connection_id), &message);
@@ -1850,6 +1890,8 @@ impl AppRoot {
                             .ok()
                             .flatten()
                     })
+                    // A project's connection is not stored: its record is what its file says.
+                    .or_else(|| self.project_record(&id))
             })
         };
         if let Some(record) = &original_record {
@@ -2026,11 +2068,17 @@ impl AppRoot {
                 inputs.seed_tls_capture(&seed, window, cx);
             }
         }
+        // An edit of a project's connection is written to its file.
+        let project_save = existing
+            .as_ref()
+            .filter(|_| another_user.is_none())
+            .and_then(|saved| self.project_save_of(&saved.id.to_string()));
         // "Save" / "Save & Connect" of the form; `true`: the dialog may close.
         let save: std::rc::Rc<SaveStep> = {
             let input_state = inputs.clone();
             let initial_form = form.clone();
             let original_record = original_record.clone();
+            let project_save = project_save.clone();
             let root_for_ok = root.clone();
             // The group the source connection of "Connect as Another User" is in.
             let place_in_group = another_user.as_ref().and_then(|another| another.group.clone());
@@ -2097,6 +2145,7 @@ impl AppRoot {
                     original_record.as_ref(),
                     require_password,
                     &store,
+                    project_save.as_ref(),
                     cx,
                 );
                 match result {
@@ -2130,6 +2179,9 @@ impl AppRoot {
                                 .then_some(())
                         });
                         let _ = root_for_ok.update(cx, |this, cx| {
+                            if let (Some(id), true) = (form.id, project_save.is_some()) {
+                                this.project_saved(&id.to_string(), cx);
+                            }
                             this.refresh_saved_connections(cx);
                             if let (Some(group), Some(id)) = (&place_in_group, form.id) {
                                 this.place_connection_in_group(&id.to_string(), group, cx);

@@ -2031,6 +2031,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.18",
+ "toml",
  "url",
  "uuid 0.8.2",
  "windows-sys 0.61.2",

@@ -135,6 +135,13 @@ impl SidebarState {
         }
     }
 
+    /// The colour of a connection that is not stored (a team project's: its file says it).
+    pub(super) fn set_color(&mut self, id: String, color: String) {
+        if !color.is_empty() {
+            self.colors.insert(id, color);
+        }
+    }
+
     pub(super) fn refresh_overrides(&mut self, preferences: &SidebarPreferences) {
         self.color_overrides = preferences
             .connections

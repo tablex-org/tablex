@@ -1663,25 +1663,56 @@ pub(super) fn build_connection_menu(
                 });
             }),
     );
-    let duplicate_root = menu_root.clone();
-    let duplicate_id = connection_id.clone();
-    let menu = menu.item(
-        PopupMenuItem::new(t!("menu.duplicate_connection"))
-            .icon(menu_icon(navigator_ui::SidebarGlyph::Copy))
-            .action(Box::new(DuplicateConnection))
-            .on_click(move |_, _, app| {
-                let _ = duplicate_root.update(app, |this, cx| {
-                    let _ = this.duplicate_sidebar_connection(&duplicate_id, cx);
-                    cx.notify();
-                });
-            }),
-    );
+    // A team project's connection is a file of its project: it is not duplicated or added to another project from here.
+    let (is_project, projects): (bool, Vec<(String, String)>) = menu_root
+        .update(cx, |this, _| {
+            (
+                this.is_project_connection(&connection_id),
+                this.projects.open.iter().filter(|open| !open.read_only()).map(|open| (open.key(), open.name())).collect(),
+            )
+        })
+        .unwrap_or_default();
+    let menu = if is_project {
+        menu
+    } else {
+        let duplicate_root = menu_root.clone();
+        let duplicate_id = connection_id.clone();
+        let menu = menu.item(
+            PopupMenuItem::new(t!("menu.duplicate_connection"))
+                .icon(menu_icon(navigator_ui::SidebarGlyph::Copy))
+                .action(Box::new(DuplicateConnection))
+                .on_click(move |_, _, app| {
+                    let _ = duplicate_root.update(app, |this, cx| {
+                        let _ = this.duplicate_sidebar_connection(&duplicate_id, cx);
+                        cx.notify();
+                    });
+                }),
+        );
+        if projects.is_empty() {
+            menu
+        } else {
+            // Its address and route, no secret, as a file of the project the user picks.
+            let add_root = menu_root.clone();
+            let add_id = connection_id.clone();
+            menu.submenu(t!("project.add_to_project"), window, cx, move |submenu, _, _| {
+                let mut built = submenu;
+                for (key, name) in &projects {
+                    let (root, id, key) = (add_root.clone(), add_id.clone(), key.clone());
+                    built = built.item(PopupMenuItem::new(name.clone()).icon(Icon::empty().path("icons/folder-open.svg").size(px(12.0))).on_click(move |_, _, app| {
+                        let _ = root.update(app, |this, cx| this.add_connection_to_project(&id, &key, cx));
+                    }));
+                }
+                built
+            })
+        }
+    };
+    let delete_label = if is_project { t!("project.remove_connection") } else { t!("menu.delete_connection") };
 
     // Delete Connection: the pinned PopupMenu renders ElementItem inside the
     // standard item chrome (hover, keyboard, dismissal intact); only the
     // label carries the danger color. Confirmation stays the destructive gate.
     menu.separator().item(
-        PopupMenuItem::element(|_, _| div().text_color(theme::danger()).child(t!("menu.delete_connection")))
+        PopupMenuItem::element(move |_, _| div().text_color(theme::danger()).child(delete_label.clone()))
             .icon(menu_icon(navigator_ui::SidebarGlyph::Trash))
             .action(Box::new(DeleteConnection))
             .on_click(move |_, window, app| {

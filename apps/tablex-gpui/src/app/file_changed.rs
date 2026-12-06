@@ -67,7 +67,7 @@ impl AppRoot {
     }
 
     /// The window came to the front: every file tab is to be looked at when it is next drawn.
-    fn mark_files_stale(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn mark_files_stale(&mut self, cx: &mut Context<Self>) {
         let bound: Vec<u64> = self.workspace.tabs().iter().filter(|tab| tab.file.is_some()).map(|tab| tab.id).collect();
         if bound.is_empty() {
             return;

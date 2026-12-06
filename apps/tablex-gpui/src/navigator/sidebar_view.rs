@@ -617,8 +617,13 @@ impl NavigatorState {
             })
             .collect();
         let mut buckets: HashMap<Option<&str>, Vec<&SavedConnection>> = HashMap::new();
+        let in_projects = self.project_connection_ids();
         for connection in &self.connections {
             let id = connection.id.to_string();
+            // A connection of a team project is listed under its project.
+            if in_projects.contains(id.as_str()) {
+                continue;
+            }
             let display = displays.get(id.as_str()).copied();
             if (!self.search.show_hidden && display.is_some_and(|item| item.hidden))
                 || (self.search.connected_only && !self.connected_ids.contains(&id))
@@ -681,6 +686,7 @@ impl NavigatorState {
                 }
             }
         }
+        self.append_projects(&mut rows, &mut visited);
         if self.group_by_driver {
             // A section per database type; the user's groups (and the sort) apply inside each one,
             // and a group with no connection of the type is left out of its section.
@@ -876,7 +882,7 @@ impl NavigatorState {
                 .any(|child| Self::holds_connections(&child.id, groups, buckets))
     }
 
-    fn append_connection(
+    pub(super) fn append_connection(
         &self,
         connection: &SavedConnection,
         depth: usize,

@@ -315,7 +315,7 @@ impl AppRoot {
     }
 
     /// `metadata` is where the file is bound (`None`: beside the active tab).
-    fn show_opened_file(&mut self, path: PathBuf, text: String, stamp: Option<DiskStamp>, metadata: Option<TabMetadata>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_opened_file(&mut self, path: PathBuf, text: String, stamp: Option<DiskStamp>, metadata: Option<TabMetadata>, window: &mut Window, cx: &mut Context<Self>) {
         let reusable = self
             .workspace
             .active_tab()

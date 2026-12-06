@@ -1,0 +1,3 @@
+name = "Cache"
+type = "mongodb"
+uri = "mongodb://a.example.com:27017,b.example.com:27017/cache?replicaSet=rs0"

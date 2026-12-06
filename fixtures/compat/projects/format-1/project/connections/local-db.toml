@@ -1,0 +1,3 @@
+name = "Local file"
+type = "sqlite"
+path = "data/local.db"

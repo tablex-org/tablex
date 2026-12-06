@@ -29,6 +29,15 @@ v0.1.10/
     grid-copy-default.json, snowflake/worker.json
 ```
 
+`projects/format-1/` is not a release's data dir: it is what the team projects of 0.1.18 keep. `project/` is a project folder
+(`tablex-project.toml`, `connections/*.toml` with an environment reference, a seed list, a file database, a tunnel with a
+jump host and a proxy, unknown keys, `queries/`), `local/` the user's overrides that go to `.tablex-local/` (they live under
+another name here because the folder's own `.gitignore` would keep them out of this repository), and `projects.json` the
+remembered open, recent and trusted folders with a key of a later build. `a_project_folder_of_format_1_reads_...` and
+`the_projects_state_file_of_format_1_reads_...` (`app/upgrade_compat.rs`) read them with the current code: a project
+written today must stay readable by every later build, and an older tablex never reads a project at all (the connection
+database holds none).
+
 From v0.1.12 on the sets also hold what that release added: query history rows with status, error,
 duration and kind (`tablex.db`), DuckDB and SQL Server connections, driver records with `source` /
 `previousSource`, and settings for Read and write agent access, the one-time notice flag, the query

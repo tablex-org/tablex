@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "open": ["/work/shop"],
+  "recent": ["/work/shop", "/work/older"],
+  "trusted": [{"path": "/work/shop", "repo": "/work"}, {"path": "/work/older"}],
+  "future_key": {"kept": true}
+}

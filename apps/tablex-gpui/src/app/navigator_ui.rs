@@ -259,7 +259,7 @@ pub(super) fn tinted(base: Rgba, alpha: f32) -> Rgba {
 /// connection's tinted subtree background.
 pub(super) fn row_connection_id(id: &NavigatorNodeId) -> Option<&str> {
     match id {
-        NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } => None,
+        NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
         NavigatorNodeId::Connection { connection }
         | NavigatorNodeId::Database { connection, .. }
         | NavigatorNodeId::Schema { connection, .. }
@@ -316,7 +316,10 @@ fn row_glyph(
         // Connections render brand art at the call site; this arm only
         // satisfies exhaustiveness for direct callers.
         NavigatorNodeId::Connection { .. } => component(IconName::Building2, theme::text_muted()),
-        NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } => {
+        NavigatorNodeId::Group { .. }
+        | NavigatorNodeId::Driver { .. }
+        | NavigatorNodeId::ProjectSection { .. }
+        | NavigatorNodeId::ProjectEntry { dir: true, .. } => {
             let name = if row.expanded {
                 IconName::FolderOpen
             } else {
@@ -324,6 +327,7 @@ fn row_glyph(
             };
             component(name, theme::icon_folder())
         }
+        NavigatorNodeId::ProjectEntry { dir: false, .. } => component(IconName::File, theme::text_muted()),
         NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } => Icon::empty()
             .path("icons/bookmark.svg")
             .size(px(theme::SIDEBAR_ICON_SIZE))
@@ -675,6 +679,8 @@ impl AppRoot {
     /// branches. Expanding dispatches the lazy load (connecting first when
     /// the connection has no live driver session yet).
     pub(super) fn handle_navigator_click(&mut self, row: &NavigatorRow, cx: &mut Context<Self>) {
+        // The connection that was selected before this click: a query of a project opens on it when it names none.
+        let previous_connection = self.navigator.selected().and_then(row_connection_id).map(str::to_owned);
         self.navigator_ui.drop_target = None;
         if !self.navigator.select_visible(&row.id, false, false) {
             return;
@@ -695,6 +701,18 @@ impl AppRoot {
             NavigatorNodeId::Bookmark { id } => {
                 let id = id.clone();
                 self.activate_bookmark(&id, cx);
+                self.notify_chrome(cx);
+                return;
+            }
+            // A project's header and folders open and close; a query file opens in a tab bound to it.
+            NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { dir: true, .. } => {
+                self.handle_navigator_disclosure(row, cx);
+                self.notify_chrome(cx);
+                return;
+            }
+            NavigatorNodeId::ProjectEntry { project, path, dir: false } => {
+                let (project, path) = (project.clone(), path.clone());
+                self.open_project_query(&project, &path, previous_connection, cx);
                 self.notify_chrome(cx);
                 return;
             }
@@ -2701,6 +2719,20 @@ impl AppRoot {
                                         ),
                                     )
                                 })
+                                .into_any_element();
+                        }
+
+                        // A project's header (New Query, the Git panel, Close) and the rows of its `queries/`.
+                        if let NavigatorNodeId::ProjectSection { project } = &row_id {
+                            let (project_root, project) = (menu_root.clone(), project.clone());
+                            return base
+                                .context_menu(move |menu, _, cx| super::project::build_project_menu(menu, project_root.clone(), project.clone(), cx))
+                                .into_any_element();
+                        }
+                        if let NavigatorNodeId::ProjectEntry { project, path, dir } = &row_id {
+                            let (project_root, project, path, dir) = (menu_root.clone(), project.clone(), path.clone(), *dir);
+                            return base
+                                .context_menu(move |menu, _, _| super::project::build_project_entry_menu(menu, project_root.clone(), project.clone(), path.clone(), dir))
                                 .into_any_element();
                         }
 

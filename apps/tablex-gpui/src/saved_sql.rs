@@ -8,7 +8,7 @@ const MAX_SQL_BYTES: u64 = 4_194_304;
 const MAX_METADATA_BYTES: u64 = 8_388_608;
 static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn no_symlinks(root: &Path, relative: &Path) -> Result<(), String> {
+pub(crate) fn no_symlinks(root: &Path, relative: &Path) -> Result<(), String> {
     let mut path = root.to_path_buf();
     if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err("SQL project path is a symlink".into());

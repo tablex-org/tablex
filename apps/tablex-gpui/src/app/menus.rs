@@ -33,6 +33,8 @@ gpui::actions!(
         NewQuery,
         RunSqlFile,
         OpenDataFile,
+        OpenProjectFolder,
+        NewProject,
         BackupDatabase,
         RestoreDatabase,
         PendingTransactions,
@@ -153,6 +155,12 @@ fn register_actions(cx: &mut App) {
     on_app_root::<OpenDataFile>(cx, |app, window, cx| {
         StaticAction::OpenDataFile.run(app, window, cx)
     });
+    on_app_root::<OpenProjectFolder>(cx, |app, window, cx| {
+        StaticAction::OpenProjectFolder.run(app, window, cx)
+    });
+    on_app_root::<NewProject>(cx, |app, window, cx| {
+        StaticAction::NewProject.run(app, window, cx)
+    });
     on_app_root::<BackupDatabase>(cx, |app, window, cx| {
         StaticAction::BackupDatabase.run(app, window, cx)
     });
@@ -200,6 +208,8 @@ pub(super) fn build() -> Vec<Menu> {
             MenuItem::action(t!("menu.new_query"), NewQuery),
             MenuItem::action(t!("menu.run_sql_file"), RunSqlFile),
             MenuItem::action(t!("menu.open_data_file"), OpenDataFile),
+            MenuItem::action(t!("project.menu_open"), OpenProjectFolder),
+            MenuItem::action(t!("project.menu_new"), NewProject),
             MenuItem::action(t!("menu.backup"), BackupDatabase),
             MenuItem::action(t!("menu.restore"), RestoreDatabase),
             MenuItem::action(t!("menu.pending_transactions"), PendingTransactions),
@@ -289,7 +299,7 @@ mod tests {
         );
         assert_eq!(
             names(&menus[1]),
-            ["New Connection", "New Query", "Run SQL File…", "Open Data File…", "Backup…", "Restore…", "Pending Transactions…", "-", "Close Tab"]
+            ["New Connection", "New Query", "Run SQL File…", "Open Data File…", "Open Project Folder…", "New Project…", "Backup…", "Restore…", "Pending Transactions…", "-", "Close Tab"]
         );
         assert_eq!(
             names(&menus[2]),
@@ -328,6 +338,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("menu item {label}"))
         };
         assert_eq!(action_of(1, "Open Data File…"), "tablex_menu::OpenDataFile");
+        assert_eq!(action_of(1, "Open Project Folder…"), "tablex_menu::OpenProjectFolder");
+        assert_eq!(action_of(1, "New Project…"), "tablex_menu::NewProject");
         assert_eq!(action_of(1, "Backup…"), "tablex_menu::BackupDatabase");
         assert_eq!(action_of(1, "Restore…"), "tablex_menu::RestoreDatabase");
         assert_eq!(action_of(1, "Pending Transactions…"), "tablex_menu::PendingTransactions");

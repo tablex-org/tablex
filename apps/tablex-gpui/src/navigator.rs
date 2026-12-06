@@ -8,10 +8,12 @@ use crate::connections::{ConnectionKind, SavedConnection};
 use crate::sidebar_preferences::SidebarPreferences;
 pub use engine_driver_api::sql::{SchemaObjectKind, SchemaObjectRef};
 mod pins;
+mod projects;
 mod sidebar_view;
 pub mod redis_tree;
 pub mod schema_columns;
 pub mod sql_driver;
+pub use projects::{ProjectEntry, ProjectNode};
 pub use sidebar_view::{folder_key, NavigatorAction, SearchOptions, SearchScope};
 
 /// Fully-qualified identity of one node in the navigator tree. Two tables
@@ -34,6 +36,19 @@ pub enum NavigatorNodeId {
     #[serde(skip)]
     Bookmark {
         id: String,
+    },
+    /// An open team project's header (render-time only): `project` is its folder.
+    #[serde(skip)]
+    ProjectSection {
+        project: String,
+    },
+    /// A folder or a `.sql` file of a project's `queries/` tree (render-time only): `path` is relative to the
+    /// project folder (`queries/reports/daily.sql`).
+    #[serde(skip)]
+    ProjectEntry {
+        project: String,
+        path: String,
+        dir: bool,
     },
     Connection {
         connection: String,
@@ -396,6 +411,9 @@ pub struct NavigatorState {
     collapsed_drivers: HashSet<String>,
     /// The Bookmarks section is collapsed.
     bookmarks_collapsed: bool,
+    /// The open team projects (see `projects`) and the headers and folders of them the user collapsed.
+    projects: Vec<ProjectNode>,
+    collapsed_projects: HashSet<NavigatorNodeId>,
     /// The open nodes of connections whose tree is not (fully) loaded: what the last session left
     /// open and what a closed session had. Applied step by step as the nodes load, then forgotten.
     remembered_tree: HashMap<String, Vec<NavigatorNodeId>>,
@@ -505,7 +523,7 @@ pub struct ExpansionOutcome {
 /// Saved connection a node belongs to (`None` for sidebar groups).
 pub(crate) fn node_connection(id: &NavigatorNodeId) -> Option<&str> {
     match id {
-        NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } => None,
+        NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
         NavigatorNodeId::Connection { connection }
         | NavigatorNodeId::Database { connection, .. }
         | NavigatorNodeId::Schema { connection, .. }
@@ -1160,6 +1178,10 @@ impl NavigatorState {
             return ExpansionOutcome {
                 request: None,
             };
+        }
+        if matches!(id, NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { dir: true, .. }) {
+            self.toggle_project_node(id);
+            return ExpansionOutcome { request: None };
         }
         if matches!(id, NavigatorNodeId::BookmarkSection) {
             self.bookmarks_collapsed = !self.bookmarks_collapsed;
@@ -2560,7 +2582,7 @@ impl NavigatorNodeId {
     }
     fn load_request(&self) -> Option<LoadRequest> {
         match self {
-            NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } => None,
+            NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
             NavigatorNodeId::Connection { connection } => Some(LoadRequest::Databases {
                 connection: connection.clone(),
             }),
@@ -2742,6 +2764,8 @@ fn default_label(id: &NavigatorNodeId) -> String {
         NavigatorNodeId::Driver { driver } => driver.clone(),
         NavigatorNodeId::BookmarkSection => "Bookmarks".into(),
         NavigatorNodeId::Bookmark { id } => id.clone(),
+        NavigatorNodeId::ProjectSection { project } => project.clone(),
+        NavigatorNodeId::ProjectEntry { path, .. } => path.rsplit('/').next().unwrap_or(path).to_owned(),
         NavigatorNodeId::Connection { connection } => connection.clone(),
         NavigatorNodeId::Database { database, .. } => database.clone(),
         NavigatorNodeId::Schema { schema, .. } => schema.clone(),

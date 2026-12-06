@@ -124,7 +124,7 @@ impl AppRoot {
             | NavigatorNodeId::TableFolder { connection, .. }
             | NavigatorNodeId::TableItem { connection, .. }
             | NavigatorNodeId::Provider { connection, .. } => Some(connection.clone()),
-            NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } => None,
+            NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
         }
     }
 

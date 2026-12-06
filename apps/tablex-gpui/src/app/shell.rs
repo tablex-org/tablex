@@ -248,6 +248,7 @@ impl Render for AppRoot {
         self.keep_keyboard_focus_in_app(window, cx);
         self.check_key_home(window, cx);
         self.show_access_notice(window, cx);
+        self.project_frame(window, cx);
         self.schedule_session_save(cx);
         // Tests share one process, and with it the storage layer's warnings: they ask for them.
         #[cfg(not(test))]

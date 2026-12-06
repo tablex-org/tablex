@@ -32,6 +32,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 thiserror = "2.0"
+# The project files a team keeps in Git (`project`): connections and the manifest, read and written as TOML.
+toml = { version = "1", features = ["preserve_order"] }
 url = "2"
 zeroize = "1"
 uuid = { version = "0.8", features = ["v4"] }

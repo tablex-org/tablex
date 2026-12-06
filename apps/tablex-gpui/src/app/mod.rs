@@ -111,6 +111,7 @@ mod reset_passwords;
 mod schema_compare;
 mod find_data;
 mod profile;
+mod project;
 mod query_builder;
 mod data_dictionary;
 mod results;
@@ -367,6 +368,8 @@ pub struct AppRoot {
     /// pane as changed since it drew, and the field is a GPUI entity whose changes reach the pane through GPUI.
     search_field: Option<gpui::Entity<InputState>>,
     saved_connections: sidebar_watch::Watched<Vec<SavedConnection>>,
+    /// The open team projects: folders of connection files and saved queries kept in Git (see `project`).
+    projects: project::ProjectUi,
     /// The data files opened as tables this run (see `data_files`).
     data_files: data_files::DataFiles,
     /// What the Welcome tab lists as recent.
@@ -518,6 +521,12 @@ impl AppRoot {
                 })
         });
         let ui_scenario = scenario.clone().map(FixtureService::new);
+        // What was open when tablex quit (never in a scenario or a test that does not ask: it would read the user's file).
+        let project_ui = if scenario_enabled || cfg!(test) {
+            project::ProjectUi::default()
+        } else {
+            project::ProjectUi::load(crate::platform::app_data_dir().map(|dir| dir.join(project::STATE_FILE)))
+        };
         let mut connection_load_error: Option<String> = None;
         let (saved_connections, connection_policy, welcome) = if let Some(service) = ui_scenario.as_ref() {
             (
@@ -537,8 +546,12 @@ impl AppRoot {
             // between apps that run side by side: they never remove another's.
             #[cfg(not(test))]
             data_files::forget_stale_record(&mut records);
+            // The connections of the projects that were open: rows of the list that are never stored.
+            records.extend(project_ui.records());
+            let mut saved: Vec<SavedConnection> = records.iter().map(SavedConnection::from_record).collect();
+            project_ui.adjust(&mut saved);
             (
-                records.iter().map(SavedConnection::from_record).collect(),
+                saved,
                 connection_policy::ConnectionPolicy::from_records(&records),
                 welcome::WelcomeState::from_records(&records),
             )
@@ -692,6 +705,7 @@ impl AppRoot {
             sidebar: sidebar_epoch.watch(sidebar),
             search_field: None,
             saved_connections: sidebar_epoch.watch(saved_connections),
+            projects: project_ui,
             data_files: Default::default(),
             welcome,
             connection_policy: sidebar_epoch.watch(connection_policy),
@@ -1175,6 +1189,7 @@ mod tests {
     include!("tests/transactions.rs");
     include!("tests/transactions_smart.rs");
     include!("tests/welcome.rs");
+    include!("tests/project.rs");
     include!("tests/tasks.rs");
 
     /// GPUI `BenchContext` scroll benchmark; compiled only with the dev-only
