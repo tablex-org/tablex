@@ -1,0 +1,11 @@
+_version: 2
+codegen:
+  templates_unreadable:
+    en: "The templates file could not be read (%{error}). It is left as it is: the templates tablex ships are used."
+    vi: "Không đọc được tệp mẫu (%{error}). Tệp được giữ nguyên: dùng các mẫu có sẵn của tablex."
+  templates_newer:
+    en: "The templates file was written by a newer tablex (format %{version}). It is left as it is: the templates tablex ships are used."
+    vi: "Tệp mẫu do một bản tablex mới hơn ghi (định dạng %{version}). Tệp được giữ nguyên: dùng các mẫu có sẵn của tablex."
+  templates_unwritable:
+    en: "The templates file could not be saved: %{error}"
+    vi: "Không lưu được tệp mẫu: %{error}"

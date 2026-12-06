@@ -49,6 +49,8 @@ mod catalog;
 #[cfg(feature = "ui")]
 mod cell_detail;
 #[cfg(feature = "ui")]
+mod codegen;
+#[cfg(feature = "ui")]
 mod chart_data;
 #[cfg(feature = "ui")]
 mod chart_svg;
