@@ -112,8 +112,8 @@ enum XmlToken<'a> {
 fn xml_markup_end(text: &str, from: usize) -> Option<usize> {
     let rest = &text[from..];
     for (start, end) in [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")] {
-        if rest.starts_with(start) {
-            return rest[start.len()..].find(end).map(|at| from + start.len() + at + end.len());
+        if let Some(inside) = rest.strip_prefix(start) {
+            return inside.find(end).map(|at| from + start.len() + at + end.len());
         }
     }
     let (mut quote, mut brackets) = (None::<char>, 0usize);

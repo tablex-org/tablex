@@ -327,6 +327,7 @@ impl super::super::AppRoot {
         .detach();
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn snapshot_selected_bounds(
         &self,
         tab_id: u64,
@@ -397,7 +398,7 @@ impl super::super::AppRoot {
         cx.spawn(async move |this, cx| {
             match cx.background_executor().spawn(async move { table.render_png() }).await {
                 Ok(png) => {
-                    let _ = cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png))));
+                    cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png))));
                 }
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| this.snapshot_failed(tab_id, error, cx));

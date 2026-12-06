@@ -695,7 +695,7 @@ mod tests {
         assert!(state.toggle_expansion(&app).request.is_none());
         assert!(state.toggle_expansion(&users).request.is_none());
         assert_eq!(
-            rows(&state).into_iter().map(|(depth, label)| (depth, label)).collect::<Vec<_>>(),
+            rows(&state),
             [(2, "app (3)".to_string()), (3, "users (2)".to_string()), (4, "1".to_string()), (4, "2".to_string()), (3, "cfg".to_string()), (2, "cache:x".to_string())]
         );
         // Deleting the last key of a folder removes it, with a delimiter longer than one character too.
