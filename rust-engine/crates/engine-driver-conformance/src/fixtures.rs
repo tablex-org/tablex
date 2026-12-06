@@ -1,4 +1,4 @@
-//! Ready-made fixtures for PostgreSQL, MySQL/MariaDB, SQLite, DuckDB, ClickHouse, SQL Server and Oracle.
+//! Ready-made fixtures for PostgreSQL, MySQL/MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle and IBM Db2.
 
 use crate::fixture::{MutationTarget, Scratch, SqlFixture};
 use engine_driver_api::sql::SqlObjectRef;
@@ -1111,6 +1111,200 @@ impl SqlFixture for OracleFixture {
                  SELECT COUNT(*) INTO n FROM (SELECT level AS l FROM dual CONNECT BY level <= 800) a, \
                  (SELECT level AS l FROM dual CONNECT BY level <= 800) b, (SELECT level AS l FROM dual CONNECT BY level <= 800) c \
                  WHERE a.l + b.l + c.l < 0; END;"
+            ),
+        ])
+    }
+    fn navigator_tables_request(&self, scratch: &Scratch) -> Value {
+        json!({
+            "parent": null,
+            "database": scratch.database,
+            "payload": {"database": scratch.database, "schema": scratch.name},
+            "cursor": null,
+            "limit": 0
+        })
+    }
+    fn object_ref(&self, scratch: &Scratch, table: &str) -> SqlObjectRef {
+        SqlObjectRef {
+            database: Some(scratch.database.clone()),
+            schema: Some(scratch.name.clone()),
+            object: table.to_uppercase(),
+        }
+    }
+    fn mutation_target(&self, scratch: &Scratch, table: &str) -> MutationTarget {
+        MutationTarget {
+            database: None,
+            object: table.to_uppercase(),
+            identity: json!({"schema": scratch.name}),
+        }
+    }
+    fn drop_database(&self, _name: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// IBM Db2 (LUW): the scratch is a schema, created and dropped by the privileged test user (one with
+/// `DBADM`, which may create schemas and cancel activities).
+///
+/// Db2 folds an unquoted name to upper case, so the scratch and its tables are upper case on the
+/// server and [`norm`](SqlFixture::norm) maps them back to the suite's spelling. A schema is dropped
+/// by a compound block that drops what is in it first. There is no `CREATE DATABASE` through a
+/// connection and no autocommit on the wire: the driver commits after each statement, and a user
+/// transaction is opened with `BEGIN TRANSACTION`, which the driver reads itself. A running
+/// statement is interrupted from another session through the workload manager
+/// (`WLM_CANCEL_ACTIVITY`); an `INSTEAD OF` trigger's row count cannot express the zero-row insert.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Db2Fixture;
+
+impl Db2Fixture {
+    /// A recursive table of the integers `1..=n`, for the statements that need many rows.
+    fn series(n: u64) -> String {
+        format!("WITH t (n) AS (VALUES 1 UNION ALL SELECT n + 1 FROM t WHERE n < {n})")
+    }
+}
+
+impl SqlFixture for Db2Fixture {
+    fn label(&self) -> &str {
+        "db2"
+    }
+    fn driver_id(&self) -> &str {
+        "db2"
+    }
+    fn identifier_quote(&self) -> &str {
+        "\""
+    }
+    fn supports_schemas(&self) -> bool {
+        true
+    }
+    fn supports_create_database(&self) -> bool {
+        false
+    }
+    fn norm(&self, name: &str) -> String {
+        name.to_lowercase()
+    }
+    fn begin(&self) -> &str {
+        "BEGIN TRANSACTION"
+    }
+    fn select_row(&self, columns: &str) -> String {
+        format!("SELECT {columns} FROM sysibm.sysdummy1")
+    }
+    fn current_database_query(&self) -> String {
+        "VALUES CURRENT SERVER".into()
+    }
+    fn scratch_name(&self, unique: &str) -> String {
+        format!("CF_{}", unique.to_uppercase())
+    }
+    fn create_scratch(&self, scratch: &Scratch) -> Vec<String> {
+        vec![format!("CREATE SCHEMA {}", scratch.name)]
+    }
+    fn drop_scratch(&self, scratch: &Scratch) -> Vec<String> {
+        let s = &scratch.name;
+        // Idempotent: nothing to drop and no schema is not an error. Triggers, views and aliases go
+        // before the tables they use; a table that others refer to drops its foreign keys with it.
+        vec![format!(
+            "BEGIN \
+               FOR r AS SELECT trigname AS n FROM syscat.triggers WHERE trigschema = '{s}' DO \
+                 EXECUTE IMMEDIATE 'DROP TRIGGER {s}.' || r.n; END FOR; \
+               FOR r AS SELECT tabname AS n, type AS k FROM syscat.tables WHERE tabschema = '{s}' AND type IN ('V', 'A') DO \
+                 EXECUTE IMMEDIATE 'DROP ' || CASE r.k WHEN 'V' THEN 'VIEW ' ELSE 'ALIAS ' END || '{s}.' || r.n; END FOR; \
+               FOR r AS SELECT tabname AS n FROM syscat.tables WHERE tabschema = '{s}' AND type IN ('T', 'S') DO \
+                 EXECUTE IMMEDIATE 'DROP TABLE {s}.' || r.n; END FOR; \
+               FOR r AS SELECT specificname AS n, routinetype AS k FROM syscat.routines WHERE routineschema = '{s}' DO \
+                 EXECUTE IMMEDIATE 'DROP SPECIFIC ' || CASE r.k WHEN 'F' THEN 'FUNCTION ' ELSE 'PROCEDURE ' END || '{s}.' || r.n; END FOR; \
+               FOR r AS SELECT seqname AS n FROM syscat.sequences WHERE seqschema = '{s}' AND seqtype = 'S' DO \
+                 EXECUTE IMMEDIATE 'DROP SEQUENCE {s}.' || r.n; END FOR; \
+               IF EXISTS (SELECT 1 FROM syscat.schemata WHERE schemaname = '{s}') THEN \
+                 EXECUTE IMMEDIATE 'DROP SCHEMA {s} RESTRICT'; END IF; \
+             END"
+        )]
+    }
+    fn create_tables(&self, scratch: &Scratch) -> Vec<String> {
+        let s = &scratch.name;
+        vec![
+            format!("CREATE TABLE {s}.items (tenant INTEGER NOT NULL, id INTEGER NOT NULL, name VARCHAR(100), qty INTEGER, PRIMARY KEY (tenant, id))"),
+            format!("CREATE TABLE {s}.refs (id INTEGER NOT NULL PRIMARY KEY, tenant INTEGER NOT NULL, item_id INTEGER NOT NULL, FOREIGN KEY (tenant, item_id) REFERENCES {s}.items (tenant, id))"),
+            format!("CREATE TABLE {s}.notes (owner VARCHAR(20), body VARCHAR(50))"),
+            format!("CREATE TABLE {s}.dups (k INTEGER, v INTEGER)"),
+        ]
+    }
+    fn table(&self, scratch: &Scratch, table: &str) -> String {
+        format!("{}.{table}", scratch.name)
+    }
+    fn numbers(&self, n: u64) -> String {
+        format!("{} SELECT n FROM t ORDER BY n", Self::series(n))
+    }
+    fn slow_query(&self, seconds: u32) -> String {
+        // A three-way join of `n` rows each, with a condition no row meets: CPU work of about
+        // `seconds` on the test server, finite, and broken by a cancel or a workload cancel.
+        let n = (f64::from(seconds) * 1.5e7).cbrt().ceil() as u64;
+        format!(
+            "{} SELECT COUNT(*) AS r FROM t a, t b, t c WHERE a.n + b.n + c.n < 0",
+            Self::series(n)
+        )
+    }
+    fn backend_id_query(&self) -> String {
+        "VALUES MON_GET_APPLICATION_HANDLE()".into()
+    }
+    fn interrupt_backend_statement(&self, id: &str) -> String {
+        format!(
+            "BEGIN FOR a AS SELECT application_handle AS h, uow_id AS u, activity_id AS i \
+               FROM TABLE (MON_GET_ACTIVITY(NULL, -1)) WHERE application_handle = {id} DO \
+               CALL SYSPROC.WLM_CANCEL_ACTIVITY(a.h, a.u, a.i); END FOR; END"
+        )
+    }
+    fn write_statements(&self, scratch: &Scratch) -> Vec<String> {
+        let t = self.table(scratch, "items");
+        (1..=3)
+            .map(|id| format!("INSERT INTO {t} (tenant, id, name, qty) VALUES (9, {id}, 'w{id}', {id})"))
+            .collect()
+    }
+    fn write_returning_statements(&self, scratch: &Scratch) -> Vec<String> {
+        let t = self.table(scratch, "items");
+        vec![format!(
+            "SELECT tenant, id FROM FINAL TABLE (INSERT INTO {t} (tenant, id, name, qty) VALUES (9, 101, 'r1', 1))"
+        )]
+    }
+    fn grant_statement(&self, scratch: &Scratch) -> String {
+        format!("GRANT SELECT ON TABLE {} TO PUBLIC", self.table(scratch, "items"))
+    }
+    fn returning_write(&self, scratch: &Scratch, tenant: u32) -> Option<String> {
+        let t = self.table(scratch, "items");
+        Some(format!(
+            "INSERT INTO {t} (tenant, id, name, qty) VALUES ({tenant}, 1, 'n1', 1), ({tenant}, 2, 'n2', 2), ({tenant}, 3, 'n3', 3); \
+             SELECT tenant, id FROM {t} WHERE tenant = {tenant} ORDER BY id"
+        ))
+    }
+    fn bulk_object_statements(&self, scratch: &Scratch, count: u32) -> Option<Vec<String>> {
+        let s = &scratch.name;
+        // Views, not tables: the navigator lists both, and a Db2 table takes whole extents of its
+        // tablespace (thousands of them fill the server's disk). One loop per 500 keeps every call
+        // and every unit of work short.
+        Some(
+            (1..=count)
+                .step_by(500)
+                .map(|from| {
+                    let to = (from + 499).min(count);
+                    format!(
+                        "BEGIN DECLARE i INTEGER DEFAULT {from}; \
+                           WHILE i <= {to} DO EXECUTE IMMEDIATE 'CREATE VIEW {s}.b' || i || ' AS SELECT 1 AS c FROM sysibm.sysdummy1'; \
+                           SET i = i + 1; END WHILE; END"
+                    )
+                })
+                .collect(),
+        )
+    }
+    fn slow_mutation_setup(&self, scratch: &Scratch, _uri: &str) -> Option<Vec<String>> {
+        let s = &scratch.name;
+        Some(vec![
+            format!("CREATE TABLE {s}.slow (id INTEGER)"),
+            // A loop over a three-way join of 250 rows each: about 15 million turns, and the server's
+            // interrupt reaches it (as SQL0431N inside a trigger).
+            format!(
+                "CREATE TRIGGER {s}.slow_insert AFTER INSERT ON {s}.slow REFERENCING NEW AS n FOR EACH ROW MODE DB2SQL \
+                 BEGIN DECLARE v BIGINT DEFAULT 0; \
+                   FOR r AS SELECT a.colno AS x FROM (SELECT colno FROM syscat.columns FETCH FIRST 250 ROWS ONLY) a, \
+                     (SELECT colno FROM syscat.columns FETCH FIRST 250 ROWS ONLY) b, \
+                     (SELECT colno FROM syscat.columns FETCH FIRST 250 ROWS ONLY) c DO SET v = v + r.x; END FOR; \
+                 END"
             ),
         ])
     }

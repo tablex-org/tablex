@@ -59,6 +59,22 @@
         }
       }
     },
+    "dbengine-db2": {
+      "targets": {
+        "linux-x86_64": {
+          "binary_max_bytes": 4450000,
+          "compressed_max_bytes": 1930000
+        }
+      },
+      "baseline": {
+        "linux-x86_64": {
+          "date": "2026-12-07",
+          "binary_bytes": 4236216,
+          "compressed_bytes": 1836905,
+          "note": "release profile (CARGO_PROFILE_RELEASE_STRIP=none, then `strip --strip-unneeded` on the Linux .so, as rust-engine/scripts/build-driver.sh does), measured with `size_report.py --package dbengine-db2 --binary <that file> --target linux-x86_64` (rustc 1.100, the Linux build box). Our own pure-Rust DRDA client (`engine-drda`, on a `ring` TLS provider: no aws-lc, no IBM client libraries) plus the driver kit and Arrow; measured while engine-drda was gaining encrypted passwords and bound parameters, so re-measure once it settles. The budget is ~5% above. macOS (arm64) and Windows are not measured yet: TODO, the release job reports the macOS size on its first run (no budget, so it does not fail) and the entry is added from that report."
+        }
+      }
+    },
     "tablex-mcp": {
       "targets": {
         "macos-arm64": {

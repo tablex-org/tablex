@@ -1,7 +1,7 @@
 name: Release Drivers
 
 # Builds, verifies, packages, signs and publishes the nine driver plugins
-# (postgresql mysql mariadb sqlite mongodb redis clickhouse duckdb mssql oracle) with the same
+# (postgresql mysql mariadb sqlite mongodb redis clickhouse duckdb mssql oracle db2) with the same
 # scripts dev packaging uses (rust-engine/scripts, see its README.md), and the
 # standalone MCP server `tablex-mcp` (installed from Driver Manager > Tools) and the
 # MongoDB Shell plugin `tablex-mongo-shell` (an add-on of the MongoDB driver, installed
@@ -279,6 +279,14 @@ jobs:
           set -euo pipefail
           python3 scripts/size_report.py --package dbengine-oracle --binary out/libdbengine_oracle.dylib --target macos-arm64 --markdown >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/size_report.py --package dbengine-oracle --binary out/libdbengine_oracle.dylib --target macos-arm64 --check
+      # The Db2 driver (pure-Rust DRDA client, no IBM libraries) against its scripts/size-budget.json entry.
+      # The macOS entry is a TODO for this job's first run: see the note of the macos-arm64 baseline.
+      - name: Size of the Db2 driver
+        if: matrix.target == 'macos-aarch64'
+        run: |
+          set -euo pipefail
+          python3 scripts/size_report.py --package dbengine-db2 --binary out/libdbengine_db2.dylib --target macos-arm64 --markdown >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/size_report.py --package dbengine-db2 --binary out/libdbengine_db2.dylib --target macos-arm64 --check
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dylibs-${{ matrix.target }}

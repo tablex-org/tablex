@@ -141,7 +141,7 @@ fn capabilities(ctx: &Ctx) -> Check {
 fn query_page_shape(ctx: &Ctx) -> Check {
     let mut conn = ctx.connect()?;
     let page = expect_ok(
-        conn.open_page("SELECT 1 AS a, 'x' AS b", 0, 10, false)
+        conn.open_page(&ctx.fixture.select_row("1 AS a, 'x' AS b"), 0, 10, false)
             .map_err(|e| e.to_string()),
         "select",
     )?;
@@ -379,9 +379,9 @@ fn query_confirmation(ctx: &Ctx) -> Check {
     for sql in [
         format!("DELETE FROM {items} WHERE tenant = 1 AND id = 1"),
         format!("UPDATE {items} SET qty = 5 WHERE tenant = 1 AND id = 2"),
-        "SELECT 'DROP TABLE x; DELETE FROM y'".to_owned(),
-        "SELECT 1 /* DROP TABLE x */".to_owned(),
-        format!("DELETE FROM {items} WHERE id IN (SELECT 99)"),
+        ctx.fixture.select_row("'DROP TABLE x; DELETE FROM y'"),
+        format!("{} /* DROP TABLE x */", ctx.fixture.select_row("1")),
+        format!("DELETE FROM {items} WHERE id IN ({})", ctx.fixture.select_row("99")),
     ] {
         if let Err(error) = conn.run(&sql) {
             problems.push(format!(
@@ -454,7 +454,7 @@ fn query_cancelled(ctx: &Ctx) -> Check {
     ensure!(!retryable, "a requested cancel is not retryable: {message}");
     // The connection survives.
     ensure!(
-        conn.scalar("SELECT 1")? == "1",
+        conn.scalar(&ctx.fixture.select_row("1"))? == "1",
         "the connection must stay usable after a cancel"
     );
     Ok(())
@@ -1443,15 +1443,16 @@ fn query_script_last_result_set(ctx: &Ctx) -> Check {
             page.row_count,
         ))
     };
-    match names(&mut conn, "SELECT 1 AS a; SELECT 2 AS b") {
+    let (first, second) = (ctx.fixture.select_row("1 AS a"), ctx.fixture.select_row("2 AS b"));
+    match names(&mut conn, &format!("{first}; {second}")) {
         Ok((columns, rows)) => problems.check(columns == ["b"] && rows == 1, || {
-            format!("`SELECT 1 AS a; SELECT 2 AS b` returned columns {columns:?} / {rows} rows, expected [b] / 1")
+            format!("`{first}; {second}` returned columns {columns:?} / {rows} rows, expected [b] / 1")
         }),
         Err(Failure::Fail(message)) => problems.push(message),
         Err(other) => return Err(other),
     }
     // A trailing write has no result set: the last SELECT's rows are returned.
-    let script = format!("SELECT 1 AS a; {}", writes[0]);
+    let script = format!("{}; {}", ctx.fixture.select_row("1 AS a"), writes[0]);
     match names(&mut conn, &script) {
         Ok((columns, rows)) => problems.check(columns == ["a"] && rows == 1, || {
             format!("select + insert returned columns {columns:?} / {rows} rows, expected [a] / 1")

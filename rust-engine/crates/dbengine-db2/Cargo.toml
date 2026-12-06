@@ -1,0 +1,28 @@
+[package]
+name = "dbengine-db2"
+version = "0.1.0"
+edition = "2021"
+
+# The oldest tablex this driver works with (read by scripts/package-driver.sh into the catalog's
+# minAppVersion): the Db2 driver is new in 0.1.18.
+[package.metadata.tablex]
+min-app-version = "0.1.18"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "dbengine_db2"
+
+[dependencies]
+arrow-array = { version = "60", features = ["ffi"] }
+arrow-schema = "60"
+engine-drda = { path = "../engine-drda" }
+engine-driver-kit = { path = "../engine-driver-kit" }
+percent-encoding = "2"
+serde = "1.0"
+serde_json = "1.0"
+url = "2"
+
+[dev-dependencies]
+engine-driver-api = { path = "../engine-driver-api" }
+engine-driver-conformance = { path = "../engine-driver-conformance" }
+engine-driver-host = { path = "../engine-driver-host" }

@@ -7,6 +7,7 @@
 //! TABLEX_TEST_CLICKHOUSE_URI=clickhouse://tablex:tablex@127.0.0.1:58123/tablex \
 //! TABLEX_TEST_MSSQL_URI='sqlserver://sa:<password>@127.0.0.1:1433/master?trustServerCertificate=true' \
 //! TABLEX_TEST_ORACLE_URI='oracle://system:<password>@127.0.0.1:1521/FREEPDB1' \
+//! TABLEX_TEST_DB2_URI='db2://db2inst1:<password>@127.0.0.1:50000/TESTDB' \
 //!   cargo test -p engine-driver-conformance --test live -- --ignored --nocapture --test-threads=1
 //! ```
 //!
@@ -15,7 +16,7 @@
 //! fail the test. `TABLEX_CONFORMANCE_ONLY=a,b` limits the scenarios.
 
 use engine_driver_conformance::fixtures::{
-    ClickHouseFixture, MssqlFixture, MysqlFixture, OracleFixture, PostgresFixture, SqliteFixture,
+    ClickHouseFixture, Db2Fixture, MssqlFixture, MysqlFixture, OracleFixture, PostgresFixture, SqliteFixture,
 };
 use engine_driver_conformance::{build_release_dylib, run_sql_conformance_report, SqlFixture};
 use std::path::Path;
@@ -121,5 +122,17 @@ fn oracle() {
         "dbengine_oracle",
         &[],
         &OracleFixture,
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_DB2_URI (dedicated Db2 server, a user with DBADM)"]
+fn db2() {
+    run(
+        "TABLEX_TEST_DB2_URI",
+        "dbengine-db2",
+        "dbengine_db2",
+        &[],
+        &Db2Fixture,
     );
 }

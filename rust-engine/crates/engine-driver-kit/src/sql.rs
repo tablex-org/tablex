@@ -141,6 +141,12 @@ impl SqlLexOptions {
         options
     }
 
+    /// Db2 (LUW): `'…'` strings (`''` escapes), `"…"` identifiers, `--` and `/* */` comments (not
+    /// nested); the same reading as Oracle's.
+    pub const fn db2() -> Self {
+        Self::oracle()
+    }
+
     /// DuckDB (its PEG parser's tokenizer, `src/parser/peg/tokenizer`): PostgreSQL's strings,
     /// dollar quotes and nested block comments, plus `` `…` `` identifiers (`` ` `` ends a word
     /// and opens a name wherever a token starts) and the word and number rules of
@@ -3473,5 +3479,15 @@ mod tests {
         let nested = "SET /* /* */ search_path TO x /* */ */ ROLE admin";
         assert_eq!(words(nested, &SqlLexOptions::postgres()), ["set", "role", "admin"]);
         assert!(words(nested, &SqlLexOptions::sqlite()).contains(&"search_path".to_owned()));
+    }
+
+    #[test]
+    fn the_db2_preset_reads_quotes_and_comments_like_standard_sql() {
+        let db2 = SqlLexOptions::db2();
+        assert!(db2.double_quote_is_identifier && !db2.backslash_escapes && !db2.dollar_quotes);
+        // `''` stays inside the string, a block comment does not nest, `;` in a string is no terminator.
+        let c = classify("SELECT 'it''s;' FROM t /* a /* b */; DELETE FROM t WHERE a = 1", &db2);
+        assert_eq!(c.statements.len(), 2);
+        assert!(c.danger.is_none());
     }
 }

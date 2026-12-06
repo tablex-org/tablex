@@ -125,6 +125,12 @@ pub trait SqlFixture: Sync {
     /// Qualified table name usable inside SQL text.
     fn table(&self, scratch: &Scratch, table: &str) -> String;
 
+    /// A one-row `SELECT` of constant `columns` (`1 AS a, 'x' AS b`). A dialect that needs a `FROM`
+    /// (Db2: `sysibm.sysdummy1`) overrides it.
+    fn select_row(&self, columns: &str) -> String {
+        format!("SELECT {columns}")
+    }
+
     /// A `SELECT n ...` returning the integers `1..=n` in ascending order, one
     /// per row, in a single column named `n`. Must work for `n` up to 100 005.
     fn numbers(&self, n: u64) -> String;

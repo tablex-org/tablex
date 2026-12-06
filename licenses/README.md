@@ -18,6 +18,7 @@ with the client library of its database, which keeps its own licence:
 | DuckDB | `duckdb`, DuckDB | MIT |
 | SQL Server | `tiberius` (vendored in `rust-engine/vendor/tiberius`, changed) | MIT OR Apache-2.0 |
 | ClickHouse | none (HTTP with `ureq`) | MIT OR Apache-2.0 |
+| IBM Db2 | `engine-drda` (our own clean-room DRDA client, `rust-engine/crates/engine-drda`; no IBM client libraries) | AGPL-3.0-only (the project's own) |
 | Oracle | `oracledb` (Oracle's own pure-Rust client, vendored in `rust-engine/vendor/oracledb`, changed; no Oracle Client libraries) | UPL-1.0 OR Apache-2.0 |
 
 ## Vendored code

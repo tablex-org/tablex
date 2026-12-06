@@ -156,6 +156,7 @@ DRIVER_META = {
     "duckdb": ("analytics", "DuckDB embedded analytical database files, read and written in place."),
     "mssql": ("sql", "SQL Server and Azure SQL over TDS, with SQL logins and TLS."),
     "oracle": ("sql", "Oracle Database over its own protocol, with TLS and no Oracle Client libraries."),
+    "db2": ("sql", "IBM Db2 over its own protocol (DRDA), with TLS and no IBM client libraries."),
 }
 
 
