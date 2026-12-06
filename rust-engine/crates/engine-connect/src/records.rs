@@ -409,7 +409,7 @@ pub fn sanitized_uri(uri: &str) -> Result<String, String> {
 
 /// The URI options (lowercase) that [`public_connection_uri`] keeps: routing and TLS choices, never
 /// a secret.
-pub const SHAREABLE_OPTIONS: [&str; 20] = [
+pub const SHAREABLE_OPTIONS: [&str; 22] = [
     "authsource",
     "authmechanism",
     "replicaset",
@@ -431,6 +431,9 @@ pub const SHAREABLE_OPTIONS: [&str; 20] = [
     "encrypt",
     "trustservercertificate",
     "hostnameincertificate",
+    // Db2: the name the certificate must carry, and how the sign-in travels (encrypted or not), never a credential.
+    "server_name",
+    "security",
 ];
 
 /// A shareable URI: no userinfo password, secret-valued query option, or fragment.
@@ -2077,6 +2080,25 @@ mod tests {
             public_connection_uri("mongodb://host/app?custom=unknown-value&tls=true").unwrap(),
             "mongodb://host/app?tls=true"
         );
+    }
+
+    #[test]
+    fn a_shared_db2_uri_keeps_how_it_encrypts_but_not_its_password_or_schema() {
+        assert_eq!(
+            public_connection_uri(
+                "db2://db2inst1:secret@h:50443/SAMPLE?tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted&currentSchema=APP&connect_timeout=5"
+            )
+            .unwrap(),
+            "db2://db2inst1@h:50443/SAMPLE?tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted"
+        );
+        assert!(validate_uri(ConnectionKind::Db2, "db2://u@h/SAMPLE").is_ok());
+        assert!(validate_uri(ConnectionKind::Db2, "oracle://u@h/SAMPLE").is_err());
+        assert_eq!(ConnectionKind::from_persisted("db2"), Some(ConnectionKind::Db2));
+        assert_eq!((ConnectionKind::Db2.driver_id(), ConnectionKind::Db2.expected_scheme()), ("db2", "db2"));
+        assert!(ConnectionKind::Db2.is_supported());
+        // The whole URI goes from an error text.
+        let redacted = redact_secrets("failed db2://u:hunter2@h:50000/SAMPLE now");
+        assert!(redacted.starts_with("failed ") && redacted.ends_with(" now") && !redacted.contains("hunter2") && !redacted.contains("SAMPLE"), "{redacted}");
     }
 
     #[test]
