@@ -2038,6 +2038,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-drda"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "rcgen",
+ "rustls",
+ "rustls-native-certs",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "engine-driver-api"
 version = "0.1.0"
 dependencies = [

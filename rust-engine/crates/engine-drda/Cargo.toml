@@ -1,0 +1,17 @@
+[package]
+name = "engine-drda"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust DRDA (Db2 wire protocol) client: blocking, no IBM client libraries"
+
+[dependencies]
+# TLS: rustls on the `ring` provider, like every other driver (no OpenSSL, no aws-lc).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+
+[dev-dependencies]
+url = "2"
+percent-encoding = "2"
+tempfile = "3.14"
+# Offline TLS test: a throwaway certificate and TLS listener (ring backend, no aws-lc).
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

@@ -4,6 +4,7 @@ members = [
     "crates/engine-agent",
     "crates/engine-ai",
     "crates/engine-connect",
+    "crates/engine-drda",
     "crates/engine-driver-api",
     "crates/engine-driver-conformance",
     "crates/engine-driver-host",
