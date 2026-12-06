@@ -33,6 +33,9 @@ pub const MAX_BARS: usize = 50;
 pub const MAX_PIE_SLICES: usize = 11;
 /// Most series (value columns x "series by" values) one chart draws.
 pub const MAX_SERIES: usize = 12;
+/// Distinct values of the "series by" column a chart follows while it reads the rows; the largest
+/// [`MAX_SERIES`] are drawn, with one "Other" for the rest.
+pub const MAX_SERIES_VALUES: usize = 500;
 /// Most scatter points per series.
 pub const MAX_SCATTER_POINTS: usize = 5_000;
 /// Most (X value, series) cells a line / area chart holds before the chart asks for an aggregation.
@@ -316,6 +319,8 @@ pub enum ChartIssue {
     NegativePie { column: String },
     /// More series than a chart can tell apart.
     TooManySeries { at_least: usize, max: usize },
+    /// The "series by" column has more distinct values than a chart can follow.
+    TooManySeriesValues { column: String, max: usize },
     /// More (X, series) cells than a chart holds.
     TooManyPoints { cells: usize },
     /// The spec names a column the result does not have.
@@ -337,6 +342,7 @@ impl fmt::Display for ChartIssue {
             Self::ScatterNeedsNumericX { column } => write!(f, "A scatter chart needs numbers or dates along X; \"{column}\" is neither."),
             Self::NegativePie { column } => write!(f, "A pie cannot show negative values (\"{column}\" has some)."),
             Self::TooManySeries { at_least, max } => write!(f, "Too many series: at least {at_least} (a chart shows at most {max}). Pick a column with fewer distinct values, or fewer value columns."),
+            Self::TooManySeriesValues { column, max } => write!(f, "Column \"{column}\" has more than {max} distinct values to split the chart by. Pick a column with fewer distinct values."),
             Self::TooManyPoints { cells } => write!(f, "Too many points to chart ({cells}). Choose an aggregation to group them."),
             Self::UnknownColumn => f.write_str("The chart refers to a column this result does not have."),
             Self::Unreadable { column, reason } => write!(f, "Column \"{column}\" cannot be charted: {reason}"),
@@ -360,6 +366,8 @@ pub enum ChartNote {
     /// Text in a number or date column that is not a valid number or date.
     Unparsed(usize),
     Overwritten(usize),
+    /// The "series by" column has more values than a chart draws: the largest by total are shown, the rest are one "Other".
+    SeriesFolded { shown: usize, total: usize },
     /// Only the rows loaded so far are charted; the result has more.
     LoadedOnly { rows: usize },
     Ignored(&'static str),
@@ -376,6 +384,7 @@ impl fmt::Display for ChartNote {
             Self::Unparsed(n) => write!(f, "{n} cell{} that {} not a valid number or date skipped", plural(*n), if *n == 1 { "is" } else { "are" }),
             Self::LoadedOnly { rows } => write!(f, "charted from the {rows} rows loaded; the result has more"),
             Self::Overwritten(n) => write!(f, "{n} repeated X / series pair{} show the last row (choose an aggregation to combine them)", plural(*n)),
+            Self::SeriesFolded { shown, total } => write!(f, "showing the {shown} largest of {total} series by total; the others are folded into Other"),
             Self::Ignored(what) => write!(f, "{what}"),
         }
     }
@@ -947,6 +956,21 @@ impl Acc {
         self.count = self.count.saturating_add(1);
     }
 
+    /// This cell with the cell of another series added to it (the series folded into "Other"): sums add, a minimum or
+    /// maximum is the least or most of both, a count is both counts. Without an aggregation the values add.
+    fn merge(&mut self, other: &Acc, aggregation: Aggregation) {
+        if other.count == 0 {
+            return;
+        }
+        match aggregation {
+            Aggregation::Min if self.count == 0 || other.value < self.value => self.value = other.value,
+            Aggregation::Max if self.count == 0 || other.value > self.value => self.value = other.value,
+            Aggregation::Sum | Aggregation::Avg | Aggregation::None => self.value += other.value,
+            _ => {}
+        }
+        self.count = self.count.saturating_add(other.count);
+    }
+
     fn result(&self, aggregation: Aggregation) -> Option<f64> {
         (self.count > 0).then(|| match aggregation {
             Aggregation::Count => f64::from(self.count),
@@ -965,6 +989,36 @@ struct Resolved {
     /// Values per group: the value columns, or 1 for Count.
     per_group: usize,
     series_by: Option<usize>,
+}
+
+/// Keeps the `keep` series with the largest totals (largest first) and folds the others into one `Other (n)` series, last.
+/// `labels` has a series per group and `acc` `per_group` columns of cells per group, as the pass over the rows made them.
+fn fold_series(labels: &mut Vec<String>, acc: &mut Vec<Vec<Acc>>, per_group: usize, aggregation: Aggregation, keep: usize) {
+    let totals: Vec<f64> = (0..labels.len())
+        .map(|group| acc[group * per_group..(group + 1) * per_group].iter().flatten().filter_map(|cell| cell.result(aggregation)).sum())
+        .collect();
+    let mut order: Vec<usize> = (0..labels.len()).collect();
+    order.sort_by(|a, b| totals[*b].total_cmp(&totals[*a]));
+    let (kept, rest) = order.split_at(keep);
+    let mut folded_labels: Vec<String> = kept.iter().map(|group| std::mem::take(&mut labels[*group])).collect();
+    let mut folded: Vec<Vec<Acc>> = Vec::with_capacity((kept.len() + 1) * per_group);
+    for group in kept {
+        for v in 0..per_group {
+            folded.push(std::mem::take(&mut acc[group * per_group + v]));
+        }
+    }
+    for v in 0..per_group {
+        let mut other = vec![Acc::default(); acc[rest[0] * per_group + v].len()];
+        for group in rest {
+            for (cell, from) in other.iter_mut().zip(&acc[group * per_group + v]) {
+                cell.merge(from, aggregation);
+            }
+        }
+        folded.push(other);
+    }
+    folded_labels.push(format!("Other ({})", rest.len()));
+    *labels = folded_labels;
+    *acc = folded;
 }
 
 fn resolve(source: &ChartSource, spec: &ChartSpec) -> Result<(Resolved, Vec<ChartNote>), ChartIssue> {
@@ -1089,6 +1143,9 @@ fn prepare_with(
     let mut groups: Vec<XKey<'_>> = Vec::new();
     let mut group_index: HashMap<XKey<'_>, usize> = HashMap::new();
     let cap_series = MAX_SERIES / plan.per_group.max(1);
+    // More distinct values than the chart draws are followed up to a bound and folded after the pass (the largest by
+    // total stay), unless there is no room for an "Other" next to a series.
+    let tracked_series = if cap_series >= 2 { MAX_SERIES_VALUES } else { cap_series };
 
     let grouped = plan.aggregation != Aggregation::None || plan.series_by.is_some();
     let bar_limit = if spec.kind == ChartKind::Bar { MAX_BARS } else { usize::MAX };
@@ -1202,10 +1259,16 @@ fn prepare_with(
                     match group_index.get(&by_key) {
                         Some(&g) => g,
                         None => {
-                            if groups.len() >= cap_series {
-                                return Err(ChartIssue::TooManySeries {
-                                    at_least: (groups.len() + 1) * plan.per_group,
-                                    max: MAX_SERIES,
+                            if groups.len() >= tracked_series {
+                                return Err(match cap_series >= 2 {
+                                    true => ChartIssue::TooManySeriesValues {
+                                        column: columns[plan.series_by.unwrap_or(spec.x)].name.clone(),
+                                        max: MAX_SERIES_VALUES,
+                                    },
+                                    false => ChartIssue::TooManySeries {
+                                        at_least: (groups.len() + 1) * plan.per_group,
+                                        max: MAX_SERIES,
+                                    },
                                 });
                             }
                             groups.push(by_key.clone());
@@ -1265,13 +1328,18 @@ fn prepare_with(
         notes.push(ChartNote::Overwritten(overwritten));
     }
 
+    let mut group_labels: Vec<String> = if plan.series_by.is_some() { groups.iter().map(XKey::label).collect() } else { vec![String::new()] };
+    if plan.series_by.is_some() && groups.len() > cap_series {
+        notes.push(ChartNote::SeriesFolded { shown: cap_series - 1, total: groups.len() });
+        fold_series(&mut group_labels, &mut acc, plan.per_group, plan.aggregation, cap_series - 1);
+    }
+
     // ---- names -------------------------------------------------------------------------------
     let value_names: Vec<String> = if plan.aggregation == Aggregation::Count {
         vec!["count".to_owned()]
     } else {
         plan.values.iter().map(|&v| columns[v].name.clone()).collect()
     };
-    let group_labels: Vec<String> = if plan.series_by.is_some() { groups.iter().map(XKey::label).collect() } else { vec![String::new()] };
     let many_values = value_names.len() > 1;
     let series_names: Vec<SharedString> = group_labels
         .iter()

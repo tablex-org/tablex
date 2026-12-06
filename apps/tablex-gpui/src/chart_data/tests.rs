@@ -276,18 +276,61 @@ fn every_numeric_arrow_type_is_a_value() {
 }
 
 #[test]
-fn too_many_series_is_refused_with_a_count() {
+fn more_values_than_series_keep_the_largest_by_total_and_fold_the_rest_into_other() {
+    // 30 teams, team i has i + 1 hours over two months: the 11 largest stay, 19 are folded.
     let n = 30usize;
     let names: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
     let by: ArrayRef = Arc::new(StringArray::from(names.iter().map(|n| Some(n.as_str())).collect::<Vec<_>>()));
-    let source = ChartSource::new(&[batch(vec![
-        ("x", ints(&(0..n as i64).map(Some).collect::<Vec<_>>())),
-        ("by", by),
-        ("v", ints(&vec![Some(1); n])),
-    ])]);
+    let month: ArrayRef = Arc::new(StringArray::from((0..n).map(|i| Some(["jan", "feb"][i % 2])).collect::<Vec<_>>()));
+    let hours: Vec<Option<i64>> = (0..n as i64).map(|i| Some(i + 1)).collect();
+    let source = ChartSource::new(&[batch(vec![("month", month), ("team", by), ("hours", ints(&hours))])]);
+    for kind in [ChartKind::Bar, ChartKind::Line, ChartKind::Area] {
+        let model = run(&source, &spec(kind, 0, &[2], Aggregation::Sum, Some(1))).unwrap();
+        let names: Vec<String> = model.series_names().iter().map(|name| name.to_string()).collect();
+        assert_eq!(names.len(), MAX_SERIES, "{kind:?}");
+        assert_eq!(names[0], "s29", "largest first");
+        assert_eq!(names[10], "s19", "the eleventh largest");
+        assert_eq!(names[11], "Other (19)");
+        assert!(model.notes.contains(&ChartNote::SeriesFolded { shown: 11, total: 30 }), "{kind:?}");
+        let series = &categories(&model).series;
+        // s29 and the odd teams are in feb, the even ones in jan: Other adds s0..=s18 (1..=19 hours) per month.
+        let other = &series[11].values;
+        let (jan, feb): (i64, i64) = (0..19).fold((0, 0), |(jan, feb), i| if i % 2 == 0 { (jan + i + 1, feb) } else { (jan, feb + i + 1) });
+        assert_eq!(other, &vec![Some(jan as f64), Some(feb as f64)], "{kind:?}");
+        assert_eq!(series[0].values, vec![None, Some(30.0)]);
+    }
+    assert_eq!(
+        ChartNote::SeriesFolded { shown: 11, total: 30 }.to_string(),
+        "showing the 11 largest of 30 series by total; the others are folded into Other"
+    );
+    // Count and Average fold the way they count: the counts add, the average is of every folded row.
+    let model = run(&source, &spec(ChartKind::Bar, 0, &[], Aggregation::Count, Some(1))).unwrap();
+    assert_eq!(categories(&model).series.len(), MAX_SERIES);
+    let model = run(&source, &spec(ChartKind::Bar, 0, &[2], Aggregation::Avg, Some(1))).unwrap();
+    let other = categories(&model).series.last().unwrap().clone();
+    assert_eq!(other.name.to_string(), "Other (19)");
+    // Min and Max of the folded series.
+    let model = run(&source, &spec(ChartKind::Bar, 0, &[2], Aggregation::Max, Some(1))).unwrap();
+    assert_eq!(categories(&model).series.last().unwrap().values, vec![Some(19.0), Some(18.0)]);
+    let model = run(&source, &spec(ChartKind::Bar, 0, &[2], Aggregation::Min, Some(1))).unwrap();
+    assert_eq!(categories(&model).series.last().unwrap().values, vec![Some(1.0), Some(2.0)]);
+    // A column with more distinct values than a chart follows is refused, naming the column.
+    let many = MAX_SERIES_VALUES + 1;
+    let names: Vec<String> = (0..many).map(|i| format!("v{i}")).collect();
+    let by: ArrayRef = Arc::new(StringArray::from(names.iter().map(|n| Some(n.as_str())).collect::<Vec<_>>()));
+    let source = ChartSource::new(&[batch(vec![("x", ints(&(0..many as i64).map(Some).collect::<Vec<_>>())), ("by", by), ("v", ints(&vec![Some(1); many]))])]);
     let error = run(&source, &spec(ChartKind::Line, 0, &[2], Aggregation::Sum, Some(1))).unwrap_err();
-    assert_eq!(error, ChartIssue::TooManySeries { at_least: MAX_SERIES + 1, max: MAX_SERIES });
-    assert!(error.to_string().starts_with("Too many series: at least 13"));
+    assert_eq!(error, ChartIssue::TooManySeriesValues { column: "by".into(), max: MAX_SERIES_VALUES });
+    assert!(error.to_string().contains("\"by\" has more than 500 distinct values"));
+    // With many value columns there is no room for an Other beside a series: two teams of 12 values are refused.
+    let columns: Vec<(String, ArrayRef)> = (0..12).map(|i| (format!("v{i}"), ints(&[Some(1), Some(2)]))).collect();
+    let mut all: Vec<(&str, ArrayRef)> = vec![("k", text(&[Some("a"), Some("b")])), ("team", text(&[Some("x"), Some("y")]))];
+    all.extend(columns.iter().map(|(name, array)| (name.as_str(), array.clone())));
+    let source = ChartSource::new(&[batch(all)]);
+    let values: Vec<usize> = (2..14).collect();
+    let error = run(&source, &spec(ChartKind::Line, 0, &values, Aggregation::Sum, Some(1))).unwrap_err();
+    assert_eq!(error, ChartIssue::TooManySeries { at_least: 24, max: MAX_SERIES });
+    assert!(error.to_string().starts_with("Too many series: at least 24"));
     // Exactly the cap is fine.
     let source = ChartSource::new(&[batch(vec![
         ("x", ints(&(0..12).map(Some).collect::<Vec<_>>())),

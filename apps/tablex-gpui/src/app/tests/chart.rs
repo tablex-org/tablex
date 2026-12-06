@@ -517,10 +517,14 @@ fn an_empty_result_and_too_many_series_each_get_their_message(cx: &mut TestAppCo
 
     let (app, visual) = chart_app(cx, sales_batch(600));
     show_chart(&app, visual);
-    // 24 months as the series column: more series than a chart can tell apart.
+    // 24 months as the series column: the 11 largest and an Other, with the note saying so; no message in place of the chart.
     set_spec(&app, visual, |spec| spec.series_by = Some(1));
-    assert!(matches!(issue_of(&app, visual), Some(cd::ChartIssue::TooManySeries { max: 12, .. })), "{:?}", issue_of(&app, visual));
-    assert!(visual.debug_bounds("chart-message").is_some());
+    assert!(issue_of(&app, visual).is_none(), "{:?}", issue_of(&app, visual));
+    let names = scene_of(&app, visual).model.series_names();
+    assert_eq!(names.len(), 12, "{names:?}");
+    assert!(names.last().unwrap().starts_with("Other ("), "{names:?}");
+    assert!(scene_of(&app, visual).model.notes.iter().any(|note| matches!(note, cd::ChartNote::SeriesFolded { shown: 11, total: 24 })));
+    assert!(visual.debug_bounds("chart-plot").is_some());
     // The export buttons are inert without a chart.
     click_selector(visual, "chart-export-png");
     let pending = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visual.simulate_new_path_selection(|_| None)));
