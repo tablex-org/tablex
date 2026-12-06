@@ -480,6 +480,9 @@ grid:
   compare_with_marked:
     en: "Compare with Marked (%{name})"
     vi: "So sánh với giá trị đã đánh dấu (%{name})"
+  clear_compare_mark:
+    en: Clear Compare Mark
+    vi: Bỏ đánh dấu so sánh
   compare_documents:
     en: Compare Documents
     vi: So sánh tài liệu

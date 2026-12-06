@@ -333,6 +333,32 @@ fn the_marked_cell_is_outlined_until_its_rows_move(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_marked_cell_menu_clears_the_mark_in_place_of_marking_it(cx: &mut TestAppContext) {
+    let (app, visual, _) = sql_table_app(cx);
+    vc_menu(visual, (2, 1), (2, 1));
+    assert!(visual.debug_bounds("clear-compare-mark").is_none(), "nothing is marked: nothing to clear");
+    vc_click(visual, "mark-for-compare");
+    assert!(visual.debug_bounds("grid-marked-cell-2-1").is_some());
+
+    // Another cell is marked by the same item, and compares with the marked one.
+    vc_menu(visual, (0, 0), (0, 0));
+    assert!(visual.debug_bounds("mark-for-compare").is_some() && visual.debug_bounds("compare-with-marked").is_some());
+    assert!(visual.debug_bounds("clear-compare-mark").is_none());
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+
+    // On the marked cell, the item clears the mark instead; no compare with itself.
+    vc_menu(visual, (2, 1), (2, 1));
+    assert!(visual.debug_bounds("mark-for-compare").is_none() && visual.debug_bounds("compare-with-marked").is_none());
+    vc_click(visual, "clear-compare-mark");
+    assert!(visual.debug_bounds("grid-marked-cell-2-1").is_none(), "the outline goes");
+    app.read_with(visual, |this, _| assert!(this.compare_marked.is_none()));
+    vc_menu(visual, (2, 1), (2, 1));
+    assert!(visual.debug_bounds("mark-for-compare").is_some(), "the cell can be marked again");
+    assert!(visual.debug_bounds("compare-with-marked").is_none() && visual.debug_bounds("clear-compare-mark").is_none());
+}
+
+#[gpui::test]
 fn a_compare_with_the_clipboard_follows_the_selected_cell_and_reads_the_clipboard_again(cx: &mut TestAppContext) {
     let (app, visual, orders) = sql_table_app(cx);
     vc_set_clipboard(visual, "customer-003");

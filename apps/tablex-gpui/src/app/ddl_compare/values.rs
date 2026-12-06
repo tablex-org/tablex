@@ -545,6 +545,8 @@ pub(in crate::app) struct CompareMenu {
     pub(in crate::app) two_documents: bool,
     /// The name of the marked value, when there is one.
     pub(in crate::app) marked: Option<String>,
+    /// The one selected cell is the marked one: its menu clears the mark instead of marking it.
+    pub(in crate::app) on_marked: bool,
 }
 
 impl CompareMenu {
@@ -573,6 +575,9 @@ impl AppRoot {
             original: rows * columns == 1 && self.compare_range(tab_id).is_some_and(|range| self.cell_has_staged_change(tab_id, range.start)),
             two_documents: document_store && rows == 2,
             marked: self.compare_marked.as_ref().map(|marked| marked.menu.clone()),
+            on_marked: self.single_selected_cell(tab_id).is_some_and(|position| {
+                self.marked_column_in_row(tab_id, position.row).is_some_and(|column| self.source_column_for_display(tab_id, position.column) == Some(column))
+            }),
         }
     }
 
@@ -867,6 +872,15 @@ impl AppRoot {
             }
             Err(error) => self.compare_refused(tab_id, error, cx),
         }
+    }
+
+    /// "Clear Compare Mark": no value is marked any more, and its cell loses its outline.
+    pub(in crate::app) fn clear_compare_mark(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let cell = self.compare_marked.take().and_then(|marked| marked.cell);
+        if let Some(cell) = cell.filter(|cell| cell.tab_id != tab_id) {
+            self.notify_tab(cell.tab_id, cx);
+        }
+        self.notify_tab(tab_id, cx);
     }
 
     /// The rows of `tab_id` moved (a new page, a refresh, a sort): the marked value stays, its outline goes.
@@ -1382,11 +1396,15 @@ pub(in crate::app) fn append_menu(
         menu = menu.item(item("compare-documents", t!("grid.compare_documents").into_owned(), AppRoot::compare_grid_documents));
     }
     if items.one_cell {
-        menu = menu
-            .item(item("compare-with-clipboard", t!("grid.compare_with_clipboard").into_owned(), |this, tab_id, cx| this.compare_grid_with_clipboard(tab_id, None, cx)))
-            .item(item("mark-for-compare", t!("grid.mark_for_compare").into_owned(), AppRoot::mark_grid_value));
-        if let Some(marked) = items.marked {
-            menu = menu.item(item("compare-with-marked", t!("grid.compare_with_marked", name = marked).into_owned(), AppRoot::compare_grid_with_marked));
+        menu = menu.item(item("compare-with-clipboard", t!("grid.compare_with_clipboard").into_owned(), |this, tab_id, cx| this.compare_grid_with_clipboard(tab_id, None, cx)));
+        // On the marked cell the item clears the mark (and a compare with itself is not offered).
+        if items.on_marked {
+            menu = menu.item(item("clear-compare-mark", t!("grid.clear_compare_mark").into_owned(), AppRoot::clear_compare_mark));
+        } else {
+            menu = menu.item(item("mark-for-compare", t!("grid.mark_for_compare").into_owned(), AppRoot::mark_grid_value));
+            if let Some(marked) = items.marked {
+                menu = menu.item(item("compare-with-marked", t!("grid.compare_with_marked", name = marked).into_owned(), AppRoot::compare_grid_with_marked));
+            }
         }
     }
     if items.original {
