@@ -332,11 +332,16 @@ pub fn items_from_history(subject: &Subject, statements: &[HistoryStatement]) ->
 /// found twice keeps its surest grade.
 pub fn merge(items: impl IntoIterator<Item = Item>) -> Vec<Item> {
     let mut merged: Vec<Item> = Vec::new();
+    // A catalog that cannot tell a view from a materialized view says `view` for both: the same object, with the more specific kind kept.
+    let same_kind = |a: Kind, b: Kind| a == b || matches!((a, b), (Kind::View, Kind::MaterializedView) | (Kind::MaterializedView, Kind::View));
     for item in items {
-        match merged.iter_mut().find(|known| known.direction == item.direction && known.kind == item.kind && known.schema == item.schema && known.name == item.name && known.detail == item.detail) {
+        match merged.iter_mut().find(|known| known.direction == item.direction && same_kind(known.kind, item.kind) && known.schema == item.schema && known.name == item.name && known.detail == item.detail) {
             Some(known) => {
                 if item.grade < known.grade {
                     known.grade = item.grade;
+                }
+                if item.kind == Kind::MaterializedView {
+                    known.kind = Kind::MaterializedView;
                 }
                 if known.open == Open::Nothing {
                     known.open = item.open;

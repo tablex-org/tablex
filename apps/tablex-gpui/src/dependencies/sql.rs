@@ -209,7 +209,9 @@ fn bracketed(subject: &Subject) -> String {
 
 fn mssql(subject: &Subject, place: &str, column: Option<&str>) -> Vec<Query> {
     let object = format!("OBJECT_ID({})", bracketed(subject));
-    let column_filter = column.map_or(String::new(), |column| format!(" AND d.referenced_minor_id = COLUMNPROPERTY({object}, {column}, 'ColumnId')"));
+    // The server records a column only for a schema-bound object (`referenced_minor_id` is 0 for the table as a whole): the text of what
+    // depends on the table then says whether it names the column.
+    let column_filter = column.map_or(String::new(), |column| format!(" AND d.referenced_minor_id IN (0, COLUMNPROPERTY({object}, {column}, 'ColumnId'))"));
     let mut out = vec![
         required(format!(
             "SELECT DISTINCT TOP {LIMIT} 'used_by', CASE o.type WHEN 'V' THEN 'view' WHEN 'TR' THEN 'trigger' ELSE 'routine' END, SCHEMA_NAME(o.schema_id), o.name, 'catalog', ISNULL(OBJECT_DEFINITION(o.object_id), '') \

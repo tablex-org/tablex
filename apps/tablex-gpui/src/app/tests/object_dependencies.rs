@@ -246,3 +246,47 @@ fn a_column_lists_what_names_it_the_columns_of_the_same_name_and_the_statements_
     // The same-name read is asked with the column, in the table's database.
     assert!(log.lock().unwrap().iter().any(|(_, sql)| sql.contains("'related'") && sql.contains("'status'")));
 }
+
+/// Opens Dependencies on the row `id` of a real driver's tree and waits for the answer.
+fn dep_open_real(rig: &mut SqlRig<'_>, id: &NavigatorNodeId) -> (gpui::Entity<DependenciesDialog>, Vec<(Direction, Kind, String, Grade)>) {
+    oa_menu(rig, id, "object-menu-dependencies");
+    let dialog = last_dialog().expect("the dialog opened");
+    wait_until(rig.visual, "the dependencies", |visual| !dialog.read_with(visual, |dialog, _| dialog.snapshot().loading));
+    settle(rig.visual);
+    let found = dep_summary(&dialog, rig.visual);
+    (dialog, found)
+}
+
+#[gpui::test]
+fn on_the_real_sqlite_driver_a_table_finds_its_view_and_its_trigger_and_a_view_finds_what_it_reads(cx: &mut TestAppContext) {
+    let db = SqliteDb::new("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE log(msg TEXT); CREATE VIEW item_names AS SELECT name FROM items; CREATE TRIGGER items_log AFTER INSERT ON items BEGIN INSERT INTO log VALUES ('new'); END;");
+    let mut rig = oa_rig(cx, &db);
+    let (items, view) = (oa_table(&rig, "items"), oa_table(&rig, "item_names"));
+    let (_, found) = dep_open_real(&mut rig, &items);
+    use {Direction::*, Grade::*, Kind::*};
+    assert!(found.contains(&(UsedBy, View, "item_names".into(), Possible)), "the view that names the table: {found:?}");
+    assert!(found.contains(&(UsedBy, Trigger, "items_log".into(), Certain)), "the trigger of the table is certain: {found:?}");
+    oa_click(rig.visual, "deps-close");
+    settle(rig.visual);
+    let (_, found) = dep_open_real(&mut rig, &view);
+    assert!(found.contains(&(Uses, Table, "items".into(), Possible)), "the table a view reads: {found:?}");
+}
+
+#[gpui::test]
+fn on_the_real_duckdb_driver_the_keys_come_from_the_description_and_the_views_from_the_catalog(cx: &mut TestAppContext) {
+    let (path, database) = duckdb_file();
+    let _guard = DuckdbFileGuard(path.clone());
+    let mut rig = duckdb_rig(cx, &path);
+    rig.seed("CREATE TABLE owners(id INTEGER PRIMARY KEY, name VARCHAR); CREATE TABLE pets(id INTEGER PRIMARY KEY, name VARCHAR, owner INTEGER REFERENCES owners(id)); CREATE VIEW owner_names AS SELECT name FROM owners;");
+    let key = rig.key.clone();
+    rig.expand_to_tables(&database, "main");
+    let (owners, pets) = (object_node(&key, &database, "main", "owners"), object_node(&key, &database, "main", "pets"));
+    use {Direction::*, Grade::*, Kind::*};
+    let (_, found) = dep_open_real(&mut rig, &owners);
+    assert!(found.contains(&(UsedBy, ForeignKey, "pets".into(), Certain)), "the table that points at it: {found:?}");
+    assert!(found.contains(&(UsedBy, View, "owner_names".into(), Possible)), "the view found in duckdb_views(): {found:?}");
+    oa_click(rig.visual, "deps-close");
+    settle(rig.visual);
+    let (_, found) = dep_open_real(&mut rig, &pets);
+    assert!(found.contains(&(Uses, ForeignKey, "owners".into(), Certain)), "the table it points at: {found:?}");
+}

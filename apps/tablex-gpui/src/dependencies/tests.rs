@@ -124,6 +124,13 @@ fn a_column_keeps_the_dependents_that_name_it_at_most_likely_and_those_that_sele
 }
 
 #[test]
+fn a_view_and_a_materialized_view_found_twice_are_one_item_and_the_more_specific_kind_wins() {
+    let item = |kind, grade| Item { direction: Direction::UsedBy, kind, grade, schema: "shop".into(), name: "mv_daily".into(), detail: String::new(), open: Open::Nothing };
+    let merged = merge([item(Kind::View, Grade::Certain), item(Kind::MaterializedView, Grade::Possible)]);
+    assert_eq!(merged.iter().map(|item| (item.kind, item.grade)).collect::<Vec<_>>(), [(Kind::MaterializedView, Grade::Certain)]);
+}
+
+#[test]
 fn a_select_everything_is_a_wildcard_and_a_count_or_a_product_is_not() {
     for text in ["SELECT * FROM orders", "select o.* from orders o", "SELECT id, * FROM orders", "SELECT DISTINCT * FROM t", "select\n  *\nfrom t"] {
         assert!(selects_everything(text), "{text}");
@@ -280,7 +287,7 @@ fn a_column_adds_the_columns_of_the_same_name_as_a_read_that_may_fail_and_the_ca
     let pg = sql_of(&Subject { column: Some("total".into()), ..subject(ConnectionKind::Postgres, "public", "orders") });
     assert!(pg.contains("d.refobjsubid = (SELECT a.attnum") && pg.contains("prosrc ILIKE '%total%'"), "{pg}");
     let mssql = sql_of(&Subject { column: Some("total".into()), ..subject(ConnectionKind::Mssql, "dbo", "orders") });
-    assert!(mssql.contains("COLUMNPROPERTY(OBJECT_ID(N'[dbo].[orders]'), 'total', 'ColumnId')"), "{mssql}");
+    assert!(mssql.contains("referenced_minor_id IN (0, COLUMNPROPERTY(OBJECT_ID(N'[dbo].[orders]'), 'total', 'ColumnId'))"), "{mssql}");
 }
 
 /// The statements of SQLite run on a real database (rusqlite, in memory): the rows they answer become the items.
