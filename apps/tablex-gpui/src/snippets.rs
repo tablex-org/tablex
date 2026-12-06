@@ -183,7 +183,6 @@ pub trait SnippetSource: Send + Sync {
 /// the file, and a first line `-- name: Some name` names the snippet (the file name does otherwise)
 /// and is not part of the body.
 #[derive(Debug, Clone)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub struct FolderSource {
     /// The folder that holds `snippets/` (a project's root).
     pub root: PathBuf,
@@ -202,7 +201,6 @@ impl SnippetSource for FolderSource {
 
 /// Reads `<root>/snippets/*.sql`; files that are not plain files, are not UTF-8, are empty or too big, or whose
 /// name is not a usable prefix are skipped.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn read_folder(root: &Path, label: &str) -> Vec<Snippet> {
     let Ok(entries) = std::fs::read_dir(root.join("snippets")) else {
         return Vec::new();

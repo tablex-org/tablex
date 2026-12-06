@@ -74,6 +74,29 @@ impl AppRoot {
         cx.notify();
     }
 
+    /// Makes the sources the `snippets/` folders of the open projects, read again: called after a project
+    /// opens, closes or is scanned. A few small files, so they are read here.
+    pub(super) fn sync_project_snippets(&mut self, cx: &mut Context<Self>) {
+        let sources: Vec<Arc<dyn SnippetSource>> = self
+            .projects
+            .open
+            .iter()
+            .map(|open| Arc::new(snippets::FolderSource { root: open.root.clone(), label: open.name() }) as Arc<dyn SnippetSource>)
+            .collect();
+        let had = !self.snippets.sources.is_empty();
+        self.snippets.sources = sources
+            .into_iter()
+            .map(|source| {
+                let found = source.read();
+                (source, found)
+            })
+            .collect();
+        if had || !self.snippets.sources.is_empty() {
+            self.snippets.rebuild();
+            cx.notify();
+        }
+    }
+
     /// Reads the sources again (after a project's files changed).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn reload_snippet_sources(&mut self, cx: &mut Context<Self>) {

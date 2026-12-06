@@ -359,6 +359,8 @@ impl AppRoot {
         open.entries = found.entries;
         open.fingerprint = found.fingerprint;
         open.git = found.git;
+        // The snippets/ folder is read at every scan: a pull may change it without touching anything else.
+        self.sync_project_snippets(cx);
         if !changed {
             return;
         }
@@ -480,6 +482,7 @@ impl AppRoot {
         let closed = self.projects.open.remove(at);
         self.projects.state.closed(&closed.root);
         self.save_projects_state();
+        self.sync_project_snippets(cx);
         self.apply_project_connections(cx);
         cx.notify();
     }

@@ -685,3 +685,23 @@ fn project_a_folder_outside_a_repository_has_no_git_panel_and_no_error(cx: &mut 
     assert!(!project_header(&app, visual).contains('↑'));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[gpui::test]
+fn project_snippets_folder_is_offered_while_the_project_is_open(cx: &mut TestAppContext) {
+    let (app, visual, _state) = project_app(cx);
+    let dir = project_folder();
+    project_write(&dir, "snippets/top10.sql", "-- name: Top ten\nselect * from orders limit 10;\n");
+    project_open(&app, visual, &dir);
+    let prefixes = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| this.snippets.all.iter().map(|snippet| snippet.prefix.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(prefixes(&app, visual), ["top10"]);
+    // A pull that adds a snippet shows at the next scan.
+    project_write(&dir, "snippets/top5.sql", "select 5;\n");
+    app.update(visual, |this, cx| this.rescan_projects(cx));
+    wait_until(visual, "the new snippet", |visual| prefixes(&app, visual).len() == 2);
+    assert_eq!(prefixes(&app, visual), ["top10", "top5"]);
+    // Closing the project takes its snippets away.
+    app.update(visual, |this, cx| this.close_project(&project_key(&dir), cx));
+    assert!(prefixes(&app, visual).is_empty());
+}
