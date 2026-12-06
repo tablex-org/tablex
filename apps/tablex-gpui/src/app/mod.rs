@@ -74,6 +74,7 @@ mod backup;
 mod bookmarks;
 mod file_changed;
 mod file_run;
+mod generate_code;
 mod data_transfer;
 mod driver_manager;
 mod drivers;
@@ -1131,6 +1132,10 @@ mod tests {
     mod find_data_ui {
         use super::*;
         include!("tests/find_data.rs");
+    }
+    mod generate_code_ui {
+        use super::*;
+        include!("tests/generate_code.rs");
     }
     mod profile_ui {
         use super::*;

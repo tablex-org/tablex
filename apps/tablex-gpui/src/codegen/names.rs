@@ -72,17 +72,6 @@ pub enum Naming {
 impl Naming {
     pub const ALL: [Self; 5] = [Self::Language, Self::AsIs, Self::Snake, Self::Camel, Self::Pascal];
 
-    /// The key of its label in the locale files.
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Language => "language",
-            Self::AsIs => "as_is",
-            Self::Snake => "snake",
-            Self::Camel => "camel",
-            Self::Pascal => "pascal",
-        }
-    }
-
     /// The style this choice means in `language`.
     fn resolve(self, language: Language) -> Self {
         match (self, language) {

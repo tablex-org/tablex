@@ -90,6 +90,8 @@ pub(in crate::app) enum ObjectMenuItem {
     DataDictionary,
     /// Run a `.sql` file on the namespace.
     RunSqlFile,
+    /// The table or view written as a type of a programming language.
+    GenerateCode,
     /// Back the database up with the server's native tool (a table row: that table).
     Backup,
     /// Restore a backup into the database with the server's native tool.
@@ -156,6 +158,7 @@ impl ObjectMenuItem {
             Self::ExportData => t!("menu.export_data"),
             Self::DataDictionary => t!("menu.export_data_dictionary"),
             Self::RunSqlFile => t!("menu.run_sql_file"),
+            Self::GenerateCode => t!("codegen.menu"),
             Self::Backup => t!("menu.backup"),
             Self::Restore => t!("menu.restore"),
             Self::NewNamespace(NamespaceKind::Schema) => t!("menu.new_schema"),
@@ -205,6 +208,7 @@ impl ObjectMenuItem {
             Self::ExportData => "object-menu-export",
             Self::DataDictionary => "object-menu-data-dictionary",
             Self::RunSqlFile => "object-menu-run-file",
+            Self::GenerateCode => "object-menu-generate-code",
             Self::Backup => "object-menu-backup",
             Self::Restore => "object-menu-restore",
             Self::NewNamespace(NamespaceKind::Schema) => "object-menu-new-schema",
@@ -239,6 +243,7 @@ impl ObjectMenuItem {
             Self::TransferData => Icon::empty().path("icons/arrow-left-right.svg").size(px(12.0)),
             Self::ExportData | Self::DataDictionary => Icon::empty().path("icons/download.svg").size(px(12.0)),
             Self::RunSqlFile => Icon::empty().path("icons/play.svg").size(px(12.0)),
+            Self::GenerateCode => Icon::empty().path("icons/braces.svg").size(px(12.0)),
             Self::Backup => Icon::empty().path("icons/download.svg").size(px(12.0)),
             Self::Restore => Icon::empty().path("icons/upload.svg").size(px(12.0)),
             Self::NewNamespace(_) => glyph(SidebarGlyph::Database),
@@ -431,6 +436,7 @@ impl AppRoot {
                     .chain(profile)
                     .chain(virtual_keys)
                     .chain(build_query)
+                    .chain([ObjectMenuItem::GenerateCode])
                     .chain(backup.then_some(ObjectMenuItem::Backup))
                     .chain([ObjectMenuItem::DuplicateTable, ObjectMenuItem::Truncate, ObjectMenuItem::Rename(ObjectKind::Table), ObjectMenuItem::Drop(ObjectKind::Table)])
                     .collect(),
@@ -439,6 +445,7 @@ impl AppRoot {
                     .chain(profile)
                     .chain(virtual_keys)
                     .chain(build_query)
+                    .chain([ObjectMenuItem::GenerateCode])
                     .chain(caps.rename_view.then_some(ObjectMenuItem::Rename(kind)))
                     .chain([ObjectMenuItem::Drop(kind)])
                     .collect(),

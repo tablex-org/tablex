@@ -165,6 +165,7 @@ impl AppRoot {
                 let target = super::data_transfer::Namespace { connection: origin.connection, database: origin.database, schema: origin.schema };
                 self.open_file_run(super::file_run::FileRunInit { target, path: None }, window, cx);
             }
+            ObjectMenuItem::GenerateCode => self.open_generate_code(id, cx),
             ObjectMenuItem::Backup => self.open_backup_for_node(super::backup::Mode::Backup, id, window, cx),
             ObjectMenuItem::Restore => self.open_backup_for_node(super::backup::Mode::Restore, id, window, cx),
             ObjectMenuItem::NewNamespace(kind) => self.open_name_dialog(name_dialog::NameFlow::Namespace(kind), String::new(), origin, window, cx),

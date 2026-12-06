@@ -155,6 +155,11 @@ fn import_lines(language: Language, mut wanted: Vec<(&'static str, &'static str)
     lines
 }
 
+/// The name of the type made for the table `table`.
+pub fn type_name_of(language: Language, table: &str) -> String {
+    names::type_name(language, table)
+}
+
 /// The names a template can use for `table` on a server of `server`, written for `language`.
 ///
 /// Table: `table`, `schema`, `type_name`, `table_snake`, `table_camel`, `table_pascal`, `comment`, `imports` (each `name`),

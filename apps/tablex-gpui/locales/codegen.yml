@@ -1,5 +1,74 @@
 _version: 2
 codegen:
+  menu:
+    en: Generate Code…
+    vi: Tạo mã…
+  title:
+    en: "Generate Code · %{name}"
+    vi: "Tạo mã · %{name}"
+  language:
+    en: Language
+    vi: Ngôn ngữ
+  field_names:
+    en: Field names
+    vi: Tên trường
+  naming_language:
+    en: Language default
+    vi: Mặc định của ngôn ngữ
+  naming_as_is:
+    en: As in the database
+    vi: Như trong cơ sở dữ liệu
+  naming_snake:
+    en: snake_case
+    vi: snake_case
+  naming_camel:
+    en: camelCase
+    vi: camelCase
+  naming_pascal:
+    en: PascalCase
+    vi: PascalCase
+  copy:
+    en: Copy
+    vi: Sao chép
+  copied:
+    en: Code copied
+    vi: Đã sao chép mã
+  save:
+    en: Save…
+    vi: Lưu…
+  saved_to:
+    en: "Saved to %{path}"
+    vi: "Đã lưu vào %{path}"
+  save_failed:
+    en: "Could not save the file: %{error}"
+    vi: "Không lưu được tệp: %{error}"
+  no_save_dialog:
+    en: The save dialog could not be opened.
+    vi: Không mở được hộp thoại lưu.
+  edit_template:
+    en: Edit template
+    vi: Sửa mẫu
+  hide_template:
+    en: Hide template
+    vi: Ẩn mẫu
+  save_template:
+    en: Save template
+    vi: Lưu mẫu
+  reset_template:
+    en: Use the shipped template
+    vi: Dùng mẫu có sẵn
+  template_saved:
+    en: Template saved. It is used for this language from now on.
+    vi: Đã lưu mẫu. Từ giờ ngôn ngữ này dùng mẫu đó.
+  template_reset:
+    en: Back to the template tablex ships for this language.
+    vi: Đã quay về mẫu có sẵn của tablex cho ngôn ngữ này.
+  template_invalid:
+    en: "The template is not valid: %{error}"
+    vi: "Mẫu không hợp lệ: %{error}"
+  names_hint:
+    en: "{{table}} {{schema}} {{type_name}} {{table_snake}} {{table_camel}} {{table_pascal}} {{comment}} · {{#columns}}…{{/columns}}: {{name}} {{column}} {{type}} {{base_type}} {{comment}} {{index}}, flags for {{#nullable}} {{#primary_key}} {{#renamed}} {{#first}} {{#last}} (and {{^name}} for not) · {{#imports}}{{name}}{{/imports}} {{#has_imports}}"
+    vi: "{{table}} {{schema}} {{type_name}} {{table_snake}} {{table_camel}} {{table_pascal}} {{comment}} · {{#columns}}…{{/columns}}: {{name}} {{column}} {{type}} {{base_type}} {{comment}} {{index}}, cờ cho {{#nullable}} {{#primary_key}} {{#renamed}} {{#first}} {{#last}} (và {{^name}} cho điều ngược lại) · {{#imports}}{{name}}{{/imports}} {{#has_imports}}"
   templates_unreadable:
     en: "The templates file could not be read (%{error}). It is left as it is: the templates tablex ships are used."
     vi: "Không đọc được tệp mẫu (%{error}). Tệp được giữ nguyên: dùng các mẫu có sẵn của tablex."
@@ -9,3 +78,9 @@ codegen:
   templates_unwritable:
     en: "The templates file could not be saved: %{error}"
     vi: "Không lưu được tệp mẫu: %{error}"
+  describe_failed:
+    en: "Could not read the columns: %{error}"
+    vi: "Không đọc được các cột: %{error}"
+  no_window:
+    en: The window is not available to show the code.
+    vi: Không có cửa sổ để hiển thị mã.
