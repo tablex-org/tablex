@@ -274,7 +274,8 @@ fn redis_connects_lists_databases_and_loads_keys(cx: &mut TestAppContext) {
         labels
             .iter()
             .find(|label| label.starts_with("tablexp5c ("))
-            .and_then(|label| label.trim_start_matches("tablexp5c (").trim_end_matches(')').parse::<usize>().ok())
+            // (While more keys are to be scanned the count reads "≥ n".)
+            .and_then(|label| label.trim_start_matches("tablexp5c (").trim_start_matches('\u{2265}').trim().trim_end_matches(')').parse::<usize>().ok())
             .expect("the namespace folder with its key count")
     };
     let before = folder_label(&labels);
@@ -1493,6 +1494,62 @@ fn the_key_toolbar_offers_a_download_that_waits_for_the_key_info(cx: &mut TestAp
     assert!(visual.did_prompt_for_new_path(), "it asks where to save first");
     visual.simulate_new_path_selection(|_| None);
     visual.run_until_parked();
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI (container tablex-test-redis)"]
+fn live_redis_groups_keys_by_the_connections_delimiter_and_counts_at_least_while_scanning(cx: &mut TestAppContext) {
+    let Some(uri) = redis_uri() else { return };
+    let mut rig = RedisRig::new(cx, &uri);
+    for index in 0..12 {
+        rig.exec(&format!("SET {REDIS_PREFIX}g/team{}/k{index} v", index % 3));
+    }
+    let key = rig.rig.key.clone();
+    rig.rig.app.update(rig.rig.visual, |this, _| {
+        this.navigator.set_settings_defaults(false, 5);
+        this.navigator.set_redis_delimiter(&key, "/");
+    });
+    rig.rig.expand(&connection_node(&key));
+    let db = rig.db_node();
+    rig.rig.expand(&db);
+    // `:` is no delimiter of this connection: the folder is everything before the first `/`.
+    let folder_text = format!("{}g", REDIS_PREFIX);
+    let labels = rig.visible_labels();
+    assert!(labels.iter().any(|label| label.starts_with(&format!("{folder_text} (\u{2265} "))), "a folder counts at least while keys wait behind a cursor: {labels:?}");
+    // Load the rest: the count turns exact.
+    let load_more = NavigatorNodeId::Provider { connection: key.clone(), node: format!("__tablex_load_more__:database:{REDIS_DB}") };
+    for _ in 0..10 {
+        if !rig.visible_labels().iter().any(|label| label == "Load More") {
+            break;
+        }
+        // The row may be below the fold: scroll the sidebar to it first.
+        rig.rig.app.update(rig.rig.visual, |this, cx| {
+            let index = this.navigator.visible_index(&load_more).expect("a Load More row");
+            this.sidebar.scroll.scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+            cx.notify();
+        });
+        settle(rig.rig.visual);
+        rig.rig.click_node(&load_more, "sidebar-row");
+        let (app, db_for_wait) = (rig.rig.app.clone(), db.clone());
+        wait_until(rig.rig.visual, "the next key page", |visual| {
+            app.read_with(visual, |this, _| !matches!(this.navigator.load_state(&db_for_wait), Some(crate::navigator::NodeLoadState::Loading)))
+        });
+        settle(rig.rig.visual);
+    }
+    let labels = rig.visible_labels();
+    assert!(labels.iter().any(|label| *label == format!("{folder_text} (12)")), "the last page makes the count exact: {labels:?}");
+    // The folder holds three teams of four keys each.
+    let folder = rig.folder_node(&folder_text);
+    rig.rig.app.update(rig.rig.visual, |this, cx| {
+        this.navigator.toggle_expansion(&folder);
+        cx.notify();
+    });
+    settle(rig.rig.visual);
+    let labels = rig.visible_labels();
+    for team in 0..3 {
+        assert!(labels.iter().any(|label| *label == format!("team{team} (4)")), "{labels:?}");
+    }
+    assert!(rig.rig.navigator_errors().is_empty(), "{:?}", rig.rig.navigator_errors());
 }
 
 #[gpui::test]
