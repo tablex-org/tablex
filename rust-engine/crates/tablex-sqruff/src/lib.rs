@@ -60,14 +60,14 @@ pub fn format(request: &FormatRequest) -> Result<String, Failure> {
         .lint_string(&request.sql, None, true)
         .map_err(|error| failure(FailureKind::BadRequest, format!("sqruff: {}", error.value)))?;
     if linted.has_parse_or_templating_errors() {
-        // sqruff does not fix text it cannot parse: say where, rather than hand the text back.
+        // sqruff does not fix text it cannot parse: say where (line and column), rather than hand the text back.
         let message = linted
             .violations()
             .iter()
             .find(|violation| violation.rule.is_none())
             .map_or_else(
                 || "the SQL could not be parsed".to_owned(),
-                |violation| format!("line {}: {}", violation.line_no, violation.description),
+                |violation| format!("line {}, column {}: {}", violation.line_no, violation.line_pos, violation.description),
             );
         return Err(failure(FailureKind::Parse, message));
     }
