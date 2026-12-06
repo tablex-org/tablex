@@ -2288,38 +2288,19 @@ impl AppRoot {
                             );
                         }
                         element = element.hover(move |style| style.bg(row_hover));
-                        if stats_row {
-                            let hover_id = row.id.clone();
-                            element = element.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                if *hovered {
-                                    this.ensure_table_stats(&hover_id, cx);
-                                }
-                            }));
-                            // It opens with the whole name (the row truncates it), then what the catalog says.
-                            if let NavigatorNodeId::Object { schema, object, .. } = &row.id {
-                                let name = gpui::SharedString::from(if schema.is_empty() { object.clone() } else { format!("{schema}.{object}") });
-                                let (stats_root, stats_id) = (menu_root.clone(), row.id.clone());
-                                element = element.tooltip(move |window, cx| {
-                                    // What the catalog says is read as the tooltip opens: the hover that opens it loaded it.
-                                    let lines = stats_root
-                                        .read_with(&*cx, |this, _| this.table_stats_of(&stats_id))
-                                        .ok()
-                                        .flatten()
-                                        .map(|stats| stats.tooltip_lines())
-                                        .unwrap_or_default();
-                                    let name = name.clone();
-                                    Tooltip::element(move |_, _| {
-                                        div()
-                                            .debug_selector(|| "sidebar-stats-tooltip".to_string())
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(2.0))
-                                            .child(div().debug_selector({ let name = name.clone(); move || format!("sidebar-tooltip-name {name}") }).font_weight(gpui::FontWeight::SEMIBOLD).child(name.clone()))
-                                            .children(lines.clone().into_iter().map(|line| div().child(line)))
-                                    })
-                                    .build(window, cx)
-                                });
+                        // A table, view or materialized view: hovering it for a moment shows its columns and estimates (see `quick_preview`),
+                        // the same card Space shows.
+                        if matches!(row.id, NavigatorNodeId::Object { .. }) && this.quick_preview_supported(&row.id) {
+                            if stats_row {
+                                let hover_id = row.id.clone();
+                                element = element.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    if *hovered {
+                                        this.ensure_table_stats(&hover_id, cx);
+                                    }
+                                }));
                             }
+                            let (preview_root, preview_id) = (menu_root.clone(), row.id.clone());
+                            element = element.tooltip(move |_, cx| quick_preview::QuickPreviewCard::show(preview_root.clone(), preview_id.clone(), cx).into());
                         }
                         // The Partitions folder of a table says how the table is partitioned.
                         if matches!(row.id, NavigatorNodeId::TableFolder { folder: crate::navigator::TableFolder::Partitions, .. }) {

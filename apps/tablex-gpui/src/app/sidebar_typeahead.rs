@@ -20,6 +20,11 @@ impl TypeAhead {
         }
     }
 
+    /// Whether a prefix is being typed now (a space then goes on it, and is not a key of its own).
+    pub(super) fn in_progress(&self, now: Instant) -> bool {
+        !self.prefix.is_empty() && self.last.is_some_and(|last| now.saturating_duration_since(last) < RESET_AFTER)
+    }
+
     /// Adds `typed` to the prefix (a new one after a pause) and returns it; blank text never starts one.
     pub(super) fn push(&mut self, typed: &str, now: Instant) -> &str {
         self.expire(now);

@@ -153,6 +153,7 @@ mod virtual_keys;
 mod tab_bar;
 mod partitions;
 mod pg_extensions;
+mod quick_preview;
 mod table_stats;
 #[cfg(test)]
 mod test_data;
@@ -390,6 +391,8 @@ pub struct AppRoot {
     virtual_keys: crate::virtual_keys::Registry,
     /// The columns of whole schemas, from one catalog request each (Columns folders, completion).
     schema_columns: schema_columns::SchemaColumnsCache,
+    /// The card of a table's structure that Space shows, and the descriptions it read (see `quick_preview`).
+    quick_preview: quick_preview::QuickPreviewState,
     completion_loads: completion::CompletionLoads,
     format_ui: sql_editor::FormatUi,
     /// The user's snippets and the snippet sources, offered by the completion.
@@ -723,6 +726,7 @@ impl AppRoot {
             table_folder_describes: navigator_ui::FolderDescribes::default(),
             virtual_keys: crate::virtual_keys::Registry::default(),
             schema_columns: schema_columns::SchemaColumnsCache::default(),
+            quick_preview: Default::default(),
             completion_loads: completion::CompletionLoads::default(),
             format_ui: sql_editor::FormatUi::default(),
             snippets: snippets_ui::SnippetsUi::new(if scenario_enabled {
@@ -1136,6 +1140,10 @@ mod tests {
     mod generate_code_ui {
         use super::*;
         include!("tests/generate_code.rs");
+    }
+    mod quick_preview_ui {
+        use super::*;
+        include!("tests/quick_preview.rs");
     }
     mod profile_ui {
         use super::*;

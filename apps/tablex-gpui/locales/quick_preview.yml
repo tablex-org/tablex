@@ -1,0 +1,11 @@
+_version: 2
+quick_preview:
+  loading:
+    en: Reading the columns…
+    vi: Đang đọc các cột…
+  more_columns:
+    en: "and %{count} more columns"
+    vi: "và %{count} cột nữa"
+  no_columns:
+    en: The table has no columns.
+    vi: Bảng không có cột nào.

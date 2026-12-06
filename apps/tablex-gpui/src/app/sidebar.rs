@@ -1062,6 +1062,13 @@ impl AppRoot {
         if modifiers.secondary(cx) {
             return false;
         }
+        // The card of a table's structure (see `quick_preview`): Esc closes it, Space shows it or hides it.
+        if key == "escape" && self.close_quick_preview(cx) {
+            return true;
+        }
+        if key == "space" && !modifiers.shift && !self.sidebar.typeahead.in_progress(std::time::Instant::now()) && self.toggle_quick_preview(cx) {
+            return true;
+        }
         let changed = match key {
             "escape" => self.navigator.exit_multi_selection(),
             "up" => self.navigator.move_focus(-1, modifiers.shift),
@@ -1152,6 +1159,7 @@ impl AppRoot {
         };
         if changed {
             self.reveal_selection(cx);
+            self.follow_quick_preview(cx);
         }
         changed
     }
