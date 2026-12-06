@@ -287,7 +287,7 @@ pub fn parse_ttl(input: &str) -> Result<Ttl, String> {
 pub struct KeyFilter {
     pub pattern: String,
     pub key_type: Option<KeyType>,
-    /// Group the loaded keys into a tree by [`DELIMITER`].
+    /// Group the loaded keys into a tree by the connection's delimiter (`:` unless it was changed).
     pub group: bool,
 }
 
@@ -336,25 +336,33 @@ impl KeyFilter {
     }
 }
 
-/// `user:12:name` -> (`user`, `12:name`); `None` when the key has no
+/// `user:12:name` -> (`user`, `12:name`) at the first `delimiter`; `None` when the key has no
 /// namespace, or an empty segment (`:a`, `a::b`) that would make an empty
-/// folder.
-pub fn split_namespace(key: &str) -> Option<(&str, &str)> {
-    let (head, rest) = key.split_once(DELIMITER)?;
+/// folder, or when there is no delimiter (an empty one: keys are not grouped).
+pub fn split_namespace<'a>(key: &'a str, delimiter: &str) -> Option<(&'a str, &'a str)> {
+    if delimiter.is_empty() {
+        return None;
+    }
+    let (head, rest) = key.split_once(delimiter)?;
     (!head.is_empty() && !rest.is_empty()).then_some((head, rest))
 }
 
-/// `SCAN MATCH` pattern that finds exactly the keys below `prefix` (every glob
-/// character of the prefix is escaped).
-pub fn subtree_pattern(prefix: &str) -> String {
-    let mut pattern = String::with_capacity(prefix.len() + 2);
-    for c in prefix.chars() {
+/// `text` with the glob characters of `SCAN MATCH` escaped.
+fn escape_glob(text: &str, into: &mut String) {
+    for c in text.chars() {
         if matches!(c, '\\' | '*' | '?' | '[' | ']') {
-            pattern.push('\\');
+            into.push('\\');
         }
-        pattern.push(c);
+        into.push(c);
     }
-    pattern.push_str(DELIMITER);
+}
+
+/// `SCAN MATCH` pattern that finds exactly the keys below `prefix` (every glob
+/// character of the prefix and of the delimiter is escaped).
+pub fn subtree_pattern(prefix: &str, delimiter: &str) -> String {
+    let mut pattern = String::with_capacity(prefix.len() + delimiter.len() + 1);
+    escape_glob(prefix, &mut pattern);
+    escape_glob(delimiter, &mut pattern);
     pattern.push('*');
     pattern
 }
@@ -812,11 +820,18 @@ mod tests {
 
     #[test]
     fn namespaces_split_at_the_first_delimiter_only_when_both_sides_exist() {
-        assert_eq!(split_namespace("user:12:name"), Some(("user", "12:name")));
-        assert_eq!(split_namespace("plain"), None);
-        assert_eq!(split_namespace(":lead"), None);
-        assert_eq!(split_namespace("tail:"), None);
-        assert_eq!(subtree_pattern("a*b:c"), "a\\*b:c:*");
+        assert_eq!(split_namespace("user:12:name", DELIMITER), Some(("user", "12:name")));
+        assert_eq!(split_namespace("plain", DELIMITER), None);
+        assert_eq!(split_namespace(":lead", DELIMITER), None);
+        assert_eq!(split_namespace("tail:", DELIMITER), None);
+        assert_eq!(subtree_pattern("a*b:c", DELIMITER), "a\\*b:c:*");
+        // Any delimiter, of any length; an empty one groups nothing; a glob character in it is escaped.
+        assert_eq!(split_namespace("user/12/name", "/"), Some(("user", "12/name")));
+        assert_eq!(split_namespace("a::b", "::"), Some(("a", "b")));
+        assert_eq!(split_namespace("user:12", ""), None);
+        assert_eq!(split_namespace("user:12", "/"), None);
+        assert_eq!(subtree_pattern("app", "/"), "app/*");
+        assert_eq!(subtree_pattern("a", "*"), "a\\**");
     }
 
     #[test]

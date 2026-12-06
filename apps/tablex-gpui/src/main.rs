@@ -132,6 +132,7 @@ mod query;
 mod query_timing;
 mod query_mode;
 mod redis;
+mod redis_download;
 mod saved_sql;
 mod snippets;
 #[cfg(feature = "ui")]

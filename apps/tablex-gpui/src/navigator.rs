@@ -452,6 +452,8 @@ pub struct NavigatorState {
     denied_databases: HashSet<NavigatorNodeId>,
     /// Redis: the key filter and grouping of each database node.
     redis_filters: HashMap<NavigatorNodeId, crate::redis::KeyFilter>,
+    /// The delimiter each Redis connection's keys are grouped by (`:` where none is set).
+    redis_delimiters: HashMap<String, String>,
     provider_connections: HashSet<String>,
     next_cursors: HashMap<NavigatorNodeId, String>,
     load_generations: HashMap<NavigatorNodeId, u64>,
@@ -1493,12 +1495,13 @@ impl NavigatorState {
                     .into_iter()
                     .map(|node| provider_child(&request.connection_id(), node))
                     .collect();
-                let added = self.store_provider_children(&parent, children, append);
+                // The cursor first: whether more pages are to come is what a key folder's count says.
                 if let Some(cursor) = page.next_cursor {
                     self.next_cursors.insert(parent.clone(), cursor);
                 } else {
                     self.next_cursors.remove(&parent);
                 }
+                let added = self.store_provider_children(&parent, children, append);
                 self.load_states.insert(parent.clone(), NodeLoadState::Loaded);
                 // A page of keys appended to a long flat list adds rows at its
                 // end: splice them in instead of flattening the whole tree again

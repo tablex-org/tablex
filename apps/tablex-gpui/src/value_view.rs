@@ -167,7 +167,7 @@ fn is_xml(value: &str) -> bool {
 }
 
 /// The tokens without the text that is only whitespace, except inside an element that has nothing else (`<t> </t>`).
-fn without_blank<'a>(tokens: Vec<XmlToken<'a>>) -> Vec<XmlToken<'a>> {
+fn without_blank(tokens: Vec<XmlToken<'_>>) -> Vec<XmlToken<'_>> {
     let keep: Vec<bool> = (0..tokens.len())
         .map(|index| match &tokens[index] {
             XmlToken::Text(text) if text.trim().is_empty() => {

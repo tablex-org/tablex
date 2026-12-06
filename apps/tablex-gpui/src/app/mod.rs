@@ -989,6 +989,7 @@ impl AppRoot {
             })
             .detach();
         }
+        app.load_redis_delimiters();
         if !scenario_enabled {
             cx.spawn(async move |this, cx| {
                 let mut last = FRAME_COUNT.load(Ordering::Relaxed);

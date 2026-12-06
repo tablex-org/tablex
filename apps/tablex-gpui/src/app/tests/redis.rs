@@ -1388,7 +1388,7 @@ fn the_type_filter_and_a_namespace_menu_narrow_the_key_list(cx: &mut TestAppCont
         this.apply_redis_filter(&fixture_db_node(), KeyFilter::default(), cx);
         let node = fixture_db_node();
         let mut filter = this.navigator.redis_filter(&node);
-        filter.pattern = crate::redis::subtree_pattern("cache:product");
+        filter.pattern = crate::redis::subtree_pattern("cache:product", ":");
         this.apply_redis_filter(&node, filter, cx);
     });
     settle(visual);
@@ -1437,6 +1437,128 @@ fn live_redis_creates_a_key_of_every_type_with_an_expiry(cx: &mut TestAppContext
             assert!((590..=600).contains(&left), "{left}");
         }
     }
+}
+
+#[gpui::test]
+fn the_filter_dialog_sets_the_connections_key_delimiter_and_regroups_its_databases(cx: &mut TestAppContext) {
+    let (app, visual) = redis_scenario_app(cx);
+    let connection = crate::ui_fixture::REDIS_ID;
+    app.update(visual, |this, cx| {
+        this.navigator.set_settings_defaults(false, 500);
+        this.apply_redis_filter(&fixture_db_node(), crate::redis::KeyFilter::default(), cx);
+    });
+    settle(visual);
+    assert!(redis_sidebar_labels(&app, visual).iter().any(|label| label.starts_with("user (")), "grouped by the default ':'");
+    app.update(visual, |this, cx| {
+        let window = this.driver_runtime.window.expect("rendered");
+        let root = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = root.update(cx, |this, cx| this.open_redis_filter_dialog(fixture_db_node(), window, cx));
+            });
+        });
+    });
+    settle(visual);
+    // The dialog shows the delimiter in use; `/` groups no key of the fixture, whose names use `:`.
+    assert!(visual.debug_bounds("redis-field-3").is_some(), "the delimiter is the dialog's fourth field");
+    fill_field(visual, "redis-field-3", "/");
+    click_button(visual, "redis-form-ok");
+    settle(visual);
+    assert_eq!(app.read_with(visual, |this, _| this.navigator.redis_delimiter(connection).to_owned()), "/");
+    let labels = redis_sidebar_labels(&app, visual);
+    assert!(!labels.iter().any(|label| label.starts_with("user (")), "{labels:?}");
+    assert!(labels.iter().any(|label| label == "user:1001"), "a key keeps its whole name: {labels:?}");
+    // It is kept for the next run: a document of the connection in the app database.
+    let saved = engine_storage::documents::get(&engine_storage::app_db::default_path(), "redis-key-delimiter", connection).unwrap();
+    assert_eq!(saved.as_deref().map(|doc| serde_json::from_str::<serde_json::Value>(doc).unwrap()["delimiter"].clone()), Some(serde_json::json!("/")));
+    app.update(visual, |this, _| {
+        this.navigator.set_redis_delimiter(connection, ":");
+        this.load_redis_delimiters();
+        assert_eq!(this.navigator.redis_delimiter(connection), "/", "read back when the app starts");
+        this.navigator.set_redis_delimiter(connection, ":");
+        let _ = engine_storage::documents::delete(&engine_storage::app_db::default_path(), "redis-key-delimiter", connection);
+    });
+}
+
+#[gpui::test]
+fn the_key_toolbar_offers_a_download_that_waits_for_the_key_info(cx: &mut TestAppContext) {
+    let (app, visual) = redis_scenario_app(cx);
+    // A fixture key has no live session: the button is there (disabled until the key's info is read).
+    assert!(visual.debug_bounds("redis-key-download").is_some());
+    app.update_in(visual, |this, window, cx| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        this.download_redis_value(tab, crate::redis_download::Format::Json, window, cx);
+    });
+    visual.run_until_parked();
+    assert!(visual.did_prompt_for_new_path(), "it asks where to save first");
+    visual.simulate_new_path_selection(|_| None);
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI (container tablex-test-redis)"]
+fn live_redis_downloads_the_whole_value_of_every_type_as_json_and_csv(cx: &mut TestAppContext) {
+    use crate::redis_download::Format;
+    let Some(uri) = redis_uri() else { return };
+    let mut rig = RedisRig::new(cx, &uri);
+    rig.exec(&format!(r#"SET {REDIS_PREFIX}dl:json "{{\"name\":\"Ada\",\"tags\":[1,2]}}""#));
+    rig.exec(&format!("HSET {REDIS_PREFIX}dl:hash theme dark lang en"));
+    for item in 0..25 {
+        rig.exec(&format!("RPUSH {REDIS_PREFIX}dl:list item{item}"));
+    }
+    rig.exec(&format!("SADD {REDIS_PREFIX}dl:set red blue"));
+    rig.exec(&format!("ZADD {REDIS_PREFIX}dl:zset 10 ann 20.5 bob"));
+    rig.exec(&format!("XADD {REDIS_PREFIX}dl:stream 1-1 level info msg boot"));
+    rig.rig.app.update(rig.rig.visual, |this, _| this.navigator.set_settings_defaults(false, 500));
+    rig.open_database();
+    let dir = std::env::temp_dir().join(format!("tablex-redis-download-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, format, expected) in [
+        ("dl:json", Format::Json, serde_json::json!({"name": "Ada", "tags": [1, 2]})),
+        ("dl:hash", Format::Json, serde_json::json!({"theme": "dark", "lang": "en"})),
+        ("dl:set", Format::Json, serde_json::json!(["blue", "red"])),
+        ("dl:zset", Format::Json, serde_json::json!([{"member": "ann", "score": 10.0}, {"member": "bob", "score": 20.5}])),
+        ("dl:stream", Format::Json, serde_json::json!([{"id": "1-1", "fields": {"level": "info", "msg": "boot"}}])),
+        ("dl:list", Format::Json, serde_json::Value::Array((0..25).map(|item| serde_json::json!(format!("item{item}"))).collect())),
+    ] {
+        rig.open_key(&format!("{REDIS_PREFIX}{name}"));
+        let path = dir.join(format!("{}.{}", name.replace(':', "-"), format.extension()));
+        let tab = rig.active_tab().id;
+        rig.rig.app.update_in(rig.rig.visual, |this, window, cx| this.download_redis_value(tab, format, window, cx));
+        settle(rig.rig.visual);
+        assert!(rig.rig.visual.did_prompt_for_new_path(), "{name}: it asks where to save");
+        rig.rig.visual.simulate_new_path_selection(|_| Some(path.clone()));
+        let text = (0..400)
+            .find_map(|_| {
+                settle(rig.rig.visual);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                std::fs::read_to_string(&path).ok().filter(|text| serde_json::from_str::<serde_json::Value>(text).is_ok())
+            })
+            .unwrap_or_else(|| panic!("{name}: a finished JSON file at {}", path.display()));
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if name == "dl:set" {
+            value.as_array_mut().unwrap().sort_by_key(|member| member.as_str().unwrap().to_owned());
+        }
+        assert_eq!(value, expected, "{name}");
+    }
+    // CSV of a hash: the header and a row per field, in the server's order.
+    rig.open_key(&format!("{REDIS_PREFIX}dl:hash"));
+    let (tab, path) = (rig.active_tab().id, dir.join("hash.csv"));
+    rig.rig.app.update_in(rig.rig.visual, |this, window, cx| this.download_redis_value(tab, Format::Csv, window, cx));
+    settle(rig.rig.visual);
+    rig.rig.visual.simulate_new_path_selection(|_| Some(path.clone()));
+    let csv = (0..400)
+        .find_map(|_| {
+            settle(rig.rig.visual);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::fs::read_to_string(&path).ok().filter(|text| text.lines().count() == 3)
+        })
+        .expect("a CSV file with a header and two rows");
+    let mut rows: Vec<&str> = csv.lines().collect();
+    assert_eq!(rows.remove(0), "field,value");
+    rows.sort_unstable();
+    assert_eq!(rows, ["lang,en", "theme,dark"]);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[gpui::test]

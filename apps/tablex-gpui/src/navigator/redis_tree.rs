@@ -39,6 +39,33 @@ impl NavigatorState {
         }
     }
 
+    /// The delimiter the keys of `connection` are grouped by (`:` until it is set).
+    pub fn redis_delimiter(&self, connection: &str) -> &str {
+        self.redis_delimiters.get(connection).map_or(crate::redis::DELIMITER, String::as_str)
+    }
+
+    /// Sets the delimiter of `connection`; whether it changed. The caller reloads the connection's databases.
+    pub fn set_redis_delimiter(&mut self, connection: &str, delimiter: &str) -> bool {
+        let changed = self.redis_delimiter(connection) != delimiter;
+        if delimiter == crate::redis::DELIMITER {
+            self.redis_delimiters.remove(connection);
+        } else {
+            self.redis_delimiters.insert(connection.to_owned(), delimiter.to_owned());
+        }
+        changed
+    }
+
+    /// The database nodes of `connection` (the ones its keys hang under).
+    pub fn redis_database_nodes(&self, connection: &str) -> Vec<NavigatorNodeId> {
+        self.provider_nodes
+            .iter()
+            .filter(|(id, node)| {
+                node.kind == DATABASE && matches!(id, NavigatorNodeId::Provider { connection: owner, .. } if owner == connection)
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// `true` for a database node of a Redis connection.
     pub fn is_redis_database(&self, id: &NavigatorNodeId) -> bool {
         let NavigatorNodeId::Provider { connection, .. } = id else {
@@ -170,6 +197,9 @@ impl NavigatorState {
         };
         let connection = connection.clone();
         let db_index = self.redis_db_index(database).unwrap_or_default();
+        let delimiter = self.redis_delimiter(&connection).to_owned();
+        // More pages to scan: the counts of the folders are what was scanned so far, "at least".
+        let scanning = self.next_cursors.contains_key(database);
         if !append {
             self.forget_children(database);
         }
@@ -191,7 +221,7 @@ impl NavigatorState {
             let mut owner = database.clone();
             let mut rest = full.as_str();
             let mut consumed = 0;
-            while let Some((head, tail)) = split_namespace(rest) {
+            while let Some((head, tail)) = split_namespace(rest, &delimiter) {
                 let path = &full[..consumed + head.len()];
                 let folder = NavigatorNodeId::Provider {
                     connection: connection.clone(),
@@ -228,7 +258,7 @@ impl NavigatorState {
                     *count = json!(count.as_u64().unwrap_or(0) + 1);
                 }
                 counted.insert(folder.clone());
-                consumed += head.len() + 1;
+                consumed += head.len() + delimiter.len();
                 rest = tail;
                 owner = folder;
             }
@@ -250,13 +280,35 @@ impl NavigatorState {
             self.children.insert(owner, Some(merged));
         }
         for folder in counted {
-            let Some(node) = self.provider_nodes.get(&folder) else {
-                continue;
-            };
-            let name = node.payload.get("name").and_then(Value::as_str).unwrap_or("");
-            let count = node.payload.get("count").and_then(Value::as_u64).unwrap_or(0);
-            self.labels.insert(folder, format!("{name} ({count})"));
+            self.relabel_folder(folder, scanning);
         }
+        // The scan is over: every folder, also those this page did not touch, shows its exact count.
+        if append && !scanning {
+            let folders: Vec<NavigatorNodeId> = self
+                .provider_nodes
+                .iter()
+                .filter(|(id, node)| {
+                    node.kind == NAMESPACE
+                        && node.payload.get("database").and_then(Value::as_str) == Some(db_index.as_str())
+                        && matches!(id, NavigatorNodeId::Provider { connection: owner, .. } if *owner == connection)
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            for folder in folders {
+                self.relabel_folder(folder, false);
+            }
+        }
+    }
+
+    /// The label of a folder: its name and how many keys are in it (`≥ n` while more are still to be scanned).
+    fn relabel_folder(&mut self, folder: NavigatorNodeId, scanning: bool) {
+        let Some(node) = self.provider_nodes.get(&folder) else {
+            return;
+        };
+        let name = node.payload.get("name").and_then(Value::as_str).unwrap_or("");
+        let count = node.payload.get("count").and_then(Value::as_u64).unwrap_or(0);
+        let label = if scanning { format!("{name} (\u{2265} {count})") } else { format!("{name} ({count})") };
+        self.labels.insert(folder, label);
     }
 
     /// `existing` is sorted (folders, then keys); `folders` and `leaves` are the
@@ -337,14 +389,16 @@ impl NavigatorState {
             return false;
         };
         let db_index = self.redis_db_index(&database).unwrap_or_default();
+        let delimiter = self.redis_delimiter(connection).to_owned();
+        let scanning = self.next_cursors.contains_key(&database);
         let mut folders = Vec::new();
         let (mut rest, mut consumed) = (full.as_str(), 0);
-        while let Some((head, tail)) = split_namespace(rest) {
+        while let Some((head, tail)) = split_namespace(rest, &delimiter) {
             folders.push(NavigatorNodeId::Provider {
                 connection: connection.clone(),
                 node: format!("ns:{db_index}:{}", &full[..consumed + head.len()]),
             });
-            consumed += head.len() + 1;
+            consumed += head.len() + delimiter.len();
             rest = tail;
         }
         // The deepest empty folder (or the key itself) is what leaves its parent.
@@ -356,8 +410,7 @@ impl NavigatorState {
             let count = node.payload.get("count").and_then(Value::as_u64).unwrap_or(1);
             let left = count.saturating_sub(1);
             node.payload["count"] = json!(left);
-            let name = node.payload.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
-            self.labels.insert(folder.clone(), format!("{name} ({left})"));
+            self.relabel_folder(folder.clone(), scanning);
             if left == 0 {
                 doomed = folder.clone();
             }
@@ -493,7 +546,15 @@ mod tests {
 
     /// Connects the Redis fixture connection and loads `db0`'s first page.
     pub(super) fn loaded(names: &[&str], next: Option<&str>) -> (NavigatorState, NavigatorNodeId) {
+        loaded_with(None, names, next)
+    }
+
+    /// [`loaded`] with the connection's key delimiter set first.
+    pub(super) fn loaded_with(delimiter: Option<&str>, names: &[&str], next: Option<&str>) -> (NavigatorState, NavigatorNodeId) {
         let mut state = redis_state();
+        if let Some(delimiter) = delimiter {
+            state.set_redis_delimiter(CONN, delimiter);
+        }
         state.enable_provider(CONN);
         let conn = NavigatorNodeId::Connection { connection: CONN.into() };
         let outcome = state.toggle_expansion(&conn);
@@ -594,6 +655,74 @@ mod tests {
         let rows: Vec<String> = labels(&state).into_iter().map(|(_, l)| l).collect();
         // Case-insensitive folder order; the repeat did not count twice.
         assert_eq!(rows, ["Admin (1)", "user (3)", "1", "2", "3", "zz"]);
+    }
+
+    #[test]
+    fn folder_counts_say_at_least_while_more_pages_are_to_be_scanned_and_are_exact_after_the_last() {
+        let (mut state, db) = loaded(&["user:1", "user:2", "cache:x"], Some("17"));
+        // (The "Load More" row is there while more is to come.)
+        let rows = |state: &NavigatorState| -> Vec<String> { labels(state).into_iter().map(|(_, label)| label).filter(|label| label != "Load More").collect() };
+        assert_eq!(rows(&state), ["cache (\u{2265} 1)", "user (\u{2265} 2)"]);
+        let page = |state: &mut NavigatorState, names: &[&str], next: Option<&str>| {
+            let more = state.load_more(&db).expect("a cursor is left");
+            let generation = state.load_generation(&more).unwrap();
+            state.apply_provider_page(
+                &more,
+                generation,
+                Ok(NavigatorPage { nodes: names.iter().map(|name| key_node(name, "string")).collect(), next_cursor: next.map(str::to_owned) }),
+            );
+        };
+        // A page that does not touch `cache` leaves its count alone: still at least.
+        page(&mut state, &["user:3"], Some("18"));
+        assert_eq!(rows(&state), ["cache (\u{2265} 1)", "user (\u{2265} 3)"]);
+        // The last page: every folder is exact, the ones it did not touch too.
+        page(&mut state, &["order:1"], None);
+        assert_eq!(rows(&state), ["cache (1)", "order (1)", "user (3)"]);
+        // A key the server deleted lowers a count, exact once the scan is done.
+        let key = state.provider_nodes.iter().find(|(_, node)| node.payload["key_display"] == "user:2").map(|(id, _)| id.clone()).unwrap();
+        assert!(state.remove_redis_key(&key));
+        assert_eq!(rows(&state), ["cache (1)", "order (1)", "user (2)"]);
+    }
+
+    #[test]
+    fn a_connection_groups_its_keys_by_its_own_delimiter() {
+        let (mut state, _) = loaded_with(Some("/"), &["app/users/1", "app/users/2", "app/cfg", "cache:x"], None);
+        let rows = |state: &NavigatorState| -> Vec<(usize, String)> { labels(state) };
+        // `:` is no delimiter here: the key keeps its name.
+        assert_eq!(rows(&state), [(2, "app (3)".to_string()), (2, "cache:x".to_string())]);
+        let app = NavigatorNodeId::Provider { connection: CONN.into(), node: "ns:0:app".into() };
+        let users = NavigatorNodeId::Provider { connection: CONN.into(), node: "ns:0:app/users".into() };
+        assert!(state.toggle_expansion(&app).request.is_none());
+        assert!(state.toggle_expansion(&users).request.is_none());
+        assert_eq!(
+            rows(&state).into_iter().map(|(depth, label)| (depth, label)).collect::<Vec<_>>(),
+            [(2, "app (3)".to_string()), (3, "users (2)".to_string()), (4, "1".to_string()), (4, "2".to_string()), (3, "cfg".to_string()), (2, "cache:x".to_string())]
+        );
+        // Deleting the last key of a folder removes it, with a delimiter longer than one character too.
+        let (mut state, _) = loaded_with(Some("::"), &["a::b::c", "a::d", "x:y"], None);
+        assert_eq!(rows(&state), [(2, "a (2)".to_string()), (2, "x:y".to_string())]);
+        let key = state.provider_nodes.iter().find(|(_, node)| node.payload["key_display"] == "a::b::c").map(|(id, _)| id.clone()).unwrap();
+        assert!(state.remove_redis_key(&key));
+        assert_eq!(rows(&state), [(2, "a (1)".to_string()), (2, "x:y".to_string())]);
+        // No delimiter, no folders.
+        let (state, _) = loaded_with(Some(""), &["a:b", "c"], None);
+        assert_eq!(rows(&state), [(2, "a:b".to_string()), (2, "c".to_string())]);
+    }
+
+    #[test]
+    fn the_delimiter_is_kept_per_connection_and_the_default_is_not_stored() {
+        let mut state = redis_state();
+        assert_eq!(state.redis_delimiter(CONN), ":");
+        assert!(state.set_redis_delimiter(CONN, "/"));
+        assert!(!state.set_redis_delimiter(CONN, "/"), "the same again changes nothing");
+        assert_eq!(state.redis_delimiter(CONN), "/");
+        assert_eq!(state.redis_delimiter("another"), ":");
+        assert!(state.set_redis_delimiter(CONN, ":"));
+        assert!(state.redis_delimiters.is_empty(), "the default is the absence of a setting");
+        // The databases of the connection, for reloading them when the delimiter changes.
+        let (state, db) = loaded(&["a"], None);
+        assert_eq!(state.redis_database_nodes(CONN), [db]);
+        assert!(state.redis_database_nodes("another").is_empty());
     }
 
     #[test]

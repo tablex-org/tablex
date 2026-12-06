@@ -82,8 +82,41 @@ redis:
     en: "Flat list"
     vi: "Danh sách phẳng"
   group_by:
-    en: "Group by ':'"
-    vi: "Nhóm theo ':'"
+    en: "Group by delimiter"
+    vi: "Nhóm theo dấu phân cách"
+  group_delimiter:
+    en: "Delimiter (all databases of this connection)"
+    vi: "Dấu phân cách (mọi database của kết nối này)"
+  group_delimiter_placeholder:
+    en: "e.g. : or /   (empty = :)"
+    vi: "ví dụ : hoặc /   (trống = :)"
+  download:
+    en: "Download"
+    vi: "Tải xuống"
+  download_json:
+    en: "Download as JSON"
+    vi: "Tải xuống dạng JSON"
+  download_csv:
+    en: "Download as CSV"
+    vi: "Tải xuống dạng CSV"
+  download_tooltip:
+    en: "Save the whole value of this key to a file"
+    vi: "Lưu toàn bộ giá trị của key này vào tệp"
+  download_started:
+    en: "Downloading the value…"
+    vi: "Đang tải giá trị xuống…"
+  download_complete:
+    en: "Download complete"
+    vi: "Đã tải xong"
+  download_failed:
+    en: "Download failed"
+    vi: "Tải xuống thất bại"
+  download_done:
+    en: "Saved %{count} to %{path}"
+    vi: "Đã lưu %{count} vào %{path}"
+  download_cut:
+    en: "The value is longer than %{limit} MiB: the file holds the first %{limit} MiB."
+    vi: "Giá trị dài hơn %{limit} MiB: tệp chứa %{limit} MiB đầu."
   show_keys:
     en: "Show keys"
     vi: "Hiện key"

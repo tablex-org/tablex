@@ -620,6 +620,27 @@ impl AppRoot {
             .label(t!("redis.rename_2"))
             .disabled(info.is_none())
             .on_click(cx.listener(move |this, _, window, cx| this.open_redis_rename_dialog(tab_id, window, cx)));
+        let download = Button::new(("redis-download", tab_id))
+            .debug_selector(|| "redis-key-download".into())
+            .compact()
+            .ghost()
+            .label(t!("redis.download"))
+            .dropdown_caret(true)
+            .tooltip(t!("redis.download_tooltip"))
+            .disabled(info.is_none())
+            .dropdown_menu({
+                let root = cx.entity().downgrade();
+                move |menu, _, _| {
+                    [(crate::redis_download::Format::Json, t!("redis.download_json")), (crate::redis_download::Format::Csv, t!("redis.download_csv"))]
+                        .into_iter()
+                        .fold(menu, |menu, (format, label)| {
+                            let root = root.clone();
+                            menu.item(PopupMenuItem::new(label).on_click(move |_, window, app| {
+                                let _ = root.update(app, |this, cx| this.download_redis_value(tab_id, format, window, cx));
+                            }))
+                        })
+                }
+            });
         let delete = Button::new(("redis-delete", tab_id))
             .debug_selector(|| "redis-key-delete".into())
             .compact()
@@ -665,10 +686,52 @@ impl AppRoot {
                         .child(facts.join(" \u{00B7} ")),
                 )
             })
+            .child(download)
             .child(ttl_button)
             .child(rename)
             .child(delete)
             .into_any_element()
+    }
+
+    /// Saves the whole value of the tab's key as JSON or CSV in a file the user names. The elements are read page by
+    /// page from the driver, off the UI thread, and written as they arrive (see `redis_download`); each page takes its
+    /// own turn on the connection's session, so the key tab and the tree stay usable meanwhile.
+    pub(super) fn download_redis_value(&mut self, tab_id: u64, format: crate::redis_download::Format, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_component::WindowExt as _;
+        let Some((connection, db, key_raw)) = self.redis_tab_key(tab_id) else { return };
+        let Some(key_type) = self.redis_tab_key_type(tab_id) else { return };
+        let stem: String = redis::decode_key(&key_raw)
+            .map(|bytes| redis::display_key(&bytes))
+            .unwrap_or_else(|| key_raw.clone())
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+            .take(60)
+            .collect();
+        let directory = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
+        let prompt = cx.prompt_for_new_path(&directory, Some(&format!("{}-db{db}.{}", if stem.is_empty() { "key" } else { &stem }, format.extension())));
+        window.push_notification(t!("redis.download_started").into_owned(), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = prompt.await else { return };
+            let outcome = download_key_pages(&this, cx, &connection, &db, &key_raw, key_type, format, &path).await;
+            if outcome.is_err() {
+                let _ = std::fs::remove_file(&path);
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                match outcome {
+                    Ok((elements, cut)) => window.open_alert_dialog(cx, move |dialog, _, _| {
+                        let note = if cut { format!("\n{}", t!("redis.download_cut", limit = DOWNLOAD_STRING_BYTES >> 20)) } else { String::new() };
+                        let count = redis::count_label(elements as i64, key_type);
+                        dialog.title(t!("redis.download_complete")).child(format!("{}{note}", t!("redis.download_done", count = count, path = path.display())))
+                    }),
+                    Err(error) => {
+                        this.report_error(Area::Export, Some(&connection), &error);
+                        window.open_alert_dialog(cx, move |dialog, _, _| dialog.title(t!("redis.download_failed")).child(error.clone()))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The body of a string key tab: view switch, Save / Revert and the editor.
@@ -1645,6 +1708,11 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let current = self.navigator.redis_filter(&database);
+        let connection = match &database {
+            NavigatorNodeId::Provider { connection, .. } => connection.clone(),
+            _ => String::new(),
+        };
+        let delimiter = self.navigator.redis_delimiter(&connection).to_owned();
         let types: Vec<&str> = std::iter::once("any").chain(KeyType::ALL.iter().map(|kind| kind.as_str())).collect();
         let target = database.clone();
         let on_ok: FormOk = std::rc::Rc::new(move |this, values, cx| {
@@ -1653,6 +1721,17 @@ impl AppRoot {
                 key_type: KeyType::parse(&values[1]),
                 group: values[2] == t!("redis.group_by"),
             };
+            // The delimiter belongs to the connection: all its databases group by it.
+            let delimiter = if values[3].is_empty() { redis::DELIMITER } else { values[3].as_str() };
+            if let NavigatorNodeId::Provider { connection, .. } = &target {
+                if this.set_redis_delimiter(connection, delimiter) {
+                    for other in this.navigator.redis_database_nodes(connection) {
+                        if other != target {
+                            this.reload_redis_database_node(&other, cx);
+                        }
+                    }
+                }
+            }
             this.apply_redis_filter(&target, filter, cx);
             Ok(())
         });
@@ -1665,6 +1744,7 @@ impl AppRoot {
             FormField::line(tstatic!("redis.pattern_glob"), current.pattern.clone(), tstatic!("redis.e_g_user_empty_all_keys")),
             kind,
             show,
+            FormField::line(tstatic!("redis.group_delimiter"), delimiter, tstatic!("redis.group_delimiter_placeholder")),
         ];
         self.open_redis_form(
             t!("redis.filter_keys_2").into(),
@@ -1676,6 +1756,29 @@ impl AppRoot {
             window,
             cx,
         );
+    }
+
+    /// Sets the delimiter `connection`'s keys are grouped by and keeps it for the next run; whether it changed.
+    fn set_redis_delimiter(&mut self, connection: &str, delimiter: &str) -> bool {
+        let changed = self.navigator.set_redis_delimiter(connection, delimiter);
+        if changed {
+            let doc = serde_json::json!({ "delimiter": delimiter }).to_string();
+            if let Err(error) = engine_storage::documents::put(&engine_storage::app_db::default_path(), REDIS_DELIMITER_DOC, connection, &doc) {
+                self.report_error(Area::Navigator, Some(connection), error.to_string());
+            }
+        }
+        changed
+    }
+
+    /// Reads the delimiters saved for the Redis connections (at start-up, before any key is listed).
+    pub(super) fn load_redis_delimiters(&mut self) {
+        let Ok(saved) = engine_storage::documents::list(&engine_storage::app_db::default_path(), REDIS_DELIMITER_DOC) else { return };
+        for (connection, doc) in saved {
+            let delimiter = serde_json::from_str::<serde_json::Value>(&doc).ok().and_then(|doc| doc.get("delimiter")?.as_str().map(str::to_owned));
+            if let Some(delimiter) = delimiter {
+                self.navigator.set_redis_delimiter(&connection, &delimiter);
+            }
+        }
     }
 
     /// Stores a database's filter and reloads its keys.
@@ -1707,6 +1810,108 @@ impl AppRoot {
         self.notify_chrome(cx);
     }
 }
+
+/// Rows asked of the driver per request when a key is downloaded, and the longest string it is asked for (the driver's
+/// own limit): a longer one is cut there, and the dialog says so.
+const DOWNLOAD_PAGE_ROWS: u64 = 5_000;
+const DOWNLOAD_STRING_BYTES: u64 = 64 << 20;
+
+/// The cells of a `redis.key` page as text: the bytes of a value as `display_key` shows them, everything else as Arrow
+/// writes it.
+fn page_cells(batch: &arrow_array::RecordBatch) -> Vec<Vec<String>> {
+    use arrow_array::cast::AsArray;
+    let columns: Vec<Vec<String>> = batch
+        .columns()
+        .iter()
+        .map(|column| match column.data_type() {
+            arrow_schema::DataType::Binary => column.as_binary::<i32>().iter().map(|bytes| bytes.map(redis::display_key).unwrap_or_default()).collect(),
+            _ => (0..column.len()).map(|row| arrow_cast::display::array_value_to_string(column, row).unwrap_or_default()).collect(),
+        })
+        .collect();
+    (0..batch.num_rows()).map(|row| columns.iter().map(|column| column[row].clone()).collect()).collect()
+}
+
+/// Reads one page of a key from the driver: the rows as text, and whether the driver flagged the page cut.
+fn read_key_page(prepared: PreparedDriverQuery, request: &engine_driver_api::QueryRequest) -> Result<(Vec<Vec<String>>, u64, bool), DriverQueryError> {
+    let PreparedDriverQuery { session, runner, operation } = prepared;
+    // Keeps the host-allocated operation registered until done.
+    let _operation = operation;
+    let session_for_guard = Arc::clone(&session);
+    let mut request = request.clone();
+    request.operation_id = runner.operation_id();
+    let request_json = serde_json::to_string(&request).expect("key page request serializes");
+    let page = runner.open_query(&request_json)?;
+    let mut session = session.lock().map_err(|_| {
+        runner.release_page(page.page_id);
+        DriverQueryError::SessionPoisoned
+    })?;
+    session.adopt_page(&runner, page.page_id)?;
+    let _guard = DriverPageGuard::new(session_for_guard, page.page_id);
+    let lease = session.acquire_arrow_page(page.page_id, 0, page.row_count)?;
+    // SAFETY: the lease holds the Arrow C Data pair the driver exported for this page; import consumes it once.
+    let imported = unsafe { lease.into_record_batch() }?;
+    Ok((page_cells(&imported.batch), page.total_count.unwrap_or(page.row_count), page.flags.truncated))
+}
+
+/// Writes every element of a key to `path`, a page at a time. Returns the elements written and, for a string, whether
+/// the driver cut it at its limit.
+#[allow(clippy::too_many_arguments)] // the key (three parts), its type, the format and the file: one operation's inputs
+async fn download_key_pages(
+    this: &gpui::WeakEntity<AppRoot>,
+    cx: &mut gpui::AsyncWindowContext,
+    connection: &str,
+    db: &str,
+    key_raw: &str,
+    key_type: KeyType,
+    format: crate::redis_download::Format,
+    path: &std::path::Path,
+) -> Result<(usize, bool), String> {
+    let file = std::fs::File::create(path).map_err(|error| error.to_string())?;
+    let mut writer = Some(crate::redis_download::KeyDownload::new(std::io::BufWriter::new(file), key_type, format).map_err(|error| error.to_string())?);
+    let mut offset = 0u64;
+    let cut = loop {
+        let prepared = this
+            .update(cx, |this, _| this.begin_driver_query(connection))
+            .map_err(|_| "the app is closing".to_string())?
+            .map_err(|error| error.to_string())?;
+        let mut payload = redis::key_payload(key_raw);
+        if key_type == KeyType::String {
+            payload["max_bytes"] = DOWNLOAD_STRING_BYTES.into();
+        }
+        let request = engine_driver_api::QueryRequest {
+            kind: redis::KIND_KEY.into(),
+            operation_id: engine_driver_api::OperationId(0),
+            database: Some(db.to_owned()),
+            object: None,
+            offset,
+            limit: DOWNLOAD_PAGE_ROWS,
+            payload,
+        };
+        let mut download = writer.take().ok_or("the file is closed")?;
+        let task = cx.background_executor().spawn(async move {
+            smol::unblock(move || {
+                let (rows, total, truncated) = read_key_page(prepared, &request).map_err(|error| error.to_string())?;
+                for row in &rows {
+                    download.push(row).map_err(|error| error.to_string())?;
+                }
+                Ok::<_, String>((download, rows.len() as u64, total, truncated))
+            })
+            .await
+        });
+        let (download, rows, total, truncated) = task.await?;
+        writer = Some(download);
+        offset += rows;
+        // A string is one row; a collection ends when the driver has no more, or the total is reached.
+        if rows == 0 || offset >= total || key_type == KeyType::String {
+            break key_type == KeyType::String && truncated;
+        }
+    };
+    let written = writer.take().ok_or("the file is closed")?.finish().map_err(|error| error.to_string())?;
+    Ok((written, cut))
+}
+
+/// The kind of the app-database document that keeps the key delimiter of a Redis connection (named by the connection).
+const REDIS_DELIMITER_DOC: &str = "redis-key-delimiter";
 
 /// Cancel / OK of a Redis dialog, with selectors the interaction tests click.
 fn dialog_footer(ok_text: &'static str, danger: bool) -> gpui_component::dialog::DialogFooter {
@@ -1864,7 +2069,7 @@ pub(super) fn build_redis_node_menu(
             let only = item(tstatic!("redis.show_only_this_namespace"), &root, Box::new(move |this, _, cx| {
                 let node = NavigatorNodeId::Provider { connection: connection.clone(), node: format!("database:{db}") };
                 let mut filter = this.navigator.redis_filter(&node);
-                filter.pattern = redis::subtree_pattern(&prefix);
+                filter.pattern = redis::subtree_pattern(&prefix, this.navigator.redis_delimiter(&connection));
                 this.apply_redis_filter(&node, filter, cx);
             }));
             menu.item(copy).item(only)
