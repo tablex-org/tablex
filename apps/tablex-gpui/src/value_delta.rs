@@ -49,17 +49,44 @@ enum Parsed<'a> {
     Number,
 }
 
+/// What the two sides are called in the chip and its tooltip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    /// `Right is 3 h later`, `Right − Left`: a compare tab, whose sides are columns.
+    LeftRight,
+    /// `B is 3 h later`, `B − A`: the Value panel, whose cards are A and B.
+    AB,
+}
+
+impl Names {
+    fn labels(self) -> [Cow<'static, str>; 2] {
+        match self {
+            Names::LeftRight => [t!("delta.left"), t!("delta.right")],
+            Names::AB => ["A".into(), "B".into()],
+        }
+    }
+
+    fn utc_labels(self) -> [Cow<'static, str>; 2] {
+        match self {
+            Names::LeftRight => [t!("delta.left_utc"), t!("delta.right_utc")],
+            Names::AB => ["A (UTC)".into(), "B (UTC)".into()],
+        }
+    }
+}
+
 /// The delta of `right` over `left`, `None` when they are not two scalars of the same kind. `display` reads a
-/// date-time that has no zone when the other side names one and the value is not from a converted column.
-pub fn between(left: &Side, right: &Side, display: &Resolved) -> Option<ValueDelta> {
+/// date-time that has no zone when the other side names one and the value is not from a converted column; `names`
+/// is what the sides are called.
+pub fn between(left: &Side, right: &Side, display: &Resolved, names: Names) -> Option<ValueDelta> {
     let (l, r) = (parse(left, display)?, parse(right, display)?);
     match (l, r) {
-        (Parsed::Time(a, a_column), Parsed::Time(b, b_column)) => time_delta(left, right, (a, a_column), (b, b_column), display),
+        (Parsed::Time(a, a_column), Parsed::Time(b, b_column)) => time_delta(left, right, (a, a_column), (b, b_column), display, names),
         (Parsed::Clock(a), Parsed::Clock(b)) => {
             let span = Span::of(b as i128 - a as i128, false);
-            Some(span.delta([(t!("delta.left"), left.text.trim()), (t!("delta.right"), right.text.trim())], None))
+            let [l, r] = names.labels();
+            Some(span.delta([(l, left.text.trim()), (r, right.text.trim())], None, names))
         }
-        (Parsed::Number, Parsed::Number) => number_delta(left, right),
+        (Parsed::Number, Parsed::Number) => number_delta(left, right, names),
         _ => None,
     }
 }
@@ -114,16 +141,22 @@ impl Span {
         Self { nanos, days_only }
     }
 
-    fn text(&self) -> String {
+    fn text(&self, names: Names) -> String {
         if self.nanos == 0 {
             return t!("delta.same_time").into_owned();
         }
         let span = duration_text(self.nanos.unsigned_abs(), self.days_only);
-        if self.nanos > 0 { t!("delta.later", span = span) } else { t!("delta.earlier", span = span) }.into_owned()
+        match (names, self.nanos > 0) {
+            (Names::LeftRight, true) => t!("delta.later", span = span),
+            (Names::LeftRight, false) => t!("delta.earlier", span = span),
+            (Names::AB, true) => t!("delta.b_later", span = span),
+            (Names::AB, false) => t!("delta.b_earlier", span = span),
+        }
+        .into_owned()
     }
 
     /// The chip. `sides`: the two values as the tooltip lists them (their labels and their text).
-    fn delta(&self, sides: [(Cow<'static, str>, &str); 2], note: Option<String>) -> ValueDelta {
+    fn delta(&self, sides: [(Cow<'static, str>, &str); 2], note: Option<String>, names: Names) -> ValueDelta {
         let mut tooltip = String::new();
         for (label, value) in sides {
             let _ = writeln!(tooltip, "{label}: {value}");
@@ -132,11 +165,11 @@ impl Span {
         if let Some(note) = note {
             let _ = write!(tooltip, "\n{note}");
         }
-        ValueDelta { text: self.text(), tooltip, copy: iso_duration(self.nanos, self.days_only) }
+        ValueDelta { text: self.text(names), tooltip, copy: iso_duration(self.nanos, self.days_only) }
     }
 }
 
-fn time_delta(left: &Side, right: &Side, (a, a_column): (Reading, Option<&Resolved>), (b, b_column): (Reading, Option<&Resolved>), display: &Resolved) -> Option<ValueDelta> {
+fn time_delta(left: &Side, right: &Side, (a, a_column): (Reading, Option<&Resolved>), (b, b_column): (Reading, Option<&Resolved>), display: &Resolved, names: Names) -> Option<ValueDelta> {
     let zone_note = |reader: &Resolved| Some(t!("delta.note_zone", zone = reader.read_zone()).into_owned());
     let (note, at) = match (a, b) {
         (Reading::Wall { .. }, Reading::Wall { .. }) => (None, (a.as_utc()?, b.as_utc()?)),
@@ -158,13 +191,15 @@ fn time_delta(left: &Side, right: &Side, (a, a_column): (Reading, Option<&Resolv
         let text = at.to_string();
         if date_only(reading) { text[..10].to_owned() } else { text }
     };
-    Some(span.delta([(t!("delta.left_utc"), &shown(at.0, a)), (t!("delta.right_utc"), &shown(at.1, b))], note))
+    let [l, r] = names.utc_labels();
+    Some(span.delta([(l, &shown(at.0, a)), (r, &shown(at.1, b))], note, names))
 }
 
-fn number_delta(left: &Side, right: &Side) -> Option<ValueDelta> {
+fn number_delta(left: &Side, right: &Side, names: Names) -> Option<ValueDelta> {
     let (l, r) = (left.text.trim(), right.text.trim());
     let approximate = left.float || right.float;
-    let sides = |tooltip: String| format!("{}: {l}\n{}: {r}\n{tooltip}", t!("delta.left"), t!("delta.right"));
+    let [left_label, right_label] = names.labels();
+    let sides = |tooltip: String| format!("{left_label}: {l}\n{right_label}: {r}\n{tooltip}");
     let exact = Decimal::parse(l).zip(Decimal::parse(r)).and_then(|(a, b)| {
         let (a, b, scale) = a.aligned(b)?;
         Some((a, b, scale, b.checked_sub(a)?))
@@ -186,7 +221,11 @@ fn number_delta(left: &Side, right: &Side) -> Option<ValueDelta> {
     let signed = if ordering == Ordering::Greater { format!("+{difference}") } else { difference.clone() };
     let percent = percent.map(|percent| format!(" ({percent})")).unwrap_or_default();
     Some(ValueDelta {
-        text: t!("delta.number", diff = format!("{mark}{signed}"), percent = percent).into_owned(),
+        text: match names {
+            Names::LeftRight => t!("delta.number", diff = format!("{mark}{signed}"), percent = percent),
+            Names::AB => t!("delta.b_number", diff = format!("{mark}{signed}"), percent = percent),
+        }
+        .into_owned(),
         tooltip: sides(format!("{}: {mark}{signed}", t!("delta.exact_difference"))),
         copy: difference,
     })
@@ -300,8 +339,13 @@ mod tests {
         Side { text, time: None, float: false }
     }
 
+    /// The delta as a compare tab calls the sides.
+    fn lr(left: &Side, right: &Side, display: &Resolved) -> Option<ValueDelta> {
+        between(left, right, display, Names::LeftRight)
+    }
+
     fn chip(left: &str, right: &str) -> Option<String> {
-        between(&side(left), &side(right), &utc()).map(|delta| delta.text)
+        lr(&side(left), &side(right), &utc()).map(|delta| delta.text)
     }
 
     #[test]
@@ -361,14 +405,14 @@ mod tests {
 
     #[test]
     fn different_offsets_compare_as_instants() {
-        let delta = between(&side("2026-12-04 10:00:00+07:00"), &side("2026-12-04 10:00:00+00:00"), &utc()).unwrap();
+        let delta = lr(&side("2026-12-04 10:00:00+07:00"), &side("2026-12-04 10:00:00+00:00"), &utc()).unwrap();
         assert_eq!(delta.text, "Right is 7 h later");
         assert!(delta.tooltip.contains("Left (UTC): 2026-12-04T03:00:00Z"), "{}", delta.tooltip);
         assert!(delta.tooltip.contains("Right (UTC): 2026-12-04T10:00:00Z"), "{}", delta.tooltip);
         assert!(delta.tooltip.contains("in UTC"), "{}", delta.tooltip);
         assert_eq!(delta.copy, "PT7H");
         // The same offset: nothing to explain.
-        let same = between(&side("2026-12-04 10:00:00+07:00"), &side("2026-12-04 11:00:00+07:00"), &utc()).unwrap();
+        let same = lr(&side("2026-12-04 10:00:00+07:00"), &side("2026-12-04 11:00:00+07:00"), &utc()).unwrap();
         assert!(!same.tooltip.contains("in UTC"), "{}", same.tooltip);
     }
 
@@ -376,35 +420,35 @@ mod tests {
     fn a_value_without_a_zone_is_read_in_the_display_zone() {
         // Bangkok is +07:00 all year: 10:00 there is 03:00 UTC.
         let bangkok = zone("Asia/Bangkok");
-        let delta = between(&side("2026-12-04 10:00:00"), &side("2026-12-04T03:00:00Z"), &bangkok).unwrap();
+        let delta = lr(&side("2026-12-04 10:00:00"), &side("2026-12-04T03:00:00Z"), &bangkok).unwrap();
         assert_eq!(delta.text, "Same time");
         assert!(delta.tooltip.contains("Asia/Bangkok"), "{}", delta.tooltip);
-        let reverse = between(&side("2026-12-04T03:00:00Z"), &side("2026-12-04 11:00:00"), &bangkok).unwrap();
+        let reverse = lr(&side("2026-12-04T03:00:00Z"), &side("2026-12-04 11:00:00"), &bangkok).unwrap();
         assert_eq!(reverse.text, "Right is 1 h later");
         // Two values without a zone never meet a zone: the wall clocks differ by what they differ by.
-        assert_eq!(between(&side("2026-03-08 01:00:00"), &side("2026-03-08 04:00:00"), &zone("America/New_York")).unwrap().text, "Right is 3 h later");
+        assert_eq!(lr(&side("2026-03-08 01:00:00"), &side("2026-03-08 04:00:00"), &zone("America/New_York")).unwrap().text, "Right is 3 h later");
     }
 
     #[test]
     fn a_zone_that_changes_its_clocks_places_a_value_by_the_rules_of_that_day() {
         // New York: 2026-03-08 02:30 does not exist (clocks jump from 02:00 to 03:00).
         let new_york = zone("America/New_York");
-        let delta = between(&side("2026-03-08 00:00:00"), &side("2026-03-09T04:00:00Z"), &new_york).unwrap();
+        let delta = lr(&side("2026-03-08 00:00:00"), &side("2026-03-09T04:00:00Z"), &new_york).unwrap();
         assert_eq!(delta.text, "Right is 23 h later", "midnight to midnight on a day with 23 hours");
-        assert_eq!(between(&side("2026-03-08 02:30:00"), &side("2026-03-08T17:00:00Z"), &new_york), None, "a skipped time has no instant");
+        assert_eq!(lr(&side("2026-03-08 02:30:00"), &side("2026-03-08T17:00:00Z"), &new_york), None, "a skipped time has no instant");
     }
 
     #[test]
     fn an_integer_is_a_date_only_in_a_converted_column() {
         let column = utc();
         let epoch = |text| Side { text, time: Some(&column), float: false };
-        let delta = between(&epoch("1752033379"), &epoch("1752044179"), &utc()).unwrap();
+        let delta = lr(&epoch("1752033379"), &epoch("1752044179"), &utc()).unwrap();
         assert_eq!(delta.text, "Right is 3 h later");
         // From the clipboard the same digits are numbers.
         assert_eq!(chip("1752033379", "1752044179").as_deref(), Some("Right − Left = +10800 (+0.0%)"));
         // A date and an integer have no common kind.
         assert_eq!(chip("2026-12-04 10:00:00", "1752044179"), None);
-        assert!(between(&side("2026-12-04 10:00:00"), &epoch("1752044179"), &utc()).is_some(), "a converted column's integer is an instant");
+        assert!(lr(&side("2026-12-04 10:00:00"), &epoch("1752044179"), &utc()).is_some(), "a converted column's integer is an instant");
     }
 
     #[test]
@@ -434,15 +478,29 @@ mod tests {
         assert_eq!(chip("7", "7").as_deref(), Some("Equal"));
         // The text diff shows a difference here; the numbers do not have one.
         assert_eq!(chip("1.0", "1.00").as_deref(), Some("Equal as numbers"));
-        let delta = between(&side("1.0"), &side("1.00"), &utc()).unwrap();
+        let delta = lr(&side("1.0"), &side("1.00"), &utc()).unwrap();
         assert_eq!(delta.copy, "0");
     }
 
     #[test]
     fn float_columns_and_exponents_are_approximate() {
         let float = |text| Side { text, time: None, float: true };
-        assert_eq!(between(&float("0.1"), &float("0.3"), &utc()).unwrap().text, "Right − Left = ≈+0.2 (+200.0%)");
-        assert_eq!(between(&float("1.5"), &float("1.5"), &utc()).unwrap().text, "Equal");
+        assert_eq!(lr(&float("0.1"), &float("0.3"), &utc()).unwrap().text, "Right − Left = ≈+0.2 (+200.0%)");
+        assert_eq!(lr(&float("1.5"), &float("1.5"), &utc()).unwrap().text, "Equal");
+    }
+
+    #[test]
+    fn the_value_panel_calls_the_sides_a_and_b() {
+        let ab = |left: &str, right: &str| between(&side(left), &side(right), &utc(), Names::AB).unwrap();
+        let later = ab("2026-12-04 10:15:30", "2026-12-04 13:27:35");
+        assert_eq!(later.text, "B is 3 h 12 m 5 s later");
+        assert!(later.tooltip.starts_with("A (UTC): 2026-12-04T10:15:30Z\nB (UTC): 2026-12-04T13:27:35Z\n"), "{}", later.tooltip);
+        assert_eq!(ab("2026-12-20", "2026-12-05").text, "B is 15 days earlier");
+        assert_eq!(ab("10:15:30", "13:27:35").tooltip.lines().take(2).collect::<Vec<_>>(), ["A: 10:15:30", "B: 13:27:35"]);
+        let number = ab("100", "112.5");
+        assert_eq!(number.text, "B − A = +12.5 (+12.5%)");
+        assert!(number.tooltip.starts_with("A: 100\nB: 112.5\n"), "{}", number.tooltip);
+        assert_eq!(ab("1.0", "1.00").text, "Equal as numbers");
         assert_eq!(chip("1e2", "1.5e2").as_deref(), Some("Right − Left = +50 (+50.0%)"));
         let huge = "1".repeat(50);
         assert!(chip(&huge, "1").is_some(), "more digits than an exact decimal holds falls back to floats");

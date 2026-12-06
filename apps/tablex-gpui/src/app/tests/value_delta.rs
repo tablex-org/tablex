@@ -52,20 +52,20 @@ fn two_timestamp_cells_show_how_far_apart_they_are_and_swap_flips_it(cx: &mut Te
     // `wall` of rows 0 and 1: 2024-01-02 04:04:05.25 and 2024-06-01 00:00:00.
     let tab = vd_compare(&app, visual, (0, 3), (1, 3));
     let (text, tooltip, copy) = vd_delta(&app, visual, tab).expect("two timestamps have a delta");
-    assert_eq!(text, "Right is 150 days 19 h 55 m later");
+    assert_eq!(text, "B is 150 days 19 h 55 m later");
     assert_eq!(copy, "P150DT19H55M54.75S");
     assert!(tooltip.contains("Exact span: 13031754.75 s (P150DT19H55M54.75S)"), "{tooltip}");
-    assert!(tooltip.contains("Left (UTC): 2024-01-02T04:04:05.25Z") && tooltip.contains("Right (UTC): 2024-06-01T00:00:00Z"), "{tooltip}");
+    assert!(tooltip.contains("A (UTC): 2024-01-02T04:04:05.25Z") && tooltip.contains("B (UTC): 2024-06-01T00:00:00Z"), "{tooltip}");
 
     // Swap turns it around, live; the toggles that only change the diff leave it alone.
     vc_click(visual, "compare-swap");
     vc_wait_diffed(&app, visual, tab);
-    assert_eq!(vd_delta(&app, visual, tab).unwrap().0, "Right is 150 days 19 h 55 m earlier");
+    assert_eq!(vd_delta(&app, visual, tab).unwrap().0, "B is 150 days 19 h 55 m earlier");
     assert_eq!(vd_delta(&app, visual, tab).unwrap().2, "-P150DT19H55M54.75S");
     vc_click(visual, "compare-options");
     vc_click(visual, "compare-ignore-whitespace");
     vc_wait_diffed(&app, visual, tab);
-    assert_eq!(vd_delta(&app, visual, tab).unwrap().0, "Right is 150 days 19 h 55 m earlier");
+    assert_eq!(vd_delta(&app, visual, tab).unwrap().0, "B is 150 days 19 h 55 m earlier");
 
     // A click on the chip copies the exact duration.
     vc_set_clipboard(visual, "before");
@@ -79,7 +79,7 @@ fn an_integer_is_a_number_until_its_column_is_shown_as_dates(cx: &mut TestAppCon
     // The epoch column holds 1752033379 (seconds) and 1752033379687 (milliseconds).
     let tab = vd_compare(&app, visual, (0, 0), (1, 0));
     let (text, _, copy) = vd_delta(&app, visual, tab).expect("two integers are numbers");
-    assert_eq!(text, "Right − Left = +1750281346308 (+99900.0%)");
+    assert_eq!(text, "B − A = +1750281346308 (+99900.0%)");
     assert_eq!(copy, "1750281346308");
     vc_click(visual, "compare-delta");
     assert_eq!(visual.cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("1750281346308"), "a number is copied as plain decimal");
@@ -89,9 +89,9 @@ fn an_integer_is_a_number_until_its_column_is_shown_as_dates(cx: &mut TestAppCon
     vd_epoch_columns(&app, visual, result);
     let tab = vd_compare(&app, visual, (0, 0), (1, 0));
     let (text, tooltip, copy) = vd_delta(&app, visual, tab).expect("two dates have a delta");
-    assert_eq!(text, "Right is 687 ms later");
+    assert_eq!(text, "B is 687 ms later");
     assert_eq!(copy, "PT0.687S");
-    assert!(tooltip.contains("Left (UTC): 2025-07-09T03:56:19Z"), "{tooltip}");
+    assert!(tooltip.contains("A (UTC): 2025-07-09T03:56:19Z"), "{tooltip}");
 }
 
 #[gpui::test]

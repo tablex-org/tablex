@@ -425,6 +425,8 @@ pub(in crate::app) struct ValuesCompare {
     pub(in crate::app) delta: Option<crate::value_delta::ValueDelta>,
     /// Reads a date-time without a zone against one that has it: the zone the app shows date-times in.
     display: crate::time_zone::Resolved,
+    /// What the chip calls the sides: A and B in the Value panel, whose cards are named so.
+    names: crate::value_delta::Names,
 }
 
 /// What the tab draws of a [`ValuesCompare`].
@@ -448,14 +450,14 @@ pub(in crate::app) struct View {
 }
 
 impl ValuesCompare {
-    pub(in crate::app) fn new(left: ValueSide, right: ValueSide, display: crate::time_zone::Resolved) -> Self {
-        let mut values = Self { left, right, options: CompareOptions::default(), result: None, delta: None, display };
+    pub(in crate::app) fn new(left: ValueSide, right: ValueSide, display: crate::time_zone::Resolved, names: crate::value_delta::Names) -> Self {
+        let mut values = Self { left, right, options: CompareOptions::default(), result: None, delta: None, display, names };
         values.make_delta();
         values
     }
 
     fn make_delta(&mut self) {
-        self.delta = self.left.delta_side().zip(self.right.delta_side()).and_then(|(left, right)| crate::value_delta::between(&left, &right, &self.display));
+        self.delta = self.left.delta_side().zip(self.right.delta_side()).and_then(|(left, right)| crate::value_delta::between(&left, &right, &self.display, self.names));
     }
 
     pub(in crate::app) fn view(&self) -> View {
@@ -769,7 +771,7 @@ impl AppRoot {
     fn show_panel_compare(&mut self, tab_id: u64, source: CompareSource, at: CellRange, left: ValueSide, right: ValueSide, open: bool, cx: &mut Context<Self>) {
         let Some(connection) = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()) else { return };
         let display = self.compare_display_reader(&connection);
-        let mut values = ValuesCompare::new(left, right, display);
+        let mut values = ValuesCompare::new(left, right, display, crate::value_delta::Names::AB);
         match self.panel_compares.get_mut(&tab_id) {
             // The view and the toggles stay as the user left them.
             Some(panel) => {
@@ -943,7 +945,7 @@ impl AppRoot {
             }
             None => self.workspace.open_compare_tab(connection, &title),
         };
-        let mut values = ValuesCompare::new(left, right, display);
+        let mut values = ValuesCompare::new(left, right, display, crate::value_delta::Names::LeftRight);
         values.options = options;
         let state = DdlCompareState {
             left: CompareSide { id: None, label: values.left.label.clone() },
@@ -1263,7 +1265,7 @@ impl AppRoot {
         }
     }
 
-    /// The distance between the two values (`Right is 3 h 12 m 5 s later`): a quiet chip after the title; a click copies the exact
+    /// The distance between the two values (`B is 3 h 12 m 5 s later` in the Value panel): a quiet chip after the title; a click copies the exact
     /// value (the duration as ISO 8601, the number as plain decimal), the tooltip has the exact span and both values.
     pub(super) fn delta_chip(key: CompareKey, delta: crate::value_delta::ValueDelta, cx: &mut Context<Self>) -> impl IntoElement {
         let (tooltip, copy) = (delta.tooltip, delta.copy);

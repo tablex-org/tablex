@@ -21,6 +21,12 @@ delta:
   earlier:
     en: "Right is %{span} earlier"
     vi: "Bên phải sớm hơn %{span}"
+  b_later:
+    en: "B is %{span} later"
+    vi: "B muộn hơn %{span}"
+  b_earlier:
+    en: "B is %{span} earlier"
+    vi: "B sớm hơn %{span}"
   days:
     en: "%{n} day%{s}"
     vi: "%{n} ngày%{s}"
@@ -45,6 +51,9 @@ delta:
   number:
     en: "Right − Left = %{diff}%{percent}"
     vi: "Phải − Trái = %{diff}%{percent}"
+  b_number:
+    en: "B − A = %{diff}%{percent}"
+    vi: "B − A = %{diff}%{percent}"
   equal:
     en: Equal
     vi: Bằng nhau
