@@ -2501,6 +2501,7 @@ impl AppRoot {
                             | ConnectionKind::Clickhouse
                             | ConnectionKind::Duckdb
                             | ConnectionKind::Mssql
+                            | ConnectionKind::Db2
                     )
                 })
     }

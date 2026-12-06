@@ -36,6 +36,7 @@ mod classify;
 pub use classify::Flavor;
 mod clickhouse;
 pub mod compare;
+mod db2;
 pub mod draft;
 mod duckdb;
 pub mod duplicate;
@@ -653,6 +654,7 @@ pub fn dialect_for(kind: ConnectionKind) -> Option<&'static dyn DdlDialect> {
         ConnectionKind::Duckdb => Some(&duckdb::DuckDb),
         ConnectionKind::Mssql => Some(&mssql::SqlServer),
         ConnectionKind::Oracle => Some(&oracle::Oracle),
+        ConnectionKind::Db2 => Some(&db2::Db2),
         ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
 }

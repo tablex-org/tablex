@@ -38,7 +38,7 @@ impl Family {
             ConnectionKind::Mysql | ConnectionKind::Mariadb => Some(Self::Mysql),
             ConnectionKind::Clickhouse => Some(Self::Clickhouse),
             ConnectionKind::Redis => Some(Self::Redis),
-            ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb => None,
+            ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb => None,
         }
     }
 

@@ -222,6 +222,7 @@ fn begin_statement(kind: ConnectionKind) -> &'static str {
 #[test]
 fn each_database_gets_a_begin_it_understands() {
     assert_eq!(begin_statement(ConnectionKind::Mssql), "BEGIN TRANSACTION");
+    assert_eq!(begin_statement(ConnectionKind::Db2), "BEGIN TRANSACTION");
     assert_eq!(begin_statement(ConnectionKind::Mysql), "START TRANSACTION");
     assert_eq!(begin_statement(ConnectionKind::Mariadb), "START TRANSACTION");
     assert_eq!(begin_statement(ConnectionKind::Postgres), "BEGIN");

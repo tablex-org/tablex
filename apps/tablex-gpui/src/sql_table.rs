@@ -86,6 +86,8 @@ impl SqlDialect {
     };
     /// What the Oracle driver advertises: `"…"` names, a backslash is an ordinary character, `LIKE` takes any operand.
     pub const ORACLE: Self = Self { like_requires_text_cast: false, ..Self::POSTGRES };
+    /// What the Db2 driver advertises: the same flags as Oracle's (`"…"` names, a backslash is an ordinary character).
+    pub const DB2: Self = Self::ORACLE;
     /// What the ClickHouse driver advertises: backticks, `"…"` a name too, a backslash an escape.
     pub const CLICKHOUSE: Self = Self { double_quote_identifiers: true, ..Self::MYSQL };
 
@@ -97,6 +99,7 @@ impl SqlDialect {
             ConnectionKind::Clickhouse => Self::CLICKHOUSE,
             ConnectionKind::Mssql => Self::MSSQL,
             ConnectionKind::Oracle => Self::ORACLE,
+            ConnectionKind::Db2 => Self::DB2,
             _ => Self::POSTGRES,
         }
     }
@@ -193,6 +196,8 @@ pub enum BinaryLiteral {
     Hex0x,
     /// `HEXTORAW('DEADBEEF')`: Oracle.
     HexToRaw,
+    /// `BLOB(X'DEADBEEF')`: Db2 (a bare `X'…'` is refused by a BLOB column).
+    Blob,
 }
 
 impl BinaryLiteral {
@@ -205,6 +210,7 @@ impl BinaryLiteral {
             ConnectionKind::Clickhouse | ConnectionKind::Duckdb => Self::ClickHouse,
             ConnectionKind::Mssql => Self::Hex0x,
             ConnectionKind::Oracle => Self::HexToRaw,
+            ConnectionKind::Db2 => Self::Blob,
             _ => Self::Postgres,
         }
     }
@@ -223,6 +229,7 @@ impl BinaryLiteral {
             Self::ClickHouse => format!("unhex('{hex}')"),
             Self::Hex0x => format!("0x{hex}"),
             Self::HexToRaw => format!("HEXTORAW('{hex}')"),
+            Self::Blob => format!("BLOB(X'{hex}')"),
         }
     }
 }

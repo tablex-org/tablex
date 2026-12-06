@@ -217,6 +217,40 @@ const ORACLE: Table = &[
     ),
 ];
 
+/// IBM Db2. A routine's or trigger's body is one statement, so the template holds no `;` of its own and "Run current statement"
+/// sends all of it; a name is quoted, so it is case sensitive like the catalog's (Db2 folds an unquoted one to upper case).
+/// The materialized query table is a `CREATE TABLE ... AS (query)`: it is listed with the materialized views.
+const DB2: Table = &[
+    (CreateKind::View, "-- Name the view and write its query, then run the statement.\nCREATE VIEW {ns}{q:new_view} AS\nSELECT column_name\nFROM table_name;"),
+    (
+        CreateKind::MaterializedView,
+        "-- Name the materialized query table and write its query; it is empty until REFRESH TABLE.\nCREATE TABLE {ns}{q:new_materialized_view} AS (\nSELECT column_name\nFROM table_name\n)\nDATA INITIALLY DEFERRED\nREFRESH DEFERRED;",
+    ),
+    (
+        CreateKind::Function,
+        "-- Name the function, list its arguments and return type, and write its result (one RETURN).\nCREATE OR REPLACE FUNCTION {ns}{q:new_function}(arg1 INTEGER)\nRETURNS INTEGER\nLANGUAGE SQL\nRETURN arg1;",
+    ),
+    (
+        CreateKind::Procedure,
+        "-- Name the procedure, list its parameters and write its body between BEGIN and END; run it with CALL.\nCREATE OR REPLACE PROCEDURE {ns}{q:new_procedure}(IN arg1 INTEGER)\nLANGUAGE SQL\nBEGIN\nEND;",
+    ),
+    (CreateKind::Sequence, "-- Name the sequence and set where it starts and how it steps.\nCREATE SEQUENCE {ns}{q:new_sequence}\n  START WITH 1\n  INCREMENT BY 1;"),
+    (
+        CreateKind::Trigger,
+        "-- Name the trigger, choose the table and the event, and write the one statement it runs (n holds the new row).\nCREATE OR REPLACE TRIGGER {ns}{q:new_trigger}\n  AFTER INSERT ON {tbl}\n  REFERENCING NEW AS n\n  FOR EACH ROW MODE DB2SQL\n  INSERT INTO {ns}{q:log_table} (column_name) VALUES (n.column_name);",
+    ),
+    (CreateKind::Column, "-- Name the column and set its type, then run the statement.\nALTER TABLE {tbl}\n  ADD COLUMN {q:new_column} VARCHAR(255);"),
+    (CreateKind::Index, "-- Name the index and list the columns it covers.\nCREATE INDEX {ns}{q:new_index}\n  ON {tbl} ({q:column_name});"),
+    (
+        CreateKind::Constraint,
+        "-- Name the constraint and list the columns that must be unique (each NOT NULL), or write a CHECK instead.\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_constraint} UNIQUE ({q:column_name});",
+    ),
+    (
+        CreateKind::ForeignKey,
+        "-- Name the foreign key, the column, and the table and column it references.\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_foreign_key} FOREIGN KEY ({q:column_name})\n  REFERENCES {ns}{q:referenced_table} ({q:referenced_column});",
+    ),
+];
+
 /// MySQL and MariaDB. A routine's or trigger's body is one statement: a `BEGIN ... END` block holds
 /// `;` and needs the client's `DELIMITER`.
 const MYSQL: Table = &[
@@ -301,6 +335,7 @@ fn tables(kind: ConnectionKind) -> [Table; 2] {
         ConnectionKind::Duckdb => [DUCKDB, &[]],
         ConnectionKind::Mssql => [MSSQL, &[]],
         ConnectionKind::Oracle => [ORACLE, &[]],
+        ConnectionKind::Db2 => [DB2, &[]],
         ConnectionKind::Mongodb | ConnectionKind::Redis => [&[], &[]],
     }
 }
@@ -398,8 +433,15 @@ mod tests {
     use super::*;
     use engine_driver_kit::sql::{classify, Keyword, SqlLexOptions};
 
-    const SQL_KINDS: [ConnectionKind; 6] =
-        [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Sqlite, ConnectionKind::Clickhouse, ConnectionKind::Duckdb];
+    const SQL_KINDS: [ConnectionKind; 7] = [
+        ConnectionKind::Postgres,
+        ConnectionKind::Mysql,
+        ConnectionKind::Mariadb,
+        ConnectionKind::Sqlite,
+        ConnectionKind::Clickhouse,
+        ConnectionKind::Duckdb,
+        ConnectionKind::Db2,
+    ];
 
     fn lex(kind: ConnectionKind) -> SqlLexOptions {
         crate::app::data_transfer::order::lex_options(kind)
@@ -484,6 +526,9 @@ mod tests {
         // DuckDB: no triggers or routines; a unique index is its unique constraint, and no foreign key is added later.
         assert_eq!(ns(ConnectionKind::Duckdb), [View, Sequence, Type]);
         assert_eq!(table(ConnectionKind::Duckdb), [Column, Index, Constraint]);
+        // Db2: a materialized query table is a table, listed with the materialized views; no types to browse.
+        assert_eq!(ns(ConnectionKind::Db2), [View, MaterializedView, Function, Procedure, Sequence, Trigger]);
+        assert_eq!(table(ConnectionKind::Db2), [Trigger, Column, Index, Constraint, ForeignKey]);
         for kind in [ConnectionKind::Mongodb, ConnectionKind::Redis] {
             assert!(ns(kind).is_empty() && table(kind).is_empty(), "{kind:?}");
         }

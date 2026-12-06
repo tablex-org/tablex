@@ -297,7 +297,7 @@ impl ProcessEngine {
             ConnectionKind::Clickhouse => Some(&CLICKHOUSE),
             ConnectionKind::Mssql => Some(&MSSQL),
             ConnectionKind::Oracle => Some(&ORACLE),
-            ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
+            ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
         }
     }
 

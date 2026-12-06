@@ -206,7 +206,7 @@ fn read(kind: ConnectionKind, data_type: &str) -> Family {
 
 /// `family` in the words of the server `kind`.
 pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
-    use ConnectionKind::{Clickhouse, Duckdb, Mariadb, Mssql, Mysql, Oracle, Postgres, Sqlite};
+    use ConnectionKind::{Clickhouse, Db2, Duckdb, Mariadb, Mssql, Mysql, Oracle, Postgres, Sqlite};
     match (kind, family) {
         // An integer past 64 bits and a decimal past 15 digits would be rounded by SQLite's NUMERIC (a double): text keeps them.
         (Sqlite, Family::Integer { bits, unsigned: true }) if bits >= 64 => "TEXT".into(),
@@ -367,6 +367,29 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
         (Oracle, Family::Text { .. } | Family::Json | Family::Other) => "CLOB".into(),
         (Oracle, Family::Binary) => "BLOB".into(),
 
+        // Db2: DECIMAL holds 31 digits (DECFLOAT(34) any scale, 34 digits), a VARCHAR as many bytes as the smallest page leaves, and a
+        // BOOLEAN is kept as the SMALLINT the driver reads it as.
+        (Db2, Family::Integer { bits: 8, .. }) | (Db2, Family::Integer { bits: 16, unsigned: false }) => "SMALLINT".into(),
+        (Db2, Family::Integer { bits: 16 | 24, .. }) | (Db2, Family::Integer { bits: 32, unsigned: false }) => "INTEGER".into(),
+        (Db2, Family::Integer { bits: 32, unsigned: true }) | (Db2, Family::Integer { bits: 64, unsigned: false }) => "BIGINT".into(),
+        (Db2, Family::Integer { bits: 64, unsigned: true }) => "DECIMAL(20,0)".into(),
+        (Db2, Family::Integer { .. }) => "VARCHAR(80)".into(),
+        (Db2, Family::Decimal { precision: Some(precision), scale }) if precision <= 31 => {
+            format!("DECIMAL({},{})", precision.max(1), scale.unwrap_or(0).min(precision))
+        }
+        (Db2, Family::Decimal { .. }) => "DECFLOAT(34)".into(),
+        (Db2, Family::Float { double: false }) => "REAL".into(),
+        (Db2, Family::Float { double: true }) => "DOUBLE".into(),
+        (Db2, Family::Boolean) => "SMALLINT".into(),
+        (Db2, Family::Date) => "DATE".into(),
+        (Db2, Family::Time) => "TIME".into(),
+        (Db2, Family::Timestamp { .. }) => "TIMESTAMP(6)".into(),
+        (Db2, Family::Text { length: Some(length), fixed: true }) if length <= 255 => format!("CHAR({length})"),
+        (Db2, Family::Text { length: Some(length), .. }) if length <= 4_000 => format!("VARCHAR({length})"),
+        (Db2, Family::Uuid) => "CHAR(36)".into(),
+        (Db2, Family::Text { .. } | Family::Json | Family::Other) => "CLOB".into(),
+        (Db2, Family::Binary) => "BLOB".into(),
+
         // Not SQL kinds: no table is created there.
         (_, _) => "text".into(),
     }
@@ -396,7 +419,7 @@ pub(in crate::app) fn map_type(from: ConnectionKind, data_type: &str, to: Connec
 
 /// [`map_type`], with a note where the new type cannot hold everything the old one could.
 pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: ConnectionKind, labels: Labels) -> Mapped {
-    use ConnectionKind::{Clickhouse, Duckdb, Mariadb, Mysql, Oracle, Postgres};
+    use ConnectionKind::{Clickhouse, Db2, Duckdb, Mariadb, Mysql, Oracle, Postgres};
     // A result column of a query is labelled by the driver with a bare type (`varchar`, `char`, `decimal`, `enum`, `datetime`): as
     // written it would make another column (CHAR(1), DECIMAL(10,0), a DATETIME with no fraction, an ENUM with no values, or an
     // error). What the label cannot say is taken from the family, which holds every value. A catalog says the size where it has
@@ -429,6 +452,10 @@ pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: 
         (_, Oracle, Family::Decimal { precision: Some(precision), .. }) if precision > 38 => Some("Oracle holds 38 digits: a larger decimal is rounded to NUMBER(38)."),
         (_, Oracle, Family::Time) => Some("Oracle has no time-of-day type: the time is kept as text."),
         (_, Oracle, Family::Boolean) => Some("A boolean is kept as NUMBER(1): 1 and 0."),
+        (_, Db2, Family::Decimal { precision: None, .. }) => Some("No precision: DECFLOAT(34) keeps 34 digits at any scale."),
+        (_, Db2, Family::Decimal { precision: Some(precision), .. }) if precision > 31 => Some("DECIMAL holds 31 digits: a larger decimal is kept as DECFLOAT(34), which holds 34."),
+        (_, Db2, Family::Boolean) => Some("A boolean is kept as SMALLINT: 1 and 0."),
+        (_, Db2, Family::Timestamp { zoned: true }) => Some("TIMESTAMP has no time zone: the instant is stored as its UTC time of day."),
         _ => None,
     };
     Mapped { data_type: render(family, to), note }
@@ -684,6 +711,57 @@ mod tests {
         assert_eq!(mapped(Mysql, "bigint unsigned", oracle), "NUMBER(20)");
         // The same server keeps what it reports.
         assert_eq!(mapped(oracle, "VARCHAR2(40 CHAR)", oracle), "VARCHAR2(40 CHAR)");
+    }
+
+    #[test]
+    fn db2_types_map_both_ways() {
+        let db2 = ConnectionKind::Db2;
+        for (from, to) in [
+            ("INTEGER", "integer"),
+            ("BIGINT", "bigint"),
+            ("SMALLINT", "smallint"),
+            ("DECIMAL(10,2)", "numeric(10,2)"),
+            ("DECFLOAT(34)", "text"),
+            ("VARCHAR(40)", "varchar(40)"),
+            ("CHARACTER(3)", "char(3)"),
+            ("CLOB(1048576)", "text"),
+            ("DATE", "date"),
+            ("TIME", "time"),
+            ("TIMESTAMP(6)", "timestamp"),
+            ("DOUBLE", "double precision"),
+            ("REAL", "real"),
+            ("BLOB(1048576)", "bytea"),
+            ("XML", "text"),
+        ] {
+            assert_eq!(mapped(db2, from, Postgres), to, "{from}");
+        }
+        for (from, to) in [
+            ("smallint", "SMALLINT"),
+            ("integer", "INTEGER"),
+            ("bigint", "BIGINT"),
+            ("numeric(10,2)", "DECIMAL(10,2)"),
+            ("numeric(40,2)", "DECFLOAT(34)"),
+            ("numeric", "DECFLOAT(34)"),
+            ("double precision", "DOUBLE"),
+            ("real", "REAL"),
+            ("boolean", "SMALLINT"),
+            ("date", "DATE"),
+            ("time", "TIME"),
+            ("timestamp", "TIMESTAMP(6)"),
+            ("timestamptz", "TIMESTAMP(6)"),
+            ("varchar(40)", "VARCHAR(40)"),
+            ("varchar(9000)", "CLOB"),
+            ("char(3)", "CHAR(3)"),
+            ("text", "CLOB"),
+            ("bytea", "BLOB"),
+            ("uuid", "CHAR(36)"),
+            ("jsonb", "CLOB"),
+        ] {
+            assert_eq!(mapped(Postgres, from, db2), to, "{from}");
+        }
+        assert_eq!(mapped(Mysql, "bigint unsigned", db2), "DECIMAL(20,0)");
+        // The same server keeps what it reports.
+        assert_eq!(mapped(db2, "VARCHAR(40)", db2), "VARCHAR(40)");
     }
 
     #[test]

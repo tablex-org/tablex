@@ -258,6 +258,14 @@ pub(super) fn stats_sql(kind: ConnectionKind, database: &str, schema: &str) -> O
              WHERE o.owner = {} AND o.object_type IN ('TABLE', 'VIEW')",
             literal(dialect, place)
         ),
+        // The optimizer's row estimate (`CARD`, -1 until statistics are gathered) and the pages the table takes (`FPAGES`) times the page
+        // size of its table space, with the remark of the table or view.
+        ConnectionKind::Db2 => format!(
+            "SELECT t.TABNAME, CASE t.TYPE WHEN 'V' THEN 'VIEW' ELSE 'TABLE' END, t.CARD, t.FPAGES * s.PAGESIZE, t.REMARKS \
+             FROM SYSCAT.TABLES t LEFT JOIN SYSCAT.TABLESPACES s ON s.TBSPACEID = t.TBSPACEID \
+             WHERE t.TABSCHEMA = {} AND t.TYPE IN ('T', 'V')",
+            literal(dialect, place)
+        ),
         ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis => return None,
     })
 }
@@ -515,6 +523,22 @@ mod tests {
             vec![Some("RECENT".into()), Some("VIEW".into()), None, None, Some("Last week".into())],
         ];
         let found = parse_stats(ConnectionKind::Oracle, &rows);
+        assert_eq!(found["ORDERS"].label.as_deref(), Some("1.2K rows \u{00B7} 80 KB"));
+        assert_eq!(found["FRESH"].label, None, "no statistics gathered yet");
+        assert_eq!(found["RECENT"].label, None, "a view has no rows or size of its own");
+    }
+
+    #[test]
+    fn db2_reads_the_optimizers_estimate_and_the_pages_of_the_schema() {
+        let sql = stats_sql(ConnectionKind::Db2, "TESTDB", "SH'OP").unwrap();
+        assert!(sql.contains("SYSCAT.TABLES") && sql.contains("t.CARD") && sql.contains("t.FPAGES * s.PAGESIZE") && sql.ends_with("t.TABSCHEMA = 'SH''OP' AND t.TYPE IN ('T', 'V')"), "{sql}");
+        let rows: TextRows = vec![
+            vec![Some("ORDERS".into()), Some("TABLE".into()), Some("1200".into()), Some("81920".into()), Some("Customer orders".into())],
+            // No statistics gathered yet: `CARD` and `FPAGES` are -1.
+            vec![Some("FRESH".into()), Some("TABLE".into()), Some("-1".into()), Some("-4096".into()), None],
+            vec![Some("RECENT".into()), Some("VIEW".into()), Some("-1".into()), None, Some("Last week".into())],
+        ];
+        let found = parse_stats(ConnectionKind::Db2, &rows);
         assert_eq!(found["ORDERS"].label.as_deref(), Some("1.2K rows \u{00B7} 80 KB"));
         assert_eq!(found["FRESH"].label, None, "no statistics gathered yet");
         assert_eq!(found["RECENT"].label, None, "a view has no rows or size of its own");

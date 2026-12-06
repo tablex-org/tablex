@@ -57,6 +57,21 @@ fn oracle_writes_dates_as_typed_literals_and_bytes_with_hextoraw() {
     assert_eq!(results::copy::sql_literal(Some("2024-01-31"), "date", copy_postgres()).unwrap(), "'2024-01-31'");
 }
 
+#[test]
+fn db2_quotes_dates_and_writes_bytes_as_a_blob_of_a_hex_constant() {
+    let db2 = SqlTarget {
+        dialect: crate::sql_table::SqlDialect::DB2,
+        binary: crate::sql_table::BinaryLiteral::for_kind(crate::connections::ConnectionKind::Db2),
+    };
+    let literal = |raw: &str, data_type: &str| results::copy::sql_literal(Some(raw), data_type, db2).unwrap();
+    // Db2 reads a quoted ISO date or timestamp as the column's own type; it has no `DATE '…'` constant.
+    assert_eq!(literal("2024-01-31", "DATE"), "'2024-01-31'");
+    assert_eq!(literal("2024-01-31 10:20:30.123456", "TIMESTAMP(6)"), "'2024-01-31 10:20:30.123456'");
+    assert_eq!(literal("it's", "VARCHAR(10)"), "'it''s'");
+    assert_eq!(literal("12.5", "DECIMAL(10,2)"), "12.5");
+    assert_eq!(literal("0x0a0b", "BLOB(1048576)"), "BLOB(X'0a0b')");
+}
+
 /// One row with a 30-digit numeric key, a string holding a backslash and a
 /// quote, a column literally named `count`, a boolean, a binary value and a NULL.
 fn engine_row(target: SqlTarget, postgres_bytea: bool) -> CopyData {

@@ -34,6 +34,7 @@ pub fn is_sql_kind(kind: ConnectionKind) -> bool {
             | ConnectionKind::Clickhouse
             | ConnectionKind::Duckdb
             | ConnectionKind::Mssql
+            | ConnectionKind::Db2
     )
 }
 
@@ -184,7 +185,8 @@ pub fn catalog_children(load: &LoadRequest, nodes: &[NavigatorNode]) -> Vec<Load
                 ..
             } => {
                 let table_like = match (group, node.kind.as_str()) {
-                    (ObjectGroup::Tables, "table") => Some(KindOfObject::Table),
+                    // A Db2 alias opens, describes and lists like a table.
+                    (ObjectGroup::Tables, "table" | "alias") => Some(KindOfObject::Table),
                     (ObjectGroup::Views, "view") => Some(KindOfObject::View),
                     (ObjectGroup::MaterializedViews, "materialized_view") => {
                         Some(KindOfObject::MaterializedView)
@@ -506,6 +508,27 @@ mod tests {
             labels(ObjectGroup::MaterializedViews),
             [("rollup".to_string(), Some(KindOfObject::MaterializedView))]
         );
+    }
+
+    #[test]
+    fn a_db2_alias_is_a_table_like_row_of_the_tables_group_only() {
+        let nodes = [
+            node("table", "orders", json!({"object": "orders"})),
+            node("alias", "orders_now", json!({"object": "orders_now"})),
+            node("view", "daily", json!({"object": "daily"})),
+        ];
+        let labels = |group| {
+            catalog_children(&objects(group), &nodes)
+                .into_iter()
+                .map(|child| (child.label, child.object_kind))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(ObjectGroup::Tables),
+            [("orders".to_string(), Some(KindOfObject::Table)), ("orders_now".to_string(), Some(KindOfObject::Table))]
+        );
+        assert_eq!(labels(ObjectGroup::Views), [("daily".to_string(), Some(KindOfObject::View))]);
+        assert!(labels(ObjectGroup::Functions).is_empty());
     }
 
     #[test]

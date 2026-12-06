@@ -549,6 +549,7 @@ fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Clickhouse => "ClickHouse",
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
+        ConnectionKind::Db2 => "IBM Db2",
     }
 }
 

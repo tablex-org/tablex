@@ -68,7 +68,8 @@ impl TlsFamily {
             | ConnectionKind::Duckdb
             | ConnectionKind::Redis
             | ConnectionKind::Clickhouse
-            | ConnectionKind::Oracle => None,
+            | ConnectionKind::Oracle
+            | ConnectionKind::Db2 => None,
         }
     }
 

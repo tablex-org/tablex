@@ -78,7 +78,7 @@ fn row_limit(kind: ConnectionKind) -> Option<String> {
         | ConnectionKind::Duckdb => Some(format!("LIMIT {SELECT_ROWS}")),
         // `SELECT TOP n`: the clause goes after SELECT, not at the end (see `generate`).
         ConnectionKind::Mssql => Some(format!("TOP {SELECT_ROWS}")),
-        ConnectionKind::Oracle => Some(format!("FETCH FIRST {SELECT_ROWS} ROWS ONLY")),
+        ConnectionKind::Oracle | ConnectionKind::Db2 => Some(format!("FETCH FIRST {SELECT_ROWS} ROWS ONLY")),
         ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
 }
@@ -328,6 +328,18 @@ mod tests {
         assert_eq!(sql(&columns), "SELECT TOP 100\n  \"a\",\n  \"b\",\n  \"c\",\n  \"d\"\nFROM \"dbo\".\"t\";");
         assert_eq!(row_limit(ConnectionKind::Mssql).as_deref(), Some("TOP 100"));
         assert!(has_row_identifying_key(ConnectionKind::Mssql));
+    }
+
+    #[test]
+    fn db2_limits_rows_with_fetch_first_after_the_table() {
+        let columns: Vec<_> = ["a", "b"].into_iter().map(|name| column(name, false)).collect();
+        let limit = row_limit(ConnectionKind::Db2).unwrap();
+        assert_eq!(limit, "FETCH FIRST 100 ROWS ONLY");
+        assert_eq!(
+            generate(GenerateKind::Select, SqlDialect::DB2, &limit, Some("SHOP"), "ORDERS", &columns).unwrap(),
+            "SELECT \"a\", \"b\"\nFROM \"SHOP\".\"ORDERS\"\nFETCH FIRST 100 ROWS ONLY;"
+        );
+        assert!(has_row_identifying_key(ConnectionKind::Db2));
     }
 
     #[test]

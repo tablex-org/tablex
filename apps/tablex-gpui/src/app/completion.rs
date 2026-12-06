@@ -886,6 +886,8 @@ fn default_namespace(kind: Option<ConnectionKind>, tab: &Tab) -> Option<&str> {
         // DuckDB's default schema, `main`, in the default catalog.
         Some(ConnectionKind::Duckdb) => schema.or(Some("main")),
         Some(ConnectionKind::Mssql) => schema.or(Some("dbo")),
+        // The session's own schema (the user's, unless `currentSchema` says another) is not known here.
+        Some(ConnectionKind::Db2) => schema,
         _ => schema.or(Some("public")),
     }
 }

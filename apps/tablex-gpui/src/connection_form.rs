@@ -305,6 +305,7 @@ impl ConnectionFormState {
             ConnectionKind::Duckdb => connections::DB_TYPE_DUCKDB.to_string(),
             ConnectionKind::Mssql => connections::DB_TYPE_MSSQL.to_string(),
             ConnectionKind::Oracle => connections::DB_TYPE_ORACLE.to_string(),
+            ConnectionKind::Db2 => connections::DB_TYPE_DB2.to_string(),
         };
         let reuses_saved_password = self.password.is_empty()
             && original.is_some_and(|original| {
@@ -427,7 +428,7 @@ impl ConnectionFormState {
             ConnectionKind::Postgres => Some(format!("connect_timeout={seconds}")),
             ConnectionKind::Mongodb => Some(format!("connectTimeoutMS={}", seconds * 1000)),
             ConnectionKind::Mssql => Some(format!("loginTimeout={seconds}")),
-            ConnectionKind::Oracle => Some(format!("connect_timeout={seconds}")),
+            ConnectionKind::Oracle | ConnectionKind::Db2 => Some(format!("connect_timeout={seconds}")),
             _ => None,
         }
     }
@@ -503,7 +504,7 @@ impl ConnectionFormState {
                 (ConnectionKind::Mssql, Some(("loginTimeout", value))) if value.parse::<u32>().is_ok() => {
                     self.connect_timeout = value.to_string();
                 }
-                (ConnectionKind::Oracle, Some(("connect_timeout", value))) if value.parse::<u32>().is_ok() => {
+                (ConnectionKind::Oracle | ConnectionKind::Db2, Some(("connect_timeout", value))) if value.parse::<u32>().is_ok() => {
                     self.connect_timeout = value.to_string();
                 }
                 (ConnectionKind::Mongodb, Some(("connectTimeoutMS", value))) => {
@@ -1429,6 +1430,49 @@ mod tests {
         assert_eq!((reopened.host.as_str(), reopened.port.as_str(), reopened.database.as_str()), ("db.example.com", "1433", "sales"));
         assert_eq!((reopened.tls.mode, reopened.connect_timeout.as_str()), (TlsMode::Require, "9"));
         assert_eq!(reopened.uri_options, "");
+    }
+
+    #[test]
+    fn db2_form_writes_and_reads_its_uri_with_tls_security_and_timeout() {
+        let mut form = ConnectionFormState::new(ConnectionKind::Db2);
+        form.name = "Ledger".into();
+        form.host = "db.example.com".into();
+        form.port = "50443".into();
+        form.username = "db2inst1".into();
+        form.password = "p@ss".into();
+        form.database = "SAMPLE".into();
+        form.connect_timeout = "9".into();
+        form.uri_options = "tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted&currentSchema=APP".into();
+        let uri = form.persisted_uri().unwrap();
+        assert_eq!(
+            uri,
+            "db2://db2inst1@db.example.com:50443/SAMPLE?tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted&currentSchema=APP&connect_timeout=9"
+        );
+        assert!(!uri.contains("p%40ss") && !uri.contains("p@ss"), "the password never reaches the stored URI: {uri}");
+        let record = form.to_record(10.0, None).unwrap();
+        assert_eq!(record.db_type, "db2");
+        let saved = SavedConnection::from_record(&record);
+        assert_eq!((saved.kind, saved.disabled), (ConnectionKind::Db2, false));
+
+        // Reading it back: the fields, the timeout out of the options, the rest of the options as they were.
+        let reopened = ConnectionFormState::from_saved(&saved);
+        assert_eq!(reopened.kind, ConnectionKind::Db2);
+        assert_eq!((reopened.host.as_str(), reopened.port.as_str(), reopened.database.as_str()), ("db.example.com", "50443", "SAMPLE"));
+        assert_eq!((reopened.username.as_str(), reopened.connect_timeout.as_str()), ("db2inst1", "9"));
+        assert_eq!(reopened.uri_options, "tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted&currentSchema=APP");
+        assert_eq!(reopened.persisted_uri().unwrap(), uri);
+
+        // A pasted URL: the scheme names the kind, the default port is the driver's.
+        let mut pasted = ConnectionFormState::new(ConnectionKind::Db2);
+        pasted.name = "n".into();
+        pasted.uri = "db2://u:pw@h/SAMPLE?security=plain".into();
+        pasted.use_uri = true;
+        pasted.parse_uri_fields();
+        assert_eq!((pasted.host.as_str(), pasted.port.as_str(), pasted.database.as_str(), pasted.uri_options.as_str()), ("h", "", "SAMPLE", "security=plain"));
+        assert!(pasted.validate().is_ok(), "{:?}", pasted.validate());
+        assert!(connections::validate_uri(ConnectionKind::Db2, "db2://h/SAMPLE").is_ok());
+        assert!(connections::validate_uri(ConnectionKind::Db2, "oracle://h/SAMPLE").is_err());
+        assert!(crate::connection_tls::TlsFamily::of(ConnectionKind::Db2).is_none(), "the options are written as typed");
     }
 
     #[test]

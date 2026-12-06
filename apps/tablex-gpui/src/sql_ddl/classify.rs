@@ -25,6 +25,8 @@ pub enum Flavor {
     SqlServer,
     /// Oracle: `number(p, s)`, `varchar2(n)`, a `timestamp` keeps 6 digits, a `date` has seconds.
     Oracle,
+    /// Db2: `integer`, `varchar(n)`, a `timestamp` keeps 6 digits, a bare `float` is a double, a `date` has no time.
+    Db2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +109,7 @@ fn parse(flavor: Flavor, original: &str) -> Ty {
         },
         "real" | "float4" | "float32" => Ty::Float(1),
         "double" | "float8" | "float64" => Ty::Float(2),
-        "float" if flavor == Flavor::SqlServer && args.is_empty() => Ty::Float(2),
+        "float" if matches!(flavor, Flavor::SqlServer | Flavor::Db2) && args.is_empty() => Ty::Float(2),
         "float" => match args.first() {
             Some(precision) if *precision > 24 => Ty::Float(2),
             _ => Ty::Float(1),
@@ -158,7 +160,7 @@ fn integer_digits(bits: u32, unsigned: bool) -> u32 {
 fn digits(flavor: Flavor, written: Option<u32>) -> Option<u32> {
     written.or(match flavor {
         Flavor::MySql => Some(0),
-        Flavor::Postgres | Flavor::Oracle => Some(6),
+        Flavor::Postgres | Flavor::Oracle | Flavor::Db2 => Some(6),
         // `datetime2` and `time` keep 7 digits when none are written.
         Flavor::SqlServer => Some(7),
         Flavor::Sqlite | Flavor::ClickHouse => None,
@@ -168,7 +170,7 @@ fn digits(flavor: Flavor, written: Option<u32>) -> Option<u32> {
 /// Whether a `date` fits the time type `to` without losing a day.
 fn date_fits(flavor: Flavor, kind: MomentKind, zone: bool) -> bool {
     match flavor {
-        Flavor::Postgres | Flavor::Sqlite | Flavor::SqlServer | Flavor::Oracle => kind == MomentKind::Timestamp && !zone,
+        Flavor::Postgres | Flavor::Sqlite | Flavor::SqlServer | Flavor::Oracle | Flavor::Db2 => kind == MomentKind::Timestamp && !zone,
         // `timestamp` only covers 1970 to 2038.
         Flavor::MySql => kind == MomentKind::Datetime,
         Flavor::ClickHouse => false,

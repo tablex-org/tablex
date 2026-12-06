@@ -108,6 +108,9 @@ pub(in crate::app) fn key_type_allowed(kind: ConnectionKind, data_type: &str) ->
         ConnectionKind::Oracle => {
             matches!(head, "number" | "varchar2" | "nvarchar2" | "char" | "nchar" | "date" | "timestamp") && !data_type.to_ascii_lowercase().contains("zone")
         }
+        // Exact numbers, text and dates compare through a quoted literal (`'2024-01-31'`) as the database orders them; a float, a
+        // DECFLOAT, bytes, a LOB and `xml` do not.
+        ConnectionKind::Db2 => matches!(head, "smallint" | "integer" | "int" | "bigint" | "decimal" | "numeric" | "char" | "character" | "varchar" | "date" | "timestamp"),
         // A ClickHouse key is a sorting key: several rows can share it.
         ConnectionKind::Clickhouse | ConnectionKind::Mongodb | ConnectionKind::Redis => false,
     }
@@ -558,6 +561,7 @@ impl PageReader {
             // A read-only transaction reads the data as of its first statement, for every statement of it (the driver ends it with the
             // `ROLLBACK` below, and does not commit what it reads).
             ConnectionKind::Oracle => begun(self, "SET TRANSACTION READ ONLY"),
+            ConnectionKind::Db2 => SnapshotState::Unavailable("Db2 reads each statement as of its own start unless the isolation is raised to repeatable read"),
             ConnectionKind::Mongodb | ConnectionKind::Redis => SnapshotState::Unavailable("not a SQL connection"),
         }
     }

@@ -215,6 +215,8 @@ impl ObjectGroup {
             }
             Some(ConnectionKind::Sqlite) => &[Tables, Views, Triggers],
             Some(ConnectionKind::Oracle) => &[Tables, Views, MaterializedViews, Functions, Procedures, Sequences, Triggers, Types],
+            // Aliases list with the tables; the driver has no types to browse.
+            Some(ConnectionKind::Db2) => &[Tables, Views, MaterializedViews, Functions, Procedures, Sequences, Triggers],
             // DuckDB's navigator lists tables and views; it has no triggers or routines to browse.
             _ => &[Tables, Views],
         }
@@ -261,7 +263,8 @@ impl TableFolder {
                 | ConnectionKind::Mariadb
                 | ConnectionKind::Sqlite
                 | ConnectionKind::Mssql
-                | ConnectionKind::Oracle,
+                | ConnectionKind::Oracle
+                | ConnectionKind::Db2,
             ) if !view => &[Columns, Indexes, Constraints, ForeignKeys, Triggers],
             // Primary key, unique and check constraints and foreign keys; DuckDB has no triggers.
             Some(ConnectionKind::Duckdb) if !view => &[Columns, Indexes, Constraints, ForeignKeys],
@@ -275,7 +278,8 @@ impl TableFolder {
                 | ConnectionKind::Clickhouse
                 | ConnectionKind::Duckdb
                 | ConnectionKind::Mssql
-                | ConnectionKind::Oracle,
+                | ConnectionKind::Oracle
+                | ConnectionKind::Db2,
             ) => &[Columns],
             _ => &[],
         }
@@ -2740,16 +2744,18 @@ pub fn driver_title(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Duckdb => "DuckDB",
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
+        ConnectionKind::Db2 => "IBM Db2",
     }
 }
 
 /// The order of the database-type sections.
-const DRIVER_SECTIONS: [ConnectionKind; 10] = [
+const DRIVER_SECTIONS: [ConnectionKind; 11] = [
     ConnectionKind::Postgres,
     ConnectionKind::Mysql,
     ConnectionKind::Mariadb,
     ConnectionKind::Mssql,
     ConnectionKind::Oracle,
+    ConnectionKind::Db2,
     ConnectionKind::Sqlite,
     ConnectionKind::Duckdb,
     ConnectionKind::Clickhouse,
@@ -4275,6 +4281,18 @@ mod tests {
         assert_eq!(driver_title(ConnectionKind::Duckdb), "DuckDB");
         assert!(crate::navigator::sql_driver::is_sql_kind(ConnectionKind::Duckdb));
         assert_eq!(titles(ConnectionKind::Clickhouse), ["Tables", "Views"]);
+        // Db2 lists its aliases with the tables, and has no types to browse.
+        assert_eq!(
+            titles(ConnectionKind::Db2),
+            ["Tables", "Views", "Materialized Views", "Functions", "Procedures", "Sequences", "Triggers"]
+        );
+        assert_eq!(
+            crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Db2), false),
+            [TableFolder::Columns, TableFolder::Indexes, TableFolder::Constraints, TableFolder::ForeignKeys, TableFolder::Triggers]
+        );
+        assert_eq!(crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Db2), true), [TableFolder::Columns]);
+        assert_eq!(driver_title(ConnectionKind::Db2), "IBM Db2");
+        assert!(crate::navigator::sql_driver::is_sql_kind(ConnectionKind::Db2));
         assert_eq!(ObjectGroup::for_kind(None), [Tables, Views]);
         // Only the table-like groups have columns; every other group asks for its own kind.
         assert!([Tables, Views, MaterializedViews].iter().all(|group| group.is_table_like()));

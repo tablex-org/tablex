@@ -901,6 +901,12 @@ impl ConnectionDialogInputs {
                 "1521",
                 "localhost",
             ),
+            ConnectionKind::Db2 => (
+                "db2://user:password@host:50000/database",
+                t!("connection_dialog.optional"),
+                "50000",
+                "localhost",
+            ),
             ConnectionKind::Redis => (
                 "redis://user:password@host:6379/0",
                 t!("connection_dialog.database_index_defaults_to_0"),
@@ -2585,6 +2591,7 @@ fn kind_named_by(uri: &str) -> Option<ConnectionKind> {
         "redis" | "rediss" => ConnectionKind::Redis,
         "clickhouse" => ConnectionKind::Clickhouse,
         "sqlserver" | "mssql" => ConnectionKind::Mssql,
+        "db2" => ConnectionKind::Db2,
         _ => return None,
     })
 }
@@ -3252,6 +3259,7 @@ fn database_asset(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Mariadb => Some("icons/mariadb.svg"),
         ConnectionKind::Mssql => Some("icons/sql-server.svg"),
         ConnectionKind::Oracle => Some("icons/oracle.svg"),
+        ConnectionKind::Db2 => Some("icons/db2.svg"),
     }
 }
 
@@ -3333,7 +3341,8 @@ fn category_for_kind(kind: ConnectionKind) -> PickerCategory {
         | ConnectionKind::Mysql
         | ConnectionKind::Mariadb
         | ConnectionKind::Mssql
-        | ConnectionKind::Oracle => PickerCategory::Relational,
+        | ConnectionKind::Oracle
+        | ConnectionKind::Db2 => PickerCategory::Relational,
         ConnectionKind::Clickhouse | ConnectionKind::Duckdb => PickerCategory::Analytics,
         ConnectionKind::Sqlite => PickerCategory::Lightweight,
         ConnectionKind::Mongodb | ConnectionKind::Redis => PickerCategory::DocsCacheSearch,
@@ -3373,6 +3382,7 @@ pub(crate) fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Duckdb => "DuckDB",
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
+        ConnectionKind::Db2 => "IBM Db2",
     }
 }
 
@@ -3851,6 +3861,7 @@ mod tests {
             "connection-picker-mariadb",
             "connection-picker-sql-server",
             "connection-picker-oracle",
+            "connection-picker-db2",
             // Presets: a database that speaks a driver's protocol.
             "connection-picker-cockroachdb",
             "connection-picker-tidb",
@@ -3861,7 +3872,6 @@ mod tests {
         }
         for selector in [
             "connection-picker-firebird",
-            "connection-picker-db2",
             "connection-picker-informix",
             "connection-picker-jdbcx",
             "connection-picker-cloud-spanner",
@@ -5718,6 +5728,35 @@ mod tests {
         assert_eq!(edited.to_record_saving(2.0, Some(&original), true).unwrap().uri, "mongodb+srv://cluster0.example.com/app");
     }
 
+
+    #[gpui::test]
+    fn a_db2_url_fills_the_fields_and_the_options_it_carries_are_saved_as_typed(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        let value = |cx: &mut gpui::VisualTestContext, input: &Entity<InputState>| text_of(cx, input);
+        // The scheme names the type, as it does for the other databases.
+        paste_in(
+            cx,
+            &inputs.uri,
+            "db2://db2inst1:p%40ss@db.example.com:50443/SAMPLE?tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted&connect_timeout=7",
+        );
+        assert_eq!(inputs.selected_kind(), ConnectionKind::Db2);
+        assert_eq!(value(cx, &inputs.host), "db.example.com");
+        assert_eq!(value(cx, &inputs.port), "50443");
+        assert_eq!(value(cx, &inputs.username), "db2inst1");
+        assert_eq!(value(cx, &inputs.password), "p@ss");
+        assert_eq!(value(cx, &inputs.database), "SAMPLE");
+        assert_eq!(value(cx, &inputs.connect_timeout), "7");
+        assert_eq!(value(cx, &inputs.uri_options), "tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted");
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Db2)));
+        form.name = "n".into();
+        assert_eq!(
+            form.persisted_uri().unwrap(),
+            "db2://db2inst1@db.example.com:50443/SAMPLE?tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted&connect_timeout=7"
+        );
+        assert_eq!(form.to_record(1.0, None).unwrap().db_type, "db2");
+        assert_eq!(kind_label(ConnectionKind::Db2), "IBM Db2");
+    }
 
     #[gpui::test]
     fn a_url_edited_while_the_host_field_is_empty_still_makes_no_choice_of_the_default(cx: &mut TestAppContext) {

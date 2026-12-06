@@ -59,6 +59,11 @@ pub(super) fn parse(jdbc_url: &str) -> JdbcTarget {
     };
     let (rest, query) = rest.split_once(['?', ';']).unwrap_or((rest, ""));
     let (authority, database) = rest.split_once('/').unwrap_or((rest, ""));
+    // Db2: `jdbc:db2://host:50000/SAMPLE:sslConnection=true;`: the first property follows the database after a colon.
+    let (database, query) = match database.split_once(':').filter(|_| scheme.eq_ignore_ascii_case("db2")) {
+        Some((database, property)) => (database, format!("{property};{query}")),
+        None => (database, query.to_owned()),
+    };
     let (userinfo, hosts) = authority.rsplit_once('@').unwrap_or(("", authority));
     let first = hosts.split(',').next().unwrap_or_default();
     let (host, port) = split_host_port(first);
@@ -77,7 +82,7 @@ pub(super) fn parse(jdbc_url: &str) -> JdbcTarget {
             "encrypt" => tls |= matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "strict" | "mandatory"),
             "trustservercertificate" => trust_certificate = matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes"),
             "password" => param_password = value,
-            "ssl" | "usessl" | "tls" | "secure" => {
+            "ssl" | "usessl" | "tls" | "secure" | "sslconnection" => {
                 tls |= matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on")
             }
             "sslmode" => {
@@ -195,6 +200,16 @@ mod tests {
         assert_eq!(target.database, "shop");
         assert_eq!(target.user, "u@x");
         assert_eq!(target.password.unwrap().expose(), "p/w");
+    }
+
+    #[test]
+    fn db2_urls_name_the_database_before_the_first_property_and_ask_for_tls_with_sslconnection() {
+        let plain = parse("jdbc:db2://db.example.com:50000/SAMPLE");
+        assert_eq!((plain.host.as_str(), plain.port, plain.database.as_str(), plain.tls), ("db.example.com", Some(50000), "SAMPLE", false));
+        let tls = parse("jdbc:db2://db.example.com:50443/SAMPLE:sslConnection=true;currentSchema=APP;");
+        assert_eq!((tls.host.as_str(), tls.port, tls.database.as_str(), tls.tls), ("db.example.com", Some(50443), "SAMPLE", true));
+        let user = parse("jdbc:db2://h/SAMPLE:user=db2inst1;");
+        assert_eq!((user.database.as_str(), user.user.as_str()), ("SAMPLE", "db2inst1"));
     }
 
     #[test]

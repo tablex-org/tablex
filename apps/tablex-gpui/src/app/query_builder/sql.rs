@@ -7,7 +7,7 @@
 //!   aggregate) in `WHERE`, or in `HAVING` for an aggregate. The text is put there as the user typed it, and the user runs the
 //!   statement: nothing is interpolated by tablex.
 //! * `GROUP BY` is written when an aggregate is used beside plain columns: every plain column that is output or sorted.
-//! * The limit is `TOP n` on SQL Server, a trailing `FETCH FIRST n ROWS ONLY` on Oracle and a trailing `LIMIT n` elsewhere.
+//! * The limit is `TOP n` on SQL Server, a trailing `FETCH FIRST n ROWS ONLY` on Oracle and Db2 and a trailing `LIMIT n` elsewhere.
 //! * Oracle writes a table alias without `AS`.
 //!
 //! Identifiers are quoted by the connection kind's `DdlDialect` (backticks, brackets, double quotes), schemas included.
@@ -360,6 +360,20 @@ mod tests {
         assert_eq!(Engine::of(ConnectionKind::Oracle).unwrap().join_kinds(), &JoinKind::ALL, "Oracle has FULL JOIN");
         builder.limit = None;
         assert!(!generate(&builder, ConnectionKind::Oracle).unwrap().contains("FETCH"));
+    }
+
+    #[test]
+    fn db2_fetches_first_rows_and_keeps_as_before_a_table_alias() {
+        let mut builder = Builder::default();
+        let staff = properties(&["id", "name", "boss_id"], &[(&["boss_id"], "staff", &["id"])]);
+        builder.add_table(table("staff"), staff.clone());
+        builder.add_table(table("staff"), staff);
+        builder.toggle_column(0, "name");
+        builder.limit = Some(25);
+        let sql = generate(&builder, ConnectionKind::Db2).unwrap();
+        assert!(sql.ends_with("\nFETCH FIRST 25 ROWS ONLY") && !sql.contains("LIMIT") && !sql.contains("TOP"), "{sql}");
+        assert!(sql.contains("INNER JOIN \"public\".\"staff\" AS \"staff_2\""), "{sql}");
+        assert_eq!(Engine::of(ConnectionKind::Db2).unwrap().join_kinds(), &JoinKind::ALL);
     }
 
     #[test]

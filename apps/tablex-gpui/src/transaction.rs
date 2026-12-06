@@ -35,7 +35,13 @@ pub enum CommitMode {
 /// What is sent before each statement of a Manual tab, result ignored. `None`: MySQL and
 /// MariaDB, whose session runs with autocommit off, and the kinds without a manual mode.
 pub fn begin_statement(kind: ConnectionKind) -> Option<&'static str> {
-    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Sqlite | ConnectionKind::Duckdb).then_some("BEGIN")
+    match kind {
+        ConnectionKind::Postgres | ConnectionKind::Sqlite | ConnectionKind::Duckdb => Some("BEGIN"),
+        // Db2 has no BEGIN: the driver commits after every statement unless the user manages a transaction, and `BEGIN TRANSACTION`
+        // (which sends nothing to the server) says so. Without it a manual tab would commit by itself.
+        ConnectionKind::Db2 => Some("BEGIN TRANSACTION"),
+        _ => None,
+    }
 }
 
 /// What a tab's own session runs once when it opens (MySQL / MariaDB: no autocommit).
@@ -44,11 +50,12 @@ pub fn session_setup(kind: ConnectionKind) -> Option<&'static str> {
 }
 
 /// The statement that opens a transaction on `kind`: T-SQL's and Oracle's bare `BEGIN` starts a block (Oracle opens a transaction by
-/// itself with the first statement; `SET TRANSACTION` is the one that makes the driver keep it open until the next end of it).
+/// itself with the first statement; `SET TRANSACTION` is the one that makes the driver keep it open until the next end of it). Db2 has
+/// no such statement: the driver reads `BEGIN TRANSACTION` as "the user manages the transaction from here".
 pub fn start_transaction_statement(kind: ConnectionKind) -> &'static str {
     match kind {
         ConnectionKind::Mysql | ConnectionKind::Mariadb => "START TRANSACTION",
-        ConnectionKind::Mssql => "BEGIN TRANSACTION",
+        ConnectionKind::Mssql | ConnectionKind::Db2 => "BEGIN TRANSACTION",
         ConnectionKind::Oracle => "SET TRANSACTION READ WRITE",
         _ => "BEGIN",
     }
@@ -750,6 +757,10 @@ mod tests {
         assert_eq!(begin_statement(ConnectionKind::Postgres), Some("BEGIN"));
         assert_eq!(begin_statement(ConnectionKind::Sqlite), Some("BEGIN"));
         assert_eq!(begin_statement(ConnectionKind::Duckdb), Some("BEGIN"), "DuckDB has manual transactions, and no savepoints");
+        // The driver of Db2 commits each statement unless the user manages a transaction: a manual tab opens one before every statement.
+        assert_eq!(begin_statement(ConnectionKind::Db2), Some("BEGIN TRANSACTION"));
+        assert_eq!(start_transaction_statement(ConnectionKind::Db2), "BEGIN TRANSACTION");
+        assert_eq!(manual_unavailable(ConnectionKind::Db2, false, false), None);
         for kind in [ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Clickhouse, ConnectionKind::Redis, ConnectionKind::Mongodb] {
             assert_eq!(begin_statement(kind), None, "{kind:?}");
         }

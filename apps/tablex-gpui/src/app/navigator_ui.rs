@@ -288,6 +288,7 @@ pub(super) fn connection_brand_asset(
         crate::connections::ConnectionKind::Mariadb => Some("icons/mariadb.svg"),
         crate::connections::ConnectionKind::Mssql => Some("icons/sql-server.svg"),
         crate::connections::ConnectionKind::Oracle => Some("icons/oracle.svg"),
+        crate::connections::ConnectionKind::Db2 => Some("icons/db2.svg"),
     }
 }
 

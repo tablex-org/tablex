@@ -12,9 +12,9 @@
 //! | PostgreSQL, SQL Server (tables, size known) | `TABLESAMPLE` with a fixed seed, capped with `LIMIT` / `TOP` |
 //! | DuckDB | `USING SAMPLE reservoir(n ROWS)` with a fixed seed |
 //! | Oracle (tables, size known) | `SAMPLE BLOCK (p) SEED (1)`, capped with `FETCH FIRST n ROWS ONLY` |
-//! | MySQL, MariaDB, SQLite, ClickHouse (and views) | the first `n` rows, in no order |
+//! | Db2, MySQL, MariaDB, SQLite, ClickHouse (and views) | the first `n` rows, in no order (Db2: `FETCH FIRST n ROWS ONLY`) |
 //!
-//! Oracle writes no `AS` before a table or derived table alias, and its `FETCH FIRST` goes after the `ORDER BY`.
+//! Oracle writes no `AS` before a table or derived table alias, and its `FETCH FIRST` goes after the `ORDER BY` (Db2's too).
 //!
 //! The distinct count is exact, except over all the rows of a table bigger than [`SAMPLE_ABOVE`] on an engine that has an
 //! approximate one (ClickHouse `uniq`, DuckDB `approx_count_distinct`). The median is the lower median, read with `ORDER BY ... OFFSET`.
@@ -63,6 +63,10 @@ pub(in crate::app) fn kind_of(kind: ConnectionKind, data_type: &str) -> Kind {
     }
     // Oracle cannot `COUNT(DISTINCT)`, `MIN` or `GROUP BY` a LOB, a `long`, a `raw`, XML or a JSON document.
     if kind == ConnectionKind::Oracle && matches!(head, "clob" | "nclob" | "blob" | "long" | "raw" | "xmltype" | "json" | "bfile" | "anydata") {
+        return Kind::Opaque;
+    }
+    // Db2 cannot `COUNT(DISTINCT)`, `MIN` or `GROUP BY` a LOB or XML.
+    if kind == ConnectionKind::Db2 && matches!(head, "clob" | "dbclob" | "blob" | "xml") {
         return Kind::Opaque;
     }
     if column_type_category(data_type) == ColumnTypeCategory::Binary || matches!(head, "geometry" | "geography") {
@@ -160,7 +164,7 @@ pub(in crate::app) fn quoted_table(kind: ConnectionKind, qualifier: Option<&str>
 pub(in crate::app) fn probe(kind: ConnectionKind, table: &str, limit: u64) -> String {
     if kind == ConnectionKind::Mssql {
         format!("SELECT COUNT(*) FROM (SELECT TOP ({limit}) 1 AS tx_one FROM {table}) AS s")
-    } else if kind == ConnectionKind::Oracle {
+    } else if matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2) {
         format!("SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM {table} FETCH FIRST {limit} ROWS ONLY) s")
     } else {
         format!("SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM {table} LIMIT {limit}) AS s")
@@ -179,6 +183,12 @@ pub(in crate::app) fn estimate(kind: ConnectionKind, qualifier: Option<&str>, ta
         ConnectionKind::Oracle => Some(format!(
             "SELECT num_rows FROM all_tables WHERE owner = {} AND table_name = {}",
             qualifier.filter(|qualifier| !qualifier.is_empty()).map_or_else(|| "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')".to_owned(), |_| namespace()),
+            name()
+        )),
+        // The optimizer's estimate (-1 until statistics are gathered); a table with no schema is the session's own.
+        ConnectionKind::Db2 => Some(format!(
+            "SELECT CARD FROM SYSCAT.TABLES WHERE TABSCHEMA = {} AND TABNAME = {}",
+            qualifier.filter(|qualifier| !qualifier.is_empty()).map_or_else(|| "CURRENT SCHEMA".to_owned(), |_| namespace()),
             name()
         )),
         ConnectionKind::Mssql => Some(format!("SELECT SUM(row_count) FROM sys.dm_db_partition_stats WHERE object_id = OBJECT_ID(N{}) AND index_id IN (0, 1)", literal(kind, quoted))),
@@ -209,7 +219,7 @@ impl Source {
         let Sample::Rows { limit, percent } = self.sample else { return format!("{table}{}", self.alias("s")) };
         match (self.kind, percent) {
             (ConnectionKind::Oracle, Some(percent)) => format!("(SELECT {column} FROM {table} SAMPLE BLOCK ({percent:.4}) SEED (1) FETCH FIRST {limit} ROWS ONLY) s"),
-            (ConnectionKind::Oracle, None) => format!("(SELECT {column} FROM {table} FETCH FIRST {limit} ROWS ONLY) s"),
+            (ConnectionKind::Oracle | ConnectionKind::Db2, None) => format!("(SELECT {column} FROM {table} FETCH FIRST {limit} ROWS ONLY) s"),
             (ConnectionKind::Postgres, Some(percent)) => format!("(SELECT {column} FROM {table} TABLESAMPLE SYSTEM ({percent:.4}) REPEATABLE (1) LIMIT {limit}) AS s"),
             (ConnectionKind::Mssql, Some(percent)) => format!("(SELECT TOP ({limit}) {column} FROM {table} TABLESAMPLE ({percent:.4} PERCENT) REPEATABLE (1)) AS s"),
             (ConnectionKind::Mssql, None) => format!("(SELECT TOP ({limit}) {column} FROM {table}) AS s"),
@@ -244,6 +254,7 @@ impl Source {
             ConnectionKind::Clickhouse => format!("toString({column})"),
             ConnectionKind::Duckdb => format!("CAST({column} AS VARCHAR)"),
             ConnectionKind::Oracle => format!("TO_CHAR({column})"),
+            ConnectionKind::Db2 => format!("CAST({column} AS VARCHAR(1000))"),
             _ => format!("CAST({column} AS TEXT)"),
         }
     }
@@ -255,6 +266,8 @@ impl Source {
             ConnectionKind::Mysql | ConnectionKind::Mariadb => format!("CHAR_LENGTH({column})"),
             ConnectionKind::Mssql => format!("LEN({column})"),
             ConnectionKind::Clickhouse => format!("lengthUTF8({column})"),
+            // `LENGTH` counts bytes in a Unicode database.
+            ConnectionKind::Db2 => format!("CHARACTER_LENGTH({column}, CODEUNITS32)"),
             _ => format!("LENGTH({column})"),
         }
     }
@@ -265,7 +278,7 @@ impl Source {
             ConnectionKind::Postgres => format!("CAST({column} AS double precision)"),
             ConnectionKind::Mssql => format!("CAST({column} AS float)"),
             ConnectionKind::Clickhouse => format!("toFloat64({column})"),
-            ConnectionKind::Duckdb => format!("CAST({column} AS DOUBLE)"),
+            ConnectionKind::Duckdb | ConnectionKind::Db2 => format!("CAST({column} AS DOUBLE)"),
             // MySQL, MariaDB, SQLite: the arithmetic does it.
             _ => format!("({column} * 1.0)"),
         }
@@ -281,6 +294,8 @@ impl Source {
             ConnectionKind::Clickhouse => format!("toInt64(toDateTime64({column}, 0, 'UTC'))"),
             // The difference of two dates is days.
             ConnectionKind::Oracle => format!("((CAST({column} AS DATE) - DATE '1970-01-01') * 86400)"),
+            // Whole days since 1970-01-01 as seconds, and the seconds of the day.
+            ConnectionKind::Db2 => format!("((DAYS(CAST({column} AS TIMESTAMP)) - DAYS('1970-01-01')) * 86400.0e0 + MIDNIGHT_SECONDS(CAST({column} AS TIMESTAMP)))"),
             _ => format!("CAST(epoch({column}) AS DOUBLE)"),
         }
     }
@@ -310,7 +325,7 @@ impl Source {
     fn top_rows(&self, count: u64) -> (String, String) {
         if self.kind == ConnectionKind::Mssql {
             (format!("TOP ({count}) "), String::new())
-        } else if self.kind == ConnectionKind::Oracle {
+        } else if matches!(self.kind, ConnectionKind::Oracle | ConnectionKind::Db2) {
             (String::new(), format!("\nFETCH FIRST {count} ROWS ONLY"))
         } else {
             (String::new(), format!("\nLIMIT {count}"))
@@ -373,7 +388,7 @@ impl Source {
         let c = self.quote(column)?;
         let at = (non_null - 1) / 2;
         let from = self.from(&c);
-        let sql = if matches!(self.kind, ConnectionKind::Mssql | ConnectionKind::Oracle) {
+        let sql = if matches!(self.kind, ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Db2) {
             format!("SELECT {c}\nFROM {from}\nWHERE {c} IS NOT NULL\nORDER BY {c}\nOFFSET {at} ROWS FETCH NEXT 1 ROWS ONLY")
         } else {
             format!("SELECT {c}\nFROM {from}\nWHERE {c} IS NOT NULL\nORDER BY {c}\nLIMIT 1 OFFSET {at}")
@@ -518,6 +533,30 @@ mod tests {
         assert_eq!(estimate(K::Oracle, Some("SHOP"), "ORDERS", "").unwrap(), "SELECT num_rows FROM all_tables WHERE owner = 'SHOP' AND table_name = 'ORDERS'");
         for (data_type, expected) in [("NUMBER(10,2)", Kind::Number), ("VARCHAR2(40 CHAR)", Kind::Text), ("DATE", Kind::Date), ("TIMESTAMP(6)", Kind::Date), ("CLOB", Kind::Opaque), ("BLOB", Kind::Opaque), ("RAW(16)", Kind::Opaque)] {
             assert_eq!(kind_of(K::Oracle, data_type), expected, "{data_type}");
+        }
+    }
+
+    #[test]
+    fn db2_fetches_first_rows_counts_characters_and_reads_the_epoch_in_days_and_seconds() {
+        let whole = Source::new(K::Db2, quoted_table(K::Db2, Some("SHOP"), "ORDERS").unwrap(), Sample::Whole, true);
+        assert!(!whole.approximate, "Db2 has no approximate distinct count here");
+        assert_eq!(
+            whole.stats("QTY", Kind::Number).unwrap().sql,
+            "SELECT COUNT(*), COUNT(\"QTY\"), COUNT(DISTINCT \"QTY\"), MIN(\"QTY\"), MAX(\"QTY\"), AVG(CAST(\"QTY\" AS DOUBLE))\nFROM \"SHOP\".\"ORDERS\" AS s"
+        );
+        assert!(whole.stats("AT", Kind::Date).unwrap().sql.contains("AVG(((DAYS(CAST(\"AT\" AS TIMESTAMP)) - DAYS('1970-01-01')) * 86400.0e0 + MIDNIGHT_SECONDS(CAST(\"AT\" AS TIMESTAMP))))"));
+        assert!(whole.stats("NAME", Kind::Text).unwrap().sql.contains("MIN(CHARACTER_LENGTH(\"NAME\", CODEUNITS32))"));
+        assert!(whole.top("FLAG", Kind::Other).unwrap().unwrap().ends_with("ORDER BY tx_count DESC, tx_value\nFETCH FIRST 10 ROWS ONLY"));
+        assert!(whole.top("FLAG", Kind::Other).unwrap().unwrap().contains("CAST(\"FLAG\" AS VARCHAR(1000))"));
+        assert!(whole.median("QTY", Kind::Number, 5).unwrap().unwrap().ends_with("ORDER BY \"QTY\"\nOFFSET 2 ROWS FETCH NEXT 1 ROWS ONLY"));
+        let first = Source::new(K::Db2, whole.table.clone(), Sample::Rows { limit: 10, percent: None }, false);
+        assert!(first.stats("QTY", Kind::Number).unwrap().sql.ends_with("FROM (SELECT \"QTY\" FROM \"SHOP\".\"ORDERS\" FETCH FIRST 10 ROWS ONLY) s"));
+        assert_eq!(probe(K::Db2, "\"S\".\"T\"", 5), "SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM \"S\".\"T\" FETCH FIRST 5 ROWS ONLY) s");
+        assert!(matches!(Sample::of(K::Db2, Some(5_000_000), true), Sample::Rows { percent: None, .. }));
+        assert_eq!(estimate(K::Db2, Some("SHOP"), "ORDERS", "").unwrap(), "SELECT CARD FROM SYSCAT.TABLES WHERE TABSCHEMA = 'SHOP' AND TABNAME = 'ORDERS'");
+        assert_eq!(estimate(K::Db2, None, "ORDERS", "").unwrap(), "SELECT CARD FROM SYSCAT.TABLES WHERE TABSCHEMA = CURRENT SCHEMA AND TABNAME = 'ORDERS'");
+        for (data_type, expected) in [("DECIMAL(10,2)", Kind::Number), ("VARCHAR(40)", Kind::Text), ("DATE", Kind::Date), ("TIMESTAMP(6)", Kind::Date), ("CLOB(1M)", Kind::Opaque), ("BLOB(1M)", Kind::Opaque), ("XML", Kind::Opaque)] {
+            assert_eq!(kind_of(K::Db2, data_type), expected, "{data_type}");
         }
     }
 

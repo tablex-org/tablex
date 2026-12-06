@@ -219,9 +219,9 @@ const CATALOG: [PickerEntry; 40] = [
     },
     PickerEntry {
         id: "db2",
-        label: "DB2",
+        label: "IBM Db2",
         category: PickerCategory::Relational,
-        kind: None,
+        kind: Some(ConnectionKind::Db2),
         monogram: "DB",
     },
     PickerEntry {
@@ -535,7 +535,7 @@ mod tests {
                 "CockroachDB",
                 "TiDB",
                 "YugabyteDB",
-                "DB2",
+                "IBM Db2",
                 "Informix",
                 "JDBCX",
                 "Cloud Spanner",
@@ -609,6 +609,9 @@ mod tests {
             .is_available(&DriverAvailability::default()));
         assert!(entry_for_kind(ConnectionKind::Oracle)
             .expect("Oracle should be catalogued")
+            .is_available(&DriverAvailability::default()));
+        assert!(entry_for_kind(ConnectionKind::Db2)
+            .expect("Db2 should be catalogued")
             .is_available(&DriverAvailability::default()));
         assert!(entry_for_kind(ConnectionKind::Redis)
             .expect("Redis should be catalogued")

@@ -1323,6 +1323,7 @@ mod tests {
         // The art of the sidebar and the picker (SQL Server once showed a monogram: its id is `mssql`).
         assert_eq!(driver_icon("mssql"), Some("icons/sql-server.svg"));
         assert_eq!(driver_icon("mysql"), Some("icons/mysql-mark.svg"));
+        assert_eq!(driver_icon("db2"), Some("icons/db2.svg"));
         assert_eq!(driver_icon("unknown-db"), None);
     }
 }

@@ -165,6 +165,7 @@ pub fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Duckdb => "DuckDB",
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
+        ConnectionKind::Db2 => "IBM Db2",
     }
 }
 
@@ -510,7 +511,7 @@ impl ImportedConnection {
                         ConnectionKind::Mssql => {
                             form.uri_options = if self.trust_certificate { "encrypt=true&trustServerCertificate=true" } else { "encrypt=true" }.into()
                         }
-                        ConnectionKind::Oracle => form.uri_options = "tls=true".into(),
+                        ConnectionKind::Oracle | ConnectionKind::Db2 => form.uri_options = "tls=true".into(),
                         ConnectionKind::Sqlite | ConnectionKind::Duckdb => {}
                     }
                 }
@@ -835,6 +836,8 @@ const PRODUCTS: &[Product] = &[
     product("easysearch", "Easysearch", None),
     product("questdb", "QuestDB", None),
     product("influxdb", "InfluxDB", None),
+    // Last of the substring matches: `db2` also appears in host and file names.
+    product("db2", "IBM Db2", Some(ConnectionKind::Db2)),
     exact("h2", "H2", None),
     exact("dm", "Dameng", None),
     exact("dameng", "Dameng", None),
@@ -889,6 +892,9 @@ mod tests {
             kind("oracle.thin"),
             Some(ImportKind::Supported(ConnectionKind::Oracle))
         );
+        // So is Db2, by its JDBC subprotocol or its product name.
+        assert_eq!(kind("jdbc:db2://h:50000/SAMPLE"), Some(ImportKind::Supported(ConnectionKind::Db2)));
+        assert_eq!(kind("IBM Db2"), Some(ImportKind::Supported(ConnectionKind::Db2)));
         // Redis is a kind the shell drives (the key browser).
         assert_eq!(
             kind("redis"),

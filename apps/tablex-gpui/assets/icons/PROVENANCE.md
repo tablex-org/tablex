@@ -64,9 +64,13 @@ artwork copied); it uses ClickHouse's yellow `#FFCC01` so it reads on the dark
 surface.
 
 The CockroachDB entry uses the Cockroach Labs mark because that is the
-vendor-published icon available in the checked public collection. DB2,
-Informix, JDBCX, IRIS, InterSystems Caché, and Dolt remain monogram fallbacks:
+vendor-published icon available in the checked public collection. Informix,
+JDBCX, IRIS, InterSystems Caché, and Dolt remain monogram fallbacks:
 no exact, clearly licensed product SVG was verified for this picker.
+
+`db2.svg` is an original three-disk database mark drawn for this app (no vendor artwork
+copied; it is not IBM's logo): the IBM Db2 connection type is shown with it in the picker, the
+sidebar and the command palette.
 
 `PostgreSQL` and `Custom (PostgreSQL)` reuse the existing local
 `postgres.svg`; the custom MySQL entry reuses `mysql.svg`. Availability remains
