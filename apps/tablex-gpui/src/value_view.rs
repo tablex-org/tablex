@@ -249,10 +249,12 @@ pub fn url_decode(value: &str) -> Option<String> {
     percent_decode_str(&spaced).decode_utf8().ok().map(std::borrow::Cow::into_owned)
 }
 
-/// The text with everything but letters, digits and `-._~` percent-encoded; `None` for a text with no space, no
-/// non-ASCII character and no `&`, `?` or `#` (a date, a path or Base64 is not text to encode).
+/// The text with everything but letters, digits and `-._~` percent-encoded; `None` for a text that does not look like
+/// part of a URL (one with none of `/ ? & = # :`: a sentence, a name) or that has nothing to encode (a space, a
+/// non-ASCII character, `& ? #`).
 pub fn url_encode(value: &str) -> Option<String> {
-    if !value.contains(|character: char| character.is_whitespace() || !character.is_ascii() || "&?#".contains(character)) {
+    let needs_encoding = value.contains(|character: char| character.is_whitespace() || !character.is_ascii() || "&?#".contains(character));
+    if !needs_encoding || !value.contains(['/', '?', '&', '=', '#', ':']) {
         return None;
     }
     let encoded = utf8_percent_encode(value, URL_COMPONENT).to_string();
@@ -415,6 +417,8 @@ mod tests {
         assert!(url_decode("%FF").is_none());
         assert_eq!(url_encode("a b/c?d=é").as_deref(), Some("a%20b%2Fc%3Fd%3D%C3%A9"));
         assert!(url_encode("safe-text_1.~").is_none());
+        // A sentence or a name is not part of a URL.
+        assert!(url_encode("hello world").is_none() && url_encode("東京 café").is_none());
     }
 
     #[test]

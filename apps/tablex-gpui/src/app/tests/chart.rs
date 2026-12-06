@@ -515,9 +515,26 @@ fn an_empty_result_and_too_many_series_each_get_their_message(cx: &mut TestAppCo
     assert_eq!(issue_of(&app, visual), Some(cd::ChartIssue::NoRows));
     assert!(visual.debug_bounds("chart-message").is_some());
 
+    // A series column with more distinct values than a chart can follow (one per row, 600 of them): the message.
+    let batch = sales_batch(600);
+    let mut columns = batch.columns().to_vec();
+    columns[4] = Arc::new(arrow_array::StringArray::from_iter((0..600).map(|i| Some(format!("team-{i}"))))) as arrow_array::ArrayRef;
+    let (app, visual) = chart_app(cx, arrow_array::RecordBatch::try_new(batch.schema(), columns).unwrap());
+    show_chart(&app, visual);
+    set_spec(&app, visual, |spec| spec.series_by = Some(4));
+    assert!(matches!(issue_of(&app, visual), Some(cd::ChartIssue::TooManySeriesValues { max: 500, .. })), "{:?}", issue_of(&app, visual));
+    assert!(visual.debug_bounds("chart-message").is_some());
+    // The export buttons are inert without a chart.
+    click_selector(visual, "chart-export-png");
+    let pending = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visual.simulate_new_path_selection(|_| None)));
+    assert!(pending.is_err(), "no save dialog is opened without a chart");
+}
+
+#[gpui::test]
+fn a_series_column_with_many_values_keeps_the_largest_and_folds_the_rest_into_other(cx: &mut TestAppContext) {
     let (app, visual) = chart_app(cx, sales_batch(600));
     show_chart(&app, visual);
-    // 24 months as the series column: the 11 largest and an Other, with the note saying so; no message in place of the chart.
+    // 24 months as the series column: the 11 largest and an Other, with the note saying so; the chart is still drawn.
     set_spec(&app, visual, |spec| spec.series_by = Some(1));
     assert!(issue_of(&app, visual).is_none(), "{:?}", issue_of(&app, visual));
     let names = scene_of(&app, visual).model.series_names();
@@ -525,10 +542,7 @@ fn an_empty_result_and_too_many_series_each_get_their_message(cx: &mut TestAppCo
     assert!(names.last().unwrap().starts_with("Other ("), "{names:?}");
     assert!(scene_of(&app, visual).model.notes.iter().any(|note| matches!(note, cd::ChartNote::SeriesFolded { shown: 11, total: 24 })));
     assert!(visual.debug_bounds("chart-plot").is_some());
-    // The export buttons are inert without a chart.
-    click_selector(visual, "chart-export-png");
-    let pending = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visual.simulate_new_path_selection(|_| None)));
-    assert!(pending.is_err(), "no save dialog is opened without a chart");
+    assert!(visual.debug_bounds("chart-message").is_none());
 }
 
 #[gpui::test]

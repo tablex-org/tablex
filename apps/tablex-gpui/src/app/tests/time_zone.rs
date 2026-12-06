@@ -132,17 +132,21 @@ fn the_time_zone_conversion_has_real_controls_and_only_changes_the_preview(cx: &
     assert_eq!(tz_text(&app, visual, 0, 0), "1752033379");
     assert!(app.read_with(visual, |this, _| this.view(tab).detail_ui.edit.is_none()));
 
-    // The choice follows the selection: another cell it applies to shows its preview without
-    // picking it again, a cell it does not apply to shows its value, and the next one that takes
-    // it shows the preview again. A date-time without an offset is read in a chosen zone (and has
-    // no unit).
+    // The choice is the column's and follows the selection down it: the next cell of the column that the conversion applies
+    // to shows its preview without picking it again; another column has its own choice, and a cell it does not apply to
+    // shows its value.
+    open_details(&app, visual, 1, 0);
+    assert!(visual.debug_bounds("cell-detail-time-zone-result").is_some(), "still on for the next cell of the column");
     open_details(&app, visual, 0, 1);
-    assert!(visual.debug_bounds("cell-detail-time-zone-result").is_some(), "still on for the next cell");
+    assert!(visual.debug_bounds("cell-detail-time-zone").is_none(), "another column has not chosen it");
     open_details(&app, visual, 1, 1);
     assert!(visual.debug_bounds("cell-detail-time-zone").is_none(), "not a date: its value only");
-    open_details(&app, visual, 0, 2);
-    assert!(visual.debug_bounds("cell-detail-time-zone-result").is_some(), "back on for a date-time");
+    // A date-time without an offset is read in a chosen zone (and has no unit): chosen for its column.
     open_details(&app, visual, 0, 1);
+    click_selector(visual, "cell-detail-convert");
+    // Original value, ISO → Unix seconds, ISO → Unix milliseconds, Date/time → time zone.
+    pick_header_sort_entry(visual, 4);
+    assert!(visual.debug_bounds("cell-detail-time-zone-result").is_some(), "chosen for this column");
     assert!(visual.debug_bounds("cell-detail-time-read-as-select").is_some());
     assert!(visual.debug_bounds("cell-detail-time-unit-select").is_none());
     assert_eq!(tz_format(&app, visual, tab).target, Zone::Named("Asia/Ho_Chi_Minh".into()), "the controls keep what was chosen");

@@ -476,7 +476,8 @@ mod tests {
         assert_eq!(convert_options("aGVsbG8gd29ybGQ="), vec![Base64ToText, Base64ToHex]);
         assert_eq!(convert_options("a%20b"), vec![UrlDecode]);
         assert_eq!(convert_options("a=b&c=d%3D"), vec![UrlDecode, UrlEncode]);
-        assert_eq!(convert_options("a b"), vec![UrlEncode]);
+        assert_eq!(convert_options("a b/c"), vec![UrlEncode]);
+        assert!(convert_options("hello world").is_empty(), "a sentence is not part of a URL");
         assert!(convert_options("plain").is_empty());
         assert!(convert_options("").is_empty());
         // A long text offers the format conversions up to the JSON limit, nothing else.
