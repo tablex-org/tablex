@@ -1033,9 +1033,9 @@ mod tests {
         };
         let rows = labels(SELECTED, asks);
         assert_eq!(&rows[..2], [("Cut", false), ("Copy", false)]);
-        assert_eq!(&rows[6..8], [("Copy as Image", false), ("Save as Image\u{2026}", false)], "a selection can be pictured");
+        assert_eq!(&rows[8..10], [("Copy as Image", false), ("Save as Image\u{2026}", false)], "a selection can be pictured");
         assert_eq!(
-            &rows[8..],
+            &rows[10..],
             [
                 ("Assistant: Explain", false),
                 ("Assistant: Optimise", false)
@@ -1051,7 +1051,7 @@ mod tests {
             .map(|(label, _)| *label)
             .collect();
         assert_eq!(
-            &names[8..],
+            &names[10..],
             [
                 "Assistant: Explain",
                 "Assistant: Fix",
@@ -1075,7 +1075,7 @@ mod tests {
                 }
             )
             .len(),
-            8
+            10
         );
     }
 
