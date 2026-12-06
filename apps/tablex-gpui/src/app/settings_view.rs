@@ -38,11 +38,13 @@ pub(super) enum Page {
     Drivers,
     /// Reusable SSH tunnels ([`super::ssh_profiles`]).
     SshProfiles,
+    /// The editor's user snippets ([`super::snippets_ui`]).
+    Snippets,
     About,
 }
 
 impl Page {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Section(Section::Appearance),
         Self::Section(Section::Editor),
         Self::Section(Section::Results),
@@ -53,6 +55,7 @@ impl Page {
         Self::Security,
         Self::Drivers,
         Self::SshProfiles,
+        Self::Snippets,
         Self::About,
     ];
 
@@ -63,6 +66,7 @@ impl Page {
             Self::Security => t!("settings.nav.security"),
             Self::Drivers => t!("settings.nav.drivers"),
             Self::SshProfiles => t!("ssh_profiles.nav"),
+            Self::Snippets => t!("snippets.nav"),
             Self::About => t!("settings.nav.about"),
         }
     }
@@ -74,6 +78,7 @@ impl Page {
             Self::Security => "security",
             Self::Drivers => "drivers",
             Self::SshProfiles => "ssh-profiles",
+            Self::Snippets => "snippets",
             Self::About => "about",
         }
     }
@@ -297,7 +302,7 @@ impl SettingsPage {
         }
         match self.page {
             Page::Section(section) => registry::visible(section).collect(),
-            Page::Shortcuts | Page::Security | Page::Drivers | Page::SshProfiles | Page::About => Vec::new(),
+            Page::Shortcuts | Page::Security | Page::Drivers | Page::SshProfiles | Page::Snippets | Page::About => Vec::new(),
         }
     }
 }
@@ -1488,6 +1493,10 @@ impl AppRoot {
                 Page::SshProfiles => {
                     content.push(self.render_section_heading(t!("ssh_profiles.nav"), None, cx));
                     content.push(self.render_ssh_profiles_page(cx));
+                }
+                Page::Snippets => {
+                    content.push(self.render_section_heading(t!("snippets.nav"), None, cx));
+                    content.push(self.render_snippets_page(cx));
                 }
                 Page::About => {
                     content.push(self.render_section_heading(t!("settings.nav.about"), None, cx));

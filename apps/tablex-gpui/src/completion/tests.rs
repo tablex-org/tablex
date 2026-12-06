@@ -91,6 +91,7 @@ fn sql_editor(flavor: SqlFlavor) -> Editor<'static> {
         keyword_case: KeywordCase::Keep,
         manual: false,
         fragment_of: None,
+        snippets: &[],
     })
 }
 
@@ -574,6 +575,7 @@ fn table_fragment_editor_completes_columns_of_its_table() {
             },
             order_by: false,
         }),
+        snippets: &[],
     });
     let catalog = shop();
     let out = run(&editor, "na|", &catalog);
@@ -1379,4 +1381,160 @@ fn a_star_is_not_expanded_where_it_is_not_a_select_list_star_or_the_columns_are_
     assert!(expand("select *| from nowhere", &shop()).is_empty());
     assert!(expand("select *| from (select 1 as a) d", &shop()).is_empty());
     assert!(expand("select *| from users u join nowhere n on true", &shop()).is_empty());
+}
+
+// ---------------------------------------------------------------- user snippets
+
+fn with_snippets(snippets: &'static [crate::snippets::Snippet]) -> Editor<'static> {
+    let Editor::Sql(editor) = sql_editor(SqlFlavor::Postgres) else { unreachable!() };
+    Editor::Sql(SqlEditor { snippets, ..editor })
+}
+
+fn user_snippets() -> &'static [crate::snippets::Snippet] {
+    use crate::snippets::{Origin, Snippet};
+    static SNIPPETS: std::sync::LazyLock<Vec<Snippet>> = std::sync::LazyLock::new(|| {
+        vec![
+            Snippet::new("Count rows", "cnt", "SELECT COUNT(*) FROM $0;"),
+            Snippet { origin: Origin::Source("shop".into()), ..Snippet::new("Top ten", "top10", "SELECT * FROM ${1:table} LIMIT 10") },
+        ]
+    });
+    &SNIPPETS
+}
+
+#[test]
+fn user_snippets_are_offered_by_their_prefix_anywhere_a_word_is_typed() {
+    let editor = with_snippets(user_snippets());
+    let at_start = run(&editor, "cn|", &EmptyCatalog);
+    assert_eq!(at_start.labels()[0], "Count rows");
+    assert_eq!(at_start.kind_of("Count rows"), Kind::Snippet);
+    assert_eq!(at_start.detail_of("Count rows"), "snippet");
+    // In the middle of a statement too.
+    let inside = run(&editor, "select 1 from users where id in (cn|", &shop());
+    assert!(inside.has("Count rows"), "{:?}", inside.labels());
+    // The project's snippet says where it comes from, and its first stop is where the caret goes.
+    let project = run(&editor, "top1|", &EmptyCatalog);
+    assert_eq!(project.labels()[0], "Top ten");
+    assert_eq!(project.detail_of("Top ten"), "shop");
+    assert_eq!(project.insert_of("Top ten"), "SELECT * FROM table LIMIT 10");
+    assert_eq!(project.caret_back_of("Top ten"), "table LIMIT 10".len());
+    // Not where a table is expected, not after a dot, and nothing without a prefix.
+    assert!(!run(&editor, "select 1 from cn|", &shop()).has("Count rows"));
+    assert!(!run(&editor, "select u.cn|", &shop()).has("Count rows"));
+    assert!(!run(&editor, "select 1 from users u where |", &shop()).has("Count rows"));
+}
+
+#[test]
+fn a_snippet_inserts_its_body_with_the_caret_at_the_zero_stop() {
+    let editor = with_snippets(user_snippets());
+    let out = run(&editor, "cnt|", &EmptyCatalog);
+    assert_eq!(out.insert_of("Count rows"), "SELECT COUNT(*) FROM ;");
+    assert_eq!(out.caret_back_of("Count rows"), 1);
+    assert_eq!(out.accept_first(), "SELECT COUNT(*) FROM ;");
+}
+
+// ---------------------------------------------------------------- Expand * and the identifier tool
+
+fn split_marker(marked: &str) -> (String, usize) {
+    let at = marked.find('|').unwrap();
+    (marked.replacen('|', "", 1), at)
+}
+
+fn star(marked: &str, catalog: &dyn Catalog) -> Option<Star> {
+    let (text, end) = split_marker(marked);
+    let Editor::Sql(editor) = sql_editor(SqlFlavor::Postgres) else { unreachable!() };
+    expand_star_at(&editor, &text, end, catalog)
+}
+
+#[test]
+fn expand_star_at_gives_the_columns_to_put_in_place_of_the_star() {
+    let found = star("select *| from users", &shop());
+    assert_eq!(found, Some(Star::Expanded { replace: 7..8, text: "id, name, email".into() }));
+    // Several tables: qualified by alias; and the star of a second statement is its own.
+    let several = star("select 1; select *| from users u join orders o on o.user_id = u.id", &shop());
+    let Some(Star::Expanded { text, .. }) = several else { panic!("{several:?}") };
+    assert_eq!(text, "u.id, u.name, u.email, o.id, o.user_id, o.total, o.status");
+    // Inside a subquery: the subquery's table.
+    let inner = star("select * from (select *| from orders) t", &shop());
+    let Some(Star::Expanded { text, .. }) = inner else { panic!("{inner:?}") };
+    assert_eq!(text, "id, user_id, total, status");
+}
+
+#[test]
+fn expand_star_at_says_unknown_when_the_columns_are_not_cached_and_none_for_other_stars() {
+    assert_eq!(star("select *| from nowhere", &shop()), Some(Star::Unknown { end: 8 }));
+    assert_eq!(star("select count(*|) from users", &shop()), None);
+    assert_eq!(star("select 2 *| 3", &shop()), None);
+}
+
+fn named(marked: &str) -> Option<(Option<String>, String)> {
+    let (text, at) = split_marker(marked);
+    let Editor::Sql(editor) = sql_editor(SqlFlavor::Postgres) else { unreachable!() };
+    identifier_at(&editor, &text, at).map(|found| (found.namespace, found.name))
+}
+
+#[test]
+fn the_identifier_under_the_caret_is_the_table_it_names_or_the_alias_stands_for() {
+    let some = |ns: Option<&str>, name: &str| Some((ns.map(str::to_owned), name.to_owned()));
+    assert_eq!(named("select * from ord|ers"), some(None, "orders"));
+    assert_eq!(named("select * from orders|"), some(None, "orders"));
+    assert_eq!(named("select * from pub|lic.orders"), some(Some("public"), "orders"));
+    assert_eq!(named("select * from public.ord|ers o"), some(Some("public"), "orders"));
+    assert_eq!(named("select * from \"my |tab\""), some(None, "my tab"));
+    // An alias, and a column of an alias, are the aliased table.
+    assert_eq!(named("select o|.id from orders o"), some(None, "orders"));
+    assert_eq!(named("select o.i|d from public.orders o"), some(Some("public"), "orders"));
+    assert_eq!(named("select * from orders o join users u on u|.id = o.user_id"), some(None, "users"));
+    // Nothing on a space, a number, a string, a derived table's alias.
+    assert_eq!(named("select * from orders |"), None);
+    assert_eq!(named("select 1|2"), None);
+    assert_eq!(named("select 'ab|c'"), None);
+    assert_eq!(named("select d|.a from (select 1 as a) d"), None);
+}
+
+// ---------------------------------------------------------------- live diagnostics: speed
+
+/// A script of `lines` lines, one statement of about a line each, over the tables of a catalog of `tables` tables.
+fn big_script(lines: usize, tables: usize) -> (String, StaticCatalog) {
+    let mut catalog = StaticCatalog::default();
+    for table in 0..tables {
+        catalog = catalog.table(&format!("table_{table:04}"), &["id", "name", "status", "created_at", "total"]);
+    }
+    catalog.default_namespace = Some("public".into());
+    catalog.loaded.push("public".into());
+    let script: String = (0..lines)
+        .map(|line| {
+            format!(
+                "select t.id, t.name from table_{:04} t join table_{:04} u on u.id = t.id where t.status = 'x' and t.total > {line};\n",
+                line % tables,
+                (line + 1) % tables
+            )
+        })
+        .collect();
+    (script, catalog)
+}
+
+/// Typing in a 2,000-line script: what runs on the UI thread after a pause is the check of one statement (the lexing of
+/// the whole script is the background executor's: `Script::of` and `statement_bounds`). It stays far under a frame.
+#[test]
+fn checking_a_statement_of_a_two_thousand_line_script_is_instant() {
+    use super::diagnose::{diagnose, Script};
+    let (script, catalog) = big_script(2_000, 600);
+    let Editor::Sql(editor) = sql_editor(SqlFlavor::Postgres) else { unreachable!() };
+    let cursor = script.len() / 2;
+    // Background part.
+    let started = Instant::now();
+    let statement = sql_lex::statement_bounds(&script, cursor, SqlFlavor::Postgres);
+    let context = Script::of(&script, SqlFlavor::Postgres);
+    let background = started.elapsed();
+    // UI-thread part.
+    let mut worst = std::time::Duration::ZERO;
+    for _ in 0..50 {
+        let started = Instant::now();
+        let found = diagnose(&editor, &script, statement.clone(), &catalog, &context);
+        worst = worst.max(started.elapsed());
+        assert!(found.is_empty(), "{found:?}");
+    }
+    eprintln!("diagnostics on {} lines: background {background:?}, one statement on the UI thread at worst {worst:?}", 2_000);
+    assert!(worst < std::time::Duration::from_millis(20), "the UI-thread check took {worst:?}");
+    assert!(background < std::time::Duration::from_millis(500), "the background lexing took {background:?}");
 }

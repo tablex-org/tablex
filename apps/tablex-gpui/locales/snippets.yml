@@ -1,0 +1,77 @@
+_version: 2
+snippets:
+  nav:
+    en: "Snippets"
+    vi: "Snippet"
+  description:
+    en: "Text you insert from the completion: type the prefix in a SQL editor and pick the snippet. In the body, $0 marks where the caret goes and ${1:name} writes a placeholder (the editor has no tab stops, so the placeholder is inserted as text). A Project's snippets/*.sql files show here too, read only."
+    vi: "Văn bản chèn từ gợi ý: gõ tiền tố trong trình soạn SQL rồi chọn snippet. Trong nội dung, $0 đánh dấu nơi con trỏ dừng và ${1:tên} ghi một chỗ giữ chỗ (trình soạn không có tab stop nên chỗ giữ chỗ được chèn như văn bản). Các tệp snippets/*.sql của một Project cũng hiện ở đây, chỉ để đọc."
+  add:
+    en: "Add Snippet"
+    vi: "Thêm snippet"
+  edit:
+    en: "Edit"
+    vi: "Sửa"
+  delete:
+    en: "Delete"
+    vi: "Xoá"
+  empty:
+    en: "No snippets yet. Add one here, or select text in a SQL editor and choose Add Snippet from Selection."
+    vi: "Chưa có snippet nào. Thêm ở đây, hoặc chọn văn bản trong trình soạn SQL rồi chọn Thêm snippet từ vùng chọn."
+  from_project:
+    en: "From %{name}"
+    vi: "Từ %{name}"
+  add_title:
+    en: "Add Snippet"
+    vi: "Thêm snippet"
+  edit_title:
+    en: "Edit Snippet"
+    vi: "Sửa snippet"
+  name:
+    en: "Name"
+    vi: "Tên"
+  prefix:
+    en: "Prefix"
+    vi: "Tiền tố"
+  body:
+    en: "Body"
+    vi: "Nội dung"
+  name_placeholder:
+    en: "Count rows"
+    vi: "Đếm số dòng"
+  prefix_placeholder:
+    en: "cnt"
+    vi: "cnt"
+  body_placeholder:
+    en: "SELECT COUNT(*) FROM $0"
+    vi: "SELECT COUNT(*) FROM $0"
+  body_help:
+    en: "The prefix is one word; completion offers the snippet when you type it. $0 is where the caret goes, ${1:name} a placeholder."
+    vi: "Tiền tố là một từ; gợi ý đưa ra snippet khi bạn gõ nó. $0 là nơi con trỏ dừng, ${1:tên} là chỗ giữ chỗ."
+  save:
+    en: "Save"
+    vi: "Lưu"
+  problem_prefix_empty:
+    en: "The prefix is empty."
+    vi: "Tiền tố đang trống."
+  problem_prefix_word:
+    en: "The prefix is one word of letters, digits and underscores."
+    vi: "Tiền tố là một từ gồm chữ, số và dấu gạch dưới."
+  problem_body_empty:
+    en: "The body is empty."
+    vi: "Nội dung đang trống."
+  problem_body_long:
+    en: "The body is too long."
+    vi: "Nội dung quá dài."
+  file_unreadable:
+    en: "The snippets file could not be read and is left as it is: %{error}"
+    vi: "Không đọc được tệp snippet nên giữ nguyên: %{error}"
+  save_failed:
+    en: "The snippets could not be saved: %{error}"
+    vi: "Không lưu được các snippet: %{error}"
+  palette_title:
+    en: "Manage Snippets"
+    vi: "Quản lý snippet"
+  palette_detail:
+    en: "List, edit and delete the snippets of the SQL editor"
+    vi: "Xem, sửa và xoá các snippet của trình soạn SQL"

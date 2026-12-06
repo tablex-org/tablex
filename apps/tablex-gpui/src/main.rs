@@ -132,6 +132,7 @@ mod query;
 mod query_mode;
 mod redis;
 mod saved_sql;
+mod snippets;
 #[cfg(feature = "ui")]
 mod script_run;
 #[cfg(feature = "ui")]
@@ -158,6 +159,7 @@ mod sql_filter;
 mod sql_format;
 mod sql_params;
 mod sql_script;
+mod sql_text;
 mod sql_table;
 #[cfg(feature = "ui")]
 mod sql_write;

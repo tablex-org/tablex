@@ -56,7 +56,7 @@ fn suggested_file_name(title: &str) -> String {
 
 impl AppRoot {
     /// The active tab when it is a SQL editor; a Results tab stands for its query tab.
-    fn active_sql_tab(&self) -> Option<u64> {
+    pub(super) fn active_sql_tab(&self) -> Option<u64> {
         self.workspace
             .tab(self.active_results_tab()?)
             .filter(|tab| is_sql_editor(tab))
@@ -139,7 +139,11 @@ impl AppRoot {
                 return;
             }
             Err(error @ FormatError::Refused(_)) => {
-                window.push_notification(t!("editor.format_left_unchanged", error = error).into_owned(), cx);
+                let message = match self.point_at_format_error(tab_id, &text, &target, &error, window, cx) {
+                    Some((line, column)) => t!("editor.format_left_unchanged_at", line = line, column = column, error = error),
+                    None => t!("editor.format_left_unchanged", error = error),
+                };
+                window.push_notification(message.into_owned(), cx);
                 return;
             }
             // A newer format or the closing editor stopped it: nothing to say.
@@ -151,11 +155,60 @@ impl AppRoot {
             }
             Err(error) => {
                 self.report_warning(Area::App, None, format!("Format SQL: {error}"));
-                window.push_notification(t!("editor.format_failed", error = shortened(&error.to_string())).into_owned(), cx);
+                let why = shortened(&error.to_string());
+                let message = match self.point_at_format_error(tab_id, &text, &target, &error, window, cx) {
+                    Some((line, column)) => t!("editor.format_failed_at", line = line, column = column, error = why),
+                    None => t!("editor.format_failed", error = why),
+                };
+                window.push_notification(message.into_owned(), cx);
                 return;
             }
         };
         self.finish_format(FormatJob { tab_id, text, target, selection, cursor }, done, window, cx);
+    }
+
+    /// When a failed format names a place (the token the guard refused, an unclosed string, the line and
+    /// column of a parse error): the caret goes there, the place is underlined with the reason (the editor's
+    /// own diagnostics, which go at the next edit), and its line and column are returned for the message.
+    /// Nothing happens when the editor no longer holds the text that was formatted.
+    fn point_at_format_error(
+        &mut self,
+        tab_id: u64,
+        text: &str,
+        target: &std::ops::Range<usize>,
+        error: &FormatError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, usize)> {
+        let span = crate::sql_format::error_span(error, &text[target.clone()], &self.sql_lex(tab_id))?;
+        let at = target.start + span.start..target.start + span.end;
+        let editor = self.query_editors.by_tab.get(&tab_id)?.clone();
+        if editor.read(cx).value().as_ref() != text {
+            return None;
+        }
+        let before = &text[..at.start];
+        let line = before.matches('\n').count() + 1;
+        let column = before.rsplit('\n').next().map_or(0, |line| line.chars().count()) + 1;
+        let why = error.to_string();
+        super::sql_diagnostics::set_editor_diagnostics(&editor, &[(at.clone(), why, gpui_component::highlighter::DiagnosticSeverity::Error)], cx);
+        editor.update(cx, |state, cx| {
+            state.set_selected_range(at.start..at.start, cx);
+            state.focus(window, cx);
+        });
+        Some((line, column))
+    }
+
+    #[cfg(test)]
+    pub(super) fn point_at_format_error_for_test(
+        &mut self,
+        tab_id: u64,
+        text: &str,
+        target: &std::ops::Range<usize>,
+        error: &FormatError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, usize)> {
+        self.point_at_format_error(tab_id, text, target, error, window, cx)
     }
 
     /// Replaces the formatted text if the editor still holds what was formatted.

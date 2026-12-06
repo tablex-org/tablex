@@ -467,6 +467,20 @@ settings:
         description:
           en: Type an opening bracket or quote and get the closing one.
           vi: Gõ ngoặc hoặc dấu nháy mở thì tự thêm dấu đóng.
+      live_diagnostics:
+        title:
+          en: Underline unknown tables and columns
+          vi: Gạch chân bảng và cột không tồn tại
+        description:
+          en: "While you type, underline the tables and columns of the statement under the caret that the schema loaded in the sidebar does not have, and say why when the pointer rests on them. Only what is already loaded is used: nothing is asked of the server."
+          vi: "Khi bạn gõ, gạch chân các bảng và cột của câu lệnh dưới con trỏ mà lược đồ đã tải trên thanh bên không có, và nói lý do khi trỏ chuột vào. Chỉ dùng những gì đã tải: không hỏi máy chủ gì cả."
+      recase_keywords_on_space:
+        title:
+          en: Recase keywords as you type
+          vi: Đổi kiểu chữ của từ khoá khi gõ
+        description:
+          en: "A space typed after a SQL keyword changes it to the Keyword case chosen for Format SQL (UPPER or lower). Names, strings and comments are left as typed; with Keep as typed, nothing changes."
+          vi: "Gõ dấu cách sau một từ khoá SQL sẽ đổi nó sang kiểu chữ từ khoá đã chọn cho Định dạng SQL (HOA hoặc thường). Tên, chuỗi và chú thích giữ nguyên như đã gõ; với Giữ nguyên như đã gõ thì không đổi gì."
       vim_mode:
         title:
           en: Vim keys

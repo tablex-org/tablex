@@ -477,6 +477,10 @@ pub struct EditorSettings {
     pub tab_size: u32,
     /// Auto-close brackets and quotes.
     pub auto_close: bool,
+    /// Underline the tables and columns of the statement under the caret that the cached schema does not have.
+    pub live_diagnostics: bool,
+    /// A Space typed after a keyword recases it (to [`Self::format_keyword_case`]).
+    pub recase_keywords_on_space: bool,
     /// Basic Vim keys in the query editors; a tab's own switch overrides it for that tab.
     pub vim_mode: bool,
     /// Vim: the mode an editor starts in.
@@ -573,6 +577,8 @@ impl Default for EditorSettings {
             soft_wrap: false,
             tab_size: 2,
             auto_close: true,
+            live_diagnostics: true,
+            recase_keywords_on_space: false,
             vim_mode: false,
             vim_default_mode: VimDefaultMode::Normal,
             vim_clipboard: VimClipboard::OnYank,

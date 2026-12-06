@@ -710,6 +710,18 @@ fn build_registry() -> Vec<SettingDescriptor> {
             d,
         ),
         toggle(
+            place!("editor.live_diagnostics", Editor, "Typing", "Underline unknown tables and columns", "While you type, underline the tables and columns of the statement under the caret that the schema loaded in the sidebar does not have, and say why when the pointer rests on them. Only what is already loaded is used: nothing is asked of the server."),
+            |s| s.editor.live_diagnostics,
+            |s, v| s.editor.live_diagnostics = v,
+            d,
+        ),
+        toggle(
+            place!("editor.recase_keywords_on_space", Editor, "Typing", "Recase keywords as you type", "A space typed after a SQL keyword changes it to the Keyword case chosen for Format SQL (UPPER or lower). Names, strings and comments are left as typed; with Keep as typed, nothing changes."),
+            |s| s.editor.recase_keywords_on_space,
+            |s, v| s.editor.recase_keywords_on_space = v,
+            d,
+        ),
+        toggle(
             place!("editor.autocomplete_auto_trigger", Editor, "Autocomplete", "Open suggestions while typing", "Show the suggestion list while typing. Off disables the list."),
             |s| s.editor.autocomplete_auto_trigger,
             |s, v| s.editor.autocomplete_auto_trigger = v,

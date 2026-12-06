@@ -1535,6 +1535,8 @@ fn the_files_of_v0_1_9_load_with_every_value_and_the_settings_added_since_read_a
         added_since,
         [
             "appearance.error_log_place",
+            "editor.live_diagnostics",
+            "editor.recase_keywords_on_space",
             "editor.preview_affected_rows",
             "editor.vim_default_mode",
             "editor.vim_clipboard",

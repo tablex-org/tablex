@@ -351,6 +351,9 @@ impl AppRoot {
             auto_trigger: settings.editor.autocomplete_auto_trigger,
         });
         self.grid_display = GridDisplay::from_settings(&settings);
+        if changed.contains(&"editor.live_diagnostics") {
+            self.sql_diagnostics_setting_changed(cx);
+        }
         if changed.iter().any(|id| id.starts_with("results.datetime_")) {
             self.refresh_time_displays(cx);
         }

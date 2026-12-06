@@ -716,3 +716,51 @@ pub(super) fn keywords_for(
         .chain(extra)
         .filter(move |keyword| keyword.place == place && keyword.dialects & bit != 0)
 }
+
+/// Words every dialect reads as keywords and nobody names a column or table: what a keyword-case
+/// command recases. Upper case, sorted (binary search). Words that are often names (`index`, `view`,
+/// `commit`, `first`, `key`, `type`, ...) are left out, so an identifier is never touched.
+const CASE_KEYWORDS: &[&str] = &[
+    "ADD", "ALL", "ALTER", "AND", "ANY", "AS", "ASC", "BETWEEN", "BY", "CASE", "CAST", "CHECK", "COLLATE",
+    "COLUMN", "CONSTRAINT", "CREATE", "CROSS", "DEFAULT", "DELETE", "DESC", "DISTINCT", "DROP", "ELSE", "END",
+    "EXCEPT", "EXISTS", "EXPLAIN", "FALSE", "FETCH", "FOR", "FOREIGN", "FROM", "FULL", "GRANT", "GROUP",
+    "HAVING", "ILIKE", "IN", "INNER", "INSERT", "INTERSECT", "INTO", "IS", "JOIN", "LATERAL", "LEFT", "LIKE",
+    "LIMIT", "NATURAL", "NOT", "NULL", "OFFSET", "ON", "ONLY", "OR", "ORDER", "OUTER", "OVER", "PARTITION",
+    "PRIMARY", "RECURSIVE", "REFERENCES", "RENAME", "RETURNING", "REVOKE", "RIGHT", "SELECT", "SET", "SOME",
+    "TABLE", "THEN", "TO", "TRUE", "TRUNCATE", "UNION", "UNIQUE", "UPDATE", "USING", "VALUES", "WHEN", "WHERE",
+    "WINDOW", "WITH",
+];
+
+/// Whether `word` is a SQL keyword of `flavor` that a recase command may change (see [`CASE_KEYWORDS`]).
+pub fn is_keyword(word: &str, flavor: SqlFlavor) -> bool {
+    let upper = word.to_ascii_uppercase();
+    CASE_KEYWORDS.binary_search(&upper.as_str()).is_ok()
+        || match flavor {
+            SqlFlavor::Mssql => upper == "TOP",
+            SqlFlavor::Clickhouse => upper == "PREWHERE",
+            SqlFlavor::Sqlite => upper == "PRAGMA",
+            _ => false,
+        }
+}
+
+/// Values written as a bare word that are not columns.
+pub fn is_niladic(word: &str) -> bool {
+    const NILADIC: &[&str] = &[
+        "CURRENT_CATALOG", "CURRENT_DATE", "CURRENT_SCHEMA", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER",
+        "DEFAULT", "LOCALTIME", "LOCALTIMESTAMP", "SESSION_USER", "SYSDATE", "SYSTEM_USER", "UNKNOWN", "USER",
+    ];
+    NILADIC.iter().any(|name| name.eq_ignore_ascii_case(word))
+}
+
+#[cfg(test)]
+mod keyword_tests {
+    use super::*;
+
+    #[test]
+    fn the_case_keywords_are_sorted_for_the_binary_search() {
+        assert!(CASE_KEYWORDS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(is_keyword("select", SqlFlavor::Postgres) && is_keyword("Where", SqlFlavor::Mysql));
+        assert!(!is_keyword("index", SqlFlavor::Postgres) && !is_keyword("status", SqlFlavor::Postgres));
+        assert!(is_keyword("top", SqlFlavor::Mssql) && !is_keyword("top", SqlFlavor::Postgres));
+    }
+}

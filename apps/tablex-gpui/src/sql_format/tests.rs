@@ -455,3 +455,47 @@ mod processes {
         }
     }
 }
+
+#[test]
+fn a_refusal_says_where_the_unclosed_string_is() {
+    let sql = "select a,\n  b from t\nwhere name = 'abc";
+    let error = upper().format(sql, &pg()).unwrap_err();
+    assert_eq!(error, FormatError::Refused(GuardViolation::Unterminated));
+    let span = error_span(&error, sql, &pg()).expect("a place");
+    assert_eq!(&sql[span], "'abc");
+}
+
+#[test]
+fn a_guard_violation_points_at_the_token_it_is_about() {
+    let sql = "select 1 from t";
+    let span = |violation| error_span(&FormatError::Refused(violation), sql, &pg()).map(|span| sql[span].to_owned());
+    assert_eq!(span(GuardViolation::TokenChanged { index: 2 }).as_deref(), Some("from"));
+    assert_eq!(span(GuardViolation::Spacing { index: 0 }).as_deref(), Some("select"));
+    assert_eq!(span(GuardViolation::CommentChanged { index: 4 }).as_deref(), Some(""), "past the last token: the end");
+    assert_eq!(span(GuardViolation::TokenCount { before: 4, after: 2 }).as_deref(), Some("from"));
+    assert_eq!(error_span(&FormatError::Refused(GuardViolation::ExecutableComment), "a /*! b */", &pg()), Some(2..4));
+    assert_eq!(error_span(&FormatError::Refused(GuardViolation::Unterminated), "select 1", &pg()), None, "the output was the unclosed one");
+    // A disagreement of a tool points the same way.
+    let disagreement = FormatError::Disagreement(Box::new(Disagreement {
+        source: "SQL Formatter (sqruff)",
+        formatted: String::new(),
+        violation: GuardViolation::TokenChanged { index: 1 },
+        differing: None,
+    }));
+    assert_eq!(error_span(&disagreement, sql, &pg()).map(|span| sql[span].to_owned()).as_deref(), Some("1"));
+}
+
+#[test]
+fn a_tool_that_names_a_line_and_a_column_is_followed_there() {
+    let sql = "select a\nfrom t\nwhere ûx = = 1";
+    let failed = |message: &str| error_span(&FormatError::Failed(message.into()), sql, &pg()).map(|span| sql[span].to_owned());
+    assert_eq!(failed("line 3, column 10: unparsable section").as_deref(), Some("="), "column 10 of the line, counted in characters");
+    assert_eq!(failed("line 3, column 7: x").as_deref(), Some("ûx"));
+    assert_eq!(failed("line 3, column 10: x").as_deref(), failed("line 3, col 10: x").as_deref());
+    assert_eq!(failed("line 2: unparsable").as_deref(), Some("from"), "no column: the first word of the line");
+    assert_eq!(failed("line 3, column 1").as_deref(), Some("where"));
+    assert_eq!(failed("the SQL could not be parsed"), None);
+    assert_eq!(failed("line 99: gone"), None, "past the text");
+    assert_eq!(error_span(&FormatError::ToolNotInstalled, sql, &pg()), None);
+    assert_eq!(error_span(&FormatError::Empty, sql, &pg()), None);
+}

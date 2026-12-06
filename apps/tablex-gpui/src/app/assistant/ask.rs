@@ -19,7 +19,11 @@ use super::dock::is_sql_editor;
 use super::model::{ChatItem, ChatNotice};
 use super::session::{Readiness, SendOutcome};
 use super::*;
-use crate::app::{AssistantExplain, AssistantFix, AssistantOptimise, CompareEditorWithClipboard, FormatSql};
+use crate::app::text_tools::RunTextTool;
+use crate::app::{
+    AddSnippetFromSelection, AssistantExplain, AssistantFix, AssistantOptimise, CompareEditorWithClipboard, FormatSql, LocateInSidebar,
+};
+use crate::sql_text::TextTool;
 use crate::navigator::NavigatorNodeId;
 use crate::query::QueryStatus;
 use gpui::SharedString;
@@ -307,6 +311,8 @@ pub struct MenuRow {
     pub label: &'static str,
     pub action: Option<Box<dyn gpui::Action>>,
     pub disabled: bool,
+    /// The rows of a submenu (then `action` is `None` and `label` is the submenu's).
+    pub submenu: Vec<MenuRow>,
 }
 
 /// The rows of the SQL editor's right-click menu. The component's own menu is replaced whole by a
@@ -322,12 +328,33 @@ pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
         label,
         action: Some(action),
         disabled,
+        submenu: Vec::new(),
     };
     let separator = || MenuRow {
         label: "",
         action: None,
         disabled: true,
+        submenu: Vec::new(),
     };
+    // The Text tools: shown on an editor that takes changes.
+    let text_tools: Vec<MenuRow> = [
+        &[TextTool::ExpandStar, TextTool::PasteAsInList][..],
+        &[TextTool::LinesToList, TextTool::LinesToQuotedList, TextTool::ListToLines],
+        &[TextTool::CycleNaming, TextTool::Upper, TextTool::Lower, TextTool::Title],
+        &[TextTool::KeywordsUpper, TextTool::KeywordsLower],
+        &[TextTool::CompressToOneLine, TextTool::CompressDroppingComments, TextTool::DeleteEmptyLines],
+    ]
+    .iter()
+    .enumerate()
+    .flat_map(|(group, tools)| {
+        let rows = tools
+            .iter()
+            .map(|tool| item(tool.menu_title(), Box::new(RunTextTool(*tool)), !editing.paste))
+            .collect::<Vec<_>>();
+        // A line between the groups.
+        (group > 0).then(separator).into_iter().chain(rows)
+    })
+    .collect();
     let mut rows = vec![
         item("Cut", Box::new(Cut), !editing.cut),
         item("Copy", Box::new(Copy), !editing.copy),
@@ -336,6 +363,14 @@ pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
         item("Select All", Box::new(SelectAll), false),
         separator(),
         item("Format SQL", Box::new(FormatSql), !editing.paste),
+        MenuRow {
+            label: tstatic!("editor.text_menu"),
+            action: None,
+            disabled: !editing.paste,
+            submenu: text_tools,
+        },
+        item(tstatic!("editor.locate_in_sidebar"), Box::new(LocateInSidebar), false),
+        item(tstatic!("editor.add_snippet_from_selection"), Box::new(AddSnippetFromSelection), !editing.copy),
         item("Compare Selection with Clipboard", Box::new(CompareEditorWithClipboard), false),
     ];
     if asks.explain {
@@ -379,6 +414,7 @@ pub fn native_menu(rows: Vec<MenuRow>) -> gpui_component::native_menu::NativeMen
         gpui_component::native_menu::NativeMenu::new(),
         |menu, row| match row.action {
             Some(action) => menu.menu_with_disabled(menu_label(row.label), row.disabled, action),
+            None if !row.submenu.is_empty() => menu.submenu(menu_label(row.label), native_menu(row.submenu)),
             None => menu.separator(),
         },
     )
@@ -976,6 +1012,9 @@ mod tests {
                 ("Paste", false),
                 ("Select All", false),
                 ("Format SQL", false),
+                ("Locate in Sidebar", false),
+                // Needs a selection.
+                ("Add Snippet from Selection", true),
                 ("Compare Selection with Clipboard", false)
             ]
         );
@@ -987,7 +1026,7 @@ mod tests {
         let rows = labels(SELECTED, asks);
         assert_eq!(&rows[..2], [("Cut", false), ("Copy", false)]);
         assert_eq!(
-            &rows[6..],
+            &rows[8..],
             [
                 ("Assistant: Explain", false),
                 ("Assistant: Optimise", false)
@@ -1003,7 +1042,7 @@ mod tests {
             .map(|(label, _)| *label)
             .collect();
         assert_eq!(
-            &names[6..],
+            &names[8..],
             [
                 "Assistant: Explain",
                 "Assistant: Fix",
@@ -1027,7 +1066,7 @@ mod tests {
                 }
             )
             .len(),
-            6
+            8
         );
     }
 

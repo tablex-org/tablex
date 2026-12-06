@@ -49,6 +49,8 @@ pub(super) struct WorkspaceEditors {
     pub(super) pending_selection: HashMap<u64, std::ops::Range<usize>>,
     /// SQL colors of the Mongo script tabs' editors.
     pub(super) sql_highlight: HashMap<u64, super::script_highlight::SqlHighlight>,
+    /// The live checks of the SQL editors (unknown tables and columns).
+    pub(super) diagnostics: HashMap<u64, super::sql_diagnostics::DiagnosticsRun>,
     /// Vim keys: each tab's switch and mode, and the register all tabs share.
     pub(super) vim: super::vim::VimState,
     /// How much of each SQL editor header fits its panel, as last painted.
@@ -442,6 +444,7 @@ impl AppRoot {
                             }
                         }
                         this.schedule_sql_highlight(tab_id_for_events, cx);
+                        this.schedule_sql_diagnostics(tab_id_for_events, cx);
                     }
                     // Cmd+Enter arrives as the secondary enter binding.
                     gpui_component::input::InputEvent::PressEnter {
@@ -453,6 +456,11 @@ impl AppRoot {
                 }
             },
         )
+        .detach();
+        // A Space typed after a keyword recases it (Settings > Editor, off by default).
+        cx.subscribe_in(&editor, window, move |this: &mut Self, editor, event: &gpui_component::input::InputEditsEvent, window, cx| {
+            this.recase_keyword_before_space(tab_id_for_events, editor, event, window, cx);
+        })
         .detach();
         // gpui-component 0.8.0's search panel selects its field again whenever the session's
         // `anchor_offset` (where the nearest match is looked for) changes, and the first
@@ -486,6 +494,7 @@ impl AppRoot {
         self.query_editors.by_tab.remove(&tab_id);
         self.query_editors.pending_selection.remove(&tab_id);
         self.query_editors.sql_highlight.remove(&tab_id);
+        self.query_editors.diagnostics.remove(&tab_id);
         self.query_editors.vim.tab_removed(tab_id);
         self.query_editors.header_fit.borrow_mut().remove(&tab_id);
         self.script_toolbar.remove_tab(tab_id);

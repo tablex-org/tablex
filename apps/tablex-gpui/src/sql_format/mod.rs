@@ -291,6 +291,64 @@ fn built_in(sql: &str, lex: &SqlLexOptions, options: &BuiltInOptions) -> String 
     )
 }
 
+/// Where in `sql` (the text that was formatted) a failure points: the byte range of the token the guard
+/// refused, of the unclosed string or comment, or of the position a tool names in its message
+/// (`line 3, column 7: ...`, `line 3: ...`). `None` when the failure is about no place (the tool is not
+/// installed, a timeout).
+pub fn error_span(error: &FormatError, sql: &str, lex: &SqlLexOptions) -> Option<Range<usize>> {
+    let violation = match error {
+        FormatError::Refused(violation) => violation,
+        FormatError::Disagreement(disagreement) => &disagreement.violation,
+        FormatError::Failed(message) => return message_span(message, sql),
+        _ => return None,
+    };
+    let scan = engine_driver_kit::sql::tokens(sql, lex);
+    let snap = |range: Range<usize>| {
+        let boundary = |at: usize| (0..=at.min(sql.len())).rev().find(|&at| sql.is_char_boundary(at)).unwrap_or(0);
+        boundary(range.start)..boundary(range.end).max(boundary(range.start))
+    };
+    let token = |index: usize| {
+        // Past the last token: the end of the text.
+        scan.tokens.get(index).map_or(sql.len()..sql.len(), |token| token.range.clone())
+    };
+    let range = match violation {
+        GuardViolation::Unterminated => scan.tokens.last().filter(|_| scan.unterminated)?.range.clone(),
+        GuardViolation::ExecutableComment => {
+            let at = sql.find("/*")?;
+            at..at + 2
+        }
+        GuardViolation::TokenCount { before, after } => token((*before).min(*after)),
+        GuardViolation::TokenChanged { index }
+        | GuardViolation::Spacing { index }
+        | GuardViolation::CommentChanged { index } => token(*index),
+    };
+    Some(snap(range))
+}
+
+/// The position in a tool's message: `line N`, then optionally `column M` (or `col M`). The range is the
+/// rest of the word at that position, or the line's first character.
+fn message_span(message: &str, sql: &str) -> Option<Range<usize>> {
+    let number_after = |key: &str| -> Option<usize> {
+        let at = message.find(key)? + key.len();
+        let digits: String = message[at..].chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    };
+    let line = number_after("line ").filter(|&line| line > 0 && line <= sql.split('\n').count())?;
+    let column = number_after("column ").or_else(|| number_after("col ")).unwrap_or(1).max(1);
+    let start_of_line = sql.split_inclusive('\n').take(line - 1).map(str::len).sum::<usize>();
+    let text = sql.get(start_of_line..)?;
+    let line_text = text.split('\n').next().unwrap_or_default();
+    let offset = line_text.char_indices().nth(column - 1).map_or(line_text.len(), |(at, _)| at);
+    let start = start_of_line + offset;
+    let length = sql[start..]
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .map(char::len_utf8)
+        .sum::<usize>()
+        .max(sql[start..].chars().next().filter(|c| *c != '\n').map_or(0, char::len_utf8));
+    Some(start..start + length)
+}
+
 /// The part of `text` a format works on: the statements `selection` touches (a statement is
 /// whole even when the selection covers a piece of it), else, with no selection, all the text
 /// without its outer blanks. `None` when that is nothing to format.

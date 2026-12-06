@@ -19,7 +19,8 @@ mod sql_data;
 mod sql_data_clickhouse;
 mod sql_data_duckdb;
 mod sql_data_mssql;
-mod sql_lex;
+pub(crate) mod sql_lex;
+pub mod diagnose;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 pub use catalog::{Catalog, Column, ForeignKey, Relation};
+pub use sql::{expand_star_at, identifier_at, Star};
+pub use sql_data::is_keyword;
 #[cfg(test)]
 pub use catalog::{EmptyCatalog, StaticCatalog};
 use rank::{prefix_bytes, Insert, Ranked, Tier};
@@ -78,6 +81,8 @@ pub struct SqlEditor<'a> {
     /// The text is only a `WHERE` / `ORDER BY` fragment of this table (the
     /// table-data bar): no statement structure, one implicit table in scope.
     pub fragment_of: Option<Fragment<'a>>,
+    /// The user's and the projects' snippets, offered by their prefix.
+    pub snippets: &'a [crate::snippets::Snippet],
 }
 
 /// A `WHERE` condition or `ORDER BY` list typed on its own.
@@ -244,7 +249,7 @@ fn render<'a>(ranked: Vec<Ranked<'a>>, style: &Style) -> Vec<Item<'a>> {
         }) {
             continue;
         }
-        let mut caret_back = 0;
+        let mut caret_back = candidate.caret_back;
         let insert = match candidate.insert {
             Insert::Identifier => {
                 let name = style.identifier(candidate.name);

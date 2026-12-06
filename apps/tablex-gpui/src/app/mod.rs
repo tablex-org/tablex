@@ -142,7 +142,10 @@ mod smart_commit;
 #[cfg(feature = "soak")]
 pub(crate) mod soak;
 mod source_tab;
+mod snippets_ui;
+mod sql_diagnostics;
 mod sql_editor;
+mod text_tools;
 mod structure_edit;
 mod virtual_keys;
 mod tab_bar;
@@ -387,6 +390,8 @@ pub struct AppRoot {
     schema_columns: schema_columns::SchemaColumnsCache,
     completion_loads: completion::CompletionLoads,
     format_ui: sql_editor::FormatUi,
+    /// The user's snippets and the snippet sources, offered by the completion.
+    snippets: snippets_ui::SnippetsUi,
     mongo_ui: results::mongo::MongoUiState,
     aggregate_ui: aggregate::AggregateUi,
     script_toolbar: script_toolbar::ScriptToolbarUi,
@@ -566,6 +571,8 @@ impl AppRoot {
         }
         let settings_path =
             settings_state::resolve_settings_path(scenario_enabled, sidebar.path.as_deref());
+        // A scenario keeps its snippets beside its settings, in the folder it is isolated to.
+        let snippets_path = settings_path.as_deref().and_then(std::path::Path::parent).map(|dir| dir.join("snippets.json"));
         let workspace = WorkspaceState::default();
         // A 0.1.0 store is moved into the app folder here, before anything opens the store.
         let driver_data_dir = if scenario_enabled {
@@ -716,6 +723,13 @@ impl AppRoot {
             schema_columns: schema_columns::SchemaColumnsCache::default(),
             completion_loads: completion::CompletionLoads::default(),
             format_ui: sql_editor::FormatUi::default(),
+            snippets: snippets_ui::SnippetsUi::new(if scenario_enabled {
+                snippets_path.clone()
+            } else if cfg!(test) {
+                None
+            } else {
+                crate::snippets::default_path()
+            }),
             mongo_ui: results::mongo::MongoUiState::default(),
             aggregate_ui: aggregate::AggregateUi::default(),
             script_toolbar: script_toolbar::ScriptToolbarUi::default(),
@@ -1021,6 +1035,7 @@ mod tests {
     include!("tests/navigator_fixes.rs");
     include!("tests/capture_env.rs");
     include!("tests/completion.rs");
+    include!("tests/sql_editor_tools.rs");
     include!("tests/auto_refresh.rs");
     include!("tests/connection_menu_view.rs");
     include!("tests/mongo.rs");

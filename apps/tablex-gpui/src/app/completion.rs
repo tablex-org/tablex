@@ -367,7 +367,7 @@ fn window_around(text: &Rope, offset: usize) -> (usize, String) {
     (start, window)
 }
 
-fn flavor_of(kind: Option<ConnectionKind>) -> SqlFlavor {
+pub(super) fn flavor_of(kind: Option<ConnectionKind>) -> SqlFlavor {
     match kind {
         Some(ConnectionKind::Sqlite) => SqlFlavor::Sqlite,
         Some(ConnectionKind::Mysql) => SqlFlavor::Mysql,
@@ -690,7 +690,6 @@ fn suggest(
 ) -> Option<(Vec<CompletionItem>, Warm)> {
     let Snapshot { text, cursor, base, rope, manual } = at;
     let tab = root.workspace.tab(tab_id)?;
-    let runtime = root.workspace.runtime(tab_id);
     let kind = root
         .saved_connections
         .iter()
@@ -730,27 +729,7 @@ fn suggest(
         return Some((items, Warm::default()));
     }
     let collection = Some(tab.collection.as_str()).filter(|name| !name.is_empty());
-    let sql = |fragment_of| {
-        let flavor = flavor_of(kind);
-        let identifier_quote = root.sql_dialect_for_connection(&tab.connection_id).map_or(
-            if matches!(
-                flavor,
-                SqlFlavor::Mysql | SqlFlavor::Mariadb | SqlFlavor::Clickhouse
-            ) {
-                '`'
-            } else {
-                '"'
-            },
-            |dialect| dialect.identifier_quote,
-        );
-        Editor::Sql(SqlEditor {
-            flavor,
-            identifier_quote,
-            keyword_case: root.settings.editor.format_keyword_case,
-            manual,
-            fragment_of,
-        })
-    };
+    let sql = |fragment_of| Editor::Sql(sql_editor_for(root, tab, kind, manual, fragment_of));
     let mongo = |role, json| {
         Editor::Mongo(MongoEditor {
             role,
@@ -783,30 +762,7 @@ fn suggest(
             mongo(MongoRole::Stage(stage.operator.as_str()), false)
         }
     };
-    let catalog = NavigatorCatalog {
-        nav: &root.navigator,
-        foreign_keys: &root.completion_foreign_keys,
-        schema_columns: &root.schema_columns,
-        session: root.driver_runtime.connection_ids.get(&tab.connection_id).copied().unwrap_or(0),
-        uncached_keys: RefCell::new(Vec::new()),
-        connection: &tab.connection_id,
-        database: &tab.database,
-        default_namespace: default_namespace(kind, tab),
-        structure: matches!(role, Role::TableFragment { .. })
-            .then(|| {
-                runtime.map(|runtime| {
-                    (
-                        tab.collection.as_str(),
-                        runtime.structure_columns.as_slice(),
-                    )
-                })
-            })
-            .flatten(),
-        fields: runtime.map_or(&[], |runtime| runtime.mongo.known_columns.as_slice()),
-        collections: OnceCell::new(),
-        uncached: RefCell::new(Vec::new()),
-        wanted: RefCell::new(Vec::new()),
-    };
+    let catalog = navigator_catalog(root, tab, kind, matches!(role, Role::TableFragment { .. }));
     let completions = completion::complete(&editor, text, cursor, &catalog);
     let items = to_lsp(completions, base, rope, &root.settings.editor);
     let namespaces = catalog.wanted.take();
@@ -823,6 +779,99 @@ fn suggest(
         foreign_keys: catalog.uncached_keys.take(),
     };
     Some((items, warm))
+}
+
+/// The SQL editor settings of `tab`: its dialect, the driver's identifier quote, the keyword case and the snippets.
+pub(super) fn sql_editor_for<'a>(
+    root: &'a AppRoot,
+    tab: &Tab,
+    kind: Option<ConnectionKind>,
+    manual: bool,
+    fragment_of: Option<Fragment<'a>>,
+) -> SqlEditor<'a> {
+    let flavor = flavor_of(kind);
+    let identifier_quote = root.sql_dialect_for_connection(&tab.connection_id).map_or(
+        if matches!(flavor, SqlFlavor::Mysql | SqlFlavor::Mariadb | SqlFlavor::Clickhouse) { '`' } else { '"' },
+        |dialect| dialect.identifier_quote,
+    );
+    SqlEditor {
+        flavor,
+        identifier_quote,
+        keyword_case: root.settings.editor.format_keyword_case,
+        manual,
+        fragment_of,
+        snippets: &root.snippets.all,
+    }
+}
+
+/// The kind of connection a tab is on.
+pub(super) fn kind_of_tab(root: &AppRoot, tab: &Tab) -> Option<ConnectionKind> {
+    root.saved_connections.iter().find(|saved| saved.matches_id(&tab.connection_id)).map(|saved| saved.kind)
+}
+
+/// The tables and views of the cache named `name` (in `namespace`, else anywhere): the path of the sidebar
+/// rows from the connection down to it. `None` when it is not cached.
+pub(super) fn object_path(
+    root: &AppRoot,
+    tab: &Tab,
+    namespace: Option<&str>,
+    name: &str,
+) -> Option<Vec<NavigatorNodeId>> {
+    let kind = kind_of_tab(root, tab);
+    let catalog = navigator_catalog(root, tab, kind, false);
+    let node = catalog.node_of(namespace, name).or_else(|| {
+        // An unqualified name may live in another loaded schema: the first of that name.
+        namespace.is_none().then(|| catalog.any_node_named(name)).flatten()
+    })?;
+    let connection = NavigatorNodeId::Connection { connection: tab.connection_id.clone() };
+    Some(match node {
+        NavigatorNodeId::Object { connection: id, database, schema, .. } => vec![
+            connection,
+            NavigatorNodeId::Database { connection: id.clone(), database: database.clone() },
+            NavigatorNodeId::Schema { connection: id.clone(), database: database.clone(), schema: schema.clone() },
+            NavigatorNodeId::ObjectGroup {
+                connection: id.clone(),
+                database: database.clone(),
+                schema: schema.clone(),
+                group: ObjectGroup::Tables,
+            },
+            node.clone(),
+        ],
+        NavigatorNodeId::Provider { .. } => {
+            let database = catalog.payload(node, "database")?;
+            let database_node = root.navigator.find_provider_child(&connection, "database", database, None)?;
+            vec![connection, database_node, node.clone()]
+        }
+        _ => return None,
+    })
+}
+
+/// The catalog the navigator's caches make for `tab`'s connection. `table_fragment`: the tab's
+/// `WHERE` / `ORDER BY` bar, which also knows the columns of the table it shows.
+pub(super) fn navigator_catalog<'a>(
+    root: &'a AppRoot,
+    tab: &'a Tab,
+    kind: Option<ConnectionKind>,
+    table_fragment: bool,
+) -> NavigatorCatalog<'a> {
+    let runtime = root.workspace.runtime(tab.id);
+    NavigatorCatalog {
+        nav: &root.navigator,
+        foreign_keys: &root.completion_foreign_keys,
+        schema_columns: &root.schema_columns,
+        session: root.driver_runtime.connection_ids.get(&tab.connection_id).copied().unwrap_or(0),
+        uncached_keys: RefCell::new(Vec::new()),
+        connection: &tab.connection_id,
+        database: &tab.database,
+        default_namespace: default_namespace(kind, tab),
+        structure: table_fragment
+            .then(|| runtime.map(|runtime| (tab.collection.as_str(), runtime.structure_columns.as_slice())))
+            .flatten(),
+        fields: runtime.map_or(&[], |runtime| runtime.mongo.known_columns.as_slice()),
+        collections: OnceCell::new(),
+        uncached: RefCell::new(Vec::new()),
+        wanted: RefCell::new(Vec::new()),
+    }
 }
 
 fn default_namespace(kind: Option<ConnectionKind>, tab: &Tab) -> Option<&str> {
@@ -906,7 +955,7 @@ fn to_lsp(
 /// store provider nodes of kind `database` / `table` / `view` / `column`.
 /// Both are walked read-only; nodes that were never expanded simply yield
 /// nothing.
-struct NavigatorCatalog<'n> {
+pub(super) struct NavigatorCatalog<'n> {
     nav: &'n NavigatorState,
     foreign_keys: &'n ForeignKeyCache,
     /// The columns of whole schemas, read once from the driver (checked before a table's own Columns folder).
@@ -1060,6 +1109,17 @@ impl<'n> NavigatorCatalog<'n> {
         node
     }
 
+    /// The first table or view called `name`, in any loaded schema.
+    fn any_node_named(&self, name: &str) -> Option<&'n NavigatorNodeId> {
+        let mut node = None;
+        self.entries(|entry| {
+            if node.is_none() && entry.name.eq_ignore_ascii_case(name) {
+                node = Some(entry.node);
+            }
+        });
+        node
+    }
+
     /// The key the Properties view describes the table of `node` by.
     fn describe_key(&self, node: &NavigatorNodeId) -> Option<PropertiesKey> {
         let (database, schema, object) = match node {
@@ -1128,6 +1188,39 @@ impl Catalog for NavigatorCatalog<'_> {
                 view: entry.view,
             });
         });
+    }
+
+    fn relations_loaded(&self, namespace: Option<&str>) -> bool {
+        let Some(wanted) = namespace.or(self.default_namespace) else { return false };
+        let kind = self.nav.connection(self.connection).map(|saved| saved.kind);
+        self.children(&self.connection_node()).iter().any(|database| match database {
+            NavigatorNodeId::Database { connection, database: name, .. } if self.wants_database(name) => {
+                self.children(database).iter().any(|schema| match schema {
+                    NavigatorNodeId::Schema { schema, .. } if schema.eq_ignore_ascii_case(wanted) => {
+                        ObjectGroup::for_kind(kind).iter().filter(|group| group.has_data(kind)).all(|group| {
+                            let group = NavigatorNodeId::ObjectGroup {
+                                connection: connection.clone(),
+                                database: name.clone(),
+                                schema: schema.clone(),
+                                group: *group,
+                            };
+                            // A list that has more pages to load is not the whole list.
+                            self.nav.loaded_children(&group).is_some() && !self.nav.has_provider_next_page(&group)
+                        })
+                    }
+                    _ => false,
+                })
+            }
+            NavigatorNodeId::Provider { .. } if self.provider_kind(database) == Some("database") => {
+                self.payload(database, "database").is_some_and(|name| {
+                    self.wants_database(name)
+                        && name.eq_ignore_ascii_case(wanted)
+                        && self.nav.loaded_children(database).is_some()
+                        && !self.nav.has_provider_next_page(database)
+                })
+            }
+            _ => false,
+        })
     }
 
     fn namespaces<'a>(&'a self, visit: &mut dyn FnMut(&'a str)) {
@@ -1382,6 +1475,7 @@ mod tests {
             keyword_case: crate::settings::KeywordCase::Upper,
             manual: false,
             fragment_of: None,
+            snippets: &[],
         })
     }
 
@@ -1655,6 +1749,7 @@ mod tests {
             keyword_case: crate::settings::KeywordCase::Upper,
             manual: false,
             fragment_of: None,
+            snippets: &[],
         });
         assert_eq!(
             labels(&editor, "select * from c|", &catalog)[0],

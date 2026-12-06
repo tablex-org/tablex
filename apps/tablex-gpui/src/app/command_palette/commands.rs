@@ -7,6 +7,7 @@ use super::super::tab_bar::TabIcon;
 use super::super::AppRoot;
 use crate::panes::Edge;
 use crate::platform::primary_label;
+use crate::sql_text::TextTool;
 use gpui::{Context, Window};
 use std::borrow::Cow;
 
@@ -36,6 +37,11 @@ pub(in crate::app) enum StaticAction {
     GenerateTestData,
     ProfileTable,
     FormatSql,
+    /// A Text tool of the SQL editor (the editor's Text menu).
+    Text(TextTool),
+    LocateInSidebar,
+    AddSnippetFromSelection,
+    ManageSnippets,
     CompareSelectionWithClipboard,
     CompareCellWithClipboard,
     ExplainPlan,
@@ -84,7 +90,7 @@ pub(in crate::app) enum StaticAction {
 }
 
 impl StaticAction {
-    pub(super) const ALL: [Self; 69] = [
+    pub(super) const ALL: [Self; 86] = [
         Self::NewQuery,
         Self::NewConnection,
         Self::SaveQuery,
@@ -109,6 +115,23 @@ impl StaticAction {
         Self::GenerateTestData,
         Self::ProfileTable,
         Self::FormatSql,
+        Self::Text(TextTool::ExpandStar),
+        Self::Text(TextTool::PasteAsInList),
+        Self::Text(TextTool::LinesToList),
+        Self::Text(TextTool::LinesToQuotedList),
+        Self::Text(TextTool::ListToLines),
+        Self::Text(TextTool::CycleNaming),
+        Self::Text(TextTool::Upper),
+        Self::Text(TextTool::Lower),
+        Self::Text(TextTool::Title),
+        Self::Text(TextTool::KeywordsUpper),
+        Self::Text(TextTool::KeywordsLower),
+        Self::Text(TextTool::CompressToOneLine),
+        Self::Text(TextTool::CompressDroppingComments),
+        Self::Text(TextTool::DeleteEmptyLines),
+        Self::LocateInSidebar,
+        Self::AddSnippetFromSelection,
+        Self::ManageSnippets,
         Self::CompareSelectionWithClipboard,
         Self::CompareCellWithClipboard,
         Self::ExplainPlan,
@@ -188,6 +211,10 @@ impl StaticAction {
             Self::GenerateTestData => rust_i18n::t!("command_palette.generate_test_data.title", locale = locale),
             Self::ProfileTable => rust_i18n::t!("profile.palette_title", locale = locale),
             Self::FormatSql => rust_i18n::t!("command_palette.format_sql.title", locale = locale),
+            Self::Text(tool) => tool.title_in(locale),
+            Self::LocateInSidebar => rust_i18n::t!("editor.locate_in_sidebar", locale = locale),
+            Self::AddSnippetFromSelection => rust_i18n::t!("editor.add_snippet_from_selection", locale = locale),
+            Self::ManageSnippets => rust_i18n::t!("snippets.palette_title", locale = locale),
             Self::CompareSelectionWithClipboard => rust_i18n::t!("command_palette.compare_selection_with_clipboard.title", locale = locale),
             Self::CompareCellWithClipboard => rust_i18n::t!("command_palette.compare_cell_with_clipboard.title", locale = locale),
             Self::ExplainPlan => rust_i18n::t!("command_palette.explain_plan.title", locale = locale),
@@ -293,6 +320,10 @@ impl StaticAction {
             Self::GenerateTestData => rust_i18n::t!("command_palette.generate_test_data.detail", locale = locale),
             Self::ProfileTable => rust_i18n::t!("profile.palette_detail", locale = locale),
             Self::FormatSql => rust_i18n::t!("command_palette.format_sql.detail", locale = locale),
+            Self::Text(tool) => tool.detail_in(locale),
+            Self::LocateInSidebar => rust_i18n::t!("editor.locate_in_sidebar_detail", locale = locale),
+            Self::AddSnippetFromSelection => rust_i18n::t!("editor.add_snippet_from_selection_detail", locale = locale),
+            Self::ManageSnippets => rust_i18n::t!("snippets.palette_detail", locale = locale),
             Self::CompareSelectionWithClipboard => rust_i18n::t!("command_palette.compare_selection_with_clipboard.detail", locale = locale),
             Self::CompareCellWithClipboard => rust_i18n::t!("command_palette.compare_cell_with_clipboard.detail", locale = locale),
             Self::ExplainPlan => rust_i18n::t!("command_palette.explain_plan.detail", locale = locale),
@@ -368,6 +399,10 @@ impl StaticAction {
             Self::RedisPubSub => "redis valkey pubsub pub sub publish subscribe channel pattern message live stream listen",
             Self::UsersAndPrivileges => "users roles accounts permissions privileges grant revoke password create user create role drop user security access",
             Self::FormatSql => "format beautify prettify indent reformat sql query",
+            Self::Text(tool) => tool.keywords(),
+            Self::LocateInSidebar => "locate reveal find select navigator tree sidebar table view caret identifier",
+            Self::AddSnippetFromSelection => "snippet save template boilerplate selection new add",
+            Self::ManageSnippets => "snippets templates manage edit delete list prefix",
             Self::CompareSelectionWithClipboard => "compare diff clipboard paste editor selection query text difference",
             Self::CompareCellWithClipboard => "compare diff clipboard paste cell value grid difference",
             Self::ExplainPlan => "explain plan execution query cost estimate",
@@ -441,7 +476,9 @@ impl StaticAction {
             Self::CompareData => "icons/git-compare.svg",
             Self::GenerateTestData => "icons/table-properties.svg",
             Self::ProfileTable => "icons/chart-column-big.svg",
-            Self::FormatSql => "icons/braces.svg",
+            Self::FormatSql | Self::Text(_) => "icons/braces.svg",
+            Self::LocateInSidebar => "icons/locate-fixed.svg",
+            Self::AddSnippetFromSelection | Self::ManageSnippets => "icons/braces.svg",
             Self::CompareSelectionWithClipboard | Self::CompareCellWithClipboard => "icons/git-compare.svg",
             Self::ExplainPlan | Self::ExplainPlanAnalyze => "icons/network.svg",
             Self::CommitTransaction => "icons/check.svg",
@@ -515,6 +552,10 @@ impl StaticAction {
             Self::GenerateTestData => app.open_mock_data_from_context(window, cx),
             Self::ProfileTable => app.open_profile_from_context(window, cx),
             Self::FormatSql => app.format_sql(window, cx),
+            Self::Text(tool) => app.run_text_tool(tool, window, cx),
+            Self::LocateInSidebar => app.locate_identifier_in_sidebar(window, cx),
+            Self::AddSnippetFromSelection => app.add_snippet_from_selection(window, cx),
+            Self::ManageSnippets => app.open_snippets_manager(window, cx),
             Self::CompareSelectionWithClipboard => app.compare_editor_with_clipboard(cx),
             Self::CompareCellWithClipboard => app.compare_active_cell_with_clipboard(window, cx),
             Self::ExplainPlan => app.explain_active_tab(engine_plan::ExplainMode::Estimate, cx),

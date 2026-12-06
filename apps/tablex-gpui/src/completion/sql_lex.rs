@@ -8,7 +8,7 @@ use std::ops::Range;
 use super::SqlFlavor;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Tok {
+pub(crate) enum Tok {
     Word,
     /// `"ident"` / `` `ident` ``, quotes included.
     Quoted,
@@ -25,7 +25,7 @@ pub(super) enum Tok {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Token {
+pub(crate) struct Token {
     pub kind: Tok,
     pub start: usize,
     pub end: usize,
@@ -34,12 +34,12 @@ pub(super) struct Token {
 }
 
 impl Token {
-    pub(super) fn text<'a>(&self, source: &'a str) -> &'a str {
+    pub(crate) fn text<'a>(&self, source: &'a str) -> &'a str {
         &source[self.start..self.end]
     }
 
     /// Cursor strictly inside, or at the open end of, a literal / comment.
-    pub(super) fn contains_cursor(&self, cursor: usize) -> bool {
+    pub(crate) fn contains_cursor(&self, cursor: usize) -> bool {
         self.start < cursor && (cursor < self.end || (cursor == self.end && !self.terminated))
     }
 }
@@ -242,7 +242,7 @@ fn scan(source: &str, range: Range<usize>, flavor: SqlFlavor) -> impl Iterator<I
 
 /// Byte range of the statement containing `cursor` (delimited by `;` outside
 /// strings and comments). Does not allocate.
-pub(super) fn statement_bounds(source: &str, cursor: usize, flavor: SqlFlavor) -> Range<usize> {
+pub(crate) fn statement_bounds(source: &str, cursor: usize, flavor: SqlFlavor) -> Range<usize> {
     let mut start = 0;
     for token in scan(source, 0..source.len(), flavor) {
         if token.kind != Tok::Semi {
@@ -257,7 +257,7 @@ pub(super) fn statement_bounds(source: &str, cursor: usize, flavor: SqlFlavor) -
     start..source.len()
 }
 
-pub(super) fn lex(source: &str, range: Range<usize>, flavor: SqlFlavor) -> Vec<Token> {
+pub(crate) fn lex(source: &str, range: Range<usize>, flavor: SqlFlavor) -> Vec<Token> {
     scan(source, range, flavor).collect()
 }
 

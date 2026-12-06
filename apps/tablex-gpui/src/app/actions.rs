@@ -27,6 +27,8 @@ gpui::actions!(
         OpenSqlFile,
         FormatSql,
         CompareEditorWithClipboard,
+        LocateInSidebar,
+        AddSnippetFromSelection,
         RunActiveQuery,
         RunScript,
         RunFromCursor,

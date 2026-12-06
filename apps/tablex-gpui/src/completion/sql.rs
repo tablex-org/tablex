@@ -32,20 +32,22 @@ const BOOST_FUNCTION: u16 = 150;
 
 /// Table reference found in a `FROM` / `JOIN` / `UPDATE` / `INTO` list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct TableRef<'a> {
-    namespace: Option<&'a str>,
-    name: &'a str,
-    alias: Option<&'a str>,
+pub(super) struct TableRef<'a> {
+    pub(super) namespace: Option<&'a str>,
+    pub(super) name: &'a str,
+    pub(super) alias: Option<&'a str>,
     /// Subquery alias: columns unknown.
-    derived: bool,
+    pub(super) derived: bool,
+    /// Where the (qualified) name is written, as byte offsets into the text; `(0, 0)` when it is not.
+    pub(super) span: (usize, usize),
 }
 
 impl<'a> TableRef<'a> {
-    fn exposed_name(&self) -> &'a str {
+    pub(super) fn exposed_name(&self) -> &'a str {
         self.alias.unwrap_or(self.name)
     }
 
-    fn answers_to(&self, qualifier: &str) -> bool {
+    pub(super) fn answers_to(&self, qualifier: &str) -> bool {
         self.exposed_name().eq_ignore_ascii_case(qualifier)
     }
 }
@@ -112,28 +114,28 @@ fn clause_of(word: &str) -> Option<Clause> {
         .map(|(_, clause)| *clause)
 }
 
-struct Source<'a, 't> {
-    text: &'a str,
-    tokens: &'t [Token],
+pub(super) struct Source<'a, 't> {
+    pub(super) text: &'a str,
+    pub(super) tokens: &'t [Token],
 }
 
 impl<'a> Source<'a, '_> {
-    fn kind(&self, index: usize) -> Option<Tok> {
+    pub(super) fn kind(&self, index: usize) -> Option<Tok> {
         self.tokens.get(index).map(|token| token.kind)
     }
 
-    fn word(&self, index: usize) -> Option<&'a str> {
+    pub(super) fn word(&self, index: usize) -> Option<&'a str> {
         let token = self.tokens.get(index)?;
         (token.kind == Tok::Word).then(|| token.text(self.text))
     }
 
-    fn is_keyword(&self, index: usize, keyword: &str) -> bool {
+    pub(super) fn is_keyword(&self, index: usize, keyword: &str) -> bool {
         self.word(index)
             .is_some_and(|word| word.eq_ignore_ascii_case(keyword))
     }
 
     /// Word or quoted identifier, unquoted.
-    fn ident(&self, index: usize) -> Option<&'a str> {
+    pub(super) fn ident(&self, index: usize) -> Option<&'a str> {
         let token = self.tokens.get(index)?;
         match token.kind {
             Tok::Word => Some(token.text(self.text)),
@@ -147,7 +149,7 @@ impl<'a> Source<'a, '_> {
     }
 
     /// Index of the `)` closing the `(` at `open`, or the token count.
-    fn matching_close(&self, open: usize) -> usize {
+    pub(super) fn matching_close(&self, open: usize) -> usize {
         let mut depth = 0usize;
         for (index, token) in self.tokens.iter().enumerate().skip(open) {
             match token.kind {
@@ -164,7 +166,7 @@ impl<'a> Source<'a, '_> {
         self.tokens.len()
     }
 
-    fn starts_subquery(&self, open: usize) -> bool {
+    pub(super) fn starts_subquery(&self, open: usize) -> bool {
         self.is_keyword(open + 1, "SELECT") || self.is_keyword(open + 1, "WITH")
     }
 
@@ -181,10 +183,11 @@ impl<'a> Source<'a, '_> {
 
     /// `[schema.]name [AS] [alias]` at `index`; returns the reference (None
     /// for table functions) and the index after it.
-    fn table_ref(&self, index: usize, typing: Option<usize>) -> (Option<TableRef<'a>>, usize) {
+    pub(super) fn table_ref(&self, index: usize, typing: Option<usize>) -> (Option<TableRef<'a>>, usize) {
         let mut parts = [None; 3];
         let mut count = 0;
         let mut next = index;
+        let name_start = self.tokens.get(index).map_or(0, |token| token.start);
         while count < parts.len() {
             let Some(part) = self.ident(next) else { break };
             parts[count] = Some(part);
@@ -218,13 +221,14 @@ impl<'a> Source<'a, '_> {
             name: parts[count - 1].unwrap_or_default(),
             alias,
             derived: false,
+            span: (name_start, self.tokens[next - 1].end),
         };
         (Some(reference), cursor)
     }
 
     /// Tables of one query block (`range` of token indices): the depth-0
     /// operands of `FROM`, `JOIN`, `UPDATE` and `INTO`.
-    fn collect_refs(
+    pub(super) fn collect_refs(
         &self,
         range: Range<usize>,
         typing: Option<usize>,
@@ -247,6 +251,7 @@ impl<'a> Source<'a, '_> {
                                 name: alias,
                                 alias: None,
                                 derived: true,
+                                span: (0, 0),
                             });
                             next += 1;
                         }
@@ -294,7 +299,7 @@ impl<'a> Source<'a, '_> {
     }
 
     /// Names defined by a leading `WITH name AS (...)` list.
-    fn collect_ctes(&self, out: &mut Vec<&'a str>) {
+    pub(super) fn collect_ctes(&self, out: &mut Vec<&'a str>) {
         if !self.is_keyword(0, "WITH") {
             return;
         }
@@ -409,6 +414,8 @@ struct Query<'a, 'c> {
     source: Source<'a, 'c>,
     typing: Typing<'a>,
     refs: Vec<TableRef<'a>>,
+    /// How many of `refs` (the first ones) belong to the innermost query block: what a `*` of it stands for.
+    innermost: usize,
     ctes: Vec<&'a str>,
 }
 
@@ -438,6 +445,7 @@ pub(super) fn complete<'a>(
         source,
         typing,
         refs: Vec::new(),
+        innermost: 0,
         ctes: Vec::new(),
     };
     let replace = query.typing.replace.clone();
@@ -446,16 +454,9 @@ pub(super) fn complete<'a>(
 }
 
 impl<'a> Query<'a, '_> {
-    fn items(&mut self) -> Vec<super::Item<'a>> {
-        let prefix = self.typing.prefix;
-        let before = self.typing.before;
-        let qualified = qualifier(&self.source, before);
-        let mut ranker = Ranker::new(prefix, RANK_CAP);
-        let style = self.style();
-        // Items listed before the ranked ones (join conditions).
-        let mut front: Vec<Item<'a>> = Vec::new();
-
-        // Block structure: innermost query block, tables in scope.
+    /// The query block the cursor token `before` is in: where it starts, and the innermost open
+    /// parenthesis that is not a subquery's. Fills the tables in scope.
+    fn block(&mut self, before: usize) -> (usize, Option<usize>) {
         let mut open = Vec::new();
         for (index, token) in self.source.tokens[..before].iter().enumerate() {
             match token.kind {
@@ -476,6 +477,21 @@ impl<'a> Query<'a, '_> {
             .copied()
             .filter(|&index| index + 1 != block_start);
         self.scope(&open);
+        (block_start, head)
+    }
+
+    fn items(&mut self) -> Vec<super::Item<'a>> {
+        let prefix = self.typing.prefix;
+        let before = self.typing.before;
+        let qualified = qualifier(&self.source, before);
+        let mut ranker = Ranker::new(prefix, RANK_CAP);
+        let style = self.style();
+        // Items listed before the ranked ones (join conditions).
+        let mut front: Vec<Item<'a>> = Vec::new();
+
+        let (block_start, head) = self.block(before);
+        // Where a table is expected (after `FROM`), a snippet would be out of place.
+        let mut snippets_fit = true;
 
         if qualified.is_none() && head.is_none() && self.editor.fragment_of.is_none() {
             if self.editor.manual && prefix.is_empty() {
@@ -512,6 +528,7 @@ impl<'a> Query<'a, '_> {
                     && before
                         .checked_sub(2)
                         .is_some_and(|index| self.source.is_keyword(index, "ARRAY")));
+            snippets_fit = !expects_table;
             if self.editor.flavor == SqlFlavor::Clickhouse && self.expects_engine(before) {
                 self.engine_items(&mut ranker);
             } else if expects_table {
@@ -547,6 +564,9 @@ impl<'a> Query<'a, '_> {
             }
         }
 
+        if snippets_fit && qualified.is_none() && !prefix.is_empty() && self.editor.fragment_of.is_none() {
+            self.user_snippet_items(&mut ranker);
+        }
         let mut items = render(ranker.finish(), &style);
         if !front.is_empty() {
             items.splice(0..0, front);
@@ -584,8 +604,11 @@ impl<'a> Query<'a, '_> {
             .collect();
         ranges.push(0..tokens);
         let mut refs = Vec::new();
-        for range in ranges {
+        for (at, range) in ranges.into_iter().enumerate() {
             self.source.collect_refs(range, typing, &mut refs);
+            if at == 0 {
+                self.innermost = refs.len();
+            }
         }
         if let Some(Fragment { table, .. }) = self.editor.fragment_of {
             refs.push(TableRef {
@@ -593,6 +616,7 @@ impl<'a> Query<'a, '_> {
                 name: table.name,
                 alias: None,
                 derived: false,
+                span: (0, 0),
             });
         }
         self.refs = refs;
@@ -635,6 +659,7 @@ impl<'a> Query<'a, '_> {
             name,
             alias: None,
             derived: false,
+            span: (0, 0),
         })
     }
 
@@ -656,6 +681,7 @@ impl<'a> Query<'a, '_> {
                     name: table,
                     alias: None,
                     derived: false,
+                    span: (0, 0),
                 };
                 self.push_columns(ranker, std::slice::from_ref(&reference), false);
             }
@@ -682,6 +708,7 @@ impl<'a> Query<'a, '_> {
                         name: qualifier,
                         alias: None,
                         derived: false,
+                        span: (0, 0),
                     };
                     self.push_columns(ranker, std::slice::from_ref(&reference), false);
                 }
@@ -1009,14 +1036,15 @@ impl<'a> Query<'a, '_> {
         if self.clause_before(block_start, before) != Clause::Select {
             return None;
         }
+        // The tables of the block the star is in: not those of the queries around it.
+        let own = &self.refs[..self.innermost.min(self.refs.len())];
         let targets: Vec<TableRef<'a>> = match qualifier {
-            Some(qualifier) => self
-                .refs
+            Some(qualifier) => own
                 .iter()
                 .filter(|r| r.answers_to(qualifier))
                 .copied()
                 .collect(),
-            None => self.refs.clone(),
+            None => own.to_vec(),
         };
         // Several tables (or a written qualifier) keep the columns apart by their alias.
         let qualified = qualifier.is_some() || targets.len() > 1;
@@ -1077,6 +1105,21 @@ impl<'a> Query<'a, '_> {
         }
     }
 
+    /// The user's snippets (and the projects'): found by their prefix, inserted as the expanded body.
+    fn user_snippet_items(&self, ranker: &mut Ranker<'a, '_>) {
+        for snippet in self.editor.snippets {
+            let expanded = crate::snippets::expand(&snippet.body);
+            let detail = match &snippet.origin {
+                crate::snippets::Origin::User => "snippet",
+                crate::snippets::Origin::Source(label) => label.as_str(),
+            };
+            let mut candidate = Candidate::text(&snippet.name, Kind::Snippet, detail, expanded.text);
+            candidate.alias = Some(&snippet.prefix);
+            candidate.caret_back = expanded.caret_back;
+            ranker.offer(candidate, BOOST_SNIPPET + 20);
+        }
+    }
+
     fn statement_start_items(&self, ranker: &mut Ranker<'a, '_>) {
         self.snippet_items(ranker);
         self.keyword_items(ranker, Place::Statement, BOOST_KEYWORD);
@@ -1131,4 +1174,124 @@ impl<'a> Query<'a, '_> {
             }
         }
     }
+}
+
+
+/// A select-star of a statement, as the Expand `*` tool sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Star {
+    /// `replace` (the star with the qualifier before it) becomes `text`: the columns, qualified by the
+    /// alias when the statement has several tables.
+    Expanded { replace: Range<usize>, text: String },
+    /// A table of the statement has no cached columns (or the star stands for a subquery's): the star
+    /// ends at `end`.
+    Unknown { end: usize },
+}
+
+/// What the `*` that ends at byte `end` of `text` is: `None` when it is not a select-star
+/// (`count(*)`, `a * b`, `select *` in no query at all). Reads the cached catalog only.
+pub fn expand_star_at<'a>(
+    editor: &SqlEditor<'a>,
+    text: &'a str,
+    end: usize,
+    catalog: &'a dyn Catalog,
+) -> Option<Star> {
+    if editor.fragment_of.is_some() || !text.is_char_boundary(end) {
+        return None;
+    }
+    let bounds = statement_bounds(text, end, editor.flavor);
+    let tokens = lex(text, bounds, editor.flavor);
+    let typing = locate(text, &tokens, end)?;
+    let mut query = Query {
+        editor,
+        catalog,
+        source: Source { text, tokens: &tokens },
+        typing,
+        refs: Vec::new(),
+        innermost: 0,
+        ctes: Vec::new(),
+    };
+    let before = query.typing.before;
+    let (block_start, head) = query.block(before);
+    if head.is_some() {
+        return None;
+    }
+    let style = query.style();
+    let mut found = query.expand_star(&style, before, block_start)?;
+    Some(match found.pop() {
+        Some(item) => Star::Expanded {
+            replace: item.replace.unwrap_or(end..end),
+            text: item.insert.into_owned(),
+        },
+        None => Star::Unknown { end },
+    })
+}
+
+/// A table or view named in the text: `schema.name`, or `name`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectName {
+    pub namespace: Option<String>,
+    pub name: String,
+}
+
+/// The tables of every query block of `tokens`: the root's and each subquery's.
+pub(super) fn all_refs<'a>(source: &Source<'a, '_>, typing: Option<usize>) -> Vec<TableRef<'a>> {
+    let mut refs = Vec::new();
+    source.collect_refs(0..source.tokens.len(), typing, &mut refs);
+    for (index, token) in source.tokens.iter().enumerate() {
+        if token.kind == Tok::Open && source.starts_subquery(index) {
+            let close = source.matching_close(index).min(source.tokens.len());
+            source.collect_refs(index + 1..close, typing, &mut refs);
+        }
+    }
+    refs
+}
+
+/// The table or view the identifier under `cursor` stands for: `orders`, `public.orders`, or an alias
+/// (`o` in `o.status`) of the statement's tables. `None` when the caret is on no name.
+pub fn identifier_at(editor: &SqlEditor<'_>, text: &str, cursor: usize) -> Option<ObjectName> {
+    if !text.is_char_boundary(cursor) {
+        return None;
+    }
+    let bounds = statement_bounds(text, cursor, editor.flavor);
+    let tokens = lex(text, bounds, editor.flavor);
+    let source = Source { text, tokens: &tokens };
+    let named = |index: usize| matches!(source.kind(index), Some(Tok::Word | Tok::Quoted));
+    let at = tokens
+        .iter()
+        .position(|token| token.start <= cursor && cursor < token.end)
+        .filter(|&index| named(index))
+        .or_else(|| {
+            tokens
+                .iter()
+                .position(|token| token.end == cursor)
+                .filter(|&index| named(index))
+        })?;
+    let (mut first, mut last) = (at, at);
+    while first >= 2 && source.kind(first - 1) == Some(Tok::Dot) && named(first - 2) {
+        first -= 2;
+    }
+    while source.kind(last + 1) == Some(Tok::Dot) && named(last + 2) {
+        last += 2;
+    }
+    let names: Vec<&str> = (first..=last).step_by(2).filter_map(|index| source.ident(index)).collect();
+    let refs = all_refs(&source, None);
+    let alias_of = |name: &str| refs.iter().find(|r| r.answers_to(name));
+    let object = match names.as_slice() {
+        [name] => match alias_of(name) {
+            Some(table) if table.derived => return None,
+            Some(table) => (table.namespace, table.name),
+            None => (None, *name),
+        },
+        [first, second, ..] => match alias_of(first) {
+            Some(table) if table.derived => return None,
+            Some(table) => (table.namespace, table.name),
+            None => (Some(*first), *second),
+        },
+        [] => return None,
+    };
+    Some(ObjectName {
+        namespace: object.0.map(str::to_owned),
+        name: object.1.to_owned(),
+    })
 }

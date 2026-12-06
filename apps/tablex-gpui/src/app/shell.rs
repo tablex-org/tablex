@@ -838,6 +838,15 @@ impl Render for AppRoot {
             .on_action(cx.listener(|this, _: &CompareEditorWithClipboard, _, cx| {
                 this.compare_editor_with_clipboard(cx);
             }))
+            .on_action(cx.listener(|this, action: &super::text_tools::RunTextTool, window, cx| {
+                this.run_text_tool(action.0, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LocateInSidebar, window, cx| {
+                this.locate_identifier_in_sidebar(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddSnippetFromSelection, window, cx| {
+                this.add_snippet_from_selection(window, cx);
+            }))
             .child(title_bar)
             .child(global_toolbar)
             .child(div().flex().flex_1().min_h_0().child(shell));

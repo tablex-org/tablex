@@ -444,3 +444,150 @@ editor:
   compare_editor:
     en: "%{file} (editor)"
     vi: "%{file} (trình soạn)"
+  text_menu:
+    en: "Text"
+    vi: "Văn bản"
+  locate_in_sidebar:
+    en: "Locate in Sidebar"
+    vi: "Định vị trên thanh bên"
+  locate_in_sidebar_detail:
+    en: "Reveal and select the table or view under the caret in the sidebar"
+    vi: "Hiện và chọn bảng hoặc view dưới con trỏ trên thanh bên"
+  add_snippet_from_selection:
+    en: "Add Snippet from Selection"
+    vi: "Thêm snippet từ vùng chọn"
+  add_snippet_from_selection_detail:
+    en: "Save the selected text as a snippet that the completion offers by its prefix"
+    vi: "Lưu văn bản đang chọn thành snippet, được gợi ý theo tiền tố khi gõ"
+  snippet_select_first:
+    en: "Select the text of the snippet first."
+    vi: "Hãy chọn văn bản của snippet trước."
+  text_tool_nothing_here:
+    en: "There is nothing to work on here: select some text first."
+    vi: "Ở đây không có gì để xử lý: hãy chọn văn bản trước."
+  text_tool_no_change:
+    en: "Nothing to change."
+    vi: "Không có gì để đổi."
+  text_tool_no_star:
+    en: "There is no * of a select list to expand here."
+    vi: "Ở đây không có dấu * nào của danh sách chọn để mở rộng."
+  text_tool_loading_columns:
+    en: "Loading the columns of the table: they go in as soon as they arrive."
+    vi: "Đang tải các cột của bảng: chúng được điền vào ngay khi tải xong."
+  locate_no_name:
+    en: "Put the caret on a table or view name first."
+    vi: "Hãy đặt con trỏ lên tên bảng hoặc view trước."
+  locate_not_found:
+    en: "%{name} is not a table or view of the sidebar."
+    vi: "%{name} không phải là bảng hoặc view trên thanh bên."
+  unknown_table:
+    en: "Unknown table %{name}"
+    vi: "Bảng %{name} không tồn tại"
+  unknown_column:
+    en: "Unknown column %{column} in %{table}"
+    vi: "Cột %{column} không có trong %{table}"
+  format_left_unchanged_at:
+    en: "Format SQL left the text unchanged (line %{line}, column %{column}): %{error}."
+    vi: "Định dạng SQL giữ nguyên văn bản (dòng %{line}, cột %{column}): %{error}."
+  format_failed_at:
+    en: "Format SQL failed at line %{line}, column %{column}: %{error}."
+    vi: "Định dạng SQL thất bại ở dòng %{line}, cột %{column}: %{error}."
+  text_tool:
+    expand_star:
+      title:
+        en: "Expand * to Columns"
+        vi: "Mở rộng * thành các cột"
+      detail:
+        en: "Replace each * of a select list with the columns of its tables (qualified by the alias when there are several)"
+        vi: "Thay mỗi * của danh sách chọn bằng các cột của bảng (kèm bí danh khi có nhiều bảng)"
+    paste_in_list:
+      title:
+        en: "Paste as IN List"
+        vi: "Dán thành danh sách IN"
+      detail:
+        en: "Paste the clipboard's lines or cells as ('a', 'b', 3): numbers bare, text quoted for the dialect"
+        vi: "Dán các dòng hoặc ô trong clipboard thành ('a', 'b', 3): số để trần, chuỗi đặt trong dấu nháy theo từng hệ"
+    lines_to_list:
+      title:
+        en: "Lines to Comma List"
+        vi: "Dòng thành danh sách ngăn bởi dấu phẩy"
+      detail:
+        en: "Join the lines of the selection (or the text) as a, b, c"
+        vi: "Nối các dòng của vùng chọn (hoặc cả văn bản) thành a, b, c"
+    lines_to_quoted_list:
+      title:
+        en: "Lines to Quoted List"
+        vi: "Dòng thành danh sách có dấu nháy"
+      detail:
+        en: "Join the lines as 'a', 'b', 'c'"
+        vi: "Nối các dòng thành 'a', 'b', 'c'"
+    list_to_lines:
+      title:
+        en: "Comma List to Lines"
+        vi: "Danh sách dấu phẩy thành các dòng"
+      detail:
+        en: "Split a, b, c (quotes and the parentheses of an IN list taken off) into one value a line"
+        vi: "Tách a, b, c (bỏ dấu nháy và ngoặc của danh sách IN) thành mỗi giá trị một dòng"
+    cycle_naming:
+      title:
+        en: "Cycle Naming Style"
+        vi: "Đổi kiểu đặt tên"
+      detail:
+        en: "Change the names of the selection (or the word) between snake_case, camelCase and PascalCase"
+        vi: "Đổi tên trong vùng chọn (hoặc từ hiện tại) qua lại giữa snake_case, camelCase và PascalCase"
+    upper:
+      title:
+        en: "UPPERCASE"
+        vi: "CHỮ HOA"
+      detail:
+        en: "Change the selection (or the word) to upper case"
+        vi: "Đổi vùng chọn (hoặc từ hiện tại) sang chữ hoa"
+    lower:
+      title:
+        en: "lowercase"
+        vi: "chữ thường"
+      detail:
+        en: "Change the selection (or the word) to lower case"
+        vi: "Đổi vùng chọn (hoặc từ hiện tại) sang chữ thường"
+    title:
+      title:
+        en: "Title Case"
+        vi: "Viết Hoa Chữ Cái Đầu"
+      detail:
+        en: "Capitalize the first letter of each word of the selection (or the word)"
+        vi: "Viết hoa chữ cái đầu của mỗi từ trong vùng chọn (hoặc từ hiện tại)"
+    keywords_upper:
+      title:
+        en: "Keywords to UPPERCASE"
+        vi: "Từ khoá thành CHỮ HOA"
+      detail:
+        en: "Change the SQL keywords of the selection (or the statement) to upper case; names and strings stay"
+        vi: "Đổi từ khoá SQL trong vùng chọn (hoặc câu lệnh) sang chữ hoa; tên và chuỗi giữ nguyên"
+    keywords_lower:
+      title:
+        en: "Keywords to lowercase"
+        vi: "Từ khoá thành chữ thường"
+      detail:
+        en: "Change the SQL keywords of the selection (or the statement) to lower case; names and strings stay"
+        vi: "Đổi từ khoá SQL trong vùng chọn (hoặc câu lệnh) sang chữ thường; tên và chuỗi giữ nguyên"
+    compress:
+      title:
+        en: "Compress to One Line"
+        vi: "Nén thành một dòng"
+      detail:
+        en: "Put the selection (or the statement) on one line; -- comments become /* */ comments"
+        vi: "Đưa vùng chọn (hoặc câu lệnh) về một dòng; chú thích -- thành chú thích /* */"
+    compress_no_comments:
+      title:
+        en: "Compress to One Line, Dropping Comments"
+        vi: "Nén thành một dòng, bỏ chú thích"
+      detail:
+        en: "Put the selection (or the statement) on one line and leave out the -- comments"
+        vi: "Đưa vùng chọn (hoặc câu lệnh) về một dòng và bỏ các chú thích --"
+    delete_empty_lines:
+      title:
+        en: "Delete Empty Lines"
+        vi: "Xoá dòng trống"
+      detail:
+        en: "Remove the blank lines of the selection (or the text); blank lines inside strings and comments stay"
+        vi: "Xoá các dòng trống trong vùng chọn (hoặc văn bản); dòng trống trong chuỗi và chú thích được giữ"

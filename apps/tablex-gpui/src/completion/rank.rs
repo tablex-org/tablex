@@ -144,7 +144,9 @@ pub(super) struct Candidate<'a> {
     pub detail: Cow<'a, str>,
     pub insert: Insert<'a>,
     /// Second string the query may match (snippet shorthand).
-    pub alias: Option<&'static str>,
+    pub alias: Option<&'a str>,
+    /// Bytes of the inserted text, counted from its end, the caret goes back by (a snippet's `$0`).
+    pub caret_back: usize,
 }
 
 impl<'a> Candidate<'a> {
@@ -156,6 +158,7 @@ impl<'a> Candidate<'a> {
             detail: detail.into(),
             insert: Insert::Identifier,
             alias: None,
+            caret_back: 0,
         }
     }
 

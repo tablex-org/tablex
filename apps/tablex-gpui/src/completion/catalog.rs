@@ -36,6 +36,12 @@ pub trait Catalog {
     /// resolves a table name in it. A catalog that loads lazily notes that those lists are wanted.
     fn expect_relations(&self, _namespace: Option<&str>) {}
 
+    /// Whether the table and view list of `namespace` (`None`: the default one) is fully cached, so a name
+    /// that is not in `relations` really is not there. The default: not known.
+    fn relations_loaded(&self, _namespace: Option<&str>) -> bool {
+        false
+    }
+
     /// Schemas / databases (the default one included).
     fn namespaces<'a>(&'a self, visit: &mut dyn FnMut(&'a str));
 
@@ -100,6 +106,8 @@ pub struct StaticCatalog {
     pub collections: Vec<String>,
     pub fields: Vec<String>,
     pub default_namespace: Option<String>,
+    /// The namespaces whose relation lists count as fully loaded (`""`: the default one).
+    pub loaded: Vec<String>,
     /// `(name, table, columns, referenced table, referenced columns)`; once
     /// one is added every table counts as loaded.
     pub foreign_keys: Vec<StaticForeignKey>,
@@ -193,6 +201,11 @@ impl StaticCatalog {
 impl Catalog for StaticCatalog {
     fn default_namespace(&self) -> Option<&str> {
         self.default_namespace.as_deref()
+    }
+
+    fn relations_loaded(&self, namespace: Option<&str>) -> bool {
+        let wanted = namespace.or(self.default_namespace.as_deref()).unwrap_or("");
+        self.loaded.iter().any(|loaded| loaded.eq_ignore_ascii_case(wanted))
     }
 
     fn relations<'a>(&'a self, visit: &mut dyn FnMut(Relation<'a>)) {

@@ -539,6 +539,9 @@ pub(super) fn actions_segment(
             StaticAction::UnlockNow => connections.can_unlock,
             StaticAction::ExplainPlan | StaticAction::ExplainPlanAnalyze => explain,
             StaticAction::FormatSql
+            | StaticAction::Text(_)
+            | StaticAction::LocateInSidebar
+            | StaticAction::AddSnippetFromSelection
             | StaticAction::CompareSelectionWithClipboard
             | StaticAction::SaveSqlFileAs
             | StaticAction::CommitTransaction
