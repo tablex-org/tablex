@@ -19,8 +19,8 @@ project:
     en: Make a project folder to share connections and queries through Git
     vi: Tạo thư mục dự án để chia sẻ kết nối và truy vấn qua Git
   welcome_recent:
-    en: "Project %{name}"
-    vi: "Dự án %{name}"
+    en: Recent projects
+    vi: Dự án gần đây
   open_prompt:
     en: Open project
     vi: Mở dự án
@@ -103,8 +103,8 @@ project:
     en: Commit
     vi: Commit
   commit_files:
-    en: "These %{count} files of the project will be committed:"
-    vi: "%{count} tệp này của dự án sẽ được commit:"
+    en: "Files of the project to commit (%{count}):"
+    vi: "Các tệp của dự án sẽ được commit (%{count}):"
   commit_more:
     en: "…and %{count} more"
     vi: "…và %{count} tệp nữa"

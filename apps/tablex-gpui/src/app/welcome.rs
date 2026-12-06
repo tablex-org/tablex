@@ -323,17 +323,30 @@ impl AppRoot {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_driver_manager(cx))),
             );
-        // The projects opened before and not open now: one click opens them again.
-        let start = start.children(self.projects.recent().into_iter().take(RECENT_LIMIT).enumerate().map(|(index, path)| {
-            let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
-            row_button(
-                ("welcome-recent-project", index),
-                format!("welcome-recent-project-{index}"),
-                icon("icons/folder-open.svg"),
-                t!("project.welcome_recent", name = name),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.open_project_at(path.clone(), cx)))
-        }));
+        // The projects opened before and not open now: one click opens them again (below the recent connections).
+        let projects = self.projects.recent();
+        let projects_section = (!projects.is_empty()).then(|| {
+            section("welcome-recent-projects", ts!("project.welcome_recent")).children(projects.into_iter().take(RECENT_LIMIT).enumerate().map(|(index, path)| {
+                let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+                let parent = path.parent().and_then(|parent| parent.file_name()).map(|parent| parent.to_string_lossy().into_owned()).unwrap_or_default();
+                Button::new(("welcome-recent-project", index))
+                    .debug_selector(move || format!("welcome-recent-project-{index}"))
+                    .ghost()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon("icons/folder-open.svg"))
+                            .child(div().flex_1().min_w_0().truncate().text_left().child(name))
+                            .child(div().flex_shrink_0().max_w(px(120.0)).truncate().text_size(px(11.0)).text_color(theme::text_faint()).child(parent)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_project_at(path.clone(), cx)))
+            }))
+        });
 
         let recent = recent_connections(&self.saved_connections, &self.welcome.last_used, RECENT_LIMIT);
         let recent_section = section("welcome-recent", ts!("welcome.recent")).children(if recent.is_empty() {
@@ -424,7 +437,7 @@ impl AppRoot {
                             .gap(px(20.0))
                             .child(header)
                             .children(drivers)
-                            .child(div().flex().flex_wrap().gap(px(24.0)).child(start).child(recent_section))
+                            .child(div().flex().flex_wrap().gap(px(24.0)).child(start).child(div().flex().flex_col().flex_1().min_w(px(SECTION_MIN_WIDTH)).gap(px(20.0)).child(recent_section).children(projects_section)))
                             .child(div().flex().flex_wrap().gap(px(24.0)).child(keys).child(links)),
                     ),
                 ),

@@ -2392,6 +2392,14 @@ impl AppRoot {
                         if row.disabled {
                             element = element.text_color(theme::text_faint());
                         }
+                        // A project's header holds its trust and Git state: the whole text when the sidebar is too narrow for it.
+                        if matches!(row.id, NavigatorNodeId::ProjectSection { .. }) {
+                            let label = row.label.clone();
+                            element = element.tooltip(move |window, cx| {
+                                let label = label.clone();
+                                Tooltip::element(move |_, _| div().debug_selector(|| "sidebar-project-tooltip".to_string()).child(label.clone())).build(window, cx)
+                            });
+                        }
                         // A database the user may not connect to: dimmed, and says why.
                         if let NavigatorNodeId::Database { connection, .. } = &row.id {
                             if this.navigator.database_denied(&row.id) {

@@ -114,6 +114,18 @@ fn shorten(text: &str) -> String {
     cut
 }
 
+/// The letter and colour a changed path has in the Commit dialog: what the commit does with it (the first status letter
+/// that is not `.`; a file Git does not know yet is added).
+fn change_badge(code: &str) -> (&'static str, gpui::Rgba) {
+    match code.chars().find(|letter| *letter != '.').unwrap_or('M') {
+        '?' | 'A' | 'C' => ("A", theme::success()),
+        'D' => ("D", theme::danger()),
+        'U' => ("U", theme::danger()),
+        'R' => ("R", theme::text_muted()),
+        _ => ("M", theme::warning()),
+    }
+}
+
 fn paragraph(text: impl Into<gpui::SharedString>) -> AnyElement {
     div().text_size(px(12.0)).text_color(theme::text_muted()).child(text.into()).into_any_element()
 }
@@ -348,15 +360,18 @@ impl AppRoot {
                     width: 520.0,
                     body: Rc::new(move || {
                         const SHOWN: usize = 200;
-                        let mut list = div().flex().flex_col().gap(px(2.0)).max_h(px(220.0)).overflow_hidden().debug_selector(|| "project-commit-files".into());
+                        // Scrolls: a project with many changes must not hide files of the list the commit takes.
+                        let mut list = div().id("project-commit-files").flex().flex_col().gap(px(2.0)).max_h(px(220.0)).overflow_y_scroll().debug_selector(|| "project-commit-files".into());
                         for change in body_changes.iter().take(SHOWN) {
+                            let (letter, color) = change_badge(&change.code);
                             list = list.child(
                                 div()
                                     .flex()
+                                    .flex_shrink_0()
                                     .gap(px(8.0))
                                     .text_size(px(12.0))
                                     .font_family("Menlo")
-                                    .child(div().w(px(24.0)).flex_shrink_0().text_color(theme::text_muted()).child(change.code.clone()))
+                                    .child(div().w(px(12.0)).flex_shrink_0().text_color(color).child(letter))
                                     .child(div().min_w(px(0.0)).truncate().text_color(theme::text()).child(change.path.clone())),
                             );
                         }
