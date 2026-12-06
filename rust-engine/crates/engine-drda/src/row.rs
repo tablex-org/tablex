@@ -144,13 +144,13 @@ fn cell<'a, 'l: 'a>(r: &mut Reader<'a>, col: &WireCol, lobs: &mut Lobs<'l>) -> C
         Wire::Date { n } => Value::Date(value::date(r.bytes(n as usize)?)?),
         Wire::Time { n } => Value::Time(value::time(r.bytes(n as usize)?)?),
         Wire::Timestamp { n } => Value::Timestamp(value::timestamp(r.bytes(n as usize)?)?),
-        Wire::Lob(kind) => lob(r, kind, lobs)?,
+        Wire::Lob(kind) => lob(r, kind, col.nullable, lobs)?,
     })
 }
 
 /// A large object: mode byte, 8-byte length (high bit: not known yet), then in mode 1 the bytes
 /// follow; in mode 2 they come in an EXTDTA object after the rows.
-fn lob<'a, 'l: 'a>(r: &mut Reader<'a>, kind: LobKind, lobs: &mut Lobs<'l>) -> Cell<Value<'a>> {
+fn lob<'a, 'l: 'a>(r: &mut Reader<'a>, kind: LobKind, nullable: bool, lobs: &mut Lobs<'l>) -> Cell<Value<'a>> {
     let mode = r.u8()?;
     let head = r.bytes(8)?;
     let raw = u64::from_be_bytes(head.try_into().unwrap());
@@ -165,10 +165,14 @@ fn lob<'a, 'l: 'a>(r: &mut Reader<'a>, kind: LobKind, lobs: &mut Lobs<'l>) -> Ce
                 // not here yet: the server sends the EXTDTAs of a row with the next reply
                 let item = lobs.items.get(lobs.next).copied().ok_or(Fail::Short)?;
                 lobs.next += 1;
-                // the object starts with its own null indicator
-                match item.split_first() {
-                    Some((&ind, rest)) if (ind as i8) >= 0 => rest,
-                    _ => &[],
+                // a nullable column's object starts with its own null indicator; a NOT NULL one has none
+                if nullable {
+                    match item.split_first() {
+                        Some((&ind, rest)) if (ind as i8) >= 0 => rest,
+                        _ => &[],
+                    }
+                } else {
+                    item
                 }
             }
         }
@@ -268,6 +272,17 @@ mod tests {
         let lobs: Vec<&[u8]> = vec![b"\x00clob text", b"\x00<a>1</a>", b"\x00\x00\x68\x1E\xBF"];
         let (rows, d) = run(&cols, &buf, lobs);
         assert_eq!(rows, ["CAFE|clob text|<a>1</a>|hế|NULL"]);
+        assert_eq!(d.consumed, buf.len());
+    }
+
+    #[test]
+    fn externalized_values_of_not_null_columns_have_no_indicator_byte() {
+        let cols = [col(Wire::Lob(LobKind::Clob), false), col(Wire::Lob(LobKind::Blob), false)];
+        let mut buf = vec![0xFF, 0x00];
+        buf.extend_from_slice(&[0x02, 0, 0, 0, 0, 0, 0, 0, 5]);
+        buf.extend_from_slice(&[0x02, 0, 0, 0, 0, 0, 0, 0, 2]);
+        let (rows, d) = run(&cols, &buf, vec![b"CREAT", &[0xCA, 0xFE]]);
+        assert_eq!(rows, ["CREAT|CAFE"]);
         assert_eq!(d.consumed, buf.len());
     }
 

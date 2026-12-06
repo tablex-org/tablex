@@ -1,6 +1,6 @@
 //! The connection: handshake (EXCSAT, ACCSEC, SECCHK, ACCRDB), statements, transactions.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -9,7 +9,8 @@ use crate::dss::{read_dss, DssType, Dss, RequestChain};
 use crate::error::{protocol, secchk_reason, AuthError, Error, ReplyError, Result};
 use crate::reader::Reader;
 use crate::sqlca::{self, Sqlca};
-use crate::transport::{Config, Transport};
+use crate::auth;
+use crate::transport::{Config, Security, Transport};
 
 /// The manager levels asked for: the highest this client's data formats were written against.
 /// A server that supports less answers with its own levels and the exchange is repeated with those.
@@ -17,10 +18,42 @@ const LEVELS: [(u16, u16); 5] = [(cp::AGENT, 10), (cp::SQLAM, 10), (cp::CMNTCPIP
 /// The lowest SQLAM level whose SQLCARD, SQLDARD and statement layouts this client decodes.
 const MIN_SQLAM: u16 = 7;
 /// Product id sent in ACCRDB and EXCSAT: a 3-letter product code, then version, release, modification.
-/// (Db2 LUW sends its own known clients other descriptor layouts; an unknown product gets the base ones.)
+/// (Db2 LUW sends its own known clients other descriptor layouts; an unknown product gets the base ones: a
+/// BOOLEAN column is then described as SMALLINT, not with the DRDA boolean type, whatever SQLAM level is asked.)
 const PRODUCT_ID: &str = "TBX01000";
-/// The security mechanism used: user id and password (SECMEC 3).
+/// User id and password in the clear (SECMEC 3).
 const SECMEC_USRIDPWD: u16 = 3;
+/// Encrypted user id and password (SECMEC 9). ACCSEC names the algorithm (ENCALG) and no key length: a
+/// server refuses the request when it carries an explicit ENCKEYLEN, and the algorithm's own is used.
+const SECMEC_EUSRIDPWD: u16 = 9;
+/// SECCHKCD of an ACCSECRD that says the server does not support the ENCALG asked for.
+const SECCHKCD_ENCALG: u8 = 0x1B;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mechanism {
+    Plain,
+    Encrypted(auth::Cipher),
+}
+
+/// Encrypted login, strongest first: a server that knows no AES (SECCHKCD x1B for its ENCALG) gets DES.
+const ENCRYPTED: &[Mechanism] = &[Mechanism::Encrypted(auth::Cipher::Aes), Mechanism::Encrypted(auth::Cipher::Des)];
+
+/// How a handshake ended: the server granted access, or named the mechanisms it offers instead.
+enum Access {
+    Granted,
+    Refused(Vec<u16>),
+}
+
+/// How the user id and password were sent when the connection was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Authentication {
+    /// In the clear (the connection should then be TLS).
+    Plain,
+    /// Encrypted with AES-256 under a Diffie-Hellman key.
+    Aes256,
+    /// Encrypted with DES under a Diffie-Hellman key (servers without AES).
+    Des,
+}
 
 /// What the server told about itself in EXCSATRD and ACCRDBRM.
 #[derive(Debug, Clone, Default)]
@@ -77,6 +110,14 @@ pub struct Connection {
     rdbnam: Vec<u8>,
     package: Package,
     broken: bool,
+    /// RDBINTTKN of ACCRDBRM: what another connection needs to interrupt this one (empty: not offered).
+    pub(crate) interrupt_token: Vec<u8>,
+    /// Settings to reach the server again for an interrupt (without the password).
+    pub(crate) peer: Config,
+    /// How the user id and password were sent.
+    authentication: Authentication,
+    /// Cleared when this connection ends, so a late cancel does not hit whatever reuses the token.
+    pub(crate) alive: Arc<AtomicBool>,
 }
 
 /// All the DSSs of one reply chain.
@@ -97,8 +138,50 @@ impl Connection {
     }
 
     pub(crate) fn connect_with(config: &Config, text: Text) -> Result<Connection> {
+        // The mechanisms to try, in order. A server that refuses one says what it offers instead; the
+        // next attempt needs a new connection (ACCSEC is valid once).
+        let order: &[Mechanism] = match (config.security, config.tls.is_some()) {
+            (Security::Plain, _) => &[Mechanism::Plain],
+            (Security::Encrypted, _) => ENCRYPTED,
+            (Security::Auto, true) => &[Mechanism::Plain, ENCRYPTED[0], ENCRYPTED[1]],
+            (Security::Auto, false) => &[ENCRYPTED[0], ENCRYPTED[1], Mechanism::Plain],
+        };
+        Self::connect_with_order(config, text, order)
+    }
+
+    fn connect_with_order(config: &Config, text: Text, order: &[Mechanism]) -> Result<Connection> {
+        let mut offered = Vec::new();
+        for &mechanism in order {
+            let mut conn = Self::open(config, text)?;
+            match conn.handshake(config, mechanism) {
+                Ok(Access::Granted) => {
+                    conn.authentication = match mechanism {
+                        Mechanism::Plain => Authentication::Plain,
+                        Mechanism::Encrypted(auth::Cipher::Aes) => Authentication::Aes256,
+                        Mechanism::Encrypted(auth::Cipher::Des) => Authentication::Des,
+                    };
+                    return Ok(conn);
+                }
+                Ok(Access::Refused(list)) => {
+                    conn.close_socket();
+                    offered = list;
+                }
+                Err(e) => {
+                    conn.close_socket();
+                    return Err(e);
+                }
+            }
+        }
+        Err(match config.security {
+            Security::Auto => Error::UnsupportedSecurity(offered),
+            wanted => Error::SecurityMismatch { wanted, offered },
+        })
+    }
+
+    /// A connection on a fresh socket, before any exchange.
+    pub(crate) fn open(config: &Config, text: Text) -> Result<Connection> {
         let transport = Transport::connect(config)?;
-        let mut conn = Connection {
+        Ok(Connection {
             transport,
             text,
             recv: text,
@@ -108,15 +191,22 @@ impl Connection {
             rdbnam: padded(text, &config.database, 18),
             package: Package::default(),
             broken: false,
-        };
-        let result = conn.handshake(config);
-        match result {
-            Ok(()) => Ok(conn),
-            Err(e) => {
-                conn.transport.shutdown();
-                Err(e)
-            }
-        }
+            interrupt_token: Vec::new(),
+            authentication: Authentication::Plain,
+            peer: Config { password: String::new(), ..config.clone() },
+            alive: Arc::new(AtomicBool::new(true)),
+        })
+    }
+
+    /// Closes the socket and marks the connection as ended.
+    pub(crate) fn close_socket(&mut self) {
+        self.alive.store(false, Ordering::Release);
+        self.transport.shutdown();
+    }
+
+    /// How this connection's user id and password were sent to the server.
+    pub fn authentication(&self) -> Authentication {
+        self.authentication
     }
 
     pub fn server_info(&self) -> &ServerInfo {
@@ -124,7 +214,7 @@ impl Connection {
     }
 
     /// The flag another thread sets to end a wait for the server with `Error::Interrupted`.
-    /// An interrupted call leaves the connection unusable (phase 2 adds a cancel that keeps it).
+    /// An interrupted call leaves the connection unusable: prefer [`Connection::canceller`].
     pub fn interrupt_flag(&self) -> Arc<AtomicBool> {
         self.transport.interrupt_flag()
     }
@@ -137,8 +227,8 @@ impl Connection {
         }
     }
 
-    fn handshake(&mut self, config: &Config) -> Result<()> {
-        // 1. EXCSAT: names, manager levels, and the CCSID of the DDM character parameters.
+    /// EXCSAT: names, manager levels, and the CCSID of the DDM character parameters.
+    pub(crate) fn exchange_attributes(&mut self) -> Result<()> {
         let mut levels = LEVELS.to_vec();
         let mut attempt = 0;
         let managers = loop {
@@ -183,25 +273,92 @@ impl Connection {
             return Err(Error::Protocol(format!("the server's SQL application manager level {sqlam} is below the {MIN_SQLAM} this client needs")));
         }
         self.server.managers = managers;
+        Ok(())
+    }
 
-        // 2. ACCSEC, SECCHK and ACCRDB in one flight.
-        let mut chain = RequestChain::new();
-        let corr = self.next_correlator();
-        let mut p = Vec::new();
-        put(&mut p, cp::ACCSEC, |b| {
-            put_u16(b, cp::SECMEC, SECMEC_USRIDPWD);
-            put_bytes(b, cp::RDBNAM, &self.rdbnam);
-        });
-        chain.push(DssType::Request, corr, &p);
-        let corr = self.next_correlator();
-        let mut p = Vec::new();
-        put(&mut p, cp::SECCHK, |b| {
-            put_u16(b, cp::SECMEC, SECMEC_USRIDPWD);
-            put_bytes(b, cp::RDBNAM, &self.rdbnam);
-            put_bytes(b, cp::PASSWORD, &self.text.encode(&config.password));
-            put_bytes(b, cp::USRID, &self.text.encode(&config.user));
-        });
-        chain.push(DssType::Request, corr, &p);
+    fn handshake(&mut self, config: &Config, mechanism: Mechanism) -> Result<Access> {
+        self.exchange_attributes()?;
+        match mechanism {
+            // ACCSEC, SECCHK and ACCRDB in one flight
+            Mechanism::Plain => {
+                let mut chain = RequestChain::new();
+                let corr = self.next_correlator();
+                let mut p = Vec::new();
+                put(&mut p, cp::ACCSEC, |b| {
+                    put_u16(b, cp::SECMEC, SECMEC_USRIDPWD);
+                    put_bytes(b, cp::RDBNAM, &self.rdbnam);
+                });
+                chain.push(DssType::Request, corr, &p);
+                let corr = self.next_correlator();
+                let mut p = Vec::new();
+                put(&mut p, cp::SECCHK, |b| {
+                    put_u16(b, cp::SECMEC, SECMEC_USRIDPWD);
+                    put_bytes(b, cp::RDBNAM, &self.rdbnam);
+                    put_bytes(b, cp::PASSWORD, &self.text.encode(&config.password));
+                    put_bytes(b, cp::USRID, &self.text.encode(&config.user));
+                });
+                chain.push(DssType::Request, corr, &p);
+                self.push_accrdb(&mut chain);
+                self.send(&chain)?;
+                let reply = self.read_reply()?;
+                self.finish_access(&reply, SECMEC_USRIDPWD)
+            }
+            // ACCSEC first: the SECCHK needs the server's key from its answer
+            Mechanism::Encrypted(cipher) => {
+                let exchange = auth::Exchange::new(cipher)?;
+                let mut chain = RequestChain::new();
+                let corr = self.next_correlator();
+                let mut p = Vec::new();
+                put(&mut p, cp::ACCSEC, |b| {
+                    put_u16(b, cp::SECMEC, SECMEC_EUSRIDPWD);
+                    put_bytes(b, cp::RDBNAM, &self.rdbnam);
+                    put_bytes(b, cp::SECTKN, &exchange.public);
+                    put_u16(b, cp::ENCALG, cipher.encalg());
+                });
+                chain.push(DssType::Request, corr, &p);
+                self.send(&chain)?;
+                let reply = self.read_reply()?;
+                let mut server_key = Vec::new();
+                for obj in reply.objects() {
+                    let obj = obj?;
+                    if obj.codepoint == cp::ACCSECRD {
+                        let mechs = secmecs(&obj)?;
+                        // not offered, or offered with other encryption (SECCHKCD x1B)
+                        if !mechs.contains(&SECMEC_EUSRIDPWD) || obj.children().flatten().any(|c| c.codepoint == cp::SECCHKCD && c.data == [SECCHKCD_ENCALG]) {
+                            return Ok(Access::Refused(mechs));
+                        }
+                        for child in obj.children() {
+                            let child = child?;
+                            if child.codepoint == cp::SECTKN {
+                                server_key = child.data.to_vec();
+                            }
+                        }
+                    }
+                }
+                self.check(&reply)?;
+                // the user id and password are encrypted as EBCDIC text, whatever the DDM text is
+                let user = auth::ebcdic(&config.user, "user id")?;
+                let password = auth::ebcdic(&config.password, "password")?;
+                let key = exchange.credentials_key(&server_key)?;
+                let mut chain = RequestChain::new();
+                let corr = self.next_correlator();
+                let mut p = Vec::new();
+                put(&mut p, cp::SECCHK, |b| {
+                    put_u16(b, cp::SECMEC, SECMEC_EUSRIDPWD);
+                    put_bytes(b, cp::RDBNAM, &self.rdbnam);
+                    put_bytes(b, cp::SECTKN, &key.encrypt(&user));
+                    put_bytes(b, cp::SECTKN, &key.encrypt(&password));
+                });
+                chain.push(DssType::Request, corr, &p);
+                self.push_accrdb(&mut chain);
+                self.send(&chain)?;
+                let reply = self.read_reply()?;
+                self.finish_access(&reply, SECMEC_EUSRIDPWD)
+            }
+        }
+    }
+
+    fn push_accrdb(&mut self, chain: &mut RequestChain) {
         let corr = self.next_correlator();
         let crrtkn = self.correlation_token();
         let mut p = Vec::new();
@@ -218,16 +375,18 @@ impl Connection {
             put_bytes(b, cp::CRRTKN, crrtkn.as_bytes());
         });
         chain.push(DssType::Request, corr, &p);
-        self.send(&chain)?;
-        let reply = self.read_reply()?;
+    }
+
+    /// Reads the answer to the flight that ends in ACCRDB (SECCHKRM, ACCRDBRM).
+    fn finish_access(&mut self, reply: &Reply, mechanism: u16) -> Result<Access> {
         let mut accrdb_ok = false;
         for obj in reply.objects() {
             let obj = obj?;
             match obj.codepoint {
                 cp::ACCSECRD => {
                     let mechs = secmecs(&obj)?;
-                    if !mechs.contains(&SECMEC_USRIDPWD) {
-                        return Err(Error::UnsupportedSecurity(mechs));
+                    if !mechs.contains(&mechanism) {
+                        return Ok(Access::Refused(mechs));
                     }
                 }
                 cp::SECCHKRM => {
@@ -244,11 +403,11 @@ impl Connection {
             }
         }
         // RDBNFNRM (unknown database), RDBAFLRM with its SQLCARD, SYNTAXRM and the other failures
-        self.check(&reply)?;
+        self.check(reply)?;
         if !accrdb_ok {
             return Err(protocol("the server did not answer ACCRDB"));
         }
-        Ok(())
+        Ok(Access::Granted)
     }
 
     fn excsat(&self, levels: &[(u16, u16)]) -> Vec<u8> {
@@ -295,6 +454,7 @@ impl Connection {
             let child = child?;
             match child.codepoint {
                 cp::PRDID => self.server.product_id = self.recv.decode(child.data),
+                cp::RDBINTTKN => self.interrupt_token = child.data.to_vec(),
                 cp::TYPDEFNAM => {
                     let name = self.recv.decode(child.data);
                     self.le = match name.trim_end() {
@@ -372,7 +532,7 @@ impl Connection {
     pub(crate) fn fail(&mut self, e: Error) -> Error {
         if matches!(e, Error::Io(_) | Error::Closed | Error::Timeout | Error::Interrupted | Error::Protocol(_) | Error::Tls(_)) {
             self.broken = true;
-            self.transport.shutdown();
+            self.close_socket();
         }
         e
     }
@@ -449,7 +609,7 @@ impl Connection {
     /// Ends the session by closing the socket (DRDA has no disconnect command). The server rolls back an
     /// open unit of work: commit first to keep it.
     pub fn close(mut self) -> Result<()> {
-        self.transport.shutdown();
+        self.close_socket();
         self.broken = true;
         Ok(())
     }
@@ -501,7 +661,7 @@ impl Connection {
             }
         }
         match card {
-            Some(ca) if ca.is_error() => Err(Error::Sql(Box::new(ca.into_error()))),
+            Some(ca) if ca.is_error() => Err(Error::from_sqlca(ca)),
             card => match failure {
                 Some(e) => Err(e),
                 None => Ok(card),
@@ -510,8 +670,14 @@ impl Connection {
     }
 }
 
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+    }
+}
+
 /// The section of the package every statement runs in: one statement is open at a time.
-const SECTION: u16 = 1;
+pub(crate) const SECTION: u16 = 1;
 
 fn secmecs(obj: &Object<'_>) -> Result<Vec<u16>> {
     for child in obj.children() {
@@ -563,5 +729,61 @@ mod tests {
         c.execute("drop table db2inst1.tbx_drda_ebcdic").unwrap();
         c.commit().unwrap();
         assert_eq!(c.server_info().ccsid_sbc, 1208);
+    }
+
+    /// DES is for servers without AES; the test server has both, so the DES path is asked for directly. Runs
+    /// when the server encrypts logins (`TABLEX_TEST_DB2_AUTH=encrypt_aes` or `encrypt_des`).
+    #[test]
+    #[ignore]
+    fn des_login_works_against_the_live_server() {
+        if !matches!(std::env::var("TABLEX_TEST_DB2_AUTH").as_deref(), Ok("encrypt_aes") | Ok("encrypt_des")) {
+            return;
+        }
+        let mut c = Connection::connect_with_order(&live_config(), Text::Utf8, &[Mechanism::Encrypted(auth::Cipher::Des)]).unwrap();
+        assert_eq!(c.authentication(), Authentication::Des);
+        let mut cur = c.query("values 1").unwrap();
+        let mut n = 0;
+        cur.for_each(|_| n += 1).unwrap();
+        assert_eq!(n, 1);
+    }
+
+    /// ACCSECRD as a server with AES_ONLY answers a DES request: its mechanisms, SECCHKCD x1B, its ENCALG.
+    fn accsecrd_refusing_the_algorithm() -> Vec<u8> {
+        let mut p = Vec::new();
+        put(&mut p, cp::ACCSECRD, |b| {
+            put_bytes(b, cp::SECMEC, &[0, 7, 0, 9, 0, 10]);
+            put_bytes(b, cp::SECCHKCD, &[SECCHKCD_ENCALG]);
+            put_u16(b, cp::ENCALG, 2);
+        });
+        p
+    }
+
+    #[test]
+    fn a_server_that_refuses_the_algorithm_is_not_given_the_credentials() {
+        use crate::testkit::{excsatrd, read_request, reply};
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            read_request(&mut s);
+            s.write_all(&reply(DssType::Object, 1, &excsatrd())).unwrap();
+            let accsec = read_request(&mut s);
+            assert_eq!(objects(&accsec).next().unwrap().unwrap().codepoint, cp::ACCSEC);
+            s.write_all(&reply(DssType::Object, 2, &accsecrd_refusing_the_algorithm())).unwrap();
+            // nothing else arrives: the client closes the connection
+            let mut rest = Vec::new();
+            std::io::Read::read_to_end(&mut s, &mut rest).unwrap();
+            assert!(rest.is_empty(), "the client sent {} more bytes", rest.len());
+        });
+        let mut cfg = Config::new("127.0.0.1", port, "TESTDB", "user", "secret");
+        cfg.io_timeout = Some(std::time::Duration::from_secs(5));
+        cfg.security = Security::Encrypted;
+        let order = [Mechanism::Encrypted(auth::Cipher::Aes)];
+        match Connection::connect_with_order(&cfg, Text::Utf8, &order) {
+            Err(Error::SecurityMismatch { wanted: Security::Encrypted, offered }) => assert_eq!(offered, [7, 9, 10]),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        server.join().unwrap();
     }
 }

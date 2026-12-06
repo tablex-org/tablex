@@ -15,6 +15,9 @@ pub enum Error {
     Tls(String),
     /// A read or write did not finish within the configured time.
     Timeout,
+    /// The statement was aborted by a [`Canceller`](crate::Canceller) (SQLSTATE 57014, SQLCODE -952). The
+    /// connection is still usable.
+    Cancelled(Box<SqlError>),
     /// The interrupt flag was raised while waiting for the server.
     Interrupted,
     /// The server closed the connection.
@@ -27,10 +30,14 @@ pub enum Error {
     DatabaseNotFound(String),
     /// The server supports none of the security mechanisms this client can use (ACCSECRD lists them).
     UnsupportedSecurity(Vec<u16>),
+    /// `Config::security` asks for a way to send the credentials that the server does not offer.
+    SecurityMismatch { wanted: crate::Security, offered: Vec<u16> },
     /// A DDM reply message other than the ones above (SYNTAXRM, PRCCNVRM, CMDNSPRM, ...).
     Reply(ReplyError),
     /// An SQL error or a failed statement: the SQLCARD of the reply.
     Sql(Box<SqlError>),
+    /// A bound value that cannot be sent (not a date, too many digits) or a wrong number of values.
+    Param(String),
     /// The connection was used after an error that left it unusable, or after `close`.
     Broken(&'static str),
 }
@@ -113,6 +120,7 @@ impl fmt::Display for Error {
             Error::Io(e) => write!(f, "network error: {e}"),
             Error::Tls(m) => write!(f, "TLS error: {m}"),
             Error::Timeout => write!(f, "the server did not answer in time"),
+            Error::Cancelled(e) => write!(f, "statement cancelled ({e})"),
             Error::Interrupted => write!(f, "interrupted"),
             Error::Closed => write!(f, "the server closed the connection"),
             Error::Protocol(m) => write!(f, "DRDA protocol error: {m}"),
@@ -122,8 +130,18 @@ impl fmt::Display for Error {
                 let list: Vec<String> = list.iter().map(|m| m.to_string()).collect();
                 write!(f, "the server supports none of the security mechanisms this client implements (offered: {})", list.join(", "))
             }
+            Error::SecurityMismatch { wanted, offered } => {
+                let list: Vec<String> = offered.iter().map(|m| m.to_string()).collect();
+                let offers = list.join(", ");
+                match wanted {
+                    crate::Security::Plain => write!(f, "the server requires encrypted authentication (it offers security mechanisms {offers}), but the security setting is Plain: use Auto or Encrypted"),
+                    crate::Security::Encrypted => write!(f, "the server does not offer encrypted authentication (it offers security mechanisms {offers}), and the security setting is Encrypted: use Auto or Plain (on TLS) to send the credentials unencrypted"),
+                    crate::Security::Auto => write!(f, "the server offers no security mechanism this client implements ({offers})"),
+                }
+            }
             Error::Reply(r) => write!(f, "the server rejected the request: {r}"),
             Error::Sql(e) => write!(f, "{e}"),
+            Error::Param(m) => write!(f, "invalid parameter: {m}"),
             Error::Broken(why) => write!(f, "the connection cannot be used: {why}"),
         }
     }
@@ -134,6 +152,19 @@ impl std::error::Error for Error {
         match self {
             Error::Io(e) => Some(e),
             _ => None,
+        }
+    }
+}
+
+impl Error {
+    /// The error of a failed statement's SQLCARD: `Cancelled` for SQLSTATE 57014, `Sql` otherwise.
+    pub(crate) fn from_sqlca(ca: crate::sqlca::Sqlca) -> Error {
+        let cancelled = ca.sqlstate == "57014";
+        let e = Box::new(ca.into_error());
+        if cancelled {
+            Error::Cancelled(e)
+        } else {
+            Error::Sql(e)
         }
     }
 }

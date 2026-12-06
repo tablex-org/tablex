@@ -8,6 +8,13 @@ description = "Pure-Rust DRDA (Db2 wire protocol) client: blocking, no IBM clien
 # TLS: rustls on the `ring` provider, like every other driver (no OpenSSL, no aws-lc).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# Encrypted authentication (SECMEC 9: Diffie-Hellman, AES-256-CBC, DES-CBC): RustCrypto, MIT/Apache-2.0.
+# SHA-1 and the random numbers come from `ring`, which rustls already uses.
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+des = "0.9"
+num-bigint = "0.4"
+ring = "0.17"
 
 [dev-dependencies]
 url = "2"

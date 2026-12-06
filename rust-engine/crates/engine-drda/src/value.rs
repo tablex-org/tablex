@@ -61,6 +61,27 @@ impl fmt::Display for Decimal {
     }
 }
 
+/// `-123.45`, `+7`, `.5`, `12.`: digits with an optional sign and point, at most 31 digits.
+impl std::str::FromStr for Decimal {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        let bad = || Error::Param(format!("{s:?} is not a decimal number"));
+        let t = s.trim();
+        let (negative, t) = match t.as_bytes().first() {
+            Some(b'-') => (true, &t[1..]),
+            Some(b'+') => (false, &t[1..]),
+            _ => (false, t),
+        };
+        let (int, frac) = t.split_once('.').unwrap_or((t, ""));
+        if (int.is_empty() && frac.is_empty()) || !int.bytes().chain(frac.bytes()).all(|c| c.is_ascii_digit()) || int.len() + frac.len() > 31 {
+            return Err(bad());
+        }
+        let unscaled: i128 = format!("{int}{frac}").parse().map_err(|_| bad())?;
+        Ok(Decimal { unscaled: if negative { -unscaled } else { unscaled }, scale: frac.len() as u8 })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecFloatKind {
     Finite,
@@ -452,6 +473,19 @@ mod tests {
         assert_eq!(utf16be(&[0xD8, 0x3D, 0xDE, 0x00]).unwrap(), "😀");
         assert!(utf16be(&[0xD8, 0x3D]).is_err());
         assert!(utf16be(&[0x00]).is_err());
+    }
+
+    #[test]
+    fn decimals_from_text() {
+        let d = |s: &str| s.parse::<Decimal>().unwrap();
+        assert_eq!(d("-123.45"), Decimal { unscaled: -12345, scale: 2 });
+        assert_eq!(d("+7"), Decimal { unscaled: 7, scale: 0 });
+        assert_eq!(d(".5"), Decimal { unscaled: 5, scale: 1 });
+        assert_eq!(d("12.").to_string(), "12");
+        assert_eq!(d("0.0050").to_string(), "0.0050");
+        for bad in ["", ".", "-", "1e5", "1.2.3", "abc", "12345678901234567890123456789012"] {
+            assert!(bad.parse::<Decimal>().is_err(), "{bad}");
+        }
     }
 
     #[test]

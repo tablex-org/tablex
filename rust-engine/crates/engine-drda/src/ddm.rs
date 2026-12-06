@@ -59,7 +59,13 @@ pub(crate) mod cp {
     pub const USRID: u16 = 0x11A0;
     pub const PASSWORD: u16 = 0x11A1;
     pub const SECTKN: u16 = 0x11DC;
+    pub const ENCALG: u16 = 0x1909;
+    pub const ENCKEYLEN: u16 = 0x190A;
     pub const RDBNAM: u16 = 0x2110;
+    pub const RDBINTTKN: u16 = 0x2103;
+    pub const INTRDBRQS: u16 = 0x2003;
+    pub const CMDCMPRM: u16 = 0x124B;
+    pub const INTTKNRM: u16 = 0x2210;
     pub const RDBACCCL: u16 = 0x210F;
     pub const CRRTKN: u16 = 0x2135;
     pub const PRDID: u16 = 0x112E;
@@ -73,6 +79,7 @@ pub(crate) mod cp {
     pub const MAXBLKEXT: u16 = 0x2141;
     pub const NBRROW: u16 = 0x213A;
     pub const RTNSQLDA: u16 = 0x2116;
+    pub const TYPSQLDA: u16 = 0x2146;
     pub const QRYPRCTYP: u16 = 0x2102;
     pub const UOWDSP: u16 = 0x2115;
     pub const SQLCSRHLD: u16 = 0x211F;
@@ -101,6 +108,7 @@ pub(crate) fn reply_name(codepoint: u16) -> Option<&'static str> {
         0x1250 => "CMDNSPRM",
         0x221D => "CMDVLTRM",
         0x220A => "DSCINVRM",
+        0x2210 => "INTTKNRM",
         0x220E => "DTAMCHRM",
         0x123C => "INVRQSRM",
         0x1218 => "MGRDEPRM",
@@ -134,7 +142,7 @@ pub(crate) fn is_failure_reply(codepoint: u16) -> bool {
     matches!(
         codepoint,
         0x220D | 0x1232 | 0x121C | 0x1254 | 0x1250 | 0x221D | 0x220A | 0x220E | 0x123C | 0x1218 | 0x1210 | 0x1253 | 0x2212
-            | 0x2209 | 0x2206 | 0x1245 | 0x1251 | 0x2202 | 0x220F | 0x2207 | 0x221A | 0x2203 | 0x2211 | 0x2204
+            | 0x2210 | 0x2209 | 0x2206 | 0x1245 | 0x1251 | 0x2202 | 0x220F | 0x2207 | 0x221A | 0x2203 | 0x2211 | 0x2204
             | 0x1233 | 0x2213 | 0x124C | 0x125F | 0x1252
     )
 }
@@ -202,7 +210,8 @@ const EBCDIC_TO_ASCII: [u8; 256] = {
 };
 
 /// Appends one DDM object: `length codepoint` plus the data `fill` writes. A body that does not fit the
-/// 2-byte length gets the extended length form (length field with bit 15 set, then the data length).
+/// 2-byte length gets the extended length form: length field 0x8008 (bit 15 set, 8 bytes of header), then
+/// the data length in 4 bytes. (The server rejects the 2-byte extended length the architecture allows.)
 pub(crate) fn put(buf: &mut Vec<u8>, codepoint: u16, fill: impl FnOnce(&mut Vec<u8>)) {
     let start = buf.len();
     buf.extend_from_slice(&[0, 0]);
@@ -211,10 +220,6 @@ pub(crate) fn put(buf: &mut Vec<u8>, codepoint: u16, fill: impl FnOnce(&mut Vec<
     let body = buf.len() - start - 4;
     if body + 4 <= 0x7FFF {
         buf[start..start + 2].copy_from_slice(&((body + 4) as u16).to_be_bytes());
-    } else if body <= 0xFFFF {
-        buf[start..start + 2].copy_from_slice(&(0x8000u16 | 6).to_be_bytes());
-        let at = start + 4;
-        buf.splice(at..at, (body as u16).to_be_bytes());
     } else {
         buf[start..start + 2].copy_from_slice(&(0x8000u16 | 8).to_be_bytes());
         let at = start + 4;
@@ -343,18 +348,22 @@ mod tests {
     }
 
     #[test]
-    fn extended_length_two_and_four_bytes() {
+    fn extended_length_has_four_bytes() {
         for size in [40_000usize, 70_000] {
             let data = vec![0xAB; size];
             let mut buf = Vec::new();
             put_bytes(&mut buf, cp::SQLSTT, &data);
-            let ext = if size <= 0xFFFF { 6 } else { 8 };
-            assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), 0x8000 | ext);
-            assert_eq!(buf.len(), ext as usize + size);
+            assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), 0x8000 | 8);
+            assert_eq!(buf.len(), 8 + size);
+            assert_eq!(u32::from_be_bytes(buf[4..8].try_into().unwrap()) as usize, size);
             let (o, rest) = split_object(&buf).unwrap();
             assert!(rest.is_empty());
             assert_eq!((o.codepoint, o.data.len()), (cp::SQLSTT, size));
         }
+        // the largest object that still has the 2-byte length
+        let mut buf = Vec::new();
+        put_bytes(&mut buf, cp::SQLSTT, &vec![0; 0x7FFF - 4]);
+        assert_eq!(&buf[..2], &[0x7F, 0xFF]);
     }
 
     #[test]

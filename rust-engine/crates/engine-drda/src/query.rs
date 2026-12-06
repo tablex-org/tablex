@@ -5,8 +5,9 @@
 //! block of rows. `Cursor::fetch` then hands the rows of one block at a time to a visitor and asks the
 //! server for the next block with CNTQRY until the answer set ends.
 
-use crate::conn::{Connection, Reply};
+use crate::conn::{Connection, Reply, SECTION};
 use crate::ddm::{cp, put, put_bytes, Object};
+use crate::params::{Bound, Param};
 use crate::dss::{DssType, RequestChain};
 use crate::error::{protocol, Error, Result};
 use crate::fdoca::{self, Wire, WireCol};
@@ -57,23 +58,24 @@ pub struct Column {
 }
 
 /// One column of the SQLDARD.
-struct Described {
+#[derive(Clone)]
+pub(crate) struct Described {
     name: String,
     precision: i16,
     scale: i16,
     length: i64,
-    sqltype: u16,
-    ccsid: u16,
+    pub(crate) sqltype: u16,
+    pub(crate) ccsid: u16,
 }
 
 /// The SQLDARD: a status, an optional header and the columns. `Ok(None)` is a null SQLCA followed by
 /// no descriptor (a statement without result columns).
-fn read_sqldard(data: &[u8], le: bool) -> Result<Vec<Described>> {
+pub(crate) fn read_sqldard(data: &[u8], le: bool) -> Result<Vec<Described>> {
     let short = |_| protocol("SQLDARD cut short");
     let mut r = Reader::new(data, le);
     if let Some(ca) = sqlca::read(&mut r).map_err(short)? {
         if ca.is_error() {
-            return Err(Error::Sql(Box::new(ca.into_error())));
+            return Err(Error::from_sqlca(ca));
         }
     }
     let mut cols = Vec::new();
@@ -191,8 +193,19 @@ impl Connection {
     /// statement without result columns is executed instead: the cursor then has no columns and
     /// `rows_affected` tells what it changed.
     pub fn query(&mut self, sql: &str) -> Result<Cursor<'_>> {
+        self.query_with(sql, &[])
+    }
+
+    /// Like [`Connection::query`] for a statement with parameter markers (`?`): `params` are the values
+    /// in marker order.
+    pub fn query_with(&mut self, sql: &str, params: &[Param<'_>]) -> Result<Cursor<'_>> {
         self.ready()?;
-        let section = 1;
+        if params.iter().any(|p| matches!(p, Param::Null)) {
+            // a NULL takes its type from the marker it goes to: ask the server first
+            return self.prepare(sql)?.into_query(params);
+        }
+        let bound = bind_all(params, self.le, &[])?;
+        let section = SECTION;
         let mut chain = RequestChain::new();
         let corr = self.next_correlator();
         let mut p = Vec::new();
@@ -202,35 +215,17 @@ impl Connection {
         });
         chain.push(DssType::Request, corr, &p);
         chain.push(DssType::Object, corr, &self.sqlstt(sql));
-        let corr = self.next_correlator();
-        let mut p = Vec::new();
-        put(&mut p, cp::OPNQRY, |b| {
-            put_bytes(b, cp::PKGNAMCSN, &self.pkgnamcsn(section));
-            put_bytes(b, cp::QRYBLKSZ, &QUERY_BLOCK_SIZE.to_be_bytes());
-            put_bytes(b, cp::MAXBLKEXT, &0u16.to_be_bytes());
-            put_bytes(b, QRYCLSIMP, &[0x01]);
-        });
-        chain.push(DssType::Request, corr, &p);
+        self.push_open(&mut chain, section, bound.as_ref());
         self.send(&chain)?;
         let reply = self.read_reply()?;
 
         let mut described = None;
         // the SQLCARD of the prepare, when the reply has one outside the SQLDARD
         let mut prepare_card = None;
-        let mut desc = Vec::new();
-        let mut query_id = Vec::new();
         for obj in reply.objects() {
             let obj = obj.map_err(|e| self.fail(e))?;
             match obj.codepoint {
                 cp::SQLDARD => described = Some(read_sqldard(obj.data, self.le)?),
-                cp::OPNQRYRM => {
-                    for k in obj.children().flatten() {
-                        if k.codepoint == QRYINSID {
-                            query_id = k.data.to_vec();
-                        }
-                    }
-                }
-                cp::QRYDSC => desc.extend_from_slice(obj.data),
                 cp::SQLCARD if prepare_card.is_none() => {
                     let mut r = Reader::new(obj.data, self.le);
                     prepare_card = Some(sqlca::read(&mut r).map_err(|_| protocol("SQLCARD cut short"))?);
@@ -241,7 +236,7 @@ impl Connection {
         let described = match (described, prepare_card) {
             (Some(d), _) => d,
             // the prepare failed: its SQLCARD says why
-            (None, Some(Some(ca))) if ca.is_error() => return Err(Error::Sql(Box::new(ca.into_error()))),
+            (None, Some(Some(ca))) if ca.is_error() => return Err(Error::from_sqlca(ca)),
             // the prepare worked and described no columns: not a query (the OPNQRY of the chain failed)
             (None, Some(_)) => Vec::new(),
             (None, None) => {
@@ -251,7 +246,44 @@ impl Connection {
         };
         if described.is_empty() {
             // no result columns: not a query. The OPNQRY of the chain was refused; run the statement.
-            return self.execute_prepared(section);
+            return self.execute_prepared(section, bound.as_ref());
+        }
+        self.open_cursor(reply, described)
+    }
+
+    /// OPNQRY for the statement prepared in `section`, with the parameters' SQLDTA behind it.
+    pub(crate) fn push_open(&mut self, chain: &mut RequestChain, section: u16, bound: Option<&Bound>) {
+        let corr = self.next_correlator();
+        let mut p = Vec::new();
+        put(&mut p, cp::OPNQRY, |b| {
+            put_bytes(b, cp::PKGNAMCSN, &self.pkgnamcsn(section));
+            put_bytes(b, cp::QRYBLKSZ, &QUERY_BLOCK_SIZE.to_be_bytes());
+            put_bytes(b, cp::MAXBLKEXT, &0u16.to_be_bytes());
+            put_bytes(b, QRYCLSIMP, &[0x01]);
+        });
+        chain.push(DssType::Request, corr, &p);
+        if let Some(b) = bound {
+            b.push(chain, corr);
+        }
+    }
+
+    /// Builds the cursor from the reply to an OPNQRY: the query instance, the QRYDSC and the first rows.
+    pub(crate) fn open_cursor(&mut self, reply: Reply, described: Vec<Described>) -> Result<Cursor<'_>> {
+        let mut desc = Vec::new();
+        let mut query_id = Vec::new();
+        for obj in reply.objects() {
+            let obj = obj.map_err(|e| self.fail(e))?;
+            match obj.codepoint {
+                cp::OPNQRYRM => {
+                    for k in obj.children().flatten() {
+                        if k.codepoint == QRYINSID {
+                            query_id = k.data.to_vec();
+                        }
+                    }
+                }
+                cp::QRYDSC => desc.extend_from_slice(obj.data),
+                _ => {}
+            }
         }
         // An error in the answer set (the server fetched ahead) arrives after the rows before it: leave it
         // for the fetch when the cursor did open.
@@ -271,17 +303,43 @@ impl Connection {
     }
 
     /// EXCSQLSTT for the statement just prepared in `section`.
-    fn execute_prepared(&mut self, section: u16) -> Result<Cursor<'_>> {
-        let corr = self.next_correlator();
+    pub(crate) fn execute_prepared(&mut self, section: u16, bound: Option<&Bound>) -> Result<Cursor<'_>> {
+        let affected = self.exec_prepared(section, bound)?;
+        Ok(self.finished_cursor(affected))
+    }
+
+    /// The cursor of a statement that returned no rows.
+    pub(crate) fn finished_cursor(&mut self, affected: u64) -> Cursor<'_> {
+        Cursor { conn: self, columns: Vec::new(), layout: Vec::new(), query_id: Vec::new(), first: None, partial: Vec::new(), done: true, rows_affected: Some(affected) }
+    }
+
+    /// EXCSQLSTT (with the SQLDTA) and the rows it changed.
+    pub(crate) fn exec_prepared(&mut self, section: u16, bound: Option<&Bound>) -> Result<u64> {
         let mut chain = RequestChain::new();
-        let mut p = Vec::new();
-        put(&mut p, cp::EXCSQLSTT, |b| put_bytes(b, cp::PKGNAMCSN, &self.pkgnamcsn(section)));
-        chain.push(DssType::Request, corr, &p);
+        self.push_exec(&mut chain, section, bound);
         self.send(&chain)?;
         let reply = self.read_reply()?;
         let ca = self.check(&reply)?;
-        let affected = ca.map(|c| c.sqlerrd[2].max(0) as u64).unwrap_or(0);
-        Ok(Cursor { conn: self, columns: Vec::new(), layout: Vec::new(), query_id: Vec::new(), first: None, partial: Vec::new(), done: true, rows_affected: Some(affected) })
+        Ok(ca.map(|c| c.sqlerrd[2].max(0) as u64).unwrap_or(0))
+    }
+
+    pub(crate) fn push_exec(&mut self, chain: &mut RequestChain, section: u16, bound: Option<&Bound>) {
+        let corr = self.next_correlator();
+        let mut p = Vec::new();
+        put(&mut p, cp::EXCSQLSTT, |b| put_bytes(b, cp::PKGNAMCSN, &self.pkgnamcsn(section)));
+        chain.push(DssType::Request, corr, &p);
+        if let Some(b) = bound {
+            b.push(chain, corr);
+        }
+    }
+}
+
+/// The SQLDTA of `params`; `None` for a statement without parameters.
+pub(crate) fn bind_all(params: &[Param<'_>], le: bool, binary: &[bool]) -> Result<Option<Bound>> {
+    if params.is_empty() {
+        Ok(None)
+    } else {
+        crate::params::bind(params, le, binary).map(Some)
     }
 }
 
@@ -358,6 +416,8 @@ impl<'c> Cursor<'c> {
             Ok(_) => Ok(()),
             // the server had closed it already (end of data in the same moment)
             Err(Error::Reply(r)) if r.codepoint == cp::QRYNOPRM => Ok(()),
+            // SQL0501N: the cursor is not open (an interrupt or an error ended it before this close)
+            Err(Error::Sql(e)) if e.sqlstate == "24501" => Ok(()),
             Err(e) => Err(e),
         }
     }
@@ -413,7 +473,7 @@ impl<'c> Cursor<'c> {
         if let Some(ca) = status {
             self.done = true;
             if ca.is_error() {
-                return Err(Error::Sql(Box::new(ca.into_error())));
+                return Err(Error::from_sqlca(ca));
             }
         }
         // ENDQRYRM and its SQLCARD, or a failure reply: the query is over.

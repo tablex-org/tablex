@@ -35,6 +35,23 @@ pub struct Config {
     /// How long one wait for the server may last before the call fails with `Error::Timeout`.
     /// `None` waits for ever (the interrupt flag still ends the wait): a slow query is not an error.
     pub io_timeout: Option<Duration>,
+    /// How the user id and password travel. See [`Security`].
+    pub security: Security,
+}
+
+/// How the user id and password are sent to the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Security {
+    /// Encrypted when the connection is not TLS and the server offers it, in the clear (inside TLS)
+    /// when it is. When the server does not offer the first choice, the other is used; fails when it
+    /// offers neither.
+    #[default]
+    Auto,
+    /// User id and password in the clear (SECMEC 3). Fails when the server requires encryption.
+    Plain,
+    /// Encrypted user id and password (SECMEC 9: Diffie-Hellman exchange, AES-256). Never falls back to
+    /// the clear: fails when the server does not offer it.
+    Encrypted,
 }
 
 impl std::fmt::Debug for Config {
@@ -48,6 +65,7 @@ impl std::fmt::Debug for Config {
             .field("tls", &self.tls)
             .field("connect_timeout", &self.connect_timeout)
             .field("io_timeout", &self.io_timeout)
+            .field("security", &self.security)
             .finish()
     }
 }
@@ -63,6 +81,7 @@ impl Config {
             tls: None,
             connect_timeout: Duration::from_secs(10),
             io_timeout: None,
+            security: Security::Auto,
         }
     }
 }

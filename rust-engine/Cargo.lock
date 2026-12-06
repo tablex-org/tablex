@@ -2042,8 +2042,13 @@ dependencies = [
 name = "engine-drda"
 version = "0.1.0"
 dependencies = [
+ "aes 0.9.3",
+ "cbc",
+ "des",
+ "num-bigint 0.4.6",
  "percent-encoding",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "tempfile",
