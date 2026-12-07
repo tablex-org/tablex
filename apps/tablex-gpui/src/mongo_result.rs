@@ -418,6 +418,15 @@ pub fn merge_mongo_filters(
     }
 }
 
+/// A merged filter as FILTER text, in the shell syntax the find bar reads.
+pub fn mongo_filter_text(filter: &serde_json::Value) -> String {
+    match Bson::try_from(filter.clone()) {
+        Ok(Bson::Document(document)) if document.is_empty() => "{}".into(),
+        Ok(value) => shell_value::to_shell(&value, false),
+        Err(_) => filter.to_string(),
+    }
+}
+
 fn canonical(value: Bson) -> serde_json::Value {
     value.into_canonical_extjson()
 }
@@ -954,6 +963,10 @@ pub struct MongoResultState {
     pub filter_sort_ratio: f64,
     pub filter_rules: Vec<MongoFilterRule>,
     pub applied_filter: Option<serde_json::Value>,
+    /// The last Apply Filter: the FILTER text the rules were merged onto, and the merged text
+    /// it put in FILTER. Applying again while FILTER still shows that text merges onto the
+    /// original, so the rules are not added twice.
+    pub rules_applied: Option<(String, String)>,
     pub filter_error: Option<String>,
     pub filter_open: bool,
     pub filter_menu: Option<MongoFilterMenu>,
@@ -1110,6 +1123,7 @@ impl MongoResultState {
         self.filter = "{}".into();
         self.filter_rules.clear();
         self.applied_filter = None;
+        self.rules_applied = None;
         self.filter_error = None;
         self.filter_menu = None;
     }

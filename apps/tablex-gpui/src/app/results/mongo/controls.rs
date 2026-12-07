@@ -56,22 +56,40 @@ impl AppRoot {
         self.notify_tab(tab_id, cx);
     }
 
-    pub(in crate::app) fn apply_mongo_filter_rules(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some((manual_filter, rules)) = self.workspace.runtime(tab_id).map(|runtime| {
-            (
-                runtime.mongo.filter.clone(),
-                runtime.mongo.filter_rules.clone(),
-            )
+    pub(in crate::app) fn apply_mongo_filter_rules(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((base, rules)) = self.workspace.runtime(tab_id).map(|runtime| {
+            let mongo = &runtime.mongo;
+            // FILTER still shows what the last apply put there: merge onto what it held before.
+            let base = match &mongo.rules_applied {
+                Some((base, shown)) if *shown == mongo.filter => base.clone(),
+                _ => mongo.filter.clone(),
+            };
+            (base, mongo.filter_rules.clone())
         }) else {
             return;
         };
-        match crate::mongo_result::merge_mongo_filters(&manual_filter, &rules) {
+        match crate::mongo_result::merge_mongo_filters(&base, &rules) {
             Ok(filter) => {
+                let text = crate::mongo_result::mongo_filter_text(&filter);
                 if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+                    runtime.mongo.filter = text.clone();
+                    runtime.mongo.rules_applied = Some((base, text.clone()));
                     runtime.mongo.applied_filter = Some(filter);
                     runtime.mongo.filter_error = None;
                     runtime.mongo.filter_open = false;
                     runtime.pagination.reset();
+                }
+                // set_value sends no change event, so the applied filter stays applied.
+                for editor in [
+                    self.mongo_ui.filter_editors.get(&tab_id).cloned(),
+                    self.mongo_ui.expanded_find_editors.get(&tab_id).cloned(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if editor.read(cx).value().as_ref() != text {
+                        editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+                    }
                 }
                 self.run_tab_query(tab_id, cx);
             }

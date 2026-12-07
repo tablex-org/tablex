@@ -483,8 +483,8 @@ impl AppRoot {
             .compact()
             .primary()
             .h(px(28.0))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.apply_mongo_filter_rules(tab_id, cx);
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.apply_mongo_filter_rules(tab_id, window, cx);
             }));
         let focus = self.view_mut(tab_id).mongo.filter_focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let panel = div()

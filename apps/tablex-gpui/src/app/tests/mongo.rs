@@ -308,6 +308,64 @@ fn mongo_filter_field_selection_synchronizes_cached_editor(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn mongo_applied_filter_rules_show_in_the_filter_box_and_the_query_preview(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let (root, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(AppRoot::new_for_test);
+        gpui_component::Root::new(view, window, cx)
+    });
+    let app = cx.cx.read(|app| root.read(app).view().clone().downcast::<AppRoot>().expect("root should contain AppRoot"));
+    let shown = |app: &gpui::Entity<AppRoot>, cx: &mut gpui::VisualTestContext, tab_id: u64| {
+        app.update(cx, |this, cx| {
+            let mongo = &this.workspace.runtime(tab_id).expect("query runtime").mongo;
+            let editor = this.mongo_ui.filter_editors.get(&tab_id).expect("filter editor").read(cx).value().to_string();
+            let preview = crate::mongo_result::mongo_query_preview("orders", &mongo.filter, "", "").expect("preview");
+            (mongo.filter.clone(), editor, preview, mongo.applied_filter.clone())
+        })
+    };
+
+    // The funnel alone: FILTER, the box and the preview show what runs.
+    let tab_id = app.update_in(cx, |this, window, cx| {
+        let tab_id = this.workspace.open_query_tab("Mongo");
+        this.mongo_filter_editor(tab_id, window, cx);
+        let runtime = this.workspace.runtime_mut(tab_id).expect("query runtime");
+        runtime.mongo.add_filter_rule("_id");
+        runtime.mongo.filter_rules[0].value = "dd".into();
+        this.apply_mongo_filter_rules(tab_id, window, cx);
+        tab_id
+    });
+    let (filter, editor, preview, applied) = shown(&app, cx, tab_id);
+    assert_eq!(filter, r#"{ "_id": "dd" }"#);
+    assert_eq!(editor, filter);
+    assert_eq!(preview, r#"db.orders.find({ "_id": "dd" })"#);
+    assert_eq!(applied, Some(serde_json::json!({"_id": "dd"})));
+
+    // Applying again without touching FILTER does not add the rule twice.
+    app.update_in(cx, |this, window, cx| this.apply_mongo_filter_rules(tab_id, window, cx));
+    assert_eq!(shown(&app, cx, tab_id).0, r#"{ "_id": "dd" }"#);
+
+    // A filter typed by hand is kept and the rules are merged onto it, once.
+    app.update_in(cx, |this, window, cx| {
+        let mongo = &mut this.workspace.runtime_mut(tab_id).expect("query runtime").mongo;
+        mongo.filter = r#"{status: "paid"}"#.into();
+        mongo.rules_applied = None;
+        this.apply_mongo_filter_rules(tab_id, window, cx);
+        this.apply_mongo_filter_rules(tab_id, window, cx);
+    });
+    let (filter, editor, preview, _) = shown(&app, cx, tab_id);
+    assert_eq!(filter, r#"{ "$and": [ { "status": "paid" }, { "_id": "dd" } ] }"#);
+    assert_eq!(editor, filter);
+    assert!(preview.contains(&filter), "{preview}");
+
+    // A rule taken away goes back to the hand-typed filter.
+    app.update_in(cx, |this, window, cx| {
+        this.workspace.runtime_mut(tab_id).expect("query runtime").mongo.filter_rules.clear();
+        this.apply_mongo_filter_rules(tab_id, window, cx);
+    });
+    assert_eq!(shown(&app, cx, tab_id).0, r#"{ "status": "paid" }"#);
+}
+
+#[gpui::test]
 fn mongo_filter_rule_cleanup_prevents_stale_editor_reuse(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
     let (root, cx) = cx.add_window_view(|window, cx| {
