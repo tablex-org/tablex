@@ -86,7 +86,11 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
     }
     match base.as_str() {
         "tinyint" if mysql && args == "1" => Kind::Bool,
-        "bool" | "boolean" | "bit" => Kind::Bool,
+        // One bit is a flag; `bit(n)` is a string of bits in PostgreSQL (like `varbit`) and bytes in MySQL.
+        "bool" | "boolean" => Kind::Bool,
+        "bit" if args.is_empty() || args == "1" => Kind::Bool,
+        "bit" if mysql => Kind::Bytes,
+        "bit" => Kind::Text,
         "int8" if server == ConnectionKind::Clickhouse => int(8),
         "tinyint" if mysql => int(8),
         "tinyint" => int(16),
@@ -479,6 +483,16 @@ mod tests {
         assert_eq!(kind("DateTime64(3)", Clickhouse), Kind::DateTime);
         assert_eq!(kind("Int128", Clickhouse), Kind::Decimal);
         assert_eq!(kind("UUID", Clickhouse), Kind::Uuid);
+    }
+
+    #[test]
+    fn only_a_bit_of_one_is_a_flag_a_longer_bit_column_is_not() {
+        assert_eq!(kind("bit", Postgres), Kind::Bool);
+        assert_eq!(kind("bit(1)", Postgres), Kind::Bool);
+        assert_eq!(kind("BIT(1)", Mysql), Kind::Bool);
+        assert_eq!(kind("bit(8)", Postgres), Kind::Text, "a string of bits, like varbit");
+        assert_eq!(kind("bit(8)", Mysql), Kind::Bytes);
+        assert_eq!(kind("bit(64)", Mariadb), Kind::Bytes);
     }
 
     #[test]
