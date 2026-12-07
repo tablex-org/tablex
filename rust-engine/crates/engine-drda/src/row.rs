@@ -168,8 +168,9 @@ fn lob<'a, 'l: 'a>(r: &mut Reader<'a>, kind: LobKind, nullable: bool, lobs: &mut
                 // a nullable column's object starts with its own null indicator; a NOT NULL one has none
                 if nullable {
                     match item.split_first() {
-                        Some((&ind, rest)) if (ind as i8) >= 0 => rest,
-                        _ => &[],
+                        Some((&ind, _)) if (ind as i8) < 0 => return Ok(Value::Null),
+                        Some((_, rest)) => rest,
+                        None => &[],
                     }
                 } else {
                     item
@@ -272,6 +273,17 @@ mod tests {
         let lobs: Vec<&[u8]> = vec![b"\x00clob text", b"\x00<a>1</a>", b"\x00\x00\x68\x1E\xBF"];
         let (rows, d) = run(&cols, &buf, lobs);
         assert_eq!(rows, ["CAFE|clob text|<a>1</a>|hế|NULL"]);
+        assert_eq!(d.consumed, buf.len());
+    }
+
+    #[test]
+    fn an_externalized_nullable_value_with_a_negative_indicator_is_null() {
+        let cols = [col(Wire::Lob(LobKind::Clob), true), col(Wire::Lob(LobKind::Blob), true)];
+        let mut buf = vec![0xFF, 0x00];
+        buf.extend_from_slice(&[0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 3]);
+        buf.extend_from_slice(&[0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 2]);
+        let (rows, d) = run(&cols, &buf, vec![&[0xFF], b"\x00\xCA\xFE"]);
+        assert_eq!(rows, ["NULL|CAFE"]);
         assert_eq!(d.consumed, buf.len());
     }
 
