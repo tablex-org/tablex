@@ -1034,10 +1034,13 @@ fn render(table: &Table) -> Result<String, ProjectError> {
     Ok(format!("{CONNECTION_HEADER}{body}"))
 }
 
+/// Each key of `before` and then each key of `after` that `before` does not have, once.
+fn keys_of<'a>(before: &'a Table, after: &'a Table) -> Vec<&'a String> {
+    before.keys().chain(after.keys().filter(|key| !before.contains_key(*key))).collect()
+}
+
 fn apply_changes(raw: &mut Table, local: &mut Table, before: &Table, after: &Table) {
-    let mut keys: Vec<&String> = before.keys().chain(after.keys()).collect();
-    keys.dedup();
-    for key in keys {
+    for key in keys_of(before, after) {
         match (before.get(key), after.get(key)) {
             (Some(a), Some(b)) if a == b => {}
             (Some(toml::Value::Table(a)), Some(toml::Value::Table(b))) => {
@@ -1419,6 +1422,13 @@ remote_host = "db.internal"
         mongo.db_type = "mongodb".into();
         mongo.uri = "mongodb://a:27017,b:27017/app?replicaSet=rs0&connectTimeoutMS=5&appName=x&foo=bar".into();
         assert_eq!(ConnectionFile::from_record_for_edit(&mongo).unwrap().uri.as_deref(), Some("mongodb://a:27017,b:27017/app?replicaSet=rs0&connectTimeoutMS=5&appName=x"));
+    }
+
+    #[test]
+    fn the_keys_an_edit_looks_at_are_each_one_once_in_file_order() {
+        let table = |text: &str| text.parse::<Table>().unwrap();
+        let (before, after) = (table("a = 1\nc = 2\nd = 3\n"), table("a = 1\nb = 2\nc = 3\n"));
+        assert_eq!(keys_of(&before, &after), ["a", "c", "d", "b"]);
     }
 
     #[test]
