@@ -41,6 +41,9 @@ pub const LOCAL_DIR: &str = ".tablex-local";
 pub const BINDING_KEY: &str = "connection";
 /// No project file is read bigger than this.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// A `connections/` folder with more files than this is cut off (each is read again whenever the window comes to
+/// the front).
+pub const MAX_CONNECTIONS: usize = 500;
 
 pub type Table = toml::Table;
 
@@ -794,6 +797,8 @@ pub struct Project {
     pub id: String,
     /// The folder is of a newer format than this build: shown, never written.
     pub read_only: bool,
+    /// `connections/` has more files than [`MAX_CONNECTIONS`]: the first ones by name are read, the rest are not.
+    pub too_many: bool,
     pub slots: Vec<Slot>,
 }
 
@@ -901,6 +906,8 @@ pub fn load(root: &Path) -> Result<Project, ProjectError> {
         }
     }
     slugs.sort();
+    let too_many = slugs.len() > MAX_CONNECTIONS;
+    slugs.truncate(MAX_CONNECTIONS);
     let slots = slugs
         .into_iter()
         .map(|slug| {
@@ -908,7 +915,7 @@ pub fn load(root: &Path) -> Result<Project, ProjectError> {
             Slot { slug, table, save_password }
         })
         .collect();
-    Ok(Project { read_only: manifest.format > FORMAT, root: root.to_owned(), manifest, id, slots })
+    Ok(Project { read_only: manifest.format > FORMAT, too_many, root: root.to_owned(), manifest, id, slots })
 }
 
 /// The merged table of one connection and the user's `save_password` choice (only the local file may make it).
@@ -1537,6 +1544,20 @@ remote_host = "db.internal"
         assert_eq!(repo_root(&nested).filter(|root| root.starts_with(dir.path())), None);
         std::fs::create_dir_all(dir.path().join("a/.git")).unwrap();
         assert_eq!(repo_root(&nested), Some(dir.path().join("a")));
+    }
+
+    #[test]
+    fn a_connections_folder_with_too_many_files_is_cut_off_and_says_so() {
+        let dir = project_dir();
+        for n in 0..MAX_CONNECTIONS {
+            write(dir.path(), &format!("connections/c{n:04}.toml"), "type = \"sqlite\"\npath = \"a.db\"\n");
+        }
+        let project = load(dir.path()).unwrap();
+        assert!(!project.too_many && project.slots.len() == MAX_CONNECTIONS);
+        write(dir.path(), "connections/zzz.toml", "type = \"sqlite\"\npath = \"a.db\"\n");
+        let project = load(dir.path()).unwrap();
+        assert!(project.too_many && project.slots.len() == MAX_CONNECTIONS);
+        assert!(project.slot("zzz").is_none() && project.slot("c0000").is_some(), "the first by name are read");
     }
 
     #[cfg(unix)]

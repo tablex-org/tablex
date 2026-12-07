@@ -39,6 +39,9 @@ project:
   read_only:
     en: read-only
     vi: chỉ đọc
+  too_many:
+    en: "only the first %{count} connections are read"
+    vi: "chỉ đọc %{count} kết nối đầu tiên"
   not_trusted:
     en: not trusted
     vi: chưa tin cậy

@@ -72,6 +72,9 @@ impl OpenProject {
         } else if !self.trusted {
             label.push_str(&format!(" · {}", t!("project.not_trusted")));
         }
+        if self.project.as_ref().is_ok_and(|project| project.too_many) {
+            label.push_str(&format!(" · {}", t!("project.too_many", count = files::MAX_CONNECTIONS)));
+        }
         if let Some(status) = &self.git {
             let branch = status.branch.clone().unwrap_or_else(|| t!("project.detached").into_owned());
             label.push_str(&format!(" · {}", t!("project.git_state", branch = branch, ahead = status.ahead, behind = status.behind)));

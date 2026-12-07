@@ -549,6 +549,20 @@ fn project_a_newer_format_opens_read_only_with_a_message_and_is_never_written(cx
 }
 
 #[gpui::test]
+fn project_a_connections_folder_with_too_many_files_says_it_is_cut_off(cx: &mut TestAppContext) {
+    let (app, visual, _) = project_app(cx);
+    let dir = project_folder();
+    for n in 0..=pf::MAX_CONNECTIONS {
+        project_write(&dir, &format!("connections/extra-{n:04}.toml"), "type = \"sqlite\"\npath = \"a.db\"\n");
+    }
+    project_trust(&app, visual, &dir);
+    project_open(&app, visual, &dir);
+    let header = project_rows(&app, visual).into_iter().find(|(id, _, _)| matches!(id, NavigatorNodeId::ProjectSection { .. })).unwrap();
+    assert!(header.1.contains(&format!("only the first {} connections are read", pf::MAX_CONNECTIONS)), "{}", header.1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
 fn project_a_broken_connection_file_is_listed_with_its_reason_and_the_others_still_work(cx: &mut TestAppContext) {
     let (app, visual, _) = project_app(cx);
     let dir = project_folder();
