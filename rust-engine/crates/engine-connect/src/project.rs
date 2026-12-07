@@ -852,12 +852,25 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
     })
 }
 
-fn local_path(root: &Path, slug: &str) -> PathBuf {
-    root.join(LOCAL_DIR).join(CONNECTIONS_DIR).join(format!("{slug}.toml"))
+/// `root` and then each of `parts`, as a path, if none of them is a symlink: a link must not lead a read, a write
+/// or a delete of the project's files out of the project (`queries/` is held to the same rule).
+fn plain_path(root: &Path, parts: &[&str]) -> Result<PathBuf, ProjectError> {
+    let mut path = root.to_owned();
+    for part in parts {
+        path.push(part);
+        if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return message(format!("{} is a symlink: a project does not follow links out of its folder", path.display()));
+        }
+    }
+    Ok(path)
 }
 
-fn connection_path(root: &Path, slug: &str) -> PathBuf {
-    root.join(CONNECTIONS_DIR).join(format!("{slug}.toml"))
+fn local_path(root: &Path, slug: &str) -> Result<PathBuf, ProjectError> {
+    plain_path(root, &[LOCAL_DIR, CONNECTIONS_DIR, &format!("{slug}.toml")])
+}
+
+fn connection_path(root: &Path, slug: &str) -> Result<PathBuf, ProjectError> {
+    plain_path(root, &[CONNECTIONS_DIR, &format!("{slug}.toml")])
 }
 
 /// Reads the project at `root` (kept as its canonical path: it is part of the connections' ids). `Err` when the
@@ -873,6 +886,9 @@ pub fn load(root: &Path) -> Result<Project, ProjectError> {
         .try_into()
         .map_err(|error| ProjectError::Message(format!("{MANIFEST_FILE}: {error}")))?;
     let id = manifest.id.clone().filter(|id| !id.trim().is_empty()).unwrap_or_else(|| format!("path:{}", root.display()));
+    // The folder is shown with this reason rather than listing what a link leads to.
+    plain_path(root, &[CONNECTIONS_DIR])?;
+    plain_path(root, &[LOCAL_DIR, CONNECTIONS_DIR])?;
     let mut slugs = Vec::new();
     if let Ok(entries) = std::fs::read_dir(root.join(CONNECTIONS_DIR)) {
         for entry in entries.flatten() {
@@ -898,11 +914,11 @@ pub fn load(root: &Path) -> Result<Project, ProjectError> {
 /// The merged table of one connection and the user's `save_password` choice (only the local file may make it).
 fn read_slot(root: &Path, slug: &str) -> (Result<Table, ProjectError>, bool) {
     let merged = (|| {
-        let mut base = read_table(&connection_path(root, slug))?.unwrap_or_default();
+        let mut base = read_table(&connection_path(root, slug)?)?.unwrap_or_default();
         // The shared file does not decide whether a password is kept on somebody's machine.
         base.remove("save_password");
         let mut save_password = false;
-        if let Some(mut local) = read_table(&local_path(root, slug))? {
+        if let Some(mut local) = read_table(&local_path(root, slug)?)? {
             save_password = local.remove("save_password").and_then(|value| value.as_bool()).unwrap_or(false);
             deep_merge(&mut base, local);
         }
@@ -964,7 +980,7 @@ fn refuse_read_only(root: &Path) -> Result<(), ProjectError> {
 pub fn add_connection(root: &Path, name: &str, file: &ConnectionFile) -> Result<String, ProjectError> {
     refuse_read_only(root)?;
     let slug = unique_slug(root, name);
-    write_atomic(&connection_path(root, &slug), &file.to_toml()?)?;
+    write_atomic(&connection_path(root, &slug)?, &file.to_toml()?)?;
     ensure_gitignore(root)?;
     Ok(slug)
 }
@@ -982,13 +998,13 @@ pub fn save_connection(root: &Path, slug: &str, before: &ConnectionFile, after: 
         }
     };
     let (before, after) = (to_table(before)?, to_table(after)?);
-    let mut base = read_table(&connection_path(root, slug))?.unwrap_or_default();
-    let mut local = read_table(&local_path(root, slug))?.unwrap_or_default();
+    let mut base = read_table(&connection_path(root, slug)?)?.unwrap_or_default();
+    let mut local = read_table(&local_path(root, slug)?)?.unwrap_or_default();
     let local_before = local.clone();
     apply_changes(&mut base, &mut local, &before, &after);
-    write_atomic(&connection_path(root, slug), &render(&base)?)?;
+    write_atomic(&connection_path(root, slug)?, &render(&base)?)?;
     if local != local_before {
-        write_atomic(&local_path(root, slug), &render(&local)?)?;
+        write_atomic(&local_path(root, slug)?, &render(&local)?)?;
     }
     Ok(())
 }
@@ -1037,7 +1053,7 @@ fn apply_changes(raw: &mut Table, local: &mut Table, before: &Table, after: &Tab
 /// Keeps (or stops keeping) this user's password of the connection in the credential store: a local setting.
 pub fn set_save_password(root: &Path, slug: &str, save: bool) -> Result<(), ProjectError> {
     ensure_gitignore(root)?;
-    let path = local_path(root, slug);
+    let path = local_path(root, slug)?;
     let mut local = read_table(&path)?.unwrap_or_default();
     if save {
         local.insert("save_password".into(), toml::Value::Boolean(true));
@@ -1054,7 +1070,7 @@ pub fn set_save_password(root: &Path, slug: &str, save: bool) -> Result<(), Proj
 /// Deletes the connection's file and this user's overrides of it.
 pub fn remove_connection(root: &Path, slug: &str) -> Result<(), ProjectError> {
     refuse_read_only(root)?;
-    for path in [connection_path(root, slug), local_path(root, slug)] {
+    for path in [connection_path(root, slug)?, local_path(root, slug)?] {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1521,6 +1537,32 @@ remote_host = "db.internal"
         assert_eq!(repo_root(&nested).filter(|root| root.starts_with(dir.path())), None);
         std::fs::create_dir_all(dir.path().join("a/.git")).unwrap();
         assert_eq!(repo_root(&nested), Some(dir.path().join("a")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_connections_or_local_folder_is_never_followed() {
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "x.toml", "type = \"sqlite\"\npath = \"a.db\"\n");
+        // connections/ is a link: the project does not open, and nothing is written or deleted through it.
+        let dir = project_dir();
+        std::fs::remove_dir_all(dir.path().join("connections")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("connections")).unwrap();
+        let reason = load(dir.path()).unwrap_err().to_string();
+        assert!(reason.contains("symlink") && reason.contains("connections"), "{reason}");
+        let file = ConnectionFile { kind: Some("sqlite".into()), path: Some("a.db".into()), ..Default::default() };
+        assert!(add_connection(dir.path(), "new", &file).is_err());
+        assert!(remove_connection(dir.path(), "x").is_err());
+        assert!(outside.path().join("x.toml").exists() && !outside.path().join("new.toml").exists());
+        // .tablex-local is a link: the same, for the save-password choice and the overrides.
+        let dir = project_dir();
+        write(dir.path(), "connections/x.toml", "type = \"sqlite\"\npath = \"a.db\"\n");
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(".tablex-local")).unwrap();
+        assert!(load(dir.path()).unwrap_err().to_string().contains(".tablex-local"));
+        assert!(set_save_password(dir.path(), "x", true).is_err());
+        assert!(remove_connection(dir.path(), "x").is_err());
+        assert!(dir.path().join("connections/x.toml").exists());
+        assert!(!outside.path().join("connections").exists(), "nothing was made behind the link");
     }
 
     #[test]
