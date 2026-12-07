@@ -88,7 +88,7 @@ impl AppRoot {
     }
 
     /// Stores the pins the navigator moved from an id an earlier release saved to their row's
-    /// (`navigator::legacy_ids`): the new key is written, then the old one goes.
+    /// (`navigator::legacy_ids`): the key is renamed in place, so the pin keeps its order.
     pub(super) fn persist_migrated_pins(&mut self, cx: &mut Context<Self>) {
         let moved = self.navigator.take_migrated_pins();
         if moved.is_empty() {
@@ -111,8 +111,7 @@ impl AppRoot {
             }
             let result = smol::unblock(move || {
                 for (connection, old, new) in &writes {
-                    engine_storage::pinned_nodes::pin(&db, connection, new)?;
-                    engine_storage::pinned_nodes::unpin(&db, connection, old)?;
+                    engine_storage::pinned_nodes::rename(&db, connection, old, new)?;
                 }
                 Ok::<_, engine_storage::app_db::AppDbError>(())
             })

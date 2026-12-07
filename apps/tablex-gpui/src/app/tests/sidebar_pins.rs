@@ -434,7 +434,12 @@ fn a_collection_pin_saved_by_an_earlier_release_follows_its_row_and_is_stored_ag
     let driver_id = "database:fixture_db_0:collection:fixture_collection_02";
     let old_key = serde_json::to_string(&["node", driver_id]).unwrap();
     let storage = crate::connections::storage_connection_id(crate::ui_fixture::MONGO_ID);
-    engine_storage::pinned_nodes::pin(&db, &storage, &old_key).unwrap();
+    // Pins on both sides of it: after the move it is still between them, not after both.
+    let before = serde_json::to_string(&["node", "no_such_row_before"]).unwrap();
+    let after = serde_json::to_string(&["node", "no_such_row_after"]).unwrap();
+    for key in [&before, &old_key, &after] {
+        engine_storage::pinned_nodes::pin(&db, &storage, key).unwrap();
+    }
 
     let (app, visual) = seeded_pins_app(cx, &db);
     let old = NavigatorNodeId::Provider { connection: crate::ui_fixture::MONGO_ID.into(), node: driver_id.into() };
@@ -483,6 +488,11 @@ fn a_collection_pin_saved_by_an_earlier_release_follows_its_row_and_is_stored_ag
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(pins, vec![(storage, collection.pin_key().unwrap())]);
+    let moved = collection.pin_key().unwrap();
+    assert_eq!(
+        pins,
+        [before, moved, after].map(|key| (storage.clone(), key)),
+        "the pin keeps its place among the others"
+    );
     remove_pins_db(&db);
 }

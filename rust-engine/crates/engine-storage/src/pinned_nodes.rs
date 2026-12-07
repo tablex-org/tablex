@@ -60,6 +60,26 @@ pub fn pin(db: &Path, connection_id: &str, node: &str) -> Result<(), AppDbError>
     tx.commit().map_err(at(db))
 }
 
+/// Moves the pin of `old` to `new`, keeping its place among the pins (the row got a new id). When `new`
+/// is pinned already, that pin stays as it is and the one of `old` goes. One transaction: a crash leaves
+/// the pin under one key or the other, never under both or neither.
+pub fn rename(db: &Path, connection_id: &str, old: &str, new: &str) -> Result<(), AppDbError> {
+    let mut conn = app_db::open(db)?;
+    let tx = app_db::write_transaction(&mut conn).map_err(at(db))?;
+    // `OR IGNORE`: a `new` that exists breaks the key and leaves `old`, which the delete then removes.
+    tx.execute(
+        "UPDATE OR IGNORE pinned_nodes SET node = ?3 WHERE connection_id = ?1 AND node = ?2",
+        params![connection_id, old, new],
+    )
+    .map_err(at(db))?;
+    tx.execute(
+        "DELETE FROM pinned_nodes WHERE connection_id = ?1 AND node = ?2 AND ?2 <> ?3",
+        params![connection_id, old, new],
+    )
+    .map_err(at(db))?;
+    tx.commit().map_err(at(db))
+}
+
 /// Removes the pin of `node`; whether there was one.
 pub fn unpin(db: &Path, connection_id: &str, node: &str) -> Result<bool, AppDbError> {
     let mut conn = app_db::open(db)?;
@@ -110,6 +130,32 @@ mod tests {
         // Pinned again, it goes last.
         pin(&db, "c1", "c").unwrap();
         assert_eq!(list(&db, "c1").unwrap(), ["b", "a", "c"]);
+    }
+
+    #[test]
+    fn a_renamed_pin_keeps_its_place_and_stays_on_its_connection() {
+        let (_dir, db) = temp_db();
+        for node in ["a", "old", "z"] {
+            pin(&db, "c1", node).unwrap();
+        }
+        pin(&db, "c2", "old").unwrap();
+        rename(&db, "c1", "old", "new").unwrap();
+        assert_eq!(list(&db, "c1").unwrap(), ["a", "new", "z"], "not moved after the others");
+        assert_eq!(list(&db, "c2").unwrap(), ["old"], "another connection's pin is its own");
+        // Renaming what is not pinned, or a pin to itself, changes nothing.
+        rename(&db, "c1", "missing", "other").unwrap();
+        rename(&db, "c1", "a", "a").unwrap();
+        assert_eq!(list(&db, "c1").unwrap(), ["a", "new", "z"]);
+    }
+
+    #[test]
+    fn a_pin_renamed_to_a_pinned_node_leaves_that_pin_and_drops_the_old_one() {
+        let (_dir, db) = temp_db();
+        for node in ["old", "b", "new"] {
+            pin(&db, "c1", node).unwrap();
+        }
+        rename(&db, "c1", "old", "new").unwrap();
+        assert_eq!(list(&db, "c1").unwrap(), ["b", "new"]);
     }
 
     #[test]
