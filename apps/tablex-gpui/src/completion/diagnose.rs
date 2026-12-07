@@ -14,11 +14,22 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::sql::{Source, TableRef};
 use super::sql_data::{is_keyword, is_niladic};
 use super::sql_lex::{lex, Tok, Token};
 use super::{Catalog, SqlEditor, SqlFlavor};
+
+/// A statement longer than this (bytes) is not checked: it is not even lexed.
+const MAX_BYTES: usize = 1 << 20;
+
+/// A statement of more tokens than this is not checked. The check runs on the UI thread at every
+/// typing pause and is linear in the tokens, but a script pasted without `;` is one statement: this
+/// keeps the worst pause bounded (60,000 tokens take tens of ms in a debug build). A 2000-line query
+/// is about 60,000 tokens, so a big hand-written statement stays under; a bulk `INSERT` dump goes
+/// over, and has nothing to report.
+const MAX_TOKENS: usize = 100_000;
 
 /// What is wrong at a place of the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,7 +137,11 @@ struct Checker<'a, 't> {
     script: &'t Script,
     ctes: Vec<&'a str>,
     blocks: Vec<(Range<usize>, Vec<TableRef<'a>>)>,
-    columns: HashMap<(String, String), Option<Vec<String>>>,
+    /// Per token, the innermost block it is in (an index of `blocks`).
+    owner: Vec<usize>,
+    /// Per block, the tables visible in it: its own and those of the blocks around it.
+    scopes: Vec<Vec<TableRef<'a>>>,
+    columns: HashMap<(String, String), Option<Rc<[String]>>>,
     aliases: Vec<&'a str>,
     out: Vec<Diagnosis>,
 }
@@ -139,15 +154,18 @@ pub fn diagnose<'a>(
     catalog: &'a dyn Catalog,
     script: &Script,
 ) -> Vec<Diagnosis> {
-    if editor.fragment_of.is_some() {
+    if editor.fragment_of.is_some() || statement.len() > MAX_BYTES {
         return Vec::new();
     }
     let tokens: Vec<Token> = lex(text, statement, editor.flavor)
         .into_iter()
         .filter(|token| token.kind != Tok::Comment)
         .collect();
+    if tokens.len() > MAX_TOKENS {
+        return Vec::new();
+    }
     let source = Source { text, tokens: &tokens };
-    let lead = source.word(0).map(str::to_ascii_uppercase);
+    let lead =source.word(0).map(str::to_ascii_uppercase);
     if !matches!(lead.as_deref(), Some("SELECT" | "WITH" | "INSERT" | "UPDATE" | "DELETE")) {
         return Vec::new();
     }
@@ -158,6 +176,8 @@ pub fn diagnose<'a>(
         script,
         ctes: Vec::new(),
         blocks: Vec::new(),
+        owner: Vec::new(),
+        scopes: Vec::new(),
         columns: HashMap::new(),
         aliases: Vec::new(),
         out: Vec::new(),
@@ -234,21 +254,28 @@ impl<'a> Checker<'a, '_> {
             source.collect_refs(range.clone(), None, &mut refs);
             self.blocks.push((range, refs));
         }
+        // Blocks come in the order of their opening parenthesis: each one is inside the nearest
+        // earlier block that still holds it, and a later (inner) block wins a token.
+        self.owner = vec![0; count];
+        let mut open: Vec<usize> = Vec::new();
+        for (at, (range, refs)) in self.blocks.iter().enumerate() {
+            while open.last().is_some_and(|&outer| {
+                let outer = &self.blocks[outer].0;
+                !(outer.start <= range.start && range.end <= outer.end)
+            }) {
+                open.pop();
+            }
+            let mut scope = open.last().map(|&outer| self.scopes[outer].clone()).unwrap_or_default();
+            scope.extend(refs.iter().copied());
+            self.scopes.push(scope);
+            open.push(at);
+            self.owner[range.clone()].fill(at);
+        }
     }
 
     /// The tables visible at token `index`: those of its block and of the blocks around it.
-    fn scope(&self, index: usize) -> Vec<TableRef<'a>> {
-        let own = self
-            .blocks
-            .iter()
-            .rposition(|(range, _)| range.contains(&index))
-            .unwrap_or(0);
-        self.blocks
-            .iter()
-            .enumerate()
-            .filter(|(at, (range, _))| *at == own || (range.start <= self.blocks[own].0.start && self.blocks[own].0.end <= range.end))
-            .flat_map(|(_, (_, refs))| refs.iter().copied())
-            .collect()
+    fn scope(&self, index: usize) -> &[TableRef<'a>] {
+        &self.scopes[self.owner[index]]
     }
 
     fn is_cte(&self, name: &str) -> bool {
@@ -269,7 +296,7 @@ impl<'a> Checker<'a, '_> {
         self.source.text[..end].ends_with(['"', '`', ']'])
     }
 
-    fn columns_of(&mut self, table: &TableRef<'a>) -> Option<Vec<String>> {
+    fn columns_of(&mut self, table: &TableRef<'a>) -> Option<Rc<[String]>> {
         let key = (
             table.namespace.unwrap_or_default().to_ascii_lowercase(),
             table.name.to_ascii_lowercase(),
@@ -279,7 +306,7 @@ impl<'a> Checker<'a, '_> {
         }
         let mut names = Vec::new();
         let loaded = self.catalog.columns(table.namespace, table.name, &mut |column| names.push(column.name.to_owned()));
-        let known = loaded.then_some(names);
+        let known = loaded.then(|| Rc::from(names));
         self.columns.insert(key, known.clone());
         known
     }
@@ -296,17 +323,19 @@ impl<'a> Checker<'a, '_> {
                 continue;
             }
             // `schema.table` only: a name with three parts names a database as well.
-            let dots = self
-                .source
-                .tokens
+            // The tokens are in text order: the name's own are found by bisection, not by a scan.
+            let tokens = self.source.tokens;
+            let first = tokens.partition_point(|token| token.start < table.span.0);
+            let dots = tokens[first..]
                 .iter()
-                .filter(|token| token.kind == Tok::Dot && token.start >= table.span.0 && token.end <= table.span.1)
+                .take_while(|token| token.end <= table.span.1)
+                .filter(|token| token.kind == Tok::Dot)
                 .count();
             if dots > 1 {
                 continue;
             }
             // `SELECT ... INTO name` makes a table; a `#name` is a temporary table of SQL Server.
-            let before = self.source.tokens.iter().rposition(|token| token.start < table.span.0);
+            let before = first.checked_sub(1);
             if before.is_some_and(|index| self.source.is_keyword(index, "INTO")) && !insert {
                 continue;
             }
@@ -434,19 +463,16 @@ impl<'a> Checker<'a, '_> {
     fn plain_columns(&mut self, lead: Option<&str>) {
         let source = self.source;
         let count = source.tokens.len();
-        let blocks: Vec<(Range<usize>, Vec<TableRef<'a>>)> = self.blocks.clone();
-        for (own, (range, _)) in blocks.iter().enumerate() {
-            let scope: Vec<TableRef<'a>> = blocks
-                .iter()
-                .enumerate()
-                .filter(|(at, (outer, _))| *at == own || (outer.start <= range.start && range.end <= outer.end))
-                .flat_map(|(_, (_, refs))| refs.iter().copied())
-                .collect();
+        // The scopes are only read here, so they are taken out of `self` (`check_plain` borrows it mutably).
+        let (scopes, owner) = (std::mem::take(&mut self.scopes), std::mem::take(&mut self.owner));
+        for own in 0..self.blocks.len() {
+            let range = self.blocks[own].0.clone();
+            let scope = &scopes[own];
             let mut depth = 0usize;
             let mut clause = "";
             for index in range.clone() {
                 // Tokens of a nested block belong to that block.
-                if blocks.iter().skip(own + 1).any(|(inner, _)| inner.contains(&index) && inner.start >= range.start && inner.end <= range.end) {
+                if owner[index] != own {
                     continue;
                 }
                 match source.kind(index) {
@@ -503,10 +529,11 @@ impl<'a> Checker<'a, '_> {
                     _ => false,
                 };
                 if candidate && index < count {
-                    self.check_plain(&scope, index);
+                    self.check_plain(scope, index);
                 }
             }
         }
+        (self.scopes, self.owner) = (scopes, owner);
     }
 
     /// The table of `INSERT INTO [schema.]table`.
@@ -747,6 +774,34 @@ mod tests {
         assert!(pg("show nosuch").is_empty());
         assert!(run(SqlFlavor::Sqlite, "select * from orders where \"open\" = status", &shop()).is_empty());
         assert_eq!(run(SqlFlavor::Postgres, "select * from orders where \"open\" = status", &shop()).len(), 1);
+    }
+
+    /// A script pasted without `;` is one statement: 2000 lines, a subquery each.
+    fn long_statement(lines: usize, last: &str) -> String {
+        let mut sql = String::from("select o.id,\n");
+        for line in 0..lines - 1 {
+            sql += &format!("(select max(x.total) from orders x where x.id = o.id and status = 'a') as m{line},\n");
+        }
+        sql + last + "\nfrom orders o"
+    }
+
+    #[test]
+    fn a_two_thousand_line_statement_is_checked_in_linear_time() {
+        let sql = long_statement(2000, "(select max(y.nope) from nosuch y) as last");
+        let started = std::time::Instant::now();
+        let found = pg(&sql);
+        let took = started.elapsed();
+        assert_eq!(found, [unknown_table("nosuch")]);
+        // The scans per token that were quadratic took 1.7 s here (debug build); linear takes 70 ms.
+        assert!(took < std::time::Duration::from_millis(500), "took {took:?}");
+    }
+
+    #[test]
+    fn a_statement_of_more_tokens_than_the_cap_is_not_checked() {
+        let sql = long_statement(1000, "(select max(y.nope) from nosuch y) as last");
+        assert!(!pg(&sql).is_empty(), "under the cap it is checked");
+        let sql = long_statement(MAX_TOKENS / 10, "(select max(y.nope) from nosuch y) as last");
+        assert!(pg(&sql).is_empty(), "over the cap it is left alone");
     }
 
     #[test]
