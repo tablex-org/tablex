@@ -210,7 +210,7 @@ impl TableExporter {
                     .map_err(|_| "an XLSX sheet holds at most 16,384 columns".to_string())?;
                 let written = match cell {
                     ExportCell::Null => continue,
-                    ExportCell::Text(text) => worksheet.write_string(row_index, column, *text),
+                    ExportCell::Text(text) => worksheet.write_string(row_index, column, xlsx_cell_text(text)),
                     ExportCell::Number(digits) => match digits.parse::<f64>() {
                         // A number Excel would round (more than 15 digits) is kept as the text it was read as.
                         Ok(number) if number.is_finite() && digits.trim_start_matches('-').replace('.', "").trim_start_matches('0').len() <= 15 => {
@@ -383,7 +383,7 @@ impl TableExporter {
             let row_index = (self.rows_written + 1) as u32;
             for (index, value) in row.iter().enumerate() {
                 worksheet
-                    .write_string(row_index, index as u16, value)
+                    .write_string(row_index, index as u16, xlsx_cell_text(value))
                     .map_err(|error| error.to_string())?;
             }
         }
@@ -513,6 +513,22 @@ pub fn sql_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+/// The most characters an XLSX cell holds.
+pub const XLSX_CELL_MAX_CHARS: usize = 32_767;
+
+/// `text` cut at [`XLSX_CELL_MAX_CHARS`] characters (on a character boundary): the writer refuses a longer string, which would fail the
+/// whole export for one long text or JSON cell.
+pub fn xlsx_cell_text(text: &str) -> &str {
+    // A string of that many bytes or fewer has no more characters.
+    if text.len() <= XLSX_CELL_MAX_CHARS {
+        return text;
+    }
+    match text.char_indices().nth(XLSX_CELL_MAX_CHARS) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    }
+}
+
 pub fn quote_identifier(value: &str, dialect: ExportDialect) -> String {
     match dialect {
         ExportDialect::Mongo => format!("`{}`", value.replace('`', "``")),
@@ -551,6 +567,29 @@ mod tests {
             quote_identifier("User \"Name\"", ExportDialect::Postgres),
             "\"User \"\"Name\"\"\""
         );
+    }
+
+    #[test]
+    fn an_xlsx_cell_is_cut_at_the_limit_on_a_character_boundary() {
+        assert_eq!(xlsx_cell_text("short"), "short");
+        let long = "x".repeat(XLSX_CELL_MAX_CHARS + 10);
+        assert_eq!(xlsx_cell_text(&long).chars().count(), XLSX_CELL_MAX_CHARS);
+        // Multi-byte characters: more bytes than characters, never cut in the middle of one.
+        let wide = "\u{1ee7}".repeat(XLSX_CELL_MAX_CHARS);
+        assert_eq!(xlsx_cell_text(&wide), wide);
+        let wider = format!("{wide}\u{1ee7}");
+        assert_eq!(xlsx_cell_text(&wider), wide);
+    }
+
+    #[test]
+    fn a_long_cell_does_not_fail_the_xlsx_export() {
+        let path = std::env::temp_dir().join(format!("engine-export-xlsx-long-{}.xlsx", std::process::id()));
+        let mut exporter = TableExporter::create(&path, ExportFormat::Xlsx, ExportDialect::Postgres, "t".into(), vec!["doc".into()]).expect("create exporter");
+        let long = "y".repeat(XLSX_CELL_MAX_CHARS * 2);
+        exporter.write_cells(&[ExportCell::Text(&long)]).expect("a long text cell is cut, not refused");
+        exporter.write_rows(&[vec![long]]).expect("so is a long row of text");
+        assert_eq!(exporter.finish().expect("finish export"), 2);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

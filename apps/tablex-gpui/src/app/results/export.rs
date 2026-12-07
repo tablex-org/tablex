@@ -143,7 +143,7 @@ pub(in crate::app) fn export_context_data(
             let sheet = super::xlsx_book::Sheet {
                 name: if data.table.is_empty() { "Result".into() } else { data.table.clone() },
                 columns,
-                rows: data.rows.iter().map(|row| row.iter().map(|cell| (!cell.is_null()).then(|| cell.plain_text().to_owned())).collect()).collect(),
+                rows: data.rows.iter().map(|row| row.iter().map(|cell| (!cell.is_null()).then(|| std::borrow::Cow::Borrowed(cell.plain_text()))).collect()).collect(),
             };
             let statements = [(sheet.name.clone(), sql.clone())];
             return super::xlsx_book::write_workbook(path, &[sheet], &statements).map(|rows| (rows, None)).inspect_err(|_| {
@@ -445,7 +445,7 @@ impl AppRoot {
 
 /// The sheets of the run's result sets (named like their tabs, "Result 1"...) and, when `with_sql`, the statements
 /// that made each.
-fn script_workbook(view: &crate::script_run::ScriptView, with_sql: bool) -> (Vec<super::xlsx_book::Sheet>, Vec<(String, String)>) {
+fn script_workbook(view: &crate::script_run::ScriptView, with_sql: bool) -> (Vec<super::xlsx_book::Sheet<'static>>, Vec<(String, String)>) {
     use crate::grid::{CellPosition, GridSource as _};
     let mut sheets = Vec::new();
     let mut statements = Vec::new();
@@ -457,7 +457,7 @@ fn script_workbook(view: &crate::script_run::ScriptView, with_sql: bool) -> (Vec
                 (0..columns.len())
                     .map(|column| {
                         let position = CellPosition { row, column };
-                        (!source.cell_is_null(position)).then(|| source.full_cell_text(position).or_else(|| source.cell_text(position).map(|text| text.to_string())).unwrap_or_default())
+                        (!source.cell_is_null(position)).then(|| std::borrow::Cow::Owned(source.full_cell_text(position).or_else(|| source.cell_text(position).map(|text| text.to_string())).unwrap_or_default()))
                     })
                     .collect()
             })
@@ -601,6 +601,23 @@ mod export_selection_tests {
     }
 
     #[test]
+    fn a_long_text_cell_and_a_long_script_are_cut_for_xlsx_instead_of_failing_the_export() {
+        use super::super::copy::{CopyCell, CopyData, SqlTarget};
+        let long = "ü".repeat(40_000);
+        let data = CopyData { columns: vec!["doc".into()], rows: vec![vec![CopyCell::new(&long, "text", false)]], table: "docs".into(), schema: None, key_column: None, keys: vec![], target: SqlTarget::POSTGRES };
+        for extras in [ExportExtras::default(), ExportExtras { sql: Some(format!("SELECT '{long}'")), headers: None }] {
+            let path = std::env::temp_dir().join(format!("tablex-export-{}.xlsx", uuid::Uuid::new_v4()));
+            let (rows, _) = export_context_data(&path, &data, ContextExportFormat::Xlsx, &Default::default(), &[], &extras).unwrap();
+            assert_eq!(rows, 1);
+            let (_, strings) = sheet_names_and_strings(&path);
+            std::fs::remove_file(&path).unwrap();
+            // The data cell is cut at the limit; the statement (when asked for) at the limit too.
+            let expected = 32_767 + if extras.sql.is_some() { 32_767 - "SELECT '".len() } else { 0 };
+            assert_eq!(strings.matches('ü').count(), expected);
+        }
+    }
+
+    #[test]
     fn the_result_sets_of_a_run_are_the_sheets_of_one_workbook_with_their_statements() {
         use crate::script_run::{ResultPage, ScriptResult, ScriptTab, ScriptView, StatementReport, StatementStatus};
         let source = |values: &[i64]| {
@@ -631,7 +648,7 @@ mod export_selection_tests {
         };
         let (sheets, statements) = script_workbook(&view, true);
         assert_eq!(sheets.iter().map(|sheet| sheet.name.as_str()).collect::<Vec<_>>(), ["Result 1", "Result 2"]);
-        assert_eq!(sheets[1].rows, vec![vec![Some("5".to_string())], vec![None]], "a NULL is a blank cell");
+        assert_eq!(sheets[1].rows, vec![vec![Some("5".into())], vec![None]], "a NULL is a blank cell");
         assert_eq!(statements, [("Result 1".to_string(), "SELECT 1".to_string()), ("Result 2".to_string(), "SELECT n FROM t".to_string())]);
         assert!(script_workbook(&view, false).1.is_empty(), "no statements without the option");
         let path = std::env::temp_dir().join(format!("tablex-export-{}.xlsx", uuid::Uuid::new_v4()));

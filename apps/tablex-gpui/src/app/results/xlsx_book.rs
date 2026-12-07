@@ -3,13 +3,16 @@
 //! workbooks that need more are written here with the same writer crate. Cells are text, as the single-sheet
 //! export writes them; a NULL is a blank cell.
 
+use std::borrow::Cow;
+
+use engine_export::xlsx_cell_text;
 use rust_xlsxwriter::Workbook;
 
 /// One sheet of data: a header row, then the rows.
-pub(in crate::app) struct Sheet {
+pub(in crate::app) struct Sheet<'a> {
     pub name: String,
     pub columns: Vec<String>,
-    pub rows: Vec<Vec<Option<String>>>,
+    pub rows: Vec<Vec<Option<Cow<'a, str>>>>,
 }
 
 /// The name of the sheet with the statements.
@@ -39,10 +42,11 @@ pub(in crate::app) fn sheet_name(wanted: &str, taken: &[String]) -> String {
 }
 
 /// Writes `sheets`, then a `SQL` sheet of (label, statement) rows when `statements` has any: the label is the sheet the
-/// statement made. Returns the data rows written. A cell holds at most 32,767 characters.
+/// statement made. Returns the data rows written. A cell holds at most 32,767 characters: a longer text is cut there. The data sheets are
+/// written a row at a time to a temporary file (the rows go in order), so the workbook never holds them.
 pub(in crate::app) fn write_workbook(
     path: &std::path::Path,
-    sheets: &[Sheet],
+    sheets: &[Sheet<'_>],
     statements: &[(String, String)],
 ) -> Result<usize, String> {
     let mut workbook = Workbook::new();
@@ -50,12 +54,12 @@ pub(in crate::app) fn write_workbook(
     let mut rows_written = 0;
     for sheet in sheets {
         let name = sheet_name(&sheet.name, &taken);
-        let worksheet = workbook.add_worksheet();
+        let worksheet = workbook.add_worksheet_with_constant_memory().map_err(|error| error.to_string())?;
         worksheet.set_name(&name).map_err(|error| error.to_string())?;
         taken.push(name);
         for (column, header) in sheet.columns.iter().enumerate() {
             let column = u16::try_from(column).map_err(|_| "an XLSX sheet holds at most 16,384 columns".to_string())?;
-            worksheet.write_string(0, column, header).map_err(|error| error.to_string())?;
+            worksheet.write_string(0, column, xlsx_cell_text(header)).map_err(|error| error.to_string())?;
         }
         for (row, cells) in sheet.rows.iter().enumerate() {
             let row = u32::try_from(row + 1)
@@ -65,7 +69,7 @@ pub(in crate::app) fn write_workbook(
             for (column, cell) in cells.iter().enumerate() {
                 let column = u16::try_from(column).map_err(|_| "an XLSX sheet holds at most 16,384 columns".to_string())?;
                 if let Some(text) = cell {
-                    worksheet.write_string(row, column, text).map_err(|error| error.to_string())?;
+                    worksheet.write_string(row, column, xlsx_cell_text(text)).map_err(|error| error.to_string())?;
                 }
             }
         }
@@ -78,8 +82,8 @@ pub(in crate::app) fn write_workbook(
         worksheet.write_string(0, 1, "SQL").map_err(|error| error.to_string())?;
         for (row, (label, sql)) in statements.iter().enumerate() {
             let row = u32::try_from(row + 1).map_err(|_| "too many statements".to_string())?;
-            worksheet.write_string(row, 0, label).map_err(|error| error.to_string())?;
-            worksheet.write_string(row, 1, sql).map_err(|error| error.to_string())?;
+            worksheet.write_string(row, 0, xlsx_cell_text(label)).map_err(|error| error.to_string())?;
+            worksheet.write_string(row, 1, xlsx_cell_text(sql)).map_err(|error| error.to_string())?;
         }
         worksheet.set_column_width(1, 100).map_err(|error| error.to_string())?;
     }
@@ -125,7 +129,8 @@ mod tests {
         let workbook = entry(&path, "xl/workbook.xml");
         let names: Vec<&str> = workbook.split("<sheet name=\"").skip(1).filter_map(|part| part.split('"').next()).collect();
         assert_eq!(names, ["Result 1", "Result 2", "SQL"]);
-        let strings = entry(&path, "xl/sharedStrings.xml");
+        // The data sheets keep their strings inline (they are written a row at a time), the SQL sheet in the shared ones.
+        let strings = ["xl/sharedStrings.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"].map(|file| entry(&path, file)).concat();
         for text in ["id", "name", "a &amp; b", "total", "Result", "SELECT 1", "SELECT sum(x) FROM t"] {
             assert!(strings.contains(text), "{text} in {strings}");
         }
@@ -136,5 +141,18 @@ mod tests {
         for file in [path, plain] {
             std::fs::remove_file(file).unwrap();
         }
+    }
+
+    #[test]
+    fn a_text_longer_than_a_cell_holds_is_cut_in_the_data_and_in_the_sql_sheet_and_does_not_fail_the_workbook() {
+        let long = "z".repeat(40_000);
+        let sheets = [Sheet { name: "Result 1".into(), columns: vec!["doc".into()], rows: vec![vec![Some(Cow::Borrowed(long.as_str()))]] }];
+        let statements = [("Result 1".to_owned(), format!("SELECT '{long}'"))];
+        let path = std::env::temp_dir().join(format!("tablex-book-{}.xlsx", uuid::Uuid::new_v4()));
+        assert_eq!(write_workbook(&path, &sheets, &statements).unwrap(), 1);
+        // The cell holds exactly the limit of the letter; the SQL sheet's cell is the statement cut at the limit too (after `SELECT '`).
+        assert_eq!(entry(&path, "xl/worksheets/sheet1.xml").matches('z').count(), 32_767);
+        assert_eq!(entry(&path, "xl/sharedStrings.xml").matches('z').count(), 32_767 - "SELECT '".len());
+        std::fs::remove_file(path).unwrap();
     }
 }
