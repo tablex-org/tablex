@@ -908,6 +908,27 @@ fn lsp_kind(kind: Kind) -> CompletionItemKind {
     }
 }
 
+/// Characters of label and detail together that fit the menu (320 px, the library's default maximum width, at its text size).
+const MENU_TEXT_CHARS: usize = 44;
+/// The least of a detail that is worth showing when the label takes most of the row.
+const MENU_DETAIL_MIN_CHARS: usize = 10;
+
+/// The detail of a menu row, cut with an ellipsis where it would run past the edge of the menu: the library draws it
+/// without truncation, so a long one (a column type, a function signature) is clipped mid-word.
+fn menu_detail(label: &str, detail: String) -> Option<String> {
+    if detail.is_empty() {
+        return None;
+    }
+    let room = MENU_TEXT_CHARS.saturating_sub(label.chars().count()).max(MENU_DETAIL_MIN_CHARS);
+    if detail.chars().count() <= room {
+        return Some(detail);
+    }
+    let mut cut: String = detail.chars().take(room - 1).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('\u{2026}');
+    Some(cut)
+}
+
 /// The menu replaces `text_edit.range` with `new_text`, highlights the first
 /// `filter_text.len()` bytes of the label and shows `detail` beside it.
 fn to_lsp(
@@ -927,7 +948,7 @@ fn to_lsp(
         .take(settings.autocomplete_max_items as usize)
         .map(|item| CompletionItem {
             filter_text: Some(item.label[..item.matched].to_owned()),
-            detail: Some(item.detail.into_owned()).filter(|detail| !detail.is_empty()),
+            detail: menu_detail(&item.label, item.detail.into_owned()),
             kind: Some(lsp_kind(item.kind)),
             text_edit: Some(CompletionTextEdit::Edit(TextEdit {
                 range: item.replace.as_ref().map_or(range, range_of),
@@ -1908,5 +1929,17 @@ mod tests {
             let budget = if cfg!(debug_assertions) { 250_000.0 } else { 1_000.0 };
             assert!(micros < budget, "{marked}: {micros} us");
         }
+    }
+
+    #[test]
+    fn a_long_menu_detail_is_cut_with_an_ellipsis_and_a_short_one_is_kept() {
+        assert_eq!(menu_detail("id", String::new()), None);
+        assert_eq!(menu_detail("id", "bigint".into()).as_deref(), Some("bigint"));
+        let long = "character varying(255) not null default 'unknown'".to_owned();
+        let cut = menu_detail("customer_email", long).expect("a detail");
+        assert!(cut.ends_with('\u{2026}') && cut.chars().count() <= MENU_TEXT_CHARS - "customer_email".len(), "{cut}");
+        // A long label still leaves room for a few characters.
+        let cut = menu_detail(&"x".repeat(60), "timestamp with time zone".into()).expect("a detail");
+        assert_eq!(cut.chars().count(), MENU_DETAIL_MIN_CHARS);
     }
 }

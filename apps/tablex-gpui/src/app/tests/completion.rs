@@ -1083,7 +1083,8 @@ fn completion_join_lists_foreign_key_partners_first_then_the_condition_and_enter
     let (open, labels, details) = menu_state(&editor, visual);
     assert!(open, "{labels:?}");
     assert_eq!(labels[0], "o.customer_id = f.id", "{labels:?}");
-    assert_eq!(details[0].as_deref(), Some("foreign key orders_customer_fk"));
+    // The menu is 320 px wide: after the 20 characters of the condition the detail is cut with an ellipsis, not clipped.
+    assert_eq!(details[0].as_deref(), Some("foreign key orders_cust\u{2026}"));
     visual.simulate_keystrokes("enter");
     settle(visual);
     assert_eq!(
