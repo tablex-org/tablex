@@ -441,6 +441,31 @@ fn project_a_password_typed_for_a_project_connection_is_kept_in_the_credential_s
 }
 
 #[gpui::test]
+fn project_saving_a_project_connection_whose_file_cannot_be_written_back_saves_nothing(cx: &mut TestAppContext) {
+    let (app, visual, _) = project_app(cx);
+    let dir = project_folder();
+    // A host with a space: the row lists, but its URI does not parse, so the file cannot be written back.
+    project_write(&dir, "connections/odd.toml", "name = \"Odd\"\ntype = \"postgresql\"\nhost = \"db 1\"\n");
+    project_trust(&app, visual, &dir);
+    project_open(&app, visual, &dir);
+    let id = project_connection_id(&app, visual, "Odd");
+    let before = std::fs::read_to_string(dir.join("connections/odd.toml")).unwrap();
+    let (save, original, saved) = app.read_with(visual, |this, _| {
+        (this.project_save_of(&id), this.project_record(&id).unwrap(), this.saved_connections.iter().find(|saved| saved.matches_id(&id)).cloned().unwrap())
+    });
+    let save = save.expect("it is a project connection");
+    assert!(save.is_err(), "no file to write back to");
+    let form = crate::connection_form::ConnectionFormState::from_saved(&saved);
+    let store = app.read_with(visual, |this, _| this.connection_ui.credentials.clone());
+    let error = connection_ui::save_form_record(&form, original.clone(), Some(&original), &store, Some(&save), true).unwrap_err();
+    assert_eq!(error, save.err().unwrap());
+    assert!(error.contains("Nothing was saved"), "{error}");
+    assert!(engine_storage::connection::get_connection(&id.to_uppercase()).unwrap().is_none(), "nothing falls back to the connection database");
+    assert_eq!(std::fs::read_to_string(dir.join("connections/odd.toml")).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
 fn project_editing_a_project_connection_writes_its_file_and_not_the_connection_database(cx: &mut TestAppContext) {
     let (app, visual, _) = project_app(cx);
     let dir = project_folder();
@@ -455,7 +480,7 @@ fn project_editing_a_project_connection_writes_its_file_and_not_the_connection_d
     let before = std::fs::read_to_string(dir.join("connections/db.toml")).unwrap();
     // What the dialog does on Save: the record of the form, written through the project's save.
     let (save, original, saved) = app.read_with(visual, |this, _| {
-        (this.project_save_of(&id).unwrap(), this.project_record(&id).unwrap(), this.saved_connections.iter().find(|saved| saved.matches_id(&id)).cloned().unwrap())
+        (this.project_save_of(&id).unwrap().unwrap(), this.project_record(&id).unwrap(), this.saved_connections.iter().find(|saved| saved.matches_id(&id)).cloned().unwrap())
     });
     let mut record = original.clone();
     record.uri = record.uri.replace("/app", "/app_v2");

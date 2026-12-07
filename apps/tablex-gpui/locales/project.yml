@@ -150,6 +150,9 @@ project:
   cannot_add_error:
     en: "Could not add the connection to the project: %{error}"
     vi: "Không thêm được kết nối vào dự án: %{error}"
+  cannot_save:
+    en: "This connection's file cannot be written back (%{error}). Nothing was saved."
+    vi: "Không ghi lại được tệp của kết nối này (%{error}). Chưa lưu gì cả."
   added:
     en: "Added %{name} to the project as connections/%{slug}.toml. Its password is not copied: everyone enters their own."
     vi: "Đã thêm %{name} vào dự án thành connections/%{slug}.toml. Mật khẩu không được sao chép: mỗi người tự nhập mật khẩu của mình."

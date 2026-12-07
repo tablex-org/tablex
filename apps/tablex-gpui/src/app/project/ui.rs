@@ -576,10 +576,16 @@ impl AppRoot {
         self.projects.connection(id).map(|(_, connection)| connection.record.clone())
     }
 
-    /// What saving an edit of the project connection `id` writes: the file, and what it said before.
-    pub(in crate::app) fn project_save_of(&self, id: &str) -> Option<ProjectSave> {
+    /// What saving an edit of the project connection `id` writes: the file, and what it said before. `None`: not a
+    /// project's connection. `Err`: it is one, but its file cannot be written back, so the save writes nothing (a
+    /// project connection never goes into the connection database).
+    pub(in crate::app) fn project_save_of(&self, id: &str) -> Option<Result<ProjectSave, String>> {
         let (project, connection) = self.projects.connection(id)?;
-        Some(ProjectSave { root: project.root.clone(), slug: connection.slug.clone(), before: files::ConnectionFile::from_record(&connection.record).ok()? })
+        Some(
+            files::ConnectionFile::from_record(&connection.record)
+                .map(|before| ProjectSave { root: project.root.clone(), slug: connection.slug.clone(), before })
+                .map_err(|error| t!("project.cannot_save", error = error.to_string()).into_owned()),
+        )
     }
 
     /// The connection `id` was saved to its file: the list takes what the file says.

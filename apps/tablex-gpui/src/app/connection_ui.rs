@@ -479,7 +479,7 @@ fn read_and_save_dialog_form(
     original_record: Option<&engine_storage::connection::SavedConnectionRecord>,
     require_password: bool,
     store: &Arc<dyn CredentialStore + Send + Sync>,
-    project: Option<&super::project::ProjectSave>,
+    project: Option<&Result<super::project::ProjectSave, String>>,
     cx: &gpui::App,
 ) -> Result<ConnectionFormState, String> {
     let mut form = if require_password {
@@ -493,12 +493,25 @@ fn read_and_save_dialog_form(
     }
     let saving = engine_connect::key_home::passwords_saved();
     let record = form.to_record_saving(current_time(), original_record, saving)?;
-    match project {
-        // A project's connection is written to its file, not to the connection database.
-        Some(project) => project.save(&form, record, original_record, store, saving)?,
-        None => save_connection_record(&form, record, original_record, store, saving)?,
-    }
+    save_form_record(&form, record, original_record, store, project, saving)?;
     Ok(form)
+}
+
+/// A project's connection is written to its file, not to the connection database, and never falls back to
+/// it: a file that cannot be written back (`Err`) saves nothing.
+pub(super) fn save_form_record(
+    form: &ConnectionFormState,
+    record: engine_storage::connection::SavedConnectionRecord,
+    original_record: Option<&engine_storage::connection::SavedConnectionRecord>,
+    store: &Arc<dyn CredentialStore + Send + Sync>,
+    project: Option<&Result<super::project::ProjectSave, String>>,
+    saving: bool,
+) -> Result<(), String> {
+    match project {
+        Some(Ok(project)) => project.save(form, record, original_record, store, saving),
+        Some(Err(error)) => Err(error.clone()),
+        None => save_connection_record(form, record, original_record, store, saving),
+    }
 }
 
 impl AppRoot {
