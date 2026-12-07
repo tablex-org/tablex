@@ -279,14 +279,20 @@ jobs:
           set -euo pipefail
           python3 scripts/size_report.py --package dbengine-oracle --binary out/libdbengine_oracle.dylib --target macos-arm64 --markdown >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/size_report.py --package dbengine-oracle --binary out/libdbengine_oracle.dylib --target macos-arm64 --check
-      # The Db2 driver (pure-Rust DRDA client, no IBM libraries) against its scripts/size-budget.json entry.
-      # The macOS entry is a TODO for this job's first run: see the note of the macos-arm64 baseline.
+      # The Db2 driver (pure-Rust DRDA client, no IBM libraries) against its scripts/size-budget.json entry:
+      # the linux-x86_64 budget is checked here, on the .so just built. The macOS entry is a TODO for this
+      # job's first run (see the note of the baseline): until it has one the macOS step only reports.
       - name: Size of the Db2 driver
-        if: matrix.target == 'macos-aarch64'
+        if: matrix.target == 'macos-aarch64' || matrix.target == 'linux-x86_64'
         run: |
           set -euo pipefail
-          python3 scripts/size_report.py --package dbengine-db2 --binary out/libdbengine_db2.dylib --target macos-arm64 --markdown >> "$GITHUB_STEP_SUMMARY"
-          python3 scripts/size_report.py --package dbengine-db2 --binary out/libdbengine_db2.dylib --target macos-arm64 --check
+          if [[ "${{ matrix.target }}" == linux-x86_64 ]]; then
+            lib=out/libdbengine_db2.so budget=linux-x86_64
+          else
+            lib=out/libdbengine_db2.dylib budget=macos-arm64
+          fi
+          python3 scripts/size_report.py --package dbengine-db2 --binary "${lib}" --target "${budget}" --markdown >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/size_report.py --package dbengine-db2 --binary "${lib}" --target "${budget}" --check
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dylibs-${{ matrix.target }}
