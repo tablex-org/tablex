@@ -1815,7 +1815,15 @@ impl AppRoot {
 /// Rows asked of the driver per request when a key is downloaded, and the longest string it is asked for (the driver's
 /// own limit): a longer one is cut there, and the dialog says so.
 const DOWNLOAD_PAGE_ROWS: u64 = 5_000;
+/// A hash or a set is paged with `HSCAN` / `SSCAN`, which skips `offset` entries on every page (the driver takes no cursor): the fewer
+/// the pages the less is skipped. This is the most the driver gives a page.
+const DOWNLOAD_SCAN_PAGE_ROWS: u64 = 100_000;
 const DOWNLOAD_STRING_BYTES: u64 = 64 << 20;
+
+/// Rows asked per request for a key of `key_type`.
+fn download_page_rows(key_type: KeyType) -> u64 {
+    if matches!(key_type, KeyType::Hash | KeyType::Set) { DOWNLOAD_SCAN_PAGE_ROWS } else { DOWNLOAD_PAGE_ROWS }
+}
 
 /// The cells of a `redis.key` page as text: the bytes of a value as `display_key` shows them, everything else as Arrow
 /// writes it.
@@ -1867,7 +1875,10 @@ async fn download_key_pages(
     format: crate::redis_download::Format,
     path: &std::path::Path,
 ) -> Result<(usize, bool), String> {
-    let file = std::fs::File::create(path).map_err(|error| error.to_string())?;
+    // The file is made off the UI thread (a slow or network folder would freeze the window).
+    let target = path.to_path_buf();
+    let file = cx.background_executor().spawn(async move { smol::unblock(move || std::fs::File::create(target)).await }).await.map_err(|error| error.to_string())?;
+    let page_rows = download_page_rows(key_type);
     let mut writer = Some(crate::redis_download::KeyDownload::new(std::io::BufWriter::new(file), key_type, format).map_err(|error| error.to_string())?);
     let mut offset = 0u64;
     let cut = loop {
@@ -1885,7 +1896,7 @@ async fn download_key_pages(
             database: Some(db.to_owned()),
             object: None,
             offset,
-            limit: DOWNLOAD_PAGE_ROWS,
+            limit: page_rows,
             payload,
         };
         let mut download = writer.take().ok_or("the file is closed")?;
@@ -1907,7 +1918,9 @@ async fn download_key_pages(
             break key_type == KeyType::String && truncated;
         }
     };
-    let written = writer.take().ok_or("the file is closed")?.finish().map_err(|error| error.to_string())?;
+    // Closing the document flushes the last of it to the file: off the UI thread too.
+    let download = writer.take().ok_or("the file is closed")?;
+    let written = cx.background_executor().spawn(async move { smol::unblock(move || download.finish()).await }).await.map_err(|error| error.to_string())?;
     Ok((written, cut))
 }
 
@@ -2137,6 +2150,15 @@ pub(super) fn build_redis_node_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hash_or_a_set_is_downloaded_in_the_biggest_pages_because_each_page_rescans_the_ones_before() {
+        assert_eq!(download_page_rows(KeyType::Hash), DOWNLOAD_SCAN_PAGE_ROWS);
+        assert_eq!(download_page_rows(KeyType::Set), DOWNLOAD_SCAN_PAGE_ROWS);
+        for key_type in [KeyType::String, KeyType::List, KeyType::ZSet, KeyType::Stream] {
+            assert_eq!(download_page_rows(key_type), DOWNLOAD_PAGE_ROWS, "{key_type:?}");
+        }
+    }
 
     #[test]
     fn stream_fields_are_field_equals_value_lines() {
