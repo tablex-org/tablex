@@ -222,19 +222,26 @@ impl<'a, 'q> Ranker<'a, 'q> {
         }
     }
 
+    fn tier_of(&self, name: &str, alias: Option<&str>) -> Option<Tier> {
+        match_tier(name, self.query)
+            .into_iter()
+            .chain(alias.and_then(|alias| match_tier(alias, self.query)))
+            .max()
+    }
+
+    /// Whether a candidate with this name and alias would be kept by `offer`, so a costly insert
+    /// text is built only for the ones that match.
+    pub(super) fn matches(&self, name: &str, alias: Option<&str>) -> bool {
+        self.tier_of(name, alias).is_some()
+    }
+
     /// Offers a candidate; `boost` (0..4096) orders kinds against each other
     /// within one match tier.
     pub(super) fn offer(&mut self, candidate: Candidate<'a>, boost: u16) {
         self.seq += 1;
-        let tier = match_tier(candidate.name, self.query)
-            .into_iter()
-            .chain(
-                candidate
-                    .alias
-                    .and_then(|alias| match_tier(alias, self.query)),
-            )
-            .max();
-        let Some(tier) = tier else { return };
+        let Some(tier) = self.tier_of(candidate.name, candidate.alias) else {
+            return;
+        };
         // Shorter names first once something was typed; a bare `$` keeps table order.
         let brevity = if self.query.trim_start_matches('$').is_empty() {
             0

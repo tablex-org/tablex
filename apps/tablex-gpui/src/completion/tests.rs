@@ -1408,6 +1408,8 @@ fn user_snippets_are_offered_by_their_prefix_anywhere_a_word_is_typed() {
     assert_eq!(at_start.labels()[0], "Count rows");
     assert_eq!(at_start.kind_of("Count rows"), Kind::Snippet);
     assert_eq!(at_start.detail_of("Count rows"), "snippet");
+    // A snippet the typed text does not match is neither offered nor expanded.
+    assert!(!at_start.has("Top ten"), "{:?}", at_start.labels());
     // In the middle of a statement too.
     let inside = run(&editor, "select 1 from users where id in (cn|", &shop());
     assert!(inside.has("Count rows"), "{:?}", inside.labels());

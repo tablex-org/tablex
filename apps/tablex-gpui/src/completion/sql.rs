@@ -1108,6 +1108,10 @@ impl<'a> Query<'a, '_> {
     /// The user's snippets (and the projects'): found by their prefix, inserted as the expanded body.
     fn user_snippet_items(&self, ranker: &mut Ranker<'a, '_>) {
         for snippet in self.editor.snippets {
+            // Expand only the snippets the typed text matches: this runs on every keystroke.
+            if !ranker.matches(&snippet.name, Some(&snippet.prefix)) {
+                continue;
+            }
             let expanded = crate::snippets::expand(&snippet.body);
             let detail = match &snippet.origin {
                 crate::snippets::Origin::User => "snippet",
