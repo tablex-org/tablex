@@ -113,7 +113,7 @@ impl GenerateCodeDialog {
         self.template.update(cx, |editor, cx| editor.set_value(text, window, cx));
     }
 
-    fn choose_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn choose_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
         self.language = language;
         self.notice = None;
         self.load_template(window, cx);
@@ -134,7 +134,7 @@ impl GenerateCodeDialog {
         cx.notify();
     }
 
-    fn toggle_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn toggle_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = !self.editing;
         self.notice = None;
         self.load_template(window, cx);
@@ -248,7 +248,7 @@ impl Render for GenerateCodeDialog {
             .child(div().text_size(px(12.0)).text_color(theme::text_muted()).child(t!("codegen.language")))
             .child(div().debug_selector(|| "gencode-language".into()).w(px(190.0)).child(Select::new(&self.language_select).small().w_full().menu_max_h(px(280.0))))
             .child(div().text_size(px(12.0)).text_color(theme::text_muted()).child(t!("codegen.field_names")))
-            .child(div().debug_selector(|| "gencode-naming".into()).w(px(170.0)).child(Select::new(&self.naming_select).small().w_full().menu_max_h(px(220.0))))
+            .child(div().debug_selector(|| "gencode-naming".into()).w(px(210.0)).child(Select::new(&self.naming_select).small().w_full().menu_max_h(px(220.0))))
             .child(div().flex_1())
             .child(small("gencode-edit", if self.editing { t!("codegen.hide_template").into_owned() } else { t!("codegen.edit_template").into_owned() }).ghost().on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx))));
         let editor_box = |id: &'static str, state: &Entity<EditorState>, height: f32, readonly: bool| {

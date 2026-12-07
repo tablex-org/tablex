@@ -230,7 +230,7 @@ impl MultiRunView {
         self.tick(cx);
     }
 
-    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let targets = self.chosen();
         let settings = Settings { on_error: self.on_error, transaction: self.transaction && self.transactions_blocked_by().is_none(), parallel: self.parallel };
         let request = RunRequest { tab_id: self.tab_id, source_tab: self.source_tab, targets, statements: self.statements.clone(), write: self.write.clone(), settings };
@@ -246,7 +246,7 @@ impl MultiRunView {
         }
     }
 
-    fn end(&mut self, commit: bool, cx: &mut Context<Self>) {
+    pub(in crate::app) fn end(&mut self, commit: bool, cx: &mut Context<Self>) {
         // Working until the app says it ended (the app cannot update this view while this click is being handled).
         self.busy = true;
         cx.notify();
@@ -267,7 +267,7 @@ impl MultiRunView {
         cx.notify();
     }
 
-    fn select_result(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn select_result(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = Some(at);
         self.ensure_grid(at, window, cx);
         cx.notify();
@@ -292,6 +292,21 @@ impl MultiRunView {
                 *slot = wanted.contains(namespace);
             }
         }
+        cx.notify();
+    }
+
+    /// Every target of the tree, in its order.
+    #[cfg(all(test, feature = "bench"))]
+    pub(in crate::app) fn namespaces_for_test(&self) -> Vec<Namespace> {
+        self.connections.iter().flat_map(|connection| connection.namespaces.iter().cloned()).collect()
+    }
+
+    /// The error policy and the transaction option, as the tab's controls would set them.
+    #[cfg(all(test, feature = "bench"))]
+    pub(in crate::app) fn set_options_for_test(&mut self, continue_on_error: bool, transaction: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_error = if continue_on_error { OnError::Continue } else { OnError::Stop };
+        self.transaction = transaction;
+        self.on_error_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(usize::from(continue_on_error))), window, cx));
         cx.notify();
     }
 
@@ -446,7 +461,7 @@ impl Render for MultiRunView {
             .py(px(6.0))
             .flex_shrink_0()
             .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(t!("multi_run.on_error")))
-            .child(div().debug_selector(|| "mr-on-error".into()).w(px(200.0)).child(Select::new(&self.on_error_select).small().w_full().disabled(self.busy)))
+            .child(div().debug_selector(|| "mr-on-error".into()).w(px(240.0)).child(Select::new(&self.on_error_select).small().w_full().disabled(self.busy)))
             .child(div().text_size(px(11.5)).text_color(theme::text_muted()).child(t!("multi_run.parallel")))
             .child(div().debug_selector(|| "mr-parallel".into()).w(px(80.0)).child(Select::new(&self.parallel_select).small().w_full().disabled(self.busy)))
             .child(
@@ -576,6 +591,8 @@ impl Render for MultiRunView {
             .child(div().debug_selector(|| "mr-detail".into()).flex_1().min_h_0().child(detail));
         div()
             .debug_selector(|| "multi-run-view".into())
+            // The tab's wrapper is not a flex box: without a size of its own the view is as tall as its rows.
+            .size_full()
             .flex_1()
             .min_w_0()
             .min_h_0()

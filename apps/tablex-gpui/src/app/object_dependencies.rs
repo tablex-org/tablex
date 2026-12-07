@@ -297,7 +297,7 @@ impl Render for DependenciesDialog {
                                         .gap(px(8.0))
                                         .px(px(8.0))
                                         .text_size(px(12.0))
-                                        .child(div().debug_selector(move || format!("deps-grade-{index}")).w(px(60.0)).flex_shrink_0().text_size(px(10.5)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(grade_color(item.grade)).child(grade_label(item.grade)))
+                                        .child(div().debug_selector(move || format!("deps-grade-{index}")).w(px(92.0)).flex_shrink_0().text_size(px(10.5)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(grade_color(item.grade)).child(grade_label(item.grade)))
                                         .child(div().w(px(104.0)).flex_shrink_0().truncate().text_color(theme::text_muted()).child(kind_label(item.kind)))
                                         .child(div().flex_shrink_0().max_w(px(300.0)).truncate().child(qualified))
                                         .child(div().flex_1().min_w_0().truncate().text_size(px(11.0)).text_color(theme::text_faint()).child(item.detail.clone()))
