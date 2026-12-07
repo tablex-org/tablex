@@ -163,6 +163,7 @@ impl AppRoot {
         let request = LoadRequest::Provider {
             connection: connection.to_string(),
             parent: None,
+            node: None,
             payload: None,
             cursor: None,
             limit: navigator::PROVIDER_PAGE_SIZE,

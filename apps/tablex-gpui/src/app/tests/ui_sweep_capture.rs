@@ -1205,7 +1205,13 @@ fn sweep_mongo_indexes(c: &mut SweepCapture) -> Result<(), String> {
         c.settle();
     }
     c.shot(&name, c.handle)?;
-    let index = NavigatorNodeId::Provider { connection: mongo.into(), node: super::mongo_index_tree::item_id("fixture_db_0", "fixture_collection_00", "created_at_1") };
+    let index = {
+        use crate::navigator::provider_child_id;
+        let database = provider_child_id(&NavigatorNodeId::Connection { connection: mongo.into() }, "database:fixture_db_0");
+        let collection = provider_child_id(&database, "database:fixture_db_0:collection:fixture_collection_00");
+        let folder = provider_child_id(&collection, &super::mongo_index_tree::folder_id("fixture_db_0", "fixture_collection_00"));
+        provider_child_id(&folder, &super::mongo_index_tree::item_id("fixture_db_0", "fixture_collection_00", "created_at_1"))
+    };
     let y = sweep_row_y(c, &index);
     c.mouse(SWEEP_TREE_X, y, gpui::MouseButton::Right);
     c.shot(&format!("{name}-menu"), c.handle)

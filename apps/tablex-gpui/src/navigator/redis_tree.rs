@@ -231,6 +231,7 @@ impl NavigatorState {
                     self.provider_nodes.insert(
                         folder.clone(),
                         ProviderNode {
+                            driver_id: format!("ns:{db_index}:{path}"),
                             kind: NAMESPACE.into(),
                             subtitle: None,
                             icon: None,
@@ -804,7 +805,7 @@ mod tests {
 
     #[test]
     fn provider_child_keeps_the_driver_payload() {
-        let child = provider_child(CONN, key_node("a", "list"));
+        let child = provider_child(&NavigatorNodeId::Connection { connection: CONN.into() }, key_node("a", "list"));
         assert_eq!(child.provider.unwrap().payload["key_type"], "list");
     }
 }

@@ -219,7 +219,8 @@ impl AppRoot {
 
     /// The Indexes folder of a collection lists its indexes again where it stands, when it was ever opened.
     pub(super) fn refresh_mongo_index_folder(&mut self, connection: &str, database: &str, collection: &str, cx: &mut Context<Self>) {
-        let folder = NavigatorNodeId::Provider { connection: connection.to_owned(), node: folder_id(database, collection) };
+        let Some((owner, _)) = self.navigator.provider_collection_nodes(connection, database).into_iter().find(|(_, name)| name == collection) else { return };
+        let folder = crate::navigator::provider_child_id(&owner, &folder_id(database, collection));
         let Some(request) = self.navigator.reload_children(&folder) else { return };
         self.navigator_ui.generation = self.navigator.generation();
         if self.scenario_ui.service.is_some() {

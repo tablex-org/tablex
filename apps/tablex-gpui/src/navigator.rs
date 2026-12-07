@@ -339,7 +339,10 @@ pub enum LoadRequest {
     },
     Provider {
         connection: String,
+        /// The driver's id of the node whose children are asked for (`None`: the top level).
         parent: Option<String>,
+        /// The tree's id of that node (the `node` of its [`NavigatorNodeId::Provider`]).
+        node: Option<String>,
         payload: Option<serde_json::Value>,
         cursor: Option<String>,
         limit: u64,
@@ -357,6 +360,9 @@ const LOAD_MORE_PREFIX: &str = "__tablex_load_more__:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderNode {
+    /// The id the driver gave the node (the tree's id is scoped by its parent's, see
+    /// [`provider_child_id`]); a load of the node's children names it as their parent.
+    pub driver_id: String,
     pub kind: String,
     pub subtitle: Option<String>,
     pub icon: Option<String>,
@@ -1497,7 +1503,7 @@ impl NavigatorState {
                 let children = page
                     .nodes
                     .into_iter()
-                    .map(|node| provider_child(&request.connection_id(), node))
+                    .map(|node| provider_child(&parent, node))
                     .collect();
                 // The cursor first: whether more pages are to come is what a key folder's count says.
                 if let Some(cursor) = page.next_cursor {
@@ -1664,15 +1670,12 @@ impl NavigatorState {
         parent: &NavigatorNodeId,
         nodes: Vec<engine_driver_api::NavigatorNode>,
     ) {
-        let (NavigatorNodeId::Provider { connection, .. }
-        | NavigatorNodeId::Connection { connection }) = parent
-        else {
+        if !matches!(parent, NavigatorNodeId::Provider { .. } | NavigatorNodeId::Connection { .. }) {
             return;
-        };
-        let connection = connection.clone();
+        }
         let incoming: Vec<LoadedChild> = nodes
             .into_iter()
-            .map(|node| provider_child(&connection, node))
+            .map(|node| provider_child(parent, node))
             .collect();
         let keep: HashSet<NavigatorNodeId> = incoming.iter().map(|child| child.id.clone()).collect();
         let old = self
@@ -1816,6 +1819,7 @@ impl NavigatorState {
                 Some(LoadRequest::Provider {
                     connection: connection.clone(),
                     parent: None,
+                    node: None,
                     payload: None,
                     cursor,
                     limit: self.provider_page_size(),
@@ -1829,7 +1833,8 @@ impl NavigatorState {
                 }
                 Some(LoadRequest::Provider {
                     connection: connection.clone(),
-                    parent: Some(node.clone()),
+                    parent: Some(metadata.driver_id.clone()),
+                    node: Some(node.clone()),
                     payload: Some(payload),
                     cursor,
                     limit: self.provider_page_size(),
@@ -2528,29 +2533,31 @@ pub fn table_item_child(
     })
 }
 
-/// The tree id of a provider node. A MongoDB driver names a collection by its bare name, which
-/// two databases of one connection (or a database of that name) share: such an id gets its
-/// database, length-prefixed, so each row, its metadata and its selection stay its own.
-fn provider_node_id(node: &engine_driver_api::NavigatorNode) -> String {
-    let text = |key: &str| node.payload.get(key).and_then(serde_json::Value::as_str);
-    match (node.kind.as_str(), text("database"), text("collection")) {
-        ("collection", Some(database), Some(collection)) if node.id == collection => {
-            format!("collection:{}:{database}:{collection}", database.len())
-        }
-        _ => node.id.clone(),
+/// The tree id of the node a driver calls `driver_id`, listed under `parent`. A driver's id need
+/// only be unique among its siblings (a MongoDB collection is named by its bare name, which another
+/// database of the connection may share), so below the top level the id is scoped by the parent's:
+/// `<length of the parent's id>:<parent's id>/<driver id>`, which no other pair spells.
+pub fn provider_child_id(parent: &NavigatorNodeId, driver_id: &str) -> NavigatorNodeId {
+    match parent {
+        NavigatorNodeId::Provider { connection, node } => NavigatorNodeId::Provider {
+            connection: connection.clone(),
+            node: format!("{}:{node}/{driver_id}", node.len()),
+        },
+        _ => NavigatorNodeId::Provider {
+            connection: node_connection(parent).unwrap_or_default().to_owned(),
+            node: driver_id.to_owned(),
+        },
     }
 }
 
-pub fn provider_child(connection: &str, node: engine_driver_api::NavigatorNode) -> LoadedChild {
+pub fn provider_child(parent: &NavigatorNodeId, node: engine_driver_api::NavigatorNode) -> LoadedChild {
     LoadedChild {
-        id: NavigatorNodeId::Provider {
-            connection: connection.to_string(),
-            node: provider_node_id(&node),
-        },
+        id: provider_child_id(parent, &node.id),
         label: node.label,
         object_kind: None,
         schema_object: None,
         provider: Some(ProviderNode {
+            driver_id: node.id,
             kind: node.kind,
             subtitle: node.subtitle,
             icon: node.icon,
@@ -2730,8 +2737,8 @@ impl LoadRequest {
                 folder: *folder,
             },
             LoadRequest::Provider {
-                connection, parent, ..
-            } => parent.as_ref().map_or_else(
+                connection, node, ..
+            } => node.as_ref().map_or_else(
                 || NavigatorNodeId::Connection {
                     connection: connection.clone(),
                 },
@@ -4797,7 +4804,7 @@ mod tests {
         let mut state = NavigatorState::new(vec![mongo_conn(CONN, "Local DB")]);
         state.enable_provider(CONN);
         let parent = provider_child(
-            CONN,
+            &NavigatorNodeId::Connection { connection: CONN.into() },
             engine_driver_api::NavigatorNode {
                 id: "database:app".into(),
                 kind: "database".into(),
@@ -4815,7 +4822,7 @@ mod tests {
         };
         state.store_provider_children(&root, vec![parent], false);
         let child = provider_child(
-            CONN,
+            &parent_id,
             engine_driver_api::NavigatorNode {
                 id: "collection:users".into(),
                 kind: "collection".into(),
@@ -4918,7 +4925,7 @@ mod tests {
             serde_json::json!({"opaque": [1, {"token": "abc"}]}),
         );
 
-        let child = provider_child(CONN, node.clone());
+        let child = provider_child(&NavigatorNodeId::Connection { connection: CONN.into() }, node.clone());
         assert_eq!(
             child.id,
             NavigatorNodeId::Provider {
@@ -4926,6 +4933,7 @@ mod tests {
                 node: "collection:invoices".into(),
             }
         );
+        assert_eq!(child.provider.as_ref().unwrap().driver_id, "collection:invoices");
         assert_eq!(child.provider.as_ref().unwrap().payload, node.payload);
         assert_eq!(child.provider.as_ref().unwrap().actions, node.actions);
         assert_eq!(child.provider.as_ref().unwrap().icon, node.icon);
@@ -4942,7 +4950,7 @@ mod tests {
             true,
             serde_json::json!({"driver_private": "payload"}),
         );
-        let child = provider_child(CONN, node.clone());
+        let child = provider_child(&NavigatorNodeId::Connection { connection: CONN.into() }, node.clone());
         let id = child.id.clone();
         state.insert_provider_children(
             &NavigatorNodeId::Connection {
@@ -4961,7 +4969,8 @@ mod tests {
             outcome.request,
             Some(LoadRequest::Provider {
                 connection: CONN.into(),
-                parent: Some(node.id),
+                parent: Some(node.id.clone()),
+                node: Some(node.id),
                 payload: Some(node.payload),
                 cursor: None,
                 limit: PROVIDER_PAGE_SIZE,
@@ -5105,7 +5114,7 @@ mod tests {
     #[test]
     fn mongodb_provider_hierarchy_has_no_manufactured_schema() {
         let database = provider_child(
-            CONN,
+            &NavigatorNodeId::Connection { connection: CONN.into() },
             provider_node(
                 "database:app",
                 "database",
@@ -5115,7 +5124,7 @@ mod tests {
             ),
         );
         let collection = provider_child(
-            CONN,
+            &database.id,
             provider_node(
                 "collection:invoices",
                 "collection",
@@ -5221,8 +5230,8 @@ mod tests {
             actions: vec![],
         };
         let parent = NavigatorNodeId::Provider { connection: connection.clone(), node: "c".into() };
-        let group = |name: &str| NavigatorNodeId::Provider { connection: connection.clone(), node: name.into() };
-        state.insert_provider_children(&parent, vec![provider_child(&connection, node("g1", "aggregations", true)), provider_child(&connection, node("g2", "aggregations", true))]);
+        let group = |name: &str| provider_child_id(&parent, name);
+        state.insert_provider_children(&parent, vec![provider_child(&parent, node("g1", "aggregations", true)), provider_child(&parent, node("g2", "aggregations", true))]);
         state.expanded.insert(group("g1"));
         assert!(state.has_loaded_children(&parent));
         state.replace_provider_children(&parent, vec![node("g1", "aggregations", true), node("g3", "aggregations", true)]);
@@ -5235,11 +5244,11 @@ mod tests {
     #[test]
     fn set_provider_has_children_reports_changes_and_collapses() {
         let mut state = NavigatorState::new(vec![]);
-        let id = NavigatorNodeId::Provider { connection: "c".into(), node: "collection:1:d:n".into() };
+        let id = NavigatorNodeId::Provider { connection: "c".into(), node: "n".into() };
         assert!(!state.set_provider_has_children(&id, true), "unknown node: nothing to change");
         state.insert_provider_children(
             &NavigatorNodeId::Connection { connection: "c".into() },
-            vec![provider_child("c", engine_driver_api::NavigatorNode {
+            vec![provider_child(&NavigatorNodeId::Connection { connection: "c".into() }, engine_driver_api::NavigatorNode {
                 id: "n".into(), kind: "collection".into(), label: "n".into(), subtitle: None, icon: None,
                 has_children: false, payload: serde_json::json!({"database": "d", "collection": "n"}), actions: vec![],
             })],
@@ -5266,11 +5275,11 @@ mod tests {
         };
         let mut state = NavigatorState::new(vec![]);
         let root = NavigatorNodeId::Connection { connection: "c".into() };
-        let children = ["test", "live", "payments"].map(|name| provider_child("c", database(name)));
+        let children = ["test", "live", "payments"].map(|name| provider_child(&root, database(name)));
         let databases: Vec<_> = children.iter().map(|child| child.id.clone()).collect();
         state.insert_provider_children(&root, children.into());
         for (parent, name) in databases.iter().zip(["test", "live", "payments"]) {
-            state.insert_provider_children(parent, vec![provider_child("c", collection(name, "payments"))]);
+            state.insert_provider_children(parent, vec![provider_child(parent, collection(name, "payments"))]);
         }
 
         let rows: Vec<_> = ["test", "live", "payments"]
@@ -5288,9 +5297,18 @@ mod tests {
             let owner = node.payload["database"].as_str().unwrap();
             assert_eq!(state.provider_collection_nodes("c", owner), vec![(id.clone(), name.clone())]);
         }
-        // An id the driver already made unique is kept as it is.
-        let unique = provider_child("c", bare("database:test:collection:x", "collection", serde_json::json!({"database": "test", "collection": "x"})));
-        assert_eq!(unique.id, NavigatorNodeId::Provider { connection: "c".into(), node: "database:test:collection:x".into() });
+        // Each row's load names the driver's own id, and its children come back under the row.
+        let (id, _) = &rows[0];
+        state.set_provider_has_children(id, true);
+        let request = state.toggle_expansion(id).request.expect("a load of the collection");
+        let LoadRequest::Provider { parent: Some(parent), node: Some(node), .. } = &request else { panic!("{request:?}") };
+        assert_eq!(parent, "payments", "the driver hears its own id");
+        assert_eq!(&request.parent_id(), id, "the page lands on the row it was asked for");
+        assert!(node.ends_with("/payments"));
+        // The scoping is unambiguous even when an id holds the separator.
+        let a = provider_child_id(&provider_child_id(&root, "a"), "b/c");
+        let b = provider_child_id(&provider_child_id(&root, "a/b"), "c");
+        assert_ne!(a, b);
     }
 
     /// The connection `CONN` opened and its databases loaded.

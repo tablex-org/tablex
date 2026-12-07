@@ -576,10 +576,7 @@ impl AppRoot {
             if !self.navigator.has_loaded_children(&id) {
                 continue;
             }
-            let group_id = group.first().map(|node| NavigatorNodeId::Provider {
-                connection: connection.to_string(),
-                node: node.id.clone(),
-            });
+            let group_id = group.first().map(|node| crate::navigator::provider_child_id(&id, &node.id));
             children.extend(group);
             self.navigator.replace_provider_children(&id, children);
             if let Some(group_id) = group_id {

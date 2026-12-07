@@ -1211,7 +1211,7 @@ impl AppRoot {
             // MongoDB's tree is a provider's: a database is `database:<name>`, its collection `<database>:collection:<name>`.
             let node = |node: String| NavigatorNodeId::Provider { connection: MONGO_ID.into(), node };
             self.apply_scenario_expansion(&node(format!("database:{database}")));
-            let collection = node(format!("database:{database}:collection:orders"));
+            let collection = crate::navigator::provider_child_id(&node(format!("database:{database}")), &format!("database:{database}:collection:orders"));
             self.navigator.select_visible(&collection, false, false);
             self.navigator_ui.generation = self.navigator.generation();
         } else {
@@ -1658,10 +1658,8 @@ impl AppRoot {
             }
         }
         let key = if view == "string" { "config:app" } else { "user:1001" };
-        let selected = NavigatorNodeId::Provider {
-            connection: REDIS_ID.into(),
-            node: format!("key:0:{}", crate::redis::encode_key(key.as_bytes())),
-        };
+        let db0 = NavigatorNodeId::Provider { connection: REDIS_ID.into(), node: "database:0".into() };
+        let selected = crate::navigator::provider_child_id(&db0, &format!("key:0:{}", crate::redis::encode_key(key.as_bytes())));
         self.navigator.select_visible(&selected, false, false);
         self.navigator_ui.generation = self.navigator.generation();
     }

@@ -1015,6 +1015,7 @@ impl UiFixture {
             LoadRequest::Provider {
                 connection,
                 parent,
+                node: _,
                 payload,
                 cursor,
                 limit,
@@ -1030,6 +1031,7 @@ impl UiFixture {
             LoadRequest::Provider {
                 connection,
                 parent,
+                node: _,
                 payload,
                 cursor,
                 limit,
@@ -3859,6 +3861,7 @@ mod tests {
             .load(&LoadRequest::Provider {
                 connection: MONGO_ID.into(),
                 parent: None,
+                node: None,
                 payload: None,
                 cursor: None,
                 limit: 200,
@@ -3895,6 +3898,7 @@ mod tests {
             .load(&LoadRequest::Provider {
                 connection: MONGO_ID.into(),
                 parent: None,
+                node: None,
                 payload: None,
                 cursor: None,
                 limit: 200,
@@ -3909,6 +3913,7 @@ mod tests {
             .load(&LoadRequest::Provider {
                 connection: MONGO_ID.into(),
                 parent: None,
+                node: None,
                 payload: None,
                 cursor: Some(root_cursor),
                 limit: 200,
@@ -3924,6 +3929,7 @@ mod tests {
             .load(&LoadRequest::Provider {
                 connection: MONGO_ID.into(),
                 parent: Some("database:fixture_db_0".into()),
+                node: Some("database:fixture_db_0".into()),
                 payload: Some(serde_json::json!({"database": "fixture_db_0"})),
                 cursor: None,
                 limit: 200,
@@ -3940,6 +3946,7 @@ mod tests {
             .load(&LoadRequest::Provider {
                 connection: MONGO_ID.into(),
                 parent: Some("database:fixture_db_0".into()),
+                node: Some("database:fixture_db_0".into()),
                 payload: Some(serde_json::json!({"database": "fixture_db_0"})),
                 cursor: Some(cursor.clone()),
                 limit: 200,
@@ -3956,6 +3963,7 @@ mod tests {
             .load(&LoadRequest::Provider {
                 connection: MONGO_ID.into(),
                 parent: Some("database:fixture_db_0".into()),
+                node: Some("database:fixture_db_0".into()),
                 payload: Some(serde_json::json!({"database": "fixture_db_0"})),
                 cursor: Some(cursor.clone()),
                 limit: 200,
@@ -3970,6 +3978,7 @@ mod tests {
             .load(&LoadRequest::Provider {
                 connection: MONGO_ID.into(),
                 parent: Some("database:other".into()),
+                node: Some("database:other".into()),
                 payload: Some(serde_json::json!({"database": "other"})),
                 cursor: Some(cursor),
                 limit: 200,

@@ -472,6 +472,7 @@ pub(super) fn navigator_request_from_load(request: &LoadRequest) -> engine_drive
         LoadRequest::Provider {
             connection: _,
             parent,
+            node: _,
             payload,
             cursor,
             limit,

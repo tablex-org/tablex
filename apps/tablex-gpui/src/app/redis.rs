@@ -1345,7 +1345,8 @@ impl AppRoot {
                 &key_raw,
                 Edit::DeleteKey,
                 Box::new(move |this, affected, cx| {
-                    let node = NavigatorNodeId::Provider { connection: c.clone(), node: format!("key:{d}:{k}") };
+                    let database = NavigatorNodeId::Provider { connection: c.clone(), node: format!("database:{d}") };
+                    let node = crate::navigator::provider_child_id(&database, &format!("key:{d}:{k}"));
                     this.navigator.remove_redis_key(&node);
                     this.navigator_ui.generation = this.navigator.generation();
                     if affected == 0 {

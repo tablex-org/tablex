@@ -1747,10 +1747,7 @@ mod tests {
                 ),
             ],
         );
-        let table = NavigatorNodeId::Provider {
-            connection: CONN.into(),
-            node: "table:shop:customers".into(),
-        };
+        let table = crate::navigator::provider_child_id(&database, "table:shop:customers");
         let column = |name: &str, ty: &str| {
             node(
                 &format!("column:shop:customers:{name}"),

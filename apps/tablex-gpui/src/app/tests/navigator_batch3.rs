@@ -212,11 +212,15 @@ fn the_menus_offer_duplicate_only_where_a_table_can_be_written(cx: &mut TestAppC
 const B3_COLLECTION: &str = "fixture_collection_00";
 
 fn b3_folder_id() -> NavigatorNodeId {
-    NavigatorNodeId::Provider { connection: crate::ui_fixture::MONGO_ID.into(), node: super::mongo_index_tree::folder_id("fixture_db_0", B3_COLLECTION) }
+    use crate::navigator::provider_child_id;
+    let root = NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() };
+    let database = provider_child_id(&root, "database:fixture_db_0");
+    let collection = provider_child_id(&database, &format!("database:fixture_db_0:collection:{B3_COLLECTION}"));
+    provider_child_id(&collection, &super::mongo_index_tree::folder_id("fixture_db_0", B3_COLLECTION))
 }
 
 fn b3_index_id(name: &str) -> NavigatorNodeId {
-    NavigatorNodeId::Provider { connection: crate::ui_fixture::MONGO_ID.into(), node: super::mongo_index_tree::item_id("fixture_db_0", B3_COLLECTION, name) }
+    crate::navigator::provider_child_id(&b3_folder_id(), &super::mongo_index_tree::item_id("fixture_db_0", B3_COLLECTION, name))
 }
 
 /// The Mongo fixture, its database listed again as Refresh does (the seeded tree was made before the connection was up).
@@ -845,7 +849,8 @@ fn mongodb_indexes_folder_with(cx: &mut TestAppContext, ttl: bool) {
     let waiting = app.clone();
     wait_until(visual, "the collection", |visual| sidebar_labels(&waiting, visual).iter().any(|label| label == "tablex_init"));
     expand_sidebar_row(&app, visual, "tablex_init");
-    let folder = NavigatorNodeId::Provider { connection: key.clone(), node: super::mongo_index_tree::folder_id(&scratch, "tablex_init") };
+    let collection = crate::navigator::provider_child_id(&NavigatorNodeId::Provider { connection: key.clone(), node: scratch.clone() }, "tablex_init");
+    let folder = crate::navigator::provider_child_id(&collection, &super::mongo_index_tree::folder_id(&scratch, "tablex_init"));
     assert!(sidebar_labels(&app, visual).iter().any(|label| label == "Indexes"), "{:?}", sidebar_labels(&app, visual));
     app.read_with(visual, |this, _| assert!(this.navigator.load_state(&folder).is_none(), "nothing is read until the folder opens"));
     expand_sidebar_row(&app, visual, "Indexes");
@@ -862,7 +867,7 @@ fn mongodb_indexes_folder_with(cx: &mut TestAppContext, ttl: bool) {
         listed.sort();
         assert_eq!(listed, ["_id_", "created_at_-1", "email_1"]);
     }
-    let id = |name: &str| NavigatorNodeId::Provider { connection: key.clone(), node: super::mongo_index_tree::item_id(&scratch, "tablex_init", name) };
+    let id = |name: &str| crate::navigator::provider_child_id(&folder, &super::mongo_index_tree::item_id(&scratch, "tablex_init", name));
     app.read_with(visual, |this, _| {
         let detail = |name: &str| this.navigator.provider_node(&id(name)).and_then(|node| node.subtitle.clone()).unwrap_or_default();
         assert_eq!(detail("email_1"), "email:1 \u{00B7} unique");

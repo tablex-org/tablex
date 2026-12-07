@@ -142,10 +142,7 @@ impl<'a> RedisRig<'a> {
     }
 
     fn key_node(&self, name: &str) -> NavigatorNodeId {
-        NavigatorNodeId::Provider {
-            connection: self.rig.key.clone(),
-            node: format!("key:{REDIS_DB}:{}", crate::redis::encode_key(name.as_bytes())),
-        }
+        crate::navigator::provider_child_id(&self.db_node(), &format!("key:{REDIS_DB}:{}", crate::redis::encode_key(name.as_bytes())))
     }
 
     fn folder_node(&self, prefix: &str) -> NavigatorNodeId {
@@ -778,10 +775,8 @@ fn fixture_db_node() -> NavigatorNodeId {
 }
 
 fn fixture_key_node(name: &str) -> NavigatorNodeId {
-    NavigatorNodeId::Provider {
-        connection: crate::ui_fixture::REDIS_ID.into(),
-        node: format!("key:0:{}", crate::redis::encode_key(name.as_bytes())),
-    }
+    let database = NavigatorNodeId::Provider { connection: crate::ui_fixture::REDIS_ID.into(), node: "database:0".into() };
+    crate::navigator::provider_child_id(&database, &format!("key:0:{}", crate::redis::encode_key(name.as_bytes())))
 }
 
 fn redis_sidebar_labels(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext) -> Vec<String> {
