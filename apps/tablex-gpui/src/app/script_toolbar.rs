@@ -479,6 +479,8 @@ impl AppRoot {
             let shown = text.clone();
             editor.update(cx, |state, cx| state.set_value(shown, window, cx));
         }
+        // No edits event either: the recase lexer's safe point says nothing about the new text.
+        self.query_editors.lex_safe.remove(&tab_id);
         if let Some(tab) = self.workspace.tab_mut(tab_id) {
             tab.sql = text;
         }
