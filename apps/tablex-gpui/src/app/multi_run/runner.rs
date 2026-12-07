@@ -196,6 +196,10 @@ pub(in crate::app) fn execute(run: &Run, statements: &[String], settings: &Setti
             scope.spawn(|| worker(run, statements, settings, open, notify));
         }
     });
+    // A cancelled run keeps nothing: the targets that finished before the cancel (their transaction parked) go back too.
+    if run.cancelled.load(Ordering::SeqCst) {
+        end_transactions(run, false, notify);
+    }
     run.finished.store(true, Ordering::SeqCst);
     notify();
 }
@@ -256,14 +260,30 @@ fn run_target(run: &Run, at: usize, statements: &[String], settings: &Settings, 
     let outcome = drive(run, at, statements, settings, open, &run.controls[at]);
     let ended = started.elapsed();
     match outcome {
-        Ok(session) if settings.transaction => {
-            // Success: the transaction waits for the decision for all targets.
-            locked(&run.sessions)[at] = Some(session);
-            run.update(at, |result| {
-                result.status = Status::Done;
-                result.tx = Tx::Open;
-                result.ended = Some(ended);
-            });
+        Ok(mut session) if settings.transaction => {
+            // Success: the transaction waits for the decision for all targets, unless the run was cancelled: then nothing of it is kept.
+            // `cancelled` is read with the sessions locked, so a cancel that comes now is either seen here or finds this session parked
+            // (`end_transactions` after `cancel` takes the same lock).
+            let mut held = locked(&run.sessions);
+            if run.cancelled.load(Ordering::SeqCst) {
+                drop(held);
+                let rolled_back = session.rollback();
+                run.update(at, |result| {
+                    result.status = Status::Cancelled;
+                    result.ended = Some(ended);
+                    if rolled_back {
+                        result.tx = Tx::RolledBack;
+                    }
+                });
+            } else {
+                held[at] = Some(session);
+                drop(held);
+                run.update(at, |result| {
+                    result.status = Status::Done;
+                    result.tx = Tx::Open;
+                    result.ended = Some(ended);
+                });
+            }
         }
         Ok(_) => run.update(at, |result| {
             result.status = Status::Done;
@@ -559,6 +579,97 @@ mod tests {
         assert_eq!(run.open_transactions(), 0);
         assert_eq!(world.log.lock().unwrap().iter().filter(|line| line.ends_with("rollback")).count(), 2);
         assert!(run.snapshot().iter().filter(|result| result.tx == Tx::RolledBack).count() == 2);
+    }
+
+    /// A session whose statement cancels the run and still succeeds: the cancel arrives as the target finishes its last statement.
+    struct CancelsAsItEnds {
+        run: Arc<Run>,
+        rollbacks: Arc<AtomicUsize>,
+    }
+
+    impl TargetSession for CancelsAsItEnds {
+        fn begin(&mut self) -> Result<(), RunFailure> {
+            Ok(())
+        }
+
+        fn run(&mut self, _: &str) -> Result<Outcome, RunFailure> {
+            self.run.cancel();
+            Ok(Outcome { grid: None, affected: 1 })
+        }
+
+        fn commit(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn rollback(&mut self) -> bool {
+            self.rollbacks.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }
+
+    #[test]
+    fn a_target_that_finishes_just_after_the_cancel_rolls_back_instead_of_waiting_open_for_a_commit_all() {
+        let run = Run::new(targets(3));
+        let rollbacks = Arc::new(AtomicUsize::new(0));
+        let open = {
+            let (run, rollbacks) = (Arc::clone(&run), Arc::clone(&rollbacks));
+            move |_: usize, _: &Namespace, _: Arc<ApplyControl>| -> Result<Box<dyn TargetSession>, String> { Ok(Box::new(CancelsAsItEnds { run: Arc::clone(&run), rollbacks: Arc::clone(&rollbacks) })) }
+        };
+        execute(&run, &["UPDATE t SET a = 1".to_owned()], &Settings { transaction: true, parallel: 1, ..Settings::default() }, &open, &|| {});
+        let results = run.snapshot();
+        assert_eq!((results[0].status.clone(), results[0].tx.clone()), (Status::Cancelled, Tx::RolledBack), "its own transaction went back");
+        assert!(results[1..].iter().all(|result| result.status == Status::Cancelled && result.tx == Tx::None), "the rest never started");
+        assert_eq!(run.open_transactions(), 0, "nothing waits for a decision");
+        end_transactions(&run, true, &|| {});
+        assert_eq!(rollbacks.load(Ordering::SeqCst), 1);
+        assert!(run.snapshot().iter().all(|result| result.tx != Tx::Committed), "a later Commit all has nothing to commit");
+    }
+
+    #[test]
+    fn a_cancel_rolls_back_the_targets_that_had_already_finished_and_waited() {
+        // Target 0 finishes and waits; target 1 hangs until the cancel (which comes from the test once target 0 waits).
+        let world = Arc::new(World::default());
+        let run = Run::new(targets(2));
+        let rollbacks = Arc::new(AtomicUsize::new(0));
+        struct FirstDoneSecondHangs {
+            inner: Fake,
+            rollbacks: Arc<AtomicUsize>,
+        }
+        impl TargetSession for FirstDoneSecondHangs {
+            fn begin(&mut self) -> Result<(), RunFailure> {
+                self.inner.begin()
+            }
+            fn run(&mut self, sql: &str) -> Result<Outcome, RunFailure> {
+                self.inner.run(sql)
+            }
+            fn commit(&mut self) -> Result<(), String> {
+                self.inner.commit()
+            }
+            fn rollback(&mut self) -> bool {
+                self.rollbacks.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+        }
+        let open = {
+            let (world, rollbacks) = (Arc::clone(&world), Arc::clone(&rollbacks));
+            move |at: usize, _: &Namespace, control: Arc<ApplyControl>| -> Result<Box<dyn TargetSession>, String> {
+                let plan = Plan { hang: at == 1, ..Plan::default() };
+                Ok(Box::new(FirstDoneSecondHangs { inner: Fake { at, world: Arc::clone(&world), plan, control }, rollbacks: Arc::clone(&rollbacks) }))
+            }
+        };
+        let statements = vec!["UPDATE t SET a = 1".to_owned()];
+        let settings = Settings { transaction: true, parallel: 2, ..Settings::default() };
+        std::thread::scope(|scope| {
+            scope.spawn(|| execute(&run, &statements, &settings, &open, &|| {}));
+            let started = Instant::now();
+            while (run.open_transactions() < 1 || world.in_flight.load(Ordering::SeqCst) < 1) && started.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            run.cancel();
+        });
+        assert_eq!(run.open_transactions(), 0);
+        assert_eq!(rollbacks.load(Ordering::SeqCst), 2, "the one that waited and the one that was cut off");
+        assert!(run.snapshot().iter().all(|result| result.tx == Tx::RolledBack));
     }
 
     #[test]
