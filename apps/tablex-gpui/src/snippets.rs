@@ -123,7 +123,7 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 /// Reads the user's snippets; a missing file is none. Entries that cannot be used (no prefix or body)
-/// are skipped, and an entry without an id gets one.
+/// are skipped (and kept in the file by [`save`]), and an entry without an id gets one.
 pub fn load(path: &Path) -> Result<Vec<Snippet>, LoadError> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -148,13 +148,40 @@ pub fn load(path: &Path) -> Result<Vec<Snippet>, LoadError> {
         .collect())
 }
 
-/// Writes the user's snippets: to a temporary file next to it, then renamed over it.
+/// The entries of the file that [`load`] leaves out (one the editor refuses, or one past
+/// [`MAX_SNIPPETS`]), as they are written. A hand-edited file may have them: [`save`] writes them back
+/// rather than lose them. Nothing when the file is missing or unreadable (the caller refuses to save
+/// over a file it could not read).
+fn skipped_entries(path: &Path) -> Vec<serde_json::Value> {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        snippets: Vec<serde_json::Value>,
+    }
+    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
+    let Ok(raw) = serde_json::from_slice::<Raw>(&bytes) else { return Vec::new() };
+    raw.snippets
+        .into_iter()
+        .enumerate()
+        .filter(|(at, entry)| *at >= MAX_SNIPPETS || Snippet::deserialize(entry).is_ok_and(|snippet| snippet.problem().is_some()))
+        .map(|(_, entry)| entry)
+        .collect()
+}
+
+/// Writes the user's snippets: to a temporary file next to it, then renamed over it. The entries of the
+/// file that could not be used (see [`skipped_entries`]) follow them unchanged.
 pub fn save(path: &Path, snippets: &[Snippet]) -> std::io::Result<()> {
-    let file = File {
-        version: FORMAT_VERSION,
-        snippets: snippets.iter().filter(|snippet| snippet.is_user()).cloned().collect(),
-    };
-    let data = serde_json::to_vec_pretty(&file).map_err(std::io::Error::other)?;
+    #[derive(Serialize)]
+    struct Out {
+        version: u32,
+        snippets: Vec<serde_json::Value>,
+    }
+    let mut entries = Vec::with_capacity(snippets.len());
+    for snippet in snippets.iter().filter(|snippet| snippet.is_user()) {
+        entries.push(serde_json::to_value(snippet).map_err(std::io::Error::other)?);
+    }
+    entries.extend(skipped_entries(path));
+    let data = serde_json::to_vec_pretty(&Out { version: FORMAT_VERSION, snippets: entries }).map_err(std::io::Error::other)?;
     let parent = path.parent().ok_or_else(|| std::io::Error::other("no folder for the snippets file"))?;
     std::fs::create_dir_all(parent)?;
     let temporary = parent.join(format!(".snippets-{}.tmp", uuid::Uuid::new_v4()));
@@ -396,6 +423,51 @@ mod tests {
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.len(), 1);
         assert!(!loaded[0].id.is_empty());
+    }
+
+    #[test]
+    fn saving_writes_back_the_entries_that_load_left_out() {
+        let dir = temp_dir();
+        let path = dir.join("snippets.json");
+        let by_hand = r#"{"version":1,"snippets":[
+            {"name":"ok","prefix":"ok","body":"select 1"},
+            {"name":"no prefix","prefix":"","body":"select 2","note":"kept as written"},
+            {"name":"spaced","prefix":"a b","body":"select 3"}]}"#;
+        std::fs::write(&path, by_hand).unwrap();
+        let mut loaded = load(&path).unwrap();
+        assert_eq!(loaded.len(), 1);
+        loaded.push(Snippet::new("New", "nw", "select 4"));
+        save(&path, &loaded).unwrap();
+        // The two entries are still in the file, as they were written; the snippets are what was saved.
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let original: serde_json::Value = serde_json::from_str(by_hand).unwrap();
+        let entries = written["snippets"].as_array().unwrap();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[2..], original["snippets"].as_array().unwrap()[1..]);
+        assert_eq!(load(&path).unwrap(), loaded);
+        // Saved again, nothing doubles; and deleting the usable ones leaves the others alone.
+        save(&path, &loaded).unwrap();
+        save(&path, &[]).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written["snippets"].as_array().unwrap()[..], original["snippets"].as_array().unwrap()[1..]);
+        assert!(load(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn saving_writes_back_the_entries_past_the_cap() {
+        let dir = temp_dir();
+        let path = dir.join("snippets.json");
+        let entries: Vec<_> = (0..MAX_SNIPPETS + 2)
+            .map(|at| serde_json::json!({"name": format!("n{at}"), "prefix": format!("p{at}"), "body": "select 1"}))
+            .collect();
+        std::fs::write(&path, serde_json::json!({"version": 1, "snippets": entries}).to_string()).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.len(), MAX_SNIPPETS);
+        save(&path, &loaded).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let written = written["snippets"].as_array().unwrap();
+        assert_eq!(written.len(), MAX_SNIPPETS + 2);
+        assert_eq!(written[MAX_SNIPPETS + 1]["name"], format!("n{}", MAX_SNIPPETS + 1));
     }
 
     #[test]
