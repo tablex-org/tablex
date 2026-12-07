@@ -524,6 +524,7 @@ impl Render for MultiRunView {
                         div()
                             .id(("mr-result", index))
                             .debug_selector(move || format!("mr-result-{index}"))
+                            .w_full()
                             .h(px(ROW_HEIGHT))
                             .flex()
                             .items_center()
