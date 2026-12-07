@@ -1636,8 +1636,8 @@ fn a_project_folder_of_format_1_reads_with_every_value_and_keeps_what_it_does_no
     // The other two: a seed list as its URI, a file database relative to the project.
     assert_eq!(by("cache").record.uri, "mongodb://a.example.com:27017,b.example.com:27017/cache?replicaSet=rs0");
     assert_eq!(by("local-db").record.uri, format!("sqlite://{}/data/local.db", root.display()));
-    // The id is the project's and the slug's, the same on every run and in every older or newer build that reads it.
-    assert_eq!(orders.id, pf::connection_id(&project.id, "orders").to_string().to_uppercase());
+    // The id is the project's, the folder's and the slug's, the same on every run and in every build that reads it.
+    assert_eq!(orders.id, pf::connection_id(&project.id, &project.root, "orders").to_string().to_uppercase());
     // With the variable not set (and no local override of the user) the connection is still listed, and says which one.
     let without_local = project_fixture();
     std::fs::remove_dir_all(without_local.1.join(".tablex-local")).unwrap();

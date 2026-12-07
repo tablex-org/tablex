@@ -15,7 +15,7 @@
 //! environment, the local overrides, the rows a connection file becomes (a [`SavedConnectionRecord`] that is
 //! never stored in the connection database), the trust a folder is given, and the remembered list of open
 //! projects. A connection's passwords stay in the OS credential store, under the id [`connection_id`] makes of
-//! the project and the slug; agent access is never read from a file (a project connection has no overrides, so
+//! the project, its folder and the slug; agent access is never read from a file (a project connection has no overrides, so
 //! it gets the user's default for its type), and the production flag can only make a connection stricter.
 //! Git and the UI are the app's.
 
@@ -175,12 +175,16 @@ fn interpolate_value(
 
 // ---- ids and names ---------------------------------------------------------------------------------
 
-/// The id of a project connection: the same for the same project and slug on every run, and never the id
-/// of a stored connection. The OS credential store keeps the connection's secrets under it.
-pub fn connection_id(project_id: &str, slug: &str) -> Uuid {
+/// The id of a project connection: the same for the same project, folder and slug on every run, and never the
+/// id of a stored connection. The OS credential store keeps the connection's secrets under it. The folder is in
+/// it, so a second clone, a copy or a repository that reuses a manifest id never shares ids (nor passwords)
+/// with the project it looks like; `root` is the canonical path ([`load`] makes it).
+pub fn connection_id(project_id: &str, root: &Path, slug: &str) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(b"tablex-project\0");
     hash.update(project_id.as_bytes());
+    hash.update(b"\0");
+    hash.update(root.as_os_str().as_encoded_bytes());
     hash.update(b"\0");
     hash.update(slug.as_bytes());
     let digest = hash.finalize();
@@ -734,7 +738,7 @@ impl Slot {
         let uri = uri.unwrap_or_else(|_| format!("{}://{}", ConnectionKind::from_persisted(&db_type).map_or("sqlite", |kind| kind.expected_scheme()), file.host.clone().unwrap_or_else(|| self.slug.clone())));
         let production = file.production == Some(true);
         let record = SavedConnectionRecord {
-            id: connection_id(project_id, &self.slug).to_string().to_ascii_uppercase(),
+            id: connection_id(project_id, root, &self.slug).to_string().to_ascii_uppercase(),
             name: file.name.clone().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| self.slug.clone()),
             uri,
             db_type,
@@ -761,7 +765,7 @@ impl Slot {
 pub struct Project {
     pub root: PathBuf,
     pub manifest: Manifest,
-    /// The id the credential store knows the project by.
+    /// The manifest's id (a folder without one: its path); with the folder and the slug it makes a connection's id.
     pub id: String,
     /// The folder is of a newer format than this build: shown, never written.
     pub read_only: bool,
@@ -831,9 +835,11 @@ fn connection_path(root: &Path, slug: &str) -> PathBuf {
     root.join(CONNECTIONS_DIR).join(format!("{slug}.toml"))
 }
 
-/// Reads the project at `root`. `Err` when the folder has no manifest or it cannot be read; a connection
-/// file that cannot be read is a [`Slot`] with the reason, not a failure of the project.
+/// Reads the project at `root` (kept as its canonical path: it is part of the connections' ids). `Err` when the
+/// folder has no manifest or it cannot be read; a connection file that cannot be read is a [`Slot`] with the
+/// reason, not a failure of the project.
 pub fn load(root: &Path) -> Result<Project, ProjectError> {
+    let root = &std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
     let manifest_path = root.join(MANIFEST_FILE);
     let Some(table) = read_table(&manifest_path)? else {
         return message(format!("{} has no {MANIFEST_FILE}", root.display()));
@@ -1325,6 +1331,24 @@ remote_host = "db.internal"
     }
 
     #[test]
+    fn two_folders_of_one_project_never_share_connection_ids_or_files() {
+        let (first, second) = (project_dir(), project_dir());
+        // The second is a clone: the same manifest, the same connection files.
+        std::fs::copy(first.path().join(MANIFEST_FILE), second.path().join(MANIFEST_FILE)).unwrap();
+        for dir in [&first, &second] {
+            write(dir.path(), "connections/db.toml", "type = \"sqlite\"\npath = \"a.db\"\n");
+        }
+        let (a, b) = (load(first.path()).unwrap(), load(second.path()).unwrap());
+        assert_eq!(a.id, b.id, "the same manifest id");
+        let (a_row, b_row) = (&a.connections(true, &env_of(&[]))[0], &b.connections(true, &env_of(&[]))[0]);
+        assert_ne!(a_row.record.id, b_row.record.id);
+        assert_eq!(a_row.record.id, connection_id(&a.id, &a.root, "db").to_string().to_ascii_uppercase());
+        remove_connection(&b.root, "db").unwrap();
+        assert!(first.path().join("connections/db.toml").exists(), "the other folder keeps its file");
+        assert_eq!(load(first.path()).unwrap().connections(true, &env_of(&[]))[0].record.id, a_row.record.id);
+    }
+
+    #[test]
     fn a_seed_list_and_a_file_database_keep_their_form() {
         let mut record = crate::records::tests_record_for("33333333-3333-3333-3333-333333333333");
         record.db_type = "mongodb".into();
@@ -1342,9 +1366,11 @@ remote_host = "db.internal"
 
     #[test]
     fn ids_are_stable_per_project_and_slug_and_slugs_are_file_names() {
-        assert_eq!(connection_id("p", "a"), connection_id("p", "a"));
-        assert_ne!(connection_id("p", "a"), connection_id("p", "b"));
-        assert_ne!(connection_id("p", "a"), connection_id("q", "a"));
+        let root = Path::new("/work/shop");
+        assert_eq!(connection_id("p", root, "a"), connection_id("p", root, "a"));
+        assert_ne!(connection_id("p", root, "a"), connection_id("p", root, "b"));
+        assert_ne!(connection_id("p", root, "a"), connection_id("q", root, "a"));
+        assert_ne!(connection_id("p", root, "a"), connection_id("p", Path::new("/work/shop2"), "a"));
         assert_eq!(slugify("Orders (read replica)"), "orders-read-replica");
         assert_eq!(slugify("  ../x  "), "x");
         assert_eq!(slugify("***"), "connection");

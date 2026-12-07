@@ -427,7 +427,8 @@ fn project_a_password_typed_for_a_project_connection_is_kept_in_the_credential_s
     // The password is in the (fake) credential store under the project connection's id; the user's choice to keep it
     // is in their local file, which is ignored by git; the shared file has neither.
     let record_id = app.read_with(visual, |this, _| this.project_record(&id).unwrap().id);
-    assert_eq!(record_id, pf::connection_id(&pf::load(&dir).unwrap().id, "db").to_string().to_uppercase());
+    let loaded = pf::load(&dir).unwrap();
+    assert_eq!(record_id, pf::connection_id(&loaded.id, &loaded.root, "db").to_string().to_uppercase());
     let stored = app.read_with(visual, |this, _| project_secret(this, &record_id));
     assert_eq!(stored.as_deref(), Some("s3cret-pw"));
     let local = std::fs::read_to_string(dir.join(".tablex-local/connections/db.toml")).unwrap();
