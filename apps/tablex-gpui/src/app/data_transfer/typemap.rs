@@ -367,7 +367,8 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
         (Oracle, Family::Text { .. } | Family::Json | Family::Other) => "CLOB".into(),
         (Oracle, Family::Binary) => "BLOB".into(),
 
-        // Db2: DECIMAL holds 31 digits (DECFLOAT(34) any scale, 34 digits), a VARCHAR as many bytes as the smallest page leaves, and a
+        // Db2: DECIMAL holds 31 digits (DECFLOAT(34) any scale, 34 digits), a CHAR or VARCHAR is sized in bytes (a character takes up to 4, so
+        // n characters get 4 * n bytes: up to 255 for a CHAR, 32,672 for a VARCHAR, a CLOB past that), and a
         // BOOLEAN is kept as the SMALLINT the driver reads it as.
         (Db2, Family::Integer { bits: 8, .. }) | (Db2, Family::Integer { bits: 16, unsigned: false }) => "SMALLINT".into(),
         (Db2, Family::Integer { bits: 16 | 24, .. }) | (Db2, Family::Integer { bits: 32, unsigned: false }) => "INTEGER".into(),
@@ -384,8 +385,8 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
         (Db2, Family::Date) => "DATE".into(),
         (Db2, Family::Time) => "TIME".into(),
         (Db2, Family::Timestamp { .. }) => "TIMESTAMP(6)".into(),
-        (Db2, Family::Text { length: Some(length), fixed: true }) if length <= 255 => format!("CHAR({length})"),
-        (Db2, Family::Text { length: Some(length), .. }) if length <= 4_000 => format!("VARCHAR({length})"),
+        (Db2, Family::Text { length: Some(length), fixed: true }) if length.saturating_mul(4) <= 255 => format!("CHAR({})", length * 4),
+        (Db2, Family::Text { length: Some(length), .. }) if length.saturating_mul(4) <= 32_672 => format!("VARCHAR({})", length * 4),
         (Db2, Family::Uuid) => "CHAR(36)".into(),
         (Db2, Family::Text { .. } | Family::Json | Family::Other) => "CLOB".into(),
         (Db2, Family::Binary) => "BLOB".into(),
@@ -749,9 +750,14 @@ mod tests {
             ("time", "TIME"),
             ("timestamp", "TIMESTAMP(6)"),
             ("timestamptz", "TIMESTAMP(6)"),
-            ("varchar(40)", "VARCHAR(40)"),
+            // Sized in bytes, four to a character: 40 Vietnamese letters fit.
+            ("varchar(40)", "VARCHAR(160)"),
+            ("varchar(8168)", "VARCHAR(32672)"),
+            ("varchar(8169)", "CLOB"),
             ("varchar(9000)", "CLOB"),
-            ("char(3)", "CHAR(3)"),
+            ("char(3)", "CHAR(12)"),
+            ("char(63)", "CHAR(252)"),
+            ("char(64)", "VARCHAR(256)"),
             ("text", "CLOB"),
             ("bytea", "BLOB"),
             ("uuid", "CHAR(36)"),
