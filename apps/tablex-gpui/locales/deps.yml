@@ -32,10 +32,10 @@ deps:
     vi: Bảng
   kind_view:
     en: View
-    vi: View
+    vi: Khung nhìn
   kind_materialized_view:
     en: Materialized view
-    vi: Materialized view
+    vi: Khung nhìn vật chất hoá
   kind_routine:
     en: Routine
     vi: Hàm / thủ tục
