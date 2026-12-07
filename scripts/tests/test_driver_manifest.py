@@ -311,7 +311,7 @@ class SchemaV2Tests(unittest.TestCase):
         expected = {
             "postgresql": "sql", "mysql": "sql", "mariadb": "sql", "sqlite": "sql",
             "mongodb": "nosql", "redis": "key_value", "clickhouse": "analytics", "duckdb": "analytics", "mssql": "sql",
-            "oracle": "sql",
+            "oracle": "sql", "db2": "sql",
         }
         self.assertEqual({k: v[0] for k, v in dm.DRIVER_META.items()}, expected)
         for driver, category in expected.items():
