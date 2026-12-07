@@ -5,8 +5,10 @@
 //! their ids and need nothing.
 //!
 //! The old id did not say which database it meant, so the first row that claims it gets it (the
-//! old build showed it on every row of that name). Only connections with such ids look rows up,
-//! by string, without allocating.
+//! old build showed it on every row of that name). Only ids of the old form are noted: one already
+//! in the scoped form (a pin made by this version) is skipped, so a user whose pins are all new
+//! has nothing waiting, and no row load looks anything up. Only connections with old ids look rows
+//! up, by string, without allocating.
 
 use super::*;
 
@@ -17,7 +19,10 @@ impl NavigatorState {
         let remembered = self.remembered_tree.values().flatten();
         for id in self.node_pins.keys().chain(remembered) {
             if let NavigatorNodeId::Provider { connection, node } = id {
-                self.legacy_ids.entry(connection.clone()).or_default().insert(node.clone());
+                // An id in the scoped form is already a new one: no row would ever claim it.
+                if !is_scoped_provider_id(node) {
+                    self.legacy_ids.entry(connection.clone()).or_default().insert(node.clone());
+                }
             }
         }
     }

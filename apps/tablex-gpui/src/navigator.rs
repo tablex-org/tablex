@@ -2560,6 +2560,17 @@ pub fn provider_child_id(parent: &NavigatorNodeId, driver_id: &str) -> Navigator
     }
 }
 
+/// Whether `node`, the id of a provider row, is in the form [`provider_child_id`] writes below the top
+/// level: a length, a colon, a parent id of that many bytes, then `/`. A driver's own id may start with
+/// digits and a colon too, so the length has to agree with where the separator stands.
+fn is_scoped_provider_id(node: &str) -> bool {
+    let digits = node.bytes().take_while(u8::is_ascii_digit).count();
+    let Some(rest) = node[digits..].strip_prefix(':').filter(|_| digits > 0) else {
+        return false;
+    };
+    node[..digits].parse::<usize>().is_ok_and(|parent| rest.as_bytes().get(parent) == Some(&b'/'))
+}
+
 pub fn provider_child(parent: &NavigatorNodeId, node: engine_driver_api::NavigatorNode) -> LoadedChild {
     LoadedChild {
         id: provider_child_id(parent, &node.id),
@@ -5357,6 +5368,38 @@ mod tests {
         state.resume_tree(CONN);
         assert!(state.is_expanded(&carts));
         assert!(state.legacy_ids.is_empty(), "nothing is looked up any more");
+    }
+
+    #[test]
+    fn only_ids_of_the_old_form_wait_for_a_row() {
+        let root = NavigatorNodeId::Connection { connection: CONN.into() };
+        let top = provider_child_id(&root, "shop");
+        let nested = provider_child_id(&top, "orders");
+        let deeper = provider_child_id(&nested, "é/2:x");
+        let NavigatorNodeId::Provider { node, .. } = &deeper else { panic!("{deeper:?}") };
+        assert!(is_scoped_provider_id(node), "{node}");
+        for id in [&nested, &deeper] {
+            let NavigatorNodeId::Provider { node, .. } = id else { panic!("{id:?}") };
+            assert!(is_scoped_provider_id(node), "{node}");
+        }
+        // A top-level id, and a driver's own id that looks like a length and a colon, are old ones.
+        for old in ["shop", "orders", "12:abc", "4:shop", "2:ab-c", ":a/b", "0:", "99999999999999999999:a/b"] {
+            assert!(!is_scoped_provider_id(old), "{old}");
+        }
+        assert!(is_scoped_provider_id("0:/a"), "an empty parent");
+
+        let mut state = NavigatorState::new(vec![mongo_conn(CONN, "Mongo")]);
+        state.enable_provider(CONN);
+        let old = |node: &str| NavigatorNodeId::Provider { connection: CONN.into(), node: node.into() };
+        // Pins and open rows made by this version below the top level: nothing waits, nothing is looked up.
+        state.set_node_pins([nested.clone(), deeper.clone()]);
+        state.set_remembered_tree(vec![(CONN.into(), vec![nested.clone(), deeper.clone()])]);
+        assert!(state.legacy_ids.is_empty(), "{:?}", state.legacy_ids);
+        // One old id among them is still waiting, alone.
+        state.set_node_pins([nested.clone(), old("payments"), old("12:abc")]);
+        state.set_remembered_tree(vec![(CONN.into(), vec![nested.clone(), old("carts")])]);
+        let waiting = &state.legacy_ids[CONN];
+        assert_eq!(waiting, &HashSet::from(["payments".to_owned(), "12:abc".to_owned(), "carts".to_owned()]));
     }
 
     /// The connection `CONN` opened and its databases loaded.
