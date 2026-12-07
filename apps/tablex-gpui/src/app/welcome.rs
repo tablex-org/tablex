@@ -365,7 +365,7 @@ impl AppRoot {
                 .map(|(index, saved)| {
                     let id = saved.id.to_string();
                     let logo = match navigator_ui::connection_brand_asset(saved.kind) {
-                        Some(asset) => gpui::img(asset).w(px(14.0)).h(px(14.0)).flex_shrink_0().into_any_element(),
+                        Some(asset) => crate::brand_logo::brand_logo(asset, 14.0).flex_shrink_0().into_any_element(),
                         None => Icon::new(IconName::Building2).size(px(14.0)).text_color(theme::text_muted()).into_any_element(),
                     };
                     Button::new(("welcome-recent-row", index))

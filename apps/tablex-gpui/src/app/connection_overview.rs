@@ -827,10 +827,7 @@ fn selectable_error(error: &str, tab_id: u64, scroll: &gpui::ScrollHandle) -> An
 
 fn connection_brand_icon(kind: ConnectionKind) -> AnyElement {
     match navigator_ui::connection_brand_asset(kind) {
-        Some(asset) => gpui::img(asset)
-            .w(px(ICON_SIZE))
-            .h(px(ICON_SIZE))
-            .into_any_element(),
+        Some(asset) => crate::brand_logo::brand_logo(asset, ICON_SIZE).into_any_element(),
         None => Icon::new(IconName::Building2)
             .size(px(ICON_SIZE))
             .text_color(theme::text_muted())

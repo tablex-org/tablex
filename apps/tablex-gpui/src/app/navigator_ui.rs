@@ -7,7 +7,6 @@ use crate::connection_import::ImportSource;
 use crate::navigator::NavigatorAction;
 use crate::properties_model::PropertiesKey;
 use crate::sidebar_preferences::ConnectionSort;
-use gpui::img;
 use gpui::Rgba;
 use gpui::Stateful;
 use gpui_component::tooltip::Tooltip;
@@ -2151,9 +2150,7 @@ impl AppRoot {
                                 let icon = kind
                                     .and_then(connection_brand_asset)
                                     .map(|asset| {
-                                        img(asset)
-                                            .w(px(theme::SIDEBAR_ICON_SIZE))
-                                            .h(px(theme::SIDEBAR_ICON_SIZE))
+                                        crate::brand_logo::brand_logo(asset, theme::SIDEBAR_ICON_SIZE)
                                             .into_any_element()
                                     })
                                     .unwrap_or_else(|| {

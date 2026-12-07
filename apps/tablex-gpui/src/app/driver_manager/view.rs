@@ -167,7 +167,7 @@ pub(super) fn tool_logo(kind: engine_driver_host::ToolKind) -> AnyElement {
 
 fn driver_logo(row: &DriverRow) -> AnyElement {
     if let Some(asset) = driver_icon(&row.id) {
-        return gpui::img(asset).w(px(28.0)).h(px(28.0)).into_any_element();
+        return crate::brand_logo::brand_logo(asset, 28.0).into_any_element();
     }
     let initials: String = row.name.chars().take(2).collect();
     div()

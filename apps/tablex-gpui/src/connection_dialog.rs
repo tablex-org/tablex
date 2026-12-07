@@ -34,7 +34,7 @@ use connection_picker_catalog::{PickerCategory, PickerEntry};
 use engine_connect::preset::{self, Preset};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, px, AnyElement, App, AppContext, Entity, Focusable as _, InteractiveElement, IntoElement,
+    div, px, AnyElement, App, AppContext, Entity, Focusable as _, InteractiveElement, IntoElement,
     ParentElement, Pixels, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_component::button::{Button, ButtonVariants};
@@ -3242,7 +3242,7 @@ fn picker_button(
 
 fn database_logo(kind: ConnectionKind, size: f32) -> impl IntoElement {
     if let Some(asset) = database_asset(kind) {
-        return img(asset).w(px(size)).h(px(size)).into_any_element();
+        return crate::brand_logo::brand_logo(asset, size).into_any_element();
     }
     monogram_logo(kind_label(kind), size).into_any_element()
 }
@@ -3270,14 +3270,14 @@ fn chosen_logo(kind: ConnectionKind, chosen: Option<&'static Preset>, size: f32)
         return database_logo(kind, size).into_any_element();
     };
     match connection_picker_catalog::logo_asset(preset.id) {
-        Some(asset) => img(asset).w(px(size)).h(px(size)).into_any_element(),
+        Some(asset) => crate::brand_logo::brand_logo(asset, size).into_any_element(),
         None => monogram_logo(connection_picker_catalog::monogram_of(preset.id), size).into_any_element(),
     }
 }
 
 fn picker_logo(entry: PickerEntry, size: f32) -> AnyElement {
     picker_logo_asset(entry)
-        .map(|asset| img(asset).w(px(size)).h(px(size)).into_any_element())
+        .map(|asset| crate::brand_logo::brand_logo(asset, size).into_any_element())
         .unwrap_or_else(|| monogram_logo(entry.monogram, size).into_any_element())
 }
 

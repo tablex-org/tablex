@@ -44,6 +44,8 @@ mod ai;
 mod backup;
 #[cfg(feature = "ui")]
 mod assets;
+#[cfg(feature = "ui")]
+mod brand_logo;
 mod auto_refresh;
 mod catalog;
 #[cfg(feature = "ui")]

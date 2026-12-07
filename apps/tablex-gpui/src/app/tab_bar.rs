@@ -412,7 +412,7 @@ pub(super) enum TabIcon {
 impl TabIcon {
     pub(super) fn element(self, size: f32, plain: Rgba) -> AnyElement {
         match self {
-            Self::Brand(asset) => gpui::img(asset).w(px(size)).h(px(size)).into_any_element(),
+            Self::Brand(asset) => crate::brand_logo::brand_logo(asset, size).into_any_element(),
             Self::Colored(path, color) => Icon::default()
                 .path(path)
                 .size(px(size))
