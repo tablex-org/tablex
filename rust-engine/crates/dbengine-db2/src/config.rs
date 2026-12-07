@@ -8,7 +8,7 @@
 //! | `ca_cert` | PEM file with the CA that signed the server certificate (a private CA, a self-signed server) |
 //! | `server_name` | the name the certificate must carry when it is not the host of the URI |
 //! | `security` | how the user id and password travel: `auto` (the default: encrypted, SECMEC 9, outside TLS when the server offers it; in the clear inside TLS), `plain` (in the clear, SECMEC 3: use `tls`), `encrypted` (never in the clear) |
-//! | `currentSchema` | `SET CURRENT SCHEMA` for the session (unquoted names are upper case) |
+//! | `currentSchema` | `SET CURRENT SCHEMA` for the session (an unquoted name is folded to upper case, `"app"` keeps its case) |
 //! | `connect_timeout` | seconds for the connect and the login (default 15) |
 //!
 //! Anything else is refused with `connect.bad_request` instead of being ignored.
@@ -64,6 +64,15 @@ fn flag(name: &str, value: &str) -> Result<bool, BackendError> {
     }
 }
 
+/// The schema a `currentSchema` value names, by Db2's rule for identifiers: written in double quotes it is
+/// taken as is (`""` is one `"`), otherwise it is folded to upper case.
+fn schema_name(value: &str) -> String {
+    match value.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
+        Some(quoted) => quoted.replace("\"\"", "\""),
+        None => value.to_uppercase(),
+    }
+}
+
 impl Config {
     pub(crate) fn parse(uri: &str) -> Result<Self, BackendError> {
         let url = Url::parse(uri).map_err(|_| bad("Db2 URI could not be parsed"))?;
@@ -100,7 +109,7 @@ impl Config {
                 "tls" | "ssl" => config.tls = flag("tls", value)?,
                 "cacert" => config.ca_cert = some(value),
                 "servername" => config.server_name = some(value),
-                "currentschema" => config.current_schema = some(value),
+                "currentschema" => config.current_schema = some(value).map(|name| schema_name(&name)),
                 "security" => {
                     config.security = match value.to_ascii_lowercase().as_str() {
                         "" | "auto" => engine_drda::Security::Auto,
@@ -192,6 +201,16 @@ mod tests {
         assert_eq!(parse("db2://u:p@h/DB?security=encrypted").drda().security, engine_drda::Security::Encrypted);
         assert!(parse("db2://u:p@[::1]/DB").drda().tls.is_none());
         assert_eq!(parse("db2://u:p@[::1]/DB").host, "::1");
+    }
+
+    #[test]
+    fn the_current_schema_follows_the_identifier_rule() {
+        let schema = |option: &str| parse(&format!("db2://u:p@h/DB?currentSchema={option}")).current_schema;
+        assert_eq!(schema("app").as_deref(), Some("APP"));
+        assert_eq!(schema("App").as_deref(), Some("APP"));
+        assert_eq!(schema("%22app%22").as_deref(), Some("app"));
+        assert_eq!(schema("%22a%22%22b%22").as_deref(), Some("a\"b"));
+        assert_eq!(schema(""), None);
     }
 
     #[test]
