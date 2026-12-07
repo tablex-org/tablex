@@ -10,10 +10,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
 
 /// The releases whose records say how the install was accepted (`source`, `previousSource`).
-const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
+const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
+
+/// The MongoDB record of a set: `(version, previous version, previous source)`. The v0.1.18 set holds 0.2.8, a catalog install over
+/// 0.2.0 (a catalog install too); the sets before hold 0.2.0 over a developer-installed 0.1.0.
+fn mongodb_of(version: &str) -> (&'static str, &'static str, InstallSource) {
+    if version == "v0.1.18" {
+        ("0.2.8", "0.2.0", InstallSource::Catalog)
+    } else {
+        ("0.2.0", "0.1.0", InstallSource::Developer)
+    }
+}
 
 /// The folder the fixture's absolute record paths are under (a made-up user's data dir); the test
 /// replaces it with its temporary directory.
@@ -88,9 +98,10 @@ fn the_driver_store_of_every_release_loads_and_every_record_survives_the_stores_
         assert_eq!(records.len(), old.as_array().unwrap().len(), "{version}");
 
         let mongo = &records["mongodb"];
-        assert_eq!((mongo.version.as_str(), mongo.app_abi_version, mongo.disabled), ("0.2.0", 2, false), "{version}");
+        let (mongo_version, mongo_previous, _) = mongodb_of(version);
+        assert_eq!((mongo.version.as_str(), mongo.app_abi_version, mongo.disabled), (mongo_version, 2, false), "{version}");
         assert_eq!(mongo.uri_schemes, ["mongodb", "mongodb+srv"], "{version}");
-        assert_eq!(mongo.previous_version.as_deref(), Some("0.1.0"), "{version}");
+        assert_eq!(mongo.previous_version.as_deref(), Some(mongo_previous), "{version}");
         assert!(mongo.path.starts_with(&base) && mongo.previous_path.as_ref().unwrap().starts_with(&base));
         assert!(records["sqlite"].disabled && records["sqlite"].previous_version.is_none(), "{version}");
 
@@ -104,7 +115,7 @@ fn the_driver_store_of_every_release_loads_and_every_record_survives_the_stores_
 
         // The previous version is still the way back.
         let rolled = store.rollback("mongodb").unwrap();
-        assert_eq!(rolled.version, "0.1.0", "{version}");
+        assert_eq!(rolled.version, mongo_previous, "{version}");
         assert!(rolled.previous_version.is_none());
 
         // A new install keeps the then-current one as the previous version.
@@ -179,7 +190,7 @@ fn the_install_source_is_new_to_old_records_and_written_in_the_stores_own_style(
         let with_source = WRITES_SOURCE.contains(version);
         if with_source {
             // As the release wrote them: the install source and, for the one it replaced, the previous one.
-            assert_eq!((records["mongodb"].source, records["mongodb"].previous_source), (Some(InstallSource::Catalog), Some(InstallSource::Developer)), "{version}");
+            assert_eq!((records["mongodb"].source, records["mongodb"].previous_source), (Some(InstallSource::Catalog), Some(mongodb_of(version).2)), "{version}");
             assert_eq!((records["sqlite"].source, records["sqlite"].previous_source), (Some(InstallSource::Catalog), None), "{version}");
             // An untouched round trip keeps what is there and adds nothing.
             store.save(records["sqlite"].clone()).unwrap();
@@ -415,5 +426,48 @@ fn the_postgres_mysql_and_mariadb_drivers_and_the_mcp_tool_of_v0_1_17_are_read_a
     fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
     fs::copy(fixture.join("tablex-mcp"), store.executable_path("tablex-mcp").unwrap()).unwrap();
     let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.17 is installed");
+    assert_eq!((record.version.as_str(), record.size_bytes, record.installed_at.as_str()), ("0.1.13", 55, "2026-12-04T09:20:00Z"));
+}
+
+/// What the v0.1.18 set holds beside the earlier ones: the PostgreSQL driver 0.1.9, the DuckDB driver 0.1.3 (a catalog update of the
+/// developer-installed 0.1.0, which stays the way back), the MongoDB driver 0.2.8 (over 0.2.0) and the new IBM Db2 driver 0.1.0 (a
+/// catalog install under the URI scheme `db2`). The format of a record did not change; `tablex-mcp` stays 0.1.13.
+#[test]
+fn the_drivers_and_the_mcp_tool_of_v0_1_18_are_read_as_installed() {
+    use engine_driver_host::ToolStore;
+    let (_temp, base, _old) = rig("v0.1.18", |temp| temp.join("tablex"));
+    let store = InstalledDriverStore::new(&base);
+    let records = store.load_all().unwrap();
+    assert_eq!(records.keys().map(String::as_str).collect::<Vec<_>>(), ["db2", "duckdb", "mariadb", "mongodb", "mssql", "mysql", "oracle", "postgres", "sqlite"]);
+    for (id, version, previous, schemes) in [
+        ("postgres", "0.1.9", Some("0.1.8"), &["postgres", "postgresql"][..]),
+        ("duckdb", "0.1.3", Some("0.1.0"), &["duckdb"]),
+        ("mongodb", "0.2.8", Some("0.2.0"), &["mongodb", "mongodb+srv"]),
+        ("db2", "0.1.0", None, &["db2"]),
+    ] {
+        let record = &records[id];
+        assert_eq!((record.version.as_str(), record.previous_version.as_deref(), record.source, record.disabled, record.app_abi_version), (version, previous, Some(InstallSource::Catalog), false, 2), "{id}");
+        assert_eq!(record.uri_schemes, schemes, "{id}");
+        assert!(record.path.starts_with(&base) && record.path.is_file(), "{id}");
+        assert_eq!(record.previous_path.as_ref().is_some_and(|path| path.is_file()), previous.is_some(), "{id}");
+    }
+    assert_eq!(records["duckdb"].previous_source, Some(InstallSource::Developer), "the install the update replaced was an imported one");
+    assert_eq!((records["mysql"].version.as_str(), records["mariadb"].version.as_str(), records["oracle"].version.as_str(), records["mssql"].version.as_str()), ("0.1.6", "0.1.6", "0.1.0", "0.1.2"), "the records of the releases before are still there");
+    // A write that touches another record keeps the new ones as they were, and the rollback of one is the version it replaced.
+    assert!(store.set_disabled("sqlite", false).unwrap());
+    for id in ["postgres", "duckdb", "mongodb", "db2"] {
+        assert_eq!(store.load_all().unwrap()[id], records[id], "{id}");
+    }
+    let rolled = store.rollback("duckdb").unwrap();
+    assert_eq!((rolled.version.as_str(), rolled.source), ("0.1.0", Some(InstallSource::Developer)));
+
+    let temp = tempfile::tempdir().unwrap();
+    let tools = temp.path().join("tablex").join("tools");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/compat/v0.1.18/tablex/tools/tablex-mcp");
+    fs::create_dir_all(tools.join("tablex-mcp")).unwrap();
+    let store = ToolStore::new(&tools);
+    fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
+    fs::copy(fixture.join("tablex-mcp"), store.executable_path("tablex-mcp").unwrap()).unwrap();
+    let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.18 is installed");
     assert_eq!((record.version.as_str(), record.size_bytes, record.installed_at.as_str()), ("0.1.13", 55, "2026-12-04T09:20:00Z"));
 }

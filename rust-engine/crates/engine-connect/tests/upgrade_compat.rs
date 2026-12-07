@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 /// The data of a release only grows: change no value below once a fixture set holds it, add new
 /// rows (the checks look each expected row up, so a later set may hold more).
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
 
 /// The master key of the fixtures' secrets: made up, used only here (base64 of 32 bytes `0x24`).
 const FIXTURE_KEY: &str = "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ=";
@@ -265,6 +265,32 @@ fn secrets_v0_1_17() -> Vec<(SecretKind, String, &'static str)> {
     vec![(SecretKind::WalletPassword, WALLET.into(), "example-wallet-password")]
 }
 
+/// What v0.1.18 saves that the releases before did not. Expected in the sets from v0.1.18 on.
+const DB2: &str = "AAAAAAAA-0000-4000-8000-00000000001B";
+const GENERATED_NAME: &str = "AAAAAAAA-0000-4000-8000-00000000001C";
+
+/// Connections of v0.1.18: an IBM Db2 one (how it encrypts is in the URI, the password is not) and one whose name the app
+/// generated for an empty one (an ordinary name, with dots and a dash).
+fn connections_v0_1_18() -> Vec<SavedConnectionRecord> {
+    vec![
+        record(DB2, "Inventory Db2", "db2://db2inst1@db2.example.com:50000/SAMPLE?tls=true&server_name=db2.example.com&security=encrypted&currentSchema=APP", "db2", "#2563EB", false, "test", "", "{}"),
+        record(GENERATED_NAME, "shop-12.5-3f9a", "postgresql://shop_app@pg-125.example.com:5432/shop", "postgresql", "", false, "development", "", "{}"),
+    ]
+}
+
+/// The password of `DB2`, under the connection's own account.
+fn secrets_v0_1_18() -> Vec<(SecretKind, String, &'static str)> {
+    vec![(SecretKind::Database, DB2.into(), "example-db2-password")]
+}
+
+/// Pins of v0.1.18, which writes the id of a provider row below the top level scoped by its parent's
+/// (`<length of the parent's id>:<parent's id>/<driver id>`, `navigator::provider_child_id`): a MongoDB collection of the
+/// `orders` database, and a node below that collection. `(connection, node)` as `NavigatorNodeId::pin_key` writes them.
+const PINS_V0_1_18: &[(&str, &str)] = &[
+    (ORDERS, r#"["node","6:orders/carts"]"#),
+    (ORDERS, r#"["node","14:6:orders/carts/indexes"]"#),
+];
+
 /// The secrets a set of `version` holds.
 fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
     let mut all = secrets();
@@ -273,6 +299,9 @@ fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
     }
     if since(version, "v0.1.17") {
         all.extend(secrets_v0_1_17());
+    }
+    if since(version, "v0.1.18") {
+        all.extend(secrets_v0_1_18());
     }
     all
 }
@@ -525,14 +554,20 @@ fn generate_fixture_set() {
     }
     // Since v0.1.17: five of the new presets and an Oracle connection with a wallet (its password is a secret of its own).
     connection::upsert_connections_batch(&connections_v0_1_17()).unwrap();
+    // Since v0.1.18: a Db2 connection and one with a generated name.
+    connection::upsert_connections_batch(&connections_v0_1_18()).unwrap();
     for (conn, state) in VIEW_STATE {
         view_state::save_state(conn, state).unwrap();
     }
     for (conn, node) in PINS {
         pinned_nodes::pin(&db, conn, node).unwrap();
     }
+    // Since v0.1.18: pins of rows with a parent-scoped provider id.
+    for (conn, node) in PINS_V0_1_18 {
+        pinned_nodes::pin(&db, conn, node).unwrap();
+    }
     let store = secret_store(&db);
-    for (kind, account, value) in secrets_of("v0.1.17") {
+    for (kind, account, value) in secrets_of("v0.1.18") {
         store.write(kind, &account, value).unwrap();
     }
     // Since v0.1.11 (Linux without a keyring): the key in a file of the data dir, chosen once.
@@ -648,6 +683,18 @@ fn assert_connections(version: &str) {
         assert_eq!((by_id[WALLET].kind, by_id[WALLET].disabled, by_id[WALLET].preset.is_none()), (ConnectionKind::Oracle, false, true), "{version}");
     }
 
+    if since(version, "v0.1.18") {
+        for expected in connections_v0_1_18() {
+            assert_eq!(loaded.iter().find(|record| record.id == expected.id), Some(&expected), "{version}: saved connection {}", expected.name);
+            assert!(records::validate_uri(by_id[expected.id.as_str()].kind, &expected.uri).is_ok(), "{version}: {}", expected.uri);
+            assert_eq!(records::sanitized_uri(&expected.uri).unwrap(), expected.uri, "{version}: {}", expected.uri);
+        }
+        // The Db2 connection is driven, keeps its password apart from the URI, and has no preset.
+        assert_eq!((by_id[DB2].kind, by_id[DB2].disabled, by_id[DB2].preset.is_none()), (ConnectionKind::Db2, false, true), "{version}");
+        assert!(!by_id[DB2].uri.contains("example-db2-password"), "{version}");
+        assert_eq!((by_id[GENERATED_NAME].kind, by_id[GENERATED_NAME].name.as_str()), (ConnectionKind::Postgres, "shop-12.5-3f9a"), "{version}");
+    }
+
     let loaded_projects = connection::list_projects().unwrap();
     for expected in projects() {
         assert_eq!(loaded_projects.iter().find(|project| project.id == expected.id), Some(&expected), "{version}: project {}", expected.id);
@@ -727,6 +774,10 @@ fn assert_other_stores(version: &str, db: &Path) {
     let pins = pinned_nodes::list_all(db).unwrap();
     let expected_pins: Vec<_> = PINS.iter().map(|(c, n)| ((*c).to_owned(), (*n).to_owned())).collect();
     assert_eq!(&pins[..expected_pins.len()], &expected_pins[..], "{version}: pins in the order they were made");
+    if since(version, "v0.1.18") {
+        let scoped: Vec<_> = PINS_V0_1_18.iter().map(|(c, n)| ((*c).to_owned(), (*n).to_owned())).collect();
+        assert_eq!(&pins[expected_pins.len()..expected_pins.len() + scoped.len()], &scoped[..], "{version}: pins of rows with a scoped provider id");
+    }
 
     // The session, the update check, the diagram layouts and the conversations are documents of
     // the app: its own tests (`upgrade_compat` of tablex-gpui) read them with its own code.

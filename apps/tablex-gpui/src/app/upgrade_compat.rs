@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -45,6 +45,12 @@ const SHOP: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const ANALYTICS: &str = "aaaaaaaa-0000-4000-8000-000000000003";
 const ORDERS: &str = "aaaaaaaa-0000-4000-8000-000000000004";
 const CACHE: &str = "aaaaaaaa-0000-4000-8000-000000000005";
+
+/// Whether a set was written by `first` or a later release: the data of a release is only expected of the sets from it on.
+fn since(version: &str, first: &str) -> bool {
+    let at = |name: &str| VERSIONS.iter().position(|known| *known == name).unwrap_or_else(|| panic!("{name} is not in VERSIONS"));
+    at(version) >= at(first)
+}
 
 fn fixture_root(version: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/compat").join(version)
@@ -370,7 +376,8 @@ fn populated_session() -> GpuiSession {
             },
             focused: 0,
         }),
-        tree: vec![SessionTree {
+        tree: vec![
+            SessionTree {
             connection_id: SHOP.into(),
             nodes: [
                 NavigatorNodeId::Connection { connection: SHOP.into() },
@@ -380,9 +387,46 @@ fn populated_session() -> GpuiSession {
             .iter()
             .map(|node| serde_json::to_value(node).unwrap())
             .collect(),
-        }],
+            },
+            // Since v0.1.18: the rows of a driver's own tree (here a MongoDB database and its collection) have ids scoped by their parent's.
+            SessionTree { connection_id: ORDERS.into(), nodes: scoped_provider_nodes().iter().map(|node| serde_json::to_value(node).unwrap()).collect() },
+        ],
         ..Default::default()
     }
+}
+
+/// The rows of the tree of the MongoDB connection as 0.1.18 names them: the database, its collection (`navigator::provider_child_id`,
+/// `<length of the parent's id>:<parent's id>/<driver id>`) and a node of the collection.
+fn scoped_provider_nodes() -> Vec<NavigatorNodeId> {
+    use crate::navigator::provider_child_id;
+    let database = NavigatorNodeId::Provider { connection: ORDERS.into(), node: "orders".into() };
+    let collection = provider_child_id(&database, "carts");
+    let indexes = provider_child_id(&collection, "indexes");
+    vec![database, collection, indexes]
+}
+
+/// The snippets of the v0.1.18 set (`snippets.json`), with the tab stops the body syntax has: `$0`, `$1` and `${1:placeholder}`.
+fn user_snippets() -> Vec<crate::snippets::Snippet> {
+    let snippet = |id: &str, name: &str, prefix: &str, body: &str| crate::snippets::Snippet {
+        id: id.into(),
+        name: name.into(),
+        prefix: prefix.into(),
+        body: body.into(),
+        origin: crate::snippets::Origin::User,
+    };
+    vec![
+        snippet("snippet-0001", "Top rows", "toprows", "SELECT *\nFROM ${1:table_name}\nLIMIT ${2:100};$0"),
+        snippet("snippet-0002", "Count rows", "cnt", "SELECT count(*) FROM $1 WHERE $2;\n$0"),
+        snippet("snippet-0003", "Created today", "today", "WHERE created_at >= date_trunc('day', now())$0"),
+    ]
+}
+
+/// The one custom code template of the v0.1.18 set (`code-templates.json`): a language and its text.
+fn user_code_template() -> (crate::codegen::Language, &'static str) {
+    (
+        crate::codegen::Language::Rust,
+        "// {{type_name}} is generated\n#[derive(Debug)]\npub struct {{type_name}} {\n{{#columns}}\n    pub {{name}}: {{type}},\n{{/columns}}\n}\n",
+    )
 }
 
 fn log_entries() -> Vec<StoredEntry> {
@@ -429,6 +473,10 @@ fn generate_fixture_set() {
     generate_column_times(&db);
     generate_tasks(&db);
     generate_audit_log(&tablex.join("audit.jsonl"));
+    // Since v0.1.18: the user's snippets and the custom code template, written by the app's own savers.
+    crate::snippets::save(&tablex.join("snippets.json"), &user_snippets()).unwrap();
+    let (language, text) = user_code_template();
+    crate::codegen::store::Templates::load(Some(&tablex)).set(language, Some(text.into())).unwrap();
 
     let root = tablex.join("Projects").join("General");
     crate::saved_sql::save_sql(&root, SHOP, "shop", "monthly revenue", "SELECT 1 AS revenue;", 1_700_000_000.0).unwrap();
@@ -896,7 +944,7 @@ fn named_diagrams_are_added_to_the_database_of_every_release_without_touching_it
         let tablex = dir.path().join("tablex");
         let store = LayoutStore::new(tablex.clone());
         let before = store.list_named().unwrap();
-        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
+        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         assert!(layouts > 0, "{version}");
         let mut diagram = NamedDiagram::new(SHOP, "Orders and customers", Some(Home { database: "shop".into(), schema: Some("public".into()) }));
@@ -1026,6 +1074,101 @@ fn saved_scripts_the_error_log_and_the_small_files_of_every_release_are_read() {
     }
 }
 
+// ---- 0.1.18 -----------------------------------------------------------------------------------------------------
+
+/// What 0.1.18 added to `settings.json`: four settings of the registry (underline unknown names while typing, recase keywords on
+/// Space, an SQL sheet and the column comments as headers in an XLSX export), each away from its default in the v0.1.18 set. The
+/// sets before read them as defaults and a save writes them. The sidebar preferences did not change.
+#[test]
+fn the_settings_of_v0_1_18_hold_the_four_it_added_and_the_sets_before_read_them_as_defaults() {
+    let ids = ["editor.live_diagnostics", "editor.recase_keywords_on_space", "results.export_xlsx_sql_sheet", "results.export_xlsx_comment_headers"];
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let path = dir.path().join("tablex").join("settings.json");
+        let tablex = dir.path().join("tablex");
+        let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")))).settings;
+        let defaults = Settings::default();
+        for id in ids {
+            let descriptor = registry::registry().iter().find(|descriptor| descriptor.id == id).unwrap_or_else(|| panic!("{id} is not a setting"));
+            let (now, default) = (descriptor.get(&loaded), descriptor.get(&defaults));
+            if since(version, "v0.1.18") {
+                assert_ne!(now, default, "{version}: {id} is away from its default");
+            } else {
+                assert_eq!(now, default, "{version}: {id} reads as its default");
+            }
+        }
+    }
+}
+
+/// The user's snippets and the custom code template are files of the data dir of their own. The sets before 0.1.18 hold none (a
+/// missing file is no snippet and no template); the v0.1.18 set holds three snippets and a Rust template, which the current code
+/// reads, every entry with its id, name, prefix and body, and writes back: an entry cannot be lost by a save.
+#[test]
+fn the_snippets_and_the_code_template_of_v0_1_18_load_and_survive_a_save() {
+    use crate::codegen::{store::Templates, Language};
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let snippets_path = tablex.join("snippets.json");
+        let templates = Templates::load(Some(&tablex));
+        assert_eq!(templates.locked(), None, "{version}");
+        if !since(version, "v0.1.18") {
+            assert!(!snippets_path.exists() && !tablex.join("code-templates.json").exists(), "{version}: an earlier release wrote neither file");
+            assert!(crate::snippets::load(&snippets_path).unwrap().is_empty(), "{version}");
+            assert!(Language::ALL.iter().all(|language| templates.get(*language).is_none()), "{version}");
+            continue;
+        }
+
+        // Snippets: each one as the generator wrote it, nothing skipped, every JSON value kept by a save.
+        let old = read_json(&snippets_path);
+        assert_eq!(old["version"], crate::snippets::FORMAT_VERSION, "{version}");
+        let loaded = crate::snippets::load(&snippets_path).unwrap_or_else(|error| panic!("{version}: {error}"));
+        assert_eq!(loaded, user_snippets(), "{version}");
+        assert_eq!(loaded.len(), old["snippets"].as_array().unwrap().len(), "{version}: no entry was skipped");
+        assert!(loaded.iter().any(|snippet| snippet.body.contains("${1:") && snippet.body.contains("$0")), "{version}");
+        crate::snippets::save(&snippets_path, &loaded).unwrap();
+        assert_survives(version, "snippets.json", &old, &read_json(&snippets_path));
+        assert_eq!(crate::snippets::load(&snippets_path).unwrap(), loaded, "{version}: save then load");
+
+        // The code template: the language's key holds the text; saving another language keeps it.
+        let (language, text) = user_code_template();
+        let old = read_json(&tablex.join("code-templates.json"));
+        assert_eq!(old["version"], crate::codegen::store::FORMAT_VERSION, "{version}");
+        assert_eq!(templates.get(language), Some(text), "{version}");
+        assert_eq!(old["templates"][language.id()], text, "{version}");
+        assert!(Language::ALL.iter().filter(|other| **other != language).all(|other| templates.get(*other).is_none()), "{version}");
+        let mut templates = templates;
+        templates.set(Language::Go, Some("type {{type_name}} struct{}".into())).unwrap();
+        let again = Templates::load(Some(&tablex));
+        assert_eq!((again.get(language), again.get(Language::Go)), (Some(text), Some("type {{type_name}} struct{}")), "{version}");
+        templates.set(Language::Go, None).unwrap();
+        assert_survives(version, "code-templates.json", &old, &read_json(&tablex.join("code-templates.json")));
+    }
+}
+
+/// The v0.1.18 session tree names a MongoDB collection by the id 0.1.18 scopes by its parent's: it reads as the same id
+/// `navigator::provider_child_id` builds today, and the pin the app database holds for it (`engine-connect`'s generator) is the key
+/// `pin_key` writes for that id.
+#[test]
+fn the_scoped_provider_ids_of_v0_1_18_are_read_as_the_ids_this_build_builds() {
+    let nodes = scoped_provider_nodes();
+    assert!(matches!(&nodes[1], NavigatorNodeId::Provider { node, .. } if node == "6:orders/carts"), "{nodes:?}");
+    let pins: Vec<String> = nodes.iter().skip(1).filter_map(NavigatorNodeId::pin_key).collect();
+    assert_eq!(pins, [r#"["node","6:orders/carts"]"#, r#"["node","14:6:orders/carts/indexes"]"#]);
+    for version in VERSIONS.iter().filter(|version| since(version, "v0.1.18")) {
+        let dir = copy_of(version);
+        let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
+        let LoadOutcome::Loaded(session) = gpui_session::load(&db) else { panic!("{version}: the session did not load") };
+        let tree = session.tree.iter().find(|tree| tree.connection_id == ORDERS).unwrap_or_else(|| panic!("{version}: the tree of the MongoDB connection"));
+        let read: Vec<NavigatorNodeId> = tree.nodes.iter().map(|node| serde_json::from_value(node.clone()).unwrap()).collect();
+        assert_eq!(read, nodes, "{version}");
+        let stored = engine_storage::pinned_nodes::list(&db, &ORDERS.to_uppercase()).unwrap();
+        for pin in &pins {
+            assert!(stored.contains(pin), "{version}: the pin {pin}");
+        }
+    }
+}
+
 // ---- the formats this release introduced, pinned ------------------------------------------------------------
 
 /// The text of what the sidebar preferences and the session tree keep of the features of 0.1.11, written
@@ -1065,6 +1208,12 @@ fn the_persisted_forms_of_the_features_of_this_release_are_pinned() {
     assert_eq!(crate::settings::store::FILE_NAME, "settings.json");
     assert_eq!(engine_storage::app_db::FILE_NAME, "tablex.db");
     assert_eq!(gpui_session::SESSION_VERSION, 1);
+    // 0.1.18: the files of the user's snippets and custom code templates, and the id of a row below the top level of a driver's tree.
+    assert_eq!((crate::snippets::FORMAT_VERSION, crate::codegen::store::FORMAT_VERSION), (1, 1));
+    assert_eq!(
+        serde_json::to_value(&scoped_provider_nodes()[1]).unwrap(),
+        json!({"Provider": {"connection": ORDERS, "node": "6:orders/carts"}})
+    );
 }
 
 /// `ai.mcp_tools` and `ai.mcp_databases` are written by hand and read by `tablex-mcp` from the same
@@ -1349,7 +1498,7 @@ fn the_column_time_documents_of_v0_1_16_read_back_and_an_earlier_set_gains_one_w
         let dir = copy_of(version);
         let tablex = dir.path().join("tablex");
         let db = tablex.join(engine_storage::app_db::FILE_NAME);
-        let has = ["v0.1.16", "v0.1.17"].contains(version);
+        let has = ["v0.1.16", "v0.1.17", "v0.1.18"].contains(version);
         assert_eq!(documents::count(&db, COLUMN_TIME).unwrap(), if has { 2 } else { 0 }, "{version}");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         if has {
@@ -1398,7 +1547,7 @@ fn the_task_of_v0_1_16_reads_with_its_schedule_and_body_and_keeps_the_keys_it_do
         let dir = copy_of(version);
         let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
         let tasks = engine_storage::tasks::list(&db).unwrap();
-        if !["v0.1.16", "v0.1.17"].contains(version) {
+        if !["v0.1.16", "v0.1.17", "v0.1.18"].contains(version) {
             assert!(tasks.is_empty(), "{version}");
             continue;
         }

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
 
 /// Whether a set was written by `first` or later.
 fn since(version: &str, first: &str) -> bool {
@@ -602,6 +602,33 @@ fn the_kind_filter_finds_the_rows_of_earlier_releases_as_reads() {
             assert_eq!(kind("SET session:def 1", &changes), Some(Some("data_change".to_owned())), "{version}");
             let masked = reads.iter().find(|entry| entry.filter.contains("dblink_connect")).unwrap();
             assert!(masked.filter.contains("password=***"), "{version}: {}", masked.filter);
+        }
+    }
+}
+
+/// 0.1.18 added no migration either: its set has the tables and columns of the v0.1.17 one, is at the current schema (still 11), opens
+/// unchanged and keeps `min_reader_version` at 5. What is new in it is rows: two more connections (an IBM Db2 one and one with a
+/// generated name), the Db2 password as one more sealed secret, and two pins of rows with a parent-scoped provider id.
+#[test]
+fn the_v0_1_18_set_is_at_the_schema_of_v0_1_17_and_only_holds_more_rows() {
+    let (_old_dir, old_path) = copy_of("v0.1.17");
+    let (_dir, path) = copy_of("v0.1.18");
+    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
+    assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.18 raised the minimum");
+    assert_eq!(columns(&path), columns(&old_path));
+    assert_eq!(schema(&path), schema(&old_path));
+    let before = dump(&path);
+    drop(app_db::open(&path).unwrap());
+    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(min_reader_version(&path), 5);
+
+    let old = dump(&old_path);
+    assert_eq!(before["saved_connections"].len(), old["saved_connections"].len() + 2);
+    assert_eq!(before["secrets"].len(), old["secrets"].len() + 1, "the Db2 password is one more item of the same table");
+    assert_eq!(before["pinned_nodes"].len(), old["pinned_nodes"].len() + 2);
+    for table in ["saved_connections", "pinned_nodes"] {
+        for row in &old[table] {
+            assert!(before[table].contains(row), "`{table}`: {row:?}");
         }
     }
 }

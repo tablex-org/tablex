@@ -16,6 +16,8 @@ v0.1.10/
                                conversations, sealed secrets (fake master key, see the test)
     settings.json              every setting away from its default, AI section, custom connection
                                type, shortcut overrides (an unknown id included)
+    snippets.json              (v0.1.18 on) the user's snippets, with tab stops in the bodies
+    code-templates.json        (v0.1.18 on) the custom Generate Code template of one language
     sidebar-preferences.json   groups, colors, hidden, sort, widths, visible filters, ...
     Drivers/v2/                driver store: records, manifest watermark, update-check marker
     Projects/General/          saved SQL and scripts (+ .tablex/resource-metadata.json)
@@ -68,6 +70,20 @@ From v0.1.17 on: in `tablex.db` five connections with a preset that release adde
 `SecretKind::WalletPassword`; the saved URI holds none); in the driver store the PostgreSQL 0.1.8, MySQL 0.1.6 and MariaDB 0.1.6
 drivers; `tablex-mcp` stays 0.1.13; the master password is on, as in v0.1.16. The schema (still 11), `settings.json`, the sidebar
 preferences and the session did not change: the three files are the ones of v0.1.16.
+
+From v0.1.18 on: in `tablex.db` an IBM Db2 connection (`db2://` with `tls`, `server_name`, `security` and `currentSchema` in the URI, no
+password in it, the password a sealed secret of its own under the connection's account), a connection with a name the app generated for
+an empty one (`shop-12.5-3f9a`, an ordinary name), and two pins written with the parent-scoped provider ids of 0.1.18 (a MongoDB
+collection, `["node","6:orders/carts"]`, and a node below it, `["node","14:6:orders/carts/indexes"]`, as `NavigatorNodeId::pin_key` writes
+them for the ids `navigator::provider_child_id` builds), next to the older pins; the session tree of the MongoDB connection holds the same
+scoped ids; in `settings.json` the four settings of that release (`editor.live_diagnostics`, `editor.recase_keywords_on_space`,
+`results.export_xlsx_sql_sheet`, `results.export_xlsx_comment_headers`, each away from its default); `snippets.json` (three user snippets,
+with `$0`, `$1` and `${1:placeholder}`) and `code-templates.json` (a Rust template) in the data dir, both written by the app's own savers;
+in the driver store PostgreSQL 0.1.9 (0.1.8 the way back), DuckDB 0.1.3 (a catalog update of the developer-installed 0.1.0, which stays
+the way back, with `previousSource: developer`), MongoDB 0.2.8 (0.2.0 the way back) and the new IBM Db2 driver 0.1.0; `tablex-mcp` stays
+0.1.13. The schema did not change (still 11, `min_reader_version` 5), nor did the sidebar preferences: the file is the v0.1.17 one.
+Team projects are new in 0.1.18 but live in a project folder, not in the data dir, so the set holds no `Projects` state file of its own:
+`projects/format-1/` (above) is what pins them.
 
 Named (free-form) diagrams, one document each of the kind `named-diagram` in the `documents` table
 of `tablex.db` (name: the diagram's id; no schema change, so `min_reader_version` is what it was). Its JSON is a
@@ -208,6 +224,20 @@ What 0.1.17 changed in what is stored, all of it checked on every set:
   three files are the v0.1.16 ones and that the places read back.
 * **Driver store: versions only** (`the_postgres_mysql_and_mariadb_drivers_and_the_mcp_tool_of_v0_1_17_are_read_as_installed`).
 * **Database schema: unchanged** (`the_v0_1_17_set_is_at_the_schema_of_v0_1_16_and_only_holds_more_rows`, `engine-storage`).
+
+### v0.1.18 was generated from the 0.1.18 tree, before its tag
+
+The two generators (with the data added for 0.1.18, above) were run on the Linux box on the tree that became 0.1.18, so `tablex.db` (schema
+11, `min_reader_version` 5), the settings, the sidebar preferences, the session, the audit log, `master.vault` and the documents are what
+that build writes; `snippets.json` and `code-templates.json` come from `snippets::save` and `codegen::store::Templates::set`. The vault has
+a random salt and nonce: do not generate the set a second time, edit the files that need it. As in v0.1.17 the master password is on. By
+hand: `Drivers/v2/` is the v0.1.17 one with the PostgreSQL, DuckDB and MongoDB records moved to their new versions (the replaced
+version in the `previous*` fields, as a catalog update writes it), the Db2 record added (ids sorted) and the two markers moved on; the
+other records are as they were. `tools/tablex-mcp/` is the v0.1.17 one. What the set checks: `the_v0_1_18_set_is_at_the_schema_of_v0_1_17_and_only_holds_more_rows`
+(`engine-storage`), `assert_connections` and the pin check in `assert_other_stores` (`engine-connect`),
+`the_drivers_and_the_mcp_tool_of_v0_1_18_are_read_as_installed` (`engine-driver-host`), and in `tablex-gpui` the settings, the snippets and
+the code template, and the scoped provider ids (`the_settings_of_v0_1_18_...`, `the_snippets_and_the_code_template_of_v0_1_18_...`,
+`the_scoped_provider_ids_of_v0_1_18_...`); the sets before are checked to hold none of them and to read the four settings as defaults.
 
 ### 0.1.17 adds the wallet password of an Oracle connection
 
