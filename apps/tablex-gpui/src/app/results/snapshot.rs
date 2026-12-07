@@ -5,6 +5,22 @@ mod tests {
     use super::super::copy::{CopyCell, CopyData};
 
     #[test]
+    fn with_nothing_selected_the_leading_rows_and_columns_that_fit_the_limits_are_taken() {
+        // Everything fits: everything.
+        assert_eq!(leading_cells_that_fit(5, &[100.0, 100.5]), (5, 2));
+        // Too many rows: a header row and the rest within 8192px.
+        assert_eq!(leading_cells_that_fit(10_000, &[100.0; 3]), (8192 / 26 - 1, 3));
+        // Too wide: the columns that fit side by side.
+        assert_eq!(leading_cells_that_fit(3, &[3000.0; 4]), (3, 2));
+        // A very wide column leaves fewer rows (16M pixels): and at least one column and one row always.
+        assert_eq!(leading_cells_that_fit(10_000, &[8000.0, 8000.0]), (16_777_216 / 8000 / 26 - 1, 1));
+        assert_eq!(leading_cells_that_fit(1, &[9000.0]), (1, 1));
+        // What it takes is within the limits.
+        let (rows, columns) = leading_cells_that_fit(10_000, &[3000.0; 4]);
+        assert!(SnapshotBounds::new(rows + 1, 1, 3000 * columns as u32, 26).is_ok());
+    }
+
+    #[test]
     fn offscreen_selection_bounds_require_every_cell_or_explicit_error() {
         let bounds = SnapshotBounds::new(200, 8, 160, 26).unwrap();
         assert_eq!(bounds.width, 1280);
@@ -132,6 +148,26 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 }
+/// How many leading rows and columns (at least one of each) of a grid of `rows` rows with columns of `widths` fit a snapshot: its width and
+/// height (a header row and one line a row at least) within 8192px and 16M pixels.
+fn leading_cells_that_fit(rows: usize, widths: &[f32]) -> (usize, usize) {
+    const MAX_SIDE: u32 = 8192;
+    const MAX_PIXELS: u32 = 16_777_216;
+    let mut width = 0u32;
+    let mut columns = 0usize;
+    for column in widths {
+        let next = width.saturating_add(column.ceil() as u32);
+        if columns > 0 && next > MAX_SIDE {
+            break;
+        }
+        width = next;
+        columns += 1;
+    }
+    let height = MAX_SIDE.min(MAX_PIXELS / width.max(1));
+    let rows_that_fit = (height / ROW_HEIGHT).saturating_sub(1).max(1) as usize;
+    (rows.min(rows_that_fit), columns.max(1))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) struct SnapshotBounds {
     pub width: u32,
@@ -372,20 +408,33 @@ impl super::super::AppRoot {
         self.prepare_range_snapshot(tab_id, range)
     }
 
-    /// The cells "Copy as Image" and "Save as Image" take: the selection, else the whole page on screen.
+    /// The cells "Copy as Image" and "Save as Image" take: the selection, else the page on screen (as much of its top left as fits).
     fn prepare_image_snapshot(&self, tab_id: u64) -> Result<SnapshotTable, String> {
         let selected = self.view(tab_id).grid_ui.selection.borrow().range.map(|range| range.normalized());
-        let range = match selected {
-            Some(range) => range,
-            None => crate::grid::CellRange {
+        if let Some(range) = selected {
+            return self.prepare_range_snapshot(tab_id, range);
+        }
+        let rows = self.grid(tab_id).row_count();
+        let columns = self.display_column_count(tab_id);
+        if rows == 0 || columns == 0 {
+            return Err(if rows == 0 { "No rows to capture" } else { "No columns to capture" }.into());
+        }
+        let widths: Vec<f32> = self.view(tab_id).grid_ui.layout.widths.iter().take(columns).copied().collect();
+        let (mut rows, mut columns) = leading_cells_that_fit(rows, &widths);
+        // The estimate counts the columns' widths and one line a row; text wider or taller than that can still break a limit: take less.
+        loop {
+            let range = crate::grid::CellRange {
                 start: crate::grid::CellPosition { row: 0, column: 0 },
-                end: crate::grid::CellPosition {
-                    row: self.grid(tab_id).row_count().checked_sub(1).ok_or("No rows to capture")?,
-                    column: self.display_column_count(tab_id).checked_sub(1).ok_or("No columns to capture")?,
-                },
-            },
-        };
-        self.prepare_range_snapshot(tab_id, range)
+                end: crate::grid::CellPosition { row: rows - 1, column: columns - 1 },
+            };
+            match self.prepare_range_snapshot(tab_id, range) {
+                Err(error) if error.contains("exceed") && (rows > 1 || columns > 1) => {
+                    rows = (rows * 3 / 4).max(1);
+                    columns = (columns * 3 / 4).max(1);
+                }
+                other => return other,
+            }
+        }
     }
 
     /// "Copy as Image": the selected cells (the page when nothing is selected) as a PNG on the clipboard. The

@@ -39,6 +39,26 @@ fn copy_as_image_puts_the_selected_cells_on_the_clipboard_and_the_page_when_none
 }
 
 #[gpui::test]
+fn copy_as_image_of_a_page_wider_than_a_picture_holds_takes_the_columns_that_fit(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "result-grid", "sample");
+    app.update(visual, |this, cx| {
+        let columns = this.display_column_count(this.active_id());
+        assert!(columns >= 3, "the sample has several columns");
+        // Together the columns are far wider than the 8192px a picture can be.
+        for column in 0..columns {
+            let tab = this.active_id();
+            this.view_mut(tab).grid_ui.layout.set_width(column, 4000.0);
+        }
+        this.av().grid_ui.selection.borrow_mut().clear();
+        this.copy_snapshot_image(this.active_id(), cx);
+    });
+    visual.run_until_parked();
+    app.update(visual, |this, _| assert!(this.av().detail_ui.error.is_none(), "{:?}", this.av().detail_ui.error));
+    let image = image::load_from_memory(&clipboard_png(visual).expect("an image on the clipboard")).unwrap();
+    assert!(image.width() <= 8192 && image.width() >= 4000, "the first column at least: {}", image.width());
+}
+
+#[gpui::test]
 fn save_as_image_writes_a_png_to_the_chosen_path_and_cancel_writes_nothing(cx: &mut TestAppContext) {
     let (app, visual) = context_test_app(cx, "result-grid", "sample");
     let path = std::env::temp_dir().join(format!("tablex-as-image-{}.png", uuid::Uuid::new_v4()));
