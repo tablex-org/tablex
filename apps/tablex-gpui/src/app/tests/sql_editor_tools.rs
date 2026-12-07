@@ -393,6 +393,35 @@ fn a_space_after_a_keyword_recases_it_when_the_setting_is_on(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn an_edit_above_the_place_the_lexer_starts_at_makes_it_start_again_from_the_top(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let tab = rig.tab(ConnectionKind::Postgres, "");
+    set_editor_settings(&mut rig, |editor| {
+        editor.recase_keywords_on_space = true;
+        editor.format_keyword_case = crate::settings::KeywordCase::Upper;
+    });
+    let editor = sql_editor(&rig, tab);
+    rig.visual.update(|window, cx| editor.update(cx, |state, cx| state.set_value("select 1\nfrom t\n", window, cx)));
+    let end = sql_text(&rig, tab).len();
+    sql_select(&mut rig, tab, end..end);
+    rig.visual.simulate_input("where ");
+    settle(rig.visual);
+    assert_eq!(sql_text(&rig, tab), "select 1\nfrom t\nWHERE ");
+    let safe = rig.app.update(rig.visual, |this, _| this.query_editors.lex_safe.get(&tab).copied());
+    assert_eq!(safe, Some("select 1\nfrom t\n".len()), "the line start the next keyword is read from");
+
+    // A comment opened above it: the keyword below is in the comment now, though the old place said not.
+    sql_select(&mut rig, tab, 0..0);
+    rig.visual.simulate_input("/* ");
+    settle(rig.visual);
+    let end = sql_text(&rig, tab).len();
+    sql_select(&mut rig, tab, end..end);
+    rig.visual.simulate_input("and ");
+    settle(rig.visual);
+    assert_eq!(sql_text(&rig, tab), "/* select 1\nfrom t\nWHERE and ");
+}
+
+#[gpui::test]
 fn recasing_on_space_is_off_by_default_and_does_nothing_for_keep_as_typed(cx: &mut TestAppContext) {
     assert!(!crate::settings::EditorSettings::default().recase_keywords_on_space);
     let mut rig = ExplainRig::new(cx);

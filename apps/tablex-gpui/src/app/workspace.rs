@@ -51,6 +51,9 @@ pub(super) struct WorkspaceEditors {
     pub(super) sql_highlight: HashMap<u64, super::script_highlight::SqlHighlight>,
     /// The live checks of the SQL editors (unknown tables and columns).
     pub(super) diagnostics: HashMap<u64, super::sql_diagnostics::DiagnosticsRun>,
+    /// Per SQL tab, a line start outside every string and comment with the text before it unedited
+    /// since: where the lexer of "Recase keywords as you type" starts instead of the top.
+    pub(super) lex_safe: HashMap<u64, usize>,
     /// Vim keys: each tab's switch and mode, and the register all tabs share.
     pub(super) vim: super::vim::VimState,
     /// How much of each SQL editor header fits its panel, as last painted.
@@ -497,6 +500,7 @@ impl AppRoot {
         self.query_editors.pending_selection.remove(&tab_id);
         self.query_editors.sql_highlight.remove(&tab_id);
         self.query_editors.diagnostics.remove(&tab_id);
+        self.query_editors.lex_safe.remove(&tab_id);
         self.query_editors.vim.tab_removed(tab_id);
         self.query_editors.header_fit.borrow_mut().remove(&tab_id);
         self.script_toolbar.remove_tab(tab_id);

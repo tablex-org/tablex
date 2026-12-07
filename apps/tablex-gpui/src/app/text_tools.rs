@@ -289,6 +289,12 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         use crate::settings::KeywordCase;
+        // An edit before the tab's safe point changes what it says about the text after it.
+        if let Some(&safe) = self.query_editors.lex_safe.get(&tab_id) {
+            if event.edits().iter().any(|(edit, _)| edit.start_byte < safe) {
+                self.query_editors.lex_safe.remove(&tab_id);
+            }
+        }
         let case = self.settings.editor.format_keyword_case;
         if !self.settings.editor.recase_keywords_on_space || case == KeywordCase::Keep {
             return;
@@ -313,9 +319,16 @@ impl AppRoot {
         if recased == word || !crate::completion::is_keyword(&word, flavor) {
             return;
         }
-        // A keyword only where the lexer reads a word: not in a string, a comment or a quoted name.
-        let text = after.to_string();
-        let is_word = lex(&text, 0..text.len(), flavor).iter().any(|token| token.kind == Tok::Word && token.start == start && token.end == at);
+        // A keyword only where the lexer reads a word: not in a string, a comment or a quoted name. The
+        // lexer reads forward only, so it starts at the safe point the last read left (a line start
+        // outside every string and comment, the text before it not edited since), else at the top.
+        let from = self.query_editors.lex_safe.get(&tab_id).copied().filter(|&safe| safe <= start).unwrap_or(0);
+        let since = after.slice(from..at).to_string();
+        let (is_word, safe) = sql_text::word_is_code(&since, start - from, flavor);
+        let safe = from + safe.unwrap_or(0);
+        if safe > 0 {
+            self.query_editors.lex_safe.insert(tab_id, safe);
+        }
         if !is_word {
             return;
         }

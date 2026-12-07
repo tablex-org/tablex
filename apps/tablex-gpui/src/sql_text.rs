@@ -294,6 +294,29 @@ fn recase_keywords(text: &str, flavor: SqlFlavor, upper: bool) -> String {
     out
 }
 
+/// Whether the word at `start..window.len()` is a word of code (not in a string, a comment or a quoted
+/// name), read from `window`, the text from a place that is outside all of those to the end of the
+/// word. The second answer is where the next read may start instead: the last line start that falls
+/// between two tokens at or before the word (none: keep the start of `window`). This lets typing in a
+/// long script lex the few lines since the last keyword, not the whole script each time.
+pub fn word_is_code(window: &str, start: usize, flavor: SqlFlavor) -> (bool, Option<usize>) {
+    let mut is_word = false;
+    let mut safe = None;
+    let mut previous_end = 0;
+    for token in lex(window, 0..window.len(), flavor) {
+        if token.start > start {
+            break;
+        }
+        // Only blanks lie between tokens: a line start there is outside every token.
+        if let Some(newline) = window[previous_end..token.start].rfind('\n') {
+            safe = Some(previous_end + newline + 1);
+        }
+        previous_end = token.end;
+        is_word |= token.kind == Tok::Word && token.start == start && token.end == window.len();
+    }
+    (is_word, safe)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Naming {
     Snake,
@@ -458,6 +481,70 @@ mod tests {
     use super::*;
 
     const PG: SqlFlavor = SqlFlavor::Postgres;
+
+    /// What the editor does at the Space after `text[start..at]`: reads the window from the safe point
+    /// kept so far (as a tab does) and keeps the new one. Returns the answer and the bytes read.
+    fn typed(text: &str, safe: &mut usize, start: usize, at: usize, flavor: SqlFlavor) -> (bool, usize) {
+        let from = if *safe <= start { *safe } else { 0 };
+        let (is_word, next) = word_is_code(&text[from..at], start - from, flavor);
+        *safe = from + next.unwrap_or(0);
+        (is_word, at - from)
+    }
+
+    /// The reference: the whole text lexed from its top.
+    fn is_word_in_whole(text: &str, start: usize, at: usize, flavor: SqlFlavor) -> bool {
+        lex(text, 0..text.len(), flavor).iter().any(|token| token.kind == Tok::Word && token.start == start && token.end == at)
+    }
+
+    #[test]
+    fn a_keyword_in_a_string_or_comment_that_began_on_an_earlier_line_is_not_a_word_of_code() {
+        let text = "select 'one\nselect two\nselect' from t\n/* a\nwhere b\nand */ where x\n$$ do\nfrom $$ from y -- or\nfrom z\n";
+        for flavor in [PG, SqlFlavor::Mysql, SqlFlavor::Mssql] {
+            let mut safe = 0;
+            let mut words = 0;
+            for (at, _) in text.match_indices(' ') {
+                let start = text[..at].rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |at| at + 1);
+                if start == at {
+                    continue;
+                }
+                let (answer, _) = typed(text, &mut safe, start, at, flavor);
+                assert_eq!(answer, is_word_in_whole(text, start, at, flavor), "{flavor:?}: {:?}", &text[start..at]);
+                words += 1;
+            }
+            assert!(words > 8, "{words}");
+        }
+        // Spelled out: the `select` and `where` inside the string, the comment and the `$$` are not code.
+        let mut safe = 0;
+        let at = text.find("select two").unwrap() + 6;
+        assert!(!typed(text, &mut safe, at - 6, at, PG).0, "inside a string of the line above");
+        let at = text.find("where b").unwrap() + 5;
+        assert!(!typed(text, &mut safe, at - 5, at, PG).0, "inside a block comment");
+        let at = text.find("from $$").unwrap() + 4;
+        assert!(!typed(text, &mut safe, at - 4, at, PG).0, "inside a dollar-quoted body");
+        let at = text.find("where x").unwrap() + 5;
+        assert!(typed(text, &mut safe, at - 5, at, PG).0, "code after the comment closed");
+    }
+
+    #[test]
+    fn typing_in_a_long_script_reads_the_lines_since_the_last_word_not_the_script() {
+        let mut text = String::new();
+        for line in 0..20_000 {
+            text += &format!("select a{line}, b from t{line} where c = 'x\ny' and d = 1;\n");
+        }
+        let mut safe = 0;
+        let mut read = Vec::new();
+        for _ in 0..50 {
+            // Typing at the end: `where ` on a new line each time.
+            text += "\nwhere";
+            let (start, at) = (text.len() - 5, text.len());
+            let (answer, bytes) = typed(&text, &mut safe, start, at, PG);
+            assert!(answer);
+            read.push(bytes);
+            text += " x";
+        }
+        assert!(read[0] > 1_000_000, "the first read covers the script: {}", read[0]);
+        assert!(read[1..].iter().all(|&bytes| bytes < 50), "later reads are the new lines only: {read:?}");
+    }
 
     #[test]
     fn pasted_cells_become_an_in_list_quoted_by_type() {
