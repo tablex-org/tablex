@@ -42,9 +42,9 @@ pub struct Config {
 /// How the user id and password are sent to the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Security {
-    /// Inside TLS: in the clear, or encrypted when the server wants that. Outside TLS: encrypted only;
-    /// fails when the server offers no encryption (use TLS or `Plain`: the password never goes in the
-    /// clear on a plain socket unasked).
+    /// Encrypted when the connection is not TLS and the server offers it, in the clear (inside TLS)
+    /// when it is. When the server does not offer the first choice, the other is used; fails when it
+    /// offers neither.
     #[default]
     Auto,
     /// User id and password in the clear (SECMEC 3). Fails when the server requires encryption.

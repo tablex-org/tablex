@@ -29,20 +29,6 @@ const SECMEC_EUSRIDPWD: u16 = 9;
 /// SECCHKCD of an ACCSECRD that says the server does not support the ENCALG asked for.
 const SECCHKCD_ENCALG: u8 = 0x1B;
 
-/// `Security::Auto` inside TLS: the clear first, encrypted for a server that wants that.
-const IN_TLS: &[Mechanism] = &[Mechanism::Plain, ENCRYPTED[0], ENCRYPTED[1]];
-
-/// The mechanisms to try, in order. A server that refuses one says what it offers instead; the next attempt
-/// needs a new connection (ACCSEC is valid once). `Auto` outside TLS never falls back to the clear: a user who
-/// wants that on a plain socket says so with `Security::Plain`.
-fn mechanisms(config: &Config) -> &'static [Mechanism] {
-    match (config.security, config.tls.is_some()) {
-        (Security::Plain, _) => &[Mechanism::Plain],
-        (Security::Encrypted, _) | (Security::Auto, false) => ENCRYPTED,
-        (Security::Auto, true) => IN_TLS,
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mechanism {
     Plain,
@@ -152,7 +138,15 @@ impl Connection {
     }
 
     pub(crate) fn connect_with(config: &Config, text: Text) -> Result<Connection> {
-        Self::connect_with_order(config, text, mechanisms(config))
+        // The mechanisms to try, in order. A server that refuses one says what it offers instead; the
+        // next attempt needs a new connection (ACCSEC is valid once).
+        let order: &[Mechanism] = match (config.security, config.tls.is_some()) {
+            (Security::Plain, _) => &[Mechanism::Plain],
+            (Security::Encrypted, _) => ENCRYPTED,
+            (Security::Auto, true) => &[Mechanism::Plain, ENCRYPTED[0], ENCRYPTED[1]],
+            (Security::Auto, false) => &[ENCRYPTED[0], ENCRYPTED[1], Mechanism::Plain],
+        };
+        Self::connect_with_order(config, text, order)
     }
 
     fn connect_with_order(config: &Config, text: Text, order: &[Mechanism]) -> Result<Connection> {
@@ -718,12 +712,7 @@ mod tests {
         let uri = std::env::var("TABLEX_TEST_DB2_URI").expect("set TABLEX_TEST_DB2_URI");
         let u = url::Url::parse(&uri).unwrap();
         let dec = |s: &str| percent_encoding::percent_decode_str(s).decode_utf8().unwrap().into_owned();
-        let mut cfg = Config::new(u.host_str().unwrap(), u.port().unwrap(), u.path().trim_start_matches('/'), dec(u.username()), dec(u.password().unwrap_or("")));
-        // Auto sends no clear password outside TLS: a server that does not encrypt logins is asked for Plain
-        if !matches!(std::env::var("TABLEX_TEST_DB2_AUTH").as_deref(), Ok("encrypt_aes") | Ok("encrypt_des")) {
-            cfg.security = Security::Plain;
-        }
-        cfg
+        Config::new(u.host_str().unwrap(), u.port().unwrap(), u.path().trim_start_matches('/'), dec(u.username()), dec(u.password().unwrap_or("")))
     }
 
     /// The fallback for servers that keep the DDM text in EBCDIC 500: the server accepts it here too.
@@ -761,21 +750,6 @@ mod tests {
         let mut n = 0;
         cur.for_each(|_| n += 1).unwrap();
         assert_eq!(n, 1);
-    }
-
-    #[test]
-    fn auto_outside_tls_never_falls_back_to_the_clear() {
-        let mut cfg = Config::new("h", 1, "DB", "u", "p");
-        cfg.security = Security::Auto;
-        assert_eq!(mechanisms(&cfg), ENCRYPTED);
-        cfg.security = Security::Plain;
-        assert_eq!(mechanisms(&cfg), [Mechanism::Plain]);
-        cfg.tls = Some(crate::TlsConfig::default());
-        cfg.security = Security::Auto;
-        assert_eq!(mechanisms(&cfg), IN_TLS);
-        cfg.tls = None;
-        cfg.security = Security::Encrypted;
-        assert_eq!(mechanisms(&cfg), ENCRYPTED);
     }
 
     #[test]

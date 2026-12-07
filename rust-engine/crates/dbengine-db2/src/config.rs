@@ -7,7 +7,7 @@
 //! | `tls` | `true` connects over TLS (give the server's SSL port) and checks the certificate against the system roots and `ca_cert` |
 //! | `ca_cert` | PEM file with the CA that signed the server certificate (a private CA, a self-signed server) |
 //! | `server_name` | the name the certificate must carry when it is not the host of the URI |
-//! | `security` | how the user id and password travel: `auto` (the default: in the clear inside TLS; outside TLS always encrypted, SECMEC 9, and the login fails when the server offers no encryption: use `tls` or `plain`), `plain` (in the clear, SECMEC 3: use `tls`), `encrypted` (never in the clear) |
+//! | `security` | how the user id and password travel: `auto` (the default: encrypted, SECMEC 9, outside TLS when the server offers it; in the clear inside TLS), `plain` (in the clear, SECMEC 3: use `tls`), `encrypted` (never in the clear) |
 //! | `currentSchema` | `SET CURRENT SCHEMA` for the session (an unquoted name is folded to upper case, `"app"` keeps its case) |
 //! | `connect_timeout` | seconds for the connect and the login (default 15) |
 //!

@@ -1,7 +1,5 @@
 //! Tests against a live Db2 LUW server. All `#[ignore]`: run with
 //! `TABLEX_TEST_DB2_URI=db2://user:password@host:port/DATABASE cargo test -p engine-drda -- --include-ignored --test-threads=1`.
-//! `Security::Auto` sends no clear password outside TLS, so against a server that does not encrypt logins (the
-//! default, `TABLEX_TEST_DB2_AUTH=server`) the connections here ask for `Security::Plain`.
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -12,15 +10,13 @@ fn config() -> Config {
     let uri = std::env::var("TABLEX_TEST_DB2_URI").expect("set TABLEX_TEST_DB2_URI=db2://user:password@host:port/DATABASE");
     let url = url::Url::parse(&uri).expect("TABLEX_TEST_DB2_URI is not a URL");
     let decode = |s: &str| percent_encoding::percent_decode_str(s).decode_utf8().unwrap().into_owned();
-    let mut cfg = Config::new(
+    Config::new(
         url.host_str().unwrap(),
         url.port().unwrap_or(50000),
         url.path().trim_start_matches('/'),
         decode(url.username()),
         decode(url.password().unwrap_or("")),
-    );
-    cfg.security = if server_requires_encryption() { Security::Auto } else { Security::Plain };
-    cfg
+    )
 }
 
 fn connect() -> Connection {
@@ -773,7 +769,7 @@ fn server_requires_encryption() -> bool {
 #[ignore]
 fn the_security_settings_against_the_server_configuration() {
     let encrypted_server = server_requires_encryption();
-    for (setting, works) in [(Security::Auto, encrypted_server), (Security::Encrypted, encrypted_server), (Security::Plain, !encrypted_server)] {
+    for (setting, works) in [(Security::Auto, true), (Security::Encrypted, encrypted_server), (Security::Plain, !encrypted_server)] {
         let mut cfg = config();
         cfg.security = setting;
         match Connection::connect(&cfg) {
@@ -782,9 +778,9 @@ fn the_security_settings_against_the_server_configuration() {
                 let used = c.authentication();
                 eprintln!("{setting:?} on the {} server: {used:?}", if encrypted_server { "encrypting" } else { "plain" });
                 match (setting, encrypted_server) {
-                    (Security::Plain, _) => assert_eq!(used, Authentication::Plain),
+                    (Security::Plain, _) | (Security::Auto, false) => assert_eq!(used, Authentication::Plain),
                     (_, true) => assert!(used != Authentication::Plain),
-                    (Security::Auto | Security::Encrypted, false) => unreachable!(),
+                    (Security::Encrypted, false) => unreachable!(),
                 }
                 // a server that knows AES gets AES
                 if encrypted_server {
@@ -797,8 +793,7 @@ fn the_security_settings_against_the_server_configuration() {
                 k.cancel().unwrap();
                 assert_eq!(render(&mut c, "values 2"), [["2"]]);
             }
-            // Auto outside TLS never falls back to the clear: a server without encryption is refused
-            Err(e @ (Error::SecurityMismatch { .. } | Error::UnsupportedSecurity(_))) => {
+            Err(e @ Error::SecurityMismatch { .. }) => {
                 assert!(!works, "{setting:?} was refused: {e}");
                 eprintln!("{setting:?} against encrypt_aes={encrypted_server}: {e}");
             }
@@ -811,8 +806,7 @@ fn the_security_settings_against_the_server_configuration() {
 #[ignore]
 fn wrong_credentials_are_refused_with_every_security_setting() {
     let encrypted_server = server_requires_encryption();
-    let settings: &[Security] = if encrypted_server { &[Security::Auto, Security::Encrypted] } else { &[Security::Plain] };
-    for &setting in settings {
+    for setting in [Security::Auto, if encrypted_server { Security::Encrypted } else { Security::Plain }] {
         let mut cfg = config();
         cfg.security = setting;
         cfg.password = "definitely-not-the-password".into();
@@ -998,9 +992,8 @@ fn punctuation_in_passwords_survives_every_security_setting() {
                 cfg.tls = Some(TlsConfig { ca_file: Some(ca.clone()), server_name: Some(name.clone()) });
             }
             let r = Connection::connect(&cfg).map(|c| c.authentication());
-            let expect_ok = match (setting, with_tls) {
-                (Security::Plain, _) => !encrypted_server,
-                (Security::Auto | Security::Encrypted, false) => encrypted_server,
+            let expect_ok = match setting {
+                Security::Plain => !encrypted_server,
                 _ => true,
             };
             match r {
