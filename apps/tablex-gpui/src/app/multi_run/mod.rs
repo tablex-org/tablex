@@ -67,6 +67,28 @@ pub(super) struct Confirmation {
     pub(super) dangers: Vec<String>,
 }
 
+/// `namespace` as a target of a run on a connection of `kind`. A target is a schema when the run's session can work in it (PostgreSQL's
+/// search path, Oracle's, Db2's and DuckDB's current schema: `DriverExecutor::open_with`); SQL Server has schemas but no default one per
+/// session, so its target is the database, with no schema.
+fn run_target(kind: ConnectionKind, mut namespace: Namespace) -> Namespace {
+    if kind == ConnectionKind::Mssql {
+        namespace.schema.clear();
+    }
+    namespace
+}
+
+/// [`run_target`] of each namespace, a target once.
+fn run_targets(kind: ConnectionKind, namespaces: Vec<Namespace>) -> Vec<Namespace> {
+    let mut targets: Vec<Namespace> = Vec::with_capacity(namespaces.len());
+    for namespace in namespaces {
+        let target = run_target(kind, namespace);
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    targets
+}
+
 /// Whether manual transactions are offered on `kind` (ClickHouse has none).
 pub(super) fn transactions_available(kind: ConnectionKind) -> bool {
     kind != ConnectionKind::Clickhouse
@@ -86,13 +108,21 @@ impl AppRoot {
         (!open).then(|| t!("multi_run.refused_not_open").into_owned())
     }
 
+    /// `namespace` as the target of its connection's kind.
+    fn multi_run_target(&self, namespace: &Namespace) -> Namespace {
+        match self.saved_connections.iter().find(|saved| saved.matches_id(&namespace.connection)) {
+            Some(saved) => run_target(saved.kind, namespace.clone()),
+            None => namespace.clone(),
+        }
+    }
+
     /// The connections a run can use and their databases or schemas, `current` first.
     fn multi_run_connections(&self, current: &Namespace) -> Vec<ConnectionTargets> {
         let mut connections: Vec<ConnectionTargets> = self
             .transfer_connections()
             .into_iter()
             .filter(|connection| self.multi_run_connection_problem(&connection.id).is_none())
-            .map(|connection| ConnectionTargets { namespaces: self.transfer_namespaces(&connection.id, current), id: connection.id, name: connection.name, kind: connection.kind })
+            .map(|connection| ConnectionTargets { namespaces: run_targets(connection.kind, self.transfer_namespaces(&connection.id, current)), id: connection.id, name: connection.name, kind: connection.kind })
             .collect();
         connections.sort_by_key(|connection| connection.id != current.connection);
         connections
@@ -121,7 +151,7 @@ impl AppRoot {
         let remembered: Vec<Namespace> = self.multi_run_targets.get(&tab_id).cloned().unwrap_or_default();
         let mut chosen: Vec<Namespace> = connections.iter().flat_map(|connection| connection.namespaces.iter()).filter(|namespace| remembered.contains(namespace)).cloned().collect();
         if chosen.is_empty() {
-            chosen.push(current.clone());
+            chosen.push(self.multi_run_target(&current));
         }
         let schema = Some(current.schema.as_str()).filter(|schema| !schema.is_empty());
         let id = self.workspace.open_multi_run_tab(&current.connection, &current.database, schema, tstatic!("multi_run.tab_title"));
@@ -151,7 +181,8 @@ impl AppRoot {
             tab.sql = sql.clone();
         }
         let root = cx.entity().downgrade();
-        let view = cx.new(|cx| MultiRunView::new(root, id, None, sql, statements, write, connections, vec![namespace], window, cx));
+        let chosen = vec![self.multi_run_target(&namespace)];
+        let view = cx.new(|cx| MultiRunView::new(root, id, None, sql, statements, write, connections, chosen, window, cx));
         self.multi_runs.insert(id, view);
         self.activate_tab_ui(id, cx);
         self.notify_chrome(cx);
@@ -350,13 +381,22 @@ impl AppRoot {
         let kept: Vec<Namespace> = run.snapshot().iter().zip(run.targets()).filter(|(result, _)| result.status == runner::Status::Done && matches!(result.tx, Tx::None | Tx::Committed)).map(|(_, target)| target.clone()).collect();
         let mut connections: Vec<String> = Vec::new();
         for target in &kept {
-            let schema = NavigatorNodeId::Schema { connection: target.connection.clone(), database: target.database.clone(), schema: target.schema.clone() };
-            let groups = ObjectGroup::ALL.into_iter().map(|group| navigator::object_group_id(&target.connection, &target.database, &target.schema, group));
-            let nodes: Vec<NavigatorNodeId> = [NavigatorNodeId::Database { connection: target.connection.clone(), database: target.database.clone() }, schema.clone()].into_iter().chain(groups).collect();
+            let database = NavigatorNodeId::Database { connection: target.connection.clone(), database: target.database.clone() };
+            // A target with no schema is a whole database (SQL Server): any of its loaded schemas may have changed.
+            let schemas: Vec<String> = if target.schema.is_empty() {
+                self.navigator.loaded_children(&database).into_iter().flatten().filter_map(|child| if let NavigatorNodeId::Schema { schema, .. } = child { Some(schema.clone()) } else { None }).collect()
+            } else {
+                vec![target.schema.clone()]
+            };
+            let mut nodes: Vec<NavigatorNodeId> = vec![database.clone()];
+            for schema in schemas.into_iter().filter(|schema| !schema.is_empty()) {
+                nodes.push(NavigatorNodeId::Schema { connection: target.connection.clone(), database: target.database.clone(), schema: schema.clone() });
+                nodes.extend(ObjectGroup::ALL.into_iter().map(|group| navigator::object_group_id(&target.connection, &target.database, &schema, group)));
+            }
             for node in nodes {
                 self.reload_navigator_node(&node, cx);
             }
-            self.invalidate_table_properties(&schema);
+            self.invalidate_table_properties(&if target.schema.is_empty() { database } else { NavigatorNodeId::Schema { connection: target.connection.clone(), database: target.database.clone(), schema: target.schema.clone() } });
             if !connections.contains(&target.connection) {
                 connections.push(target.connection.clone());
             }
@@ -433,4 +473,29 @@ impl AppRoot {
 pub(in crate::app) enum MultiRunBusy {
     Running,
     OpenTransactions(usize),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(database: &str, schema: &str) -> Namespace {
+        Namespace { connection: "c".into(), database: database.into(), schema: schema.into() }
+    }
+
+    #[test]
+    fn sql_server_offers_its_databases_as_targets_and_no_schema_rows() {
+        let listed = vec![at("sales", "dbo"), at("sales", "audit"), at("hr", "dbo")];
+        assert_eq!(run_targets(ConnectionKind::Mssql, listed), [at("sales", ""), at("hr", "")]);
+        // The namespace of the editor is the same target as the database's rows.
+        assert_eq!(run_target(ConnectionKind::Mssql, at("sales", "dbo")), at("sales", ""));
+    }
+
+    #[test]
+    fn the_engines_whose_session_can_work_in_a_schema_keep_one_target_per_schema() {
+        let listed = vec![at("db", "a"), at("db", "b"), at("db2", "a")];
+        for kind in [ConnectionKind::Postgres, ConnectionKind::Oracle, ConnectionKind::Db2, ConnectionKind::Duckdb, ConnectionKind::Mysql] {
+            assert_eq!(run_targets(kind, listed.clone()), listed, "{kind:?}");
+        }
+    }
 }

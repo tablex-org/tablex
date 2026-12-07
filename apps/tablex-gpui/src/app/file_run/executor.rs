@@ -86,8 +86,8 @@ pub(in crate::app) struct DriverExecutor {
 }
 
 impl DriverExecutor {
-    /// Blocking: opens the session on `database`, and for PostgreSQL puts `schema` first on the search path (the rest of the
-    /// path stays: `public` and `"$user"` are still found).
+    /// Blocking: opens the session on `database`, and puts `schema` in front: first on the search path for PostgreSQL (the rest of the
+    /// path stays: `public` and `"$user"` are still found), the current schema for Oracle, Db2 and DuckDB.
     pub(in crate::app) fn open(spec: SessionSpec, kind: ConnectionKind, database: Option<String>, schema: Option<&str>, control: Arc<ApplyControl>) -> Result<Self, OpenError> {
         Self::open_with(spec, kind, database, schema, control, true)
     }
@@ -107,8 +107,13 @@ impl DriverExecutor {
             ansi_quotes: session.connection_dialect().is_some_and(|dialect| dialect.double_quote_identifiers),
         });
         let mut executor = Self { session, handle, control, kind, database: database.filter(|database| !database.is_empty()), mysql, run_to_end, _tunnel: tunnel };
-        if let (ConnectionKind::Postgres, Some(schema)) = (kind, schema.filter(|schema| !schema.is_empty())) {
-            executor.put_schema_first(schema).map_err(|failure| OpenError::Schema { schema: schema.to_owned(), failure })?;
+        if let Some(schema) = schema.filter(|schema| !schema.is_empty()) {
+            let put = match (kind, session_schema_sql(kind, schema)) {
+                (ConnectionKind::Postgres, _) => executor.put_schema_first(schema),
+                (_, Some(sql)) => executor.send(&sql, false).map(|_| ()),
+                (_, None) => Ok(()),
+            };
+            put.map_err(|failure| OpenError::Schema { schema: schema.to_owned(), failure })?;
         }
         Ok(executor)
     }
@@ -231,6 +236,17 @@ pub(in crate::app) fn search_path_sql(schema: &str) -> String {
     format!("SELECT set_config('search_path', quote_ident(E'{literal}') || CASE WHEN current_setting('search_path') IN ('', '\"\"') THEN '' ELSE ', ' || current_setting('search_path') END, false)")
 }
 
+/// The statement that makes `schema` the one a bare table name is looked up in, for the engines that have one per session besides PostgreSQL
+/// (its `search_path` is [`search_path_sql`]). `None` for the others: SQL Server has no default schema per session, and the rest have none.
+pub(in crate::app) fn session_schema_sql(kind: ConnectionKind, schema: &str) -> Option<String> {
+    match kind {
+        ConnectionKind::Oracle => Some(format!("ALTER SESSION SET CURRENT_SCHEMA = {}", crate::navigator::quote_identifier(schema))),
+        ConnectionKind::Db2 => Some(format!("SET CURRENT SCHEMA {}", crate::navigator::quote_identifier(schema))),
+        ConnectionKind::Duckdb => Some(format!("SET schema = '{}'", schema.replace('\'', "''"))),
+        _ => None,
+    }
+}
+
 /// The first schema of a `search_path` setting (`"$user", public`).
 fn first_schema(path: &str) -> Option<String> {
     let first = path.split(',').next()?.trim();
@@ -309,6 +325,16 @@ mod tests {
         let sql = search_path_sql("o'k\\");
         assert!(sql.contains("quote_ident(E'o''k\\\\')"), "{sql}");
         assert!(sql.contains("CASE WHEN current_setting('search_path') IN ('', '\"\"') THEN '' ELSE ', ' || current_setting('search_path') END"), "{sql}");
+    }
+
+    #[test]
+    fn each_engine_with_a_session_schema_gets_its_own_statement_and_the_others_none() {
+        assert_eq!(session_schema_sql(ConnectionKind::Oracle, "HR\"X").as_deref(), Some("ALTER SESSION SET CURRENT_SCHEMA = \"HR\"\"X\""));
+        assert_eq!(session_schema_sql(ConnectionKind::Db2, "App").as_deref(), Some("SET CURRENT SCHEMA \"App\""));
+        assert_eq!(session_schema_sql(ConnectionKind::Duckdb, "o'k").as_deref(), Some("SET schema = 'o''k'"));
+        for kind in [ConnectionKind::Postgres, ConnectionKind::Mssql, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Sqlite, ConnectionKind::Clickhouse] {
+            assert_eq!(session_schema_sql(kind, "x"), None, "{kind:?}");
+        }
     }
 
     #[test]
