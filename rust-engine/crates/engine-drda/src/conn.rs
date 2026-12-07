@@ -159,8 +159,12 @@ impl Connection {
         let mut offered = Vec::new();
         for &mechanism in order {
             let mut conn = Self::open(config, text)?;
+            // A server that accepts the socket and never answers must not hold the login for ever: it waits
+            // no longer than the connect timeout, then the configured limit applies.
+            conn.transport.set_io_timeout(Some(config.connect_timeout))?;
             match conn.handshake(config, mechanism) {
                 Ok(Access::Granted) => {
+                    conn.transport.set_io_timeout(config.io_timeout)?;
                     conn.authentication = match mechanism {
                         Mechanism::Plain => Authentication::Plain,
                         Mechanism::Encrypted(auth::Cipher::Aes) => Authentication::Aes256,
@@ -766,6 +770,25 @@ mod tests {
         cfg.tls = None;
         cfg.security = Security::Encrypted;
         assert_eq!(mechanisms(&cfg), ENCRYPTED);
+    }
+
+    #[test]
+    fn a_server_that_never_answers_the_login_times_out() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            // hold the socket open and silent until the client gives up
+            let mut rest = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut s, &mut rest);
+        });
+        let mut cfg = Config::new("127.0.0.1", port, "TESTDB", "user", "secret");
+        cfg.connect_timeout = std::time::Duration::from_millis(500);
+        cfg.io_timeout = None;
+        let started = std::time::Instant::now();
+        assert!(matches!(Connection::connect(&cfg), Err(Error::Timeout)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        server.join().unwrap();
     }
 
     /// ACCSECRD as a server with AES_ONLY answers a DES request: its mechanisms, SECCHKCD x1B, its ENCALG.

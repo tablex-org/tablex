@@ -197,12 +197,12 @@ impl Transport {
         if let Stream::Tls(s) = &mut transport.stream {
             // Finish the handshake now so a certificate problem is reported as one, not as the failure
             // of the first request.
-            let deadline = config.io_timeout.map(|t| Instant::now() + t.max(config.connect_timeout));
+            let deadline = Instant::now() + config.io_timeout.map_or(config.connect_timeout, |t| t.max(config.connect_timeout));
             while s.conn.is_handshaking() {
                 match s.conn.complete_io(&mut s.sock) {
                     Ok(_) => {}
                     Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                        if deadline.is_some_and(|d| Instant::now() >= d) {
+                        if Instant::now() >= deadline {
                             return Err(Error::Timeout);
                         }
                     }
@@ -212,6 +212,13 @@ impl Transport {
             }
         }
         Ok(transport)
+    }
+
+    /// Changes how long one wait for the server may last (reads and writes); `None` waits for ever.
+    pub(crate) fn set_io_timeout(&mut self, timeout: Option<Duration>) -> Result<()> {
+        self.stream.tcp().set_write_timeout(timeout)?;
+        self.io_timeout = timeout;
+        Ok(())
     }
 
     /// The flag that ends a waiting read with `Error::Interrupted` when set.
