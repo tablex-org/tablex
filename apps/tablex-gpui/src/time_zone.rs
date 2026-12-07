@@ -219,6 +219,14 @@ impl TimeFormat {
 }
 
 impl Resolved {
+    /// Whether both read and show a value the same way (the zones are told apart by their names).
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.unit == other.unit
+            && self.pattern == other.pattern
+            && self.read_label == other.read_label
+            && self.target_label == other.target_label
+    }
+
     /// Reads a wall clock as UTC and shows instants in UTC: what a value is read and written in when nothing says otherwise.
     pub fn utc() -> Self {
         Self {

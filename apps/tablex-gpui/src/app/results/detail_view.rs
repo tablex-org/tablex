@@ -920,9 +920,7 @@ impl AppRoot {
             .and_then(|_| self.view_as_display_zone(tab_id, detail.source_column));
         let convert_preview = active_convert
             .filter(|kind| *kind != crate::cell_value::ConvertKind::TimeZone)
-            .and_then(|kind| {
-                crate::cell_value::convert_preview(kind, &detail.value, display_zone.as_ref()).map(|text| (kind, text))
-            });
+            .and_then(|kind| self.converted_preview(tab_id, detail, kind, display_zone.as_ref()).map(|text| (kind, text)));
         // A JSON viewer above a preview keeps room for about ten lines: the panel body scrolls instead of
         // squeezing the viewer to two.
         let value_min_height = if json_like && convert_preview.is_some() { value_min_height.max(180.0) } else { value_min_height };

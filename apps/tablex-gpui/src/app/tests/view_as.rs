@@ -91,6 +91,31 @@ fn the_view_as_choice_follows_its_column_and_never_changes_the_stored_value(cx: 
 }
 
 #[gpui::test]
+fn the_view_as_preview_is_made_once_per_cell_and_conversion_not_on_every_frame(cx: &mut TestAppContext) {
+    use crate::cell_value::ConvertKind;
+    let (app, cx, tab_id) = view_as_app(cx);
+    view_as_select(&app, cx, 0, 3);
+    let made = |app: &gpui::Entity<AppRoot>, cx: &mut gpui::VisualTestContext, kind| {
+        app.read_with(cx, |this, _| {
+            let detail = this.selected_cell_detail(tab_id).expect("a selected cell");
+            this.converted_preview(tab_id, detail, kind, None)
+        })
+    };
+    let first = made(&app, cx, ConvertKind::JsonCompact).expect("the JSON converts");
+    assert_eq!(&*first, VIEW_AS_JSON, "already compact");
+    // Asked again (a frame), it is the text made before, not a new one.
+    let again = made(&app, cx, ConvertKind::JsonCompact).expect("kept");
+    assert!(std::sync::Arc::ptr_eq(&first, &again));
+    // Another conversion of the same cell is made anew; so is the same one on another cell.
+    let pretty = made(&app, cx, ConvertKind::JsonPretty).expect("the JSON converts");
+    assert!(!std::sync::Arc::ptr_eq(&first, &pretty) && pretty.contains('\n'));
+    view_as_select(&app, cx, 1, 3);
+    assert!(made(&app, cx, ConvertKind::JsonPretty).is_none(), "a cell it does not apply to has no preview");
+    view_as_select(&app, cx, 0, 3);
+    assert_eq!(&*made(&app, cx, ConvertKind::JsonCompact).expect("back"), VIEW_AS_JSON);
+}
+
+#[gpui::test]
 fn a_base64_image_is_viewed_as_the_picture_in_the_binary_view(cx: &mut TestAppContext) {
     use crate::cell_value::ConvertKind;
     let (app, cx, _tab_id) = view_as_app(cx);

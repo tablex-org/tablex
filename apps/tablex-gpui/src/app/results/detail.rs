@@ -14,6 +14,8 @@ pub(in crate::app) struct DetailUiState {
     pub(in crate::app) convert: HashMap<usize, crate::cell_value::ConvertKind>,
     /// The picture of a Base64 value viewed as an image, made once per selection.
     pub(in crate::app) converted_image: std::cell::RefCell<Option<ConvertedImage>>,
+    /// What the active "View as" conversion made of the selected cell (see `converted_preview`).
+    pub(in crate::app) converted_preview: std::cell::RefCell<Option<ConvertedPreview>>,
     /// The controls of the time zone conversion (made when it is first chosen, kept for the tab).
     pub(in crate::app) time: Option<super::super::time_format_form::TimeFormatForm>,
     /// Hex / Text / Image view of a binary value (see `binary_view`).
@@ -28,6 +30,19 @@ pub(in crate::app) struct ConvertedImage {
     /// The text it was made from (the cell's value is one `Arc` until the selection is rebuilt).
     pub(in crate::app) value: Arc<str>,
     pub(in crate::app) binary: crate::cell_detail::BinaryDetail,
+}
+
+/// The text of a "View as" conversion, made from the cell's text once, not on every frame (a 50 KB XML or
+/// JSON is parsed to make it).
+pub(in crate::app) struct ConvertedPreview {
+    position: CellPosition,
+    /// The text it was made from (the cell's value is one `Arc` until the selection is rebuilt).
+    value: Arc<str>,
+    kind: crate::cell_value::ConvertKind,
+    /// The zone date-times were shown in, when the kind reads it.
+    zone: Option<crate::time_zone::Resolved>,
+    /// `None`: the conversion does not apply to the text.
+    text: Option<Arc<str>>,
 }
 
 /// Plain text values use a textarea; JSON-like values use the code editor so
@@ -921,6 +936,40 @@ impl AppRoot {
         }
         detail.shown_in = self.shown_in_zone(tab.id, position, source_position, detail.is_null, &detail.value);
         Some(detail)
+    }
+
+    /// The text `kind` makes of the cell's value. Made once per selected cell, conversion and zone, and kept
+    /// for the frames that follow (the panel is painted every frame; the conversion parses the whole value).
+    pub(in crate::app) fn converted_preview(
+        &self,
+        tab_id: u64,
+        detail: &CellDetail,
+        kind: crate::cell_value::ConvertKind,
+        zone: Option<&crate::time_zone::Resolved>,
+    ) -> Option<Arc<str>> {
+        let cache = &self.view(tab_id).detail_ui.converted_preview;
+        if let Some(made) = cache.borrow().as_ref() {
+            if made.position == detail.position
+                && made.kind == kind
+                && Arc::ptr_eq(&made.value, &detail.value)
+                && match (&made.zone, zone) {
+                    (None, None) => true,
+                    (Some(made), Some(now)) => made.same_as(now),
+                    _ => false,
+                }
+            {
+                return made.text.clone();
+            }
+        }
+        let text: Option<Arc<str>> = crate::cell_value::convert_preview(kind, &detail.value, zone).map(Arc::from);
+        *cache.borrow_mut() = Some(ConvertedPreview {
+            position: detail.position,
+            value: detail.value.clone(),
+            kind,
+            zone: zone.cloned(),
+            text: text.clone(),
+        });
+        text
     }
 
     /// The picture a Base64 value is viewed as, as a binary value the binary view draws (`None` when the text is
