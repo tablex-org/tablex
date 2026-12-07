@@ -1550,7 +1550,7 @@ remote_host = "db.internal"
         let slugs: Vec<_> = rows.iter().map(|row| row.slug.as_str()).collect();
         assert_eq!(slugs, ["a-broken", "b-ok", "c-no-type", "d-unknown"]);
         assert!(rows[0].error.is_some() && rows[1].error.is_none() && rows[2].error.is_some() && rows[3].error.is_some());
-        assert_eq!(rows[1].record.uri, format!("sqlite://{}/x.db", dir.path().display()));
+        assert_eq!(rows[1].record.uri, format!("sqlite://{}/x.db", project.root.display()));
     }
 
     #[test]
