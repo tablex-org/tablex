@@ -18,6 +18,10 @@ const SAME_CORRELATOR: u8 = 0x10;
 const CONTINUED: u16 = 0x8000;
 /// The largest DSS segment, header included.
 const MAX_SEGMENT: usize = 32767;
+/// What one reply (all the DSSs of a chain) may hold, segment headers included: a few query blocks of rows
+/// and descriptors plus a LOB of the 1 GiB the client reads from one column. A server that streams on is
+/// ended with a protocol error, not followed into an out-of-memory.
+pub(crate) const MAX_REPLY_BYTES: usize = (1 << 30) + 4 * crate::query::QUERY_BLOCK_SIZE as usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DssType {
@@ -81,7 +85,8 @@ pub(crate) struct Dss {
     pub payload: Vec<u8>,
 }
 
-pub(crate) fn read_dss(transport: &mut impl ByteSource) -> Result<Dss> {
+/// Reads one DSS. `budget` is what is left of the reply's `MAX_REPLY_BYTES`: every segment is taken from it.
+pub(crate) fn read_dss(transport: &mut impl ByteSource, budget: &mut usize) -> Result<Dss> {
     let header = transport.read_array::<6>()?;
     let mut len = u16::from_be_bytes([header[0], header[1]]);
     if header[2] != DDM_MAGIC {
@@ -96,6 +101,10 @@ pub(crate) fn read_dss(transport: &mut impl ByteSource) -> Result<Dss> {
         if size < head {
             return Err(protocol(format!("DSS segment length {size} is shorter than its header")));
         }
+        if size > *budget {
+            return Err(protocol(format!("the reply is longer than the {MAX_REPLY_BYTES} bytes this client accepts")));
+        }
+        *budget -= size;
         transport.read_into(size - head, &mut payload)?;
         if len & CONTINUED == 0 {
             break;
@@ -149,6 +158,10 @@ mod tests {
         }
     }
 
+    fn unlimited() -> usize {
+        usize::MAX
+    }
+
     #[test]
     fn segments_are_joined_on_read() {
         let payload: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
@@ -156,18 +169,40 @@ mod tests {
         c.push(DssType::Object, 9, &payload);
         c.push(DssType::Request, 10, &[0, 4, 1, 2]);
         let mut src = Slice(c.bytes());
-        let a = read_dss(&mut src).unwrap();
+        let a = read_dss(&mut src, &mut unlimited()).unwrap();
         assert_eq!((a.ty, a.chained, a.same_correlator, a.correlator), (3, true, false, 9));
         assert_eq!(a.payload, payload);
-        let b = read_dss(&mut src).unwrap();
+        let b = read_dss(&mut src, &mut unlimited()).unwrap();
         assert_eq!((b.ty, b.chained, b.correlator, b.payload), (1, false, 10, vec![0, 4, 1, 2]));
         assert!(src.0.is_empty());
     }
 
     #[test]
+    fn a_reply_that_streams_on_is_cut_off() {
+        // empty continuation segments (2 bytes each) add no payload: they still use up the budget
+        let mut bytes = vec![0xFF, 0xFF, 0xD0, 0x03, 0, 1];
+        bytes.extend(vec![0u8; 32761]);
+        for _ in 0..100 {
+            bytes.extend_from_slice(&[0x80, 0x02]);
+        }
+        bytes.extend_from_slice(&[0, 2]);
+        assert!(read_dss(&mut Slice(&bytes), &mut 32_900).is_err());
+        assert!(read_dss(&mut Slice(&bytes), &mut 33_000).is_ok());
+        // the budget carries over to the next DSS of the chain
+        let mut two = Vec::new();
+        for _ in 0..2 {
+            two.extend_from_slice(&[0, 10, 0xD0, 0x03, 0, 1, 1, 2, 3, 4]);
+        }
+        let mut budget = 15;
+        let mut src = Slice(&two);
+        assert!(read_dss(&mut src, &mut budget).is_ok());
+        assert!(read_dss(&mut src, &mut budget).is_err());
+    }
+
+    #[test]
     fn bad_identifier_is_a_protocol_error() {
         let mut src = Slice(&[0, 6, 0xC0, 1, 0, 1]);
-        assert!(read_dss(&mut src).is_err());
+        assert!(read_dss(&mut src, &mut unlimited()).is_err());
     }
 
     #[test]

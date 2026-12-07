@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ddm::{self, cp, objects, padded, put, put_bytes, put_u16, Object, Text};
-use crate::dss::{read_dss, DssType, Dss, RequestChain};
+use crate::dss::{read_dss, DssType, Dss, RequestChain, MAX_REPLY_BYTES};
 use crate::error::{protocol, secchk_reason, AuthError, Error, ReplyError, Result};
 use crate::reader::Reader;
 use crate::sqlca::{self, Sqlca};
@@ -522,8 +522,9 @@ impl Connection {
     /// Reads DSSs up to the end of the chain.
     pub(crate) fn read_reply(&mut self) -> Result<Reply> {
         let mut dss = Vec::new();
+        let mut budget = MAX_REPLY_BYTES;
         loop {
-            match read_dss(&mut self.transport) {
+            match read_dss(&mut self.transport, &mut budget) {
                 Ok(d) => {
                     #[cfg(test)]
                     crate::trace::trace_recv(&d);

@@ -18,7 +18,7 @@ use crate::value::Value;
 
 /// Size of the query blocks asked for. The server fills a block with as many rows as fit; a larger
 /// block means fewer round trips (the protocol allows up to 10 MB).
-const QUERY_BLOCK_SIZE: u32 = 256 * 1024;
+pub(crate) const QUERY_BLOCK_SIZE: u32 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SqlType {
