@@ -718,7 +718,12 @@ mod tests {
         let uri = std::env::var("TABLEX_TEST_DB2_URI").expect("set TABLEX_TEST_DB2_URI");
         let u = url::Url::parse(&uri).unwrap();
         let dec = |s: &str| percent_encoding::percent_decode_str(s).decode_utf8().unwrap().into_owned();
-        Config::new(u.host_str().unwrap(), u.port().unwrap(), u.path().trim_start_matches('/'), dec(u.username()), dec(u.password().unwrap_or("")))
+        let mut cfg = Config::new(u.host_str().unwrap(), u.port().unwrap(), u.path().trim_start_matches('/'), dec(u.username()), dec(u.password().unwrap_or("")));
+        // Auto sends no clear password outside TLS: a server that does not encrypt logins is asked for Plain
+        if !matches!(std::env::var("TABLEX_TEST_DB2_AUTH").as_deref(), Ok("encrypt_aes") | Ok("encrypt_des")) {
+            cfg.security = Security::Plain;
+        }
+        cfg
     }
 
     /// The fallback for servers that keep the DDM text in EBCDIC 500: the server accepts it here too.

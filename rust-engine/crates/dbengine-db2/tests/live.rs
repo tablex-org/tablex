@@ -9,6 +9,9 @@
 //!   cargo test -p dbengine-db2 --test live -- --ignored --nocapture --test-threads=1
 //! ```
 //!
+//! `security=auto` (the default) never sends a clear password outside TLS: against a server that does not
+//! encrypt logins (the container's default) add `?security=plain` to the URI.
+//!
 //! The SQL contract itself is covered by `engine-driver-conformance`'s `db2` test; these cover what
 //! is specific to Db2: the type mapping, paging in both modes and the speed of a big fetch, `;`
 //! scripts and compound blocks, the commit of every statement and the user's own transaction,
