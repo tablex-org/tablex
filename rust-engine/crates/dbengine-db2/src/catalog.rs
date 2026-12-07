@@ -94,9 +94,9 @@ pub(crate) fn resolve(
 }
 
 /// `column`, a LOB the catalog declares NOT NULL (`VIEWS.TEXT`, `TRIGGERS.TEXT`, `CHECKS.TEXT`), as an
-/// expression that may be NULL. `engine-drda` drops the first byte of the out-of-row value of a LOB
-/// column that is not nullable (the server sends no null indicator in front of it, the client strips
-/// one); a nullable result column reads right. Drop this when the client reads both.
+/// expression that may be NULL. The result column is then nullable, so its out-of-row value starts with a
+/// null indicator that `engine-drda` strips; `engine-drda` also reads a NOT NULL column (no indicator in
+/// front of the value), so this is not needed to get the right bytes. It only turns an empty text into NULL.
 pub(crate) fn lob(column: &str) -> String {
     format!("NULLIF({column}, '')")
 }
