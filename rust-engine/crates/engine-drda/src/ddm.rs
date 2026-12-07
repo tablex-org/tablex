@@ -320,15 +320,35 @@ pub(crate) fn split_object(buf: &[u8]) -> Result<(Object<'_>, &[u8])> {
         }
         (4, ll as usize - 4)
     };
-    if buf.len() < start + len {
-        return Err(protocol(format!("DDM object x{codepoint:04X} needs {} bytes, {} left", start + len, buf.len())));
+    // `len` may be a hostile 8-byte value: compare against what is left, never add to `start`
+    let left = buf.len() - start;
+    if len > left {
+        return Err(protocol(format!("DDM object x{codepoint:04X} needs {len} bytes, {left} left")));
     }
-    Ok((Object { codepoint, data: &buf[start..start + len] }, &buf[start + len..]))
+    let end = start + len;
+    Ok((Object { codepoint, data: &buf[start..end] }, &buf[end..]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_extended_length_beyond_the_buffer_is_an_error_not_a_panic() {
+        // ext = 12: an 8-byte length of u64::MAX would overflow `start + len`
+        let mut buf = vec![0x80, 12, 0x14, 0x5F];
+        buf.extend_from_slice(&u64::MAX.to_be_bytes());
+        buf.extend_from_slice(b"xy");
+        assert!(split_object(&buf).is_err());
+        let mut buf = vec![0x80, 12, 0x14, 0x5F];
+        buf.extend_from_slice(&(usize::MAX as u64 - 6).to_be_bytes());
+        assert!(split_object(&buf).is_err());
+        // a length that fits still works
+        let mut buf = vec![0x80, 6, 0x14, 0x5F, 0, 2];
+        buf.extend_from_slice(b"xy");
+        let (o, rest) = split_object(&buf).unwrap();
+        assert_eq!((o.data, rest.len()), (&b"xy"[..], 0));
+    }
 
     #[test]
     fn nested_objects_roundtrip() {
