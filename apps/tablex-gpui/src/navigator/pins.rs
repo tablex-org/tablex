@@ -91,6 +91,7 @@ impl NavigatorState {
                 self.node_pins.entry(id).or_insert(self.next_pin);
             }
         }
+        self.note_legacy_ids();
         self.pins_changed();
     }
 

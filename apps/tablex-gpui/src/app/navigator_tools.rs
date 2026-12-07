@@ -200,6 +200,8 @@ impl AppRoot {
     /// Reopens the remembered nodes of a connected connection that have loaded by now (never
     /// connects: a connection without a session keeps its nodes remembered).
     pub(super) fn continue_tree_restore(&mut self, connection: &str, cx: &mut Context<Self>) {
+        // A load may have moved pins saved by an earlier release to their rows.
+        self.persist_migrated_pins(cx);
         if !self.navigator.has_remembered_tree(connection) || !self.sessions.is_connected(connection) {
             return;
         }

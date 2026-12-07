@@ -87,6 +87,44 @@ impl AppRoot {
         }));
     }
 
+    /// Stores the pins the navigator moved from an id an earlier release saved to their row's
+    /// (`navigator::legacy_ids`): the new key is written, then the old one goes.
+    pub(super) fn persist_migrated_pins(&mut self, cx: &mut Context<Self>) {
+        let moved = self.navigator.take_migrated_pins();
+        if moved.is_empty() {
+            return;
+        }
+        let Some(db) = self.sidebar.pins_db.clone() else {
+            return;
+        };
+        let writes: Vec<(String, String, String)> = moved
+            .iter()
+            .filter_map(|(old, new)| {
+                let connection = navigator_ui::row_connection_id(new)?;
+                Some((crate::connections::storage_connection_id(connection), old.pin_key()?, new.pin_key()?))
+            })
+            .collect();
+        let previous = self.sidebar.pin_writes.take();
+        self.sidebar.pin_writes = Some(cx.spawn(async move |this, cx| {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            let result = smol::unblock(move || {
+                for (connection, old, new) in &writes {
+                    engine_storage::pinned_nodes::pin(&db, connection, new)?;
+                    engine_storage::pinned_nodes::unpin(&db, connection, old)?;
+                }
+                Ok::<_, engine_storage::app_db::AppDbError>(())
+            })
+            .await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, _| {
+                    this.report_warning(Area::Navigator, None, format!("Could not store a moved pin: {error}"));
+                });
+            }
+        }));
+    }
+
     /// Reads the stored pins once, off the UI thread, and applies them.
     pub(super) fn load_node_pins(&mut self, cx: &mut Context<Self>) {
         let Some(db) = self.sidebar.pins_db.clone() else {

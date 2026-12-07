@@ -426,3 +426,63 @@ fn a_stored_connection_pin_is_kept_by_the_store_and_read_again_by_a_new_window(c
         engine_storage::connection::delete_connection(&record.id).unwrap();
     }
 }
+
+#[gpui::test]
+fn a_collection_pin_saved_by_an_earlier_release_follows_its_row_and_is_stored_again(cx: &mut TestAppContext) {
+    let db = pins_db_path();
+    // What 0.1.17 stored for a pinned collection: the driver's id of the row, unscoped.
+    let driver_id = "database:fixture_db_0:collection:fixture_collection_02";
+    let old_key = serde_json::to_string(&["node", driver_id]).unwrap();
+    let storage = crate::connections::storage_connection_id(crate::ui_fixture::MONGO_ID);
+    engine_storage::pinned_nodes::pin(&db, &storage, &old_key).unwrap();
+
+    let (app, visual) = seeded_pins_app(cx, &db);
+    let old = NavigatorNodeId::Provider { connection: crate::ui_fixture::MONGO_ID.into(), node: driver_id.into() };
+    app.update(visual, |this, cx| this.load_node_pins(cx));
+    for _ in 0..200 {
+        visual.run_until_parked();
+        if app.read_with(visual, |this, _| this.navigator.is_pinned(&old)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The tree as a new start lists it: the connection, then its first database.
+    let mongo = NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() };
+    app.update(visual, |this, cx| {
+        this.navigator.toggle_expansion(&postgres_root());
+        this.navigator.reset_node(&mongo);
+        if let Some(request) = this.navigator.toggle_expansion(&mongo).request {
+            this.dispatch_scenario_load(request, cx);
+        }
+    });
+    visual.run_until_parked();
+    let database = app
+        .read_with(visual, |this, _| this.navigator.find_provider_child(&mongo, "database", "fixture_db_0", None))
+        .expect("the first Mongo database is listed");
+    app.update(visual, |this, cx| {
+        if let Some(request) = this.navigator.toggle_expansion(&database).request {
+            this.dispatch_scenario_load(request, cx);
+        }
+    });
+    visual.run_until_parked();
+    let collection = app
+        .read_with(visual, |this, _| {
+            this.navigator.find_provider_child(&database, "collection", "fixture_db_0", Some("fixture_collection_02"))
+        })
+        .expect("the collection is listed");
+    assert_ne!(collection, old, "the row has its scoped id");
+    assert_eq!(&sibling_labels(&app, visual, &database)[..2], ["fixture_collection_02", "fixture_collection_00"]);
+    assert_eq!(marked_rows(&app, visual), ["fixture_collection_02"]);
+    // The store keeps the pin under the row's id now, and the old key is gone.
+    let mut pins = Vec::new();
+    for _ in 0..200 {
+        visual.run_until_parked();
+        pins = engine_storage::pinned_nodes::list_all(&db).unwrap();
+        if pins.iter().all(|(_, key)| *key != old_key) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(pins, vec![(storage, collection.pin_key().unwrap())]);
+    remove_pins_db(&db);
+}

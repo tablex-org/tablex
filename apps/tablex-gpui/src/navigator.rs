@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use crate::connections::{ConnectionKind, SavedConnection};
 use crate::sidebar_preferences::SidebarPreferences;
 pub use engine_driver_api::sql::{SchemaObjectKind, SchemaObjectRef};
+mod legacy_ids;
 mod pins;
 mod projects;
 mod sidebar_view;
@@ -494,6 +495,11 @@ pub struct NavigatorState {
     /// Rows pinned to the top of their siblings, with the order they were pinned in (see
     /// [`pins`]); connections pin through their saved record instead.
     node_pins: HashMap<NavigatorNodeId, u64>,
+    /// Per connection, the provider ids of the pins and the remembered tree that may still be in
+    /// the form releases before 0.1.18 saved (see `legacy_ids`).
+    legacy_ids: HashMap<String, HashSet<String>>,
+    /// Pins moved from an old id to the row's id, for the app to store: (old, new).
+    migrated_pins: Vec<(NavigatorNodeId, NavigatorNodeId)>,
     /// The connections that have a pinned row.
     pinned_connections: HashSet<String>,
     next_pin: u64,
@@ -615,6 +621,7 @@ impl NavigatorState {
             })
             .filter(|(_, nodes)| !nodes.is_empty())
             .collect();
+        self.note_legacy_ids();
         self.tree_revision += 1;
     }
 
@@ -1784,6 +1791,9 @@ impl NavigatorState {
             }
             self.labels.insert(child.id.clone(), child.label);
             if let Some(provider) = provider {
+                if !self.legacy_ids.is_empty() {
+                    self.adopt_legacy_id(&child.id, &provider.driver_id);
+                }
                 self.provider_nodes.insert(child.id.clone(), provider);
             }
             added.push(child.id.clone());
@@ -5309,6 +5319,44 @@ mod tests {
         let a = provider_child_id(&provider_child_id(&root, "a"), "b/c");
         let b = provider_child_id(&provider_child_id(&root, "a/b"), "c");
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn pins_and_open_rows_saved_under_an_old_id_find_their_row_again() {
+        let node = |id: &str, kind: &str, payload: serde_json::Value| engine_driver_api::NavigatorNode {
+            id: id.into(), kind: kind.into(), label: id.into(), subtitle: None, icon: None,
+            has_children: true, payload, actions: vec!["open".into()],
+        };
+        let mut state = NavigatorState::new(vec![mongo_conn(CONN, "Mongo")]);
+        state.enable_provider(CONN);
+        let old = |node: &str| NavigatorNodeId::Provider { connection: CONN.into(), node: node.into() };
+        // What 0.1.17 saved, by the driver's bare names: a pinned database (a top-level id, which
+        // did not change), a pinned collection, the pin of `orders` (a database and a collection
+        // of that name shared it) and an open collection.
+        state.set_node_pins([old("shop"), old("payments"), old("orders")]);
+        state.set_remembered_tree(vec![(CONN.into(), vec![old("shop"), old("carts")])]);
+
+        let root = NavigatorNodeId::Connection { connection: CONN.into() };
+        let databases = ["shop", "orders"].map(|name| provider_child(&root, node(name, "database", serde_json::json!({"database": name}))));
+        let shop = databases[0].id.clone();
+        state.insert_provider_children(&root, databases.into());
+        assert!(state.is_pinned(&shop), "a top-level pin is the row's own id");
+        assert!(state.is_pinned(&old("orders")), "so is the database orders'");
+
+        let collections = ["payments", "carts", "orders"]
+            .map(|name| provider_child(&shop, node(name, "collection", serde_json::json!({"database": "shop", "collection": name}))));
+        let [payments, carts, orders] = [0, 1, 2].map(|at| collections[at].id.clone());
+        state.insert_provider_children(&shop, collections.into());
+        assert!(state.is_pinned(&payments), "the pin follows the collection");
+        assert!(!state.is_pinned(&old("payments")));
+        assert!(!state.is_pinned(&orders), "the top-level row of that name keeps its pin");
+        assert!(state.is_pinned(&old("orders")));
+        assert_eq!(state.take_migrated_pins(), vec![(old("payments"), payments.clone())]);
+        assert!(state.take_migrated_pins().is_empty(), "taken once");
+        // The remembered open collection reopens under its new id.
+        state.resume_tree(CONN);
+        assert!(state.is_expanded(&carts));
+        assert!(state.legacy_ids.is_empty(), "nothing is looked up any more");
     }
 
     /// The connection `CONN` opened and its databases loaded.
