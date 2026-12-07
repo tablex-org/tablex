@@ -174,6 +174,9 @@ multi_run:
   confirm_body:
     en: "The statements will run on:\n%{targets}\n\n%{summary}"
     vi: "Các câu lệnh sẽ chạy trên:\n%{targets}\n\n%{summary}"
+  confirm_dangerous:
+    en: "%{count} of them need your confirmation:\n%{list}"
+    vi: "%{count} trong số đó cần bạn xác nhận:\n%{list}"
   confirm_run:
     en: Run
     vi: Chạy

@@ -89,7 +89,7 @@ struct MrRig<'a> {
     editor: u64,
 }
 
-const MR_SQL: &str = "UPDATE orders SET status = 'x';\nSELECT 1";
+const MR_SQL: &str = "UPDATE orders SET status = 'x' WHERE id = 1;\nSELECT 1";
 
 /// The Postgres fixture with a SQL editor tab on its `warehouse.public`, and the fakes wired in.
 fn mr_rig(cx: &mut TestAppContext) -> MrRig<'_> {
@@ -272,7 +272,7 @@ fn a_run_lists_every_target_with_its_status_rows_and_time_and_a_result_set_opens
     assert!((2..=4).contains(&most), "ran {most} at a time");
     // Each target ran both statements on its own session, in order.
     let log = rig.log();
-    assert_eq!(log.iter().filter(|line| line.ends_with(":UPDATE orders SET status = 'x'")).count(), total);
+    assert_eq!(log.iter().filter(|line| line.ends_with(":UPDATE orders SET status = 'x' WHERE id = 1")).count(), total);
     assert_eq!(log.iter().filter(|line| line.ends_with(":SELECT 1")).count(), total);
     assert!(rig.visual.debug_bounds("mr-result-0").is_some() && rig.visual.debug_bounds("mr-status-0").is_some());
     assert!(rig.visual.debug_bounds("mr-summary").is_some(), "the summary line");
@@ -434,6 +434,51 @@ fn a_read_only_connection_refuses_a_write_but_not_a_read_and_a_production_one_as
     settle(rig.visual);
     rig.wait_ended();
     assert!(rig.statuses().iter().all(|status| *status == Status::Done));
+}
+
+#[gpui::test]
+fn a_run_asks_about_the_dangerous_statements_while_the_connection_confirms_them_and_not_when_it_does_not(cx: &mut TestAppContext) {
+    use crate::app::multi_run::runner::Settings;
+    use crate::app::multi_run::RunRequest;
+    let mut rig = mr_rig(cx);
+    let target = Namespace { connection: OA_PG.into(), database: "warehouse".into(), schema: "public".into() };
+    let request = |statements: &[&str]| RunRequest {
+        tab_id: 0,
+        source_tab: None,
+        targets: vec![target.clone()],
+        statements: statements.iter().map(|sql| (*sql).to_owned()).collect(),
+        write: Some("DELETE".into()),
+        settings: Settings::default(),
+    };
+    let gate = |rig: &mut MrRig<'_>, statements: &[&str]| rig.app.read_with(rig.visual, |this, _| this.multi_run_gate(&request(statements)));
+    // The dangerous ones are listed with their position; the safe one is not.
+    let asked = gate(&mut rig, &["UPDATE orders SET status = 'x' WHERE id = 1", "DELETE FROM orders", "DROP TABLE t"]).expect("not refused").expect("it asks");
+    assert_eq!(asked.dangers.len(), 2, "{:?}", asked.dangers);
+    assert!(asked.dangers[0].starts_with("2. DELETE FROM orders") && asked.dangers[1].starts_with("3. DROP TABLE t"), "{:?}", asked.dangers);
+    assert!(gate(&mut rig, &["UPDATE orders SET status = 'x' WHERE id = 1"]).expect("not refused").is_none(), "nothing dangerous: it just runs");
+    // The setting is off: the user chose to run what they write.
+    rig.app.update(rig.visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.editor.confirm_dangerous = false;
+        *this.settings = std::sync::Arc::new(settings);
+    });
+    assert!(gate(&mut rig, &["DELETE FROM orders", "DROP TABLE t"]).expect("not refused").is_none());
+    rig.app.update(rig.visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.editor.confirm_dangerous = true;
+        *this.settings = std::sync::Arc::new(settings);
+    });
+
+    // In the tab: Run asks, and nothing runs before the answer.
+    let editor = rig.editor;
+    rig.app.update(rig.visual, |this, _| this.workspace.tab_mut(editor).unwrap().sql = "DELETE FROM orders".into());
+    rig.open();
+    rig.click("mr-run");
+    assert!(rig.visual.debug_bounds("mr-confirm").is_some(), "a DELETE without WHERE asks");
+    assert!(rig.log().is_empty() && rig.snapshot().results.is_empty());
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    assert!(rig.log().is_empty(), "declined: nothing ran");
 }
 
 #[gpui::test]

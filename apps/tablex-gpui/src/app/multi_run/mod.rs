@@ -8,7 +8,8 @@
 //!
 //! Gates: a connection that is read-only refuses a statement that writes (as the editor does); a connection of a Production type (or one
 //! that confirms executions) asks first, listing the targets; a connection that is not open, not SQL or an in-memory SQLite database
-//! cannot be a target. The sessions are never a tab's own: a transaction open in an editor is neither joined nor ended.
+//! cannot be a target. A connection whose "Confirm dangerous statements" is on asks about the statements the editor would ask about (a
+//! `DROP`, a `DELETE` or `UPDATE` without `WHERE`), listing them. The sessions are never a tab's own: a transaction open in an editor is neither joined nor ended.
 
 mod driver;
 pub(in crate::app) mod runner;
@@ -56,6 +57,14 @@ pub(super) struct RunRequest {
     /// The first keyword that writes, when the statements write.
     pub(super) write: Option<String>,
     pub(super) settings: Settings,
+}
+
+/// What the user is asked before a run starts.
+pub(super) struct Confirmation {
+    /// Each connection with its targets.
+    pub(super) targets: String,
+    /// The dangerous statements, one line each (numbered, with the reason).
+    pub(super) dangers: Vec<String>,
 }
 
 /// Whether manual transactions are offered on `kind` (ClickHouse has none).
@@ -164,11 +173,19 @@ impl AppRoot {
             Ok(confirm) => confirm,
             Err(message) => return self.multi_run_refused(tab_id, message, cx),
         };
-        let Some(lines) = confirm else { return self.launch_multi_run(request, cx) };
+        let Some(Confirmation { targets: lines, dangers }) = confirm else { return self.launch_multi_run(request, cx) };
         let root = cx.entity().downgrade();
         let summary = if request.statements.len() == 1 { t!("multi_run.statement_one").into_owned() } else { t!("multi_run.statements", count = request.statements.len()).into_owned() };
         let title = if request.write.is_some() { t!("multi_run.confirm_title_write") } else { t!("multi_run.confirm_title") };
-        let body = t!("multi_run.confirm_body", targets = lines, summary = summary).into_owned();
+        let mut body = t!("multi_run.confirm_body", targets = lines, summary = summary).into_owned();
+        if !dangers.is_empty() {
+            const LISTED: usize = 6;
+            let mut list: Vec<String> = dangers.iter().take(LISTED).cloned().collect();
+            if dangers.len() > LISTED {
+                list.push(t!("script_run.and_more", more = dangers.len() - LISTED).into_owned());
+            }
+            body = format!("{body}\n\n{}", t!("multi_run.confirm_dangerous", count = dangers.len(), list = list.join("\n")));
+        }
         let request = std::rc::Rc::new(std::cell::RefCell::new(Some(request)));
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let (root, request) = (root.clone(), request.clone());
@@ -186,14 +203,16 @@ impl AppRoot {
         });
     }
 
-    /// What the connections of the targets allow: `Err` with why the run is refused, `Ok(None)` when it may run, `Ok(Some(lines))` when
-    /// it asks first (the lines name each connection with its targets).
-    fn multi_run_gate(&self, request: &RunRequest) -> Result<Option<String>, String> {
+    /// What the connections of the targets allow: `Err` with why the run is refused, `Ok(None)` when it may run, `Ok(Some(..))` when it
+    /// asks first (the lines name each connection with its targets, then the dangerous statements).
+    pub(super) fn multi_run_gate(&self, request: &RunRequest) -> Result<Option<Confirmation>, String> {
         if request.targets.is_empty() {
             return Err(t!("multi_run.refused_no_target").into_owned());
         }
         let mut lines: Vec<String> = Vec::new();
         let mut confirm = false;
+        // The statements a connection that confirms dangerous ones would ask about, by position (the lexer is the connection's own).
+        let mut dangers: std::collections::BTreeMap<usize, &'static str> = std::collections::BTreeMap::new();
         let mut seen: Vec<&str> = Vec::new();
         for target in &request.targets {
             if seen.contains(&target.connection.as_str()) {
@@ -212,10 +231,19 @@ impl AppRoot {
             let effective = self.effective_for(&target.connection);
             let production = effective.connection_type.as_ref().is_some_and(|ty| ty.is_production());
             confirm |= effective.confirm_execute || (request.write.is_some() && production);
+            if effective.confirm_dangerous {
+                let lex = self.sql_lex_for_connection(&target.connection);
+                for (at, statement) in request.statements.iter().enumerate() {
+                    if let Some(danger) = engine_driver_kit::sql::classify(statement, &lex).danger {
+                        dangers.entry(at).or_insert(danger.reason);
+                    }
+                }
+            }
             let places: Vec<String> = request.targets.iter().filter(|other| other.connection == target.connection).map(|other| other.label().to_string()).collect();
             lines.push(format!("  \u{2022} {}: {}", self.connection_subject(&target.connection, &effective), places.join(", ")));
         }
-        Ok(confirm.then(|| lines.join("\n")))
+        let dangers: Vec<String> = dangers.into_iter().map(|(at, reason)| format!("{}. {} \u{2014} {reason}", at + 1, crate::script_run::one_line(&request.statements[at], 70))).collect();
+        Ok((confirm || !dangers.is_empty()).then(|| Confirmation { targets: lines.join("\n"), dangers }))
     }
 
     /// Said to the tab once the update that asked for the run is over (the tab is being updated by its own button right now).
