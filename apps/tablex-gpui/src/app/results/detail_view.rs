@@ -686,7 +686,7 @@ impl AppRoot {
         // A geometry value on its Map view: the drawing needs room.
         let geo_shown = !editing && has_detail && self.geo_map_shown(tab_id, detail);
         // About three lines of the value and its border, in every placement.
-        let value_min_height = if geo_shown { 220.0 } else { 64.0 };
+        let value_min_height: f32 = if geo_shown { 220.0 } else { 64.0 };
 
         let placement_root = cx.entity().downgrade();
         let placement = super::placement::panel_place_button(
@@ -897,7 +897,18 @@ impl AppRoot {
         let json_like = detail.formatted_json.is_some();
         let mode = self.view(tab_id).detail_ui.value_mode;
         let binary = detail.binary.as_ref().filter(|_| !editing);
-        let convert_options = if editing { Vec::new() } else { detail.convert_options.clone() };
+        // The viewer already shows the pretty JSON in Formatted mode: "JSON pretty" would repeat it.
+        let viewer_shows_pretty_json = json_like && !is_mongo && mode == crate::cell_value::ValueMode::Formatted;
+        let convert_options: Vec<_> = if editing {
+            Vec::new()
+        } else {
+            detail
+                .convert_options
+                .iter()
+                .copied()
+                .filter(|kind| !(viewer_shows_pretty_json && *kind == crate::cell_value::ConvertKind::JsonPretty))
+                .collect()
+        };
         let source_column = detail.source_column;
         let active_convert = scoped_convert(
             &self.view(tab_id).detail_ui.convert,
@@ -912,6 +923,9 @@ impl AppRoot {
             .and_then(|kind| {
                 crate::cell_value::convert_preview(kind, &detail.value, display_zone.as_ref()).map(|text| (kind, text))
             });
+        // A JSON viewer above a preview keeps room for about ten lines: the panel body scrolls instead of
+        // squeezing the viewer to two.
+        let value_min_height = if json_like && convert_preview.is_some() { value_min_height.max(180.0) } else { value_min_height };
         // A Base64 value viewed as an image: the picture goes in the value box, as a binary value's does.
         let converted_image = active_convert
             .filter(|kind| kind.is_image())

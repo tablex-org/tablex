@@ -2,6 +2,7 @@
 // stored, the choice kept per column of the tab. The conversions themselves are tested in `value_view` and
 // `cell_value`; these drive the panel and the copy.
 
+const VIEW_AS_JSON: &str = r#"{"id":42,"name":"Ada","tags":["a","b"],"active":true}"#;
 const VIEW_AS_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 fn view_as_app(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext, u64) {
@@ -12,6 +13,7 @@ fn view_as_app(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::Vi
             arrow_schema::Field::new("ts", arrow_schema::DataType::Utf8, true),
             arrow_schema::Field::new("other", arrow_schema::DataType::Utf8, true),
             arrow_schema::Field::new("pic", arrow_schema::DataType::Utf8, true),
+            arrow_schema::Field::new("doc", arrow_schema::DataType::Utf8, true),
         ]));
         let column = |values: Vec<Option<&str>>| {
             std::sync::Arc::new(arrow_array::StringArray::from(values)) as arrow_array::ArrayRef
@@ -22,12 +24,13 @@ fn view_as_app(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::Vi
                 column(vec![Some("1752033379687"), Some("1752033380000"), Some("plain")]),
                 column(vec![Some("1752033379687"), Some("1752033380000"), Some("plain")]),
                 column(vec![Some(VIEW_AS_PNG), Some("plain"), Some("plain")]),
+                column(vec![Some(VIEW_AS_JSON), Some("plain"), Some("plain")]),
             ],
         )
         .expect("valid test batch");
         let runtime = this.workspace.runtime_mut(tab_id).expect("query runtime");
         runtime.grid = GridState::new(GridContentSource::Arrow(ArrowGridSource::new(vec![std::sync::Arc::new(batch)])));
-        runtime.structure_columns = ["ts", "other", "pic"]
+        runtime.structure_columns = ["ts", "other", "pic", "doc"]
             .iter()
             .map(|name| catalog_column(name, "text"))
             .collect();
@@ -143,4 +146,29 @@ fn copy_as_converted_copies_each_selected_value_converted(cx: &mut TestAppContex
         this.av_mut().grid_ui.context_cell = Some(CellPosition { row: 2, column: 1 });
         assert!(this.converted_copy_options(tab_id).is_empty());
     });
+}
+
+#[gpui::test]
+fn json_pretty_is_not_offered_while_the_viewer_shows_it_and_the_viewer_keeps_its_room(cx: &mut TestAppContext) {
+    use crate::cell_value::{ConvertKind, ValueMode};
+    let (app, cx, _tab_id) = view_as_app(cx);
+    view_as_select(&app, cx, 0, 3);
+    assert!(cx.debug_bounds("cell-detail-json-value").is_some(), "the viewer shows the formatted JSON");
+    // Formatted JSON is on screen: "JSON pretty" would repeat it, so a choice of it shows nothing more.
+    app.update(cx, |this, cx| {
+        this.av_mut().detail_ui.convert.insert(3, ConvertKind::JsonPretty);
+        cx.notify();
+    });
+    view_as_settle(cx);
+    assert!(cx.debug_bounds("cell-detail-convert-preview").is_none());
+    // Raw shows the text as stored: now the pretty form is a conversion, and the viewer above it keeps room for its lines.
+    app.update(cx, |this, cx| {
+        this.av_mut().detail_ui.value_mode = ValueMode::Raw;
+        cx.notify();
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(520.0)));
+    view_as_settle(cx);
+    assert!(cx.debug_bounds("cell-detail-convert-preview").is_some());
+    let viewer = cx.debug_bounds("cell-detail-json-value").expect("the viewer");
+    assert!(f32::from(viewer.size.height) >= 150.0, "the viewer keeps room for its lines: {:?}", viewer.size);
 }
