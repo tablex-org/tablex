@@ -20,6 +20,8 @@ pub struct Change {
     /// The two status letters (`M.`, `.D`, `??`, `UU`, ...).
     pub code: String,
     pub path: String,
+    /// A rename: the path it had (its removal is part of the change).
+    pub old_path: Option<String>,
 }
 
 /// Where the work tree stands.
@@ -54,13 +56,14 @@ pub fn parse_status(output: &str) -> Status {
             }
             continue;
         }
+        let mut old_path = None;
         let (code, path) = match entry.as_bytes().first() {
             // `1 XY sub mH mI mW hH hI path`
             Some(b'1') => (nth(entry, 1), after_fields(entry, 8)),
             // `2 XY sub mH mI mW hH hI Xscore path`, then the old path.
             Some(b'2') => {
                 let change = (nth(entry, 1), after_fields(entry, 9));
-                fields.next();
+                old_path = fields.next().filter(|old| !old.is_empty()).map(str::to_owned);
                 change
             }
             // `u XY sub m1 m2 m3 mW h1 h2 h3 path`
@@ -69,7 +72,7 @@ pub fn parse_status(output: &str) -> Status {
             _ => continue,
         };
         if let (Some(code), Some(path)) = (code, path) {
-            status.changes.push(Change { code: code.to_owned(), path: path.to_owned() });
+            status.changes.push(Change { code: code.to_owned(), path: path.to_owned(), old_path });
         }
     }
     status
@@ -184,11 +187,22 @@ pub fn push(dir: &Path) -> Result<String, GitError> {
     run(dir, &["push"], NETWORK_TIMEOUT)
 }
 
-/// Stages and commits what changed under `dir` and nothing else: `git add -A -- .` then a commit of that
-/// pathspec only, so a file staged elsewhere in the repository stays staged and out of the commit.
-pub fn commit(dir: &Path, message: &str) -> Result<String, GitError> {
-    run(dir, &["add", "-A", "--", "."], WRITE_TIMEOUT)?;
-    run(dir, &["commit", "-m", message, "--", "."], WRITE_TIMEOUT)
+/// Stages and commits exactly `changes` (what the commit dialog listed) and nothing else: `git add -A -- <paths>`
+/// then a commit of those paths only, so a file made after the list was shown, or staged elsewhere in the
+/// repository, stays out of the commit. The paths of a status are from the top of the repository, and are
+/// literal (no glob in a file name). The old path of a rename is in the commit, not in the add (it is gone from
+/// the work tree and the index already: `add` does not know it).
+pub fn commit(dir: &Path, message: &str, changes: &[Change]) -> Result<String, GitError> {
+    if changes.is_empty() {
+        return Err(GitError::Failed("nothing to commit".into()));
+    }
+    let spec = |path: &String| format!(":(top,literal){path}");
+    let added: Vec<String> = changes.iter().map(|change| spec(&change.path)).collect();
+    let committed: Vec<String> = changes.iter().flat_map(|change| [Some(&change.path), change.old_path.as_ref()]).flatten().map(spec).collect();
+    let args = |head: &[&str], specs: &[String]| -> Vec<String> { head.iter().map(|arg| (*arg).to_owned()).chain(specs.iter().cloned()).collect() };
+    let run_args = |args: Vec<String>| run(dir, &args.iter().map(String::as_str).collect::<Vec<_>>(), WRITE_TIMEOUT);
+    run_args(args(&["add", "-A", "--"], &added))?;
+    run_args(args(&["commit", "-m", message, "--"], &committed))
 }
 
 #[cfg(test)]
@@ -228,6 +242,46 @@ mod tests {
             ],
             "a path with a space stays whole, a rename lists its new path once, ignored files are not changes"
         );
+        assert_eq!(status.changes[2].old_path.as_deref(), Some("queries/a.sql"), "a rename keeps the path it had");
+        assert!(status.changes.iter().filter(|change| change.code != "R.").all(|change| change.old_path.is_none()));
+    }
+
+    #[test]
+    fn a_commit_takes_exactly_the_listed_paths_with_renames_and_deletions_and_not_a_file_made_after() {
+        if !have_git() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        let project = repo.join("db");
+        std::fs::create_dir_all(&project).unwrap();
+        git(&repo, &["init", "-b", "main"]);
+        identify(&repo);
+        for name in ["a.sql", "b.sql", "c.sql", "[x].sql"] {
+            std::fs::write(project.join(name), "select 1;\n").unwrap();
+        }
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-m", "first"]);
+        std::fs::write(project.join("a.sql"), "select 2;\n").unwrap();
+        git(&repo, &["mv", "db/b.sql", "db/renamed.sql"]);
+        std::fs::remove_file(project.join("c.sql")).unwrap();
+        std::fs::write(project.join("new.sql"), "select 3;\n").unwrap();
+        std::fs::write(project.join("[x].sql"), "select 4;\n").unwrap();
+        // This is what the dialog showed.
+        let listed = status(&project).unwrap().changes;
+        assert_eq!(listed.len(), 5, "{listed:?}");
+        // A file made after the dialog opened is not in the list, and stays out of the commit.
+        std::fs::write(project.join("late.sql"), "select 5;\n").unwrap();
+        commit(&project, "listed only", &listed).unwrap();
+        let shown = Command::new("git").args(["show", "--name-status", "--format=%s", "HEAD"]).current_dir(&repo).output().unwrap();
+        let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+        for expected in ["listed only", "M\tdb/a.sql", "R100\tdb/b.sql\tdb/renamed.sql", "D\tdb/c.sql", "A\tdb/new.sql", "M\tdb/[x].sql"] {
+            assert!(shown.contains(expected), "{expected} in {shown}");
+        }
+        assert!(!shown.contains("late.sql"), "{shown}");
+        let left = status(&project).unwrap().changes;
+        assert_eq!(left.iter().map(|change| (change.code.as_str(), change.path.as_str())).collect::<Vec<_>>(), [("??", "db/late.sql")]);
+        assert!(commit(&project, "none", &[]).is_err());
     }
 
     #[test]
@@ -302,7 +356,7 @@ mod tests {
         let dirty = status(&project).unwrap();
         let paths: Vec<_> = dirty.changes.iter().map(|change| change.path.as_str()).collect();
         assert_eq!(paths.len(), 2, "only the project's own files count: {paths:?}");
-        commit(&project, "daily report").unwrap();
+        commit(&project, "daily report", &dirty.changes).unwrap();
         let committed = Command::new("git").args(["show", "--name-only", "--format=%s", "HEAD"]).current_dir(&alice).output().unwrap();
         let committed = String::from_utf8_lossy(&committed.stdout).into_owned();
         assert!(committed.starts_with("daily report") && committed.contains("db/a.sql") && committed.contains("db/new.sql"), "{committed}");
@@ -311,7 +365,7 @@ mod tests {
         push(&project).unwrap();
         assert_eq!(status(&project).unwrap().ahead, 0);
         // Nothing to commit is an error with git's own words, not a silent success.
-        assert!(matches!(commit(&project, "empty"), Err(GitError::Failed(_))));
+        assert!(matches!(commit(&project, "empty", &status(&project).unwrap().changes), Err(GitError::Failed(_))));
 
         // Bob clones, commits and pushes; Alice sees it behind, and a pull brings it in.
         git(root.path(), &["clone", remote.to_str().unwrap(), "bob"]);
@@ -332,7 +386,7 @@ mod tests {
         git(&bob, &["commit", "-m", "bob again"]);
         git(&bob, &["push"]);
         std::fs::write(project.join("d.sql"), "select 6;\n").unwrap();
-        commit(&project, "alice again").unwrap();
+        commit(&project, "alice again", &status(&project).unwrap().changes).unwrap();
         let head = |dir: &Path| String::from_utf8_lossy(&Command::new("git").args(["rev-parse", "HEAD"]).current_dir(dir).output().unwrap().stdout).into_owned();
         let before = head(&alice);
         let error = pull(&project).unwrap_err();

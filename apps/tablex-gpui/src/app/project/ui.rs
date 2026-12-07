@@ -405,7 +405,7 @@ impl AppRoot {
                                 this.project_notice(&t!("project.commit_needs_message"), cx);
                                 this.show_commit_dialog(root, changes, String::new(), cx);
                             } else {
-                                this.commit_project(root, text, cx);
+                                this.commit_project(root, text, changes, cx);
                             }
                         });
                     }),
@@ -415,7 +415,8 @@ impl AppRoot {
         });
     }
 
-    fn commit_project(&mut self, root: PathBuf, message: String, cx: &mut Context<Self>) {
+    /// Commits exactly `changes`, the files the dialog showed.
+    fn commit_project(&mut self, root: PathBuf, message: String, changes: Vec<git::Change>, cx: &mut Context<Self>) {
         let Some(open) = self.projects.project_mut(&root) else {
             return;
         };
@@ -424,7 +425,7 @@ impl AppRoot {
         self.sync_project_nav();
         let job = cx.background_executor().spawn({
             let root = root.clone();
-            async move { smol::unblock(move || git::commit(&root, &message).map(|_| ())).await }
+            async move { smol::unblock(move || git::commit(&root, &message, &changes).map(|_| ())).await }
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;
