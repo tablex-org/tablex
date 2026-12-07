@@ -170,7 +170,8 @@ pub fn is_work_tree(dir: &Path) -> bool {
 /// The branch, what it is ahead of and behind, and the changed paths under `dir` (the project folder: the
 /// rest of the repository is not this project's).
 pub fn status(dir: &Path) -> Result<Status, GitError> {
-    run(dir, &["status", "--porcelain=v2", "--branch", "-z", "--", "."], STATUS_TIMEOUT).map(|out| parse_status(&out))
+    // No optional locks: a look must not take the index lock from the user's own git.
+    run(dir, &["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--", "."], STATUS_TIMEOUT).map(|out| parse_status(&out))
 }
 
 /// `git pull --ff-only`: it never merges or rebases; a branch that diverged says so and stays as it is.

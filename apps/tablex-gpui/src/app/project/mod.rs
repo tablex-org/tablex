@@ -217,9 +217,11 @@ struct Snapshot {
     git: Option<git::Status>,
 }
 
-fn snapshot(root: &Path) -> Snapshot {
+/// `trusted`: git runs only for a folder the user trusts, since a folder from elsewhere can carry a
+/// `.git/config` that has git run a command of its own (`core.fsmonitor` and the like).
+fn snapshot(root: &Path, trusted: bool) -> Snapshot {
     let (entries, fingerprint) = scan(root);
-    let git = git::is_work_tree(root).then(|| git::status(root).ok()).flatten();
+    let git = (trusted && git::is_work_tree(root)).then(|| git::status(root).ok()).flatten();
     Snapshot { project: files::load(root).map_err(|error| error.to_string()), entries, fingerprint, git }
 }
 
@@ -324,9 +326,10 @@ impl AppRoot {
         if !self.projects.scanning.insert(root.clone()) {
             return;
         }
+        let trusted = self.projects.state.is_trusted(&root, files::repo_root(&root).as_deref());
         let job = cx.background_executor().spawn({
             let root = root.clone();
-            async move { smol::unblock(move || snapshot(&root)).await }
+            async move { smol::unblock(move || snapshot(&root, trusted)).await }
         });
         cx.spawn(async move |this, cx| {
             let found = job.await;
