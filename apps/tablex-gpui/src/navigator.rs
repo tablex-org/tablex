@@ -2528,11 +2528,24 @@ pub fn table_item_child(
     })
 }
 
+/// The tree id of a provider node. A MongoDB driver names a collection by its bare name, which
+/// two databases of one connection (or a database of that name) share: such an id gets its
+/// database, length-prefixed, so each row, its metadata and its selection stay its own.
+fn provider_node_id(node: &engine_driver_api::NavigatorNode) -> String {
+    let text = |key: &str| node.payload.get(key).and_then(serde_json::Value::as_str);
+    match (node.kind.as_str(), text("database"), text("collection")) {
+        ("collection", Some(database), Some(collection)) if node.id == collection => {
+            format!("collection:{}:{database}:{collection}", database.len())
+        }
+        _ => node.id.clone(),
+    }
+}
+
 pub fn provider_child(connection: &str, node: engine_driver_api::NavigatorNode) -> LoadedChild {
     LoadedChild {
         id: NavigatorNodeId::Provider {
             connection: connection.to_string(),
-            node: node.id,
+            node: provider_node_id(&node),
         },
         label: node.label,
         object_kind: None,
@@ -5222,7 +5235,7 @@ mod tests {
     #[test]
     fn set_provider_has_children_reports_changes_and_collapses() {
         let mut state = NavigatorState::new(vec![]);
-        let id = NavigatorNodeId::Provider { connection: "c".into(), node: "n".into() };
+        let id = NavigatorNodeId::Provider { connection: "c".into(), node: "collection:1:d:n".into() };
         assert!(!state.set_provider_has_children(&id, true), "unknown node: nothing to change");
         state.insert_provider_children(
             &NavigatorNodeId::Connection { connection: "c".into() },
@@ -5238,6 +5251,46 @@ mod tests {
         state.expanded.insert(id.clone());
         assert!(state.set_provider_has_children(&id, false));
         assert!(!state.expanded.contains(&id));
+    }
+
+    #[test]
+    fn a_collection_name_shared_by_two_databases_keeps_one_row_each() {
+        // The MongoDB driver names a database and a collection by their bare names.
+        let bare = |id: &str, kind: &str, payload: serde_json::Value| engine_driver_api::NavigatorNode {
+            id: id.into(), kind: kind.into(), label: id.into(), subtitle: None, icon: None,
+            has_children: kind == "database", payload, actions: vec!["open".into()],
+        };
+        let database = |name: &str| bare(name, "database", serde_json::json!({"database": name}));
+        let collection = |database: &str, name: &str| {
+            bare(name, "collection", serde_json::json!({"database": database, "collection": name}))
+        };
+        let mut state = NavigatorState::new(vec![]);
+        let root = NavigatorNodeId::Connection { connection: "c".into() };
+        let children = ["test", "live", "payments"].map(|name| provider_child("c", database(name)));
+        let databases: Vec<_> = children.iter().map(|child| child.id.clone()).collect();
+        state.insert_provider_children(&root, children.into());
+        for (parent, name) in databases.iter().zip(["test", "live", "payments"]) {
+            state.insert_provider_children(parent, vec![provider_child("c", collection(name, "payments"))]);
+        }
+
+        let rows: Vec<_> = ["test", "live", "payments"]
+            .map(|name| state.provider_collection_nodes("c", name))
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(rows.len(), 3, "one payments row per database: {rows:?}");
+        let ids: HashSet<_> = rows.iter().map(|(id, _)| id.clone()).collect();
+        assert_eq!(ids.len(), 3, "each row has its own id: {rows:?}");
+        assert!(databases.iter().all(|id| !ids.contains(id)), "no collection takes a database's id");
+        for (id, name) in &rows {
+            assert_eq!(name, "payments");
+            let node = state.provider_node(id).expect("metadata of the row");
+            let owner = node.payload["database"].as_str().unwrap();
+            assert_eq!(state.provider_collection_nodes("c", owner), vec![(id.clone(), name.clone())]);
+        }
+        // An id the driver already made unique is kept as it is.
+        let unique = provider_child("c", bare("database:test:collection:x", "collection", serde_json::json!({"database": "test", "collection": "x"})));
+        assert_eq!(unique.id, NavigatorNodeId::Provider { connection: "c".into(), node: "database:test:collection:x".into() });
     }
 
     /// The connection `CONN` opened and its databases loaded.
