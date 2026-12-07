@@ -34,12 +34,19 @@ pub(super) enum AfterSave {
 /// Why a format was refused, in the language of the interface (the guard's own text is English); the text of any
 /// other error as it is.
 pub(super) fn format_reason(error: &FormatError) -> String {
-    use crate::sql_format::guard::GuardViolation;
     let violation = match error {
         FormatError::Refused(violation) => violation,
         FormatError::Disagreement(disagreement) => &disagreement.violation,
+        FormatError::ToolNotInstalled => return t!("editor.format_reason_tool_missing").into_owned(),
+        FormatError::NotConfigured => return t!("editor.format_reason_not_configured").into_owned(),
         other => return other.to_string(),
     };
+    violation_reason(violation)
+}
+
+/// [`format_reason`] of a guard's complaint.
+fn violation_reason(violation: &crate::sql_format::guard::GuardViolation) -> String {
+    use crate::sql_format::guard::GuardViolation;
     match violation {
         GuardViolation::Unterminated => t!("editor.format_reason_unterminated"),
         GuardViolation::ExecutableComment => t!("editor.format_reason_executable_comment"),
@@ -175,7 +182,7 @@ impl AppRoot {
             }
             Err(error) => {
                 self.report_warning(Area::App, None, format!("Format SQL: {error}"));
-                let why = shortened(&error.to_string());
+                let why = shortened(&format_reason(&error));
                 let message = match self.point_at_format_error(tab_id, &text, &target, &error, window, cx) {
                     Some((line, column)) => t!("editor.format_failed_at", line = line, column = column, error = why),
                     None => t!("editor.format_failed", error = why),
@@ -288,14 +295,14 @@ impl AppRoot {
             let first_difference = disagreement.first_difference();
             dialog
                 .width(px(480.0))
-                .title(format!("{} changed more than the layout", disagreement.source))
+                .title(t!("editor.format_disagree_title", source = disagreement.source).into_owned())
                 .child(
                     div()
                         .debug_selector(|| "format-disagree-body".into())
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
-                        .child(format!("Its text is not the same statement as yours: {}.", disagreement.violation))
+                        .child(t!("editor.format_disagree_body", reason = violation_reason(&disagreement.violation)).into_owned())
                         .children(first_difference)
                         .child(t!("editor.apply_it_anyway_or_keep_your_text")),
                 )

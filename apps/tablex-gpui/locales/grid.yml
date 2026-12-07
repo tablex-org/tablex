@@ -204,6 +204,18 @@ grid:
   current_page:
     en: Current Page
     vi: Trang hiện tại
+  export_page:
+    en: "Page %{label}"
+    vi: "Trang %{label}"
+  export_csv_headers:
+    en: CSV with Headers
+    vi: CSV kèm tiêu đề
+  export_text_headers:
+    en: Text with Headers
+    vi: Văn bản kèm tiêu đề
+  export_selected_cells:
+    en: "Selected Cells %{label}"
+    vi: "Các ô đã chọn %{label}"
   sql_export_needs:
     en: SQL export needs
     vi: Xuất SQL cần

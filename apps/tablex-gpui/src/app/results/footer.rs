@@ -681,7 +681,7 @@ impl AppRoot {
                             let selected_root = root.clone();
                             let format = *format;
                             menu.item(
-                                PopupMenuItem::new(format!("Current Page {label}")).on_click(
+                                PopupMenuItem::new(t!("app_text.current_page", label = format.menu_name(label))).on_click(
                                     move |_, window, app| {
                                         let _ = page_root.update(app, |this, cx| {
                                             this.export_context_selection(tab_id, format, true, window, cx)
@@ -690,7 +690,7 @@ impl AppRoot {
                                 ),
                             )
                             .item(
-                                PopupMenuItem::new(format!("Selected Cells {label}")).on_click(
+                                PopupMenuItem::new(t!("grid.export_selected_cells", label = format.menu_name(label))).on_click(
                                     move |_, window, app| {
                                         let _ = selected_root.update(app, |this, cx| {
                                             this.export_context_selection(tab_id, format, false, window, cx)

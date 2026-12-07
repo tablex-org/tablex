@@ -220,7 +220,7 @@ impl AppRoot {
         let notice = state.notice.clone();
 
         let label = |text: &'static str| {
-            div().text_size(px(11.0)).text_color(theme::text_muted()).whitespace_nowrap().child(text)
+            div().text_size(px(11.0)).text_color(theme::text_muted()).whitespace_nowrap().child(tstatic!(text))
         };
         let field = |text: &'static str, selector: &'static str, width: f32, control: AnyElement| {
             div()
@@ -250,35 +250,35 @@ impl AppRoot {
                 let count = aggregation == Some(Aggregation::Count);
                 strip
                     .child(field(
-                        "Type",
+                        "chart.field_type",
                         "chart-kind",
                         110.0,
                         Select::new(&kind_state).id(("chart-kind-select", tab_id)).with_size(Size::Small).menu_width(px(140.0)).into_any_element(),
                     ))
                     .child(field(
-                        "X",
+                        "chart.field_x",
                         "chart-x",
                         170.0,
                         Select::new(&x_state)
                             .id(("chart-x-select", tab_id))
                             .with_size(Size::Small)
-                            .search_placeholder("Search columns")
+                            .search_placeholder(tstatic!("chart.search_columns"))
                             .menu_width(px(240.0))
                             .into_any_element(),
                     ))
                     .child(field(
-                        "Values",
+                        "chart.field_values",
                         "chart-values",
                         190.0,
                         Combobox::new(&values_state)
                             .with_size(Size::Small)
-                            .placeholder(if count { "rows" } else { "Choose columns" })
+                            .placeholder(if count { tstatic!("chart.rows") } else { tstatic!("chart.choose_columns") })
                             .menu_width(px(240.0))
                             .disabled(count)
                             .into_any_element(),
                     ))
                     .child(field(
-                        "Aggregate",
+                        "chart.field_aggregate",
                         "chart-aggregation",
                         110.0,
                         Select::new(&aggregation_state)
@@ -288,13 +288,13 @@ impl AppRoot {
                             .into_any_element(),
                     ))
                     .child(field(
-                        "Series by",
+                        "chart.field_series_by",
                         "chart-series",
                         150.0,
                         Select::new(&series_state)
                             .id(("chart-series-select", tab_id))
                             .with_size(Size::Small)
-                            .search_placeholder("Search columns")
+                            .search_placeholder(tstatic!("chart.search_columns"))
                             .menu_width(px(240.0))
                             .disabled(!grouping)
                             .into_any_element(),
@@ -309,18 +309,18 @@ impl AppRoot {
                 .with_size(Size::Small)
                 .compact()
                 .ghost()
-                .tooltip(tooltip)
+                .tooltip(tstatic!(tooltip))
                 .disabled(!has_chart)
                 .debug_selector(move || selector.into())
                 .on_click(cx.listener(move |this, _, _, cx| this.export_chart(tab_id, format, cx)))
         };
         let strip = strip
             .child(div().flex_1().min_w(px(0.0)))
-            .child(export(ChartExportFormat::Png, "chart-export-png", "Save the chart as a PNG image"))
-            .child(export(ChartExportFormat::Svg, "chart-export-svg", "Save the chart as an SVG file"));
+            .child(export(ChartExportFormat::Png, "chart-export-png", "chart.save_png"))
+            .child(export(ChartExportFormat::Svg, "chart-export-svg", "chart.save_svg"));
 
         let body = match &outcome {
-            None => message("Preparing chart…", false),
+            None => message(&t!("chart.preparing"), false),
             Some(Err(issue)) => message(&issue.to_string(), !matches!(issue, ChartIssue::Cancelled)),
             Some(Ok(scene)) => chart_body(scene, tab_id, cx),
         };

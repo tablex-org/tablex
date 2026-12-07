@@ -101,9 +101,9 @@ impl Disagreement {
     /// not about a pair of tokens.
     pub fn first_difference(&self) -> Option<String> {
         Some(match self.differing.as_ref()? {
-            (Some(before), Some(after)) => format!("The first difference: {before} became {after}."),
-            (Some(before), None) => format!("The first difference: {before} was removed."),
-            (None, Some(after)) => format!("The first difference: {after} was added."),
+            (Some(before), Some(after)) => t!("editor.format_first_difference_became", before = before, after = after).into_owned(),
+            (Some(before), None) => t!("editor.format_first_difference_removed", before = before).into_owned(),
+            (None, Some(after)) => t!("editor.format_first_difference_added", after = after).into_owned(),
             (None, None) => return None,
         })
     }
@@ -178,7 +178,7 @@ impl SqlFormatter {
         let (formatted, source) = match self {
             Self::BuiltIn(options) => return Ok(verify(sql, built_in(sql, lex, options).trim(), lex)?),
             Self::Tool(options) => (options.run(sql)?, "SQL Formatter (sqruff)"),
-            Self::External(options) => (options.run(sql)?, "The external command"),
+            Self::External(options) => (options.run(sql)?, crate::i18n::lookup_static("editor.format_source_external")),
         };
         let formatted = formatted.trim();
         if formatted.is_empty() {

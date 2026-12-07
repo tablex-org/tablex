@@ -284,7 +284,7 @@ fn column_choices(columns: &[ChartColumn], leading_none: bool) -> SearchableVec<
     let shift = usize::from(leading_none);
     SearchableVec::new(
         leading_none
-            .then(|| Choice { title: "None".into(), value: 0 })
+            .then(|| Choice { title: tstatic!("chart.none").into(), value: 0 })
             .into_iter()
             .chain(columns.iter().enumerate().map(|(i, c)| Choice { title: c.name.clone().into(), value: i + shift }))
             .collect::<Vec<_>>(),
@@ -654,7 +654,7 @@ impl AppRoot {
                 Ok(Ok(None)) => return,
                 _ => {
                     let _ = this.update(cx, |this, cx| {
-                        this.chart_notice(tab_id, "Could not open the save dialog".into(), true, cx)
+                        this.chart_notice(tab_id, t!("chart.save_dialog_failed").into_owned(), true, cx)
                     });
                     return;
                 }
@@ -665,9 +665,9 @@ impl AppRoot {
                 .spawn(async move { write_chart(&model, &style, format, &path) })
                 .await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(()) => this.chart_notice(tab_id, format!("Saved {} to {shown}", format.label()), false, cx),
+                Ok(()) => this.chart_notice(tab_id, t!("chart.saved", format = format.label(), path = shown).into_owned(), false, cx),
                 Err(error) => {
-                    let message = format!("Could not save the chart to {shown}: {error}");
+                    let message = t!("chart.save_failed", path = shown, error = error).into_owned();
                     this.report_error(Area::Export, connection.as_deref(), &message);
                     this.chart_notice(tab_id, message, true, cx);
                 }

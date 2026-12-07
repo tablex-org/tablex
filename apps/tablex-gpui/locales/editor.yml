@@ -522,6 +522,30 @@ editor:
   format_reason_comment:
     en: "the formatter changed or moved a comment before token %{token}"
     vi: "trình định dạng đã đổi hoặc dời một chú thích trước token thứ %{token}"
+  format_reason_tool_missing:
+    en: "SQL Formatter (sqruff) is not installed. Install it from the Driver Manager"
+    vi: "Chưa cài SQL Formatter (sqruff). Hãy cài từ Driver Manager"
+  format_reason_not_configured:
+    en: "No external formatter command is set. Set one in Settings › Editor"
+    vi: "Chưa đặt lệnh định dạng ngoài. Hãy đặt trong Cài đặt › Editor"
+  format_source_external:
+    en: "The external command"
+    vi: "Lệnh ngoài"
+  format_disagree_title:
+    en: "%{source} changed more than the layout"
+    vi: "%{source} đã đổi nhiều hơn bố cục"
+  format_disagree_body:
+    en: "Its text is not the same statement as yours: %{reason}."
+    vi: "Văn bản của nó không còn là cùng câu lệnh với của bạn: %{reason}."
+  format_first_difference_became:
+    en: "The first difference: %{before} became %{after}."
+    vi: "Khác biệt đầu tiên: %{before} thành %{after}."
+  format_first_difference_removed:
+    en: "The first difference: %{before} was removed."
+    vi: "Khác biệt đầu tiên: %{before} đã bị xoá."
+  format_first_difference_added:
+    en: "The first difference: %{after} was added."
+    vi: "Khác biệt đầu tiên: %{after} đã được thêm."
   text_tool:
     expand_star:
       title:

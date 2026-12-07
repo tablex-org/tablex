@@ -1,0 +1,128 @@
+_version: 2
+chart:
+  field_type:
+    en: Type
+    vi: Loại
+  field_x:
+    en: X
+    vi: X
+  field_values:
+    en: Values
+    vi: Giá trị
+  field_aggregate:
+    en: Aggregate
+    vi: Tổng hợp
+  field_series_by:
+    en: Series by
+    vi: Chuỗi theo
+  search_columns:
+    en: Search columns
+    vi: Tìm cột
+  rows:
+    en: rows
+    vi: dòng
+  choose_columns:
+    en: Choose columns
+    vi: Chọn cột
+  none:
+    en: None
+    vi: Không
+  kind_bar:
+    en: Bar
+    vi: Cột
+  kind_line:
+    en: Line
+    vi: Đường
+  kind_area:
+    en: Area
+    vi: Vùng
+  kind_scatter:
+    en: Scatter
+    vi: Phân tán
+  kind_pie:
+    en: Pie
+    vi: Tròn
+  agg_none:
+    en: None
+    vi: Không
+  agg_count:
+    en: Count
+    vi: Đếm
+  agg_sum:
+    en: Sum
+    vi: Tổng
+  agg_avg:
+    en: Average
+    vi: Trung bình
+  agg_min:
+    en: Min
+    vi: Nhỏ nhất
+  agg_max:
+    en: Max
+    vi: Lớn nhất
+  save_png:
+    en: Save the chart as a PNG image
+    vi: Lưu biểu đồ thành ảnh PNG
+  save_svg:
+    en: Save the chart as an SVG file
+    vi: Lưu biểu đồ thành tệp SVG
+  preparing:
+    en: Preparing chart…
+    vi: Đang chuẩn bị biểu đồ…
+  save_dialog_failed:
+    en: Could not open the save dialog
+    vi: Không mở được hộp thoại lưu
+  saved:
+    en: "Saved %{format} to %{path}"
+    vi: "Đã lưu %{format} vào %{path}"
+  save_failed:
+    en: "Could not save the chart to %{path}: %{error}"
+    vi: "Không lưu được biểu đồ vào %{path}: %{error}"
+  other:
+    en: "Other (%{count})"
+    vi: "Khác (%{count})"
+  note_showing:
+    en: "showing %{shown} of %{total} %{what}"
+    vi: "hiển thị %{shown} trên %{total} %{what}"
+  what_points_per_series:
+    en: points per series (every few rows)
+    vi: điểm mỗi chuỗi (cách vài dòng)
+  what_categories:
+    en: categories
+    vi: danh mục
+  what_rows:
+    en: rows
+    vi: dòng
+  what_points_per_pixel:
+    en: points (min / max per pixel)
+    vi: điểm (min / max mỗi pixel)
+  note_null_category:
+    en: "%{count} row%{s} with a NULL category skipped"
+    vi: "Đã bỏ qua %{count} dòng%{s} có danh mục NULL"
+  note_null_series:
+    en: "%{count} row%{s} with a NULL series skipped"
+    vi: "Đã bỏ qua %{count} dòng%{s} có chuỗi NULL"
+  note_null_value:
+    en: "%{count} NULL value%{s} skipped"
+    vi: "Đã bỏ qua %{count} giá trị%{s} NULL"
+  note_non_finite:
+    en: "%{count} non-finite value%{s} (NaN or infinity) skipped"
+    vi: "Đã bỏ qua %{count} giá trị%{s} không hữu hạn (NaN hoặc vô cực)"
+  note_unparsed:
+    en: "%{count} cell%{s} that %{be} not a valid number or date skipped"
+    vi: "Đã bỏ qua %{count} ô%{s} không phải số hoặc ngày hợp lệ%{be}"
+  note_loaded_only:
+    en: "charted from the %{rows} rows loaded; the result has more"
+    vi: "biểu đồ vẽ từ %{rows} dòng đã tải; kết quả còn nhiều hơn"
+  note_overwritten:
+    en: "%{count} repeated X / series pair%{s} show the last row (choose an aggregation to combine them)"
+    vi: "%{count} cặp%{s} X / chuỗi lặp chỉ hiện dòng cuối (chọn một phép tổng hợp để gộp)"
+  note_series_folded:
+    en: "showing the %{shown} largest of %{total} series by total; the others are folded into Other"
+    vi: "hiển thị %{shown} chuỗi lớn nhất trong %{total} chuỗi theo tổng; phần còn lại gộp vào Khác"
+  note_pie_first_value:
+    en: a pie shows the first value column only
+    vi: biểu đồ tròn chỉ dùng cột giá trị đầu tiên
+  note_not_split:
+    en: this chart type is not split by a series column
+    vi: loại biểu đồ này không chia theo cột chuỗi

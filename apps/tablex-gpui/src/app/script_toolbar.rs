@@ -780,7 +780,7 @@ impl AppRoot {
                                 let selector = selector.clone();
                                 div()
                                     .debug_selector(move || selector.clone())
-                                    .child(t!("app_text.current_page", label = label).into_owned())
+                                    .child(t!("app_text.current_page", label = format.menu_name(label)).into_owned())
                             })
                             .on_click(move |_, window, app| {
                                 let _ = root.update(app, |this, cx| {

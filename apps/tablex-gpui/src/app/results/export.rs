@@ -27,6 +27,15 @@ impl ContextExportFormat {
         (Self::Sql, "SQL INSERT"),
         (Self::Text, "Text with Headers"),
     ];
+
+    /// The name of a format in a menu: the formats' own names stay, the "with Headers" ones are text.
+    pub(in crate::app) fn menu_name(self, name: &'static str) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::CsvWithHeaders => t!("grid.export_csv_headers"),
+            Self::Text => t!("grid.export_text_headers"),
+            _ => name.into(),
+        }
+    }
 }
 
 /// What an export adds to the data (the XLSX options of Settings -> Copy and export, and the HTML title).

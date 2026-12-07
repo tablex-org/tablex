@@ -61,11 +61,11 @@ impl ChartKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Bar => "Bar",
-            Self::Line => "Line",
-            Self::Area => "Area",
-            Self::Scatter => "Scatter",
-            Self::Pie => "Pie",
+            Self::Bar => tstatic!("chart.kind_bar"),
+            Self::Line => tstatic!("chart.kind_line"),
+            Self::Area => tstatic!("chart.kind_area"),
+            Self::Scatter => tstatic!("chart.kind_scatter"),
+            Self::Pie => tstatic!("chart.kind_pie"),
         }
     }
 
@@ -95,12 +95,12 @@ impl Aggregation {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::None => "None",
-            Self::Count => "Count",
-            Self::Sum => "Sum",
-            Self::Avg => "Average",
-            Self::Min => "Min",
-            Self::Max => "Max",
+            Self::None => tstatic!("chart.agg_none"),
+            Self::Count => tstatic!("chart.agg_count"),
+            Self::Sum => tstatic!("chart.agg_sum"),
+            Self::Avg => tstatic!("chart.agg_avg"),
+            Self::Min => tstatic!("chart.agg_min"),
+            Self::Max => tstatic!("chart.agg_max"),
         }
     }
 
@@ -356,6 +356,7 @@ impl std::error::Error for ChartIssue {}
 /// A line under the chart saying what was left out.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChartNote {
+    /// `what` is the key of the locale text of the noun.
     Showing { shown: usize, total: usize, what: &'static str },
     NullCategory(usize),
     /// A NULL in the "series by" column.
@@ -370,31 +371,25 @@ pub enum ChartNote {
     SeriesFolded { shown: usize, total: usize },
     /// Only the rows loaded so far are charted; the result has more.
     LoadedOnly { rows: usize },
+    /// The key of the locale text of what was ignored.
     Ignored(&'static str),
 }
 
 impl fmt::Display for ChartNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = |n: usize| crate::i18n::inflect(n, "", "s");
         match self {
-            Self::Showing { shown, total, what } => write!(f, "showing {shown} of {total} {what}"),
-            Self::NullCategory(n) => write!(f, "{n} row{} with a NULL category skipped", plural(*n)),
-            Self::NullSeries(n) => write!(f, "{n} row{} with a NULL series skipped", plural(*n)),
-            Self::NullValue(n) => write!(f, "{n} NULL value{} skipped", plural(*n)),
-            Self::NonFinite(n) => write!(f, "{n} non-finite value{} (NaN or infinity) skipped", plural(*n)),
-            Self::Unparsed(n) => write!(f, "{n} cell{} that {} not a valid number or date skipped", plural(*n), if *n == 1 { "is" } else { "are" }),
-            Self::LoadedOnly { rows } => write!(f, "charted from the {rows} rows loaded; the result has more"),
-            Self::Overwritten(n) => write!(f, "{n} repeated X / series pair{} show the last row (choose an aggregation to combine them)", plural(*n)),
-            Self::SeriesFolded { shown, total } => write!(f, "showing the {shown} largest of {total} series by total; the others are folded into Other"),
-            Self::Ignored(what) => write!(f, "{what}"),
+            Self::Showing { shown, total, what } => write!(f, "{}", t!("chart.note_showing", shown = shown, total = total, what = crate::i18n::lookup_static(what))),
+            Self::NullCategory(n) => write!(f, "{}", t!("chart.note_null_category", count = n, s = s(*n))),
+            Self::NullSeries(n) => write!(f, "{}", t!("chart.note_null_series", count = n, s = s(*n))),
+            Self::NullValue(n) => write!(f, "{}", t!("chart.note_null_value", count = n, s = s(*n))),
+            Self::NonFinite(n) => write!(f, "{}", t!("chart.note_non_finite", count = n, s = s(*n))),
+            Self::Unparsed(n) => write!(f, "{}", t!("chart.note_unparsed", count = n, s = s(*n), be = crate::i18n::inflect(*n, "is", "are"))),
+            Self::LoadedOnly { rows } => write!(f, "{}", t!("chart.note_loaded_only", rows = rows)),
+            Self::Overwritten(n) => write!(f, "{}", t!("chart.note_overwritten", count = n, s = s(*n))),
+            Self::SeriesFolded { shown, total } => write!(f, "{}", t!("chart.note_series_folded", shown = shown, total = total)),
+            Self::Ignored(key) => write!(f, "{}", crate::i18n::lookup_static(key)),
         }
-    }
-}
-
-fn plural(n: usize) -> &'static str {
-    if n == 1 {
-        ""
-    } else {
-        "s"
     }
 }
 
@@ -1016,7 +1011,7 @@ fn fold_series(labels: &mut Vec<String>, acc: &mut Vec<Vec<Acc>>, per_group: usi
         }
         folded.push(other);
     }
-    folded_labels.push(format!("Other ({})", rest.len()));
+    folded_labels.push(t!("chart.other", count = rest.len()).into_owned());
     *labels = folded_labels;
     *acc = folded;
 }
@@ -1051,7 +1046,7 @@ fn resolve(source: &ChartSource, spec: &ChartSpec) -> Result<(Resolved, Vec<Char
     }
     if spec.kind == ChartKind::Pie && values.len() > 1 {
         values.truncate(1);
-        notes.push(ChartNote::Ignored("a pie shows the first value column only"));
+        notes.push(ChartNote::Ignored("chart.note_pie_first_value"));
     }
     let series_by = match spec.series_by {
         Some(by) if spec.kind.groups_series() => {
@@ -1059,7 +1054,7 @@ fn resolve(source: &ChartSource, spec: &ChartSpec) -> Result<(Resolved, Vec<Char
             Some(by)
         }
         Some(_) => {
-            notes.push(ChartNote::Ignored("this chart type is not split by a series column"));
+            notes.push(ChartNote::Ignored("chart.note_not_split"));
             None
         }
         None => None,
@@ -1403,7 +1398,7 @@ fn prepare_with(
                     .collect();
                 let shown: f64 = slices.iter().map(|s| s.value).sum();
                 if rest > 0 {
-                    slices.push(Slice { label: format!("Other ({rest})").into(), value: total - shown, other: true });
+                    slices.push(Slice { label: t!("chart.other", count = rest).into_owned().into(), value: total - shown, other: true });
                 }
                 slices
             } else {
@@ -1414,7 +1409,7 @@ fn prepare_with(
                     pie_best.iter().map(|(v, key)| Slice { label: key.label().into(), value: *v, other: false }).collect();
                 let rest = pie_count.saturating_sub(slices.len());
                 if rest > 0 {
-                    slices.push(Slice { label: format!("Other ({rest})").into(), value: (pie_total - shown).max(0.0), other: true });
+                    slices.push(Slice { label: t!("chart.other", count = rest).into_owned().into(), value: (pie_total - shown).max(0.0), other: true });
                 }
                 slices
             };
@@ -1456,7 +1451,7 @@ fn prepare_with(
                 }
             }
             if let Some((shown, total)) = sampled {
-                notes.push(ChartNote::Showing { shown, total, what: "points per series (every few rows)" });
+                notes.push(ChartNote::Showing { shown, total, what: "chart.what_points_per_series" });
             }
             if series.iter().all(|s| s.points.is_empty()) {
                 return Err(ChartIssue::NothingToDraw);
@@ -1470,7 +1465,7 @@ fn prepare_with(
             }
             if spec.kind == ChartKind::Bar {
                 if total_x > xs.len() {
-                    let what = if grouped { "categories" } else { "rows" };
+                    let what = if grouped { "chart.what_categories" } else { "chart.what_rows" };
                     notes.push(ChartNote::Showing { shown: xs.len(), total: total_x, what });
                 }
             } else if spec.kind.sorts_x() && matches!(x_info.class, ColumnClass::Numeric | ColumnClass::Temporal) {
@@ -1490,7 +1485,7 @@ fn prepare_with(
                 let from = xs.len();
                 let label_at = downsample(&mut series_values, max_points);
                 labels = label_at.iter().map(|&i| SharedString::from(xs[i].label())).collect();
-                notes.push(ChartNote::Showing { shown: labels.len(), total: from, what: "points (min / max per pixel)" });
+                notes.push(ChartNote::Showing { shown: labels.len(), total: from, what: "chart.what_points_per_pixel" });
             } else {
                 labels.extend(xs.iter().map(|key| SharedString::from(key.label())));
             }

@@ -1413,7 +1413,7 @@ impl AppRoot {
                                     let root = export_root.clone();
                                     let format = *format;
                                     submenu.item(
-                                        PopupMenuItem::new(*label)
+                                        PopupMenuItem::new(format.menu_name(label))
                                             .disabled(format == crate::app::results::export::ContextExportFormat::Sql && !sql_available)
                                             .on_click(move |_, window, app| {
                                                 let _ = root.update(app, |this, cx| this.export_context_selection(tab_id, format, false, window, cx));
@@ -1428,7 +1428,7 @@ impl AppRoot {
                                     let root = export_root.clone();
                                     let format = *format;
                                     submenu.item(
-                                        PopupMenuItem::new(format!("Page {label}"))
+                                        PopupMenuItem::new(t!("grid.export_page", label = format.menu_name(label)))
                                             .disabled(format == crate::app::results::export::ContextExportFormat::Sql && !sql_available)
                                             .on_click(move |_, window, app| {
                                                 let _ = root.update(app, |this, cx| this.export_context_selection(tab_id, format, true, window, cx));
