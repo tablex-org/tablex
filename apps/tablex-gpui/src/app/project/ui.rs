@@ -586,7 +586,7 @@ impl AppRoot {
     pub(in crate::app) fn project_save_of(&self, id: &str) -> Option<Result<ProjectSave, String>> {
         let (project, connection) = self.projects.connection(id)?;
         Some(
-            files::ConnectionFile::from_record(&connection.record)
+            files::ConnectionFile::from_record_for_edit(&connection.record)
                 .map(|before| ProjectSave { root: project.root.clone(), slug: connection.slug.clone(), before })
                 .map_err(|error| t!("project.cannot_save", error = error.to_string()).into_owned()),
         )
@@ -634,7 +634,7 @@ impl ProjectSave {
         store: &Arc<dyn engine_connect::credentials::CredentialStore + Send + Sync>,
         saving: bool,
     ) -> Result<(), String> {
-        let after = files::ConnectionFile::from_record(&record).map_err(|error| error.to_string())?;
+        let after = files::ConnectionFile::from_record_for_edit(&record).map_err(|error| error.to_string())?;
         files::save_connection(&self.root, &self.slug, &self.before, &after).map_err(|error| error.to_string())?;
         files::set_save_password(&self.root, &self.slug, record.save_password).map_err(|error| error.to_string())?;
         super::super::connection_ui::save_connection_secrets(form, &record, original, store, saving)

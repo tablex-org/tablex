@@ -438,6 +438,11 @@ pub const SHAREABLE_OPTIONS: [&str; 22] = [
 
 /// A shareable URI: no userinfo password, secret-valued query option, or fragment.
 pub fn public_connection_uri(uri: &str) -> Result<String, String> {
+    public_connection_uri_keeping(uri, |key| SHAREABLE_OPTIONS.contains(&key))
+}
+
+/// [`public_connection_uri`] with `keep` saying which query options (lowercase name) stay.
+pub fn public_connection_uri_keeping(uri: &str, keep: impl Fn(&str) -> bool) -> Result<String, String> {
     let sanitized = sanitized_uri(uri)?;
     if sanitized.starts_with("sqlite://") {
         // SQLite's engine treats `#` as a filename byte, not a URL fragment.
@@ -460,7 +465,7 @@ pub fn public_connection_uri(uri: &str) -> Result<String, String> {
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         let key_lower = key.to_ascii_lowercase();
         // Unknown driver options may carry credentials; only known routing options are shareable.
-        if !SHAREABLE_OPTIONS.contains(&key_lower.as_str()) {
+        if !keep(&key_lower) {
             continue;
         }
         safe.append_pair(&key, &value);

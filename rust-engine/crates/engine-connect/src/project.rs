@@ -20,7 +20,7 @@
 //! Git and the UI are the app's.
 
 use crate::records::{
-    normalize_uri_scheme, public_connection_uri, redacted_network_settings, validate_uri, ConnectionKind,
+    normalize_uri_scheme, public_connection_uri, public_connection_uri_keeping, redacted_network_settings, validate_uri, ConnectionKind,
 };
 use engine_storage::connection::SavedConnectionRecord;
 use serde::{Deserialize, Serialize};
@@ -583,10 +583,22 @@ impl ConnectionFile {
     /// writes them (no password, no secret-valued option, no secret of a tunnel). Passwords are not in the
     /// record to begin with.
     pub fn from_record(record: &SavedConnectionRecord) -> Result<Self, ProjectError> {
+        Self::from_record_with(record, false)
+    }
+
+    /// [`Self::from_record`] for an edit of a connection that is in the project already: the options of the host
+    /// form are kept unless their names look like a secret's (`connect_timeout`, `application_name`, ...), not only
+    /// the allowlist an export keeps, so an edit does not drop what the user added.
+    pub fn from_record_for_edit(record: &SavedConnectionRecord) -> Result<Self, ProjectError> {
+        Self::from_record_with(record, true)
+    }
+
+    fn from_record_with(record: &SavedConnectionRecord, edit: bool) -> Result<Self, ProjectError> {
         let kind = ConnectionKind::from_persisted(&record.db_type)
             .filter(ConnectionKind::is_supported)
             .map_or_else(|| message("the connection's type is not supported"), Ok)?;
-        let public = public_connection_uri(&record.uri)?;
+        let strict = public_connection_uri(&record.uri)?;
+        let public = if edit { public_connection_uri_keeping(&record.uri, |key| !looks_secret(key))? } else { strict.clone() };
         let mut file = Self {
             name: Some(record.name.clone()),
             kind: Some(record.db_type.clone()),
@@ -617,8 +629,9 @@ impl ConnectionFile {
                         file.options.insert(key.into_owned(), Scalar::Text(value.into_owned()));
                     }
                 }
-                // A seed list, `mongodb+srv`, ...: the URI as it is (it has no password: it went through the allowlist).
-                _ => file.uri = Some(public),
+                // A seed list, `mongodb+srv`, ...: the URI as it is (it has no password: it went through the allowlist,
+                // which a `uri` is read back through).
+                _ => file.uri = Some(strict),
             }
         }
         let network: serde_json::Value = redacted_network_settings(&record.network_settings_json, true)?;
@@ -1379,6 +1392,33 @@ remote_host = "db.internal"
         // An unchanged save writes the same text.
         save_connection(dir.path(), "orders", &new, &new).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join("connections/orders.toml")).unwrap(), after);
+    }
+
+    #[test]
+    fn an_edit_keeps_the_options_the_user_added_but_an_export_keeps_only_the_allowlist() {
+        let dir = project_dir();
+        write(dir.path(), "connections/db.toml", "type = \"postgresql\"\nhost = \"h\"\n[options]\nsslmode = \"require\"\nconnect_timeout = 5\n");
+        let project = load(dir.path()).unwrap();
+        let record = project.connections(true, &env_of(&[]))[0].record.clone();
+        assert!(record.uri.contains("connect_timeout=5"), "{}", record.uri);
+        // An export drops it; an edit starts from a file that has it.
+        assert!(!ConnectionFile::from_record(&record).unwrap().options.contains_key("connect_timeout"));
+        let old = ConnectionFile::from_record_for_edit(&record).unwrap();
+        assert!(old.options.contains_key("connect_timeout") && old.options.contains_key("sslmode"));
+        // The user adds application_name (and a secret-looking one, which never reaches the file).
+        let mut edited = record.clone();
+        edited.uri.push_str("&application_name=tablex&token=abc&sslpassword=zzz");
+        let new = ConnectionFile::from_record_for_edit(&edited).unwrap();
+        assert!(new.options.contains_key("application_name") && !new.options.contains_key("token") && !new.options.contains_key("sslpassword"), "{:?}", new.options);
+        save_connection(dir.path(), "db", &old, &new).unwrap();
+        let after = std::fs::read_to_string(dir.path().join("connections/db.toml")).unwrap();
+        assert!(after.contains("connect_timeout = 5") && after.contains("application_name = \"tablex\""), "{after}");
+        assert!(!after.contains("abc") && !after.contains("zzz"), "{after}");
+        // A seed-list `uri` is read back through the allowlist, so it keeps it.
+        let mut mongo = record;
+        mongo.db_type = "mongodb".into();
+        mongo.uri = "mongodb://a:27017,b:27017/app?replicaSet=rs0&connectTimeoutMS=5&appName=x&foo=bar".into();
+        assert_eq!(ConnectionFile::from_record_for_edit(&mongo).unwrap().uri.as_deref(), Some("mongodb://a:27017,b:27017/app?replicaSet=rs0&connectTimeoutMS=5&appName=x"));
     }
 
     #[test]
