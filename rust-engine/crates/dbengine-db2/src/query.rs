@@ -173,6 +173,11 @@ pub(crate) fn open_query(
             }
         }
         Err(RunError::Other(error)) => {
+            // A cancel between statements or a result that cannot be collected leaves a write of the run
+            // pending: undo it, or the next statement's commit would make it final.
+            if !user_txn {
+                let _ = conn.rollback();
+            }
             active.conn = Some(conn);
             Err(error)
         }
