@@ -496,3 +496,145 @@ fn a_collection_pin_saved_by_an_earlier_release_follows_its_row_and_is_stored_ag
     );
     remove_pins_db(&db);
 }
+
+/// Serves a tree load the way the MongoDB driver does: a database by its name and a collection by
+/// its own name, the same id in every database that has it (what made two rows one before).
+fn serve_like_the_mongo_driver(this: &mut AppRoot, request: LoadRequest) {
+    let LoadRequest::Provider { parent, .. } = &request else {
+        return;
+    };
+    let node = |id: &str, kind: &str, payload: serde_json::Value| engine_driver_api::NavigatorNode {
+        id: id.into(),
+        kind: kind.into(),
+        label: id.into(),
+        subtitle: None,
+        icon: None,
+        has_children: true,
+        payload,
+        actions: vec!["open".into()],
+    };
+    let nodes = match parent.as_deref() {
+        None => ["fixture_db_0", "fixture_db_1"].map(|name| node(name, "database", serde_json::json!({"database": name}))).into(),
+        Some(database) => ["fixture_collection_00", "fixture_collection_01", "fixture_collection_02"]
+            .map(|name| node(name, "collection", serde_json::json!({"database": database, "collection": name})))
+            .into(),
+    };
+    let generation = this.navigator.load_generation(&request).unwrap_or_default();
+    this.navigator.apply_provider_page(&request, generation, Ok(engine_driver_api::NavigatorPage { nodes, next_cursor: None }));
+}
+
+/// A tab's (database, collection).
+type TabTarget = (String, String);
+
+/// The collection tabs and the active tab's target.
+fn collection_tabs(this: &AppRoot) -> (Vec<TabTarget>, Option<TabTarget>) {
+    let pair = |tab: &crate::workspace::Tab| (tab.database.clone(), tab.collection.clone());
+    let tabs = this.workspace.tabs().iter().filter(|tab| !tab.collection.is_empty()).map(pair).collect();
+    (tabs, this.workspace.active_tab().map(pair))
+}
+
+#[gpui::test]
+fn after_an_upgrade_the_same_collection_name_in_another_database_opens_its_own_tab(cx: &mut TestAppContext) {
+    let db = pins_db_path();
+    let mongo = crate::ui_fixture::MONGO_ID;
+    let name = "fixture_collection_02";
+    let storage = crate::connections::storage_connection_id(mongo);
+    let old = |node: &str| NavigatorNodeId::Provider { connection: mongo.into(), node: node.into() };
+
+    // What 0.1.17 left in the app database: the collection open in a tab from the first database,
+    // both databases open in the tree and the collection pinned, the tree and the pin by the bare
+    // names the driver gives its rows. (The session format did not change since 0.1.17.)
+    let (earlier, view) = sidebar_test_app(cx);
+    let mut session = earlier.update(view, |this, _| {
+        this.workspace.open_or_activate_collection_tab(mongo, "fixture_db_0", name);
+        this.workspace.snapshot()
+    });
+    session.tree = vec![crate::gpui_session::SessionTree {
+        connection_id: mongo.into(),
+        nodes: [NavigatorNodeId::Connection { connection: mongo.into() }, old("fixture_db_0"), old("fixture_db_1")]
+            .iter()
+            .map(|node| serde_json::to_value(node).unwrap())
+            .collect(),
+    }];
+    crate::gpui_session::save(&db, &crate::gpui_session::encode(&session).unwrap()).unwrap();
+    let old_pin = serde_json::to_string(&["node", name]).unwrap();
+    engine_storage::pinned_nodes::pin(&db, &storage, &old_pin).unwrap();
+
+    // The new release starts over that data: pins, then tabs and the tree, as at launch.
+    cx.dispatcher.allow_parking();
+    let (app, visual) = sidebar_test_app(cx);
+    app.update(visual, |this, cx| {
+        this.sidebar.pins_db = Some(db.clone());
+        this.shell.session.path = Some(db.clone());
+        this.load_node_pins(cx);
+    });
+    for _ in 0..200 {
+        visual.run_until_parked();
+        if app.read_with(visual, |this, _| this.navigator.is_pinned(&old(name))) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.update(visual, |this, cx| {
+        this.restore_workspace_session(true, |_, _| {}, cx);
+        // The connection connects and the tree reopens what it remembered.
+        this.navigator.enable_provider(mongo);
+        for _ in 0..10 {
+            let requests = this.navigator.resume_tree(mongo);
+            if requests.is_empty() {
+                break;
+            }
+            for request in requests {
+                serve_like_the_mongo_driver(this, request);
+            }
+        }
+        this.persist_migrated_pins(cx);
+    });
+    visual.run_until_parked();
+
+    // The tab is back, and both databases reopened from their old ids.
+    let first = NavigatorNodeId::Provider { connection: mongo.into(), node: "fixture_db_0".into() };
+    let second = NavigatorNodeId::Provider { connection: mongo.into(), node: "fixture_db_1".into() };
+    let (in_first, in_second) = app.read_with(visual, |this, _| {
+        assert_eq!(collection_tabs(this).0, [("fixture_db_0".to_owned(), name.to_owned())]);
+        assert!(this.navigator.is_expanded(&first) && this.navigator.is_expanded(&second), "the remembered databases are open");
+        let find = |database: &NavigatorNodeId, db: &str| this.navigator.find_provider_child(database, "collection", db, Some(name)).expect("listed");
+        (find(&first, "fixture_db_0"), find(&second, "fixture_db_1"))
+    });
+    assert_ne!(in_first, in_second, "one row each");
+
+    // A click on the collection of the second database opens a tab of its own...
+    let click = |id: &NavigatorNodeId, visual: &mut gpui::VisualTestContext| {
+        app.update(visual, |this, cx| {
+            let row = this.navigator.visible_index(id).and_then(|index| this.navigator.visible_row_at(index)).expect("visible");
+            this.handle_navigator_click(&row, cx);
+        });
+        visual.run_until_parked();
+    };
+    click(&in_second, visual);
+    let (tabs, active) = app.read_with(visual, |this, _| collection_tabs(this));
+    assert_eq!(active, Some(("fixture_db_1".to_owned(), name.to_owned())), "not the tab of the first database");
+    assert_eq!(tabs.len(), 2);
+    // ...and the one of the first database goes back to the restored tab.
+    click(&in_first, visual);
+    let (tabs, active) = app.read_with(visual, |this, _| collection_tabs(this));
+    assert_eq!(active, Some(("fixture_db_0".to_owned(), name.to_owned())));
+    assert_eq!(tabs.len(), 2, "no third tab");
+
+    // The old pin went to one row (0.1.17 could not tell them apart: the first listed takes it) and
+    // is stored under that row's id now.
+    app.read_with(visual, |this, _| {
+        assert!(this.navigator.is_pinned(&in_first) && !this.navigator.is_pinned(&in_second));
+    });
+    let mut pins = Vec::new();
+    for _ in 0..200 {
+        visual.run_until_parked();
+        pins = engine_storage::pinned_nodes::list_all(&db).unwrap();
+        if pins.iter().all(|(_, key)| *key != old_pin) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(pins, vec![(storage, in_first.pin_key().unwrap())]);
+    remove_pins_db(&db);
+}
