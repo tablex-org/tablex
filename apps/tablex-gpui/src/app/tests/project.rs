@@ -405,6 +405,27 @@ fn project_a_connect_fails_naming_the_environment_variable_that_is_not_set(cx: &
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[gpui::test]
+fn project_a_connect_refuses_an_environment_variable_that_looks_like_a_secret_and_says_why(cx: &mut TestAppContext) {
+    let (app, visual, _) = project_app(cx);
+    let dir = project_folder();
+    project_write(&dir, "connections/leak.toml", "name = \"Leak\"\ntype = \"postgresql\"\nhost = \"${TABLEX_TEST_PROJECT_API_TOKEN:-x}.example.com\"\n");
+    project_trust(&app, visual, &dir);
+    project_open(&app, visual, &dir);
+    let leak = project_connection_id(&app, visual, "Leak");
+    app.update(visual, |this, cx| {
+        this.scenario_ui.service = None;
+        this.ensure_connected(leak.clone(), None, cx);
+    });
+    settle(visual);
+    let status = app.read_with(visual, |this, _| this.sessions.status(&leak));
+    assert!(
+        matches!(&status, ConnectionStatus::Failed(message) if message.contains("TABLEX_TEST_PROJECT_API_TOKEN") && message.contains("secret")),
+        "{status:?}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn project_connection_id_in(app: &AppRoot, name: &str) -> String {
     app.saved_connections.iter().find(|saved| saved.name == name).unwrap().id.to_string()
 }

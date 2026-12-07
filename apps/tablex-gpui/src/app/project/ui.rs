@@ -218,7 +218,11 @@ impl AppRoot {
         };
         let (root, trusted, error) = (project.root.clone(), project.trusted, connection.error.clone());
         if let Some(error) = error {
-            self.fail_driver_connect(&key, attempt, ConnectFailure::Message(error.to_string()), cx);
+            let message = match &error {
+                files::ProjectError::SecretEnv { name, file } => t!("project.secret_env", name = name.as_str(), file = file.as_str()).into_owned(),
+                other => other.to_string(),
+            };
+            self.fail_driver_connect(&key, attempt, ConnectFailure::Message(message), cx);
             return true;
         }
         if trusted {
