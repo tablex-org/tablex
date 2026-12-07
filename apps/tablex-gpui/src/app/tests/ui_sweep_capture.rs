@@ -209,6 +209,8 @@ const SWEEP_SEEDS: &[(&str, &str, &[(&str, &str)])] = &[
     ("missing-driver-asking", "missing-driver", &[("TABLEX_SEED_MISSING_DRIVER", "postgresql,asking")]),
     ("missing-driver-connecting", "missing-driver", &[("TABLEX_SEED_MISSING_DRIVER", "postgresql,connecting")]),
     ("driver-manager-extra", "driver-manager", &[("TABLEX_SEED_EXTRA_DRIVERS", "1")]),
+    ("v018b-db2-driver-manager", "driver-manager", &[("TABLEX_SEED_EXTRA_DRIVERS", "1")]),
+    ("v018b-db2-driver-manager-search", "driver-manager", &[("TABLEX_SEED_EXTRA_DRIVERS", "1"), ("TABLEX_SEED_DM_QUERY", "db2")]),
     ("shell-addon-installed", "driver-manager", &[("TABLEX_SEED_SHELL_ADDON", "installed")]),
     ("shell-addon-update", "driver-manager", &[("TABLEX_SEED_SHELL_ADDON", "update")]),
     ("shell-addon-needs-driver", "driver-manager", &[("TABLEX_SEED_SHELL_ADDON", "needs-driver")]),
@@ -392,6 +394,20 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v018-redis-download", "redis", "sample", sweep_v018_redis_download),
     ("v018-export-menu", "connection-tree", "sample", sweep_v018_export_menu),
     ("v018-settings-xlsx", "settings-ai", "sample", |c| sweep_v018_settings_scrolled(c, "results.export_xlsx_sql_sheet")),
+    ("v018b-multirun-tree", "connection-tree", "sample", |c| sweep_v018b_multi_run(c, "tree")),
+    ("v018b-multirun-mix", "connection-tree", "sample", |c| sweep_v018b_multi_run(c, "mix")),
+    ("v018b-multirun-tx", "connection-tree", "sample", |c| sweep_v018b_multi_run(c, "tx")),
+    ("v018b-multirun-confirm", "connection-tree", "sample", |c| sweep_v018b_multi_run(c, "confirm")),
+    ("v018b-deps-table", "connection-tree", "sample", |c| sweep_v018b_deps(c, false)),
+    ("v018b-deps-column", "connection-tree", "sample", |c| sweep_v018b_deps(c, true)),
+    ("v018b-gencode", "connection-tree", "sample", sweep_v018b_gencode),
+    ("v018b-quick-preview-hover", "connection-tree", "sample", |c| sweep_v018b_quick_preview(c, false)),
+    ("v018b-quick-preview-space", "connection-tree", "sample", |c| sweep_v018b_quick_preview(c, true)),
+    ("v018b-db2-picker", "new-connection", "sample", |c| sweep_v018b_db2_dialog(c, false)),
+    ("v018b-db2-form", "new-connection", "sample", |c| sweep_v018b_db2_dialog(c, true)),
+    ("v018b-db2-sidebar", "connection-tree", "sample", |c| sweep_v018b_db2_sidebar(c, false)),
+    ("v018b-db2-palette", "connection-tree", "sample", |c| sweep_v018b_db2_sidebar(c, true)),
+    ("v018b-completion-detail", "connection-tree", "sample", sweep_v018b_completion_detail),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -3435,6 +3451,10 @@ fn sweep_v018_view_as(c: &mut SweepCapture, column: usize, kind: Option<crate::c
         c.with_app(|this, _, cx| {
             let tab = this.active_id();
             this.view_mut(tab).detail_ui.convert.insert(column, kind);
+            // The viewer shows the pretty JSON in Formatted: "JSON pretty" is a conversion of the Raw text.
+            if kind == crate::cell_value::ConvertKind::JsonPretty {
+                this.view_mut(tab).detail_ui.value_mode = crate::cell_value::ValueMode::Raw;
+            }
             this.notify_tab(tab, cx);
         });
         c.settle();
@@ -3554,4 +3574,297 @@ fn sweep_v018_settings_scrolled(c: &mut SweepCapture, id: &'static str) -> Resul
     c.settle();
     let name = c.name.clone();
     c.shot(&name, c.handle)
+}
+
+
+// ---- 0.1.18, second pass: Run on Databases, Dependencies, Generate Code, the quick structure preview, IBM Db2 ----
+
+/// A session of a Run on Databases sweep: answers after a moment, and a failing target refuses what writes.
+struct SweepRunSession {
+    fails: bool,
+}
+
+impl crate::app::multi_run::runner::TargetSession for SweepRunSession {
+    fn begin(&mut self) -> Result<(), crate::app::multi_run::runner::RunFailure> {
+        Ok(())
+    }
+
+    fn run(&mut self, sql: &str) -> Result<crate::app::multi_run::runner::Outcome, crate::app::multi_run::runner::RunFailure> {
+        use crate::app::multi_run::runner::{Outcome, RunFailure};
+        std::thread::sleep(Duration::from_millis(30));
+        if self.fails && sql.starts_with("UPDATE") {
+            return Err(RunFailure::Failed("permission denied for table orders".into()));
+        }
+        if sql.starts_with("SELECT") {
+            let ids: arrow_array::ArrayRef = Arc::new(arrow_array::Int32Array::from(vec![1, 2, 3]));
+            let status: arrow_array::ArrayRef = Arc::new(arrow_array::StringArray::from(vec!["x", "x", "shipped"]));
+            let batch = arrow_array::RecordBatch::try_from_iter([("id", ids), ("status", status)]).expect("a batch");
+            return Ok(Outcome { grid: Some(ArrowGridSource::new(vec![Arc::new(batch)])), affected: 0 });
+        }
+        Ok(Outcome { grid: None, affected: 3 })
+    }
+
+    fn commit(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn rollback(&mut self) -> bool {
+        true
+    }
+}
+
+/// Run on Databases opened from a query tab of the Postgres fixture, five targets checked, the third of them refusing the UPDATE.
+fn sweep_v018b_multi_run_open(c: &mut SweepCapture) -> Result<gpui::Entity<crate::app::multi_run::MultiRunView>, String> {
+    let editor = sweep_v018_query_editor(c)?;
+    let sql = "UPDATE orders SET status = 'shipped' WHERE id < 3;\nSELECT id, status FROM orders ORDER BY id LIMIT 3";
+    let failing: Arc<std::sync::Mutex<Option<crate::app::data_transfer::Namespace>>> = Arc::default();
+    let refusing = failing.clone();
+    c.with_app(|this, window, cx| {
+        Arc::make_mut(&mut this.settings).editor.run_scope = crate::settings::RunScope::All;
+        this.multi_run_injected = Some(Arc::new(move |namespace: &crate::app::data_transfer::Namespace, _control: Arc<crate::app::structure_edit::apply::ApplyControl>| {
+            let fails = refusing.lock().unwrap().as_ref() == Some(namespace);
+            Ok(Box::new(SweepRunSession { fails }) as Box<dyn crate::app::multi_run::runner::TargetSession>)
+        }));
+        let tab = this.workspace.active_tab().map(|tab| tab.id).expect("the query tab");
+        this.workspace.tab_mut(tab).expect("the query tab").sql = sql.into();
+        editor.update(cx, |state, cx| state.set_value(sql, window, cx));
+        this.run_on_databases_from_tab(Some(tab), window, cx);
+    });
+    c.settle();
+    let view = c.with_app(|this, _, _| this.multi_runs.values().next().cloned()).ok_or("no Run on Databases tab")?;
+    let all = c.cx.update(|app| view.read(app).namespaces_for_test());
+    if all.len() < 3 {
+        return Err(format!("the tree lists {} targets", all.len()));
+    }
+    let chosen: Vec<_> = all.into_iter().take(5).collect();
+    *failing.lock().unwrap() = Some(chosen[2].clone());
+    c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.choose_for_test(&chosen, cx))).map_err(|error| error.to_string())?;
+    c.settle();
+    Ok(view)
+}
+
+/// Starts the run of the tab and waits until it has ended.
+fn sweep_v018b_multi_run_start(c: &mut SweepCapture, view: &gpui::Entity<crate::app::multi_run::MultiRunView>) -> Result<(), String> {
+    c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.start(window, cx))).map_err(|error| error.to_string())?;
+    sweep_v018b_multi_run_wait(c, view)
+}
+
+fn sweep_v018b_multi_run_wait(c: &mut SweepCapture, view: &gpui::Entity<crate::app::multi_run::MultiRunView>) -> Result<(), String> {
+    for _ in 0..40 {
+        c.settle();
+        let snapshot = c.cx.update(|app| view.read(app).snapshot());
+        if !snapshot.busy && !snapshot.results.is_empty() {
+            c.settle();
+            return Ok(());
+        }
+    }
+    Err("the run did not end".into())
+}
+
+fn sweep_v018b_multi_run_select(c: &mut SweepCapture, view: &gpui::Entity<crate::app::multi_run::MultiRunView>, wanted: impl Fn(&crate::app::multi_run::runner::Status) -> bool) -> Result<(), String> {
+    use crate::app::multi_run::runner::Status;
+    let snapshot = c.cx.update(|app| view.read(app).snapshot());
+    let at = snapshot.results.iter().position(|(status, ..)| wanted(status)).ok_or_else(|| format!("no such target: {:?}", snapshot.results.iter().map(|(status, ..)| status.clone()).collect::<Vec<Status>>()))?;
+    c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.select_result(at, window, cx))).map_err(|error| error.to_string())?;
+    c.settle();
+    Ok(())
+}
+
+/// Run on Databases: `tree` (targets checked, before the run), `mix` (a finished run, ok and refused, then the grid of a target and the
+/// error of another), `tx` (manual transactions: waiting for the decision, then rolled back), `confirm` (the Production question).
+fn sweep_v018b_multi_run(c: &mut SweepCapture, stage: &str) -> Result<(), String> {
+    use crate::app::multi_run::runner::Status;
+    let name = c.name.clone();
+    let view = sweep_v018b_multi_run_open(c)?;
+    match stage {
+        "tree" => c.shot(&name, c.handle),
+        "mix" => {
+            c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.set_options_for_test(true, false, window, cx))).map_err(|error| error.to_string())?;
+            sweep_v018b_multi_run_start(c, &view)?;
+            c.shot(&format!("{name}-run"), c.handle)?;
+            sweep_v018b_multi_run_select(c, &view, |status| *status == Status::Done)?;
+            c.shot(&format!("{name}-grid"), c.handle)?;
+            sweep_v018b_multi_run_select(c, &view, |status| matches!(status, Status::Failed(_)))?;
+            c.shot(&format!("{name}-error"), c.handle)
+        }
+        "tx" => {
+            c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.set_options_for_test(true, true, window, cx))).map_err(|error| error.to_string())?;
+            sweep_v018b_multi_run_start(c, &view)?;
+            c.shot(&format!("{name}-waiting"), c.handle)?;
+            c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.end(false, cx))).map_err(|error| error.to_string())?;
+            sweep_v018b_multi_run_wait(c, &view)?;
+            c.shot(&format!("{name}-rolled-back"), c.handle)
+        }
+        _ => {
+            c.with_app(|this, _, _| {
+                let profile = crate::settings::connection::ConnectionProfile { type_id: crate::settings::connection::PRODUCTION.into(), ..Default::default() };
+                this.connection_policy.set_profile(crate::ui_fixture::POSTGRES_ID, profile);
+            });
+            c.cx.update_window(c.handle, |_, window, app| view.update(app, |view, cx| view.start(window, cx))).map_err(|error| error.to_string())?;
+            c.settle();
+            c.shot(&name, c.handle)
+        }
+    }
+}
+
+/// What the catalogs of a server answer to the Dependencies reads of the sweep (rows of a made-up shop).
+struct SweepDepCatalog;
+
+impl crate::sql_account::catalog::CatalogSession for SweepDepCatalog {
+    fn rows(&mut self, sql: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+        let row = |parts: [&str; 6]| parts.iter().map(|part| Some((*part).to_owned())).collect::<Vec<_>>();
+        Ok(if sql.contains("pg_depend") && sql.contains("pg_rewrite") && !sql.contains("'uses'") {
+            vec![
+                row(["used_by", "view", "public", "v_orders", "catalog", "SELECT o.id, o.status FROM public.orders o"]),
+                row(["used_by", "matview", "reports", "m_daily", "catalog", "SELECT count(*) FROM public.orders"]),
+                row(["used_by", "view", "public", "v_star", "catalog", "SELECT * FROM public.orders"]),
+            ]
+        } else if sql.contains("FROM pg_proc") {
+            vec![
+                row(["used_by", "routine", "public", "refresh()", "text", "BEGIN UPDATE public.orders SET status = 'x'; END"]),
+                row(["used_by", "routine", "public", "mention()", "text", "BEGIN PERFORM 1 FROM orders; END"]),
+            ]
+        } else if sql.contains("'related'") {
+            vec![row(["related", "column", "public", "invoices", "name", "status"])]
+        } else {
+            Vec::new()
+        })
+    }
+}
+
+/// The Dependencies dialog of the `orders` table, or of its `status` column: what it uses and what uses it, graded.
+fn sweep_v018b_deps(c: &mut SweepCapture, column: bool) -> Result<(), String> {
+    c.settle();
+    let id = if column {
+        NavigatorNodeId::Column { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into(), column: "status".into() }
+    } else {
+        NavigatorNodeId::Object { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into() }
+    };
+    c.with_app(|this, window, cx| {
+        this.seed_connection_tree_scenario();
+        this.table_stats_injected = Some(Arc::new(|_: Option<&str>| -> Box<dyn crate::sql_account::catalog::CatalogSession + Send> { Box::new(SweepDepCatalog) }));
+        this.open_dependencies(&id, window, cx);
+    });
+    for _ in 0..6 {
+        c.settle();
+    }
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// Generate Code on `orders`: Rust, Go and TypeScript, then the template editor open on TypeScript.
+fn sweep_v018b_gencode(c: &mut SweepCapture) -> Result<(), String> {
+    use crate::codegen::Language;
+    c.settle();
+    let orders = NavigatorNodeId::Object { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into() };
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        this.open_generate_code(&orders, cx);
+    });
+    for _ in 0..4 {
+        c.settle();
+    }
+    let dialog = crate::app::generate_code::last_dialog().ok_or("the dialog did not open")?;
+    let name = c.name.clone();
+    c.shot(&format!("{name}-rust"), c.handle)?;
+    for (language, tag) in [(Language::Go, "go"), (Language::TypeScript, "typescript")] {
+        c.cx.update_window(c.handle, |_, window, app| dialog.update(app, |dialog, cx| dialog.choose_language(language, window, cx))).map_err(|error| error.to_string())?;
+        c.settle();
+        c.shot(&format!("{name}-{tag}"), c.handle)?;
+    }
+    c.cx.update_window(c.handle, |_, window, app| dialog.update(app, |dialog, cx| dialog.toggle_editing(window, cx))).map_err(|error| error.to_string())?;
+    c.settle();
+    c.shot(&format!("{name}-edit"), c.handle)
+}
+
+/// The quick structure preview of `orders`: the hover card on its row, or the card Space opens beside the tree.
+fn sweep_v018b_quick_preview(c: &mut SweepCapture, space: bool) -> Result<(), String> {
+    let orders = NavigatorNodeId::Object { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into() };
+    c.settle();
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        this.navigator.select_visible(&orders, false, false);
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+    });
+    c.settle();
+    if space {
+        c.with_app(|this, _, cx| this.toggle_quick_preview(cx));
+        c.settle();
+    } else {
+        let y = sweep_row_y(c, &orders);
+        sweep_hover_at(c, (SWEEP_TREE_X, y))?;
+        c.settle();
+    }
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The New Connection picker on its Relational category with the IBM Db2 tile chosen, or the form of an IBM Db2 connection with a URL pasted
+/// (its options in the URL parameters row).
+fn sweep_v018b_db2_dialog(c: &mut SweepCapture, form: bool) -> Result<(), String> {
+    let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the connection dialog is not open")?;
+    c.with_app(|_, window, cx| inputs.pick_tile("db2", window, cx));
+    c.settle();
+    let name = c.name.clone();
+    if !form {
+        return c.shot_all(&name);
+    }
+    c.with_app(|_, window, cx| inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx));
+    c.settle();
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.focus(window, cx)));
+    c.settle();
+    c.type_text("db2://db2inst1:s3cret@db.example.com:50443/SAMPLE?tls=true&ca_cert=%2Fca.pem&server_name=db.internal&security=encrypted&connect_timeout=7");
+    c.shot_all(&name)
+}
+
+/// A Db2 connection in the sidebar (the fixture's, made one): its schema groups and a table that is an alias, then the command palette on it.
+fn sweep_v018b_db2_sidebar(c: &mut SweepCapture, palette: bool) -> Result<(), String> {
+    use crate::connections::ConnectionKind;
+    use crate::navigator::{object_child, KindOfObject};
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let alias = NavigatorNodeId::Object { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), object: "ORDERS_NOW".into() };
+    c.settle();
+    c.with_app(|this, _, cx| {
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(pg)).expect("the fixture connection");
+        saved.kind = ConnectionKind::Db2;
+        saved.name = "Db2 sales".into();
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+        this.seed_connection_tree_scenario();
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+        // The tables of the schema, with an alias among them (a Db2 alias lists with the tables).
+        let tables = NavigatorNodeId::ObjectGroup { connection: pg.into(), database: "warehouse".into(), schema: "public".into(), group: ObjectGroup::Tables };
+        if let Some(request) = this.navigator.reload_children(&tables) {
+            if let Some(generation) = this.navigator.load_generation(&request) {
+                let children = ["CUSTOMERS", "ORDERS", "ORDERS_NOW"].iter().map(|name| object_child(pg, "warehouse", "public", name, KindOfObject::Table)).collect();
+                this.navigator.apply_load(&request, generation, Ok(children));
+            }
+        }
+        this.navigator.select_visible(&alias, false, false);
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+    });
+    c.settle();
+    let name = c.name.clone();
+    if !palette {
+        return c.shot(&name, c.handle);
+    }
+    c.with_app(|this, window, cx| this.toggle_command_palette(window, cx));
+    c.settle();
+    c.type_text("db2");
+    c.shot_all(&name)
+}
+
+/// The completion list on function names, whose details are long: cut with an ellipsis at the edge of the popup.
+fn sweep_v018b_completion_detail(c: &mut SweepCapture) -> Result<(), String> {
+    let _editor = sweep_v018_query_editor(c)?;
+    c.type_text("select date_");
+    let name = c.name.clone();
+    c.shot(&name, c.handle)?;
+    c.key("escape");
+    c.key("cmd-a");
+    c.type_text("select * from orders o where o.");
+    c.shot(&format!("{name}-columns"), c.handle)
 }

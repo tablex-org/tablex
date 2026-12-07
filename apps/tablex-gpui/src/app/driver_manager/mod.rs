@@ -2136,6 +2136,7 @@ impl AppRoot {
         if std::env::var("TABLEX_SEED_EXTRA_DRIVERS").as_deref() == Ok("1") {
             rows.push(("duckdb", "DuckDB", "1.3.0", DriverCategory::Analytics, 18, Some(("1.3.0", "ABCDE12345")), false));
             rows.push(("mssql", "SQL Server", "1.1.0", DriverCategory::Sql, 6, Some(("1.0.0", "ABCDE12345")), false));
+            rows.push(("db2", "IBM Db2", "1.0.0", DriverCategory::Sql, 7, Some(("1.0.0", "ABCDE12345")), false));
         }
         let mut catalog = Vec::new();
         let mut records = BTreeMap::new();
