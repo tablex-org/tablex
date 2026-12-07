@@ -141,9 +141,9 @@ connection_dialog:
   error_unsupported_type:
     en: This database type is not supported by the current shell
     vi: Ứng dụng hiện tại chưa hỗ trợ loại cơ sở dữ liệu này
-  error_name_required:
-    en: Connection name is required
-    vi: Cần nhập tên kết nối
+  name_placeholder:
+    en: Optional, generated when left empty
+    vi: Không bắt buộc, để trống sẽ tự đặt
   error_uri_required:
     en: Connection URI is required
     vi: Cần nhập URI kết nối

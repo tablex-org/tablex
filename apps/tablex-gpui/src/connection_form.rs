@@ -148,12 +148,36 @@ impl ConnectionFormState {
         form
     }
 
+    /// The name of a connection saved without one: its database, then a short part of its host
+    /// (the last two numbers of an IPv4 address, else the first label), then `suffix`, so two
+    /// connections to the same place still differ. A file database goes by its file's name.
+    pub fn generated_name(&self, suffix: &str) -> String {
+        let mut form = self.clone();
+        if form.use_uri || form.kind.is_file_database() || form.host.trim().is_empty() {
+            form.parse_uri_fields();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if form.kind.is_file_database() {
+            let path = form.file_path.trim();
+            let stem = std::path::Path::new(path).file_stem().and_then(|stem| stem.to_str()).unwrap_or(path);
+            parts.push(stem.trim_start_matches(':').to_owned());
+        } else {
+            if form.kind != ConnectionKind::Redis {
+                parts.push(form.database.trim().to_owned());
+            }
+            parts.push(short_host(form.host.trim()));
+        }
+        parts.retain(|part| !part.is_empty());
+        if parts.is_empty() {
+            parts.push(form.kind.expected_scheme().to_owned());
+        }
+        parts.push(suffix.to_owned());
+        parts.join("-")
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !self.kind.is_supported() {
             return Err(t!("connection_form.unsupported").into_owned());
-        }
-        if self.name.trim().is_empty() {
-            return Err(t!("connection_form.name_required").into_owned());
         }
         if let Some(profile) = &self.profile {
             profile.overrides.validate()?;
@@ -292,6 +316,10 @@ impl ConnectionFormState {
             overrides_json: String::new(),
         });
         record.id = id.to_string().to_uppercase();
+        // A connection saved without a name gets one from what it reaches.
+        if self.name.trim().is_empty() {
+            self.name = self.generated_name(&id.to_simple().to_string()[..4]);
+        }
         record.name = self.name.trim().to_string();
         record.uri = self.persisted_uri()?;
         record.db_type = match self.kind {
@@ -686,6 +714,18 @@ pub(crate) fn decode_uri_component(value: &str) -> String {
     String::from_utf8(decoded).unwrap_or_else(|_| value.to_string())
 }
 
+/// `10.0.12.5` → `12.5`, `db1.example.com` → `db1`, `[::1]` → `::1`.
+fn short_host(host: &str) -> String {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return host.rsplitn(3, '.').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(".");
+    }
+    if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        return host.to_owned();
+    }
+    host.split('.').next().unwrap_or_default().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,14 +932,42 @@ mod tests {
     }
 
     #[test]
-    fn form_rejects_wrong_scheme_and_missing_name() {
+    fn form_rejects_wrong_scheme_and_names_a_connection_saved_without_a_name() {
         let mut form = form(ConnectionKind::Sqlite, "postgresql://localhost/app");
         assert!(form.validate().is_err());
 
         form.kind = ConnectionKind::Postgres;
         form.uri = "postgresql://localhost/app".to_string();
-        form.name.clear();
-        assert_eq!(form.validate().unwrap_err(), "Connection name is required");
+        form.name = "  ".into();
+        assert_eq!(form.validate(), Ok(()));
+        let record = form.to_record(1.0, None).unwrap();
+        let (base, suffix) = record.name.rsplit_once('-').unwrap();
+        assert_eq!(base, "app-localhost");
+        assert_eq!(suffix.len(), 4);
+        assert_eq!(form.name, record.name, "the form shows the name it was saved under");
+        // A name typed in is kept as it is.
+        form.name = " Orders ".into();
+        assert_eq!(form.to_record(1.0, None).unwrap().name, "Orders");
+    }
+
+    #[test]
+    fn a_generated_name_reads_the_database_and_a_short_host() {
+        let named = |kind, uri: &str| {
+            let mut form = form(kind, uri);
+            form.name.clear();
+            form.generated_name("k3f9")
+        };
+        assert_eq!(named(ConnectionKind::Postgres, "postgresql://u@10.0.12.5:5432/shop"), "shop-12.5-k3f9");
+        assert_eq!(named(ConnectionKind::Mysql, "mysql://u@db1.example.com/orders"), "orders-db1-k3f9");
+        assert_eq!(named(ConnectionKind::Mongodb, "mongodb://u@mongo.example.test"), "mongo-k3f9");
+        assert_eq!(named(ConnectionKind::Redis, "redis://cache.example.test:6379/3"), "cache-k3f9");
+        assert_eq!(named(ConnectionKind::Sqlite, "sqlite:///data/sales.db"), "sales-k3f9");
+        assert_eq!(named(ConnectionKind::Postgres, "postgresql://[::1]/app"), "app-::1-k3f9");
+        let mut fields = form(ConnectionKind::Postgres, "");
+        fields.use_uri = false;
+        fields.host = "192.168.1.20".into();
+        fields.database = "billing".into();
+        assert_eq!(fields.generated_name("k3f9"), "billing-1.20-k3f9");
     }
 
     #[test]

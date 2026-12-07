@@ -3,9 +3,6 @@ connection_form:
   unsupported:
     en: "This database type is not supported by the current shell"
     vi: "Loại cơ sở dữ liệu này không được hỗ trợ ở phiên bản hiện tại"
-  name_required:
-    en: "Connection name is required"
-    vi: "Cần nhập tên kết nối"
   session_time_zone_invalid:
     en: "The session time zone must be a zone name or an offset such as UTC, Asia/Tokyo or +07:00"
     vi: "Múi giờ của phiên phải là tên múi giờ hoặc độ lệch như UTC, Asia/Tokyo hoặc +07:00"

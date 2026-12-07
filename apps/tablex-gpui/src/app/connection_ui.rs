@@ -153,7 +153,6 @@ fn form_message(message: String) -> String {
         "This database type is not supported by the current shell" => {
             t!("connection_dialog.error_unsupported_type").into_owned()
         }
-        "Connection name is required" => t!("connection_dialog.error_name_required").into_owned(),
         "Connection URI is required" => t!("connection_dialog.error_uri_required").into_owned(),
         "Connection password is required" => t!("connection_dialog.error_password_required").into_owned(),
         "Port must be between 1 and 65535" => t!("connection_dialog.error_port_range").into_owned(),

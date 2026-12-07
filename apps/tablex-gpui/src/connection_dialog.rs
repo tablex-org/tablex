@@ -470,7 +470,11 @@ impl ConnectionDialogInputs {
             global: settings.clone(),
             _type_subscription: Rc::new(type_subscription),
             _color_subscription: Rc::new(color_subscription),
-            name: input(window, cx, &form.name, false),
+            name: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(form.name.clone())
+                    .placeholder(t!("connection_dialog.name_placeholder"))
+            }),
             uri: input(window, cx, &url_text, false),
             password: input(window, cx, &form.password, true),
             host: input(window, cx, &form.host, false),
