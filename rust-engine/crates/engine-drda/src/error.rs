@@ -28,7 +28,8 @@ pub enum Error {
     Auth(AuthError),
     /// The database name is unknown to the server (RDBNFNRM).
     DatabaseNotFound(String),
-    /// The server supports none of the security mechanisms this client can use (ACCSECRD lists them).
+    /// The server offers none of the security mechanisms `Security::Auto` may use (ACCSECRD lists them): none
+    /// this client implements, or, outside TLS, no encrypted one.
     UnsupportedSecurity(Vec<u16>),
     /// `Config::security` asks for a way to send the credentials that the server does not offer.
     SecurityMismatch { wanted: crate::Security, offered: Vec<u16> },
@@ -128,7 +129,7 @@ impl fmt::Display for Error {
             Error::DatabaseNotFound(name) => write!(f, "database {name} not found on the server (RDBNFNRM)"),
             Error::UnsupportedSecurity(list) => {
                 let list: Vec<String> = list.iter().map(|m| m.to_string()).collect();
-                write!(f, "the server supports none of the security mechanisms this client implements (offered: {})", list.join(", "))
+                write!(f, "the server does not offer encrypted authentication (security mechanisms offered: {}), and without TLS the password is not sent in the clear unless asked: use TLS (tls=true) or set security=plain", list.join(", "))
             }
             Error::SecurityMismatch { wanted, offered } => {
                 let list: Vec<String> = offered.iter().map(|m| m.to_string()).collect();
@@ -136,7 +137,7 @@ impl fmt::Display for Error {
                 match wanted {
                     crate::Security::Plain => write!(f, "the server requires encrypted authentication (it offers security mechanisms {offers}), but the security setting is Plain: use Auto or Encrypted"),
                     crate::Security::Encrypted => write!(f, "the server does not offer encrypted authentication (it offers security mechanisms {offers}), and the security setting is Encrypted: use Auto or Plain (on TLS) to send the credentials unencrypted"),
-                    crate::Security::Auto => write!(f, "the server offers no security mechanism this client implements ({offers})"),
+                    crate::Security::Auto => write!(f, "the server offers no security mechanism this client can use ({offers})"),
                 }
             }
             Error::Reply(r) => write!(f, "the server rejected the request: {r}"),
