@@ -155,12 +155,20 @@ impl ConnectionFormState {
         let mut form = self.clone();
         if form.use_uri || form.kind.is_file_database() || form.host.trim().is_empty() {
             form.parse_uri_fields();
+            // A seed list or `mongodb+srv` has no fields to fill: its name comes from the URI's own text.
+            if form.use_uri && form.kind == ConnectionKind::Mongodb {
+                if let Some((host, database)) = uri_host_and_database(&form.uri) {
+                    form.host = host;
+                    form.database = database;
+                }
+            }
         }
         let mut parts: Vec<String> = Vec::new();
         if form.kind.is_file_database() {
             let path = form.file_path.trim();
             let stem = std::path::Path::new(path).file_stem().and_then(|stem| stem.to_str()).unwrap_or(path);
-            parts.push(stem.trim_start_matches(':').to_owned());
+            // `:memory:` is `memory`.
+            parts.push(stem.trim_matches(':').to_owned());
         } else {
             if form.kind != ConnectionKind::Redis {
                 parts.push(form.database.trim().to_owned());
@@ -714,9 +722,25 @@ pub(crate) fn decode_uri_component(value: &str) -> String {
     String::from_utf8(decoded).unwrap_or_else(|_| value.to_string())
 }
 
-/// `10.0.12.5` → `12.5`, `db1.example.com` → `db1`, `[::1]` → `::1`.
+/// The first host and the database of a URI, from its text (a seed list does not parse as a URL).
+fn uri_host_and_database(uri: &str) -> Option<(String, String)> {
+    let rest = uri.trim().split_once("://")?.1;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let hosts = authority.rsplit_once('@').map_or(authority, |(_, hosts)| hosts);
+    let host = hosts.split(',').next().unwrap_or_default().to_owned();
+    let database = rest[end..].strip_prefix('/').and_then(|path| path.split(['?', '#']).next()).unwrap_or_default();
+    Some((host, decode_uri_component(database)))
+}
+
+/// `10.0.12.5` → `12.5`, `10.0.12.5:5432` → `12.5`, `db1.example.com` → `db1`, `[::1]` and `[::1]:5432` → `::1`.
 fn short_host(host: &str) -> String {
-    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let host = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(rest),
+        // One colon is `host:port`; more are an IPv6 address.
+        None if host.matches(':').count() == 1 => host.split(':').next().unwrap_or(host),
+        None => host,
+    };
     if host.parse::<std::net::Ipv4Addr>().is_ok() {
         return host.rsplitn(3, '.').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(".");
     }
@@ -968,6 +992,27 @@ mod tests {
         fields.host = "192.168.1.20".into();
         fields.database = "billing".into();
         assert_eq!(fields.generated_name("k3f9"), "billing-1.20-k3f9");
+        // A port typed with the host is not part of the name, and an IPv6 address stays whole.
+        fields.host = "10.0.0.5:5432".into();
+        assert_eq!(fields.generated_name("k3f9"), "billing-0.5-k3f9");
+        fields.host = "db1.example.com:5432".into();
+        assert_eq!(fields.generated_name("k3f9"), "billing-db1-k3f9");
+        fields.host = "[::1]:5432".into();
+        assert_eq!(fields.generated_name("k3f9"), "billing-::1-k3f9");
+        fields.host = "::1".into();
+        assert_eq!(fields.generated_name("k3f9"), "billing-::1-k3f9");
+        // An in-memory database has no colons left in its name.
+        assert_eq!(named(ConnectionKind::Sqlite, "sqlite://:memory:"), "memory-k3f9");
+        // A seed list and a `+srv` URI name themselves from the URI, not from a stale host field.
+        let mut seeds = form(ConnectionKind::Mongodb, "mongodb://u@alpha.example.test:27017,beta.example.test:27017/orders?replicaSet=rs0");
+        seeds.name.clear();
+        seeds.host = "stale.example.test".into();
+        seeds.database = "stale".into();
+        assert_eq!(seeds.generated_name("k3f9"), "orders-alpha-k3f9");
+        seeds.uri = "mongodb+srv://cluster0.example.test/sales".into();
+        assert_eq!(seeds.generated_name("k3f9"), "sales-cluster0-k3f9");
+        seeds.uri = "mongodb+srv://u:p@cluster0.example.test/?retryWrites=true".into();
+        assert_eq!(seeds.generated_name("k3f9"), "cluster0-k3f9");
     }
 
     #[test]
