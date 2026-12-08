@@ -1,7 +1,8 @@
 //! MongoDB shell scripts in a script tab.
 //!
-//! A script the fast path cannot take (`inspect_read_script`: one `find` / `findOne`, which stays
-//! an editable paged grid) is a shell script, run by the optional MongoDB Shell plugin:
+//! A script the fast path cannot take (`classify`: one `find` / `findOne`, which stays an editable
+//! paged grid, or one read-only `aggregate`, a paged grid) is a shell script, run by the optional
+//! MongoDB Shell plugin:
 //!
 //! 1. the plugin must be installed and its driver recent enough ([`PluginState`]); if not, a
 //!    dialog offers the install and the tab waits for it ([`ShellWait`]), then the script runs;

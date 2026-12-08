@@ -720,7 +720,7 @@ fn more_continues_the_cursor_through_the_plugin(cx: &mut TestAppContext) {
         ShellResult::Cursor { documents: vec![raw(r#"{"n":1}"#), raw(r#"{"n":2}"#)], cursor: Some(cursor.clone()) },
         "app",
     ))));
-    rig.run_script("db.items.aggregate([{ $sort: { n: 1 } }])");
+    rig.run_script("db.items.aggregate([{ $sort: { n: 1 } }]).batchSize(2)");
     rig.wait_ready();
     assert!(rig.rendered("shell-more"), "the server has more");
     assert_eq!(rig.rows(), 2);
@@ -752,7 +752,7 @@ fn a_cursor_the_plugin_makes_up_is_not_offered(cx: &mut TestAppContext) {
         ShellResult::Cursor { documents: vec![raw(r#"{"n":1}"#)], cursor: Some(foreign) },
         "app",
     ))));
-    rig.run_script("db.items.aggregate([])");
+    rig.run_script("db.items.aggregate([]).batchSize(1)");
     rig.wait_ready();
     assert_eq!(rig.rows(), 1);
     assert!(!rig.rendered("shell-more"));
@@ -843,6 +843,85 @@ fn a_single_find_never_reaches_the_plugin(cx: &mut TestAppContext) {
     assert!(engine.requests().is_empty());
     assert!(visual.debug_bounds("shell-prompt-body").is_none());
     assert!(app.read_with(visual, |this, _| this.shell_view(this.active_id()).is_none()));
+}
+
+/// A script tab on the scenario fixture that runs whole scripts with Run and has a fake shell
+/// engine (nothing installed, no plugin offered).
+fn built_in_script_app(
+    cx: &mut TestAppContext,
+) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext, std::sync::Arc<FakeShell>) {
+    let (app, visual) = script_app(cx);
+    let engine = std::sync::Arc::new(FakeShell::default());
+    let shared = engine.clone();
+    app.update(visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.editor.run_scope = crate::settings::RunScope::All;
+        *this.settings = std::sync::Arc::new(settings);
+        this.mongo_shell.engine = shared;
+    });
+    (app, visual, engine)
+}
+
+const COMMENTED_AGGREGATE: &str = "// note about the query\ndb.fixture_collection_00.aggregate([\n{ $match: {} },\n// { $match: { _id: ObjectId('507f1f77bcf86cd799439011') } },\n{ $limit: 3 }\n])";
+
+#[gpui::test]
+fn a_commented_read_aggregate_runs_without_the_plugin_or_a_driver_update(cx: &mut TestAppContext) {
+    let (app, visual, engine) = built_in_script_app(cx);
+    script_type(visual, COMMENTED_AGGREGATE);
+    click_debug_button(visual, "run-query");
+    settle(visual);
+    assert!(engine.requests().is_empty(), "the plugin never ran it");
+    assert!(visual.debug_bounds("shell-prompt-body").is_none(), "no install or update prompt");
+    assert_eq!(script_rows(&app, visual), 3, "the pipeline ran and filled the grid");
+    let tab = app.read_with(visual, |this, _| this.active_id());
+    let typed = script_text(&app, visual);
+    app.read_with(visual, |this, _| {
+        let runtime = this.workspace.runtime(tab).unwrap();
+        assert!(matches!(runtime.query.status(), crate::query::QueryStatus::Ready { rows: 3 }), "{:?}", runtime.query.status());
+        assert!(runtime.shell.is_none());
+        assert_eq!(runtime.last_executed_query.as_deref(), Some(typed.as_str()), "paging re-runs this script");
+    });
+    // Paging / Refresh re-run it (implicit runs only take a read).
+    app.update(visual, |this, cx| this.rerun_mongo_script_tab(tab, cx));
+    settle(visual);
+    assert_eq!(script_rows(&app, visual), 3);
+    assert!(app.read_with(visual, |this, _| this.view(tab).detail_ui.error.is_none()));
+    assert!(engine.requests().is_empty());
+}
+
+#[gpui::test]
+fn run_selected_takes_the_same_aggregate_path(cx: &mut TestAppContext) {
+    let (app, visual, engine) = built_in_script_app(cx);
+    let tab = app.read_with(visual, |this, _| this.active_id());
+    app.update(visual, |this, cx| this.run_mongo_script_text(tab, COMMENTED_AGGREGATE.to_string(), cx));
+    settle(visual);
+    assert!(engine.requests().is_empty());
+    assert!(visual.debug_bounds("shell-prompt-body").is_none());
+    assert_eq!(script_rows(&app, visual), 3);
+}
+
+fn assert_goes_to_the_shell(cx: &mut TestAppContext, script: &str) {
+    let (app, visual, engine) = built_in_script_app(cx);
+    script_type(visual, script);
+    click_debug_button(visual, "run-query");
+    settle(visual);
+    assert!(visual.debug_bounds("shell-prompt-body").is_some(), "the plugin is asked for: {script}");
+    assert!(engine.requests().is_empty(), "and nothing ran meanwhile");
+    let status = app.read_with(visual, |this, _| this.workspace.runtime(this.active_id()).unwrap().query.status().clone());
+    assert_eq!(status, crate::query::QueryStatus::Idle);
+}
+
+#[gpui::test]
+fn an_aggregate_ending_in_out_still_goes_to_the_shell(cx: &mut TestAppContext) {
+    assert_goes_to_the_shell(cx, "db.fixture_collection_00.aggregate([{ $match: {} }, { $out: 'copy' }])");
+}
+
+#[gpui::test]
+fn an_aggregate_with_a_nested_merge_still_goes_to_the_shell(cx: &mut TestAppContext) {
+    assert_goes_to_the_shell(
+        cx,
+        "db.fixture_collection_00.aggregate([{ $unionWith: { coll: 'b', pipeline: [{ $merge: { into: 'c' } }] } }])",
+    );
 }
 
 // ---- the add-on row in the Driver Manager -----------------------------------------------------
@@ -1327,7 +1406,7 @@ fn the_reply_is_checked_and_its_page_built_off_the_ui_thread(cx: &mut TestAppCon
     rig.install_plugin();
     let before = crate::mongo_shell::THREADS.lock().unwrap().len();
     rig.engine.push(Scripted::Reply(Box::new(reply(&[], documents(&[r#"{"a":1}"#, r#"{"a":2}"#]), "app"))));
-    rig.run_script("db.c.aggregate([])");
+    rig.run_script("db.c.aggregate([]).batchSize(2)");
     rig.wait_ready();
     assert_eq!(rig.rows(), 2);
     let ui_thread = std::thread::current().id();
@@ -1410,7 +1489,7 @@ fn an_old_shell_result_does_not_stay_after_a_failed_run_or_a_database_change(cx:
     let mut rig = ShellRig::new(cx, Some("0.3.0"));
     rig.install_plugin();
     rig.engine.push(Scripted::Reply(Box::new(reply(&["old"], documents(&[r#"{"a":1}"#]), "app"))));
-    rig.run_script("db.c.aggregate([])");
+    rig.run_script("db.c.aggregate([]).batchSize(2)");
     rig.wait_ready();
     assert!(rig.shell_view().is_some());
     // A run that dies: the previous run's strip and Output are gone, not left beside the failure.

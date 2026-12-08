@@ -40,6 +40,8 @@ pub(super) fn queue_pending_mongo_script(
     Some(run)
 }
 
+use crate::mongo_script::aggregate_payload;
+
 impl AppRoot {
     /// Run / Cmd+Enter / a history entry: runs the editor's whole text.
     pub(super) fn run_mongo_script_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
@@ -82,6 +84,7 @@ impl AppRoot {
                 matches!(
                     crate::mongo_script::classify(script),
                     crate::mongo_script::ScriptKind::Read(_)
+                        | crate::mongo_script::ScriptKind::Aggregate(_)
                 )
             });
         match shown {
@@ -142,8 +145,9 @@ impl AppRoot {
                 return;
             }
         };
-        // A single find stays the fast path (an editable paged grid); anything else is a shell
-        // script for the MongoDB Shell plugin.
+        // A single find stays the fast path (an editable paged grid), a single read-only aggregate
+        // runs as the driver's aggregate request (a paged grid); anything else is a shell script
+        // for the MongoDB Shell plugin.
         let kind = crate::mongo_script::classify(&script_text);
         let database = match sql_database {
             // The statement named its database: the tab moves there, as `use` does, so paging and
@@ -163,7 +167,7 @@ impl AppRoot {
             },
         };
         let plan = match kind {
-            crate::mongo_script::ScriptKind::Read(plan) => plan,
+            crate::mongo_script::ScriptKind::Read(_) | crate::mongo_script::ScriptKind::Aggregate(_) => kind,
             crate::mongo_script::ScriptKind::Shell if !explicit => {
                 self.refuse_implicit_script_run(tab_id, cx);
                 return;
@@ -191,7 +195,15 @@ impl AppRoot {
         }
         if let Some(service) = self.scenario_ui.service.as_ref() {
             if service.fixture().mongo_scripts_enabled() {
-                self.run_scenario_mongo_script(tab_id, &database, &plan, &script_text, cx);
+                match &plan {
+                    crate::mongo_script::ScriptKind::Aggregate(aggregate) => {
+                        self.run_scenario_mongo_aggregate(tab_id, &database, aggregate, &script_text, cx)
+                    }
+                    crate::mongo_script::ScriptKind::Read(find) => {
+                        self.run_scenario_mongo_script(tab_id, &database, find, &script_text, cx)
+                    }
+                    _ => {}
+                }
             } else {
                 self.fail_mongo_script(
                     tab_id,
@@ -210,14 +222,17 @@ impl AppRoot {
             // never `try_lock` the session here, because navigator calls hold
             // that lock during network I/O and a busy session is not an
             // unsupported one.
+            let (needed, cannot) = match &plan {
+                crate::mongo_script::ScriptKind::Aggregate(_) => {
+                    (Capability::QueryMongoAggregate, "does not support aggregations")
+                }
+                _ => (Capability::QueryMongoScript, "does not support script queries"),
+            };
             match self.driver_capabilities(&tab.connection_id, saved.kind.expected_scheme()) {
-                Some(capabilities) if capabilities.has(Capability::QueryMongoScript) => {}
+                Some(capabilities) if capabilities.has(needed) => {}
                 Some(_) => {
-                    let message = self.outdated_driver_message(
-                        saved.kind.driver_id(),
-                        "MongoDB",
-                        "does not support script queries",
-                    );
+                    let message =
+                        self.outdated_driver_message(saved.kind.driver_id(), "MongoDB", cannot);
                     self.fail_mongo_script(tab_id, &message, cx);
                     return;
                 }
@@ -230,18 +245,36 @@ impl AppRoot {
                     return;
                 }
             }
-            self.run_active_mongo_query(
-                tab_id,
-                tab.connection_id,
-                database,
-                plan.collection,
-                String::new(),
-                String::new(),
-                String::new(),
-                Some(script_text),
-                pending_run,
-                cx,
-            );
+            match plan {
+                crate::mongo_script::ScriptKind::Aggregate(aggregate) => {
+                    // The Aggregate tab's own request; the script text stays what the tab shows,
+                    // so paging and Refresh re-run this same read.
+                    let collection = aggregate.collection.clone();
+                    self.run_active_mongo_request(
+                        tab_id,
+                        tab.connection_id,
+                        database,
+                        collection,
+                        (String::new(), String::new(), String::new(), Some(script_text)),
+                        Some(aggregate_payload(&aggregate)),
+                        pending_run,
+                        cx,
+                    );
+                }
+                crate::mongo_script::ScriptKind::Read(find) => self.run_active_mongo_query(
+                    tab_id,
+                    tab.connection_id,
+                    database,
+                    find.collection,
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    Some(script_text),
+                    pending_run,
+                    cx,
+                ),
+                _ => {}
+            }
             return;
         }
         self.ensure_driver_connected(saved, None, None, cx);
@@ -323,6 +356,47 @@ impl AppRoot {
             limit,
             Some(&filter),
             sort.as_deref(),
+        );
+        self.apply_fixture_mongo_query_result(tab_id, run, result);
+        cx.notify();
+    }
+
+    /// Scenario fixture stand-in for an aggregate script run: the fixture's aggregate, paged like
+    /// a driver run.
+    fn run_scenario_mongo_aggregate(
+        &mut self,
+        tab_id: u64,
+        database: &str,
+        aggregate: &engine_mongo_script::MongoReadAggregate,
+        script_text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(connection) = self
+            .workspace
+            .tab(tab_id)
+            .map(|tab| tab.connection_id.clone())
+        else {
+            return;
+        };
+        let Some((run, offset, limit)) = self.workspace.runtime_mut(tab_id).and_then(|runtime| {
+            // Paging continues only while the same script keeps running.
+            runtime.last_executed_query = Some(script_text.to_string());
+            let run = runtime.query.begin()?;
+            Some((run, runtime.pagination.offset().max(0) as u64, runtime.pagination.page_size()))
+        }) else {
+            return;
+        };
+        let Some(service) = self.scenario_ui.service.as_mut() else {
+            return;
+        };
+        let result = service.query_mongo_aggregate(
+            &connection,
+            database,
+            &aggregate.collection,
+            false,
+            &aggregate_payload(aggregate),
+            offset,
+            limit,
         );
         self.apply_fixture_mongo_query_result(tab_id, run, result);
         cx.notify();

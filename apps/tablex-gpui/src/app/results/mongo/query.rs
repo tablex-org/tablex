@@ -163,9 +163,10 @@ impl AppRoot {
             operation,
         } = prepared;
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+            // An aggregate run for a script tab keeps the script as what ran (paging re-runs it).
             runtime.last_executed_query = Some(match (&aggregate, &script) {
-                (Some(payload), _) => payload["pipeline"].as_str().unwrap_or_default().to_string(),
-                (None, Some(script)) => script.clone(),
+                (_, Some(script)) => script.clone(),
+                (Some(payload), None) => payload["pipeline"].as_str().unwrap_or_default().to_string(),
                 (None, None) => mongo_query_signature_from_parts(&filter, &sort, &project),
             });
         }

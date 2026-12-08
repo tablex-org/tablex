@@ -54,11 +54,13 @@ pub fn collection_template(collection: &str) -> String {
     format!("db{reference}.find({{}})")
 }
 
-/// What Run does with a script: the fast path (one `find` / `findOne`: an editable paged grid) or
-/// the MongoDB Shell plugin (everything else, including what the fast path refuses).
+/// What Run does with a script: the fast path (one `find` / `findOne`: an editable paged grid; one
+/// read-only `aggregate`: a paged grid through the driver's aggregate request) or the MongoDB
+/// Shell plugin (everything else, including what the fast path refuses).
 #[derive(Debug)]
 pub enum ScriptKind {
     Read(Box<engine_mongo_script::MongoReadScript>),
+    Aggregate(Box<engine_mongo_script::MongoReadAggregate>),
     Shell,
     /// Nothing to run; the message says so.
     Empty(String),
@@ -68,10 +70,33 @@ pub fn classify(script: &str) -> ScriptKind {
     if script.trim().is_empty() {
         return ScriptKind::Empty("Enter a script to run".into());
     }
-    match engine_mongo_script::inspect_read_script(script) {
-        Ok(plan) => ScriptKind::Read(Box::new(plan)),
-        Err(_) => ScriptKind::Shell,
+    if let Ok(plan) = engine_mongo_script::inspect_read_script(script) {
+        return ScriptKind::Read(Box::new(plan));
     }
+    // The driver parses the pipeline with the shared aggregation parser: what it would refuse is
+    // not run as a read here.
+    match engine_mongo_script::inspect_read_aggregate(script) {
+        Ok(plan) if crate::mongo_aggregate::parse_and_validate(&plan.pipeline).is_ok() => {
+            ScriptKind::Aggregate(Box::new(plan))
+        }
+        _ => ScriptKind::Shell,
+    }
+}
+
+/// The driver's `mongo_aggregate` payload of a read aggregate script (a full run, paged).
+pub fn aggregate_payload(aggregate: &engine_mongo_script::MongoReadAggregate) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "pipeline": aggregate.pipeline,
+        "mode": "full",
+        "allow_disk_use": aggregate.allow_disk_use,
+    });
+    if let Some(max_time_ms) = aggregate.max_time_ms {
+        payload["max_time_ms"] = max_time_ms.into();
+    }
+    if let Some(collation) = &aggregate.collation {
+        payload["collation"] = collation.clone().into();
+    }
+    payload
 }
 
 /// Why a script has no database to start in.
@@ -367,7 +392,11 @@ mod tests {
         for shell in [
             "db.events.deleteMany({})",
             "db.events.insertOne({ a: 1 })",
-            "db.events.aggregate([{ $match: {} }])",
+            "db.events.aggregate([{ $match: {} }, { $out: 'copy' }])",
+            "db.events.aggregate([{ $unionWith: { coll: 'b', pipeline: [{ $merge: { into: 'c' } }] } }])",
+            "db.events.aggregate([{ $match: {} }], { hint: { a: 1 } })",
+            "db.events.aggregate([{ $match: {} }]).toArray()",
+            "db.a.aggregate([]); db.b.aggregate([])",
             "use admin",
             "show dbs",
             "SELECT * FROM events",
@@ -383,5 +412,43 @@ mod tests {
         for empty in ["", "  \n\t "] {
             assert!(matches!(classify(empty), ScriptKind::Empty(_)), "{empty:?}");
         }
+    }
+
+    #[test]
+    fn comments_do_not_send_a_find_or_a_read_aggregate_to_the_shell() {
+        let pipeline = "db.orders.aggregate([\n  { $match: { code: \"X\" } },\n  // { $match: { _id: ObjectId(\"507f1f77bcf86cd799439011\") } },\n  { $lookup: { from: \"customers\", localField: \"a\", foreignField: \"b\", as: \"c\" } },\n  { $project: { a: 1, \"c.name\": 1 } }\n])";
+        let ScriptKind::Aggregate(plan) = classify(&format!("// note about the query\n{pipeline}")) else {
+            panic!("a read aggregate with comments is not a shell script");
+        };
+        assert_eq!(plan.collection, "orders");
+        for aggregate in [
+            format!("{pipeline};"),
+            "db['orders'].aggregate([])".to_string(),
+            "db.getCollection('orders').aggregate([{ $match: {} }], { allowDiskUse: true, maxTimeMS: 100 })".to_string(),
+        ] {
+            assert!(matches!(classify(&aggregate), ScriptKind::Aggregate(_)), "{aggregate}");
+        }
+        assert!(matches!(classify("// first\ndb.orders.find({}) // last"), ScriptKind::Read(_)));
+        // The shared aggregation parser has the last word: a stage it refuses is not run as a read.
+        assert!(matches!(classify("db.orders.aggregate([{ a: 1, b: 2 }])"), ScriptKind::Shell));
+        assert!(matches!(classify("// only a comment"), ScriptKind::Shell));
+    }
+
+    #[test]
+    fn a_read_aggregate_becomes_the_drivers_full_run_payload() {
+        let ScriptKind::Aggregate(plan) = classify(
+            "db.orders.aggregate([{ $match: {} }], { allowDiskUse: true, maxTimeMS: 250, collation: { locale: 'en' } })",
+        ) else {
+            panic!("aggregate");
+        };
+        let payload = aggregate_payload(&plan);
+        assert_eq!(payload["mode"], "full");
+        assert_eq!(payload["allow_disk_use"], true);
+        assert_eq!(payload["max_time_ms"], 250);
+        assert_eq!(payload["collation"], "{ locale: 'en' }");
+        let request = crate::mongo_aggregate::parse_request_payload(&payload).expect("the driver accepts it");
+        assert_eq!(request.stages.len(), 1);
+        assert_eq!(request.max_time_ms, Some(250));
+        assert!(request.allow_disk_use && request.collation.is_some());
     }
 }

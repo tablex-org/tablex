@@ -140,6 +140,51 @@ fn a_driver_without_script_support_gets_the_does_not_support_message(cx: &mut Te
     );
 }
 
+/// A read aggregate in the editor, run through the real host loader and the mock driver.
+fn run_aggregate_script_on_real_session(cx: &mut TestAppContext, features: &[&str]) -> (Option<String>, Option<String>, bool) {
+    let (app, visual, tab, _session) = script_tab_on_real_session(cx, features);
+    visual.dispatcher.allow_parking();
+    app.update(visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.editor.run_scope = crate::settings::RunScope::All;
+        *this.settings = std::sync::Arc::new(settings);
+    });
+    script_type(visual, "// orders over the limit\ndb.orders.aggregate([{ $match: {} },\n// { $limit: 1 }\n])");
+    click_debug_button(visual, "run-query");
+    wait_until(visual, "the aggregate run to finish", |visual| {
+        app.read_with(visual, |this, _| {
+            !matches!(
+                this.workspace.runtime(tab).unwrap().query.status(),
+                crate::query::QueryStatus::Running { .. } | crate::query::QueryStatus::Idle
+            )
+        })
+    });
+    let ran = app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().last_executed_query.clone());
+    (query_failure(&app, visual, tab), ran, visual.debug_bounds("shell-prompt-body").is_some())
+}
+
+#[gpui::test]
+fn a_read_aggregate_script_goes_to_the_driver_as_an_aggregate_not_to_the_shell(cx: &mut TestAppContext) {
+    let (failure, ran, prompt) = run_aggregate_script_on_real_session(
+        cx,
+        &["navigator", "query.find", "query.mongo_script", "query.mongo_aggregate"],
+    );
+    assert_eq!(failure, None, "the mock driver answered the aggregate request");
+    assert!(ran.is_some_and(|script| script.contains("db.orders.aggregate")), "dispatched, as the script");
+    assert!(!prompt, "no plugin prompt");
+}
+
+#[gpui::test]
+fn a_driver_without_aggregate_support_says_so_for_a_read_aggregate_script(cx: &mut TestAppContext) {
+    let (failure, _, prompt) =
+        run_aggregate_script_on_real_session(cx, &["navigator", "query.find", "query.mongo_script"]);
+    assert_eq!(
+        failure.as_deref(),
+        Some("The installed MongoDB driver does not support aggregations; update it in the Driver Manager")
+    );
+    assert!(!prompt);
+}
+
 #[gpui::test]
 fn the_outdated_driver_message_names_the_installed_version_and_where_to_update(cx: &mut TestAppContext) {
     let (app, visual, tab, _session) =
