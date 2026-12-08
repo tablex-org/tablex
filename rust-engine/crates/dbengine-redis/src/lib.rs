@@ -423,15 +423,27 @@ pub fn redis_key_raw_to_bytes(value: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Invalid Redis key encoding: {e}"))
 }
 
+/// `CLIENT` as a whole changes the state of the connection every command shares (`REPLY OFF`, `SETNAME`, `PAUSE`, ...), so only the
+/// three forms the Process List sends pass: `CLIENT LIST` and `CLIENT ID` read, `CLIENT KILL ID <number>` ends one client (it asks
+/// for confirmation).
+fn classify_client(args: &[String]) -> RedisCommandSafety {
+    let word = |at: usize| args.get(at).map(|arg| arg.to_ascii_uppercase());
+    match (word(1).as_deref(), args.len()) {
+        (Some("LIST" | "ID"), 2) => RedisCommandSafety::Allowed,
+        (Some("KILL"), 4) if word(2).as_deref() == Some("ID") && !args[3].is_empty() && args[3].bytes().all(|byte| byte.is_ascii_digit()) => {
+            RedisCommandSafety::Confirm
+        }
+        _ => RedisCommandSafety::Blocked,
+    }
+}
+
 pub fn classify_command(command: &str) -> RedisCommandSafety {
-    let verb = parse_redis_command(command)
-        .ok()
-        .and_then(|args| args.into_iter().next())
-        .unwrap_or_default()
-        .to_ascii_uppercase();
+    let args = parse_redis_command(command).unwrap_or_default();
+    let verb = args.first().cloned().unwrap_or_default().to_ascii_uppercase();
     match verb.as_str() {
         "" => RedisCommandSafety::Allowed,
-        "ACL" | "CLIENT" | "CLUSTER" | "KEYS" | "FLUSHALL" | "SHUTDOWN" | "CONFIG" | "SAVE"
+        "CLIENT" => classify_client(&args),
+        "ACL" | "CLUSTER" | "KEYS" | "FLUSHALL" | "SHUTDOWN" | "CONFIG" | "SAVE"
         | "BGSAVE" | "SLAVEOF" | "REPLICAOF" | "MIGRATE" | "MODULE" | "SCRIPT" | "EVAL"
         | "EVALSHA" => RedisCommandSafety::Blocked,
         "ASKING" | "AUTH" | "COMMAND" | "DBSIZE" | "ECHO" | "EXISTS" | "GET" | "GETBIT"
@@ -542,6 +554,33 @@ mod tests {
         assert_eq!(classify_command("KEYS"), RedisCommandSafety::Blocked);
         assert_eq!(classify_command("flushall"), RedisCommandSafety::Blocked);
         assert_eq!(classify_command("eval"), RedisCommandSafety::Blocked);
+    }
+
+    #[test]
+    fn client_passes_only_as_list_id_and_kill_by_id() {
+        assert_eq!(classify_command("CLIENT LIST"), RedisCommandSafety::Allowed);
+        assert_eq!(classify_command("client list"), RedisCommandSafety::Allowed);
+        assert_eq!(classify_command("CLIENT ID"), RedisCommandSafety::Allowed);
+        assert_eq!(classify_command("CLIENT KILL ID 42"), RedisCommandSafety::Confirm);
+        assert_eq!(classify_command("client kill id 7"), RedisCommandSafety::Confirm);
+        for blocked in [
+            "CLIENT",
+            "CLIENT LIST TYPE pubsub",
+            "CLIENT KILL",
+            "CLIENT KILL 127.0.0.1:5000",
+            "CLIENT KILL ID",
+            "CLIENT KILL ID abc",
+            "CLIENT KILL ID 1 ID 2",
+            "CLIENT KILL ID 4 SKIPME no",
+            "CLIENT KILL TYPE normal",
+            "CLIENT REPLY OFF",
+            "CLIENT SETNAME x",
+            "CLIENT PAUSE 1000",
+            "CLIENT NO-EVICT on",
+            "CLIENT UNBLOCK 3",
+        ] {
+            assert_eq!(classify_command(blocked), RedisCommandSafety::Blocked, "{blocked}");
+        }
     }
 
     #[test]
