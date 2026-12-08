@@ -70,7 +70,7 @@ pub(crate) fn not_applicable(kind: ConnectionKind) -> Option<&'static str> {
 
 /// A database name as a string literal (the name was checked not to hold a quote, a backslash or
 /// a character without a shape; a name that does is refused, not escaped).
-fn literal(name: &str) -> Result<String, AgentError> {
+pub(crate) fn literal(name: &str) -> Result<String, AgentError> {
     if name.chars().any(|ch| ch == '\'' || ch == '\\' || ch.is_control()) {
         return Err(AgentError::invalid("this database name cannot be used to filter the sessions"));
     }

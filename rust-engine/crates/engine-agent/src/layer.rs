@@ -36,6 +36,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 mod ddl;
+mod dependencies;
 mod processes;
 mod shell;
 
@@ -1290,6 +1291,10 @@ impl ToolLayer {
             ToolName::GetDdl => {
                 let request: GetDdlRequest = self.parse(tool, arguments)?;
                 to_value(self.get_ddl(request, cancel, trace)?)
+            }
+            ToolName::ObjectDependencies => {
+                let request: ObjectDependenciesRequest = self.parse(tool, arguments)?;
+                to_value(self.object_dependencies(request, cancel, trace)?)
             }
         }
     }

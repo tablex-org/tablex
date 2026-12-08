@@ -414,11 +414,7 @@ impl Session for DriverSessionAdapter {
         if !self.rich_describe() {
             return self.describe_from_columns(table);
         }
-        let request = serde_json::to_value(object_ref(table))
-            .map_err(|e| AgentError::Internal(e.to_string()))?;
-        let response = self.session.describe_object(&request).map_err(map_error)?;
-        let properties: TableProperties = serde_json::from_value(response)
-            .map_err(|error| AgentError::driver("describe.malformed", error.to_string(), false))?;
+        let properties = self.table_properties(table)?;
         Ok(TableDescription::from_properties(
             table.name.clone(),
             table.database.clone(),
@@ -426,6 +422,19 @@ impl Session for DriverSessionAdapter {
             properties,
             usize::MAX,
         ))
+    }
+
+    fn table_properties(&self, table: &TableRef) -> Result<TableProperties, AgentError> {
+        if !self.rich_describe() {
+            return Err(AgentError::Unsupported(
+                "this driver describes columns only: it has no keys, triggers or DDL to read".into(),
+            ));
+        }
+        let request = serde_json::to_value(object_ref(table))
+            .map_err(|e| AgentError::Internal(e.to_string()))?;
+        let response = self.session.describe_object(&request).map_err(map_error)?;
+        serde_json::from_value(response)
+            .map_err(|error| AgentError::driver("describe.malformed", error.to_string(), false))
     }
 
     fn list_routines(&self, query: &RoutineQuery) -> Result<RoutinePage, AgentError> {

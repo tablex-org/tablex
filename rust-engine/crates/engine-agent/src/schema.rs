@@ -1261,6 +1261,62 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             ),
             example: json!({"connection_id": "c1", "name": "orders", "kind": "table", "database": "shop", "schema": "public"}),
         },
+        ToolName::ObjectDependencies => ToolSpec {
+            name: tool.as_str(),
+            description: "What a table, view, materialized view, collection or column uses and what uses it, graded as the app's \
+                Dependencies dialog grades it. `used_by` lists the views, routines, triggers and tables with a foreign key that \
+                depend on the object; `uses` lists what a view reads and where its foreign keys point; `related` lists the columns of \
+                the same name in other tables (with `column`). `certain`: the server's own record (a foreign key, `pg_depend`, \
+                `VIEW_TABLE_USAGE`, `sys.sql_expression_dependencies`, `ALL_DEPENDENCIES`, `SYSCAT.TABDEP`, a trigger's table, a \
+                MongoDB view's `viewOn` and `$lookup`); `likely`: a definition that names the object with its schema or a column of it; \
+                `possible`: a definition that holds the bare name as a word, a column of the same name. SQL connections and MongoDB \
+                (views and `$lookup`, `$graphLookup`, `$unionWith` in a view's pipeline); Redis has no dependencies. Needs access `read` \
+                (it runs catalog queries) and reads only definitions, never data. A definition may be stored text, so a possible item \
+                can be wrong: check it with get_ddl or get_routine_source before relying on it. The statements of the app's history \
+                are query_history's.",
+            input_schema: object(
+                vec![
+                    connection.clone(),
+                    ("name", string("The table, view, materialized view or collection.")),
+                    database("Database name; required when the connection has several."),
+                    ("schema", string("Schema name, on databases that have schemas (PostgreSQL, SQL Server, Oracle, Db2, DuckDB).")),
+                    ("column", string("A column of the table or view: only what involves it (not on MongoDB).")),
+                    ("min_grade", string_enum(&["certain", "likely", "possible"], "Only items at least this sure (default `possible`: all).")),
+                ],
+                &["connection_id", "name"],
+            ),
+            output_schema: object(
+                vec![
+                    connection.clone(),
+                    ("kind", string_enum(&KINDS, "Database engine.")),
+                    ("name", string("The object.")),
+                    ("object_kind", string_enum(&["table", "view", "materialized_view", "collection"], "What it is.")),
+                    ("column", string("The column asked about.")),
+                    (
+                        "items",
+                        array(
+                            object(
+                                vec![
+                                    ("direction", string_enum(&["uses", "used_by", "related"], "`uses`: the object depends on it; `used_by`: it depends on the object; `related`: a column of the same name.")),
+                                    ("kind", string_enum(&["foreign_key", "table", "view", "materialized_view", "routine", "trigger", "column", "collection"], "What it is.")),
+                                    ("grade", string_enum(&["certain", "likely", "possible"], "How sure the answer is.")),
+                                    ("schema", string("Its schema or database.")),
+                                    ("name", string("Its name.")),
+                                    ("detail", string("The columns of a foreign key, the column of the same name, how a MongoDB view reads it.")),
+                                ],
+                                &["direction", "kind", "grade", "name"],
+                            ),
+                            "Surest first, `uses` before `used_by` before `related`.",
+                        ),
+                    ),
+                    ("count", integer("Items returned.")),
+                    ("truncated", boolean("More items exist than were returned.")),
+                    ("notes", names("What could not be read: a catalog view the server lacks, the table's description.")),
+                ],
+                &["connection_id", "kind", "name", "object_kind", "items", "count", "truncated"],
+            ),
+            example: json!({"connection_id": "c1", "name": "orders", "database": "shop", "schema": "public", "column": "total", "min_grade": "likely"}),
+        },
         ToolName::ExecuteRedisCommand => ToolSpec {
             name: tool.as_str(),
             description: concat!("Run one Redis command line on a Redis connection. Reads need access `read`; a command \
@@ -1595,6 +1651,7 @@ mod tests {
                 "kill_process",
                 "server_stats",
                 "get_ddl",
+                "object_dependencies",
             ]
         );
         // Off by default: neither the tools nor `transaction_id` exist for the model.
@@ -1608,8 +1665,8 @@ mod tests {
         assert_eq!(with_admin.len(), 22);
         assert_eq!(&with_admin[19..], ["add_connection", "duplicate_connection", "remove_connection"]);
         let with_server: Vec<_> = tool_specs_for(false, false, false, false, true).iter().map(|spec| spec.name).collect();
-        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats", "get_ddl"]);
-        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 31);
+        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats", "get_ddl", "object_dependencies"]);
+        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 32);
         let execute = plain.iter().find(|spec| spec.name == "execute_query").unwrap();
         assert!(execute.input_schema["properties"].get("transaction_id").is_none());
         assert!(!execute.description.contains("transaction"));
@@ -1674,6 +1731,7 @@ mod tests {
                 ToolName::KillProcess => parses::<KillProcessRequest>(example),
                 ToolName::ServerStats => parses::<ConnectionRequest>(example),
                 ToolName::GetDdl => parses::<GetDdlRequest>(example),
+                ToolName::ObjectDependencies => parses::<ObjectDependenciesRequest>(example),
             }
         }
     }
@@ -1969,6 +2027,18 @@ mod tests {
                     schema: Some("s".into()),
                     table: Some("t".into()),
                     arguments: Some("integer".into()),
+                })
+                .unwrap(),
+            ),
+            (
+                ToolName::ObjectDependencies,
+                serde_json::to_value(ObjectDependenciesRequest {
+                    connection_id: "c".into(),
+                    name: "n".into(),
+                    database: Some("d".into()),
+                    schema: Some("s".into()),
+                    column: Some("col".into()),
+                    min_grade: Some(crate::dependencies::Grade::Likely),
                 })
                 .unwrap(),
             ),

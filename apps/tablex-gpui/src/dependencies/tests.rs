@@ -371,3 +371,32 @@ fn print_queries() {
         }
     }
 }
+
+/// `object_dependencies` of the MCP server (`engine_agent::dependencies`) runs these same statements, written again because this module is
+/// built on the app's own connection kinds and SQL dialect: the two lists are compared here, per dialect, for a table, a view and a column,
+/// so that a change to one fails until the other follows.
+#[test]
+fn the_statements_are_the_ones_the_agent_tool_runs() {
+    use engine_agent::dependencies as agent;
+    let kinds = [
+        ConnectionKind::Postgres,
+        ConnectionKind::Mysql,
+        ConnectionKind::Mariadb,
+        ConnectionKind::Sqlite,
+        ConnectionKind::Duckdb,
+        ConnectionKind::Clickhouse,
+        ConnectionKind::Mssql,
+        ConnectionKind::Oracle,
+        ConnectionKind::Db2,
+    ];
+    for kind in kinds {
+        let agent_kind = engine_agent::ConnectionKind::from_driver_id(kind.driver_id()).expect("the agent has every SQL kind");
+        for (is_view, column) in [(false, None), (true, None), (false, Some("total")), (true, Some("total"))] {
+            let ours = Subject { kind, place: "shop".into(), name: "orders".into(), is_view, column: column.map(str::to_owned) };
+            let theirs = agent::Subject { kind: agent_kind, place: "shop".into(), name: "orders".into(), is_view, column: column.map(str::to_owned) };
+            let ours: Vec<(String, Option<String>)> = queries(&ours).into_iter().map(|query| (query.sql, query.gap.map(|gap| format!("{gap:?}")))).collect();
+            let theirs: Vec<(String, Option<String>)> = agent::queries(&theirs).unwrap().into_iter().map(|query| (query.sql, query.gap.map(|gap| format!("{gap:?}")))).collect();
+            assert_eq!(ours, theirs, "{kind:?} view={is_view} column={column:?}");
+        }
+    }
+}

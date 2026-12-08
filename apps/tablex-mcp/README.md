@@ -216,6 +216,28 @@ MongoDB has no DDL: the result is the collection's options (capped, time series,
 its validator and its indexes as JSON text (`format` is `json`). Redis keys have a type and a value, not a
 definition, so `get_ddl` says so.
 
+## Dependencies: `object_dependencies`
+
+What a table, view, materialized view, collection or column uses (`uses`), what uses it (`used_by`) and
+which columns elsewhere share its name (`related`, with `column`), as the app's Dependencies dialog grades
+them:
+
+* `certain`: the server's own record (a foreign key in or out, `pg_depend`, MySQL's `VIEW_TABLE_USAGE`,
+  `sys.sql_expression_dependencies`, `ALL_DEPENDENCIES`, `SYSCAT.TABDEP`, a trigger's table, a MongoDB
+  view's `viewOn`, `$lookup`, `$graphLookup` and `$unionWith`);
+* `likely`: a definition (a view, a routine, a trigger) that names the object with its schema, or a column
+  of it;
+* `possible`: a definition that holds the bare name as a word, a column of the same name elsewhere.
+
+It needs access `read` (it runs catalog queries on the server; it reads definitions, never data) and takes
+`min_grade` to keep only the surer items. A catalog view a server lacks (MySQL before 8.0.13, MariaDB:
+`VIEW_TABLE_USAGE`) is a `note` and the text search goes on. Redis has no dependencies and says so; SQLite and
+DuckDB are searched in their own catalogs. The app also searches its query history; here that is `query_history`.
+
+The statements and the grading are the app's, written again in `engine-agent` (`dependencies.rs`), because the
+dialog's own code is built on the app's connection kinds and SQL dialect types: a test in the app compares the
+two lists of statements per dialect, so one cannot change without the other.
+
 ## Connections that come from a project
 
 A Git project folder open in tablex (its `projects.json`) lists its connections with the project's

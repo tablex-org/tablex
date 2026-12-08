@@ -35,6 +35,7 @@ pub mod audit;
 pub mod cancel;
 pub mod classify;
 pub mod context;
+pub mod dependencies;
 pub mod driver_session;
 mod duckdb;
 pub mod error;

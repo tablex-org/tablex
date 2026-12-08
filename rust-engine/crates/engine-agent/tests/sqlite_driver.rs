@@ -78,6 +78,7 @@ fn rig_with(
     let catalog = FakeCatalog::new(vec![connection(ID, ConnectionKind::Sqlite, access)]);
     let mut layer = ToolLayer::new(catalog.clone(), provider, "test")
         .with_transactions()
+        .with_server_tools()
         .with_audit(Arc::clone(&audit))
         .with_limits(limits);
     if let Some(approver) = approver {
@@ -343,6 +344,55 @@ fn every_tool_end_to_end() {
         )),
         "agent.not_connected"
     );
+}
+
+#[test]
+fn the_ddl_of_every_kind_of_object_comes_from_the_real_driver() {
+    let rig = rig(AgentAccess::SchemaOnly);
+    rig.ok("open_session", json!({"connection_id": ID}));
+    let ddl = |args: Value| {
+        let mut all = json!({"connection_id": ID});
+        for (key, value) in args.as_object().unwrap() {
+            all[key] = value.clone();
+        }
+        rig.ok("get_ddl", all)
+    };
+    assert!(ddl(json!({"name": "users"}))["ddl"].as_str().unwrap().contains("CREATE TABLE"));
+    let view = ddl(json!({"name": "big_orders", "kind": "view"}));
+    assert!(view["ddl"].as_str().unwrap().contains("CREATE VIEW big_orders"), "{view}");
+    let trigger = ddl(json!({"name": "orders_audit", "kind": "trigger", "table": "orders"}));
+    assert!(trigger["ddl"].as_str().unwrap().contains("orders_audit"), "{trigger}");
+    let index = ddl(json!({"name": "orders_user", "kind": "index", "table": "orders"}));
+    assert!(index["ddl"].as_str().unwrap().contains("CREATE INDEX orders_user"), "{index}");
+    assert_eq!(code(&rig.call("get_ddl", json!({"connection_id": ID, "name": "ghost"}))), "describe.not_found");
+}
+
+#[test]
+fn what_uses_a_table_and_what_a_view_reads_come_from_the_catalog_and_the_description() {
+    let rig = rig(AgentAccess::Read);
+    rig.ok("open_session", json!({"connection_id": ID}));
+    let orders = rig.ok("object_dependencies", json!({"connection_id": ID, "name": "orders"}));
+    let items: Vec<(String, String, String, String)> = orders["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| ["direction", "kind", "name", "grade"].map(|key| item[key].as_str().unwrap().to_owned()).into())
+        .collect();
+    let has = |direction: &str, kind: &str, name: &str, grade: &str| items.contains(&(direction.into(), kind.into(), name.into(), grade.into()));
+    assert!(has("uses", "foreign_key", "users", "certain"), "{orders}");
+    assert!(has("used_by", "trigger", "orders_audit", "certain"), "{orders}");
+    assert!(has("used_by", "view", "big_orders", "possible"), "a view that names the table as a bare word: {orders}");
+    assert_eq!(orders["object_kind"], "table");
+    // A view: the tables it reads, and its kind is looked up.
+    let view = rig.ok("object_dependencies", json!({"connection_id": ID, "name": "big_orders"}));
+    assert_eq!(view["object_kind"], "view");
+    assert!(view["items"].as_array().unwrap().iter().any(|item| item["direction"] == "uses" && item["name"] == "orders"), "{view}");
+    // A column: the view names it, other tables with a column of that name are related.
+    let total = rig.ok("object_dependencies", json!({"connection_id": ID, "name": "orders", "column": "id"}));
+    assert!(total["items"].as_array().unwrap().iter().any(|item| item["direction"] == "related" && item["name"] == "users"), "{total}");
+    assert_eq!(code(&rig.call("object_dependencies", json!({"connection_id": ID, "name": "orders", "column": "nope"}))), "agent.invalid_arguments");
+    let strict = rig.ok("object_dependencies", json!({"connection_id": ID, "name": "orders", "min_grade": "certain"}));
+    assert!(strict["items"].as_array().unwrap().iter().all(|item| item["grade"] == "certain"));
 }
 
 #[test]

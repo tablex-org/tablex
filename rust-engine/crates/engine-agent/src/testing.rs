@@ -14,7 +14,7 @@ use crate::ports::{
 use crate::result::{QueryResult, ResultColumn};
 use crate::secret::SecretText;
 use crate::table::TableDescription;
-use engine_driver_api::sql::SchemaObjectRef;
+use engine_driver_api::sql::{SchemaObjectRef, TableProperties};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -191,6 +191,8 @@ pub struct FakeSession {
     /// The fake driver can run statements read-only.
     pub read_only_capable: bool,
     pub tables: Mutex<Vec<TableDescription>>,
+    /// What `table_properties` answers, by table name (`agent.unsupported` for any other).
+    pub properties: Mutex<HashMap<String, TableProperties>>,
     /// The comment `list_nodes` gives a table, by name.
     pub table_comments: Mutex<std::collections::HashMap<String, String>>,
     /// Functions, procedures, triggers and events, each with its source text.
@@ -237,6 +239,7 @@ impl FakeSession {
                 file_access_locked: true,
             },
             tables: Mutex::new(Vec::new()),
+            properties: Mutex::new(HashMap::new()),
             table_comments: Mutex::new(std::collections::HashMap::new()),
             routines: Mutex::new(Vec::new()),
             routine_lookups: Mutex::new(Vec::new()),
@@ -377,6 +380,12 @@ impl Session for FakeSession {
                     false,
                 )
             })
+    }
+
+    fn table_properties(&self, table: &TableRef) -> Result<TableProperties, AgentError> {
+        lock(&self.properties).get(&table.name).cloned().ok_or_else(|| {
+            AgentError::Unsupported("this session cannot describe a table in full".into())
+        })
     }
 
     fn list_routines(&self, query: &RoutineQuery) -> Result<RoutinePage, AgentError> {

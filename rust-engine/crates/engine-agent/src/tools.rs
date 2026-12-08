@@ -48,10 +48,11 @@ pub enum ToolName {
     KillProcess,
     ServerStats,
     GetDdl,
+    ObjectDependencies,
 }
 
 impl ToolName {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::ListConnections,
         Self::OpenSession,
         Self::CloseSession,
@@ -83,6 +84,7 @@ impl ToolName {
         Self::KillProcess,
         Self::ServerStats,
         Self::GetDdl,
+        Self::ObjectDependencies,
     ];
 
     /// The tools that work inside one database of a connection, and so are limited by its
@@ -110,6 +112,7 @@ impl ToolName {
                 | Self::ExecuteAndShow
                 | Self::ListProcesses
                 | Self::GetDdl
+                | Self::ObjectDependencies
         )
     }
 
@@ -147,7 +150,7 @@ impl ToolName {
     /// `with_server_tools` offers (the MCP server's; the in-app assistant has the app's own
     /// Process List).
     pub const fn is_server_tool(self) -> bool {
-        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats | Self::GetDdl)
+        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats | Self::GetDdl | Self::ObjectDependencies)
     }
 
     /// The tools only a layer built with `with_connection_admin` offers (they change the user's
@@ -192,6 +195,7 @@ impl ToolName {
             Self::KillProcess => "kill_process",
             Self::ServerStats => "server_stats",
             Self::GetDdl => "get_ddl",
+            Self::ObjectDependencies => "object_dependencies",
         }
     }
 
@@ -235,6 +239,7 @@ impl ToolName {
             | Self::MongoAggregate
             | Self::MongoCount
             | Self::ListProcesses
+            | Self::ObjectDependencies
             | Self::ServerStats
             | Self::ExecuteAndShow => AgentAccess::Read,
             Self::MongoInsert
@@ -289,6 +294,7 @@ impl ToolName {
             | Self::ListRoutines
             | Self::GetRoutineSource
             | Self::ListProcesses
+            | Self::ObjectDependencies
             | Self::GetDdl
             | Self::ServerStats => hints(true, false, true, true),
             // Ends a session of the server, or the statement it runs: asked again, the session is gone.
@@ -422,6 +428,43 @@ pub struct GetDdlResult {
     /// How the text was made when the server does not print it (a composed `CREATE INDEX`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// `object_dependencies`: what a table, view, collection or column uses and what uses it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectDependenciesRequest {
+    pub connection_id: String,
+    /// The table, view, materialized view or collection.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// A column of it: the lineage of that column (not on MongoDB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
+    /// Only items at least this sure (default `possible`: all of them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_grade: Option<crate::dependencies::Grade>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectDependenciesResult {
+    pub connection_id: String,
+    pub kind: ConnectionKind,
+    pub name: String,
+    /// `table`, `view`, `materialized_view` or `collection`.
+    pub object_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
+    pub items: Vec<crate::dependencies::Item>,
+    pub count: usize,
+    /// More items exist than were returned.
+    pub truncated: bool,
+    /// What could not be read (a catalog view the server lacks, the table's description).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

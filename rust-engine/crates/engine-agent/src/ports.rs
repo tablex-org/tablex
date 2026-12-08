@@ -487,6 +487,19 @@ pub trait Session: Send + Sync {
 
     fn describe_table(&self, table: &TableRef) -> Result<TableDescription, AgentError>;
 
+    /// The driver's own description of a table or view as the app reads it: keys, indexes, foreign
+    /// keys in and out, triggers and DDL (`agent.unsupported` by default, and for a driver that
+    /// describes only columns). `object_dependencies` reads the foreign keys that point at the table
+    /// and its triggers from it.
+    fn table_properties(
+        &self,
+        _table: &TableRef,
+    ) -> Result<engine_driver_api::sql::TableProperties, AgentError> {
+        Err(AgentError::Unsupported(
+            "this session cannot describe a table in full".into(),
+        ))
+    }
+
     /// Lists functions, procedures, triggers or events (`agent.unsupported` by default). A
     /// database without objects of that kind answers an empty page.
     fn list_routines(&self, _query: &RoutineQuery) -> Result<RoutinePage, AgentError> {

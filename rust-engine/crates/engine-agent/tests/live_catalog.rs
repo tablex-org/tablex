@@ -106,6 +106,8 @@ struct Case {
     setup: Vec<&'static str>,
     cleanup: Vec<&'static str>,
     expect: Vec<Expect>,
+    /// `(object, direction, kind, name)`: `object_dependencies` of `object` lists `name` so.
+    deps: Vec<(&'static str, &'static str, &'static str, &'static str)>,
 }
 
 fn ddl_case(case: Case) {
@@ -135,6 +137,25 @@ fn ddl_case(case: Case) {
             ToolOutcome::Failure(error) => panic!("{:?} {} {}: {error:?}", live.kind, expect.kind, expect.name),
         }
     }
+    for (object, direction, kind, name) in &case.deps {
+        let mut args = json!({"connection_id": ID, "name": object});
+        for (key, value) in case.namespace.as_object().into_iter().flatten() {
+            args[key] = value.clone();
+        }
+        let found = live.ok("object_dependencies", args);
+        let shown: Vec<String> = found["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| format!("{} {} {} {}", item["direction"].as_str().unwrap(), item["kind"].as_str().unwrap(), item["name"].as_str().unwrap(), item["grade"].as_str().unwrap()))
+            .collect();
+        eprintln!("{:?} dependencies of {object} ({}): {shown:?} notes={}", live.kind, found["object_kind"], found["notes"]);
+        assert!(
+            found["items"].as_array().unwrap().iter().any(|item| item["direction"] == *direction && item["kind"] == *kind && item["name"].as_str().unwrap().eq_ignore_ascii_case(name)),
+            "{:?}: {object} has no {direction} {kind} {name}: {shown:?}",
+            live.kind
+        );
+    }
 }
 
 #[test]
@@ -152,8 +173,12 @@ fn postgresql_ddl() {
             "CREATE VIEW tx_live_cat_v AS SELECT id FROM tx_live_cat_t",
             "CREATE SEQUENCE tx_live_cat_s",
             "CREATE FUNCTION tx_live_cat_f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+            "CREATE TABLE tx_live_cat_c (id integer PRIMARY KEY, t_id integer REFERENCES tx_live_cat_t(id))",
+            "CREATE FUNCTION tx_live_cat_g() RETURNS bigint LANGUAGE sql AS 'SELECT count(*) FROM tx_live_cat_t'",
         ],
         cleanup: vec![
+            "DROP FUNCTION IF EXISTS tx_live_cat_g()",
+            "DROP TABLE IF EXISTS tx_live_cat_c",
             "DROP VIEW IF EXISTS tx_live_cat_v",
             "DROP FUNCTION IF EXISTS tx_live_cat_f()",
             "DROP SEQUENCE IF EXISTS tx_live_cat_s",
@@ -165,6 +190,13 @@ fn postgresql_ddl() {
             Expect { kind: "index", name: "tx_live_cat_i", table: Some("tx_live_cat_t"), word: "create index" },
             Expect { kind: "sequence", name: "tx_live_cat_s", table: None, word: "sequence" },
             Expect { kind: "function", name: "tx_live_cat_f", table: None, word: "create or replace function" },
+        ],
+        deps: vec![
+            ("tx_live_cat_t", "used_by", "view", "tx_live_cat_v"),
+            ("tx_live_cat_t", "used_by", "foreign_key", "tx_live_cat_c"),
+            ("tx_live_cat_t", "used_by", "routine", "tx_live_cat_g()"),
+            ("tx_live_cat_c", "uses", "foreign_key", "tx_live_cat_t"),
+            ("tx_live_cat_v", "uses", "table", "tx_live_cat_t"),
         ],
     });
 }
@@ -194,8 +226,10 @@ fn mysql_family(kind: ConnectionKind, package: &'static str, env: &'static str) 
             "CREATE VIEW tx_live_cat_v AS SELECT id FROM tx_live_cat_t",
             "CREATE FUNCTION tx_live_cat_f() RETURNS int DETERMINISTIC RETURN 1",
             "CREATE TRIGGER tx_live_cat_tr BEFORE INSERT ON tx_live_cat_t FOR EACH ROW SET NEW.note = UPPER(NEW.note)",
+            "CREATE TABLE tx_live_cat_c (id int PRIMARY KEY, t_id int, FOREIGN KEY (t_id) REFERENCES tx_live_cat_t(id))",
         ],
         cleanup: vec![
+            "DROP TABLE IF EXISTS tx_live_cat_c",
             "DROP TRIGGER IF EXISTS tx_live_cat_tr",
             "DROP VIEW IF EXISTS tx_live_cat_v",
             "DROP FUNCTION IF EXISTS tx_live_cat_f",
@@ -207,6 +241,13 @@ fn mysql_family(kind: ConnectionKind, package: &'static str, env: &'static str) 
             Expect { kind: "index", name: "tx_live_cat_i", table: Some("tx_live_cat_t"), word: "index" },
             Expect { kind: "function", name: "tx_live_cat_f", table: None, word: "function" },
             Expect { kind: "trigger", name: "tx_live_cat_tr", table: Some("tx_live_cat_t"), word: "trigger" },
+        ],
+        deps: vec![
+            ("tx_live_cat_t", "used_by", "view", "tx_live_cat_v"),
+            ("tx_live_cat_t", "used_by", "trigger", "tx_live_cat_tr"),
+            ("tx_live_cat_t", "used_by", "foreign_key", "tx_live_cat_c"),
+            ("tx_live_cat_c", "uses", "foreign_key", "tx_live_cat_t"),
+            ("tx_live_cat_v", "uses", "table", "tx_live_cat_t"),
         ],
     });
 }
@@ -229,6 +270,7 @@ fn clickhouse_ddl() {
             Expect { kind: "table", name: "tx_live_cat_t", table: None, word: "mergetree" },
             Expect { kind: "view", name: "tx_live_cat_v", table: None, word: "view" },
         ],
+        deps: vec![("tx_live_cat_t", "used_by", "view", "tx_live_cat_v"), ("tx_live_cat_v", "uses", "table", "tx_live_cat_t")],
     });
 }
 
@@ -247,8 +289,10 @@ fn sql_server_ddl() {
             "CREATE VIEW dbo.tx_live_cat_v AS SELECT id FROM dbo.tx_live_cat_t",
             "CREATE FUNCTION dbo.tx_live_cat_f() RETURNS int AS BEGIN RETURN 1 END",
             "CREATE SEQUENCE dbo.tx_live_cat_s",
+            "CREATE TABLE dbo.tx_live_cat_c (id int PRIMARY KEY, t_id int REFERENCES dbo.tx_live_cat_t(id))",
         ],
         cleanup: vec![
+            "DROP TABLE IF EXISTS dbo.tx_live_cat_c",
             "DROP SEQUENCE IF EXISTS dbo.tx_live_cat_s",
             "DROP FUNCTION IF EXISTS dbo.tx_live_cat_f",
             "DROP VIEW IF EXISTS dbo.tx_live_cat_v",
@@ -260,6 +304,11 @@ fn sql_server_ddl() {
             Expect { kind: "index", name: "tx_live_cat_i", table: Some("tx_live_cat_t"), word: "index" },
             Expect { kind: "function", name: "tx_live_cat_f", table: None, word: "function" },
             Expect { kind: "sequence", name: "tx_live_cat_s", table: None, word: "sequence" },
+        ],
+        deps: vec![
+            ("tx_live_cat_t", "used_by", "view", "tx_live_cat_v"),
+            ("tx_live_cat_t", "used_by", "foreign_key", "tx_live_cat_c"),
+            ("tx_live_cat_v", "uses", "table", "tx_live_cat_t"),
         ],
     });
 }
@@ -279,8 +328,10 @@ fn oracle_ddl() {
             "CREATE VIEW tx_live_cat_v AS SELECT id FROM tx_live_cat_t",
             "CREATE SEQUENCE tx_live_cat_s",
             "CREATE FUNCTION tx_live_cat_f RETURN number IS BEGIN RETURN 1; END;",
+            "CREATE TABLE tx_live_cat_c (id number PRIMARY KEY, t_id number REFERENCES tx_live_cat_t(id))",
         ],
         cleanup: vec![
+            "DROP TABLE tx_live_cat_c",
             "DROP FUNCTION tx_live_cat_f",
             "DROP SEQUENCE tx_live_cat_s",
             "DROP VIEW tx_live_cat_v",
@@ -292,6 +343,11 @@ fn oracle_ddl() {
             Expect { kind: "index", name: "TX_LIVE_CAT_I", table: Some("TX_LIVE_CAT_T"), word: "index" },
             Expect { kind: "sequence", name: "TX_LIVE_CAT_S", table: None, word: "sequence" },
             Expect { kind: "function", name: "TX_LIVE_CAT_F", table: None, word: "function" },
+        ],
+        deps: vec![
+            ("TX_LIVE_CAT_T", "used_by", "view", "TX_LIVE_CAT_V"),
+            ("TX_LIVE_CAT_T", "used_by", "foreign_key", "TX_LIVE_CAT_C"),
+            ("TX_LIVE_CAT_V", "uses", "table", "TX_LIVE_CAT_T"),
         ],
     });
 }
@@ -306,6 +362,12 @@ fn db2_ddl_read_only() {
     match &found {
         ToolOutcome::Success(value) => eprintln!("Db2 view SYSCAT.TABLES: {} bytes", value["ddl"].as_str().unwrap().len()),
         ToolOutcome::Failure(error) => eprintln!("Db2 view SYSCAT.TABLES: {} {}", error.code, error.message),
+    }
+    // The dependency catalogs (`SYSCAT.TABDEP`, `ROUTINEDEP`, `TRIGGERS`) are read, nothing is changed.
+    let deps = live.call("object_dependencies", json!({"connection_id": ID, "name": "TABLES", "schema": "SYSCAT"}));
+    match &deps {
+        ToolOutcome::Success(value) => eprintln!("Db2 dependencies of SYSCAT.TABLES: {} items, notes={}", value["count"], value["notes"]),
+        ToolOutcome::Failure(error) => panic!("Db2 dependencies: {} {}", error.code, error.message),
     }
 }
 
@@ -339,6 +401,13 @@ fn mongodb_ddl() {
         eprintln!("Mongo view: {parsed}");
         assert_eq!((parsed["type"].as_str(), parsed["options"]["viewOn"].as_str()), (Some("view"), Some("c")));
         assert_eq!(parsed["indexes"], json!([]));
+        // A view is found by its source, and a view reads its source.
+        let used = live.ok("object_dependencies", json!({"connection_id": ID, "name": "c", "database": "tx_live_cat"}));
+        eprintln!("Mongo dependencies of c: {}", used["items"]);
+        assert!(used["items"].as_array().unwrap().iter().any(|item| item["direction"] == "used_by" && item["kind"] == "view" && item["name"] == "v" && item["grade"] == "certain"));
+        let reads = live.ok("object_dependencies", json!({"connection_id": ID, "name": "v", "database": "tx_live_cat"}));
+        eprintln!("Mongo dependencies of v: {}", reads["items"]);
+        assert!(reads["items"].as_array().unwrap().iter().any(|item| item["direction"] == "uses" && item["name"] == "c"));
     } else {
         write(json!({"drop": "c"}));
     }
@@ -350,5 +419,7 @@ fn redis_has_no_ddl() {
     let Some(uri) = uri("TABLEX_TEST_REDIS_URI") else { return };
     let live = Live::new(ConnectionKind::Redis, "dbengine-redis", "abi-v2", &uri);
     let outcome = live.call("get_ddl", json!({"connection_id": ID, "name": "k"}));
+    assert_eq!(outcome.code(), Some("agent.unsupported"), "{outcome:?}");
+    let outcome = live.call("object_dependencies", json!({"connection_id": ID, "name": "k"}));
     assert_eq!(outcome.code(), Some("agent.unsupported"), "{outcome:?}");
 }
