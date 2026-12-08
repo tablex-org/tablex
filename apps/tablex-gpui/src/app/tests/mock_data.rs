@@ -222,25 +222,21 @@ fn closing_the_tab_under_a_running_load_stops_it(cx: &mut TestAppContext) {
     oa_type(rig.visual, "mock-batch", "1");
     rig.click("mock-next");
     rig.click("mock-review");
+    // The load holds after 10 rows have gone in until it is cancelled: closing the tab is then the only thing that can
+    // stop it, and the rows are not a matter of how fast the box commits.
+    crate::app::data_import::run::Hold::next_run_at(10);
     rig.visual.simulate_keystrokes("enter");
     settle(rig.visual);
-    md_wait(&mut rig, "some rows to go in", |snapshot| snapshot.progress.is_some_and(|progress| progress.inserted > 50));
+    md_wait(&mut rig, "some rows to go in", |snapshot| snapshot.progress.is_some_and(|progress| progress.inserted >= 10));
+    let (handle, open) = (rig.handle.clone(), rig.handle.active_session_count());
     // What the Discard dialog does: the tab goes, the wizard with it.
     let tab = md_tab(&rig.app, rig.visual);
     rig.app.update(rig.visual, |this, cx| this.close_tab(tab, cx));
     settle(rig.visual);
-    let count = |db: &SqliteDb| db.sql("SELECT count(*) FROM big").parse::<u64>().unwrap();
-    let (mut last, mut quiet) = (count(&db), 0);
-    let start = std::time::Instant::now();
-    while quiet < 4 {
-        assert!(start.elapsed() < std::time::Duration::from_secs(20), "the run kept writing after its tab closed");
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        settle(rig.visual);
-        let now = count(&db);
-        quiet = if now == last { quiet + 1 } else { 0 };
-        last = now;
-    }
-    assert!(last > 50 && last < 300_000, "{last}");
+    // The run's session closes when its worker ends; nothing writes after that, and the table is read only then (two
+    // SQLite libraries in this process must not open one file while a driver writes it).
+    wait_until(rig.visual, "the run to stop after its tab closed", |_| handle.active_session_count() < open);
+    assert_eq!(db.sql("SELECT count(*) FROM big"), "10", "the run kept the rows that were in and wrote no more");
 }
 
 #[gpui::test]

@@ -732,7 +732,7 @@ impl MockView {
                 _ => None,
             },
             columns: self.columns.iter().map(|column| (column.info.name.clone(), column.kind)).collect(),
-            progress: self.run.as_ref().map(|run| run.last),
+            progress: self.run.as_ref().map(|run| run.progress.snapshot()),
             report: self.report.clone(),
             message: self.message.clone(),
             notes: self.notes.clone(),

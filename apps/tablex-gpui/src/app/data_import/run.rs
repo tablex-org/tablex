@@ -207,6 +207,42 @@ pub(in crate::app) struct Progress {
     pub(in crate::app) skipped: AtomicU64,
     /// The file's bytes read so far, shared with the reader.
     pub(in crate::app) bytes: Arc<AtomicU64>,
+    #[cfg(test)]
+    pub(in crate::app) hold: Hold,
+}
+
+#[cfg(test)]
+thread_local! {
+    static NEXT_HOLD: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// A test's hold on a run: the worker stops where its counter has reached `at`, and goes on only when the run is
+/// cancelled. The test decides how far a run gets and when its cancel lands, where a clock would decide both. The run
+/// that is created next on the test's thread takes it ([`Hold::next_run_at`]).
+#[cfg(test)]
+#[derive(Debug)]
+pub(in crate::app) struct Hold(Option<u64>);
+
+#[cfg(test)]
+impl Default for Hold {
+    fn default() -> Self {
+        Self(NEXT_HOLD.take())
+    }
+}
+
+#[cfg(test)]
+impl Hold {
+    pub(in crate::app) fn next_run_at(at: u64) {
+        NEXT_HOLD.set(Some(at));
+    }
+
+    pub(in crate::app) fn wait(&self, done: u64, cancelled: &dyn Fn() -> bool) {
+        if let Some(at) = self.0 {
+            while done >= at && !cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
 }
 
 impl Progress {
@@ -410,6 +446,8 @@ impl<W: BatchWriter> Runner<'_, W> {
 
     fn pump<S: RowSource>(&mut self, source: &mut S) -> Result<(), Halt> {
         loop {
+            #[cfg(test)]
+            self.load.progress.hold.wait(self.load.progress.inserted.load(Ordering::Relaxed), self.load.cancelled);
             if (self.load.cancelled)() {
                 return Err(Halt::Cancelled);
             }

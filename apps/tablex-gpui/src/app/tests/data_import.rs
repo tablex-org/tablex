@@ -580,8 +580,11 @@ fn closing_a_running_import_asks_and_cancelling_it_stops_the_load(cx: &mut TestA
     di_open(&mut rig, &big, &path);
     di_to_load(&mut rig);
     di_type(&mut rig, "import-batch", "1");
+    // The load holds after 20 rows until it is cancelled: closing the tab is the only thing that can stop it.
+    crate::app::data_import::run::Hold::next_run_at(20);
     rig.click("import-start");
-    di_wait(&mut rig, "the load to run", |s| s.progress.is_some_and(|progress| progress.inserted > 20));
+    di_wait(&mut rig, "the load to run", |s| s.progress.is_some_and(|progress| progress.inserted >= 20));
+    let (handle, open) = (rig.handle.clone(), rig.handle.active_session_count());
     let tab = di_import_tab(&rig.app, rig.visual);
     rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.confirm_close_tab(tab, window, cx)));
     settle(rig.visual);
@@ -593,18 +596,10 @@ fn closing_a_running_import_asks_and_cancelling_it_stops_the_load(cx: &mut TestA
     settle(rig.visual);
     rig.click("discard-pending-confirm");
     assert!(rig.app.read_with(rig.visual, |this, _| this.workspace.tab(tab).is_none() && this.imports.is_empty()));
-    // The load stops on its own: the count settles below the file's.
-    let mut last = String::new();
-    for _ in 0..200 {
-        std::thread::sleep(Duration::from_millis(25));
-        let now = db.sql("SELECT count(*) FROM big");
-        if now == last {
-            break;
-        }
-        last = now;
-    }
-    let stored: u64 = last.parse().unwrap();
-    assert!(stored < 300_000, "the load was cancelled with the tab: {stored}");
+    // The load's session closes when its worker ends; the table is read only then (two SQLite libraries in this process must
+    // not open one file while a driver writes it).
+    wait_until(rig.visual, "the load to stop after its tab closed", |_| handle.active_session_count() < open);
+    assert_eq!(db.sql("SELECT count(*) FROM big"), "20", "the load was cancelled with the tab, after the rows that were in");
 }
 
 /// Answers the file prompt the wizard just raised and waits for the file to be read.

@@ -243,6 +243,8 @@ pub(in crate::app) struct Progress {
     pub(in crate::app) skipped: AtomicU64,
     /// The file's bytes read so far, shared with the reader.
     pub(in crate::app) bytes: Arc<AtomicU64>,
+    #[cfg(test)]
+    pub(in crate::app) hold: crate::app::data_import::run::Hold,
 }
 
 impl Progress {
@@ -328,6 +330,8 @@ impl State<'_> {
                 }
                 continue;
             }
+            #[cfg(test)]
+            self.job.progress.hold.wait(self.job.progress.ok.load(Ordering::Relaxed), self.job.cancelled);
             if (self.job.cancelled)() {
                 return Ending::Cancelled(self.number);
             }

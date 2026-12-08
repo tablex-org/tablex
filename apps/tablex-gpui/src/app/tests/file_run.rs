@@ -353,8 +353,11 @@ fn closing_a_running_file_asks_and_cancelling_it_stops_the_run(cx: &mut TestAppC
     let tables = fr_tables(&rig);
     fr_open(&mut rig, &tables, &path);
     fr_to_run(&mut rig);
+    // The run holds after 20 statements until it is cancelled: closing the tab is the only thing that can stop it.
+    crate::app::data_import::run::Hold::next_run_at(20);
     rig.click("filerun-start");
-    fr_wait(&mut rig, "the run to go", |s| s.progress.is_some_and(|progress| progress.ok > 20));
+    fr_wait(&mut rig, "the run to go", |s| s.progress.is_some_and(|progress| progress.ok >= 20));
+    let (handle, open) = (rig.handle.clone(), rig.handle.active_session_count());
     let tab = fr_tab(&rig.app, rig.visual);
     assert!(rig.app.read_with(rig.visual, |this, cx| this.file_run_running(tab, cx)));
     rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.confirm_close_tab(tab, window, cx)));
@@ -367,18 +370,10 @@ fn closing_a_running_file_asks_and_cancelling_it_stops_the_run(cx: &mut TestAppC
     settle(rig.visual);
     rig.click("discard-pending-confirm");
     assert!(rig.app.read_with(rig.visual, |this, _| this.workspace.tab(tab).is_none() && this.file_runs.is_empty()));
-    // The run stops on its own: the count settles below the file's.
-    let mut last = String::new();
-    for _ in 0..200 {
-        std::thread::sleep(Duration::from_millis(25));
-        let now = db.sql("SELECT count(*) FROM big");
-        if now == last {
-            break;
-        }
-        last = now;
-    }
-    let stored: u64 = last.parse().unwrap();
-    assert!(stored < 300_000, "the run was cancelled with the tab: {stored}");
+    // The run's session closes when its worker ends; the table is read only then (two SQLite libraries in this process must
+    // not open one file while a driver writes it).
+    wait_until(rig.visual, "the run to stop after its tab closed", |_| handle.active_session_count() < open);
+    assert_eq!(db.sql("SELECT count(*) FROM big"), "20", "the run was cancelled with the tab, after the statements that had run");
 }
 
 #[gpui::test]
@@ -608,21 +603,21 @@ fn clickhouse_is_refused_and_a_tab_closed_the_moment_the_run_starts_cancels_it(c
     let path = fr_big_file(&dir, 300_000);
     fr_open_path(&mut rig, "main", "main", &path);
     fr_to_run(&mut rig);
+    // The worker holds before its first statement until the run is cancelled: the tab closes the moment the run starts, however
+    // slow the box is.
+    crate::app::data_import::run::Hold::next_run_at(0);
+    let (handle, before) = (rig.handle.clone(), rig.handle.active_session_count());
     rig.click("filerun-start");
     let tab = fr_tab(&rig.app, rig.visual);
     assert!(rig.app.read_with(rig.visual, |this, cx| this.file_run_running(tab, cx)));
+    wait_until(rig.visual, "the run's session to open", |_| handle.active_session_count() > before);
+    let open = handle.active_session_count();
     rig.app.update(rig.visual, |this, cx| this.close_tabs_now(&[tab], None, cx));
     settle(rig.visual);
-    let mut last = String::new();
-    for _ in 0..200 {
-        std::thread::sleep(Duration::from_millis(25));
-        let now = db.sql("SELECT count(*) FROM big");
-        if now == last {
-            break;
-        }
-        last = now;
-    }
-    assert!(last.parse::<u64>().unwrap() < 300_000, "the run stopped with its tab: {last}");
+    // The run's session closes when its worker ends; the table is read only then (two SQLite libraries in this process must not
+    // open one file while a driver writes it).
+    wait_until(rig.visual, "the run to stop after its tab closed", |_| handle.active_session_count() < open);
+    assert_eq!(db.sql("SELECT count(*) FROM big"), "0", "the run stopped with its tab before any statement");
     assert!(rig.app.read_with(rig.visual, |this, _| this.file_run_controls.is_empty()), "the tab took its control with it");
 }
 

@@ -1471,6 +1471,7 @@ pub(in crate::app) struct Snapshot {
     pub(in crate::app) selected: usize,
     pub(in crate::app) running: bool,
     pub(in crate::app) progress_rows: Option<u64>,
+    pub(in crate::app) progress_inserted: Option<u64>,
     pub(in crate::app) report: Option<TransferReport>,
     pub(in crate::app) message: Option<String>,
     /// Mapping widgets made so far (selects, inputs).
@@ -1549,6 +1550,7 @@ impl TransferView {
             selected: self.selected,
             running: self.run.is_some(),
             progress_rows: self.run.as_ref().map(|run| run.progress.jobs.iter().map(|job| job.snapshot().rows_read).sum()),
+            progress_inserted: self.run.as_ref().map(|run| run.progress.jobs.iter().map(|job| job.snapshot().inserted).sum()),
             report: self.report.clone(),
             message: self.message.clone(),
             widgets: self.widgets.values().map(|widgets| 2 + widgets.map_selects.iter().flatten().count() + widgets.new_inputs.iter().flatten().count()).sum(),

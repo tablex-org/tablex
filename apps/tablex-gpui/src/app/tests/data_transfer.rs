@@ -544,6 +544,8 @@ fn cancel_stops_a_running_export_and_leaves_no_file_and_escape_does_not_cancel(c
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.diagram.applies.len()), 0);
 }
 
+const DT_CANCEL_AFTER: u64 = 20;
+
 fn dt_cancel_into_table(cx: &mut TestAppContext, transaction_steps: i32) -> (SqliteDb, DtReport) {
     let db = SqliteDb::new(DT_SEED);
     let mut rig = oa_rig(cx, &db);
@@ -557,8 +559,10 @@ fn dt_cancel_into_table(cx: &mut TestAppContext, transaction_steps: i32) -> (Sql
     if transaction_steps > 0 {
         di_choose(&mut rig, "transfer-transaction", transaction_steps);
     }
+    // The load holds after DT_CANCEL_AFTER rows have gone in until the cancel lands: it neither finishes nor races the clock.
+    crate::app::data_import::run::Hold::next_run_at(DT_CANCEL_AFTER);
     rig.click("transfer-start");
-    dt_wait(&mut rig, "some rows to go in", |s| s.progress_rows.is_some_and(|rows| rows > 300));
+    dt_wait(&mut rig, "some rows to go in", |s| s.progress_inserted.is_some_and(|rows| rows >= DT_CANCEL_AFTER));
     rig.click("transfer-cancel");
     dt_wait(&mut rig, "the cancelled transfer to end", |s| s.report.is_some());
     let report = dt_snapshot(&rig.app, rig.visual).report.unwrap();
@@ -572,7 +576,7 @@ fn cancel_keeps_what_was_committed_per_batch(cx: &mut TestAppContext) {
     let (db, report) = dt_cancel_into_table(cx, 0);
     let stored: u64 = db.sql("SELECT count(*) FROM big").parse().unwrap();
     let job = &report.jobs[0].as_ref().unwrap().report;
-    assert!(stored > 100 && stored < 3_000_000, "{stored}");
+    assert_eq!(stored, DT_CANCEL_AFTER, "the batches that went in before the cancel stay, and none after it");
     assert_eq!((job.inserted, job.rolled_back), (stored, 0));
 }
 
@@ -581,8 +585,7 @@ fn cancel_in_one_transaction_per_table_rolls_that_table_back(cx: &mut TestAppCon
     let (db, report) = dt_cancel_into_table(cx, 1);
     assert_eq!(db.sql("SELECT count(*) FROM big"), "0");
     let job = &report.jobs[0].as_ref().unwrap().report;
-    assert_eq!(job.inserted, 0);
-    assert!(job.rolled_back > 100, "{}", job.rolled_back);
+    assert_eq!((job.inserted, job.rolled_back), (0, DT_CANCEL_AFTER));
 }
 
 #[gpui::test]
