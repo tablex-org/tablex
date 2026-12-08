@@ -425,6 +425,9 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v019-hover-mongo-collection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "mongo")),
     ("v019-hover-redis-key", "redis", "sample", |c| sweep_v019_hover_card(c, "redis")),
     ("v019-run-split-button-sql", "connection-tree", "sample", |c| sweep_v019_run_split(c, true)),
+    ("v019-db2-explain", "result-grid", "sample", sweep_db2_explain),
+    ("v019-db2-processes", "connection-tree", "sample", sweep_db2_processes),
+    ("v019-db2-dashboard", "connection-tree", "sample", sweep_db2_dashboard),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -1046,16 +1049,31 @@ fn sweep_oracle_navigator(c: &mut SweepCapture) -> Result<(), String> {
 
 /// The Plan view of an Oracle `EXPLAIN PLAN` (the rows of `PLAN_TABLE` captured from a real server), a node selected.
 fn sweep_oracle_explain(c: &mut SweepCapture) -> Result<(), String> {
-    use crate::connections::ConnectionKind;
-    use engine_plan::{ExplainDialect, ExplainMode};
+    sweep_explain_plan(c, crate::connections::ConnectionKind::Oracle, engine_plan::ExplainDialect::Oracle, "oracle/join_estimate.tsv", 7)
+}
+
+/// The Plan view of a Db2 `EXPLAIN PLAN` (the rows read from its explain tables, captured from a real server), a node selected.
+fn sweep_db2_explain(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_explain_plan(c, crate::connections::ConnectionKind::Db2, engine_plan::ExplainDialect::Db2, "db2/join_estimate.tsv", 8)
+}
+
+/// A plan of `fixture` shown in the Plan view of a tab on a connection of `kind`, with node `selected` selected.
+fn sweep_explain_plan(
+    c: &mut SweepCapture,
+    kind: crate::connections::ConnectionKind,
+    dialect: engine_plan::ExplainDialect,
+    fixture: &str,
+    selected: usize,
+) -> Result<(), String> {
+    use engine_plan::ExplainMode;
     let name = c.name.clone();
     c.with_app(|this, _, cx| {
         let key = uuid::Uuid::new_v4();
         this.saved_connections.push(SavedConnection {
             id: key,
-            name: "Oracle".into(),
+            name: dialect.name().into(),
             uri: "unused://nowhere".into(),
-            kind: ConnectionKind::Oracle,
+            kind,
             save_password: false,
             is_pinned: false,
             disabled: false,
@@ -1071,7 +1089,7 @@ fn sweep_oracle_explain(c: &mut SweepCapture) -> Result<(), String> {
         this.workspace.activate_tab(tab);
         let run = this.workspace.runtime_mut(tab).unwrap().query.begin().unwrap();
         this.query_tasks.registry.register(tab, run);
-        let explain = ExplainRun { dialect: ExplainDialect::Oracle, mode: ExplainMode::Estimate, read_only: false };
+        let explain = ExplainRun { dialect, mode: ExplainMode::Estimate, read_only: false };
         let request = SqlRun {
             tab_id: tab,
             kind: RunKind::Explain(explain),
@@ -1084,9 +1102,9 @@ fn sweep_oracle_explain(c: &mut SweepCapture) -> Result<(), String> {
             confirmed: false,
             read_only: false,
         };
-        let plan = crate::plan_view::fixtures::plan(ExplainDialect::Oracle, ExplainMode::Estimate, "oracle/join_estimate.tsv");
+        let plan = crate::plan_view::fixtures::plan(dialect, ExplainMode::Estimate, fixture);
         this.finish_explain_run(run, request, explain, Ok(plan), cx);
-        this.select_plan_node(tab, 7, cx);
+        this.select_plan_node(tab, selected, cx);
         cx.notify();
     });
     c.settle();
@@ -1897,6 +1915,59 @@ fn sweep_processes(c: &mut SweepCapture, redis: bool) -> Result<(), String> {
 const SWEEP_PL_X: f32 = 700.0;
 const SWEEP_PL_ROW_Y: f32 = 277.0;
 
+/// A Db2 server for the Process List: a session that waits for a request holding a row lock, one that waits on it, and a long report.
+struct SweepDb2Server;
+
+impl crate::app::process_list::ProcessSession for SweepDb2Server {
+    fn rows(&mut self, sql: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+        let row = |cells: &[&str]| -> Vec<Option<String>> { cells.iter().map(|cell| Some((*cell).to_owned())).collect() };
+        if sql.contains("MON_LOCKWAITS") {
+            return Ok(vec![row(&["32", "31", "42", "SHOP.ORDERS", "", "ROW", "row"])]);
+        }
+        // handle, user, state, host, application, connected, elapsed seconds, own, activity state, statement.
+        let session = |handle: &str, user: &str, state: &str, application: &str, seconds: &str, own: &str, activity: &str, query: &str| {
+            row(&[handle, user, state, "10.0.0.5", application, "2026-12-08 09:00:00", seconds, own, activity, query])
+        };
+        Ok(vec![
+            session("31", "SHOP_APP", "UOWWAIT", "java", "0", "0", "", ""),
+            session("32", "SHOP_APP", "UOWEXEC", "java", "42", "0", "LOCK WAIT", "UPDATE shop.orders SET status = 'paid' WHERE id = 1001"),
+            session("33", "REPORTING", "UOWEXEC", "db2jcc_application", "310", "0", "EXECUTING", "SELECT c.name, COUNT(*) FROM shop.orders o JOIN shop.customers c ON c.id = o.customer_id GROUP BY c.name"),
+            session("35", "DB2INST1", "UOWEXEC", "tablex", "0", "1", "EXECUTING", "SELECT VARCHAR(c.APPLICATION_HANDLE) FROM TABLE(MON_GET_CONNECTION(CAST(NULL AS BIGINT), -2)) c"),
+        ])
+    }
+
+    fn run(&mut self, _: &str) -> Result<(), crate::sql_account::catalog::ReadError> {
+        Ok(())
+    }
+}
+
+/// The fixture's PostgreSQL connection made a Db2 one (the kind decides what the Process List and the dashboard read).
+fn sweep_make_db2(c: &mut SweepCapture) {
+    c.with_app(|this, _, cx| {
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).expect("the fixture connection");
+        saved.kind = crate::connections::ConnectionKind::Db2;
+        saved.name = "Db2 sales".into();
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+    });
+    c.settle();
+}
+
+/// The Process List of a Db2 database: the sessions of `MON_GET_CONNECTION`, the one that waits on a lock with its blocker.
+fn sweep_db2_processes(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_make_db2(c);
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        this.process_list_injected = Some(Arc::new(|| -> Box<dyn crate::app::process_list::ProcessSession> { Box::new(SweepDb2Server) })
+            as Arc<crate::app::process_list::InjectedSession>);
+        this.open_process_list(crate::ui_fixture::POSTGRES_ID, window, cx);
+    });
+    for _ in 0..10 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
 /// What a PostgreSQL catalog answers about a partitioned `orders` (range, with a sub-partitioned year and a default partition).
 struct SweepPartitionCatalog;
 
@@ -2161,6 +2232,9 @@ impl crate::app::dashboard::DashSession for SweepDash {
                 row(&["sess_blocked", "1"]),
             ]);
         }
+        if sql.contains("MON_GET_DATABASE") {
+            return Ok(vec![row(&["38", "6", "1000000", "5000", "100000000", "9000000", "1000000", "400000", "100000", "300", "2", "5", "40", "5000000000", "50000000", "2000000000", "6000000000"])]);
+        }
         Ok(vec![row(&["4", "12", "1", "3.2", "998000", "4990", "99950000", "9995000", "999700", "399800", "99950", "999970000", "9999500", "5000000000", "0"])])
     }
 
@@ -2277,6 +2351,53 @@ fn sweep_dash_history(mode: &str) -> Vec<crate::app::dashboard::Sample> {
     samples
 }
 
+/// The fed history of a Db2 database: 180 readings five seconds apart, with waves so every card has a line to look at.
+fn sweep_db2_dash_history() -> Vec<crate::app::dashboard::Sample> {
+    use crate::app::dashboard::{Raw, Sample, Top};
+    let (mut commits, mut rollbacks, mut read, mut returned, mut inserted, mut updated, mut deleted) = (1.0e6, 5.0e3, 1.0e8, 9.0e6, 1.0e6, 4.0e5, 1.0e5);
+    let (mut waits, mut deadlocks, mut timeouts, mut overflows, mut logical, mut physical) = (300.0, 2.0, 5.0, 40.0, 5.0e9, 5.0e7);
+    let mut samples = Vec::new();
+    for k in 1..=180u32 {
+        let (t, at) = (f64::from(k), f64::from(k) * 5.0);
+        let wave = |period: f64, amp: f64| (t / period).sin() * amp;
+        commits += (310.0 + wave(6.0, 120.0)) * 5.0;
+        rollbacks += (2.0 + wave(8.0, 1.5)) * 5.0;
+        read += (52000.0 + wave(10.0, 20000.0)) * 5.0;
+        returned += (4000.0 + wave(12.0, 1500.0)) * 5.0;
+        inserted += (60.0 + wave(7.0, 50.0)) * 5.0;
+        updated += (35.0 + wave(9.0, 25.0)) * 5.0;
+        deleted += (8.0 + wave(11.0, 6.0)) * 5.0;
+        waits += (0.4 + wave(15.0, 0.4)).max(0.0) * 5.0;
+        deadlocks += if k % 60 == 0 { 1.0 } else { 0.0 };
+        timeouts += if k % 25 == 0 { 2.0 } else { 0.0 };
+        overflows += (0.05 + wave(13.0, 0.04)).max(0.0) * 5.0;
+        logical += (60000.0 + wave(5.0, 9000.0)) * 5.0;
+        physical += (900.0 + wave(4.0, 500.0)) * 5.0;
+        let values: Vec<(&'static str, f64)> = vec![
+            ("conns", (38.0 + wave(13.0, 6.0)).round()),
+            ("executing", (6.0 + wave(7.0, 4.0)).round().max(0.0)),
+            ("commits", commits),
+            ("rollbacks", rollbacks),
+            ("rows_read", read),
+            ("rows_returned", returned),
+            ("rows_inserted", inserted),
+            ("rows_updated", updated),
+            ("rows_deleted", deleted),
+            ("lock_waits", waits.floor()),
+            ("deadlocks", deadlocks),
+            ("lock_timeouts", timeouts),
+            ("sort_overflows", overflows.floor()),
+            ("pool_l_reads", logical),
+            ("pool_p_reads", physical),
+            ("bp_hit", logical - physical),
+            ("log_used", 2.0e9 + t * 4.0e6 + wave(17.0, 1.0e8)),
+            ("log_available", 6.0e9 - t * 4.0e6),
+        ];
+        samples.push(Sample { raw: Raw { at, values }, top: Top::Hidden });
+    }
+    samples
+}
+
 fn sweep_dash_top() -> Vec<crate::app::dashboard::TopQuery> {
     let row = |query: &str, calls: f64, total_ms: f64, rows: f64| crate::app::dashboard::TopQuery { query: query.into(), calls, total_ms, mean_ms: total_ms / calls, rows };
     vec![
@@ -2347,6 +2468,38 @@ fn sweep_dashboard(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
     }
     if mode == "gaps" {
         c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.feed_failure(905.0, "terminating connection due to administrator command".into(), cx))).unwrap();
+    }
+    for _ in 0..8 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// The Server Dashboard of a Db2 database that has run for 15 minutes.
+fn sweep_db2_dashboard(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_make_db2(c);
+    let name = c.name.clone();
+    SWEEP_DASH_NOW.store(0, std::sync::atomic::Ordering::Relaxed);
+    c.with_app(|this, window, cx| {
+        this.dashboard_injected = Some(Arc::new(crate::app::dashboard::Injected {
+            make: Box::new(|| Box::new(SweepDash) as Box<dyn crate::app::dashboard::DashSession>),
+            clock: Arc::new(|| f64::from(SWEEP_DASH_NOW.fetch_add(5, std::sync::atomic::Ordering::Relaxed))),
+        }));
+        this.open_dashboard(crate::ui_fixture::POSTGRES_ID, window, cx);
+        // The clock stops before it can tick: the fake time of the sweep must not read over the history that is fed in.
+        let view = this.dashboards.values().next().cloned().expect("a Server Dashboard tab");
+        view.update(cx, |view, _| view.stop_clock());
+    });
+    let view = c.with_app(|this, _, _| this.dashboards.values().next().cloned().expect("a Server Dashboard tab"));
+    for _ in 0..500 {
+        if c.cx.update(|app| view.read(app).snapshot().samples) >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        c.settle();
+    }
+    for sample in sweep_db2_dash_history() {
+        c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.feed(sample, cx))).unwrap();
     }
     for _ in 0..8 {
         c.settle();
