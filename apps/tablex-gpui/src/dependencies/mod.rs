@@ -159,6 +159,31 @@ fn open_for(kind: Kind, schema: &str, name: &str, text: &str) -> Open {
     }
 }
 
+/// PostgreSQL's definition of a function ends `...FROM orders$function$`: the tag is part of no name, and `$` is a name character (Oracle's
+/// `V$SESSION`), so the tags (`$$`, `$function$`, `$body$`) are blanked before a name is looked for. The text of every other engine is
+/// left as it is. (The MCP server's `object_dependencies` does the same, in `engine_agent::dependencies`.)
+fn blank_dollar_quotes(kind: ConnectionKind, text: &str) -> String {
+    if kind != ConnectionKind::Postgres || !text.contains('$') {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        if chars[at] == '$' {
+            let tag = chars[at + 1..].iter().take_while(|c| c.is_alphanumeric() || **c == '_').count();
+            if chars.get(at + 1 + tag) == Some(&'$') && !chars.get(at + 1).is_some_and(char::is_ascii_digit) {
+                out.extend(std::iter::repeat_n(' ', tag + 2));
+                at += tag + 2;
+                continue;
+            }
+        }
+        out.push(chars[at]);
+        at += 1;
+    }
+    out
+}
+
 /// The items of the rows the queries of `sql` answered (`direction, kind, schema, name, how, text`). A row that does not have those six
 /// parts, or names a kind this does not know, is left out.
 pub fn items_from_rows(subject: &Subject, rows: &[Vec<Option<String>>]) -> Vec<Item> {
@@ -172,7 +197,8 @@ pub fn items_from_rows(subject: &Subject, rows: &[Vec<Option<String>>]) -> Vec<I
             _ => continue,
         };
         let Some(kind) = kind_of(cell(1)) else { continue };
-        let (schema, name, how, text) = (cell(2), cell(3), cell(4), cell(5));
+        let (schema, name, how) = (cell(2), cell(3), cell(4));
+        let text = &blank_dollar_quotes(subject.kind, cell(5));
         if name.is_empty() {
             continue;
         }

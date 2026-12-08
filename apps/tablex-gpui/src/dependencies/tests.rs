@@ -89,6 +89,20 @@ fn the_dependency_catalog_is_certain_and_a_definition_is_as_sure_as_it_names_the
 }
 
 #[test]
+fn a_function_body_that_ends_with_the_name_before_its_dollar_quote_names_it() {
+    let definition = "CREATE OR REPLACE FUNCTION public.g() RETURNS bigint LANGUAGE sql AS $function$SELECT count(*) FROM orders$function$";
+    let rows = vec![row("used_by", "routine", "public", "g()", "text", definition)];
+    let items = items_from_rows(&subject(ConnectionKind::Postgres, "public", "orders"), &rows);
+    assert_eq!(items.iter().map(|item| (item.name.as_str(), item.grade)).collect::<Vec<_>>(), [("g()", Grade::Possible)]);
+    let qualified = vec![row("used_by", "routine", "public", "h()", "text", "AS $$SELECT 1 FROM public.orders$$")];
+    assert_eq!(items_from_rows(&subject(ConnectionKind::Postgres, "public", "orders"), &qualified)[0].grade, Grade::Likely);
+    // Other engines keep `$` in names: Oracle's V$SESSION is one word.
+    let oracle = vec![row("used_by", "routine", "APP", "P", "text", "SELECT * FROM v$session$x")];
+    assert!(items_from_rows(&subject(ConnectionKind::Oracle, "APP", "v$session"), &oracle).is_empty());
+    assert_eq!(blank_dollar_quotes(ConnectionKind::Postgres, "a $$b$$ c $1 d"), "a   b   c $1 d");
+}
+
+#[test]
 fn what_a_view_uses_is_graded_by_the_name_of_what_it_reads_in_its_own_definition() {
     let subject = Subject { is_view: true, ..subject(ConnectionKind::Mariadb, "shop", "v_totals") };
     let definition = "select `shop`.`orders`.`id` AS `id`, c.name from `shop`.`orders` join customers c";
