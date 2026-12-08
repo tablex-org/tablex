@@ -1,5 +1,5 @@
 //! Toolbar of the Mongo New Query tab (`mongoScript`):
-//! Run (all) / Run Selected (selection, else the statement at the cursor),
+//! Run (a split button: Run Script, Run Selection / Statement at Cursor and Run From Cursor in its menu),
 //! Format, Open / Save of `.js` files through the native file dialogs,
 //! Export of the current result page, and the connection / database pickers
 //! with "Set Default" (the sidebar's default-database preference).
@@ -672,6 +672,82 @@ impl AppRoot {
 
     // ---- rendering ----------------------------------------------------------------
 
+    // ---- the Run split button -----------------------------------------------------------
+
+    /// The Run control of a SQL or Mongo script editor header: Run (Cancel while a run is in
+    /// flight, with no menu) with a caret that opens the run variants and their shortcuts.
+    /// `primary` is the Mongo toolbar's filled Run, otherwise it is a ghost like the buttons beside it.
+    /// No `anchor` (the Redis console, which has only one way to run): the button alone.
+    pub(super) fn render_run_split(&self, tab_id: u64, primary: bool, anchor: Option<gpui::Anchor>, cx: &mut Context<Self>) -> AnyElement {
+        use super::workspace::RunSpan;
+        let running = self
+            .workspace
+            .runtime(tab_id)
+            .is_some_and(|runtime| !runtime.query.can_run());
+        let button = Button::new(("run-query", tab_id))
+            .small()
+            .debug_selector(|| "run-query".into())
+            .icon(Icon::empty().path("icons/play.svg").size(px(12.0)))
+            .label(if running { t!("common.cancel") } else { t!("editor.run") })
+            .compact()
+            .tooltip(if running { t!("editor.cancel_the_running_query") } else { t!("editor.run_the_statement") })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this
+                    .workspace
+                    .runtime(tab_id)
+                    .is_some_and(|runtime| !runtime.query.can_run())
+                {
+                    this.cancel_tab_query(tab_id, cx);
+                    cx.notify();
+                } else {
+                    this.run_tab_query_explicit(tab_id, cx);
+                }
+            }));
+        let Some(anchor) = anchor.filter(|_| !running) else {
+            return if primary { button.primary() } else { button.ghost() }.into_any_element();
+        };
+        let root = cx.entity().downgrade();
+        let split = DropdownButton::new(("run-split", tab_id))
+            .small()
+            .button(button)
+            .dropdown_menu_with_anchor(anchor, move |menu, _, cx| {
+                // Read when the menu opens, not on every render.
+                let overrides = root.read_with(&*cx, |this, _| this.settings.shortcuts.clone()).unwrap_or_default();
+                let item = |selector: &'static str, id: &'static str, span: RunSpan| {
+                    let title = shortcuts::find(id).map(|def| def.title_text().into_owned()).unwrap_or_default();
+                    let hint = shortcuts::label(&overrides, id);
+                    let root = root.clone();
+                    let label = title.clone();
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .id(selector)
+                            .debug_selector(|| selector.into())
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .child(title.clone())
+                            .children(hint.clone().map(|hint| {
+                                div().debug_selector(|| format!("{selector}-shortcut")).text_color(theme::text_muted()).child(hint)
+                            }))
+                    })
+                    .accessibility_label(label)
+                    .on_click(move |_, _, app| {
+                        let _ = root.update(app, |this, cx| this.run_tab_span(tab_id, span, cx));
+                    })
+                };
+                menu.min_w(px(260.0))
+                    .item(item("script-run-script", "editor.run_script", RunSpan::Script))
+                    .item(item("script-run-selected", "editor.run_selection", RunSpan::Selection))
+                    .item(item("script-run-from-cursor", "editor.run_from_cursor", RunSpan::FromCursor))
+            });
+        div()
+            .debug_selector(|| "run-split".into())
+            .child(if primary { split.primary() } else { split.ghost() })
+            .into_any_element()
+    }
+
     /// The header row above the script editor.
     pub(super) fn render_mongo_script_toolbar(
         &mut self,
@@ -691,10 +767,6 @@ impl AppRoot {
         if !connection.is_empty() {
             self.load_script_databases(&connection, cx);
         }
-        let running = self
-            .workspace
-            .runtime(tab_id)
-            .is_some_and(|runtime| !runtime.query.can_run());
         let database_error = self.script_toolbar.database_errors.get(&connection).cloned();
         let notice = self
             .script_toolbar
@@ -715,38 +787,7 @@ impl AppRoot {
         };
         let root = cx.entity().downgrade();
 
-        let run = Button::new(("script-run", tab_id))
-            .small()
-            .debug_selector(|| "run-query".into())
-            .icon(Icon::empty().path("icons/play.svg").size(px(12.0)))
-            .label(if running { t!("common.cancel") } else { t!("editor.run") })
-            .compact()
-            .primary()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this
-                    .workspace
-                    .runtime(tab_id)
-                    .is_some_and(|runtime| !runtime.query.can_run())
-                {
-                    this.cancel_active_tab_query(cx);
-                } else {
-                    this.run_active_tab_query(cx);
-                }
-            }));
-        let run_selected = Button::new(("script-run-selected", tab_id))
-            .small()
-            .debug_selector(|| "script-run-selected".into())
-            // Icon buttons keep the row short, so the pickers have room for whole names.
-            .icon(Icon::empty().path("icons/square-dashed.svg").size(px(12.0)))
-            .compact()
-            .ghost()
-            .tooltip(format!(
-                "{} · {}",
-                t!("editor.run_selected"),
-                t!("editor.run_the_selection_or_the_statement_at_the_cursor")
-            ))
-            .disabled(running)
-            .on_click(cx.listener(move |this, _, _, cx| this.run_script_selection(tab_id, cx)));
+        let run = self.render_run_split(tab_id, true, Some(gpui::Anchor::TopLeft), cx);
         let format = Button::new(("script-format", tab_id))
             .small()
             .debug_selector(|| "script-format".into())
@@ -895,7 +936,6 @@ impl AppRoot {
                             .items_center()
                             .gap(px(4.0))
                             .child(run)
-                            .child(run_selected)
                             .child(separator())
                             .child(format)
                             .child(open)

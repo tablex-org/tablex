@@ -102,12 +102,6 @@ editor:
   format_failed:
     en: "Format SQL failed: %{error}."
     vi: "Định dạng SQL thất bại: %{error}."
-  run_selected:
-    en: Run Selected
-    vi: Chạy phần đã chọn
-  run_the_selection_or_the_statement_at_the_cursor:
-    en: "Run the selection, or the statement at the cursor"
-    vi: "Chạy phần đã chọn, hoặc câu lệnh tại con trỏ"
   format:
     en: Format
     vi: Định dạng

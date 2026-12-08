@@ -964,33 +964,18 @@ impl AppRoot {
     /// Run / Cancel (and, when the header has the room, Explain and History) of a plain SQL
     /// editor tab, in its own header.
     fn render_editor_run_controls(&self, tab_id: u64, collapsed: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let can_run = self
+        // A Redis console has one Run (the command at the cursor): no Run Script or Run From Cursor to offer.
+        let redis = self
             .workspace
-            .runtime(tab_id)
-            .is_some_and(|runtime| runtime.query.can_run());
+            .tab(tab_id)
+            .is_some_and(|tab| tab.query_mode.is_redis_command());
+        let run = self.render_run_split(tab_id, false, (!redis).then_some(gpui::Anchor::TopRight), cx);
         div()
             .flex()
             .flex_shrink_0()
             .items_center()
             .gap(px(4.0))
-            .child(
-                Button::new(("run-query", tab_id))
-                    .small()
-                    .debug_selector(|| "run-query".into())
-                    .icon(Icon::empty().path("icons/play.svg").size(px(12.0)))
-                    .label(if can_run { t!("editor.run") } else { t!("common.cancel") })
-                    .compact()
-                    .ghost()
-                    .tooltip(if can_run { t!("editor.run_the_statement") } else { t!("editor.cancel_the_running_query") })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if can_run {
-                            this.run_tab_query_explicit(tab_id, cx);
-                        } else {
-                            this.cancel_tab_query(tab_id, cx);
-                            cx.notify();
-                        }
-                    })),
-            )
+            .child(run)
             .when(!collapsed, |this| {
                 this.children(self.render_explain_button(tab_id, cx)).child(
                     Button::new(("history", tab_id))

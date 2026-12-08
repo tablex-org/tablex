@@ -370,8 +370,9 @@ fn the_sql_editor_header_never_leaves_its_panel_beside_the_results_or_below_them
     }
 }
 
-/// While a statement runs the Run button reads Cancel, which is wider: the header is measured again for it,
-/// and again when the statement ends (a header that collapsed for "Cancel" must not stay collapsed for "Run").
+/// While a statement runs the Run split button is a plain Cancel (no caret): the header is measured again for it,
+/// and again when the statement ends (a header that collapsed for one of them must not stay so for the other).
+/// The label and the caret are about as wide, so the test goes to where the header gives way, a pixel at a time.
 #[gpui::test]
 fn the_header_is_measured_again_when_run_becomes_cancel_and_back(cx: &mut TestAppContext) {
     let (app, visual, tab) = sql_header_app(cx);
@@ -389,29 +390,41 @@ fn the_header_is_measured_again_when_run_becomes_cancel_and_back(cx: &mut TestAp
         });
         settle_all(visual);
     };
-    // A width where "Run" fits in full and "Cancel" does not.
-    let mut found = None;
-    for width in (780..=1400).rev().step_by(10) {
+    let collapsed = |visual: &mut gpui::VisualTestContext| visual.debug_bounds("editor-more").is_some();
+    // `(idle, running)`: whether the header is collapsed at `width` with Run and while it reads Cancel.
+    let measure = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, width: u32| {
         visual.simulate_resize(gpui::size(gpui::px(width as f32), gpui::px(850.0)));
         settle_all(visual);
-        if visual.debug_bounds("editor-more").is_some() {
-            continue;
-        }
-        set_running(&app, visual, true);
-        let collapsed = visual.debug_bounds("editor-more").is_some();
+        let idle = collapsed(visual);
+        set_running(app, visual, true);
+        let running = collapsed(visual);
         assert_header_fits(visual, &format!("running at {width}"));
-        set_running(&app, visual, false);
-        if collapsed {
-            found = Some(width);
+        set_running(app, visual, false);
+        (idle, running)
+    };
+    // The widest width where the header gives way for either, then the pixel in the 10 above it where they differ, if any.
+    let mut edge = 1400;
+    while edge > 780 {
+        let (idle, running) = measure(&app, visual, edge);
+        if idle || running {
             break;
         }
+        edge -= 10;
     }
-    let width = found.expect("a width that holds the header with Run but not with Cancel");
-    assert!(visual.debug_bounds("editor-more").is_none(), "at {width} the idle header is whole");
-    set_running(&app, visual, true);
-    assert!(visual.debug_bounds("editor-more").is_some(), "Cancel collapses it");
-    set_running(&app, visual, false);
-    assert!(visual.debug_bounds("editor-more").is_none(), "Run is whole again");
+    assert!(edge > 780, "the header gives way somewhere above 780");
+    let width = (edge..=edge + 10).rev().find(|width| {
+        let (idle, running) = measure(&app, visual, *width);
+        idle != running
+    });
+    let width = width.unwrap_or(edge);
+    let (idle, running) = measure(&app, visual, width);
+    assert_eq!(collapsed(visual), idle, "at {width} the idle header is as it was");
+    for _ in 0..2 {
+        set_running(&app, visual, true);
+        assert_eq!(collapsed(visual), running, "at {width} the running header is measured for Cancel");
+        set_running(&app, visual, false);
+        assert_eq!(collapsed(visual), idle, "at {width} the idle header is measured for Run again");
+    }
     assert_header_fits(visual, "idle again");
 }
 

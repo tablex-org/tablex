@@ -334,6 +334,15 @@ static DEFS: &[ShortcutDef] = &[
         &["alt-x"],
         bind!(RunScript),
     ),
+    // Run Selection: the selection, else the statement at the cursor, whatever "Run executes" says.
+    ShortcutDef::new(
+        "editor.run_selection",
+        "Editor",
+        "Run Selection / Statement at Cursor",
+        ANY,
+        &["secondary-shift-enter"],
+        bind!(RunSelection),
+    ),
     ShortcutDef::new(
         "editor.run_from_cursor",
         "Editor",
@@ -1420,7 +1429,7 @@ mod tests {
     #[test]
     fn a_global_action_may_take_the_chords_of_the_mongo_query_bar_fields() {
         let none = Overrides::new();
-        for id in ["editor.run", "editor.run_script", "editor.run_from_cursor"] {
+        for id in ["editor.run", "editor.run_script", "editor.run_selection", "editor.run_from_cursor"] {
             let def = find(id).unwrap();
             assert_eq!(conflict(&none, def, "secondary-enter").map(|d| d.id), None, "{id}");
         }

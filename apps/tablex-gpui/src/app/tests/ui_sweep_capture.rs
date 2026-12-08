@@ -187,6 +187,7 @@ const SWEEP_SEEDS: &[(&str, &str, &[(&str, &str)])] = &[
     ("mongo-aggregate-stages", "mongo-grid", &[("TABLEX_SEED_AGGREGATE", "stages")]),
     ("mongo-aggregate-write", "mongo-grid", &[("TABLEX_SEED_AGGREGATE", "write")]),
     ("mongo-script", "mongo-grid", &[("TABLEX_SEED_SCRIPT", "1")]),
+    ("v019-run-split-button", "mongo-grid", &[("TABLEX_SEED_SCRIPT", "1")]),
     ("redis-hash", "redis", &[("TABLEX_SEED_REDIS", "hash")]),
     ("redis-string", "redis", &[("TABLEX_SEED_REDIS", "string")]),
     ("redis-console", "redis", &[("TABLEX_SEED_REDIS", "console")]),
@@ -420,6 +421,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v019-hover-connection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "connection")),
     ("v019-hover-mongo-collection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "mongo")),
     ("v019-hover-redis-key", "redis", "sample", |c| sweep_v019_hover_card(c, "redis")),
+    ("v019-run-split-button-sql", "connection-tree", "sample", |c| sweep_v019_run_split(c, true)),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -427,6 +429,7 @@ fn sweep_seed_script(name: &str) -> Option<SweepScript> {
     match name {
         "ssh-profile-open" => Some(|c| sweep_ssh_profile_picked(c, true)),
         "ssh-profile-linked" => Some(|c| sweep_ssh_profile_picked(c, false)),
+        "v019-run-split-button" => Some(|c| sweep_v019_run_split(c, false)),
         _ => name.starts_with("shell-addon").then_some(sweep_shell_addon as SweepScript),
     }
 }
@@ -4181,4 +4184,33 @@ fn sweep_v018b_completion_detail(c: &mut SweepCapture) -> Result<(), String> {
     c.key("cmd-a");
     c.type_text("select * from orders o where o.");
     c.shot(&format!("{name}-columns"), c.handle)
+}
+
+
+// ---- 0.1.19: the Run split button ----
+
+/// The caret of the Run split button (points of the 1360 x 860 window; the headless window cannot say where an element is):
+/// in the Mongo script toolbar, and in the SQL editor's header.
+const V019_MONGO_RUN_CARET: (f32, f32) = (335.0, 127.0);
+const V019_SQL_RUN_CARET: (f32, f32) = (1071.0, 123.0);
+
+/// The menu of the Run caret open: in the Mongo script toolbar (the capture seed opens the tab), or in a SQL editor with a script.
+fn sweep_v019_run_split(c: &mut SweepCapture, sql: bool) -> Result<(), String> {
+    let caret = if sql {
+        let editor = sweep_v018_query_editor(c)?;
+        c.with_app(|_, window, cx| {
+            editor.update(cx, |state, cx| {
+                state.set_value("select id, name from orders;\nupdate orders set status = 'shipped' where id = 1;\nselect count(*) from orders", window, cx);
+                state.focus(window, cx);
+            })
+        });
+        c.settle();
+        V019_SQL_RUN_CARET
+    } else {
+        c.settle();
+        V019_MONGO_RUN_CARET
+    };
+    c.mouse(caret.0, caret.1, gpui::MouseButton::Left);
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
 }

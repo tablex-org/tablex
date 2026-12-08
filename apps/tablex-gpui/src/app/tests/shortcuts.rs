@@ -133,6 +133,7 @@ fn old_binding_table(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
             None,
         ),
         shortcuts::key_binding(cx, "alt-x", RunScript, None),
+        shortcuts::key_binding(cx, "secondary-shift-enter", RunSelection, None),
         shortcuts::key_binding(cx, "secondary-6", ToggleResults, None),
         shortcuts::key_binding(cx, "alt-p", RunFromCursor, None),
     ];
@@ -615,7 +616,7 @@ fn the_run_shortcuts_are_listed_and_rebindable(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
     let (app, visual) = settings_app(cx);
     open_shortcuts_page(&app, visual);
-    for id in ["editor.run", "editor.run_script", "editor.run_from_cursor"] {
+    for id in ["editor.run", "editor.run_script", "editor.run_selection", "editor.run_from_cursor"] {
         assert!(rendered(visual, format!("shortcut-{id}")), "{id} is listed");
     }
     // The keymap holds the binding of `chord` (as `key_binding` makes it, the way the old table

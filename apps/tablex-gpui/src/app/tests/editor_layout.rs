@@ -246,9 +246,9 @@ fn mongo_script_tab_reveals_results_on_run_and_each_tab_keeps_its_own_state(
     let second = active_tab(&app, visual);
     assert_ne!(script, second);
     assert_editor_only(visual, "second fresh script tab");
-    click_debug_button(visual, "script-run-selected");
+    choose_run_item(visual, "script-run-selected");
     settle(visual);
-    assert_results_revealed(visual, "second script after Run Selected");
+    assert_results_revealed(visual, "second script after Run Selection");
 
     // Switching back and forth keeps every tab's own state.
     click_debug_button(visual, "global-new-query");

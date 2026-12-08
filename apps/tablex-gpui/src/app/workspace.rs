@@ -146,11 +146,14 @@ pub(super) fn restore_tabs_into(
     }
 }
 
-/// What the Run Script and Run From Cursor shortcuts execute, instead of the "Run executes" setting.
+/// What the Run Script, Run Selection and Run From Cursor shortcuts and menu items execute, instead of the
+/// "Run executes" setting.
 #[derive(Clone, Copy)]
 pub(super) enum RunSpan {
     /// Every statement of the editor.
     Script,
+    /// The selection, else the statement at the cursor.
+    Selection,
     /// The statement at the cursor and all after it.
     FromCursor,
 }
@@ -1298,6 +1301,7 @@ impl AppRoot {
     }
 
     /// Cancels the active tab's in-flight run without affecting other tabs.
+    #[cfg(test)]
     pub(super) fn cancel_active_tab_query(&mut self, cx: &mut Context<Self>) {
         // A Results tab cancels the run of the query tab it shows.
         let Some(tab_id) = self.active_results_tab() else {
@@ -1488,7 +1492,7 @@ impl AppRoot {
         }
     }
 
-    /// Run Script / Run From Cursor on the active tab when it is an SQL or Mongo script editor:
+    /// Run Script / Run Selection / Run From Cursor on the active tab when it is an SQL or Mongo script editor:
     /// the Run path with `span` instead of the "Run executes" setting. Elsewhere it does nothing.
     pub(super) fn run_active_tab_span(&mut self, span: RunSpan, cx: &mut Context<Self>) {
         let Some(tab_id) = self
@@ -1499,6 +1503,11 @@ impl AppRoot {
         else {
             return;
         };
+        self.run_tab_span(tab_id, span, cx);
+    }
+
+    /// The Run menu of an editor header: `span` of the editor of `tab_id`, however Run is set.
+    pub(super) fn run_tab_span(&mut self, tab_id: u64, span: RunSpan, cx: &mut Context<Self>) {
         self.run_tab_query_as(tab_id, true, Some(span), cx);
     }
 
@@ -1537,6 +1546,7 @@ impl AppRoot {
             if explicit {
                 match span {
                     Some(RunSpan::FromCursor) => self.run_mongo_script_from_cursor(tab_id, cx),
+                    Some(RunSpan::Selection) => self.run_script_selection(tab_id, cx),
                     Some(RunSpan::Script) => self.run_mongo_script_tab(tab_id, cx),
                     None => match self.mongo_in_run_scope(tab_id, cx) {
                         Some(part) => self.run_mongo_script_text(tab_id, part, cx),
@@ -1676,6 +1686,20 @@ impl AppRoot {
         use crate::settings::RunScope;
         match span {
             Some(RunSpan::Script) => return script,
+            Some(RunSpan::Selection) => {
+                let Some(editor) = self.query_editors.by_tab.get(&tab_id) else {
+                    return script;
+                };
+                let (selection, cursor) = {
+                    let state = editor.read(cx);
+                    (state.selected_value().to_string(), state.cursor())
+                };
+                if !selection.trim().is_empty() {
+                    return selection;
+                }
+                return crate::sql_script::statement_at(&script, cursor, &self.sql_lex(tab_id))
+                    .map_or(script.clone(), |range| script[range].to_string());
+            }
             Some(RunSpan::FromCursor) => {
                 let cursor = self.query_editors.by_tab.get(&tab_id).map_or(0, |editor| editor.read(cx).cursor());
                 return crate::sql_script::statement_at(&script, cursor, &self.sql_lex(tab_id))

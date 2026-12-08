@@ -772,6 +772,9 @@ impl Render for AppRoot {
             .on_action(cx.listener(|this, _: &RunScript, _, cx| {
                 this.run_active_tab_span(super::workspace::RunSpan::Script, cx);
             }))
+            .on_action(cx.listener(|this, _: &RunSelection, _, cx| {
+                this.run_active_tab_span(super::workspace::RunSpan::Selection, cx);
+            }))
             .on_action(cx.listener(|this, _: &RunFromCursor, _, cx| {
                 this.run_active_tab_span(super::workspace::RunSpan::FromCursor, cx);
             }))

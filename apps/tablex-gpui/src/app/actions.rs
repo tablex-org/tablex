@@ -35,6 +35,7 @@ gpui::actions!(
         SaveEditorSelectionAsImage,
         RunActiveQuery,
         RunScript,
+        RunSelection,
         RunFromCursor,
         ExplainPlan,
         ExplainPlanAnalyze,

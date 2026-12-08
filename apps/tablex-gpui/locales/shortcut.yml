@@ -72,6 +72,9 @@ shortcut:
   title_editor_run_script:
     en: "Run Script"
     vi: "Chạy script"
+  title_editor_run_selection:
+    en: "Run Selection / Statement at Cursor"
+    vi: "Chạy phần đã chọn / câu lệnh tại con trỏ"
   title_editor_run_from_cursor:
     en: "Run From Cursor"
     vi: "Chạy từ con trỏ"

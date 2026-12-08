@@ -910,3 +910,62 @@ fn option_x_runs_every_statement_and_option_p_those_from_the_cursor(cx: &mut Tes
     rig.wait_script_done();
     assert_eq!(db.sql(names), "s2");
 }
+
+#[gpui::test]
+fn the_sql_run_menu_runs_the_script_the_selection_or_from_the_cursor_and_the_chord_does_the_same(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(SCRIPT_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.visual.update(|_, cx| actions::bind_keys(cx));
+    // "Run executes" the whole script: the menu's Run Selection must not follow it.
+    rig.set_settings(|settings| settings.editor.run_scope = crate::settings::RunScope::All);
+    let names = "SELECT group_concat(name) FROM (SELECT name FROM items WHERE name LIKE 's%' ORDER BY id)";
+    let reset = |db: &SqliteDb| db.sql("DELETE FROM items WHERE name LIKE 's%'");
+
+    // The caret opens the menu; Escape and a click outside close it without running anything.
+    rig.focus_editor_with(THREE_INSERTS, 1);
+    open_run_menu(rig.visual);
+    for selector in ["script-run-script", "script-run-selected", "script-run-from-cursor"] {
+        assert!(rig.visual.debug_bounds(selector).is_some(), "{selector} is offered");
+    }
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    assert!(rig.visual.debug_bounds("script-run-selected").is_none(), "Escape dismisses");
+    open_run_menu(rig.visual);
+    let area = rig.visual.debug_bounds("query-editor-area").expect("editor area");
+    rig.visual.simulate_click(gpui::point(area.center().x, area.bottom() - gpui::px(40.0)), Default::default());
+    settle(rig.visual);
+    assert!(rig.visual.debug_bounds("script-run-selected").is_none(), "a click outside dismisses");
+    assert_eq!(db.sql("SELECT count(*) FROM items"), "5", "dismissing ran nothing");
+
+    // Run Selection, cursor on the second statement: that one alone.
+    rig.focus_editor_with(THREE_INSERTS, 1);
+    choose_run_item(rig.visual, "script-run-selected");
+    rig.wait_script_done();
+    assert_eq!(db.sql(names), "s2");
+    // The chord is the same action.
+    reset(&db);
+    rig.focus_editor_with(THREE_INSERTS, 1);
+    rig.visual.simulate_keystrokes("secondary-shift-enter");
+    rig.wait_script_done();
+    assert_eq!(db.sql(names), "s2");
+    assert_eq!(rig.editor_value(), THREE_INSERTS, "the chord typed nothing");
+
+    // Run Script, cursor on the second: all three. Run From Cursor: the second and the third.
+    reset(&db);
+    rig.focus_editor_with(THREE_INSERTS, 1);
+    choose_run_item(rig.visual, "script-run-script");
+    rig.wait_script_done();
+    assert_eq!(db.sql(names), "s1,s2,s3");
+    reset(&db);
+    rig.focus_editor_with(THREE_INSERTS, 1);
+    choose_run_item(rig.visual, "script-run-from-cursor");
+    rig.wait_script_done();
+    assert_eq!(db.sql(names), "s2,s3");
+
+    // The Run button itself still follows the setting: the whole script.
+    reset(&db);
+    rig.focus_editor_with(THREE_INSERTS, 1);
+    rig.click("run-query");
+    rig.wait_script_done();
+    assert_eq!(db.sql(names), "s1,s2,s3");
+}

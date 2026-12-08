@@ -1091,6 +1091,8 @@ fn the_console_completes_runs_shows_replies_confirms_unsafe_commands_and_honours
     let tab = app.read_with(visual, |this, _| this.workspace.active_tab().cloned().unwrap());
     assert_eq!((tab.title.as_str(), tab.database.as_str()), ("console@db0", "0"));
     assert!(tab.query_mode.is_redis_command());
+    // One way to run in the console: Run alone, no split button with variants it does not have.
+    assert!(visual.debug_bounds("run-query").is_some() && visual.debug_bounds("run-split").is_none());
 
     // Command names, then key names from the loaded keys.
     type_in_editor(visual, "hg");

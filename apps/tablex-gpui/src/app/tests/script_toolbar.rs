@@ -52,7 +52,7 @@ fn toolbar_renders_every_control_and_replaces_the_title_bar_run(cx: &mut TestApp
     for selector in [
         "mongo-script-toolbar",
         "run-query",
-        "script-run-selected",
+        "run-split",
         "script-format",
         "script-open",
         "script-save-file",
@@ -89,7 +89,7 @@ fn toolbar_renders_every_control_and_replaces_the_title_bar_run(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn run_runs_the_whole_script_and_run_selected_runs_the_statement_or_selection(cx: &mut TestAppContext) {
+fn run_runs_the_whole_script_and_the_menus_run_selection_runs_the_statement_or_selection(cx: &mut TestAppContext) {
     let (app, visual) = script_app(cx);
     click_debug_button(visual, "run-query");
     settle(visual);
@@ -100,14 +100,14 @@ fn run_runs_the_whole_script_and_run_selected_runs_the_statement_or_selection(cx
         "db.fixture_collection_00.find({ active: true });\ndb.fixture_collection_00.find({ active: false }).limit(3)",
     );
     // Cursor is at the end: the current statement is the second one.
-    click_debug_button(visual, "script-run-selected");
+    choose_run_item(visual, "script-run-selected");
     settle(visual);
     assert_eq!(script_rows(&app, visual), 3, "the statement at the cursor ran, not the whole text");
     // Select the first line with the keyboard: that selection runs.
     visual.simulate_keystrokes("up");
     visual.simulate_keystrokes("home");
     visual.simulate_keystrokes("shift-end");
-    click_debug_button(visual, "script-run-selected");
+    choose_run_item(visual, "script-run-selected");
     settle(visual);
     assert_eq!(script_rows(&app, visual), 120, "the selected statement ran");
     // Run with "Run executes" on the whole script: a two-statement script is no single find but
@@ -131,6 +131,120 @@ fn run_runs_the_whole_script_and_run_selected_runs_the_statement_or_selection(cx
             crate::query::QueryStatus::Running { .. }
         ));
     });
+}
+
+/// Opens the Run split button's menu with a click on its caret (the right edge of the group).
+fn open_run_menu(visual: &mut gpui::VisualTestContext) {
+    let group = visual.debug_bounds("run-split").expect("the Run split button");
+    visual.simulate_click(gpui::point(group.right() - gpui::px(3.0), group.center().y), Default::default());
+    settle(visual);
+}
+
+/// Opens the Run menu and clicks one of its items.
+fn choose_run_item(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+    open_run_menu(visual);
+    click_debug_button(visual, selector);
+}
+
+const RUN_MENU: [&str; 3] = ["script-run-script", "script-run-selected", "script-run-from-cursor"];
+
+#[gpui::test]
+fn the_run_caret_opens_a_menu_of_the_run_variants_with_their_shortcuts(cx: &mut TestAppContext) {
+    let (app, visual) = script_app(cx);
+    assert!(RUN_MENU.iter().all(|selector| visual.debug_bounds(selector).is_none()), "closed at first");
+    open_run_menu(visual);
+    for selector in RUN_MENU {
+        assert!(visual.debug_bounds(selector).is_some(), "{selector} is offered");
+        let hint = Box::leak(format!("{selector}-shortcut").into_boxed_str());
+        assert!(visual.debug_bounds(hint).is_some(), "{selector} shows its shortcut");
+    }
+    // The menu hangs under the caret, below the Run button and not over it.
+    let (group, item) = (visual.debug_bounds("run-split").unwrap(), visual.debug_bounds("script-run-script").unwrap());
+    assert!(item.top() >= group.bottom(), "the menu opens below the button: {item:?} vs {group:?}");
+    // The hints are the registry's: Run Script Alt+X, Run Selection the platform's Ctrl+Shift+Enter, Run From Cursor Alt+P.
+    let overrides = app.read_with(visual, |this, _| this.settings.shortcuts.clone());
+    let macos = cfg!(target_os = "macos");
+    assert_eq!(shortcuts::label(&overrides, "editor.run_script").as_deref(), Some(if macos { "\u{2325}X" } else { "Alt+X" }));
+    assert_eq!(shortcuts::label(&overrides, "editor.run_selection").as_deref(), Some(if macos { "\u{2318}\u{21E7}\u{21B5}" } else { "Ctrl+Shift+Enter" }));
+    assert_eq!(shortcuts::label(&overrides, "editor.run_from_cursor").as_deref(), Some(if macos { "\u{2325}P" } else { "Alt+P" }));
+    // Nothing ran by opening it.
+    assert_eq!(script_rows(&app, visual), 0);
+}
+
+#[gpui::test]
+fn the_run_menu_closes_with_escape_and_with_a_click_outside_and_opens_again(cx: &mut TestAppContext) {
+    let (app, visual) = script_app(cx);
+    open_run_menu(visual);
+    assert!(visual.debug_bounds("script-run-selected").is_some());
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    assert!(RUN_MENU.iter().all(|selector| visual.debug_bounds(selector).is_none()), "Escape dismisses");
+    open_run_menu(visual);
+    assert!(visual.debug_bounds("script-run-selected").is_some(), "it opens again");
+    let toolbar = visual.debug_bounds("mongo-script-toolbar").unwrap();
+    visual.simulate_click(gpui::point(toolbar.center().x, toolbar.bottom() + gpui::px(200.0)), Default::default());
+    settle(visual);
+    assert!(RUN_MENU.iter().all(|selector| visual.debug_bounds(selector).is_none()), "a click outside dismisses");
+    assert_eq!(script_rows(&app, visual), 0, "dismissing ran nothing");
+}
+
+#[gpui::test]
+fn the_run_menu_runs_the_statement_at_the_cursor_or_the_whole_script(cx: &mut TestAppContext) {
+    let (app, visual) = script_app(cx);
+    // Two finds; "Run executes" the whole script, which Run Selection must not follow.
+    script_type(
+        visual,
+        "db.fixture_collection_00.find({ active: true });\ndb.fixture_collection_00.find({ active: false }).limit(3)",
+    );
+    app.update(visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.editor.run_scope = crate::settings::RunScope::All;
+        *this.settings = std::sync::Arc::new(settings);
+    });
+    choose_run_item(visual, "script-run-selected");
+    settle(visual);
+    assert_eq!(script_rows(&app, visual), 3, "only the statement at the cursor ran");
+    // Run Script: both statements are a shell script, which asks about the add-on this catalog lacks.
+    choose_run_item(visual, "script-run-script");
+    settle(visual);
+    assert!(visual.debug_bounds("shell-prompt-body").is_some(), "the whole script ran");
+}
+
+#[gpui::test]
+fn the_run_selection_shortcut_runs_what_the_menu_item_runs(cx: &mut TestAppContext) {
+    let (app, visual) = script_app(cx);
+    visual.update(|_, cx| actions::bind_keys(cx));
+    script_type(
+        visual,
+        "db.fixture_collection_00.find({ active: true });\ndb.fixture_collection_00.find({ active: false }).limit(3)",
+    );
+    visual.simulate_keystrokes("secondary-shift-enter");
+    settle(visual);
+    assert_eq!(script_rows(&app, visual), 3, "the statement at the cursor ran");
+    assert!(script_text(&app, visual).ends_with(".limit(3)"), "the chord typed nothing");
+    visual.simulate_keystrokes("up home shift-end");
+    visual.simulate_keystrokes("secondary-shift-enter");
+    settle(visual);
+    assert_eq!(script_rows(&app, visual), 120, "the selection ran");
+}
+
+#[gpui::test]
+fn while_a_run_is_in_flight_run_is_cancel_and_has_no_menu(cx: &mut TestAppContext) {
+    let (app, visual) = script_app(cx);
+    let tab = app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().id);
+    app.update(visual, |this, cx| {
+        this.workspace.runtime_mut(tab).unwrap().query.begin().expect("a run begins");
+        cx.notify();
+    });
+    settle(visual);
+    assert!(visual.debug_bounds("run-query").is_some(), "the main button stays (as Cancel)");
+    assert!(visual.debug_bounds("run-split").is_none(), "no variants to pick while running");
+    click_debug_button(visual, "run-query");
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        assert!(!matches!(this.workspace.runtime(tab).unwrap().query.status(), crate::query::QueryStatus::Running { .. }), "the click cancelled it");
+    });
+    assert!(visual.debug_bounds("run-split").is_some(), "the menu is back once it is idle");
 }
 
 #[gpui::test]
