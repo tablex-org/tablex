@@ -15,6 +15,9 @@ driver_prompt:
   catalog_failed:
     en: "Could not load the driver catalog: %{error}"
     vi: "Không tải được danh sách driver: %{error}"
+  not_available:
+    en: "No %{name} driver is published for this platform, so tablex cannot install one."
+    vi: "Chưa có driver %{name} cho nền tảng này nên tablex không thể cài."
   catalog_empty:
     en: The driver catalog is empty.
     vi: Danh sách driver trống.

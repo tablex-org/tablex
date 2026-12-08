@@ -13,6 +13,8 @@ pub(in crate::app) enum PromptPhase {
     LoadingCatalog,
     /// The catalog could not be loaded (offline, refused): Retry or the Driver Manager.
     CatalogFailed(String),
+    /// A catalog fetched just now has no driver of this kind for this system.
+    NotAvailable,
     /// Waiting for the user's choice.
     Asking,
     Installing,
@@ -103,6 +105,7 @@ impl MissingDriverPrompt {
         match &self.phase {
             PromptPhase::LoadingCatalog
             | PromptPhase::CatalogFailed(_)
+            | PromptPhase::NotAvailable
             | PromptPhase::Asking
             | PromptPhase::Failed(_) => [Todo; 4],
             PromptPhase::Connecting => [Done, Done, Done, Now],
@@ -232,6 +235,10 @@ impl AppRoot {
         if !ui.installed_loaded || !ui.catalog_is_current() || ui.catalog.is_empty() {
             return DriverOffer::Unknown;
         }
+        // A catalog of an earlier run that does not list the driver may predate it: read it anew first.
+        if !ui.catalog_fresh && ui.model.row(id).is_none() {
+            return DriverOffer::Unknown;
+        }
         ui.model
             .row(id)
             .filter(|row| row.status == RowStatus::Available)
@@ -261,6 +268,15 @@ impl AppRoot {
                     prompt.driver_name = name;
                     prompt.entry = Some(*entry);
                     prompt.phase = phase;
+                }
+            }
+            // A catalog read for this prompt has no driver of this kind: say so, the step is not run.
+            DriverOffer::NotOffered
+                if self.driver_ui.model.row(&id).is_none()
+                    && self.driver_ui.prompt.as_ref().is_some_and(|prompt| prompt.catalog_requested) =>
+            {
+                if let Some(prompt) = self.driver_ui.prompt.as_mut() {
+                    prompt.phase = PromptPhase::NotAvailable;
                 }
             }
             // The catalog is there and has no build of this driver for this system: whatever
@@ -378,7 +394,9 @@ impl AppRoot {
                                         installing
                                             || matches!(
                                                 view.phase,
-                                                PromptPhase::Connecting | PromptPhase::LoadingCatalog
+                                                PromptPhase::Connecting
+                                                    | PromptPhase::LoadingCatalog
+                                                    | PromptPhase::NotAvailable
                                             ),
                                     )
                                     .on_click(action(root.clone(), PromptAction::Install)),
@@ -401,6 +419,7 @@ impl AppRoot {
         let connects = matches!(prompt.resume, PromptResume::Connect { .. });
         let body = match (&prompt.phase, &prompt.entry, &prompt.resume) {
             (PromptPhase::LoadingCatalog, ..) => t!("driver_prompt.loading_catalog").into_owned(),
+            (PromptPhase::NotAvailable, ..) => t!("driver_prompt.not_available", name = name).into_owned(),
             (PromptPhase::CatalogFailed(error), ..) => {
                 t!("driver_prompt.catalog_failed", error = error).into_owned()
             }

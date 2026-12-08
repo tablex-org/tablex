@@ -1229,6 +1229,57 @@ fn the_badge_of_an_unlisted_driver_the_fresh_catalog_lacks_fails_and_the_next_di
     assert!(!rig.read(|this| crate::connection_dialog::picker_lists(ConnectionKind::Db2, &this.driver_availability())));
 }
 
+impl DmRig<'_> {
+    /// A step of the New Connection dialog for Db2 asked before the stale catalog was refreshed; the flag says it ran.
+    fn db2_step_on_a_stale_catalog(&mut self) -> std::rc::Rc<std::cell::Cell<bool>> {
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = ran.clone();
+        let step: driver_manager::DialogStep = std::rc::Rc::new(move |_, _| flag.set(true));
+        let opened = self.update(|this, cx| this.prompt_driver_for_action(ConnectionKind::Db2, step, cx));
+        assert!(opened, "the prompt takes the step");
+        assert_eq!(self.prompt_phase().as_deref(), Some("LoadingCatalog"), "the catalog is read before anything is decided");
+        ran
+    }
+}
+
+#[gpui::test]
+fn a_step_on_an_unlisted_driver_waits_for_the_catalog_and_then_offers_the_install(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.publish("1.0.0");
+    rig.open_manager();
+    rig.update(|this, _| this.driver_ui.catalog_fresh = false);
+    rig.publish_db2();
+    let ran = rig.db2_step_on_a_stale_catalog();
+    rig.wait("the question", |this| this.driver_ui.prompt.as_ref().is_some_and(|prompt| prompt.phase == driver_manager::PromptPhase::Asking));
+    assert!(rig.read(|this| this.driver_ui.catalog_fresh), "the catalog was fetched");
+    assert!(rig.rendered("driver-prompt-body"));
+    assert!(!ran.get(), "the step waits for the install");
+}
+
+#[gpui::test]
+fn a_step_on_a_driver_the_fresh_catalog_lacks_says_it_is_not_available_and_does_not_run(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.publish("1.0.0");
+    rig.open_manager();
+    rig.update(|this, _| this.driver_ui.catalog_fresh = false);
+    let ran = rig.db2_step_on_a_stale_catalog();
+    rig.wait("the answer", |this| this.driver_ui.prompt.as_ref().is_some_and(|prompt| prompt.phase == driver_manager::PromptPhase::NotAvailable));
+    assert!(rig.rendered("driver-prompt-body"), "the dialog says why");
+    assert!(!ran.get());
+    rig.click("driver-prompt-cancel");
+    assert_eq!(rig.prompt_phase(), None);
+    assert!(!ran.get(), "Cancel leaves the dialog as it was");
+}
+
+#[gpui::test]
+fn a_step_on_an_unlisted_driver_offers_a_retry_when_the_catalog_cannot_be_read(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.stale_catalog_offline();
+    let ran = rig.db2_step_on_a_stale_catalog();
+    rig.wait("the failure", |this| this.driver_ui.prompt.as_ref().is_some_and(|prompt| matches!(prompt.phase, driver_manager::PromptPhase::CatalogFailed(_))));
+    assert!(!ran.get());
+}
+
 #[gpui::test]
 fn an_unlisted_driver_badge_fails_with_the_fetch_error_when_the_catalog_cannot_be_read(cx: &mut TestAppContext) {
     use crate::connection_dialog::DriverDownload;

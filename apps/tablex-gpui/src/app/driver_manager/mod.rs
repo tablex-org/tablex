@@ -305,11 +305,12 @@ impl DriverManagerUi {
             .is_some_and(|row| row.status == RowStatus::Available && row.entry.is_some())
     }
 
-    /// Tests: a catalog was read and offers none of the drivers the test connects through, so a
+    /// Tests: a catalog was fetched and offers none of the drivers the test connects through, so a
     /// connect that needs one fails the plain "not installed" way instead of opening the dialog.
     #[cfg(test)]
     pub(super) fn read_catalog_without_drivers(&mut self) {
         self.installed_loaded = true;
+        self.catalog_fresh = true;
         self.catalog_policy = Some(self.policy);
         self.catalog = vec![DriverCatalogItem {
             id: "other".into(),
