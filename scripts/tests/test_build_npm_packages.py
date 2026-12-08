@@ -73,6 +73,7 @@ class BuildNpmPackagesTest(unittest.TestCase):
             self.assertEqual(packed.read_bytes(), release.bytes[target], "published bytes are packed unchanged")
             self.assertTrue(packed.stat().st_mode & stat.S_IXUSR)
             self.assertTrue((out / name / "LICENSE").is_file())
+            self.assertTrue((out / name / "NOTICE").is_file())
             package = json.loads((out / name / "package.json").read_text())
             self.assertEqual(package["version"], VERSION)
             self.assertEqual(package["tablex"], {"target": target, "sha256": sha(release.bytes[target])})
@@ -116,7 +117,7 @@ class BuildNpmPackagesTest(unittest.TestCase):
                 "@tablex/mcp-linux-x64-gnu": sha(release.bytes["linux-x86_64"]),
             },
         )
-        for name in ["bin/tablex-mcp.js", "lib/launcher.js", "platforms.json", "LICENSE", "server.json"]:
+        for name in ["bin/tablex-mcp.js", "lib/launcher.js", "platforms.json", "LICENSE", "NOTICE", "server.json"]:
             self.assertTrue((launcher / name).is_file(), name)
         self.assertFalse((launcher / "tests").exists())
         registry = json.loads((launcher / "server.json").read_text())
@@ -212,7 +213,7 @@ class BuildNpmPackagesTest(unittest.TestCase):
 
         with tarfile.open(tarballs[0]) as archive:
             members = {m.name: m for m in archive.getmembers()}
-            self.assertEqual(sorted(members), ["package/LICENSE", "package/bin/tablex-mcp", "package/package.json"])
+            self.assertEqual(sorted(members), ["package/LICENSE", "package/NOTICE", "package/bin/tablex-mcp", "package/package.json"])
             self.assertEqual(archive.extractfile("package/bin/tablex-mcp").read(), release.bytes["macos-aarch64"])
             self.assertTrue(members["package/bin/tablex-mcp"].mode & stat.S_IXUSR, "the executable bit survives the tarball")
         with tarfile.open(tarballs[2]) as archive:

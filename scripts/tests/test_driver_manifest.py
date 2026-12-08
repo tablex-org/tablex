@@ -249,7 +249,7 @@ class PackagingScriptTests(unittest.TestCase):
 
     def test_every_driver_is_packaged_under_the_repository_licence(self):
         package = (self.scripts / "package-driver.sh").read_text()
-        self.assertEqual(re.findall(r'LICENSE="([^"]*)"', package), ["AGPL-3.0-only"])
+        self.assertEqual(re.findall(r'LICENSE="([^"]*)"', package), ["Apache-2.0"])
 
     def test_mssql_is_registered_and_packaged(self):
         registry = (self.scripts / "driver-registry.sh").read_text()

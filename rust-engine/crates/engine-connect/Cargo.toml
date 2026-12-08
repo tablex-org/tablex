@@ -2,6 +2,7 @@
 name = "engine-connect"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 description = "UI-free \"open a saved connection\" for tablex: records, credentials, SSH tunnel rules, driver trust and loading, connection profile and the Connector shared by the app and tablex-mcp"
 
 [features]

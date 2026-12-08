@@ -164,7 +164,7 @@ pub enum ScenarioKind {
     /// update, disabled and developer rows).
     DriverManager,
     /// The Driver Manager as this release ships it, for the README: a realistic catalog (versions of
-    /// the crates, AGPL-3.0-only, most installed, one update, one driver on offer).
+    /// the crates, Apache-2.0, most installed, one update, one driver on offer).
     DriverManagerReadme,
     /// The same tab with the Tools section's `tablex-mcp` installed: its stable path as selectable
     /// text and the two copy buttons.

@@ -1,7 +1,7 @@
 ; Inno Setup 6 script of the tablex installer (scripts/package-windows-installer.ps1 compiles it).
 ;
 ; Per user: no administrator rights, no UAC prompt, the program goes to %LOCALAPPDATA%\Programs\tablex.
-; It installs the files of the portable zip (tablex.exe, tablex-mcp.exe, LICENSE, licenses\, README.txt)
+; It installs the files of the portable zip (tablex.exe, tablex-mcp.exe, LICENSE, NOTICE, licenses\, README.txt)
 ; from SourceDir, which is that zip unpacked. Nothing of the user's is in the install folder: the app keeps
 ; its data (saved connections, settings, logs, the driver store) in %APPDATA%\tablex, so an uninstall,
 ; which removes only what this installer put in place, leaves all of it.
@@ -69,6 +69,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceDir}\tablex.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\tablex-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 

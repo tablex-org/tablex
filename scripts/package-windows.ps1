@@ -1,5 +1,5 @@
 # Pack a Windows build of tablex into tablex-<version>-windows-<arch>.zip (<arch> is x86_64, the default, or aarch64):
-#   tablex-<version>-windows-<arch>\tablex.exe, tablex-mcp.exe, LICENSE, licenses\, README.txt
+#   tablex-<version>-windows-<arch>\tablex.exe, tablex-mcp.exe, LICENSE, NOTICE, licenses\, README.txt
 #
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -Version X.Y.Z -OutDir dist
 #            [-Arch x86_64|aarch64] [-Binary target\dist\tablex-gpui.exe] [-Mcp target\dist\tablex-mcp.exe]
@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-foreach ($file in @($Binary, $Mcp, "LICENSE", "licenses\README.md")) {
+foreach ($file in @($Binary, $Mcp, "LICENSE", "NOTICE", "licenses\README.md")) {
     if (-not (Test-Path $file)) { throw "missing: $file" }
 }
 
@@ -25,6 +25,7 @@ try {
     Copy-Item $Binary (Join-Path $stage "tablex.exe")
     Copy-Item $Mcp (Join-Path $stage "tablex-mcp.exe")
     Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+    Copy-Item "NOTICE" (Join-Path $stage "NOTICE")
     Copy-Item "licenses" (Join-Path $stage "licenses") -Recurse
     $readme = @"
 tablex $Version for Windows ($Arch)
@@ -39,7 +40,7 @@ also install and update it from Driver Manager. Database drivers are installed f
 The program is not code signed yet, so Windows SmartScreen may ask for a confirmation the first
 time: choose More info, then Run anyway.
 
-Licence: AGPL-3.0 (LICENSE); third-party texts are in the licenses folder.
+Licence: Apache-2.0 (LICENSE, NOTICE); third-party texts are in the licenses folder.
 "@
     # CRLF, as Notepad expects.
     [System.IO.File]::WriteAllText((Join-Path $stage "README.txt"), ($readme -replace "`r?`n", "`r`n"))

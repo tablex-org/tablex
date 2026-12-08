@@ -83,12 +83,12 @@ def platform_package_json(platform: dict, version: str, sha: str) -> dict:
         "name": platform["package"],
         "version": version,
         "description": f"The tablex-mcp binary for {platform['target']} (installed by @tablex/mcp-server; do not depend on it directly)",
-        "license": "AGPL-3.0-only",
+        "license": "Apache-2.0",
         "homepage": HOMEPAGE,
         "repository": {"type": "git", "url": REPOSITORY},
         "os": [platform["os"]],
         "cpu": [platform["cpu"]],
-        "files": ["bin", "LICENSE"],
+        "files": ["bin", "LICENSE", "NOTICE"],
         "tablex": {"target": platform["target"], "sha256": sha},
     }
     if "libc" in platform:
@@ -104,6 +104,7 @@ def build(
     require: tuple[str, ...] = (),
     source: Path = SOURCE,
     license_file: Path = ROOT / "LICENSE",
+    notice_file: Path = ROOT / "NOTICE",
 ) -> list[Path]:
     """Writes the package folders under `out`; returns them, platform packages first, the launcher last."""
     platforms = load_platforms(source)
@@ -140,6 +141,7 @@ def build(
         if sha256_file(binary) != shas[target]:
             raise BuildError(f"{binary} differs from {path} after the copy")
         shutil.copyfile(license_file, folder / "LICENSE")
+        shutil.copyfile(notice_file, folder / "NOTICE")
         write_json(folder / "package.json", platform_package_json(platform, version, shas[target]))
         checksums[platform["package"]] = shas[target]
         folders.append(folder)
@@ -151,6 +153,7 @@ def build(
         if (source / name).is_file():
             shutil.copyfile(source / name, launcher / name)
     shutil.copyfile(license_file, launcher / "LICENSE")
+    shutil.copyfile(notice_file, launcher / "NOTICE")
     (launcher / "bin" / "tablex-mcp.js").chmod(0o755)
     package = json.loads((source / "package.json").read_text())
     package["version"] = version

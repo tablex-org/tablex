@@ -2,6 +2,7 @@
 name = "engine-export"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 
 # Client-free table export (CSV / JSON / XLSX / XML / Parquet / SQL INSERT writers). Shared by
 # the GPUI app and the Swift-side `dbengine`, which re-exports it.

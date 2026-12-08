@@ -35,4 +35,4 @@ Every argument goes to the binary unchanged; `--help` lists them.
 - "The package @tablex/mcp-... is not installed": the install skipped optional packages (`--no-optional`, `--omit=optional`). Install again without that flag.
 - "no build for ...": there is no binary for your system; build `tablex-mcp` from source and set `TABLEX_MCP_BIN`.
 
-AGPL-3.0, see `LICENSE`.
+Apache-2.0, see `LICENSE`.

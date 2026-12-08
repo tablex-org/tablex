@@ -133,8 +133,8 @@ TOOL_META = {
 # Licence and source of what a tool is made of, shown before it is installed: id -> (SPDX licence,
 # source repository). A tool built on third-party code names that code, not only tablex.
 TOOL_SOURCES = {
-    "tablex-mcp": ("AGPL-3.0-only", DEFAULT_SOURCE_REPO),
-    "tablex-mongo-shell": ("AGPL-3.0-only", DEFAULT_SOURCE_REPO),
+    "tablex-mcp": ("Apache-2.0", DEFAULT_SOURCE_REPO),
+    "tablex-mongo-shell": ("Apache-2.0", DEFAULT_SOURCE_REPO),
     "tablex-sqruff": ("Apache-2.0", "https://github.com/quarylabs/sqruff"),
 }
 TOOL_KINDS = {meta[0] for meta in TOOL_META.values()}

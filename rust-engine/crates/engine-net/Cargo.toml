@@ -2,6 +2,7 @@
 name = "engine-net"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 description = "Pure-Rust network plumbing for tablex: SSH local port-forward tunnels (russh, ring backend)."
 
 [dependencies]

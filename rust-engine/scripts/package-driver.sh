@@ -126,7 +126,7 @@ fi
 
 # Every driver is tablex code, under the licence of the repository. The client
 # libraries a driver bundles keep their own licences, listed in licenses/README.md.
-LICENSE="AGPL-3.0-only"
+LICENSE="Apache-2.0"
 
 # The minimum feature set packaging must see in the dylib (guards against shipping
 # a driver built without its features). Everything else in the manifest comes from

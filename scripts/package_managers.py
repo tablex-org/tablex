@@ -37,7 +37,7 @@ WINGET_SCHEMA = "1.12.0"
 WINGET_ID = "TablexOrg.tablex"
 # `AppId` of scripts/windows/tablex.iss: Inno Setup names the uninstall key `<AppId>_is1`.
 WINDOWS_PRODUCT_CODE = "{D4E7242A-991A-46AC-819A-6FF566E5906C}_is1"
-LICENSE_SPDX = "AGPL-3.0-only"
+LICENSE_SPDX = "Apache-2.0"
 
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\Z")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
@@ -333,8 +333,8 @@ PKGBUILD = """\
 #  - wayland, libx11, fontconfig, vulkan-icd-loader, libsecret and dbus are loaded at run time (dlopen, D-Bus),
 #    not linked, so namcap cannot see why they are needed and may report them as unused. They are needed.
 #  - options=('!strip' '!debug'): the release binary is already stripped, and there is nothing to split off.
-#  - license: AGPL-3.0-only is in the `licenses` package; the LICENSE and the third-party texts are shipped
-#    anyway, because the binary carries code that is under the Apache-2.0 licence.
+#  - license: Apache-2.0 is in the `licenses` package; the LICENSE, NOTICE and the third-party texts are shipped
+#    anyway, because the binary carries code that is under other licences.
 pkgname=tablex-bin
 pkgver=@@VERSION@@
 pkgrel=1
@@ -364,7 +364,7 @@ package() {
       -t "${pkgdir}/usr/share/icons/hicolor/${size}x${size}/apps"
   done
 
-  install -Dm644 LICENSE -t "${pkgdir}/usr/share/licenses/${pkgname}"
+  install -Dm644 LICENSE NOTICE -t "${pkgdir}/usr/share/licenses/${pkgname}"
   install -d "${pkgdir}/usr/share/licenses/${pkgname}/third-party"
   cp -r licenses/. "${pkgdir}/usr/share/licenses/${pkgname}/third-party"
 }

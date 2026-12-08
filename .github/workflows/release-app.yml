@@ -343,7 +343,7 @@ jobs:
           $setup = (Resolve-Path "dist\tablex-$env:VERSION-windows-${{ matrix.arch }}-setup.exe").Path
           $dir = Join-Path $env:RUNNER_TEMP "tablex-installed"
           Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"" -Wait
-          foreach ($file in "tablex.exe", "tablex-mcp.exe", "LICENSE", "README.txt", "licenses\README.md", "unins000.exe") {
+          foreach ($file in "tablex.exe", "tablex-mcp.exe", "LICENSE", "NOTICE", "README.txt", "licenses\README.md", "unins000.exe") {
             if (-not (Test-Path (Join-Path $dir $file))) { throw "the installer did not put $file in place" }
           }
           & (Join-Path $dir "tablex-mcp.exe") --version

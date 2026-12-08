@@ -2,6 +2,7 @@
 name = "tablex-sqruff"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 description = "The optional SQL formatter tool: sqruff's layout and keyword-case rules, run out of process."
 
 [lib]

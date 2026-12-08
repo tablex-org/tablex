@@ -113,6 +113,7 @@ cp "$mcp" "$stage/bin/tablex-mcp"
 cp "$desktop" "$stage/share/applications/tablex.desktop"
 cp -R "$icons/hicolor" "$stage/share/icons/"
 cp LICENSE "$stage/LICENSE"
+cp NOTICE "$stage/NOTICE"
 cp -R licenses "$stage/licenses"
 cat > "$stage/README.txt" <<README
 tablex ${version} for Linux (${arch})
@@ -128,7 +129,7 @@ also install and update it from Driver Manager. Database drivers are installed f
 It needs a graphical session (Wayland or X11) with a Vulkan driver, and glibc 2.31 or newer
 (Debian 11, Ubuntu 20.04, RHEL 9 and later). Data is kept in ~/.local/share/tablex.
 
-Licence: AGPL-3.0 (LICENSE); third-party texts are in licenses/.
+Licence: Apache-2.0 (LICENSE, NOTICE); third-party texts are in licenses/.
 README
 tar -C "$work" --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz" "$name"
 
@@ -143,6 +144,7 @@ cp "$icons/hicolor/256x256/apps/tablex.png" "$appdir/tablex.png"
 cp "$icons/hicolor/256x256/apps/tablex.png" "$appdir/.DirIcon"
 mkdir -p "$appdir/usr/share/licenses/tablex"
 cp LICENSE "$appdir/usr/share/licenses/tablex/LICENSE"
+cp NOTICE "$appdir/usr/share/licenses/tablex/NOTICE"
 cp -R licenses/. "$appdir/usr/share/licenses/tablex/"
 ln -s usr/bin/tablex "$appdir/AppRun"
 

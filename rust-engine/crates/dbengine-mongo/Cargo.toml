@@ -2,6 +2,7 @@
 name = "dbengine-mongo"
 version = "0.2.8"
 edition = "2021"
+license = "Apache-2.0"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

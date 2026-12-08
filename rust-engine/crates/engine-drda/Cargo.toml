@@ -2,6 +2,7 @@
 name = "engine-drda"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 description = "Pure-Rust DRDA (Db2 wire protocol) client: blocking, no IBM client libraries"
 
 [dependencies]

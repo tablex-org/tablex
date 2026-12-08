@@ -2,6 +2,7 @@
 name = "dbengine-oracle"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 
 # The oldest tablex this driver works with (read by scripts/package-driver.sh into the catalog's
 # minAppVersion): the Oracle driver is new in 0.1.16.

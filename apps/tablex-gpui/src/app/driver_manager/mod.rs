@@ -2387,7 +2387,7 @@ impl AppRoot {
                 app_abi_version: engine_driver_api::ABI_VERSION,
                 uri_schemes: vec![id.into()],
                 features: scenario_features(id),
-                license: "AGPL-3.0-only".into(),
+                license: "Apache-2.0".into(),
                 source_repo: "https://github.com/tablex-org/tablex".into(),
                 category: Some(category),
                 description: Some(format!("{name} driver for tablex.")),
@@ -2418,7 +2418,7 @@ impl AppRoot {
                         installed_at: "2026-11-20T10:12:00Z".into(),
                         app_abi_version: engine_driver_api::ABI_VERSION,
                         uri_schemes: vec![id.into()],
-                        license: "AGPL-3.0-only".into(),
+                        license: "Apache-2.0".into(),
                         source_repo: "https://github.com/tablex-org/tablex".into(),
                         ..Default::default()
                     },

@@ -2,6 +2,7 @@
 name = "engine-ai"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 description = "UI-free AI assistant core for tablex: conversation, provider-neutral chat types, the Anthropic Messages API over an injected HTTP transport, and the tool loop over the agent tool layer"
 
 [dependencies]

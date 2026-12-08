@@ -1125,7 +1125,7 @@ impl AppRoot {
             version: version.into(),
             description: Some(t!("driver_manager.mcp_description").into_owned()),
             min_app_version: None,
-            license: Some("AGPL-3.0-only".into()),
+            license: Some("Apache-2.0".into()),
             source_repo: Some("https://github.com/tablex-org/tablex".into()),
             requires: Vec::new(),
             artifacts: vec![engine_driver_host::DriverArtifact {
@@ -1283,7 +1283,7 @@ impl AppRoot {
             version: latest.into(),
             description: Some("Runs mongosh-style scripts in a MongoDB query tab.".into()),
             min_app_version: None,
-            license: Some("AGPL-3.0-only".into()),
+            license: Some("Apache-2.0".into()),
             source_repo: Some("https://github.com/tablex-org/tablex".into()),
             requires: requires.clone(),
             artifacts: vec![engine_driver_host::DriverArtifact {
