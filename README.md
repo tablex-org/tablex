@@ -14,6 +14,10 @@ A fast, native, cross-platform database client written in Rust with [GPUI](https
 
 PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, IBM Db2, SQLite, DuckDB, MongoDB, Redis and ClickHouse. Each is a separate driver, installed from **Driver Manager** inside the app.
 
+### Redis
+
+Redis and Valkey connect as a single server, to the master a set of **Sentinels** watches, or to a **Cluster**: the **Mode** of the connection form picks one. A Sentinel connection takes the Sentinels (the first in Host and Port, the others in **Other Sentinels**), the **Master name** and, when the Sentinels have a login of their own, its user and password; after a failover the next call reaches the new master. A cluster connection takes seed nodes the same way and has database 0 only: the sidebar scans every master, a key's commands go to its node, keys of several slots are the server's `CROSSSLOT` error, and the Process List, Server Dashboard and Slowlog read every master. TLS covers every node. Neither can go through an SSH tunnel or a proxy (the nodes name each other by their own addresses), and both need Redis driver 0.1.5 or later (**Driver Manager → Updates**).
+
 ## Features
 
 - Connection tree with folders, search, SSH tunnels and import from other clients.
