@@ -3,435 +3,580 @@ diagram:
   title:
     en: "%{name} diagram"
     vi: "Sơ đồ %{name}"
+    zh-CN: "%{name} 关系图"
   zoom_presets:
     en: "Zoom presets"
     vi: "Mức thu phóng có sẵn"
+    zh-CN: 缩放预设
   visible_columns:
     en: "Visible columns"
     vi: "Cột hiển thị"
+    zh-CN: 可见列
   crows_foot:
     en: "Crow's foot"
     vi: "Crow's foot"
+    zh-CN: 鸦脚符号
   crows_foot_tip:
     en: "Crow's foot relationship ends (off: plain arrows)"
     vi: "Đầu quan hệ kiểu Crow's foot (tắt: mũi tên thường)"
+    zh-CN: 鸦脚符号关系端点（关闭则为普通箭头）
   export:
     en: "Export"
     vi: "Xuất"
+    zh-CN: 导出
   export_tip:
     en: "Export the diagram"
     vi: "Xuất sơ đồ"
+    zh-CN: 导出关系图
   find:
     en: "Find table or column"
     vi: "Tìm bảng hoặc cột"
+    zh-CN: 查找表或列
   new:
     en: "NEW"
     vi: "MỚI"
+    zh-CN: 新增
   drop:
     en: "DROP"
     vi: "XOÁ"
+    zh-CN: 删除
   edited:
     en: "EDITED"
     vi: "ĐÃ SỬA"
+    zh-CN: 已编辑
   tables_of:
     en: "%{tables} of %{all} tables"
     vi: "%{tables}/%{all} bảng"
+    zh-CN: "%{tables}/%{all} 张表"
   tables:
     en: "%{tables} table%{s}"
     vi: "%{tables} bảng%{s}"
+    zh-CN: "%{tables} 张表%{s}"
   describing:
     en: "Describing tables %{loaded}/%{total}"
     vi: "Đang mô tả bảng %{loaded}/%{total}"
+    zh-CN: 正在描述表 %{loaded}/%{total}
   copied_join:
     en: "Copied JOIN SQL"
     vi: "Đã sao chép SQL JOIN"
+    zh-CN: 已复制 JOIN SQL
   no_join:
     en: "No known columns to join on"
     vi: "Không có cột nào đã biết để JOIN"
+    zh-CN: 没有已知的可联接列
   what_schema:
     en: "schema"
     vi: "schema"
+    zh-CN: 模式
   what_table:
     en: "table"
     vi: "bảng"
+    zh-CN: 表
   load_failed:
     en: "Could not load the %{what}: %{error}"
     vi: "Không tải được %{what}: %{error}"
+    zh-CN: 无法加载%{what}：%{error}
   no_tables:
     en: "No tables"
     vi: "Không có bảng"
+    zh-CN: 没有表
   no_fks_schema:
     en: "No foreign keys in this schema"
     vi: "Schema này không có khoá ngoại"
+    zh-CN: 此模式中没有外键
   no_fks:
     en: "No foreign keys"
     vi: "Không có khoá ngoại"
+    zh-CN: 没有外键
   loading:
     en: "Loading diagram..."
     vi: "Đang tải sơ đồ..."
+    zh-CN: 正在加载关系图…
   save_dialog_failed:
     en: "Could not open the save dialog"
     vi: "Không mở được hộp thoại lưu"
+    zh-CN: 无法打开保存对话框
   mode_all:
     en: "All columns"
     vi: "Tất cả cột"
+    zh-CN: 所有列
   mode_keys:
     en: "Keys only"
     vi: "Chỉ khoá"
+    zh-CN: 仅键
   mode_pk:
     en: "Primary key only"
     vi: "Chỉ khoá chính"
+    zh-CN: 仅主键
   mode_none:
     en: "No columns"
     vi: "Không hiện cột"
+    zh-CN: 不显示列
   fmt_svg:
     en: "SVG image"
     vi: "Ảnh SVG"
+    zh-CN: SVG 图片
   fmt_png:
     en: "PNG image"
     vi: "Ảnh PNG"
+    zh-CN: PNG 图片
   fmt_mermaid:
     en: "Mermaid (erDiagram)"
     vi: "Mermaid (erDiagram)"
+    zh-CN: Mermaid (erDiagram)
   fmt_dbml:
     en: "DBML"
     vi: "DBML"
+    zh-CN: DBML
   fmt_json:
     en: "JSON snapshot"
     vi: "Bản chụp JSON"
+    zh-CN: JSON 快照
   undo:
     en: "Undo"
     vi: "Hoàn tác"
+    zh-CN: 撤销
   redo:
     en: "Redo"
     vi: "Làm lại"
+    zh-CN: 重做
   suggestions_tip:
     en: "Suggested relationships (inferred from column names)"
     vi: "Quan hệ gợi ý (suy ra từ tên cột)"
+    zh-CN: 建议的关系（根据列名推断）
   layers_tip:
     en: "Layers: groups of tables"
     vi: "Lớp: các nhóm bảng"
+    zh-CN: 图层：表的分组
   inspector_tip:
     en: "Inspector: columns and indexes of the selected table"
     vi: "Inspector: cột và chỉ mục của bảng đang chọn"
+    zh-CN: 检查器：所选表的列和索引
   more_tip:
     en: "More: controls that did not fit"
     vi: "Thêm: các nút không đủ chỗ"
+    zh-CN: 更多：放不下的控件
   suggestions:
     en: "Suggestions"
     vi: "Gợi ý"
+    zh-CN: 建议
   suggestions_count:
     en: "Suggestions (%{count})"
     vi: "Gợi ý (%{count})"
+    zh-CN: 建议（%{count}）
   layers:
     en: "Layers"
     vi: "Lớp"
+    zh-CN: 图层
   inspector:
     en: "Inspector"
     vi: "Inspector"
+    zh-CN: 检查器
   suggested:
     en: "Suggested relationships"
     vi: "Quan hệ gợi ý"
+    zh-CN: 建议的关系
   loading_short:
     en: "Loading..."
     vi: "Đang tải..."
+    zh-CN: 正在加载…
   confirm_all:
     en: "Confirm all"
     vi: "Xác nhận tất cả"
+    zh-CN: 全部确认
   confirm_all_tip:
     en: "Add every suggestion as a logical relationship"
     vi: "Thêm mọi gợi ý thành quan hệ logic"
+    zh-CN: 把每条建议都添加为逻辑关系
   ignore_all:
     en: "Ignore all"
     vi: "Bỏ qua tất cả"
+    zh-CN: 全部忽略
   ignore_all_tip:
     en: "Dismiss every suggestion"
     vi: "Bỏ mọi gợi ý"
+    zh-CN: 忽略所有建议
   restore_ignored:
     en: "Restore ignored"
     vi: "Khôi phục mục đã bỏ"
+    zh-CN: 恢复已忽略的
   restore_ignored_tip:
     en: "Bring the dismissed suggestions back"
     vi: "Đưa các gợi ý đã bỏ trở lại"
+    zh-CN: 恢复被忽略的建议
   group_selection:
     en: "Group selection"
     vi: "Nhóm các mục đã chọn"
+    zh-CN: 为所选内容分组
   group_tip:
     en: "Make a group of the selected tables (Shift-click or Shift-drag selects several)"
     vi: "Tạo nhóm từ các bảng đã chọn (Shift-nhấp hoặc Shift-kéo để chọn nhiều bảng)"
+    zh-CN: 把所选的表组成一个分组（Shift 点击或 Shift 拖动可选择多个）
   collapse_tip:
     en: "Collapse the group to one chip, or expand it"
     vi: "Thu nhóm thành một chip, hoặc mở rộng ra"
+    zh-CN: 将分组折叠为一个标签，或展开它
   ungroup_tip:
     en: "Ungroup (the tables stay)"
     vi: "Bỏ nhóm (các bảng vẫn còn)"
+    zh-CN: 取消分组（表保留）
   no_groups:
     en: "No groups yet. Select tables (Shift-click, or Shift-drag on empty canvas) and press Group selection."
     vi: "Chưa có nhóm nào. Hãy chọn các bảng (Shift-nhấp, hoặc Shift-kéo trên vùng trống) rồi bấm Nhóm các mục đã chọn."
+    zh-CN: 还没有分组。请选择表（Shift 点击，或在空白画布上 Shift 拖动），然后点击“为所选内容分组”。
   select_table:
     en: "Select a table to see its columns and indexes."
     vi: "Chọn một bảng để xem cột và chỉ mục của nó."
+    zh-CN: 选择一张表以查看其列和索引。
   no_indexes:
     en: "No indexes reported"
     vi: "Không có chỉ mục nào"
+    zh-CN: 没有报告索引
   review_tip:
     en: "Review and apply the pending structure changes"
     vi: "Xem lại và áp dụng các thay đổi cấu trúc đang chờ"
+    zh-CN: 审阅并应用待处理的结构更改
   no_pending_tip:
     en: "No pending structure changes: edit a table in the Inspector, or right click > New table"
     vi: "Không có thay đổi cấu trúc nào đang chờ: hãy sửa một bảng trong Inspector, hoặc nhấp chuột phải > Bảng mới"
+    zh-CN: 没有待处理的结构更改：请在检查器中编辑表，或右键点击 > 新建表
   drop_title:
     en: "Drop table %{label}?"
     vi: "Xoá bảng %{label}?"
+    zh-CN: 删除表 %{label}？
   drop_body:
     en: "Drop table %{label} is added to the pending changes. The table and every row in it are removed from the database when you apply them."
     vi: "Việc xoá bảng %{label} được thêm vào các thay đổi đang chờ. Bảng và mọi dòng trong đó sẽ bị xoá khỏi cơ sở dữ liệu khi bạn áp dụng."
+    zh-CN: 删除表 %{label} 已加入待处理的更改。应用它们时，该表及其中的每一行都会从数据库中移除。
   drop_hint:
     en: "To only hide the table from this diagram, use Remove from diagram instead."
     vi: "Nếu chỉ muốn ẩn bảng khỏi sơ đồ này, hãy dùng Gỡ khỏi sơ đồ."
+    zh-CN: 如果只想在此关系图中隐藏该表，请改用“从关系图中移除”。
   drop_ok:
     en: "Drop table"
     vi: "Xoá bảng"
+    zh-CN: 删除表
   sec_columns:
     en: "COLUMNS"
     vi: "CỘT"
+    zh-CN: 列
   sec_indexes:
     en: "INDEXES"
     vi: "CHỈ MỤC"
+    zh-CN: 索引
   sec_fks:
     en: "FOREIGN KEYS"
     vi: "KHOÁ NGOẠI"
+    zh-CN: 外键
   add_column:
     en: "+ Add column"
     vi: "+ Thêm cột"
+    zh-CN: + 添加列
   summary:
     en: "%{columns} columns, %{indexes} indexes"
     vi: "%{columns} cột, %{indexes} chỉ mục"
+    zh-CN: "%{columns} 列，%{indexes} 个索引"
   could_not_load:
     en: "Could not load: %{error}"
     vi: "Không tải được: %{error}"
+    zh-CN: 无法加载：%{error}
   badge_changed:
     en: "Edited: not applied yet"
     vi: "Đã sửa: chưa áp dụng"
+    zh-CN: 已编辑：尚未应用
   badge_new:
     en: "New table: not created yet"
     vi: "Bảng mới: chưa được tạo"
+    zh-CN: 新表：尚未创建
   badge_dropped:
     en: "Will be dropped when the changes are applied"
     vi: "Sẽ bị xoá khi áp dụng các thay đổi"
+    zh-CN: 应用更改时将被删除
   restore_table:
     en: "Restore table"
     vi: "Khôi phục bảng"
+    zh-CN: 恢复表
   drop_table:
     en: "Drop table..."
     vi: "Xoá bảng..."
+    zh-CN: 删除表…
   drop_table_tip:
     en: "Adds DROP TABLE to the pending changes (asks first)"
     vi: "Thêm DROP TABLE vào các thay đổi đang chờ (hỏi trước)"
+    zh-CN: 把 DROP TABLE 加入待处理的更改（会先询问）
   remove_table:
     en: "Remove from diagram"
     vi: "Gỡ khỏi sơ đồ"
+    zh-CN: 从关系图中移除
   remove_table_tip:
     en: "Hides the table from this diagram; the database is not touched"
     vi: "Ẩn bảng khỏi sơ đồ này; cơ sở dữ liệu không bị đụng tới"
+    zh-CN: 在此关系图中隐藏该表；不会改动数据库
   f_name:
     en: "Name"
     vi: "Tên"
+    zh-CN: 名称
   f_type:
     en: "Type"
     vi: "Kiểu"
+    zh-CN: 类型
   f_default:
     en: "Default"
     vi: "Mặc định"
+    zh-CN: 默认值
   f_comment:
     en: "Comment"
     vi: "Ghi chú"
+    zh-CN: 注释
   not_alterable:
     en: "%{label} cannot change the type, nullability, default or comment of an existing column without rebuilding the table."
     vi: "%{label} không thể đổi kiểu, khả năng null, giá trị mặc định hoặc ghi chú của một cột có sẵn mà không dựng lại bảng."
+    zh-CN: "%{label} 无法在不重建表的情况下更改现有列的类型、可空性、默认值或注释。"
   allows_null:
     en: "Allows NULL"
     vi: "Cho phép NULL"
+    zh-CN: 允许 NULL
   primary_key:
     en: "Primary key"
     vi: "Khoá chính"
+    zh-CN: 主键
   restore_column:
     en: "Restore column"
     vi: "Khôi phục cột"
+    zh-CN: 恢复列
   drop_column:
     en: "Drop column"
     vi: "Xoá cột"
+    zh-CN: 删除列
   common_types:
     en: "Common types"
     vi: "Kiểu thường dùng"
+    zh-CN: 常用类型
   index_name:
     en: "Index name"
     vi: "Tên chỉ mục"
+    zh-CN: 索引名称
   columns_in_order:
     en: "Columns (in order)"
     vi: "Cột (theo thứ tự)"
+    zh-CN: 列（按顺序）
   create_index:
     en: "Create index"
     vi: "Tạo chỉ mục"
+    zh-CN: 创建索引
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   add_fk:
     en: "+ Add foreign key"
     vi: "+ Thêm khoá ngoại"
+    zh-CN: + 添加外键
   sqlite_fk:
     en: "SQLite can only add a foreign key to a table created in the same changes (an existing table would be rebuilt)."
     vi: "SQLite chỉ thêm được khoá ngoại vào bảng được tạo trong cùng các thay đổi này (bảng có sẵn sẽ phải dựng lại)."
+    zh-CN: SQLite 只能向同一批更改中创建的表添加外键（已有的表会被重建）。
   no_fks_dialect:
     en: "%{label} has no foreign keys."
     vi: "%{label} không có khoá ngoại."
+    zh-CN: "%{label} 没有外键。"
   no_outgoing_fks:
     en: "No outgoing foreign keys"
     vi: "Không có khoá ngoại đi ra"
+    zh-CN: 没有外向的外键
   create_fk_short:
     en: "Create FK"
     vi: "Tạo FK"
+    zh-CN: 创建外键
   promote_tip:
     en: "Turns this logical relationship into a real foreign key (pending until applied)"
     vi: "Biến quan hệ logic này thành khoá ngoại thật (đang chờ cho tới khi áp dụng)"
+    zh-CN: 把此逻辑关系变成真正的外键（应用前处于待处理状态）
   drop_fk_tip:
     en: "Drop this foreign key"
     vi: "Xoá khoá ngoại này"
+    zh-CN: 删除此外键
   constraint_name:
     en: "Constraint name"
     vi: "Tên ràng buộc"
+    zh-CN: 约束名称
   own_columns:
     en: "Columns of this table"
     vi: "Cột của bảng này"
+    zh-CN: 此表的列
   references:
     en: "References"
     vi: "Tham chiếu"
+    zh-CN: 引用
   table:
     en: "Table"
     vi: "Bảng"
+    zh-CN: 表
   on_delete:
     en: "On delete"
     vi: "Khi xoá"
+    zh-CN: 删除时
   create_fk:
     en: "Create foreign key"
     vi: "Tạo khoá ngoại"
+    zh-CN: 创建外键
   choose_table:
     en: "Choose the referenced table."
     vi: "Hãy chọn bảng được tham chiếu."
+    zh-CN: 请选择被引用的表。
   missing:
     en: "Not on the server"
     vi: "Không còn trên máy chủ"
+    zh-CN: 不在服务器上
   name_empty:
     en: "Give the diagram a name."
     vi: "Hãy đặt tên cho sơ đồ."
+    zh-CN: 请为关系图命名。
   name_long:
     en: "The name is longer than %{max} characters."
     vi: "Tên dài hơn %{max} ký tự."
+    zh-CN: 名称超过 %{max} 个字符。
   name_taken:
     en: "A diagram named \"%{name}\" exists already on this connection."
     vi: "Kết nối này đã có sơ đồ tên \"%{name}\"."
+    zh-CN: 此连接上已存在名为“%{name}”的关系图。
   copy_name:
     en: "%{name} copy"
     vi: "%{name} (bản sao)"
+    zh-CN: "%{name} 副本"
   default_name:
     en: "Diagram"
     vi: "Sơ đồ"
+    zh-CN: 关系图
   name_new_prompt:
     en: "Name of the new diagram"
     vi: "Tên của sơ đồ mới"
+    zh-CN: 新关系图的名称
   name_rename_prompt:
     en: "New name of the diagram"
     vi: "Tên mới của sơ đồ"
+    zh-CN: 关系图的新名称
   name_placeholder:
     en: "Diagram name"
     vi: "Tên sơ đồ"
+    zh-CN: 关系图名称
   name_ok:
     en: "OK"
     vi: "OK"
+    zh-CN: 确定
   new_title:
     en: "New Diagram"
     vi: "Sơ đồ mới"
+    zh-CN: 新建关系图
   rename_title:
     en: "Rename Diagram"
     vi: "Đổi tên sơ đồ"
+    zh-CN: 重命名关系图
   list_title:
     en: "Diagrams"
     vi: "Sơ đồ"
+    zh-CN: 关系图
   new_diagram:
     en: "New Diagram…"
     vi: "Sơ đồ mới…"
+    zh-CN: 新建关系图…
   table_count_one:
     en: "1 table"
     vi: "1 bảng"
+    zh-CN: 1 张表
   table_count_many:
     en: "%{count} tables"
     vi: "%{count} bảng"
+    zh-CN: "%{count} 张表"
   open:
     en: "Open"
     vi: "Mở"
+    zh-CN: 打开
   rename:
     en: "Rename"
     vi: "Đổi tên"
+    zh-CN: 重命名
   duplicate:
     en: "Duplicate"
     vi: "Nhân bản"
+    zh-CN: 创建副本
   delete:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   delete_confirm:
     en: "Delete?"
     vi: "Xoá?"
+    zh-CN: 删除吗？
   none_yet:
     en: "No diagrams on this connection yet."
     vi: "Kết nối này chưa có sơ đồ nào."
+    zh-CN: 此连接上还没有关系图。
   menu_diagrams:
     en: "Diagrams…"
     vi: "Sơ đồ…"
+    zh-CN: 关系图…
   menu_new:
     en: "New Diagram…"
     vi: "Sơ đồ mới…"
+    zh-CN: 新建关系图…
   add_to:
     en: "Add to Diagram"
     vi: "Thêm vào sơ đồ"
+    zh-CN: 添加到关系图
   add_tables_to:
     en: "Add Tables to Diagram"
     vi: "Thêm các bảng vào sơ đồ"
+    zh-CN: 将表添加到关系图
   new_with_tables:
     en: "New Diagram…"
     vi: "Sơ đồ mới…"
+    zh-CN: 新建关系图…
   add_table:
     en: "Add table…"
     vi: "Thêm bảng…"
+    zh-CN: 添加表…
   add_table_tip:
     en: "Add a table of this connection to the diagram"
     vi: "Thêm một bảng của kết nối này vào sơ đồ"
+    zh-CN: 把此连接的一张表添加到关系图
   add_related:
     en: "Add related tables"
     vi: "Thêm các bảng liên quan"
+    zh-CN: 添加相关表
   related_added:
     en: "Added %{count} related tables."
     vi: "Đã thêm %{count} bảng liên quan."
+    zh-CN: 已添加 %{count} 张相关表。
   named_empty:
     en: "This diagram has no tables yet."
     vi: "Sơ đồ này chưa có bảng nào."
+    zh-CN: 此关系图中还没有表。
   gone:
     en: "This diagram no longer exists."
     vi: "Sơ đồ này không còn tồn tại."
+    zh-CN: 此关系图已不存在。
   pick_placeholder:
     en: "Search the table to add to the diagram"
     vi: "Tìm bảng để thêm vào sơ đồ"
+    zh-CN: 搜索要添加到关系图的表
   pick_table:
     en: "Pick a table of the diagram's connection."
     vi: "Hãy chọn một bảng của kết nối của sơ đồ."
+    zh-CN: 请选择该关系图所在连接的一张表。
   pick_connection:
     en: "Select a SQL connection first."
     vi: "Hãy chọn một kết nối SQL trước."
+    zh-CN: 请先选择 SQL 连接。
   export_ddl:
     en: "DDL (CREATE statements)"
     vi: "DDL (lệnh CREATE)"
+    zh-CN: DDL（CREATE 语句）
   fmt_ddl:
     en: "DDL"
     vi: "DDL"
+    zh-CN: DDL
   no_ddl:
     en: "This connection does not give the DDL of its tables."
     vi: "Kết nối này không cung cấp DDL của các bảng."
+    zh-CN: 此连接不提供其表的 DDL。

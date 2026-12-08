@@ -3,471 +3,628 @@ aggregate:
   untitled:
     en: "Untitled"
     vi: "Chưa đặt tên"
+    zh-CN: 未命名
   unsaved:
     en: "unsaved changes"
     vi: "có thay đổi chưa lưu"
+    zh-CN: 有未保存的更改
   save:
     en: "Save"
     vi: "Lưu"
+    zh-CN: 保存
   save_as:
     en: "Save As…"
     vi: "Lưu thành…"
+    zh-CN: 另存为…
   create_new:
     en: "Create New"
     vi: "Tạo mới"
+    zh-CN: 新建
   export_data:
     en: "Export Data"
     vi: "Xuất dữ liệu"
+    zh-CN: 导出数据
   export_code:
     en: "Export Code"
     vi: "Xuất mã"
+    zh-CN: 导出代码
   preview:
     en: "Preview"
     vi: "Xem trước"
+    zh-CN: 预览
   stages:
     en: "Stages"
     vi: "Giai đoạn"
+    zh-CN: 阶段
   text:
     en: "Text"
     vi: "Văn bản"
+    zh-CN: 文本
   explain:
     en: "Explain"
     vi: "Giải thích"
+    zh-CN: 执行计划
   explain_planner:
     en: "Query planner"
     vi: "Kế hoạch truy vấn"
+    zh-CN: 查询规划器
   explain_stats:
     en: "Execution stats"
     vi: "Thống kê thực thi"
+    zh-CN: 执行统计
   explain_all:
     en: "All plans execution"
     vi: "Thực thi mọi kế hoạch"
+    zh-CN: 所有计划的执行
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   run:
     en: "Run"
     vi: "Chạy"
+    zh-CN: 运行
   more:
     en: "More actions"
     vi: "Thêm thao tác"
+    zh-CN: 更多操作
   options:
     en: "Options"
     vi: "Tuỳ chọn"
+    zh-CN: 选项
   options_title:
     en: "Aggregation options"
     vi: "Tuỳ chọn aggregation"
+    zh-CN: 聚合选项
   sample_size:
     en: "Sample size"
     vi: "Cỡ mẫu"
+    zh-CN: 样本大小
   max_time:
     en: "Max time (ms)"
     vi: "Thời gian tối đa (ms)"
+    zh-CN: 最长时间 (ms)
   collation:
     en: "Collation"
     vi: "Collation"
+    zh-CN: 排序规则
   allow_disk:
     en: "Allow disk use"
     vi: "Cho phép dùng đĩa"
+    zh-CN: 允许使用磁盘
   options_note:
     en: "Sample size applies to previews. Max time 0 uses the default (30 s previews, 60 s runs)."
     vi: "Cỡ mẫu áp dụng cho bản xem trước. Thời gian tối đa 0 dùng mặc định (30 giây khi xem trước, 60 giây khi chạy)."
+    zh-CN: 样本大小用于预览。最长时间为 0 时使用默认值（预览 30 s，运行 60 s）。
   err_sample:
     en: "Sample size must be a whole number."
     vi: "Cỡ mẫu phải là số nguyên."
+    zh-CN: 样本大小必须是整数。
   err_max_time:
     en: "Max time must be a whole number of milliseconds."
     vi: "Thời gian tối đa phải là số nguyên mili giây."
+    zh-CN: 最长时间必须是整数毫秒数。
   pipeline:
     en: "Pipeline"
     vi: "Pipeline"
+    zh-CN: 管道
   format:
     en: "Format"
     vi: "Định dạng"
+    zh-CN: 格式化
   preview_off:
     en: "Preview is off"
     vi: "Xem trước đang tắt"
+    zh-CN: 预览已关闭
   sample_of:
     en: "Sample of %{count} document%{s}%{elapsed}"
     vi: "Mẫu %{count} tài liệu%{s}%{elapsed}"
+    zh-CN: "%{count} 个文档的样本%{s}%{elapsed}"
   loading:
     en: "Loading…"
     vi: "Đang tải…"
+    zh-CN: 正在加载…
   tree:
     en: "Tree"
     vi: "Cây"
+    zh-CN: 树
   json:
     en: "JSON"
     vi: "JSON"
+    zh-CN: JSON
   preview_turn_on:
     en: "Turn Preview on to see the output of this pipeline."
     vi: "Bật Xem trước để xem kết quả của pipeline này."
+    zh-CN: 开启“预览”即可查看此管道的输出。
   preview_loading:
     en: "Loading preview…"
     vi: "Đang tải bản xem trước…"
+    zh-CN: 正在加载预览…
   preview_invalid:
     en: "Fix the pipeline to see a preview."
     vi: "Hãy sửa pipeline để xem trước."
+    zh-CN: 请修正管道以查看预览。
   preview_empty:
     en: "No documents match this pipeline."
     vi: "Không có tài liệu nào khớp pipeline này."
+    zh-CN: 没有文档匹配此管道。
   preview_title:
     en: "Pipeline Output Preview"
     vi: "Xem trước kết quả pipeline"
+    zh-CN: 管道输出预览
   no_stages:
     en: "No stages yet. Add a stage to start building the pipeline."
     vi: "Chưa có giai đoạn nào. Hãy thêm một giai đoạn để bắt đầu dựng pipeline."
+    zh-CN: 还没有阶段。添加一个阶段即可开始构建管道。
   add_stage:
     en: "Add Stage"
     vi: "Thêm giai đoạn"
+    zh-CN: 添加阶段
   disable_stage:
     en: "Disable stage"
     vi: "Tắt giai đoạn"
+    zh-CN: 停用阶段
   enable_stage:
     en: "Enable stage"
     vi: "Bật giai đoạn"
+    zh-CN: 启用阶段
   show_output:
     en: "Show output"
     vi: "Hiện kết quả"
+    zh-CN: 显示输出
   hide_output:
     en: "Hide output"
     vi: "Ẩn kết quả"
+    zh-CN: 隐藏输出
   stage_number:
     en: "Stage %{number}"
     vi: "Giai đoạn %{number}"
+    zh-CN: 阶段 %{number}
   disabled:
     en: "Disabled"
     vi: "Đã tắt"
+    zh-CN: 已停用
   search_stages:
     en: "Search stages"
     vi: "Tìm giai đoạn"
+    zh-CN: 搜索阶段
   operator:
     en: "Operator"
     vi: "Toán tử"
+    zh-CN: 运算符
   stage_invalid:
     en: "Fix the stage to see its output."
     vi: "Hãy sửa giai đoạn này để xem kết quả."
+    zh-CN: 请修正该阶段以查看其输出。
   stage_fix_first:
     en: "Fix stage %{number} to see this output"
     vi: "Hãy sửa giai đoạn %{number} để xem kết quả này"
+    zh-CN: 请修正阶段 %{number} 以查看此输出
   stage_empty:
     en: "No documents."
     vi: "Không có tài liệu."
+    zh-CN: 没有文档。
   stage_loading:
     en: "Loading output…"
     vi: "Đang tải kết quả…"
+    zh-CN: 正在加载输出…
   no_id:
     en: "Output has no _id field."
     vi: "Kết quả không có trường _id."
+    zh-CN: 输出没有 _id 字段。
   editable_note:
     en: "Documents are the collection's own: edit them in the collection's data tab (in-place editing is not available here)"
     vi: "Các tài liệu thuộc chính collection: hãy sửa chúng trong tab dữ liệu của collection (ở đây không sửa trực tiếp được)"
+    zh-CN: 这些文档就是集合本身的文档：请在集合的数据标签页中编辑（此处无法就地编辑）
   read_only_output:
     en: "Read-only output: %{reason}"
     vi: "Kết quả chỉ đọc: %{reason}"
+    zh-CN: 只读输出：%{reason}
   documents:
     en: "%{count} document%{s}"
     vi: "%{count} tài liệu%{s}"
+    zh-CN: "%{count} 个文档%{s}"
   running_explain:
     en: "Running explain…"
     vi: "Đang chạy giải thích…"
+    zh-CN: 正在运行执行计划…
   writes_are:
     en: "A pipeline that writes ($out / $merge) is"
     vi: "Việc ghi của pipeline ($out / $merge) bị"
+    zh-CN: 含写入的管道（$out / $merge）
   writes_again:
     en: "This pipeline writes data: use Run to run it again."
     vi: "Pipeline này ghi dữ liệu: hãy bấm Chạy để chạy lại."
+    zh-CN: 此管道会写入数据：请使用“运行”再次运行它。
   not_connected:
     en: "MongoDB connection is not connected"
     vi: "Kết nối MongoDB chưa được kết nối"
+    zh-CN: MongoDB 连接未连接
   write_text:
     en: "This pipeline ends with %{operator} and writes its output to \"%{target}\" in \"%{database}\". Existing documents in the target can be replaced or removed. Previews and Explain never run this stage."
     vi: "Pipeline này kết thúc bằng %{operator} và ghi kết quả vào \"%{target}\" trong \"%{database}\". Các tài liệu có sẵn ở đích có thể bị thay thế hoặc xoá. Xem trước và Giải thích không bao giờ chạy giai đoạn này."
+    zh-CN: 此管道以 %{operator} 结尾，并把输出写入“%{database}”中的“%{target}”。目标中已有的文档可能被替换或移除。预览和执行计划绝不会运行这个阶段。
   write_title:
     en: "Run pipeline that writes data?"
     vi: "Chạy pipeline có ghi dữ liệu?"
+    zh-CN: 运行会写入数据的管道？
   run_and_write:
     en: "Run and write"
     vi: "Chạy và ghi"
+    zh-CN: 运行并写入
   explain_title:
     en: "Explain Plan"
     vi: "Kế hoạch giải thích"
+    zh-CN: 执行计划
   close:
     en: "Close"
     vi: "Đóng"
+    zh-CN: 关闭
   export_running:
     en: "An export is already running."
     vi: "Đang có một lần xuất chạy."
+    zh-CN: 已有导出正在运行。
   export_refused:
     en: "Export Data cannot run a pipeline that writes (%{operator} to %{target})."
     vi: "Xuất dữ liệu không chạy được pipeline có ghi (%{operator} vào %{target})."
+    zh-CN: “导出数据”无法运行会写入的管道（%{operator} 到 %{target}）。
   export_failed:
     en: "Export failed"
     vi: "Xuất thất bại"
+    zh-CN: 导出失败
   export_complete:
     en: "Export complete"
     vi: "Xuất xong"
+    zh-CN: 导出完成
   export_old_driver:
     en: "This MongoDB driver version cannot export aggregation results."
     vi: "Phiên bản driver MongoDB này không xuất được kết quả aggregation."
+    zh-CN: 此 MongoDB 驱动版本无法导出聚合结果。
   exporting:
     en: "Exporting…"
     vi: "Đang xuất…"
+    zh-CN: 正在导出…
   exported:
     en: "Exported %{rows} row%{s} to %{path}"
     vi: "Đã xuất %{rows} dòng%{s} ra %{path}"
+    zh-CN: 已将 %{rows} 行%{s}导出到 %{path}
   code_copied:
     en: "Copied mongosh code to the clipboard"
     vi: "Đã sao chép mã mongosh vào clipboard"
+    zh-CN: 已把 mongosh 代码复制到剪贴板
   code_failed:
     en: "Cannot export code: %{error}"
     vi: "Không xuất được mã: %{error}"
+    zh-CN: 无法导出代码：%{error}
   no_plan:
     en: "The server returned no plan."
     vi: "Máy chủ không trả về kế hoạch nào."
+    zh-CN: 服务器没有返回计划。
   name_required:
     en: "Enter a name for the aggregation."
     vi: "Hãy nhập tên cho aggregation."
+    zh-CN: 请输入聚合的名称。
   name_space:
     en: "The name must not start or end with whitespace."
     vi: "Tên không được bắt đầu hoặc kết thúc bằng khoảng trắng."
+    zh-CN: 名称的开头和结尾不能有空白。
   name_long:
     en: "The name is too long (120 characters at most)."
     vi: "Tên quá dài (tối đa 120 ký tự)."
+    zh-CN: 名称太长（最多 120 个字符）。
   name_placeholder:
     en: "Aggregation name"
     vi: "Tên aggregation"
+    zh-CN: 聚合名称
   save_as_title:
     en: "Save Aggregation As"
     vi: "Lưu aggregation thành"
+    zh-CN: 聚合另存为
   save_title:
     en: "Save Aggregation"
     vi: "Lưu aggregation"
+    zh-CN: 保存聚合
   invalid_name:
     en: "Invalid name"
     vi: "Tên không hợp lệ"
+    zh-CN: 名称无效
   exists:
     en: "An aggregation named \"%{name}\" already exists in this database."
     vi: "Đã có một aggregation tên \"%{name}\" trong cơ sở dữ liệu này."
+    zh-CN: 此数据库中已存在名为“%{name}”的聚合。
   gone:
     en: "That saved aggregation no longer exists."
     vi: "Aggregation đã lưu đó không còn tồn tại."
+    zh-CN: 该已保存的聚合已不存在。
   rename_title:
     en: "Rename Aggregation"
     vi: "Đổi tên aggregation"
+    zh-CN: 重命名聚合
   rename:
     en: "Rename"
     vi: "Đổi tên"
+    zh-CN: 重命名
   delete_title:
     en: "Delete saved aggregation?"
     vi: "Xoá aggregation đã lưu?"
+    zh-CN: 删除已保存的聚合？
   delete:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   open:
     en: "Open"
     vi: "Mở"
+    zh-CN: 打开
   op_match:
     en: "Keep the documents that satisfy a condition"
     vi: "Giữ các tài liệu thoả một điều kiện"
+    zh-CN: 保留满足条件的文档
   op_group:
     en: "Group documents and compute totals per group"
     vi: "Gom tài liệu thành nhóm và tính tổng cho mỗi nhóm"
+    zh-CN: 对文档分组并计算每组的合计
   op_project:
     en: "Choose, drop or reshape the fields"
     vi: "Chọn, bỏ hoặc định dạng lại các trường"
+    zh-CN: 选取、去掉或重塑字段
   op_sort:
     en: "Order the documents by one or more fields"
     vi: "Sắp xếp tài liệu theo một hay nhiều trường"
+    zh-CN: 按一个或多个字段对文档排序
   op_limit:
     en: "Keep only the first N documents"
     vi: "Chỉ giữ N tài liệu đầu tiên"
+    zh-CN: 只保留前 N 个文档
   op_skip:
     en: "Drop the first N documents"
     vi: "Bỏ N tài liệu đầu tiên"
+    zh-CN: 丢弃前 N 个文档
   op_unwind:
     en: "Split an array into one document per item"
     vi: "Tách mảng thành mỗi phần tử một tài liệu"
+    zh-CN: 把数组拆成每个元素一个文档
   op_lookup:
     en: "Join with another collection"
     vi: "Nối với một collection khác"
+    zh-CN: 与另一个集合联接
   op_addfields:
     en: "Add fields, or replace their values"
     vi: "Thêm trường hoặc thay giá trị của trường"
+    zh-CN: 添加字段，或替换其值
   op_set:
     en: "Add fields, or replace their values (same as $addFields)"
     vi: "Thêm trường hoặc thay giá trị (giống $addFields)"
+    zh-CN: 添加字段，或替换其值（与 $addFields 相同）
   op_unset:
     en: "Remove one or more fields"
     vi: "Xoá một hay nhiều trường"
+    zh-CN: 移除一个或多个字段
   op_count:
     en: "Count the documents into a single field"
     vi: "Đếm số tài liệu vào một trường"
+    zh-CN: 把文档数统计到一个字段中
   op_sample:
     en: "Draw N random documents"
     vi: "Lấy ngẫu nhiên N tài liệu"
+    zh-CN: 随机抽取 N 个文档
   op_replaceroot:
     en: "Make an embedded document the whole document"
     vi: "Biến một tài liệu lồng thành toàn bộ tài liệu"
+    zh-CN: 让内嵌文档成为整个文档
   op_replacewith:
     en: "Replace each document with an expression"
     vi: "Thay mỗi tài liệu bằng một biểu thức"
+    zh-CN: 用表达式替换每个文档
   op_sortbycount:
     en: "Count the documents per value, biggest first"
     vi: "Đếm tài liệu theo giá trị, nhiều nhất trước"
+    zh-CN: 按取值统计文档数，数量多的在前
   op_bucket:
     en: "Sort documents into ranges you define"
     vi: "Xếp tài liệu vào các khoảng do bạn đặt"
+    zh-CN: 把文档分入你定义的区间
   op_bucketauto:
     en: "Sort documents into a number of even ranges"
     vi: "Xếp tài liệu vào một số khoảng đều nhau"
+    zh-CN: 把文档分入若干等宽区间
   op_facet:
     en: "Run several pipelines over the same input"
     vi: "Chạy nhiều pipeline trên cùng một đầu vào"
+    zh-CN: 对同一输入运行多个管道
   op_unionwith:
     en: "Add the documents of another collection"
     vi: "Thêm tài liệu của một collection khác"
+    zh-CN: 并入另一个集合的文档
   op_graphlookup:
     en: "Follow links through a collection recursively"
     vi: "Lần theo các liên kết trong collection theo đệ quy"
+    zh-CN: 递归地沿着集合中的链接查找
   op_geonear:
     en: "Order documents by distance from a point"
     vi: "Sắp xếp tài liệu theo khoảng cách tới một điểm"
+    zh-CN: 按与某点的距离对文档排序
   op_redact:
     en: "Keep or prune parts of a document by a condition"
     vi: "Giữ hoặc cắt phần của tài liệu theo điều kiện"
+    zh-CN: 按条件保留或裁剪文档的部分内容
   op_setwindowfields:
     en: "Compute values over a window of neighbouring documents"
     vi: "Tính giá trị trên một cửa sổ các tài liệu lân cận"
+    zh-CN: 在相邻文档组成的窗口上计算值
   op_search:
     en: "Full-text search through a search index"
     vi: "Tìm toàn văn qua một chỉ mục tìm kiếm"
+    zh-CN: 通过搜索索引进行全文搜索
   op_merge:
     en: "Write the result into a collection (changes data)"
     vi: "Ghi kết quả vào một collection (thay đổi dữ liệu)"
+    zh-CN: 把结果写入集合（会更改数据）
   op_out:
     en: "Replace a collection with the result (changes data)"
     vi: "Thay một collection bằng kết quả (thay đổi dữ liệu)"
+    zh-CN: 用结果替换集合（会更改数据）
   agent_write_not_run:
     en: "The pipeline ends in %{operator}, which writes: it is open in the aggregation builder but was not run. The user can run it there."
     vi: "Pipeline kết thúc bằng %{operator}, là giai đoạn ghi dữ liệu: pipeline đã mở trong trình dựng aggregation nhưng chưa chạy. Người dùng có thể chạy ở đó."
+    zh-CN: 管道以 %{operator} 结尾，它会写入数据：已在聚合构建器中打开，但未运行。用户可以在那里运行它。
   document_n:
     en: "Document %{number}"
     vi: "Tài liệu %{number}"
+    zh-CN: 文档 %{number}
   insert_here:
     en: "Insert a stage here"
     vi: "Chèn một giai đoạn vào đây"
+    zh-CN: 在此处插入阶段
   stage_focus:
     en: "Focus on this stage"
     vi: "Tập trung vào giai đoạn này"
+    zh-CN: 聚焦此阶段
   focus_leave:
     en: "Back to all stages"
     vi: "Quay lại mọi giai đoạn"
+    zh-CN: 返回所有阶段
   focus_prev:
     en: "Previous stage"
     vi: "Giai đoạn trước"
+    zh-CN: 上一阶段
   focus_next:
     en: "Next stage"
     vi: "Giai đoạn sau"
+    zh-CN: 下一阶段
   focus_position:
     en: "Stage %{number} of %{total}"
     vi: "Giai đoạn %{number} trên %{total}"
+    zh-CN: 第 %{number}/%{total} 阶段
   stage_more:
     en: "Stage actions"
     vi: "Thao tác giai đoạn"
+    zh-CN: 阶段操作
   menu_add_before:
     en: "Add Stage Before"
     vi: "Thêm giai đoạn phía trước"
+    zh-CN: 在前面添加阶段
   menu_add_after:
     en: "Add Stage After"
     vi: "Thêm giai đoạn phía sau"
+    zh-CN: 在后面添加阶段
   menu_duplicate:
     en: "Duplicate"
     vi: "Nhân bản"
+    zh-CN: 创建副本
   menu_disable:
     en: "Disable"
     vi: "Tắt"
+    zh-CN: 停用
   menu_enable:
     en: "Enable"
     vi: "Bật"
+    zh-CN: 启用
   menu_delete:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   stage_disabled_output:
     en: "Stage disabled"
     vi: "Giai đoạn đã tắt"
+    zh-CN: 阶段已停用
   stage_output_title:
     en: "Output after %{operator} stage · sample of %{count} document%{s}"
     vi: "Kết quả sau giai đoạn %{operator} · mẫu %{count} tài liệu%{s}"
+    zh-CN: "%{operator} 阶段之后的输出 · %{count} 个文档的样本%{s}"
   stage_output_loading:
     en: "Output after %{operator} stage · loading…"
     vi: "Kết quả sau giai đoạn %{operator} · đang tải…"
+    zh-CN: "%{operator} 阶段之后的输出 · 正在加载…"
   stage_input_title:
     en: "Input · output of %{operator} · sample of %{count} document%{s}"
     vi: "Đầu vào · kết quả của %{operator} · mẫu %{count} tài liệu%{s}"
+    zh-CN: 输入 · %{operator} 的输出 · %{count} 个文档的样本%{s}
   stage_input_collection:
     en: "Input · the collection · sample of %{count} document%{s}"
     vi: "Đầu vào · collection · mẫu %{count} tài liệu%{s}"
+    zh-CN: 输入 · 集合 · %{count} 个文档的样本%{s}
   create_view:
     en: "Create View…"
     vi: "Tạo view…"
+    zh-CN: 创建视图…
   create_view_title:
     en: "Create View"
     vi: "Tạo view"
+    zh-CN: 创建视图
   create_view_ok:
     en: "Create View"
     vi: "Tạo view"
+    zh-CN: 创建视图
   create_view_hint:
     en: "This changes the database: it adds a view to %{database} that runs this pipeline on %{collection} whenever it is read."
     vi: "Thao tác này thay đổi cơ sở dữ liệu: thêm vào %{database} một view chạy pipeline này trên %{collection} mỗi khi được đọc."
+    zh-CN: 这会更改数据库：它会在 %{database} 中添加一个视图，每次读取时对 %{collection} 运行此管道。
   view_name_placeholder:
     en: "View name"
     vi: "Tên view"
+    zh-CN: 视图名称
   views_are:
     en: "Creating a view is"
     vi: "Việc tạo view bị"
+    zh-CN: 创建视图
   view_no_write:
     en: "A view cannot hold a pipeline that ends in %{operator}, which writes."
     vi: "View không thể chứa pipeline kết thúc bằng %{operator}, là giai đoạn ghi dữ liệu."
+    zh-CN: 视图不能包含以 %{operator} 结尾的管道，它会写入数据。
   view_old_driver:
     en: "This MongoDB driver cannot send the command that creates a view. Update the driver in the Driver Manager."
     vi: "Driver MongoDB này không gửi được lệnh tạo view. Hãy cập nhật driver trong Trình quản lý driver."
+    zh-CN: 此 MongoDB 驱动无法发送创建视图的命令。请在驱动管理器中更新驱动。
   could_not_create_view:
     en: "Could not create the view"
     vi: "Không thể tạo view"
+    zh-CN: 无法创建视图
   view_created:
     en: "View %{name} created on %{source}"
     vi: "Đã tạo view %{name} trên %{source}"
+    zh-CN: 已在 %{source} 上创建视图 %{name}
   view_done:
     en: "View created."
     vi: "Đã tạo view."
+    zh-CN: 视图已创建。
   view_list:
     en: "List"
     vi: "Danh sách"
+    zh-CN: 列表
   view_table:
     en: "Table"
     vi: "Bảng"
+    zh-CN: 表格
   open_in_builder:
     en: "Open in Aggregation Builder"
     vi: "Mở trong trình dựng Aggregation"
+    zh-CN: 在聚合构建器中打开
   open_in_builder_tip:
     en: "Open this aggregate call in the aggregation builder, with its pipeline"
     vi: "Mở lệnh aggregate này trong trình dựng aggregation cùng pipeline của nó"
+    zh-CN: 在聚合构建器中打开此 aggregate 调用及其管道
   open_in_builder_detail:
     en: "Open the aggregate call at the caret as a pipeline in the aggregation builder"
     vi: "Mở lệnh aggregate tại con trỏ thành pipeline trong trình dựng aggregation"
+    zh-CN: 把光标处的 aggregate 调用作为管道在聚合构建器中打开
   save_as_pipeline:
     en: "Save as Pipeline…"
     vi: "Lưu thành pipeline…"
+    zh-CN: 另存为管道…
   save_as_pipeline_detail:
     en: "Save the aggregate call at the caret as a saved pipeline"
     vi: "Lưu lệnh aggregate tại con trỏ thành pipeline đã lưu"
+    zh-CN: 把光标处的 aggregate 调用保存为已保存的管道
   script_not_one:
     en: "The statement at the caret is not a single aggregate call on one collection."
     vi: "Câu lệnh tại con trỏ không phải một lệnh aggregate duy nhất trên một collection."
+    zh-CN: 光标处的语句不是对单个集合的单个 aggregate 调用。
   script_no_database:
     en: "Choose a database for this script first."
     vi: "Hãy chọn cơ sở dữ liệu cho script này trước."
+    zh-CN: 请先为此脚本选择数据库。
   op_custom:
     en: "Any other stage name"
     vi: "Một tên giai đoạn khác"
+    zh-CN: 任何其他阶段名称

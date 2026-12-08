@@ -3,609 +3,812 @@ redis:
   refresh:
     en: "Refresh"
     vi: "Làm mới"
+    zh-CN: 刷新
   server_info:
     en: "Server Info"
     vi: "Thông tin máy chủ"
+    zh-CN: 服务器信息
   new_query:
     en: "New Query"
     vi: "Truy vấn mới"
+    zh-CN: 新建查询
   clear_filter:
     en: "Clear Filter"
     vi: "Xoá bộ lọc"
+    zh-CN: 清除筛选
   filter_keys:
     en: "Filter Keys..."
     vi: "Lọc key..."
+    zh-CN: 筛选键…
   new_key:
     en: "New Key..."
     vi: "Key mới..."
+    zh-CN: 新建键…
   show_only_this_namespace:
     en: "Show Only This Namespace"
     vi: "Chỉ hiện namespace này"
+    zh-CN: 仅显示此命名空间
   copy_prefix:
     en: "Copy Prefix"
     vi: "Sao chép tiền tố"
+    zh-CN: 复制前缀
   delete:
     en: "Delete..."
     vi: "Xoá..."
+    zh-CN: 删除…
   set_expiry:
     en: "Set Expiry..."
     vi: "Đặt thời hạn..."
+    zh-CN: 设置过期时间…
   rename:
     en: "Rename..."
     vi: "Đổi tên..."
+    zh-CN: 重命名…
   copy_key_name:
     en: "Copy Key Name"
     vi: "Sao chép tên key"
+    zh-CN: 复制键名
   open:
     en: "Open"
     vi: "Mở"
+    zh-CN: 打开
   enter_at_least_one_field_value_line:
     en: "Enter at least one field=value line"
     vi: "Hãy nhập ít nhất một dòng field=giá trị"
+    zh-CN: 请至少输入一行 field=value
   is_not_field_value:
     en: "`%{line}` is not field=value"
     vi: "`%{line}` không phải field=giá trị"
+    zh-CN: "`%{line}` 不是 field=value 形式"
   a_sorted_set_needs_a_member_and_a:
     en: "A sorted set needs a member and a numeric score"
     vi: "Một sorted set cần một member và một điểm số"
+    zh-CN: 有序集合需要成员和数字分值
   a_sorted_set_needs_a_numeric_score:
     en: "A sorted set needs a numeric score"
     vi: "Một sorted set cần một điểm số"
+    zh-CN: 有序集合需要数字分值
   a_set_needs_a_first_member:
     en: "A set needs a first member"
     vi: "Một set cần member đầu tiên"
+    zh-CN: 集合需要第一个成员
   a_hash_needs_a_field_name:
     en: "A hash needs a field name"
     vi: "Một hash cần tên field"
+    zh-CN: 哈希需要字段名
   enter_a_key_name:
     en: "Enter a key name"
     vi: "Hãy nhập tên key"
+    zh-CN: 请输入键名
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   apply:
     en: "Apply"
     vi: "Áp dụng"
+    zh-CN: 应用
   the_server_matches_the_pattern_while:
     en: "The server matches the pattern while scanning; the type is checked by the server too."
     vi: "Máy chủ khớp mẫu khi quét; loại cũng được máy chủ kiểm tra."
+    zh-CN: 服务器在扫描时匹配该模式；类型也由服务器检查。
   filter_keys_2:
     en: "Filter keys"
     vi: "Lọc key"
+    zh-CN: 筛选键
   e_g_user_empty_all_keys:
     en: "e.g. user:*  (empty = all keys)"
     vi: "ví dụ user:*  (trống = mọi key)"
+    zh-CN: 例如 user:*（留空 = 所有键）
   pattern_glob:
     en: "Pattern (glob)"
     vi: "Mẫu (glob)"
+    zh-CN: 模式 (glob)
   flat_list:
     en: "Flat list"
     vi: "Danh sách phẳng"
+    zh-CN: 平铺列表
   group_by:
     en: "Group by delimiter"
     vi: "Nhóm theo dấu phân cách"
+    zh-CN: 按分隔符分组
   group_delimiter:
     en: "Delimiter (all databases of this connection)"
     vi: "Dấu phân cách (mọi database của kết nối này)"
+    zh-CN: 分隔符（此连接的所有数据库）
   group_delimiter_placeholder:
     en: "e.g. : or /   (empty = :)"
     vi: "ví dụ : hoặc /   (trống = :)"
+    zh-CN: "例如 : 或 /（留空 = :）"
   download:
     en: "Download"
     vi: "Tải xuống"
+    zh-CN: 下载
   download_json:
     en: "Download as JSON"
     vi: "Tải xuống dạng JSON"
+    zh-CN: 下载为 JSON
   download_csv:
     en: "Download as CSV"
     vi: "Tải xuống dạng CSV"
+    zh-CN: 下载为 CSV
   download_tooltip:
     en: "Save the whole value of this key to a file"
     vi: "Lưu toàn bộ giá trị của key này vào tệp"
+    zh-CN: 把此键的完整值保存到文件
   download_started:
     en: "Downloading the value…"
     vi: "Đang tải giá trị xuống…"
+    zh-CN: 正在下载值…
   download_complete:
     en: "Download complete"
     vi: "Đã tải xong"
+    zh-CN: 下载完成
   download_failed:
     en: "Download failed"
     vi: "Tải xuống thất bại"
+    zh-CN: 下载失败
   download_done:
     en: "Saved %{count} to %{path}"
     vi: "Đã lưu %{count} vào %{path}"
+    zh-CN: 已将 %{count} 保存到 %{path}
   download_cut:
     en: "The value is longer than %{limit} MiB: the file holds the first %{limit} MiB."
     vi: "Giá trị dài hơn %{limit} MiB: tệp chứa %{limit} MiB đầu."
+    zh-CN: 该值超过 %{limit} MiB：文件只包含前 %{limit} MiB。
   show_keys:
     en: "Show keys"
     vi: "Hiện key"
+    zh-CN: 显示键
   type:
     en: "Type"
     vi: "Loại"
+    zh-CN: 类型
   expiry_optional:
     en: "Expiry (optional)"
     vi: "Thời hạn (tuỳ chọn)"
+    zh-CN: 过期时间（可选）
   value:
     en: "Value"
     vi: "Giá trị"
+    zh-CN: 值
   hash_set_and_sorted_set:
     en: "hash, set and sorted set"
     vi: "hash, set và sorted set"
+    zh-CN: 哈希、集合和有序集合
   name_field_member:
     en: "Name (field / member)"
     vi: "Tên (field / member)"
+    zh-CN: 名称（字段 / 成员）
   key_name_e_g_user_42:
     en: "key name, e.g. user:42"
     vi: "tên key, ví dụ user:42"
+    zh-CN: 键名，例如 user:42
   key:
     en: "Key"
     vi: "Key"
+    zh-CN: 键
   create:
     en: "Create"
     vi: "Tạo"
+    zh-CN: 创建
   string_value_hash_name_field_list:
     en: "string: Value. hash: Name = field. list: Value = first item. set: Name = member. sorted set: Name = member, Value = score. stream: Value = field=value lines."
     vi: "string: Giá trị. hash: Tên = field. list: Giá trị = mục đầu. set: Tên = member. sorted set: Tên = member, Giá trị = điểm. stream: Giá trị = các dòng field=giá trị."
+    zh-CN: 字符串：值。哈希：名称 = 字段。列表：值 = 第一个元素。集合：名称 = 成员。有序集合：名称 = 成员，值 = 分值。流：值 = field=value 各行。
   new_key_2:
     en: "New key"
     vi: "Key mới"
+    zh-CN: 新建键
   creating_a_key_is:
     en: "Creating a key is"
     vi: "Việc tạo key bị"
+    zh-CN: 创建键
   remove:
     en: "Remove"
     vi: "Gỡ"
+    zh-CN: 移除
   this_removes_from_the_key:
     en: "This removes %{what} from the key."
     vi: "Thao tác này gỡ %{what} khỏi key."
+    zh-CN: 这会从该键中移除%{what}。
   remove_2:
     en: "Remove %{p1}?"
     vi: "Gỡ %{p1}?"
+    zh-CN: 移除 %{p1}？
   entry:
     en: "entry %{id}"
     vi: "entry %{id}"
+    zh-CN: 条目 %{id}
   member:
     en: "member `%{p1}`"
     vi: "member `%{p1}`"
+    zh-CN: 成员 `%{p1}`
   the_first_item_equal_to:
     en: "the first item equal to `%{p1}`"
     vi: "mục đầu tiên bằng `%{p1}`"
+    zh-CN: 第一个等于 `%{p1}` 的元素
   field:
     en: "field `%{p1}`"
     vi: "field `%{p1}`"
+    zh-CN: 字段 `%{p1}`
   select_a_row_to_remove:
     en: "Select a row to remove"
     vi: "Hãy chọn một dòng để gỡ"
+    zh-CN: 请选择要移除的行
   deleting_is:
     en: "Deleting is"
     vi: "Việc xoá bị"
+    zh-CN: 删除
   a_is_replaced_by_removing_it_and:
     en: "A %{p1} %{p2} is replaced by removing it and adding another"
     vi: "%{p1} %{p2} được thay bằng cách xoá nó và thêm cái khác"
+    zh-CN: "%{p1}中的%{p2}需要先移除再添加新的来替换"
   score:
     en: "Score"
     vi: "Điểm"
+    zh-CN: 分值
   save:
     en: "Save"
     vi: "Lưu"
+    zh-CN: 保存
   member_2:
     en: "Member: %{shown}"
     vi: "Member: %{shown}"
+    zh-CN: 成员：%{shown}
   edit_score:
     en: "Edit score"
     vi: "Sửa điểm"
+    zh-CN: 编辑分值
   the_score_must_be_a_number:
     en: "The score must be a number"
     vi: "Điểm phải là một số"
+    zh-CN: 分值必须是数字
   index:
     en: "Index: %{index}"
     vi: "Chỉ số: %{index}"
+    zh-CN: 索引：%{index}
   edit_item:
     en: "Edit item"
     vi: "Sửa mục"
+    zh-CN: 编辑元素
   field_2:
     en: "Field: %{p1}"
     vi: "Field: %{p1}"
+    zh-CN: 字段：%{p1}
   edit_field:
     en: "Edit field"
     vi: "Sửa field"
+    zh-CN: 编辑字段
   this_value_is_not_valid_utf_8_it:
     en: "This value is not valid UTF-8: it cannot be edited as text"
     vi: "Giá trị này không phải UTF-8 hợp lệ: không sửa được dưới dạng văn bản"
+    zh-CN: 此值不是有效的 UTF-8：无法作为文本编辑
   select_a_row_to_edit:
     en: "Select a row to edit"
     vi: "Hãy chọn một dòng để sửa"
+    zh-CN: 请选择要编辑的行
   editing_is:
     en: "Editing is"
     vi: "Việc sửa bị"
+    zh-CN: 编辑
   add:
     en: "Add"
     vi: "Thêm"
+    zh-CN: 添加
   enter_a_member_and_a_numeric_score:
     en: "Enter a member and a numeric score"
     vi: "Hãy nhập một member và một điểm số"
+    zh-CN: 请输入成员和数字分值
   enter_a_member:
     en: "Enter a member"
     vi: "Hãy nhập một member"
+    zh-CN: 请输入成员
   enter_the_field_name:
     en: "Enter the field name"
     vi: "Hãy nhập tên field"
+    zh-CN: 请输入字段名
   one_field_value_per_line:
     en: "one field=value per line"
     vi: "mỗi dòng một field=giá trị"
+    zh-CN: 每行一个 field=value
   fields:
     en: "Fields"
     vi: "Các field"
+    zh-CN: 字段
   generate:
     en: "* = generate"
     vi: "* = tự sinh"
+    zh-CN: "* = 自动生成"
   entry_id:
     en: "Entry ID"
     vi: "Mã entry"
+    zh-CN: 条目 ID
   add_entry:
     en: "Add entry"
     vi: "Thêm entry"
+    zh-CN: 添加条目
   member_3:
     en: "Member"
     vi: "Member"
+    zh-CN: 成员
   add_member:
     en: "Add member"
     vi: "Thêm member"
+    zh-CN: 添加成员
   head_lpush:
     en: "Head (LPUSH)"
     vi: "Đầu (LPUSH)"
+    zh-CN: 头部 (LPUSH)
   tail_rpush:
     en: "Tail (RPUSH)"
     vi: "Cuối (RPUSH)"
+    zh-CN: 尾部 (RPUSH)
   position:
     en: "Position"
     vi: "Vị trí"
+    zh-CN: 位置
   push_item:
     en: "Push item"
     vi: "Đẩy mục"
+    zh-CN: 推入元素
   field_name:
     en: "field name"
     vi: "tên field"
+    zh-CN: 字段名
   field_3:
     en: "Field"
     vi: "Field"
+    zh-CN: 字段
   add_field:
     en: "Add field"
     vi: "Thêm field"
+    zh-CN: 添加字段
   a_string_has_a_single_value_edit_it:
     en: "A string has a single value: edit it in the editor"
     vi: "Một string chỉ có một giá trị: hãy sửa nó trong trình soạn thảo"
+    zh-CN: 字符串只有一个值：请在编辑器中编辑
   delete_2:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   delete_key:
     en: "Delete key?"
     vi: "Xoá key?"
+    zh-CN: 删除键？
   the_key_was_already_gone:
     en: "The key was already gone"
     vi: "Key đã biến mất từ trước"
+    zh-CN: 该键已不存在
   in_db_will_be_deleted_this_cannot_be:
     en: "`%{display}` in db%{db} will be deleted. This cannot be undone."
     vi: "`%{display}` trong db%{db} sẽ bị xoá. Không thể hoàn tác."
+    zh-CN: db%{db} 中的 `%{display}` 将被删除。此操作无法撤销。
   key_name:
     en: "key name"
     vi: "tên key"
+    zh-CN: 键名
   new_name:
     en: "New name"
     vi: "Tên mới"
+    zh-CN: 新名称
   rename_2:
     en: "Rename"
     vi: "Đổi tên"
+    zh-CN: 重命名
   an_existing_key_with_the_new_name_is:
     en: "An existing key with the new name is left alone."
     vi: "Key hiện có mang tên mới sẽ không bị đụng đến."
+    zh-CN: 已存在的同名新键不会被改动。
   rename_key:
     en: "Rename key"
     vi: "Đổi tên key"
+    zh-CN: 重命名键
   a_key_named_already_exists:
     en: "A key named `%{new_key}` already exists"
     vi: "Đã có key tên `%{new_key}`"
+    zh-CN: 已存在名为 `%{new_key}` 的键
   enter_the_new_key_name:
     en: "Enter the new key name"
     vi: "Hãy nhập tên key mới"
+    zh-CN: 请输入新的键名
   e_g_300_or_1h_empty_no_expiry:
     en: "e.g. 300 or 1h; empty = no expiry"
     vi: "ví dụ 300 hoặc 1h; trống = không hết hạn"
+    zh-CN: 例如 300 或 1h；留空 = 不过期
   time_to_live:
     en: "Time to live"
     vi: "Thời gian sống"
+    zh-CN: 存活时间
   set:
     en: "Set"
     vi: "Đặt"
+    zh-CN: 设置
   seconds_or_5m_2h_1d_empty_removes_the:
     en: "Seconds, or 5m, 2h, 1d. Empty removes the expiry."
     vi: "Số giây, hoặc 5m, 2h, 1d. Để trống để gỡ thời hạn."
+    zh-CN: 秒数，或 5m、2h、1d。留空则移除过期时间。
   expiry:
     en: "Expiry"
     vi: "Thời hạn"
+    zh-CN: 过期时间
   the_key_no_longer_exists:
     en: "The key no longer exists"
     vi: "Key không còn tồn tại"
+    zh-CN: 该键已不存在
   the_redis_connection_is_not_open:
     en: "The Redis connection is not open"
     vi: "Kết nối Redis chưa mở"
+    zh-CN: Redis 连接未打开
   will_run_on:
     en: "%{what} will run on %{subject}."
     vi: "%{what} sẽ chạy trên %{subject}."
+    zh-CN: 将在 %{subject} 上执行%{what}。
   apply_this_change:
     en: "Apply this change?"
     vi: "Áp dụng thay đổi này?"
+    zh-CN: 应用此更改？
   could_not_ask_for_confirmation_no:
     en: "Could not ask for confirmation: no window to ask in"
     vi: "Không xin được xác nhận: không có cửa sổ để hỏi"
+    zh-CN: 无法请求确认：没有可用于询问的窗口
   the_installed_redis_driver_cannot:
     en: "The installed Redis driver cannot %{p1} (update it in the Driver Manager)"
     vi: "Driver Redis đã cài không thể %{p1} (hãy cập nhật nó trong Quản lý driver)"
+    zh-CN: 已安装的 Redis 驱动无法%{p1}（请在驱动管理器中更新）
   hex:
     en: "Hex"
     vi: "Hex"
+    zh-CN: 十六进制
   text:
     en: "Text"
     vi: "Văn bản"
+    zh-CN: 文本
   not_valid_utf_8_shown_as_hex_editing:
     en: "Not valid UTF-8: shown as hex, editing is disabled"
     vi: "Không phải UTF-8 hợp lệ: hiển thị dưới dạng hex, việc sửa bị tắt"
+    zh-CN: 不是有效的 UTF-8：以十六进制显示，已禁用编辑
   showing_the_first_part_of_a_long:
     en: "Showing the first part of a long value: editing is disabled"
     vi: "Đang hiển thị phần đầu của một giá trị dài: việc sửa bị tắt"
+    zh-CN: 只显示长值的前一部分：已禁用编辑
   revert:
     en: "Revert"
     vi: "Hoàn lại"
+    zh-CN: 还原
   set_or_remove_the_expiry:
     en: "Set or remove the expiry"
     vi: "Đặt hoặc gỡ thời hạn"
+    zh-CN: 设置或移除过期时间
   items:
     en: "%{length} items"
     vi: "%{length} mục"
+    zh-CN: "%{length} 个元素"
   bytes:
     en: "%{length} byte%{s}"
     vi: "%{length} byte%{s}"
+    zh-CN: "%{length} 字节%{s}"
   ttl:
     en: "TTL %{p1}"
     vi: "TTL %{p1}"
+    zh-CN: TTL %{p1}
   no_expiry:
     en: "No expiry"
     vi: "Không hết hạn"
+    zh-CN: 不过期
   this_key_no_longer_exists:
     en: "This key no longer exists"
     vi: "Key này không còn tồn tại"
+    zh-CN: 此键已不存在
   the_server_returned_no_key:
     en: "The server returned no key information"
     vi: "Máy chủ không trả về thông tin của key"
+    zh-CN: 服务器没有返回键信息
   on:
     en: "%{p1} on `%{p2}`"
     vi: "%{p1} trên `%{p2}`"
+    zh-CN: "%{p1}，位于 `%{p2}`"
   el_value:
     en: "value"
     vi: "giá trị"
+    zh-CN: 值
   el_field:
     en: "field"
     vi: "trường"
+    zh-CN: 字段
   el_item:
     en: "item"
     vi: "phần tử"
+    zh-CN: 元素
   el_member:
     en: "member"
     vi: "thành viên"
+    zh-CN: 成员
   el_entry:
     en: "entry"
     vi: "mục"
+    zh-CN: 条目
   count_value:
     en: "%{count} value%{s}"
     vi: "%{count} giá trị%{s}"
+    zh-CN: "%{count} 个值%{s}"
   count_field:
     en: "%{count} field%{s}"
     vi: "%{count} trường%{s}"
+    zh-CN: "%{count} 个字段%{s}"
   count_item:
     en: "%{count} item%{s}"
     vi: "%{count} phần tử%{s}"
+    zh-CN: "%{count} 个元素%{s}"
   count_member:
     en: "%{count} member%{s}"
     vi: "%{count} thành viên%{s}"
+    zh-CN: "%{count} 个成员%{s}"
   count_entry:
     en: "%{count} %{s}"
     vi: "%{count} mục%{s}"
+    zh-CN: "%{count} 个条目%{s}"
   requires_confirmation:
     en: "Redis command requires confirmation"
     vi: "Lệnh Redis cần được xác nhận"
+    zh-CN: Redis 命令需要确认
   slowlog:
     en: "Slowlog"
     vi: "Slowlog"
+    zh-CN: 慢日志
   pubsub:
     en: "Pub/Sub"
     vi: "Pub/Sub"
+    zh-CN: 发布/订阅
   slowlog_threshold:
     en: "Logs commands slower than %{us} µs, keeps %{len}"
     vi: "Ghi lệnh chậm hơn %{us} µs, giữ %{len}"
+    zh-CN: 记录慢于 %{us} µs 的命令，保留 %{len} 条
   slowlog_threshold_unknown:
     en: "Threshold unknown (CONFIG is not allowed on this server)"
     vi: "Không rõ ngưỡng (máy chủ không cho dùng CONFIG)"
+    zh-CN: 阈值未知（此服务器不允许 CONFIG）
   slowlog_entries:
     en: "%{n} entries"
     vi: "%{n} mục"
+    zh-CN: "%{n} 条记录"
   slowlog_reset:
     en: "Reset Slowlog"
     vi: "Xoá Slowlog"
+    zh-CN: 重置慢日志
   slowlog_reset_q:
     en: "Delete all %{n} slowlog entries on the server?"
     vi: "Xoá toàn bộ %{n} mục slowlog trên máy chủ?"
+    zh-CN: 删除服务器上的全部 %{n} 条慢日志记录？
   slowlog_empty:
     en: "The slowlog is empty."
     vi: "Slowlog trống."
+    zh-CN: 慢日志为空。
   slowlog_reading:
     en: "Reading the slowlog…"
     vi: "Đang đọc slowlog…"
+    zh-CN: 正在读取慢日志…
   slowlog_unreadable:
     en: "The slowlog could not be read."
     vi: "Không đọc được slowlog."
+    zh-CN: 无法读取慢日志。
   slowlog_last:
     en: "Last"
     vi: "Gần nhất"
+    zh-CN: 最近
   slowlog_showing:
     en: "%{n} shown"
     vi: "Hiện %{n}"
+    zh-CN: 已显示 %{n} 条
   slowlog_was_reset:
     en: "The slowlog was reset: %{n} entries removed."
     vi: "Đã xoá slowlog: bỏ %{n} mục."
+    zh-CN: 慢日志已重置：已移除 %{n} 条记录。
   slowlog_reset_failed:
     en: "Reset Slowlog failed: %{error}"
     vi: "Xoá Slowlog không được: %{error}"
+    zh-CN: 重置慢日志失败：%{error}
   slowlog_entry_line:
     en: "#%{id} · %{time} · %{us} µs · %{client}"
     vi: "#%{id} · %{time} · %{us} µs · %{client}"
+    zh-CN: "#%{id} · %{time} · %{us} µs · %{client}"
   col_id:
     en: "Id"
     vi: "Id"
+    zh-CN: ID
   col_time:
     en: "Time"
     vi: "Thời gian"
+    zh-CN: 时间
   col_duration_us:
     en: "Duration (µs)"
     vi: "Thời lượng (µs)"
+    zh-CN: 耗时 (µs)
   col_command:
     en: "Command"
     vi: "Lệnh"
+    zh-CN: 命令
   col_client:
     en: "Client"
     vi: "Client"
+    zh-CN: 客户端
   col_client_name:
     en: "Client name"
     vi: "Tên client"
+    zh-CN: 客户端名称
   needs_driver:
     en: "Needs Redis driver %{version} or later."
     vi: "Cần driver Redis %{version} trở lên."
+    zh-CN: 需要 Redis 驱动 %{version} 或更高版本。
   open_driver_manager:
     en: "Open Driver Manager"
     vi: "Mở Trình quản lý driver"
+    zh-CN: 打开驱动管理器
   connection_closed:
     en: "The connection is closed. Open it, then refresh."
     vi: "Kết nối đã đóng. Hãy mở lại rồi làm mới."
+    zh-CN: 连接已关闭。请先打开它，再刷新。
   connection_gone:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
+    zh-CN: 此连接已不存在。
   select_a_redis_connection:
     en: "Select a Redis connection in the navigator first."
     vi: "Hãy chọn một kết nối Redis trong trình duyệt trước."
+    zh-CN: 请先在导航器中选择 Redis 连接。
   open_the_connection_first:
     en: "Open the connection first."
     vi: "Hãy mở kết nối trước."
+    zh-CN: 请先打开连接。
   window_closing:
     en: "The window is closing."
     vi: "Cửa sổ đang đóng."
+    zh-CN: 窗口正在关闭。
   an_action_is_running:
     en: "An action is running."
     vi: "Đang có một thao tác chạy."
+    zh-CN: 有操作正在运行。
   confirm_the_connection_first:
     en: "Confirm the connection first."
     vi: "Hãy xác nhận kết nối trước."
+    zh-CN: 请先确认连接。
   resetting_is:
     en: "Resetting the slowlog is"
     vi: "Xoá slowlog bị"
+    zh-CN: 重置慢日志
   publishing_is:
     en: "Publishing is"
     vi: "Gửi tin bị"
+    zh-CN: 发布消息
   reading:
     en: "Reading…"
     vi: "Đang đọc…"
+    zh-CN: 正在读取…
   copy:
     en: "Copy"
     vi: "Sao chép"
+    zh-CN: 复制
   on_connection:
     en: "On %{subject}"
     vi: "Trên %{subject}"
+    zh-CN: 对象：%{subject}
   this_command_will_be_sent:
     en: "This command will be sent:"
     vi: "Lệnh này sẽ được gửi:"
+    zh-CN: 将发送以下命令：
   run_it_on:
     en: "Run it on %{subject}"
     vi: "Chạy trên %{subject}"
+    zh-CN: 在 %{subject} 上运行
   channel:
     en: "Channel"
     vi: "Kênh"
+    zh-CN: 频道
   pattern:
     en: "Pattern"
     vi: "Mẫu"
+    zh-CN: 模式
   payload:
     en: "Payload"
     vi: "Nội dung"
+    zh-CN: 负载
   channel_placeholder:
     en: "Channel"
     vi: "Kênh"
+    zh-CN: 频道
   pattern_placeholder:
     en: "Pattern, for example news.*"
     vi: "Mẫu, ví dụ news.*"
+    zh-CN: 模式，例如 news.*
   filter_placeholder:
     en: "Filter by channel, pattern or payload"
     vi: "Lọc theo kênh, mẫu hoặc nội dung"
+    zh-CN: 按频道、模式或负载筛选
   message_placeholder:
     en: "Message"
     vi: "Tin nhắn"
+    zh-CN: 消息
   subscribe:
     en: "Subscribe"
     vi: "Đăng ký"
+    zh-CN: 订阅
   psubscribe:
     en: "Subscribe Pattern"
     vi: "Đăng ký theo mẫu"
+    zh-CN: 订阅模式
   unsubscribe:
     en: "Unsubscribe"
     vi: "Huỷ đăng ký"
+    zh-CN: 取消订阅
   publish:
     en: "Publish"
     vi: "Gửi"
+    zh-CN: 发布
   publish_q:
     en: "Publish this message?"
     vi: "Gửi tin nhắn này?"
+    zh-CN: 发布此消息？
   publish_to:
     en: "Publish to %{channel} on %{subject}"
     vi: "Gửi tới %{channel} trên %{subject}"
+    zh-CN: 在 %{subject} 上向 %{channel} 发布
   published:
     en: "Delivered to %{n} subscribers"
     vi: "Đã gửi tới %{n} người nhận"
+    zh-CN: 已投递给 %{n} 个订阅者
   publish_failed:
     en: "Publish failed: %{error}"
     vi: "Gửi không được: %{error}"
+    zh-CN: 发布失败：%{error}
   publish_needs_a_channel:
     en: "Enter a channel to publish to."
     vi: "Hãy nhập kênh để gửi tới."
+    zh-CN: 请输入要发布到的频道。
   pause:
     en: "Pause"
     vi: "Tạm dừng"
+    zh-CN: 暂停
   resume:
     en: "Resume"
     vi: "Tiếp tục"
+    zh-CN: 继续
   clear:
     en: "Clear"
     vi: "Xoá danh sách"
+    zh-CN: 清除
   retry:
     en: "Retry"
     vi: "Thử lại"
+    zh-CN: 重试
   dropped:
     en: "%{n} messages dropped (list keeps the last %{cap})"
     vi: "Đã bỏ %{n} tin (danh sách giữ %{cap} tin mới nhất)"
+    zh-CN: 已丢弃 %{n} 条消息（列表只保留最后 %{cap} 条）
   no_subscriptions:
     en: "Subscribe to a channel or pattern to see messages."
     vi: "Đăng ký một kênh hoặc mẫu để xem tin nhắn."
+    zh-CN: 订阅频道或模式即可查看消息。
   waiting:
     en: "Waiting for messages…"
     vi: "Đang chờ tin nhắn…"
+    zh-CN: 正在等待消息…
   messages_count:
     en: "Messages: %{n}"
     vi: "%{n} tin nhắn"
+    zh-CN: 消息：%{n}
   held_back:
     en: "%{n} new while paused"
     vi: "%{n} tin mới khi tạm dừng"
+    zh-CN: 暂停期间有 %{n} 条新消息
   pubsub_subtitle:
     en: "Channels: %{channels} · Patterns: %{patterns} · Messages held: %{messages}"
     vi: "%{channels} kênh · %{patterns} mẫu · giữ %{messages} tin"
+    zh-CN: 频道：%{channels} · 模式：%{patterns} · 已保留的消息：%{messages}
   detail_line:
     en: "%{channel} · %{time}"
     vi: "%{channel} · %{time}"
+    zh-CN: "%{channel} · %{time}"
   detail_line_truncated:
     en: "%{channel} · %{time} · truncated"
     vi: "%{channel} · %{time} · đã cắt bớt"
+    zh-CN: "%{channel} · %{time} · 已截断"

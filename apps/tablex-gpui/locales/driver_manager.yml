@@ -3,450 +3,600 @@ driver_manager:
   badge_queued:
     en: "Queued"
     vi: "Đang chờ"
+    zh-CN: 排队中
   badge_disabled:
     en: "Disabled"
     vi: "Đã tắt"
+    zh-CN: 已停用
   badge_developer:
     en: "Developer driver"
     vi: "Driver nhà phát triển"
+    zh-CN: 开发者驱动
   badge_installed:
     en: "Installed ✓"
     vi: "Đã cài ✓"
+    zh-CN: 已安装 ✓
   badge_update:
     en: "Update"
     vi: "Cập nhật"
+    zh-CN: 更新
   step_checking_abi:
     en: "Checking driver ABI"
     vi: "Đang kiểm tra ABI của driver"
+    zh-CN: 正在检查驱动 ABI
   step_verifying_checksum:
     en: "Verifying checksum"
     vi: "Đang xác minh checksum"
+    zh-CN: 正在验证校验和
   step_failed:
     en: "Failed"
     vi: "Thất bại"
+    zh-CN: 失败
   step_cancelling:
     en: "Cancelling…"
     vi: "Đang huỷ…"
+    zh-CN: 正在取消…
   filter_all:
     en: "All"
     vi: "Tất cả"
+    zh-CN: 全部
   filter_installed:
     en: "Installed"
     vi: "Đã cài"
+    zh-CN: 已安装
   filter_updates:
     en: "Updates"
     vi: "Cập nhật"
+    zh-CN: 更新
   filter_analytics:
     en: "Analytics"
     vi: "Phân tích"
+    zh-CN: 分析型
   filter_other:
     en: "Other"
     vi: "Khác"
+    zh-CN: 其他
   filter_tools:
     en: "Tools"
     vi: "Công cụ"
+    zh-CN: 工具
   search_placeholder:
     en: "Search drivers, schemes, capabilities…"
     vi: "Tìm driver, scheme, tính năng…"
+    zh-CN: 搜索驱动、协议、功能…
   check_updates:
     en: "Check for updates"
     vi: "Kiểm tra cập nhật"
+    zh-CN: 检查更新
   menu_import:
     en: "Import local driver…"
     vi: "Nhập driver cục bộ…"
+    zh-CN: 导入本地驱动…
   menu_developer:
     en: "Developer mode"
     vi: "Chế độ nhà phát triển"
+    zh-CN: 开发者模式
   loading:
     en: "Loading drivers…"
     vi: "Đang tải danh sách driver…"
+    zh-CN: 正在加载驱动…
   none_available:
     en: "No drivers available"
     vi: "Không có driver nào"
+    zh-CN: 没有可用的驱动
   none_match:
     en: "No drivers match"
     vi: "Không có driver nào khớp"
+    zh-CN: 没有匹配的驱动
   tools_loading:
     en: "Loading tools…"
     vi: "Đang tải danh sách công cụ…"
+    zh-CN: 正在加载工具…
   tools_none:
     en: "No tools available"
     vi: "Không có công cụ nào"
+    zh-CN: 没有可用的工具
   tools_none_match:
     en: "No tools match"
     vi: "Không có công cụ nào khớp"
+    zh-CN: 没有匹配的工具
   developer_off_hint:
     en: "Turn it off in the ⋯ menu."
     vi: "Tắt ở menu ⋯."
+    zh-CN: 可在 ⋯ 菜单中关闭。
   developer_env_hint:
     en: "It is on because TABLEX_DRIVER_DEV=1 is set."
     vi: "Đang bật vì đã đặt TABLEX_DRIVER_DEV=1."
+    zh-CN: 它已开启，因为设置了 TABLEX_DRIVER_DEV=1。
   developer_banner:
     en: "Unsigned local manifests and ad-hoc signed drivers are accepted. %{how}"
     vi: "Chấp nhận manifest cục bộ chưa ký và driver ký ad-hoc. %{how}"
+    zh-CN: 接受未签名的本地清单和临时签名的驱动。%{how}
   cancel_all:
     en: "Cancel all"
     vi: "Huỷ tất cả"
+    zh-CN: 全部取消
   update_all:
     en: "Update all"
     vi: "Cập nhật tất cả"
+    zh-CN: 全部更新
   updating_drivers:
     en: "Updating drivers %{finished}/%{total}"
     vi: "Đang cập nhật driver %{finished}/%{total}"
+    zh-CN: 正在更新驱动 %{finished}/%{total}
   updates_available_one:
     en: "1 update available · %{names}"
     vi: "Có 1 bản cập nhật · %{names}"
+    zh-CN: 有 1 个更新可用 · %{names}
   updates_available_other:
     en: "%{count} updates available · %{names}"
     vi: "Có %{count} bản cập nhật · %{names}"
+    zh-CN: 有 %{count} 个更新可用 · %{names}
   older_version:
     en: "an older version"
     vi: "phiên bản cũ hơn"
+    zh-CN: 旧版本
   row_stale:
     en: "%{id} · %{count} still on %{version}"
     vi: "%{id} · %{count} phiên vẫn dùng %{version}"
+    zh-CN: "%{id} · 仍有 %{count} 个使用 %{version}"
   row_sessions_one:
     en: "%{id} · 1 session open"
     vi: "%{id} · 1 phiên đang mở"
+    zh-CN: "%{id} · 1 个会话已打开"
   row_sessions_other:
     en: "%{id} · %{count} sessions open"
     vi: "%{id} · %{count} phiên đang mở"
+    zh-CN: "%{id} · %{count} 个会话已打开"
   action_install:
     en: "Install"
     vi: "Cài đặt"
+    zh-CN: 安装
   action_update:
     en: "Update"
     vi: "Cập nhật"
+    zh-CN: 更新
   action_retry:
     en: "Retry"
     vi: "Thử lại"
+    zh-CN: 重试
   action_enable:
     en: "Enable"
     vi: "Bật"
+    zh-CN: 启用
   action_reconnect:
     en: "Reconnect"
     vi: "Kết nối lại"
+    zh-CN: 重新连接
   action_uninstall:
     en: "Uninstall"
     vi: "Gỡ cài đặt"
+    zh-CN: 卸载
   action_remove:
     en: "Remove"
     vi: "Gỡ"
+    zh-CN: 移除
   action_install_driver_first:
     en: "Install driver first"
     vi: "Cài driver trước"
+    zh-CN: 先安装驱动
   action_update_driver_first:
     en: "Update driver first"
     vi: "Cập nhật driver trước"
+    zh-CN: 先更新驱动
   menu_disable:
     en: "Disable"
     vi: "Tắt"
+    zh-CN: 停用
   menu_reinstall:
     en: "Reinstall"
     vi: "Cài đặt lại"
+    zh-CN: 重新安装
   menu_rollback:
     en: "Roll back to previous version"
     vi: "Quay về phiên bản trước"
+    zh-CN: 回滚到上一版本
   menu_show_in_finder:
     en: "Show in Finder"
     vi: "Hiện trong Finder"
+    zh-CN: 在 Finder 中显示
   menu_copy_details:
     en: "Copy details"
     vi: "Sao chép chi tiết"
+    zh-CN: 复制详情
   detail_active:
     en: "%{version} active"
     vi: "%{version} đang dùng"
+    zh-CN: "%{version} 已启用"
   detail_active_stale_one:
     en: "%{version} active for new connections · 1 session still on %{old}"
     vi: "%{version} đang dùng cho kết nối mới · 1 phiên vẫn dùng %{old}"
+    zh-CN: "%{version} 对新连接已启用 · 仍有 1 个会话使用 %{old}"
   detail_active_stale_other:
     en: "%{version} active for new connections · %{count} sessions still on %{old}"
     vi: "%{version} đang dùng cho kết nối mới · %{count} phiên vẫn dùng %{old}"
+    zh-CN: "%{version} 对新连接已启用 · 仍有 %{count} 个会话使用 %{old}"
   not_installed:
     en: "Not installed"
     vi: "Chưa cài"
+    zh-CN: 未安装
   reconnect_them:
     en: "Reconnect them"
     vi: "Kết nối lại các phiên"
+    zh-CN: 重新连接它们
   detail_size:
     en: "Size"
     vi: "Kích thước"
+    zh-CN: 大小
   detail_category:
     en: "Category"
     vi: "Phân loại"
+    zh-CN: 类别
   detail_capabilities:
     en: "Capabilities"
     vi: "Tính năng"
+    zh-CN: 功能
   detail_signed_by:
     en: "Signed by"
     vi: "Ký bởi"
+    zh-CN: 签名者
   detail_license:
     en: "License"
     vi: "Giấy phép"
+    zh-CN: 许可证
   detail_source:
     en: "Source"
     vi: "Nguồn"
+    zh-CN: 来源
   detail_installed:
     en: "Installed"
     vi: "Đã cài"
+    zh-CN: 已安装
   detail_path:
     en: "Path"
     vi: "Đường dẫn"
+    zh-CN: 路径
   detail_previous:
     en: "Previous"
     vi: "Bản trước"
+    zh-CN: 上一版本
   signed_none_developer:
     en: "none (developer build)"
     vi: "không có (bản dựng nhà phát triển)"
+    zh-CN: 无（开发者构建）
   signed_none_catalog:
     en: "none (signed catalog)"
     vi: "không có (danh sách đã ký)"
+    zh-CN: 无（已签名的目录）
   release_notes:
     en: "Release notes ↗"
     vi: "Ghi chú phát hành ↗"
+    zh-CN: 发行说明 ↗
   footer_sizes:
     en: "Installed: %{installed} · Download cache: %{cache}"
     vi: "Đã cài: %{installed} · Bộ nhớ đệm tải về: %{cache}"
+    zh-CN: 已安装：%{installed} · 下载缓存：%{cache}
   clear_cache:
     en: "Clear download cache (%{size})"
     vi: "Xoá bộ nhớ đệm tải về (%{size})"
+    zh-CN: 清除下载缓存（%{size}）
   clear_cache_busy:
     en: "Not while a download or another operation is running"
     vi: "Không dùng được khi đang tải hoặc đang chạy thao tác khác"
+    zh-CN: 下载或其他操作正在运行时不可用
   tool_installed:
     en: "Installed %{version}"
     vi: "Đã cài %{version}"
+    zh-CN: 已安装 %{version}
   tool_available:
     en: "Available %{version}"
     vi: "Có bản %{version}"
+    zh-CN: 可用 %{version}
   origin_license:
     en: "Licence %{license}"
     vi: "Giấy phép %{license}"
+    zh-CN: 许可证 %{license}
   origin_source:
     en: "Source %{source}"
     vi: "Nguồn %{source}"
+    zh-CN: 来源 %{source}
   origin_both:
     en: "Licence %{license} · Source %{source}"
     vi: "Giấy phép %{license} · Nguồn %{source}"
+    zh-CN: 许可证 %{license} · 来源 %{source}
   path_label:
     en: "Path"
     vi: "Đường dẫn"
+    zh-CN: 路径
   path_tooltip:
     en: "%{path}\nClick to copy"
     vi: "%{path}\nBấm để sao chép"
+    zh-CN: "%{path}\n点击复制"
   path_copied:
     en: "Path copied"
     vi: "Đã sao chép đường dẫn"
+    zh-CN: 路径已复制
   copy_config:
     en: "Copy client configuration"
     vi: "Sao chép cấu hình cho ứng dụng MCP"
+    zh-CN: 复制客户端配置
   copy_command:
     en: "Copy Claude Code command"
     vi: "Sao chép lệnh Claude Code"
+    zh-CN: 复制 Claude Code 命令
   allow_keychain:
     en: "Allow Keychain access"
     vi: "Cho phép truy cập Keychain"
+    zh-CN: 允许钥匙串访问
   config_copied:
     en: "Client configuration copied"
     vi: "Đã sao chép cấu hình cho ứng dụng MCP"
+    zh-CN: 客户端配置已复制
   command_copied:
     en: "Claude Code command copied"
     vi: "Đã sao chép lệnh Claude Code"
+    zh-CN: Claude Code 命令已复制
   addon_of_driver:
     en: "Add-on of the MongoDB driver"
     vi: "Tiện ích của driver MongoDB"
+    zh-CN: MongoDB 驱动的附加组件
   needs_short:
     en: "Needs %{driver} ≥ %{min}"
     vi: "Cần %{driver} ≥ %{min}"
+    zh-CN: 需要 %{driver} ≥ %{min}
   needs_met:
     en: "Needs %{driver} driver ≥ %{min}"
     vi: "Cần driver %{driver} ≥ %{min}"
+    zh-CN: 需要 %{driver} 驱动 ≥ %{min}
   needs_missing:
     en: "Needs %{driver} driver ≥ %{min} (not installed)"
     vi: "Cần driver %{driver} ≥ %{min} (chưa cài)"
+    zh-CN: 需要 %{driver} 驱动 ≥ %{min}（未安装）
   needs_too_old:
     en: "Needs %{driver} driver ≥ %{min} (%{installed} installed)"
     vi: "Cần driver %{driver} ≥ %{min} (đã cài %{installed})"
+    zh-CN: 需要 %{driver} 驱动 ≥ %{min}（已安装 %{installed}）
   mcp_capability_note:
     en: "It reads according to each connection's assistant access (the names of your connections are listed to the client even where access is off), and changes data only when the connection has \"Read and write\" access (Settings → AI, or the connection's own setting) and is not of a production type. Plain changes run without a question; dropping, truncating and deleting without a filter are put to you first (or every change, with \"Ask before agent changes\" on)."
     vi: "Máy chủ đọc dữ liệu theo quyền truy cập của trợ lý trên từng kết nối (tên các kết nối vẫn được liệt kê cho ứng dụng dù quyền truy cập đang tắt), và chỉ thay đổi dữ liệu khi kết nối có quyền \"Đọc và ghi\" (Cài đặt → AI, hoặc cài đặt riêng của kết nối) và không thuộc loại production. Thay đổi thông thường chạy mà không hỏi; xoá bảng, làm rỗng bảng và xoá không có bộ lọc được hỏi bạn trước (hoặc mọi thay đổi, khi bật \"Hỏi trước thay đổi của agent\")."
+    zh-CN: 它按每个连接的助手访问级别读取（即使访问已关闭，你的连接名称也会列给客户端），仅当连接具有“读写”访问权限（设置 → AI，或连接自己的设置）且不是生产类型时才会更改数据。普通更改不经询问直接运行；删除、清空和不带筛选条件的删除会先询问你（开启“智能体更改前询问”时则每项更改都询问）。
   keychain_note:
     en: "tablex moves passwords saved by earlier versions into its own store, then lets the MCP server read it. macOS asks once per password; choose Always Allow. Runs by itself after an install or update."
     vi: "tablex chuyển các mật khẩu do phiên bản cũ lưu vào kho riêng của mình, rồi cho máy chủ MCP đọc kho đó. macOS hỏi một lần cho mỗi mật khẩu; hãy chọn Always Allow. Tự chạy sau khi cài đặt hoặc cập nhật."
+    zh-CN: tablex 会把早期版本保存的密码移入自己的存储，然后让 MCP 服务器读取。macOS 会对每个密码询问一次；请选择“始终允许”。安装或更新后会自动运行。
   mcp_description:
     en: "Lets MCP clients (Claude Code, Claude Desktop, Cursor) use your saved connections."
     vi: "Cho phép các ứng dụng MCP (Claude Code, Claude Desktop, Cursor) dùng các kết nối đã lưu của bạn."
+    zh-CN: 让 MCP 客户端（Claude Code、Claude Desktop、Cursor）使用你保存的连接。
   formatter_description:
     en: "Formats SQL with sqruff, in a separate process."
     vi: "Định dạng SQL bằng sqruff, trong một tiến trình riêng."
+    zh-CN: 用 sqruff 在单独的进程中格式化 SQL。
   formatter_note:
     en: "Choose it in Settings › Editor › Format SQL. It runs in its own process, changes only layout and the case of keywords, and every result is checked against your text before it replaces it. The built-in formatter stays the default."
     vi: "Chọn nó trong Cài đặt › Trình soạn thảo › Định dạng SQL. Nó chạy trong tiến trình riêng, chỉ đổi bố cục và kiểu chữ hoa/thường của từ khoá, và mọi kết quả đều được đối chiếu với văn bản của bạn trước khi thay thế. Trình định dạng tích hợp sẵn vẫn là mặc định."
+    zh-CN: 请在 设置 › 编辑器 › 格式化 SQL 中选择。它在自己的进程中运行，只更改布局和关键字的大小写，每个结果在替换你的文本之前都会与原文核对。内置格式化工具仍是默认选项。
   path_not_utf8:
     en: "The install path is not valid UTF-8, so it cannot be written into a configuration"
     vi: "Đường dẫn cài đặt không phải UTF-8 hợp lệ nên không thể ghi vào cấu hình"
+    zh-CN: 安装路径不是有效的 UTF-8，因此无法写入配置
   path_unsafe:
     en: "The install path contains %{char}, which the command line would interpret. Use \"Copy client configuration\" instead"
     vi: "Đường dẫn cài đặt chứa %{char}, ký tự mà dòng lệnh sẽ diễn giải. Hãy dùng \"Sao chép cấu hình cho ứng dụng MCP\""
+    zh-CN: 安装路径包含 %{char}，命令行会对它进行解释。请改用“复制客户端配置”
   path_unc:
     en: "The install path is a network path, which some shells rewrite. Use \"Copy client configuration\" instead"
     vi: "Đường dẫn cài đặt là đường dẫn mạng, một số shell sẽ viết lại. Hãy dùng \"Sao chép cấu hình cho ứng dụng MCP\""
+    zh-CN: 安装路径是网络路径，某些 shell 会改写它。请改用“复制客户端配置”
   keychain_moved_one:
     en: "Moved 1 saved password into tablex's store"
     vi: "Đã chuyển 1 mật khẩu đã lưu vào kho của tablex"
+    zh-CN: 已将 1 个已保存的密码移入 tablex 的存储
   keychain_moved_other:
     en: "Moved %{count} saved passwords into tablex's store"
     vi: "Đã chuyển %{count} mật khẩu đã lưu vào kho của tablex"
+    zh-CN: 已将 %{count} 个已保存的密码移入 tablex 的存储
   keychain_stopped:
     en: "; stopped because access was refused (run it again to continue)"
     vi: "; đã dừng vì quyền truy cập bị từ chối (chạy lại để tiếp tục)"
+    zh-CN: ；因访问被拒绝而停止（再次运行以继续）
   keychain_failed:
     en: "; %{count} could not be moved"
     vi: "; không chuyển được %{count} mật khẩu"
+    zh-CN: ；有 %{count} 个无法移动
   keychain_move_error:
     en: "Saved passwords could not be moved: %{error}"
     vi: "Không chuyển được các mật khẩu đã lưu: %{error}"
+    zh-CN: 无法移动已保存的密码：%{error}
   keychain_cannot_run:
     en: "Could not run the MCP server: %{error}"
     vi: "Không chạy được máy chủ MCP: %{error}"
+    zh-CN: 无法运行 MCP 服务器：%{error}
   keychain_exit_code:
     en: "The MCP server exited with code %{code}"
     vi: "Máy chủ MCP đã thoát với mã %{code}"
+    zh-CN: MCP 服务器以退出码 %{code} 退出
   keychain_done:
     en: "Done"
     vi: "Xong"
+    zh-CN: 完成
   no_data_dir:
     en: "tablex has no data directory on this system, so tools cannot be installed"
     vi: "tablex không có thư mục dữ liệu trên hệ thống này nên không cài được công cụ"
+    zh-CN: 此系统上 tablex 没有数据目录，因此无法安装工具
   status_uninstalling:
     en: "Uninstalling %{id}..."
     vi: "Đang gỡ cài đặt %{id}..."
+    zh-CN: 正在卸载 %{id}…
   status_disabling:
     en: "Disabling %{id}..."
     vi: "Đang tắt %{id}..."
+    zh-CN: 正在停用 %{id}…
   status_enabling:
     en: "Enabling %{id}..."
     vi: "Đang bật %{id}..."
+    zh-CN: 正在启用 %{id}…
   status_rolling_back:
     en: "Rolling back %{id}..."
     vi: "Đang quay về phiên bản trước của %{id}..."
+    zh-CN: 正在回滚 %{id}…
   status_clearing_cache:
     en: "Clearing the download cache..."
     vi: "Đang xoá bộ nhớ đệm tải về..."
+    zh-CN: 正在清除下载缓存…
   status_importing:
     en: "Importing %{path}..."
     vi: "Đang nhập %{path}..."
+    zh-CN: 正在导入 %{path}…
   cache_clear_failed:
     en: "Could not clear the download cache: %{error}"
     vi: "Không xoá được bộ nhớ đệm tải về: %{error}"
+    zh-CN: 无法清除下载缓存：%{error}
   import_cancelled:
     en: "Import cancelled"
     vi: "Đã huỷ nhập"
+    zh-CN: 导入已取消
   import_failed:
     en: "Import failed (%{code}): %{message}"
     vi: "Nhập thất bại (%{code}): %{message}"
+    zh-CN: 导入失败（%{code}）：%{message}
   import_prompt:
     en: "Import driver"
     vi: "Nhập driver"
+    zh-CN: 导入驱动
   import_needs_developer_mode:
     en: "Importing a local driver needs Developer mode: no signer is pinned for this system, so a local file cannot be verified. Turn on Developer mode (⋯ menu) to import unsigned drivers."
     vi: "Nhập driver cục bộ cần bật chế độ nhà phát triển: hệ thống này chưa ghim người ký nào nên không xác minh được tệp cục bộ. Bật chế độ nhà phát triển (menu ⋯) để nhập driver chưa ký."
+    zh-CN: 导入本地驱动需要开发者模式：此系统没有固定的签名者，因此无法验证本地文件。请开启开发者模式（⋯ 菜单）来导入未签名的驱动。
   import_replaces_official:
     en: "This file is the driver '%{id}', which is installed from the catalog, and importing it would replace that driver. Uninstall '%{id}' first if you mean to use your own build."
     vi: "Tệp này là driver '%{id}', đang được cài từ danh mục, và nhập sẽ thay thế driver đó. Hãy gỡ '%{id}' trước nếu bạn muốn dùng bản tự build."
+    zh-CN: 此文件是驱动“%{id}”，而它是从目录安装的，导入它会替换该驱动。如果你想使用自己构建的版本，请先卸载“%{id}”。
   import_confirm_title:
     en: "Import and run this driver?"
     vi: "Nhập và chạy driver này?"
+    zh-CN: 导入并运行此驱动？
   import_confirm_body:
     en: "This file will be loaded into tablex and run with full access to your files and connections. Nothing verifies it. Only import a driver you built or trust."
     vi: "Tệp này sẽ được nạp vào tablex và chạy với toàn quyền truy cập tệp và kết nối của bạn. Không có gì xác minh nó. Chỉ nhập driver do bạn tự build hoặc tin cậy."
+    zh-CN: 此文件会被加载到 tablex 中，并以对你的文件和连接的完全访问权限运行。没有任何东西会验证它。请只导入你自己构建或信任的驱动。
   import_confirm_ok:
     en: "Import and run"
     vi: "Nhập và chạy"
+    zh-CN: 导入并运行
   catalog_source_url:
     en: "Catalog: %{source} (not the official catalog)"
     vi: "Danh mục: %{source} (không phải danh mục chính thức)"
+    zh-CN: 目录：%{source}（非官方目录）
   catalog_source_file:
     en: "Catalog: local file %{source} (not the official catalog)"
     vi: "Danh mục: tệp cục bộ %{source} (không phải danh mục chính thức)"
+    zh-CN: 目录：本地文件 %{source}（非官方目录）
   catalog_unreachable:
     en: "Could not reach %{url}: %{error}"
     vi: "Không kết nối được tới %{url}: %{error}"
+    zh-CN: 无法访问 %{url}：%{error}
   in_use:
     en: "Driver '%{id}' is still in use (%{sessions} sessions, %{others} open results or operations); close them and try again"
     vi: "Driver '%{id}' vẫn đang được dùng (%{sessions} phiên, %{others} kết quả hoặc thao tác đang mở); hãy đóng chúng rồi thử lại"
+    zh-CN: 驱动“%{id}”仍在使用中（%{sessions} 个会话，%{others} 个打开的结果或操作）；请关闭它们后再试
   updates_notice_one:
     en: "%{name} is available"
     vi: "Có bản cập nhật %{name}"
+    zh-CN: "%{name} 有更新"
   updates_names_more:
     en: "%{names} and %{count} more"
     vi: "%{names} và %{count} mục khác"
+    zh-CN: "%{names} 及另外 %{count} 个"
   updates_show:
     en: "View updates"
     vi: "Xem cập nhật"
+    zh-CN: 查看更新
   updates_none:
     en: "Everything is up to date"
     vi: "Mọi thứ đã được cập nhật"
+    zh-CN: 全部已是最新
   removal_sessions_removed:
     en: "These connections use the %{name} driver and will be disconnected before it is removed:"
     vi: "Các kết nối này dùng driver %{name} và sẽ bị ngắt trước khi driver được gỡ:"
+    zh-CN: 以下连接使用 %{name} 驱动，将在移除前断开：
   removal_sessions_disabled:
     en: "These connections use the %{name} driver and will be disconnected before it is disabled:"
     vi: "Các kết nối này dùng driver %{name} và sẽ bị ngắt trước khi driver được tắt:"
+    zh-CN: 以下连接使用 %{name} 驱动，将在停用前断开：
   connecting_suffix:
     en: "(connecting)"
     vi: "(đang kết nối)"
+    zh-CN: (正在连接)
   removal_needs_driver:
     en: "%{names} needs the %{name} driver and will stop working without it."
     vi: "%{names} cần driver %{name} và sẽ ngừng hoạt động nếu thiếu nó."
+    zh-CN: "%{names} 需要 %{name} 驱动，没有它将无法工作。"
   uninstall_and_remove:
     en: "Uninstall and remove %{names}"
     vi: "Gỡ cài đặt và gỡ %{names}"
+    zh-CN: 卸载并移除 %{names}
   disable_and_remove:
     en: "Disable and remove %{names}"
     vi: "Tắt và gỡ %{names}"
+    zh-CN: 停用并移除 %{names}
   title_uninstall:
     en: "Uninstall %{name}?"
     vi: "Gỡ cài đặt %{name}?"
+    zh-CN: 卸载 %{name}？
   title_disable:
     en: "Disable %{name}?"
     vi: "Tắt %{name}?"
+    zh-CN: 停用 %{name}？
   disconnect_and_uninstall:
     en: "Disconnect and uninstall"
     vi: "Ngắt kết nối và gỡ cài đặt"
+    zh-CN: 断开并卸载
   disconnect_and_disable:
     en: "Disconnect and disable"
     vi: "Ngắt kết nối và tắt"
+    zh-CN: 断开并停用
   rollback_needs_newer:
     en: "%{names} needs a newer %{name} driver than %{version} and will stop working after the rollback."
     vi: "%{names} cần driver %{name} mới hơn %{version} và sẽ ngừng hoạt động sau khi quay về."
+    zh-CN: "%{names} 需要比 %{version} 更新的 %{name} 驱动，回滚后将无法工作。"
   previous_version:
     en: "the previous version"
     vi: "phiên bản trước"
+    zh-CN: 上一版本
   title_rollback:
     en: "Roll back %{name}?"
     vi: "Quay về phiên bản trước của %{name}?"
+    zh-CN: 回滚 %{name}？
   rollback:
     en: "Roll back"
     vi: "Quay về"
+    zh-CN: 回滚
   rollback_and_remove:
     en: "Roll back and remove %{names}"
     vi: "Quay về và gỡ %{names}"
+    zh-CN: 回滚并移除 %{names}
   developer_dialog_title:
     en: "Turn on Developer mode?"
     vi: "Bật chế độ nhà phát triển?"
+    zh-CN: 开启开发者模式？
   developer_dialog_intro:
     en: "Developer mode turns off the checks that keep untrusted code out of tablex:"
     vi: "Chế độ nhà phát triển tắt các bước kiểm tra giữ mã không tin cậy ra khỏi tablex:"
+    zh-CN: 开发者模式会关闭那些防止不受信任的代码进入 tablex 的检查：
   developer_dialog_manifests:
     en: "• driver manifests from local files are accepted without a signature"
     vi: "• manifest driver từ tệp cục bộ được chấp nhận mà không cần chữ ký"
+    zh-CN: • 来自本地文件的驱动清单无需签名即可被接受
   developer_dialog_drivers:
     en: "• drivers from local files and ad-hoc signed drivers can be installed"
     vi: "• có thể cài driver từ tệp cục bộ và driver ký ad-hoc"
+    zh-CN: • 可以安装来自本地文件的驱动和临时签名的驱动
   developer_dialog_warning:
     en: "A driver runs inside tablex with full access to your files and connections. Only turn this on if you build drivers yourself."
     vi: "Driver chạy bên trong tablex với toàn quyền truy cập tệp và kết nối của bạn. Chỉ bật khi bạn tự xây dựng driver."
+    zh-CN: 驱动在 tablex 内运行，对你的文件和连接拥有完全访问权限。只有在你自己构建驱动时才开启它。
   developer_dialog_ok:
     en: "Turn on Developer mode"
     vi: "Bật chế độ nhà phát triển"
+    zh-CN: 开启开发者模式

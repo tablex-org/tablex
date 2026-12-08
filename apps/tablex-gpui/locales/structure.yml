@@ -3,198 +3,264 @@ structure:
   no_alter:
     en: "%{label} cannot change an existing column without rebuilding the table."
     vi: "%{label} không thể đổi một cột có sẵn mà không dựng lại bảng."
+    zh-CN: "%{label} 无法在不重建表的情况下更改现有的列。"
   no_comments:
     en: "%{label} has no column comments."
     vi: "%{label} không có ghi chú cho cột."
+    zh-CN: "%{label} 没有列注释。"
   no_key_edit_sorting:
     en: "%{label} cannot change the primary key of an existing table (the sorting key is fixed)."
     vi: "%{label} không thể đổi khoá chính của bảng có sẵn (khoá sắp xếp là cố định)."
+    zh-CN: "%{label} 无法更改现有表的主键（排序键是固定的）。"
   no_key_edit_rebuild:
     en: "%{label} cannot change the primary key of an existing table without rebuilding it."
     vi: "%{label} không thể đổi khoá chính của bảng có sẵn mà không dựng lại bảng."
+    zh-CN: "%{label} 无法在不重建表的情况下更改现有表的主键。"
   generated:
     en: "The type and the default of a generated column cannot be edited."
     vi: "Không thể sửa kiểu và giá trị mặc định của cột được sinh tự động."
+    zh-CN: 生成列的类型和默认值无法编辑。
   pk_not_null:
     en: "A primary key column cannot be NULL."
     vi: "Cột khoá chính không thể là NULL."
+    zh-CN: 主键列不能为 NULL。
   dropped:
     en: "The column is dropped: restore it first."
     vi: "Cột đã bị xoá: hãy khôi phục nó trước."
+    zh-CN: 该列已被删除：请先恢复它。
   table_changed:
     en: "The table of this tab changed: the pending structure changes were dropped."
     vi: "Bảng của tab này đã thay đổi: các thay đổi cấu trúc đang chờ đã bị bỏ."
+    zh-CN: 此标签页的表已更改：待处理的结构更改已被丢弃。
   not_available:
     en: "Structure editing is not available for this kind of connection."
     vi: "Loại kết nối này không hỗ trợ sửa cấu trúc."
+    zh-CN: 此类连接不支持结构编辑。
   no_properties:
     en: "This driver does not report table properties (metadata.table_properties): the table's structure cannot be edited."
     vi: "Driver này không báo cáo thuộc tính bảng (metadata.table_properties): không thể sửa cấu trúc của bảng."
+    zh-CN: 此驱动不报告表属性 (metadata.table_properties)：无法编辑该表的结构。
   sequence:
     en: "A sequence has no columns to edit: change it with ALTER SEQUENCE."
     vi: "Sequence không có cột để sửa: hãy đổi nó bằng ALTER SEQUENCE."
+    zh-CN: 序列没有可编辑的列：请用 ALTER SEQUENCE 更改它。
   view:
     en: "Views and materialized views have no columns of their own to edit: change the query that defines them instead."
     vi: "Khung nhìn và khung nhìn vật chất hoá không có cột riêng để sửa: hãy sửa truy vấn định nghĩa chúng."
+    zh-CN: 视图和物化视图没有自己可编辑的列：请改为更改定义它们的查询。
   load_failed:
     en: "The table's properties could not be loaded."
     vi: "Không tải được thuộc tính của bảng."
+    zh-CN: 无法加载该表的属性。
   no_columns:
     en: "The driver reported no columns for this table."
     vi: "Driver không báo cáo cột nào cho bảng này."
+    zh-CN: 驱动没有报告此表的任何列。
   still_loading:
     en: "The table's properties are still loading."
     vi: "Thuộc tính của bảng vẫn đang tải."
+    zh-CN: 该表的属性仍在加载。
   leave_pending:
     en: "Apply or discard the pending changes before leaving edit mode."
     vi: "Hãy áp dụng hoặc bỏ các thay đổi đang chờ trước khi thoát chế độ sửa."
+    zh-CN: 退出编辑模式之前，请先应用或放弃待处理的更改。
   leave:
     en: "Leave the structure edit mode"
     vi: "Thoát chế độ sửa cấu trúc"
+    zh-CN: 退出结构编辑模式
   edit_tip:
     en: "Edit the columns, the primary key, the indexes and the foreign keys of this table"
     vi: "Sửa cột, khoá chính, chỉ mục và khoá ngoại của bảng này"
+    zh-CN: 编辑此表的列、主键、索引和外键
   edit:
     en: "Edit structure"
     vi: "Sửa cấu trúc"
+    zh-CN: 编辑结构
   review_tip:
     en: "Review and apply the pending structure changes"
     vi: "Xem lại và áp dụng các thay đổi cấu trúc đang chờ"
+    zh-CN: 审阅并应用待处理的结构更改
   no_pending_tip:
     en: "No pending structure changes"
     vi: "Không có thay đổi cấu trúc nào đang chờ"
+    zh-CN: 没有待处理的结构更改
   undo:
     en: "Undo"
     vi: "Hoàn tác"
+    zh-CN: 撤销
   redo:
     en: "Redo"
     vi: "Làm lại"
+    zh-CN: 重做
   discard_all_tip:
     en: "Discard all pending changes"
     vi: "Bỏ mọi thay đổi đang chờ"
+    zh-CN: 放弃所有待处理的更改
   add_column:
     en: "Column"
     vi: "Cột"
+    zh-CN: 列
   add_column_tip:
     en: "Add a column to this table"
     vi: "Thêm một cột vào bảng này"
+    zh-CN: 为此表添加列
   add_index:
     en: "Index"
     vi: "Chỉ mục"
+    zh-CN: 索引
   add_index_tip:
     en: "Add an index to this table"
     vi: "Thêm một chỉ mục vào bảng này"
+    zh-CN: 为此表添加索引
   add_foreign_key:
     en: "Foreign key"
     vi: "Khoá ngoại"
+    zh-CN: 外键
   add_foreign_key_tip:
     en: "Add a foreign key to this table"
     vi: "Thêm một khoá ngoại vào bảng này"
+    zh-CN: 为此表添加外键
   restore:
     en: "Restore"
     vi: "Khôi phục"
+    zh-CN: 恢复
   remove:
     en: "Remove"
     vi: "Gỡ"
+    zh-CN: 移除
   drop:
     en: "Drop"
     vi: "Xoá"
+    zh-CN: 删除
   no_index_column:
     en: "The table has no column to index."
     vi: "Bảng không có cột nào để tạo chỉ mục."
+    zh-CN: 该表没有可建立索引的列。
   loading_tables:
     en: "Loading the tables of this schema…"
     vi: "Đang tải các bảng của schema này…"
+    zh-CN: 正在加载此模式的表…
   tables_failed:
     en: "Could not load the tables of this schema: %{error}"
     vi: "Không tải được các bảng của schema này: %{error}"
+    zh-CN: 无法加载此模式的表：%{error}
   no_reference_table:
     en: "The schema lists no table to reference."
     vi: "Schema không có bảng nào để tham chiếu."
+    zh-CN: 此模式没有可引用的表。
   no_reference_column:
     en: "The table has no column to reference from."
     vi: "Bảng không có cột nào để tạo tham chiếu."
+    zh-CN: 该表没有可作为引用来源的列。
   index_is_key:
     en: "This index is the primary key: change the key on the Columns tab."
     vi: "Chỉ mục này là khoá chính: hãy đổi khoá ở tab Cột."
+    zh-CN: 此索引是主键：请在“列”标签页中更改键。
   cannot_add_indexes:
     en: "%{label} cannot add indexes."
     vi: "%{label} không thể thêm chỉ mục."
+    zh-CN: "%{label} 无法添加索引。"
   cannot_add_foreign_keys:
     en: "%{label} cannot add foreign keys."
     vi: "%{label} không thể thêm khoá ngoại."
+    zh-CN: "%{label} 无法添加外键。"
   describe_failed:
     en: "Could not describe %{table}: %{error}"
     vi: "Không mô tả được %{table}: %{error}"
+    zh-CN: 无法描述 %{table}：%{error}
   table_has_no_column:
     en: "the table has no column"
     vi: "bảng không có cột nào"
+    zh-CN: 该表没有列
   choose_table:
     en: "Choose the referenced table."
     vi: "Hãy chọn bảng được tham chiếu."
+    zh-CN: 请选择被引用的表。
   referenced_loading:
     en: "The referenced columns are still loading."
     vi: "Các cột được tham chiếu vẫn đang tải."
+    zh-CN: 被引用的列仍在加载。
   referenced_failed:
     en: "The referenced columns could not be loaded: %{error}"
     vi: "Không tải được các cột được tham chiếu: %{error}"
+    zh-CN: 无法加载被引用的列：%{error}
   fk_exists:
     en: "There is a foreign key named %{name} already."
     vi: "Đã có một khoá ngoại tên %{name}."
+    zh-CN: 已有名为 %{name} 的外键。
   title_foreign_keys:
     en: "Foreign keys"
     vi: "Khoá ngoại"
+    zh-CN: 外键
   submit_index:
     en: "Add index"
     vi: "Thêm chỉ mục"
+    zh-CN: 添加索引
   submit_foreign_key:
     en: "Add foreign key"
     vi: "Thêm khoá ngoại"
+    zh-CN: 添加外键
   index_name:
     en: "Index name"
     vi: "Tên chỉ mục"
+    zh-CN: 索引名称
   pick_columns:
     en: "Columns (in the order picked)"
     vi: "Cột (theo thứ tự đã chọn)"
+    zh-CN: 列（按选择的顺序）
   choose_columns:
     en: "Choose columns"
     vi: "Chọn cột"
+    zh-CN: 选择列
   options:
     en: "Options"
     vi: "Tuỳ chọn"
+    zh-CN: 选项
   choose_table_first:
     en: "Choose the table first"
     vi: "Hãy chọn bảng trước"
+    zh-CN: 请先选择表
   loading_columns:
     en: "Loading the columns of %{table}…"
     vi: "Đang tải các cột của %{table}…"
+    zh-CN: 正在加载 %{table} 的列…
   constraint_name:
     en: "Constraint name"
     vi: "Tên ràng buộc"
+    zh-CN: 约束名称
   own_columns:
     en: "Columns of this table (in order)"
     vi: "Cột của bảng này (theo thứ tự)"
+    zh-CN: 此表的列（按顺序）
   table:
     en: "Table"
     vi: "Bảng"
+    zh-CN: 表
   referenced_columns:
     en: "Referenced columns (in order)"
     vi: "Cột được tham chiếu (theo thứ tự)"
+    zh-CN: 被引用的列（按顺序）
   on_delete:
     en: "On delete"
     vi: "Khi xoá"
+    zh-CN: 删除时
   on_update:
     en: "On update"
     vi: "Khi cập nhật"
+    zh-CN: 更新时
   fk_none:
     en: "No action (default)"
     vi: "Không có hành động (mặc định)"
+    zh-CN: 无动作（默认）
   index_needs:
     en: "An index needs a name and at least one column."
     vi: "Chỉ mục cần có tên và ít nhất một cột."
+    zh-CN: 索引需要名称和至少一列。
   index_exists:
     en: "There is an index named %{name} already."
     vi: "Đã có một chỉ mục tên %{name}."
+    zh-CN: 已有名为 %{name} 的索引。
   fk_needs:
     en: "A foreign key needs a name and as many referenced columns as local ones."
     vi: "Khoá ngoại cần có tên và số cột được tham chiếu bằng số cột của bảng này."
+    zh-CN: 外键需要名称，以及与本地列数量相同的被引用列。

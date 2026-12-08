@@ -3,639 +3,847 @@ editor:
   redis_console:
     en: Redis Console
     vi: Bảng điều khiển Redis
+    zh-CN: Redis 控制台
   sql_editor:
     en: SQL Editor
     vi: Trình soạn thảo SQL
+    zh-CN: SQL 编辑器
   vim:
     en: Vim
     vi: Vim
+    zh-CN: Vim
   vim_toggle_tip:
     en: Vim mode (on/off)
     vi: Chế độ Vim (bật/tắt)
+    zh-CN: Vim 模式（开/关）
   compare_selection_with_clipboard:
     en: Compare Selection with Clipboard
     vi: So sánh vùng chọn với clipboard
+    zh-CN: 将所选内容与剪贴板对比
   copy_as_image:
     en: Copy as Image
     vi: Sao chép dạng ảnh
+    zh-CN: 复制为图片
   save_as_image:
     en: Save as Image…
     vi: Lưu thành ảnh…
+    zh-CN: 另存为图片…
   image_needs_selection:
     en: Select some SQL to make an image of it.
     vi: Hãy chọn một đoạn SQL để tạo ảnh.
+    zh-CN: 请选择一些 SQL 以生成图片。
   image_too_large:
     en: The selection is too large for an image (at most 400 lines of 240 characters).
     vi: Vùng chọn quá lớn để tạo ảnh (tối đa 400 dòng, mỗi dòng 240 ký tự).
+    zh-CN: 所选内容太大，无法生成图片（最多 400 行，每行 240 个字符）。
   vim_normal:
     en: NORMAL
     vi: NORMAL
+    zh-CN: NORMAL
   vim_insert:
     en: INSERT
     vi: INSERT
+    zh-CN: INSERT
   vim_visual:
     en: VISUAL
     vi: VISUAL
+    zh-CN: VISUAL
   vim_visual_line:
     en: V-LINE
     vi: V-LINE
+    zh-CN: V-LINE
   language_sql:
     en: SQL
     vi: SQL
+    zh-CN: SQL
   language_mongo_script:
     en: MongoDB Script
     vi: Script MongoDB
+    zh-CN: MongoDB 脚本
   language_redis:
     en: Redis
     vi: Redis
+    zh-CN: Redis
   language_aggregation:
     en: Aggregation
     vi: Tổng hợp
+    zh-CN: 聚合
   status_position:
     en: "Ln %{line}, Col %{column}"
     vi: "Dòng %{line}, Cột %{column}"
+    zh-CN: 第 %{line} 行，第 %{column} 列
   status_selected_one:
     en: "Selected: 1 char"
     vi: "Đang chọn: 1 ký tự"
+    zh-CN: 已选择：1 个字符
   status_selected:
     en: "Selected: %{chars} chars"
     vi: "Đang chọn: %{chars} ký tự"
+    zh-CN: 已选择：%{chars} 个字符
   status_selected_lines:
     en: "Selected: %{lines} lines, %{chars} chars"
     vi: "Đang chọn: %{lines} dòng, %{chars} ký tự"
+    zh-CN: 已选择：%{lines} 行，%{chars} 个字符
   more_actions:
     en: More actions
     vi: Thêm thao tác
+    zh-CN: 更多操作
   save_sql_script:
     en: Save SQL script
     vi: Lưu script SQL
+    zh-CN: 保存 SQL 脚本
   drop_to_open_this_sql_file:
     en: Drop to open this SQL file
     vi: Thả vào để mở tệp SQL này
+    zh-CN: 拖放以打开此 SQL 文件
   run:
     en: Run
     vi: Chạy
+    zh-CN: 运行
   run_the_statement:
     en: Run the statement
     vi: Chạy câu lệnh
+    zh-CN: 运行语句
   cancel_the_running_query:
     en: Cancel the running query
     vi: Huỷ truy vấn đang chạy
+    zh-CN: 取消正在运行的查询
   show_the_execution_plan:
     en: Show the execution plan of the statement
     vi: Hiện kế hoạch thực thi của câu lệnh
+    zh-CN: 显示语句的执行计划
   nothing_to_run:
     en: "Nothing to run: select text or put the cursor in a statement."
     vi: "Không có gì để chạy: hãy chọn văn bản hoặc đặt con trỏ vào một câu lệnh."
+    zh-CN: 没有可运行的内容：请选择文本，或把光标放在某条语句中。
   formatted:
     en: Formatted
     vi: Đã định dạng
+    zh-CN: 已格式化
   cannot_format:
     en: "Cannot format: %{error}"
     vi: "Không thể định dạng: %{error}"
+    zh-CN: 无法格式化：%{error}
   select_a_database_first:
     en: Select a database first.
     vi: Hãy chọn cơ sở dữ liệu trước.
+    zh-CN: 请先选择数据库。
   format_left_unchanged:
     en: "Format SQL left the text unchanged: %{error}."
     vi: "Định dạng SQL giữ nguyên văn bản: %{error}."
+    zh-CN: 格式化 SQL 未改动文本：%{error}。
   format_failed:
     en: "Format SQL failed: %{error}."
     vi: "Định dạng SQL thất bại: %{error}."
+    zh-CN: 格式化 SQL 失败：%{error}。
   format:
     en: Format
     vi: Định dạng
+    zh-CN: 格式化
   open_a_js_file:
     en: Open a .js file
     vi: Mở tệp .js
+    zh-CN: 打开 .js 文件
   save_the_script_as_a_js_file:
     en: Save the script as a .js file
     vi: Lưu script thành tệp .js
+    zh-CN: 将脚本保存为 .js 文件
   export:
     en: Export
     vi: Xuất
+    zh-CN: 导出
   save:
     en: Save
     vi: Lưu
+    zh-CN: 保存
   save_mongo_script_to_the_library:
     en: Save Mongo script to the library
     vi: Lưu script Mongo vào thư viện
+    zh-CN: 将 Mongo 脚本保存到脚本库
   default_database_for_this_connection_click_to_cl:
     en: Default database for this connection (click to clear)
     vi: Cơ sở dữ liệu mặc định của kết nối này (bấm để bỏ)
+    zh-CN: 此连接的默认数据库（点击清除）
   set_as_default_database_for_this_connection:
     en: Set as default database for this connection
     vi: Đặt làm cơ sở dữ liệu mặc định của kết nối này
+    zh-CN: 设为此连接的默认数据库
   connection:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   search_connections:
     en: Search connections
     vi: Tìm kết nối
+    zh-CN: 搜索连接
   database:
     en: Database
     vi: Cơ sở dữ liệu
+    zh-CN: 数据库
   search_databases:
     en: Search databases
     vi: Tìm cơ sở dữ liệu
+    zh-CN: 搜索数据库
   there_is_no_sql_to_format:
     en: There is no SQL to format
     vi: Không có SQL để định dạng
+    zh-CN: 没有可格式化的 SQL
   the_text_changed_while_it_was_being_formatted_no:
     en: The text changed while it was being formatted; nothing was applied
     vi: Văn bản đã thay đổi trong lúc định dạng; không có gì được áp dụng
+    zh-CN: 格式化期间文本已更改；未应用任何内容
   already_formatted:
     en: Already formatted
     vi: Đã được định dạng sẵn
+    zh-CN: 已是格式化后的样子
   apply_it_anyway_or_keep_your_text:
     en: "Apply it anyway, or keep your text?"
     vi: "Vẫn áp dụng, hay giữ văn bản của bạn?"
+    zh-CN: 仍要应用，还是保留你的文本？
   apply_anyway:
     en: Apply anyway
     vi: Vẫn áp dụng
+    zh-CN: 仍然应用
   could_not_open_the_file_picker:
     en: Could not open the file picker
     vi: Không mở được hộp chọn tệp
+    zh-CN: 无法打开文件选择器
   could_not_open_the_save_dialog:
     en: Could not open the save dialog
     vi: Không mở được hộp thoại lưu
+    zh-CN: 无法打开保存对话框
   your_changes_will_be_lost_if_you_do_not_save_the:
     en: Your changes will be lost if you do not save them.
     vi: Các thay đổi của bạn sẽ mất nếu không lưu.
+    zh-CN: 如果不保存，你的更改将会丢失。
   don_t_save:
     en: "Don't Save"
     vi: Không lưu
+    zh-CN: 不保存
   run_sql_file:
     en: Run SQL File
     vi: Chạy tệp SQL
+    zh-CN: 运行 SQL 文件
   run_a_sql_file_of_any_size_on_this_connection:
     en: Run a .sql file of any size on this connection
     vi: Chạy tệp .sql có kích thước bất kỳ trên kết nối này
+    zh-CN: 在此连接上运行任意大小的 .sql 文件
   open_a_second_tab_in_this_pane_to_split_it:
     en: Open a second tab in this pane to split it
     vi: Hãy mở tab thứ hai trong ngăn này để chia nó
+    zh-CN: 在此窗格中打开第二个标签页即可拆分
   history:
     en: History
     vi: Lịch sử
+    zh-CN: 历史
   explain:
     en: Explain
     vi: Giải thích
+    zh-CN: 执行计划
   explain_analyze:
     en: Explain Analyze
     vi: Giải thích và phân tích
+    zh-CN: 分析执行计划
   filter:
     en: FILTER
     vi: BỘ LỌC
+    zh-CN: 筛选
   build_filter:
     en: Build filter
     vi: Tạo bộ lọc
+    zh-CN: 构建筛选
   query:
     en: Query
     vi: Truy vấn
+    zh-CN: 查询
   show_generated_mongo_query:
     en: Show generated Mongo query
     vi: Hiện truy vấn Mongo đã tạo
+    zh-CN: 显示生成的 Mongo 查询
   columns:
     en: Columns
     vi: Cột
+    zh-CN: 列
   expand_find_query:
     en: Expand Find Query
     vi: Mở rộng truy vấn Find
+    zh-CN: 展开查找查询
   clear_find_query:
     en: Clear Find Query
     vi: Xoá truy vấn Find
+    zh-CN: 清除查找查询
   expand_sort_query:
     en: Expand Sort Query
     vi: Mở rộng truy vấn sắp xếp
+    zh-CN: 展开排序查询
   clear_sort_query:
     en: Clear Sort Query
     vi: Xoá truy vấn sắp xếp
+    zh-CN: 清除排序查询
   sort:
     en: SORT
     vi: SẮP XẾP
+    zh-CN: 排序
   execute_query:
     en: Execute query
     vi: Thực thi truy vấn
+    zh-CN: 执行查询
   wait_for_the_running_statement_to_finish_or_canc:
     en: "Wait for the running statement to finish, or cancel it."
     vi: "Hãy chờ câu lệnh đang chạy kết thúc, hoặc huỷ nó."
+    zh-CN: 请等待正在运行的语句完成，或取消它。
   pending_transactions:
     en: Pending transactions…
     vi: Giao dịch đang chờ…
+    zh-CN: 待处理的事务…
   roll_back:
     en: Roll Back
     vi: Roll back
+    zh-CN: 回滚
   commit:
     en: Commit
     vi: Commit
+    zh-CN: 提交
   auto_commit:
     en: Auto-commit
     vi: Tự động commit
+    zh-CN: 自动提交
   auto_short:
     en: Auto
     vi: Tự động
+    zh-CN: 自动
   manual_short:
     en: Manual
     vi: Thủ công
+    zh-CN: 手动
   manual_commit:
     en: Manual commit
     vi: Commit thủ công
+    zh-CN: 手动提交
   tx_auto_tip:
     en: Every statement commits by itself
     vi: Mỗi câu lệnh tự commit
+    zh-CN: 每条语句自行提交
   tx_auto_tip_shared:
     en: "Every statement commits by itself. Smart commit is on for this connection type, but this tab was already running on the shared session: it applies to editors opened after it was turned on."
     vi: "Mỗi câu lệnh tự commit. Smart commit đang bật cho loại kết nối này, nhưng tab này đã chạy trên phiên dùng chung: nó chỉ áp dụng cho các trình soạn thảo mở sau khi bật."
+    zh-CN: 每条语句自行提交。此连接类型已开启智能提交，但此标签页已在共享会话上运行：它只对开启后新打开的编辑器生效。
   tx_manual_tip:
     en: "Commit or roll back yourself: statements run in a transaction on a session of this tab. The AI assistant and MCP clients use sessions of their own: they do not see this tab's uncommitted changes."
     vi: "Tự commit hoặc roll back: các câu lệnh chạy trong một giao dịch trên phiên riêng của tab này. Trợ lý AI và MCP client dùng phiên riêng của chúng nên không thấy thay đổi chưa commit của tab này."
+    zh-CN: 请自行提交或回滚：语句在此标签页自己的会话中以事务运行。AI 助手和 MCP 客户端使用它们自己的会话：看不到此标签页尚未提交的更改。
   tx_smart_commit:
     en: Smart commit
     vi: Smart commit
+    zh-CN: 智能提交
   run_this_script:
     en: "Run this script?"
     vi: "Chạy script này?"
+    zh-CN: 运行此脚本？
   run_anyway:
     en: Run anyway
     vi: Vẫn chạy
+    zh-CN: 仍然运行
   statistics:
     en: Statistics
     vi: Thống kê
+    zh-CN: 统计
   affected_counting:
     en: Counting the rows it will change…
     vi: Đang đếm số dòng sẽ bị thay đổi…
+    zh-CN: 正在统计将更改的行数…
   affected_counting_slow:
     en: Still counting. You can run it anyway; the count stops when this closes.
     vi: Vẫn đang đếm. Bạn có thể chạy ngay; việc đếm sẽ dừng khi hộp này đóng.
+    zh-CN: 仍在统计。你可以直接运行；关闭此窗口时统计会停止。
   affected_update_one:
     en: It will update 1 row.
     vi: Sẽ cập nhật 1 dòng.
+    zh-CN: 将更新 1 行。
   affected_update_other:
     en: "It will update %{count} rows."
     vi: "Sẽ cập nhật %{count} dòng."
+    zh-CN: 将更新 %{count} 行。
   affected_delete_one:
     en: It will delete 1 row.
     vi: Sẽ xóa 1 dòng.
+    zh-CN: 将删除 1 行。
   affected_delete_other:
     en: "It will delete %{count} rows."
     vi: "Sẽ xóa %{count} dòng."
+    zh-CN: 将删除 %{count} 行。
   affected_whole_table:
     en: "This changes every row in %{table}."
     vi: "Câu lệnh này thay đổi mọi dòng trong %{table}."
+    zh-CN: 这会更改 %{table} 中的每一行。
   affected_whole_table_one:
     en: "This changes every row in %{table} (1 row)."
     vi: "Câu lệnh này thay đổi mọi dòng trong %{table} (1 dòng)."
+    zh-CN: 这会更改 %{table} 中的每一行（1 行）。
   affected_whole_table_other:
     en: "This changes every row in %{table} (%{count} rows)."
     vi: "Câu lệnh này thay đổi mọi dòng trong %{table} (%{count} dòng)."
+    zh-CN: 这会更改 %{table} 中的每一行（%{count} 行）。
   affected_unavailable:
     en: Preview not available for this statement
     vi: Không có bản xem trước cho câu lệnh này
+    zh-CN: 此语句无法预览
   affected_timeout:
     en: Counting took too long; not previewed
     vi: Việc đếm quá lâu; không có bản xem trước
+    zh-CN: 统计耗时过长；未预览
   affected_no_rows:
     en: No rows match
     vi: Không có dòng nào khớp
+    zh-CN: 没有匹配的行
   affected_in_transaction:
     en: Not previewed inside an open transaction
     vi: Không xem trước khi đang trong một transaction đang mở
+    zh-CN: 在打开的事务中不预览
   affected_or_replace:
     en: OR REPLACE also deletes the rows that conflict on a unique key; they are not counted here.
     vi: OR REPLACE còn xóa các dòng trùng khóa duy nhất; chúng không được đếm ở đây.
+    zh-CN: OR REPLACE 还会删除与唯一键冲突的行；此处不计入这些行。
   affected_side_effects:
     en: Not previewed; it calls a function whose effects stay after a rollback
     vi: Không xem trước; câu lệnh gọi hàm có tác dụng vẫn còn sau khi rollback
+    zh-CN: 未预览；它调用了一个其影响在回滚后仍会保留的函数
   affected_cancelled:
     en: The count was cancelled
     vi: Việc đếm đã bị hủy
+    zh-CN: 统计已取消
   affected_old_pg_driver:
     en: Update the PostgreSQL driver to preview inside a transaction
     vi: Cập nhật driver PostgreSQL để xem trước trong một transaction
+    zh-CN: 请更新 PostgreSQL 驱动，以便在事务中预览
   affected_more_one:
     en: 1 more UPDATE or DELETE is not previewed.
     vi: 1 câu UPDATE hoặc DELETE nữa không được xem trước.
+    zh-CN: 另有 1 条 UPDATE 或 DELETE 未预览。
   affected_more_other:
     en: "%{count} more UPDATE or DELETE statements are not previewed."
     vi: "%{count} câu UPDATE hoặc DELETE nữa không được xem trước."
+    zh-CN: 另有 %{count} 条 UPDATE 或 DELETE 语句未预览。
   affected_script_note:
     en: Counted before the script runs; earlier statements of it may change these numbers.
     vi: Được đếm trước khi script chạy; các câu lệnh đứng trước có thể làm các số này thay đổi.
+    zh-CN: 在脚本运行前统计；脚本中靠前的语句可能会改变这些数字。
   statement_one:
     en: 1 statement
     vi: 1 câu lệnh
+    zh-CN: 1 条语句
   statements_many:
     en: "%{count} statements"
     vi: "%{count} câu lệnh"
+    zh-CN: "%{count} 条语句"
   tx_state:
     en: "%{statements} · %{modifying} modifying · %{elapsed}"
     vi: "%{statements} · %{modifying} thay đổi · %{elapsed}"
+    zh-CN: "%{statements} · 修改 %{modifying} · %{elapsed}"
   tx_log_summary:
     en: "%{statements} · %{modifying} modifying · open for %{elapsed}"
     vi: "%{statements} · %{modifying} thay đổi · mở được %{elapsed}"
+    zh-CN: "%{statements} · 修改 %{modifying} · 已打开 %{elapsed}"
   tx_committed:
     en: "Committed %{statements} (%{elapsed})"
     vi: "Đã commit %{statements} (%{elapsed})"
+    zh-CN: 已提交 %{statements}（%{elapsed}）
   tx_rolled_back:
     en: "Rolled back %{statements} (%{elapsed})"
     vi: "Đã roll back %{statements} (%{elapsed})"
+    zh-CN: 已回滚 %{statements}（%{elapsed}）
   guard_line:
     en: "%{tab}: %{statements}, %{modifying} modifying, open for %{open_for}"
     vi: "%{tab}: %{statements}, %{modifying} thay đổi, mở được %{open_for}"
+    zh-CN: "%{tab}：%{statements}，修改 %{modifying}，已打开 %{open_for}"
   guard_title_one:
     en: Commit or roll back the open transaction?
     vi: Commit hay roll back giao dịch đang mở?
+    zh-CN: 提交还是回滚打开的事务？
   guard_title_many:
     en: Commit or roll back the open transactions?
     vi: Commit hay roll back các giao dịch đang mở?
+    zh-CN: 提交还是回滚打开的这些事务？
   consequence_auto_commit:
     en: Switching to auto-commit ends the tab's session.
     vi: Chuyển sang auto-commit sẽ kết thúc phiên của tab.
+    zh-CN: 切换为自动提交会结束该标签页的会话。
   consequence_disconnect:
     en: Disconnecting ends their sessions.
     vi: Ngắt kết nối sẽ kết thúc các phiên của chúng.
+    zh-CN: 断开连接会结束它们的会话。
   consequence_reconnect:
     en: Reconnecting ends their sessions.
     vi: Kết nối lại sẽ kết thúc các phiên của chúng.
+    zh-CN: 重新连接会结束它们的会话。
   consequence_settings_saved:
     en: Saving the new connection settings reopens their sessions.
     vi: Lưu cài đặt kết nối mới sẽ mở lại các phiên của chúng.
+    zh-CN: 保存新的连接设置会重新打开它们的会话。
   consequence_move_tab:
     en: Moving the tab to another connection ends its session.
     vi: Chuyển tab sang kết nối khác sẽ kết thúc phiên của nó.
+    zh-CN: 把标签页移到另一个连接会结束其会话。
   consequence_delete_connections:
     en: Deleting the connections ends their sessions.
     vi: Xoá các kết nối sẽ kết thúc các phiên của chúng.
+    zh-CN: 删除这些连接会结束它们的会话。
   consequence_close_tab:
     en: Closing the tab ends its session.
     vi: Đóng tab sẽ kết thúc phiên của nó.
+    zh-CN: 关闭标签页会结束其会话。
   consequence_close_window:
     en: Closing the window ends their sessions.
     vi: Đóng cửa sổ sẽ kết thúc các phiên của chúng.
+    zh-CN: 关闭窗口会结束它们的会话。
   consequence_quit:
     en: Quitting ends their sessions.
     vi: Thoát sẽ kết thúc các phiên của chúng.
+    zh-CN: 退出会结束它们的会话。
   consequence_remove_driver:
     en: Removing the driver ends their sessions.
     vi: Gỡ driver sẽ kết thúc các phiên của nó.
+    zh-CN: 移除驱动会结束它们的会话。
   auto_refresh_seconds:
     en: Seconds
     vi: Số giây
+    zh-CN: 秒
   auto_refresh_title:
     en: Customize auto refresh
     vi: Tuỳ chỉnh tự động làm mới
+    zh-CN: 自定义自动刷新
   auto_refresh_hint:
     en: Enter seconds from 1 to 86400. Frequent refresh increases server load.
     vi: Nhập số giây từ 1 đến 86400. Làm mới thường xuyên làm tăng tải cho máy chủ.
+    zh-CN: 请输入 1 到 86400 之间的秒数。频繁刷新会增加服务器负载。
   auto_refresh_invalid:
     en: Invalid refresh interval
     vi: Chu kỳ làm mới không hợp lệ
+    zh-CN: 刷新间隔无效
   apply:
     en: Apply
     vi: Áp dụng
+    zh-CN: 应用
   interval_empty:
     en: Enter an interval in seconds
     vi: Hãy nhập chu kỳ theo giây
+    zh-CN: 请输入以秒为单位的间隔
   interval_not_integer:
     en: Interval must be a whole number of seconds
     vi: Chu kỳ phải là một số nguyên giây
+    zh-CN: 间隔必须是整数秒
   interval_zero:
     en: Interval must be greater than zero
     vi: Chu kỳ phải lớn hơn không
+    zh-CN: 间隔必须大于零
   interval_too_large:
     en: Interval cannot exceed 86400 seconds
     vi: Chu kỳ không được vượt quá 86400 giây
+    zh-CN: 间隔不能超过 86400 秒
   tx_log_empty:
     en: No statement has run in this transaction yet.
     vi: Chưa có câu lệnh nào chạy trong giao dịch này.
+    zh-CN: 此事务中还没有运行过任何语句。
   pending_transactions_title:
     en: Pending transactions
     vi: Giao dịch đang chờ
+    zh-CN: 待处理的事务
   no_transaction_open:
     en: No transaction is open.
     vi: Không có giao dịch nào đang mở.
+    zh-CN: 没有打开的事务。
   file_changed_on_disk:
     en: "%{file} changed on disk."
     vi: "%{file} đã thay đổi trên đĩa."
+    zh-CN: "%{file} 在磁盘上已更改。"
   reload:
     en: Reload
     vi: Tải lại
+    zh-CN: 重新加载
   keep_mine:
     en: Keep Mine
     vi: Giữ bản của tôi
+    zh-CN: 保留我的
   compare:
     en: Compare
     vi: So sánh
+    zh-CN: 对比
   reloaded:
     en: "Reloaded %{file}: it changed on disk."
     vi: "Đã tải lại %{file} vì tệp thay đổi trên đĩa."
+    zh-CN: 已重新加载 %{file}：它在磁盘上已更改。
   file_missing:
     en: "%{file} was deleted or moved."
     vi: "%{file} đã bị xoá hoặc di chuyển."
+    zh-CN: "%{file} 已被删除或移动。"
   save_conflict_title:
     en: The file changed on disk
     vi: Tệp đã thay đổi trên đĩa
+    zh-CN: 文件在磁盘上已更改
   save_conflict_body:
     en: Saving overwrites the changes made outside tablex.
     vi: Lưu sẽ ghi đè các thay đổi ngoài tablex.
+    zh-CN: 保存会覆盖在 tablex 之外所做的更改。
   overwrite:
     en: Overwrite
     vi: Ghi đè
+    zh-CN: 覆盖
   compare_title:
     en: "%{file}: disk ↔ editor"
     vi: "%{file}: đĩa ↔ trình soạn"
+    zh-CN: "%{file}：磁盘 ↔ 编辑器"
   compare_disk:
     en: "%{file} (disk)"
     vi: "%{file} (đĩa)"
+    zh-CN: "%{file}（磁盘）"
   compare_editor:
     en: "%{file} (editor)"
     vi: "%{file} (trình soạn)"
+    zh-CN: "%{file}（编辑器）"
   text_menu:
     en: "Text"
     vi: "Văn bản"
+    zh-CN: 文本
   locate_in_sidebar:
     en: "Locate in Sidebar"
     vi: "Định vị trên thanh bên"
+    zh-CN: 在侧边栏中定位
   locate_in_sidebar_detail:
     en: "Reveal and select the table or view under the caret in the sidebar"
     vi: "Hiện và chọn bảng hoặc view dưới con trỏ trên thanh bên"
+    zh-CN: 在侧边栏中显示并选中光标处的表或视图
   add_snippet_from_selection:
     en: "Add Snippet from Selection"
     vi: "Thêm snippet từ vùng chọn"
+    zh-CN: 从所选内容添加代码片段
   add_snippet_from_selection_detail:
     en: "Save the selected text as a snippet that the completion offers by its prefix"
     vi: "Lưu văn bản đang chọn thành snippet, được gợi ý theo tiền tố khi gõ"
+    zh-CN: 把所选文本保存为代码片段，补全时可通过其前缀提供
   snippet_select_first:
     en: "Select the text of the snippet first."
     vi: "Hãy chọn văn bản của snippet trước."
+    zh-CN: 请先选择代码片段的文本。
   text_tool_nothing_here:
     en: "There is nothing to work on here: select some text first."
     vi: "Ở đây không có gì để xử lý: hãy chọn văn bản trước."
+    zh-CN: 这里没有可处理的内容：请先选择一些文本。
   text_tool_no_change:
     en: "Nothing to change."
     vi: "Không có gì để đổi."
+    zh-CN: 没有需要更改的内容。
   text_tool_no_star:
     en: "There is no * of a select list to expand here."
     vi: "Ở đây không có dấu * nào của danh sách chọn để mở rộng."
+    zh-CN: 这里没有可展开的选择列表 *。
   text_tool_loading_columns:
     en: "Loading the columns of the table: they go in as soon as they arrive."
     vi: "Đang tải các cột của bảng: chúng được điền vào ngay khi tải xong."
+    zh-CN: 正在加载该表的列：它们一到就会填入。
   locate_no_name:
     en: "Put the caret on a table or view name first."
     vi: "Hãy đặt con trỏ lên tên bảng hoặc view trước."
+    zh-CN: 请先把光标放在表或视图名称上。
   locate_not_found:
     en: "%{name} is not a table or view of the sidebar."
     vi: "%{name} không phải là bảng hoặc view trên thanh bên."
+    zh-CN: "%{name} 不是侧边栏中的表或视图。"
   unknown_table:
     en: "Unknown table %{name}"
     vi: "Bảng %{name} không tồn tại"
+    zh-CN: 未知的表 %{name}
   unknown_column:
     en: "Unknown column %{column} in %{table}"
     vi: "Cột %{column} không có trong %{table}"
+    zh-CN: "%{table} 中没有列 %{column}"
   format_left_unchanged_at:
     en: "Format SQL left the text unchanged (line %{line}, column %{column}): %{error}."
     vi: "Định dạng SQL giữ nguyên văn bản (dòng %{line}, cột %{column}): %{error}."
+    zh-CN: 格式化 SQL 未改动文本（第 %{line} 行，第 %{column} 列）：%{error}。
   format_failed_at:
     en: "Format SQL failed at line %{line}, column %{column}: %{error}."
     vi: "Định dạng SQL thất bại ở dòng %{line}, cột %{column}: %{error}."
+    zh-CN: 格式化 SQL 在第 %{line} 行，第 %{column} 列失败：%{error}。
   format_reason_unterminated:
     en: "a string, quoted name or comment is not closed"
     vi: "một chuỗi, tên trong dấu nháy hoặc chú thích chưa được đóng"
+    zh-CN: 字符串、带引号的名称或注释没有闭合
   format_reason_executable_comment:
     en: "a /*! ... */ comment is code to the server and cannot be re-laid safely"
     vi: "chú thích /*! ... */ là mã máy chủ sẽ chạy nên không thể dàn lại an toàn"
+    zh-CN: /*! ... */ 注释对服务器来说是代码，无法安全地重新排版
   format_reason_token_count:
     en: "the formatter changed the number of tokens (%{before} became %{after})"
     vi: "trình định dạng đã đổi số lượng token (%{before} thành %{after})"
+    zh-CN: 格式化工具改变了词法单元的数量（%{before} 变成了 %{after}）
   format_reason_token_changed:
     en: "the formatter changed token %{token} of the statement"
     vi: "trình định dạng đã đổi token thứ %{token} của câu lệnh"
+    zh-CN: 格式化工具改变了语句的第 %{token} 个词法单元
   format_reason_spacing:
     en: "the formatter changed spacing that matters next to token %{token}"
     vi: "trình định dạng đã đổi khoảng trắng có ý nghĩa cạnh token thứ %{token}"
+    zh-CN: 格式化工具改变了第 %{token} 个词法单元旁边有意义的空格
   format_reason_comment:
     en: "the formatter changed or moved a comment before token %{token}"
     vi: "trình định dạng đã đổi hoặc dời một chú thích trước token thứ %{token}"
+    zh-CN: 格式化工具改变或移动了第 %{token} 个词法单元之前的注释
   format_reason_tool_missing:
     en: "SQL Formatter (sqruff) is not installed. Install it from the Driver Manager"
     vi: "Chưa cài SQL Formatter (sqruff). Hãy cài từ Driver Manager"
+    zh-CN: 未安装 SQL Formatter (sqruff)。请从驱动管理器安装
   format_reason_not_configured:
     en: "No external formatter command is set. Set one in Settings › Editor"
     vi: "Chưa đặt lệnh định dạng ngoài. Hãy đặt trong Cài đặt › Editor"
+    zh-CN: 未设置外部格式化命令。请在 设置 › 编辑器 中设置
   format_source_external:
     en: "The external command"
     vi: "Lệnh ngoài"
+    zh-CN: 外部命令
   format_disagree_title:
     en: "%{source} changed more than the layout"
     vi: "%{source} đã đổi nhiều hơn bố cục"
+    zh-CN: "%{source} 改动的不止是排版"
   format_disagree_body:
     en: "Its text is not the same statement as yours: %{reason}."
     vi: "Văn bản của nó không còn là cùng câu lệnh với của bạn: %{reason}."
+    zh-CN: 它的文本与你的不是同一条语句：%{reason}。
   format_first_difference_became:
     en: "The first difference: %{before} became %{after}."
     vi: "Khác biệt đầu tiên: %{before} thành %{after}."
+    zh-CN: 第一处差异：%{before} 变成了 %{after}。
   format_first_difference_removed:
     en: "The first difference: %{before} was removed."
     vi: "Khác biệt đầu tiên: %{before} đã bị xoá."
+    zh-CN: 第一处差异：%{before} 被移除了。
   format_first_difference_added:
     en: "The first difference: %{after} was added."
     vi: "Khác biệt đầu tiên: %{after} đã được thêm."
+    zh-CN: 第一处差异：添加了 %{after}。
   text_tool:
     expand_star:
       title:
         en: "Expand * to Columns"
         vi: "Mở rộng * thành các cột"
+        zh-CN: 将 * 展开为列
       detail:
         en: "Replace each * of a select list with the columns of its tables (qualified by the alias when there are several)"
         vi: "Thay mỗi * của danh sách chọn bằng các cột của bảng (kèm bí danh khi có nhiều bảng)"
+        zh-CN: 把选择列表中的每个 * 替换为其表的列（有多张表时用别名限定）
     paste_in_list:
       title:
         en: "Paste as IN List"
         vi: "Dán thành danh sách IN"
+        zh-CN: 粘贴为 IN 列表
       detail:
         en: "Paste the clipboard's lines or cells as ('a', 'b', 3): numbers bare, text quoted for the dialect"
         vi: "Dán các dòng hoặc ô trong clipboard thành ('a', 'b', 3): số để trần, chuỗi đặt trong dấu nháy theo từng hệ"
+        zh-CN: 把剪贴板中的行或单元格粘贴为 ('a', 'b', 3)：数字不加引号，文本按方言加引号
     lines_to_list:
       title:
         en: "Lines to Comma List"
         vi: "Dòng thành danh sách ngăn bởi dấu phẩy"
+        zh-CN: 行转逗号列表
       detail:
         en: "Join the lines of the selection (or the text) as a, b, c"
         vi: "Nối các dòng của vùng chọn (hoặc cả văn bản) thành a, b, c"
+        zh-CN: 把所选内容（或全部文本）的各行连接成 a, b, c
     lines_to_quoted_list:
       title:
         en: "Lines to Quoted List"
         vi: "Dòng thành danh sách có dấu nháy"
+        zh-CN: 行转带引号的列表
       detail:
         en: "Join the lines as 'a', 'b', 'c'"
         vi: "Nối các dòng thành 'a', 'b', 'c'"
+        zh-CN: 把各行连接成 'a', 'b', 'c'
     list_to_lines:
       title:
         en: "Comma List to Lines"
         vi: "Danh sách dấu phẩy thành các dòng"
+        zh-CN: 逗号列表转行
       detail:
         en: "Split a, b, c (quotes and the parentheses of an IN list taken off) into one value a line"
         vi: "Tách a, b, c (bỏ dấu nháy và ngoặc của danh sách IN) thành mỗi giá trị một dòng"
+        zh-CN: 把 a, b, c（去掉引号和 IN 列表的括号）拆成每行一个值
     cycle_naming:
       title:
         en: "Cycle Naming Style"
         vi: "Đổi kiểu đặt tên"
+        zh-CN: 切换命名风格
       detail:
         en: "Change the names of the selection (or the word) between snake_case, camelCase and PascalCase"
         vi: "Đổi tên trong vùng chọn (hoặc từ hiện tại) qua lại giữa snake_case, camelCase và PascalCase"
+        zh-CN: 在 snake_case、camelCase 和 PascalCase 之间切换所选内容（或当前单词）的命名
     upper:
       title:
         en: "UPPERCASE"
         vi: "CHỮ HOA"
+        zh-CN: 全部大写
       detail:
         en: "Change the selection (or the word) to upper case"
         vi: "Đổi vùng chọn (hoặc từ hiện tại) sang chữ hoa"
+        zh-CN: 把所选内容（或当前单词）改为大写
     lower:
       title:
         en: "lowercase"
         vi: "chữ thường"
+        zh-CN: 全部小写
       detail:
         en: "Change the selection (or the word) to lower case"
         vi: "Đổi vùng chọn (hoặc từ hiện tại) sang chữ thường"
+        zh-CN: 把所选内容（或当前单词）改为小写
     title:
       title:
         en: "Title Case"
         vi: "Viết Hoa Chữ Cái Đầu"
+        zh-CN: 单词首字母大写
       detail:
         en: "Capitalize the first letter of each word of the selection (or the word)"
         vi: "Viết hoa chữ cái đầu của mỗi từ trong vùng chọn (hoặc từ hiện tại)"
+        zh-CN: 把所选内容（或当前单词）中每个单词的首字母大写
     keywords_upper:
       title:
         en: "Keywords to UPPERCASE"
         vi: "Từ khoá thành CHỮ HOA"
+        zh-CN: 关键字转大写
       detail:
         en: "Change the SQL keywords of the selection (or the statement) to upper case; names and strings stay"
         vi: "Đổi từ khoá SQL trong vùng chọn (hoặc câu lệnh) sang chữ hoa; tên và chuỗi giữ nguyên"
+        zh-CN: 把所选内容（或当前语句）中的 SQL 关键字改为大写；名称和字符串保持不变
     keywords_lower:
       title:
         en: "Keywords to lowercase"
         vi: "Từ khoá thành chữ thường"
+        zh-CN: 关键字转小写
       detail:
         en: "Change the SQL keywords of the selection (or the statement) to lower case; names and strings stay"
         vi: "Đổi từ khoá SQL trong vùng chọn (hoặc câu lệnh) sang chữ thường; tên và chuỗi giữ nguyên"
+        zh-CN: 把所选内容（或当前语句）中的 SQL 关键字改为小写；名称和字符串保持不变
     compress:
       title:
         en: "Compress to One Line"
         vi: "Nén thành một dòng"
+        zh-CN: 压缩为一行
       detail:
         en: "Put the selection (or the statement) on one line; -- comments become /* */ comments"
         vi: "Đưa vùng chọn (hoặc câu lệnh) về một dòng; chú thích -- thành chú thích /* */"
+        zh-CN: 把所选内容（或当前语句）放在一行；-- 注释会变为 /* */ 注释
     compress_no_comments:
       title:
         en: "Compress to One Line, Dropping Comments"
         vi: "Nén thành một dòng, bỏ chú thích"
+        zh-CN: 压缩为一行并去掉注释
       detail:
         en: "Put the selection (or the statement) on one line and leave out the -- comments"
         vi: "Đưa vùng chọn (hoặc câu lệnh) về một dòng và bỏ các chú thích --"
+        zh-CN: 把所选内容（或当前语句）放在一行，并省略 -- 注释
     delete_empty_lines:
       title:
         en: "Delete Empty Lines"
         vi: "Xoá dòng trống"
+        zh-CN: 删除空行
       detail:
         en: "Remove the blank lines of the selection (or the text); blank lines inside strings and comments stay"
         vi: "Xoá các dòng trống trong vùng chọn (hoặc văn bản); dòng trống trong chuỗi và chú thích được giữ"
+        zh-CN: 移除所选内容（或全部文本）中的空行；字符串和注释内的空行会保留

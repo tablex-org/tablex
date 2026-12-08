@@ -3,396 +3,528 @@ history:
   pane_title:
     en: Details
     vi: Chi tiết
+    zh-CN: 详情
   title:
     en: Query History
     vi: Lịch sử truy vấn
+    zh-CN: 查询历史
   show_all:
     en: Show all…
     vi: Xem tất cả…
+    zh-CN: 显示全部…
   show_all_history:
     en: Show all history…
     vi: Xem toàn bộ lịch sử…
+    zh-CN: 显示全部历史…
   strip_empty:
     en: No saved queries for this table
     vi: Bảng này chưa có truy vấn nào được lưu
+    zh-CN: 此表没有已保存的查询
   source_all:
     en: All
     vi: Tất cả
+    zh-CN: 全部
   source_app:
     en: App
     vi: Ứng dụng
+    zh-CN: 应用
   source_all_tip:
     en: "Everything run in tablex and every call an agent made through MCP"
     vi: "Mọi thứ chạy trong tablex và mọi lời gọi của tác nhân qua MCP"
+    zh-CN: 在 tablex 中运行的所有内容，以及智能体通过 MCP 发出的每个调用
   source_app_tip:
     en: "Statements you ran in tablex: editors, tables, Redis and MongoDB consoles"
     vi: "Câu lệnh bạn đã chạy trong tablex: trình soạn thảo, bảng, bảng điều khiển Redis và MongoDB"
+    zh-CN: 你在 tablex 中运行的语句：编辑器、表、Redis 和 MongoDB 控制台
   source_mcp_tip:
     en: "Calls an AI agent made through the MCP server"
     vi: "Lời gọi của tác nhân AI qua máy chủ MCP"
+    zh-CN: AI 智能体通过 MCP 服务器发出的调用
   filter_source:
     en: Source
     vi: Nguồn
+    zh-CN: 来源
   filter_kind:
     en: Kind
     vi: Loại
+    zh-CN: 类型
   failed_only:
     en: Failed only
     vi: Chỉ lỗi
+    zh-CN: 仅失败
   failed_only_tip:
     en: "Show only the runs and calls that failed"
     vi: "Chỉ hiện các lần chạy và lời gọi bị lỗi"
+    zh-CN: 只显示失败的运行和调用
   source_mcp:
     en: MCP
     vi: MCP
+    zh-CN: MCP
   kind_all:
     en: All
     vi: Tất cả
+    zh-CN: 全部
   kind_read:
     en: Reads
     vi: Đọc
+    zh-CN: 读取
   kind_data:
     en: Data changes
     vi: Thay đổi dữ liệu
+    zh-CN: 数据更改
   kind_schema:
     en: Schema changes
     vi: Thay đổi lược đồ
+    zh-CN: 结构更改
   k_query:
     en: Query
     vi: Truy vấn
+    zh-CN: 查询
   k_data:
     en: Data change
     vi: Thay đổi dữ liệu
+    zh-CN: 数据更改
   k_schema:
     en: Schema change
     vi: Thay đổi lược đồ
+    zh-CN: 结构更改
   k_mcp:
     en: MCP call
     vi: Lời gọi MCP
+    zh-CN: MCP 调用
   search_placeholder:
     en: Search history…
     vi: Tìm trong lịch sử…
+    zh-CN: 搜索历史…
   refresh:
     en: Refresh
     vi: Làm mới
+    zh-CN: 刷新
   all_tools:
     en: All tools
     vi: Mọi công cụ
+    zh-CN: 全部工具
   col_time:
     en: Time
     vi: Thời điểm
+    zh-CN: 时间
   col_duration:
     en: Duration
     vi: Thời gian
+    zh-CN: 耗时
   col_result:
     en: Result
     vi: Kết quả
+    zh-CN: 结果
   col_connection:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   col_statement:
     en: Statement
     vi: Câu lệnh
+    zh-CN: 语句
   rows_n:
     en: "%{count} rows"
     vi: "%{count} dòng"
+    zh-CN: "%{count} 行"
   result_done:
     en: Done
     vi: Xong
+    zh-CN: 完成
   count_table_one:
     en: "1 table"
     vi: "1 bảng"
+    zh-CN: 1 张表
   count_tables:
     en: "%{count} tables"
     vi: "%{count} bảng"
+    zh-CN: "%{count} 张表"
   rows_one:
     en: "1 row"
     vi: "1 dòng"
+    zh-CN: 1 行
   unknown_connection:
     en: Unknown connection
     vi: Kết nối không xác định
+    zh-CN: 未知连接
   deleted_name:
     en: "%{name} (deleted)"
     vi: "%{name} (đã xoá)"
+    zh-CN: "%{name}（已删除）"
   deleted_name_id:
     en: "%{name} (deleted · %{id})"
     vi: "%{name} (đã xoá · %{id})"
+    zh-CN: "%{name}（已删除 · %{id}）"
   deleted_unnamed:
     en: "Deleted connection (%{id})"
     vi: "Kết nối đã xoá (%{id})"
+    zh-CN: 已删除的连接（%{id}）
   deleted_note:
     en: "(deleted)"
     vi: "(đã xoá)"
+    zh-CN: (已删除)
   loading:
     en: Loading…
     vi: Đang tải…
+    zh-CN: 正在加载…
   empty:
     en: No history yet
     vi: Chưa có lịch sử
+    zh-CN: 还没有历史记录
   empty_filtered:
     en: No history matches the current filters
     vi: Không có lịch sử nào khớp với bộ lọc hiện tại
+    zh-CN: 没有符合当前筛选条件的历史记录
   read_failed:
     en: The history could not be read.
     vi: Không đọc được lịch sử.
+    zh-CN: 无法读取历史记录。
   read_error:
     en: "Could not read the history: %{error}"
     vi: "Không đọc được lịch sử: %{error}"
+    zh-CN: 无法读取历史记录：%{error}
   select_hint:
     en: Select a row to see its statement.
     vi: Chọn một dòng để xem câu lệnh của nó.
+    zh-CN: 选择一行以查看其语句。
   shown:
     en: "%{count} shown"
     vi: "Đang hiện %{count}"
+    zh-CN: 已显示 %{count} 条
   shown_more:
     en: "%{count} shown, more available"
     vi: "Đang hiện %{count}, còn nữa"
+    zh-CN: 已显示 %{count} 条，还有更多
   load_more:
     en: Load more
     vi: Tải thêm
+    zh-CN: 加载更多
   scope_all:
     en: All connections
     vi: Mọi kết nối
+    zh-CN: 所有连接
   scope_search:
     en: Search connections or databases…
     vi: Tìm kết nối hoặc cơ sở dữ liệu…
+    zh-CN: 搜索连接或数据库…
   scope_current:
     en: Current
     vi: Hiện tại
+    zh-CN: 当前
   scope_reset:
     en: Reset
     vi: Đặt lại
+    zh-CN: 重置
   scope_connections:
     en: Connections
     vi: Kết nối
+    zh-CN: 连接
   scope_databases:
     en: Databases
     vi: Cơ sở dữ liệu
+    zh-CN: 数据库
   scope_none:
     en: No matching options
     vi: Không có lựa chọn khớp
+    zh-CN: 没有匹配的选项
   scope_count_connections:
     en: "%{count} connections"
     vi: "%{count} kết nối"
+    zh-CN: "%{count} 个连接"
   scope_count_connection_one:
     en: "1 connection"
     vi: "1 kết nối"
+    zh-CN: 1 个连接
   scope_count_databases:
     en: "%{count} databases"
     vi: "%{count} cơ sở dữ liệu"
+    zh-CN: "%{count} 个数据库"
   scope_count_database_one:
     en: "1 database"
     vi: "1 cơ sở dữ liệu"
+    zh-CN: 1 个数据库
   range_all:
     en: All time
     vi: Mọi lúc
+    zh-CN: 全部时间
   range_today:
     en: Today
     vi: Hôm nay
+    zh-CN: 今天
   range_week:
     en: Last 7 days
     vi: 7 ngày qua
+    zh-CN: 最近 7 天
   range_month:
     en: Last 30 days
     vi: 30 ngày qua
+    zh-CN: 最近 30 天
   range_start:
     en: Start date (YYYY-MM-DD)
     vi: Từ ngày (YYYY-MM-DD)
+    zh-CN: 开始日期 (YYYY-MM-DD)
   range_end:
     en: End date (YYYY-MM-DD)
     vi: Đến ngày (YYYY-MM-DD)
+    zh-CN: 结束日期 (YYYY-MM-DD)
   range_apply:
     en: Apply
     vi: Áp dụng
+    zh-CN: 应用
   range_clear:
     en: Clear
     vi: Xoá
+    zh-CN: 清除
   range_invalid:
     en: Start date cannot be later than end date
     vi: Ngày bắt đầu không được sau ngày kết thúc
+    zh-CN: 开始日期不能晚于结束日期
   range_bad_date:
     en: "Use the form YYYY-MM-DD"
     vi: "Dùng dạng YYYY-MM-DD"
+    zh-CN: 请使用 YYYY-MM-DD 格式
   open_in_tab:
     en: Open in new tab
     vi: Mở trong tab mới
+    zh-CN: 在新标签页中打开
   copy:
     en: Copy
     vi: Sao chép
+    zh-CN: 复制
   position:
     en: Details position
     vi: Vị trí phần chi tiết
+    zh-CN: 详情位置
   could_not_open_window:
     en: "Could not open the Query History window: %{error}"
     vi: "Không mở được cửa sổ lịch sử truy vấn: %{error}"
+    zh-CN: 无法打开查询历史窗口：%{error}
   copied:
     en: Copied
     vi: Đã sao chép
+    zh-CN: 已复制
   run:
     en: Run
     vi: Chạy
+    zh-CN: 运行
   analyze:
     en: Analyze with AI
     vi: Phân tích bằng AI
+    zh-CN: 用 AI 分析
   details:
     en: View details
     vi: Xem chi tiết
+    zh-CN: 查看详情
   close:
     en: Close
     vi: Đóng
+    zh-CN: 关闭
   delete:
     en: Delete
     vi: Xoá
+    zh-CN: 删除
   delete_title:
     en: Delete this history entry?
     vi: Xoá mục lịch sử này?
+    zh-CN: 删除此条历史记录？
   deleted:
     en: Deleted
     vi: Đã xoá
+    zh-CN: 已删除
   clear:
     en: Clear
     vi: Xoá hết
+    zh-CN: 清除
   clear_title:
     en: Clear history
     vi: Xoá lịch sử
+    zh-CN: 清除历史
   clear_all_body:
     en: "Delete all %{count} entries of the SQL history? This cannot be undone."
     vi: "Xoá toàn bộ %{count} mục của lịch sử SQL? Không thể hoàn tác."
+    zh-CN: 删除 SQL 历史的全部 %{count} 条记录？此操作无法撤销。
   clear_all_body_one:
     en: "Delete the 1 entry of the SQL history? This cannot be undone."
     vi: "Xoá mục duy nhất của lịch sử SQL? Không thể hoàn tác."
+    zh-CN: 删除 SQL 历史的这 1 条记录？此操作无法撤销。
   clear_filtered_body:
     en: "Delete the %{count} entries that match the current filters? This cannot be undone."
     vi: "Xoá %{count} mục khớp với bộ lọc hiện tại? Không thể hoàn tác."
+    zh-CN: 删除符合当前筛选条件的 %{count} 条记录？此操作无法撤销。
   clear_filtered_body_one:
     en: "Delete the 1 entry that matches the current filters? This cannot be undone."
     vi: "Xoá 1 mục khớp với bộ lọc hiện tại? Không thể hoàn tác."
+    zh-CN: 删除符合当前筛选条件的这 1 条记录？此操作无法撤销。
   nothing_to_clear:
     en: Nothing to clear
     vi: Không có gì để xoá
+    zh-CN: 没有可清除的内容
   cleared:
     en: "Deleted %{count} entries"
     vi: "Đã xoá %{count} mục"
+    zh-CN: 已删除 %{count} 条记录
   cleared_one:
     en: "Deleted 1 entry"
     vi: "Đã xoá 1 mục"
+    zh-CN: 已删除 1 条记录
   mcp_read_only:
     en: "MCP calls are read from the audit log that the MCP server also writes: they cannot be cleared here."
     vi: "Lời gọi MCP được đọc từ nhật ký kiểm toán mà máy chủ MCP cũng ghi vào: không thể xoá ở đây."
+    zh-CN: MCP 调用读取自 MCP 服务器同时写入的审计日志：无法在此清除。
   run_title:
     en: Run this statement?
     vi: Chạy câu lệnh này?
+    zh-CN: 运行此语句？
   run_body:
     en: "It is not a plain read: it can change data or schema on %{connection}."
     vi: "Đây không phải câu lệnh chỉ đọc: nó có thể thay đổi dữ liệu hoặc lược đồ trên %{connection}."
+    zh-CN: 它不是单纯的读取：可能会更改 %{connection} 上的数据或结构。
   connection_gone:
     en: The connection of this entry no longer exists.
     vi: Kết nối của mục này không còn nữa.
+    zh-CN: 此条记录的连接已不存在。
   statement:
     en: Statement
     vi: Câu lệnh
+    zh-CN: 语句
   mcp_request:
     en: Request
     vi: Yêu cầu
+    zh-CN: 请求
   mcp_response_note:
     en: "The audit log keeps only a summary of the response: how the call ended, how many rows it returned and how long it took."
     vi: "Nhật ký kiểm toán chỉ giữ bản tóm tắt phản hồi: lời gọi kết thúc ra sao, trả về bao nhiêu dòng và mất bao lâu."
+    zh-CN: 审计日志只保留响应的摘要：调用如何结束、返回了多少行以及耗时多久。
   status_ok:
     en: Succeeded
     vi: Thành công
+    zh-CN: 成功
   status_failed:
     en: Failed
     vi: Thất bại
+    zh-CN: 失败
   d_kind:
     en: Type
     vi: Loại
+    zh-CN: 类型
   d_connection:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   d_database:
     en: Database
     vi: Cơ sở dữ liệu
+    zh-CN: 数据库
   d_table:
     en: Table
     vi: Bảng
+    zh-CN: 表
   d_time:
     en: Time
     vi: Thời điểm
+    zh-CN: 时间
   d_duration:
     en: Duration
     vi: Thời gian
+    zh-CN: 耗时
   d_rows:
     en: Rows
     vi: Số dòng
+    zh-CN: 行数
   d_status:
     en: Status
     vi: Trạng thái
+    zh-CN: 状态
   d_error:
     en: Error
     vi: Lỗi
+    zh-CN: 错误
   d_tool:
     en: MCP tool
     vi: Công cụ MCP
+    zh-CN: MCP 工具
   d_outcome:
     en: Outcome
     vi: Kết quả
+    zh-CN: 结果
   d_approval:
     en: Approval
     vi: Phê duyệt
+    zh-CN: 审批
   outcome_access_denied:
     en: Access denied
     vi: Bị từ chối truy cập
+    zh-CN: 访问被拒绝
   outcome_write_refused:
     en: Write refused
     vi: Từ chối ghi
+    zh-CN: 写入被拒绝
   outcome_dangerous_refused:
     en: Dangerous statement refused
     vi: Từ chối câu lệnh nguy hiểm
+    zh-CN: 危险语句被拒绝
   outcome_multi_statement:
     en: Several statements refused
     vi: Từ chối nhiều câu lệnh
+    zh-CN: 多条语句被拒绝
   outcome_limit:
     en: Over a limit
     vi: Vượt giới hạn
+    zh-CN: 超出限制
   outcome_unknown_tool:
     en: Unknown tool
     vi: Công cụ không rõ
+    zh-CN: 未知工具
   outcome_invalid_arguments:
     en: Invalid arguments
     vi: Tham số không hợp lệ
+    zh-CN: 参数无效
   outcome_not_connected:
     en: Not connected
     vi: Chưa kết nối
+    zh-CN: 未连接
   outcome_cancelled:
     en: Cancelled
     vi: Đã huỷ
+    zh-CN: 已取消
   outcome_blocked_function:
     en: Function blocked
     vi: Hàm bị chặn
+    zh-CN: 函数被阻止
   outcome_audit_unavailable:
     en: Audit unavailable
     vi: Không ghi được nhật ký
+    zh-CN: 审计不可用
   outcome_unsupported:
     en: Not supported
     vi: Không được hỗ trợ
+    zh-CN: 不支持
   outcome_transaction_gone:
     en: Transaction gone
     vi: Giao dịch không còn
+    zh-CN: 事务已失效
   outcome_transaction_aborted:
     en: Transaction aborted
     vi: Giao dịch bị huỷ
+    zh-CN: 事务已中止
   outcome_app_unavailable:
     en: App unavailable
     vi: Ứng dụng không sẵn sàng
+    zh-CN: 应用不可用
   outcome_app_refused:
     en: Declined in the app
     vi: Bị từ chối trong ứng dụng
+    zh-CN: 已在应用中拒绝
   outcome_internal:
     en: Internal error
     vi: Lỗi nội bộ
+    zh-CN: 内部错误
   outcome_connect_failed:
     en: Connection failed
     vi: Kết nối thất bại
+    zh-CN: 连接失败
   outcome_query_failed:
     en: Query failed
     vi: Truy vấn thất bại
+    zh-CN: 查询失败

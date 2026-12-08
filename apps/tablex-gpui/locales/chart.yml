@@ -3,171 +3,228 @@ chart:
   field_type:
     en: Type
     vi: Loại
+    zh-CN: 类型
   field_x:
     en: X
     vi: X
+    zh-CN: X
   field_values:
     en: Values
     vi: Giá trị
+    zh-CN: 数值
   field_aggregate:
     en: Aggregate
     vi: Tổng hợp
+    zh-CN: 聚合
   field_series_by:
     en: Series by
     vi: Chuỗi theo
+    zh-CN: 系列依据
   search_columns:
     en: Search columns
     vi: Tìm cột
+    zh-CN: 搜索列
   rows:
     en: rows
     vi: dòng
+    zh-CN: 行
   choose_columns:
     en: Choose columns
     vi: Chọn cột
+    zh-CN: 选择列
   none:
     en: None
     vi: Không
+    zh-CN: 无
   kind_bar:
     en: Bar
     vi: Cột
+    zh-CN: 柱状图
   kind_line:
     en: Line
     vi: Đường
+    zh-CN: 折线图
   kind_area:
     en: Area
     vi: Vùng
+    zh-CN: 面积图
   kind_scatter:
     en: Scatter
     vi: Phân tán
+    zh-CN: 散点图
   kind_pie:
     en: Pie
     vi: Tròn
+    zh-CN: 饼图
   agg_none:
     en: None
     vi: Không
+    zh-CN: 无
   agg_count:
     en: Count
     vi: Đếm
+    zh-CN: 计数
   agg_sum:
     en: Sum
     vi: Tổng
+    zh-CN: 求和
   agg_avg:
     en: Average
     vi: Trung bình
+    zh-CN: 平均值
   agg_min:
     en: Min
     vi: Nhỏ nhất
+    zh-CN: 最小值
   agg_max:
     en: Max
     vi: Lớn nhất
+    zh-CN: 最大值
   save_png:
     en: Save the chart as a PNG image
     vi: Lưu biểu đồ thành ảnh PNG
+    zh-CN: 将图表保存为 PNG 图片
   save_svg:
     en: Save the chart as an SVG file
     vi: Lưu biểu đồ thành tệp SVG
+    zh-CN: 将图表保存为 SVG 文件
   preparing:
     en: Preparing chart…
     vi: Đang chuẩn bị biểu đồ…
+    zh-CN: 正在准备图表…
   save_dialog_failed:
     en: Could not open the save dialog
     vi: Không mở được hộp thoại lưu
+    zh-CN: 无法打开保存对话框
   saved:
     en: "Saved %{format} to %{path}"
     vi: "Đã lưu %{format} vào %{path}"
+    zh-CN: 已将 %{format} 保存到 %{path}
   save_failed:
     en: "Could not save the chart to %{path}: %{error}"
     vi: "Không lưu được biểu đồ vào %{path}: %{error}"
+    zh-CN: 无法将图表保存到 %{path}：%{error}
   other:
     en: "Other (%{count})"
     vi: "Khác (%{count})"
+    zh-CN: 其他（%{count}）
   note_showing:
     en: "showing %{shown} of %{total} %{what}"
     vi: "hiển thị %{shown} trên %{total} %{what}"
+    zh-CN: 显示 %{shown}/%{total} %{what}
   what_points_per_series:
     en: points per series (every few rows)
     vi: điểm mỗi chuỗi (cách vài dòng)
+    zh-CN: 个点/系列（每隔几行取一个）
   what_categories:
     en: categories
     vi: danh mục
+    zh-CN: 个类别
   what_rows:
     en: rows
     vi: dòng
+    zh-CN: 行
   what_points_per_pixel:
     en: points (min / max per pixel)
     vi: điểm (min / max mỗi pixel)
+    zh-CN: 个点（每像素的最小/最大值）
   note_null_category:
     en: "%{count} row%{s} with a NULL category skipped"
     vi: "Đã bỏ qua %{count} dòng%{s} có danh mục NULL"
+    zh-CN: 已跳过 %{count} 行类别为 NULL 的行%{s}
   note_null_series:
     en: "%{count} row%{s} with a NULL series skipped"
     vi: "Đã bỏ qua %{count} dòng%{s} có chuỗi NULL"
+    zh-CN: 已跳过 %{count} 行系列为 NULL 的行%{s}
   note_null_value:
     en: "%{count} NULL value%{s} skipped"
     vi: "Đã bỏ qua %{count} giá trị%{s} NULL"
+    zh-CN: 已跳过 %{count} 个 NULL 值%{s}
   note_non_finite:
     en: "%{count} non-finite value%{s} (NaN or infinity) skipped"
     vi: "Đã bỏ qua %{count} giá trị%{s} không hữu hạn (NaN hoặc vô cực)"
+    zh-CN: 已跳过 %{count} 个非有限值%{s}（NaN 或无穷大）
   note_unparsed:
     en: "%{count} cell%{s} that %{be} not a valid number or date skipped"
     vi: "Đã bỏ qua %{count} ô%{s} không phải số hoặc ngày hợp lệ%{be}"
+    zh-CN: 已跳过 %{count} 个%{be}不是有效数字或日期的单元格%{s}
   note_loaded_only:
     en: "charted from the %{rows} rows loaded; the result has more"
     vi: "biểu đồ vẽ từ %{rows} dòng đã tải; kết quả còn nhiều hơn"
+    zh-CN: 根据已加载的 %{rows} 行绘制；结果还有更多
   note_overwritten:
     en: "%{count} repeated X / series pair%{s} show the last row (choose an aggregation to combine them)"
     vi: "%{count} cặp%{s} X / chuỗi lặp chỉ hiện dòng cuối (chọn một phép tổng hợp để gộp)"
+    zh-CN: "%{count} 对重复的 X / 系列%{s}显示最后一行（请选择聚合方式来合并它们）"
   note_series_folded:
     en: "showing the %{shown} largest of %{total} series by total; the others are folded into Other"
     vi: "hiển thị %{shown} chuỗi lớn nhất trong %{total} chuỗi theo tổng; phần còn lại gộp vào Khác"
+    zh-CN: 按总计显示最大的 %{shown}/%{total} 个系列；其余的归入“其他”
   note_pie_first_value:
     en: a pie shows the first value column only
     vi: biểu đồ tròn chỉ dùng cột giá trị đầu tiên
+    zh-CN: 饼图只显示第一个数值列
   note_not_split:
     en: this chart type is not split by a series column
     vi: loại biểu đồ này không chia theo cột chuỗi
+    zh-CN: 此图表类型不按系列列拆分
   title:
     en: "%{y} by %{x}"
     vi: "%{y} theo %{x}"
+    zh-CN: 按 %{x} 的 %{y}
   title_per:
     en: ", per %{column}"
     vi: ", mỗi %{column}"
+    zh-CN: ，按 %{column}
   issue_no_rows:
     en: The result has no rows to chart.
     vi: Kết quả không có dòng nào để vẽ biểu đồ.
+    zh-CN: 结果中没有可绘制的行。
   issue_nothing_to_draw:
     en: Every row has a NULL in the chosen columns, so there is nothing to draw.
     vi: Mọi dòng đều có NULL ở các cột đã chọn nên không có gì để vẽ.
+    zh-CN: 每一行在所选列中都是 NULL，因此没有可绘制的内容。
   issue_no_numeric_column:
     en: This result has no numeric column to chart. Choose Count to count rows per category.
     vi: Kết quả này không có cột số để vẽ biểu đồ. Hãy chọn Đếm để đếm số dòng theo danh mục.
+    zh-CN: 此结果没有可绘制的数值列。请选择“计数”来按类别统计行数。
   issue_no_value_column:
     en: Choose a numeric value column, or Count to count rows per category.
     vi: Hãy chọn một cột giá trị là số, hoặc Đếm để đếm số dòng theo danh mục.
+    zh-CN: 请选择数值列，或选择“计数”来按类别统计行数。
   issue_not_numeric:
     en: 'Column "%{column}" is not numeric. Values must be integers, floats or decimals; text is never converted.'
     vi: 'Cột "%{column}" không phải số. Giá trị phải là số nguyên, số thực hoặc số thập phân; văn bản không bao giờ được chuyển đổi.'
+    zh-CN: 列“%{column}”不是数值。值必须是整数、浮点数或小数；文本绝不会被转换。
   issue_scatter_needs_numeric_x:
     en: 'A scatter chart needs numbers or dates along X; "%{column}" is neither.'
     vi: 'Biểu đồ phân tán cần số hoặc ngày trên trục X; "%{column}" không phải cả hai.'
+    zh-CN: 散点图的 X 轴需要数字或日期；“%{column}”两者都不是。
   issue_negative_pie:
     en: 'A pie cannot show negative values ("%{column}" has some).'
     vi: 'Biểu đồ tròn không thể hiện giá trị âm ("%{column}" có giá trị âm).'
+    zh-CN: 饼图不能显示负值（“%{column}”有负值）。
   issue_too_many_series:
     en: "Too many series: at least %{at_least} (a chart shows at most %{max}). Pick a column with fewer distinct values, or fewer value columns."
     vi: "Quá nhiều chuỗi: ít nhất %{at_least} (một biểu đồ hiển thị tối đa %{max}). Hãy chọn cột có ít giá trị khác nhau hơn, hoặc ít cột giá trị hơn."
+    zh-CN: 系列太多：至少 %{at_least} 个（图表最多显示 %{max} 个）。请选择不同取值更少的列，或更少的数值列。
   issue_too_many_series_values:
     en: 'Column "%{column}" has more than %{max} distinct values to split the chart by. Pick a column with fewer distinct values.'
     vi: 'Cột "%{column}" có hơn %{max} giá trị khác nhau để chia biểu đồ. Hãy chọn cột có ít giá trị khác nhau hơn.'
+    zh-CN: 列“%{column}”用于拆分图表的不同取值超过 %{max} 个。请选择不同取值更少的列。
   issue_too_many_points:
     en: "Too many points to chart (%{cells}). Choose an aggregation to group them."
     vi: "Quá nhiều điểm để vẽ (%{cells}). Hãy chọn một phép tổng hợp để gộp chúng."
+    zh-CN: 要绘制的点太多（%{cells}）。请选择一种聚合方式对它们分组。
   issue_unknown_column:
     en: The chart refers to a column this result does not have.
     vi: Biểu đồ nhắc đến một cột mà kết quả này không có.
+    zh-CN: 图表引用了此结果中没有的列。
   issue_unreadable:
     en: 'Column "%{column}" cannot be charted: %{reason}'
     vi: 'Không thể vẽ biểu đồ cột "%{column}": %{reason}'
+    zh-CN: 列“%{column}”无法绘制图表：%{reason}
   issue_cancelled:
     en: Chart preparation was replaced by a newer request.
     vi: Việc chuẩn bị biểu đồ đã được thay bằng một yêu cầu mới hơn.
+    zh-CN: 图表准备被更新的请求取代了。

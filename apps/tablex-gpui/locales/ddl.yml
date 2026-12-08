@@ -3,306 +3,408 @@ ddl:
   view:
     en: "view"
     vi: "khung nhìn"
+    zh-CN: 视图
   materialized_view:
     en: "materialized view"
     vi: "khung nhìn vật chất hoá"
+    zh-CN: 物化视图
   schema:
     en: "schema"
     vi: "schema"
+    zh-CN: 模式
   database:
     en: "database"
     vi: "cơ sở dữ liệu"
+    zh-CN: 数据库
   column:
     en: "column"
     vi: "cột"
+    zh-CN: 列
   title_create_table:
     en: "Create table %{table}"
     vi: "Tạo bảng %{table}"
+    zh-CN: 创建表 %{table}
   title_drop_table:
     en: "Drop table %{table}"
     vi: "Xoá bảng %{table}"
+    zh-CN: 删除表 %{table}
   title_rename_table:
     en: "Rename table %{table} to %{to}"
     vi: "Đổi tên bảng %{table} thành %{to}"
+    zh-CN: 将表 %{table} 重命名为 %{to}
   title_drop_view:
     en: "Drop %{what} %{table}"
     vi: "Xoá %{what} %{table}"
+    zh-CN: 删除%{what} %{table}
   title_rename_view:
     en: "Rename %{what} %{table} to %{to}"
     vi: "Đổi tên %{what} %{table} thành %{to}"
+    zh-CN: 将%{what} %{table} 重命名为 %{to}
   title_truncate_table:
     en: "Truncate table %{table}"
     vi: "Làm rỗng bảng %{table}"
+    zh-CN: 清空表 %{table}
   title_copy_rows:
     en: "Copy the rows of %{from} into %{table}"
     vi: "Chép các dòng của %{from} vào %{table}"
+    zh-CN: 把 %{from} 的行复制到 %{table}
   title_create_namespace:
     en: "Create %{kind} %{name}"
     vi: "Tạo %{kind} %{name}"
+    zh-CN: 创建%{kind} %{name}
   title_drop_namespace:
     en: "Drop %{kind} %{name}"
     vi: "Xoá %{kind} %{name}"
+    zh-CN: 删除%{kind} %{name}
   title_rename_namespace:
     en: "Rename %{kind} %{name} to %{to}"
     vi: "Đổi tên %{kind} %{name} thành %{to}"
+    zh-CN: 将%{kind} %{name} 重命名为 %{to}
   title_add_column:
     en: "Add column %{table}.%{column}"
     vi: "Thêm cột %{table}.%{column}"
+    zh-CN: 添加列 %{table}.%{column}
   title_drop_column:
     en: "Drop column %{table}.%{column}"
     vi: "Xoá cột %{table}.%{column}"
+    zh-CN: 删除列 %{table}.%{column}
   title_rename_column:
     en: "Rename column %{table}.%{from} to %{to}"
     vi: "Đổi tên cột %{table}.%{from} thành %{to}"
+    zh-CN: 将列 %{table}.%{from} 重命名为 %{to}
   title_alter_column:
     en: "Alter column %{table}.%{column}"
     vi: "Sửa cột %{table}.%{column}"
+    zh-CN: 修改列 %{table}.%{column}
   title_drop_primary_key:
     en: "Drop the primary key of %{table}"
     vi: "Xoá khoá chính của %{table}"
+    zh-CN: 删除 %{table} 的主键
   title_set_primary_key:
     en: "Set the primary key of %{table} to (%{columns})"
     vi: "Đặt khoá chính của %{table} thành (%{columns})"
+    zh-CN: 将 %{table} 的主键设为 (%{columns})
   title_create_index:
     en: "Create index %{name} on %{table}"
     vi: "Tạo chỉ mục %{name} trên %{table}"
+    zh-CN: 在 %{table} 上创建索引 %{name}
   title_drop_index:
     en: "Drop index %{name} on %{table}"
     vi: "Xoá chỉ mục %{name} trên %{table}"
+    zh-CN: 删除 %{table} 上的索引 %{name}
   title_add_foreign_key:
     en: "Add foreign key %{name} on %{table}"
     vi: "Thêm khoá ngoại %{name} trên %{table}"
+    zh-CN: 在 %{table} 上添加外键 %{name}
   title_drop_foreign_key:
     en: "Drop foreign key %{name} on %{table}"
     vi: "Xoá khoá ngoại %{name} trên %{table}"
+    zh-CN: 删除 %{table} 上的外键 %{name}
   warn_drop_table:
     en: "Drops table %{table} and every row in it."
     vi: "Xoá bảng %{table} và mọi dòng trong đó."
+    zh-CN: 删除表 %{table} 及其中的每一行。
   warn_cascade_table:
     en: "CASCADE also drops everything that depends on %{table}: views, foreign keys of other tables and the like."
     vi: "CASCADE xoá luôn mọi thứ phụ thuộc vào %{table}: khung nhìn, khoá ngoại của các bảng khác và những thứ tương tự."
+    zh-CN: CASCADE 还会删除所有依赖 %{table} 的对象：视图、其他表的外键等。
   warn_drop_view:
     en: "Drops the %{what} %{table}; queries, views and code that use it break."
     vi: "Xoá %{what} %{table}; các truy vấn, khung nhìn và mã đang dùng nó sẽ hỏng."
+    zh-CN: 删除%{what} %{table}；使用它的查询、视图和代码会失效。
   warn_drop_materialized_view:
     en: "Drops the %{what} %{table} and the rows it stores; queries, views and code that use it break."
     vi: "Xoá %{what} %{table} cùng các dòng nó lưu; các truy vấn, khung nhìn và mã đang dùng nó sẽ hỏng."
+    zh-CN: 删除%{what} %{table} 及其存储的行；使用它的查询、视图和代码会失效。
   warn_cascade_view:
     en: "CASCADE also drops everything that depends on %{table}."
     vi: "CASCADE xoá luôn mọi thứ phụ thuộc vào %{table}."
+    zh-CN: CASCADE 还会删除所有依赖 %{table} 的对象。
   warn_rename_view:
     en: "Queries, views and code that use the name %{table} break; the %{what} is called %{to} afterwards."
     vi: "Các truy vấn, khung nhìn và mã dùng tên %{table} sẽ hỏng; sau đó %{what} có tên %{to}."
+    zh-CN: 使用名称 %{table} 的查询、视图和代码会失效；之后该%{what}名为 %{to}。
   warn_truncate:
     en: "Deletes every row of %{table}; this cannot be undone."
     vi: "Xoá mọi dòng của %{table}; không thể hoàn tác."
+    zh-CN: 删除 %{table} 的每一行；此操作无法撤销。
   warn_no_truncate:
     en: "%{label} has no TRUNCATE: the rows are deleted with DELETE FROM. That is slower on a big table, fires the DELETE triggers of %{table}, and deletes the child rows of ON DELETE CASCADE foreign keys when foreign keys are enforced."
     vi: "%{label} không có TRUNCATE: các dòng được xoá bằng DELETE FROM. Cách này chậm hơn trên bảng lớn, kích hoạt các trigger DELETE của %{table} và xoá cả các dòng con của khoá ngoại ON DELETE CASCADE khi khoá ngoại được áp dụng."
+    zh-CN: "%{label} 没有 TRUNCATE：行会用 DELETE FROM 删除。这在大表上较慢，会触发 %{table} 的 DELETE 触发器，并且在强制外键时会删除 ON DELETE CASCADE 外键的子行。"
   warn_truncate_no_rollback:
     en: "%{label} cannot roll TRUNCATE back."
     vi: "%{label} không thể roll back TRUNCATE."
+    zh-CN: "%{label} 无法回滚 TRUNCATE。"
   warn_restart_identity:
     en: "RESTART IDENTITY resets the sequences owned by the columns of %{table}."
     vi: "RESTART IDENTITY đặt lại các sequence thuộc các cột của %{table}."
+    zh-CN: RESTART IDENTITY 会重置 %{table} 各列所拥有的序列。
   warn_cascade_truncate:
     en: "CASCADE also deletes every row of the tables that have a foreign key to %{table}, and of the tables that reference those."
     vi: "CASCADE xoá luôn mọi dòng của các bảng có khoá ngoại tới %{table} và của các bảng tham chiếu đến chúng."
+    zh-CN: CASCADE 还会删除对 %{table} 有外键的表的每一行，以及引用这些表的表的每一行。
   warn_drop_column:
     en: "Drops column %{column} of %{table}; the data in it is lost."
     vi: "Xoá cột %{column} của %{table}; dữ liệu trong cột sẽ mất."
+    zh-CN: 删除 %{table} 的列 %{column}；其中的数据会丢失。
   warn_convert:
     en: "Converts the values of %{table}.%{column} from %{from} to %{to}."
     vi: "Chuyển đổi giá trị của %{table}.%{column} từ %{from} sang %{to}."
+    zh-CN: 把 %{table}.%{column} 的值从 %{from} 转换为 %{to}。
   warn_narrowing:
     en: "Changes %{table}.%{column} from %{from} to %{to}, which is not a pure widening: values may be truncated, rounded, converted or rejected."
     vi: "Đổi %{table}.%{column} từ %{from} sang %{to}, đây không phải mở rộng thuần tuý: giá trị có thể bị cắt, làm tròn, chuyển đổi hoặc bị từ chối."
+    zh-CN: 把 %{table}.%{column} 从 %{from} 改为 %{to}，这不是单纯的加宽：值可能被截断、舍入、转换或被拒绝。
   warn_null_rewrites:
     en: "%{label} turns the NULL values of %{table}.%{column} into a default value instead of failing."
     vi: "%{label} biến các giá trị NULL của %{table}.%{column} thành giá trị mặc định thay vì báo lỗi."
+    zh-CN: "%{label} 会把 %{table}.%{column} 中的 NULL 值变成默认值，而不是失败。"
   warn_null_fails:
     en: "Fails if %{table}.%{column} holds NULL values."
     vi: "Báo lỗi nếu %{table}.%{column} có giá trị NULL."
+    zh-CN: 如果 %{table}.%{column} 中有 NULL 值则会失败。
   warn_not_null_no_default:
     en: "%{table}.%{column} is NOT NULL without a default: this fails when %{table} has rows."
     vi: "%{table}.%{column} là NOT NULL không có giá trị mặc định: sẽ báo lỗi khi %{table} đã có dòng."
+    zh-CN: "%{table}.%{column} 是 NOT NULL 且没有默认值：当 %{table} 有行时会失败。"
   warn_rename_table:
     en: "Queries, views and code that use the name %{table} break; the new name is %{to}."
     vi: "Các truy vấn, khung nhìn và mã dùng tên %{table} sẽ hỏng; tên mới là %{to}."
+    zh-CN: 使用名称 %{table} 的查询、视图和代码会失效；新名称是 %{to}。
   warn_rename_column:
     en: "Queries and code that use %{table}.%{from} break; the new name is %{to}."
     vi: "Các truy vấn và mã dùng %{table}.%{from} sẽ hỏng; tên mới là %{to}."
+    zh-CN: 使用 %{table}.%{from} 的查询和代码会失效；新名称是 %{to}。
   warn_set_primary_key:
     en: "Replaces the primary key of %{table}; rows that repeat the new key make it fail."
     vi: "Thay khoá chính của %{table}; các dòng trùng khoá mới sẽ làm thao tác thất bại."
+    zh-CN: 替换 %{table} 的主键；有行重复新键时会失败。
   warn_drop_index:
     en: "Drops index %{name} of %{table}; queries that relied on it get slower."
     vi: "Xoá chỉ mục %{name} của %{table}; các truy vấn dựa vào nó sẽ chậm hơn."
+    zh-CN: 删除 %{table} 的索引 %{name}；依赖它的查询会变慢。
   warn_drop_foreign_key:
     en: "Drops foreign key %{name} of %{table}; the database stops checking it."
     vi: "Xoá khoá ngoại %{name} của %{table}; cơ sở dữ liệu sẽ không kiểm tra nó nữa."
+    zh-CN: 删除 %{table} 的外键 %{name}；数据库不再检查它。
   warn_drop_schema:
     en: "Drops schema %{name}; it must be empty unless CASCADE is ticked."
     vi: "Xoá schema %{name}; schema phải rỗng trừ khi tick CASCADE."
+    zh-CN: 删除模式 %{name}；除非勾选 CASCADE，否则它必须为空。
   warn_drop_database:
     en: "Drops database %{name} with every table and row in it."
     vi: "Xoá cơ sở dữ liệu %{name} cùng mọi bảng và dòng trong đó."
+    zh-CN: 删除数据库 %{name} 及其中的每张表和每一行。
   warn_cascade_schema:
     en: "CASCADE also drops every table, view and other object in schema %{name}."
     vi: "CASCADE xoá luôn mọi bảng, khung nhìn và đối tượng khác trong schema %{name}."
+    zh-CN: CASCADE 还会删除模式 %{name} 中的每张表、视图和其他对象。
   warn_rename_namespace:
     en: "Queries, views and code that use the %{kind} name %{name} break; the new name is %{to}."
     vi: "Các truy vấn, khung nhìn và mã dùng tên %{kind} %{name} sẽ hỏng; tên mới là %{to}."
+    zh-CN: 使用%{kind}名称 %{name} 的查询、视图和代码会失效；新名称是 %{to}。
   warn_database_in_use:
     en: "%{label} refuses this while any session is connected to %{name}, tablex's own sessions included; disconnect them first if the server refuses."
     vi: "%{label} từ chối thao tác này khi còn phiên nào kết nối tới %{name}, kể cả phiên của tablex; hãy ngắt chúng trước nếu máy chủ từ chối."
+    zh-CN: 只要还有会话连接着 %{name}（包括 tablex 自己的会话），%{label} 就会拒绝此操作；如果服务器拒绝，请先断开它们。
   duplicate_note_indexes:
     en: "%{count} index(es) are not copied: %{label} has none to create from here."
     vi: "%{count} chỉ mục không được sao chép: %{label} không có chỉ mục nào để tạo từ đây."
+    zh-CN: 有 %{count} 个索引未复制：%{label} 无法在此处创建。
   duplicate_note_foreign_keys:
     en: "%{count} foreign key(s) are not copied: %{label} has none to create from here."
     vi: "%{count} khoá ngoại không được sao chép: %{label} không có khoá ngoại nào để tạo từ đây."
+    zh-CN: 有 %{count} 个外键未复制：%{label} 无法在此处创建。
   duplicate_note_clickhouse:
     en: "The engine, partitioning and TTL of the table are not copied: the copy is a MergeTree table ordered by the same key."
     vi: "Engine, phân vùng và TTL của bảng không được sao chép: bản sao là bảng MergeTree sắp xếp theo cùng khoá."
+    zh-CN: 表的引擎、分区和 TTL 不会复制：副本是按相同键排序的 MergeTree 表。
   values_identical:
     en: The two values are identical.
     vi: Hai giá trị giống hệt nhau.
+    zh-CN: 两个值完全相同。
   empty_value:
     en: Empty
     vi: Rỗng
+    zh-CN: 空
   values_identical_short:
     en: Identical
     vi: Giống nhau
+    zh-CN: 相同
   only_whitespace_differs:
     en: Only whitespace differs.
     vi: Chỉ khác nhau ở khoảng trắng.
+    zh-CN: 仅空白字符不同。
   null_vs_text:
     en: One value is NULL, the other is the text NULL.
     vi: Một giá trị là NULL, giá trị kia là chuỗi NULL.
+    zh-CN: 一个值是 NULL，另一个是文本 NULL。
   format_json:
     en: Format JSON
     vi: Định dạng JSON
+    zh-CN: 格式化 JSON
   sort_keys:
     en: Sort keys
     vi: Sắp xếp khoá
+    zh-CN: 排序键
   ignore_whitespace:
     en: Ignore whitespace
     vi: Bỏ qua khoảng trắng
+    zh-CN: 忽略空白
   split:
     en: Split
     vi: Chia đôi
+    zh-CN: 分栏
   unified:
     en: Unified
     vi: Gộp
+    zh-CN: 统一
   swap:
     en: Swap
     vi: Đổi bên
+    zh-CN: 交换
   compare_options:
     en: Compare options
     vi: Tuỳ chọn so sánh
+    zh-CN: 对比选项
   copy_patch:
     en: Copy the difference
     vi: Sao chép phần khác nhau
+    zh-CN: 复制差异
   clipboard:
     en: Clipboard
     vi: Clipboard
+    zh-CN: 剪贴板
   clipboard_empty:
     en: The clipboard is empty or holds no text.
     vi: Clipboard trống hoặc không chứa văn bản.
+    zh-CN: 剪贴板为空或没有文本。
   value_too_large:
     en: "A value is too large to compare (%{left} and %{right}; the limit is %{max} a side)."
     vi: "Một giá trị quá lớn để so sánh (%{left} và %{right}; giới hạn là %{max} mỗi bên)."
+    zh-CN: 有值太大，无法对比（%{left} 和 %{right}；每侧上限为 %{max}）。
   summary_binary:
     en: Binary values above 1 MiB are compared by size and checksum.
     vi: Giá trị nhị phân trên 1 MiB được so sánh theo kích thước và checksum.
+    zh-CN: 超过 1 MiB 的二进制值按大小和校验和对比。
   summary_text:
     en: A single line above 64 KiB is compared by size and checksum.
     vi: Một dòng đơn trên 64 KiB được so sánh theo kích thước và checksum.
+    zh-CN: 超过 64 KiB 的单行按大小和校验和对比。
   summary_side:
     en: "%{label}: %{size} (%{bytes} bytes), SHA-256 %{sha}"
     vi: "%{label}: %{size} (%{bytes} byte), SHA-256 %{sha}"
+    zh-CN: "%{label}：%{size}（%{bytes} 字节），SHA-256 %{sha}"
   summary_first_difference:
     en: "First difference at byte %{offset}."
     vi: "Khác nhau đầu tiên ở byte %{offset}."
+    zh-CN: 第一处差异在字节 %{offset}。
   title_detach_partition:
     en: "Detach partition %{child} from %{parent}"
     vi: "Tách phân vùng %{child} khỏi %{parent}"
+    zh-CN: 将分区 %{child} 从 %{parent} 分离
   title_attach_partition:
     en: "Attach %{child} as a partition of %{parent}"
     vi: "Gắn %{child} làm phân vùng của %{parent}"
+    zh-CN: 将 %{child} 附加为 %{parent} 的分区
   title_create_partition:
     en: "Create partition %{child} of %{parent}"
     vi: "Tạo phân vùng %{child} của %{parent}"
+    zh-CN: 创建 %{parent} 的分区 %{child}
   title_truncate_partition:
     en: "Truncate partition %{partition} of %{table}"
     vi: "Làm rỗng phân vùng %{partition} của %{table}"
+    zh-CN: 清空 %{table} 的分区 %{partition}
   title_drop_partition:
     en: "Drop partition %{partition} of %{table}"
     vi: "Xoá phân vùng %{partition} của %{table}"
+    zh-CN: 删除 %{table} 的分区 %{partition}
   title_add_partition:
     en: "Add partition %{partition} to %{table}"
     vi: "Thêm phân vùng %{partition} vào %{table}"
+    zh-CN: 向 %{table} 添加分区 %{partition}
   title_convert_partition:
     en: "Turn partition %{partition} of %{table} into the table %{to}"
     vi: "Biến phân vùng %{partition} của %{table} thành bảng %{to}"
+    zh-CN: 将 %{table} 的分区 %{partition} 变为表 %{to}
   warn_detach_partition:
     en: "%{child} stays as a table of its own, but the rows it holds are no longer part of %{parent}: queries on %{parent} stop seeing them."
     vi: "%{child} vẫn còn là một bảng riêng, nhưng các dòng của nó không còn thuộc %{parent}: truy vấn trên %{parent} sẽ không thấy chúng nữa."
+    zh-CN: "%{child} 仍作为独立的表保留，但其中的行不再属于 %{parent}：对 %{parent} 的查询不再看到它们。"
   warn_attach_partition:
     en: "The server checks every row of %{child} against the bound (a table scan, unless it has a matching CHECK constraint) and refuses the attach when one is outside it."
     vi: "Máy chủ kiểm tra từng dòng của %{child} theo giới hạn (quét cả bảng, trừ khi nó có ràng buộc CHECK khớp) và từ chối việc gắn nếu có dòng nằm ngoài."
+    zh-CN: 服务器会按边界检查 %{child} 的每一行（除非有匹配的 CHECK 约束，否则要全表扫描），只要有一行在边界之外就会拒绝附加。
   warn_truncate_partition:
     en: "Deletes every row of partition %{partition} of %{table}; this cannot be undone."
     vi: "Xoá mọi dòng của phân vùng %{partition} của %{table}; không thể hoàn tác."
+    zh-CN: 删除 %{table} 的分区 %{partition} 的每一行；此操作无法撤销。
   warn_drop_partition:
     en: "Drops partition %{partition} of %{table} with every row in it; this cannot be undone."
     vi: "Xoá phân vùng %{partition} của %{table} cùng mọi dòng trong đó; không thể hoàn tác."
+    zh-CN: 删除 %{table} 的分区 %{partition} 及其中的每一行；此操作无法撤销。
   warn_convert_partition:
     en: "Partition %{partition} leaves %{table}: its rows move into a table of their own."
     vi: "Phân vùng %{partition} rời khỏi %{table}: các dòng của nó chuyển sang một bảng riêng."
+    zh-CN: 分区 %{partition} 离开 %{table}：其行会移入一张独立的表。
   detach_partition:
     en: "Detach Partition…"
     vi: "Tách phân vùng…"
+    zh-CN: 分离分区…
   detach_concurrently:
     en: "Detach concurrently (no long lock)"
     vi: "Tách đồng thời (không giữ khoá lâu)"
+    zh-CN: 并发分离（不长时间加锁）
   attach_partition:
     en: "Attach Partition…"
     vi: "Gắn phân vùng…"
+    zh-CN: 附加分区…
   create_partition:
     en: "Create Partition…"
     vi: "Tạo phân vùng…"
+    zh-CN: 创建分区…
   add_partition:
     en: "Add Partition…"
     vi: "Thêm phân vùng…"
+    zh-CN: 添加分区…
   drop_partition:
     en: "Drop Partition…"
     vi: "Xoá phân vùng…"
+    zh-CN: 删除分区…
   truncate_partition:
     en: "Truncate Partition…"
     vi: "Làm rỗng phân vùng…"
+    zh-CN: 清空分区…
   convert_partition:
     en: "Detach to Table…"
     vi: "Tách thành bảng…"
+    zh-CN: 分离为表…
   partition_table_prompt:
     en: "Table to attach (schema.table or table)"
     vi: "Bảng cần gắn (schema.bảng hoặc bảng)"
+    zh-CN: 要附加的表（schema.table 或 table）
   partition_name_prompt:
     en: "Name of the new partition"
     vi: "Tên phân vùng mới"
+    zh-CN: 新分区的名称
   partition_new_table_prompt:
     en: "Name of the new table"
     vi: "Tên bảng mới"
+    zh-CN: 新表的名称
   partition_bound_prompt:
     en: "Bound: FROM (...) TO (...), IN (...), WITH (MODULUS m, REMAINDER r) or DEFAULT"
     vi: "Giới hạn: FROM (...) TO (...), IN (...), WITH (MODULUS m, REMAINDER r) hoặc DEFAULT"
+    zh-CN: 边界：FROM (...) TO (...)、IN (...)、WITH (MODULUS m, REMAINDER r) 或 DEFAULT
   partition_values_prompt:
     en: "Values: LESS THAN (...) or IN (...)"
     vi: "Giá trị: LESS THAN (...) hoặc IN (...)"
+    zh-CN: 值：LESS THAN (...) 或 IN (...)
   partition_bound_required:
     en: "Enter the bound of the partition."
     vi: "Nhập giới hạn của phân vùng."
+    zh-CN: 请输入分区的边界。
   partition_dialog_note:
     en: "The SQL is shown next, and nothing runs until you apply it."
     vi: "SQL sẽ được hiển thị ở bước tiếp theo và không có gì chạy cho đến khi bạn áp dụng."
+    zh-CN: 接下来会显示 SQL，在你应用之前不会执行任何操作。

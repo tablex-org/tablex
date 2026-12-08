@@ -3,123 +3,164 @@ mongo_shell:
   the_mongodb_shell_plugin_is_not:
     en: "The MongoDB Shell plugin is not installed (or its file changed since it was installed). Install it from the Driver Manager"
     vi: "Plugin MongoDB Shell chưa được cài (hoặc tệp của nó đã đổi kể từ khi cài). Hãy cài nó từ Quản lý driver"
+    zh-CN: 未安装 MongoDB Shell 插件（或安装后其文件已更改）。请从驱动管理器安装
   tablex_has_no_data_directory_so_no:
     en: "tablex has no data directory, so no MongoDB Shell plugin can be installed"
     vi: "tablex không có thư mục dữ liệu, nên không cài được plugin MongoDB Shell"
+    zh-CN: tablex 没有数据目录，因此无法安装 MongoDB Shell 插件
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   the_plugin_runs_scripts_in_a_separate:
     en: "The plugin runs scripts in a separate process and is downloaded from the driver catalog, verified, then installed from the Driver Manager."
     vi: "Plugin chạy script trong một tiến trình riêng và được tải từ danh sách driver, xác minh, rồi cài từ Quản lý driver."
+    zh-CN: 该插件在单独的进程中运行脚本，从驱动目录下载并验证后，通过驱动管理器安装。
   open_driver_manager:
     en: "Open Driver Manager"
     vi: "Mở Quản lý driver"
+    zh-CN: 打开驱动管理器
   this_is_a_mongodb_shell_script_but:
     en: "This is a MongoDB shell script, but the MongoDB Shell plugin is not available: %{reason}."
     vi: "Đây là một script MongoDB shell, nhưng plugin MongoDB Shell không khả dụng: %{reason}."
+    zh-CN: 这是 MongoDB shell 脚本，但 MongoDB Shell 插件不可用：%{reason}。
   mongodb_shell_plugin_is_not_available:
     en: "MongoDB Shell plugin is not available"
     vi: "Plugin MongoDB Shell không khả dụng"
+    zh-CN: MongoDB Shell 插件不可用
   install_driver_and_run:
     en: "Install driver and run"
     vi: "Cài driver và chạy"
+    zh-CN: 安装驱动并运行
   update_driver_and_run:
     en: "Update driver and run"
     vi: "Cập nhật driver và chạy"
+    zh-CN: 更新驱动并运行
   this_is_a_mongodb_shell_script_the:
     en: "This is a MongoDB shell script. The MongoDB Shell plugin %{p1} (%{p2})."
     vi: "Đây là một script MongoDB shell. Plugin MongoDB Shell %{p1} (%{p2})."
+    zh-CN: 这是 MongoDB shell 脚本。MongoDB Shell 插件%{p1}（%{p2}）。
   install:
     en: "Install"
     vi: "Cài đặt"
+    zh-CN: 安装
   update:
     en: "Update"
     vi: "Cập nhật"
+    zh-CN: 更新
   this_is_a_mongodb_shell_script:
     en: "This is a MongoDB shell script. Install the MongoDB Shell plugin (%{p1})?"
     vi: "Đây là một script MongoDB shell. Cài plugin MongoDB Shell (%{p1})?"
+    zh-CN: 这是 MongoDB shell 脚本。要安装 MongoDB Shell 插件 (%{p1}) 吗？
   install_the_mongodb_shell_plugin:
     en: "Install the MongoDB Shell plugin?"
     vi: "Cài plugin MongoDB Shell?"
+    zh-CN: 安装 MongoDB Shell 插件？
   the_catalog_offers_no_build_of_it_for:
     en: "the catalog offers no build of it for this system"
     vi: "danh sách không có bản dựng của nó cho hệ thống này"
+    zh-CN: 目录中没有适用于此系统的构建
   the_driver_catalog_is_still_loading:
     en: "the driver catalog is still loading"
     vi: "danh sách driver vẫn đang tải"
+    zh-CN: 驱动目录仍在加载
   the_driver_catalog_does_not_list_it:
     en: "the driver catalog does not list it (check the connection and \"Check for updates\" in the Driver Manager)"
     vi: "danh sách driver không có nó (hãy kiểm tra kết nối và \"Kiểm tra cập nhật\" trong Quản lý driver)"
+    zh-CN: 驱动目录中没有它（请检查连接，并在驱动管理器中“检查更新”）
   the_driver_first:
     en: "%{p1} the %{p2} driver first?"
     vi: "%{p1} driver %{p2} trước?"
+    zh-CN: 先%{p1} %{p2} 驱动？
   copy:
     en: "Copy"
     vi: "Sao chép"
+    zh-CN: 复制
   truncated:
     en: " · truncated"
     vi: "· đã cắt bớt"
+    zh-CN: " · 已截断"
   installing_the_mongodb_driver_first:
     en: "Installing the MongoDB driver first… the plugin and the script follow"
     vi: "Đang cài driver MongoDB trước… plugin và script sẽ theo sau"
+    zh-CN: 正在先安装 MongoDB 驱动… 然后是插件和脚本
   installing_the_mongodb_shell_plugin:
     en: "Installing the MongoDB Shell plugin… %{p1}% · the script runs when it is in"
     vi: "Đang cài plugin MongoDB Shell… %{p1}% · script sẽ chạy khi nó cài xong"
+    zh-CN: 正在安装 MongoDB Shell 插件… %{p1}% · 安装完成后运行脚本
   output:
     en: "Output (%{output_lines})"
     vi: "Đầu ra (%{output_lines})"
+    zh-CN: 输出（%{output_lines}）
   more:
     en: "More"
     vi: "Thêm"
+    zh-CN: 更多
   shell_finished_no_result:
     en: "Shell finished · no result"
     vi: "Shell đã xong · không có kết quả"
+    zh-CN: Shell 已完成 · 无结果
   shell_result_documents:
     en: "Shell result · %{p1} documents"
     vi: "Kết quả shell · %{p1} document"
+    zh-CN: Shell 结果 · %{p1} 个文档
   shell_result_1_document:
     en: "Shell result · 1 document"
     vi: "Kết quả shell · 1 document"
+    zh-CN: Shell 结果 · 1 个文档
   shell_result_text:
     en: "Shell result · text"
     vi: "Kết quả shell · văn bản"
+    zh-CN: Shell 结果 · 文本
   output_line:
     en: "Output · %{count} line%{p1}%{p2}"
     vi: "Đầu ra · %{count} dòng%{p1}%{p2}"
+    zh-CN: 输出 · %{count} 行%{p1}%{p2}
   cannot_run_shell_scripts:
     en: "cannot run shell scripts"
     vi: "không chạy được script shell"
+    zh-CN: 无法运行 shell 脚本
   the_connection_was_reopened_so_the:
     en: "The connection was reopened, so the cursor is gone. Run the script again"
     vi: "Kết nối đã được mở lại nên con trỏ không còn. Hãy chạy lại script"
+    zh-CN: 连接已重新打开，游标已失效。请再次运行脚本
   could_not_connect_mongodb_driver:
     en: "Could not connect MongoDB driver; check connection status"
     vi: "Không kết nối được driver MongoDB; hãy kiểm tra trạng thái kết nối"
+    zh-CN: 无法连接 MongoDB 驱动；请检查连接状态
   mongodb_shell_scripts_are_unavailable:
     en: "MongoDB shell scripts are unavailable in a UI scenario"
     vi: "Script MongoDB shell không khả dụng trong kịch bản giao diện"
+    zh-CN: UI 场景中无法使用 MongoDB shell 脚本
   mongodb_connection_is_unavailable:
     en: "MongoDB connection is unavailable"
     vi: "Kết nối MongoDB không khả dụng"
+    zh-CN: MongoDB 连接不可用
   could_not_install_the_mongodb_shell:
     en: "Could not install the MongoDB Shell plugin: %{reason}"
     vi: "Không cài được plugin MongoDB Shell: %{reason}"
+    zh-CN: 无法安装 MongoDB Shell 插件：%{reason}
   the_install_could_not_start_open_the:
     en: "the install could not start; open the Driver Manager"
     vi: "không bắt đầu được việc cài; hãy mở Quản lý driver"
+    zh-CN: 无法开始安装；请打开驱动管理器
   the_catalog_is_no_longer_trusted:
     en: "the catalog is no longer trusted"
     vi: "danh sách driver không còn được tin cậy"
+    zh-CN: 目录不再受信任
   the_install_was_cancelled:
     en: "the install was cancelled"
     vi: "lần cài đã bị huỷ"
+    zh-CN: 安装已取消
   another_install_is_running_try_again:
     en: "another install is running; try again"
     vi: "một lần cài khác đang chạy; hãy thử lại"
+    zh-CN: 另一个安装正在运行；请重试
   the_catalog_does_not_offer_it:
     en: "the catalog does not offer it"
     vi: "danh sách driver không cung cấp nó"
+    zh-CN: 目录没有提供它
   its_driver_was_not_installed:
     en: "its driver was not installed"
     vi: "trình điều khiển của nó chưa được cài"
+    zh-CN: 它的驱动尚未安装

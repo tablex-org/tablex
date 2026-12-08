@@ -3,231 +3,308 @@ properties:
   name:
     en: "Name"
     vi: "Tên"
+    zh-CN: 名称
   type:
     en: "Type"
     vi: "Kiểu"
+    zh-CN: 类型
   columns:
     en: "Columns"
     vi: "Cột"
+    zh-CN: 列
   definition:
     en: "Definition"
     vi: "Định nghĩa"
+    zh-CN: 定义
   references:
     en: "References"
     vi: "Tham chiếu"
+    zh-CN: 引用
   on_update:
     en: "On Update"
     vi: "Khi cập nhật"
+    zh-CN: 更新时
   on_delete:
     en: "On Delete"
     vi: "Khi xoá"
+    zh-CN: 删除时
   unique:
     en: "Unique"
     vi: "Duy nhất"
+    zh-CN: 唯一
   primary:
     en: "Primary"
     vi: "Khoá chính"
+    zh-CN: 主键
   method:
     en: "Method"
     vi: "Phương thức"
+    zh-CN: 方法
   from_table:
     en: "From Table"
     vi: "Từ bảng"
+    zh-CN: 来源表
   to_columns:
     en: "To Columns"
     vi: "Đến cột"
+    zh-CN: 目标列
   timing:
     en: "Timing"
     vi: "Thời điểm"
+    zh-CN: 时机
   events:
     en: "Events"
     vi: "Sự kiện"
+    zh-CN: 事件
   enabled:
     en: "Enabled"
     vi: "Bật"
+    zh-CN: 已启用
   nullable:
     en: "Nullable"
     vi: "Null"
+    zh-CN: 可为空
   key:
     en: "Key"
     vi: "Khoá"
+    zh-CN: 键
   default:
     en: "Default"
     vi: "Mặc định"
+    zh-CN: 默认值
   comment:
     en: "Comment"
     vi: "Ghi chú"
+    zh-CN: 注释
   partition_bound:
     en: "Bound"
     vi: "Giới hạn"
+    zh-CN: 边界
   rows_estimate:
     en: "Rows (estimate)"
     vi: "Số dòng (ước tính)"
+    zh-CN: 行数（估计）
   data_size:
     en: "Data"
     vi: "Dữ liệu"
+    zh-CN: 数据
   index_size:
     en: "Index"
     vi: "Chỉ mục"
+    zh-CN: 索引
   created:
     en: "Created"
     vi: "Ngày tạo"
+    zh-CN: 创建时间
   yes:
     en: "Yes"
     vi: "Có"
+    zh-CN: 是
   no:
     en: "No"
     vi: "Không"
+    zh-CN: 否
   check:
     en: "Check"
     vi: "Check"
+    zh-CN: 检查
   exclusion:
     en: "Exclusion"
     vi: "Exclusion"
+    zh-CN: 排他
   other:
     en: "Other"
     vi: "Khác"
+    zh-CN: 其他
   tab_columns:
     en: "Columns"
     vi: "Cột"
+    zh-CN: 列
   tab_keys:
     en: "Keys"
     vi: "Khoá"
+    zh-CN: 键
   tab_foreign_keys:
     en: "Foreign Keys"
     vi: "Khoá ngoại"
+    zh-CN: 外键
   tab_indexes:
     en: "Indexes"
     vi: "Chỉ mục"
+    zh-CN: 索引
   tab_references:
     en: "References"
     vi: "Tham chiếu"
+    zh-CN: 引用
   tab_triggers:
     en: "Triggers"
     vi: "Trigger"
+    zh-CN: 触发器
   tab_partitions:
     en: "Partitions"
     vi: "Phân vùng"
+    zh-CN: 分区
   tab_ddl:
     en: "DDL"
     vi: "DDL"
+    zh-CN: DDL
   filter_fields:
     en: "Filter fields"
     vi: "Lọc trường"
+    zh-CN: 筛选字段
   filter_keys:
     en: "Filter keys"
     vi: "Lọc khoá"
+    zh-CN: 筛选键
   filter_foreign_keys:
     en: "Filter foreign keys"
     vi: "Lọc khoá ngoại"
+    zh-CN: 筛选外键
   filter_indexes:
     en: "Filter indexes"
     vi: "Lọc chỉ mục"
+    zh-CN: 筛选索引
   filter_references:
     en: "Filter references"
     vi: "Lọc tham chiếu"
+    zh-CN: 筛选引用
   filter_triggers:
     en: "Filter triggers"
     vi: "Lọc trigger"
+    zh-CN: 筛选触发器
   filter_partitions:
     en: "Filter partitions"
     vi: "Lọc phân vùng"
+    zh-CN: 筛选分区
   refresh:
     en: "Refresh table properties"
     vi: "Làm mới thuộc tính bảng"
+    zh-CN: 刷新表属性
   loading:
     en: "Loading keys, indexes and DDL…"
     vi: "Đang tải khoá, chỉ mục và DDL…"
+    zh-CN: 正在加载键、索引和 DDL…
   load_failed:
     en: "Couldn't load table properties: %{error}"
     vi: "Không tải được thuộc tính bảng: %{error}"
+    zh-CN: 无法加载表属性：%{error}
   retry:
     en: "Retry"
     vi: "Thử lại"
+    zh-CN: 重试
   copy:
     en: "Copy"
     vi: "Sao chép"
+    zh-CN: 复制
   none_keys:
     en: "No keys"
     vi: "Không có khoá"
+    zh-CN: 没有键
   none_foreign_keys:
     en: "No foreign keys"
     vi: "Không có khoá ngoại"
+    zh-CN: 没有外键
   none_indexes:
     en: "No indexes"
     vi: "Không có chỉ mục"
+    zh-CN: 没有索引
   none_references:
     en: "No references"
     vi: "Không có tham chiếu"
+    zh-CN: 没有引用
   none_triggers:
     en: "No triggers"
     vi: "Không có trigger"
+    zh-CN: 没有触发器
   none_partitions:
     en: "No partitions"
     vi: "Không có phân vùng"
+    zh-CN: 没有分区
   none_fields:
     en: "No fields"
     vi: "Không có trường"
+    zh-CN: 没有字段
   none_ddl:
     en: "No DDL"
     vi: "Không có DDL"
+    zh-CN: 没有 DDL
   no_match_keys:
     en: "No matching keys"
     vi: "Không có khoá khớp"
+    zh-CN: 没有匹配的键
   no_match_foreign_keys:
     en: "No matching foreign keys"
     vi: "Không có khoá ngoại khớp"
+    zh-CN: 没有匹配的外键
   no_match_indexes:
     en: "No matching indexes"
     vi: "Không có chỉ mục khớp"
+    zh-CN: 没有匹配的索引
   no_match_references:
     en: "No matching references"
     vi: "Không có tham chiếu khớp"
+    zh-CN: 没有匹配的引用
   no_match_triggers:
     en: "No matching triggers"
     vi: "Không có trigger khớp"
+    zh-CN: 没有匹配的触发器
   no_match_partitions:
     en: "No matching partitions"
     vi: "Không có phân vùng khớp"
+    zh-CN: 没有匹配的分区
   no_match_fields:
     en: "No matching fields"
     vi: "Không có trường khớp"
+    zh-CN: 没有匹配的字段
   no_match_ddl:
     en: "No matching DDL"
     vi: "Không có DDL khớp"
+    zh-CN: 没有匹配的 DDL
   not_connected:
     en: "The connection is not open"
     vi: "Kết nối chưa được mở"
+    zh-CN: 连接未打开
   unreadable:
     en: "Unreadable table properties: %{error}"
     vi: "Không đọc được thuộc tính bảng: %{error}"
+    zh-CN: 无法读取表属性：%{error}
   rail_grid:
     en: "Grid"
     vi: "Lưới"
+    zh-CN: 网格
   rail_properties:
     en: "Properties"
     vi: "Thuộc tính"
+    zh-CN: 属性
   rail_diagram:
     en: "Diagram"
     vi: "Sơ đồ"
+    zh-CN: 关系图
   rail_plan:
     en: "Explain plan"
     vi: "Kế hoạch thực thi"
+    zh-CN: 执行计划
   rail_back:
     en: "Back to the grid"
     vi: "Quay lại lưới"
+    zh-CN: 返回网格
   rail_chart:
     en: "Chart"
     vi: "Biểu đồ"
+    zh-CN: 图表
   chart_redis:
     en: "Charts are not available for Redis results"
     vi: "Redis không hỗ trợ biểu đồ"
+    zh-CN: Redis 结果不支持图表
   chart_empty:
     en: "No result to chart"
     vi: "Không có kết quả để vẽ biểu đồ"
+    zh-CN: 没有可绘制图表的结果
   columns_title:
     en: "Columns (%{count})"
     vi: "Cột (%{count})"
+    zh-CN: 列（%{count}）
   columns_title_filtered:
     en: "Columns (%{shown}/%{total})"
     vi: "Cột (%{shown}/%{total})"
+    zh-CN: 列（%{shown}/%{total}）
