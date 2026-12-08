@@ -265,6 +265,28 @@ fn a_cluster_lists_every_masters_keys_and_runs_commands_on_the_right_node() {
     assert_eq!(column(&batch, "value"), ["1", "2"]);
     assert!(driver.text("DBSIZE").unwrap().parse::<u64>().unwrap() >= 300, "DBSIZE is the sum of the masters");
 
+    // `SCAN` of the console visits every master, the cursor says which one it is in.
+    let mut scanned = HashSet::new();
+    let mut cursor = "0".to_owned();
+    for _ in 0..400 {
+        let page = driver.command(&format!("SCAN {cursor} MATCH {tag}:k* COUNT 40")).expect("console SCAN");
+        let batch = driver.batch(&page);
+        let values = column(&batch, "value");
+        cursor = values[0].clone();
+        if batch.num_rows() > 1 {
+            // The keys come as the second element: a list shown as text.
+            scanned.extend(values[1].trim_matches(|ch| ch == '[' || ch == ']').split(", ").map(str::to_owned));
+        }
+        if cursor == "0" {
+            break;
+        }
+        assert!(cursor.contains('|'), "{cursor}");
+    }
+    assert_eq!(cursor, "0", "the scan ended");
+    assert!(expected.iter().filter(|key| !key.ends_with("k001") && !key.ends_with("k002")).all(|key| scanned.contains(key)), "{} keys scanned", scanned.len());
+    let refused = driver.command("SCAN 77").map(|_| ()).expect_err("a standalone cursor");
+    assert!(rejected(refused).contains("cursor of SCAN on a cluster"));
+
     // Per node: INFO of every master, CLIENT LIST of every node, one chosen node.
     let page = driver.command_with("INFO server", serde_json::json!({"scope": "masters"})).expect("INFO on each master");
     let batch = driver.batch(&page);

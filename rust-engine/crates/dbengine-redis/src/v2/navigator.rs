@@ -59,6 +59,8 @@ fn database_of(request: &NavigatorRequest) -> Result<Option<u32>, BackendError> 
 async fn databases(connection: &RedisConn) -> Result<NavigatorPage, BackendError> {
     let infos = {
         let mut con = connection.connection.lock().await;
+        // A call that was dropped half way (a timeout) may have left a node chosen.
+        con.unpin();
         if con.is_cluster() {
             cluster_databases(&mut con).await?
         } else {
@@ -137,6 +139,7 @@ async fn keys(
     };
 
     let mut con = connection.connection.lock().await;
+    con.unpin();
     con.select(db).await?;
     // One server is scanned on its own; a cluster node by node, in address order, so the cursor of a
     // page says which node it stopped in.

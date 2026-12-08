@@ -474,6 +474,8 @@ pub(super) async fn run(
     };
     let verb = plan.args[0].to_ascii_uppercase();
     let reply = match &plan.target {
+        // `SCAN` of a cluster visits the masters one after the other (the client library would read one node at random).
+        Target::Routed if con.is_cluster() && verb == "SCAN" => cluster_scan(con, plan).await?,
         Target::Routed => run_once(con, plan, &verb).await?,
         Target::Node(addr) => {
             let node = con
@@ -526,6 +528,45 @@ pub(super) async fn run(
             truncated,
         } => Ok(query_output(batch, total, truncated, true, context)),
     }
+}
+
+/// `SCAN <cursor> [MATCH ..] [COUNT ..] [TYPE ..]` of a cluster: the master being read, then the next one. The cursor is `0` to
+/// begin and then what the last answer said (`<host:port>|<cursor of that master>`, as the key browser's); the answer has the shape
+/// of `SCAN`'s, and cursor `0` says every master was read.
+async fn cluster_scan(con: &mut Conn, plan: &Plan) -> Result<Value, BackendError> {
+    let bad = |message: &str| BackendError::with_code("query.bad_request", message.to_owned());
+    let masters: Vec<_> = con.cluster_nodes().await?.into_iter().filter(|node| node.master).collect();
+    let given = plan.args.get(1).map_or("0", String::as_str);
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let (mut at, cursor) = match given.split_once('|') {
+        None if given == "0" => (0, given),
+        Some((node, cursor)) if digits(cursor) => {
+            let at = masters.iter().position(|master| master.addr() == node).ok_or_else(|| {
+                BackendError::with_code("query.stale_cursor", "the cluster changed while it was scanned: start again from 0")
+            })?;
+            (at, cursor)
+        }
+        _ => return Err(bad("the cursor of SCAN on a cluster is 0, or the one the last SCAN answered")),
+    };
+    let Some(master) = masters.get(at) else {
+        return Err(bad("the cluster names no master to scan"));
+    };
+    let mut command = redis::cmd("SCAN");
+    command.arg(cursor);
+    for arg in plan.args.iter().skip(2) {
+        command.arg(arg.as_str());
+    }
+    con.pin(master);
+    let reply = command.query_async::<(String, Value)>(con).await;
+    con.unpin();
+    let (next, keys) = reply.map_err(|error| redis_error("Redis command failed", error))?;
+    let next = if next == "0" {
+        at += 1;
+        masters.get(at).map_or_else(|| "0".to_owned(), |master| format!("{}|0", master.addr()))
+    } else {
+        format!("{}|{next}", masters[at].addr())
+    };
+    Ok(Value::Array(vec![Value::BulkString(next.into_bytes()), keys]))
 }
 
 /// Sizes (when it can) and runs the command once, where the connection sends it.

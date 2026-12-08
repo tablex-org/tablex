@@ -709,6 +709,10 @@ mod tests {
         assert!(config.cluster_client().is_ok());
         let secure = Config::parse("rediss://c1:7000?mode=cluster").unwrap();
         assert!(matches!(secure.tls_mode(), Some(TlsMode::Secure)));
+        // Sentinels over TLS: every Sentinel address and the master it names are TLS ones.
+        let sentinel = Config::parse("rediss://s1:26379?mode=sentinel&master=main&nodes=s2#insecure").unwrap();
+        assert!(sentinel.nodes.iter().all(|addr| matches!(addr, ConnectionAddr::TcpTls { insecure: true, .. })));
+        assert!(sentinel.sentinel_client().is_ok());
     }
 
     #[test]

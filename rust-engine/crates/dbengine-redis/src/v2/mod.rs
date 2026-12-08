@@ -29,6 +29,7 @@
 //!   the server's `CROSSSLOT` error; `RENAME` across slots is the same error. `payload.node` (`host:port`) runs a command on
 //!   one node, `payload.scope` (`masters` or `nodes`) on each in turn, answered as rows `node`, `value` (text or number
 //!   replies only); on one server the scope is the one connection with an empty `node`;
+//!   a console `SCAN` visits the masters one after the other (cursor `0`, then `<host:port>|<cursor>` as the navigator's);
 //! * `redis.slowlog` reads every master and merges (adds `node` and `node_id` columns, `id` numbers the merged list), and
 //!   `slowlog_reset` clears every master;
 //! * `redis.pubsub` subscribes on the first seed that answers (a published message reaches every node).
@@ -293,7 +294,9 @@ async fn lock<'a, 'op: 'a>(
     connection: &'op RedisConn,
     operation: &'a mut OperationGuard<'_>,
 ) -> Result<Active<'a, 'op>, BackendError> {
-    let guard = connection.connection.lock().await;
+    let mut guard = connection.connection.lock().await;
+    // A call that was dropped half way (a timeout) may have left a node chosen.
+    guard.unpin();
     operation.activate(guard)
 }
 
