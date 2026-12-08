@@ -16,6 +16,36 @@ use crate::ports::ConnectionKind;
 use crate::result::QueryResult;
 use serde::{Deserialize, Serialize};
 
+/// The first character of the `database` of a statement the layer itself sends to a Redis cluster to say where it runs (`\u{1}nodes`,
+/// `\u{1}masters`, `\u{1}on host:port`). A control character: the statement tools refuse it in a database name, so it never comes from
+/// a model.
+pub(crate) const REDIS_TARGET: char = '\u{1}';
+
+/// The `database` that runs a statement on every node of a cluster (`CLIENT LIST`): the page has one row per node.
+pub(crate) fn redis_each_node() -> String {
+    format!("{REDIS_TARGET}nodes")
+}
+
+/// The `database` that runs a statement on every master of a cluster (`INFO`).
+pub(crate) fn redis_each_master() -> String {
+    format!("{REDIS_TARGET}masters")
+}
+
+/// The `database` that runs a statement on the cluster node `node` (`host:port`).
+pub(crate) fn redis_on_node(node: &str) -> String {
+    format!("{REDIS_TARGET}on {node}")
+}
+
+/// The `(node, text)` rows of a result of a statement run on each node of a cluster; `None` for one server (no `node` column, or
+/// no node named), whose result is the statement's own.
+pub(crate) fn per_node(result: &QueryResult) -> Option<Vec<(String, String)>> {
+    if result.columns.len() != 2 || result.columns[0].name != "node" {
+        return None;
+    }
+    let rows: Vec<(String, String)> = result.rows.iter().filter(|row| row.len() == 2).map(|row| (row[0].clone(), row[1].clone())).collect();
+    rows.iter().any(|(node, _)| !node.is_empty()).then_some(rows)
+}
+
 /// The columns every list answers, in order.
 pub(crate) const COLUMNS: [&str; 9] = ["id", "user", "database", "client", "state", "seconds", "wait", "query", "own"];
 
@@ -199,7 +229,7 @@ pub(crate) fn action_sql(kind: ConnectionKind, id: &str, mode: KillMode) -> Resu
                 Terminate => format!("ALTER SYSTEM KILL SESSION '{sid},{serial}' IMMEDIATE"),
             }
         }
-        (ConnectionKind::Redis, Terminate) => format!("CLIENT KILL ID {}", digits(id)?),
+        (ConnectionKind::Redis, Terminate) => format!("CLIENT KILL ID {}", redis_client_id(id)?.0),
         (ConnectionKind::MongoDb, Cancel) => {
             // A number, or the `shard:number` text a sharded cluster gives; sent as JSON, never as text in a command.
             let op = match digits(id) {
@@ -348,6 +378,34 @@ pub(crate) fn redis_items(text: &str, clean: &dyn Fn(&str, usize) -> String) -> 
             })
         })
         .collect()
+}
+
+/// The clients of every node of a cluster. A client's id counts per node, so the id `kill_process` takes names the node too:
+/// `42@10.0.0.1:7000`.
+pub(crate) fn redis_items_of_nodes(nodes: &[(String, String)], clean: &dyn Fn(&str, usize) -> String) -> Vec<ProcessItem> {
+    nodes
+        .iter()
+        .flat_map(|(node, text)| {
+            redis_items(text, clean).into_iter().map(move |mut item| {
+                item.id = format!("{}@{node}", item.id);
+                item
+            })
+        })
+        .collect()
+}
+
+/// The number and the node of a Redis client id: `42` (one server) or `42@host:port` (a node of a cluster).
+pub(crate) fn redis_client_id(id: &str) -> Result<(&str, Option<&str>), AgentError> {
+    let Some((number, node)) = id.split_once('@') else {
+        return Ok((digits(id)?, None));
+    };
+    let valid = !node.is_empty()
+        && node.len() <= 255
+        && node.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b':' | b'[' | b']'));
+    if !valid {
+        return Err(AgentError::invalid("`id` is the id list_processes shows: a number, then `@host:port` for a node of a cluster"));
+    }
+    Ok((digits(number)?, Some(node)))
 }
 
 fn oracle_id_error() -> AgentError {
@@ -552,6 +610,13 @@ not a client";
         assert!(clients[1].own);
         assert_eq!(action_sql(ConnectionKind::Redis, "5", KillMode::Terminate).unwrap(), "CLIENT KILL ID 5");
         assert!(action_sql(ConnectionKind::Redis, "5 6", KillMode::Terminate).is_err());
+        // A client of a cluster node: the node is not part of the statement, it is where the statement runs.
+        assert_eq!(action_sql(ConnectionKind::Redis, "5@10.0.0.2:7001", KillMode::Terminate).unwrap(), "CLIENT KILL ID 5");
+        assert_eq!(redis_client_id("5@10.0.0.2:7001").unwrap(), ("5", Some("10.0.0.2:7001")));
+        assert!(redis_client_id("5@x y").is_err() && redis_client_id("5@").is_err() && redis_client_id("a@h:1").is_err());
+        let nodes = vec![("10.0.0.1:7000".to_owned(), text.to_owned()), ("10.0.0.2:7001".to_owned(), "id=5 addr=1.2.3.4:1 db=0 age=1 idle=0 flags=N cmd=get user=u".to_owned())];
+        let all = redis_items_of_nodes(&nodes, &clean);
+        assert_eq!(all.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["5@10.0.0.1:7000", "7@10.0.0.1:7000", "5@10.0.0.2:7001"]);
         assert_eq!(action_sql(ConnectionKind::MongoDb, "4321", KillMode::Cancel).unwrap(), r#"{"killOp":1,"op":4321}"#);
         assert_eq!(action_sql(ConnectionKind::MongoDb, "sh:7", KillMode::Cancel).unwrap(), r#"{"killOp":1,"op":"sh:7"}"#);
         assert!(action_sql(ConnectionKind::MongoDb, "1}, {\"x", KillMode::Cancel).is_err());

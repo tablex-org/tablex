@@ -287,6 +287,63 @@ fn is_wallet_password_key(key: &str) -> bool {
     key.replace('_', "").eq_ignore_ascii_case("walletpassword")
 }
 
+/// The query option that carries the password of the Sentinels of a Redis connection
+/// (`mode=sentinel`), which is not the one of the data nodes.
+const SENTINEL_PASSWORD_OPTION: &str = "sentinel_password";
+
+/// Whether `key` is the query option of a password of its own (an Oracle wallet's, the Sentinels'): the
+/// form moves it into the credential store and a saved URI never keeps it.
+fn is_extra_password_key(key: &str) -> bool {
+    is_wallet_password_key(key) || key.eq_ignore_ascii_case(SENTINEL_PASSWORD_OPTION)
+}
+
+/// The query option `name` of the URI, decoded (`None` when it is absent or empty).
+fn uri_option(uri: &str, name: &str) -> Option<String> {
+    let query = uri.split('#').next()?.split_once('?')?.1;
+    url::form_urlencoded::parse(query.as_bytes())
+        .find(|(key, value)| !value.is_empty() && key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.into_owned())
+}
+
+/// The deployment a Redis URI names besides a single server: `"sentinel"` or `"cluster"` (`mode=`, any case).
+pub fn redis_mode_of_uri(uri: &str) -> Option<&'static str> {
+    let mode = uri_option(uri, "mode")?;
+    ["sentinel", "cluster"].into_iter().find(|name| mode.eq_ignore_ascii_case(name))
+}
+
+/// Whether the Redis URI names Sentinels (`mode=sentinel`): only then a Sentinel password means anything.
+pub fn uri_has_sentinels(uri: &str) -> bool {
+    uri_option(uri, "mode").is_some_and(|mode| mode.eq_ignore_ascii_case("sentinel"))
+}
+
+/// The Sentinel password a Redis URI carries as the query option `sentinel_password`, if any: the form
+/// moves it into the credential store, and a saved URI never keeps it (see [`sanitized_uri`]).
+pub fn sentinel_password_option_of_uri(uri: &str) -> Option<String> {
+    uri_option(uri, SENTINEL_PASSWORD_OPTION)
+}
+
+/// `uri` with `password` as its Sentinel password option, replacing the one it has.
+pub fn with_sentinel_password(uri: &str, password: &str) -> String {
+    let (before_fragment, fragment) = uri.split_once('#').map_or((uri, None), |(a, b)| (a, Some(b)));
+    let (base, query) = before_fragment.split_once('?').unwrap_or((before_fragment, ""));
+    let mut out = base.to_owned();
+    out.push('?');
+    for pair in query.split('&').filter(|pair| {
+        !pair.is_empty() && !pair.split_once('=').map_or(*pair, |(key, _)| key).eq_ignore_ascii_case(SENTINEL_PASSWORD_OPTION)
+    }) {
+        out.push_str(pair);
+        out.push('&');
+    }
+    out.push_str(SENTINEL_PASSWORD_OPTION);
+    out.push('=');
+    out.extend(url::form_urlencoded::byte_serialize(password.as_bytes()));
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
+}
+
 /// The value of the URI's query option `name` (any case, `_` ignored), read as the Oracle driver
 /// reads it (form decoding). `None` when it is absent or empty.
 fn oracle_option_of_uri(uri: &str, name: &str) -> Option<String> {
@@ -337,7 +394,7 @@ fn split_password_option(query: &str) -> (String, Option<String>) {
         .split('&')
         .filter(|pair| {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            if is_wallet_password_key(key) {
+            if is_extra_password_key(key) {
                 return false;
             }
             if !PASSWORD_OPTIONS.iter().any(|option| key.eq_ignore_ascii_case(option)) {
@@ -367,7 +424,7 @@ fn without_password_option(uri: &str) -> String {
     let (kept, password) = split_password_option(query);
     let any_option = query.split('&').any(|pair| {
         let key = pair.split_once('=').map_or(pair, |(key, _)| key);
-        PASSWORD_OPTIONS.iter().any(|option| key.eq_ignore_ascii_case(option)) || is_wallet_password_key(key)
+        PASSWORD_OPTIONS.iter().any(|option| key.eq_ignore_ascii_case(option)) || is_extra_password_key(key)
     });
     if password.is_none() && !any_option {
         return uri.to_owned();
@@ -425,7 +482,7 @@ pub fn sanitized_uri(uri: &str) -> Result<String, String> {
 
 /// The URI options (lowercase) that [`public_connection_uri`] keeps: routing and TLS choices, never
 /// a secret.
-pub const SHAREABLE_OPTIONS: [&str; 22] = [
+pub const SHAREABLE_OPTIONS: [&str; 26] = [
     "authsource",
     "authmechanism",
     "replicaset",
@@ -450,6 +507,11 @@ pub const SHAREABLE_OPTIONS: [&str; 22] = [
     // Db2: the name the certificate must carry, and how the sign-in travels (encrypted or not), never a credential.
     "server_name",
     "security",
+    // Redis: the deployment (`mode=sentinel|cluster`), its other nodes, the monitored master and the Sentinels' user name.
+    "mode",
+    "nodes",
+    "master",
+    "sentinel_user",
 ];
 
 /// A shareable URI: no userinfo password, secret-valued query option, or fragment.
@@ -1116,6 +1178,12 @@ impl RuntimeUri {
         Self::new(with_wallet_password(&self.0, password))
     }
 
+    /// This address with `password` as its Sentinel password (see [`with_sentinel_password`]).
+    #[must_use]
+    pub fn with_sentinel_password(&self, password: &str) -> Self {
+        Self::new(with_sentinel_password(&self.0, password))
+    }
+
     /// The text, for tests only.
     #[cfg(any(test, feature = "testing"))]
     pub fn expose_for_test(&self) -> &str {
@@ -1188,10 +1256,39 @@ pub(crate) fn resolve_runtime_uri_with(
         session.map(str::to_owned)
     };
     let uri = resolve_runtime_uri_from(conn, password.as_deref())?;
-    Ok(match load_wallet_password(conn, store)? {
+    let uri = match load_wallet_password(conn, store)? {
         Some(wallet) => with_wallet_password(&uri, &wallet),
         None => uri,
+    };
+    Ok(match load_sentinel_password(conn, store)? {
+        Some(sentinel) => with_sentinel_password(&uri, &sentinel),
+        None => uri,
     })
+}
+
+/// [`load_sentinel_password`] for a front end (the dialog's Test button).
+pub fn saved_sentinel_password(conn: &SavedConnection, store: &dyn CredentialStore) -> Result<Option<String>, String> {
+    load_sentinel_password(conn, store).map_err(|error| error.to_string())
+}
+
+/// The Sentinel password saved for a Redis connection that names Sentinels (read the way the
+/// password is: the record's id in capitals, else in lowercase). Any other connection reads nothing:
+/// a store that is locked does not matter to it.
+fn load_sentinel_password(conn: &SavedConnection, store: &dyn CredentialStore) -> Result<Option<String>, RuntimeUriError> {
+    if conn.kind != ConnectionKind::Redis || !uri_has_sentinels(&conn.uri) {
+        return Ok(None);
+    }
+    let account = conn.id.to_string();
+    let load = |account: &str| match store.load(SecretKind::SentinelPassword, account) {
+        Ok(password) => Ok(password),
+        Err(credentials::CredentialError::NoKeyring) => Ok(None),
+        Err(error) => Err(RuntimeUriError::Store(error.to_string())),
+    };
+    let found = match load(&account.to_uppercase())? {
+        Some(password) => Some(password),
+        None => load(&account)?,
+    };
+    Ok(found.filter(|password| !password.is_empty()))
 }
 
 /// [`load_wallet_password`] for a front end (the dialog's Test button).
@@ -1788,6 +1885,23 @@ mod tests {
             ConnectionKind::from_persisted(DB_TYPE_REDIS),
             Some(ConnectionKind::Redis)
         );
+    }
+
+    #[test]
+    fn the_sentinel_password_is_an_option_of_its_own_that_a_saved_uri_never_keeps() {
+        let typed = "redis://app:pw@s1.example.com:26379?mode=sentinel&master=main&sentinel_user=watch&sentinel_password=w%26w";
+        assert_eq!(sentinel_password_option_of_uri(typed).as_deref(), Some("w&w"));
+        assert_eq!(sanitized_uri(typed).unwrap(), "redis://app@s1.example.com:26379?mode=sentinel&master=main&sentinel_user=watch");
+        assert_eq!(
+            with_sentinel_password("redis://h?mode=sentinel&sentinel_password=old&master=m", "n w"),
+            "redis://h?mode=sentinel&master=m&sentinel_password=n+w"
+        );
+        assert!(uri_has_sentinels(typed) && !uri_has_sentinels("redis://h?mode=cluster") && !uri_has_sentinels("redis://h"));
+        assert_eq!(redis_mode_of_uri("redis://h?mode=CLUSTER"), Some("cluster"));
+        assert_eq!(redis_mode_of_uri("redis://h?mode=standalone"), None);
+        assert_eq!(redis_mode_of_uri("duckdb:///x.db?mode=ro"), None);
+        // A shared URL keeps the deployment and the Sentinels' user name, never the password.
+        assert_eq!(public_connection_uri(typed).unwrap(), "redis://app@s1.example.com:26379?mode=sentinel&master=main&sentinel_user=watch");
     }
 
     #[test]

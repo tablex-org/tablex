@@ -10,6 +10,8 @@
 //! TABLEX_TEST_ORACLE_URI=oracle://system:password@127.0.0.1:1521/FREEPDB1
 //! TABLEX_TEST_MONGO_URI=mongodb://127.0.0.1:27017
 //! TABLEX_TEST_REDIS_URI=redis://127.0.0.1:6379      TABLEX_TEST_VALKEY_URI=redis://127.0.0.1:6380
+//! TABLEX_TEST_REDIS_CLUSTER_URI='redis://127.0.0.1:7000?mode=cluster&nodes=127.0.0.1:7001,127.0.0.1:7002'
+//! TABLEX_TEST_REDIS_SENTINEL_URI='redis://127.0.0.1:27000?mode=sentinel&master=mymaster&nodes=127.0.0.1:27001,127.0.0.1:27002'
 //! TABLEX_TEST_DB2_URI=db2://user:password@127.0.0.1:50000/DB   (read-only: nothing is killed)
 //! cargo nextest run -p engine-agent --test live_server --run-ignored all --test-threads 1
 //! ```
@@ -163,8 +165,9 @@ impl Live {
             let found = self.processes().into_iter().find(|process| {
                 process["own"] != json!(true)
                     && match victim {
-                        // An idle client has no statement: it is the one that is not ours.
-                        Victim::Redis => true,
+                        // An idle client has no statement: it is the one that pings (clients that other runs left on the
+                        // server, a subscription for one, are not it).
+                        Victim::Redis => process["query"] == json!("ping"),
                         _ => process["query"].as_str().is_some_and(|text| text.contains(MARKER)),
                     }
             });
@@ -351,6 +354,100 @@ fn mongodb_operations_and_stats() {
 #[ignore = "needs TABLEX_TEST_REDIS_URI"]
 fn redis_clients_and_stats() {
     mongo_or_redis(ConnectionKind::Redis, "dbengine-redis", "TABLEX_TEST_REDIS_URI", Victim::Redis, &["terminate"], "commands_total");
+}
+
+/// A Redis Sentinel connection is the master: its clients are listed, one is ended by id, and the numbers are the master's. (The
+/// victim's own session is not asked to end: a Sentinel connection whose connection was closed reconnects for a read, so its
+/// `PING` loop goes on, on a new client.)
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_SENTINEL_URI"]
+fn redis_sentinel_clients_and_stats() {
+    let Some(uri) = uri("TABLEX_TEST_REDIS_SENTINEL_URI") else { return };
+    let live = Live::new(ConnectionKind::Redis, "dbengine-redis", "abi-v2", &uri, ApprovalDecision::Approve);
+    let all = live.processes();
+    let own: Vec<&Value> = all.iter().filter(|process| process["own"] == json!(true)).collect();
+    assert_eq!(own.len(), 1, "exactly one own session: {all:#?}");
+    assert!(all.iter().all(|process| !process["id"].as_str().unwrap().contains('@')), "a master's ids carry no node: {all:#?}");
+    let own_id = own[0]["id"].as_str().unwrap().to_owned();
+    let refused = live.call("kill_process", json!({"connection_id": ID, "id": own_id, "mode": "terminate"}));
+    assert_eq!(code(&refused), "agent.invalid_arguments", "{refused:?}");
+
+    let session: Arc<dyn Session> = live.provider.open(&connection(ID, ConnectionKind::Redis, None)).expect("second session");
+    let limits = Limits::default();
+    let ping = RunRequest { language: Language::Redis, text: "PING", database: None, limits: &limits, row_limit: 10, confirmed: true, read_only: false };
+    session.run(&ping, &CancelToken::new()).expect("PING");
+    let victim = live.find_victim(&Victim::Redis);
+    let id = victim["id"].as_str().unwrap().to_owned();
+    let killed = live.ok("kill_process", json!({"connection_id": ID, "id": id, "mode": "terminate"}));
+    assert_eq!(killed["done"], json!(true), "{killed}");
+    let started = Instant::now();
+    while live.processes().iter().any(|process| process["id"] == json!(id)) {
+        assert!(started.elapsed() < Duration::from_secs(20), "{id} is still listed after terminate");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    // The ended session reaches the master again by itself.
+    session.run(&ping, &CancelToken::new()).expect("PING after the connection was ended");
+    session.disconnect();
+
+    let stats = live.ok("server_stats", json!({"connection_id": ID}));
+    let names: Vec<&str> = stats["stats"].as_array().unwrap().iter().map(|item| item["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"commands_total"), "{names:?}");
+}
+
+/// A cluster: every node lists its own clients (an id is `number@host:port`), a client is ended on its node, the numbers are the
+/// masters' added up, and a key's command is routed by the key.
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_CLUSTER_URI"]
+fn redis_cluster_clients_stats_and_commands() {
+    let Some(uri) = uri("TABLEX_TEST_REDIS_CLUSTER_URI") else { return };
+    let live = Live::new(ConnectionKind::Redis, "dbengine-redis", "abi-v2", &uri, ApprovalDecision::Approve);
+    let redis = |command: &str| json!({"connection_id": ID, "command": command});
+
+    // Commands go to the node of the key; keys of several slots are the server's CROSSSLOT.
+    let set = live.ok("execute_redis_command", redis("SET tablexagent:cluster:a 1"));
+    assert!(set.to_string().contains("OK") || set["affected_rows"].is_number() || set["rows"].is_array(), "{set}");
+    let get = live.ok("execute_redis_command", redis("GET tablexagent:cluster:a"));
+    assert!(get["rows"].to_string().contains('1'), "{get}");
+    let crossed = live.call("execute_redis_command", redis("MGET tablexagent:cluster:a tablexagent:cluster:b tablexagent:cluster:c tablexagent:cluster:d"));
+    assert!(format!("{crossed:?}").to_ascii_uppercase().contains("CROSSSLOT"), "{crossed:?}");
+    let _ = live.call("execute_redis_command", redis("DEL tablexagent:cluster:a"));
+
+    // The list: clients of every node, each id naming its node, this call's own connections marked.
+    let all = live.processes();
+    let node_of = |process: &Value| process["id"].as_str().unwrap().split_once('@').map(|(_, node)| node.to_owned());
+    let nodes: std::collections::HashSet<String> = all.iter().filter_map(node_of).collect();
+    assert!(all.iter().all(|process| node_of(process).is_some()), "{all:#?}");
+    assert!(nodes.len() >= 3, "a client of each master: {nodes:?}");
+    assert!(all.iter().any(|process| process["own"] == json!(true)), "{all:#?}");
+
+    // Ending a client: on its node, by `number@host:port`; never one of this call's own connections.
+    let own = all.iter().find(|process| process["own"] == json!(true)).unwrap()["id"].as_str().unwrap().to_owned();
+    let refused = live.call("kill_process", json!({"connection_id": ID, "id": own, "mode": "terminate"}));
+    assert_eq!(code(&refused), "agent.invalid_arguments", "{refused:?}");
+    let session: Arc<dyn Session> = live.provider.open(&connection(ID, ConnectionKind::Redis, None)).expect("second session");
+    let limits = Limits::default();
+    let ping = RunRequest { language: Language::Redis, text: "PING", database: None, limits: &limits, row_limit: 10, confirmed: true, read_only: false };
+    session.run(&ping, &CancelToken::new()).expect("PING");
+    let victim = live
+        .processes()
+        .into_iter()
+        .find(|process| process["own"] != json!(true) && process["query"] == json!("ping"))
+        .expect("the second session is listed");
+    let id = victim["id"].as_str().unwrap().to_owned();
+    let killed = live.ok("kill_process", json!({"connection_id": ID, "id": id, "mode": "terminate"}));
+    assert_eq!(killed["done"], json!(true), "{killed}");
+    let started = Instant::now();
+    while live.processes().iter().any(|process| process["id"] == json!(id)) {
+        assert!(started.elapsed() < Duration::from_secs(20), "{id} is still listed after terminate");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    session.disconnect();
+
+    // The numbers of the masters, added up.
+    let stats = live.ok("server_stats", json!({"connection_id": ID}));
+    let names: Vec<&str> = stats["stats"].as_array().unwrap().iter().map(|item| item["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"commands_total") && names.contains(&"keys"), "{names:?}");
+    assert!(stats["note"].as_str().is_some_and(|note| note.contains("cluster")), "{stats}");
 }
 
 #[test]

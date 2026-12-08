@@ -1018,6 +1018,9 @@ pub struct ConnectionSummary {
     /// `host:port/database`, with no user, password or file path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// A Redis connection: `standalone`, `sentinel` (the endpoint is a Sentinel) or `cluster` (the endpoint is a seed node).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// The user's note on the connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,

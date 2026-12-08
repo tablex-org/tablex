@@ -227,6 +227,21 @@ pub(crate) fn redis_items(text: &str) -> Vec<StatItem> {
     out
 }
 
+/// The numbers of the `INFO` of several servers as the cluster's: each is added up, but the uptime, which is the shortest of them.
+pub(crate) fn redis_items_summed<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<StatItem> {
+    let mut total: Vec<StatItem> = Vec::new();
+    for text in texts {
+        for item in redis_items(text) {
+            match total.iter_mut().find(|known| known.name == item.name) {
+                Some(known) if item.name == "uptime_seconds" => known.value = known.value.min(item.value),
+                Some(known) => known.value += item.value,
+                None => total.push(item),
+            }
+        }
+    }
+    total
+}
+
 fn ejson_number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64(),

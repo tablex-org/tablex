@@ -141,8 +141,9 @@ impl ToolLayer {
                     (processes::mongo_items(&reply, &redact, &|text, max| clean(text, max)), false)
                 } else {
                     trace.statement = Some("CLIENT LIST".to_owned());
+                    // Every node of a cluster lists its own clients; one server answers as it always did.
                     let result = self
-                        .run_own_statement(&info, &slot, "CLIENT LIST", 5000, false, cancel)
+                        .run_own_statement_in(&info, &slot, "CLIENT LIST", Some(&processes::redis_each_node()), 5000, false, cancel)
                         .map_err(|error| match error {
                             AgentError::Driver { code, message, retryable } => AgentError::Driver {
                                 code,
@@ -151,8 +152,13 @@ impl ToolLayer {
                             },
                             other => other,
                         })?;
-                    let text = result.rows.iter().flatten().cloned().collect::<Vec<_>>().join("\n");
-                    (processes::redis_items(&text, &|text, max| clean(text, max)), result.truncated)
+                    match processes::per_node(&result) {
+                        Some(nodes) => (processes::redis_items_of_nodes(&nodes, &|text, max| clean(text, max)), result.truncated),
+                        None => {
+                            let text = result.rows.iter().flatten().cloned().collect::<Vec<_>>().join("\n");
+                            (processes::redis_items(&text, &|text, max| clean(text, max)), result.truncated)
+                        }
+                    }
                 }
             }
             _ => {
@@ -176,7 +182,7 @@ impl ToolLayer {
             ConnectionKind::Mssql => Some("without the VIEW SERVER STATE permission the server shows a login its own sessions only"),
             ConnectionKind::Oracle => Some("reading the session views needs SELECT_CATALOG_ROLE"),
             ConnectionKind::MongoDb => Some("seeing other users' operations needs the inprog privilege (clusterMonitor); only an operation can be cancelled (killOp), a client's connection stays"),
-            ConnectionKind::Redis => Some("clients, not statements: the `query` is the last command, `seconds` the age of the connection; needs a Redis driver of 0.1.4 or later"),
+            ConnectionKind::Redis => Some("clients, not statements: the `query` is the last command, `seconds` the age of the connection; needs a Redis driver of 0.1.4 or later. On a cluster every node lists its own clients: an `id` is `number@host:port`, and the `own` ones are this call's own connections"),
             ConnectionKind::Db2 => Some("reading the monitoring functions needs the EXECUTE privilege on MON_GET_CONNECTION, SYSIBMADM.MON_CURRENT_SQL and SYSIBMADM.MON_LOCKWAITS and one of DATAACCESS, DBADM, SQLADM or WLMADM; Db2 can only end a session (terminate), not stop its statement"),
             _ => None,
         };
@@ -214,9 +220,18 @@ impl ToolLayer {
             }
             ConnectionKind::Redis => {
                 trace.statement = Some("INFO".to_owned());
-                let result = self.run_own_statement(&info, &slot, "INFO", 1000, false, cancel)?;
-                let text = result.rows.iter().flatten().cloned().collect::<Vec<_>>().join("\n");
-                (stats::redis_items(&text), None)
+                // Every master of a cluster answers, and the numbers are added up (the uptime is the shortest).
+                let result = self.run_own_statement_in(&info, &slot, "INFO", Some(&processes::redis_each_master()), 1000, false, cancel)?;
+                match processes::per_node(&result) {
+                    Some(nodes) => (
+                        stats::redis_items_summed(nodes.iter().map(|(_, text)| text.as_str())),
+                        Some("a cluster: the numbers of its masters added up, the uptime the shortest of them"),
+                    ),
+                    None => {
+                        let text = result.rows.iter().flatten().cloned().collect::<Vec<_>>().join("\n");
+                        (stats::redis_items(&text), None)
+                    }
+                }
             }
             _ => {
                 let Some((sql, map)) = stats::sql(kind) else {
@@ -290,12 +305,16 @@ impl ToolLayer {
         };
         let id = request.id.trim();
         let statement = processes::action_sql(kind, id, mode)?;
+        // A client of a cluster node (`42@host:port`) is ended on its node, whose id it is.
+        let node = if kind == ConnectionKind::Redis { processes::redis_client_id(id)?.1 } else { None };
+        let node_target = node.map(processes::redis_on_node);
         let shown = clean(&statement, 500);
         trace.statement = Some(shown.clone());
         // Never the session this call itself runs on.
         if let Some(own_sql) = processes::own_id_sql(kind) {
-            let own = self.run_own_statement(&info, &slot, own_sql, 1, false, cancel)?;
-            if own.rows.first().and_then(|row| row.first()).is_some_and(|own| own.trim() == id) {
+            let own = self.run_own_statement_in(&info, &slot, own_sql, node_target.as_deref(), 1, false, cancel)?;
+            let number = if kind == ConnectionKind::Redis { processes::redis_client_id(id)?.0 } else { id };
+            if own.rows.first().and_then(|row| row.first()).is_some_and(|own| own.trim() == number) {
                 return Err(AgentError::invalid(
                     "that is the session this connection's tools run on: kill_process never ends it (close_session does)",
                 ));
@@ -363,7 +382,7 @@ impl ToolLayer {
                 elapsed_ms: 0,
             }
         } else {
-            match self.run_own_statement(&info, &slot, &statement, 5, true, cancel) {
+            match self.run_own_statement_in(&info, &slot, &statement, node_target.as_deref(), 5, true, cancel) {
                 Ok(result) => result,
                 // Oracle answers ORA-00031 to a `KILL SESSION ... IMMEDIATE` of a session it marked but cannot end this
                 // second (one that is busy in a call): the kill is accepted, and the session ends as soon as it can.

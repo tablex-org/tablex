@@ -369,3 +369,14 @@ so the checks of the other test files that expect rows do not apply.
   its only content is the session of two tabs. `VACUUM INTO` made it one file. The session text was
   then written out with every field of v0.1.9's `SessionTab` (the run had kept the short made-up
   file as it was), so a load and save leaves it as it is, as with a session 0.1.9 saved itself.
+
+### 0.1.19 adds Redis Sentinels and clusters
+
+No table, column or file changes. A Redis connection that reaches Sentinels or a cluster says so in its own saved URI, as the options
+`mode` (`sentinel` or `cluster`), `master`, `nodes` (more `host:port`) and `sentinel_user`; the URI's host is the first Sentinel or seed
+node, so an older tablex opens it as a single server there. The Sentinels' password is one more kind of secret, `SecretKind::SentinelPassword`
+(a row of `secrets` under the connection's id, service `tablex.connection.sentinel.password`), put into the connect URI as
+`sentinel_password` and never kept in the saved one. `assert_redis_deployments_of_0_1_19` (`engine-connect`, every set) pins it: the
+Redis connection of an old set names no deployment and reads nothing from the store, a Sentinel URI and its secret round-trip and go with
+`delete_all`, and an option a later build writes (`mode=replica&shard=2`) stays in the URI as written and reads as a single server. No set
+holds a Sentinel or cluster connection: the generated sets are of released builds, and the checks above write one into each.

@@ -41,6 +41,7 @@ pub fn connection(id: &str, kind: ConnectionKind, access: Option<AgentAccess>) -
         statement_timeout_secs: None,
         allowed_databases: None,
         endpoint: None,
+        mode: None,
         group: Vec::new(),
         notes: None,
         project: None,

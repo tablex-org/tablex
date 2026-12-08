@@ -1693,6 +1693,8 @@ impl ProfileSettings {
                     .databases_of(&crate::records::display_connection_id(&record.id), &record.name)
             }),
             endpoint: endpoint_of(&record.uri),
+            mode: (record.db_type == crate::records::DB_TYPE_REDIS)
+                .then(|| crate::records::redis_mode_of_uri(&record.uri).unwrap_or("standalone").to_owned()),
             // The folders come from the sidebar's own file, which the catalog reads.
             group: Vec::new(),
             notes: profile.overrides.notes(),

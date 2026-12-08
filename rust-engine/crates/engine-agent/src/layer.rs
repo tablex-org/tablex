@@ -1640,6 +1640,7 @@ impl ToolLayer {
                         .as_deref()
                         .filter(|_| visible)
                         .map(|endpoint| clean_name(endpoint, 200)),
+                    mode: info.mode.clone().filter(|_| visible),
                     notes: info
                         .notes
                         .as_deref()

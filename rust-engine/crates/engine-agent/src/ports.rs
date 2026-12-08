@@ -239,6 +239,9 @@ pub struct ConnectionInfo {
     /// engines that have a host.
     #[serde(default)]
     pub endpoint: Option<String>,
+    /// A Redis connection: how it reaches its servers (`standalone`, `sentinel` or `cluster`); `None` for any other kind.
+    #[serde(default)]
+    pub mode: Option<String>,
     /// The folders of the sidebar the connection is in, outermost first.
     #[serde(default)]
     pub group: Vec<String>,

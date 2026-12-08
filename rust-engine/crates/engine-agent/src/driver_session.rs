@@ -518,7 +518,18 @@ impl Session for DriverSessionAdapter {
                 ("sql", json!({"sql": request.text}))
             }
             Language::Redis if capabilities.has(Capability::QueryRedisCommand) => {
-                ("redis.command", json!({"command": request.text}))
+                let mut payload = json!({"command": request.text});
+                // Where in a cluster the layer's own statement runs (see `processes::REDIS_TARGET`).
+                if let Some(target) = request
+                    .database
+                    .and_then(|database| database.strip_prefix(crate::processes::REDIS_TARGET))
+                {
+                    match target.split_once(' ') {
+                        Some(("on", node)) => payload["node"] = json!(node),
+                        _ => payload["scope"] = json!(target),
+                    }
+                }
+                ("redis.command", payload)
             }
             _ => {
                 return Err(AgentError::Unsupported(
@@ -552,7 +563,7 @@ impl Session for DriverSessionAdapter {
             database: request
                 .database
                 .map(str::to_owned)
-                .filter(|database| !database.is_empty()),
+                .filter(|database| !database.is_empty() && !database.starts_with(crate::processes::REDIS_TARGET)),
             object: None,
             offset: 0,
             limit: request.row_limit as u64,

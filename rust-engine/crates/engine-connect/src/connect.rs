@@ -330,15 +330,17 @@ pub struct SavedSecrets {
     database: Option<Secret>,
     /// Oracle: the password of the connection's wallet.
     wallet: Option<Secret>,
+    /// Redis: the password of the Sentinels of a connection that names them.
+    sentinel: Option<Secret>,
     ssh: SshSecrets,
 }
 
 impl SavedSecrets {
     /// The exact texts to scrub from error messages and audit lines: the database password in the
-    /// forms its runtime URI carries, the wallet password likewise, then every SSH password and key
+    /// forms its runtime URI carries, the wallet and Sentinel passwords likewise, then every SSH password and key
     /// passphrase and the proxy password.
     pub fn mask_texts(&self) -> Vec<SecretText> {
-        let wallet = self.wallet.iter().flat_map(|secret| {
+        let wallet = self.wallet.iter().chain(&self.sentinel).flat_map(|secret| {
             let text = secret.expose();
             let mut forms = Vec::new();
             if !text.is_empty() {
@@ -713,6 +715,9 @@ impl Connector {
         if let Some(wallet) = &preread.wallet {
             uri = crate::records::with_wallet_password(&uri, wallet.expose());
         }
+        if let Some(sentinel) = &preread.sentinel {
+            uri = crate::records::with_sentinel_password(&uri, sentinel.expose());
+        }
         let uri = RuntimeUri::new(uri);
         let mut request =
             OpenRequest::saved(saved, Some(uri), connect_timeout_secs, preread.ssh).with_stored_ssh(route);
@@ -766,7 +771,15 @@ impl Connector {
                 )?
                 .filter(|secret| !secret.is_empty()),
         };
-        Ok(SavedSecrets { database, wallet, ssh })
+        // Only a Redis connection that names Sentinels has a Sentinel password to read.
+        let sentinel = self
+            .load_saved(
+                saved.kind == ConnectionKind::Redis && crate::records::uri_has_sentinels(&saved.uri),
+                SecretKind::SentinelPassword,
+                &accounts,
+            )?
+            .filter(|secret| !secret.is_empty());
+        Ok(SavedSecrets { database, wallet, sentinel, ssh })
     }
 
     /// The first spelling of the id the store has `kind` under; asks nothing when not `wanted`.
@@ -835,6 +848,7 @@ impl Connector {
             None => uri,
         };
         let handle = load_driver(&self.store, kind.driver_id(), uri.expose())?;
+        require_redis_topology(kind, uri.expose(), &handle)?;
         let access = self.resolve_tunnel(TunnelInput { expected, ..tunnel }, prompts)?;
         let (session, live) =
             self.connect_session(&handle, kind, uri.expose(), access, expected, preset, prompts)?;
@@ -1062,6 +1076,21 @@ impl Connector {
         }
         attempt(access)
     }
+}
+
+/// A Redis connection to Sentinels or a cluster needs a driver that knows them (capability
+/// `connect.redis_topology`, Redis driver 0.1.5): an older one would open the first node as a single server.
+fn require_redis_topology(kind: ConnectionKind, uri: &str, handle: &DriverHandle) -> Result<(), ConnectFailure> {
+    let Some(mode) = (kind == ConnectionKind::Redis).then(|| crate::records::redis_mode_of_uri(uri)).flatten() else {
+        return Ok(());
+    };
+    if handle.capabilities().has(engine_driver_api::Capability::ConnectRedisTopology) {
+        return Ok(());
+    }
+    Err(ConnectFailure::Message(format!(
+        "The installed Redis driver cannot connect to {}: update it in the Driver Manager (Updates), Redis driver 0.1.5 or later",
+        if mode == "sentinel" { "Sentinels" } else { "a cluster" }
+    )))
 }
 
 impl std::fmt::Debug for Connector {
@@ -2028,14 +2057,14 @@ mod tests {
         let mut ssh = SshSecrets::default();
         ssh.set(SecretHop::Jump(1), SecretNeed::Password, Secret::new("jump-needle"));
         ssh.set(SecretHop::Proxy, SecretNeed::Password, Secret::new("proxy-needle"));
-        let saved = SavedSecrets { database: None, wallet: None, ssh };
+        let saved = SavedSecrets { database: None, wallet: None, sentinel: None, ssh };
         let masks = saved.mask_texts();
         assert_eq!(masks.len(), 2);
     }
 
     #[test]
     fn the_wallet_password_is_scrubbed_in_every_form_a_uri_or_a_message_carries_it() {
-        let saved = SavedSecrets { database: None, wallet: Some(Secret::new("w@l let")), ssh: SshSecrets::default() };
+        let saved = SavedSecrets { database: None, wallet: Some(Secret::new("w@l let")), sentinel: None, ssh: SshSecrets::default() };
         // The forms a password has in a URI, then the form encoding of a wallet password, then the text itself.
         let forms = crate::records::encoded_password_forms("w@l let").len();
         assert_eq!(saved.mask_texts().len(), forms + 2);
@@ -2170,6 +2199,7 @@ mod tests {
             statement_timeout_secs: None,
             allowed_databases: None,
             endpoint: None,
+            mode: None,
             group: Vec::new(),
             notes: None,
             project: None,
@@ -2192,6 +2222,7 @@ mod tests {
             statement_timeout_secs: None,
             allowed_databases: None,
             endpoint: None,
+            mode: None,
             group: Vec::new(),
             notes: None,
             project: None,

@@ -1070,6 +1070,43 @@ fn assert_wallet_password_of_0_1_17(version: &str, db: &Path) {
     assert_eq!(records::saved_wallet_password(&wallet, &store).unwrap(), None, "{version}");
 }
 
+/// 0.1.19 (Redis Sentinels and clusters): the deployment is options of the connection's own URI (`mode`, `master`, `nodes`,
+/// `sentinel_user`) and the Sentinels' password a row of `secrets` (`SecretKind::SentinelPassword`) that goes into the connect URI
+/// as `sentinel_password` and never into the saved one. A connection of an earlier release names none of it: it is a single
+/// server, nothing is read from the store for it, and an option this build does not know stays in the URI as it was written
+/// (a save never drops what it could not read). No table or column changes; an older build opens a Sentinel or cluster
+/// connection as a single server at its first node, and never reads the new row.
+fn assert_redis_deployments_of_0_1_19(version: &str, db: &Path) {
+    let store = secret_store(db);
+    let cache = connection::get_connection(CACHE).unwrap().unwrap();
+    let saved = SavedConnection::from_record(&cache);
+    assert_eq!((records::redis_mode_of_uri(&saved.uri), records::uri_has_sentinels(&saved.uri)), (None, false), "{version}: {}", saved.uri);
+    assert_eq!(records::saved_sentinel_password(&saved, &store).unwrap(), None, "{version}: a single server asks the store for nothing");
+
+    // A Sentinel connection beside the old ones: saved, read back as it was, its password in the store only.
+    let uri = "redis://app@sentinel-1.example.com:26379?mode=sentinel&master=main&nodes=sentinel-2.example.com:26379&sentinel_user=watch";
+    connection::upsert_connection(&SavedConnectionRecord { uri: uri.into(), ..cache.clone() }).unwrap();
+    let stored = connection::get_connection(CACHE).unwrap().unwrap();
+    assert_eq!(stored.uri, uri, "{version}");
+    let sentinel = SavedConnection::from_record(&stored);
+    assert_eq!(records::redis_mode_of_uri(&sentinel.uri), Some("sentinel"), "{version}");
+    store.write(SecretKind::SentinelPassword, CACHE, "example-sentinel-password").unwrap();
+    assert_eq!(records::saved_sentinel_password(&sentinel, &store).unwrap().as_deref(), Some("example-sentinel-password"), "{version}");
+    let runtime = records::with_sentinel_password(&sentinel.uri, "example-sentinel-password");
+    assert_eq!(records::sentinel_password_option_of_uri(&runtime).as_deref(), Some("example-sentinel-password"), "{version}");
+    assert_eq!(records::sanitized_uri(&runtime).unwrap(), sentinel.uri, "{version}: a save puts the password into the store, not the URI");
+    assert_eq!(store.load(SecretKind::Database, CACHE).unwrap(), None, "{version}: the data nodes' password is another secret");
+    store.delete_all(CACHE).unwrap();
+    assert_eq!(store.load(SecretKind::SentinelPassword, CACHE).unwrap(), None, "{version}: deleting the connection's secrets takes it");
+
+    // An option of a later build stays where it was, and a mode this build does not know is a single server.
+    let later = "redis://cache.example.com:6379?mode=replica&shard=2&protocol=resp3";
+    connection::upsert_connection(&SavedConnectionRecord { uri: later.into(), ..cache.clone() }).unwrap();
+    let stored = connection::get_connection(CACHE).unwrap().unwrap();
+    assert_eq!((records::redis_mode_of_uri(&stored.uri), records::sanitized_uri(&stored.uri).unwrap().as_str()), (None, later), "{version}");
+    connection::upsert_connection(&cache).unwrap();
+}
+
 fn check_version(version: &str) {
     let _turn = serial();
     let (_dir, db) = use_fixture(version);
@@ -1113,4 +1150,5 @@ fn check_version(version: &str) {
     assert_presets_change_nothing_for_old_connections(version);
     assert_ssh_profile_and_virtual_keys_of_0_1_16(version, &db);
     assert_wallet_password_of_0_1_17(version, &db);
+    assert_redis_deployments_of_0_1_19(version, &db);
 }

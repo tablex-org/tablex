@@ -65,6 +65,9 @@ pub enum PlanError {
     TlsUnsupported(ConnectionKind),
     MongoSrv,
     MongoTls,
+    /// A Redis Sentinel (`"Sentinel"`) or Cluster (`"cluster"`) connection: the Sentinels name the master, and the cluster nodes
+    /// name each other, by addresses of their own, which one forwarded port does not reach.
+    RedisDeployment(&'static str),
     /// The URI is ambiguous (the host depends on which parser reads it) or has characters no
     /// driver URI needs: refused rather than guessed at.
     UnsafeUri(&'static str),
@@ -124,6 +127,7 @@ impl PlanError {
             ),
             Self::MongoSrv if proxy => "MongoDB mongodb+srv:// (SRV) URIs cannot be used through a proxy here: the members are discovered by DNS and are not reachable through one forwarded port. Use a single mongodb://host:port address".to_owned(),
             Self::MongoTls if proxy => "TLS to MongoDB through a proxy is not supported yet: the driver verifies the certificate against the address it connects to, which is 127.0.0.1 behind a proxy route. Turning TLS off here is not equivalent: the proxy does not encrypt anything, so the whole way to the database would be unencrypted and unauthenticated. Connect without the proxy, or only turn TLS off if that network is one you trust".to_owned(),
+            Self::RedisDeployment(what) if proxy => format!("A Redis {what} connection cannot go through a proxy: {}", redis_deployment_reason(what)),
             Self::RewriteMismatch if proxy => "Refusing to connect: the proxied URI does not point at the local proxy route port, so the database would be dialled directly".to_owned(),
             _ => self.ssh_text(),
         }
@@ -150,8 +154,17 @@ impl PlanError {
             ),
             Self::MongoSrv => "MongoDB mongodb+srv:// (SRV) URIs cannot be used through an SSH tunnel: the members are discovered by DNS and are not reachable through one forwarded port. Use a single mongodb://host:port address".to_owned(),
             Self::MongoTls => "TLS to MongoDB through an SSH tunnel is not supported yet: the driver verifies the certificate against the address it connects to, which is 127.0.0.1 behind a tunnel. Turning TLS off here is not equivalent: the SSH tunnel only protects the leg to the SSH server, so the leg from the SSH server to the database would be unencrypted and unauthenticated. Connect without the tunnel, or only turn TLS off if that network is one you trust".to_owned(),
+            Self::RedisDeployment(what) => format!("A Redis {what} connection cannot go through an SSH tunnel: {}", redis_deployment_reason(what)),
             Self::RewriteMismatch => "Refusing to connect: the tunnelled URI does not point at the local tunnel port, so the database would be dialled directly".to_owned(),
         }
+    }
+}
+
+fn redis_deployment_reason(what: &str) -> &'static str {
+    if what == "Sentinel" {
+        "the Sentinels name the master by its own address, and a tunnel to one host reaches neither that master nor the one a failover elects. Connect without it, or to a single Redis server through it"
+    } else {
+        "the nodes of a cluster send each other's addresses with every redirect, and a tunnel to one host reaches only that node. Connect without it, or to a single Redis server through it"
     }
 }
 
@@ -812,6 +825,15 @@ fn redis_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
         "rediss" => return Err(PlanError::TlsUnsupported(ConnectionKind::Redis)),
         _ => return Err(PlanError::UnixSocket),
     }
+    let mode = parts.query.into_iter().flat_map(|query| query.split('&')).find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        key.eq_ignore_ascii_case("mode").then_some(value)
+    });
+    match mode.map(str::to_ascii_lowercase).as_deref() {
+        Some("sentinel") => return Err(PlanError::RedisDeployment("Sentinel")),
+        Some("cluster") => return Err(PlanError::RedisDeployment("cluster")),
+        _ => {}
+    }
     let entry = network_host(parts.single_host(ConnectionKind::Redis)?)?;
     Ok(Endpoint::new(entry.name, entry.port.unwrap_or(REDIS_PORT)))
 }
@@ -1167,6 +1189,22 @@ mod tests {
             rewritten(ConnectionKind::Redis, "redis://[::1]/0"),
             "redis://127.0.0.1:40001/0"
         );
+    }
+
+    #[test]
+    fn a_redis_sentinel_or_cluster_connection_is_refused_a_tunnel_and_a_proxy_with_the_reason() {
+        for (uri, what) in [
+            ("redis://s1.example.com:26379?mode=sentinel&master=main", "Sentinel"),
+            ("redis://c1.example.com:7000?protocol=resp3&mode=CLUSTER&nodes=c2.example.com:7000", "cluster"),
+        ] {
+            let error = refusal(ConnectionKind::Redis, uri);
+            assert_eq!(error, PlanError::RedisDeployment(what), "{uri}");
+            assert!(error.explain(Route::Ssh).contains("cannot go through an SSH tunnel"), "{}", error.explain(Route::Ssh));
+            assert!(error.explain(Route::Proxy).contains("cannot go through a proxy"), "{}", error.explain(Route::Proxy));
+        }
+        // One server, spelt out or not, still goes through.
+        assert!(TunnelPlan::new(ConnectionKind::Redis, "redis://h.example.com?mode=standalone", None).is_ok());
+        assert!(TunnelPlan::new(ConnectionKind::Redis, "redis://h.example.com?mode=replica", None).is_ok());
     }
 
     #[test]

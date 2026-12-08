@@ -192,15 +192,18 @@ one limited to some databases, or on the session the tools themselves run on, wa
 answer no longer than the approval limit, and is written to the audit log before it runs. MongoDB lists
 its operations (`$currentOp`; `cancel` is `killOp`, the client's connection stays) and Redis its clients
 (`CLIENT LIST`; `terminate` is `CLIENT KILL ID`, which needs the Redis driver 0.1.4 or later: an older
-one is told to update).
+one is told to update). On a Redis cluster every node lists its own clients, so an `id` is
+`number@host:port` and `kill_process` ends the client on that node (the `own` ones are this call's own
+connections, one per node).
 
 ### `server_stats`
 
 One snapshot of the numbers the Server Dashboard charts, as `name`, `value` and `unit` (`count`,
 `bytes`, `seconds`, `percent`, `counter`), with `sampled_at`. A name ending in `_total` is a counter
 since the server started: a rate is the difference of two calls over the difference of their
-`sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2, MongoDB and Redis; SQLite
-and DuckDB say why not. It needs access `read`. On Db2 the numbers come from `MON_GET_DATABASE` and
+`sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2, MongoDB and Redis (a
+cluster: the masters' numbers added up, the uptime the shortest); SQLite and DuckDB say why not. It needs
+access `read`. On Db2 the numbers come from `MON_GET_DATABASE` and
 `MON_GET_TRANSACTION_LOG` (counters since the database was activated; the monitoring functions need
 `EXECUTE` and DATAACCESS, DBADM, SQLADM or WLMADM).
 
