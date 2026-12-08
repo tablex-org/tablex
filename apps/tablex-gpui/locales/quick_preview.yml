@@ -107,7 +107,7 @@ quick_preview:
     vi: Pipeline
   mongo_stages:
     en: "%{count} stage%{s}"
-    vi: "%{count} stage"
+    vi: "%{count} giai đoạn%{s}"
   mongo_indexes:
     en: "Indexes (%{count})"
     vi: "Index (%{count})"
