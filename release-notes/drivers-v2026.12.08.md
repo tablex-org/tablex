@@ -1,0 +1,14 @@
+    Changes since drivers-v2026.12.07:
+    - Licensing:
+        - Changed the licence of every driver and tool to Apache-2.0
+    - AI Assistant / MCP (tablex-mcp 0.1.14):
+        - Added approval levels per connection, folder and type, and Production databases, read from tablex 0.1.19
+        - Added the get_agent_settings and update_agent_settings tools and the setup_agent_access prompt
+        - Added the get_ddl, object_dependencies, query_history, list_snippets, get_snippet and generate_code tools
+        - Added the list_processes, kill_process and server_stats tools
+        - Made every tool work on SQL Server, Oracle and Db2 connections and on Git project connections
+        - Made the Redis tools work on Sentinel and Cluster connections
+    - Databases:
+        - Redis 0.1.5: Added Sentinel and Cluster connections (for tablex 0.1.19)
+        - Redis 0.1.5: Added CLIENT LIST, CLIENT ID and CLIENT KILL ID for the Process List
+        - Other drivers: Unchanged; install and update them in Driver Manager
