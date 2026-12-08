@@ -718,7 +718,6 @@ mod tests {
         assert!(loosens(&[r#"{"set":"approval_wait","minutes":30}"#]));
         assert!(loosens(&[r#"{"set":"approval_wait","minutes":0}"#]));
         assert!(loosens(&[r#"{"set":"ask_in","route":"client_only"}"#]));
-        assert!(loosens(&[r#"{"set":"global_level","level":"every"}"#]) == false, "every asks more");
         // The opposite of each only tightens.
         assert!(!loosens(&[r#"{"set":"global_level","level":"every"}"#]));
         assert!(!loosens(&[r#"{"set":"type_level","target":"test","level":"every"}"#]));
