@@ -18,6 +18,8 @@ struct DbServer {
     info: String,
     /// MongoDB: what `serverStatus` answers.
     mongo: serde_json::Value,
+    /// SQL Server: what its counters statement answers (object, counter, value).
+    mssql: TextRows,
     /// `pg_stat_statements` is created, and what it holds.
     extension: bool,
     top: TextRows,
@@ -47,6 +49,8 @@ impl DbSession {
                     let row = |cells: Vec<String>| -> Vec<Option<String>> { cells.into_iter().map(Some).collect() };
                     return Ok(if sql.contains("SELECT a.active") {
                         vec![row(state.pg.iter().map(|value| value.to_string()).collect())]
+                    } else if sql.contains("sys.dm_os_performance_counters") {
+                        state.mssql.clone()
                     } else if sql.contains("server_version_num") {
                         vec![row(vec!["150004".into(), if state.extension { "1" } else { "0" }.into()])]
                     } else if sql.contains("FROM pg_stat_statements") {
@@ -293,7 +297,7 @@ fn the_connection_menu_opens_one_dashboard_tab_and_servers_without_one_are_refus
     rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.open_dashboard(connection, window, cx)));
     settle(rig.visual);
     let notice = rig.app.read_with(rig.visual, |this, _| this.sidebar.notice.clone());
-    assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, ClickHouse, Redis and MongoDB")), "{connection}: {notice:?}");
+    assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis and MongoDB")), "{connection}: {notice:?}");
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::Dashboard).count()), 1);
 }
 
@@ -392,6 +396,95 @@ fn clickhouse_reads_its_metrics_and_events(cx: &mut TestAppContext) {
     assert_eq!(chart(&snapshot, "connections").current, [Some(5.0), Some(1.0)]);
     assert_eq!(chart(&snapshot, "qps").current, [Some(5.0)]);
     assert_eq!(chart(&snapshot, "rows_read").current, [Some(5_000.0)]);
+}
+
+#[gpui::test]
+fn sql_server_reads_its_counters_and_shows_rates_a_ratio_and_the_sessions(cx: &mut TestAppContext) {
+    let counters = |batches: u64, transactions: u64| -> TextRows {
+        let row = |object: &str, counter: &str, value: u64| vec![Some(object.to_owned()), Some(counter.to_owned()), Some(value.to_string())];
+        vec![
+            row("SQLServer:SQL Statistics", "Batch Requests/sec", batches),
+            row("SQLServer:Databases", "Transactions/sec", transactions),
+            row("SQLServer:Locks", "Lock Waits/sec", 40),
+            row("SQLServer:Locks", "Number of Deadlocks/sec", 1),
+            row("SQLServer:Buffer Manager", "Page life expectancy", 3600),
+            row("SQLServer:Buffer Manager", "Buffer cache hit ratio", 995),
+            row("SQLServer:Buffer Manager", "Buffer cache hit ratio base", 1000),
+            row("SQLServer:General Statistics", "User Connections", 12),
+            row("SQLServer:Memory Manager", "Total Server Memory (KB)", 1024),
+            row("sessions", "RUNNING", 2),
+            row("sessions", "SLEEPING", 9),
+            row("requests", "BLOCKED", 1),
+        ]
+    };
+    let server = std::sync::Arc::new(std::sync::Mutex::new(DbServer { mssql: counters(1_000, 5_000), ..DbServer::default() }));
+    let (mut rig, id) = other_rig(cx, ConnectionKind::Mssql, server);
+    rig.open(&id);
+    {
+        let sql = rig.server.lock().unwrap().statements[0].clone();
+        assert!(sql.contains("sys.dm_os_performance_counters") && sql.contains("sys.dm_exec_sessions") && sql.contains("@@SPID"), "{sql}");
+    }
+    let ids: Vec<&str> = rig.snapshot().charts.iter().map(|chart| chart.id).collect();
+    assert_eq!(ids, ["sessions", "tps", "batch_requests", "cache_hit", "page_life", "connections", "locks_waiting", "lock_wait_rate", "deadlocks", "memory"]);
+    assert_eq!(chart(&rig.snapshot(), "sessions").current, [Some(2.0), Some(9.0)]);
+    assert_eq!(chart(&rig.snapshot(), "cache_hit").current, [Some(99.5)], "a ratio needs no second reading");
+    assert_eq!(chart(&rig.snapshot(), "memory").current, [Some(1024.0 * 1024.0)]);
+    rig.tick(10, |server| server.mssql = counters(1_500, 5_200));
+    let snapshot = rig.snapshot();
+    assert_eq!(chart(&snapshot, "batch_requests").current, [Some(50.0)], "500 batches in 10 s");
+    assert_eq!(chart(&snapshot, "tps").current, [Some(20.0)]);
+    assert_eq!(chart(&snapshot, "deadlocks").current, [Some(0.0)]);
+    // A login without VIEW SERVER STATE: one line that says what to grant, and the cards keep their points.
+    rig.server.lock().unwrap().fail = Some("VIEW SERVER STATE permission was denied on object 'server', database 'master'.".into());
+    rig.tick(10, |_| {});
+    let snapshot = rig.snapshot();
+    assert!(snapshot.error.as_deref().is_some_and(|error| error.contains("grant it VIEW SERVER STATE")), "{:?}", snapshot.error);
+}
+
+#[gpui::test]
+fn oracle_reads_v_sysstat_and_v_session_and_shows_rates_and_the_hit_ratio(cx: &mut TestAppContext) {
+    let status = |commits: u64, logical: u64, cache: u64| -> Vec<(String, String)> {
+        [
+            ("user commits", commits),
+            ("user rollbacks", 0),
+            ("physical reads", cache),
+            ("physical reads cache", cache),
+            ("physical writes", 100),
+            ("redo size", commits * 1_000),
+            ("parse count (total)", 500),
+            ("parse count (hard)", 5),
+            ("execute count", commits * 4),
+            ("session logical reads", logical),
+            ("sess_active", 3),
+            ("sess_inactive", 20),
+            ("sess_blocked", 1),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.to_string()))
+        .collect()
+    };
+    let server = std::sync::Arc::new(std::sync::Mutex::new(DbServer { status: status(1_000, 100_000, 1_000), ..DbServer::default() }));
+    let (mut rig, id) = other_rig(cx, ConnectionKind::Oracle, server);
+    rig.open(&id);
+    {
+        let sql = rig.server.lock().unwrap().statements[0].clone();
+        assert!(sql.contains("v$sysstat") && sql.contains("v$session"), "{sql}");
+    }
+    let ids: Vec<&str> = rig.snapshot().charts.iter().map(|chart| chart.id).collect();
+    assert_eq!(ids, ["sessions", "tps", "executions", "cache_hit", "physical_io", "redo", "parses", "locks_waiting"]);
+    assert_eq!(chart(&rig.snapshot(), "sessions").current, [Some(3.0), Some(20.0)]);
+    assert_eq!(chart(&rig.snapshot(), "locks_waiting").current, [Some(1.0)]);
+    rig.tick(10, |server| server.status = status(1_100, 200_000, 2_000));
+    let snapshot = rig.snapshot();
+    assert_eq!(chart(&snapshot, "tps").current, [Some(10.0)], "100 commits in 10 s");
+    assert_eq!(chart(&snapshot, "redo").current, [Some(10_000.0)]);
+    assert_eq!(chart(&snapshot, "cache_hit").current, [Some(99.0)], "99 000 of 100 000 logical reads came from the cache");
+    assert_eq!(chart(&snapshot, "physical_io").current, [Some(100.0), Some(0.0)]);
+    // An account without the views: one line that says what to grant.
+    rig.server.lock().unwrap().fail = Some("ORA-00942: table or view does not exist".into());
+    rig.tick(10, |_| {});
+    let snapshot = rig.snapshot();
+    assert!(snapshot.error.as_deref().is_some_and(|error| error.contains("SELECT_CATALOG_ROLE")), "{:?}", snapshot.error);
 }
 
 #[gpui::test]

@@ -2,11 +2,12 @@
 //! answer becomes a [`Raw`] reading.
 //!
 //! PostgreSQL reads `pg_stat_activity`, `pg_stat_database` and `pg_locks` in one statement; MySQL and MariaDB `SHOW GLOBAL STATUS`;
-//! ClickHouse `system.metrics` and `system.events`; Redis `INFO`; MongoDB the `serverStatus` command. Every statement is a plain read. **Nothing typed or read from the
-//! server is spliced into SQL**: the statements are constants.
+//! ClickHouse `system.metrics` and `system.events`; Redis `INFO`; MongoDB the `serverStatus` command; SQL Server
+//! `sys.dm_os_performance_counters` with the session counts of `sys.dm_exec_sessions`; Oracle `V$SYSSTAT` and `V$SESSION`. Every statement
+//! is a plain read. **Nothing typed or read from the server is spliced into SQL**: the statements are constants.
 //!
-//! Not done: SQL Server (`sys.dm_os_performance_counters` keeps its per-second counters as running totals next to base counters, and
-//! there is no SQL Server to check a reading against).
+//! Not here: Db2 (its own change), SQLite and DuckDB. They are files read in the process of the app: there is no server whose load
+//! changes between two readings, and what they could chart (the size of the file, its free pages) only moves when this app writes.
 
 use std::sync::Arc;
 
@@ -25,6 +26,8 @@ pub(in crate::app) enum Family {
     Clickhouse,
     Redis,
     Mongo,
+    SqlServer,
+    Oracle,
 }
 
 impl Family {
@@ -34,13 +37,20 @@ impl Family {
         if saved.has_quirk(Quirk::NoProcessList) || saved.preset.is_some_and(|preset| matches!(preset.id, "tidb" | "ferretdb")) {
             return None;
         }
-        match saved.kind {
+        Self::of_kind(saved.kind)
+    }
+
+    /// The family of a kind of connection; `None`: no dashboard (Db2: not yet; SQLite and DuckDB: see the module's notes).
+    pub(in crate::app) fn of_kind(kind: ConnectionKind) -> Option<Self> {
+        match kind {
             ConnectionKind::Postgres => Some(Self::Postgres),
             ConnectionKind::Mysql | ConnectionKind::Mariadb => Some(Self::Mysql),
             ConnectionKind::Clickhouse => Some(Self::Clickhouse),
             ConnectionKind::Redis => Some(Self::Redis),
             ConnectionKind::Mongodb => Some(Self::Mongo),
-            ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
+            ConnectionKind::Mssql => Some(Self::SqlServer),
+            ConnectionKind::Oracle => Some(Self::Oracle),
+            ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
         }
     }
 
@@ -51,6 +61,8 @@ impl Family {
             Self::Clickhouse => CLICKHOUSE_CHARTS,
             Self::Redis => REDIS_CHARTS,
             Self::Mongo => MONGO_CHARTS,
+            Self::SqlServer => MSSQL_CHARTS,
+            Self::Oracle => ORACLE_CHARTS,
         }
     }
 }
@@ -243,6 +255,103 @@ const MONGO_CHARTS: &[ChartDef] = &[
     chart("active_clients", Unit::Count, &[gauge("Readers", "clients_readers"), gauge("Writers", "clients_writers")]),
 ];
 
+// ---- SQL Server --------------------------------------------------------------------------------------------------------------
+
+/// What the charts read of `sys.dm_os_performance_counters`: the object (its name after the `SQLServer:` or `MSSQL$instance:` prefix),
+/// the counter, the key and the factor that gives it its unit. The per-second counters of this view are running totals (the server
+/// keeps no rate), so the charts take their growth; the buffer cache hit ratio is a fraction of two counters (see [`parse_mssql`]).
+const MSSQL_COUNTERS: [(&str, &str, &str, f64); 9] = [
+    ("SQL Statistics", "Batch Requests/sec", "batch_requests", 1.0),
+    ("Databases", "Transactions/sec", "transactions", 1.0),
+    ("Locks", "Lock Waits/sec", "lock_waits", 1.0),
+    ("Locks", "Number of Deadlocks/sec", "deadlocks", 1.0),
+    ("Buffer Manager", "Page life expectancy", "page_life", 1.0),
+    ("Buffer Manager", "Buffer cache hit ratio", "hit_ratio", 1.0),
+    ("Buffer Manager", "Buffer cache hit ratio base", "hit_ratio_base", 1.0),
+    ("General Statistics", "User Connections", "user_connections", 1.0),
+    ("Memory Manager", "Total Server Memory (KB)", "server_memory", 1024.0),
+];
+
+/// The keys [`parse_mssql`] gives: the counters, `buffer_hit` (the two `hit_ratio` counters as a percentage) and the session counts.
+#[cfg(test)]
+const MSSQL_KEYS: [&str; 11] =
+    ["batch_requests", "transactions", "lock_waits", "deadlocks", "page_life", "buffer_hit", "user_connections", "server_memory", "sess_running", "sess_sleeping", "blocked"];
+
+/// Three columns: object, counter, value. The counters of the server (the total of the instances where a counter has them: `_Total`;
+/// the node counters of `Buffer Node` are left out by the instance) and the user sessions this one is not, by state; the requests
+/// that wait on a blocker. Needs `VIEW SERVER STATE` (`VIEW SERVER PERFORMANCE STATE` from 2022); without it the first part fails.
+const MSSQL_SQL: &str = "/* tablex dashboard */ SELECT RTRIM(object_name), RTRIM(counter_name), CAST(cntr_value AS varchar(40)) FROM sys.dm_os_performance_counters \
+WHERE RTRIM(instance_name) IN ('', '_Total') AND RTRIM(counter_name) IN ('Batch Requests/sec', 'Transactions/sec', 'Lock Waits/sec', 'Number of Deadlocks/sec', \
+'Page life expectancy', 'Buffer cache hit ratio', 'Buffer cache hit ratio base', 'User Connections', 'Total Server Memory (KB)') \
+UNION ALL SELECT 'sessions', UPPER(status), CAST(COUNT(*) AS varchar(10)) FROM sys.dm_exec_sessions WHERE is_user_process = 1 AND session_id <> @@SPID GROUP BY UPPER(status) \
+UNION ALL SELECT 'requests', 'BLOCKED', CAST(COUNT(*) AS varchar(10)) FROM sys.dm_exec_requests WHERE blocking_session_id > 0";
+
+const MSSQL_CHARTS: &[ChartDef] = &[
+    chart("sessions", Unit::Count, &[gauge("Active", "sess_running"), gauge("Idle", "sess_sleeping")]),
+    chart("tps", Unit::PerSec, &[rate("", &["transactions"])]),
+    chart("batch_requests", Unit::PerSec, &[rate("", &["batch_requests"])]),
+    chart("cache_hit", Unit::Percent, &[gauge("", "buffer_hit")]),
+    chart("page_life", Unit::Seconds, &[gauge("", "page_life")]),
+    chart("connections", Unit::Count, &[gauge("", "user_connections")]),
+    chart("locks_waiting", Unit::Count, &[gauge("", "blocked")]),
+    chart("lock_wait_rate", Unit::PerSec, &[rate("", &["lock_waits"])]),
+    chart("deadlocks", Unit::PerSec, &[rate("", &["deadlocks"])]),
+    chart("memory", Unit::Bytes, &[gauge("", "server_memory")]),
+];
+
+// ---- Oracle ------------------------------------------------------------------------------------------------------------------
+
+/// What the charts read of `V$SYSSTAT`: the statistic's name and the key. They are running totals since the instance started.
+const ORACLE_STATS: [(&str, &str); 9] = [
+    ("user commits", "user_commits"),
+    ("user rollbacks", "user_rollbacks"),
+    ("physical reads", "physical_reads"),
+    ("physical writes", "physical_writes"),
+    ("redo size", "redo_size"),
+    ("parse count (total)", "parse_total"),
+    ("parse count (hard)", "parse_hard"),
+    ("execute count", "executions"),
+    ("session logical reads", "logical_reads"),
+];
+
+/// `physical reads cache` (the reads of the buffer cache; `physical reads` counts direct reads too) is read for the hit ratio only.
+const ORACLE_CACHE_READS: &str = "physical reads cache";
+
+/// Two columns: name and value. `V$SYSSTAT`'s statistics, and the user sessions other than this one by status (`V$SESSION`), and the
+/// sessions that wait on a blocker. Reading the views needs `SELECT_CATALOG_ROLE` (or `SELECT` on `V_$SYSSTAT` and `V_$SESSION`).
+const ORACLE_SQL: &str = "SELECT name, TO_CHAR(value) FROM v$sysstat WHERE name IN ('user commits', 'user rollbacks', 'physical reads', 'physical writes', 'redo size', \
+'parse count (total)', 'parse count (hard)', 'execute count', 'session logical reads', 'physical reads cache') \
+UNION ALL SELECT 'sess_' || LOWER(status), TO_CHAR(COUNT(*)) FROM v$session WHERE type = 'USER' AND sid <> SYS_CONTEXT('USERENV', 'SID') GROUP BY status \
+UNION ALL SELECT 'sess_blocked', TO_CHAR(COUNT(*)) FROM v$session WHERE type = 'USER' AND blocking_session IS NOT NULL";
+
+#[cfg(test)]
+const ORACLE_KEYS: [&str; 13] = [
+    "user_commits",
+    "user_rollbacks",
+    "physical_reads",
+    "physical_writes",
+    "redo_size",
+    "parse_total",
+    "parse_hard",
+    "executions",
+    "logical_reads",
+    "cache_hits",
+    "sess_active",
+    "sess_inactive",
+    "sess_blocked",
+];
+
+const ORACLE_CHARTS: &[ChartDef] = &[
+    chart("sessions", Unit::Count, &[gauge("Active", "sess_active"), gauge("Idle", "sess_inactive")]),
+    chart("tps", Unit::PerSec, &[rate("", &["user_commits", "user_rollbacks"])]),
+    chart("executions", Unit::PerSec, &[rate("", &["executions"])]),
+    chart("cache_hit", Unit::Percent, &[percent(&["cache_hits"], &["logical_reads"])]),
+    chart("physical_io", Unit::PerSec, &[rate("Reads", &["physical_reads"]), rate("Writes", &["physical_writes"])]),
+    chart("redo", Unit::BytesPerSec, &[rate("", &["redo_size"])]),
+    chart("parses", Unit::PerSec, &[rate("Total", &["parse_total"]), rate("Hard", &["parse_hard"])]),
+    chart("locks_waiting", Unit::Count, &[gauge("", "sess_blocked")]),
+];
+
 // ---- parsing -----------------------------------------------------------------------------------------------------------------
 
 /// A finite number out of a cell; `None` for NULL and for what is not a number.
@@ -305,6 +414,78 @@ pub(super) fn parse_redis_info(info: &str) -> Vec<(&'static str, f64)> {
     // A server with no database keys has no Keyspace lines: that is zero keys, not an unknown.
     values.push(("keys", keys.unwrap_or(0.0)));
     values
+}
+
+/// The rows of [`MSSQL_SQL`] (object, counter, value) by [`MSSQL_KEYS`]. The ratio is the fraction its two counters make, as a
+/// percentage; a state nobody is in has no row, which is zero sessions.
+pub(super) fn parse_mssql(rows: &TextRows) -> Vec<(&'static str, f64)> {
+    let mut raw: Vec<(&'static str, f64)> = Vec::new();
+    for row in rows {
+        let (Some(Some(object)), Some(Some(counter)), Some(value)) = (row.first(), row.get(1), number(row.get(2).and_then(Option::as_ref))) else { continue };
+        // `SQLServer:Buffer Manager`, `MSSQL$INSTANCE:Buffer Manager`: the object is what follows the prefix.
+        let object = object.rsplit_once(':').map_or(object.as_str(), |(_, name)| name).trim();
+        let counter = counter.trim();
+        let key = match (object, counter) {
+            ("sessions", "RUNNING") => Some(("sess_running", 1.0)),
+            ("sessions", "SLEEPING") => Some(("sess_sleeping", 1.0)),
+            ("requests", "BLOCKED") => Some(("blocked", 1.0)),
+            _ => MSSQL_COUNTERS.iter().find(|(wanted_object, wanted_counter, ..)| *wanted_object == object && *wanted_counter == counter).map(|(_, _, key, factor)| (*key, *factor)),
+        };
+        if let Some((key, factor)) = key {
+            raw.push((key, value * factor));
+        }
+    }
+    let find = |key: &str| raw.iter().find(|(name, _)| *name == key).map(|(_, value)| *value);
+    let mut values: Vec<(&'static str, f64)> = raw.iter().copied().filter(|(key, _)| !key.starts_with("hit_ratio")).collect();
+    if let (Some(hits), Some(base)) = (find("hit_ratio"), find("hit_ratio_base")) {
+        if base > 0.0 {
+            values.push(("buffer_hit", (hits / base * 100.0).clamp(0.0, 100.0)));
+        }
+    }
+    for state in ["sess_running", "sess_sleeping"] {
+        if !values.iter().any(|(key, _)| *key == state) {
+            values.push((state, 0.0));
+        }
+    }
+    values
+}
+
+/// The rows of [`ORACLE_SQL`] (name, value) by [`ORACLE_KEYS`], and `cache_hits`: the logical reads the cache served.
+pub(super) fn parse_oracle(rows: &TextRows) -> Vec<(&'static str, f64)> {
+    let mut cache_reads = None;
+    let mut values: Vec<(&'static str, f64)> = rows
+        .iter()
+        .filter_map(|row| {
+            let (name, value) = name_value(row)?;
+            if name == ORACLE_CACHE_READS {
+                cache_reads = Some(value);
+                return None;
+            }
+            let key = match name {
+                "sess_active" => "sess_active",
+                "sess_inactive" => "sess_inactive",
+                "sess_blocked" => "sess_blocked",
+                _ => ORACLE_STATS.iter().find(|(stat, _)| *stat == name)?.1,
+            };
+            Some((key, value))
+        })
+        .collect();
+    let logical = values.iter().find(|(key, _)| *key == "logical_reads").map(|(_, value)| *value);
+    if let (Some(logical), Some(reads)) = (logical, cache_reads) {
+        values.push(("cache_hits", (logical - reads).max(0.0)));
+    }
+    for state in ["sess_active", "sess_inactive"] {
+        if !values.iter().any(|(key, _)| *key == state) {
+            values.push((state, 0.0));
+        }
+    }
+    values
+}
+
+/// A failed read of a server's views as one line of its own when the account is the reason (a missing privilege), else as it came.
+fn view_access_error(error: ReadError, denied_words: &[&str], message: String) -> ReadError {
+    let text = error.to_string();
+    if denied_words.iter().any(|word| text.contains(word)) { ReadError::Denied(message) } else { error }
 }
 
 /// A finite number of a reply in canonical Extended JSON: plain, or `{"$numberInt" | "$numberLong" | "$numberDouble": "text"}`.
@@ -398,6 +579,15 @@ impl Family {
             Self::Clickhouse => (parse_clickhouse(&session.rows(CLICKHOUSE_SQL)?), Top::Hidden),
             Self::Redis => (parse_redis_info(&session.redis_info()?), Top::Hidden),
             Self::Mongo => (parse_mongo_server_status(&session.server_status()?)?, Top::Hidden),
+            Self::SqlServer => {
+                let denied = ["VIEW SERVER STATE", "VIEW SERVER PERFORMANCE STATE", "VIEW DATABASE STATE"];
+                let rows = session.rows(MSSQL_SQL).map_err(|error| view_access_error(error, &denied, t!("dashboard.mssql_no_view_state").into_owned()))?;
+                (parse_mssql(&rows), Top::Hidden)
+            }
+            Self::Oracle => {
+                let rows = session.rows(ORACLE_SQL).map_err(|error| view_access_error(error, &["ORA-00942", "ORA-01031"], t!("dashboard.oracle_no_v_views").into_owned()))?;
+                (parse_oracle(&rows), Top::Hidden)
+            }
         };
         Ok(Sample { raw: Raw { at: clock(), values }, top })
     }
@@ -486,19 +676,21 @@ mod tests {
             let kind = engine_connect::preset::by_id(id).unwrap().kind;
             assert_eq!(Family::of(&saved(kind, id)), None, "{id} keeps none of the counters of its kind");
         }
-        assert_eq!(Family::of(&saved(ConnectionKind::Mssql, "azuresql")), None, "SQL Server has no dashboard");
+        assert_eq!(Family::of(&saved(ConnectionKind::Mssql, "azuresql")), Some(Family::SqlServer));
         assert_eq!(Family::of(&saved(ConnectionKind::Mongodb, "mongodb")), Some(Family::Mongo));
         assert_eq!(Family::of(&saved(ConnectionKind::Mongodb, "ferretdb")), None, "FerretDB is not MongoDB: it keeps few of the counters of serverStatus");
     }
 
     #[test]
     fn every_chart_reads_keys_its_engine_provides() {
-        let provided: [(Family, Vec<&str>); 5] = [
+        let provided: [(Family, Vec<&str>); 7] = [
             (Family::Postgres, POSTGRES_KEYS.to_vec()),
             (Family::Mysql, MYSQL_STATUS.iter().copied().chain(["bp_hit"]).collect()),
             (Family::Clickhouse, CLICKHOUSE_KEYS.to_vec()),
             (Family::Redis, REDIS_KEYS.iter().copied().chain(["keys"]).collect()),
             (Family::Mongo, MONGO_FIELDS.iter().map(|(key, _, _)| *key).collect()),
+            (Family::SqlServer, MSSQL_KEYS.to_vec()),
+            (Family::Oracle, ORACLE_KEYS.to_vec()),
         ];
         for (family, keys) in provided {
             for chart in family.charts() {
@@ -706,6 +898,171 @@ mod tests {
         let restarted = Family::Mongo.sample(&mut session, &mut probe, &clock).unwrap();
         assert_eq!(eval_chart(chart("ops_read"), &restarted.raw, Some(&second.raw)), [None, None]);
         assert_eq!(eval_chart(chart("docs_read"), &restarted.raw, Some(&second.raw)), [None], "a missing section is no data");
+    }
+
+    /// What `MSSQL_SQL` answers on a SQL Server 2019 (a named instance's objects are prefixed `MSSQL$NAME:`).
+    fn mssql_rows(prefix: &str, batches: &str, ratio: &str, base: &str) -> TextRows {
+        text_rows(&[
+            &[&format!("{prefix}:SQL Statistics"), "Batch Requests/sec", batches],
+            &[&format!("{prefix}:Databases"), "Transactions/sec", "88000"],
+            &[&format!("{prefix}:Locks"), "Lock Waits/sec", "120"],
+            &[&format!("{prefix}:Locks"), "Number of Deadlocks/sec", "2"],
+            &[&format!("{prefix}:Buffer Manager"), "Page life expectancy", "5400"],
+            &[&format!("{prefix}:Buffer Manager"), "Buffer cache hit ratio", ratio],
+            &[&format!("{prefix}:Buffer Manager"), "Buffer cache hit ratio base", base],
+            &[&format!("{prefix}:General Statistics"), "User Connections", "17"],
+            &[&format!("{prefix}:Memory Manager"), "Total Server Memory (KB)", "2097152"],
+            &["sessions", "RUNNING", "3"],
+            &["requests", "BLOCKED", "1"],
+        ])
+    }
+
+    #[test]
+    fn sql_server_counters_become_keys_in_their_unit_and_the_ratio_is_a_fraction() {
+        let values = parse_mssql(&mssql_rows("SQLServer", "1000000", "9900", "10000"));
+        assert_eq!((get(&values, "batch_requests"), get(&values, "transactions"), get(&values, "lock_waits"), get(&values, "deadlocks")), (Some(1_000_000.0), Some(88_000.0), Some(120.0), Some(2.0)));
+        assert_eq!((get(&values, "page_life"), get(&values, "user_connections"), get(&values, "buffer_hit")), (Some(5400.0), Some(17.0), Some(99.0)));
+        assert_eq!(get(&values, "server_memory"), Some(2_097_152.0 * 1024.0), "kilobytes become bytes");
+        assert_eq!((get(&values, "sess_running"), get(&values, "sess_sleeping"), get(&values, "blocked")), (Some(3.0), Some(0.0), Some(1.0)), "a state nobody is in is zero");
+        assert_eq!(get(&values, "hit_ratio"), None, "only the keys the charts read");
+        // A named instance has its own prefix; a server with no base counter has no ratio.
+        let named = parse_mssql(&mssql_rows("MSSQL$SALES", "5", "1", "0"));
+        assert_eq!((get(&named, "batch_requests"), get(&named, "buffer_hit")), (Some(5.0), None));
+        // A NULL or a word is a missing key.
+        let odd = text_rows(&[&["SQLServer:SQL Statistics", "Batch Requests/sec", "n/a"], &["SQLServer:Locks", "Other", "1"]]);
+        assert_eq!(parse_mssql(&odd), [("sess_running", 0.0), ("sess_sleeping", 0.0)]);
+    }
+
+    #[test]
+    fn sql_server_statement_reads_only_the_totals_and_is_constant() {
+        assert!(MSSQL_SQL.starts_with("/* tablex dashboard */ SELECT") && MSSQL_SQL.contains("sys.dm_os_performance_counters") && MSSQL_SQL.contains("sys.dm_exec_sessions"));
+        assert!(MSSQL_SQL.contains("IN ('', '_Total')") && MSSQL_SQL.contains("session_id <> @@SPID"), "the totals only, and not the dashboard's own session");
+        for (_, counter, ..) in MSSQL_COUNTERS {
+            assert!(MSSQL_SQL.contains(&format!("'{counter}'")), "{counter}");
+        }
+    }
+
+    #[test]
+    fn sql_server_counters_become_rates_and_a_restart_is_a_gap() {
+        use super::super::series::eval_chart;
+        let mut session = Script { statements: Vec::new(), answers: vec![("sys.dm_os_performance_counters", Ok(mssql_rows("SQLServer", "1000", "9900", "10000")))] };
+        let mut probe = Probe::default();
+        let clock = clock_at(vec![100.0, 110.0, 120.0]);
+        let first = Family::SqlServer.sample(&mut session, &mut probe, &clock).unwrap();
+        assert_eq!((first.raw.at, &first.top), (100.0, &Top::Hidden));
+        // Ten seconds later: 500 batches, 100 transactions, 10 lock waits.
+        session.answers[0].1 = Ok(text_rows(&[
+            &["SQLServer:SQL Statistics", "Batch Requests/sec", "1500"],
+            &["SQLServer:Databases", "Transactions/sec", "88100"],
+            &["SQLServer:Locks", "Lock Waits/sec", "130"],
+            &["SQLServer:Locks", "Number of Deadlocks/sec", "2"],
+        ]));
+        let second = Family::SqlServer.sample(&mut session, &mut probe, &clock).unwrap();
+        let chart = |id: &str| MSSQL_CHARTS.iter().find(|chart| chart.id == id).unwrap();
+        assert_eq!(eval_chart(chart("batch_requests"), &second.raw, Some(&first.raw)), [Some(50.0)]);
+        assert_eq!(eval_chart(chart("tps"), &second.raw, Some(&first.raw)), [Some(10.0)]);
+        assert_eq!(eval_chart(chart("lock_wait_rate"), &second.raw, Some(&first.raw)), [Some(1.0)]);
+        assert_eq!(eval_chart(chart("deadlocks"), &second.raw, Some(&first.raw)), [Some(0.0)]);
+        assert_eq!(eval_chart(chart("cache_hit"), &first.raw, None), [Some(99.0)], "a gauge needs no second reading");
+        // The server restarted: its counters start again.
+        session.answers[0].1 = Ok(mssql_rows("SQLServer", "20", "9900", "10000"));
+        let restarted = Family::SqlServer.sample(&mut session, &mut probe, &clock).unwrap();
+        assert_eq!(eval_chart(chart("batch_requests"), &restarted.raw, Some(&second.raw)), [None]);
+    }
+
+    #[test]
+    fn a_login_without_view_server_state_gets_one_line_that_says_what_to_grant() {
+        let denied = "Msg 300, Level 14: VIEW SERVER STATE permission was denied on object 'server', database 'master'.";
+        let mut session = Script { statements: Vec::new(), answers: vec![("sys.dm_os_performance_counters", Err(ReadError::from_server(denied.into())))] };
+        let error = Family::SqlServer.sample(&mut session, &mut Probe::default(), &clock_at(vec![1.0])).unwrap_err();
+        assert!(matches!(error, ReadError::Denied(_)) && error.to_string().contains("grant it VIEW SERVER STATE") && !error.to_string().contains('\n'), "{error}");
+        // Any other failure keeps the server's words.
+        let mut session = Script { statements: Vec::new(), answers: vec![("sys.dm_os_performance_counters", Err(ReadError::from_server("Login timeout expired".into())))] };
+        assert_eq!(Family::SqlServer.sample(&mut session, &mut Probe::default(), &clock_at(vec![1.0])).unwrap_err().to_string(), "Login timeout expired");
+    }
+
+    /// What `ORACLE_SQL` answers on an Oracle 19c PDB.
+    fn oracle_rows(commits: &str, logical: &str, cache_reads: &str) -> TextRows {
+        text_rows(&[
+            &["user commits", commits],
+            &["user rollbacks", "12"],
+            &["physical reads", "52000"],
+            &["physical reads cache", cache_reads],
+            &["physical writes", "9000"],
+            &["redo size", "734003200"],
+            &["parse count (total)", "40000"],
+            &["parse count (hard)", "300"],
+            &["execute count", "120000"],
+            &["session logical reads", logical],
+            &["sess_active", "2"],
+            &["sess_blocked", "0"],
+            &["sess_killed", "1"],
+        ])
+    }
+
+    #[test]
+    fn oracle_statistics_become_keys_and_the_cache_hits_are_the_reads_the_cache_served() {
+        let values = parse_oracle(&oracle_rows("5000", "1000000", "50000"));
+        assert_eq!((get(&values, "user_commits"), get(&values, "user_rollbacks"), get(&values, "physical_reads"), get(&values, "physical_writes")), (Some(5000.0), Some(12.0), Some(52_000.0), Some(9000.0)));
+        assert_eq!((get(&values, "redo_size"), get(&values, "parse_total"), get(&values, "parse_hard"), get(&values, "executions")), (Some(734_003_200.0), Some(40_000.0), Some(300.0), Some(120_000.0)));
+        assert_eq!(get(&values, "cache_hits"), Some(950_000.0));
+        assert_eq!((get(&values, "sess_active"), get(&values, "sess_inactive"), get(&values, "sess_blocked")), (Some(2.0), Some(0.0), Some(0.0)), "a status nobody has is zero");
+        assert_eq!(get(&values, "sess_killed"), None, "only what the charts read");
+        assert_eq!(get(&values, "physical reads cache"), None);
+        // No logical reads statistic: no ratio. Scientific notation (TO_CHAR of a big number) is a number.
+        assert_eq!(get(&parse_oracle(&text_rows(&[&["physical reads cache", "5"]])), "cache_hits"), None);
+        assert_eq!(get(&parse_oracle(&text_rows(&[&["redo size", "1.5E+12"]])), "redo_size"), Some(1.5e12));
+    }
+
+    #[test]
+    fn oracle_statement_reads_the_two_views_and_not_its_own_session() {
+        assert!(ORACLE_SQL.contains("FROM v$sysstat") && ORACLE_SQL.contains("FROM v$session") && ORACLE_SQL.contains("SYS_CONTEXT('USERENV', 'SID')"));
+        assert!(!ORACLE_SQL.contains(';'), "one statement, no terminator");
+        for (name, _) in ORACLE_STATS {
+            assert!(ORACLE_SQL.contains(&format!("'{name}'")), "{name}");
+        }
+        assert!(ORACLE_SQL.contains(&format!("'{ORACLE_CACHE_READS}'")));
+    }
+
+    #[test]
+    fn oracle_counters_become_rates_and_the_hit_ratio_is_the_interval_s() {
+        use super::super::series::eval_chart;
+        let mut session = Script { statements: Vec::new(), answers: vec![("v$sysstat", Ok(oracle_rows("5000", "1000000", "50000")))] };
+        let mut probe = Probe::default();
+        let clock = clock_at(vec![100.0, 110.0, 120.0]);
+        let first = Family::Oracle.sample(&mut session, &mut probe, &clock).unwrap();
+        // Ten seconds later: 50 commits, 1 000 000 more logical reads of which 10 000 went to disk, 300 redo bytes.
+        session.answers[0].1 = Ok(text_rows(&[
+            &["user commits", "5050"],
+            &["user rollbacks", "12"],
+            &["physical reads", "62000"],
+            &["physical reads cache", "60000"],
+            &["session logical reads", "2000000"],
+            &["redo size", "734003500"],
+        ]));
+        let second = Family::Oracle.sample(&mut session, &mut probe, &clock).unwrap();
+        let chart = |id: &str| ORACLE_CHARTS.iter().find(|chart| chart.id == id).unwrap();
+        assert_eq!(eval_chart(chart("tps"), &second.raw, Some(&first.raw)), [Some(5.0)]);
+        assert_eq!(eval_chart(chart("redo"), &second.raw, Some(&first.raw)), [Some(30.0)]);
+        assert_eq!(eval_chart(chart("cache_hit"), &second.raw, Some(&first.raw)), [Some(99.0)]);
+        assert_eq!(eval_chart(chart("physical_io"), &second.raw, Some(&first.raw)), [Some(1000.0), None], "a statistic the server did not give is no data");
+        assert_eq!(eval_chart(chart("sessions"), &first.raw, None), [Some(2.0), Some(0.0)]);
+        // The instance restarted: the statistics start again.
+        session.answers[0].1 = Ok(oracle_rows("1", "10", "5"));
+        let restarted = Family::Oracle.sample(&mut session, &mut probe, &clock).unwrap();
+        assert_eq!(eval_chart(chart("tps"), &restarted.raw, Some(&second.raw)), [None]);
+        assert_eq!(eval_chart(chart("cache_hit"), &restarted.raw, Some(&second.raw)), [None]);
+    }
+
+    #[test]
+    fn an_oracle_account_without_the_views_gets_one_line_that_says_what_to_grant() {
+        for code in ["ORA-00942: table or view does not exist", "ORA-01031: insufficient privileges"] {
+            let mut session = Script { statements: Vec::new(), answers: vec![("v$sysstat", Err(ReadError::from_server(code.into())))] };
+            let error = Family::Oracle.sample(&mut session, &mut Probe::default(), &clock_at(vec![1.0])).unwrap_err();
+            assert!(matches!(error, ReadError::Denied(_)) && error.to_string().contains("SELECT_CATALOG_ROLE") && !error.to_string().contains('\n'), "{error}");
+        }
+        let mut session = Script { statements: Vec::new(), answers: vec![("v$sysstat", Err(ReadError::from_server("ORA-12541: TNS:no listener".into())))] };
+        assert_eq!(Family::Oracle.sample(&mut session, &mut Probe::default(), &clock_at(vec![1.0])).unwrap_err().to_string(), "ORA-12541: TNS:no listener");
     }
 
     fn pg_row() -> TextRows {

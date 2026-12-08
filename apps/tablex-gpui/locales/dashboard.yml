@@ -10,8 +10,8 @@ dashboard:
     en: "Open the connection first: the dashboard reads the server's counters."
     vi: "Hãy mở kết nối trước: bảng điều khiển đọc bộ đếm của máy chủ."
   not_supported:
-    en: "The dashboard covers PostgreSQL, MySQL, MariaDB, ClickHouse, Redis and MongoDB."
-    vi: "Bảng điều khiển hỗ trợ PostgreSQL, MySQL, MariaDB, ClickHouse, Redis và MongoDB."
+    en: "The dashboard covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis and MongoDB."
+    vi: "Bảng điều khiển hỗ trợ PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis và MongoDB."
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
@@ -27,6 +27,12 @@ dashboard:
   mongo_driver_too_old:
     en: "This MongoDB driver is too old for the dashboard; update it in the Driver Manager."
     vi: "Driver MongoDB này quá cũ cho bảng điều khiển; hãy cập nhật trong Driver Manager."
+  mssql_no_view_state:
+    en: "This login cannot read the server's counters: grant it VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022 and later)."
+    vi: "Tài khoản này không đọc được bộ đếm của máy chủ: hãy cấp VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE trên SQL Server 2022 trở lên)."
+  oracle_no_v_views:
+    en: "This account cannot read V$SYSSTAT and V$SESSION: grant it SELECT_CATALOG_ROLE."
+    vi: "Tài khoản này không đọc được V$SYSSTAT và V$SESSION: hãy cấp SELECT_CATALOG_ROLE."
   every:
     en: "Every"
     vi: "Mỗi"
@@ -168,6 +174,42 @@ dashboard:
   chart_active_clients:
     en: "Active clients"
     vi: "Máy khách đang hoạt động"
+  chart_batch_requests:
+    en: "Batch requests per second"
+    vi: "Yêu cầu batch mỗi giây"
+  chart_page_life:
+    en: "Page life expectancy"
+    vi: "Thời gian giữ trang trong bộ nhớ"
+  chart_lock_wait_rate:
+    en: "Lock waits per second"
+    vi: "Lượt chờ khoá mỗi giây"
+  chart_deadlocks:
+    en: "Deadlocks per second"
+    vi: "Deadlock mỗi giây"
+  chart_executions:
+    en: "Statements executed per second"
+    vi: "Câu lệnh thực thi mỗi giây"
+  chart_physical_io:
+    en: "Physical reads and writes per second"
+    vi: "Đọc và ghi vật lý mỗi giây"
+  chart_redo:
+    en: "Redo generated per second"
+    vi: "Redo sinh ra mỗi giây"
+  chart_parses:
+    en: "Parses per second"
+    vi: "Lượt phân tích mỗi giây"
+  s_reads:
+    en: "Reads"
+    vi: "Đọc"
+  s_writes:
+    en: "Writes"
+    vi: "Ghi"
+  s_total:
+    en: "Total"
+    vi: "Tổng"
+  s_hard:
+    en: "Hard"
+    vi: "Hard"
   s_query:
     en: "Query"
     vi: "Truy vấn"
