@@ -1,0 +1,14 @@
+-- server: IBM Db2 12.1.2.0 (Community container, TESTDB), tables of 2,000 and 20,000 rows with statistics gathered (RUNSTATS), an index on orders.customer_id
+-- columns: id, parent_id, operation, object_owner, object_name, cost, cardinality, access_predicates, filter_predicates (tab separated, an empty cell is NULL; the rows the driver's SELECT reads from the EXPLAIN_* tables after EXPLAIN PLAN)
+-- statement: EXPLAIN PLAN SET QUERYTAG = 'tablex_plan' FOR SELECT c.name, COUNT(*) AS n, SUM(o.total) AS total FROM tablex.customers c INNER JOIN tablex.orders o ON o.customer_id = c.id WHERE c.id < 300 AND o.total > 100 GROUP BY c.name ORDER BY total DESC
+1		RETURN			140.047882080078	299.150939941406		
+2	1	TBSCAN			140.047882080078	299.150939941406		
+3	2	SORT			140.044876098633	299.150939941406		
+4	3	GRPBY			140.021087646484	299.150939941406		
+5	4	TBSCAN			140.016860961914	299.150939941406		
+6	5	SORT			140.013854980469	299.150939941406		
+7	6	GRPBY			139.992385864258	304.361175537109		
+8	7	HSJOIN			139.859786987305	2350.57836914062	(Q2.CUSTOMER_ID = Q1.ID)	
+9	8	TBSCAN	TABLEX	ORDERS	114.505271911621	2350.57836914062		(Q2.CUSTOMER_ID < 300) AND (100 < Q2.TOTAL)
+10	8	FETCH	TABLEX	CUSTOMERS	25.3314552307129	299.150939941406		
+11	10	IXSCAN	SYSIBM	SQL261208055423320	9.12942981719971	299.150939941406	(Q1.ID < 300)	

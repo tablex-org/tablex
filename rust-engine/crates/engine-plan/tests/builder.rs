@@ -305,3 +305,36 @@ fn postgres_e_strings_and_dollar_quotes_via_the_kit() {
     assert!(explain_sql(D::Postgres, M::Estimate, "select $q$ a; 'b $q$", true).is_ok());
     assert_eq!(err(D::Postgres, M::Estimate, "select $q$x$q$; delete from t", true), E::MultipleStatements);
 }
+
+#[test]
+fn db2_statement_writes_the_plan_then_reads_it_back() {
+    let lex = D::Db2.default_lex_options();
+    let own = engine_plan::explain_sql_in(D::Db2, M::Estimate, "select * from t where a = ';';", true, &lex, "DB2INST1").unwrap();
+    assert_eq!(own.format, PlanFormat::Rows);
+    // The user's own tables: the plans an earlier run left are deleted first, then the plan is explained and read.
+    assert!(own.sql.starts_with("DELETE FROM \"DB2INST1\".EXPLAIN_INSTANCE WHERE"), "{}", own.sql);
+    assert!(own.sql.contains(";\nEXPLAIN PLAN SET QUERYTAG = 'tablex_plan' FOR select * from t where a = ';';\nWITH k AS ("), "{}", own.sql);
+    assert!(own.sql.contains("FROM \"DB2INST1\".EXPLAIN_OPERATOR x"));
+    assert!(own.sql.ends_with("FROM o ORDER BY o.OPERATOR_ID"));
+    // The shared SYSTOOLS tables are never deleted from.
+    let shared = explain_sql(D::Db2, M::Estimate, "select 1 from sysibm.sysdummy1;", true).unwrap();
+    assert!(
+        shared.sql.starts_with("EXPLAIN PLAN SET QUERYTAG = 'tablex_plan' FOR select 1 from sysibm.sysdummy1;\nWITH k AS ("),
+        "{}",
+        shared.sql
+    );
+    assert!(shared.sql.contains("FROM \"SYSTOOLS\".EXPLAIN_STATEMENT"));
+    assert!(!shared.sql.contains("DELETE"));
+    // A schema name is quoted, with its quotes doubled.
+    let odd = engine_plan::explain_sql_in(D::Db2, M::Estimate, "select 1 from t", true, &lex, "A\"B").unwrap();
+    assert!(odd.sql.contains("\"A\"\"B\".EXPLAIN_STREAM"));
+}
+
+#[test]
+fn db2_refuses_what_other_dialects_refuse() {
+    assert_eq!(err(D::Db2, M::Analyze, "select 1 from sysibm.sysdummy1", true), E::AnalyzeUnsupported(D::Db2));
+    assert_eq!(err(D::Db2, M::Estimate, "select 1 from t; select 2 from t", true), E::MultipleStatements);
+    assert_eq!(err(D::Db2, M::Estimate, "  ;  ", true), E::EmptyStatement);
+    // A `;` inside a quoted name or a string is not a separator.
+    assert!(explain_sql(D::Db2, M::Estimate, "select \"a;b\", 'c;d' from t", true).is_ok());
+}

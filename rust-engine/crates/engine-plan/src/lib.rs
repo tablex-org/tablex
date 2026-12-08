@@ -32,7 +32,7 @@ mod parse;
 mod plan;
 mod value;
 
-pub use builder::explain_sql;
+pub use builder::{explain_sql, explain_sql_in, DB2_DEFAULT_TABLES};
 pub use engine_driver_kit::sql::SqlLexOptions;
 pub use error::ExplainError;
 pub use plan::{Misestimate, Plan, PlanNode, PlanRows};
@@ -52,6 +52,7 @@ pub enum ExplainDialect {
     ClickHouse,
     DuckDb,
     Oracle,
+    Db2,
 }
 
 impl ExplainDialect {
@@ -65,6 +66,7 @@ impl ExplainDialect {
             Self::ClickHouse => "ClickHouse",
             Self::DuckDb => "DuckDB",
             Self::Oracle => "Oracle",
+            Self::Db2 => "Db2",
         }
     }
 
@@ -81,6 +83,7 @@ impl ExplainDialect {
             // DuckDB's own PEG tokenizer (this build has no PostgreSQL parser).
             Self::DuckDb => SqlLexOptions::duckdb(),
             Self::Oracle => SqlLexOptions::oracle(),
+            Self::Db2 => SqlLexOptions::db2(),
         }
     }
 

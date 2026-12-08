@@ -56,11 +56,26 @@ pub fn oracle_rows(payload: &str) -> PlanRows {
     }
 }
 
+/// Rows of a Db2 fixture: the columns of the driver's `SELECT` over the `EXPLAIN_*` tables.
+pub fn db2_rows(payload: &str) -> PlanRows {
+    PlanRows {
+        columns: ["ID", "PARENT_ID", "OPERATION", "OBJECT_OWNER", "OBJECT_NAME", "COST", "CARDINALITY", "ACCESS_PREDICATES", "FILTER_PREDICATES"]
+            .map(String::from)
+            .to_vec(),
+        rows: payload
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| l.split('\t').map(|c| Some(c.to_string()).filter(|c| !c.is_empty())).collect())
+            .collect(),
+    }
+}
+
 pub fn parse_fixture(dialect: ExplainDialect, mode: ExplainMode, path: &str) -> Plan {
     let payload = fixture_payload(path);
     let rows = match dialect {
         ExplainDialect::Sqlite => sqlite_rows(&payload),
         ExplainDialect::Oracle => oracle_rows(&payload),
+        ExplainDialect::Db2 => db2_rows(&payload),
         _ => cell(&payload),
     };
     Plan::parse(dialect, mode, &rows).unwrap_or_else(|e| panic!("{path}: {e}"))

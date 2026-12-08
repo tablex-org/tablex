@@ -162,7 +162,7 @@ impl Plan {
 
         let (raw, parsed) = if dialect == ExplainDialect::Sqlite {
             parse::sqlite::parse(rows)?
-        } else if dialect == ExplainDialect::Oracle {
+        } else if matches!(dialect, ExplainDialect::Oracle | ExplainDialect::Db2) {
             parse::oracle::parse(rows)?
         } else {
             let raw = if dialect == ExplainDialect::DuckDb { rows.last_column_text() } else { rows.first_column_text() };
@@ -175,7 +175,7 @@ impl Plan {
                 ExplainDialect::MariaDb => parse::mysql::parse(&raw, false)?,
                 ExplainDialect::ClickHouse => parse::clickhouse::parse(&raw)?,
                 ExplainDialect::DuckDb => parse::duckdb::parse(&raw)?,
-                ExplainDialect::Sqlite | ExplainDialect::Oracle => unreachable!("handled above"),
+                ExplainDialect::Sqlite | ExplainDialect::Oracle | ExplainDialect::Db2 => unreachable!("handled above"),
             };
             (raw, parsed)
         };

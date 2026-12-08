@@ -2,6 +2,8 @@
 //! `object_owner`, `object_name`, `cost`, `cardinality`, `bytes`, `access_predicates`,
 //! `filter_predicates`), read as the table has them, not as `DBMS_XPLAN` prints them.
 //! A node's cost includes its children's; `parent_id` is empty for the root (`id` 0).
+//! Db2's rows (the `SELECT` of `explain_sql`, over its `EXPLAIN_*` tables) have the same shape, without the optional `options` and
+//! `bytes`, and are read here too.
 
 use std::collections::HashMap;
 

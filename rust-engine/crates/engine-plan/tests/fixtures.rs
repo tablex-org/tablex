@@ -27,6 +27,7 @@ fn all_fixtures() -> Vec<(D, M, String)> {
         (D::ClickHouse, "clickhouse"),
         (D::DuckDb, "duckdb"),
         (D::Oracle, "oracle"),
+        (D::Db2, "db2"),
     ] {
         let path = format!("{}/tests/fixtures/{dir}", env!("CARGO_MANIFEST_DIR"));
         for entry in std::fs::read_dir(path).unwrap() {
@@ -42,7 +43,7 @@ fn all_fixtures() -> Vec<(D, M, String)> {
 #[test]
 fn every_fixture_has_a_header_and_parses() {
     let fixtures = all_fixtures();
-    assert_eq!(fixtures.len(), 41);
+    assert_eq!(fixtures.len(), 42);
     for (d, m, path) in fixtures {
         let full = format!("{}/tests/fixtures/{path}", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(full).unwrap();
@@ -99,6 +100,7 @@ fn node_counts_and_roots() {
         ("duckdb/join_estimate.json", M::Estimate, D::DuckDb, 11, "Top N"),
         ("duckdb/join_analyze.json", M::Analyze, D::DuckDb, 14, "Result Collector"),
         ("oracle/join_estimate.tsv", M::Estimate, D::Oracle, 12, "SELECT STATEMENT"),
+        ("db2/join_estimate.tsv", M::Estimate, D::Db2, 11, "RETURN"),
     ];
     for (path, mode, dialect, count, root) in expected {
         let plan = parse_fixture(dialect, mode, path);
@@ -370,6 +372,25 @@ fn oracle_plan_table_rows() {
     assert!(p.nodes.iter().all(|n| n.actual_rows.is_none()) && p.total_time_ms.is_none());
     // The children of a node are in the order of their ids.
     assert_eq!(p.nodes.iter().filter(|n| n.parent == Some(3)).map(|n| n.operation.as_str()).collect::<Vec<_>>(), ["NESTED LOOPS", "TABLE ACCESS FULL"]);
+}
+
+#[test]
+fn db2_explain_table_rows() {
+    let p = parse_fixture(D::Db2, M::Estimate, "db2/join_estimate.tsv");
+    // A cost is cumulative: the root's is the whole plan's.
+    approx(p.total_cost, 140.047882080078);
+    let join = find(&p, "HSJOIN", None);
+    assert_eq!(join.detail.as_deref(), Some("access: (Q2.CUSTOMER_ID = Q1.ID)"));
+    assert_eq!((join.depth, join.parent), (7, Some(6)));
+    // Both inputs of the join come after it, in the order of their ids.
+    assert_eq!(p.nodes.iter().filter(|n| n.parent == Some(7)).map(|n| n.operation.as_str()).collect::<Vec<_>>(), ["TBSCAN", "FETCH"]);
+    let scan = find(&p, "TBSCAN", Some("TABLEX.ORDERS"));
+    assert_eq!(scan.detail.as_deref(), Some("filter: (Q2.CUSTOMER_ID < 300) AND (100 < Q2.TOTAL)"));
+    approx(scan.est_rows, 2350.57836914062);
+    // The index is a data object of the IXSCAN, the table of the FETCH above it.
+    assert_eq!(find(&p, "IXSCAN", None).object.as_deref(), Some("SYSIBM.SQL261208055423320"));
+    assert_eq!(find(&p, "FETCH", None).object.as_deref(), Some("TABLEX.CUSTOMERS"));
+    assert!(p.nodes.iter().all(|n| n.actual_rows.is_none()) && p.total_time_ms.is_none());
 }
 
 #[test]
