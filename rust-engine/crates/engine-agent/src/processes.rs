@@ -145,7 +145,8 @@ pub(crate) fn own_id_sql(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::PostgreSql => "SELECT pg_backend_pid()::text",
         ConnectionKind::MySql | ConnectionKind::MariaDb => "SELECT CAST(CONNECTION_ID() AS CHAR)",
         ConnectionKind::Mssql => "SELECT CAST(@@SPID AS varchar(10))",
-        ConnectionKind::Oracle => "SELECT SYS_CONTEXT('USERENV', 'SID') || ',' || SYS_CONTEXT('USERENV', 'SERIAL#') FROM dual",
+        // `SERIAL#` is not a USERENV attribute: the serial comes from the session view the list reads too.
+        ConnectionKind::Oracle => "SELECT sid || ',' || serial# FROM v$session WHERE sid = SYS_CONTEXT('USERENV', 'SID')",
         ConnectionKind::Db2 => "SELECT CAST(MON_GET_APPLICATION_HANDLE() AS VARCHAR(20)) FROM SYSIBM.SYSDUMMY1",
         ConnectionKind::ClickHouse => "SELECT queryID()",
         ConnectionKind::Redis => "CLIENT ID",

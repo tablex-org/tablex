@@ -26,6 +26,21 @@ impl ToolLayer {
         change: bool,
         cancel: &CancelToken,
     ) -> Result<QueryResult, AgentError> {
+        self.run_own_statement_in(info, slot, text, None, rows, change, cancel)
+    }
+
+    /// [`run_own_statement`](Self::run_own_statement) in `database` (the session's own when `None`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_own_statement_in(
+        &self,
+        info: &ConnectionInfo,
+        slot: &OpenSession,
+        text: &str,
+        database: Option<&str>,
+        rows: usize,
+        change: bool,
+        cancel: &CancelToken,
+    ) -> Result<QueryResult, AgentError> {
         let Some(_busy) = BusyGuard::acquire(&slot.busy) else {
             return Err(AgentError::Limit(
                 "another statement is still running on this connection; wait for it or cancel it".into(),
@@ -34,12 +49,14 @@ impl ToolLayer {
         let _active = ActiveStatement::begin(slot, cancel)?;
         let timeout = info.statement_timeout(&self.limits);
         let watchdog = Watchdog::arm(cancel, timeout);
+        // The text of one cell may be all of `CLIENT LIST` or `INFO`: the cell limit is the result's.
+        let limits = Limits { max_cell_bytes: self.limits.max_result_bytes, ..self.limits.clone() };
         let outcome = slot.session.run(
             &RunRequest {
                 language: slot.info.language,
                 text,
-                database: None,
-                limits: &self.limits,
+                database,
+                limits: &limits,
                 row_limit: self.limits.rows_for(Some(rows)),
                 confirmed: change,
                 read_only: !change,
@@ -343,14 +360,29 @@ impl ToolLayer {
                 elapsed_ms: 0,
             }
         } else {
-            self.run_own_statement(&info, &slot, &statement, 5, true, cancel).map_err(|error| match error {
-                AgentError::Driver { code, message, retryable } if kind == ConnectionKind::Redis => AgentError::Driver {
-                    code,
-                    message: format!("{message}. A Redis driver older than 0.1.4 does not allow CLIENT KILL: update the Redis driver in tablex's Driver Manager"),
-                    retryable,
-                },
-                other => other,
-            })?
+            match self.run_own_statement(&info, &slot, &statement, 5, true, cancel) {
+                Ok(result) => result,
+                // Oracle answers ORA-00031 to a `KILL SESSION ... IMMEDIATE` of a session it marked but cannot end this
+                // second (one that is busy in a call): the kill is accepted, and the session ends as soon as it can.
+                Err(AgentError::Driver { message, .. }) if kind == ConnectionKind::Oracle && mode == KillMode::Terminate && message.contains("ORA-00031") => {
+                    trace.rows = Some(1);
+                    return Ok(KillProcessResult {
+                        connection_id: info.id,
+                        id: clean(id, 128),
+                        mode,
+                        done: true,
+                        note: Some("Oracle marked the session for kill (ORA-00031) and ends it as soon as its current call lets it".to_owned()),
+                    });
+                }
+                Err(AgentError::Driver { code, message, retryable }) if kind == ConnectionKind::Redis => {
+                    return Err(AgentError::Driver {
+                        code,
+                        message: format!("{message}. A Redis driver older than 0.1.4 does not allow CLIENT KILL: update the Redis driver in tablex's Driver Manager"),
+                        retryable,
+                    })
+                }
+                Err(other) => return Err(other),
+            }
         };
         // PostgreSQL answers one row for a session it found, none for one that is gone or not a client backend.
         let (done, note) = match (kind, result.rows.first().and_then(|row| row.first())) {

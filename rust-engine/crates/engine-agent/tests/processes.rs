@@ -57,14 +57,18 @@ fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
         session.set_behavior(Behavior::Script(Box::new(move |request: &RunRequest<'_>, _| {
             log.lock().unwrap().push((request.text.to_owned(), request.read_only, request.confirmed));
             // Which session this is: 7 on every engine; the list has one row of nine columns.
-            if request.text.contains("pg_backend_pid()::text") && !request.text.contains("FROM") || request.text.starts_with("SELECT CAST(CONNECTION_ID()") || request.text.starts_with("SELECT CAST(@@SPID") || request.text.starts_with("SELECT queryID()") || request.text.contains("USERENV") && request.text.contains("FROM dual") && !request.text.contains("v$session") || request.text.starts_with("SELECT CAST(MON_GET_APPLICATION_HANDLE()") {
-                return Ok(table(vec![vec![if request.text.contains("USERENV") { "7,70" } else { "7" }]]));
+            if request.text.contains("pg_backend_pid()::text") && !request.text.contains("FROM") || request.text.starts_with("SELECT CAST(CONNECTION_ID()") || request.text.starts_with("SELECT CAST(@@SPID") || request.text.starts_with("SELECT queryID()") || request.text.starts_with("SELECT sid || ','") || request.text.starts_with("SELECT CAST(MON_GET_APPLICATION_HANDLE()") {
+                return Ok(table(vec![vec![if request.text.starts_with("SELECT sid") { "7,70" } else { "7" }]]));
             }
             if request.text.starts_with("SELECT 'sessions_active'") {
                 return Ok(table(vec![vec!["sessions_active", "3"], vec!["commits_total", "1500"], vec!["cache_hit_percent", "99.5"]]));
             }
             if request.text.starts_with("SHOW GLOBAL STATUS") {
                 return Ok(table(vec![vec!["Threads_connected", "12"], vec!["Questions", "9000"]]));
+            }
+            if request.text == "INFO" || request.text == "CLIENT LIST" {
+                // The whole text is one cell: it is not cut at the 2 KB a cell of a query result is.
+                assert!(request.limits.max_cell_bytes > 100_000, "{}", request.limits.max_cell_bytes);
             }
             if request.text == "INFO" {
                 return Ok(table(vec![vec!["connected_clients:4\r\nused_memory:1048576\r\ndb0:keys=3,expires=0"]]));
@@ -342,4 +346,30 @@ fn server_stats_is_one_snapshot_of_named_numbers_with_units() {
         assert_eq!(code(&refused), "agent.unsupported", "{id}");
     }
     assert!(fx.approver.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn oracle_marking_a_busy_session_for_kill_is_a_kill_that_was_accepted() {
+    let session = FakeSession::new(ConnectionKind::Oracle).arc();
+    session.set_behavior(Behavior::Script(Box::new(|request: &RunRequest<'_>, _| {
+        if request.text.starts_with("SELECT sid || ','") {
+            return Ok(table(vec![vec!["7,70"]]));
+        }
+        if request.text.starts_with("ALTER SYSTEM") {
+            return Err(engine_agent::AgentError::driver("query.failed", "ORA-00031: session marked for kill", false));
+        }
+        Ok(table(vec![]))
+    })));
+    let provider = FakeProvider::new().with_session("ora", session);
+    let catalog = FakeCatalog::new(vec![connection("ora", ConnectionKind::Oracle, Some(AgentAccess::ReadWrite))]);
+    let layer = ToolLayer::new(catalog, provider, "test")
+        .with_approver(ScriptedApprover::new(ApprovalDecision::Approve, true))
+        .with_server_tools();
+    assert!(!layer.call("open_session", json!({"connection_id": "ora"})).is_error());
+    let killed = value(layer.call("kill_process", json!({"connection_id": "ora", "id": "50,43995", "mode": "terminate"})));
+    assert_eq!(killed["done"], true);
+    assert!(killed["note"].as_str().unwrap().contains("ORA-00031"), "{killed}");
+    // Only a terminate is read that way: the same text from a cancel is an error.
+    let cancelled = layer.call("kill_process", json!({"connection_id": "ora", "id": "50,43995", "mode": "cancel"}));
+    assert_eq!(code(&cancelled), "query.failed", "{}", message(&cancelled));
 }
