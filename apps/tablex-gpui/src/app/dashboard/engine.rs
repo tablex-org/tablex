@@ -458,6 +458,29 @@ pub(super) fn parse_clickhouse(rows: &TextRows) -> Vec<(&'static str, f64)> {
         .collect()
 }
 
+/// One `INFO` text that says what several servers say together: each counter of [`REDIS_KEYS`] added up, and the keys of all of
+/// them as `db0`.
+pub(super) fn add_up_redis_info<'a>(infos: impl IntoIterator<Item = &'a str>) -> String {
+    let mut totals: Vec<(&'static str, f64)> = Vec::new();
+    for info in infos {
+        for (key, value) in parse_redis_info(info) {
+            match totals.iter_mut().find(|(name, _)| *name == key) {
+                Some((_, total)) => *total += value,
+                None => totals.push((key, value)),
+            }
+        }
+    }
+    let mut text = String::new();
+    for (key, total) in &totals {
+        if *key == "keys" {
+            text.push_str(&format!("db0:keys={total},expires=0\r\n"));
+        } else {
+            text.push_str(&format!("{key}:{total}\r\n"));
+        }
+    }
+    text
+}
+
 /// The numbers of an `INFO` text: the counters of [`REDIS_KEYS`], and `keys`, the keys of all databases (`db0:keys=3,expires=0`).
 pub(super) fn parse_redis_info(info: &str) -> Vec<(&'static str, f64)> {
     let mut values = Vec::new();
@@ -856,6 +879,20 @@ mod tests {
         let values = parse_clickhouse(&text_rows(&[&["m.Query", "2"], &["e.Query", "900"], &["e.SelectedRows", "1e3"], &["x.Other", "1"]]));
         assert_eq!((get(&values, "m.Query"), get(&values, "e.Query"), get(&values, "e.SelectedRows")), (Some(2.0), Some(900.0), Some(1000.0)));
         assert_eq!(values.len(), 3);
+    }
+
+    #[test]
+    fn the_info_of_several_masters_is_one_report_with_the_counters_added_up() {
+        let one = "connected_clients:3\r\nused_memory:100\r\ntotal_commands_processed:10\r\ndb0:keys=4,expires=0\r\n";
+        let two = "connected_clients:2\r\nused_memory:50\r\ntotal_commands_processed:5\r\nkeyspace_hits:7\r\ndb0:keys=6,expires=1\r\n";
+        let added = add_up_redis_info([one, two]);
+        let values = parse_redis_info(&added);
+        let get = |name: &str| values.iter().find(|(key, _)| *key == name).map(|(_, value)| *value);
+        assert_eq!(get("connected_clients"), Some(5.0));
+        assert_eq!(get("used_memory"), Some(150.0));
+        assert_eq!(get("total_commands_processed"), Some(15.0));
+        assert_eq!(get("keyspace_hits"), Some(7.0));
+        assert_eq!(get("keys"), Some(10.0));
     }
 
     #[test]

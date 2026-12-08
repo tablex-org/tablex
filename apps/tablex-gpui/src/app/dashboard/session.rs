@@ -70,8 +70,14 @@ impl DashSession for Driver {
 
     fn redis_info(&mut self) -> Result<String, ReadError> {
         let DriverDash::Redis(redis) = &mut self.inner else { return Err(ReadError::Malformed("this is not a Redis session".into())) };
-        let batch = redis.query("redis.command", crate::redis::command_payload("INFO", false), 0)?;
-        text_reply(&batch).ok_or_else(|| ReadError::Malformed("INFO did not answer a text".into()))
+        // Every master of a cluster answers, and what they report is added up (a replica holds the same keys and answers for
+        // the same clients of its own; the masters' numbers are the cluster's). One server answers once, as it always did.
+        let batch = redis.query("redis.command", crate::redis::command_payload_each("INFO", false, "masters"), 0)?;
+        let nodes = super::super::redis_session::node_texts(&batch);
+        if nodes.len() < 2 {
+            return nodes.into_iter().next().map(|(_, text)| text).or_else(|| text_reply(&batch)).ok_or_else(|| ReadError::Malformed("INFO did not answer a text".into()));
+        }
+        Ok(super::engine::add_up_redis_info(nodes.iter().map(|(_, text)| text.as_str())))
     }
 
     fn server_status(&mut self) -> Result<serde_json::Value, ReadError> {

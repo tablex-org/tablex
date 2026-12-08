@@ -158,6 +158,21 @@ pub(in crate::app) fn text_reply(batch: &RecordBatch) -> Option<String> {
     (text.len() == 1 && !text.is_null(0)).then(|| text.value(0).to_owned())
 }
 
+/// The `node` and `value` of each row of a reply that [`crate::redis::command_payload_each`] asked for. Empty when the page has
+/// no `node` column (a driver from before cluster support) or names no node (one server): the reply is then [`text_reply`]'s.
+pub(in crate::app) fn node_texts(batch: &RecordBatch) -> Vec<(String, String)> {
+    let (Some(nodes), Some(values)) = (
+        batch.column_by_name("node").and_then(|column| column.as_string_opt::<i32>()),
+        batch.column_by_name("value").and_then(|column| column.as_string_opt::<i32>()),
+    ) else {
+        return Vec::new();
+    };
+    if nodes.iter().all(|node| node.is_none_or(str::is_empty)) {
+        return Vec::new();
+    }
+    (0..batch.num_rows()).map(|row| (nodes.value(row).to_owned(), values.value(row).to_owned())).collect()
+}
+
 /// A session of the driver.
 pub(in crate::app) struct DriverRedisSession(pub(in crate::app) DriverCatalog);
 

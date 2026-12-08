@@ -422,6 +422,23 @@ pub fn command_payload(command: &str, confirmed: bool) -> Value {
     }
 }
 
+/// [`command_payload`] that the driver runs on each node of a cluster (`scope` is `"masters"` or `"nodes"`): the page has one
+/// row per node, `node` and `value` (the reply as text). On one server it is one row with an empty `node`; a driver from before
+/// Sentinel and cluster support ignores the scope and answers as for [`command_payload`].
+pub fn command_payload_each(command: &str, confirmed: bool, scope: &str) -> Value {
+    let mut payload = command_payload(command, confirmed);
+    payload["scope"] = scope.into();
+    payload
+}
+
+/// [`command_payload`] that the driver runs on the cluster node `node` (`host:port`, as the page of
+/// [`command_payload_each`] names it).
+pub fn command_payload_on(command: &str, confirmed: bool, node: &str) -> Value {
+    let mut payload = command_payload(command, confirmed);
+    payload["node"] = node.into();
+    payload
+}
+
 /// Identity of a key in a mutation request.
 pub fn key_identity(db: &str, key_raw: &str) -> Value {
     json!({ "db": db.parse::<u32>().unwrap_or(0), "key_raw": key_raw })

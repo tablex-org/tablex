@@ -12,7 +12,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::super::accounts::DriverCatalog;
-use super::super::redis_session::{text_reply, DriverRedisSession};
+use super::super::redis_session::{node_texts, text_reply, DriverRedisSession};
 use super::super::structure_edit::apply::SessionSpec;
 use super::engine::redis_field;
 use crate::connections::ConnectionKind;
@@ -79,8 +79,17 @@ impl RedisProcess {
 impl ProcessSession for RedisProcess {
     /// One row per client: its line of `CLIENT LIST`, and `1` when it is this session.
     fn rows(&mut self, command: &str) -> Result<TextRows, ReadError> {
+        let batch = self.redis.query("redis.command", crate::redis::command_payload_each(command, false, "nodes"), 0).map_err(too_old_for_clients)?;
+        // Every node of a cluster lists its own clients (their ids count per node): a line says which node it is from, and
+        // none of them is marked as this session, which the ids cannot tell.
+        let nodes = node_texts(&batch);
+        if !nodes.is_empty() {
+            return Ok(nodes
+                .iter()
+                .flat_map(|(node, text)| text.lines().filter(|line| !line.trim().is_empty()).map(move |line| vec![Some(format!("node={node} {line}")), Some("0".to_owned())]))
+                .collect());
+        }
         let own = self.own_id().map(str::to_owned);
-        let batch = self.redis.query("redis.command", crate::redis::command_payload(command, false), 0).map_err(too_old_for_clients)?;
         let text = text_reply(&batch).ok_or_else(|| ReadError::Malformed("CLIENT LIST did not answer a text".into()))?;
         Ok(text
             .lines()
@@ -90,7 +99,12 @@ impl ProcessSession for RedisProcess {
     }
 
     fn run(&mut self, command: &str) -> Result<(), ReadError> {
-        self.redis.query("redis.command", crate::redis::command_payload(command, true), 0).map(|_| ()).map_err(too_old_for_clients)
+        // `ON <node> CLIENT KILL ID <id>`: the id is the one of a client of that node of a cluster.
+        let payload = match command.strip_prefix("ON ").and_then(|rest| rest.split_once(' ')) {
+            Some((node, command)) => crate::redis::command_payload_on(command, true, node),
+            None => crate::redis::command_payload(command, true),
+        };
+        self.redis.query("redis.command", payload, 0).map(|_| ()).map_err(too_old_for_clients)
     }
 }
 

@@ -1142,10 +1142,13 @@ fn redis_row(row: &Fields) -> Result<ProcessRow, String> {
     let seconds = |key: &str| field(key).parse::<f64>().ok().filter(|seconds| seconds.is_finite()).unwrap_or(0.0).max(0.0);
     let (age, idle) = (seconds("age"), seconds("idle"));
     let (user, command) = (field("user"), field("cmd"));
+    // A line of a cluster node says which (`node=host:port`); the address of the client is shown with it.
+    let node = field("node");
+    let address = if node.is_empty() { field("addr").to_owned() } else { format!("{} on {node}", field("addr")) };
     let cells = vec![
         id.to_string(),
         user.to_owned(),
-        field("addr").to_owned(),
+        address,
         field("name").to_owned(),
         field("db").to_owned(),
         duration_text(age),
@@ -1154,7 +1157,8 @@ fn redis_row(row: &Fields) -> Result<ProcessRow, String> {
         field("flags").to_owned(),
     ];
     Ok(Parts {
-        target: Target::Number(id),
+        // An id is the node's own: in a cluster the kill names the node too.
+        target: if node.is_empty() { Target::Number(id) } else { Target::Text(format!("{node} {id}")) },
         cells,
         summary: t!("process_list.connection", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, id = id).into_owned(),
         user,
@@ -1175,7 +1179,11 @@ fn redis_row(row: &Fields) -> Result<ProcessRow, String> {
 fn redis_kill(target: &Target) -> Option<String> {
     match target {
         Target::Number(id) => Some(format!("CLIENT KILL ID {id}")),
-        Target::Text(_) => None,
+        // `<node> <id>` of a cluster client, which the session runs on that node.
+        Target::Text(text) => {
+            let (node, id) = text.split_once(' ')?;
+            id.parse::<u64>().ok().map(|id| format!("ON {node} CLIENT KILL ID {id}"))
+        }
     }
 }
 
@@ -1697,6 +1705,20 @@ mod tests {
             &["id=5 addr=172.17.0.1:50810 laddr=172.17.0.2:6379 fd=8 name=worker-1 age=640 idle=600 flags=N db=3 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=0 qbuf-free=20474 argv-mem=0 multi-mem=0 rbs=1024 rbp=1024 obl=0 oll=0 omem=0 tot-mem=1800 events=r cmd=get user=app redir=-1 resp=2 lib-name=redis-py lib-ver=5.0.1", "0"],
             &["id=6 addr=172.17.0.1:50812 laddr=172.17.0.2:6379 fd=10 name= age=100 idle=100 flags=b db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=0 qbuf-free=20474 argv-mem=0 multi-mem=0 rbs=1024 rbp=1024 obl=0 oll=0 omem=0 tot-mem=1800 events=r cmd=blpop user=default redir=-1 resp=2 lib-name= lib-ver=", "0"],
         ])
+    }
+
+    #[test]
+    fn a_cluster_client_names_its_node_and_is_ended_on_it() {
+        let engine = ProcessEngine::of(ConnectionKind::Redis).expect("Redis has a process list");
+        let line = "node=10.0.4.3:7001 id=21 addr=10.0.4.13:51630 name=api age=86390 idle=1 flags=N db=0 cmd=set user=app";
+        let rows = engine.rows(&vec![vec![Some(line.to_owned()), Some("0".to_owned())]]).unwrap();
+        let row = &rows[0];
+        assert!(row.cells[2].contains("10.0.4.13:51630") && row.cells[2].contains("10.0.4.3:7001"), "{}", row.cells[2]);
+        let kill = engine.action(ActionKind::Kill).expect("a client can be ended");
+        assert_eq!(kill.statement(&row.target).as_deref(), Some("ON 10.0.4.3:7001 CLIENT KILL ID 21"));
+        // The id of a client of one server has no node, and its statement is the plain one.
+        assert_eq!(kill.statement(&Target::Number(5)).as_deref(), Some("CLIENT KILL ID 5"));
+        assert_eq!(kill.statement(&Target::Text("no-id".into())), None);
     }
 
     #[test]
