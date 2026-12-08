@@ -980,7 +980,10 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                 or read-only connections), and the user answers in tablex. A query that changes data, a \
                 script with several statements or a MongoDB script is not run from here: call with \
                 `run` false to only put it in the editor for the user to run, or use execute_query (a \
-                dangerous change is put to the user for approval). On a DuckDB connection the query is never run \
+                dangerous change is put to the user for approval). A MongoDB query that is exactly one \
+                `db.<collection>.aggregate([...])` (comments allowed) opens in tablex's aggregation \
+                builder, with the pipeline loaded, instead of a script tab; it is run only when it \
+                does not write (`$out` and `$merge` are never run from here). On a DuckDB connection the query is never run \
                 from here (DuckDB SQL can reach files): it is only put in the editor, and the answer \
                 says the user has to run it. No rows are returned: use execute_query when \
                 you need the data yourself. The answer means tablex took the request up, not that the \

@@ -68,6 +68,7 @@ pub use context::{CharsPerThree, SchemaContext, TokenEstimator};
 pub use driver_session::DriverSessionAdapter;
 pub use error::{AgentError, ToolError};
 pub use layer::{ToolLayer, ToolOutcome};
+pub use mongo_shell::{single_aggregate, ScriptAggregate};
 pub use limits::Limits;
 pub use ports::{
     AppShow, ApprovalDecision, ConnectionAdmin, ConnectionCatalog, ConnectionChange,

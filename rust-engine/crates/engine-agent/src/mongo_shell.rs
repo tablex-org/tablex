@@ -609,6 +609,65 @@ pub(crate) fn parse(input: &str) -> Result<Parsed, String> {
     interpret(segments(text)?)
 }
 
+/// One `db.<collection>.aggregate(<pipeline>[, <options>])` read out of a script, with the
+/// pipeline as it was written (comments kept), for a client that has an aggregation builder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptAggregate {
+    /// The database of a `db.getSiblingDB(name)` prefix.
+    pub database: Option<String>,
+    pub collection: String,
+    pub pipeline: String,
+}
+
+/// The aggregation `text` is, when it is exactly one call: `db.<coll>.aggregate([...])` or
+/// `db.getCollection("<coll>").aggregate([...])`, with comments and a trailing `;` allowed.
+/// Several statements, a `find` or any other command give `None`.
+pub fn single_aggregate(text: &str) -> Option<ScriptAggregate> {
+    let bytes = text.as_bytes();
+    let mut ends = Vec::new();
+    walk(bytes, 0, bytes.len(), |i, depth| {
+        if depth == 0 && bytes[i] == b';' {
+            ends.push(i);
+        }
+    })
+    .ok()?;
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for end in ends.into_iter().chain([bytes.len()]) {
+        // A statement is something besides whitespace and comments.
+        if skip_trivia(bytes, start) < end {
+            spans.push((start, end));
+        }
+        start = end + 1;
+    }
+    let &[(start, end)] = spans.as_slice() else {
+        return None;
+    };
+    let statement = &text[skip_trivia(bytes, start)..end];
+    let call = statement.trim_end();
+    let starts_with_db = call
+        .strip_prefix("db")
+        .is_some_and(|rest| rest.chars().next().is_some_and(|ch| ch == '.' || ch == '[' || ch.is_whitespace()));
+    if !starts_with_db {
+        return None;
+    }
+    let parsed = parse(call).ok()?;
+    let Command::Aggregate { collection, .. } = parsed.command else {
+        return None;
+    };
+    let pipeline = segments(call)
+        .ok()?
+        .into_iter()
+        .find(|seg| seg.name == "aggregate")
+        .and_then(|seg| seg.args)
+        .and_then(|args| args.into_iter().next())?;
+    Some(ScriptAggregate {
+        database: parsed.database,
+        collection,
+        pipeline,
+    })
+}
+
 fn string_arg(args: &[String], method: &str) -> Result<String, String> {
     arity(method, args, 1, 1)?;
     string_value(&args[0])
@@ -1409,6 +1468,43 @@ mod tests {
             assert_eq!(command(text), Command::Count { collection: "c".into(), filter }, "{text}");
         }
         assert!(fails("db.c.countDocuments({}, {limit: 5})").contains("option"));
+    }
+
+    #[test]
+    fn one_aggregate_call_is_recognised_with_its_pipeline_text_and_comments() {
+        let pipeline = "[\n  // only the paid ones\n  { $match: { status: 'paid' } },\n  /* then count */ { $count: 'n' }\n]";
+        for text in [
+            format!("db.orders.aggregate({pipeline})"),
+            format!("db.orders.aggregate({pipeline});"),
+            format!("// top orders\ndb.orders.aggregate({pipeline}); // done"),
+            format!("db.getCollection(\"orders\").aggregate({pipeline}, {{ allowDiskUse: true }})"),
+            format!("db['orders'].aggregate({pipeline}).toArray();"),
+        ] {
+            let found = single_aggregate(&text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!((found.collection.as_str(), found.database), ("orders", None), "{text}");
+            assert_eq!(found.pipeline, pipeline, "the pipeline keeps its comments: {text}");
+        }
+        let sibling = single_aggregate("db.getSiblingDB('shop').orders.aggregate([{$match: {}}])").unwrap();
+        assert_eq!((sibling.database.as_deref(), sibling.collection.as_str()), (Some("shop"), "orders"));
+        // A `;` inside a string, a comment or a bracket does not split the statement.
+        assert!(single_aggregate("db.c.aggregate([{ $match: { a: 'x;y' } }]) // a;b").is_some());
+    }
+
+    #[test]
+    fn anything_but_one_aggregate_is_not_recognised() {
+        for text in [
+            "db.orders.find({})",
+            "db.orders.aggregate([{$match: {}}]); db.orders.find({})",
+            "db.a.aggregate([]); db.b.aggregate([])",
+            "db.orders.aggregate({$match: {}})",
+            "db.orders.aggregate([{$match: {}}]).limit(1)",
+            "show collections",
+            "var x = 1",
+            "",
+            "db.orders.aggregate([{$match: ",
+        ] {
+            assert!(single_aggregate(text).is_none(), "{text}");
+        }
     }
 
     #[test]

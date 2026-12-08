@@ -273,6 +273,16 @@ impl AppRoot {
                 None => Some("this kind of connection is not run from an agent".to_owned()),
             }
         };
+        // Exactly one aggregation call on one collection goes to the aggregation builder, with the
+        // pipeline as written (comments included); any other MongoDB text stays a script.
+        if saved.kind == ConnectionKind::Mongodb {
+            if let Some(aggregate) = engine_agent::single_aggregate(&text) {
+                let database = aggregate.database.clone().unwrap_or_else(|| database.clone());
+                if !database.is_empty() && self.mongo_may_aggregate(&id) {
+                    return Ok(self.channel_open_aggregate(&id, &database, &aggregate, run, not_run, cx));
+                }
+            }
+        }
         let tab_id = match saved.kind {
             ConnectionKind::Mongodb => {
                 self.open_mongo_script_tab(&id, &database, "");
@@ -327,6 +337,46 @@ impl AppRoot {
             self.run_tab_query_explicit(tab_id, cx);
         }
         Ok(not_run)
+    }
+
+    /// Whether the aggregation builder may be opened on the connection: its driver is not known to lack
+    /// `mongo_aggregate` (a connection that is not open yet is not known to, and the tab asks for the
+    /// connection like any other).
+    fn mongo_may_aggregate(&self, connection: &str) -> bool {
+        self.scenario_ui.service.is_some()
+            || self
+                .driver_runtime
+                .capabilities
+                .get(connection)
+                .is_none_or(|capabilities| capabilities.has(engine_driver_api::Capability::QueryMongoAggregate))
+    }
+
+    /// Opens an Aggregate tab on `database`.`collection` with a pipeline an agent sent. It is
+    /// run only when the channel's checks passed (`not_run` empty), the pipeline parses and the
+    /// pipeline does not write: a write stage always needs the user's confirmation in the tab.
+    fn channel_open_aggregate(
+        &mut self,
+        connection: &str,
+        database: &str,
+        aggregate: &engine_agent::ScriptAggregate,
+        run: bool,
+        mut not_run: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let mut draft = crate::aggregate::AggregateDraft::new();
+        // The text is kept whether or not it parses: the tab shows the error.
+        let _ = draft.apply_text(&aggregate.pipeline);
+        if run && not_run.is_none() {
+            not_run = super::aggregate::run::aggregate_run_blocker(&draft)
+                .or_else(|| draft.final_write().map(|write| t!("aggregate.agent_write_not_run", operator = write.operator).into_owned()));
+        }
+        let tab_id = self.open_aggregate_tab(connection, database, &aggregate.collection, draft, cx);
+        self.notify_chrome(cx);
+        self.bring_window_to_front(cx);
+        if run && not_run.is_none() {
+            self.run_aggregate_confirmed(tab_id, false, cx);
+        }
+        not_run
     }
 
     /// The app and its window to the front (once the current update has finished: the window

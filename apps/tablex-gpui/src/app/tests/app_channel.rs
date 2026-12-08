@@ -238,6 +238,68 @@ fn show_query_on_mongodb_opens_a_script_tab(cx: &mut TestAppContext) {
     });
 }
 
+const COMMENTED_PIPELINE: &str = "[\n  // only the active ones\n  { $match: { active: true } },\n  { $limit: 3 } /* a short list */\n]";
+
+#[gpui::test]
+fn show_query_with_one_mongodb_aggregate_opens_the_aggregation_builder_with_its_comments(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    settle(visual);
+    allow_agents(&app, visual, engine_connect::profile::AgentLevel::Read);
+    for text in [
+        format!("db.fixture_collection_01.aggregate({COMMENTED_PIPELINE});"),
+        format!("db.getCollection(\"fixture_collection_01\").aggregate({COMMENTED_PIPELINE}, {{ allowDiskUse: true }})"),
+    ] {
+        let reply = channel_request(&app, visual, show(crate::ui_fixture::MONGO_ID, Some("fixture_db_0"), &text, false));
+        assert!(reply.ok && reply.not_run.is_none(), "{reply:?}");
+        app.read_with(visual, |this, _| {
+            let tab = this.workspace.active_tab().unwrap();
+            assert_eq!(tab.query_mode, Some(QueryMode::MongoAggregate), "not a script tab");
+            assert_eq!((tab.database.as_str(), tab.collection.as_str()), ("fixture_db_0", "fixture_collection_01"));
+            let draft = tab.aggregate.as_ref().unwrap();
+            assert_eq!(draft.mode, crate::aggregate::EditorMode::Text);
+            assert_eq!(draft.text, COMMENTED_PIPELINE, "the pipeline as written, comments kept");
+            assert_eq!(draft.stages.len(), 2);
+        });
+    }
+    // Any other command stays a script.
+    let reply = channel_request(&app, visual, show(crate::ui_fixture::MONGO_ID, Some("fixture_db_0"), "db.fixture_collection_01.find({})", false));
+    assert!(reply.ok, "{reply:?}");
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.workspace.active_tab().unwrap().query_mode, Some(QueryMode::MongoScript));
+    });
+    let reply = channel_request(&app, visual, show(crate::ui_fixture::MONGO_ID, Some("fixture_db_0"), "db.a.aggregate([]); db.b.find({})", false));
+    assert!(reply.ok, "{reply:?}");
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.workspace.active_tab().unwrap().query_mode, Some(QueryMode::MongoScript), "two statements");
+    });
+}
+
+#[gpui::test]
+fn show_query_runs_a_read_only_mongodb_aggregate_in_the_builder_and_never_one_that_writes(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    settle(visual);
+    allow_agents(&app, visual, engine_connect::profile::AgentLevel::Read);
+    let text = format!("db.fixture_collection_01.aggregate({COMMENTED_PIPELINE})");
+    let reply = channel_request(&app, visual, show(crate::ui_fixture::MONGO_ID, Some("fixture_db_0"), &text, true));
+    assert!(reply.ok && reply.not_run.is_none(), "{reply:?}");
+    let calls = agg_calls(&app, visual);
+    assert_eq!(full_calls(&calls).len(), 1, "the pipeline ran in the builder: {calls:?}");
+    assert!(agg_grid_rows(&app, visual) <= 3);
+
+    let reply = channel_request(
+        &app,
+        visual,
+        show(crate::ui_fixture::MONGO_ID, Some("fixture_db_0"), "db.fixture_collection_01.aggregate([{ $match: {} }, { $out: 'copy' }])", true),
+    );
+    assert!(reply.ok, "{reply:?}");
+    assert!(reply.not_run.as_deref().is_some_and(|why| why.contains("$out") || why.contains("read")), "it says why: {reply:?}");
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.workspace.active_tab().unwrap().query_mode, Some(QueryMode::MongoAggregate), "it is still shown in the builder");
+    });
+    assert_eq!(full_calls(&agg_calls(&app, visual)).len(), 1, "no second run");
+    assert!(agg_writes(&app, visual).is_empty(), "nothing was written");
+}
+
 #[gpui::test]
 fn show_query_refuses_an_unknown_connection_and_opens_no_tab(cx: &mut TestAppContext) {
     let (app, visual) = sidebar_test_app(cx);
