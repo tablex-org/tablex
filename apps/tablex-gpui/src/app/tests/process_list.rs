@@ -595,8 +595,8 @@ fn clickhouse_cancels_by_a_quoted_query_id_and_has_no_session_to_kill(cx: &mut T
     assert_eq!(rig.snapshot().keys, [hostile, "own-1"]);
     rig.select_key(hostile);
     assert!(rig.snapshot().cancel_enabled && !rig.snapshot().kill_enabled, "Cancel Query only");
-    rig.click("process-list-kill");
-    assert!(!rig.dialog_open(), "ClickHouse has no session kill");
+    assert!(rig.visual.debug_bounds("process-list-kill").is_none(), "ClickHouse has no session kill: the button is not there");
+    assert!(rig.visual.debug_bounds("process-list-cancel").is_some());
     rig.click("process-list-cancel");
     let shown = rig.dialog_sql();
     assert_eq!(shown, "KILL QUERY WHERE query_id = 'id'' OR 1=1; DROP TABLE t; --'");
@@ -629,6 +629,8 @@ fn mongodb_lists_current_op_and_cancels_an_operation_with_kill_op_after_the_dial
     assert!(rig.app.read_with(rig.visual, |this, _| this.process_list_supported(crate::ui_fixture::MONGO_ID)));
     rig.open(crate::ui_fixture::MONGO_ID);
     let command: serde_json::Value = serde_json::from_str(&rig.server.lock().unwrap().list_sql[0]).expect("the list is a JSON command");
+    assert!(rig.visual.debug_bounds("process-list-kill").is_none(), "MongoDB has no session kill: not offered");
+    assert!(rig.visual.debug_bounds("process-list-cancel").is_some());
     assert_eq!(command["pipeline"][0]["$currentOp"], serde_json::json!({ "allUsers": true, "idleConnections": true }));
     // The idle connection is hidden until asked for; the operation shows its user, database, time, type, namespace and command.
     assert_eq!(rig.snapshot().keys, ["4321", "99"]);
@@ -688,6 +690,8 @@ fn redis_lists_clients_and_kills_one_by_id_after_the_dialog(cx: &mut TestAppCont
     assert!(rig.app.read_with(rig.visual, |this, _| this.process_list_supported(crate::ui_fixture::REDIS_ID)));
     rig.open(crate::ui_fixture::REDIS_ID);
     assert_eq!(rig.server.lock().unwrap().list_sql[0], "CLIENT LIST");
+    assert!(rig.visual.debug_bounds("process-list-cancel").is_none(), "Redis has no cancel: not offered");
+    assert!(rig.visual.debug_bounds("process-list-kill").is_some());
     // Every client is listed, a long idle one too: Hide idle has nothing to hide for a connection.
     assert_eq!(rig.snapshot().keys, ["5", "8"]);
     let cells = rig.snapshot().cells[0].clone();
@@ -736,8 +740,7 @@ fn db2_lists_its_connections_reads_who_waits_on_whom_and_ends_a_session_with_for
     // Kill only: Db2 cannot stop a statement and keep its session.
     rig.select_key("32");
     assert!(!rig.snapshot().cancel_enabled && rig.snapshot().kill_enabled, "Kill Session only");
-    rig.click("process-list-cancel");
-    assert!(!rig.dialog_open(), "Db2 has no cancel");
+    assert!(rig.visual.debug_bounds("process-list-cancel").is_none(), "Db2 has no cancel: the button is not there, not disabled");
     rig.click("process-list-kill");
     assert_eq!(rig.dialog_sql(), "CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION (32)')");
     rig.click("process-confirm-run");
@@ -1316,7 +1319,8 @@ fn sql_server_has_the_blocked_by_column_the_tree_and_kill_blocker_that_ends_the_
     assert_eq!(rig.snapshot().keys, ["54", "55"]);
     assert_eq!(rig.snapshot().depths, [0, 1]);
     rig.select_key("55");
-    // SQL Server cannot cancel a statement of another session: the blocker is ended.
+    // SQL Server cannot cancel a statement of another session: the button is not offered and the blocker is ended.
+    assert!(rig.visual.debug_bounds("process-list-cancel").is_none() && rig.visual.debug_bounds("process-list-kill").is_some());
     assert_eq!(rig.snapshot().blocker, Some(("54".to_owned(), true)));
     rig.click("process-list-kill-blocker");
     assert_eq!(rig.dialog_sql(), "KILL 54");

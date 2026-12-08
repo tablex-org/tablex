@@ -982,8 +982,10 @@ impl Render for ProcessListView {
             let showing = self.table.read(cx).delegate().shown.len();
             t!("process_list.showing_of", p1 = showing, p2 = self.rows.len()).into_owned()
         };
-        let cancel = button(ActionKind::Cancel, "process-list-cancel", "icons/circle-x.svg", cx);
-        let kill = button(ActionKind::Kill, "process-list-kill", "icons/trash.svg", cx);
+        // An action the engine has no way to do (no cancel on Db2, Redis and SQL Server, no kill on MongoDB and ClickHouse)
+        // is not offered at all, rather than shown disabled.
+        let cancel = self.engine.cancel.is_some().then(|| button(ActionKind::Cancel, "process-list-cancel", "icons/circle-x.svg", cx));
+        let kill = self.engine.kill.is_some().then(|| button(ActionKind::Kill, "process-list-kill", "icons/trash.svg", cx));
         // Kill Blocker: offered while the selected session waits and its wait ends at a session of the list.
         let blocker = self.blocker().map(|(at, kind)| {
             let refusal = self.refusal_on(kind, self.rows.get(at), &gate_read_only);
@@ -1049,8 +1051,8 @@ impl Render for ProcessListView {
                             .child(div().debug_selector(|| "process-list-title".into()).truncate().text_size(px(13.0)).child(t!("process_list.process_list")))
                             .child(div().debug_selector(|| "process-list-subtitle".into()).truncate().text_size(px(11.0)).text_color(theme::text_muted()).child(subtitle)),
                     )
-                    .child(cancel)
-                    .child(kill)
+                    .children(cancel)
+                    .children(kill)
                     .children(blocker),
             )
             .child(
