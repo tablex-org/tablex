@@ -136,6 +136,28 @@ pub(super) fn default_db(uri: &str) -> String {
         .to_string()
 }
 
+/// The blocking read of one `redis.key_info` page (off the UI thread): the key tab and the quick preview of a key row both ask this.
+pub(super) fn read_key_info(
+    session: Arc<engine_driver_host::SharedDriverSession>,
+    runner: engine_driver_host::QueryRunner,
+    // Keeps the host-allocated operation registered until done.
+    _operation: DriverQueryOperation,
+    request_json: &str,
+) -> Result<Option<KeyInfo>, DriverQueryError> {
+    let session_for_guard = Arc::clone(&session);
+    let page = runner.open_query(request_json)?;
+    let mut session = session.lock().map_err(|_| {
+        runner.release_page(page.page_id);
+        DriverQueryError::SessionPoisoned
+    })?;
+    session.adopt_page(&runner, page.page_id)?;
+    let _guard = DriverPageGuard::new(session_for_guard, page.page_id);
+    let lease = session.acquire_arrow_page(page.page_id, 0, page.row_count)?;
+    // SAFETY: the lease holds the Arrow C Data pair the driver exported for this page; import consumes it once.
+    let imported = unsafe { lease.into_record_batch() }?;
+    Ok(KeyInfo::from_batch(&imported.batch))
+}
+
 impl AppRoot {
     // ---- sidebar targets -------------------------------------------------
 
@@ -304,26 +326,7 @@ impl AppRoot {
             payload: redis::key_payload(&key_raw),
         };
         let request_json = serde_json::to_string(&request).expect("key info request serializes");
-        let task = cx.background_executor().spawn(async move {
-            smol::unblock(move || {
-                // Keeps the host-allocated operation registered until done.
-                let _operation = operation;
-                let session_for_guard = Arc::clone(&session);
-                let page = runner.open_query(&request_json)?;
-                let mut session = session.lock().map_err(|_| {
-                    runner.release_page(page.page_id);
-                    DriverQueryError::SessionPoisoned
-                })?;
-                session.adopt_page(&runner, page.page_id)?;
-                let _guard = DriverPageGuard::new(session_for_guard, page.page_id);
-                let lease = session.acquire_arrow_page(page.page_id, 0, page.row_count)?;
-                // SAFETY: the lease holds the Arrow C Data pair the driver
-                // exported for this page; import consumes it once.
-                let imported = unsafe { lease.into_record_batch() }?;
-                Ok::<_, DriverQueryError>(KeyInfo::from_batch(&imported.batch))
-            })
-            .await
-        });
+        let task = cx.background_executor().spawn(async move { smol::unblock(move || read_key_info(session, runner, operation, &request_json)).await });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

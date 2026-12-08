@@ -1,9 +1,10 @@
-//! The cards of the quick preview that list facts: a connection row, a MongoDB collection or view (see `quick_preview`).
+//! The cards of the quick preview that list facts: a connection row, a MongoDB collection or view, a Redis key (see `quick_preview`).
 //!
 //! * a connection: read from what the app already holds (the saved connection without its password, its type and overrides, the sidebar
 //!   groups, the route, the live session): no server round trip;
 //! * a MongoDB collection: `listCollections` (type and options), `collStats` and the indexes the Indexes folder lists, through the
 //!   read-only command the driver runs; a part the account may not read is told in one line and the rest is still shown;
+//! * a Redis key: the `redis.key_info` read the key tab makes (type, TTL, length, encoding, memory); the value is never read.
 //!
 //! The parts that turn replies into [`Facts`] are plain functions of the replies, so a test feeds them what a server says.
 
@@ -14,6 +15,7 @@ use super::table_stats::format_bytes;
 use super::*;
 use crate::connections::{ConnectionKind, SavedConnection};
 use crate::mongo_admin::MongoIndexInfo;
+use crate::redis::{KeyInfo, KeyType};
 
 /// Indexes the card lists; the rest is counted.
 const MAX_INDEXES: usize = 12;
@@ -409,5 +411,47 @@ impl MongoSource for FixtureMongo {
                 "avgObjSize": { "$numberInt": "245" },
             }),
         }))
+    }
+}
+
+// ---- a Redis key ----------------------------------------------------------------------------------
+
+/// The facts of the key `display` of database `db` from what `redis.key_info` read.
+pub(super) fn redis_facts(display: &str, db: &str, info: &KeyInfo) -> Facts {
+    let mut facts = Facts::new(display);
+    facts.row(t!("quick_preview.redis_database"), format!("db{db}"));
+    facts.row(t!("quick_preview.redis_type"), info.type_name.clone());
+    facts.row(
+        t!("quick_preview.redis_ttl"),
+        match info.ttl {
+            Some(seconds) => crate::redis::format_ttl(seconds),
+            None => t!("redis.no_expiry").into_owned(),
+        },
+    );
+    if let Some(length) = info.length {
+        let elements = match info.key_type() {
+            Some(KeyType::String) => t!("redis.bytes", length = length, s = crate::i18n::inflect(length, "", "s")).into_owned(),
+            Some(key_type) => crate::redis::count_label(length, key_type),
+            None => t!("redis.items", length = length).into_owned(),
+        };
+        facts.row(t!("quick_preview.redis_elements"), elements);
+    }
+    if let Some(encoding) = &info.encoding {
+        facts.row(t!("quick_preview.redis_encoding"), encoding.clone());
+    }
+    match info.memory.and_then(|bytes| u64::try_from(bytes).ok()) {
+        Some(bytes) => facts.row(t!("quick_preview.redis_memory"), format_bytes(bytes)),
+        None => facts.notes.push(t!("quick_preview.redis_memory_unavailable").into_owned()),
+    }
+    facts
+}
+
+/// What the key tab says of a failed `redis.key_info`, for the card.
+pub(super) fn redis_error(error: &super::drivers::DriverQueryError) -> String {
+    let gone = matches!(error, super::drivers::DriverQueryError::Driver(engine_driver_host::LoaderError::DriverRejected { code, .. }) if code == "query.key_not_found");
+    if gone {
+        t!("redis.this_key_no_longer_exists").into_owned()
+    } else {
+        crate::sessions::redact_secrets(&error.to_string())
     }
 }

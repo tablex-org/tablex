@@ -450,6 +450,81 @@ fn a_collection_card_closed_before_the_server_answers_is_dropped_and_its_answer_
     assert!(visual.debug_bounds("quick-preview").is_none());
 }
 
+fn qp_key_info(type_name: &str, length: i64, memory: Option<i64>) -> crate::redis::KeyInfo {
+    crate::redis::KeyInfo { type_name: type_name.into(), ttl: Some(3_600), length: Some(length), encoding: Some("listpack".into()), memory }
+}
+
+#[gpui::test]
+fn a_redis_key_card_shows_type_ttl_count_encoding_and_memory_and_a_namespace_has_none(cx: &mut TestAppContext) {
+    let (app, visual) = redis_scenario_app(cx);
+    let key = fixture_key_node("user:1001");
+    assert!(app.read_with(visual, |this, _| this.quick_preview_supported(&key)));
+    // The fixture server answers key info itself.
+    qp_click(&app, visual, &key);
+    visual.simulate_keystrokes("space");
+    settle(visual);
+    let facts = qp_facts(&app, visual).expect("the fixture answers at once");
+    assert_eq!(facts.value("Type"), Some("hash"), "{}", facts.text());
+    assert!(facts.value("Time to live").is_some() && facts.value("Encoding").is_some() && facts.value("Memory").is_some() && facts.value("Elements").is_some());
+    visual.simulate_keystrokes("escape");
+
+    // One read through the driver's key-info call; the value is never asked for.
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = std::sync::Arc::clone(&asked);
+    app.update(visual, move |this, _| {
+        this.quick_preview.redis_info = Some(std::sync::Arc::new(move |key_raw: &str| {
+            log.lock().unwrap().push(key_raw.to_owned());
+            Ok(Some(qp_key_info("hash", 4, Some(2048))))
+        }));
+        this.quick_preview.forget();
+    });
+    visual.simulate_keystrokes("space");
+    wait_until(visual, "the key's facts", |visual| qp_facts(&app, visual).is_some());
+    let facts = qp_facts(&app, visual).unwrap();
+    for (label, value) in [("Database", "db0"), ("Type", "hash"), ("Time to live", "1h 0m"), ("Elements", "4 fields"), ("Encoding", "listpack"), ("Memory", "2.0 KB")] {
+        assert_eq!(facts.value(label), Some(value), "{label} in {}", facts.text());
+    }
+    assert!(facts.notes.is_empty());
+    assert_eq!(asked.lock().unwrap().clone(), [crate::redis::encode_key(b"user:1001")]);
+    assert_eq!(qp_reads(&app, visual), 1);
+    visual.simulate_keystrokes("escape");
+    visual.simulate_keystrokes("space");
+    settle(visual);
+    assert_eq!(qp_reads(&app, visual), 1, "cached");
+
+    // Memory the server would not say: left out, with one line.
+    visual.simulate_keystrokes("escape");
+    app.update(visual, |this, _| {
+        this.quick_preview.redis_info = Some(std::sync::Arc::new(|_: &str| Ok(Some(qp_key_info("string", 11, None)))));
+        this.quick_preview.forget();
+    });
+    visual.simulate_keystrokes("space");
+    wait_until(visual, "the facts without memory", |visual| qp_facts(&app, visual).is_some());
+    let facts = qp_facts(&app, visual).unwrap();
+    assert!(facts.value("Memory").is_none() && facts.value("Elements") == Some("11 bytes"), "{}", facts.text());
+    assert_eq!(facts.notes, ["Memory usage is not available for this key."]);
+
+    // A key that is gone says so.
+    visual.simulate_keystrokes("escape");
+    app.update(visual, |this, _| {
+        this.quick_preview.redis_info = Some(std::sync::Arc::new(|_: &str| Err("This key no longer exists".into())));
+        this.quick_preview.forget();
+    });
+    visual.simulate_keystrokes("space");
+    wait_until(visual, "the error", |visual| qp_error(&app, visual).is_some());
+    visual.simulate_keystrokes("escape");
+
+    // A namespace (folder) has no card, hovered or by Space.
+    let folder = app.read_with(visual, |this, _| this.navigator.visible_rows().into_iter().find(|row| row.label == "cache (13)")).expect("the cache folder");
+    assert!(!app.read_with(visual, |this, _| this.quick_preview_supported(&folder.id)));
+    qp_click(&app, visual, &folder.id);
+    visual.simulate_keystrokes("space");
+    assert!(qp_card(&app, visual).is_none());
+    let index = app.read_with(visual, |this, _| this.navigator.visible_index(&folder.id)).unwrap();
+    hover_row(visual, index);
+    assert!(visual.debug_bounds("quick-preview").is_none());
+}
+
 /// Every connection kind, once: adding one to `ConnectionKind` stops this from compiling until the card of its rows is decided.
 const QP_KINDS: [ConnectionKind; 11] = [
     ConnectionKind::Postgres,
@@ -531,7 +606,10 @@ fn every_connection_kind_and_preset_has_a_connection_card_and_a_card_for_its_obj
                 let facts = crate::app::quick_facts::read_collection(&mut server, "card", "things").expect("the fixture server answers");
                 assert!(facts.value("Documents").is_some() && facts.list_heading.is_some(), "{}", facts.text());
             }
-            QpObjectCard::Key => {}
+            QpObjectCard::Key => {
+                let facts = crate::app::quick_facts::redis_facts("card:1", "0", &qp_key_info("list", 3, Some(100)));
+                assert_eq!(facts.value("Elements"), Some("3 items"), "{}", facts.text());
+            }
         }
     }
 }

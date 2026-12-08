@@ -1,6 +1,6 @@
 //! Quick structure preview: a card with the columns of a table, view or materialized view (name, type, null, key, comment) and the
 //! estimates the tree already read (rows, size, comment), without opening a tab. The rows of a connection, a MongoDB collection or view
-//! have a card of facts too (see `quick_facts`), shown, cached and dropped the same way.
+//! and a Redis key have a card of facts too (see `quick_facts`), shown, cached and dropped the same way.
 //!
 //! * hovering such a row for a moment (the tooltip delay) shows the card, and it goes when the pointer leaves;
 //! * Space on the selected row shows it next to the tree, stays while the selection moves (it follows an arrow key to the next row that
@@ -10,7 +10,7 @@
 //! moment ago: a small cache, dropped when the tree refreshes), else one `describe_object` on the connection's session, off the UI
 //! thread. The read belongs to the card: closing the card drops the task, so a pointer that moved on does not keep a read waiting, and its
 //! answer is not applied. Every SQL driver that describes tables is covered; a driver that does not gets no card. A connection's card reads
-//! nothing from the server; a collection's is read like a table's.
+//! nothing from the server; a collection's and a key's are read like a table's.
 
 use std::sync::Arc;
 
@@ -21,8 +21,11 @@ use super::data_dictionary::job::{MongoSource, SessionMongo};
 use super::mongo_admin::MongoNodeTarget;
 use super::object_actions::ObjectKind;
 use super::quick_facts::{self, Facts};
+use super::redis::RedisTarget;
 use super::*;
 use crate::properties_model::PropertiesKey;
+#[cfg(test)]
+use crate::redis::KeyInfo;
 
 /// Columns the card lists; the rest is counted.
 const MAX_COLUMNS: usize = 16;
@@ -69,6 +72,10 @@ pub(super) struct QuickPreviewState {
     /// What answers a collection card's reads in a test (no MongoDB server in the tests that are not live).
     #[cfg(test)]
     pub(super) mongo_source: Option<Arc<dyn Fn() -> Box<dyn MongoSource> + Send + Sync>>,
+    /// What answers a key card's read in a test, given the key's raw name.
+    #[cfg(test)]
+    #[allow(clippy::type_complexity)] // the seam of a test: one closure
+    pub(super) redis_info: Option<Arc<dyn Fn(&str) -> Result<Option<KeyInfo>, String> + Send + Sync>>,
 }
 
 impl QuickPreviewState {
@@ -343,7 +350,7 @@ impl AppRoot {
 
 impl AppRoot {
     /// Whether the row `id` is one that shows a card: a table, view or materialized view of a SQL connection, a connection, a MongoDB
-    /// collection or view. What the tree draws reads only this (the tree and the connections: what it asks is watched); a
+    /// collection or view, a Redis key. What the tree draws reads only this (the tree and the connections: what it asks is watched); a
     /// driver that cannot describe a table says so in the card.
     pub(in crate::app) fn quick_preview_row(&self, id: &NavigatorNodeId) -> bool {
         match id {
@@ -351,7 +358,7 @@ impl AppRoot {
                 ObjectKind::of(self.navigator.object_kind(id)).is_some() && self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| crate::sql_ddl::dialect_for(saved.kind).is_some())
             }
             NavigatorNodeId::Connection { connection } => self.saved_connections.iter().any(|saved| saved.matches_id(connection)),
-            NavigatorNodeId::Provider { .. } => self.mongo_node_target(id).is_some_and(|target| target.collection.is_some()),
+            NavigatorNodeId::Provider { .. } => self.mongo_node_target(id).is_some_and(|target| target.collection.is_some()) || matches!(self.redis_node_target(id), Some(RedisTarget::Key { .. })),
             _ => false,
         }
     }
@@ -364,14 +371,15 @@ impl AppRoot {
         }
     }
 
-    /// The name the card of the row `id` leads with: `schema.table`, a connection's name, `database.collection`.
+    /// The name the card of the row `id` leads with: `schema.table`, a connection's name, `database.collection`, a key.
     pub(in crate::app) fn quick_preview_title(&self, id: &NavigatorNodeId) -> String {
         match id {
             NavigatorNodeId::Object { schema, object, .. } if !schema.is_empty() => format!("{schema}.{object}"),
             NavigatorNodeId::Object { object, .. } => object.clone(),
             NavigatorNodeId::Connection { connection } => self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| saved.name.clone()).unwrap_or_default(),
-            NavigatorNodeId::Provider { .. } => match self.mongo_node_target(id) {
-                Some(MongoNodeTarget { database, collection: Some(collection), .. }) => format!("{database}.{collection}"),
+            NavigatorNodeId::Provider { .. } => match (self.mongo_node_target(id), self.redis_node_target(id)) {
+                (Some(MongoNodeTarget { database, collection: Some(collection), .. }), _) => format!("{database}.{collection}"),
+                (_, Some(RedisTarget::Key { display, .. })) => display,
                 _ => String::new(),
             },
             _ => String::new(),
@@ -379,14 +387,17 @@ impl AppRoot {
     }
 
     /// Starts the read of the row `id` for `card`: a table's columns from what is loaded when there is any, else on the driver's session;
-    /// a connection's facts at once; a collection's off the UI thread. `None`: the row has no card.
+    /// a connection's facts at once; a collection's or a key's off the UI thread. `None`: the row has no card.
     fn quick_preview_read(&mut self, id: NavigatorNodeId, card: WeakEntity<QuickPreviewCard>, cx: &mut Context<Self>) -> Option<Started> {
         match &id {
             NavigatorNodeId::Object { .. } => self.table_preview_read(id, card, cx),
             NavigatorNodeId::Connection { connection } => self.connection_facts(connection).map(|facts| Started::Facts(Arc::new(facts))),
             NavigatorNodeId::Provider { .. } => {
-                let target = self.mongo_node_target(&id).filter(|target| target.collection.is_some())?;
-                Some(self.mongo_preview_read(id, target, card, cx))
+                if let Some(target) = self.mongo_node_target(&id).filter(|target| target.collection.is_some()) {
+                    return Some(self.mongo_preview_read(id, target, card, cx));
+                }
+                let Some(RedisTarget::Key { connection, db, key_raw, display, .. }) = self.redis_node_target(&id) else { return None };
+                Some(self.redis_preview_read(id, (connection, db, key_raw, display), card, cx))
             }
             _ => None,
         }
@@ -440,6 +451,51 @@ impl AppRoot {
         }
         let session = self.driver_runtime.sessions.get(&target.connection).cloned().ok_or_else(|| t!("app_dialogs.the_mongodb_connection_is_not").into_owned())?;
         Ok(Box::new(SessionMongo::new(session, target.database.clone(), None)))
+    }
+
+    /// The card of a Redis key: the `redis.key_info` read of the key tab (never the value), on the connection's session.
+    fn redis_preview_read(&mut self, id: NavigatorNodeId, (connection, db, key_raw, display): (String, String, String, String), card: WeakEntity<QuickPreviewCard>, cx: &mut Context<Self>) -> Started {
+        let key = self.facts_key(&id, &connection);
+        if let Some(facts) = lru_get(&mut self.quick_preview.facts, &key) {
+            return Started::Facts(facts);
+        }
+        let no_key = || t!("redis.the_server_returned_no_key").into_owned();
+        #[cfg(test)]
+        if let Some(read) = self.quick_preview.redis_info.clone() {
+            let work = cx.background_executor().spawn(async move { read(&key_raw).and_then(|info| info.ok_or_else(no_key)).map(|info| quick_facts::redis_facts(&display, &db, &info)) });
+            return self.spawn_facts(key, work, card, cx);
+        }
+        if let Some(service) = self.scenario_ui.service.as_ref() {
+            let name = crate::redis::decode_key(&key_raw).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+            return match service.fixture().redis().ok_or_else(no_key).and_then(|redis| redis.key_info(db.parse().unwrap_or(0), &name)) {
+                Ok(info) => Started::Facts(Arc::new(quick_facts::redis_facts(&display, &db, &info))),
+                Err(error) => Started::Failed(error),
+            };
+        }
+        let prepared = match self.begin_driver_query(&connection) {
+            Ok(prepared) => prepared,
+            Err(error) => return Started::Failed(error.to_string()),
+        };
+        let request = engine_driver_api::QueryRequest {
+            kind: crate::redis::KIND_KEY_INFO.into(),
+            operation_id: prepared.runner.operation_id(),
+            database: Some(db.clone()),
+            object: None,
+            offset: 0,
+            limit: 0,
+            payload: crate::redis::key_payload(&key_raw),
+        };
+        let request_json = serde_json::to_string(&request).expect("key info request serializes");
+        let super::drivers::PreparedDriverQuery { session, runner, operation } = prepared;
+        let work = cx.background_executor().spawn(async move {
+            smol::unblock(move || match super::redis::read_key_info(session, runner, operation, &request_json) {
+                Ok(Some(info)) => Ok(quick_facts::redis_facts(&display, &db, &info)),
+                Ok(None) => Err(no_key()),
+                Err(error) => Err(quick_facts::redis_error(&error)),
+            })
+            .await
+        });
+        self.spawn_facts(key, work, card, cx)
     }
 
     /// The columns of a table, view or materialized view (see [`Self::quick_preview_read`]).

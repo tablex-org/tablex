@@ -123,3 +123,24 @@ quick_preview:
   mongo_indexes_unreadable:
     en: "The indexes are not readable: %{reason}"
     vi: "Không đọc được các index: %{reason}"
+  redis_type:
+    en: Type
+    vi: Loại
+  redis_database:
+    en: Database
+    vi: Database
+  redis_ttl:
+    en: Time to live
+    vi: Thời gian sống
+  redis_elements:
+    en: Elements
+    vi: Phần tử
+  redis_encoding:
+    en: Encoding
+    vi: Mã hóa
+  redis_memory:
+    en: Memory
+    vi: Bộ nhớ
+  redis_memory_unavailable:
+    en: Memory usage is not available for this key.
+    vi: Không có thông tin bộ nhớ của key này.

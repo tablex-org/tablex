@@ -419,6 +419,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v018b-completion-detail", "connection-tree", "sample", sweep_v018b_completion_detail),
     ("v019-hover-connection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "connection")),
     ("v019-hover-mongo-collection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "mongo")),
+    ("v019-hover-redis-key", "redis", "sample", |c| sweep_v019_hover_card(c, "redis")),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -4075,8 +4076,8 @@ fn sweep_v018b_quick_preview(c: &mut SweepCapture, space: bool) -> Result<(), St
     c.shot(&name, c.handle)
 }
 
-/// The hover card of a connection row (a production connection, connected, with a route) or of a MongoDB collection (the fixture
-/// server's stats and indexes).
+/// The hover card of a connection row (a production connection, connected, with a route), of a MongoDB collection (the fixture server's
+/// stats and indexes) or of a Redis key (the fixture server's key info).
 fn sweep_v019_hover_card(c: &mut SweepCapture, subject: &str) -> Result<(), String> {
     c.settle();
     let id = c.with_app(|this, _, cx| {
@@ -4097,7 +4098,10 @@ fn sweep_v019_hover_card(c: &mut SweepCapture, subject: &str) -> Result<(), Stri
                 }
                 this.navigator.visible_rows().into_iter().find(|row| row.label == "fixture_collection_00").map(|row| row.id).unwrap_or(NavigatorNodeId::Connection { connection: mongo.into() })
             }
-            _ => unreachable!("a sweep subject"),
+            _ => {
+                let database = NavigatorNodeId::Provider { connection: crate::ui_fixture::REDIS_ID.into(), node: "database:0".into() };
+                crate::navigator::provider_child_id(&database, &format!("key:0:{}", crate::redis::encode_key(b"user:1001")))
+            }
         };
         this.navigator_ui.generation = this.navigator.generation();
         cx.notify();
