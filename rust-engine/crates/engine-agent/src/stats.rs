@@ -1,7 +1,7 @@
 //! `server_stats`: one snapshot of the numbers a server shows on its load, per engine, as
 //! `name -> value` with a unit. The sources are the ones the app's Server Dashboard reads
 //! (PostgreSQL `pg_stat_*`, MySQL and MariaDB `SHOW GLOBAL STATUS`, ClickHouse `system.metrics` and
-//! `system.events`, SQL Server `sys.dm_os_performance_counters`, Oracle `v$sysstat`, Redis `INFO`,
+//! `system.events`, SQL Server `sys.dm_os_performance_counters`, Oracle `v$sysstat`, Db2 `MON_GET_DATABASE`, Redis `INFO`,
 //! MongoDB `serverStatus`). Pure text and parsing; nothing here talks to a server.
 //!
 //! Names say what they are: `*_total` is a counter that only grows since the server started (a
@@ -46,7 +46,6 @@ pub(crate) fn not_available(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Sqlite | ConnectionKind::DuckDb => {
             Some("SQLite and DuckDB run inside the process that opened them: there is no server load to show")
         }
-        ConnectionKind::Db2 => Some("tablex has no server statistics for Db2 yet"),
         _ => None,
     }
 }
@@ -145,6 +144,33 @@ pub(crate) fn sql(kind: ConnectionKind) -> Option<(&'static str, &'static [(&'st
                 ("sess_inactive", "sessions_inactive"),
                 ("sess_blocked", "sessions_blocked"),
             ],
+        ),
+        // The app's dashboard statement (`MON_GET_DATABASE` and `MON_GET_TRANSACTION_LOG`, all members; the counters
+        // are totals since the database was activated), one row, turned into (name, value) rows. It needs EXECUTE on
+        // the monitoring functions and one of DATAACCESS, DBADM, SQLADM or WLMADM. `log_available` is NULL when the
+        // log is infinite: that number is then left out.
+        ConnectionKind::Db2 => (
+            "SELECT u.n, VARCHAR(u.v) FROM (SELECT d.conns, d.executing, d.commits, d.rollbacks, d.rows_read, d.rows_returned, d.rows_inserted, d.rows_updated, d.rows_deleted, \
+             d.lock_waits, d.deadlocks, d.lock_timeouts, d.sort_overflows, d.logical_reads, d.physical_reads, l.log_used, l.log_available \
+             FROM (SELECT SUM(APPLS_CUR_CONS) AS conns, SUM(APPLS_IN_DB2) AS executing, SUM(TOTAL_APP_COMMITS) AS commits, SUM(TOTAL_APP_ROLLBACKS) AS rollbacks, \
+             SUM(ROWS_READ) AS rows_read, SUM(ROWS_RETURNED) AS rows_returned, SUM(ROWS_INSERTED) AS rows_inserted, SUM(ROWS_UPDATED) AS rows_updated, \
+             SUM(ROWS_DELETED) AS rows_deleted, SUM(LOCK_WAITS) AS lock_waits, SUM(DEADLOCKS) AS deadlocks, SUM(LOCK_TIMEOUTS) AS lock_timeouts, \
+             SUM(SORT_OVERFLOWS) AS sort_overflows, SUM(POOL_DATA_L_READS + POOL_INDEX_L_READS) AS logical_reads, \
+             SUM(POOL_DATA_P_READS + POOL_INDEX_P_READS) AS physical_reads FROM TABLE(MON_GET_DATABASE(-2))) d, \
+             (SELECT SUM(TOTAL_LOG_USED) AS log_used, SUM(CASE WHEN TOTAL_LOG_AVAILABLE >= 0 THEN TOTAL_LOG_AVAILABLE END) AS log_available \
+             FROM TABLE(MON_GET_TRANSACTION_LOG(-2))) l) t, \
+             LATERAL (VALUES ('sessions_connected', CAST(t.conns AS DECIMAL(31, 0))), ('sessions_running', CAST(t.executing AS DECIMAL(31, 0))), \
+             ('commits_total', CAST(t.commits AS DECIMAL(31, 0))), ('rollbacks_total', CAST(t.rollbacks AS DECIMAL(31, 0))), \
+             ('rows_read_total', CAST(t.rows_read AS DECIMAL(31, 0))), ('rows_returned_total', CAST(t.rows_returned AS DECIMAL(31, 0))), \
+             ('rows_inserted_total', CAST(t.rows_inserted AS DECIMAL(31, 0))), ('rows_updated_total', CAST(t.rows_updated AS DECIMAL(31, 0))), \
+             ('rows_deleted_total', CAST(t.rows_deleted AS DECIMAL(31, 0))), ('lock_waits_total', CAST(t.lock_waits AS DECIMAL(31, 0))), \
+             ('deadlocks_total', CAST(t.deadlocks AS DECIMAL(31, 0))), ('lock_timeouts_total', CAST(t.lock_timeouts AS DECIMAL(31, 0))), \
+             ('sort_overflows_total', CAST(t.sort_overflows AS DECIMAL(31, 0))), \
+             ('buffer_pool_logical_reads_total', CAST(t.logical_reads AS DECIMAL(31, 0))), \
+             ('buffer_pool_physical_reads_total', CAST(t.physical_reads AS DECIMAL(31, 0))), \
+             ('buffer_pool_hit_percent', CAST(ROUND(100.0 * (t.logical_reads - t.physical_reads) / NULLIF(t.logical_reads, 0), 2) AS DECIMAL(31, 2))), \
+             ('log_used_bytes', CAST(t.log_used AS DECIMAL(31, 0))), ('log_available_bytes', CAST(t.log_available AS DECIMAL(31, 0)))) AS u(n, v)",
+            &[],
         ),
         _ => return None,
     })

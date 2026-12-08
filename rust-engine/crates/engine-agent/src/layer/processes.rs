@@ -177,7 +177,7 @@ impl ToolLayer {
             ConnectionKind::Oracle => Some("reading the session views needs SELECT_CATALOG_ROLE"),
             ConnectionKind::MongoDb => Some("seeing other users' operations needs the inprog privilege (clusterMonitor); only an operation can be cancelled (killOp), a client's connection stays"),
             ConnectionKind::Redis => Some("clients, not statements: the `query` is the last command, `seconds` the age of the connection; needs a Redis driver of 0.1.4 or later"),
-            ConnectionKind::Db2 => Some("reading the monitoring functions needs the EXECUTE privilege on MON_GET_CONNECTION and MON_GET_ACTIVITY (and DATAACCESS or a monitor authority to see other users' sessions)"),
+            ConnectionKind::Db2 => Some("reading the monitoring functions needs the EXECUTE privilege on MON_GET_CONNECTION, SYSIBMADM.MON_CURRENT_SQL and SYSIBMADM.MON_LOCKWAITS and one of DATAACCESS, DBADM, SQLADM or WLMADM; Db2 can only end a session (terminate), not stop its statement"),
             _ => None,
         };
         Ok(ListProcessesResult {
@@ -227,6 +227,7 @@ impl ToolLayer {
                 let note = match kind {
                     ConnectionKind::Mssql => Some("needs VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022 and later); the `*_total` ones are cumulative counters the server counts per second since start"),
                     ConnectionKind::Oracle => Some("needs SELECT_CATALOG_ROLE"),
+                    ConnectionKind::Db2 => Some("needs EXECUTE on MON_GET_DATABASE and MON_GET_TRANSACTION_LOG and one of DATAACCESS, DBADM, SQLADM or WLMADM; the counters are totals since the database was activated"),
                     _ => None,
                 };
                 (stats::from_rows(kind, map, &result.rows), note)

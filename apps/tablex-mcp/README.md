@@ -174,7 +174,7 @@ and never on a production connection.
 
 | | PostgreSQL | MySQL, MariaDB | ClickHouse | SQL Server | Oracle | Db2 | SQLite, DuckDB, MongoDB, Redis |
 |---|---|---|---|---|---|---|---|
-| `list_processes` (needs `read`) | `pg_stat_activity` | `PROCESSLIST` | `system.processes` | session and request views | `v$session` | `MON_GET_CONNECTION` | not available |
+| `list_processes` (needs `read`) | `pg_stat_activity` | `PROCESSLIST` | `system.processes` | session and request views | `v$session` | `MON_GET_CONNECTION` with the longest activity (`MON_CURRENT_SQL`) and who holds the lock it waits for (`MON_LOCKWAITS`) | not available |
 | `kill_process` `cancel` | yes | yes | yes | no | yes | no | not available |
 | `kill_process` `terminate` | yes | yes | no | yes | yes | yes | not available |
 
@@ -194,8 +194,10 @@ one is told to update).
 One snapshot of the numbers the Server Dashboard charts, as `name`, `value` and `unit` (`count`,
 `bytes`, `seconds`, `percent`, `counter`), with `sampled_at`. A name ending in `_total` is a counter
 since the server started: a rate is the difference of two calls over the difference of their
-`sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, MongoDB and Redis; Db2, SQLite
-and DuckDB say why not. It needs access `read`.
+`sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2, MongoDB and Redis; SQLite
+and DuckDB say why not. It needs access `read`. On Db2 the numbers come from `MON_GET_DATABASE` and
+`MON_GET_TRANSACTION_LOG` (counters since the database was activated; the monitoring functions need
+`EXECUTE` and DATAACCESS, DBADM, SQLADM or WLMADM).
 
 ## Structure: `get_ddl`
 

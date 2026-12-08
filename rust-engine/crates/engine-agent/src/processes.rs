@@ -125,13 +125,22 @@ pub(crate) fn list_sql(kind: ConnectionKind, database: Option<&str>) -> Result<O
             if database.is_some() {
                 return Err(rejects());
             }
+            // As the app's Process List reads them: the connections (all members), each with the longest of its
+            // activities (`SYSIBMADM.MON_CURRENT_SQL`, whose elapsed time is in seconds) and the session that holds
+            // the lock it waits for (`SYSIBMADM.MON_LOCKWAITS`). A session with no activity waits for its next request.
             format!(
-                "SELECT CAST(c.APPLICATION_HANDLE AS VARCHAR(20)), COALESCE(c.SESSION_AUTH_ID, ''), COALESCE(c.CLIENT_HOSTNAME, ''), \
-                 COALESCE(c.CLIENT_APPLNAME, ''), COALESCE(c.WORKLOAD_OCCURRENCE_STATE, ''), '', '', \
-                 COALESCE(SUBSTR(a.STMT_TEXT, 1, {QUERY_CHARS}), ''), \
-                 CASE WHEN c.APPLICATION_HANDLE = MON_GET_APPLICATION_HANDLE() THEN '1' ELSE '0' END \
-                 FROM TABLE(MON_GET_CONNECTION(CAST(NULL AS BIGINT), -2)) AS c \
-                 LEFT JOIN TABLE(MON_GET_ACTIVITY(NULL, -2)) AS a ON a.APPLICATION_HANDLE = c.APPLICATION_HANDLE \
+                "SELECT VARCHAR(c.APPLICATION_HANDLE), COALESCE(c.SESSION_AUTH_ID, ''), '', COALESCE(c.CLIENT_HOSTNAME, ''), \
+                 COALESCE(q.ACTIVITY_STATE, c.WORKLOAD_OCCURRENCE_STATE, ''), \
+                 CASE WHEN q.APPLICATION_HANDLE IS NULL THEN '' ELSE VARCHAR(COALESCE(q.ELAPSED_TIME_SEC, 0)) END, \
+                 CASE WHEN w.HLD IS NULL THEN '' ELSE 'lock held by session ' || VARCHAR(w.HLD) END, \
+                 VARCHAR(COALESCE(SUBSTR(q.STMT_TEXT, 1, {QUERY_CHARS}), ''), {QUERY_CHARS}), \
+                 CASE WHEN c.APPLICATION_HANDLE = SYSPROC.MON_GET_APPLICATION_HANDLE() THEN '1' ELSE '0' END \
+                 FROM TABLE(MON_GET_CONNECTION(CAST(NULL AS BIGINT), -2)) c \
+                 LEFT JOIN (SELECT APPLICATION_HANDLE, ELAPSED_TIME_SEC, ACTIVITY_STATE, STMT_TEXT, \
+                 ROW_NUMBER() OVER (PARTITION BY APPLICATION_HANDLE ORDER BY ELAPSED_TIME_SEC DESC) AS RN FROM SYSIBMADM.MON_CURRENT_SQL) q \
+                 ON q.APPLICATION_HANDLE = c.APPLICATION_HANDLE AND q.RN = 1 \
+                 LEFT JOIN (SELECT REQ_APPLICATION_HANDLE, MIN(HLD_APPLICATION_HANDLE) AS HLD FROM SYSIBMADM.MON_LOCKWAITS GROUP BY REQ_APPLICATION_HANDLE) w \
+                 ON w.REQ_APPLICATION_HANDLE = c.APPLICATION_HANDLE \
                  ORDER BY c.APPLICATION_HANDLE"
             )
         }

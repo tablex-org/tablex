@@ -374,6 +374,135 @@ fn db2_processes_read_only() {
     let own_id = own[0]["id"].as_str().unwrap().to_owned();
     let refused = live.call("kill_process", json!({"connection_id": ID, "id": own_id}));
     assert_eq!(code(&refused), "agent.invalid_arguments", "{refused:?}");
-    let stats = live.call("server_stats", json!({"connection_id": ID}));
-    assert_eq!(code(&stats), "agent.unsupported", "{stats:?}");
+    let stats = live.ok("server_stats", json!({"connection_id": ID}));
+    let names: Vec<&str> = stats["stats"].as_array().unwrap().iter().map(|item| item["name"].as_str().unwrap()).collect();
+    eprintln!("Db2 stats: {names:?}");
+    for wanted in ["sessions_connected", "commits_total", "rows_read_total", "buffer_pool_hit_percent", "log_used_bytes"] {
+        assert!(names.contains(&wanted), "{wanted} in {names:?}");
+    }
+    // What `db2_ends_sessions_we_opened_ourselves` created is gone.
+    let left = live.call("get_ddl", json!({"connection_id": ID, "name": "TX_LIVE_MCP_LOCK", "schema": "DB2INST1"}));
+    assert_eq!(code(&left), "describe.not_found", "{left:?}");
+}
+
+/// Db2 sessions of our own: one is idle (listed, resting), one runs a statement (listed with its text and
+/// seconds), one waits for a lock another holds (listed with who holds it); `kill_process` ends the one
+/// that runs and the one that holds the lock, by the handle each told us itself. Nothing else on the server
+/// is touched, and the table the lock is on is dropped afterwards.
+#[test]
+#[ignore = "needs TABLEX_TEST_DB2_URI"]
+fn db2_ends_sessions_we_opened_ourselves() {
+    let Some(uri) = uri("TABLEX_TEST_DB2_URI") else { return };
+    let live = Live::new(ConnectionKind::Db2, "dbengine-db2", "", &uri, ApprovalDecision::Approve);
+    let run = |session: &Arc<dyn Session>, text: &str| {
+        let limits = Limits::default();
+        session.run(
+            &RunRequest { language: Language::Sql, text, database: None, limits: &limits, row_limit: 10, confirmed: true, read_only: false },
+            &CancelToken::new(),
+        )
+    };
+    let open = || -> Arc<dyn Session> { live.provider.open(&connection(ID, ConnectionKind::Db2, None)).expect("a session of our own") };
+    let handle = |session: &Arc<dyn Session>| run(session, "SELECT VARCHAR(MON_GET_APPLICATION_HANDLE()) FROM SYSIBM.SYSDUMMY1").unwrap().rows[0][0].trim().to_owned();
+    struct DropTable(Arc<dyn Session>);
+    impl Drop for DropTable {
+        fn drop(&mut self) {
+            let limits = Limits::default();
+            let _ = self.0.run(
+                &RunRequest { language: Language::Sql, text: "DROP TABLE TX_LIVE_MCP_LOCK", database: None, limits: &limits, row_limit: 1, confirmed: true, read_only: false },
+                &CancelToken::new(),
+            );
+        }
+    }
+    let admin = open();
+    let _ = run(&admin, "DROP TABLE TX_LIVE_MCP_LOCK");
+    run(&admin, "CREATE TABLE TX_LIVE_MCP_LOCK (ID INT)").expect("a table of our own");
+    let _cleanup = DropTable(Arc::clone(&admin));
+    run(&admin, "INSERT INTO TX_LIVE_MCP_LOCK VALUES (1)").unwrap();
+    let find = |id: &str| live.processes().into_iter().find(|process| process["id"] == json!(id));
+
+    // An idle session: listed, resting, not ours.
+    let idle = open();
+    let idle_handle = handle(&idle);
+    let found = find(&idle_handle).expect("the idle session is listed");
+    eprintln!("Db2 idle: {found}");
+    assert_eq!(found["own"], false);
+    assert!(found.get("seconds").is_none() && found.get("query").is_none(), "{found}");
+
+    // A session that runs a statement.
+    let runner = open();
+    let runner_handle = handle(&runner);
+    let (sender, runs) = mpsc::channel();
+    let thread_session = Arc::clone(&runner);
+    std::thread::spawn(move || {
+        let limits = Limits::default();
+        let outcome = thread_session.run(
+            &RunRequest {
+                language: Language::Sql,
+                text: "WITH t(n) AS (VALUES 1 UNION ALL SELECT n + 1 FROM t WHERE n < 2000000000) SELECT COUNT(*), 'tx_live_marker_7f3a' FROM t",
+                database: None,
+                limits: &limits,
+                row_limit: 10,
+                confirmed: true,
+                read_only: false,
+            },
+            &CancelToken::new(),
+        );
+        let _ = sender.send(outcome.map(|_| String::new()).map_err(|error| error.to_string()));
+    });
+    let started = Instant::now();
+    let running = loop {
+        if let Some(found) = find(&runner_handle).filter(|found| found["query"].as_str().is_some_and(|text| text.contains(MARKER))) {
+            break found;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "the running session never showed its statement");
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    eprintln!("Db2 running: {running}");
+    assert!(running["seconds"].is_number() && running["own"] == false, "{running}");
+    let killed = live.ok("kill_process", json!({"connection_id": ID, "id": runner_handle, "mode": "terminate"}));
+    assert_eq!(killed["done"], true, "{killed}");
+    eprintln!("Db2 statement ended: {:?}", ends(&runs, 60, "Db2 running statement"));
+    // Db2 cannot stop only a statement.
+    let cancel = live.call("kill_process", json!({"connection_id": ID, "id": idle_handle, "mode": "cancel"}));
+    assert_eq!(code(&cancel), "agent.invalid_arguments", "{cancel:?}");
+
+    // A session that holds a lock (a transaction with an uncommitted update) and one that waits for it.
+    let holder = open();
+    let holder_handle = handle(&holder);
+    holder.control(engine_agent::TxControl::Begin, &CancelToken::new()).expect("a transaction");
+    run(&holder, "UPDATE TX_LIVE_MCP_LOCK SET ID = 2").expect("the holder's update");
+    let waiter = open();
+    let waiter_handle = handle(&waiter);
+    let (sender, waits) = mpsc::channel();
+    let thread_session = Arc::clone(&waiter);
+    std::thread::spawn(move || {
+        let limits = Limits::default();
+        let outcome = thread_session.run(
+            &RunRequest { language: Language::Sql, text: "UPDATE TX_LIVE_MCP_LOCK SET ID = 3", database: None, limits: &limits, row_limit: 10, confirmed: true, read_only: false },
+            &CancelToken::new(),
+        );
+        let _ = sender.send(outcome.map(|_| String::new()).map_err(|error| error.to_string()));
+    });
+    let started = Instant::now();
+    let waiting = loop {
+        if let Some(found) = find(&waiter_handle).filter(|found| found["wait"].is_string()) {
+            break found;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "the waiting session never showed what it waits for");
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    eprintln!("Db2 waiting: {waiting}");
+    assert_eq!(waiting["wait"], format!("lock held by session {holder_handle}"));
+    // Ending the holder rolls it back and lets the waiter through.
+    let killed = live.ok("kill_process", json!({"connection_id": ID, "id": holder_handle, "mode": "terminate"}));
+    assert_eq!(killed["done"], true, "{killed}");
+    eprintln!("Db2 waiter after the holder was ended: {:?}", ends(&waits, 60, "Db2 waiting statement"));
+    // Our own session is never the one that goes, and the idle one is still there.
+    assert!(find(&idle_handle).is_some());
+    let own = live.processes().into_iter().find(|process| process["own"] == json!(true)).expect("our own session");
+    let refused = live.call("kill_process", json!({"connection_id": ID, "id": own["id"]}));
+    assert_eq!(code(&refused), "agent.invalid_arguments", "{refused:?}");
+    for session in [&idle, &waiter, &holder, &runner] {
+        session.disconnect();
+    }
 }

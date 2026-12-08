@@ -1166,7 +1166,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             description: "One snapshot of the numbers that say how a database server is doing (sessions, \
                 transactions or queries, cache, memory, locks, uptime; the ones the Server Dashboard charts), as \
                 name, value and unit. Needs access `read` and an open session. PostgreSQL, MySQL, MariaDB, \
-                ClickHouse, SQL Server, Oracle, MongoDB and Redis (not Db2, SQLite or DuckDB). A name ending in \
+                ClickHouse, SQL Server, Oracle, Db2, MongoDB and Redis (not SQLite or DuckDB). A name ending in \
                 `_total` is a counter that grows since the server started: a rate needs two calls, so take \
                 `sampled_at` of both and divide the difference of the counter by the difference of the times. \
                 Other names are levels read now; units are `count`, `bytes`, `seconds`, `percent` and `counter`.",

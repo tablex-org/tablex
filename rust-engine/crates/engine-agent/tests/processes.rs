@@ -63,6 +63,10 @@ fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
             if request.text.starts_with("SELECT 'sessions_active'") {
                 return Ok(table(vec![vec!["sessions_active", "3"], vec!["commits_total", "1500"], vec!["cache_hit_percent", "99.5"]]));
             }
+            if request.text.contains("MON_GET_DATABASE") {
+                // `log_available` is NULL when the log is infinite: that row is left out.
+                return Ok(table(vec![vec!["commits_total", "1500"], vec!["log_used_bytes", "4096"], vec!["log_available_bytes", "NULL"]]));
+            }
             if request.text.starts_with("SHOW GLOBAL STATUS") {
                 return Ok(table(vec![vec!["Threads_connected", "12"], vec!["Questions", "9000"]]));
             }
@@ -341,10 +345,15 @@ fn server_stats_is_one_snapshot_of_named_numbers_with_units() {
     assert_eq!(mongo["stats"][1]["unit"], "counter");
     // Read-only runs; Db2, SQLite and the rest say why not.
     assert!(fx.ran.lock().unwrap().iter().all(|(text, flag, confirmed)| text.contains("serverStatus") || (*flag && !*confirmed)));
-    for id in ["db2", "lite"] {
-        let refused = fx.layer.call("server_stats", json!({"connection_id": id}));
-        assert_eq!(code(&refused), "agent.unsupported", "{id}");
-    }
+    let refused = fx.layer.call("server_stats", json!({"connection_id": "lite"}));
+    assert_eq!(code(&refused), "agent.unsupported");
+    // Db2 has them now: its rows are `(name, value)` from the dashboard's monitor elements.
+    let db2 = value(fx.layer.call("server_stats", json!({"connection_id": "db2"})));
+    let names: Vec<&str> = db2["stats"].as_array().unwrap().iter().map(|item| item["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["commits_total", "log_used_bytes"]);
+    assert_eq!(db2["stats"][1]["unit"], "bytes");
+    assert!(db2["note"].as_str().unwrap().contains("MON_GET_DATABASE"));
+    assert!(fx.ran.lock().unwrap().iter().any(|(text, flag, confirmed)| text.contains("MON_GET_DATABASE") && *flag && !*confirmed));
     assert!(fx.approver.asked.lock().unwrap().is_empty());
 }
 
