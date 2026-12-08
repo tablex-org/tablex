@@ -184,12 +184,26 @@ fn now_ms() -> i64 {
 }
 
 impl PubSubState {
-    async fn open(client: &redis::Client) -> Result<Self, BackendError> {
-        let (sink, mut stream) = client
-            .get_async_pubsub()
-            .await
-            .map_err(|error| redis_error("Redis pub/sub connection failed", error))?
-            .split();
+    async fn open(config: &crate::link::Config) -> Result<Self, BackendError> {
+        let clients = config.pubsub_clients().await.map_err(BackendError::new)?;
+        let mut failure = None;
+        let mut connection = None;
+        for client in &clients {
+            match client.get_async_pubsub().await {
+                Ok(opened) => {
+                    connection = Some(opened);
+                    break;
+                }
+                Err(error) => failure = Some(error),
+            }
+        }
+        let Some(connection) = connection else {
+            return Err(match failure {
+                Some(error) => redis_error("Redis pub/sub connection failed", error),
+                None => BackendError::new("Redis pub/sub connection failed: no node to subscribe on"),
+            });
+        };
+        let (sink, mut stream) = connection.split();
         let shared = Arc::new(Shared {
             buffer: Mutex::new(Buffer::new(MAX_MESSAGES, MAX_BUFFER_BYTES)),
             ready: tokio::sync::Notify::new(),
@@ -395,7 +409,7 @@ pub(super) async fn poll(
     let mut active = operation.activate(guard)?;
     let slot: &mut Option<PubSubState> = &mut active;
     if slot.is_none() {
-        *slot = Some(PubSubState::open(&connection.client).await?);
+        *slot = Some(PubSubState::open(&connection.config).await?);
     }
     let state = slot.as_mut().expect("opened above");
     if let Err(error) = apply(state, plan).await {

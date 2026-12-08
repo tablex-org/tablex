@@ -7,7 +7,7 @@ use arrow_array::{ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema};
 use engine_driver_kit::api::QueryRequest;
 use engine_driver_kit::{BackendError, QueryOutput};
-use redis::aio::MultiplexedConnection;
+use crate::Conn;
 use std::sync::Arc;
 
 /// Default and maximum bytes fetched from a string value.
@@ -106,19 +106,14 @@ impl Target {
     }
 }
 
-fn select(db: u32) -> redis::Pipeline {
-    let mut pipe = redis::pipe();
-    pipe.cmd("SELECT").arg(db).ignore();
-    pipe
-}
-
 pub(super) async fn open(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     target: &Target,
     request: &QueryRequest,
 ) -> Result<QueryOutput<RedisPage>, BackendError> {
     let key = target.key.as_slice();
-    let (type_name, ttl): (String, i64) = select(target.db)
+    let (type_name, ttl): (String, i64) = con
+        .select_pipe(target.db)?
         .cmd("TYPE")
         .arg(key)
         .cmd("TTL")
@@ -175,11 +170,12 @@ pub(super) async fn open(
 /// byte length of a string), `encoding` and `memory` (bytes, null when the
 /// server does not report them). Never reads the value.
 pub(super) async fn info(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     target: &Target,
 ) -> Result<QueryOutput<RedisPage>, BackendError> {
     let key = target.key.as_slice();
-    let (type_name, ttl): (String, i64) = select(target.db)
+    let (type_name, ttl): (String, i64) = con
+        .select_pipe(target.db)?
         .cmd("TYPE")
         .arg(key)
         .cmd("TTL")
@@ -271,7 +267,7 @@ fn with_total((batch, total): (RecordBatch, u64)) -> (RecordBatch, u64, bool) {
 
 /// A string is one row; `cut` tells that the value is longer than `max_bytes`.
 async fn string_page(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     key: &[u8],
     offset: u64,
     max_bytes: u64,
@@ -293,7 +289,7 @@ async fn string_page(
 }
 
 async fn hash_page(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     key: &[u8],
     offset: u64,
     limit: u64,
@@ -318,7 +314,7 @@ async fn hash_page(
 }
 
 async fn set_page(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     key: &[u8],
     offset: u64,
     limit: u64,
@@ -339,7 +335,7 @@ async fn set_page(
 }
 
 async fn list_page(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     key: &[u8],
     offset: u64,
     limit: u64,
@@ -359,7 +355,7 @@ async fn list_page(
 }
 
 async fn zset_page(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     key: &[u8],
     offset: u64,
     limit: u64,
@@ -382,7 +378,7 @@ async fn zset_page(
 type StreamEntry = (Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>);
 
 async fn stream_page(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     key: &[u8],
     offset: u64,
     limit: u64,
@@ -448,7 +444,7 @@ fn rank_range(offset: u64, limit: u64) -> (i64, i64) {
 /// fetched and dropped, so the cost grows with `offset`, never with the size of
 /// the part after the window.
 async fn scan_window(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     command: &str,
     key: &[u8],
     offset: u64,

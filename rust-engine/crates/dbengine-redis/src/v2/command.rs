@@ -32,7 +32,7 @@ use arrow_array::{ArrayRef, BooleanArray, Float64Array, Int64Array, RecordBatch,
 use arrow_schema::{DataType, Field, Schema};
 use engine_driver_kit::api::QueryRequest;
 use engine_driver_kit::{BackendError, QueryOutput};
-use redis::aio::MultiplexedConnection;
+use crate::Conn;
 use redis::Value;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -69,10 +69,25 @@ const UNSUPPORTED_VERBS: &[&str] = &[
     "QUIT",
 ];
 
+/// Where in a cluster a command runs (`payload.node`, `payload.scope`). One server has no choice, so
+/// for it every target is the one connection.
+#[derive(Debug, PartialEq)]
+enum Target {
+    /// Where the command's key says; a command without a key goes where the client library sends it
+    /// (every master for `INFO`, `DBSIZE`, `FLUSHDB` ..., any node for the rest).
+    Routed,
+    /// `payload.node` = `host:port`: that node.
+    Node(String),
+    /// `payload.scope` = `masters` or `nodes`: each master, or each node, in turn. The reply is one row per
+    /// node, `node` and `value` (the node's reply as text); only a text or number reply can be shown so.
+    Each { masters_only: bool },
+}
+
 /// A validated `redis.command` request.
 pub(super) struct Plan {
     db: u32,
     args: Vec<String>,
+    target: Target,
 }
 
 impl Plan {
@@ -97,6 +112,27 @@ impl Plan {
         let args = parse_redis_command(command).map_err(bad)?;
         let Some(verb) = args.first() else {
             return Err(bad("redis.command needs payload.command".into()));
+        };
+        let text = |name: &str| {
+            request
+                .payload
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+        };
+        let target = match (text("node"), text("scope")) {
+            (Some(node), None) => Target::Node(node.to_owned()),
+            (None, Some("masters")) => Target::Each { masters_only: true },
+            (None, Some("nodes")) => Target::Each { masters_only: false },
+            (None, None) => Target::Routed,
+            (Some(_), Some(_)) => {
+                return Err(bad("payload.node and payload.scope exclude each other".into()))
+            }
+            (None, Some(other)) => {
+                return Err(bad(format!(
+                    "payload.scope must be masters or nodes, got `{other}`"
+                )))
+            }
         };
         let safety = classify_command(command);
         let confirmed = request
@@ -136,7 +172,7 @@ impl Plan {
                 "paging re-runs the command; only read-only commands can be paged",
             ));
         }
-        Ok(Self { db, args })
+        Ok(Self { db, args, target })
     }
 }
 
@@ -370,7 +406,7 @@ fn check_reply_size(reply: &Value) -> Result<(), BackendError> {
 /// collection bytes from `MEMORY USAGE` (an estimate, skipped when the server
 /// refuses the command).
 async fn presize(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     db: u32,
     probe: &Probe<'_>,
 ) -> Result<(), BackendError> {
@@ -378,8 +414,7 @@ async fn presize(
     match probe {
         Probe::Keys(keys) => {
             elements(keys.len() as u64)?;
-            let mut pipe = redis::pipe();
-            pipe.cmd("SELECT").arg(db).ignore();
+            let mut pipe = con.select_pipe(db)?;
             for key in keys.iter() {
                 pipe.cmd("STRLEN").arg(key.as_str());
             }
@@ -394,8 +429,8 @@ async fn presize(
             args,
             shape,
         } => {
-            let mut pipe = redis::pipe();
-            pipe.cmd("SELECT").arg(db).ignore().cmd(length_command);
+            let mut pipe = con.select_pipe(db)?;
+            pipe.cmd(length_command);
             for arg in args {
                 pipe.arg(*arg);
             }
@@ -421,33 +456,68 @@ async fn presize(
     Ok(())
 }
 
+/// Verbs of several keys that the client library would split by slot and run as several commands: they
+/// are sent whole instead, so the server's own answer (`CROSSSLOT` for keys of different slots) is the
+/// reply.
+const SERVER_DECIDES_SLOTS: &[&str] = &[
+    "DEL", "UNLINK", "EXISTS", "TOUCH", "MGET", "MSET", "JSON.MGET", "JSON.MSET",
+];
+
 pub(super) async fn run(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     plan: &Plan,
     request: &QueryRequest,
 ) -> Result<QueryOutput<RedisPage>, BackendError> {
-    if let Some(probe) = probe(&plan.args) {
-        // Extra round trips, only for reply-heavy reads.
-        presize(con, plan.db, &probe).await?;
-    }
-    let mut command = redis::cmd(&plan.args[0]);
-    for arg in &plan.args[1..] {
-        command.arg(arg.as_str());
-    }
-    let (reply,): (Value,) = redis::pipe()
-        .cmd("SELECT")
-        .arg(plan.db)
-        .ignore()
-        .add_command(command)
-        .query_async(con)
-        .await
-        .map_err(|error| redis_error("Redis command failed", error))?;
-    check_reply_size(&reply)?;
     let context = RedisPage {
         db: plan.db,
         key: None,
     };
     let verb = plan.args[0].to_ascii_uppercase();
+    let reply = match &plan.target {
+        Target::Routed => run_once(con, plan, &verb).await?,
+        Target::Node(addr) => {
+            let node = con
+                .cluster_nodes()
+                .await?
+                .into_iter()
+                .find(|node| node.addr() == *addr);
+            match (node, con.is_cluster()) {
+                (Some(node), _) => con.pin(&node),
+                (None, true) => {
+                    return Err(BackendError::with_code(
+                        "query.bad_request",
+                        format!("`{addr}` is not a node of the cluster"),
+                    ))
+                }
+                (None, false) => {}
+            }
+            let reply = run_once(con, plan, &verb).await;
+            con.unpin();
+            reply?
+        }
+        Target::Each { masters_only } => {
+            let nodes: Vec<_> = con
+                .cluster_nodes()
+                .await?
+                .into_iter()
+                .filter(|node| node.master || !masters_only)
+                .collect();
+            let mut replies = Vec::with_capacity(nodes.len().max(1));
+            if nodes.is_empty() {
+                replies.push((String::new(), run_once(con, plan, &verb).await?));
+            }
+            for node in &nodes {
+                con.pin(node);
+                let reply = run_once(con, plan, &verb).await;
+                con.unpin();
+                let reply = reply.map_err(|error| {
+                    BackendError::new(format!("{} (on {})", error.message, node.addr()))
+                })?;
+                replies.push((node.addr(), reply));
+            }
+            return per_node_rows(replies, context);
+        }
+    };
     match reply_rows(reply, &verb, request.offset, page_rows(request.limit))? {
         Reply::Complete => Ok(QueryOutput::command_complete(0, context)),
         Reply::Rows {
@@ -456,6 +526,74 @@ pub(super) async fn run(
             truncated,
         } => Ok(query_output(batch, total, truncated, true, context)),
     }
+}
+
+/// Sizes (when it can) and runs the command once, where the connection sends it.
+async fn run_once(con: &mut Conn, plan: &Plan, verb: &str) -> Result<Value, BackendError> {
+    if let Some(probe) = probe(&plan.args) {
+        // Extra round trips, only for reply-heavy reads.
+        presize(con, plan.db, &probe).await?;
+    }
+    let mut command = redis::cmd(&plan.args[0]);
+    for arg in &plan.args[1..] {
+        command.arg(arg.as_str());
+    }
+    let failed = |error| redis_error("Redis command failed", error);
+    let reply: Value = if con.is_cluster() && !SERVER_DECIDES_SLOTS.contains(&verb) {
+        // No SELECT in a cluster, and a single command keeps the client library's own routing, which
+        // sends a command of the whole cluster (`INFO`, `DBSIZE`) to every master.
+        if plan.db != 0 {
+            return Err(crate::link::cluster_database(plan.db));
+        }
+        command.query_async(con).await.map_err(failed)?
+    } else {
+        let (reply,): (Value,) = con
+            .select_pipe(plan.db)?
+            .add_command(command)
+            .query_async(con)
+            .await
+            .map_err(failed)?;
+        reply
+    };
+    check_reply_size(&reply)?;
+    Ok(reply)
+}
+
+/// One row per node: `node` and the reply as text.
+fn per_node_rows(
+    replies: Vec<(String, Value)>,
+    context: RedisPage,
+) -> Result<QueryOutput<RedisPage>, BackendError> {
+    let mut nodes = Vec::with_capacity(replies.len());
+    let mut values = Vec::with_capacity(replies.len());
+    for (node, reply) in replies {
+        let text = match &reply {
+            Value::BulkString(bytes) => display(bytes).into_owned(),
+            Value::SimpleString(text) | Value::VerbatimString { text, .. } => text.clone(),
+            Value::Int(number) => number.to_string(),
+            Value::Okay => "OK".into(),
+            Value::Nil => String::new(),
+            _ => {
+                return Err(BackendError::with_code(
+                    "query.unsupported",
+                    "a command run on each node can only show a text or number reply",
+                ))
+            }
+        };
+        nodes.push(node);
+        values.push(text);
+    }
+    let total = nodes.len() as u64;
+    let schema = schema(&[
+        Field::new("node", DataType::Utf8, false),
+        Field::new("value", DataType::Utf8, false),
+    ]);
+    let columns: Vec<ArrayRef> = vec![
+        Arc::new(StringArray::from(nodes)),
+        Arc::new(StringArray::from(values)),
+    ];
+    let batch = RecordBatch::try_new(schema, columns).expect("equal-length reply columns");
+    Ok(query_output(batch, total, false, true, context))
 }
 
 enum Reply {

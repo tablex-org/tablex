@@ -30,7 +30,7 @@ use super::{parse_db, redis_error};
 use crate::redis_key_raw_to_bytes;
 use engine_driver_kit::api::{Capability, MutationRequest};
 use engine_driver_kit::BackendError;
-use redis::aio::MultiplexedConnection;
+use crate::Conn;
 
 /// Mutation kinds, equal to the suffix of their `mutation.<kind>` token.
 #[cfg(test)]
@@ -462,12 +462,8 @@ fn stream_fields(payload: &serde_json::Value) -> Result<StreamFields, BackendErr
         .collect()
 }
 
-pub(super) async fn run(con: &mut MultiplexedConnection, plan: &Plan) -> Result<u64, BackendError> {
-    redis::cmd("SELECT")
-        .arg(plan.db)
-        .query_async::<()>(con)
-        .await
-        .map_err(|error| redis_error("Redis SELECT failed", error))?;
+pub(super) async fn run(con: &mut Conn, plan: &Plan) -> Result<u64, BackendError> {
+    con.select(plan.db).await?;
     let failed = |command: &str| {
         let command = command.to_owned();
         move |error| redis_error(&format!("Redis {command} failed"), error)

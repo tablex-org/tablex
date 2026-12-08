@@ -14,6 +14,12 @@
 //!   when the server refuses `CONFIG`, as managed servers do: that is not an error).
 //!
 //! `slowlog_reset` runs `SLOWLOG RESET` and reports the entries it removed as `affected_rows`.
+//!
+//! A cluster keeps one slowlog per node. Every master is read: `get` merges the entries newest first and adds a
+//! `node` Utf8 column (`host:port` of the master that logged it) and a `node_id` Int64 column (the id the master
+//! gave it: ids of different masters collide, so `id` is then the entry's place in the merged list, from 1); `summary` adds up `len` and reads the two
+//! settings of the first master; `slowlog_reset` clears every master and adds up what it removed. Replicas
+//! are left out (they log only what clients run on them).
 
 use super::cells::display;
 use super::{query_output, redis_error, RedisPage};
@@ -21,7 +27,8 @@ use arrow_array::{ArrayRef, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema};
 use engine_driver_kit::api::QueryRequest;
 use engine_driver_kit::{BackendError, QueryOutput};
-use redis::aio::MultiplexedConnection;
+use crate::link::Node;
+use crate::Conn;
 use redis::{FromRedisValue, Value};
 use std::sync::Arc;
 
@@ -73,6 +80,10 @@ struct Entry {
     command: String,
     client: Option<String>,
     client_name: Option<String>,
+    /// The master of a cluster that logged it; `None` for one server.
+    node: Option<String>,
+    /// The id the master gave it, in a cluster (where `id` numbers the merged list).
+    node_id: Option<i64>,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -119,6 +130,8 @@ fn parse_entries(reply: &Value) -> Result<Vec<Entry>, BackendError> {
                 command,
                 client: named(4),
                 client_name: named(5),
+                node: None,
+                node_id: None,
             })
         })
         .collect())
@@ -134,7 +147,7 @@ fn config_number(reply: &Value) -> Option<i64> {
     text(value)?.trim().parse().ok()
 }
 
-fn entries_batch(entries: &[Entry]) -> Result<RecordBatch, BackendError> {
+fn entries_batch(entries: &[Entry], clustered: bool) -> Result<RecordBatch, BackendError> {
     let schema = Arc::new(Schema::new(vec![
         Field::new("id", DataType::Int64, false),
         Field::new("time", DataType::Int64, false),
@@ -143,7 +156,7 @@ fn entries_batch(entries: &[Entry]) -> Result<RecordBatch, BackendError> {
         Field::new("client", DataType::Utf8, true),
         Field::new("client_name", DataType::Utf8, true),
     ]));
-    let columns: Vec<ArrayRef> = vec![
+    let mut columns: Vec<ArrayRef> = vec![
         Arc::new(Int64Array::from_iter_values(entries.iter().map(|e| e.id))),
         Arc::new(Int64Array::from_iter_values(
             entries.iter().map(|e| e.seconds.saturating_mul(1000)),
@@ -161,7 +174,19 @@ fn entries_batch(entries: &[Entry]) -> Result<RecordBatch, BackendError> {
             entries.iter().map(|e| e.client_name.as_deref()),
         )),
     ];
-    RecordBatch::try_new(schema, columns).map_err(|error| BackendError::new(error.to_string()))
+    let mut fields = schema.fields().to_vec();
+    if clustered {
+        fields.push(Arc::new(Field::new("node", DataType::Utf8, true)));
+        columns.push(Arc::new(StringArray::from_iter(
+            entries.iter().map(|e| e.node.as_deref()),
+        )));
+        fields.push(Arc::new(Field::new("node_id", DataType::Int64, true)));
+        columns.push(Arc::new(Int64Array::from_iter(
+            entries.iter().map(|e| e.node_id),
+        )));
+    }
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+        .map_err(|error| BackendError::new(error.to_string()))
 }
 
 fn summary_batch(
@@ -182,7 +207,7 @@ fn summary_batch(
     RecordBatch::try_new(schema, columns).map_err(|error| BackendError::new(error.to_string()))
 }
 
-async fn config_get(con: &mut MultiplexedConnection, name: &str) -> Option<i64> {
+async fn config_get(con: &mut Conn, name: &str) -> Option<i64> {
     let reply: Value = redis::cmd("CONFIG")
         .arg("GET")
         .arg(name)
@@ -192,7 +217,7 @@ async fn config_get(con: &mut MultiplexedConnection, name: &str) -> Option<i64> 
     config_number(&reply)
 }
 
-async fn slowlog_len(con: &mut MultiplexedConnection) -> Result<i64, BackendError> {
+async fn slowlog_len(con: &mut Conn) -> Result<i64, BackendError> {
     redis::cmd("SLOWLOG")
         .arg("LEN")
         .query_async(con)
@@ -200,33 +225,46 @@ async fn slowlog_len(con: &mut MultiplexedConnection) -> Result<i64, BackendErro
         .map_err(|error| redis_error("SLOWLOG LEN failed", error))
 }
 
+/// The servers whose slowlog is read: each master of a cluster (`Some`), or the one server (`None`).
+async fn servers(con: &mut Conn) -> Result<Vec<Option<Node>>, BackendError> {
+    let masters: Vec<Option<Node>> = con
+        .cluster_nodes()
+        .await?
+        .into_iter()
+        .filter(|node| node.master)
+        .map(Some)
+        .collect();
+    Ok(if masters.is_empty() { vec![None] } else { masters })
+}
+
+fn pin(con: &mut Conn, server: &Option<Node>) {
+    match server {
+        Some(node) => con.pin(node),
+        None => con.unpin(),
+    }
+}
+
 pub(super) async fn run(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     plan: &Plan,
 ) -> Result<QueryOutput<RedisPage>, BackendError> {
     let context = RedisPage { db: 0, key: None };
-    match plan {
-        Plan::Get { count } => {
-            let reply: Value = redis::cmd("SLOWLOG")
-                .arg("GET")
-                .arg(*count)
-                .query_async(con)
-                .await
-                .map_err(|error| redis_error("SLOWLOG GET failed", error))?;
-            let entries = parse_entries(&reply)?;
-            let total = entries.len() as u64;
-            Ok(query_output(
-                entries_batch(&entries)?,
-                total,
-                false,
-                true,
-                context,
-            ))
-        }
-        Plan::Summary => {
-            let len = slowlog_len(con).await?;
-            let threshold = config_get(con, "slowlog-log-slower-than").await;
-            let max_len = config_get(con, "slowlog-max-len").await;
+    let servers = servers(con).await?;
+    let clustered = servers.iter().any(Option::is_some);
+    let outcome = match plan {
+        Plan::Get { count } => get_entries(con, &servers, *count)
+            .await
+            .and_then(|entries| {
+                let total = entries.len() as u64;
+                Ok(query_output(
+                    entries_batch(&entries, clustered)?,
+                    total,
+                    false,
+                    true,
+                    context,
+                ))
+            }),
+        Plan::Summary => summary(con, &servers).await.and_then(|(len, threshold, max_len)| {
             Ok(query_output(
                 summary_batch(len, threshold, max_len)?,
                 1,
@@ -234,12 +272,76 @@ pub(super) async fn run(
                 true,
                 context,
             ))
-        }
-    }
+        }),
+    };
+    con.unpin();
+    outcome
 }
 
-/// `SLOWLOG RESET`: the number of entries it removed.
-pub(super) async fn reset(con: &mut MultiplexedConnection) -> Result<u64, BackendError> {
+/// The newest `count` entries of every server, newest first.
+async fn get_entries(
+    con: &mut Conn,
+    servers: &[Option<Node>],
+    count: u64,
+) -> Result<Vec<Entry>, BackendError> {
+    let mut entries = Vec::new();
+    for server in servers {
+        pin(con, server);
+        let reply: Value = redis::cmd("SLOWLOG")
+            .arg("GET")
+            .arg(count)
+            .query_async(con)
+            .await
+            .map_err(|error| redis_error("SLOWLOG GET failed", error))?;
+        for mut entry in parse_entries(&reply)? {
+            entry.node = server.as_ref().map(Node::addr);
+            entries.push(entry);
+        }
+    }
+    if servers.iter().any(Option::is_some) {
+        entries.sort_by(|a, b| b.seconds.cmp(&a.seconds).then(b.id.cmp(&a.id)));
+        entries.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+        for (at, entry) in entries.iter_mut().enumerate() {
+            entry.node_id = Some(entry.id);
+            entry.id = at as i64 + 1;
+        }
+    }
+    Ok(entries)
+}
+
+/// `len` summed over the servers, the two settings of the first one.
+async fn summary(
+    con: &mut Conn,
+    servers: &[Option<Node>],
+) -> Result<(i64, Option<i64>, Option<i64>), BackendError> {
+    let mut len = 0;
+    for server in servers {
+        pin(con, server);
+        len += slowlog_len(con).await?;
+    }
+    pin(con, &servers[0]);
+    let threshold = config_get(con, "slowlog-log-slower-than").await;
+    let max_len = config_get(con, "slowlog-max-len").await;
+    Ok((len, threshold, max_len))
+}
+
+/// `SLOWLOG RESET` on every server: the number of entries it removed.
+pub(super) async fn reset(con: &mut Conn) -> Result<u64, BackendError> {
+    let servers = servers(con).await?;
+    let mut removed = 0;
+    for server in &servers {
+        pin(con, server);
+        let outcome = reset_one(con).await;
+        if outcome.is_err() {
+            con.unpin();
+        }
+        removed += outcome?;
+    }
+    con.unpin();
+    Ok(removed)
+}
+
+async fn reset_one(con: &mut Conn) -> Result<u64, BackendError> {
     let before = slowlog_len(con).await?;
     redis::cmd("SLOWLOG")
         .arg("RESET")
@@ -300,6 +402,8 @@ mod tests {
                 command: "SET k v".into(),
                 client: Some("10.0.0.1:5000".into()),
                 client_name: Some("worker".into()),
+                node: None,
+                node_id: None,
             }
         );
         assert_eq!(
@@ -316,7 +420,10 @@ mod tests {
     fn the_entries_page_has_typed_columns_and_millisecond_times() {
         let entries =
             parse_entries(&Value::Array(vec![entry(1, vec![bulk("c:1"), bulk("n")])])).unwrap();
-        let batch = entries_batch(&entries).unwrap();
+        let batch = entries_batch(&entries, false).unwrap();
+        let mut clustered = entries_batch(&entries, true).unwrap().schema().fields().iter().map(|f| f.name().clone()).collect::<Vec<_>>();
+        assert_eq!(clustered.pop().as_deref(), Some("node_id"));
+        assert_eq!(clustered.pop().as_deref(), Some("node"));
         let names: Vec<_> = batch
             .schema()
             .fields()
@@ -340,7 +447,7 @@ mod tests {
             .downcast_ref::<Int64Array>()
             .unwrap();
         assert_eq!(time.value(0), 1_700_000_000_000);
-        assert_eq!(entries_batch(&[]).unwrap().num_rows(), 0);
+        assert_eq!(entries_batch(&[], false).unwrap().num_rows(), 0);
     }
 
     #[test]

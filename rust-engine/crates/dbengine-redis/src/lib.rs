@@ -36,18 +36,28 @@ const DEFAULT_REDIS_DATABASES: u32 = 16;
 static RUNTIME: engine_ffi_util::DriverRuntime =
     engine_ffi_util::DriverRuntime::new("dbengine-redis-worker", 4);
 
+#[cfg(feature = "abi-v2")]
+mod link;
+
+/// The connection of a session: ABI 2 reaches a single server, a Sentinel-managed master or a cluster
+/// (see [`link`]); ABI 1 a single server.
+#[cfg(feature = "abi-v2")]
+type Conn = link::Link;
+#[cfg(not(feature = "abi-v2"))]
+type Conn = redis::aio::MultiplexedConnection;
+
 struct RedisConn {
-    pub(crate) connection: Mutex<redis::aio::MultiplexedConnection>,
+    pub(crate) connection: Mutex<Conn>,
     /// Only the ABI 1 pub/sub listener opens a second connection.
     #[cfg(not(feature = "abi-v2"))]
     pub(crate) url: String,
     /// Major version of the server (`INFO server`), `0` when it did not say.
     #[cfg(feature = "abi-v2")]
     pub(crate) server_major: u32,
-    /// The client the connection was made from: `redis.pubsub` opens its own subscription connection from it (same
-    /// address, TLS and credentials).
+    /// What the address said: `redis.pubsub` opens its own subscription connection from it (same
+    /// nodes, TLS and credentials).
     #[cfg(feature = "abi-v2")]
-    pub(crate) client: redis::Client,
+    pub(crate) config: std::sync::Arc<link::Config>,
     /// The subscription connection of `redis.pubsub`, opened by its first call.
     #[cfg(feature = "abi-v2")]
     pub(crate) pubsub: Mutex<Option<v2::pubsub::PubSubState>>,
@@ -92,50 +102,53 @@ impl RedisConn {
             return Err("Redis URI must start with redis:// or rediss://".to_string());
         }
 
-        let client =
-            redis::Client::open(url).map_err(|e| format!("Redis connection failed: {e}"))?;
-        let mut connection = tokio::time::timeout(
-            Duration::from_secs(CONNECTION_TIMEOUT_SECS),
-            client.get_multiplexed_async_connection(),
-        )
-        .await
-        .map_err(|_| format!("Redis connection timed out ({CONNECTION_TIMEOUT_SECS}s)"))?
-        .map_err(|e| format!("Redis connection failed: {e}"))?;
-
-        tokio::time::timeout(
-            Duration::from_secs(CONNECTION_TIMEOUT_SECS),
-            redis::cmd("PING").query_async::<String>(&mut connection),
-        )
-        .await
-        .map_err(|_| format!("Redis ping timed out ({CONNECTION_TIMEOUT_SECS}s)"))?
-        .map_err(|e| format!("Redis authentication failed or command rejected: {e}"))?;
-
-        // A proxy may refuse INFO: an unknown version is treated as modern.
         #[cfg(feature = "abi-v2")]
-        let server_major = tokio::time::timeout(
-            Duration::from_secs(CONNECTION_TIMEOUT_SECS),
-            redis::cmd("INFO")
-                .arg("server")
-                .query_async::<String>(&mut connection),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .map_or(0, |info| parse_server_major(&info));
+        {
+            let (mut connection, config) = link::open(url).await?;
+            // A proxy may refuse INFO: an unknown version is treated as modern.
+            let server_major = tokio::time::timeout(
+                Duration::from_secs(CONNECTION_TIMEOUT_SECS),
+                connection.info("server"),
+            )
+            .await
+            .ok()
+            .flatten()
+            .map_or(0, |info| parse_server_major(&info));
+            Ok(Self {
+                connection: Mutex::new(connection),
+                server_major,
+                config,
+                pubsub: Mutex::new(None),
+            })
+        }
+        #[cfg(not(feature = "abi-v2"))]
+        {
+            let client =
+                redis::Client::open(url).map_err(|e| format!("Redis connection failed: {e}"))?;
+            let mut connection = tokio::time::timeout(
+                Duration::from_secs(CONNECTION_TIMEOUT_SECS),
+                client.get_multiplexed_async_connection(),
+            )
+            .await
+            .map_err(|_| format!("Redis connection timed out ({CONNECTION_TIMEOUT_SECS}s)"))?
+            .map_err(|e| format!("Redis connection failed: {e}"))?;
 
-        Ok(Self {
-            connection: Mutex::new(connection),
-            #[cfg(not(feature = "abi-v2"))]
-            url: url.to_string(),
-            #[cfg(feature = "abi-v2")]
-            server_major,
-            #[cfg(feature = "abi-v2")]
-            client,
-            #[cfg(feature = "abi-v2")]
-            pubsub: Mutex::new(None),
-        })
+            tokio::time::timeout(
+                Duration::from_secs(CONNECTION_TIMEOUT_SECS),
+                redis::cmd("PING").query_async::<String>(&mut connection),
+            )
+            .await
+            .map_err(|_| format!("Redis ping timed out ({CONNECTION_TIMEOUT_SECS}s)"))?
+            .map_err(|e| format!("Redis authentication failed or command rejected: {e}"))?;
+
+            Ok(Self {
+                connection: Mutex::new(connection),
+                url: url.to_string(),
+            })
+        }
     }
 
+    #[cfg(not(feature = "abi-v2"))]
     async fn list_database_infos(&self) -> Result<Vec<RedisDatabaseInfo>, String> {
         let mut connection = self.connection.lock().await;
         list_databases(&mut *connection).await

@@ -7,12 +7,31 @@
 //! # Capabilities
 //!
 //! `navigator`, `query.arrow_c_data`, `query.redis_key`, `query.redis_command`,
-//! `query.redis_slowlog`, `query.redis_pubsub` and one `mutation.<kind>` token per
+//! `query.redis_slowlog`, `query.redis_pubsub`, `connect.redis_topology` and one `mutation.<kind>` token per
 //! mutation kind (see [`mutation`]; `slowlog_reset` is one of them). Editors
 //! `["redis_command"]`, navigator kinds `["database", "key"]`, no `sql_dialect`.
 //! `operation.cancel` is deliberately **not** advertised: Redis has no statement
 //! cancel, and a blocking command cannot be interrupted without closing the
 //! connection (blocking verbs are therefore rejected, see [`command`]).
+//!
+//! # Sentinel and Cluster (`connect.redis_topology`)
+//!
+//! The connect URI may name Sentinels (`mode=sentinel&master=<name>&nodes=h:p,..`) or the seed nodes of a cluster
+//! (`mode=cluster&nodes=h:p,..`), see [`crate::link`]. A Sentinel connection is a single master that is looked up again
+//! after a failover; a cluster connection routes every command by its key. In a cluster:
+//!
+//! * there is database 0 only (`select` is skipped, another index is `query.bad_request`);
+//! * the navigator's root is one `db0` whose key count is the sum of `DBSIZE` of the masters; its keys are `SCAN`ned
+//!   master by master in address order, and `next_cursor` is `<host:port>|<scan cursor>` (a cursor of a master that is no
+//!   longer one fails with `navigator.stale_cursor`);
+//! * `redis.command` keeps the client library's routing for a command without a key (`INFO`, `DBSIZE` run on every master and
+//!   `DBSIZE` is summed), and sends `DEL`, `UNLINK`, `EXISTS`, `TOUCH`, `MGET` and `MSET` whole, so keys of several slots are
+//!   the server's `CROSSSLOT` error; `RENAME` across slots is the same error. `payload.node` (`host:port`) runs a command on
+//!   one node, `payload.scope` (`masters` or `nodes`) on each in turn, answered as rows `node`, `value` (text or number
+//!   replies only); on one server the scope is the one connection with an empty `node`;
+//! * `redis.slowlog` reads every master and merges (adds `node` and `node_id` columns, `id` numbers the merged list), and
+//!   `slowlog_reset` clears every master;
+//! * `redis.pubsub` subscribes on the first seed that answers (a published message reaches every node).
 //!
 //! # Navigator ([`navigator`])
 //!
@@ -110,7 +129,7 @@ use engine_driver_kit::{
     page_columns, ActiveOperation, BackendError, CellFormatter, ConnectRequest, DriverBackend,
     MutationOutcome, OperationGuard, Page, QueryOutput,
 };
-use redis::aio::MultiplexedConnection;
+use crate::Conn;
 use std::future::Future;
 use std::time::Duration;
 use tokio::sync::MutexGuard;
@@ -150,6 +169,7 @@ impl DriverBackend for RedisBackend {
             Capability::QueryRedisSlowlog,
             Capability::QueryRedisPubsub,
             Capability::MutationSlowlogReset,
+            Capability::ConnectRedisTopology,
         ];
         features.extend_from_slice(mutation::CAPABILITIES);
         let mut capabilities = DriverCapabilities::new(
@@ -265,7 +285,7 @@ impl DriverBackend for RedisBackend {
     }
 }
 
-type Active<'a, 'op> = ActiveOperation<'a, MutexGuard<'op, MultiplexedConnection>>;
+type Active<'a, 'op> = ActiveOperation<'a, MutexGuard<'op, Conn>>;
 
 /// Takes the connection lock, then marks the operation active (it owns the
 /// guard, so the operation ends before the lock is released).
@@ -387,6 +407,7 @@ mod tests {
         assert!(capabilities.has(Capability::QueryRedisCommand));
         assert!(capabilities.has(Capability::QueryRedisSlowlog));
         assert!(capabilities.has(Capability::QueryRedisPubsub));
+        assert!(capabilities.has(Capability::ConnectRedisTopology));
         assert!(capabilities.supports_mutation_kind("slowlog_reset"));
         assert!(!capabilities.has(Capability::OperationCancel));
         assert!(!capabilities.has(Capability::QuerySql));

@@ -1,13 +1,13 @@
 //! Navigator: root -> databases -> keys.
 
 use super::{parse_db, redis_error};
+use crate::link::Node;
 use crate::{
-    redis_key_bytes_to_display, redis_key_bytes_to_raw, scan_key_metadata, RedisConn,
-    RedisKeyMetadata,
+    list_databases, redis_key_bytes_to_display, redis_key_bytes_to_raw, scan_key_metadata,
+    Conn, RedisConn, RedisDatabaseInfo, RedisKeyMetadata,
 };
 use engine_driver_kit::api::{NavigatorNode, NavigatorPage, NavigatorRequest};
 use engine_driver_kit::BackendError;
-use redis::aio::MultiplexedConnection;
 
 const DEFAULT_KEYS_PER_PAGE: u64 = 500;
 const MAX_KEYS_PER_PAGE: u64 = 10_000;
@@ -57,10 +57,14 @@ fn database_of(request: &NavigatorRequest) -> Result<Option<u32>, BackendError> 
 }
 
 async fn databases(connection: &RedisConn) -> Result<NavigatorPage, BackendError> {
-    let infos = connection
-        .list_database_infos()
-        .await
-        .map_err(BackendError::new)?;
+    let infos = {
+        let mut con = connection.connection.lock().await;
+        if con.is_cluster() {
+            cluster_databases(&mut con).await?
+        } else {
+            list_databases(&mut *con).await.map_err(BackendError::new)?
+        }
+    };
     let nodes = infos
         .into_iter()
         .map(|info| NavigatorNode {
@@ -84,6 +88,23 @@ async fn databases(connection: &RedisConn) -> Result<NavigatorPage, BackendError
     })
 }
 
+/// A cluster has database 0 only: its keys are the keys of every master.
+async fn cluster_databases(con: &mut Conn) -> Result<Vec<RedisDatabaseInfo>, BackendError> {
+    let mut keys = 0u64;
+    for node in con.cluster_nodes().await?.iter().filter(|node| node.master) {
+        con.pin(node);
+        let size = redis::cmd("DBSIZE").query_async::<u64>(&mut *con).await;
+        con.unpin();
+        keys += size.map_err(|error| redis_error("Redis DBSIZE failed", error))?;
+    }
+    Ok(vec![RedisDatabaseInfo { db: 0, keys }])
+}
+
+/// The cursor of a cluster page: the node being scanned and its own `SCAN` cursor (`<host:port>|<cursor>`).
+fn cluster_cursor(node: &Node, cursor: &str) -> String {
+    format!("{}|{cursor}", node.addr())
+}
+
 async fn keys(
     connection: &RedisConn,
     db: u32,
@@ -103,54 +124,100 @@ async fn keys(
         0 => DEFAULT_KEYS_PER_PAGE,
         limit => limit.min(MAX_KEYS_PER_PAGE),
     };
-    let mut cursor = request
+    let cursor = request
         .cursor
         .clone()
         .filter(|cursor| !cursor.is_empty())
         .unwrap_or_else(|| "0".into());
-    if !cursor.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(BackendError::with_code(
+    let bad_cursor = || {
+        BackendError::with_code(
             "navigator.bad_request",
             "cursor must be a Redis SCAN cursor",
-        ));
-    }
+        )
+    };
 
     let mut con = connection.connection.lock().await;
-    redis::cmd("SELECT")
-        .arg(db)
-        .query_async::<()>(&mut *con)
-        .await
-        .map_err(|error| redis_error("Redis SELECT failed", error))?;
-    let mut found: Vec<Vec<u8>> = Vec::new();
+    con.select(db).await?;
+    // One server is scanned on its own; a cluster node by node, in address order, so the cursor of a
+    // page says which node it stopped in.
+    let masters: Vec<Node> = con
+        .cluster_nodes()
+        .await?
+        .into_iter()
+        .filter(|node| node.master)
+        .collect();
+    let (mut at, mut cursor) = if con.is_cluster() {
+        match cursor.split_once('|') {
+            None if cursor == "0" => (0, cursor),
+            Some((addr, cursor)) if cursor.bytes().all(|byte| byte.is_ascii_digit()) => (
+                masters
+                    .iter()
+                    .position(|node| node.addr() == addr)
+                    .ok_or_else(|| {
+                        BackendError::with_code(
+                            "navigator.stale_cursor",
+                            "the cluster changed while the keys were listed: refresh the list",
+                        )
+                    })?,
+                cursor.to_owned(),
+            ),
+            _ => return Err(bad_cursor()),
+        }
+    } else if cursor.bytes().all(|byte| byte.is_ascii_digit()) {
+        (0, cursor)
+    } else {
+        return Err(bad_cursor());
+    };
+    // The keys of each scan call, with the node that has them.
+    let mut found: Vec<(usize, Vec<Vec<u8>>)> = Vec::new();
+    let mut count = 0u64;
+    let mut done = false;
     for _ in 0..MAX_SCAN_CALLS {
-        let (next, batch) = scan_once(
-            &mut con,
-            &cursor,
-            pattern,
-            key_type,
-            wanted - found.len() as u64,
-        )
-        .await?;
-        found.extend(batch);
+        if let Some(node) = masters.get(at) {
+            con.pin(node);
+        }
+        let batch = scan_once(&mut con, &cursor, pattern, key_type, wanted - count).await;
+        con.unpin();
+        let (next, batch) = batch?;
+        count += batch.len() as u64;
+        found.push((at, batch));
         cursor = next;
-        if cursor == "0" || found.len() as u64 >= wanted {
+        if cursor == "0" {
+            at += 1;
+            if at >= masters.len().max(1) {
+                done = true;
+                break;
+            }
+        }
+        if count >= wanted {
             break;
         }
     }
-    let metadata = scan_key_metadata(&mut *con, found)
-        .await
-        .map_err(BackendError::new)?;
+    let mut metadata = Vec::new();
+    for (node, keys) in found {
+        if let Some(node) = masters.get(node) {
+            con.pin(node);
+        }
+        let items = scan_key_metadata(&mut *con, keys).await;
+        con.unpin();
+        metadata.extend(items.map_err(BackendError::new)?);
+    }
+    let next_cursor = match (done, masters.get(at)) {
+        (true, _) => None,
+        (false, Some(node)) => Some(cluster_cursor(node, &cursor)),
+        (false, None) => (cursor != "0").then_some(cursor),
+    };
     Ok(NavigatorPage {
         nodes: metadata
             .into_iter()
             .map(|item| key_node(db, item))
             .collect(),
-        next_cursor: (cursor != "0").then_some(cursor),
+        next_cursor,
     })
 }
 
 async fn scan_once(
-    con: &mut MultiplexedConnection,
+    con: &mut Conn,
     cursor: &str,
     pattern: Option<&str>,
     key_type: Option<&str>,
