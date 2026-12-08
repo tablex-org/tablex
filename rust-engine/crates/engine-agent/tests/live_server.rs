@@ -1,0 +1,379 @@
+//! `list_processes`, `kill_process` and `server_stats` against real servers, through the real
+//! drivers. Ignored by default and gated on the environment (a server of your own, never a shared
+//! one: each test starts a statement that sleeps for a minute, and kills it):
+//!
+//! ```text
+//! TABLEX_TEST_PG_URI=postgres://user:password@127.0.0.1:5432/db
+//! TABLEX_TEST_MYSQL_URI=mysql://root:password@127.0.0.1:3306/db     (MARIADB: mariadb://)
+//! TABLEX_TEST_CLICKHOUSE_URI=clickhouse://user:password@127.0.0.1:8123/db
+//! TABLEX_TEST_MSSQL_URI='sqlserver://sa:password@127.0.0.1:1433/master?trustServerCertificate=true'
+//! TABLEX_TEST_ORACLE_URI=oracle://system:password@127.0.0.1:1521/FREEPDB1
+//! TABLEX_TEST_MONGO_URI=mongodb://127.0.0.1:27017
+//! TABLEX_TEST_REDIS_URI=redis://127.0.0.1:6379      TABLEX_TEST_VALKEY_URI=redis://127.0.0.1:6380
+//! TABLEX_TEST_DB2_URI=db2://user:password@127.0.0.1:50000/DB   (read-only: nothing is killed)
+//! cargo nextest run -p engine-agent --test live_server --run-ignored all --test-threads 1
+//! ```
+//!
+//! For each server: a second session runs a statement that carries a marker and sleeps; the list
+//! must show it (and the session the tools run on, marked `own`), a cancel or a terminate through
+//! `kill_process` must end it, the tools' own session must never be killable, and `server_stats`
+//! must answer the numbers of the engine.
+
+mod common;
+
+use common::{load_driver, DriverProvider};
+use engine_agent::ports::RunRequest;
+use engine_agent::schema::{spec, validate};
+use engine_agent::testing::{connection, FakeCatalog, ScriptedApprover};
+use engine_agent::{
+    AgentAccess, ApprovalDecision, CancelToken, ConnectionKind, Language, Limits, Session, SessionProvider,
+    ToolLayer, ToolName, ToolOutcome,
+};
+use serde_json::{json, Value};
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const ID: &str = "live";
+/// Written in the statement the second session runs, so that the list can be searched for it.
+const MARKER: &str = "tx_live_marker_7f3a";
+
+/// What the second session runs.
+enum Victim {
+    Sql(String),
+    /// A `find` with a `$where` that sleeps, in the database `tx_live_mcp` (dropped afterwards).
+    Mongo,
+    /// An idle client: it pings until the server closes its connection.
+    Redis,
+}
+
+struct Live {
+    layer: ToolLayer,
+    provider: Arc<DriverProvider>,
+    kind: ConnectionKind,
+}
+
+fn code(outcome: &ToolOutcome) -> &str {
+    outcome.code().unwrap_or("ok")
+}
+
+impl Live {
+    fn new(kind: ConnectionKind, package: &'static str, features: &'static str, uri: &str, decision: ApprovalDecision) -> Self {
+        let provider = DriverProvider::new(load_driver(package, features), &[(ID, uri)]);
+        let catalog = FakeCatalog::new(vec![connection(ID, kind, Some(AgentAccess::ReadWrite))]);
+        let approver = ScriptedApprover::new(decision, true);
+        let layer = ToolLayer::new(catalog, provider.clone(), "live-test")
+            .with_server_tools()
+            .with_approver(approver);
+        let opened = layer.call("open_session", json!({"connection_id": ID}));
+        assert_eq!(code(&opened), "ok", "{opened:?}");
+        Self { layer, provider, kind }
+    }
+
+    fn call(&self, tool: &str, args: Value) -> ToolOutcome {
+        let outcome = self.layer.call(tool, args);
+        if let (ToolOutcome::Success(value), Some(tool)) = (&outcome, ToolName::parse(tool)) {
+            validate(&spec(tool).output_schema, value)
+                .unwrap_or_else(|error| panic!("{tool:?} output breaks its schema: {error}\n{value}"));
+        }
+        outcome
+    }
+
+    fn ok(&self, tool: &str, args: Value) -> Value {
+        match self.call(tool, args) {
+            ToolOutcome::Success(value) => value,
+            ToolOutcome::Failure(error) => panic!("{tool} failed: {error:?}"),
+        }
+    }
+
+    fn processes(&self) -> Vec<Value> {
+        let listed = self.ok("list_processes", json!({"connection_id": ID, "limit": 500}));
+        listed["processes"].as_array().expect("processes").clone()
+    }
+
+    /// Starts `victim` on a session of its own; the result of its statement arrives on the channel.
+    fn start(&self, victim: &Victim) -> mpsc::Receiver<Result<String, String>> {
+        let session: Arc<dyn Session> = self.provider.open(&connection(ID, self.kind, None)).expect("second session");
+        let (sender, receiver) = mpsc::channel();
+        let (language, text) = match victim {
+            Victim::Sql(text) => (Language::Sql, text.clone()),
+            Victim::Mongo => (Language::Mongo, String::new()),
+            Victim::Redis => (Language::Redis, "PING".to_owned()),
+        };
+        let is_mongo = matches!(victim, Victim::Mongo);
+        let is_redis = matches!(victim, Victim::Redis);
+        std::thread::spawn(move || {
+            let limits = Limits::default();
+            let cancel = CancelToken::new();
+            let ping = || {
+                session.run(
+                    &RunRequest { language, text: "PING", database: None, limits: &limits, row_limit: 10, confirmed: true, read_only: false },
+                    &cancel,
+                )
+            };
+            let outcome = if is_redis {
+                // Idle but alive until the server ends it.
+                let mut ended = ping().map(|_| String::new());
+                let started = Instant::now();
+                while ended.is_ok() && started.elapsed() < Duration::from_secs(60) {
+                    std::thread::sleep(Duration::from_millis(200));
+                    ended = ping().map(|_| String::new());
+                }
+                ended.map(|_| "still alive after 60 s".to_owned())
+            } else if is_mongo {
+                let _ = session.mongo_write(
+                    "tx_live_mcp",
+                    &json!({"insert": "c", "documents": [{"a": 1}]}),
+                    Duration::from_secs(30),
+                    &cancel,
+                );
+                let command = json!({
+                    "find": "c",
+                    "filter": {"$where": format!("sleep(60000) /* {MARKER} */ || true")},
+                });
+                session
+                    .mongo_command("tx_live_mcp", &command, Duration::from_secs(120), &cancel)
+                    .map(|reply| reply.to_string())
+            } else {
+                session
+                    .run(
+                        &RunRequest {
+                            language,
+                            text: &text,
+                            database: None,
+                            limits: &limits,
+                            row_limit: 10,
+                            confirmed: true,
+                            read_only: false,
+                        },
+                        &cancel,
+                    )
+                    .map(|result| format!("{:?}", result.rows))
+            };
+            let _ = sender.send(outcome.map_err(|error| error.to_string()));
+            session.disconnect();
+        });
+        receiver
+    }
+
+    /// The listed session that runs the victim (not the tools' own), waiting for it to start.
+    fn find_victim(&self, victim: &Victim) -> Value {
+        let started = Instant::now();
+        loop {
+            let found = self.processes().into_iter().find(|process| {
+                process["own"] != json!(true)
+                    && match victim {
+                        // An idle client has no statement: it is the one that is not ours.
+                        Victim::Redis => true,
+                        _ => process["query"].as_str().is_some_and(|text| text.contains(MARKER)),
+                    }
+            });
+            if let Some(found) = found {
+                return found;
+            }
+            assert!(started.elapsed() < Duration::from_secs(30), "the second session never showed in the list: {:#?}", self.processes());
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+}
+
+/// The victim's statement ended within `secs`.
+fn ends(receiver: &mpsc::Receiver<Result<String, String>>, secs: u64, what: &str) -> Result<String, String> {
+    receiver.recv_timeout(Duration::from_secs(secs)).unwrap_or_else(|_| panic!("{what}: the statement is still running"))
+}
+
+/// The whole story of one server: list, own session, kill by each mode the engine has, stats.
+fn exercise(live: &Live, victim: &Victim, modes: &[&str], stat: &str) {
+    // The list shows the tools' own session, marked.
+    let all = live.processes();
+    let own: Vec<&Value> = all.iter().filter(|process| process["own"] == json!(true)).collect();
+    assert_eq!(own.len(), 1, "exactly one own session: {all:#?}");
+    let own_id = own[0]["id"].as_str().unwrap().to_owned();
+
+    for mode in modes {
+        let receiver = live.start(victim);
+        let found = live.find_victim(victim);
+        let id = found["id"].as_str().unwrap().to_owned();
+        assert_ne!(id, own_id);
+        eprintln!("{:?} {mode}: victim {id} state={} seconds={} wait={}", live.kind, found["state"], found["seconds"], found["wait"]);
+
+        // Never the tools' own session, whatever the mode. (The own entry of MongoDB and ClickHouse
+        // is the listing statement itself: it is over when the list returns, and every statement has
+        // an id of its own, so there is no session whose id could be taken.)
+        if !matches!(live.kind, ConnectionKind::MongoDb | ConnectionKind::ClickHouse) {
+            let refused = live.call("kill_process", json!({"connection_id": ID, "id": own_id, "mode": mode}));
+            assert_eq!(code(&refused), "agent.invalid_arguments", "{refused:?}");
+        }
+
+        let killed = live.ok("kill_process", json!({"connection_id": ID, "id": id, "mode": mode}));
+        assert_eq!(killed["done"], json!(true), "{killed}");
+        let outcome = ends(&receiver, 30, &format!("{:?} {mode}", live.kind));
+        eprintln!("{:?} {mode}: the statement ended: {}", live.kind, outcome.as_ref().map_or_else(|error| error.chars().take(120).collect::<String>(), |_| "Ok".to_owned()));
+        if *mode == "terminate" {
+            // The session is gone from the list (Oracle keeps a KILLED one for a while).
+            if live.kind != ConnectionKind::Oracle {
+                let started = Instant::now();
+                loop {
+                    if !live.processes().iter().any(|process| process["id"] == json!(id)) {
+                        break;
+                    }
+                    assert!(started.elapsed() < Duration::from_secs(20), "{id} is still listed after terminate");
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            }
+        } else {
+            // A cancel leaves the session, and not running that statement.
+            assert!(
+                !live.processes().iter().any(|process| process["id"] == json!(id) && process["state"] == json!("active") && process["query"].as_str().is_some_and(|text| text.contains(MARKER))),
+                "{id} still runs the statement after cancel"
+            );
+        }
+    }
+
+    let stats = live.ok("server_stats", json!({"connection_id": ID}));
+    let names: Vec<&str> = stats["stats"].as_array().unwrap().iter().map(|item| item["name"].as_str().unwrap()).collect();
+    eprintln!("{:?} stats: {names:?}", live.kind);
+    assert!(names.contains(&stat), "{stat} not in {names:?}");
+    assert!(stats["sampled_at"].as_u64().unwrap() > 1_700_000_000);
+}
+
+fn uri(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn sql_case(kind: ConnectionKind, package: &'static str, features: &'static str, env: &str, sleep: String, modes: &[&str], stat: &str) {
+    let Some(uri) = uri(env) else { return };
+    let live = Live::new(kind, package, features, &uri, ApprovalDecision::Approve);
+    exercise(&live, &Victim::Sql(sleep), modes, stat);
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_PG_URI"]
+fn postgresql_processes_and_stats() {
+    sql_case(
+        ConnectionKind::PostgreSql,
+        "dbengine-postgres",
+        "abi-v2",
+        "TABLEX_TEST_PG_URI",
+        format!("SELECT pg_sleep(60), '{MARKER}'"),
+        &["cancel", "terminate"],
+        "sessions_active",
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_MYSQL_URI"]
+fn mysql_processes_and_stats() {
+    sql_case(
+        ConnectionKind::MySql,
+        "dbengine-mysql",
+        "abi-v2",
+        "TABLEX_TEST_MYSQL_URI",
+        format!("SELECT SLEEP(60), '{MARKER}'"),
+        &["cancel", "terminate"],
+        "queries_total",
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_MARIADB_URI"]
+fn mariadb_processes_and_stats() {
+    sql_case(
+        ConnectionKind::MariaDb,
+        "dbengine-mariadb",
+        "abi-v2",
+        "TABLEX_TEST_MARIADB_URI",
+        format!("SELECT SLEEP(60), '{MARKER}'"),
+        &["cancel", "terminate"],
+        "queries_total",
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_CLICKHOUSE_URI"]
+fn clickhouse_processes_and_stats() {
+    sql_case(
+        ConnectionKind::ClickHouse,
+        "dbengine-clickhouse",
+        "",
+        "TABLEX_TEST_CLICKHOUSE_URI",
+        format!("SELECT sleepEachRow(1), '{MARKER}' FROM numbers(60) SETTINGS max_block_size = 1"),
+        &["cancel"],
+        "queries_running",
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_MSSQL_URI"]
+fn sql_server_processes_and_stats() {
+    sql_case(
+        ConnectionKind::Mssql,
+        "dbengine-mssql",
+        "",
+        "TABLEX_TEST_MSSQL_URI",
+        format!("WAITFOR DELAY '00:01:00'; SELECT '{MARKER}'"),
+        &["terminate"],
+        "user_connections",
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_ORACLE_URI"]
+fn oracle_processes_and_stats() {
+    sql_case(
+        ConnectionKind::Oracle,
+        "dbengine-oracle",
+        "",
+        "TABLEX_TEST_ORACLE_URI",
+        format!("BEGIN /* {MARKER} */ DBMS_SESSION.SLEEP(60); END;"),
+        &["cancel", "terminate"],
+        "commits_total",
+    );
+}
+
+fn mongo_or_redis(kind: ConnectionKind, package: &'static str, env: &str, victim: Victim, modes: &[&str], stat: &str) {
+    let Some(uri) = uri(env) else { return };
+    let live = Live::new(kind, package, "abi-v2", &uri, ApprovalDecision::Approve);
+    exercise(&live, &victim, modes, stat);
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_MONGO_URI"]
+fn mongodb_operations_and_stats() {
+    let Some(uri) = uri("TABLEX_TEST_MONGO_URI") else { return };
+    let live = Live::new(ConnectionKind::MongoDb, "dbengine-mongo", "abi-v2", &uri, ApprovalDecision::Approve);
+    exercise(&live, &Victim::Mongo, &["cancel"], "connections_current");
+    let session = live.provider.open(&connection(ID, ConnectionKind::MongoDb, None)).unwrap();
+    let _ = session.mongo_write("tx_live_mcp", &json!({"dropDatabase": 1}), Duration::from_secs(30), &CancelToken::new());
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI"]
+fn redis_clients_and_stats() {
+    mongo_or_redis(ConnectionKind::Redis, "dbengine-redis", "TABLEX_TEST_REDIS_URI", Victim::Redis, &["terminate"], "commands_total");
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_VALKEY_URI"]
+fn valkey_clients_and_stats() {
+    mongo_or_redis(ConnectionKind::Redis, "dbengine-redis", "TABLEX_TEST_VALKEY_URI", Victim::Redis, &["terminate"], "commands_total");
+}
+
+/// Db2: reads only. The list must show the tools' own session; `server_stats` says why not; a
+/// kill of the own session is refused before anything is sent. Nothing is killed on the server.
+#[test]
+#[ignore = "needs TABLEX_TEST_DB2_URI"]
+fn db2_processes_read_only() {
+    let Some(uri) = uri("TABLEX_TEST_DB2_URI") else { return };
+    // A "no" to every question: nothing could be killed even by a mistake.
+    let live = Live::new(ConnectionKind::Db2, "dbengine-db2", "", &uri, ApprovalDecision::Deny { reason: None });
+    let all = live.processes();
+    let own: Vec<&Value> = all.iter().filter(|process| process["own"] == json!(true)).collect();
+    eprintln!("Db2: {} sessions listed, {} own", all.len(), own.len());
+    assert_eq!(own.len(), 1, "{all:#?}");
+    let own_id = own[0]["id"].as_str().unwrap().to_owned();
+    let refused = live.call("kill_process", json!({"connection_id": ID, "id": own_id}));
+    assert_eq!(code(&refused), "agent.invalid_arguments", "{refused:?}");
+    let stats = live.call("server_stats", json!({"connection_id": ID}));
+    assert_eq!(code(&stats), "agent.unsupported", "{stats:?}");
+}
