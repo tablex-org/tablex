@@ -331,6 +331,11 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v019-dashboard-oracle", "connection-tree", "sample", |c| sweep_dashboard(c, "oracle")),
     ("v019-processes-mongo", "connection-tree", "sample", |c| sweep_processes(c, false)),
     ("v019-processes-redis", "redis", "sample", |c| sweep_processes(c, true)),
+    ("v019-redis-mode-select", "redis", "sample", |c| sweep_v019_redis_mode(c, 0)),
+    ("v019-redis-mode-sentinel", "redis", "sample", |c| sweep_v019_redis_mode(c, 1)),
+    ("v019-redis-mode-cluster", "redis", "sample", |c| sweep_v019_redis_mode(c, 2)),
+    ("v019-redis-cluster-keys", "redis", "sample", sweep_v019_redis_cluster_keys),
+    ("v019-redis-cluster-processes", "redis", "sample", sweep_v019_redis_cluster_processes),
     ("file-changed", "connection-tree", "sample", |c| sweep_file_changed(c, false)),
     ("file-missing", "connection-tree", "sample", |c| sweep_file_changed(c, true)),
     ("mock-data-columns", "connection-tree", "sample", |c| sweep_mock_data(c, "columns", false)),
@@ -2019,6 +2024,78 @@ fn sweep_processes(c: &mut SweepCapture, redis: bool) -> Result<(), String> {
         this.process_list_injected = Some(Arc::new(move || -> Box<dyn crate::app::process_list::ProcessSession> { Box::new(SweepNoSqlServer { redis }) })
             as Arc<crate::app::process_list::InjectedSession>);
         this.open_process_list(if redis { crate::ui_fixture::REDIS_ID } else { crate::ui_fixture::MONGO_ID }, window, cx);
+    });
+    for _ in 0..10 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// v0.1.19: the Mode select of a Redis connection's form. `steps` 0 is the dropdown open on Standalone; 1 and 2 pick Sentinel and
+/// Cluster with the keyboard (the dropdown opens on the selection, each key moves it one entry), so the form is the one of that mode.
+fn sweep_v019_redis_mode(c: &mut SweepCapture, steps: usize) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| {
+        let saved = this.saved_connections.iter().find(|saved| saved.matches_id(crate::ui_fixture::REDIS_ID)).cloned();
+        this.open_connection_dialog(saved, window, cx);
+    });
+    c.settle();
+    let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the dialog did not open")?;
+    c.cx.update_window(c.handle, |_, window, cx| inputs.focus_redis_mode_for_capture(window, cx)).expect("the window is open");
+    c.settle();
+    // The first key opens the dropdown; each of the others moves one entry; Enter confirms.
+    c.key("down");
+    for _ in 0..steps {
+        c.key("down");
+    }
+    if steps > 0 {
+        c.key("enter");
+    }
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// v0.1.19: the key browser of a connection to a cluster: its address names the seed nodes, and its one database lists the keys of every
+/// master (the fixture's server answers as the driver does for one).
+fn sweep_v019_redis_cluster_keys(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, _, cx| {
+        for saved in this.saved_connections.iter_mut().filter(|saved| saved.matches_id(crate::ui_fixture::REDIS_ID)) {
+            saved.uri = "redis://cache-1.example.com:7000?mode=cluster&nodes=cache-2.example.com:7000,cache-3.example.com:7000".into();
+        }
+        this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::REDIS_ID.into() });
+        this.navigator.toggle_expansion(&NavigatorNodeId::Provider { connection: crate::ui_fixture::REDIS_ID.into(), node: "database:0".into() });
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// v0.1.19: the Process List of a cluster: the clients of each node, a client's address followed by the node it is connected to.
+fn sweep_v019_redis_cluster_processes(c: &mut SweepCapture) -> Result<(), String> {
+    struct Cluster;
+    impl crate::app::process_list::ProcessSession for Cluster {
+        fn rows(&mut self, _: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+            let lines = [
+                "node=10.0.4.2:7000 id=21 addr=10.0.4.12:51022 name=checkout-api age=86400 idle=0 flags=N db=0 cmd=get user=app",
+                "node=10.0.4.2:7000 id=63 addr=192.168.1.40:52144 name=tablex age=5 idle=0 flags=N db=0 cmd=client|list user=default",
+                "node=10.0.4.3:7001 id=21 addr=10.0.4.13:51630 name=checkout-api age=86390 idle=1 flags=N db=0 cmd=set user=app",
+                "node=10.0.4.3:7001 id=35 addr=10.0.5.7:40118 name=email-worker age=7200 idle=7200 flags=b db=0 cmd=blpop user=worker",
+                "node=10.0.4.4:7002 id=9 addr=10.0.5.9:40222 name=metrics age=3600 idle=2 flags=N db=0 cmd=hgetall user=readonly",
+            ];
+            Ok(lines.iter().map(|line| vec![Some((*line).to_owned()), Some("0".to_owned())]).collect())
+        }
+
+        fn run(&mut self, _: &str) -> Result<(), crate::sql_account::catalog::ReadError> {
+            Ok(())
+        }
+    }
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        this.process_list_injected = Some(Arc::new(|| -> Box<dyn crate::app::process_list::ProcessSession> { Box::new(Cluster) }) as Arc<crate::app::process_list::InjectedSession>);
+        this.open_process_list(crate::ui_fixture::REDIS_ID, window, cx);
     });
     for _ in 0..10 {
         c.settle();
