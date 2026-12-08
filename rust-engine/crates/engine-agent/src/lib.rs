@@ -36,6 +36,7 @@ pub mod access;
 pub mod audit;
 pub mod cancel;
 pub mod classify;
+pub mod codegen;
 pub mod context;
 pub mod dependencies;
 pub mod driver_session;

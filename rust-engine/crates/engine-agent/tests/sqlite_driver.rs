@@ -365,6 +365,15 @@ fn the_ddl_of_every_kind_of_object_comes_from_the_real_driver() {
     let index = ddl(json!({"name": "orders_user", "kind": "index", "table": "orders"}));
     assert!(index["ddl"].as_str().unwrap().contains("CREATE INDEX orders_user"), "{index}");
     assert_eq!(code(&rig.call("get_ddl", json!({"connection_id": ID, "name": "ghost"}))), "describe.not_found");
+    // The columns of a table written as a type: SQLite's own type names are read.
+    let written = rig.ok("generate_code", json!({"connection_id": ID, "table": "users", "language": "rust"}));
+    let text = written["code"].as_str().unwrap();
+    assert_eq!((written["type_name"].as_str(), written["columns"].as_u64()), (Some("Users"), Some(3)));
+    for wanted in ["pub struct Users", "pub id: i64", "pub email: String", "pub bio: Option<String>"] {
+        assert!(text.contains(wanted), "{wanted} in {text}");
+    }
+    let view = rig.ok("generate_code", json!({"connection_id": ID, "table": "big_orders", "language": "typescript", "naming": "camel"}));
+    assert!(view["code"].as_str().unwrap().contains("export interface BigOrders"), "{view}");
 }
 
 #[test]

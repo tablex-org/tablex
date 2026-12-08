@@ -1427,6 +1427,58 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             ),
             example: json!({"snippet": "sel"}),
         },
+        ToolName::GenerateCode => ToolSpec {
+            name: tool.as_str(),
+            description: "Write a table or view as a type of a programming language, from the columns the database reports, the \
+                way the app's Generate Code dialog does: a Rust struct (serde), a Go struct (db and json tags), a TypeScript \
+                interface, a Python dataclass or pydantic model, a Java record, a C# record or a Kotlin data class. Column types \
+                of every SQL engine are mapped (nullable columns become `Option<T>`, `*T`, `T | null`, `Optional[T]`, `T?`), \
+                field names follow `naming` (default: the language's own style) and reserved words are escaped. The result is \
+                the code, the name of the type and the file name it would have; the shipped templates are used, not the user's \
+                edited ones. Needs access `schema_only` or more; it reads the columns, never data. Not for MongoDB (a collection \
+                declares no columns: use get_schema_context) or Redis.",
+            input_schema: object(
+                vec![
+                    connection.clone(),
+                    ("table", string("The table or view.")),
+                    (
+                        "language",
+                        string_enum(
+                            &["rust", "go", "typescript", "python_dataclass", "python_pydantic", "java", "csharp", "kotlin"],
+                            "The language to write.",
+                        ),
+                    ),
+                    (
+                        "naming",
+                        string_enum(
+                            &["language", "as_is", "snake", "camel", "pascal"],
+                            "How fields are named: the language's own style (default), the column name unchanged, snake_case, camelCase or PascalCase.",
+                        ),
+                    ),
+                    database("Database name; required when the connection has several."),
+                    ("schema", string("Schema name, on databases that have schemas (PostgreSQL, SQL Server, Oracle, Db2, DuckDB).")),
+                ],
+                &["connection_id", "table", "language"],
+            ),
+            output_schema: object(
+                vec![
+                    (
+                        "language",
+                        string_enum(
+                            &["rust", "go", "typescript", "python_dataclass", "python_pydantic", "java", "csharp", "kotlin"],
+                            "The language written.",
+                        ),
+                    ),
+                    ("type_name", string("The name of the type.")),
+                    ("file_name", string("What a file with the code would be called.")),
+                    ("columns", integer("Columns written.")),
+                    ("code", string("The code.")),
+                    ("truncated", boolean("The code was cut to the byte limit.")),
+                ],
+                &["language", "type_name", "file_name", "columns", "code", "truncated"],
+            ),
+            example: json!({"connection_id": "c1", "table": "orders", "language": "rust", "naming": "snake", "database": "shop", "schema": "public"}),
+        },
         ToolName::ExecuteRedisCommand => ToolSpec {
             name: tool.as_str(),
             description: concat!("Run one Redis command line on a Redis connection. Reads need access `read`; a command \
@@ -1765,6 +1817,7 @@ mod tests {
                 "query_history",
                 "list_snippets",
                 "get_snippet",
+                "generate_code",
             ]
         );
         // Off by default: neither the tools nor `transaction_id` exist for the model.
@@ -1778,8 +1831,8 @@ mod tests {
         assert_eq!(with_admin.len(), 22);
         assert_eq!(&with_admin[19..], ["add_connection", "duplicate_connection", "remove_connection"]);
         let with_server: Vec<_> = tool_specs_for(false, false, false, false, true).iter().map(|spec| spec.name).collect();
-        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats", "get_ddl", "object_dependencies", "query_history", "list_snippets", "get_snippet"]);
-        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 35);
+        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats", "get_ddl", "object_dependencies", "query_history", "list_snippets", "get_snippet", "generate_code"]);
+        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 36);
         let execute = plain.iter().find(|spec| spec.name == "execute_query").unwrap();
         assert!(execute.input_schema["properties"].get("transaction_id").is_none());
         assert!(!execute.description.contains("transaction"));
@@ -1848,6 +1901,7 @@ mod tests {
                 ToolName::QueryHistory => parses::<QueryHistoryRequest>(example),
                 ToolName::ListSnippets => parses::<ListSnippetsRequest>(example),
                 ToolName::GetSnippet => parses::<GetSnippetRequest>(example),
+                ToolName::GenerateCode => parses::<GenerateCodeRequest>(example),
             }
         }
     }
@@ -2179,6 +2233,18 @@ mod tests {
             (
                 ToolName::GetSnippet,
                 serde_json::to_value(GetSnippetRequest { snippet: "s".into() }).unwrap(),
+            ),
+            (
+                ToolName::GenerateCode,
+                serde_json::to_value(GenerateCodeRequest {
+                    connection_id: "c".into(),
+                    table: "t".into(),
+                    language: crate::codegen::Language::CSharp,
+                    naming: Some(crate::codegen::Naming::AsIs),
+                    database: Some("d".into()),
+                    schema: Some("s".into()),
+                })
+                .unwrap(),
             ),
         ];
         for (tool, request) in requests {

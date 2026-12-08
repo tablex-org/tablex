@@ -52,10 +52,11 @@ pub enum ToolName {
     QueryHistory,
     ListSnippets,
     GetSnippet,
+    GenerateCode,
 }
 
 impl ToolName {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::ListConnections,
         Self::OpenSession,
         Self::CloseSession,
@@ -91,6 +92,7 @@ impl ToolName {
         Self::QueryHistory,
         Self::ListSnippets,
         Self::GetSnippet,
+        Self::GenerateCode,
     ];
 
     /// The tools that work inside one database of a connection, and so are limited by its
@@ -119,6 +121,7 @@ impl ToolName {
                 | Self::ListProcesses
                 | Self::GetDdl
                 | Self::ObjectDependencies
+                | Self::GenerateCode
         )
     }
 
@@ -156,7 +159,7 @@ impl ToolName {
     /// `with_server_tools` offers (the MCP server's; the in-app assistant has the app's own
     /// Process List).
     pub const fn is_server_tool(self) -> bool {
-        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats | Self::GetDdl | Self::ObjectDependencies | Self::QueryHistory | Self::ListSnippets | Self::GetSnippet)
+        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats | Self::GetDdl | Self::ObjectDependencies | Self::QueryHistory | Self::ListSnippets | Self::GetSnippet | Self::GenerateCode)
     }
 
     /// The tools only a layer built with `with_connection_admin` offers (they change the user's
@@ -205,6 +208,7 @@ impl ToolName {
             Self::QueryHistory => "query_history",
             Self::ListSnippets => "list_snippets",
             Self::GetSnippet => "get_snippet",
+            Self::GenerateCode => "generate_code",
         }
     }
 
@@ -241,6 +245,7 @@ impl ToolName {
             | Self::ListRoutines
             | Self::GetRoutineSource
             | Self::GetDdl
+            | Self::GenerateCode
             | Self::OpenTable => AgentAccess::SchemaOnly,
             // A script is judged statement by statement: a write in it needs `read_write`.
             Self::ExecuteQuery
@@ -310,6 +315,7 @@ impl ToolName {
             | Self::ListProcesses
             | Self::ObjectDependencies
             | Self::GetDdl
+            | Self::GenerateCode
             | Self::ServerStats => hints(true, false, true, true),
             // Ends a session of the server, or the statement it runs: asked again, the session is gone.
             Self::KillProcess => hints(false, true, true, true),
@@ -479,6 +485,36 @@ pub struct ObjectDependenciesResult {
     /// What could not be read (a catalog view the server lacks, the table's description).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+}
+
+/// `generate_code`: a table or view written as a type of a programming language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerateCodeRequest {
+    pub connection_id: String,
+    /// The table or view.
+    pub table: String,
+    pub language: crate::codegen::Language,
+    /// How the fields are written (default: the language's own style).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub naming: Option<crate::codegen::Naming>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenerateCodeResult {
+    pub language: crate::codegen::Language,
+    /// The name of the type written.
+    pub type_name: String,
+    /// What the file would be called (`Orders.rs`).
+    pub file_name: String,
+    pub columns: usize,
+    pub code: String,
+    /// The code was cut to the byte limit.
+    pub truncated: bool,
 }
 
 /// `query_history`: the statements the user ran in the app, newest first.

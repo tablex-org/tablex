@@ -23,7 +23,7 @@ fn orders() -> Table {
 }
 
 fn default_of(language: Language, naming: Naming, table: &Table) -> String {
-    render(table, Postgres, language, naming, template_for(language)).expect("the shipped template is valid")
+    render(table, PostgreSql, language, naming, template_for(language)).expect("the shipped template is valid")
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn a_clickhouse_nullable_type_makes_the_field_optional_and_a_comment_stays_on_on
         comment: Some("two\nlines */ here".into()),
         columns: vec![column("note", "Nullable(String)", false, Some("a\n  b"))],
     };
-    let out = render(&table, Clickhouse, Language::Kotlin, Naming::Language, template_for(Language::Kotlin)).unwrap();
+    let out = render(&table, ClickHouse, Language::Kotlin, Naming::Language, template_for(Language::Kotlin)).unwrap();
     assert!(out.contains("val note: String?\n") && out.contains("/** two lines * / here */") && out.contains("    /** a b */\n"), "{out}");
 }
 

@@ -241,6 +241,21 @@ The statements and the grading are the app's, written again in `engine-agent` (`
 dialog's own code is built on the app's connection kinds and SQL dialect types: a test in the app compares the
 two lists of statements per dialect, so one cannot change without the other.
 
+## Code: `generate_code`
+
+A table or view written as a type of a programming language, as the app's **Generate Code** does it from
+the columns the driver describes: `rust` (serde struct), `go` (struct with `db` and `json` tags),
+`typescript` (interface), `python_dataclass`, `python_pydantic`, `java` (record), `csharp` (record) and
+`kotlin` (data class). The column types of every SQL engine are read by their own names (`int8`, `tinyint(1)`,
+`UInt32`, `NUMBER(10)`, `nvarchar`, ...) into a few kinds, a nullable column becomes `Option<T>`, `*T`,
+`T | null`, `Optional[T]` or `T?`, and `naming` picks the field style (`language`, `as_is`, `snake`, `camel`,
+`pascal`). The answer is the code, the type's name and the file name it would have. It needs access
+`schema_only`, reads columns and never data, and uses the templates tablex ships (not the user's edited ones).
+
+| | SQL engines (PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2) | MongoDB | Redis |
+|---|---|---|---|
+| `generate_code` | yes | not applicable: a collection declares no columns (`get_schema_context` shows the fields found in a sample) | not applicable: keys have no columns |
+
 ## The user's history and snippets: `query_history`, `list_snippets`, `get_snippet`
 
 Local reads of the files the app keeps in its data folder; none of them talks to a database server, and none

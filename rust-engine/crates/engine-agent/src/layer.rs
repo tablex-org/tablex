@@ -37,6 +37,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 mod ddl;
+mod generate;
 mod local;
 mod dependencies;
 mod processes;
@@ -1334,6 +1335,10 @@ impl ToolLayer {
             ToolName::GetSnippet => {
                 let request: GetSnippetRequest = self.parse(tool, arguments)?;
                 to_value(self.get_snippet(request, cancel)?)
+            }
+            ToolName::GenerateCode => {
+                let request: GenerateCodeRequest = self.parse(tool, arguments)?;
+                to_value(self.generate_code(request, cancel, trace)?)
             }
         }
     }

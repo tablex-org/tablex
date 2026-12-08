@@ -5,7 +5,7 @@
 //! same name means different things (`float`, SQLite's 64-bit `INTEGER`, MySQL's `tinyint(1)`, Oracle's `NUMBER`).
 
 use super::Language;
-use crate::connections::ConnectionKind;
+use crate::ports::ConnectionKind;
 
 /// What a column holds, whatever the database calls it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +63,7 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
     if let Some(open) = lower.rfind('[').filter(|_| lower.ends_with(']')) {
         return Kind::Array(Box::new(classify(&text[..open], server)));
     }
-    if lower.starts_with('_') && server == ConnectionKind::Postgres && lower.len() > 1 {
+    if lower.starts_with('_') && server == ConnectionKind::PostgreSql && lower.len() > 1 {
         return Kind::Array(Box::new(classify(&text[1..], server)));
     }
     // The size arguments: `numeric(10,2)` is `numeric` with `10,2`.
@@ -79,7 +79,7 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
     let base = base.replace("unsigned", "").replace("zerofill", "").replace("signed", "");
     let base = base.split_whitespace().collect::<Vec<_>>().join(" ");
     let int = |bits: u8| Kind::Int { bits, unsigned };
-    let mysql = matches!(server, ConnectionKind::Mysql | ConnectionKind::Mariadb);
+    let mysql = matches!(server, ConnectionKind::MySql | ConnectionKind::MariaDb);
     // Db2 keeps bytes in character types marked `for bit data`.
     if base.ends_with("for bit data") {
         return Kind::Bytes;
@@ -91,7 +91,7 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
         "bit" if args.is_empty() || args == "1" => Kind::Bool,
         "bit" if mysql => Kind::Bytes,
         "bit" => Kind::Text,
-        "int8" if server == ConnectionKind::Clickhouse => int(8),
+        "int8" if server == ConnectionKind::ClickHouse => int(8),
         "tinyint" if mysql => int(8),
         "tinyint" => int(16),
         "smallint" | "int2" | "smallserial" | "serial2" | "year" | "int16" | "uint16" => Kind::Int { bits: 16, unsigned: unsigned || base == "uint16" },
@@ -432,33 +432,33 @@ mod tests {
 
     #[test]
     fn postgres_types_are_read_by_their_base_name_and_their_arguments_are_ignored() {
-        assert_eq!(kind("integer", Postgres), Kind::Int { bits: 32, unsigned: false });
-        assert_eq!(kind("bigint", Postgres), Kind::Int { bits: 64, unsigned: false });
-        assert_eq!(kind("character varying(255)", Postgres), Kind::Text);
-        assert_eq!(kind("numeric(10,2)", Postgres), Kind::Decimal);
-        assert_eq!(kind("timestamp without time zone", Postgres), Kind::DateTime);
-        assert_eq!(kind("timestamp with time zone", Postgres), Kind::DateTimeTz);
-        assert_eq!(kind("timestamp(3) with time zone", Postgres), Kind::DateTimeTz);
-        assert_eq!(kind("uuid", Postgres), Kind::Uuid);
-        assert_eq!(kind("jsonb", Postgres), Kind::Json);
-        assert_eq!(kind("bytea", Postgres), Kind::Bytes);
-        assert_eq!(kind("boolean", Postgres), Kind::Bool);
-        assert_eq!(kind("double precision", Postgres), Kind::Float64);
-        assert_eq!(kind("integer[]", Postgres), Kind::Array(Box::new(Kind::Int { bits: 32, unsigned: false })));
-        assert_eq!(kind("_text", Postgres), Kind::Array(Box::new(Kind::Text)));
+        assert_eq!(kind("integer", PostgreSql), Kind::Int { bits: 32, unsigned: false });
+        assert_eq!(kind("bigint", PostgreSql), Kind::Int { bits: 64, unsigned: false });
+        assert_eq!(kind("character varying(255)", PostgreSql), Kind::Text);
+        assert_eq!(kind("numeric(10,2)", PostgreSql), Kind::Decimal);
+        assert_eq!(kind("timestamp without time zone", PostgreSql), Kind::DateTime);
+        assert_eq!(kind("timestamp with time zone", PostgreSql), Kind::DateTimeTz);
+        assert_eq!(kind("timestamp(3) with time zone", PostgreSql), Kind::DateTimeTz);
+        assert_eq!(kind("uuid", PostgreSql), Kind::Uuid);
+        assert_eq!(kind("jsonb", PostgreSql), Kind::Json);
+        assert_eq!(kind("bytea", PostgreSql), Kind::Bytes);
+        assert_eq!(kind("boolean", PostgreSql), Kind::Bool);
+        assert_eq!(kind("double precision", PostgreSql), Kind::Float64);
+        assert_eq!(kind("integer[]", PostgreSql), Kind::Array(Box::new(Kind::Int { bits: 32, unsigned: false })));
+        assert_eq!(kind("_text", PostgreSql), Kind::Array(Box::new(Kind::Text)));
     }
 
     #[test]
     fn mysql_reads_unsigned_and_the_boolean_that_is_a_tinyint_of_one() {
-        assert_eq!(kind("bigint unsigned", Mysql), Kind::Int { bits: 64, unsigned: true });
-        assert_eq!(kind("int(11)", Mysql), Kind::Int { bits: 32, unsigned: false });
-        assert_eq!(kind("tinyint(1)", Mysql), Kind::Bool);
-        assert_eq!(kind("tinyint(4)", Mariadb), Kind::Int { bits: 8, unsigned: false });
-        assert_eq!(kind("float", Mysql), Kind::Float32);
+        assert_eq!(kind("bigint unsigned", MySql), Kind::Int { bits: 64, unsigned: true });
+        assert_eq!(kind("int(11)", MySql), Kind::Int { bits: 32, unsigned: false });
+        assert_eq!(kind("tinyint(1)", MySql), Kind::Bool);
+        assert_eq!(kind("tinyint(4)", MariaDb), Kind::Int { bits: 8, unsigned: false });
+        assert_eq!(kind("float", MySql), Kind::Float32);
         assert_eq!(kind("float", Mssql), Kind::Float64);
-        assert_eq!(kind("datetime", Mysql), Kind::DateTime);
-        assert_eq!(kind("enum('a','b')", Mysql), Kind::Text);
-        assert_eq!(kind("decimal(10,2)", Mysql), Kind::Decimal);
+        assert_eq!(kind("datetime", MySql), Kind::DateTime);
+        assert_eq!(kind("enum('a','b')", MySql), Kind::Text);
+        assert_eq!(kind("decimal(10,2)", MySql), Kind::Decimal);
     }
 
     #[test]
@@ -468,31 +468,31 @@ mod tests {
         assert_eq!(kind("UNSIGNED BIG INT", Sqlite), Kind::Int { bits: 64, unsigned: false }, "SQLite stores signed 64-bit integers");
         assert_eq!(kind("BLOB", Sqlite), Kind::Bytes);
         assert_eq!(kind("REAL", Sqlite), Kind::Float64, "SQLite's REAL is an 8-byte float");
-        assert_eq!(kind("REAL", Postgres), Kind::Float32);
+        assert_eq!(kind("REAL", PostgreSql), Kind::Float32);
         assert_eq!(kind("NVARCHAR", Sqlite), Kind::Text);
         assert_eq!(kind("MYSTERY", Sqlite), Kind::Other);
     }
 
     #[test]
     fn clickhouse_wrappers_are_peeled_off_and_say_nullable() {
-        assert_eq!(kind("Nullable(String)", Clickhouse), Kind::Text);
+        assert_eq!(kind("Nullable(String)", ClickHouse), Kind::Text);
         assert!(wrapped_nullable("Nullable(String)") && wrapped_nullable("LowCardinality(Nullable(String))"));
         assert!(!wrapped_nullable("LowCardinality(String)"));
-        assert_eq!(kind("UInt64", Clickhouse), Kind::Int { bits: 64, unsigned: true });
-        assert_eq!(kind("Array(Nullable(Int32))", Clickhouse), Kind::Array(Box::new(Kind::Int { bits: 32, unsigned: false })));
-        assert_eq!(kind("DateTime64(3)", Clickhouse), Kind::DateTime);
-        assert_eq!(kind("Int128", Clickhouse), Kind::Decimal);
-        assert_eq!(kind("UUID", Clickhouse), Kind::Uuid);
+        assert_eq!(kind("UInt64", ClickHouse), Kind::Int { bits: 64, unsigned: true });
+        assert_eq!(kind("Array(Nullable(Int32))", ClickHouse), Kind::Array(Box::new(Kind::Int { bits: 32, unsigned: false })));
+        assert_eq!(kind("DateTime64(3)", ClickHouse), Kind::DateTime);
+        assert_eq!(kind("Int128", ClickHouse), Kind::Decimal);
+        assert_eq!(kind("UUID", ClickHouse), Kind::Uuid);
     }
 
     #[test]
     fn only_a_bit_of_one_is_a_flag_a_longer_bit_column_is_not() {
-        assert_eq!(kind("bit", Postgres), Kind::Bool);
-        assert_eq!(kind("bit(1)", Postgres), Kind::Bool);
-        assert_eq!(kind("BIT(1)", Mysql), Kind::Bool);
-        assert_eq!(kind("bit(8)", Postgres), Kind::Text, "a string of bits, like varbit");
-        assert_eq!(kind("bit(8)", Mysql), Kind::Bytes);
-        assert_eq!(kind("bit(64)", Mariadb), Kind::Bytes);
+        assert_eq!(kind("bit", PostgreSql), Kind::Bool);
+        assert_eq!(kind("bit(1)", PostgreSql), Kind::Bool);
+        assert_eq!(kind("BIT(1)", MySql), Kind::Bool);
+        assert_eq!(kind("bit(8)", PostgreSql), Kind::Text, "a string of bits, like varbit");
+        assert_eq!(kind("bit(8)", MySql), Kind::Bytes);
+        assert_eq!(kind("bit(64)", MariaDb), Kind::Bytes);
     }
 
     #[test]
@@ -521,11 +521,11 @@ mod tests {
 
     #[test]
     fn duckdb_types_are_read() {
-        assert_eq!(kind("HUGEINT", Duckdb), Kind::Decimal);
-        assert_eq!(kind("VARCHAR", Duckdb), Kind::Text);
-        assert_eq!(kind("TIMESTAMP WITH TIME ZONE", Duckdb), Kind::DateTimeTz);
-        assert_eq!(kind("INTEGER[]", Duckdb), Kind::Array(Box::new(Kind::Int { bits: 32, unsigned: false })));
-        assert_eq!(kind("UTINYINT", Duckdb), Kind::Int { bits: 8, unsigned: true });
+        assert_eq!(kind("HUGEINT", DuckDb), Kind::Decimal);
+        assert_eq!(kind("VARCHAR", DuckDb), Kind::Text);
+        assert_eq!(kind("TIMESTAMP WITH TIME ZONE", DuckDb), Kind::DateTimeTz);
+        assert_eq!(kind("INTEGER[]", DuckDb), Kind::Array(Box::new(Kind::Int { bits: 32, unsigned: false })));
+        assert_eq!(kind("UTINYINT", DuckDb), Kind::Int { bits: 8, unsigned: true });
     }
 
     fn written(language: Language, raw: &str, server: ConnectionKind, nullable: bool) -> String {
@@ -545,14 +545,14 @@ mod tests {
             (Language::Kotlin, "Int?", "Int"),
         ];
         for (language, nullable, required) in cases {
-            assert_eq!(written(language, "integer", Postgres, true), nullable, "{language:?}");
-            assert_eq!(written(language, "integer", Postgres, false), required, "{language:?}");
+            assert_eq!(written(language, "integer", PostgreSql, true), nullable, "{language:?}");
+            assert_eq!(written(language, "integer", PostgreSql, false), required, "{language:?}");
         }
     }
 
     #[test]
     fn what_a_language_imports_for_a_type_is_reported() {
-        let imports = |language, raw| map(language, &classify(raw, Postgres), false).imports;
+        let imports = |language, raw| map(language, &classify(raw, PostgreSql), false).imports;
         assert_eq!(imports(Language::Go, "timestamptz"), [("", "time")]);
         assert_eq!(imports(Language::PythonDataclass, "uuid"), [("uuid", "UUID")]);
         assert_eq!(imports(Language::Java, "numeric"), [("", "java.math.BigDecimal")]);
@@ -565,24 +565,24 @@ mod tests {
 
     #[test]
     fn arrays_json_and_bytes_are_written_per_language() {
-        assert_eq!(written(Language::Rust, "text[]", Postgres, true), "Option<Vec<String>>");
-        assert_eq!(written(Language::Go, "text[]", Postgres, true), "[]string");
-        assert_eq!(written(Language::Go, "jsonb", Postgres, true), "json.RawMessage");
-        assert_eq!(written(Language::TypeScript, "integer[]", Postgres, true), "number[] | null");
-        assert_eq!(written(Language::Java, "integer[]", Postgres, false), "List<Integer>");
-        assert_eq!(written(Language::Kotlin, "bytea", Postgres, false), "ByteArray");
-        assert_eq!(written(Language::CSharp, "bytea", Postgres, true), "byte[]?");
-        assert_eq!(written(Language::PythonPydantic, "jsonb", Postgres, false), "Any");
+        assert_eq!(written(Language::Rust, "text[]", PostgreSql, true), "Option<Vec<String>>");
+        assert_eq!(written(Language::Go, "text[]", PostgreSql, true), "[]string");
+        assert_eq!(written(Language::Go, "jsonb", PostgreSql, true), "json.RawMessage");
+        assert_eq!(written(Language::TypeScript, "integer[]", PostgreSql, true), "number[] | null");
+        assert_eq!(written(Language::Java, "integer[]", PostgreSql, false), "List<Integer>");
+        assert_eq!(written(Language::Kotlin, "bytea", PostgreSql, false), "ByteArray");
+        assert_eq!(written(Language::CSharp, "bytea", PostgreSql, true), "byte[]?");
+        assert_eq!(written(Language::PythonPydantic, "jsonb", PostgreSql, false), "Any");
     }
 
     #[test]
     fn unsigned_and_wide_integers_get_a_type_that_holds_them() {
-        assert_eq!(written(Language::Rust, "bigint unsigned", Mysql, false), "u64");
-        assert_eq!(written(Language::Go, "int unsigned", Mysql, false), "uint32");
-        assert_eq!(written(Language::Java, "bigint unsigned", Mysql, false), "BigInteger");
-        assert_eq!(written(Language::Java, "int unsigned", Mysql, false), "long");
-        assert_eq!(written(Language::Kotlin, "bigint unsigned", Mysql, true), "ULong?");
-        assert_eq!(written(Language::CSharp, "tinyint unsigned", Mysql, false), "ushort");
-        assert_eq!(written(Language::Rust, "hugeint", Duckdb, false), "rust_decimal::Decimal");
+        assert_eq!(written(Language::Rust, "bigint unsigned", MySql, false), "u64");
+        assert_eq!(written(Language::Go, "int unsigned", MySql, false), "uint32");
+        assert_eq!(written(Language::Java, "bigint unsigned", MySql, false), "BigInteger");
+        assert_eq!(written(Language::Java, "int unsigned", MySql, false), "long");
+        assert_eq!(written(Language::Kotlin, "bigint unsigned", MySql, true), "ULong?");
+        assert_eq!(written(Language::CSharp, "tinyint unsigned", MySql, false), "ushort");
+        assert_eq!(written(Language::Rust, "hugeint", DuckDb, false), "rust_decimal::Decimal");
     }
 }

@@ -56,7 +56,8 @@ pub(super) fn camel(name: &str) -> String {
 }
 
 /// How the fields (the names of the columns) are written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Naming {
     /// What the language writes: snake_case in Rust and Python, camelCase in Java and Kotlin, PascalCase in Go and C#, and the
     /// name as the database has it in TypeScript (a JSON property).

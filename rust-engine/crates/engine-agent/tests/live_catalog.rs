@@ -137,6 +137,18 @@ fn ddl_case(case: Case) {
             ToolOutcome::Failure(error) => panic!("{:?} {} {}: {error:?}", live.kind, expect.kind, expect.name),
         }
     }
+    // The first object is a table: written as a Rust struct and as a Go one.
+    for language in ["rust", "go"] {
+        let mut args = json!({"connection_id": ID, "table": case.expect[0].name, "language": language});
+        for (key, value) in case.namespace.as_object().into_iter().flatten() {
+            args[key] = value.clone();
+        }
+        let written = live.ok("generate_code", args);
+        let code = written["code"].as_str().unwrap();
+        eprintln!("{:?} generate_code {language}: {} columns\n{}", live.kind, written["columns"], code.lines().take(8).collect::<Vec<_>>().join("\n"));
+        assert!(code.contains("struct"), "{:?} {language}: {code}", live.kind);
+        assert_eq!(written["columns"], 2, "{:?}", live.kind);
+    }
     for (object, direction, kind, name) in &case.deps {
         let mut args = json!({"connection_id": ID, "name": object});
         for (key, value) in case.namespace.as_object().into_iter().flatten() {
@@ -369,6 +381,8 @@ fn db2_ddl_read_only() {
         ToolOutcome::Success(value) => eprintln!("Db2 dependencies of SYSCAT.TABLES: {} items, notes={}", value["count"], value["notes"]),
         ToolOutcome::Failure(error) => panic!("Db2 dependencies: {} {}", error.code, error.message),
     }
+    let written = live.ok("generate_code", json!({"connection_id": ID, "table": "TABLES", "schema": "SYSCAT", "language": "kotlin"}));
+    eprintln!("Db2 generate_code of SYSCAT.TABLES: {} columns", written["columns"]);
 }
 
 #[test]
@@ -383,6 +397,8 @@ fn mongodb_ddl() {
     //     db.createCollection("c", {validator: {$jsonSchema: {bsonType: "object", required: ["a"]}}});
     //     db.c.createIndex({a: 1}, {name: "a_1", unique: true}); db.createView("v", "c", [{$match: {a: 1}}])'
     let shell = std::env::var("TABLEX_TEST_MONGO_SHELL_SETUP").is_ok();
+    let outcome = live.call("generate_code", json!({"connection_id": ID, "table": "c", "language": "rust", "database": "tx_live_cat"}));
+    assert_eq!(outcome.code(), Some("agent.unsupported"), "{outcome:?}");
     let write = |command: Value| {
         live.raw.mongo_write("tx_live_cat", &command, std::time::Duration::from_secs(30), &CancelToken::new()).expect("a write for the set-up")
     };
@@ -421,5 +437,7 @@ fn redis_has_no_ddl() {
     let outcome = live.call("get_ddl", json!({"connection_id": ID, "name": "k"}));
     assert_eq!(outcome.code(), Some("agent.unsupported"), "{outcome:?}");
     let outcome = live.call("object_dependencies", json!({"connection_id": ID, "name": "k"}));
+    assert_eq!(outcome.code(), Some("agent.unsupported"), "{outcome:?}");
+    let outcome = live.call("generate_code", json!({"connection_id": ID, "table": "k", "language": "rust"}));
     assert_eq!(outcome.code(), Some("agent.unsupported"), "{outcome:?}");
 }
