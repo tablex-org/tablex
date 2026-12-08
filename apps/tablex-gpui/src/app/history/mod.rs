@@ -9,10 +9,11 @@
 //!
 //! The per-tab strip under a table's results (`workspace.rs`) reads the same table.
 
-mod mask;
 mod model;
 mod view;
 
+// The password masking is shared with the MCP server, which scrubs what it reads back once more.
+use engine_agent::history_mask as mask;
 use std::path::PathBuf;
 
 use gpui::{Context, Entity, Window};

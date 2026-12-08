@@ -1318,6 +1318,115 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             ),
             example: json!({"connection_id": "c1", "name": "orders", "database": "shop", "schema": "public", "column": "total", "min_grade": "likely"}),
         },
+        ToolName::QueryHistory => ToolSpec {
+            name: tool.as_str(),
+            description: "Search the history of the statements the user ran in the tablex app (Query History), newest first: \
+                the statement, the connection and database, when it ran, whether it failed and why, how long it took and how \
+                many rows it gave. Use it to find how the user already asked for something, or what was run on a table. \
+                Read only, and local: it does not touch a database server. Without `connection_id` it searches every \
+                connection whose access is `read` or more; with one it needs access `read` on it, and a connection limited to \
+                some databases shows only those. Passwords and secrets are hidden (`'***'`) and long statements are cut. \
+                `text` takes words that must all be in the statement, the table or the error; `since` and `until` are UTC \
+                dates or times such as `2026-12-01` or `2026-12-01T09:30:00Z`.",
+            input_schema: object(
+                vec![
+                    ("connection_id", string("Only this connection's runs (from list_connections). Left out: every connection you may read.")),
+                    ("text", string("Words that must all be in the statement, the table or the error (any case).")),
+                    database("Only runs in this database."),
+                    ("kind", string_enum(&["query", "data_change", "schema_change", "redis_command"], "Only this kind of statement.")),
+                    ("status", string_enum(&["ok", "failed"], "Only the runs that worked, or only the ones that failed.")),
+                    ("since", string("From this UTC date or time, e.g. `2026-12-01` or `2026-12-01T09:30:00Z`.")),
+                    ("until", string("Before this UTC date or time.")),
+                    ("limit", integer("Runs to return (default 20, at most 100).")),
+                ],
+                &[],
+            ),
+            output_schema: object(
+                vec![
+                    (
+                        "runs",
+                        array(
+                            object(
+                                vec![
+                                    ("connection_id", string("The connection.")),
+                                    ("connection_name", string("Its name when the statement ran.")),
+                                    ("database", string("The database it ran in.")),
+                                    ("collection", string("The table or collection it was about, when the app recorded one.")),
+                                    ("statement", string("The statement as the app kept it, scrubbed of secrets and cut.")),
+                                    ("at", string("When it ran, UTC.")),
+                                    ("status", string_enum(&["ok", "failed"], "Whether it worked.")),
+                                    ("error", string("Why it failed.")),
+                                    ("duration_ms", integer("How long it took.")),
+                                    ("result_count", integer("Rows or documents it gave.")),
+                                    ("kind", string("query, data_change, schema_change or redis_command.")),
+                                ],
+                                &["connection_id", "database", "statement", "at", "status", "result_count"],
+                            ),
+                            "The runs, newest first.",
+                        ),
+                    ),
+                    ("count", integer("Runs returned.")),
+                    ("truncated", boolean("More runs match than were returned.")),
+                    ("note", string("Why the answer is empty or narrower than asked.")),
+                ],
+                &["runs", "count", "truncated"],
+            ),
+            example: json!({"connection_id": "c1", "text": "orders", "status": "ok", "since": "2026-12-01", "limit": 10}),
+        },
+        ToolName::ListSnippets => ToolSpec {
+            name: tool.as_str(),
+            description: "List the user's snippets of the SQL editor (Snippets in the tablex app): a name, the prefix the user types \
+                to insert it, and the first line of its body. Read only and local; it needs no connection. Read one with get_snippet. \
+                Snippets that come from a project folder are not listed.",
+            input_schema: object(
+                vec![
+                    ("text", string("Words that must all be in the name or the prefix (any case).")),
+                    ("limit", integer("Snippets to return (default 50, at most 200).")),
+                ],
+                &[],
+            ),
+            output_schema: object(
+                vec![
+                    (
+                        "snippets",
+                        array(
+                            object(
+                                vec![
+                                    ("id", string("What get_snippet takes (the prefix does too).")),
+                                    ("name", string("The snippet's name.")),
+                                    ("prefix", string("What is typed in the editor to insert it.")),
+                                    ("preview", string("The first line of the body, cut.")),
+                                ],
+                                &["id", "name", "prefix", "preview"],
+                            ),
+                            "The snippets, by name.",
+                        ),
+                    ),
+                    ("count", integer("Snippets returned.")),
+                    ("truncated", boolean("More snippets match than were returned.")),
+                ],
+                &["snippets", "count", "truncated"],
+            ),
+            example: json!({"text": "select", "limit": 20}),
+        },
+        ToolName::GetSnippet => ToolSpec {
+            name: tool.as_str(),
+            description: "Read one snippet of the SQL editor by its `id` or `prefix` from list_snippets: the name and the body, where \
+                `${1:placeholder}`, `$1` and `$0` mark where the caret stops in the editor. Read only and local. Secrets are hidden \
+                and a long body is cut.",
+            input_schema: object(vec![("snippet", string("The `id` or the `prefix` of a snippet from list_snippets."))], &["snippet"]),
+            output_schema: object(
+                vec![
+                    ("id", string("The snippet's id.")),
+                    ("name", string("Its name.")),
+                    ("prefix", string("What is typed in the editor to insert it.")),
+                    ("body", string("The text of the snippet.")),
+                    ("truncated", boolean("The text was cut to the byte limit.")),
+                ],
+                &["id", "name", "prefix", "body", "truncated"],
+            ),
+            example: json!({"snippet": "sel"}),
+        },
         ToolName::ExecuteRedisCommand => ToolSpec {
             name: tool.as_str(),
             description: concat!("Run one Redis command line on a Redis connection. Reads need access `read`; a command \
@@ -1653,6 +1762,9 @@ mod tests {
                 "server_stats",
                 "get_ddl",
                 "object_dependencies",
+                "query_history",
+                "list_snippets",
+                "get_snippet",
             ]
         );
         // Off by default: neither the tools nor `transaction_id` exist for the model.
@@ -1666,8 +1778,8 @@ mod tests {
         assert_eq!(with_admin.len(), 22);
         assert_eq!(&with_admin[19..], ["add_connection", "duplicate_connection", "remove_connection"]);
         let with_server: Vec<_> = tool_specs_for(false, false, false, false, true).iter().map(|spec| spec.name).collect();
-        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats", "get_ddl", "object_dependencies"]);
-        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 32);
+        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats", "get_ddl", "object_dependencies", "query_history", "list_snippets", "get_snippet"]);
+        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 35);
         let execute = plain.iter().find(|spec| spec.name == "execute_query").unwrap();
         assert!(execute.input_schema["properties"].get("transaction_id").is_none());
         assert!(!execute.description.contains("transaction"));
@@ -1733,6 +1845,9 @@ mod tests {
                 ToolName::ServerStats => parses::<ConnectionRequest>(example),
                 ToolName::GetDdl => parses::<GetDdlRequest>(example),
                 ToolName::ObjectDependencies => parses::<ObjectDependenciesRequest>(example),
+                ToolName::QueryHistory => parses::<QueryHistoryRequest>(example),
+                ToolName::ListSnippets => parses::<ListSnippetsRequest>(example),
+                ToolName::GetSnippet => parses::<GetSnippetRequest>(example),
             }
         }
     }
@@ -2042,6 +2157,28 @@ mod tests {
                     min_grade: Some(crate::dependencies::Grade::Likely),
                 })
                 .unwrap(),
+            ),
+            (
+                ToolName::QueryHistory,
+                serde_json::to_value(QueryHistoryRequest {
+                    connection_id: Some("c".into()),
+                    text: Some("t".into()),
+                    database: Some("d".into()),
+                    kind: Some("query".into()),
+                    status: Some("ok".into()),
+                    since: Some("2026-12-01".into()),
+                    until: Some("2026-12-02".into()),
+                    limit: Some(5),
+                })
+                .unwrap(),
+            ),
+            (
+                ToolName::ListSnippets,
+                serde_json::to_value(ListSnippetsRequest { text: Some("t".into()), limit: Some(5) }).unwrap(),
+            ),
+            (
+                ToolName::GetSnippet,
+                serde_json::to_value(GetSnippetRequest { snippet: "s".into() }).unwrap(),
             ),
         ];
         for (tool, request) in requests {

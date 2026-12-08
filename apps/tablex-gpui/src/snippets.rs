@@ -396,6 +396,23 @@ mod tests {
         assert!(text.contains("\"version\": 1"), "{text}");
     }
 
+    /// The MCP server reads this file through `engine_storage::snippets`, which has the format and the editor's rules of its own: what
+    /// this app writes is what it reads, and what the editor refuses it skips.
+    #[test]
+    fn the_file_is_read_the_same_by_the_mcp_servers_reader() {
+        let dir = temp_dir();
+        let path = dir.join("snippets.json");
+        let mut kept = vec![Snippet::new("Select", "sel", "SELECT ${1:x}$0"), Snippet::new("Join", "j$", "SELECT 1\nFROM a")];
+        kept.sort_by(|a, b| a.id.cmp(&b.id));
+        save(&path, &kept).unwrap();
+        let mine: Vec<(String, String, String, String)> = load(&path).unwrap().into_iter().map(|s| (s.id, s.name, s.prefix, s.body)).collect();
+        let theirs: Vec<(String, String, String, String)> = engine_storage::snippets::load(&path).unwrap().into_iter().map(|s| (s.id, s.name, s.prefix, s.body)).collect();
+        assert_eq!(mine, theirs);
+        assert_eq!(engine_storage::snippets::FORMAT_VERSION, FORMAT_VERSION);
+        std::fs::write(&path, r#"{"version":1,"snippets":[{"name":"spaced","prefix":"a b","body":"select 3"},{"name":"ok","prefix":"ok","body":"select 1"}]}"#).unwrap();
+        assert_eq!(load(&path).unwrap().len(), engine_storage::snippets::load(&path).unwrap().len());
+    }
+
     #[test]
     fn a_newer_file_is_refused_and_a_broken_one_is_an_error_neither_is_touched() {
         let dir = temp_dir();

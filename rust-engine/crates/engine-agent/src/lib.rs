@@ -10,8 +10,10 @@
 //!   `get_schema_context`, `execute_query`, `execute_batch` (a script of SQL statements, approved
 //!   once when it is asked), `explain_query`, `execute_redis_command`, `mongo_find`, `mongo_aggregate`,
 //!   `mongo_count` (MongoDB reads), `mongo_insert`, `mongo_update`, `mongo_delete` (MongoDB
-//!   writes, put to the user where the front end asks), `list_routines`, `get_routine_source`. Typed requests and results live in [`tools`],
-//!   their JSON Schemas in [`schema`].
+//!   writes, put to the user where the front end asks), `list_routines`, `get_routine_source`. Nine more with
+//!   [`ToolLayer::with_server_tools`], the MCP server's own: `list_processes`, `kill_process`, `server_stats`, `get_ddl`,
+//!   `object_dependencies`, `generate_code`, `query_history`, `list_snippets`, `get_snippet`. Typed requests and results live
+//!   in [`tools`], their JSON Schemas in [`schema`].
 //! * **One entry**: [`ToolLayer::call`] takes a tool name and JSON arguments
 //!   and returns a [`ToolOutcome`] (a result, or a typed error whose
 //!   `code` is stable: `agent.access_denied`, `agent.write_refused`,
@@ -40,6 +42,7 @@ pub mod driver_session;
 mod duckdb;
 pub mod error;
 pub mod functions;
+pub mod history_mask;
 mod layer;
 pub mod limits;
 mod lock_timeout;
@@ -61,6 +64,7 @@ pub mod result;
 pub mod sanitize;
 pub mod schema;
 pub mod secret;
+pub mod stores;
 pub mod table;
 pub mod testing;
 pub mod tools;
@@ -82,4 +86,5 @@ pub use ports::{
 };
 pub use schema::ToolSpec;
 pub use secret::SecretText;
+pub use stores::{HistoryQuery, HistoryReader, HistoryRecord, HistoryScope, SnippetReader, SnippetRecord};
 pub use tools::{ToolHints, ToolName};

@@ -13,6 +13,7 @@ pub mod connection_admin;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod keychain;
+pub mod local_stores;
 pub mod resources;
 pub mod server;
 pub mod setup;

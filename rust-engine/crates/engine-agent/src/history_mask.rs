@@ -14,7 +14,7 @@ const MASK: &str = "***";
 const HINTS: [&str; 9] = ["password", "identified", "auth", "requirepass", "masterauth", "pwd", "createuser", "updateuser", "setuser"];
 
 /// `statement` with every password literal it carries hidden; the text itself when it has none.
-pub(in crate::app) fn mask_statement(statement: &str) -> Cow<'_, str> {
+pub fn mask_statement(statement: &str) -> Cow<'_, str> {
     let lower = statement.to_ascii_lowercase();
     if !HINTS.iter().any(|hint| lower.contains(hint)) {
         return Cow::Borrowed(statement);

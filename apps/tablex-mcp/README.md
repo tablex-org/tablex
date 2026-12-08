@@ -241,6 +241,30 @@ The statements and the grading are the app's, written again in `engine-agent` (`
 dialog's own code is built on the app's connection kinds and SQL dialect types: a test in the app compares the
 two lists of statements per dialect, so one cannot change without the other.
 
+## The user's history and snippets: `query_history`, `list_snippets`, `get_snippet`
+
+Local reads of the files the app keeps in its data folder; none of them talks to a database server, and none
+writes.
+
+* `query_history` searches the app's Query History (`tablex.db`), newest first: the statement, the
+  connection and database, when it ran (UTC), whether it failed and why, the time and the rows. Filters:
+  `connection_id`, `text` (words that must all be in the statement, the table or the error), `database`,
+  `kind`, `status`, `since` and `until` (UTC dates or times), and a `limit` (20 by default, 100 at most).
+  Without a connection it searches **every connection whose access is `read` or more**; with one it needs
+  `read` on it, and a connection limited to some databases shows the runs of those only. The app hides
+  password literals before it writes a statement (`'***'`); the server scrubs what it returns once more
+  (URI credentials, `password=`, the account statements of the app's masking) and cuts long statements.
+* `list_snippets` lists the snippets of the SQL editor (`snippets.json`: name, prefix, the first line) and
+  `get_snippet` reads one by `id` or `prefix` (placeholders such as `${1:table}` and `$0` are kept; secrets
+  are hidden, a long body is cut). They need no connection, so they work whatever the connections' access;
+  the user can switch them off with `ai.mcp_tools` like any tool. The snippets that come from a project
+  folder are not listed. A `snippets.json` written by a newer tablex is refused and left alone.
+
+| | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2 | MongoDB | Redis |
+|---|---|---|---|
+| `query_history` | yes | yes (a find's filter is the statement) | yes (the commands) |
+| `list_snippets`, `get_snippet` | not about a connection | | |
+
 ## Connections that come from a project
 
 A Git project folder open in tablex (its `projects.json`) lists its connections with the project's

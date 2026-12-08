@@ -25,6 +25,7 @@ use crate::limits::truncate_text;
 use crate::sanitize::{clean, clean_multiline, clean_name, is_shapeless, name_form, MAX_NAME_CHARS};
 use crate::schema::{self, ToolSpec};
 use crate::secret::SecretText;
+use crate::stores::{HistoryReader, SnippetReader};
 use crate::tools::*;
 use engine_driver_api::sql::SchemaObjectRef;
 use engine_driver_kit::sql::{Keyword, SqlLexOptions};
@@ -36,6 +37,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 mod ddl;
+mod local;
 mod dependencies;
 mod processes;
 mod shell;
@@ -563,6 +565,10 @@ pub struct ToolLayer {
     pinned_enabled: bool,
     /// `list_processes` and `kill_process` exist (see [`with_server_tools`](Self::with_server_tools)).
     server_tools: bool,
+    /// The user's query history and snippets, read by `query_history`, `list_snippets` and `get_snippet`
+    /// (see [`with_history`](Self::with_history) and [`with_snippets`](Self::with_snippets)).
+    history: Option<Arc<dyn HistoryReader>>,
+    snippets: Option<Arc<dyn SnippetReader>>,
     session_idle: Duration,
     txs: Mutex<TxTable>,
     /// `close_all` calls in progress: a transaction is not begun meanwhile (and one that got in
@@ -618,6 +624,8 @@ impl ToolLayer {
             tool_allowlist: None,
             pinned_enabled: false,
             server_tools: false,
+            history: None,
+            snippets: None,
             session_idle: DEFAULT_SESSION_IDLE,
             txs: Mutex::new(TxTable::default()),
             closing_all: AtomicUsize::new(0),
@@ -683,14 +691,33 @@ impl ToolLayer {
         schema::tool_specs_for(transactions, app, admin, self.pinned_enabled, self.server_tools)
     }
 
-    /// Offers `list_processes` and `kill_process`: the sessions of the database server and ending
-    /// one (see [`crate::processes`]). Off by default: the in-app assistant leaves the server's
-    /// sessions to the app's own Process List. A kill is always put to the user, needs `read_write`,
-    /// and is never available on a production connection.
+    /// Offers the tools only the MCP server has: `list_processes`, `kill_process` and `server_stats`
+    /// (the sessions of the database server, ending one, its load numbers: see
+    /// [`crate::processes`]), and `get_ddl`, `object_dependencies`, `generate_code`, `query_history`,
+    /// `list_snippets` and `get_snippet`. Off by default: the in-app assistant leaves these to the
+    /// app's own dialogs. A kill is always put to the user, needs `read_write`, and is never
+    /// available on a production connection. `query_history`, `list_snippets` and `get_snippet`
+    /// answer only when [`with_history`](Self::with_history) and [`with_snippets`](Self::with_snippets)
+    /// gave them a store.
     #[must_use]
     pub fn with_server_tools(mut self) -> Self {
         self.server_tools = true;
         self.specs = self.specs_now(self.transactions_enabled, self.app.is_some(), self.admin.is_some());
+        self
+    }
+
+    /// Lets `query_history` read the user's query history through `history` (read only). Without it
+    /// the tool answers that this front end has none.
+    #[must_use]
+    pub fn with_history(mut self, history: Arc<dyn HistoryReader>) -> Self {
+        self.history = Some(history);
+        self
+    }
+
+    /// Lets `list_snippets` and `get_snippet` read the user's snippets through `snippets` (read only).
+    #[must_use]
+    pub fn with_snippets(mut self, snippets: Arc<dyn SnippetReader>) -> Self {
+        self.snippets = Some(snippets);
         self
     }
 
@@ -1295,6 +1322,18 @@ impl ToolLayer {
             ToolName::ObjectDependencies => {
                 let request: ObjectDependenciesRequest = self.parse(tool, arguments)?;
                 to_value(self.object_dependencies(request, cancel, trace)?)
+            }
+            ToolName::QueryHistory => {
+                let request: QueryHistoryRequest = self.parse(tool, arguments)?;
+                to_value(self.query_history(request, cancel, trace)?)
+            }
+            ToolName::ListSnippets => {
+                let request: ListSnippetsRequest = self.parse(tool, arguments)?;
+                to_value(self.list_snippets(request, cancel)?)
+            }
+            ToolName::GetSnippet => {
+                let request: GetSnippetRequest = self.parse(tool, arguments)?;
+                to_value(self.get_snippet(request, cancel)?)
             }
         }
     }

@@ -118,9 +118,13 @@ pub fn build_layer_with_channel(
         .with_app(app)
         // `add_connection`, `duplicate_connection`, `remove_connection`: each put to the user.
         .with_connection_admin(Arc::new(admin))
-        // `list_processes` and `kill_process`: the sessions of the database server; a kill is put
-        // to the user every time.
+        // The tools only this server has: the sessions and numbers of the database server (a kill is
+        // put to the user every time), the DDL, dependencies and code of an object, and the user's
+        // query history and snippets.
         .with_server_tools()
+        // `query_history`, `list_snippets` and `get_snippet`: the app's history and snippets, read only.
+        .with_history(Arc::new(crate::local_stores::StoredHistory))
+        .with_snippets(Arc::new(crate::local_stores::StoredSnippets::in_app_data_dir()))
         .with_approver(approver)
         .with_audit(audit)
 }

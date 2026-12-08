@@ -37,6 +37,9 @@ async fn tools_list_is_exactly_what_the_layer_says() {
         "server_stats",
         "get_ddl",
         "object_dependencies",
+        "query_history",
+        "list_snippets",
+        "get_snippet",
     ] {
         assert!(listed.iter().any(|tool| tool.name == name), "{name} is listed");
     }
@@ -93,6 +96,9 @@ async fn the_server_identifies_itself_and_says_where_access_is_set() {
         "server_stats",
         "get_ddl",
         "object_dependencies",
+        "query_history",
+        "list_snippets",
+        "get_snippet",
     ] {
         assert!(instructions.contains(tool), "{tool}: {instructions}");
     }

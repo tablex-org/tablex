@@ -49,10 +49,13 @@ pub enum ToolName {
     ServerStats,
     GetDdl,
     ObjectDependencies,
+    QueryHistory,
+    ListSnippets,
+    GetSnippet,
 }
 
 impl ToolName {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 35] = [
         Self::ListConnections,
         Self::OpenSession,
         Self::CloseSession,
@@ -85,6 +88,9 @@ impl ToolName {
         Self::ServerStats,
         Self::GetDdl,
         Self::ObjectDependencies,
+        Self::QueryHistory,
+        Self::ListSnippets,
+        Self::GetSnippet,
     ];
 
     /// The tools that work inside one database of a connection, and so are limited by its
@@ -150,7 +156,7 @@ impl ToolName {
     /// `with_server_tools` offers (the MCP server's; the in-app assistant has the app's own
     /// Process List).
     pub const fn is_server_tool(self) -> bool {
-        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats | Self::GetDdl | Self::ObjectDependencies)
+        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats | Self::GetDdl | Self::ObjectDependencies | Self::QueryHistory | Self::ListSnippets | Self::GetSnippet)
     }
 
     /// The tools only a layer built with `with_connection_admin` offers (they change the user's
@@ -196,6 +202,9 @@ impl ToolName {
             Self::ServerStats => "server_stats",
             Self::GetDdl => "get_ddl",
             Self::ObjectDependencies => "object_dependencies",
+            Self::QueryHistory => "query_history",
+            Self::ListSnippets => "list_snippets",
+            Self::GetSnippet => "get_snippet",
         }
     }
 
@@ -220,7 +229,10 @@ impl ToolName {
             | Self::CloseSession
             | Self::AddConnection
             | Self::DuplicateConnection
-            | Self::RemoveConnection => AgentAccess::Off,
+            | Self::RemoveConnection
+            // The user's snippets belong to no connection.
+            | Self::ListSnippets
+            | Self::GetSnippet => AgentAccess::Off,
             Self::OpenSession
             | Self::ListNamespaces
             | Self::ListTables
@@ -240,6 +252,8 @@ impl ToolName {
             | Self::MongoCount
             | Self::ListProcesses
             | Self::ObjectDependencies
+            // The history of the connections the agent may read (one, or all of them).
+            | Self::QueryHistory
             | Self::ServerStats
             | Self::ExecuteAndShow => AgentAccess::Read,
             Self::MongoInsert
@@ -280,8 +294,8 @@ impl ToolName {
             ToolHints { read_only, destructive, idempotent, open_world }
         }
         match self {
-            // Local reads: the saved connections.
-            Self::ListConnections => hints(true, false, true, false),
+            // Local reads: the saved connections, the query history and the snippets.
+            Self::ListConnections | Self::QueryHistory | Self::ListSnippets | Self::GetSnippet => hints(true, false, true, false),
             // Read the database server.
             Self::ListNamespaces
             | Self::ListTables
@@ -465,6 +479,116 @@ pub struct ObjectDependenciesResult {
     /// What could not be read (a catalog view the server lacks, the table's description).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+}
+
+/// `query_history`: the statements the user ran in the app, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueryHistoryRequest {
+    /// One connection; left out: every connection the agent may read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
+    /// Words that must all be in the statement, the table or the error (any case).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    /// `query`, `data_change`, `schema_change` or `redis_command`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// `ok` or `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// From this UTC date or time (`2026-12-01`, `2026-12-01T09:30:00Z`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// Before this UTC date or time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    /// Runs to return (default 20, at most 100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryRun {
+    pub connection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_name: Option<String>,
+    pub database: String,
+    /// The table or collection the run was about, when the app recorded one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+    /// The statement as the app kept it, scrubbed of secrets and cut.
+    pub statement: String,
+    /// When it ran (UTC).
+    pub at: String,
+    /// `ok` or `failed`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    pub result_count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryHistoryResult {
+    pub runs: Vec<HistoryRun>,
+    pub count: usize,
+    /// More runs match than were returned.
+    pub truncated: bool,
+    /// Why the answer is empty or narrower than asked (no connection the agent may read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListSnippetsRequest {
+    /// Words that must all be in the name or the prefix (any case).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Snippets to return (default 50, at most 200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnippetSummary {
+    pub id: String,
+    pub name: String,
+    pub prefix: String,
+    /// The first line of the body, cut.
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListSnippetsResult {
+    pub snippets: Vec<SnippetSummary>,
+    pub count: usize,
+    /// More snippets match than were returned.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GetSnippetRequest {
+    /// The `id` or the `prefix` of a snippet from list_snippets.
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetSnippetResult {
+    pub id: String,
+    pub name: String,
+    pub prefix: String,
+    /// The text of the snippet, as written in the editor: `${1:placeholder}`, `$1` and `$0` mark where the caret stops.
+    pub body: String,
+    /// The text was cut to the byte limit.
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

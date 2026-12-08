@@ -8,6 +8,7 @@ pub mod legacy;
 pub mod paths;
 pub mod pinned_nodes;
 pub mod private_fs;
+pub mod snippets;
 pub mod ssh_profiles;
 pub mod tasks;
 pub mod view_state;
