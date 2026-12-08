@@ -39,7 +39,7 @@
 //! Nothing here logs or prints a secret; `Debug` shows none.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::{Aead, Payload};
@@ -112,6 +112,10 @@ pub struct EncryptedStore {
     os: Box<dyn CredentialStore + Send + Sync>,
     path: Option<PathBuf>,
     state: Mutex<State>,
+    /// Held for writing by a reset, for reading by every operation on the rows: a reset first
+    /// forgets the vault (the store then reports Off) and only later empties the table and makes
+    /// the new key, so a read in between would find old rows and no key to open them.
+    reset_gate: RwLock<()>,
 }
 
 impl std::fmt::Debug for EncryptedStore {
@@ -283,7 +287,12 @@ impl EncryptedStore {
             os,
             path,
             state: Mutex::new(State::default()),
+            reset_gate: RwLock::new(()),
         }
+    }
+
+    fn rows_open(&self) -> std::sync::RwLockReadGuard<'_, ()> {
+        self.reset_gate.read().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -421,6 +430,7 @@ impl EncryptedStore {
         password: &str,
         migrate: bool,
     ) -> Result<bool, CredentialError> {
+        let _rows = self.rows_open();
         let path = self.path()?;
         let name = entry_name(kind, account);
         let at = |what: &'static str| move |source| db_error(path, what, source);
@@ -593,6 +603,7 @@ impl EncryptedStore {
 
     /// Removes the row when it is there (no master key needed).
     fn delete_row(&self, kind: SecretKind, account: &str) -> Result<(), CredentialError> {
+        let _rows = self.rows_open();
         let Some(path) = self.path.as_deref() else {
             return Ok(());
         };
@@ -612,6 +623,7 @@ impl EncryptedStore {
 
     /// The row `name`, decrypted (`None`: no such row, or no data directory).
     fn load_row(&self, name: &str) -> Result<Option<String>, CredentialError> {
+        let _rows = self.rows_open();
         let Some(path) = self.path.as_deref() else {
             return Ok(None);
         };
@@ -650,6 +662,7 @@ impl EncryptedStore {
     /// read. A damaged or newer database is an error, not repaired: the file holds more than the
     /// secrets.
     pub fn reset(&self) -> Result<Vec<String>, CredentialError> {
+        let _rows = self.reset_gate.write().unwrap_or_else(|poisoned| poisoned.into_inner());
         // "Forgot the master password": the vault goes (without the password), so the fresh key
         // below is made in the OS store as for a store that never had a master password.
         if self.os.vault_status() != VaultStatus::Off {
@@ -917,6 +930,8 @@ mod tests {
         /// Runs once, after the master key was read: a lock coming while this process waited on
         /// the OS.
         after_key_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        /// Runs once, after the vault was forgotten: the store reports Off from then on.
+        after_vault_forget: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl Os {
@@ -998,6 +1013,14 @@ mod tests {
         }
         fn vault_lock(&self) {
             self.locked.store(true, Ordering::SeqCst);
+        }
+        fn vault_forget(&self) -> Result<(), CredentialError> {
+            self.locked.store(false, Ordering::SeqCst);
+            let hook = self.after_vault_forget.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook();
+            }
+            Ok(())
         }
     }
 
@@ -1459,6 +1482,32 @@ mod tests {
         store.write(DB, "b", "two").unwrap();
         assert_eq!(fx.store().load(DB, "b").unwrap().as_deref(), Some("two"));
         assert_eq!(all_entries_open(&fx), 2, "check, b");
+    }
+
+    #[test]
+    fn a_read_after_the_vault_reports_off_waits_for_the_reset_to_end_instead_of_failing() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let fx = Fixture::new();
+        let store = Arc::new(fx.store());
+        store.write(DB, "a", "one").unwrap();
+        // The key lives in a locked vault only: the vault file goes first, the table and the new key later.
+        fx.os.items.lock().unwrap().remove(&(SecretKind::MasterKey, MASTER_KEY_ACCOUNT.to_owned()));
+        fx.os.locked.store(true, Ordering::SeqCst);
+        let answer = Arc::new(Mutex::new(None));
+        let (reader, slot) = (Arc::clone(&store), Arc::clone(&answer));
+        *fx.os.after_vault_forget.lock().unwrap() = Some(Box::new(move || {
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || sender.send(reader.load(DB, "a")).unwrap());
+            assert!(
+                receiver.recv_timeout(Duration::from_millis(300)).is_err(),
+                "a read answered while the reset was half done"
+            );
+            *slot.lock().unwrap() = Some(receiver);
+        }));
+        store.reset().unwrap();
+        let receiver = answer.lock().unwrap().take().expect("the hook ran");
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(), None);
     }
 
     #[test]
