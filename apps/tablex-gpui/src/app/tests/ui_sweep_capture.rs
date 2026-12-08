@@ -278,9 +278,9 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("navigator-transfer-drop", "connection-tree", "sample", sweep_transfer_drop),
     ("export-format-parquet", "connection-tree", "sample", |c| sweep_export_format(c, crate::app::data_transfer::sink::FileFormat::Parquet(engine_export::ParquetCompression::None))),
     ("export-format-xml", "connection-tree", "sample", |c| sweep_export_format(c, crate::app::data_transfer::sink::FileFormat::Xml)),
-    ("settings-ask-every-change", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.agent_changes")),
-    ("v019-agent-changes-settings", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.agent_changes")),
-    ("v019-agent-approvals-where", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.approvals_in")),
+    ("settings-ask-every-change", "settings-ai", "sample", |c| sweep_settings_search(c, "ai.agent_changes", "Ask before agent changes")),
+    ("v019-agent-changes-settings", "settings-ai", "sample", |c| sweep_settings_search(c, "ai.agent_changes", "Ask before agent changes")),
+    ("v019-agent-approvals-where", "settings-ai", "sample", |c| sweep_settings_dropdown(c, "ai.approvals_in", "Ask for agent approvals")),
     ("v019-agent-changes-type", "settings", "sample", sweep_v019_changes_type),
     ("v019-agent-changes-overrides", "connection-overrides", "sample", sweep_v019_changes_overrides),
     ("v019-agent-changes-folder", "connection-tree", "sample", sweep_v019_changes_folder),
@@ -842,6 +842,36 @@ fn sweep_settings_jump(c: &mut SweepCapture, id: &'static str) -> Result<(), Str
     c.shot(&name, c.handle)
 }
 
+/// The Settings page of a setting, highlighted, found through the search box (the headless window does not
+/// scroll to a row, the search puts the row at the top).
+fn sweep_settings_search(c: &mut SweepCapture, id: &'static str, search: &str) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| this.settings_jump_to(id, window, cx));
+    c.settle();
+    c.with_app(|this, window, cx| this.settings_search_for_capture(search, window, cx));
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The Settings page of a setting, highlighted, with its dropdown open.
+fn sweep_settings_dropdown(c: &mut SweepCapture, id: &'static str, search: &str) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| this.settings_jump_to(id, window, cx));
+    c.settle();
+    c.with_app(|this, window, cx| this.settings_search_for_capture(search, window, cx));
+    c.settle();
+    c.with_app(|this, window, cx| {
+        if let Some(page) = this.settings_ui.page.as_ref() {
+            page.select_for_test(id).update(cx, |select, cx| select.focus(window, cx));
+        }
+    });
+    c.key("down");
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
 /// Connection Types > Production, with its "Ask before agent changes" dropdown open: Never is disabled.
 fn sweep_v019_changes_type(c: &mut SweepCapture) -> Result<(), String> {
     c.settle();
@@ -867,6 +897,8 @@ fn sweep_v019_changes_overrides(c: &mut SweepCapture) -> Result<(), String> {
     let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the dialog did not open")?;
     // Not through `with_app`: the dropdown is opened with a key, and the app must not be mid-update.
     c.cx.update_window(c.handle, |_, window, cx| inputs.show_agent_changes_for_capture(true, window, cx)).expect("the window is open");
+    c.settle();
+    c.cx.update_window(c.handle, |_, window, cx| inputs.scroll_to_agent_changes_for_capture(window, cx)).expect("the window is open");
     c.settle();
     let name = c.name.clone();
     c.shot(&name, c.handle)

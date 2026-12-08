@@ -2689,7 +2689,7 @@ impl AppRoot {
                                         }
                                         built
                                     })
-                                    .submenu(t!("agent_changes.folder_menu"), window, cx, move |submenu, _, cx| {
+                                    .submenu_with_icon(Some(menu_icon(Lucide::ShieldCheck)), t!("agent_changes.folder_menu"), window, cx, move |submenu, _, cx| {
                                         let current = changes_root
                                             .update(cx, |this, _| {
                                                 this.navigator

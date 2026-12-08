@@ -22,6 +22,7 @@ gpui_kit_assets::icon_assets!(
         Palette,
         Power,
         PowerOff,
+        ShieldCheck,
         Sparkles,
         Spline,
         StickyNote,

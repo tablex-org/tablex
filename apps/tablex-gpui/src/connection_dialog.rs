@@ -1780,7 +1780,7 @@ impl ConnectionDialogInputs {
     }
 
     /// Puts the dialog on the Overrides tab with the connection of the type Production (or none) and
-    /// the "Ask before agent changes" dropdown open (offscreen captures).
+    /// the "Production databases" input filled (offscreen captures).
     #[cfg(all(test, feature = "bench"))]
     pub fn show_agent_changes_for_capture(&self, production: bool, window: &mut Window, cx: &mut App) {
         self.tab.set(ConfigTab::Overrides);
@@ -1791,6 +1791,15 @@ impl ConnectionDialogInputs {
             select.set_selected_value(&Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous), window, cx)
         });
         self.production_databases.update(cx, |input, cx| input.set_value("shop, billing", window, cx));
+        cx.refresh_windows();
+    }
+
+    /// Scrolls the open tab to its end, where the "Ask before agent changes" row is, and opens its dropdown
+    /// (offscreen captures; the layout must have run once so the end is known).
+    #[cfg(all(test, feature = "bench"))]
+    pub fn scroll_to_agent_changes_for_capture(&self, window: &mut Window, cx: &mut App) {
+        let end = self.body_scroll.max_offset().y;
+        self.body_scroll.set_offset(gpui::point(px(0.0), -end));
         self.changes_select.update(cx, |select, cx| select.focus(window, cx));
         window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("a key"), cx);
         cx.refresh_windows();

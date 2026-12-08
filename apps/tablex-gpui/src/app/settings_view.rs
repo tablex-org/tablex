@@ -416,6 +416,16 @@ impl AppRoot {
         self.settings_ui.page.as_ref()?.type_editor.as_ref().map(|editor| editor.changes.clone())
     }
 
+    /// Types `text` in the search box (offscreen captures: the headless window does not scroll to a row,
+    /// the search shows the matching rows at the top).
+    #[cfg(all(test, feature = "bench"))]
+    pub(super) fn settings_search_for_capture(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(page) = self.settings_ui.page.as_ref() {
+            page.search.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        }
+        self.settings_search_changed(text.to_owned(), cx);
+    }
+
     /// `--ui-scenario settings`: the Editor page with unapplied edits.
     pub(super) fn seed_settings_scenario(&mut self) {
         self.workspace.open_settings_tab();

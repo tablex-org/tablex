@@ -72,8 +72,14 @@ impl SelectItem for ChangesChoice {
             .flex()
             .flex_col()
             .gap(px(1.0))
+            // The list truncates its rows to one line and gives every row the height of one; the explanation
+            // ends with what matters, so it wraps over two lines and every row is two lines tall.
+            .h(px(60.0))
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
             .child(div().text_size(px(13.0)).text_color(theme::text()).child(level_label(self.level)))
-            .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(note.clone()))
+            .child(div().text_size(px(11.0)).text_color(theme::text_muted()).line_clamp(2).child(note.clone()))
             .when(self.blocked(), |this| {
                 this.opacity(0.5).tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(t!("agent_changes.never_production").into_owned())
