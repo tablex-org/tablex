@@ -149,6 +149,59 @@ user's own grants are what stop that, so give the connection a user that can onl
 (at most 1000 characters). The folders come from the sidebar. The endpoint (`host:port/database`,
 never a user, password or file path) is read from the saved address.
 
+## Which tools work on which database
+
+Every connection kind tablex has is served by the tools. A new kind added to the app fails a test
+until it is mapped (or listed with the reason it is not).
+
+| | PostgreSQL | MySQL, MariaDB | SQLite | DuckDB | ClickHouse | SQL Server | Oracle | Db2 | MongoDB | Redis |
+|---|---|---|---|---|---|---|---|---|---|---|
+| list namespaces, tables, describe, routines | yes | yes | yes | yes | yes | yes | yes | yes | collections | key scan |
+| `execute_query` read (runs read-only) | yes | yes | yes | yes (file access off) | yes | yes (text with a writing word is refused) | yes (`SET TRANSACTION READ ONLY`) | yes (unit of work rolled back) | shell reads | `execute_redis_command` |
+| `execute_query` change, approved by the user | yes | yes | yes | yes | yes | yes | yes | yes | `mongo_*` | yes |
+| `begin_transaction` | yes | yes | yes | yes | no (no transactions) | yes (`BEGIN TRANSACTION`) | yes (`SET TRANSACTION READ WRITE`; DDL is refused inside: it commits) | yes | no | no |
+| `explain_query` | yes | yes | yes | yes | yes | no (plans need `SET SHOWPLAN`) | yes, needs `read_write` and approval (the plan goes to `PLAN_TABLE`) | no (explain tables) | no | no |
+| `lock_timeout_secs` | yes | yes | no | no | no | no | no | no | no | no |
+
+On SQL Server, Oracle and Db2 what reaches beyond the tables is refused at every access level
+(`OPENROWSET`, `OPENQUERY`, `UTL_*`, `DBMS_*` except a few that only compute, `name@link`,
+`BFILENAME`, `NEXT VALUE FOR` / `NEXTVAL`, `ADMIN_CMD`, Oracle's `q'..'` quoting) and what
+administers the server, its files, its accounts or its security (`BACKUP`, `ALTER SYSTEM`,
+`GRANT`, `xp_cmdshell`, `CALL SYSPROC.*`, ...) is a dangerous change: put to the user every time,
+and never on a production connection.
+
+## Sessions of the server: `list_processes` and `kill_process`
+
+| | PostgreSQL | MySQL, MariaDB | ClickHouse | SQL Server | Oracle | Db2 | SQLite, DuckDB, MongoDB, Redis |
+|---|---|---|---|---|---|---|---|
+| `list_processes` (needs `read`) | `pg_stat_activity` | `PROCESSLIST` | `system.processes` | session and request views | `v$session` | `MON_GET_CONNECTION` | not available |
+| `kill_process` `cancel` | yes | yes | yes | no | yes | no | not available |
+| `kill_process` `terminate` | yes | yes | no | yes | yes | yes | not available |
+
+`list_processes` is one sample (`sampled_at`) of what the server says. A statement that mentions a
+credential (`password`, `identified by`, `secret`, `token`, ...) is not shown. What the list needs
+(a role that may see other users' sessions, `VIEW SERVER STATE`, `SELECT_CATALOG_ROLE`, a monitor
+authority on Db2) is in its `note`. `kill_process` needs `read_write`, is put to the user every time
+(whatever "Ask before every agent change" says), is never available on a production connection, on
+one limited to some databases, or on the session the tools themselves run on, waits for an
+answer no longer than the approval limit, and is written to the audit log before it runs. The
+MongoDB (`$currentOp`) and Redis (`CLIENT LIST`) lists are not in this release.
+
+## Connections that come from a project
+
+A Git project folder open in tablex (its `projects.json`) lists its connections with the project's
+name (`project` in `list_connections`). They follow the same access rules as any connection, with the
+user's default access for their type, and a connection file may only make a connection stricter
+(`production = true`).
+
+* `${NAME}` and `${NAME:-default}` in a file are read from the environment of the program that
+  starts `tablex-mcp`, not from the app's. A variable whose name looks like a credential
+  (`*_KEY`, `*PASSWORD*`, `*SECRET*`, `*TOKEN*`, ...) is never expanded.
+* A folder the user has not trusted in tablex, a variable that is not set, or a file that does not
+  read: the connection is listed with `unavailable` (the reason, naming no path and no value) and every
+  other tool refuses it. Trust the folder in tablex, or set the variable, and call again.
+* Passwords stay in tablex's credential store, as for the app. Nothing secret is listed.
+
 ## Pinned sessions
 
 `open_session` with `pinned: true` gives the agent a connection of its own that keeps `USE` and a

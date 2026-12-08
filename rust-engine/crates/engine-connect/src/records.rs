@@ -62,6 +62,22 @@ pub enum ConnectionKind {
 }
 
 impl ConnectionKind {
+    /// Every kind. The test of the agent tools walks it (a `match` there with no `_` arm fails to
+    /// compile when a kind is added and left out).
+    pub const ALL: [Self; 11] = [
+        Self::Postgres,
+        Self::Sqlite,
+        Self::Mongodb,
+        Self::Mysql,
+        Self::Mariadb,
+        Self::Redis,
+        Self::Clickhouse,
+        Self::Duckdb,
+        Self::Mssql,
+        Self::Oracle,
+        Self::Db2,
+    ];
+
     pub fn from_persisted(db_type: &str) -> Option<Self> {
         match db_type {
             DB_TYPE_POSTGRESQL => Some(Self::Postgres),

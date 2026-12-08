@@ -318,12 +318,12 @@ pub fn changes_session(sql: &str, kind: ConnectionKind, options: &SqlLexOptions)
     }
     let scan = tokens(sql, options);
     let words = lead_words(sql, scan.tokens.as_slice());
-    match (kind, words.first().map(String::as_str), words.get(1).map(String::as_str)) {
-        (ConnectionKind::Oracle, Some("ALTER"), Some("SESSION")) => true,
-        (ConnectionKind::Oracle, Some("CONNECT" | "DISCONNECT"), _) => true,
-        (ConnectionKind::Db2, Some("CONNECT" | "TERMINATE" | "DISCONNECT"), _) => true,
-        _ => false,
-    }
+    matches!(
+        (kind, words.first().map(String::as_str), words.get(1).map(String::as_str)),
+        (ConnectionKind::Oracle, Some("ALTER"), Some("SESSION"))
+            | (ConnectionKind::Oracle, Some("CONNECT" | "DISCONNECT"), _)
+            | (ConnectionKind::Db2, Some("CONNECT" | "TERMINATE" | "DISCONNECT"), _)
+    )
 }
 
 #[cfg(test)]

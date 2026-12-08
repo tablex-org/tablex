@@ -1,0 +1,257 @@
+//! `list_processes` and `kill_process` through the tool layer, against in-memory fakes: the
+//! list is a read-only sample, a kill is put to the user every time and runs only after a yes,
+//! never on a production connection, below `read_write`, on the agent's own session or on a
+//! connection limited to some databases.
+
+use engine_agent::result::{QueryResult, ResultColumn};
+use engine_agent::testing::{connection, Behavior, FakeCatalog, FakeProvider, FakeSession, ScriptedApprover};
+use engine_agent::ports::RunRequest;
+use engine_agent::{AgentAccess, ApprovalDecision, ConnectionKind, ToolLayer, ToolOutcome};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+fn table(rows: Vec<Vec<&str>>) -> QueryResult {
+    QueryResult {
+        columns: ["c"].iter().map(|name| ResultColumn { name: (*name).into(), data_type: "text".into() }).collect(),
+        row_count: rows.len(),
+        rows: rows.into_iter().map(|row| row.into_iter().map(str::to_owned).collect()).collect(),
+        truncated: false,
+        truncation: None,
+        cells_truncated: 0,
+        affected_rows: None,
+        row_limit: 100,
+        read_only_enforced: true,
+        elapsed_ms: 1,
+    }
+}
+
+struct Fixture {
+    layer: ToolLayer,
+    catalog: Arc<FakeCatalog>,
+    approver: Arc<ScriptedApprover>,
+    sessions: Vec<(&'static str, Arc<FakeSession>)>,
+    /// Every statement the sessions ran, with whether it was read-only and confirmed.
+    ran: Arc<Mutex<Vec<(String, bool, bool)>>>,
+}
+
+const KINDS: [(&str, ConnectionKind); 8] = [
+    ("pg", ConnectionKind::PostgreSql),
+    ("my", ConnectionKind::MySql),
+    ("ch", ConnectionKind::ClickHouse),
+    ("ms", ConnectionKind::Mssql),
+    ("ora", ConnectionKind::Oracle),
+    ("db2", ConnectionKind::Db2),
+    ("lite", ConnectionKind::Sqlite),
+    ("mongo", ConnectionKind::MongoDb),
+];
+
+fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
+    let provider = FakeProvider::new();
+    let mut infos = Vec::new();
+    let mut sessions = Vec::new();
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    for (id, kind) in KINDS {
+        let session = FakeSession::new(kind).arc();
+        let log = Arc::clone(&ran);
+        session.set_behavior(Behavior::Script(Box::new(move |request: &RunRequest<'_>, _| {
+            log.lock().unwrap().push((request.text.to_owned(), request.read_only, request.confirmed));
+            // Which session this is: 7 on every engine; the list has one row of nine columns.
+            if request.text.contains("pg_backend_pid()::text") && !request.text.contains("FROM") || request.text.starts_with("SELECT CAST(CONNECTION_ID()") || request.text.starts_with("SELECT CAST(@@SPID") || request.text.starts_with("SELECT queryID()") || request.text.contains("USERENV") && request.text.contains("FROM dual") && !request.text.contains("v$session") || request.text.starts_with("SELECT CAST(MON_GET_APPLICATION_HANDLE()") {
+                return Ok(table(vec![vec![if request.text.contains("USERENV") { "7,70" } else { "7" }]]));
+            }
+            if request.text.starts_with("SELECT pg_cancel_backend") || request.text.starts_with("SELECT pg_terminate_backend") {
+                return Ok(table(vec![vec!["true"]]));
+            }
+            if request.read_only {
+                return Ok(table(vec![
+                    vec!["7", "me", "app", "10.0.0.1", "active", "0.5", "", "SELECT 1", "1"],
+                    vec!["42", "batch", "app", "10.0.0.2", "active", "93.25", "Lock:relation", "UPDATE t SET a = 1", "0"],
+                    vec!["43", "ops", "app", "10.0.0.3", "idle", "", "", "ALTER USER x PASSWORD 'p'", "0"],
+                ]));
+            }
+            let mut done = table(vec![]);
+            done.affected_rows = Some(0);
+            Ok(done)
+        })));
+        sessions.push((id, Arc::clone(&session)));
+        provider.with_session(id, session);
+        infos.push(connection(id, kind, Some(access)));
+    }
+    let catalog = FakeCatalog::new(infos);
+    let approver = ScriptedApprover::new(decision, true);
+    let layer = ToolLayer::new(catalog.clone(), provider, "test").with_approver(approver.clone()).with_server_tools();
+    for (id, _) in KINDS {
+        let opened = layer.call("open_session", json!({"connection_id": id}));
+        assert!(!opened.is_error(), "{id}: {opened:?}");
+    }
+    Fixture { layer, catalog, approver, sessions, ran }
+}
+
+fn code(outcome: &ToolOutcome) -> &str {
+    outcome.code().unwrap_or("ok")
+}
+
+fn message(outcome: &ToolOutcome) -> String {
+    match outcome {
+        ToolOutcome::Failure(error) => error.message.clone(),
+        ToolOutcome::Success(value) => value.to_string(),
+    }
+}
+
+fn value(outcome: ToolOutcome) -> Value {
+    match outcome {
+        ToolOutcome::Success(value) => value,
+        ToolOutcome::Failure(error) => panic!("{error:?}"),
+    }
+}
+
+#[test]
+fn the_list_is_a_read_only_sample_with_the_own_session_marked_and_credentials_hidden() {
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    for id in ["pg", "my", "ch", "ms", "ora", "db2"] {
+        fx.ran.lock().unwrap().clear();
+        let listed = value(fx.layer.call("list_processes", json!({"connection_id": id})));
+        assert_eq!(listed["count"], 3, "{id}: {listed}");
+        assert_eq!(listed["truncated"], false);
+        assert!(listed["sampled_at"].as_u64().unwrap() > 1_700_000_000, "{id}");
+        let processes = listed["processes"].as_array().unwrap();
+        assert_eq!(processes[0]["own"], true);
+        assert_eq!(processes[1]["id"], "42");
+        assert_eq!(processes[1]["seconds"], 93.25);
+        assert_eq!(processes[1]["wait"], "Lock:relation");
+        assert!(processes[2]["query"].as_str().unwrap().contains("not shown"), "{id}: a statement with a credential");
+        let ran = fx.ran.lock().unwrap();
+        assert_eq!(ran.len(), 1, "{id}");
+        assert!(ran[0].1 && !ran[0].2, "{id}: read-only, not confirmed");
+    }
+    // The limit cuts the list and says so.
+    let listed = value(fx.layer.call("list_processes", json!({"connection_id": "pg", "limit": 2})));
+    assert_eq!((listed["count"].as_u64(), listed["truncated"].as_bool()), (Some(2), Some(true)));
+    // A database filter reaches the statement; an engine that cannot filter says so.
+    fx.ran.lock().unwrap().clear();
+    value(fx.layer.call("list_processes", json!({"connection_id": "pg", "database": "app"})));
+    assert!(fx.ran.lock().unwrap()[0].0.contains("datname = 'app'"));
+    let refused = fx.layer.call("list_processes", json!({"connection_id": "ora", "database": "app"}));
+    assert_eq!(code(&refused), "agent.invalid_arguments", "{}", message(&refused));
+}
+
+#[test]
+fn engines_without_sessions_say_why() {
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    let refused = fx.layer.call("list_processes", json!({"connection_id": "lite"}));
+    assert_eq!(code(&refused), "agent.unsupported");
+    assert!(message(&refused).contains("no server with other sessions"), "{}", message(&refused));
+    let refused = fx.layer.call("kill_process", json!({"connection_id": "lite", "id": "1"}));
+    assert_eq!(code(&refused), "agent.unsupported", "{}", message(&refused));
+    // A kind that has sessions but not in this build.
+    let refused = fx.layer.call("list_processes", json!({"connection_id": "mongo"}));
+    assert_eq!(code(&refused), "agent.unsupported", "{}", message(&refused));
+}
+
+#[test]
+fn a_kill_is_put_to_the_user_and_runs_only_after_a_yes() {
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    for (id, session, statement, mode) in [
+        ("pg", "42", "pg_terminate_backend(pid)::text FROM pg_catalog.pg_stat_activity WHERE pid = 42", "terminate"),
+        ("my", "42", "KILL QUERY 42", "cancel"),
+        ("ch", "q-42", "KILL QUERY WHERE query_id = 'q-42' SYNC", "cancel"),
+        ("ms", "42", "KILL 42", "terminate"),
+        ("ora", "42,99", "ALTER SYSTEM CANCEL SQL '42,99'", "cancel"),
+        ("db2", "42", "FORCE APPLICATION (42)", "terminate"),
+    ] {
+        fx.ran.lock().unwrap().clear();
+        fx.approver.asked.lock().unwrap().clear();
+        let mut arguments = json!({"connection_id": id, "id": session});
+        // Where the server has only one mode it is the default; the others default to cancel.
+        if id == "pg" {
+            arguments["mode"] = json!("terminate");
+        }
+        let killed = value(fx.layer.call("kill_process", arguments));
+        assert_eq!(killed["done"], true, "{id}: {killed}");
+        assert_eq!(killed["mode"], mode, "{id}");
+        let asked = fx.approver.asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "{id}: asked once");
+        assert!(asked[0].0.contains(statement), "{id}: {asked:?}");
+        assert!(asked[0].1.is_some(), "{id}: always a dangerous question, so never run unasked");
+        let ran = fx.ran.lock().unwrap().clone();
+        let last = ran.last().unwrap();
+        assert!(last.0.contains(statement) && !last.1 && last.2, "{id}: the statement ran, not read-only, confirmed: {ran:?}");
+    }
+}
+
+#[test]
+fn a_decline_runs_nothing_and_the_own_session_is_never_the_target() {
+    let fx = fixture(ApprovalDecision::Deny { reason: None }, AgentAccess::ReadWrite);
+    fx.ran.lock().unwrap().clear();
+    let outcome = fx.layer.call("kill_process", json!({"connection_id": "my", "id": "42"}));
+    assert_eq!(code(&outcome), "agent.write_refused", "{}", message(&outcome));
+    assert!(fx.ran.lock().unwrap().iter().all(|(text, _, _)| !text.starts_with("KILL")), "{:?}", fx.ran.lock().unwrap());
+    // The session that runs the tools is 7 on the fakes.
+    let approving = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    for (id, own) in [("pg", "7"), ("my", "7"), ("ms", "7"), ("db2", "7"), ("ora", "7,70")] {
+        let outcome = approving.layer.call("kill_process", json!({"connection_id": id, "id": own}));
+        assert_eq!(code(&outcome), "agent.invalid_arguments", "{id}: {}", message(&outcome));
+        assert!(message(&outcome).contains("never ends it"), "{id}");
+    }
+    assert!(approving.approver.asked.lock().unwrap().is_empty(), "nobody was asked about the own session");
+}
+
+#[test]
+fn a_kill_needs_read_write_and_no_production_type_and_no_database_limit() {
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::Read);
+    let outcome = fx.layer.call("kill_process", json!({"connection_id": "pg", "id": "42"}));
+    assert_eq!(code(&outcome), "agent.access_denied", "{}", message(&outcome));
+    // The list needs only `read`.
+    assert!(!fx.layer.call("list_processes", json!({"connection_id": "pg"})).is_error());
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    fx.catalog.update("pg", |info| info.connection_type.production = true);
+    let outcome = fx.layer.call("kill_process", json!({"connection_id": "pg", "id": "42"}));
+    assert_eq!(code(&outcome), "agent.access_denied", "{}", message(&outcome));
+    fx.catalog.update("my", |info| info.allowed_databases = Some(vec!["app".into()]));
+    let outcome = fx.layer.call("kill_process", json!({"connection_id": "my", "id": "42"}));
+    assert_eq!(code(&outcome), "agent.access_denied", "{}", message(&outcome));
+    assert!(message(&outcome).contains("limited to some databases"));
+    // A list on a limited connection names an allowed database.
+    let outcome = fx.layer.call("list_processes", json!({"connection_id": "my"}));
+    assert_eq!(code(&outcome), "agent.access_denied", "{}", message(&outcome));
+    assert!(!fx.layer.call("list_processes", json!({"connection_id": "my", "database": "app"})).is_error());
+    assert!(fx.approver.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_mode_the_server_does_not_have_and_an_id_that_is_not_one_are_refused_before_anybody_is_asked() {
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    for (id, session, mode) in [
+        ("ms", "42", Some("cancel")),
+        ("db2", "42", Some("cancel")),
+        ("ch", "q-1", Some("terminate")),
+        ("pg", "42; DROP TABLE t", None),
+        ("my", "-1", None),
+        ("ora", "42", None),
+        ("ch", "x' OR 1=1 --", None),
+    ] {
+        let mut arguments = json!({"connection_id": id, "id": session});
+        if let Some(mode) = mode {
+            arguments["mode"] = json!(mode);
+        }
+        let outcome = fx.layer.call("kill_process", arguments);
+        assert_eq!(code(&outcome), "agent.invalid_arguments", "{id} {session}: {}", message(&outcome));
+    }
+    assert!(fx.approver.asked.lock().unwrap().is_empty());
+    assert!(fx.sessions.iter().all(|(_, session)| session.run_count() <= 1));
+}
+
+#[test]
+fn the_tools_exist_only_on_a_layer_that_offers_them() {
+    let provider = FakeProvider::new();
+    let catalog = FakeCatalog::new(vec![connection("pg", ConnectionKind::PostgreSql, Some(AgentAccess::ReadWrite))]);
+    let plain = ToolLayer::new(catalog, provider, "test");
+    let names: Vec<&str> = plain.tools().iter().map(|tool| tool.name).collect();
+    assert!(!names.contains(&"list_processes") && !names.contains(&"kill_process"), "{names:?}");
+    for tool in ["list_processes", "kill_process"] {
+        assert_eq!(code(&plain.call(tool, json!({"connection_id": "pg", "id": "1"}))), "agent.unknown_tool", "{tool}");
+    }
+    let with = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    let names: Vec<&str> = with.layer.tools().iter().map(|tool| tool.name).collect();
+    assert!(names.contains(&"list_processes") && names.contains(&"kill_process"));
+}

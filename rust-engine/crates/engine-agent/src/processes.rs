@@ -1,0 +1,404 @@
+//! `list_processes` and `kill_process`: the sessions a server is running, and the statements that
+//! cancel a query or end a session, per engine. Pure text: nothing here talks to a server.
+//!
+//! Each engine's list is one `SELECT` that answers the same nine text columns (see [`COLUMNS`]); it
+//! runs read-only through the session, never through the agent policy (it is tablex's own
+//! statement, not the model's). **Nothing the model or the server sent is spliced into SQL as text
+//! except a session id that was checked to be digits (or `sid,serial#`, or a query id of
+//! letters, digits and `_.:-`) and a database name quoted as a string literal.**
+//!
+//! The lists are the ones the app's Process List reads (PostgreSQL `pg_stat_activity`, MySQL and
+//! MariaDB `information_schema.PROCESSLIST`, ClickHouse `system.processes`, SQL Server's session
+//! views, Oracle `v$session`), plus Db2 `MON_GET_CONNECTION`.
+
+use crate::error::AgentError;
+use crate::ports::ConnectionKind;
+use crate::result::QueryResult;
+use serde::{Deserialize, Serialize};
+
+/// The columns every list answers, in order.
+pub(crate) const COLUMNS: [&str; 9] = ["id", "user", "database", "client", "state", "seconds", "wait", "query", "own"];
+
+/// How much of a statement a row shows.
+pub const QUERY_CHARS: usize = 1000;
+
+/// Most sessions one call returns, whatever it asks.
+pub const MAX_PROCESSES: usize = 500;
+
+/// What a kill does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KillMode {
+    /// Stops the statement the session is running; the session stays.
+    Cancel,
+    /// Ends the session (its connection); what it had open is rolled back.
+    Terminate,
+}
+
+impl KillMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cancel => "cancel",
+            Self::Terminate => "terminate",
+        }
+    }
+}
+
+/// The modes the server of `kind` has, for the message and the default.
+pub(crate) fn modes(kind: ConnectionKind) -> &'static [KillMode] {
+    use ConnectionKind::*;
+    use KillMode::*;
+    match kind {
+        PostgreSql | MySql | MariaDb | Oracle => &[Cancel, Terminate],
+        ClickHouse => &[Cancel],
+        Mssql | Db2 => &[Terminate],
+        Sqlite | DuckDb | MongoDb | Redis => &[],
+    }
+}
+
+/// Why `kind` has no list of sessions, or `None`.
+pub(crate) fn not_applicable(kind: ConnectionKind) -> Option<&'static str> {
+    match kind {
+        ConnectionKind::Sqlite | ConnectionKind::DuckDb => {
+            Some("SQLite and DuckDB run inside the process that opened them: there is no server with other sessions")
+        }
+        _ => None,
+    }
+}
+
+/// A database name as a string literal (the name was checked not to hold a quote, a backslash or
+/// a character without a shape; a name that does is refused, not escaped).
+fn literal(name: &str) -> Result<String, AgentError> {
+    if name.chars().any(|ch| ch == '\'' || ch == '\\' || ch.is_control()) {
+        return Err(AgentError::invalid("this database name cannot be used to filter the sessions"));
+    }
+    Ok(format!("'{name}'"))
+}
+
+/// The statement that lists the sessions of `kind` (at most [`MAX_PROCESSES`] rows are read by the
+/// caller), optionally only those of `database`. `None` for a kind that has no SQL list.
+pub(crate) fn list_sql(kind: ConnectionKind, database: Option<&str>) -> Result<Option<String>, AgentError> {
+    let database = database.map(literal).transpose()?;
+    let rejects = || AgentError::invalid("`database` filters the sessions of PostgreSQL, MySQL, MariaDB, SQL Server and ClickHouse connections only");
+    Ok(Some(match kind {
+        ConnectionKind::PostgreSql => format!(
+            "SELECT pid::text, COALESCE(usename::text, ''), COALESCE(datname::text, ''), COALESCE(client_addr::text, ''), \
+             COALESCE(state, ''), COALESCE(round(EXTRACT(EPOCH FROM (clock_timestamp() - query_start))::numeric, 3)::text, ''), \
+             COALESCE(wait_event_type || ':' || wait_event, ''), COALESCE(left(query, {QUERY_CHARS}), ''), (pid = pg_backend_pid())::text \
+             FROM pg_catalog.pg_stat_activity WHERE backend_type = 'client backend'{} ORDER BY pid",
+            database.map(|name| format!(" AND datname = {name}")).unwrap_or_default()
+        ),
+        ConnectionKind::MySql | ConnectionKind::MariaDb => format!(
+            "SELECT CAST(ID AS CHAR), COALESCE(USER, ''), COALESCE(DB, ''), COALESCE(HOST, ''), COALESCE(COMMAND, ''), \
+             CAST(COALESCE(TIME, 0) AS CHAR), COALESCE(STATE, ''), COALESCE(LEFT(INFO, {QUERY_CHARS}), ''), CAST(ID = CONNECTION_ID() AS CHAR) \
+             FROM information_schema.PROCESSLIST{} ORDER BY ID",
+            database.map(|name| format!(" WHERE DB = {name}")).unwrap_or_default()
+        ),
+        ConnectionKind::ClickHouse => format!(
+            "SELECT query_id, user, current_database, toString(address), 'running', toString(round(elapsed, 3)), '', \
+             substring(query, 1, {QUERY_CHARS}), toString(query_id = queryID()) FROM system.processes{} ORDER BY elapsed DESC",
+            database.map(|name| format!(" WHERE current_database = {name}")).unwrap_or_default()
+        ),
+        ConnectionKind::Mssql => format!(
+            "SELECT CAST(s.session_id AS varchar(10)), ISNULL(s.login_name, ''), ISNULL(DB_NAME(s.database_id), ''), ISNULL(s.host_name, ''), \
+             ISNULL(s.status, ''), CAST(ISNULL(r.total_elapsed_time, 0) / 1000.0 AS varchar(40)), ISNULL(r.wait_type, ''), \
+             ISNULL(LEFT(t.text, {QUERY_CHARS}), ''), CAST(CASE WHEN s.session_id = @@SPID THEN 1 ELSE 0 END AS varchar(1)) \
+             FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id \
+             OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE s.is_user_process = 1{} ORDER BY s.session_id",
+            database.map(|name| format!(" AND DB_NAME(s.database_id) = {name}")).unwrap_or_default()
+        ),
+        ConnectionKind::Oracle => {
+            if database.is_some() {
+                return Err(rejects());
+            }
+            format!(
+                "SELECT s.sid || ',' || s.serial#, NVL(s.username, ''), NVL(s.schemaname, ''), NVL(s.machine, ''), s.status, \
+                 TO_CHAR(s.last_call_et), NVL(s.event, ''), NVL(SUBSTR(q.sql_text, 1, {QUERY_CHARS}), ''), \
+                 CASE WHEN s.sid = SYS_CONTEXT('USERENV', 'SID') THEN '1' ELSE '0' END \
+                 FROM v$session s LEFT JOIN v$sql q ON q.sql_id = s.sql_id AND q.child_number = s.sql_child_number \
+                 WHERE s.type = 'USER' ORDER BY s.sid"
+            )
+        }
+        ConnectionKind::Db2 => {
+            if database.is_some() {
+                return Err(rejects());
+            }
+            format!(
+                "SELECT CAST(c.APPLICATION_HANDLE AS VARCHAR(20)), COALESCE(c.SESSION_AUTH_ID, ''), COALESCE(c.CLIENT_HOSTNAME, ''), \
+                 COALESCE(c.CLIENT_APPLNAME, ''), COALESCE(c.WORKLOAD_OCCURRENCE_STATE, ''), '', '', \
+                 COALESCE(SUBSTR(a.STMT_TEXT, 1, {QUERY_CHARS}), ''), \
+                 CASE WHEN c.APPLICATION_HANDLE = MON_GET_APPLICATION_HANDLE() THEN '1' ELSE '0' END \
+                 FROM TABLE(MON_GET_CONNECTION(CAST(NULL AS BIGINT), -2)) AS c \
+                 LEFT JOIN TABLE(MON_GET_ACTIVITY(NULL, -2)) AS a ON a.APPLICATION_HANDLE = c.APPLICATION_HANDLE \
+                 ORDER BY c.APPLICATION_HANDLE"
+            )
+        }
+        ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::MongoDb | ConnectionKind::Redis => return Ok(None),
+    }))
+}
+
+/// The statement that says which session the agent's own is, so that it is never the target.
+pub(crate) fn own_id_sql(kind: ConnectionKind) -> Option<&'static str> {
+    Some(match kind {
+        ConnectionKind::PostgreSql => "SELECT pg_backend_pid()::text",
+        ConnectionKind::MySql | ConnectionKind::MariaDb => "SELECT CAST(CONNECTION_ID() AS CHAR)",
+        ConnectionKind::Mssql => "SELECT CAST(@@SPID AS varchar(10))",
+        ConnectionKind::Oracle => "SELECT SYS_CONTEXT('USERENV', 'SID') || ',' || SYS_CONTEXT('USERENV', 'SERIAL#') FROM dual",
+        ConnectionKind::Db2 => "SELECT CAST(MON_GET_APPLICATION_HANDLE() AS VARCHAR(20)) FROM SYSIBM.SYSDUMMY1",
+        ConnectionKind::ClickHouse => "SELECT queryID()",
+        _ => return None,
+    })
+}
+
+/// Digits only, at most 20 of them (a PostgreSQL pid, a MySQL connection id, a SQL Server spid, a
+/// Db2 application handle).
+fn digits(id: &str) -> Result<&str, AgentError> {
+    if !id.is_empty() && id.len() <= 20 && id.bytes().all(|byte| byte.is_ascii_digit()) {
+        Ok(id)
+    } else {
+        Err(AgentError::invalid("`id` is the id list_processes shows: a number for this kind of server"))
+    }
+}
+
+/// The statement that does `mode` to the session `id`, or why it cannot be built. The id is
+/// validated here; the caller has checked that `kind` has `mode`.
+pub(crate) fn action_sql(kind: ConnectionKind, id: &str, mode: KillMode) -> Result<String, AgentError> {
+    use KillMode::*;
+    Ok(match (kind, mode) {
+        // Guarded in the statement itself: a session that is not a client backend, or the agent's own, matches nothing.
+        (ConnectionKind::PostgreSql, Cancel) => format!(
+            "SELECT pg_cancel_backend(pid)::text FROM pg_catalog.pg_stat_activity WHERE pid = {} AND pid <> pg_backend_pid() AND backend_type = 'client backend'",
+            digits(id)?
+        ),
+        (ConnectionKind::PostgreSql, Terminate) => format!(
+            "SELECT pg_terminate_backend(pid)::text FROM pg_catalog.pg_stat_activity WHERE pid = {} AND pid <> pg_backend_pid() AND backend_type = 'client backend'",
+            digits(id)?
+        ),
+        (ConnectionKind::MySql | ConnectionKind::MariaDb, Cancel) => format!("KILL QUERY {}", digits(id)?),
+        (ConnectionKind::MySql | ConnectionKind::MariaDb, Terminate) => format!("KILL {}", digits(id)?),
+        (ConnectionKind::Mssql, Terminate) => format!("KILL {}", digits(id)?),
+        (ConnectionKind::Db2, Terminate) => format!("CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION ({})')", digits(id)?),
+        (ConnectionKind::Oracle, mode) => {
+            let (sid, serial) = id.split_once(',').ok_or_else(oracle_id_error)?;
+            let (sid, serial) = (digits(sid).map_err(|_| oracle_id_error())?, digits(serial).map_err(|_| oracle_id_error())?);
+            match mode {
+                Cancel => format!("ALTER SYSTEM CANCEL SQL '{sid},{serial}'"),
+                Terminate => format!("ALTER SYSTEM KILL SESSION '{sid},{serial}' IMMEDIATE"),
+            }
+        }
+        (ConnectionKind::ClickHouse, Cancel) => {
+            let plain = !id.is_empty()
+                && id.len() <= 128
+                && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'));
+            if !plain {
+                return Err(AgentError::invalid("`id` is the query id list_processes shows (letters, digits and _ . : -)"));
+            }
+            format!("KILL QUERY WHERE query_id = '{id}' SYNC")
+        }
+        _ => {
+            return Err(AgentError::Unsupported(format!(
+                "{} has no `{}` for a session",
+                kind.display_name(),
+                mode.as_str()
+            )))
+        }
+    })
+}
+
+fn oracle_id_error() -> AgentError {
+    AgentError::invalid("`id` is the `sid,serial#` list_processes shows (two numbers with a comma)")
+}
+
+/// Words that make a statement not worth showing: it may hold a credential.
+const SECRET_WORDS: [&str; 7] = ["password", "passwd", "identified by", "secret", "token", "api_key", "credential"];
+
+/// One session of a server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessItem {
+    /// What `kill_process` takes.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    /// Where the session connects from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    /// As the server says it (`active`, `idle`, `Sleep`, `running`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// How long it has been at it, when the server says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+    /// What it waits on, when it waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<String>,
+    /// The statement it runs, cut to [`QUERY_CHARS`]; a statement that mentions a credential is not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// The session this call itself runs on: `kill_process` never takes it.
+    pub own: bool,
+}
+
+fn some(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty() && text != "NULL").then(|| text.to_owned())
+}
+
+/// The sessions in `result`, each row read by the order of [`COLUMNS`]. A row with fewer columns is
+/// skipped. `redact` scrubs the secrets the connection is known to hold; `clean` is the layer's
+/// control-character clipper.
+pub(crate) fn items(
+    result: &QueryResult,
+    redact: &dyn Fn(&str) -> String,
+    clean: &dyn Fn(&str, usize) -> String,
+) -> Vec<ProcessItem> {
+    result
+        .rows
+        .iter()
+        .filter(|row| row.len() >= COLUMNS.len())
+        .filter_map(|row| {
+            let id = some(&row[0])?;
+            let query = some(&row[7]).map(|text| {
+                let lower = text.to_ascii_lowercase();
+                if SECRET_WORDS.iter().any(|word| lower.contains(word)) {
+                    "[not shown: the statement mentions a credential]".to_owned()
+                } else {
+                    clean(&redact(&text), QUERY_CHARS)
+                }
+            });
+            Some(ProcessItem {
+                id: clean(&id, 128),
+                user: some(&row[1]).map(|text| clean(&text, 128)),
+                database: some(&row[2]).map(|text| clean(&text, 128)),
+                client: some(&row[3]).map(|text| clean(&text, 200)),
+                state: some(&row[4]).map(|text| clean(&text, 64)),
+                seconds: row[5].trim().parse::<f64>().ok().filter(|seconds| seconds.is_finite()),
+                wait: some(&row[6]).map(|text| clean(&text, 128)),
+                query,
+                own: matches!(row[8].trim(), "1" | "true" | "t" | "TRUE"),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::result::ResultColumn;
+
+    fn result(rows: Vec<Vec<&str>>) -> QueryResult {
+        QueryResult {
+            columns: COLUMNS.iter().map(|name| ResultColumn { name: (*name).into(), data_type: "text".into() }).collect(),
+            row_count: rows.len(),
+            rows: rows.into_iter().map(|row| row.into_iter().map(str::to_owned).collect()).collect(),
+            truncated: false,
+            truncation: None,
+            cells_truncated: 0,
+            affected_rows: None,
+            row_limit: 100,
+            read_only_enforced: true,
+            elapsed_ms: 1,
+        }
+    }
+
+    #[test]
+    fn every_sql_engine_has_a_list_that_answers_nine_columns_and_the_others_say_why() {
+        for kind in ConnectionKind::ALL {
+            let sql = list_sql(kind, None).unwrap();
+            let sql_engine = !matches!(kind, ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::MongoDb | ConnectionKind::Redis);
+            assert_eq!(sql.is_some(), sql_engine, "{kind:?}");
+            if kind == ConnectionKind::Sqlite || kind == ConnectionKind::DuckDb {
+                assert!(not_applicable(kind).is_some());
+            }
+            // Nine selected expressions: eight commas at the top level of the select list.
+            if let Some(sql) = sql {
+                // Nine selected expressions: eight commas outside parentheses before the FROM that is.
+                let (mut depth, mut commas, mut quoted) = (0_i32, 0, false);
+                for (at, ch) in sql.char_indices() {
+                    match ch {
+                        '\'' => quoted = !quoted,
+                        _ if quoted => {}
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        ',' if depth == 0 => commas += 1,
+                        _ if depth == 0 && sql[at..].starts_with(" FROM ") => break,
+                        _ => {}
+                    }
+                }
+                assert_eq!(commas, 8, "{kind:?}: {sql}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_database_filter_is_a_string_literal_and_never_a_quote_or_a_backslash() {
+        let sql = list_sql(ConnectionKind::PostgreSql, Some("shop")).unwrap().unwrap();
+        assert!(sql.contains("AND datname = 'shop'"), "{sql}");
+        for bad in ["a'b", "a\\b", "a\nb"] {
+            assert!(list_sql(ConnectionKind::MySql, Some(bad)).is_err(), "{bad:?}");
+        }
+        assert!(list_sql(ConnectionKind::Oracle, Some("x")).is_err());
+        assert!(list_sql(ConnectionKind::Db2, Some("x")).is_err());
+        assert!(list_sql(ConnectionKind::Mssql, Some("x")).unwrap().unwrap().contains("DB_NAME(s.database_id) = 'x'"));
+    }
+
+    #[test]
+    fn the_statements_that_end_or_cancel_a_session_take_only_a_checked_id() {
+        use ConnectionKind::*;
+        use KillMode::*;
+        for (kind, id, mode, wanted) in [
+            (PostgreSql, "4242", Terminate, "pg_terminate_backend(pid)::text FROM pg_catalog.pg_stat_activity WHERE pid = 4242 AND pid <> pg_backend_pid()"),
+            (PostgreSql, "4242", Cancel, "pg_cancel_backend(pid)"),
+            (MySql, "17", Cancel, "KILL QUERY 17"),
+            (MariaDb, "17", Terminate, "KILL 17"),
+            (Mssql, "55", Terminate, "KILL 55"),
+            (Db2, "90", Terminate, "CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION (90)')"),
+            (Oracle, "12,345", Cancel, "ALTER SYSTEM CANCEL SQL '12,345'"),
+            (Oracle, "12,345", Terminate, "ALTER SYSTEM KILL SESSION '12,345' IMMEDIATE"),
+            (ClickHouse, "a1b2-c3.d4:e5_f6", Cancel, "KILL QUERY WHERE query_id = 'a1b2-c3.d4:e5_f6' SYNC"),
+        ] {
+            let sql = action_sql(kind, id, mode).unwrap();
+            assert!(sql.contains(wanted), "{kind:?} {mode:?}: {sql}");
+        }
+        for (kind, id) in [
+            (PostgreSql, "1; DROP TABLE t"),
+            (PostgreSql, "-1"),
+            (MySql, ""),
+            (Mssql, "5 OR 1=1"),
+            (Db2, "9)') --"),
+            (Oracle, "12"),
+            (Oracle, "12,3' OR '1'='1"),
+            (ClickHouse, "x' OR 1=1 --"),
+            (ClickHouse, ""),
+        ] {
+            let mode = modes(kind)[0];
+            assert!(action_sql(kind, id, mode).is_err(), "{kind:?} {id:?}");
+        }
+        assert!(action_sql(Mssql, "1", Cancel).is_err());
+        assert!(action_sql(ClickHouse, "x", Terminate).is_err());
+        assert!(action_sql(Db2, "1", Cancel).is_err());
+        assert!(modes(Sqlite).is_empty() && modes(Redis).is_empty());
+    }
+
+    #[test]
+    fn rows_become_sessions_and_a_statement_with_a_credential_is_not_shown() {
+        let result = result(vec![
+            vec!["42", "app", "shop", "10.0.0.1", "active", "3.25", "Lock:relation", "SELECT 1", "0"],
+            vec!["43", "alice", "shop", "", "idle", "", "", "ALTER USER bob PASSWORD 'x'", "0"],
+            vec!["44", "me", "shop", "", "active", "0.001", "", "SELECT secret_agent FROM t", "1"],
+            vec!["short"],
+        ]);
+        let shown = items(&result, &|text| text.replace("10.0.0.1", "***"), &|text, max| text.chars().take(max).collect());
+        assert_eq!(shown.len(), 3);
+        assert_eq!(shown[0].id, "42");
+        assert_eq!(shown[0].seconds, Some(3.25));
+        assert_eq!(shown[0].wait.as_deref(), Some("Lock:relation"));
+        assert_eq!(shown[0].client.as_deref(), Some("10.0.0.1"));
+        assert!(!shown[0].own);
+        assert_eq!(shown[1].client, None);
+        assert!(shown[1].query.as_deref().unwrap().contains("not shown"));
+        assert!(shown[2].own);
+        assert!(shown[2].query.as_deref().unwrap().contains("not shown"));
+    }
+}

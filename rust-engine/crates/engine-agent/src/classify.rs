@@ -171,7 +171,10 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         || crate::server_sql::changes_session(sql, kind, options);
     Classified {
         statements: split.ranges.len(),
-        class: if classification.pageable || wraps_a_read(sql, &classification, options) {
+        // Oracle's `EXPLAIN PLAN FOR` writes its plan into `PLAN_TABLE`: a change, never a read.
+        class: if kind == ConnectionKind::Oracle && verb == "EXPLAIN" {
+            StatementClass::Write
+        } else if classification.pageable || wraps_a_read(sql, &classification, options) {
             StatementClass::Read
         } else {
             StatementClass::Write
@@ -2425,7 +2428,13 @@ CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW EXECUTE 
         for sql in ["SELECT q'[it's]' FROM dual", "SELECT Q'{a}' FROM dual", "SELECT nq'#x#' FROM dual", "SELECT 1 FROM dual WHERE a = 'x' || q'!y!'"] {
             assert!(classified(ConnectionKind::Oracle, sql).unsupported_clause.is_some(), "{sql}");
         }
-        for sql in ["SELECT faq FROM dual", "SELECT 'text' FROM t WHERE seq = 1", "SELECT 1 FROM dual"] {
+        for sql in [
+            "SELECT faq FROM dual",
+            "SELECT 'text' FROM t WHERE seq = 1",
+            "SELECT 1 FROM dual",
+            "SELECT 1 FROM t WHERE status = 'Q'",
+            "SELECT 'it''s q' FROM dual -- q'x'",
+        ] {
             assert_eq!(classified(ConnectionKind::Oracle, sql).unsupported_clause, None, "{sql}");
         }
         // The other engines do not have it.

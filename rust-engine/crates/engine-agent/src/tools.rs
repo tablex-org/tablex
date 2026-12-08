@@ -44,10 +44,12 @@ pub enum ToolName {
     AddConnection,
     DuplicateConnection,
     RemoveConnection,
+    ListProcesses,
+    KillProcess,
 }
 
 impl ToolName {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 29] = [
         Self::ListConnections,
         Self::OpenSession,
         Self::CloseSession,
@@ -75,6 +77,8 @@ impl ToolName {
         Self::AddConnection,
         Self::DuplicateConnection,
         Self::RemoveConnection,
+        Self::ListProcesses,
+        Self::KillProcess,
     ];
 
     /// The tools that work inside one database of a connection, and so are limited by its
@@ -100,6 +104,7 @@ impl ToolName {
                 | Self::MongoDelete
                 | Self::OpenTable
                 | Self::ExecuteAndShow
+                | Self::ListProcesses
         )
     }
 
@@ -131,6 +136,13 @@ impl ToolName {
     /// The tools only a layer built with `with_app` offers (they act on the running tablex app).
     pub const fn is_app_tool(self) -> bool {
         matches!(self, Self::OpenTable | Self::ExecuteAndShow)
+    }
+
+    /// The tools about the database server itself, which only a layer built with
+    /// `with_server_tools` offers (the MCP server's; the in-app assistant has the app's own
+    /// Process List).
+    pub const fn is_server_tool(self) -> bool {
+        matches!(self, Self::ListProcesses | Self::KillProcess)
     }
 
     /// The tools only a layer built with `with_connection_admin` offers (they change the user's
@@ -171,6 +183,8 @@ impl ToolName {
             Self::AddConnection => "add_connection",
             Self::DuplicateConnection => "duplicate_connection",
             Self::RemoveConnection => "remove_connection",
+            Self::ListProcesses => "list_processes",
+            Self::KillProcess => "kill_process",
         }
     }
 
@@ -212,10 +226,13 @@ impl ToolName {
             | Self::MongoFind
             | Self::MongoAggregate
             | Self::MongoCount
+            | Self::ListProcesses
             | Self::ExecuteAndShow => AgentAccess::Read,
-            Self::MongoInsert | Self::MongoUpdate | Self::MongoDelete | Self::BeginTransaction => {
-                AgentAccess::ReadWrite
-            }
+            Self::MongoInsert
+            | Self::MongoUpdate
+            | Self::MongoDelete
+            | Self::BeginTransaction
+            | Self::KillProcess => AgentAccess::ReadWrite,
             // They name a transaction, not a connection: the layer checks the transaction's
             // connection itself (commit needs `read_write` again; rollback is always allowed).
             Self::CommitTransaction | Self::RollbackTransaction => AgentAccess::Off,
@@ -261,7 +278,10 @@ impl ToolName {
             | Self::MongoAggregate
             | Self::MongoCount
             | Self::ListRoutines
-            | Self::GetRoutineSource => hints(true, false, true, true),
+            | Self::GetRoutineSource
+            | Self::ListProcesses => hints(true, false, true, true),
+            // Ends a session of the server, or the statement it runs: asked again, the session is gone.
+            Self::KillProcess => hints(false, true, true, true),
             // Open a connection to the server; a pinned session is a new one every time.
             Self::OpenSession => hints(false, false, false, true),
             Self::CloseSession => hints(false, false, true, false),
@@ -349,6 +369,30 @@ pub struct CloseSessionRequest {
     pub connection_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListProcessesRequest {
+    pub connection_id: String,
+    /// Only the sessions in this database (PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    /// At most this many sessions (500 at the most, 100 by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KillProcessRequest {
+    pub connection_id: String,
+    /// The `id` of a session from `list_processes`.
+    pub id: String,
+    /// `cancel` stops the statement the session is running; `terminate` ends the session. Left out:
+    /// `cancel` where the server has it, else the one it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::processes::KillMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -676,6 +720,13 @@ pub struct ConnectionSummary {
     /// The only databases agents may use on the connection, when the user limited them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_databases: Option<Vec<String>>,
+    /// The Git project the connection belongs to (its name); absent for the user's own connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Present when the connection is listed but cannot be used now, and why (an untrusted project,
+    /// an environment variable that is not set). Every other tool refuses it with the same text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -718,6 +769,32 @@ pub struct NameItem {
     /// The comment of a table or view (`list_tables`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListProcessesResult {
+    pub connection_id: String,
+    pub kind: ConnectionKind,
+    pub processes: Vec<crate::processes::ProcessItem>,
+    pub count: usize,
+    /// More sessions exist than were returned.
+    pub truncated: bool,
+    /// Unix time of the read, in seconds.
+    pub sampled_at: u64,
+    /// What the list leaves out or cannot say on this server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillProcessResult {
+    pub connection_id: String,
+    pub id: String,
+    pub mode: crate::processes::KillMode,
+    /// The server accepted the statement. A session that was already gone says so in `note`.
+    pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -653,7 +653,7 @@ impl Connector {
         prompts: &Arc<dyn TunnelPrompts>,
     ) -> Result<Connection, ConnectFailure> {
         let record = Self::record(connection_id)?;
-        self.open_saved(&record, prompts, None)
+        self.open_saved(&record, prompts, None, None)
     }
 
     /// [`Self::open`] for a record the caller read already ([`Self::record`] is not read again)
@@ -665,7 +665,20 @@ impl Connector {
         prompts: &Arc<dyn TunnelPrompts>,
         secrets: SavedSecrets,
     ) -> Result<Connection, ConnectFailure> {
-        self.open_saved(record, prompts, Some(secrets))
+        self.open_saved(record, prompts, Some(secrets), None)
+    }
+
+    /// [`Self::open_with_secrets`] for the record of a project connection, whose route (SSH tunnel,
+    /// jump hosts, proxy) is in its file and not in the connection database: `route` is what the
+    /// file says.
+    pub fn open_project_with_secrets(
+        &self,
+        record: &SavedConnectionRecord,
+        prompts: &Arc<dyn TunnelPrompts>,
+        secrets: SavedSecrets,
+        route: Option<SshSettings>,
+    ) -> Result<Connection, ConnectFailure> {
+        self.open_saved(record, prompts, Some(secrets), route)
     }
 
     fn open_saved(
@@ -673,6 +686,7 @@ impl Connector {
         record: &SavedConnectionRecord,
         prompts: &Arc<dyn TunnelPrompts>,
         preread: Option<SavedSecrets>,
+        route: Option<SshSettings>,
     ) -> Result<Connection, ConnectFailure> {
         let saved = SavedConnection::from_record(record);
         if saved.disabled {
@@ -690,7 +704,7 @@ impl Connector {
             .unwrap_or(0);
         let Some(preread) = preread else {
             return self.open_request(
-                OpenRequest::saved(saved, None, connect_timeout_secs, SshSecrets::default()),
+                OpenRequest::saved(saved, None, connect_timeout_secs, SshSecrets::default()).with_stored_ssh(route),
                 prompts,
             );
         };
@@ -700,7 +714,8 @@ impl Connector {
             uri = crate::records::with_wallet_password(&uri, wallet.expose());
         }
         let uri = RuntimeUri::new(uri);
-        let mut request = OpenRequest::saved(saved, Some(uri), connect_timeout_secs, preread.ssh);
+        let mut request =
+            OpenRequest::saved(saved, Some(uri), connect_timeout_secs, preread.ssh).with_stored_ssh(route);
         request.tunnel.preread = true;
         self.open_request(request, prompts)
     }
@@ -1084,6 +1099,9 @@ pub struct AgentConnections {
     credential_hint: Option<String>,
     /// Open DuckDB sessions with file access off (see [`Self::with_locked_file_access`]).
     lock_file_access: bool,
+    /// The app's `projects.json`: the open Git projects whose connections are listed too (see
+    /// [`Self::with_projects`]).
+    projects: Option<PathBuf>,
 }
 
 /// The record and the saved secrets of one open: the texts to mask and the values the open
@@ -1124,6 +1142,41 @@ impl AgentConnections {
             prefetched: Mutex::new(HashMap::new()),
             credential_hint: None,
             lock_file_access: false,
+            projects: None,
+        }
+    }
+
+    /// Lists the connections of the projects open in the app (the folders `projects.json` at `state`
+    /// names), read on every call like the saved ones. A connection of a project the user has not
+    /// trusted, or whose file or environment is wrong, is listed with the reason and cannot be used
+    /// (`ConnectionInfo::unavailable`); `${NAME}` in a file is read from this process's
+    /// environment, as the app reads it from its own, and a variable whose name looks like a
+    /// credential is never expanded.
+    pub fn with_projects(mut self, state: PathBuf) -> Self {
+        self.projects = Some(state);
+        self
+    }
+
+    /// The record of a connection, saved or of an open project (the project's only when it can be
+    /// used: trusted, with a readable file and every variable set).
+    fn record_of(&self, connection_id: &str) -> Result<SavedConnectionRecord, ConnectFailure> {
+        let failure = match Connector::record(connection_id) {
+            Ok(record) => return Ok(record),
+            Err(failure) => failure,
+        };
+        let Some(state) = &self.projects else {
+            return Err(failure);
+        };
+        let wanted = display_connection_id(connection_id);
+        let found = crate::project_agent::rows(state, &crate::project::process_env)
+            .into_iter()
+            .find(|row| display_connection_id(&row.connection.record.id) == wanted);
+        match found {
+            None => Err(failure),
+            Some(row) => match row.unavailable() {
+                Some(reason) => Err(ConnectFailure::Message(reason)),
+                None => Ok(row.connection.record),
+            },
         }
     }
 
@@ -1248,7 +1301,7 @@ impl AgentConnections {
     /// read is an error, not "no secrets"; a platform without any store has none saved, and a
     /// connection that saves nothing never asks the store.
     fn read_secrets(&self, connection_id: &str) -> Result<Prefetched, ReadFailure> {
-        let record = Connector::record(connection_id).map_err(ReadFailure::Record)?;
+        let record = self.record_of(connection_id).map_err(ReadFailure::Record)?;
         let saved = self
             .connector
             .read_saved_secrets(&record)
@@ -1311,26 +1364,34 @@ impl ConnectionCatalog for AgentConnections {
             return Vec::new();
         };
         let folders = crate::sidebar_groups::folders_by_connection();
-        match self.connector.profile_settings() {
-            Ok(settings) => records
-                .iter()
-                .filter_map(|record| settings.agent_info(record))
-                .map(|mut info| {
-                    info.group = folders.get(&info.id.to_ascii_lowercase()).cloned().unwrap_or_default();
-                    info
-                })
-                .collect(),
+        let settings = self.connector.profile_settings();
+        let info_of = |record: &SavedConnectionRecord| match &settings {
+            Ok(settings) => settings.agent_info(record),
             // Without the types there is no way to know which connections are read-only or
             // production: nothing may be used.
-            Err(_) => records
-                .iter()
-                .filter_map(|record| ProfileSettings::default().agent_info(record))
-                .map(|info| ConnectionInfo {
-                    agent_access: Some(engine_agent::AgentAccess::Off),
-                    ..info
-                })
-                .collect(),
+            Err(_) => ProfileSettings::default().agent_info(record).map(|info| ConnectionInfo {
+                agent_access: Some(engine_agent::AgentAccess::Off),
+                ..info
+            }),
+        };
+        let mut listed: Vec<ConnectionInfo> = records
+            .iter()
+            .filter_map(info_of)
+            .map(|mut info| {
+                info.group = folders.get(&info.id.to_ascii_lowercase()).cloned().unwrap_or_default();
+                info
+            })
+            .collect();
+        if let Some(state) = &self.projects {
+            for row in crate::project_agent::rows(state, &crate::project::process_env) {
+                if let Some(mut info) = info_of(&row.connection.record) {
+                    info.project = Some(row.project.clone());
+                    info.unavailable = row.unavailable();
+                    listed.push(info);
+                }
+            }
         }
+        listed
     }
 
     fn canonical_id(&self, id: &str) -> String {
@@ -1436,6 +1497,12 @@ impl SessionProvider for AgentConnections {
         if self.lock_file_access && connection.kind == engine_agent::ConnectionKind::DuckDb {
             record.uri = without_external_access(&record.uri);
         }
+        // A project connection's route is in its file, not in the connection database.
+        let route = connection
+            .project
+            .is_some()
+            .then(|| SshSettings::parse(&record.network_settings_json).ok())
+            .flatten();
         let OpenedConnection {
             session,
             tunnel,
@@ -1443,7 +1510,7 @@ impl SessionProvider for AgentConnections {
             ..
         } = self
             .connector
-            .open_with_secrets(&record, &self.prompts, saved)
+            .open_project_with_secrets(&record, &self.prompts, saved, route)
             .map_err(|failure| failure.agent_error(connection))?
             .into_parts();
         let adapter = DriverSessionAdapter::new(handle, session)?.with_secrets(masks);
@@ -1477,7 +1544,7 @@ impl SessionProvider for AgentConnections {
             Some(Err(_)) => Vec::new(),
             None => {
                 drop(prefetched);
-                Connector::record(&connection.id)
+                self.record_of(&connection.id)
                     .map(|record| Self::names_in_saved_uri(connection, &record))
                     .unwrap_or_default()
             }
@@ -1504,7 +1571,7 @@ impl SessionProvider for AgentConnections {
             _ => return None,
         };
         // A record that cannot be read fails the open that follows, with its own error.
-        let record = Connector::record(&connection.id).ok()?;
+        let record = self.record_of(&connection.id).ok()?;
         in_memory(&record.uri).then(|| {
             format!(
                 "an in-memory {engine} database exists for one session only, so a transaction's own \
@@ -2101,6 +2168,8 @@ mod tests {
             endpoint: None,
             group: Vec::new(),
             notes: None,
+            project: None,
+            unavailable: None,
             revision: Default::default(),
         };
         agent.close(&info);
@@ -2119,6 +2188,8 @@ mod tests {
             endpoint: None,
             group: Vec::new(),
             notes: None,
+            project: None,
+            unavailable: None,
             revision: Default::default(),
         }
     }

@@ -1,0 +1,219 @@
+//! `list_processes` and `kill_process`: the sessions a server runs, and ending one of them or the
+//! statement it runs. The statements are tablex's own (see [`crate::processes`]), run through the
+//! connection's shared session with the layer's busy flag, statement timeout and cancellation; the
+//! list runs read-only, a kill is a change put to the user (always: ending somebody's session is
+//! dangerous), refused on a production connection and below `read_write`, and audited before it runs.
+
+use super::*;
+use crate::processes::{self, KillMode, MAX_PROCESSES};
+use crate::tools::{KillProcessRequest, KillProcessResult, ListProcessesRequest, ListProcessesResult};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Sessions a call returns when it names no `limit`.
+const DEFAULT_PROCESSES: usize = 100;
+
+impl ToolLayer {
+    /// Runs one statement of tablex's own on the connection's session: busy-checked, cancellable
+    /// and bound by the statement timeout. `change` is a statement that changes the server (a kill),
+    /// not run read-only and sent as confirmed (the user said yes to exactly this text).
+    fn run_own_statement(
+        &self,
+        info: &ConnectionInfo,
+        slot: &OpenSession,
+        text: &str,
+        rows: usize,
+        change: bool,
+        cancel: &CancelToken,
+    ) -> Result<QueryResult, AgentError> {
+        let Some(_busy) = BusyGuard::acquire(&slot.busy) else {
+            return Err(AgentError::Limit(
+                "another statement is still running on this connection; wait for it or cancel it".into(),
+            ));
+        };
+        let _active = ActiveStatement::begin(slot, cancel)?;
+        let timeout = info.statement_timeout(&self.limits);
+        let watchdog = Watchdog::arm(cancel, timeout);
+        let outcome = slot.session.run(
+            &RunRequest {
+                language: slot.info.language,
+                text,
+                database: None,
+                limits: &self.limits,
+                row_limit: self.limits.rows_for(Some(rows)),
+                confirmed: change,
+                read_only: !change,
+            },
+            cancel,
+        );
+        drop(watchdog);
+        outcome.map_err(|error| match error {
+            AgentError::Cancelled if cancel.timed_out() => AgentError::Limit(format!(
+                "the statement was cancelled after the {} s statement timeout",
+                timeout.as_secs()
+            )),
+            error => error,
+        })
+    }
+
+    pub(super) fn list_processes(
+        &self,
+        request: ListProcessesRequest,
+        cancel: &CancelToken,
+        trace: &mut Trace,
+    ) -> Result<ListProcessesResult, AgentError> {
+        Self::check_not_cancelled(cancel)?;
+        let (info, _access) = self.authorize(ToolName::ListProcesses, &request.connection_id)?;
+        Self::check_database(request.database.as_deref())?;
+        let slot = self.open_slot(&info, trace)?;
+        Self::require_locked_file_access(&slot, ToolName::ListProcesses)?;
+        let kind = slot.info.kind;
+        if let Some(why) = processes::not_applicable(kind) {
+            return Err(AgentError::Unsupported(format!("list_processes: {why}")));
+        }
+        let Some(sql) = processes::list_sql(kind, request.database.as_deref())? else {
+            return Err(AgentError::Unsupported(format!(
+                "list_processes is not available on {} connections",
+                kind.display_name()
+            )));
+        };
+        let limit = request.limit.unwrap_or(DEFAULT_PROCESSES).clamp(1, MAX_PROCESSES);
+        trace.statement = Some(sql.clone());
+        // One more than asked for: that it came says there are more.
+        let result = self.run_own_statement(&info, &slot, &sql, limit + 1, false, cancel)?;
+        let mut processes = processes::items(&result, &|text| slot.masks.redact(text), &|text, max| clean(text, max));
+        let truncated = processes.len() > limit || result.truncated;
+        processes.truncate(limit);
+        trace.rows = Some(processes.len() as u64);
+        let note = match kind {
+            ConnectionKind::PostgreSql => Some("the server shows other users' sessions in full only to a role that may (pg_read_all_stats, a superuser)"),
+            ConnectionKind::Mssql => Some("without the VIEW SERVER STATE permission the server shows a login its own sessions only"),
+            ConnectionKind::Oracle => Some("reading the session views needs SELECT_CATALOG_ROLE"),
+            ConnectionKind::Db2 => Some("reading the monitoring functions needs the EXECUTE privilege on MON_GET_CONNECTION and MON_GET_ACTIVITY (and DATAACCESS or a monitor authority to see other users' sessions)"),
+            _ => None,
+        };
+        Ok(ListProcessesResult {
+            connection_id: info.id,
+            kind,
+            count: processes.len(),
+            processes,
+            truncated,
+            sampled_at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs()),
+            note: note.map(str::to_owned),
+        })
+    }
+
+    pub(super) fn kill_process(
+        &self,
+        request: KillProcessRequest,
+        cancel: &CancelToken,
+        trace: &mut Trace,
+    ) -> Result<KillProcessResult, AgentError> {
+        const WHAT: &str = "session kill";
+        Self::check_not_cancelled(cancel)?;
+        let (info, _access) = self.authorize(ToolName::KillProcess, &request.connection_id)?;
+        // Ending somebody's session on a production server is never an agent's to do.
+        if info.connection_type.production {
+            return Err(AgentError::AccessDenied(format!(
+                "connection `{}` is of the production type `{}`: kill_process is never available on it. Ask the user to do it in tablex",
+                clean_name(&info.name, MAX_NAME_CHARS),
+                clean_name(&info.connection_type.name, MAX_NAME_CHARS)
+            )));
+        }
+        if info.allowed_databases.is_some() {
+            return Err(AgentError::AccessDenied(format!(
+                "connection `{}` is limited to some databases, and a session may belong to another one: kill_process is not available on it. Only the user can change that in tablex (the connection's `agent.databases` override)",
+                clean_name(&info.name, MAX_NAME_CHARS)
+            )));
+        }
+        let slot = self.open_slot(&info, trace)?;
+        Self::require_locked_file_access(&slot, ToolName::KillProcess)?;
+        let kind = slot.info.kind;
+        let available = processes::modes(kind);
+        if available.is_empty() {
+            return Err(AgentError::Unsupported(match processes::not_applicable(kind) {
+                Some(why) => format!("kill_process: {why}"),
+                None => format!("kill_process is not available on {} connections", kind.display_name()),
+            }));
+        }
+        let mode = match request.mode {
+            Some(mode) if available.contains(&mode) => mode,
+            Some(mode) => {
+                return Err(AgentError::invalid(format!(
+                    "{} has no `{}` for a session; it has {}",
+                    kind.display_name(),
+                    mode.as_str(),
+                    available.iter().map(|mode| format!("`{}`", mode.as_str())).collect::<Vec<_>>().join(" and ")
+                )))
+            }
+            None => available[0],
+        };
+        let id = request.id.trim();
+        let statement = processes::action_sql(kind, id, mode)?;
+        let shown = clean(&statement, 500);
+        trace.statement = Some(shown.clone());
+        // Never the session this call itself runs on.
+        if let Some(own_sql) = processes::own_id_sql(kind) {
+            let own = self.run_own_statement(&info, &slot, own_sql, 1, false, cancel)?;
+            if own.rows.first().and_then(|row| row.first()).is_some_and(|own| own.trim() == id) {
+                return Err(AgentError::invalid(
+                    "that is the session this connection's tools run on: kill_process never ends it (close_session does)",
+                ));
+            }
+        }
+        let reason = match mode {
+            KillMode::Cancel => "stops the statement another session is running",
+            KillMode::Terminate => "ends another session of the server and rolls back what it had open",
+        };
+        if !self.approver.allows_dangerous(&info) {
+            return Err(self.dangerous_not_run(WHAT, reason, &info));
+        }
+        // No point asking the user for a change that could not be audited.
+        if self.audit.as_ref().is_some_and(|audit| !audit.is_healthy()) {
+            return Err(AgentError::AuditUnavailable);
+        }
+        let name = clean_name(&info.name, MAX_NAME_CHARS);
+        let approval = WriteApproval {
+            connection_id: &info.id,
+            connection_name: &name,
+            connection_type: &info.connection_type.name,
+            production: info.connection_type.production,
+            language: slot.info.language,
+            database: None,
+            collection: None,
+            statement: &shown,
+            script: None,
+            dangerous: Some(reason),
+            transaction: None,
+        };
+        self.ask_approval(ToolName::KillProcess, &info, &slot, &approval, WHAT, "approved", cancel, trace)?;
+        // Audited BEFORE it runs: a kill that cannot be recorded is not sent.
+        if let Some(audit) = &self.audit {
+            let mut entry = AuditEntry::now(&self.front_end, ToolName::KillProcess.as_str()).with_origin(&trace.origin);
+            entry.connection_id = Some(info.id.chars().take(128).collect());
+            entry.statement = Some(slot.masks.redact(&shown));
+            entry.outcome = "started".into();
+            entry.approval = trace.approval.clone();
+            if audit.record_blocking(entry).is_err() {
+                return Err(AgentError::AuditUnavailable);
+            }
+        }
+        let result = self.run_own_statement(&info, &slot, &statement, 5, true, cancel)?;
+        // PostgreSQL answers one row for a session it found, none for one that is gone or not a client backend.
+        let (done, note) = match (kind, result.rows.first().and_then(|row| row.first())) {
+            (ConnectionKind::PostgreSql, None) => (false, Some("no client session has this id (it may have ended already)".to_owned())),
+            (ConnectionKind::PostgreSql, Some(answer)) if answer.trim() == "false" => (
+                false,
+                Some("the server did not signal the session (it may have ended already, or belong to a role you cannot signal)".to_owned()),
+            ),
+            _ => (true, None),
+        };
+        trace.rows = Some(u64::from(done));
+        Ok(KillProcessResult {
+            connection_id: info.id,
+            id: clean(id, 128),
+            mode,
+            done,
+            note,
+        })
+    }
+}

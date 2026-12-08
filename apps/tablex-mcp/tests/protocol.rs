@@ -32,6 +32,8 @@ async fn tools_list_is_exactly_what_the_layer_says() {
         "add_connection",
         "duplicate_connection",
         "remove_connection",
+        "list_processes",
+        "kill_process",
     ] {
         assert!(listed.iter().any(|tool| tool.name == name), "{name} is listed");
     }
@@ -83,6 +85,8 @@ async fn the_server_identifies_itself_and_says_where_access_is_set() {
         "add_connection",
         "duplicate_connection",
         "remove_connection",
+        "list_processes",
+        "kill_process",
     ] {
         assert!(instructions.contains(tool), "{tool}: {instructions}");
     }

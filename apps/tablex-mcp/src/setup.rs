@@ -86,6 +86,12 @@ pub fn build_layer_with_channel(
     // This process holds no connection of the user's own, so a DuckDB file an agent opens can be
     // opened without file access (an instance has one setting for all its connections).
     let connections = AgentConnections::new(connector, Arc::new(RefusePrompts)).with_locked_file_access();
+    // The connections of the Git projects open in the app (`projects.json`), listed with the
+    // project's name; an untrusted folder's are listed and not usable.
+    let connections = match engine_connect::platform::app_data_dir() {
+        Some(dir) => connections.with_projects(dir.join("projects.json")),
+        None => connections,
+    };
     #[cfg(target_os = "macos")]
     let connections = match &exe {
         Some(exe) => connections.with_credential_hint(crate::keychain::credential_hint(exe)),
@@ -112,6 +118,9 @@ pub fn build_layer_with_channel(
         .with_app(app)
         // `add_connection`, `duplicate_connection`, `remove_connection`: each put to the user.
         .with_connection_admin(Arc::new(admin))
+        // `list_processes` and `kill_process`: the sessions of the database server; a kill is put
+        // to the user every time.
+        .with_server_tools()
         .with_approver(approver)
         .with_audit(audit)
 }

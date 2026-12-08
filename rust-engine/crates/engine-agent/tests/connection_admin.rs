@@ -142,7 +142,7 @@ fn the_tools_exist_only_on_a_layer_with_an_admin() {
     }
     let with = rig(Some(AgentAccess::Read), ApprovalDecision::Approve, true);
     let names: Vec<_> = with.layer.tools().iter().map(|tool| tool.name).collect();
-    assert_eq!(&names[19..], ["add_connection", "duplicate_connection", "remove_connection"]);
+    assert_eq!(&names[19..22], ["add_connection", "duplicate_connection", "remove_connection"]);
     assert!(with.admin.calls().is_empty());
 }
 

@@ -246,19 +246,22 @@ const MONGO_JSON: &str = "JSON as MongoDB takes it; typed values use Extended JS
 /// Every tool, in a stable order, with the transaction tools, `execute_query`'s `transaction_id`,
 /// the tools that show things in the app and the ones that manage the saved connections.
 pub fn tool_specs() -> Vec<ToolSpec> {
-    tool_specs_for(true, true, true, true)
+    tool_specs_for(true, true, true, true, true)
 }
 
 /// The tools a layer offers: the transaction tools (and `execute_query`'s `transaction_id`)
 /// only when `transactions` is true, `open_table` and `execute_and_show` only when `app` is, and
 /// `add_connection`, `duplicate_connection` and `remove_connection` only when `admin` is, and
-/// `open_session`'s `pinned` and the `session_id` of the statement tools only when `pinned` is.
-pub fn tool_specs_for(transactions: bool, app: bool, admin: bool, pinned: bool) -> Vec<ToolSpec> {
+/// `open_session`'s `pinned` and the `session_id` of the statement tools only when `pinned` is, and
+/// the tools about the database server itself (`list_processes`, `kill_process`) only when
+/// `server` is.
+pub fn tool_specs_for(transactions: bool, app: bool, admin: bool, pinned: bool, server: bool) -> Vec<ToolSpec> {
     ToolName::ALL
         .into_iter()
         .filter(|tool| transactions || !tool.is_transaction_tool())
         .filter(|tool| app || !tool.is_app_tool())
         .filter(|tool| admin || !tool.is_admin_tool())
+        .filter(|tool| server || !tool.is_server_tool())
         .map(|tool| spec_for(tool, transactions))
         .map(|spec| if pinned { with_pinned(tool_of(&spec), spec) } else { spec })
         .collect()
@@ -433,6 +436,8 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                                 ("endpoint", string("Where the connection goes, as host:port/database (never a user, password or file path).")),
                                 ("notes", string("The user's note on the connection.")),
                                 ("allowed_databases", names("The only databases you may use on this connection: the user limited them; every database tool names one of them in `database`.")),
+                                ("project", string("The Git project the connection belongs to (its name), for a connection that comes from a project folder.")),
+                                ("unavailable", string("Why the connection is listed but cannot be used now (a project the user has not trusted yet, an environment variable of the project's file that is not set). Every other tool refuses it with this text; the user can fix it in tablex.")),
                                 ("open", boolean("A session is open.")),
                             ],
                             &["id", "name", "access", "open"],
@@ -735,7 +740,9 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
         ToolName::ExplainQuery => ToolSpec {
             name: tool.as_str(),
             description: "Show the execution plan of one SQL statement (EXPLAIN, never ANALYZE; the statement \
-                is not executed). Needs access `read` or more. Pass the statement without EXPLAIN.",
+                is not executed). Needs access `read` or more. Pass the statement without EXPLAIN. On Oracle the server \
+                writes the plan into PLAN_TABLE, so there it needs access `read_write` and the user's approval; \
+                SQL Server and Db2 have no plan statement an agent may run (the call is refused).",
             input_schema: object(
                 vec![
                     connection.clone(),
@@ -1091,6 +1098,83 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             output_schema: connection_change_output(),
             example: json!({"connection_id": "c1"}),
         },
+        ToolName::ListProcesses => ToolSpec {
+            name: tool.as_str(),
+            description: "List the sessions a database server is running now, as the user's Process List shows them: \
+                id, user, database, client, state, seconds, what it waits on and the statement (cut; a statement \
+                that mentions a credential is not shown). PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, \
+                Oracle and Db2 (SQLite and DuckDB have no other sessions). Needs access `read` and an open \
+                session. The list is one sample at `sampled_at`; durations are the server's own. Use an `id` \
+                with kill_process.",
+            input_schema: object(
+                vec![
+                    connection.clone(),
+                    database("Only the sessions in this database (PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse)."),
+                    ("limit", integer("Sessions to return (default 100, at most 500).")),
+                ],
+                &["connection_id"],
+            ),
+            output_schema: object(
+                vec![
+                    connection.clone(),
+                    ("kind", string_enum(&KINDS, "Database engine.")),
+                    (
+                        "processes",
+                        array(
+                            object(
+                                vec![
+                                    ("id", string("What kill_process takes: a number; `sid,serial#` on Oracle; a query id on ClickHouse.")),
+                                    ("user", string("The login of the session.")),
+                                    ("database", string("The database it is in.")),
+                                    ("client", string("Where it connects from.")),
+                                    ("state", string("As the server says it (active, idle, Sleep, ...).")),
+                                    ("seconds", json!({"type": "number", "description": "How long it has been at it, when the server says."})),
+                                    ("wait", string("What it waits on, when it waits.")),
+                                    ("query", string("The statement it runs, cut; not shown when it mentions a credential.")),
+                                    ("own", boolean("The session this tool itself runs on.")),
+                                ],
+                                &["id", "own"],
+                            ),
+                            "The sessions.",
+                        ),
+                    ),
+                    ("count", integer("Sessions returned.")),
+                    ("truncated", boolean("More sessions exist than were returned.")),
+                    ("sampled_at", integer("Unix time of the read, in seconds.")),
+                    ("note", string("What the list leaves out or needs on this server.")),
+                ],
+                &["connection_id", "kind", "processes", "count", "truncated", "sampled_at"],
+            ),
+            example: json!({"connection_id": "c1", "database": "app", "limit": 50}),
+        },
+        ToolName::KillProcess => ToolSpec {
+            name: tool.as_str(),
+            description: concat!("Cancel the statement another session is running (`cancel`) or end that session (`terminate`), \
+                by the `id` list_processes gave. PostgreSQL, MySQL, MariaDB and Oracle have both; ClickHouse only `cancel`; SQL \
+                Server and Db2 only `terminate`. Needs access `read_write` (so never on a production connection), an open session \
+                and the user's approval of this exact action every time; on a connection limited to some databases it is not \
+                available. Never the session this tool runs on. A decline is final: do not ask again, tell the user instead. \
+                Check with list_processes that the id is the session you mean first: ids are reused.", refusal_text!()),
+            input_schema: object(
+                vec![
+                    connection.clone(),
+                    ("id", string("The `id` of a session from list_processes.")),
+                    ("mode", string_enum(&["cancel", "terminate"], "`cancel` stops the running statement; `terminate` ends the session. Left out: `cancel` where the server has it, else the one it has.")),
+                ],
+                &["connection_id", "id"],
+            ),
+            output_schema: object(
+                vec![
+                    connection.clone(),
+                    ("id", string("The session.")),
+                    ("mode", string_enum(&["cancel", "terminate"], "What was done.")),
+                    ("done", boolean("The server accepted it.")),
+                    ("note", string("Why not, when it was not done.")),
+                ],
+                &["connection_id", "id", "mode", "done"],
+            ),
+            example: json!({"connection_id": "c1", "id": "4242", "mode": "cancel"}),
+        },
         ToolName::ExecuteRedisCommand => ToolSpec {
             name: tool.as_str(),
             description: concat!("Run one Redis command line on a Redis connection. Reads need access `read`; a command \
@@ -1421,19 +1505,23 @@ mod tests {
                 "add_connection",
                 "duplicate_connection",
                 "remove_connection",
+                "list_processes",
+                "kill_process",
             ]
         );
         // Off by default: neither the tools nor `transaction_id` exist for the model.
-        let plain = tool_specs_for(false, false, false, false);
+        let plain = tool_specs_for(false, false, false, false, false);
         assert_eq!(plain.len(), 19);
-        assert_eq!(tool_specs_for(true, false, false, false).len(), 22);
-        let with_app: Vec<_> = tool_specs_for(false, true, false, false).iter().map(|spec| spec.name).collect();
+        assert_eq!(tool_specs_for(true, false, false, false, false).len(), 22);
+        let with_app: Vec<_> = tool_specs_for(false, true, false, false, false).iter().map(|spec| spec.name).collect();
         assert_eq!(with_app.len(), 21);
         assert_eq!(&with_app[19..], ["open_table", "execute_and_show"]);
-        let with_admin: Vec<_> = tool_specs_for(false, false, true, false).iter().map(|spec| spec.name).collect();
+        let with_admin: Vec<_> = tool_specs_for(false, false, true, false, false).iter().map(|spec| spec.name).collect();
         assert_eq!(with_admin.len(), 22);
         assert_eq!(&with_admin[19..], ["add_connection", "duplicate_connection", "remove_connection"]);
-        assert_eq!(tool_specs_for(true, true, true, false).len(), 27);
+        let with_server: Vec<_> = tool_specs_for(false, false, false, false, true).iter().map(|spec| spec.name).collect();
+        assert_eq!(&with_server[19..], ["list_processes", "kill_process"]);
+        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 29);
         let execute = plain.iter().find(|spec| spec.name == "execute_query").unwrap();
         assert!(execute.input_schema["properties"].get("transaction_id").is_none());
         assert!(!execute.description.contains("transaction"));
@@ -1494,6 +1582,8 @@ mod tests {
                 ToolName::AddConnection => parses::<AddConnectionRequest>(example),
                 ToolName::DuplicateConnection => parses::<DuplicateConnectionRequest>(example),
                 ToolName::RemoveConnection => parses::<ConnectionRequest>(example),
+                ToolName::ListProcesses => parses::<ListProcessesRequest>(example),
+                ToolName::KillProcess => parses::<KillProcessRequest>(example),
             }
         }
     }

@@ -1417,6 +1417,8 @@ impl ProfileSettings {
             // The folders come from the sidebar's own file, which the catalog reads.
             group: Vec::new(),
             notes: profile.overrides.notes(),
+            project: None,
+            unavailable: None,
             revision: revision_of(record),
         })
     }
@@ -2646,5 +2648,66 @@ mod tests {
         );
         record.db_type = "firebird".into();
         assert_eq!(settings.agent_info(&record), None, "no driver serves it");
+    }
+
+    /// The kinds of connection the app has that the agent tools do not serve, each with the reason.
+    /// Empty today: a kind added to `records::ConnectionKind` must be added to
+    /// `engine_agent::ConnectionKind` (classification, read-only scope, explain, transactions,
+    /// blocked functions), or listed here so that leaving it out is a decision, not an oversight.
+    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] = &[];
+
+    #[test]
+    fn every_connection_kind_of_the_app_is_served_by_the_agent_tools_or_listed_as_unsupported() {
+        // No `_` arm: a new kind does not compile until it is placed here.
+        fn language_of(kind: ConnectionKind) -> engine_agent::Language {
+            match kind {
+                ConnectionKind::Mongodb => engine_agent::Language::Mongo,
+                ConnectionKind::Redis => engine_agent::Language::Redis,
+                ConnectionKind::Postgres
+                | ConnectionKind::Sqlite
+                | ConnectionKind::Mysql
+                | ConnectionKind::Mariadb
+                | ConnectionKind::Clickhouse
+                | ConnectionKind::Duckdb
+                | ConnectionKind::Mssql
+                | ConnectionKind::Oracle
+                | ConnectionKind::Db2 => engine_agent::Language::Sql,
+            }
+        }
+        let settings = ProfileSettings::default();
+        assert_eq!(ConnectionKind::ALL.len(), 11);
+        for kind in ConnectionKind::ALL {
+            let unsupported = NOT_SERVED_BY_AGENTS.iter().find(|(listed, _)| *listed == kind);
+            let mapped = engine_agent::ConnectionKind::from_driver_id(kind.driver_id());
+            match (mapped, unsupported) {
+                (Some(_), None) => {}
+                (None, Some((_, reason))) => {
+                    assert!(!reason.is_empty(), "{kind:?}: say why");
+                    continue;
+                }
+                (Some(_), Some(_)) => panic!("{kind:?} is mapped and also listed as unsupported"),
+                (None, None) => panic!(
+                    "{kind:?} has no engine_agent::ConnectionKind: add it there (classification, read-only scope, explain, transactions, blocked functions) or list it in NOT_SERVED_BY_AGENTS with the reason"
+                ),
+            }
+            let agent = mapped.unwrap();
+            assert_eq!(agent.language(), language_of(kind), "{kind:?}");
+            assert_eq!(agent.driver_id(), kind.driver_id(), "{kind:?}");
+            // The SQL engines have a lexer the classifier reads their text with.
+            assert_eq!(agent.lex_options().is_some(), language_of(kind) == engine_agent::Language::Sql, "{kind:?}");
+            // And a saved record of the kind becomes an agent connection of it.
+            let mut record = crate::records::tests_record_for("0F8FAD5B-D9CB-469F-A165-70867728950E");
+            record.db_type = kind.driver_id().to_owned();
+            record.uri = format!("{}://db.internal/app", kind.expected_scheme());
+            let info = settings.agent_info(&record).unwrap_or_else(|| panic!("{kind:?} has no agent connection"));
+            assert_eq!(info.kind, agent, "{kind:?}");
+        }
+        // Every engine_agent kind is some app kind (the other direction).
+        for agent in engine_agent::ConnectionKind::ALL {
+            assert!(
+                ConnectionKind::ALL.iter().any(|kind| kind.driver_id() == agent.driver_id()),
+                "{agent:?} is not a kind of the app"
+            );
+        }
     }
 }

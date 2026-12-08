@@ -2090,6 +2090,8 @@ mod tests {
             endpoint: None,
             group: Vec::new(),
             notes: None,
+            project: None,
+            unavailable: None,
             revision: Default::default(),
         };
         assert!(approver.allows_dangerous(&connection));

@@ -8,6 +8,7 @@
 //! | [`records`] | the saved connection model, kinds, URI helpers, export / duplicate redaction |
 //! | [`preset`] | connection presets: a database that speaks a driver's protocol (TiDB, CockroachDB, ...), its defaults and quirks |
 //! | [`project`] | a team project: a folder of connection files without secrets and saved queries, kept in Git |
+//! | `project_agent` | the connections of the open projects as the agent tools see them (listed, trust gate, no secret) |
 //! | [`new_connection`] | the record of a connection made from plain values (`tablex-mcp`'s `add_connection`) |
 //! | [`credentials`] | the secret store trait, the OS store (legacy items) and [`credentials::default_store`] |
 //! | [`key_home`] | where the master key lives: the OS store, or on Linux a private file, or nowhere |
@@ -37,6 +38,7 @@ pub mod platform;
 pub mod preset;
 pub mod profile;
 pub mod project;
+pub(crate) mod project_agent;
 pub mod records;
 pub mod secret_store;
 pub mod session_passwords;

@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod processes;
 mod shell;
 
 /// The first words of the statements that make MySQL and MariaDB commit the open transaction.
@@ -558,6 +559,8 @@ pub struct ToolLayer {
     tool_allowlist: Option<ToolAllowlist>,
     /// `open_session` takes `pinned` (see [`with_pinned_sessions`](Self::with_pinned_sessions)).
     pinned_enabled: bool,
+    /// `list_processes` and `kill_process` exist (see [`with_server_tools`](Self::with_server_tools)).
+    server_tools: bool,
     session_idle: Duration,
     txs: Mutex<TxTable>,
     /// `close_all` calls in progress: a transaction is not begun meanwhile (and one that got in
@@ -602,7 +605,7 @@ impl ToolLayer {
             audit: None,
             limits: Limits::default(),
             front_end: front_end.into(),
-            specs: schema::tool_specs_for(false, false, false, false),
+            specs: schema::tool_specs_for(false, false, false, false, false),
             sessions: Mutex::new(HashMap::new()),
             opening: Mutex::new(HashMap::new()),
             generations: AtomicU64::new(0),
@@ -612,6 +615,7 @@ impl ToolLayer {
             transaction_idle: DEFAULT_TRANSACTION_IDLE,
             tool_allowlist: None,
             pinned_enabled: false,
+            server_tools: false,
             session_idle: DEFAULT_SESSION_IDLE,
             txs: Mutex::new(TxTable::default()),
             closing_all: AtomicUsize::new(0),
@@ -635,7 +639,7 @@ impl ToolLayer {
     #[must_use]
     pub fn with_transactions(mut self) -> Self {
         self.transactions_enabled = true;
-        self.specs = schema::tool_specs_for(true, self.app.is_some(), self.admin.is_some(), self.pinned_enabled);
+        self.specs = self.specs_now(true, self.app.is_some(), self.admin.is_some());
         self
     }
 
@@ -651,7 +655,7 @@ impl ToolLayer {
     #[must_use]
     pub fn with_app(mut self, app: Arc<dyn AppShow>) -> Self {
         self.app = Some(app);
-        self.specs = schema::tool_specs_for(self.transactions_enabled, true, self.admin.is_some(), self.pinned_enabled);
+        self.specs = self.specs_now(self.transactions_enabled, true, self.admin.is_some());
         self
     }
 
@@ -668,7 +672,23 @@ impl ToolLayer {
     #[must_use]
     pub fn with_connection_admin(mut self, admin: Arc<dyn ConnectionAdmin>) -> Self {
         self.admin = Some(admin);
-        self.specs = schema::tool_specs_for(self.transactions_enabled, self.app.is_some(), true, self.pinned_enabled);
+        self.specs = self.specs_now(self.transactions_enabled, self.app.is_some(), true);
+        self
+    }
+
+    /// The tool specs for these switches and the layer's other ones.
+    fn specs_now(&self, transactions: bool, app: bool, admin: bool) -> Vec<ToolSpec> {
+        schema::tool_specs_for(transactions, app, admin, self.pinned_enabled, self.server_tools)
+    }
+
+    /// Offers `list_processes` and `kill_process`: the sessions of the database server and ending
+    /// one (see [`crate::processes`]). Off by default: the in-app assistant leaves the server's
+    /// sessions to the app's own Process List. A kill is always put to the user, needs `read_write`,
+    /// and is never available on a production connection.
+    #[must_use]
+    pub fn with_server_tools(mut self) -> Self {
+        self.server_tools = true;
+        self.specs = self.specs_now(self.transactions_enabled, self.app.is_some(), self.admin.is_some());
         self
     }
 
@@ -698,12 +718,7 @@ impl ToolLayer {
     #[must_use]
     pub fn with_pinned_sessions(mut self) -> Self {
         self.pinned_enabled = true;
-        self.specs = schema::tool_specs_for(
-            self.transactions_enabled,
-            self.app.is_some(),
-            self.admin.is_some(),
-            true,
-        );
+        self.specs = self.specs_now(self.transactions_enabled, self.app.is_some(), self.admin.is_some());
         self
     }
 
@@ -1098,6 +1113,7 @@ impl ToolLayer {
             .filter(|tool| self.transactions_enabled || !tool.is_transaction_tool())
             .filter(|tool| self.app.is_some() || !tool.is_app_tool())
             .filter(|tool| self.admin.is_some() || !tool.is_admin_tool())
+            .filter(|tool| self.server_tools || !tool.is_server_tool())
             .ok_or_else(|| AgentError::UnknownTool(sanitize_tool_name(name)))?;
         if !self.tool_allowed(tool.as_str()) {
             return Err(AgentError::AccessDenied(format!(
@@ -1258,6 +1274,14 @@ impl ToolLayer {
                 let request: ConnectionRequest = self.parse(tool, arguments)?;
                 to_value(self.remove_connection(&request.connection_id, cancel, trace)?)
             }
+            ToolName::ListProcesses => {
+                let request: ListProcessesRequest = self.parse(tool, arguments)?;
+                to_value(self.list_processes(request, cancel, trace)?)
+            }
+            ToolName::KillProcess => {
+                let request: KillProcessRequest = self.parse(tool, arguments)?;
+                to_value(self.kill_process(request, cancel, trace)?)
+            }
         }
     }
 
@@ -1384,6 +1408,15 @@ impl ToolLayer {
                 &info, access, tool, required,
             )));
         }
+        // Listed, but not usable now (an untrusted project, a variable that is not set).
+        if let Some(reason) = &info.unavailable {
+            self.revoke(connection_id);
+            return Err(AgentError::Unsupported(format!(
+                "connection `{}` cannot be used now: {}",
+                clean_name(&info.name, MAX_NAME_CHARS),
+                clean(reason, 400)
+            )));
+        }
         Ok((info, access))
     }
 
@@ -1483,7 +1516,7 @@ impl ToolLayer {
         // A session whose connection is gone or whose access is now `off` does not stay open.
         let usable: HashMap<&str, Revision> = listed
             .iter()
-            .filter(|info| info.effective_access() > AgentAccess::Off)
+            .filter(|info| info.effective_access() > AgentAccess::Off && info.unavailable.is_none())
             .map(|info| (info.id.as_str(), info.revision))
             .collect();
         let stale: Vec<(String, Arc<OpenSession>)> = lock(&self.sessions)
@@ -1546,6 +1579,16 @@ impl ToolLayer {
                     allowed_databases: info.allowed_databases.clone().filter(|_| visible).map(|names| {
                         names.iter().map(|name| clean_name(name, MAX_NAME_CHARS)).collect()
                     }),
+                    project: info
+                        .project
+                        .as_deref()
+                        .filter(|_| visible)
+                        .map(|project| clean_name(project, MAX_NAME_CHARS)),
+                    unavailable: info
+                        .unavailable
+                        .as_deref()
+                        .filter(|_| visible)
+                        .map(|reason| clean(reason, 400)),
                     name: clean_name(&info.name, MAX_NAME_CHARS),
                     id: clean_name(&info.id, MAX_NAME_CHARS),
                 }
@@ -2820,6 +2863,17 @@ impl ToolLayer {
         let (slot, _pinned) = self.session_slot(&info, trace)?;
         Self::require_sql(&slot, ToolName::ExplainQuery)?;
         Self::require_locked_file_access(&slot, ToolName::ExplainQuery)?;
+        if matches!(slot.info.kind, ConnectionKind::Mssql | ConnectionKind::Db2) {
+            return Err(AgentError::Unsupported(format!(
+                "explain_query is not available on {} connections: {}",
+                slot.info.kind.display_name(),
+                if slot.info.kind == ConnectionKind::Mssql {
+                    "the server shows a plan only through SET SHOWPLAN, which is session state an agent may not set"
+                } else {
+                    "the server writes a plan into explain tables that a database may not have"
+                }
+            )));
+        }
         self.check_length(&request.statement)?;
         let lex = slot
             .info
@@ -2845,6 +2899,9 @@ impl ToolLayer {
                 "pass the statement without EXPLAIN; explain_query adds it",
             ));
         }
+        if slot.info.kind == ConnectionKind::Oracle {
+            return self.explain_oracle(&request, inner, &lex, &info, access, &slot, cancel, trace);
+        }
         let prefix = if slot.info.kind == crate::ports::ConnectionKind::Sqlite {
             "EXPLAIN QUERY PLAN "
         } else {
@@ -2861,6 +2918,72 @@ impl ToolLayer {
             access,
             &slot,
             &text,
+            &classified,
+            "SQL statement",
+            Language::Sql,
+            request.database.as_deref(),
+            None,
+            false,
+            None,
+            None,
+            cancel,
+            trace,
+        )
+    }
+
+    /// Oracle writes a plan into `PLAN_TABLE` (nothing is executed): `EXPLAIN PLAN FOR <statement>`
+    /// is a change like any other, put through the policy (it needs `read_write` and the user's
+    /// yes), and the plan is then read back with a plain read. The two statements are the script the
+    /// app itself runs (`engine_plan`).
+    #[allow(clippy::too_many_arguments)]
+    fn explain_oracle(
+        &self,
+        request: &ExplainQueryRequest,
+        inner: &str,
+        lex: &SqlLexOptions,
+        info: &ConnectionInfo,
+        access: AgentAccess,
+        slot: &OpenSession,
+        cancel: &CancelToken,
+        trace: &mut Trace,
+    ) -> Result<StatementResult, AgentError> {
+        let script = engine_plan::explain_sql(
+            engine_plan::ExplainDialect::Oracle,
+            engine_plan::ExplainMode::Estimate,
+            inner,
+            true,
+            lex,
+        )
+        .map_err(|error| AgentError::invalid(error.to_string()))?;
+        let Some((write, read)) = script.sql.split_once(";\n") else {
+            return Err(AgentError::Internal("the Oracle explain script has an unexpected shape".into()));
+        };
+        trace.statement = Some(write.to_owned());
+        let classified = classify_sql(write, slot.info.kind, lex);
+        self.run_policy_checked(
+            ToolName::ExplainQuery,
+            info,
+            access,
+            slot,
+            write,
+            &classified,
+            "SQL statement",
+            Language::Sql,
+            request.database.as_deref(),
+            None,
+            false,
+            None,
+            None,
+            cancel,
+            trace,
+        )?;
+        let classified = classify_sql(read, slot.info.kind, lex);
+        self.run_policy_checked(
+            ToolName::ExplainQuery,
+            info,
+            access,
+            slot,
+            read,
             &classified,
             "SQL statement",
             Language::Sql,

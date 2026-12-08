@@ -1,0 +1,231 @@
+//! SQL Server, Oracle and Db2 through the tool layer, against in-memory fakes: reads run read-only,
+//! changes are approved, a production connection takes none, what reaches beyond the tables is
+//! refused, and explain and transactions say what each engine needs.
+
+use engine_agent::testing::{connection, FakeCatalog, FakeProvider, FakeSession, ScriptedApprover};
+use engine_agent::{AgentAccess, ApprovalDecision, ConnectionKind, ToolLayer, ToolOutcome, TxControl};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+const KINDS: [(&str, ConnectionKind); 3] = [
+    ("ms", ConnectionKind::Mssql),
+    ("ora", ConnectionKind::Oracle),
+    ("db2", ConnectionKind::Db2),
+];
+
+struct Fixture {
+    layer: ToolLayer,
+    catalog: Arc<FakeCatalog>,
+    approver: Arc<ScriptedApprover>,
+    shared: Vec<Arc<FakeSession>>,
+    own: Vec<Arc<FakeSession>>,
+}
+
+fn fixture(access: AgentAccess) -> Fixture {
+    let provider = FakeProvider::new();
+    let (mut shared, mut own, mut infos) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, kind) in KINDS {
+        let main = FakeSession::new(kind).arc();
+        let extra = FakeSession::new(kind).arc();
+        provider.with_session(id, Arc::clone(&main));
+        provider.with_extra_session(id, Arc::clone(&extra));
+        shared.push(main);
+        own.push(extra);
+        infos.push(connection(id, kind, Some(access)));
+    }
+    let catalog = FakeCatalog::new(infos);
+    let approver = ScriptedApprover::new(ApprovalDecision::Approve, false);
+    let layer = ToolLayer::new(catalog.clone(), provider, "test")
+        .with_approver(approver.clone())
+        .with_transactions();
+    for (id, _) in KINDS {
+        let opened = layer.call("open_session", json!({"connection_id": id}));
+        assert!(!opened.is_error(), "{id}: {opened:?}");
+    }
+    Fixture { layer, catalog, approver, shared, own }
+}
+
+fn code(outcome: &ToolOutcome) -> &str {
+    outcome.code().unwrap_or("ok")
+}
+
+fn message(outcome: &ToolOutcome) -> String {
+    match outcome {
+        ToolOutcome::Failure(error) => error.message.clone(),
+        ToolOutcome::Success(value) => value.to_string(),
+    }
+}
+
+fn query(id: &str, sql: &str) -> Value {
+    json!({"connection_id": id, "statement": sql})
+}
+
+#[test]
+fn the_three_kinds_are_listed_by_their_driver_ids() {
+    let fx = fixture(AgentAccess::ReadWrite);
+    let listed = fx.layer.call("list_connections", json!({}));
+    let ToolOutcome::Success(value) = listed else { panic!("{listed:?}") };
+    let kinds: Vec<&str> = value["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|connection| connection["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["db2", "mssql", "oracle"]);
+    for (_, kind) in KINDS {
+        assert_eq!(ConnectionKind::from_driver_id(kind.driver_id()), Some(kind));
+    }
+}
+
+#[test]
+fn a_read_runs_read_only_and_a_change_is_approved_first() {
+    let fx = fixture(AgentAccess::ReadWrite);
+    for (index, (id, _)) in KINDS.iter().enumerate() {
+        let read = fx.layer.call("execute_query", query(id, "SELECT a FROM t WHERE b = 1"));
+        assert!(!read.is_error(), "{id}: {read:?}");
+        assert_eq!(*fx.shared[index].read_only_runs.lock().unwrap(), [true], "{id}");
+        let write = fx.layer.call("execute_query", query(id, "UPDATE t SET a = 1 WHERE b = 2"));
+        assert!(!write.is_error(), "{id}: {write:?}");
+        assert_eq!(fx.shared[index].read_only_runs.lock().unwrap().last(), Some(&false), "{id}");
+    }
+    let asked = fx.approver.asked.lock().unwrap();
+    assert_eq!(asked.len(), 3, "one question for each change, none for the reads");
+    assert!(asked.iter().all(|(statement, danger)| statement.starts_with("UPDATE") && danger.is_none()));
+}
+
+#[test]
+fn a_read_only_connection_type_takes_no_change() {
+    let fx = fixture(AgentAccess::ReadWrite);
+    for (id, _) in KINDS {
+        fx.catalog.update(id, |info| info.connection_type.read_only = true);
+        let outcome = fx.layer.call("execute_query", query(id, "INSERT INTO t VALUES (1)"));
+        assert_eq!(code(&outcome), "agent.write_refused", "{id}: {}", message(&outcome));
+        let read = fx.layer.call("execute_query", query(id, "SELECT 1"));
+        assert!(!read.is_error(), "{id}: {read:?}");
+    }
+    assert!(fx.approver.asked.lock().unwrap().is_empty());
+    for (index, _) in KINDS.iter().enumerate() {
+        assert_eq!(fx.shared[index].read_only_runs.lock().unwrap().as_slice(), [true]);
+    }
+}
+
+#[test]
+fn access_read_takes_reads_only() {
+    let fx = fixture(AgentAccess::Read);
+    for (id, _) in KINDS {
+        assert!(!fx.layer.call("execute_query", query(id, "SELECT 1")).is_error(), "{id}");
+        let outcome = fx.layer.call("execute_query", query(id, "DELETE FROM t WHERE a = 1"));
+        assert_eq!(code(&outcome), "agent.write_refused", "{id}");
+    }
+}
+
+#[test]
+fn what_reaches_beyond_the_tables_and_server_administration_are_refused() {
+    let fx = fixture(AgentAccess::ReadWrite);
+    for (id, sql, wanted) in [
+        ("ms", "SELECT * FROM OPENROWSET(BULK 'x', SINGLE_CLOB) AS r", "agent.blocked_function"),
+        ("ora", "SELECT UTL_HTTP.REQUEST('http://x') FROM dual", "agent.blocked_function"),
+        ("ora", "SELECT * FROM t@remote", "agent.blocked_function"),
+        ("db2", "SELECT NEXT VALUE FOR s FROM sysibm.sysdummy1", "agent.blocked_function"),
+        ("ms", "USE other", "agent.unsupported"),
+        ("ora", "ALTER SESSION SET current_schema = x", "agent.unsupported"),
+        ("ms", "EXEC xp_cmdshell 'dir'", "agent.dangerous_refused"),
+        ("ora", "ALTER SYSTEM SET x = 1", "agent.dangerous_refused"),
+        ("db2", "CALL SYSPROC.ADMIN_CMD('x')", "agent.blocked_function"),
+        ("db2", "CALL SYSPROC.ADMIN_REMOVE_MSGS('x')", "agent.dangerous_refused"),
+    ] {
+        let outcome = fx.layer.call("execute_query", query(id, sql));
+        assert!(outcome.is_error(), "{id}: {sql}");
+        assert_eq!(code(&outcome), wanted, "{id}: {sql}: {}", message(&outcome));
+    }
+    for session in &fx.shared {
+        assert_eq!(session.run_count(), 0, "nothing of that reached a server");
+    }
+}
+
+#[test]
+fn explain_is_refused_on_sql_server_and_db2_and_a_change_on_oracle() {
+    let fx = fixture(AgentAccess::ReadWrite);
+    for id in ["ms", "db2"] {
+        let outcome = fx.layer.call("explain_query", json!({"connection_id": id, "statement": "SELECT 1"}));
+        assert_eq!(code(&outcome), "agent.unsupported", "{id}");
+        assert!(message(&outcome).contains("explain_query is not available"), "{id}");
+    }
+    // Oracle: the plan goes to PLAN_TABLE (approved like a change), then it is read back.
+    let outcome = fx.layer.call("explain_query", json!({"connection_id": "ora", "statement": "SELECT * FROM t"}));
+    assert!(!outcome.is_error(), "{outcome:?}");
+    let runs = fx.shared[1].runs.lock().unwrap().clone();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert!(runs[0].0.starts_with("EXPLAIN PLAN SET STATEMENT_ID"), "{runs:?}");
+    assert!(runs[1].0.contains("FROM plan_table"), "{runs:?}");
+    assert_eq!(fx.shared[1].read_only_runs.lock().unwrap().as_slice(), [false, true]);
+    assert_eq!(fx.approver.asked.lock().unwrap().len(), 1);
+    // With access `read` nothing is written, so nothing is explained.
+    fx.catalog.update("ora", |info| info.agent_access = Some(AgentAccess::Read));
+    let outcome = fx.layer.call("explain_query", json!({"connection_id": "ora", "statement": "SELECT * FROM t"}));
+    assert_eq!(code(&outcome), "agent.write_refused", "{}", message(&outcome));
+}
+
+#[test]
+fn a_transaction_is_begun_the_way_each_driver_reads_it() {
+    let fx = fixture(AgentAccess::ReadWrite);
+    for (index, (id, _)) in KINDS.iter().enumerate() {
+        fx.layer.call("open_session", json!({"connection_id": id}));
+        let begun = fx.layer.call("begin_transaction", json!({"connection_id": id}));
+        let ToolOutcome::Success(value) = begun else { panic!("{id}: {begun:?}") };
+        let transaction = value["transaction_id"].as_str().unwrap().to_owned();
+        let write = fx.layer.call(
+            "execute_query",
+            json!({"connection_id": id, "statement": "DELETE FROM t WHERE a = 1", "transaction_id": transaction}),
+        );
+        assert!(!write.is_error(), "{id}: {write:?}");
+        assert_eq!(fx.own[index].run_count(), 1, "{id}: the change ran on the transaction's own session");
+        let rolled = fx.layer.call("rollback_transaction", json!({"transaction_id": transaction}));
+        assert!(!rolled.is_error(), "{id}: {rolled:?}");
+        assert_eq!(fx.own[index].control_calls(), [TxControl::Begin, TxControl::Rollback], "{id}");
+    }
+    assert_eq!(TxControl::Begin.sql_for(ConnectionKind::Mssql), "BEGIN TRANSACTION");
+    assert_eq!(TxControl::Begin.sql_for(ConnectionKind::Oracle), "SET TRANSACTION READ WRITE");
+    assert_eq!(TxControl::Begin.sql_for(ConnectionKind::Db2), "BEGIN TRANSACTION");
+    assert_eq!(TxControl::Begin.sql_for(ConnectionKind::PostgreSql), "BEGIN");
+    assert_eq!(TxControl::Commit.sql_for(ConnectionKind::Oracle), "COMMIT");
+}
+
+#[test]
+fn oracle_ddl_is_refused_inside_a_transaction_because_the_server_commits_it() {
+    let fx = fixture(AgentAccess::ReadWrite);
+    fx.layer.call("open_session", json!({"connection_id": "ora"}));
+    let begun = fx.layer.call("begin_transaction", json!({"connection_id": "ora"}));
+    let ToolOutcome::Success(value) = begun else { panic!("{begun:?}") };
+    let transaction = value["transaction_id"].as_str().unwrap();
+    let outcome = fx.layer.call(
+        "execute_query",
+        json!({"connection_id": "ora", "statement": "CREATE TABLE t2 (a number)", "transaction_id": transaction}),
+    );
+    assert_eq!(code(&outcome), "agent.unsupported", "{}", message(&outcome));
+    assert!(message(&outcome).contains("COMMIT the transaction by itself"));
+    // SQL Server and Db2 run DDL inside a transaction.
+    for id in ["ms", "db2"] {
+        fx.layer.call("open_session", json!({"connection_id": id}));
+        let begun = fx.layer.call("begin_transaction", json!({"connection_id": id}));
+        let ToolOutcome::Success(value) = begun else { panic!("{begun:?}") };
+        let transaction = value["transaction_id"].as_str().unwrap();
+        let outcome = fx.layer.call(
+            "execute_query",
+            json!({"connection_id": id, "statement": "CREATE TABLE t2 (a int)", "transaction_id": transaction}),
+        );
+        assert!(!outcome.is_error(), "{id}: {outcome:?}");
+    }
+}
+
+#[test]
+fn a_lock_timeout_is_not_available() {
+    let fx = fixture(AgentAccess::ReadWrite);
+    for (id, _) in KINDS {
+        let outcome = fx.layer.call(
+            "execute_query",
+            json!({"connection_id": id, "statement": "UPDATE t SET a = 1 WHERE b = 1", "lock_timeout_secs": 5}),
+        );
+        assert_eq!(code(&outcome), "agent.unsupported", "{id}");
+    }
+}

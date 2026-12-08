@@ -1205,7 +1205,7 @@ pub fn unsupported_clause(
     options: &SqlLexOptions,
 ) -> Option<String> {
     if kind == ConnectionKind::Oracle {
-        return oracle_alternative_quote(sql);
+        return oracle_alternative_quote(sql, options);
     }
     if kind != ConnectionKind::ClickHouse {
         return None;
@@ -1223,17 +1223,20 @@ pub fn unsupported_clause(
 
 /// Oracle `q'[...]'` (alternative quoting) ends at its own delimiter, not at the next `'`: the lexer
 /// does not read it, so text after one could be hidden from, or shown wrongly to, every check. Found
-/// in the raw text (a `q'` inside a string is refused too: write the string with doubled quotes).
-fn oracle_alternative_quote(sql: &str) -> Option<String> {
-    let bytes = sql.as_bytes();
-    (1..bytes.len()).find_map(|at| {
-        let quote = bytes[at] == b'\'' && matches!(bytes[at - 1], b'q' | b'Q');
-        let word_byte = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$' | b'#');
-        // `q'..'` or `nq'..'`, at the start of a word.
-        let boundary = at < 2
-            || !word_byte(bytes[at - 2])
-            || (matches!(bytes[at - 2], b'n' | b'N') && (at < 3 || !word_byte(bytes[at - 3])));
-        (quote && boundary).then(|| "q'...' alternative quoting (write the string with doubled quotes)".to_owned())
+/// as the word `q` or `nq` with a string right after it, no space between (a `q'` inside a string or
+/// a comment is inert there, and a string that is just `'Q'` is not one).
+fn oracle_alternative_quote(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    use engine_driver_kit::sql::{tokens, SqlTokenKind};
+    let scan = tokens(sql, options);
+    scan.tokens.windows(2).find_map(|pair| {
+        let [word, string] = pair else { return None };
+        let prefix = &sql[word.range.clone()];
+        let adjacent = word.kind == SqlTokenKind::Word
+            && string.kind == SqlTokenKind::Quoted
+            && word.range.end == string.range.start
+            && sql[string.range.clone()].starts_with('\'');
+        (adjacent && (prefix.eq_ignore_ascii_case("q") || prefix.eq_ignore_ascii_case("nq")))
+            .then(|| "q'...' alternative quoting (write the string with doubled quotes)".to_owned())
     })
 }
 

@@ -43,6 +43,8 @@ pub fn connection(id: &str, kind: ConnectionKind, access: Option<AgentAccess>) -
         endpoint: None,
         group: Vec::new(),
         notes: None,
+        project: None,
+        unavailable: None,
         revision: Revision::UNKNOWN,
     }
 }

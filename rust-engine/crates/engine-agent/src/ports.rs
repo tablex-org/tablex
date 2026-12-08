@@ -244,6 +244,15 @@ pub struct ConnectionInfo {
     /// The user's note on the connection.
     #[serde(default)]
     pub notes: Option<String>,
+    /// The Git project folder the connection comes from (its name), for a project connection;
+    /// `None` for one of the user's own saved connections.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Why the connection is listed but cannot be used now (an untrusted project, an environment
+    /// variable that is not set): every tool but `list_connections` refuses it with this text.
+    /// Never holds a secret or a path.
+    #[serde(default)]
+    pub unavailable: Option<String>,
     /// See [`Revision`].
     #[serde(skip)]
     pub revision: Revision,
