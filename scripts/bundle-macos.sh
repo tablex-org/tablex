@@ -61,10 +61,11 @@ else
     echo "note: $icon_png not found, bundling without an icon" >&2
 fi
 
-# The licence notes of the libraries tablex is built with ship with the binary, so they go inside
-# the bundle before it is signed.
+# tablex's own licence and notice, and the licence notes of the libraries it is built with, ship
+# with the binary, so they go inside the bundle before it is signed.
 [ -f licenses/README.md ] || { echo "missing licenses/README.md" >&2; exit 1; }
 cp -R licenses "$contents/Resources/licenses"
+cp LICENSE NOTICE "$contents/Resources/"
 
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
