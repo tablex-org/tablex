@@ -8,4 +8,6 @@ pub mod pipeline;
 pub mod script_parser;
 pub mod shell_value;
 
-pub use script_parser::{inspect_read_script, MongoReadScript};
+pub use script_parser::{
+    inspect_read_aggregate, inspect_read_script, MongoReadAggregate, MongoReadScript,
+};

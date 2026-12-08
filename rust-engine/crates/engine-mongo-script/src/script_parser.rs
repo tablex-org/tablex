@@ -49,6 +49,18 @@ pub struct MongoReadScript {
     pub limit: Option<u64>,
 }
 
+/// One read-only `db.coll.aggregate([...], { options })`: the pipeline stays text (comments
+/// removed), the shape the driver's aggregate request takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MongoReadAggregate {
+    pub collection: String,
+    pub pipeline: String,
+    pub allow_disk_use: bool,
+    pub max_time_ms: Option<u64>,
+    /// The collation document as text.
+    pub collation: Option<String>,
+}
+
 #[derive(PartialEq, Eq)]
 enum ReadMethod {
     Find,
@@ -159,20 +171,19 @@ fn validate_literal_value(node: Node, source: &[u8]) -> Result<(), ParseError> {
         "number" | "true" | "false" | "null" => {}
         "object" => validate_literal_document(node, source)?,
         "array" => {
+            // Every comma follows an element (no holes such as `[1,,2]`); one trailing comma is fine.
             let mut cursor = node.walk();
-            let elements = node.named_children(&mut cursor).collect::<Vec<_>>();
-            let mut cursor = node.walk();
-            let commas = node
-                .children(&mut cursor)
-                .filter(|child| child.kind() == ",")
-                .count();
-            if (elements.is_empty() && commas != 0)
-                || (!elements.is_empty() && commas + 1 != elements.len())
-            {
-                return Err(unsupported_read());
-            }
-            for element in elements {
-                validate_literal_value(element, source)?;
+            let mut after_element = false;
+            for child in node.children(&mut cursor) {
+                match child.kind() {
+                    "[" | "]" => {}
+                    "," if after_element => after_element = false,
+                    _ if child.is_named() => {
+                        validate_literal_value(child, source)?;
+                        after_element = true;
+                    }
+                    _ => return Err(unsupported_read()),
+                }
             }
         }
         "unary_expression" => {
@@ -247,20 +258,62 @@ fn is_value_constructor(name: &str) -> bool {
     )
 }
 
-pub fn inspect_read_script(input: &str) -> Result<MongoReadScript, ParseError> {
-    let source = input.trim();
-    if !(source.starts_with("db.") || source.starts_with("db[")) {
-        return Err(ParseError::UnsupportedExpression(
-            "Use a single db.collection.find(...) or findOne(...) expression".into(),
-        ));
-    }
+fn parse_javascript(source: &str) -> Result<tree_sitter::Tree, ParseError> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_javascript::LANGUAGE.into())
         .map_err(|error| ParseError::InvalidSyntax(error.to_string()))?;
-    let tree = parser
+    parser
         .parse(source, None)
-        .ok_or_else(|| ParseError::InvalidSyntax("Unable to parse script".into()))?;
+        .ok_or_else(|| ParseError::InvalidSyntax("Unable to parse script".into()))
+}
+
+fn comment_ranges(node: Node, ranges: &mut Vec<std::ops::Range<usize>>) {
+    if node.kind() == "comment" {
+        ranges.push(node.byte_range());
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        comment_ranges(child, ranges);
+    }
+}
+
+/// The text a read script is checked and run from: trimmed, with every `//` and `/* */` comment
+/// removed (a block comment leaves a space so its neighbours stay apart).
+fn read_source(input: &str) -> Result<String, ParseError> {
+    let not_a_read = || {
+        ParseError::UnsupportedExpression(
+            "Use a single db.collection.find(...), findOne(...) or aggregate(...) expression".into(),
+        )
+    };
+    let input = input.trim();
+    // Cheap reject before any parsing.
+    if !(input.contains("db.") || input.contains("db[")) {
+        return Err(not_a_read());
+    }
+    let tree = parse_javascript(input)?;
+    let mut ranges = Vec::new();
+    comment_ranges(tree.root_node(), &mut ranges);
+    let mut source = String::with_capacity(input.len());
+    let mut kept = 0;
+    for range in ranges {
+        source.push_str(&input[kept..range.start]);
+        if input[range.clone()].starts_with("/*") {
+            source.push(' ');
+        }
+        kept = range.end;
+    }
+    source.push_str(&input[kept..]);
+    let source = source.trim();
+    if !(source.starts_with("db.") || source.starts_with("db[")) {
+        return Err(not_a_read());
+    }
+    Ok(source.to_string())
+}
+
+/// The expression of a script that is exactly one expression statement.
+fn single_expression(tree: &tree_sitter::Tree) -> Result<Node<'_>, ParseError> {
     if tree.root_node().has_error() || tree.root_node().named_child_count() != 1 {
         return Err(ParseError::InvalidSyntax(
             "Enter exactly one valid MongoDB read expression".into(),
@@ -273,10 +326,14 @@ pub fn inspect_read_script(input: &str) -> Result<MongoReadScript, ParseError> {
     if statement.kind() != "expression_statement" || statement.named_child_count() != 1 {
         return Err(unsupported_read());
     }
-    validate_read_call(
-        statement.named_child(0).ok_or_else(unsupported_read)?,
-        source.as_bytes(),
-    )?;
+    statement.named_child(0).ok_or_else(unsupported_read)
+}
+
+pub fn inspect_read_script(input: &str) -> Result<MongoReadScript, ParseError> {
+    let source = read_source(input)?;
+    let source = source.as_str();
+    let tree = parse_javascript(source)?;
+    validate_read_call(single_expression(&tree)?, source.as_bytes())?;
     match parse_script(source)? {
         ScriptPlan::Level1(MongoQueryPlan::Find {
             collection,
@@ -317,6 +374,153 @@ pub fn inspect_read_script(input: &str) -> Result<MongoReadScript, ParseError> {
             "Only find() and findOne() are supported in this editor".into(),
         )),
     }
+}
+
+fn unsupported_aggregate() -> ParseError {
+    ParseError::UnsupportedExpression(
+        "Use one read-only aggregate([...]) with a literal pipeline and allowDiskUse, maxTimeMS or collation options"
+            .into(),
+    )
+}
+
+/// The name of an object key written as an identifier or a string.
+fn literal_key(key: Node, source: &[u8]) -> Result<String, ParseError> {
+    let text = key.utf8_text(source).map_err(|_| unsupported_aggregate())?;
+    match key.kind() {
+        "property_identifier" => Ok(text.to_string()),
+        "string" => json5::from_str(text).map_err(|_| unsupported_aggregate()),
+        _ => Err(unsupported_aggregate()),
+    }
+}
+
+/// Whether any object key under `node` is `$out` or `$merge` (a stage that writes, at any depth).
+fn has_write_stage(node: Node, source: &[u8]) -> bool {
+    if node.kind() == "pair"
+        && node
+            .child_by_field_name("key")
+            .and_then(|key| literal_key(key, source).ok())
+            .is_some_and(|key| key == "$out" || key == "$merge")
+    {
+        return true;
+    }
+    let mut cursor = node.walk();
+    let found = node
+        .children(&mut cursor)
+        .any(|child| has_write_stage(child, source));
+    found
+}
+
+/// `db.coll`, `db["coll"]` or `db.getCollection("coll")`.
+fn aggregate_collection(object: Node, source: &[u8]) -> Result<String, ParseError> {
+    if object.kind() != "call_expression" {
+        return extract_collection_from_db_expr(object, source);
+    }
+    let function = object
+        .child_by_field_name("function")
+        .filter(|function| function.kind() == "member_expression")
+        .ok_or_else(unsupported_aggregate)?;
+    let is_get_collection = function
+        .child_by_field_name("object")
+        .is_some_and(|db| db.kind() == "identifier" && db.utf8_text(source) == Ok("db"))
+        && function
+            .child_by_field_name("property")
+            .is_some_and(|property| property.utf8_text(source) == Ok("getCollection"));
+    let args = collect_arguments(
+        object
+            .child_by_field_name("arguments")
+            .ok_or_else(unsupported_aggregate)?,
+    );
+    match args.as_slice() {
+        [name] if is_get_collection && name.kind() == "string" => {
+            let collection: String = json5::from_str(
+                name.utf8_text(source)
+                    .map_err(|_| unsupported_aggregate())?,
+            )
+            .map_err(|_| unsupported_aggregate())?;
+            if collection.is_empty() {
+                return Err(unsupported_aggregate());
+            }
+            Ok(collection)
+        }
+        _ => Err(unsupported_aggregate()),
+    }
+}
+
+/// Accepts a script that is exactly one `db.coll.aggregate([...])` (comments and a trailing `;`
+/// allowed) whose pipeline is literal and has no `$out` / `$merge`, and whose options are only
+/// `allowDiskUse`, `maxTimeMS` and `collation`. Anything else is an error.
+pub fn inspect_read_aggregate(input: &str) -> Result<MongoReadAggregate, ParseError> {
+    let source = read_source(input)?;
+    let source = source.as_str();
+    let tree = parse_javascript(source)?;
+    let bytes = source.as_bytes();
+    let call = single_expression(&tree)?;
+    let function = call
+        .child_by_field_name("function")
+        .filter(|function| call.kind() == "call_expression" && function.kind() == "member_expression")
+        .filter(|function| {
+            function
+                .child_by_field_name("property")
+                .is_some_and(|property| property.utf8_text(bytes) == Ok("aggregate"))
+        })
+        .ok_or_else(unsupported_aggregate)?;
+    let collection = aggregate_collection(
+        function
+            .child_by_field_name("object")
+            .ok_or_else(unsupported_aggregate)?,
+        bytes,
+    )?;
+    let args = collect_arguments(
+        call.child_by_field_name("arguments")
+            .ok_or_else(unsupported_aggregate)?,
+    );
+    let (pipeline, options) = match args.as_slice() {
+        [pipeline] => (*pipeline, None),
+        [pipeline, options] => (*pipeline, Some(*options)),
+        _ => return Err(unsupported_aggregate()),
+    };
+    if pipeline.kind() != "array" || has_write_stage(pipeline, bytes) {
+        return Err(unsupported_aggregate());
+    }
+    validate_literal_value(pipeline, bytes)?;
+    let mut read = MongoReadAggregate {
+        collection,
+        pipeline: pipeline
+            .utf8_text(bytes)
+            .map_err(|_| unsupported_aggregate())?
+            .to_string(),
+        allow_disk_use: false,
+        max_time_ms: None,
+        collation: None,
+    };
+    let Some(options) = options else {
+        return Ok(read);
+    };
+    if options.kind() != "object" {
+        return Err(unsupported_aggregate());
+    }
+    let mut cursor = options.walk();
+    for pair in options.named_children(&mut cursor) {
+        let (Some(key), Some(value)) = (
+            pair.child_by_field_name("key").filter(|_| pair.kind() == "pair"),
+            pair.child_by_field_name("value"),
+        ) else {
+            return Err(unsupported_aggregate());
+        };
+        let text = value.utf8_text(bytes).map_err(|_| unsupported_aggregate())?;
+        match (literal_key(key, bytes)?.as_str(), value.kind()) {
+            ("allowDiskUse", "true" | "false") => read.allow_disk_use = text == "true",
+            ("maxTimeMS", "number") => {
+                read.max_time_ms = Some(text.parse().map_err(|_| unsupported_aggregate())?);
+            }
+            ("collation", "object") => {
+                validate_literal_document(value, bytes)?;
+                read.collation = Some(text.to_string());
+            }
+            _ => return Err(unsupported_aggregate()),
+        }
+    }
+    Ok(read)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1681,6 +1885,119 @@ mod tests {
             "db.users.find({date:ISODate('2024-01-01T00:00:00Z'), n:-1, tags:['a',2]})"
         )
         .is_ok());
+    }
+
+    #[test]
+    fn a_find_may_carry_comments_and_a_trailing_semicolon() {
+        for script in [
+            "// note\ndb.users.find({ a: 1 })",
+            "/* note */ db.users.find({ a: 1 });",
+            "db.users.find({ a: 1 }) // trailing",
+            "db.users.find({ a: 1 })\n/* trailing\n block */",
+            "db.users.find({\n  // inline\n  a: /* here */ 1,\n})",
+            "// see db.other\n// and db.more.find({})\ndb.users.find({ a: 1 });",
+            "db.users.find({ a: 1 }).sort({ a: 1 }) // sorted\n  .limit(3)",
+        ] {
+            let plan = inspect_read_script(script).unwrap_or_else(|error| panic!("{script}: {error}"));
+            assert_eq!(plan.collection, "users", "{script}");
+            assert!(plan.filter.contains_key("a"), "{script}");
+        }
+        // A comment is not a statement, and `//` inside a string is not a comment.
+        assert!(inspect_read_script("// db.users.find({})").is_err());
+        assert!(inspect_read_script("// one\ndb.a.find({}); // two\ndb.b.find({})").is_err());
+        let plan = inspect_read_script(r#"db.users.find({ url: "http://x/*y*/" })"#).unwrap();
+        assert_eq!(plan.filter.get_str("url"), Ok("http://x/*y*/"));
+        let plan = inspect_read_script(
+            "// by id\ndb.users.find({ _id: ObjectId('507f1f77bcf86cd799439011'), at: ISODate('2024-01-01T00:00:00Z') })",
+        )
+        .unwrap();
+        assert!(plan.filter.get_object_id("_id").is_ok());
+        assert!(plan.filter.get_datetime("at").is_ok());
+        let plan = inspect_read_script("db.users.find({ a: { $in: [1, 2,] } })").unwrap();
+        assert_eq!(plan.filter.get_document("a").unwrap().get_array("$in").unwrap().len(), 2);
+        assert!(inspect_read_script("db.users.find({ a: [1,,2] })").is_err());
+        assert!(inspect_read_script("db.users.find({ a: [,] })").is_err());
+    }
+
+    #[test]
+    fn a_read_aggregate_is_accepted_in_every_collection_form_with_comments() {
+        let pipeline = "[\n  { $match: { code: \"X\" } },\n  // { $match: { _id: ObjectId(\"507f1f77bcf86cd799439011\") } },\n  { $lookup: { from: \"other\", localField: \"a\", foreignField: \"b\", as: \"o\" } },\n  { $project: { a: 1, \"o.k\": 1 } }\n]";
+        for script in [
+            format!("// note about the query\ndb.orders.aggregate({pipeline})"),
+            format!("db.orders.aggregate({pipeline});"),
+            format!("db[\"orders\"].aggregate({pipeline}) // done"),
+            format!("db['orders'].aggregate({pipeline})"),
+            format!("/* a */ db.getCollection(\"orders\").aggregate({pipeline})"),
+        ] {
+            let read = inspect_read_aggregate(&script).unwrap_or_else(|error| panic!("{script}: {error}"));
+            assert_eq!(read.collection, "orders", "{script}");
+            assert!(!read.allow_disk_use && read.max_time_ms.is_none() && read.collation.is_none());
+            assert!(read.pipeline.starts_with('[') && read.pipeline.ends_with(']'));
+            assert!(!read.pipeline.contains("//"), "comments are removed: {}", read.pipeline);
+        }
+        let read = inspect_read_aggregate(&format!("db.orders.aggregate({pipeline})")).unwrap();
+        assert!(read.pipeline.contains("$lookup") && read.pipeline.contains("$project"));
+        assert!(!read.pipeline.contains("507f1f77bcf86cd799439011"), "the commented stage is gone");
+        // Commenting out the last stage leaves a trailing comma, which is fine.
+        let read = inspect_read_aggregate("db.orders.aggregate([\n  { $match: {} },\n  // { $limit: 1 }\n])").unwrap();
+        assert!(read.pipeline.contains("$match") && !read.pipeline.contains("$limit"));
+        assert!(inspect_read_aggregate("db.orders.aggregate([{ $match: {} },])").is_ok());
+        assert!(inspect_read_aggregate("db.orders.aggregate([])").is_ok());
+        assert_eq!(inspect_read_aggregate("db['a-b'].aggregate([])").unwrap().collection, "a-b");
+    }
+
+    #[test]
+    fn a_read_aggregate_keeps_typed_values_and_takes_the_driver_options() {
+        let read = inspect_read_aggregate(
+            "db.orders.aggregate([{ $match: { _id: ObjectId('507f1f77bcf86cd799439011'), at: { $gte: ISODate('2024-01-01T00:00:00Z') }, n: NumberLong('5') } }], { allowDiskUse: true, maxTimeMS: 5000, collation: { locale: 'en', strength: 2 } })",
+        )
+        .unwrap();
+        assert!(read.pipeline.contains("ObjectId('507f1f77bcf86cd799439011')"));
+        assert!(read.pipeline.contains("NumberLong('5')"));
+        assert!(read.allow_disk_use);
+        assert_eq!(read.max_time_ms, Some(5000));
+        assert_eq!(read.collation.as_deref(), Some("{ locale: 'en', strength: 2 }"));
+        let read = inspect_read_aggregate("db.orders.aggregate([], { \"allowDiskUse\": false, maxTimeMS: 0 })").unwrap();
+        assert!(!read.allow_disk_use);
+        assert_eq!(read.max_time_ms, Some(0));
+        assert!(inspect_read_aggregate("db.orders.aggregate([], {})").is_ok());
+    }
+
+    #[test]
+    fn a_pipeline_that_writes_or_is_not_one_read_aggregate_is_refused() {
+        for script in [
+            "db.orders.aggregate([{ $match: {} }, { $out: 'copy' }])",
+            "db.orders.aggregate([{ $merge: { into: 'copy' } }])",
+            "db.orders.aggregate([{ \"$out\": 'copy' }])",
+            "db.orders.aggregate([{ $lookup: { from: 'b', as: 'o', pipeline: [{ $out: 'x' }] } }])",
+            "db.orders.aggregate([{ $facet: { a: [{ $merge: { into: 'x' } }] } }])",
+            "db.orders.aggregate([{ $unionWith: { coll: 'b', pipeline: [{ $match: {} }, { $out: 'x' }] } }])",
+            "db.orders.aggregate([{ $match: {} }]); db.orders.aggregate([{ $match: {} }])",
+            "db.orders.aggregate([{ $match: {} }]).toArray()",
+            "db.orders.aggregate({ $match: {} })",
+            "db.orders.aggregate()",
+            "db.orders.aggregate([], {}, {})",
+            "db.orders.aggregate([{ $match: { a: x } }])",
+            "db.orders.aggregate([{ $match: { a: [1,,2] } }])",
+            "db.orders.aggregate([], { hint: { a: 1 } })",
+            "db.orders.aggregate([], { comment: 'x' })",
+            "db.orders.aggregate([], { batchSize: 10 })",
+            "db.orders.aggregate([], { allowDiskUse: yes })",
+            "db.orders.aggregate([], { maxTimeMS: -1 })",
+            "db.orders.aggregate([], { collation: x })",
+            "db.orders.aggregate([], 5)",
+            "db.getCollection(name).aggregate([])",
+            "db.getCollection('').aggregate([])",
+            "db.getCollection('a', 'b').aggregate([])",
+            "db.getSiblingDB('other').orders.aggregate([])",
+            "db.orders.find({})",
+            "// db.orders.aggregate([])",
+            "print(1)",
+        ] {
+            assert!(inspect_read_aggregate(script).is_err(), "accepted: {script}");
+        }
+        // The find inspector does not take an aggregate (the driver runs finds only).
+        assert!(inspect_read_script("db.orders.aggregate([{ $match: {} }])").is_err());
     }
 
     #[test]
