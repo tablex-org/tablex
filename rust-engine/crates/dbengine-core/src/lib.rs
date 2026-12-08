@@ -154,8 +154,13 @@ pub extern "C" fn dbengine_save_history(
     }
 }
 
+/// # Safety
+///
+/// `out_json` must be a valid, writable pointer to a `*mut c_char`. Every
+/// string argument must be null or point to a NUL-terminated string that
+/// stays valid for the call.
 #[no_mangle]
-pub extern "C" fn dbengine_fetch_history(
+pub unsafe extern "C" fn dbengine_fetch_history(
     conn_uuid: *const c_char,
     database: *const c_char,
     collection: *const c_char,
@@ -248,8 +253,13 @@ pub extern "C" fn dbengine_save_connection_state(
     }
 }
 
+/// # Safety
+///
+/// `out_json` must be a valid, writable pointer to a `*mut c_char`. Every
+/// string argument must be null or point to a NUL-terminated string that
+/// stays valid for the call.
 #[no_mangle]
-pub extern "C" fn dbengine_load_connection_state(
+pub unsafe extern "C" fn dbengine_load_connection_state(
     conn_uuid: *const c_char,
     out_json: *mut *mut c_char,
 ) -> i32 {
@@ -284,8 +294,13 @@ pub extern "C" fn dbengine_delete_connection_state(conn_uuid: *const c_char) -> 
     }
 }
 
+/// # Safety
+///
+/// `out_json` must be a valid, writable pointer to a `*mut c_char`. Every
+/// string argument must be null or point to a NUL-terminated string that
+/// stays valid for the call.
 #[no_mangle]
-pub extern "C" fn dbengine_list_saved_connections(out_json: *mut *mut c_char) -> i32 {
+pub unsafe extern "C" fn dbengine_list_saved_connections(out_json: *mut *mut c_char) -> i32 {
     match connection::list_connections() {
         Ok(items) => match serde_json::to_string(&items) {
             Ok(json) => match CString::new(json) {
@@ -504,8 +519,13 @@ pub extern "C" fn dbengine_ai_list_conversations(
     }
 }
 
+/// # Safety
+///
+/// `out_json` must be a valid, writable pointer to a `*mut c_char`. Every
+/// string argument must be null or point to a NUL-terminated string that
+/// stays valid for the call.
 #[no_mangle]
-pub extern "C" fn dbengine_ai_get_conversation(
+pub unsafe extern "C" fn dbengine_ai_get_conversation(
     id: *const c_char,
     out_json: *mut *mut c_char,
 ) -> i32 {
@@ -533,8 +553,13 @@ pub extern "C" fn dbengine_ai_delete_conversation(id: *const c_char) -> i32 {
     }
 }
 
+/// # Safety
+///
+/// `out_json` must be a valid, writable pointer to a `*mut c_char`. Every
+/// string argument must be null or point to a NUL-terminated string that
+/// stays valid for the call.
 #[no_mangle]
-pub extern "C" fn dbengine_list_saved_aggregates(
+pub unsafe extern "C" fn dbengine_list_saved_aggregates(
     conn_uuid: *const c_char,
     database: *const c_char,
     out_json: *mut *mut c_char,
@@ -574,8 +599,13 @@ pub extern "C" fn dbengine_list_saved_aggregates(
     }
 }
 
+/// # Safety
+///
+/// `out_json` must be a valid, writable pointer to a `*mut c_char`. Every
+/// string argument must be null or point to a NUL-terminated string that
+/// stays valid for the call.
 #[no_mangle]
-pub extern "C" fn dbengine_get_saved_aggregate(
+pub unsafe extern "C" fn dbengine_get_saved_aggregate(
     id: *const c_char,
     out_json: *mut *mut c_char,
 ) -> i32 {
