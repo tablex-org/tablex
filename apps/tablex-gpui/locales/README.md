@@ -87,6 +87,10 @@ One word for one idea, in every file. A new key follows this table; add a row wh
 | delete / remove | xoá / gỡ | 删除 / 移除 |
 | copy / paste | sao chép / dán | 复制 / 粘贴 |
 | refresh | làm mới | 刷新 |
+| join (SQL) | join | 联接 |
+| source / target (compare, transfer) | nguồn / đích | 源端 / 目标端 |
+| AI provider | nhà cung cấp | 服务商 |
+| ssh-agent (the program, not an AI agent) | ssh-agent | SSH Agent |
 
 ### Writing Simplified Chinese
 
