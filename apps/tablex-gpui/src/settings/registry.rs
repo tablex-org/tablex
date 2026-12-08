@@ -47,8 +47,7 @@ impl Section {
         }
     }
 
-    /// The English name (the locale files are tested against it).
-    #[cfg(test)]
+    /// The English name (the locale files are tested against it, and the search matches it in every language).
     pub fn title(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
@@ -332,10 +331,29 @@ impl SettingDescriptor {
         self.availability == Availability::Active
     }
 
-    /// Case-insensitive match over title, description and section name.
+    /// The English title, description, section and group in lower case, made once: the search finds a
+    /// setting by its English name in every language (docs and posts quote the English names).
+    fn english_haystack(&self) -> &'static str {
+        static HAYSTACKS: OnceLock<std::collections::HashMap<&'static str, String>> = OnceLock::new();
+        HAYSTACKS
+            .get_or_init(|| {
+                registry()
+                    .iter()
+                    .map(|d| {
+                        let text = [d.title, d.description, d.section.title(), d.group].join("\u{1}").to_lowercase();
+                        (d.id, text)
+                    })
+                    .collect()
+            })
+            .get(self.id)
+            .map_or("", String::as_str)
+    }
+
+    /// Case-insensitive match over title, description and section name, in the interface language and in English.
     pub fn matches(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
         query.is_empty()
+            || (crate::i18n::current() != crate::i18n::Locale::En && self.english_haystack().contains(&query))
             || self.title_text().to_lowercase().contains(&query)
             || self.description_text().to_lowercase().contains(&query)
             || self.section.title_text().to_lowercase().contains(&query)
@@ -1663,6 +1681,22 @@ mod tests {
             search("").len(),
             registry().iter().filter(|d| d.is_visible()).count()
         );
+    }
+
+    #[test]
+    fn search_matches_the_english_text_in_every_language_and_the_own_text_too() {
+        use crate::i18n::{self, Locale};
+        let ids = |query: &str| search(query).iter().map(|d| d.id).collect::<Vec<_>>();
+        for (locale, own) in [(Locale::Vi, "Chữ hiện cho NULL"), (Locale::Zh, "NULL 显示文本")] {
+            i18n::set(locale);
+            assert!(ids("null display text").contains(&"results.null_text"), "{locale:?} English title");
+            assert!(ids("WRAP LONG LINES").contains(&"editor.soft_wrap"), "{locale:?} English description");
+            assert!(ids("results & data").contains(&"results.null_text"), "{locale:?} English section");
+            assert!(ids("Ask before agent changes").contains(&"ai.agent_changes"), "{locale:?}");
+            assert!(ids(own).contains(&"results.null_text"), "{locale:?} own text");
+            assert!(ids("zzz-nothing").is_empty());
+        }
+        i18n::set(Locale::En);
     }
 
     #[test]

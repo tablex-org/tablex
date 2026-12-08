@@ -298,6 +298,43 @@ fn reset_to_default_reset_section_and_reset_defaults_edit_the_draft(cx: &mut Tes
 }
 
 #[gpui::test]
+fn search_finds_a_setting_by_its_english_name_in_vietnamese_and_chinese(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = settings_app(cx);
+    open_settings_page(&app, visual);
+    for (locale, own) in [
+        (crate::i18n::Locale::Vi, "Chữ hiện cho NULL"),
+        (crate::i18n::Locale::Zh, "NULL 显示文本"),
+    ] {
+        crate::i18n::set(locale);
+        app.update(visual, |this, cx| {
+            let page = this.settings_ui.page.as_ref().unwrap();
+            assert!(page.search_text(cx).is_empty());
+        });
+        // The English name, in any case, over the typed box: found; a neighbour is not.
+        let search = visual.debug_bounds("settings-search").expect("search box");
+        visual.simulate_click(search.center(), Default::default());
+        visual.simulate_input("NULL display");
+        settle(visual);
+        assert!(rendered(visual, "setting-results.null_text".into()), "{locale:?}: the English title finds it");
+        assert!(!rendered(visual, "setting-editor.soft_wrap".into()), "{locale:?}: other settings stay out");
+        // The English description and the English page name find rows too.
+        visual.simulate_keystrokes("secondary-a backspace");
+        visual.simulate_input("Wrap long lines");
+        settle(visual);
+        assert!(rendered(visual, "setting-editor.soft_wrap".into()), "{locale:?}: the English description finds it");
+        // The interface language still finds it by its own text.
+        visual.simulate_keystrokes("secondary-a backspace");
+        visual.simulate_input(own);
+        settle(visual);
+        assert!(rendered(visual, "setting-results.null_text".into()), "{locale:?}: its own text finds it");
+        visual.simulate_keystrokes("secondary-a backspace");
+        settle(visual);
+    }
+    crate::i18n::set(crate::i18n::Locale::En);
+}
+
+#[gpui::test]
 fn search_filters_every_page_then_jumps_to_and_highlights_the_row(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
     let (app, visual) = settings_app(cx);
