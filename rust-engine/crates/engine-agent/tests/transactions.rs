@@ -41,6 +41,7 @@ struct Options {
     decision: ApprovalDecision,
     idle: Option<Duration>,
     transactions: bool,
+    pinned: bool,
     approver: Option<Arc<dyn WriteApprover>>,
 }
 
@@ -52,6 +53,7 @@ impl Default for Options {
             decision: ApprovalDecision::Approve,
             idle: None,
             transactions: true,
+            pinned: false,
             approver: None,
         }
     }
@@ -82,6 +84,9 @@ fn fixture(options: Options) -> Fixture {
     };
     if options.transactions {
         layer = layer.with_transactions();
+    }
+    if options.pinned {
+        layer = layer.with_pinned_sessions();
     }
     if let Some(idle) = options.idle {
         layer = layer.with_transaction_idle_timeout(idle);
@@ -1415,4 +1420,185 @@ fn ending_a_client_rolls_back_its_transactions_and_closes_its_sessions_and_only_
     assert!(fx.audit().iter().any(|entry| entry.statement.as_deref() == Some("ROLLBACK (client ended)")));
     // Its connection is free again.
     assert_eq!(code(&as_owner("c", "begin_transaction", json!({"connection_id": "c1"}))), "ok");
+}
+
+// ------------------------------------------------------------------ a question that outlives its call
+
+/// Waits for the user's answer the way the MCP approver does: until the call's token is cancelled
+/// (then it takes the question back and says no) or the test answers. With `ignore_cancel` it
+/// never looks at the token: an answer that comes after the session is gone.
+#[derive(Default)]
+struct Waits {
+    asked: Latch,
+    commit_asked: Latch,
+    answered: std::sync::atomic::AtomicBool,
+    saw_cancel: std::sync::atomic::AtomicBool,
+    ignore_cancel: bool,
+}
+
+impl WriteApprover for Waits {
+    fn approve(&self, request: &WriteApproval<'_>, cancel: &CancelToken) -> ApprovalDecision {
+        if request.transaction.is_some_and(|t| t.commit.is_some()) {
+            self.commit_asked.open();
+        } else {
+            self.asked.open();
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if !self.ignore_cancel && cancel.is_cancelled() {
+                self.saw_cancel.store(true, Ordering::SeqCst);
+                return ApprovalDecision::Deny {
+                    reason: Some("cancelled".into()),
+                };
+            }
+            if self.answered.load(Ordering::SeqCst) {
+                return ApprovalDecision::Approve;
+            }
+            assert!(Instant::now() < deadline, "the question was never withdrawn");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+fn waiting_fixture(ignore_cancel: bool) -> (Fixture, Arc<Waits>) {
+    let waits = Arc::new(Waits {
+        ignore_cancel,
+        ..Waits::default()
+    });
+    let fx = fixture(Options {
+        approver: Some(waits.clone()),
+        pinned: true,
+        ..Options::default()
+    });
+    fx.shared(PG).set_behavior(Behavior::Affected(1));
+    fx.own(PG).set_behavior(Behavior::Affected(1));
+    (fx, waits)
+}
+
+/// `execute_query` of a write on another thread, so the test can act while its question is open.
+fn write_in_thread(fx: &Fixture, args: Value, token: &CancelToken) -> std::thread::JoinHandle<ToolOutcome> {
+    let (layer, token) = (Arc::clone(&fx.layer), token.clone());
+    std::thread::spawn(move || layer.call_cancellable("execute_query", args, &token))
+}
+
+fn statements_run(fx: &Fixture) -> usize {
+    fx.shared(PG).run_count() + fx.own(PG).run_count()
+}
+
+fn approval_notes(fx: &Fixture, tool: &str) -> Vec<String> {
+    fx.audit()
+        .into_iter()
+        .filter(|entry| entry.tool == tool)
+        .filter_map(|entry| entry.approval)
+        .collect()
+}
+
+fn open_pinned(fx: &Fixture) -> String {
+    fx.ok("open_session", json!({"connection_id": PG, "pinned": true}))["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn closing_a_pinned_session_withdraws_the_question_of_a_statement_waiting_in_it() {
+    let (fx, waits) = waiting_fixture(false);
+    let session = open_pinned(&fx);
+    let call = write_in_thread(
+        &fx,
+        json!({"connection_id": PG, "session_id": session, "statement": "INSERT INTO t VALUES (1)"}),
+        &CancelToken::new(),
+    );
+    waits.asked.wait();
+    fx.ok("close_session", json!({"session_id": session}));
+    let outcome = call.join().unwrap();
+    assert_eq!(code(&outcome), "agent.not_connected", "{outcome:?}");
+    assert!(message(&outcome).contains("session closed while the approval"), "{}", message(&outcome));
+    assert!(waits.saw_cancel.load(Ordering::SeqCst), "the approver was told to take the question back");
+    assert_eq!(statements_run(&fx), 0, "nothing ran");
+    let notes = approval_notes(&fx, "execute_query");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("withdrawn"), "{notes:?}");
+}
+
+#[test]
+fn closing_the_shared_session_withdraws_the_question_of_a_statement_waiting_in_it() {
+    let (fx, waits) = waiting_fixture(false);
+    fx.ok("open_session", json!({"connection_id": PG}));
+    let call = write_in_thread(
+        &fx,
+        json!({"connection_id": PG, "statement": "INSERT INTO t VALUES (1)"}),
+        &CancelToken::new(),
+    );
+    waits.asked.wait();
+    fx.ok("close_session", json!({"connection_id": PG}));
+    let outcome = call.join().unwrap();
+    assert_eq!(code(&outcome), "agent.not_connected", "{outcome:?}");
+    assert!(message(&outcome).contains("session closed while the approval"), "{}", message(&outcome));
+    assert!(waits.saw_cancel.load(Ordering::SeqCst));
+    assert_eq!(statements_run(&fx), 0);
+    assert!(approval_notes(&fx, "execute_query")[0].starts_with("withdrawn"));
+}
+
+#[test]
+fn an_answer_that_comes_after_the_session_closed_runs_nothing_and_says_why() {
+    // An approver that never looks at the token still cannot make a statement run in a closed
+    // session; the call says the session closed, and the audit line that the yes was not used.
+    let (fx, waits) = waiting_fixture(true);
+    let session = open_pinned(&fx);
+    let call = write_in_thread(
+        &fx,
+        json!({"connection_id": PG, "session_id": session, "statement": "INSERT INTO t VALUES (1)"}),
+        &CancelToken::new(),
+    );
+    waits.asked.wait();
+    fx.ok("close_session", json!({"session_id": session}));
+    waits.answered.store(true, Ordering::SeqCst);
+    let outcome = call.join().unwrap();
+    assert_eq!(code(&outcome), "agent.not_connected", "{outcome:?}");
+    assert!(message(&outcome).contains("session closed while the approval"), "{}", message(&outcome));
+    assert_eq!(statements_run(&fx), 0);
+    let notes = approval_notes(&fx, "execute_query");
+    assert!(notes[0].starts_with("approved, then withdrawn"), "{notes:?}");
+}
+
+#[test]
+fn cancelling_a_call_withdraws_its_question_and_runs_nothing() {
+    let (fx, waits) = waiting_fixture(false);
+    fx.ok("open_session", json!({"connection_id": PG}));
+    let token = CancelToken::new();
+    let call = write_in_thread(
+        &fx,
+        json!({"connection_id": PG, "statement": "INSERT INTO t VALUES (1)"}),
+        &token,
+    );
+    waits.asked.wait();
+    token.cancel();
+    let outcome = call.join().unwrap();
+    assert_eq!(code(&outcome), "agent.cancelled", "{outcome:?}");
+    assert!(waits.saw_cancel.load(Ordering::SeqCst));
+    assert_eq!(statements_run(&fx), 0);
+    assert_eq!(approval_notes(&fx, "execute_query"), ["cancelled"]);
+    // The session is still there for the next call.
+    fx.ok("execute_query", json!({"connection_id": PG, "statement": "SELECT 1"}));
+}
+
+#[test]
+fn closing_the_session_withdraws_the_commit_question_too() {
+    let (fx, waits) = waiting_fixture(false);
+    fx.ok("open_session", json!({"connection_id": PG}));
+    let tx = fx.begin_only(PG);
+    // The statement in the transaction is asked about too: answer that one, then hold the commit.
+    waits.answered.store(true, Ordering::SeqCst);
+    assert!(!fx.run_in(PG, &tx, "INSERT INTO t VALUES (1)").is_error());
+    waits.answered.store(false, Ordering::SeqCst);
+    let commit = commit_in_thread(&fx, &tx);
+    waits.commit_asked.wait();
+    fx.ok("close_session", json!({"connection_id": PG}));
+    let outcome = commit.join().unwrap();
+    assert_eq!(code(&outcome), "agent.transaction_gone", "{outcome:?}");
+    assert!(message(&outcome).contains("withdrawn"), "{}", message(&outcome));
+    assert!(waits.saw_cancel.load(Ordering::SeqCst));
+    assert!(!fx.own(PG).control_calls().contains(&TxControl::Commit));
+    assert!(approval_notes(&fx, "commit_transaction")[0].starts_with("withdrawn"));
 }

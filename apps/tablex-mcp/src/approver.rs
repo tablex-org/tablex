@@ -53,7 +53,9 @@
 //! and the choice (see `engine_connect::app_channel`). Every other condition above applies
 //! unchanged. An app
 //! that closes, or a channel that drops, while the question is open is "not delivered"; a cancelled
-//! call closes the connection, which withdraws the question in the app.
+//! call closes the connection, which withdraws the question in the app. The tool layer cancels the
+//! call's token as well when the session the statement belongs to is closed meanwhile, so the
+//! question is withdrawn then too.
 //!
 //! **Refusals.** Every refusal tells the agent what to tell the user (the setting by the name the
 //! app shows, a client that supports MCP elicitation, the tablex app) and ends with

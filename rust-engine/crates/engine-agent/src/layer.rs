@@ -133,6 +133,9 @@ struct OpenSession {
     closing: AtomicBool,
     /// One running statement per session.
     busy: AtomicBool,
+    /// The tokens of the calls whose approval of a statement of this session is pending: closing
+    /// the session cancels them, so the front end takes the question back (see [`Asking`]).
+    asking: Mutex<Vec<CancelToken>>,
 }
 
 /// The statement running on a session: its token is where a closer finds it to cancel it.
@@ -157,6 +160,31 @@ impl<'a> ActiveStatement<'a> {
 impl Drop for ActiveStatement<'_> {
     fn drop(&mut self) {
         *lock(&self.0.active) = None;
+    }
+}
+
+/// A call whose question about a statement of `slot` is open. Closing the session (`close_session`,
+/// an edit of the connection, an idle rollback) cancels the call's token, which makes the
+/// front end withdraw the question: nobody is left to approve a statement that cannot run.
+struct Asking<'a> {
+    slot: &'a OpenSession,
+    cancel: &'a CancelToken,
+}
+
+impl<'a> Asking<'a> {
+    fn begin(slot: &'a OpenSession, cancel: &'a CancelToken) -> Self {
+        lock(&slot.asking).push(cancel.clone());
+        // The closer sets the flag and then reads the list: one of the two sees the other.
+        if slot.closing.load(Ordering::SeqCst) {
+            cancel.cancel_detached();
+        }
+        Self { slot, cancel }
+    }
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        lock(&self.slot.asking).retain(|token| !token.is_same(self.cancel));
     }
 }
 
@@ -862,6 +890,12 @@ impl ToolLayer {
     /// is told which open this was, so it drops that open's tunnel and no other.
     fn disconnect(&self, slot: &OpenSession) {
         slot.closing.store(true, Ordering::SeqCst);
+        // Questions about statements of this session are withdrawn (a detached cancel: the
+        // front end's hook must not hold the closer up).
+        let asking = lock(&slot.asking).clone();
+        for token in &asking {
+            token.cancel_detached();
+        }
         // The guard is gone before the cancel runs: the driver's cancel can take seconds and the
         // statement's own bookkeeping needs this lock to finish.
         let running = lock(&slot.active).take();
@@ -1535,6 +1569,7 @@ impl ToolLayer {
             generation,
             active: Mutex::new(None),
             closing: AtomicBool::new(false),
+            asking: Mutex::new(Vec::new()),
             busy: AtomicBool::new(false),
         });
         trace.secrets.clone_from(&slot.secrets);
@@ -2517,6 +2552,7 @@ impl ToolLayer {
             let asked = self.ask_approval(
                 ToolName::ExecuteBatch,
                 &info,
+                &slot,
                 approval,
                 "script",
                 &approved,
@@ -3053,7 +3089,7 @@ impl ToolLayer {
         self.check_length(&text)?;
         trace.statement = Some(format!("{} {text}", call.database));
         if write {
-            self.approve_mongo_write(call, info, cancel, trace)?;
+            self.approve_mongo_write(call, info, slot, cancel, trace)?;
         }
         let Some(_busy) = BusyGuard::acquire(&slot.busy) else {
             return Err(AgentError::Limit(
@@ -3115,6 +3151,7 @@ impl ToolLayer {
         &self,
         call: &MongoCall<'_>,
         info: &ConnectionInfo,
+        slot: &OpenSession,
         cancel: &CancelToken,
         trace: &mut Trace,
     ) -> Result<(), AgentError> {
@@ -3143,7 +3180,7 @@ impl ToolLayer {
             dangerous: call.dangerous,
             transaction: None,
         };
-        self.ask_approval(call.tool, info, &request, WHAT, "approved", cancel, trace).map(drop)
+        self.ask_approval(call.tool, info, slot, &request, WHAT, "approved", cancel, trace).map(drop)
     }
 
     /// The refusal of a dangerous statement on a connection where the front end does not run
@@ -3392,7 +3429,7 @@ impl ToolLayer {
                     }
                     None => "approved".into(),
                 };
-                let asked = self.ask_approval(tool, info, &request, what, &approved, cancel, trace)?;
+                let asked = self.ask_approval(tool, info, slot, &request, what, &approved, cancel, trace)?;
                 if let (true, Some(used)) = (asked, transaction) {
                     lock(&used.tx.state).asked = true;
                 }
@@ -3546,7 +3583,16 @@ impl ToolLayer {
         };
         // Before anything that can block (the audit write): a closer finds the token, or this sees
         // that the session is closing and the statement does not run.
-        let _active = ActiveStatement::begin(slot, cancel)?;
+        let _active = match ActiveStatement::begin(slot, cancel) {
+            Ok(active) => active,
+            Err(error) => {
+                // The session closed after the yes: the note says the yes was not used.
+                if is_write && trace.approval.as_deref().is_some_and(|note| note.starts_with("approved")) {
+                    trace.approval = Some("approved, then refused: the session closed".into());
+                }
+                return Err(error);
+            }
+        };
         // A write is audited BEFORE it runs: if the record cannot be written, the
         // write does not happen.
         if is_write {
@@ -3724,13 +3770,20 @@ impl ToolLayer {
         &self,
         tool: ToolName,
         info: &ConnectionInfo,
+        slot: &OpenSession,
         request: &WriteApproval<'_>,
         what: &str,
         approved: &str,
         cancel: &CancelToken,
         trace: &mut Trace,
     ) -> Result<bool, AgentError> {
-        match self.approver.approve(request, cancel) {
+        let decision = self.approve_watched(slot, request, cancel);
+        if Self::withdrawn(slot, &decision, cancel, trace) {
+            return Err(AgentError::NotConnected(format!(
+                "the session closed while the approval of this {what} was pending, so the approval was withdrawn and nothing ran; open a new session and send it again"
+            )));
+        }
+        match decision {
             ApprovalDecision::Approve => {
                 trace.approval = Some(approved.to_owned());
                 self.recheck_after_approval(tool, info, request, cancel, trace).map(|()| true)
@@ -3741,6 +3794,33 @@ impl ToolLayer {
             }
             declined => Err(Self::declined(declined, what, cancel, trace)),
         }
+    }
+
+    /// Puts `request` to the approver while `slot` is watched: closing the session cancels `cancel`.
+    fn approve_watched(
+        &self,
+        slot: &OpenSession,
+        request: &WriteApproval<'_>,
+        cancel: &CancelToken,
+    ) -> ApprovalDecision {
+        let _asking = Asking::begin(slot, cancel);
+        self.approver.approve(request, cancel)
+    }
+
+    /// The session of the question closed while it was open (so the question was withdrawn, or a
+    /// yes came as the session went): nothing may run. Sets the audit note and says whether it did.
+    /// A person's no, and a write that was not asked about, are left to the usual paths.
+    fn withdrawn(slot: &OpenSession, decision: &ApprovalDecision, cancel: &CancelToken, trace: &mut Trace) -> bool {
+        if !slot.closing.load(Ordering::SeqCst) {
+            return false;
+        }
+        trace.approval = Some(match decision {
+            ApprovalDecision::Approve => "approved, then withdrawn: the session closed while the question was open".into(),
+            ApprovalDecision::NotAsked => return false,
+            _ if cancel.is_cancelled() => "withdrawn: the session closed while the question was open".into(),
+            _ => return false,
+        });
+        true
     }
 
     /// `error` that a retry cannot fix (the transaction it ran in is over).
@@ -4541,7 +4621,14 @@ impl ToolLayer {
                     asked_writes,
                 }),
             };
-            match self.approver.approve(&request, cancel) {
+            let decision = self.approve_watched(slot, &request, cancel);
+            if Self::withdrawn(slot, &decision, cancel, trace) {
+                return Err(AgentError::TransactionGone(format!(
+                    "transaction `{}` was rolled back while the approval of its commit was pending, so the approval was withdrawn and nothing was committed",
+                    tx.id
+                )));
+            }
+            match decision {
                 ApprovalDecision::Approve => {
                     trace.approval = Some("approved".into());
                     if let Err(error) =

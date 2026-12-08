@@ -405,6 +405,33 @@ async fn cancelling_the_call_withdraws_the_question_in_the_app() {
     assert_eq!(entry.approval.as_deref(), Some("cancelled"));
 }
 
+#[tokio::test]
+async fn closing_the_session_withdraws_the_question_in_the_app() {
+    let app = App::listening(Mode::Hold);
+    let rig = rig(Some(app.client()), false, true, "").await;
+    let call = rig.harness.start_call("execute_query", rig.insert_args()).await;
+    poll("the question in the app", async || (!app.asked().is_empty()).then_some(())).await;
+    // The client gives up on the call and closes the session.
+    let closed = rig.harness.call("close_session", json!({"connection_id": rig.connection})).await;
+    assert_eq!(code(&closed), "ok", "{}", text(&closed));
+    let id = app.asked()[0].id.clone();
+    poll("the withdrawal", async || (app.withdrawn.lock().unwrap().contains(&id)).then_some(())).await;
+    let result = unwrap_call(within("the call", call.await_response()).await.unwrap());
+    assert_eq!(code(&result), "agent.not_connected", "{}", text(&result));
+    assert!(text(&result).contains("session closed while the approval"), "{}", text(&result));
+    // A late answer changes nothing.
+    app.gate.decide(true);
+    let entry = rig
+        .harness
+        .fixture
+        .audit_entries()
+        .into_iter()
+        .find(|entry| entry.tool == "execute_query" && entry.outcome == "agent.not_connected")
+        .expect("the call in the audit log");
+    assert!(entry.approval.as_deref().is_some_and(|note| note.starts_with("withdrawn")), "{entry:?}");
+    assert_ne!(entry.outcome, "started");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn an_answer_for_another_id_or_with_a_wrong_proof_is_ignored() {
