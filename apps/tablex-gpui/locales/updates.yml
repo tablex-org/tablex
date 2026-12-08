@@ -108,6 +108,9 @@ updates:
   portable_copy_cannot_update:
     en: "This portable copy of tablex can't update itself. Download the new version."
     vi: "Bản tablex di động này không tự cập nhật được. Hãy tải phiên bản mới."
+  dev_build_cannot_update:
+    en: "This is a development build of tablex: it can't install a release over itself. Open the release page instead."
+    vi: "Đây là bản tablex dựng để phát triển: không thể cài bản phát hành đè lên. Hãy mở trang phát hành."
   couldn_t_install:
     en: "Couldn't install: %{reason}"
     vi: "Không cài được: %{reason}"

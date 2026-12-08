@@ -342,6 +342,9 @@ impl Bundle {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::app) enum Unavailable {
     DebugBuild,
+    /// A bundle of another identifier than the release's (a local build made with `TABLEX_BUNDLE_ID`): the
+    /// release is a different app, so it could not replace this one.
+    DevBundle,
     /// A development run: the executable is not inside an `.app`.
     NotBundle,
     /// The folder holding the app (`/Applications` for a standard user, a read-only disk image,
@@ -356,6 +359,7 @@ impl Unavailable {
     pub(in crate::app) fn note(&self) -> Option<String> {
         match self {
             Self::DebugBuild | Self::NotBundle => None,
+            Self::DevBundle => Some(t!("updates.dev_build_cannot_update").into_owned()),
             Self::Portable => Some(t!("updates.portable_copy_cannot_update").into_owned()),
             // A disk image or a translocated launch (Gatekeeper's read-only copy) is not where the app lives.
             Self::NotWritable(folder)
@@ -368,8 +372,20 @@ impl Unavailable {
     }
 }
 
+/// The bundle identifier of the release builds (`scripts/bundle-macos.sh`); a build with another one is a local build.
+const RELEASE_BUNDLE_IDENTIFIER: &str = "org.tablex.TableX";
+
 /// The bundle of the executable `exe` (`<name>.app/Contents/MacOS/<exe>`), when an update may replace it.
 pub(in crate::app) fn locate_bundle(exe: Option<&Path>, debug_build: bool) -> Result<Bundle, Unavailable> {
+    locate_bundle_as(exe, debug_build, |bundle| plist_string(&bundle.info_plist(), "CFBundleIdentifier").ok())
+}
+
+/// `locate_bundle`, with `identifier` reading the bundle identifier of the running bundle (none: unreadable).
+fn locate_bundle_as(
+    exe: Option<&Path>,
+    debug_build: bool,
+    identifier: impl FnOnce(&Bundle) -> Option<String>,
+) -> Result<Bundle, Unavailable> {
     if debug_build {
         return Err(Unavailable::DebugBuild);
     }
@@ -384,6 +400,9 @@ pub(in crate::app) fn locate_bundle(exe: Option<&Path>, debug_build: bool) -> Re
         .filter(|bundle| bundle.extension().is_some_and(|extension| extension == "app"))
         .ok_or(Unavailable::NotBundle)?;
     let bundle = Bundle { path: bundle.to_path_buf() };
+    if identifier(&bundle).is_some_and(|identifier| identifier != RELEASE_BUNDLE_IDENTIFIER) {
+        return Err(Unavailable::DevBundle);
+    }
     if !directory_writable(bundle.parent()) {
         return Err(Unavailable::NotWritable(bundle.parent().to_path_buf()));
     }

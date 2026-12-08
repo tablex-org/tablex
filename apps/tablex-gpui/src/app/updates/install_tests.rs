@@ -352,6 +352,20 @@ fn the_bundle_is_found_from_the_executable_and_dev_runs_and_debug_builds_are_not
 
 #[cfg(unix)]
 #[test]
+fn a_local_build_with_its_own_bundle_identifier_is_not_installable_and_says_so() {
+    let scratch = Scratch::new();
+    let exe = fake_app_layout(&scratch.0, "tablex.app");
+    let found = |identifier: Option<&'static str>| locate_bundle_as(Some(&exe), false, |_| identifier.map(str::to_owned));
+    assert_eq!(found(Some("org.tablex.TableX")), Ok(Bundle { path: scratch.0.join("tablex.app") }));
+    assert_eq!(found(Some("org.tablex.TableX.dev")), Err(Unavailable::DevBundle));
+    // An identifier that cannot be read is left to the checks of the install.
+    assert_eq!(found(None), Ok(Bundle { path: scratch.0.join("tablex.app") }));
+    let note = Unavailable::DevBundle.note().unwrap();
+    assert!(note.contains("development build") && note.contains("release page"), "{note}");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_folder_that_cannot_be_written_is_not_installable_and_says_so() {
     use std::os::unix::fs::PermissionsExt as _;
     let scratch = Scratch::new();
