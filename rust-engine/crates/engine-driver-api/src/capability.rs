@@ -246,7 +246,7 @@ mod tests {
             assert_eq!(token.parse::<Capability>(), Ok(capability));
             assert_eq!(capability.to_string(), token);
         }
-        assert_eq!(Capability::ALL.len(), 54);
+        assert_eq!(Capability::ALL.len(), 55);
     }
 
     #[test]
