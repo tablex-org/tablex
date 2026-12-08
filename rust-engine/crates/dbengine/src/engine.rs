@@ -156,6 +156,12 @@ pub struct Engine {
     runtime: tokio::runtime::Handle,
 }
 
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Engine {
     pub fn new() -> Self {
         Self {
@@ -1194,16 +1200,18 @@ fn postgres_properties_to_catalog(
     }
 }
 
+type ConnectionSnapshot = (
+    DatabaseKind,
+    Option<Arc<PostgresConn>>,
+    Option<Arc<SQLiteConn>>,
+);
+
 /// Snapshots connection handles under the read lock and releases the lock
 /// before any await, so catalog loads never block connect/disconnect.
 fn snapshot_connection(
     state: &Arc<RwLock<EngineState>>,
     connection_id: ConnectionId,
-) -> Result<(
-    DatabaseKind,
-    Option<Arc<PostgresConn>>,
-    Option<Arc<SQLiteConn>>,
-)> {
+) -> Result<ConnectionSnapshot> {
     let state = state
         .read()
         .map_err(|error| DbEngineError::EngineLock(error.to_string()))?;

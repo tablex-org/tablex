@@ -51,6 +51,8 @@ pub struct NativeQuery {
     pub request: NativeQueryRequest,
 }
 
+// A request is built once per query, so the size gap between variants costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum NativeQueryRequest {
     Sql {

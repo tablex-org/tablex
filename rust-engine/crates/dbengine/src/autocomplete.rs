@@ -203,11 +203,7 @@ fn should_show_completions(text_before: &str, char_before: Option<char>, partial
         }
     }
 
-    if partial.is_empty() {
-        return false;
-    }
-
-    true
+    !partial.is_empty()
 }
 
 fn find_partial_token(text: &str) -> (usize, String) {
@@ -255,7 +251,7 @@ fn mongodb_completions(partial: &str, trigger_range: (usize, usize)) -> Completi
             }
         }
     } else if !partial.is_empty() {
-        for (_, fields) in cache.mongo_fields.iter() {
+        for fields in cache.mongo_fields.values() {
             for field in fields {
                 if field.name.starts_with(partial) && !items.iter().any(|i| i.label == field.name) {
                     items.push(CompletionItem {
@@ -270,7 +266,7 @@ fn mongodb_completions(partial: &str, trigger_range: (usize, usize)) -> Completi
             }
         }
     } else {
-        for (_, fields) in cache.mongo_fields.iter() {
+        for fields in cache.mongo_fields.values() {
             for field in fields {
                 if !items.iter().any(|i| i.label == field.name) {
                     items.push(CompletionItem {
@@ -325,7 +321,7 @@ fn sql_completions(partial: &str, trigger_range: (usize, usize)) -> CompletionRe
             }
         }
 
-        for (_, columns) in cache.sql_columns.iter() {
+        for columns in cache.sql_columns.values() {
             for col in columns {
                 if col.starts_with(partial) && !items.iter().any(|i| i.label == *col) {
                     items.push(CompletionItem {

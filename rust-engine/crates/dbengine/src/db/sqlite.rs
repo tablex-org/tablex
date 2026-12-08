@@ -91,7 +91,7 @@ impl SQLiteConn {
     pub fn connect(uri: &str) -> Result<Self, String> {
         let path = sqlite_uri_path(uri)?;
         let extensions = sqlite_extension_specs_from_uri(uri);
-        let conn = if path == PathBuf::from(":memory:") {
+        let conn = if path == std::path::Path::new(":memory:") {
             rusqlite::Connection::open_in_memory().map_err(|e| e.to_string())?
         } else {
             rusqlite::Connection::open(&path).map_err(|e| e.to_string())?
@@ -307,7 +307,7 @@ fn sqlite_extension_specs_from_uri(uri: &str) -> Vec<SQLiteExtensionSpec> {
             if key != "sqlite_extension" && key != "sqlite_extensions" {
                 return None;
             }
-            Some(percent_decode_query(raw_value).ok()?)
+            percent_decode_query(raw_value).ok()
         })
         .flat_map(|value| {
             value
@@ -644,7 +644,7 @@ fn query_blocking(
         if columns.first().map_or(0, Vec::len) >= max_rows {
             break;
         }
-        for index in 0..col_count {
+        for (index, column) in columns.iter_mut().enumerate() {
             let cell = match row.get_ref(index).map_err(|e| e.to_string())? {
                 ValueRef::Null => SQLiteCell::Null,
                 ValueRef::Integer(value) => SQLiteCell::Integer(value),
@@ -654,13 +654,13 @@ fn query_blocking(
                 }
                 ValueRef::Blob(value) => SQLiteCell::Text(format!("<{} bytes>", value.len())),
             };
-            columns[index].push(cell);
+            column.push(cell);
         }
     }
 
     let mut fields = Vec::with_capacity(col_count);
     let mut arrays: Vec<ArrayRef> = Vec::with_capacity(col_count);
-    for (name, cells) in names.into_iter().zip(columns.into_iter()) {
+    for (name, cells) in names.into_iter().zip(columns) {
         let kind = infer_kind(&cells);
         let mut field = Field::new(&name, kind.data_type(), true);
         if let Some(Some(decl_type)) = decl_types.get(fields.len()) {

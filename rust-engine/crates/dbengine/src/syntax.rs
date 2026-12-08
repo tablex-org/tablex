@@ -98,7 +98,7 @@ mod tests {
             kinds
         );
         assert!(
-            !kinds.iter().any(|k| *k == "operator"),
+            !kinds.contains(&"operator"),
             "did not expect operator for non-$ keys, got {:?}",
             kinds
         );

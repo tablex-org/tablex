@@ -313,8 +313,15 @@ pub extern "C" fn dbengine_is_loaded() -> bool {
 }
 
 /// Free a CFieldInfoArray returned from FFI.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_free_field_info_array(arr: *mut CFieldInfoArray) {
+pub unsafe extern "C" fn dbengine_free_field_info_array(arr: *mut CFieldInfoArray) {
     if arr.is_null() {
         return;
     }
@@ -346,8 +353,15 @@ pub extern "C" fn dbengine_free_field_info_array(arr: *mut CFieldInfoArray) {
 /// Accepts a JSON string, parses it into typed fields, caches the result,
 /// and returns a CFieldInfoArray. The caller must free the result with
 /// `dbengine_free_field_info_array`.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_get_document_fields(json: *const c_char) -> *mut CFieldInfoArray {
+pub unsafe extern "C" fn dbengine_get_document_fields(json: *const c_char) -> *mut CFieldInfoArray {
     let json_str = unsafe { CStr::from_ptr(json).to_string_lossy().into_owned() };
 
     // Compute cache key from JSON content hash
@@ -533,6 +547,13 @@ pub extern "C" fn dbengine_render_cell_text_batch(
 }
 
 /// Free a `CRenderedCellBatch` returned by `dbengine_render_cell_text_batch`.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_free_rendered_cell_batch(batch: *mut CRenderedCellBatch) {
     if batch.is_null() {
@@ -576,8 +597,15 @@ fn parsed_fields_to_carray(fields: &[field_parser::ParsedField]) -> *mut CFieldI
 }
 
 /// Clear the field cache. If collection is non-empty, clear only entries for that collection.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_clear_field_cache(collection: *const c_char) {
+pub unsafe extern "C" fn dbengine_clear_field_cache(collection: *const c_char) {
     let mut state = ENGINE.write().unwrap();
     if collection.is_null() {
         state.field_cache.clear();
@@ -715,7 +743,7 @@ pub unsafe extern "C" fn dbengine_connect(uri: *const c_char, name: *const c_cha
         engine.next_session_id += 1;
         engine.sqlite_connections.insert(id, Arc::new(conn));
         info!(conn_id = id, "SQLite connection established via FFI");
-        return json_response(serde_json::json!({"id": id}));
+        json_response(serde_json::json!({"id": id}))
     } else if is_postgres {
         // PostgreSQL connection
         let conn_result = run_with_timeout({
@@ -751,7 +779,7 @@ pub unsafe extern "C" fn dbengine_connect(uri: *const c_char, name: *const c_cha
         engine.next_session_id += 1;
         engine.postgres_connections.insert(id, Arc::new(conn));
         info!(conn_id = id, "Postgres connection established via FFI");
-        return json_response(serde_json::json!({"id": id}));
+        json_response(serde_json::json!({"id": id}))
     } else {
         // MongoDB connection (existing logic)
         let client_result = run_with_timeout({
@@ -803,7 +831,7 @@ pub unsafe extern "C" fn dbengine_connect(uri: *const c_char, name: *const c_cha
             .manager
             .insert_client_with_id(id, uri_str, name_str, client);
         info!(conn_id = id, "MongoDB connection established via FFI");
-        return json_response(serde_json::json!({"id": id}));
+        json_response(serde_json::json!({"id": id}))
     }
 }
 
@@ -910,7 +938,7 @@ pub extern "C" fn dbengine_list_databases(conn_id: u64) -> *mut c_char {
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_list_collections(conn_id: u64, db: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn dbengine_list_collections(conn_id: u64, db: *const c_char) -> *mut c_char {
     if db.is_null() {
         return error_json("null database name");
     }
@@ -987,9 +1015,15 @@ pub extern "C" fn dbengine_current_database(conn_id: u64) -> *mut c_char {
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_list_postgres_schemas(conn_id: u64, db: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn dbengine_list_postgres_schemas(conn_id: u64, db: *const c_char) -> *mut c_char {
     if db.is_null() {
         return error_json("null database name");
     }
@@ -1022,9 +1056,15 @@ pub extern "C" fn dbengine_list_postgres_schemas(conn_id: u64, db: *const c_char
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_list_postgres_tables(
+pub unsafe extern "C" fn dbengine_list_postgres_tables(
     conn_id: u64,
     db: *const c_char,
     schema: *const c_char,
@@ -1063,9 +1103,15 @@ pub extern "C" fn dbengine_list_postgres_tables(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_list_sql_objects(
+pub unsafe extern "C" fn dbengine_list_sql_objects(
     conn_id: u64,
     db: *const c_char,
     schema: *const c_char,
@@ -1115,7 +1161,7 @@ pub extern "C" fn dbengine_list_sql_objects(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_execute_query(
+pub unsafe extern "C" fn dbengine_execute_query(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -1207,7 +1253,7 @@ pub extern "C" fn dbengine_execute_query(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_execute_query_arrow(
+pub unsafe extern "C" fn dbengine_execute_query_arrow(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -1323,7 +1369,7 @@ pub extern "C" fn dbengine_execute_query_arrow(
         use mongodb::options::FindOptions;
 
         let filter: Document =
-            query_parser::parse_query(&query_str).map_err(|e| error::DbEngineError::Query(e))?;
+            query_parser::parse_query(&query_str).map_err(error::DbEngineError::Query)?;
 
         let coll = client.database(&db_str).collection::<Document>(&coll_str);
 
@@ -1605,9 +1651,16 @@ pub extern "C" fn dbengine_execute_query_arrow(
 /// Caller must free the metadata string with `dbengine_free_string`
 /// AND free the Arrow C Data structs with `dbengine_free_arrow_cdata(schema_ptr, array_ptr)`.
 /// If `cursor` is present in the response, free it with `dbengine_free_cursor_string(cursor_ptr)`.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_execute_postgres_query_arrow(
+pub unsafe extern "C" fn dbengine_execute_postgres_query_arrow(
     conn_id: u64,
     db: *const c_char,
     schema: *const c_char,
@@ -1683,7 +1736,7 @@ pub extern "C" fn dbengine_execute_postgres_query_arrow(
                 effective_limit,
             )
             .await
-            .map_err(|e| error::DbEngineError::Query(e))?;
+            .map_err(error::DbEngineError::Query)?;
 
         let cursor_json_out = query_result
             .cursor
@@ -1719,9 +1772,16 @@ pub extern "C" fn dbengine_execute_postgres_query_arrow(
 /// Returns an `ArrowCDataResponse` JSON envelope. On error returns a JSON `{"error": "..."}` object.
 /// Caller must free the metadata string with `dbengine_free_string`
 /// AND free the Arrow C Data structs with `dbengine_free_arrow_cdata(schema_ptr, array_ptr)`.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_execute_postgres_sql_arrow(
+pub unsafe extern "C" fn dbengine_execute_postgres_sql_arrow(
     conn_id: u64,
     db: *const c_char,
     sql: *const c_char,
@@ -1751,7 +1811,7 @@ pub extern "C" fn dbengine_execute_postgres_sql_arrow(
         let query_result = conn
             .execute_sql(&db_str, &sql_str, effective_limit)
             .await
-            .map_err(|e| error::DbEngineError::Query(e))?;
+            .map_err(error::DbEngineError::Query)?;
 
         let arrow_result = crate::arrow::record_batch_to_arrow_cdata(
             query_result.batches,
@@ -1796,9 +1856,15 @@ pub extern "C" fn dbengine_sqlite_catalog(conn_id: u64) -> *mut c_char {
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_execute_sqlite_sql_arrow(
+pub unsafe extern "C" fn dbengine_execute_sqlite_sql_arrow(
     conn_id: u64,
     sql: *const c_char,
     limit: i64,
@@ -1847,7 +1913,7 @@ pub extern "C" fn dbengine_execute_sqlite_sql_arrow(
 /// Returns a JSON string with shape `{"schemas":[...]}`. Caller must free with `dbengine_free_string`.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_postgres_catalog(conn_id: u64, db: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn dbengine_postgres_catalog(conn_id: u64, db: *const c_char) -> *mut c_char {
     if db.is_null() {
         return error_json("null db parameter");
     }
@@ -1887,7 +1953,7 @@ pub extern "C" fn dbengine_postgres_catalog(conn_id: u64, db: *const c_char) -> 
 /// Caller must free with `dbengine_free_string`.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_postgres_table_metadata(
+pub unsafe extern "C" fn dbengine_postgres_table_metadata(
     conn_id: u64,
     db: *const c_char,
     schema: *const c_char,
@@ -1938,7 +2004,7 @@ pub extern "C" fn dbengine_postgres_table_metadata(
 /// Returns JSON with `relkind` and `definition`. Caller must free with `dbengine_free_string`.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_postgres_view_definition(
+pub unsafe extern "C" fn dbengine_postgres_view_definition(
     conn_id: u64,
     db: *const c_char,
     schema: *const c_char,
@@ -2063,9 +2129,16 @@ pub unsafe extern "C" fn dbengine_postgres_sql_editability(sql: *const c_char) -
 }
 
 /// Insert one row into a PostgreSQL table from a JSON object.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_insert_postgres_row(
+pub unsafe extern "C" fn dbengine_insert_postgres_row(
     conn_id: u64,
     db: *const c_char,
     schema: *const c_char,
@@ -2110,9 +2183,16 @@ pub extern "C" fn dbengine_insert_postgres_row(
 }
 
 /// Apply batch updates to a PostgreSQL table using a text-comparable key column.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_batch_update_postgres_rows(
+pub unsafe extern "C" fn dbengine_batch_update_postgres_rows(
     conn_id: u64,
     db: *const c_char,
     schema: *const c_char,
@@ -2178,9 +2258,16 @@ pub extern "C" fn dbengine_batch_update_postgres_rows(
 /// Returns an `ArrowCDataResponse` JSON envelope. On error returns a JSON `{"error": "..."}` object.
 /// Caller must free the metadata string with `dbengine_free_string`
 /// AND free the Arrow C Data structs with `dbengine_free_arrow_cdata(schema_ptr, array_ptr)`.
+///
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_execute_aggregate_arrow(
+pub unsafe extern "C" fn dbengine_execute_aggregate_arrow(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -2317,9 +2404,15 @@ pub extern "C" fn dbengine_cancel_operation(_conn_id: u64) -> bool {
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_execute_mongo_script(
+pub unsafe extern "C" fn dbengine_execute_mongo_script(
     conn_id: u64,
     db: *const c_char,
     script: *const c_char,
@@ -2411,7 +2504,7 @@ pub extern "C" fn dbengine_execute_mongo_script(
 /// Caller must free with `dbengine_free_string` AND `dbengine_free_arrow_cdata`.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_load_fixture_arrow(path: *const c_char, count: i64) -> *mut c_char {
+pub unsafe extern "C" fn dbengine_load_fixture_arrow(path: *const c_char, count: i64) -> *mut c_char {
     if path.is_null() {
         return error_json("null path");
     }
@@ -2450,7 +2543,7 @@ pub extern "C" fn dbengine_load_fixture_arrow(path: *const c_char, count: i64) -
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_explain_query(
+pub unsafe extern "C" fn dbengine_explain_query(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -2500,7 +2593,7 @@ pub extern "C" fn dbengine_explain_query(
         use bson::{doc, Document};
 
         let filter: Document =
-            query_parser::parse_query(&query_str).map_err(|e| error::DbEngineError::Query(e))?;
+            query_parser::parse_query(&query_str).map_err(error::DbEngineError::Query)?;
 
         let db = client.database(&db_str);
 
@@ -2552,7 +2645,7 @@ pub extern "C" fn dbengine_explain_query(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_explain_aggregate(
+pub unsafe extern "C" fn dbengine_explain_aggregate(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -2625,7 +2718,7 @@ pub extern "C" fn dbengine_explain_aggregate(
 ///   `dbengine_free_string`).
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_validate_aggregate_pipeline(
+pub unsafe extern "C" fn dbengine_validate_aggregate_pipeline(
     pipeline_json: *const c_char,
 ) -> *mut c_char {
     if pipeline_json.is_null() {
@@ -2683,7 +2776,7 @@ pub extern "C" fn dbengine_validate_aggregate_pipeline(
 /// Returns a string the caller must free with `dbengine_free_string`.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_normalize_aggregate_pipeline(
+pub unsafe extern "C" fn dbengine_normalize_aggregate_pipeline(
     pipeline_json: *const c_char,
 ) -> *mut c_char {
     if pipeline_json.is_null() {
@@ -2732,7 +2825,7 @@ fn validate_error_envelope(message: &str) -> String {
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_insert_one(
+pub unsafe extern "C" fn dbengine_insert_one(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -2805,7 +2898,7 @@ pub extern "C" fn dbengine_insert_one(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_update_one(
+pub unsafe extern "C" fn dbengine_update_one(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -2888,7 +2981,7 @@ pub extern "C" fn dbengine_update_one(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_batch_update(
+pub unsafe extern "C" fn dbengine_batch_update(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -3024,7 +3117,7 @@ pub extern "C" fn dbengine_batch_update(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_delete_one(
+pub unsafe extern "C" fn dbengine_delete_one(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -3100,7 +3193,7 @@ pub extern "C" fn dbengine_delete_one(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_get_document_json(
+pub unsafe extern "C" fn dbengine_get_document_json(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -3177,7 +3270,7 @@ pub extern "C" fn dbengine_get_document_json(
 /// Returns a JSON error object on failure.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_get_collection_info(
+pub unsafe extern "C" fn dbengine_get_collection_info(
     conn_id: u64,
     db: *const c_char,
     collection: *const c_char,
@@ -3431,7 +3524,7 @@ pub unsafe extern "C" fn dbengine_free_string(s: *mut c_char) {
 /// Returns JSON: `{"items": [{"label": "...", "kind": "...", "detail": "..."}], "trigger_range": [start, end]}`
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_get_completions(
+pub unsafe extern "C" fn dbengine_get_completions(
     db_type: *const c_char,
     query_text: *const c_char,
     cursor_pos: i32,
@@ -3468,7 +3561,7 @@ pub extern "C" fn dbengine_get_completions(
 /// serialized `sql_completion::CompletionRequest`.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_get_sql_completions(request_json: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn dbengine_get_sql_completions(request_json: *const c_char) -> *mut c_char {
     if request_json.is_null() {
         return error_json("null parameter");
     }
@@ -3497,7 +3590,7 @@ pub extern "C" fn dbengine_get_sql_completions(request_json: *const c_char) -> *
 /// Returns a JSON string. Caller must free with `dbengine_free_string`.
 #[no_mangle]
 #[must_use]
-pub extern "C" fn dbengine_build_ai_schema_digest(request_json: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn dbengine_build_ai_schema_digest(request_json: *const c_char) -> *mut c_char {
     let request_str = unsafe { CStr::from_ptr(request_json) }
         .to_str()
         .unwrap_or("");
@@ -3531,7 +3624,7 @@ pub extern "C" fn dbengine_build_ai_schema_digest(request_json: *const c_char) -
 /// `fields_json` should be a JSON object of field names to types,
 /// or legacy JSON array of field names: `["field1", "field2", ...]`
 #[no_mangle]
-pub extern "C" fn dbengine_update_schema_cache(
+pub unsafe extern "C" fn dbengine_update_schema_cache(
     db_type: *const c_char,
     collection: *const c_char,
     fields_json: *const c_char,
@@ -3586,8 +3679,14 @@ pub extern "C" fn dbengine_shutdown() {
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_save_history(
+pub unsafe extern "C" fn dbengine_save_history(
     conn_uuid: *const c_char,
     database: *const c_char,
     collection: *const c_char,
@@ -3626,8 +3725,14 @@ pub extern "C" fn dbengine_save_history(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_fetch_history(
+pub unsafe extern "C" fn dbengine_fetch_history(
     conn_uuid: *const c_char,
     database: *const c_char,
     collection: *const c_char,
@@ -3685,8 +3790,14 @@ pub extern "C" fn dbengine_delete_history_entry(id: i64) -> i32 {
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_clear_history(
+pub unsafe extern "C" fn dbengine_clear_history(
     conn_uuid: *const c_char,
     database: *const c_char,
     collection: *const c_char,
@@ -3704,8 +3815,14 @@ pub extern "C" fn dbengine_clear_history(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_save_connection_state(
+pub unsafe extern "C" fn dbengine_save_connection_state(
     conn_uuid: *const c_char,
     state_json: *const c_char,
 ) -> i32 {
@@ -3721,8 +3838,14 @@ pub extern "C" fn dbengine_save_connection_state(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_load_connection_state(
+pub unsafe extern "C" fn dbengine_load_connection_state(
     conn_uuid: *const c_char,
     out_json: *mut *mut c_char,
 ) -> i32 {
@@ -3745,8 +3868,14 @@ pub extern "C" fn dbengine_load_connection_state(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_delete_connection_state(conn_uuid: *const c_char) -> i32 {
+pub unsafe extern "C" fn dbengine_delete_connection_state(conn_uuid: *const c_char) -> i32 {
     let uuid = unsafe { CStr::from_ptr(conn_uuid).to_string_lossy().into_owned() };
 
     match view_state::delete_state(&uuid) {
@@ -3758,8 +3887,14 @@ pub extern "C" fn dbengine_delete_connection_state(conn_uuid: *const c_char) -> 
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_list_saved_connections(out_json: *mut *mut c_char) -> i32 {
+pub unsafe extern "C" fn dbengine_list_saved_connections(out_json: *mut *mut c_char) -> i32 {
     match saved_connection::list_connections() {
         Ok(items) => match serde_json::to_string(&items) {
             Ok(json) => {
@@ -3779,8 +3914,14 @@ pub extern "C" fn dbengine_list_saved_connections(out_json: *mut *mut c_char) ->
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_upsert_saved_connection(connection_json: *const c_char) -> i32 {
+pub unsafe extern "C" fn dbengine_upsert_saved_connection(connection_json: *const c_char) -> i32 {
     let json = unsafe {
         CStr::from_ptr(connection_json)
             .to_string_lossy()
@@ -3803,8 +3944,14 @@ pub extern "C" fn dbengine_upsert_saved_connection(connection_json: *const c_cha
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_delete_saved_connection(id: *const c_char) -> i32 {
+pub unsafe extern "C" fn dbengine_delete_saved_connection(id: *const c_char) -> i32 {
     let id_str = unsafe { CStr::from_ptr(id).to_string_lossy().into_owned() };
     match saved_connection::delete_connection(&id_str) {
         Ok(()) => 0,
@@ -3815,8 +3962,14 @@ pub extern "C" fn dbengine_delete_saved_connection(id: *const c_char) -> i32 {
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_touch_saved_connection(id: *const c_char, timestamp: f64) -> i32 {
+pub unsafe extern "C" fn dbengine_touch_saved_connection(id: *const c_char, timestamp: f64) -> i32 {
     let id_str = unsafe { CStr::from_ptr(id).to_string_lossy().into_owned() };
     match saved_connection::touch_connection(&id_str, timestamp) {
         Ok(()) => 0,
@@ -3827,8 +3980,14 @@ pub extern "C" fn dbengine_touch_saved_connection(id: *const c_char, timestamp: 
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_set_connection_pinned(id: *const c_char, is_pinned: bool) -> i32 {
+pub unsafe extern "C" fn dbengine_set_connection_pinned(id: *const c_char, is_pinned: bool) -> i32 {
     let id_str = unsafe { CStr::from_ptr(id).to_string_lossy().into_owned() };
     match saved_connection::set_connection_pinned(&id_str, is_pinned) {
         Ok(()) => 0,
@@ -3993,8 +4152,14 @@ pub extern "C" fn dbengine_ai_list_conversations(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_ai_get_conversation(
+pub unsafe extern "C" fn dbengine_ai_get_conversation(
     id: *const c_char,
     out_json: *mut *mut c_char,
 ) -> i32 {
@@ -4022,8 +4187,14 @@ pub extern "C" fn dbengine_ai_delete_conversation(id: *const c_char) -> i32 {
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_list_saved_aggregates(
+pub unsafe extern "C" fn dbengine_list_saved_aggregates(
     conn_uuid: *const c_char,
     database: *const c_char,
     out_json: *mut *mut c_char,
@@ -4067,8 +4238,14 @@ pub extern "C" fn dbengine_list_saved_aggregates(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_get_saved_aggregate(
+pub unsafe extern "C" fn dbengine_get_saved_aggregate(
     id: *const c_char,
     out_json: *mut *mut c_char,
 ) -> i32 {
@@ -4112,8 +4289,14 @@ pub extern "C" fn dbengine_get_saved_aggregate(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_upsert_saved_aggregate(
+pub unsafe extern "C" fn dbengine_upsert_saved_aggregate(
     id: *const c_char,
     conn_uuid: *const c_char,
     database: *const c_char,
@@ -4143,8 +4326,14 @@ pub extern "C" fn dbengine_upsert_saved_aggregate(
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_delete_saved_aggregate(id: *const c_char) -> i32 {
+pub unsafe extern "C" fn dbengine_delete_saved_aggregate(id: *const c_char) -> i32 {
     let id_str = unsafe { CStr::from_ptr(id).to_string_lossy().into_owned() };
 
     match aggregate::delete_aggregate(&id_str) {
@@ -4156,8 +4345,14 @@ pub extern "C" fn dbengine_delete_saved_aggregate(id: *const c_char) -> i32 {
     }
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_highlight_syntax(
+pub unsafe extern "C" fn dbengine_highlight_syntax(
     text: *const c_char,
     language: *const c_char,
 ) -> *mut c_char {
@@ -4193,8 +4388,14 @@ pub extern "C" fn dbengine_highlight_syntax(
     c_str.into_raw()
 }
 
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_classify_sql_risk(sql_json: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn dbengine_classify_sql_risk(sql_json: *const c_char) -> *mut c_char {
     let sql_json = unsafe { CStr::from_ptr(sql_json) }.to_str().unwrap_or("");
     let sql: String = match serde_json::from_str::<serde_json::Value>(sql_json) {
         Ok(v) => v
@@ -4229,7 +4430,7 @@ mod sql_completion_ffi_tests {
         )
         .unwrap();
 
-        let output = read(dbengine_get_sql_completions(request.as_ptr()));
+        let output = read(unsafe { dbengine_get_sql_completions(request.as_ptr()) });
         let value: serde_json::Value = serde_json::from_str(&output).unwrap();
 
         assert_eq!(value["replacement_range"], json!([0, 3]));
@@ -4260,7 +4461,7 @@ mod aggregate_pipeline_validation_tests {
     }
 
     fn assert_valid(input: &str) {
-        let p = dbengine_validate_aggregate_pipeline(ptr(input));
+        let p = unsafe { dbengine_validate_aggregate_pipeline(ptr(input)) };
         let out = read(p);
         assert!(
             out.contains("\"valid\":true"),
@@ -4270,7 +4471,7 @@ mod aggregate_pipeline_validation_tests {
     }
 
     fn assert_invalid(input: &str, contains: &str) {
-        let p = dbengine_validate_aggregate_pipeline(ptr(input));
+        let p = unsafe { dbengine_validate_aggregate_pipeline(ptr(input)) };
         let out = read(p);
         assert!(
             out.contains("\"valid\":false") && out.contains(contains),
@@ -4366,7 +4567,7 @@ mod aggregate_pipeline_validation_tests {
 
     #[test]
     fn normalize_returns_input_on_empty() {
-        let p = dbengine_normalize_aggregate_pipeline(ptr(""));
+        let p = unsafe { dbengine_normalize_aggregate_pipeline(ptr("")) };
         let out = read(p);
         assert_eq!(out, "");
     }
@@ -4374,7 +4575,7 @@ mod aggregate_pipeline_validation_tests {
     #[test]
     fn normalize_returns_input_on_invalid() {
         let bad = "not json";
-        let p = dbengine_normalize_aggregate_pipeline(ptr(bad));
+        let p = unsafe { dbengine_normalize_aggregate_pipeline(ptr(bad)) };
         let out = read(p);
         assert_eq!(out, bad);
     }
@@ -4382,7 +4583,7 @@ mod aggregate_pipeline_validation_tests {
     #[test]
     fn normalize_quotes_unquoted_keys() {
         let relaxed = r#"[{ $match: { storeCode: "STOREA" } }]"#;
-        let p = dbengine_normalize_aggregate_pipeline(ptr(relaxed));
+        let p = unsafe { dbengine_normalize_aggregate_pipeline(ptr(relaxed)) };
         let out = read(p);
         assert!(out.contains("\"$match\""), "missing quoted $match: {}", out);
         assert!(
@@ -4395,7 +4596,7 @@ mod aggregate_pipeline_validation_tests {
     #[test]
     fn normalize_strips_trailing_commas() {
         let relaxed = r#"[{ $match: { a: 1, } }]"#;
-        let p = dbengine_normalize_aggregate_pipeline(ptr(relaxed));
+        let p = unsafe { dbengine_normalize_aggregate_pipeline(ptr(relaxed)) };
         let out = read(p);
         assert!(!out.contains(", }"), "trailing comma not stripped: {}", out);
     }
@@ -4406,7 +4607,7 @@ mod aggregate_pipeline_validation_tests {
             // Pull every field from storeProfile
             { $match: { storeCode: "STOREA" } }
         ]"#;
-        let p = dbengine_normalize_aggregate_pipeline(ptr(with_comment));
+        let p = unsafe { dbengine_normalize_aggregate_pipeline(ptr(with_comment)) };
         let out = read(p);
         assert!(!out.contains("//"), "comment not stripped: {}", out);
         assert!(out.contains("\"$match\""), "missing $match: {}", out);
@@ -4600,7 +4801,7 @@ mod cell_batch_ffi_tests {
             let expected = row0.get(key).map(|v| v.to_string()).unwrap_or_default();
             let actual = decode_cell(batch, cell);
             assert_eq!(actual, expected, "col {} (key={})", i, key);
-            if row0.get(key).is_none() {
+            if !row0.contains_key(key) {
                 assert_ne!(cell.flags & render::CELL_FLAG_MISSING, 0);
             }
         }

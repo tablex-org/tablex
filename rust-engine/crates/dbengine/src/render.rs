@@ -79,7 +79,7 @@ pub fn format_cell_display_value(value: Option<&Bson>, max_bytes: usize) -> (Str
         }
         Bson::DateTime(dt) => {
             let chrono_dt = chrono::DateTime::from_timestamp_millis(dt.timestamp_millis())
-                .unwrap_or_else(|| chrono::DateTime::UNIX_EPOCH);
+                .unwrap_or(chrono::DateTime::UNIX_EPOCH);
             chrono_dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
         }
         Bson::Array(arr) => serde_json::to_string(arr).unwrap_or_else(|_| "[]".to_string()),
@@ -165,10 +165,8 @@ pub fn render_cell_text_batch(
         return RenderedCellBatch { cells, text_buffer };
     }
 
-    for row in row_start..row_end {
-        let doc = &docs[row];
-        for col in col_start..col_end {
-            let key = &column_names[col];
+    for (row, doc) in docs.iter().enumerate().take(row_end).skip(row_start) {
+        for (col, key) in column_names.iter().enumerate().take(col_end).skip(col_start) {
             let value = doc.get(key);
             let (s, flags) = format_cell_display_value(value, max_bytes_per_cell);
             let offset = text_buffer.len();

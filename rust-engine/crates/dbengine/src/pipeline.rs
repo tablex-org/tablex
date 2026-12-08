@@ -356,7 +356,7 @@ pub async fn execute_pipeline(
     max_time_ms: i64,
 ) -> Result<ArrowCDataResult, DbEngineError> {
     let plan = ensure_limit(plan);
-    let compiled = plan.compile().map_err(|e| DbEngineError::Query(e))?;
+    let compiled = plan.compile().map_err(DbEngineError::Query)?;
     execute_compiled_plan(client, db_name, compiled, max_time_ms).await
 }
 

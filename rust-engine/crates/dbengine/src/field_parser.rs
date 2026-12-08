@@ -101,7 +101,7 @@ fn format_display_value(val: &Bson) -> String {
         }
         Bson::DateTime(dt) => {
             let chrono_dt = chrono::DateTime::from_timestamp_millis(dt.timestamp_millis())
-                .unwrap_or_else(|| chrono::DateTime::UNIX_EPOCH);
+                .unwrap_or(chrono::DateTime::UNIX_EPOCH);
             chrono_dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
         }
         Bson::Null => "NULL".to_string(),
