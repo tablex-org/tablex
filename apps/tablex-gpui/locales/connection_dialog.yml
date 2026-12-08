@@ -240,6 +240,36 @@ connection_dialog:
   ca_cert:
     en: CA Cert
     vi: Chứng chỉ CA
+  redis_mode:
+    en: Mode
+    vi: Chế độ
+  redis_master:
+    en: Master name
+    vi: Tên master
+  redis_master_placeholder:
+    en: "The name the Sentinels watch, e.g. mymaster"
+    vi: "Tên mà các Sentinel theo dõi, ví dụ mymaster"
+  redis_other_sentinels:
+    en: Other Sentinels
+    vi: Sentinel khác
+  redis_other_nodes:
+    en: Other seed nodes
+    vi: Node khởi tạo khác
+  redis_nodes_placeholder:
+    en: "host:port, host:port"
+    vi: "host:port, host:port"
+  redis_sentinel_user:
+    en: Sentinel user
+    vi: User của Sentinel
+  redis_sentinel_user_placeholder:
+    en: "Only if the Sentinels have their own login"
+    vi: "Chỉ khi Sentinel có tài khoản riêng"
+  redis_sentinel_password:
+    en: Sentinel password
+    vi: Mật khẩu Sentinel
+  redis_sentinel_password_placeholder:
+    en: "Optional; saved with the connection's password"
+    vi: "Tuỳ chọn; lưu cùng mật khẩu của kết nối"
   use_tls_rediss:
     en: "Use TLS (rediss://)"
     vi: "Dùng TLS (rediss://)"

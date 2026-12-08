@@ -9,6 +9,21 @@ connection_form:
   session_time_zone_name_only:
     en: "ClickHouse takes a zone name such as UTC or Asia/Tokyo as the session time zone, not an offset"
     vi: "ClickHouse nhận tên múi giờ như UTC hoặc Asia/Tokyo cho múi giờ của phiên, không nhận độ lệch"
+  redis_mode_standalone:
+    en: "Standalone"
+    vi: "Máy chủ đơn"
+  redis_mode_sentinel:
+    en: "Sentinel"
+    vi: "Sentinel"
+  redis_mode_cluster:
+    en: "Cluster"
+    vi: "Cluster"
+  redis_master_required:
+    en: "Enter the name of the master the Sentinels watch"
+    vi: "Nhập tên master mà các Sentinel theo dõi"
+  redis_node_invalid:
+    en: "`%{p1}` is not a node: write host or host:port"
+    vi: "`%{p1}` không phải một node: viết host hoặc host:port"
   uri_required:
     en: "Connection URI is required"
     vi: "Cần nhập URI kết nối"

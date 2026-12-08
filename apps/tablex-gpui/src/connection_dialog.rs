@@ -1,4 +1,4 @@
-use crate::connection_form::ConnectionFormState;
+use crate::connection_form::{ConnectionFormState, RedisMode};
 use crate::connection_tls::{TlsFamily, TlsMode, TlsSettings};
 use crate::connections::ConnectionKind;
 use crate::agent_access::{agent_select, AgentChoice};
@@ -160,6 +160,14 @@ pub struct ConnectionDialogInputs {
     pub ca_cert: Entity<InputState>,
     /// ClickHouse HTTPS toggle (`secure=true`).
     pub secure: Rc<Cell<bool>>,
+    /// Redis: how the connection reaches its servers, the `Select` that picks it, and what Sentinels and a cluster
+    /// need besides the host (the other nodes, the master's name, the Sentinels' own login).
+    pub redis_mode: Rc<Cell<RedisMode>>,
+    redis_mode_select: Entity<SelectState<Vec<gpui::SharedString>>>,
+    redis_master: Entity<InputState>,
+    redis_nodes: Entity<InputState>,
+    redis_sentinel_user: Entity<InputState>,
+    redis_sentinel_password: Entity<InputState>,
     /// DuckDB: open the file read-only (`?mode=ro`).
     pub read_only: Rc<Cell<bool>>,
     /// The TLS/SSL tab (PostgreSQL, MySQL / MariaDB, MongoDB).
@@ -487,7 +495,29 @@ impl ConnectionDialogInputs {
             }
             _ => form.uri.clone(),
         };
+        let redis_mode_select = cx.new(|cx| {
+            SelectState::new(
+                RedisMode::ALL.iter().map(|mode| gpui::SharedString::from(mode.label())).collect::<Vec<_>>(),
+                Some(gpui_component::IndexPath::default().row(RedisMode::ALL.iter().position(|mode| *mode == form.redis_mode).unwrap_or(0))),
+                window,
+                cx,
+            )
+        });
+        let redis_input = |window: &mut Window, cx: &mut App, value: &str, placeholder: String, masked: bool| {
+            let value = value.to_owned();
+            cx.new(move |cx| InputState::new(window, cx).placeholder(placeholder).default_value(value).masked(masked))
+        };
+        let redis_master = redis_input(window, cx, &form.redis_master, t!("connection_dialog.redis_master_placeholder").into_owned(), false);
+        let redis_nodes = redis_input(window, cx, &form.redis_nodes, t!("connection_dialog.redis_nodes_placeholder").into_owned(), false);
+        let redis_sentinel_user = redis_input(window, cx, &form.redis_sentinel_user, t!("connection_dialog.redis_sentinel_user_placeholder").into_owned(), false);
+        let redis_sentinel_password = redis_input(window, cx, &form.redis_sentinel_password, t!("connection_dialog.redis_sentinel_password_placeholder").into_owned(), true);
         let mut this = Self {
+            redis_mode: Rc::new(Cell::new(form.redis_mode)),
+            redis_mode_select,
+            redis_master,
+            redis_nodes,
+            redis_sentinel_user,
+            redis_sentinel_password,
             url_revealed: Rc::new(Cell::new(false)),
             url_has_secret: Rc::new(Cell::new(password_range(&url_text).is_some_and(|range| !range.is_empty()))),
             saved_password,
@@ -805,6 +835,11 @@ impl ConnectionDialogInputs {
         form.connect_timeout = self.connect_timeout.read(cx).value().trim().to_string();
         form.ca_cert = self.ca_cert.read(cx).value().to_string();
         form.secure = self.secure.get();
+        form.redis_mode = self.redis_mode.get();
+        form.redis_master = self.redis_master.read(cx).value().to_string();
+        form.redis_nodes = self.redis_nodes.read(cx).value().to_string();
+        form.redis_sentinel_user = self.redis_sentinel_user.read(cx).value().to_string();
+        form.redis_sentinel_password = self.redis_sentinel_password.read(cx).value().to_string();
         form.read_only = self.read_only.get();
         form.tls = self.tls.read(cx);
         form.color_hex = self.color.borrow().clone();
@@ -1228,7 +1263,13 @@ impl ConnectionDialogInputs {
                     .flex_shrink_0()
                     .child(NumberInput::new(&self.port)),
             );
+        if kind == ConnectionKind::Redis {
+            fields = fields.child(self.redis_mode_rows());
+        }
         fields = fields.child(config_row(t!("connection_dialog.host"), "connection-config-host", host_and_port));
+        if kind == ConnectionKind::Redis && self.redis_mode.get() != RedisMode::Standalone {
+            fields = fields.child(self.redis_node_rows());
+        }
         if kind == ConnectionKind::Clickhouse {
             fields = fields.child(self.clickhouse_tls_rows());
         }
@@ -1325,6 +1366,47 @@ impl ConnectionDialogInputs {
                 Input::new(&self.ca_cert).appearance(true),
             ))
             .into_any_element()
+    }
+
+    /// Redis: how the connection reaches its servers.
+    fn redis_mode_rows(&self) -> AnyElement {
+        config_row(
+            t!("connection_dialog.redis_mode"),
+            "connection-config-redis-mode",
+            div().debug_selector(|| "connection-config-redis-mode-select".into()).w(px(220.0)).child(Select::new(&self.redis_mode_select)),
+        )
+    }
+
+    /// Redis Sentinels and clusters: the nodes besides the host above, the master's name and the Sentinels' own login.
+    fn redis_node_rows(&self) -> AnyElement {
+        let sentinel = self.redis_mode.get() == RedisMode::Sentinel;
+        let mut rows = div().flex().flex_col().gap(px(8.0));
+        if sentinel {
+            rows = rows.child(config_row(
+                t!("connection_dialog.redis_master"),
+                "connection-config-redis-master",
+                Input::new(&self.redis_master).appearance(true),
+            ));
+        }
+        rows = rows.child(config_row(
+            if sentinel { t!("connection_dialog.redis_other_sentinels") } else { t!("connection_dialog.redis_other_nodes") },
+            "connection-config-redis-nodes",
+            Input::new(&self.redis_nodes).appearance(true),
+        ));
+        if sentinel {
+            rows = rows
+                .child(config_row(
+                    t!("connection_dialog.redis_sentinel_user"),
+                    "connection-config-redis-sentinel-user",
+                    Input::new(&self.redis_sentinel_user).appearance(true),
+                ))
+                .child(config_row(
+                    t!("connection_dialog.redis_sentinel_password"),
+                    "connection-config-redis-sentinel-password",
+                    Input::new(&self.redis_sentinel_password).mask_toggle().appearance(true),
+                ));
+        }
+        rows.into_any_element()
     }
 
     /// Redis: the TLS toggle (`rediss://`); a default port stays 6379.
@@ -1795,6 +1877,19 @@ impl ConnectionDialogInputs {
         cx.refresh_windows();
     }
 
+    /// The Redis form of a deployment's nodes filled in and the Mode select focused (offscreen captures): a key then opens its
+    /// dropdown and moves in it, as a user's does.
+    #[cfg(all(test, feature = "bench"))]
+    pub fn focus_redis_mode_for_capture(&self, window: &mut Window, cx: &mut App) {
+        replace_input(&self.host, "sentinel-1.example.com", window, cx);
+        replace_input(&self.port, "26379", window, cx);
+        replace_input(&self.redis_master, "mymaster", window, cx);
+        replace_input(&self.redis_nodes, "sentinel-2.example.com:26379, sentinel-3.example.com:26379", window, cx);
+        replace_input(&self.redis_sentinel_user, "watch", window, cx);
+        self.redis_mode_select.update(cx, |select, cx| select.focus(window, cx));
+        cx.refresh_windows();
+    }
+
     /// Scrolls the open tab to its end, where the "Ask before agent changes" row is, and opens its dropdown
     /// (offscreen captures; the layout must have run once so the end is known).
     #[cfg(all(test, feature = "bench"))]
@@ -2108,6 +2203,9 @@ impl ConnectionDialogInputs {
             &self.uri_options,
             &self.connect_timeout,
             &self.ca_cert,
+            &self.redis_master,
+            &self.redis_nodes,
+            &self.redis_sentinel_user,
         ] {
             let field_handler = handler.clone();
             subscriptions.push(cx.subscribe(input, move |_, event: &InputEvent, cx| {
@@ -2116,6 +2214,17 @@ impl ConnectionDialogInputs {
                 }
             }));
         }
+        // The Redis mode: the URL box says the deployment, and the rows under the select change.
+        let mode = self.redis_mode.clone();
+        let mode_handler = handler.clone();
+        subscriptions.push(cx.subscribe(&self.redis_mode_select, move |select, event: &SelectEvent<Vec<gpui::SharedString>>, cx| {
+            if matches!(event, SelectEvent::Confirm(Some(_))) {
+                let row = select.read(cx).selected_index(cx).map_or(0, |index| index.row);
+                mode.set(RedisMode::ALL[row.min(RedisMode::ALL.len() - 1)]);
+                cx.refresh_windows();
+                defer_sync(handle, &mode_handler, cx, Self::sync_url_from_fields);
+            }
+        }));
         // A TLS parameter typed into the URL params moves onto the TLS tab once the box is done
         // with (not while the caret is in it).
         let options_handler = handler.clone();
@@ -2197,6 +2306,24 @@ impl ConnectionDialogInputs {
         cx.refresh_windows();
     }
 
+    /// The Redis deployment of a URL that was read: the mode and the fields under it. A URL that names no Sentinel password
+    /// leaves the one typed (the box never shows it).
+    fn set_redis_mode(&self, form: &ConnectionFormState, window: &mut Window, cx: &mut App) {
+        if form.kind != ConnectionKind::Redis {
+            return;
+        }
+        self.redis_mode.set(form.redis_mode);
+        let at = RedisMode::ALL.iter().position(|mode| *mode == form.redis_mode).unwrap_or(0);
+        self.redis_mode_select
+            .update(cx, |select, cx| select.set_selected_index(Some(gpui_component::IndexPath::default().row(at)), window, cx));
+        replace_input(&self.redis_master, &form.redis_master, window, cx);
+        replace_input(&self.redis_nodes, &form.redis_nodes, window, cx);
+        replace_input(&self.redis_sentinel_user, &form.redis_sentinel_user, window, cx);
+        if !form.redis_sentinel_password.is_empty() {
+            replace_input(&self.redis_sentinel_password, &form.redis_sentinel_password, window, cx);
+        }
+    }
+
     /// A field changed: the URL box spells the fields again (the password as the mask, or as it
     /// is while the eye is open). Not while the fields cannot make a URL (no host, a bad port),
     /// nor for a cluster URL, which the fields do not show.
@@ -2220,6 +2347,11 @@ impl ConnectionDialogInputs {
             connect_timeout: self.connect_timeout.read(cx).value().trim().to_string(),
             ca_cert: self.ca_cert.read(cx).value().to_string(),
             secure: self.secure.get(),
+            // Not the Sentinel password: the URL box is read by anyone looking at the screen.
+            redis_mode: self.redis_mode.get(),
+            redis_master: self.redis_master.read(cx).value().to_string(),
+            redis_nodes: self.redis_nodes.read(cx).value().to_string(),
+            redis_sentinel_user: self.redis_sentinel_user.read(cx).value().to_string(),
             tls: self.tls.read(cx),
             tls_secure_default: self.tls_secure_default,
             ssh: Some(crate::ssh_tunnel::SshSettings { enabled: self.ssh.enabled.get(), ..Default::default() }),
@@ -2419,6 +2551,7 @@ impl ConnectionDialogInputs {
                 replace_input(&self.connect_timeout, &form.connect_timeout, window, cx);
                 replace_input(&self.ca_cert, &form.ca_cert, window, cx);
                 self.secure.set(form.secure);
+                self.set_redis_mode(&form, window, cx);
                 self.read_only.set(form.read_only);
                 self.tls.fill(&form.tls, window, cx);
                 replace_input(&self.file_path, &form.file_path, window, cx);
@@ -5919,6 +6052,108 @@ mod tests {
         let tls = cx.read(|app| inputs.tls.read(app));
         assert_eq!((tls.mode, tls.ca_file.as_str()), (TlsMode::VerifyCa, "/etc/ca.pem"));
         assert_eq!(text_of(cx, &inputs.uri_options), "application_name=x");
+    }
+
+    /// Opens the Mode dropdown by a click and picks the entry `steps` away from the selected one (`down` or `up`) with the keyboard, as
+    /// a user does.
+    fn pick_redis_mode(cx: &mut gpui::VisualTestContext, key: &str, steps: usize) {
+        let select = cx.debug_bounds("connection-config-redis-mode-select").expect("the Mode select is drawn");
+        cx.simulate_click(select.center(), Default::default());
+        settle_dialog(cx);
+        cx.simulate_keystrokes(&format!("{}enter", format!("{key} ").repeat(steps)));
+        settle_dialog(cx);
+    }
+
+    #[gpui::test]
+    fn the_redis_mode_select_switches_between_standalone_sentinel_and_cluster_and_writes_the_url(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Redis));
+        let drawn = |cx: &mut gpui::VisualTestContext, selector: &'static str| cx.debug_bounds(selector).is_some();
+        type_in(cx, &inputs.host, "cache-1.example.test");
+        type_in(cx, &inputs.port, "26379");
+
+        // Standalone: the select, and none of what a Sentinel or a cluster adds.
+        assert_eq!(inputs.redis_mode.get(), RedisMode::Standalone);
+        assert!(drawn(cx, "connection-config-redis-mode-select"));
+        for selector in ["connection-config-redis-master", "connection-config-redis-nodes", "connection-config-redis-sentinel-user"] {
+            assert!(!drawn(cx, selector), "{selector}");
+        }
+        assert_eq!(text_of(cx, &inputs.uri), "redis://cache-1.example.test:26379");
+
+        // Sentinel: the dropdown lists the three, a pick moves the mode, the rows appear.
+        pick_redis_mode(cx, "down", 1);
+        assert_eq!(inputs.redis_mode.get(), RedisMode::Sentinel);
+        for selector in [
+            "connection-config-redis-master",
+            "connection-config-redis-nodes",
+            "connection-config-redis-sentinel-user",
+            "connection-config-redis-sentinel-password",
+        ] {
+            assert!(drawn(cx, selector), "{selector}");
+        }
+        assert!(text_of(cx, &inputs.uri).contains("mode=sentinel"), "the URL box says the mode: {}", text_of(cx, &inputs.uri));
+        type_in(cx, &inputs.redis_master, "mymaster");
+        type_in(cx, &inputs.redis_nodes, "cache-2.example.test:26379, cache-3.example.test");
+        type_in(cx, &inputs.redis_sentinel_user, "watch");
+        type_in(cx, &inputs.redis_sentinel_password, "s3cret");
+        type_in(cx, &inputs.username, "app");
+        let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Redis)));
+        assert_eq!(
+            form.persisted_uri().unwrap(),
+            "redis://app@cache-1.example.test:26379?mode=sentinel&master=mymaster&nodes=cache-2.example.test:26379,cache-3.example.test&sentinel_user=watch",
+            "the saved URL keeps no password"
+        );
+        assert!(form.runtime_uri().unwrap().contains("&sentinel_password=s3cret"), "Test connects with it");
+        assert_eq!(form.sentinel_password_from_uri().as_deref(), Some("s3cret"), "Save moves it to the credential store");
+        assert!(!text_of(cx, &inputs.uri).contains("s3cret"), "the URL box never shows it");
+
+        // Dismissing the dropdown changes nothing, and it reopens on the selection: one step down is Cluster.
+        let select = cx.debug_bounds("connection-config-redis-mode-select").expect("the select");
+        cx.simulate_click(select.center(), Default::default());
+        settle_dialog(cx);
+        cx.simulate_keystrokes("escape");
+        settle_dialog(cx);
+        assert_eq!(inputs.redis_mode.get(), RedisMode::Sentinel);
+        pick_redis_mode(cx, "down", 1);
+        assert_eq!(inputs.redis_mode.get(), RedisMode::Cluster);
+        assert!(!drawn(cx, "connection-config-redis-master") && !drawn(cx, "connection-config-redis-sentinel-user"));
+        assert!(drawn(cx, "connection-config-redis-nodes"));
+        let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Redis)));
+        assert_eq!(
+            form.persisted_uri().unwrap(),
+            "redis://app@cache-1.example.test:26379?mode=cluster&nodes=cache-2.example.test:26379,cache-3.example.test",
+            "a cluster has no master and no Sentinel login"
+        );
+
+        // Back to Standalone: the URL is the plain one again.
+        pick_redis_mode(cx, "up", 2);
+        assert_eq!(inputs.redis_mode.get(), RedisMode::Standalone);
+        assert_eq!(text_of(cx, &inputs.uri), "redis://app@cache-1.example.test:26379");
+    }
+
+    #[gpui::test]
+    fn a_saved_sentinel_url_reopens_with_its_mode_master_and_nodes_in_their_fields(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let saved = reopened(
+            ConnectionKind::Redis,
+            "rediss://app@cache-1.example.test:26379/0?mode=sentinel&master=mymaster&nodes=cache-2.example.test:26379,cache-3.example.test:26380&sentinel_user=watch&protocol=resp3",
+        );
+        assert_eq!(saved.redis_mode, RedisMode::Sentinel);
+        let (cx, inputs) = open_form(cx, saved.clone());
+        assert_eq!(inputs.redis_mode.get(), RedisMode::Sentinel);
+        assert_eq!(text_of(cx, &inputs.redis_master), "mymaster");
+        assert_eq!(text_of(cx, &inputs.redis_nodes), "cache-2.example.test:26379, cache-3.example.test:26380");
+        assert_eq!(text_of(cx, &inputs.redis_sentinel_user), "watch");
+        assert_eq!(text_of(cx, &inputs.uri_options), "protocol=resp3", "the other options stay where they were");
+        let form = cx.read(|app| inputs.read_form(app, saved.clone()));
+        assert_eq!(
+            form.persisted_uri().unwrap(),
+            "rediss://app@cache-1.example.test:26379/0?protocol=resp3&mode=sentinel&master=mymaster&nodes=cache-2.example.test:26379,cache-3.example.test:26380&sentinel_user=watch"
+        );
+        // A connection saved before Sentinel and cluster support is a standalone one, whatever its options say.
+        let old = reopened(ConnectionKind::Redis, "redis://:@cache.example.test:6379/2?protocol=resp3&mode=ro");
+        assert_eq!(old.redis_mode, RedisMode::Standalone);
+        assert_eq!(old.uri_options, "protocol=resp3&mode=ro");
     }
 
     #[gpui::test]

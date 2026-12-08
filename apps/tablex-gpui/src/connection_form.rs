@@ -7,6 +7,49 @@ use engine_connect::preset::Preset;
 use engine_storage::connection::SavedConnectionRecord;
 use uuid::Uuid;
 
+/// How a Redis connection reaches its servers. Saved as the `mode` option of the URI (nothing for
+/// [`Self::Standalone`], which is what every connection saved before it is).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RedisMode {
+    #[default]
+    Standalone,
+    /// The host and the other nodes are Sentinels; the master is named.
+    Sentinel,
+    /// The host and the other nodes are seed nodes of a cluster.
+    Cluster,
+}
+
+impl RedisMode {
+    pub const ALL: [Self; 3] = [Self::Standalone, Self::Sentinel, Self::Cluster];
+
+    /// The value of the URI's `mode` option.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::Sentinel => "sentinel",
+            Self::Cluster => "cluster",
+        }
+    }
+
+    pub fn parse(name: &str) -> Self {
+        Self::ALL.into_iter().find(|mode| name.eq_ignore_ascii_case(mode.as_str())).unwrap_or_default()
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Standalone => t!("connection_form.redis_mode_standalone"),
+            Self::Sentinel => t!("connection_form.redis_mode_sentinel"),
+            Self::Cluster => t!("connection_form.redis_mode_cluster"),
+        }
+        .into_owned()
+    }
+}
+
+/// The nodes a Redis form lists besides its host: split at commas, spaces and line breaks, without the empty ones.
+pub fn redis_node_list(text: &str) -> Vec<&str> {
+    text.split(|ch: char| ch == ',' || ch.is_whitespace()).filter(|node| !node.is_empty()).collect()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectionFormState {
     pub id: Option<Uuid>,
@@ -57,6 +100,16 @@ pub struct ConnectionFormState {
     /// driver): saved in `network_settings_json`, see [`engine_connect::preset`]. The dialog
     /// always sets it.
     pub preset: Option<&'static Preset>,
+    /// Redis: Standalone, Sentinels or a cluster. The URI's host and port are the first node of the
+    /// other two.
+    pub redis_mode: RedisMode,
+    /// Sentinel: the name of the master the Sentinels watch.
+    pub redis_master: String,
+    /// Sentinel / cluster: the other nodes, `host:port` each (see [`redis_node_list`]).
+    pub redis_nodes: String,
+    /// Sentinel: the login of the Sentinels, apart from the user and password of the servers.
+    pub redis_sentinel_user: String,
+    pub redis_sentinel_password: String,
 }
 
 impl Default for ConnectionFormState {
@@ -88,6 +141,11 @@ impl Default for ConnectionFormState {
             ssh: None,
             ssh_secrets: SshSecretInput::default(),
             preset: None,
+            redis_mode: RedisMode::default(),
+            redis_master: String::new(),
+            redis_nodes: String::new(),
+            redis_sentinel_user: String::new(),
+            redis_sentinel_password: String::new(),
         }
     }
 }
@@ -205,6 +263,7 @@ impl ConnectionFormState {
         if uri.is_empty() {
             return Err(t!("connection_form.uri_required").into_owned());
         }
+        self.validate_redis_nodes()?;
         if self.kind == ConnectionKind::Mongodb && connections::has_unencoded_mongodb_password(&uri) {
             return Err(t!("connection_form.mongo_password_encoding").into_owned());
         }
@@ -430,6 +489,7 @@ impl ConnectionFormState {
         self.database = decode_uri_component(url.path().trim_start_matches('/'));
         self.uri_options = url.query().unwrap_or_default().to_string();
         self.extract_connect_timeout();
+        self.extract_redis_options();
         self.tls = TlsSettings::default();
         if let Some(family) = TlsFamily::of(self.kind) {
             let (tls, rest) = TlsSettings::extract(family, &self.uri_options);
@@ -557,6 +617,94 @@ impl ConnectionFormState {
         self.uri_options = kept.join("&");
     }
 
+    /// The options of the URI that say how a Redis connection reaches its servers, as `key=value` text ready for the
+    /// query: none for a standalone connection.
+    fn redis_option_pairs(&self) -> Vec<(&'static str, String)> {
+        if self.kind != ConnectionKind::Redis || self.redis_mode == RedisMode::Standalone {
+            return Vec::new();
+        }
+        let encode = |text: &str| url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>();
+        let mut pairs = vec![("mode", self.redis_mode.as_str().to_owned())];
+        if self.redis_mode == RedisMode::Sentinel && !self.redis_master.trim().is_empty() {
+            pairs.push(("master", encode(self.redis_master.trim())));
+        }
+        let nodes = redis_node_list(&self.redis_nodes);
+        if !nodes.is_empty() {
+            // Readable in the URL box: a host name, `:`, a port and `,` need no escape.
+            let plain = nodes.iter().all(|node| node.chars().all(|ch| ch.is_ascii_alphanumeric() || "-._:[]".contains(ch)));
+            pairs.push(("nodes", if plain { nodes.join(",") } else { encode(&nodes.join(",")) }));
+        }
+        if self.redis_mode == RedisMode::Sentinel {
+            if !self.redis_sentinel_user.trim().is_empty() {
+                pairs.push(("sentinel_user", encode(self.redis_sentinel_user.trim())));
+            }
+            if !self.redis_sentinel_password.is_empty() {
+                pairs.push(("sentinel_password", encode(&self.redis_sentinel_password)));
+            }
+        }
+        pairs
+    }
+
+    /// Takes the Redis deployment options (see [`Self::redis_option_pairs`]) out of the URL params into their fields.
+    fn extract_redis_options(&mut self) {
+        if self.kind != ConnectionKind::Redis {
+            return;
+        }
+        self.redis_mode = RedisMode::Standalone;
+        self.redis_master.clear();
+        self.redis_nodes.clear();
+        self.redis_sentinel_user.clear();
+        self.redis_sentinel_password.clear();
+        let mut kept = Vec::new();
+        for part in self.uri_options.split('&').filter(|part| !part.is_empty()) {
+            let (key, value) = url::form_urlencoded::parse(part.as_bytes())
+                .next()
+                .map_or((String::new(), String::new()), |(key, value)| (key.into_owned(), value.into_owned()));
+            match key.as_str() {
+                "mode" if value.eq_ignore_ascii_case("sentinel") || value.eq_ignore_ascii_case("cluster") => {
+                    self.redis_mode = RedisMode::parse(&value);
+                }
+                "master" => self.redis_master = value,
+                "nodes" => self.redis_nodes = redis_node_list(&value).join(", "),
+                "sentinel_user" => self.redis_sentinel_user = value,
+                "sentinel_password" => self.redis_sentinel_password = value,
+                _ => kept.push(part),
+            }
+        }
+        self.uri_options = kept.join("&");
+    }
+
+    /// A Sentinel or cluster form must say what it needs, and every node must be `host` or `host:port`.
+    fn validate_redis_nodes(&self) -> Result<(), String> {
+        if self.kind != ConnectionKind::Redis || self.redis_mode == RedisMode::Standalone {
+            return Ok(());
+        }
+        if self.redis_mode == RedisMode::Sentinel && self.redis_master.trim().is_empty() {
+            return Err(t!("connection_form.redis_master_required").into_owned());
+        }
+        for node in redis_node_list(&self.redis_nodes) {
+            let port_ok = |port: &str| port.parse::<u16>().is_ok_and(|port| port != 0);
+            let valid = match node.rsplit_once(':') {
+                Some((host, port)) if !host.contains(':') || host.ends_with(']') => !host.is_empty() && port_ok(port),
+                Some(_) => node.starts_with('[') && node.ends_with(']'),
+                None => true,
+            };
+            if !valid {
+                return Err(t!("connection_form.redis_node_invalid", p1 = node).into_owned());
+            }
+        }
+        Ok(())
+    }
+
+    /// Redis Sentinels: the Sentinel password the form carries (typed in its field or in the URL params). Like the password it
+    /// goes to the credential store when the connection is saved, and stays out of the saved URI.
+    pub(crate) fn sentinel_password_from_uri(&self) -> Option<String> {
+        if self.kind != ConnectionKind::Redis || self.redis_mode != RedisMode::Sentinel {
+            return None;
+        }
+        connections::sentinel_password_option_of_uri(&self.effective_uri().ok()?)
+    }
+
     fn effective_uri(&self) -> Result<String, String> {
         if self.use_uri {
             let uri = self.uri.trim();
@@ -629,6 +777,14 @@ impl ConnectionFormState {
         }
         if let Some((family, tls, _)) = &tls {
             tls.append_to(*family, &mut options);
+        }
+        for (key, value) in self.redis_option_pairs() {
+            if !options.is_empty() {
+                options.push('&');
+            }
+            options.push_str(key);
+            options.push('=');
+            options.push_str(&value);
         }
         if !options.is_empty() {
             url.set_query(Some(&options));
