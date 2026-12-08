@@ -314,6 +314,7 @@ impl ConnectionDialogInputs {
         }));
         let changes_select = crate::agent_changes::changes_select(
             crate::agent_changes::level_of(changes_value.borrow().as_deref()),
+            crate::agent_changes::Scope::Connection,
             changes_production.clone(),
             window,
             cx,

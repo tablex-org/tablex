@@ -27,9 +27,18 @@ pub fn level_label(level: Level) -> std::borrow::Cow<'static, str> {
     }
 }
 
-pub fn level_description(level: Level) -> std::borrow::Cow<'static, str> {
+/// Where a dropdown sits: what "Default" follows there. A connection follows its folder, then its type,
+/// then Settings → AI; a type follows Settings → AI.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Connection,
+    Type,
+}
+
+pub fn level_description(level: Level, scope: Scope) -> std::borrow::Cow<'static, str> {
     match level {
-        None => t!("agent_changes.default_description"),
+        None if scope == Scope::Type => t!("agent_changes.default_description_type"),
+        None => t!("agent_changes.default_description_connection"),
         Some(level) => crate::i18n::lookup(&format!("agent_changes.{}_description", level.id())),
     }
 }
@@ -49,6 +58,7 @@ pub const LEVELS: [Level; 5] = [
 #[derive(Clone)]
 pub struct ChangesChoice {
     level: Level,
+    scope: Scope,
     production: Rc<Cell<bool>>,
 }
 
@@ -66,7 +76,7 @@ impl SelectItem for ChangesChoice {
     }
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let note = if self.blocked() { t!("agent_changes.never_production") } else { level_description(self.level) };
+        let note = if self.blocked() { t!("agent_changes.never_production") } else { level_description(self.level, self.scope) };
         div()
             .id(("agent-changes-item", self.level.map_or(0, |level| level as usize + 1)))
             .flex()
@@ -105,12 +115,13 @@ pub fn level_of(stored: Option<&str>) -> Level {
 /// A `Select` over [`LEVELS`] showing `selected`.
 pub fn changes_select(
     selected: Level,
+    scope: Scope,
     production: Rc<Cell<bool>>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SelectState<Vec<ChangesChoice>>> {
     let items: Vec<ChangesChoice> =
-        LEVELS.iter().map(|level| ChangesChoice { level: *level, production: production.clone() }).collect();
+        LEVELS.iter().map(|level| ChangesChoice { level: *level, scope, production: production.clone() }).collect();
     let row = LEVELS.iter().position(|level| *level == selected).unwrap_or(0);
     cx.new(|cx| SelectState::new(items, Some(IndexPath::default().row(row)), window, cx))
 }

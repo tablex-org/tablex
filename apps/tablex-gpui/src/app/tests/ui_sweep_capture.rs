@@ -877,6 +877,8 @@ fn sweep_v019_changes_type(c: &mut SweepCapture) -> Result<(), String> {
     c.settle();
     c.with_app(|this, window, cx| this.show_production_type_changes_for_capture(window, cx));
     c.settle();
+    // The type editor is at the end of the page: turn the wheel down to it.
+    c.wheel(900.0, 500.0, 6000.0);
     c.with_app(|this, window, cx| {
         if let Some(select) = this.type_changes_select_for_capture() {
             select.update(cx, |select, cx| select.focus(window, cx));
@@ -1020,6 +1022,27 @@ enum NavigatorMenu {
 }
 
 impl SweepCapture {
+    /// The wheel turned by `dy` points (positive scrolls down) over a point of the window.
+    fn wheel(&mut self, x: f32, y: f32, dy: f32) {
+        self.cx
+            .update_window(self.handle, |_, window, app| {
+                let position = gpui::point(gpui::px(x), gpui::px(y));
+                let delta = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-dy)));
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position,
+                        delta,
+                        modifiers: Default::default(),
+                        touch_phase: gpui::TouchPhase::Moved,
+                        source: Default::default(),
+                    }),
+                    app,
+                );
+            })
+            .expect("the window is open");
+        self.settle();
+    }
+
     /// A mouse press and release of `button` at a point (in points) of the window.
     fn mouse(&mut self, x: f32, y: f32, button: gpui::MouseButton) {
         self.mouse_with(x, y, button, Default::default());

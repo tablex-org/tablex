@@ -1828,6 +1828,7 @@ impl AppRoot {
         };
         let changes = crate::agent_changes::changes_select(
             changes_level,
+            crate::agent_changes::Scope::Type,
             std::rc::Rc::new(std::cell::Cell::new(production)),
             window,
             cx,

@@ -6,9 +6,12 @@ agent_changes:
   default:
     en: Default
     vi: Mặc định
-  default_description:
-    en: "Follow the next level: the folder, the connection type, then Settings → AI."
-    vi: "Theo mức kế tiếp: thư mục, loại kết nối, rồi Cài đặt → AI."
+  default_description_connection:
+    en: "Follow the folder, then the connection type, then Settings → AI."
+    vi: "Theo thư mục, rồi loại kết nối, rồi Cài đặt → AI."
+  default_description_type:
+    en: "Follow Settings → AI."
+    vi: "Theo Cài đặt → AI."
   every:
     en: Every change
     vi: Mọi thay đổi
