@@ -191,10 +191,10 @@ fn disconnect_all_in_a_group_touches_only_that_group_and_asks_about_open_transac
     });
 
     // The real group menu of "Elsewhere" (nothing of it has a transaction): New Subgroup,
-    // Select group connections, Rename, Move to Group, Disconnect All in Group.
+    // Select group connections, Rename, Move to Group, Agent Changes, Disconnect All in Group.
     let index = connection_row_index(&rig.app, rig.visual, "Elsewhere");
     right_click_row(rig.visual, index);
-    for _ in 0..5 {
+    for _ in 0..6 {
         rig.visual.simulate_keystrokes("down");
     }
     rig.visual.simulate_keystrokes("enter");

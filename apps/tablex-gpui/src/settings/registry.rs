@@ -1275,7 +1275,7 @@ fn build_registry() -> Vec<SettingDescriptor> {
             d,
         ),
         choice::<AgentLevel>(
-            place!("ai.agent_access", Ai, "Agent access", "Default agent access", "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production: the assistant puts each change to you for approval, and an MCP client runs a plain change (an insert, an update, a new table or column) without a question. Dropping, truncating and deleting without a filter, and a routine, trigger or rule that holds one, are still put to you; calling an existing routine runs as a plain change, and what it does inside is not checked. Turn on Ask before agent changes to be asked about all of them."),
+            place!("ai.agent_access", Ai, "Agent access", "Default agent access", "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production: the assistant puts each change to you for approval, and an MCP client runs a plain change (an insert, an update, a new table or column) without a question. Dropping, truncating and deleting without a filter, and a routine, trigger or rule that holds one, are still put to you; calling an existing routine runs as a plain change, and what it does inside is not checked. Set Ask before agent changes to Every change to be asked about all of them."),
             |s| s.ai.agent_access,
             |s, v| s.ai.agent_access = v,
             d,

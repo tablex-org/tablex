@@ -1464,8 +1464,8 @@ fn a_level_nobody_knows_reads_as_every_and_is_never_rewritten() {
     let path = dir.join("settings.json");
     std::fs::write(
         &path,
-        r#"{"schema_version": 7, "ai": {"agent_changes": "later", "approvals_in": "elsewhere", "ask_every_change": false, "approve_in_app_only": false},
-            "connection_types": [{"id": "test", "name": "Test", "color": "#3b82f6", "agent_changes": "later"}]}"#,
+        r##"{"schema_version": 7, "ai": {"agent_changes": "later", "approvals_in": "elsewhere", "ask_every_change": false, "approve_in_app_only": false},
+            "connection_types": [{"id": "test", "name": "Test", "color": "#3b82f6", "agent_changes": "later"}]}"##,
     )
     .unwrap();
     let loaded = store::load(&path, &store::Legacy::default());
@@ -1476,7 +1476,8 @@ fn a_level_nobody_knows_reads_as_every_and_is_never_rewritten() {
     store::save(&path, &loaded.settings).unwrap();
     let written = read_json(&path);
     assert_eq!((&written["ai"]["agent_changes"], &written["ai"]["approvals_in"]), (&json!("later"), &json!("elsewhere")));
-    assert_eq!(written["connection_types"][0]["agent_changes"], "later");
+    let types = written["connection_types"].as_array().unwrap();
+    assert_eq!(types.iter().find(|ty| ty["id"] == "test").unwrap()["agent_changes"], "later");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

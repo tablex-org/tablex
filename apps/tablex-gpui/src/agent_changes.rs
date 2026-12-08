@@ -75,7 +75,7 @@ impl SelectItem for ChangesChoice {
             .child(div().text_size(px(13.0)).text_color(theme::text()).child(level_label(self.level)))
             .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(note.clone()))
             .when(self.blocked(), |this| {
-                this.tooltip(move |window, cx| {
+                this.opacity(0.5).tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(t!("agent_changes.never_production").into_owned())
                         .build(window, cx)
                 })

@@ -274,9 +274,9 @@ impl Choice for ApprovalLevel {
 /// "Ask for agent approvals in": where `tablex-mcp` puts a question (see [`ApprovalRoute`]).
 impl Choice for ApprovalRoute {
     const OPTIONS: &'static [(&'static str, &'static str)] = &[
-        (ApprovalRoute::ClientThenApp.id(), "The MCP client, else the tablex app"),
-        (ApprovalRoute::AppOnly.id(), "Only in the tablex app"),
-        (ApprovalRoute::ClientOnly.id(), "Only in the MCP client"),
+        (ApprovalRoute::ClientThenApp.id(), "Client, then app"),
+        (ApprovalRoute::AppOnly.id(), "Only the app"),
+        (ApprovalRoute::ClientOnly.id(), "Only the client"),
     ];
     fn id(self) -> &'static str {
         ApprovalRoute::id(self)

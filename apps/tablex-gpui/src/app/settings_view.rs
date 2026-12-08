@@ -2245,7 +2245,7 @@ impl AppRoot {
                             .debug_selector(|| "connection-type-changes-select".into())
                             .flex_shrink_0()
                             .w(px(220.0))
-                            .child(Select::new(&editor.changes).menu_width(px(420.0))),
+                            .child(Select::new(&editor.changes).menu_width(px(560.0))),
                     ),
             )
             .when(!builtin, |this| {

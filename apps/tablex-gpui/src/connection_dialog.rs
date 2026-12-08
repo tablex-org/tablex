@@ -330,16 +330,16 @@ impl ConnectionDialogInputs {
                 },
             )
         };
-        let production_databases = input(
-            window,
-            cx,
-            &match profile.overrides.get(AGENT_PRODUCTION_DATABASES) {
-                Some(OverrideValue::Text(names)) => names.clone(),
-                Some(_) => "*".to_owned(),
-                None => String::new(),
-            },
-            false,
-        );
+        let production_names = match profile.overrides.get(AGENT_PRODUCTION_DATABASES) {
+            Some(OverrideValue::Text(names)) => names.clone(),
+            Some(_) => "*".to_owned(),
+            None => String::new(),
+        };
+        let production_databases = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("agent_changes.production_databases_placeholder"))
+                .default_value(production_names)
+        });
         let session_zone = input(
             window,
             cx,
@@ -1892,7 +1892,7 @@ impl ConnectionDialogInputs {
                 div()
                     .debug_selector(|| "override-control-agent.changes".into())
                     .w(px(260.0))
-                    .child(Select::new(&self.changes_select).menu_width(px(440.0))),
+                    .child(Select::new(&self.changes_select).menu_width(px(560.0))),
             )
             .child(div().mt(px(8.0)).child(heading(t!("agent_changes.production_databases"))))
             .child(help(t!("agent_changes.production_databases_help")))

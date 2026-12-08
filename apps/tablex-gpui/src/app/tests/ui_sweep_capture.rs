@@ -865,7 +865,8 @@ fn sweep_v019_changes_overrides(c: &mut SweepCapture) -> Result<(), String> {
     c.with_app(|this, window, cx| this.open_scenario_overrides_dialog(window, cx));
     c.settle();
     let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the dialog did not open")?;
-    c.with_app(|_, window, cx| inputs.show_agent_changes_for_capture(true, window, cx));
+    // Not through `with_app`: the dropdown is opened with a key, and the app must not be mid-update.
+    c.cx.update_window(c.handle, |_, window, cx| inputs.show_agent_changes_for_capture(true, window, cx)).expect("the window is open");
     c.settle();
     let name = c.name.clone();
     c.shot(&name, c.handle)

@@ -12,8 +12,9 @@ fn settings_app(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::V
         // Dialogs close at once, so focus is back on the page when they are gone.
         cx.set_reduce_motion(true);
     });
-    // Tall enough that every row of the longest page is on screen.
-    visual.simulate_resize(gpui::size(gpui::px(1300.0), gpui::px(2600.0)));
+    // Tall enough that every row of the longest page is on screen (the Connection Types editor with its
+    // "Ask before agent changes" row is the longest).
+    visual.simulate_resize(gpui::size(gpui::px(1300.0), gpui::px(3000.0)));
     visual.update(|window, _| window.activate_window());
     settle(visual);
     (app, visual)
@@ -2982,8 +2983,8 @@ fn ask_for_agent_approvals_in_offers_three_places_and_only_in_the_app_asks_about
         panic!("a choice");
     };
     let labels: Vec<_> = options.iter().map(|(id, _)| descriptor.option_text(id).into_owned()).collect();
-    assert_eq!(labels, ["The MCP client, else the tablex app", "Only in the tablex app", "Only in the MCP client"]);
-    assert_eq!(selected(&app, visual).as_deref(), Some("The MCP client, else the tablex app"));
+    assert_eq!(labels, ["Client, then app", "Only the app", "Only the client"]);
+    assert_eq!(selected(&app, visual).as_deref(), Some("Client, then app"));
 
     // Only in the tablex app: the level the user has not chosen becomes `every`, and the older key follows.
     click(visual, "setting-control-ai.approvals_in".into());
@@ -3001,7 +3002,7 @@ fn ask_for_agent_approvals_in_offers_three_places_and_only_in_the_app_asks_about
     assert!(engine_connect::profile::read_approve_in_app_only(Some(&path)));
 
     // Only in the MCP client: the app never shows a card; the older key is off.
-    assert_eq!(selected(&app, visual).as_deref(), Some("Only in the tablex app"));
+    assert_eq!(selected(&app, visual).as_deref(), Some("Only the app"));
     click(visual, "setting-control-ai.approvals_in".into());
     visual.simulate_keystrokes("down enter");
     settle(visual);

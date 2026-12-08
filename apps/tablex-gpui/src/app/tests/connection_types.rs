@@ -927,11 +927,12 @@ fn the_overrides_tab_sets_ask_before_agent_changes_and_the_production_databases_
 
     // Save: the record carries both, and reopening shows them.
     click(visual, "override-control-agent.changes".into());
-    visual.simulate_keystrokes("up up up up enter");
-    settle(visual);
-    click(visual, "override-control-agent.changes".into());
     visual.simulate_keystrokes("down down enter");
     settle(visual);
+    assert_eq!(
+        visual.update(|_, cx| inputs.changes_select_value(cx)),
+        Some(Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous))
+    );
     click(visual, "connection-save".into());
     let stored = app.read_with(visual, |this, _| this.connection_policy.profile(pg).cloned()).expect("a profile");
     assert_eq!(stored.overrides.agent_changes(), Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous));
