@@ -398,7 +398,6 @@ pub enum Recorded {
 }
 
 impl Recorded {
-    #[cfg(test)]
     pub fn id(self) -> u64 {
         match self {
             Self::Appended { id } | Self::Repeated { id } => id,
@@ -548,6 +547,18 @@ impl ErrorLog {
             .iter()
             .rev()
             .find(|entry| entry.unseen && entry.severity >= Severity::Warning)
+    }
+
+    /// Marks one entry seen (the problem it reported went away): it stays in the
+    /// log but no longer drives the status bar or the unseen count.
+    pub fn mark_entry_seen(&mut self, id: u64) {
+        let Some(index) = self.index_of(id) else { return };
+        let entry = &mut self.entries[index];
+        if entry.unseen {
+            entry.unseen = false;
+            self.unseen[entry.severity.slot()] -= 1;
+            self.revision += 1;
+        }
     }
 
     pub fn mark_seen(&mut self) {

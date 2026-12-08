@@ -1353,3 +1353,35 @@ fn the_header_keeps_run_reachable_and_folds_the_left_actions_into_a_menu_in_a_sh
     let tabs = app.read_with(visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.query_mode.is_mongo_aggregate()).count());
     assert_eq!(tabs, 2, "Create New from the menu opens a fresh pipeline");
 }
+
+// ---- a preview failure is cleared by a later preview ------------------------------------------
+
+fn agg_attention(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext) -> Option<String> {
+    app.read_with(visual, |this, _| this.error_log.log.latest_attention().map(|entry| entry.message.to_string()))
+}
+
+#[gpui::test]
+fn a_failed_preview_stops_alerting_once_a_preview_succeeds_but_a_run_failure_stays(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    app.update(visual, |this, _| {
+        this.scenario_ui.service.as_mut().unwrap().fixture_mut().fail_next_aggregate("preview", "Driver session is not connected");
+    });
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual).as_deref(), Some("Driver session is not connected"), "the failed preview alerts");
+
+    // The next preview works: the alert it left is gone, its entry stays in the log.
+    agg_type_pipeline(visual, "[{ $match: { active: true } }]");
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual), None, "a successful preview clears its own failure");
+    assert_eq!(app.read_with(visual, |this, _| this.error_log.log.len()), 1, "the history keeps it");
+
+    // A Run failure is not a preview's: a later preview leaves it.
+    app.update(visual, |this, _| {
+        this.scenario_ui.service.as_mut().unwrap().fixture_mut().fail_next_aggregate("full", "run exploded");
+    });
+    agg_click(visual, "agg-run");
+    assert_eq!(agg_attention(&app, visual).as_deref(), Some("run exploded"));
+    agg_type_pipeline(visual, "[{ $match: { active: false } }]");
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual).as_deref(), Some("run exploded"), "a preview never clears a Run failure");
+}

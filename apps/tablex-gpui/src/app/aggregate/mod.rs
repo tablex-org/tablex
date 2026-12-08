@@ -160,6 +160,8 @@ pub(super) struct TabUi {
     pub(super) notice: Option<String>,
     /// The first preview of a tab is scheduled when it first renders.
     started: bool,
+    /// Error-log entry of the last failed preview, cleared once a preview succeeds.
+    preview_failure: Option<u64>,
     /// Last text pushed into / read from the text editor, so an echoed
     /// `Change` event after a programmatic `set_value` is ignored.
     pub(super) explain: Option<run::ExplainUi>,
@@ -1036,13 +1038,17 @@ impl AppRoot {
             return;
         };
         let mut failure = None;
+        let mut recovered = None;
         // A cancelled or superseded job's answer is dropped; it only frees
         // its slot.
         if !job.cancelled && job.generation == ui.generation {
             let elapsed = u64::try_from(job.started.elapsed().as_millis()).ok();
             let slot = ui.slot_mut(job.key);
             match result {
-                Ok(output) => slot.set_docs(PreviewDocs::from_documents(&output.documents), elapsed),
+                Ok(output) => {
+                    slot.set_docs(PreviewDocs::from_documents(&output.documents), elapsed);
+                    recovered = ui.preview_failure.take();
+                }
                 Err(message) if message.contains("operation cancelled") => {
                     slot.status = PreviewStatus::Idle;
                 }
@@ -1053,7 +1059,15 @@ impl AppRoot {
             }
         }
         if let Some(message) = failure {
-            self.report_query_failure(tab_id, &message);
+            // Only a preview's own failure is remembered: a Run or Explain failure is
+            // never cleared by a later preview.
+            let id = self.report_query_failure(tab_id, &message);
+            self.aggregate_ui.tab_mut(tab_id).preview_failure = Some(id);
+        }
+        if let Some(id) = recovered {
+            // The pipeline previews fine now (the session opened, the edit fixed it): the
+            // alert it left in the status bar is stale.
+            self.error_log.log.mark_entry_seen(id);
         }
         self.pump_aggregate_previews(tab_id, cx);
         cx.notify();

@@ -409,7 +409,7 @@ impl AppRoot {
     }
 
     /// A failed query run of `tab_id`, attributed to the tab's connection.
-    pub(super) fn report_query_failure(&mut self, tab_id: u64, error: &str) {
+    pub(super) fn report_query_failure(&mut self, tab_id: u64, error: &str) -> u64 {
         let connection = self
             .workspace
             .tab(tab_id)
@@ -419,13 +419,16 @@ impl AppRoot {
             let mut report = Report::from_text(Severity::Error, Area::Query, error);
             report.message = t!("grid.server_out_of_memory").into_owned();
             report.details = Some(error.to_owned());
-            self.report_event(connection.as_deref(), report);
-            return;
+            return self.report_event(connection.as_deref(), report);
         }
-        self.report_error(Area::Query, connection.as_deref(), error);
+        self.report_event(
+            connection.as_deref(),
+            Report::from_text(Severity::Error, Area::Query, error),
+        )
     }
 
-    pub(super) fn report_event(&mut self, connection: Option<&str>, mut report: Report) {
+    /// Records `report` and returns the id of the entry that holds it.
+    pub(super) fn report_event(&mut self, connection: Option<&str>, mut report: Report) -> u64 {
         if report.connection.is_none() {
             report.connection = connection
                 .filter(|key| !key.is_empty())
@@ -441,6 +444,7 @@ impl AppRoot {
                 .map(LogEntry::to_line);
             self.error_log.queue.extend(line.map(WriteOp::Append));
         }
+        recorded.id()
     }
 
     fn error_log_connection(&self, key: &str) -> (String, String) {

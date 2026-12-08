@@ -80,6 +80,8 @@ pub struct UiFixture {
     aggregate_exports: Vec<(String, std::path::PathBuf)>,
     /// When set, the next Export Data fails with this message (error paths).
     aggregate_export_failure: Option<String>,
+    /// When set, the next aggregate request of that mode ("preview" / "full") fails with this message.
+    aggregate_failure: Option<(&'static str, String)>,
     /// Whether Mongo script runs are served by the fixture (opt-in: the
     /// default scenario refuses them, which existing flows rely on).
     mongo_scripts_enabled: bool,
@@ -420,6 +422,7 @@ impl UiFixture {
             aggregate_cancels: 0,
             aggregate_exports: Vec::new(),
             aggregate_export_failure: None,
+            aggregate_failure: None,
             // Capture runs opt in with TABLEX_FIXTURE_SCRIPTS=1.
             mongo_scripts_enabled: std::env::var("TABLEX_FIXTURE_SCRIPTS").as_deref() == Ok("1"),
             redis: None,
@@ -522,6 +525,11 @@ impl UiFixture {
     #[cfg(test)]
     pub fn fail_next_aggregate_export(&mut self, message: &str) {
         self.aggregate_export_failure = Some(message.into());
+    }
+
+    #[cfg(test)]
+    pub fn fail_next_aggregate(&mut self, mode: &'static str, message: &str) {
+        self.aggregate_failure = Some((mode, message.into()));
     }
 
     /// Stand-in for the driver's `export.mongo_aggregate`: the whole result
@@ -659,6 +667,9 @@ impl UiFixture {
             return Err("Mongo fixture connection is required".into());
         }
         let request = engine::parse_request_payload(payload).map_err(|error| error.to_string())?;
+        if !explain && self.aggregate_failure.as_ref().is_some_and(|(mode, _)| payload["mode"] == *mode) {
+            return Err(self.aggregate_failure.take().map(|(_, message)| message).unwrap_or_default());
+        }
         let identity = FixtureIdentity {
             connection: connection.into(),
             database: database.into(),
