@@ -1200,17 +1200,19 @@ fn redis_kill(target: &Target) -> Option<String> {
     }
 }
 
+/// Ten columns that fit the window of a 1360 px app beside the sidebar: a `host:port` (21 characters) gets 140 px, the ones with a
+/// short value only what it takes, and the Command the rest.
 static REDIS_CLUSTER_COLUMNS: [Column; 10] = [
-    number("ID", 140.0),
-    column("Node", 150.0),
-    column("User", 100.0),
-    column("Address", 160.0),
-    column("Name", 120.0),
-    number("Database", 90.0),
-    number("Age", 90.0),
+    number("ID", 105.0),
+    column("Node", 140.0),
+    column("User", 80.0),
+    column("Address", 140.0),
+    column("Name", 105.0),
+    number("Database", 70.0),
+    number("Age", 100.0),
     number("Idle", 90.0),
-    column("Command", 200.0),
-    column("Flags", 80.0),
+    column("Command", 120.0),
+    column("Flags", 60.0),
 ];
 
 /// The clients of a cluster: every node lists its own, so an id means something with its node.

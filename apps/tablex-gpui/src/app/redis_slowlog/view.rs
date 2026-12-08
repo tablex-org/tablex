@@ -79,8 +79,18 @@ struct SlowDelegate {
 }
 
 const COLUMNS: [(&str, f32, bool); 6] = [("id", 70.0, true), ("time", 160.0, false), ("duration", 120.0, true), ("command", 560.0, false), ("client", 170.0, false), ("client_name", 130.0, false)];
-/// The column of a cluster's log that says which master logged the entry, after the id.
-const NODE_COLUMN: (&str, f32, bool) = ("node", 150.0, false);
+/// The columns of a cluster's log (the node's after the id), narrower where the value is short so that they all fit the window of a
+/// 1360 px app beside the sidebar; the command gets the rest.
+const CLUSTER_COLUMNS: [(&str, f32, bool); 7] = [
+    ("id", 60.0, true),
+    ("node", 140.0, false),
+    ("time", 150.0, false),
+    ("duration", 115.0, true),
+    ("command", 330.0, false),
+    ("client", 140.0, false),
+    ("client_name", 100.0, false),
+];
+
 
 impl SlowDelegate {
     /// The entries come from the masters of a cluster: each says which.
@@ -90,10 +100,10 @@ impl SlowDelegate {
 
     /// The column at `ix`: [`COLUMNS`], with the node's after the id for a cluster.
     fn spec(&self, ix: usize) -> (&'static str, f32, bool) {
-        match (self.clustered(), ix) {
-            (false, ix) => COLUMNS[ix],
-            (true, 1) => NODE_COLUMN,
-            (true, ix) => COLUMNS[if ix == 0 { 0 } else { ix - 1 }],
+        if self.clustered() {
+            CLUSTER_COLUMNS[ix]
+        } else {
+            COLUMNS[ix]
         }
     }
 
