@@ -444,7 +444,7 @@ fn mongodb_reads_server_status_and_a_server_that_refuses_it_is_one_line(cx: &mut
             assert!(rig.visual.debug_bounds(Box::leak(selector.into_boxed_str())).is_some(), "{part} of {}", chart.id);
         }
     }
-    assert_eq!(chart(&first, "connections").current, [Some(12.0), Some(800.0)]);
+    assert_eq!(chart(&first, "connections").current, [Some(12.0), Some(2.0)]);
     assert_eq!(chart(&first, "memory").current, [Some(512.0 * 1_048_576.0)]);
     assert_eq!(chart(&first, "active_clients").current, [Some(2.0), Some(1.0)]);
     assert_eq!(chart(&first, "ops").current, [None], "a rate needs two readings");

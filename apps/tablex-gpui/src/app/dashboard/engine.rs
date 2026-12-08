@@ -660,11 +660,11 @@ mod tests {
     #[test]
     fn a_server_without_a_section_leaves_its_keys_out_and_is_not_an_error() {
         let values = parse_mongo_server_status(&status_4_4()).unwrap();
-        for missing in ["wt_cache_used", "wt_cache_max", "doc_returned", "doc_inserted", "doc_updated", "doc_deleted"] {
+        for missing in ["conn_active", "wt_cache_used", "wt_cache_max", "doc_returned", "doc_inserted", "doc_updated", "doc_deleted"] {
             assert_eq!(get(&values, missing), None, "{missing}");
         }
         assert_eq!((get(&values, "op_getmore"), get(&values, "net_out"), get(&values, "mem_resident")), (Some(5.0), Some(2000.0), Some(120.0 * 1_048_576.0)));
-        assert_eq!(values.len(), 13);
+        assert_eq!(values.len(), 12);
         // A word, a NaN and a missing document are not numbers.
         let odd = serde_json::json!({ "ok": 1, "opcounters": { "insert": "many", "query": { "$numberDouble": "NaN" } }, "mem": 7 });
         assert_eq!(parse_mongo_server_status(&odd).unwrap(), []);
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(eval_chart(chart("ops_read"), &second.raw, Some(&first.raw)), [Some(10.0), Some(0.0)]);
         assert_eq!(eval_chart(chart("ops_write"), &second.raw, Some(&first.raw)), [Some(2.0), Some(0.5), Some(0.0)]);
         assert_eq!(eval_chart(chart("traffic"), &second.raw, Some(&first.raw)), [Some(1000.0), Some(0.0)]);
-        assert_eq!(eval_chart(chart("connections"), &second.raw, None), [Some(41.0), Some(51_159.0)], "gauges need no second reading");
+        assert_eq!(eval_chart(chart("connections"), &second.raw, None), [Some(41.0), Some(3.0)], "gauges need no second reading");
         // The server restarted: its counters start again from a small number, which is a gap, not a negative rate.
         session.0 = Ok(status_4_4());
         let restarted = Family::Mongo.sample(&mut session, &mut probe, &clock).unwrap();
