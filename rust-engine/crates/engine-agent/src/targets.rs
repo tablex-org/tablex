@@ -172,10 +172,17 @@ fn named_databases(sql: &str, kind: ConnectionKind, lex: Option<&SqlLexOptions>,
         let mut end = at + 1;
         while end + 1 < tokens.len() && is_dot(sql, &tokens[end]) {
             match identifier(sql, &tokens[end + 1]) {
-                Some(part) => parts.push(part),
+                Some(part) => {
+                    parts.push(part);
+                    end += 2;
+                }
+                // SQL Server's `db..table`: the schema is left out.
+                None if is_dot(sql, &tokens[end + 1]) => {
+                    parts.push(String::new());
+                    end += 1;
+                }
                 None => break,
             }
-            end += 2;
         }
         if parts.len() >= needed {
             targets.add(parts.into_iter().next());
@@ -211,6 +218,12 @@ mod tests {
         assert!(!production(PostgreSql, Some("other"), "UPDATE shop.orders SET a = 1 WHERE id = 2"), "a schema");
         assert!(production(PostgreSql, Some("other"), "DROP DATABASE IF EXISTS shop"));
         assert!(production(MySql, Some("other"), "DROP SCHEMA shop"));
+        // SQL Server: `db.schema.table` and `db..table`; Oracle and Db2 only name a database in a three-part name.
+        for kind in [ConnectionKind::Mssql, ConnectionKind::Oracle, ConnectionKind::Db2] {
+            assert!(production(kind, Some("other"), "DELETE FROM shop.dbo.orders WHERE id = 1"), "{kind:?}");
+            assert!(!production(kind, Some("other"), "DELETE FROM shop.orders WHERE id = 1"), "{kind:?}: a schema");
+        }
+        assert!(production(ConnectionKind::Mssql, Some("other"), "DELETE FROM shop..orders WHERE id = 1"));
         // A string is not a name.
         assert!(!production(MySql, Some("other"), "UPDATE t SET a = 'shop.orders' WHERE id = 2"));
     }

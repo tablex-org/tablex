@@ -12,11 +12,14 @@ use std::sync::{Arc, Mutex};
 const SQL: &str = "sql1";
 const MONGO: &str = "mongo1";
 
+/// The level, the kind of change, whether it asks, whether it counts as production, and the statement.
+type Seen = (ApprovalLevel, ChangeKind, bool, bool, String);
+
 /// Asks (answers yes) exactly where the request says the user's level asks, as the MCP server does,
 /// and writes down what it saw.
 #[derive(Default)]
 struct Levelled {
-    seen: Mutex<Vec<(ApprovalLevel, ChangeKind, bool, bool, String)>>,
+    seen: Mutex<Vec<Seen>>,
 }
 
 impl WriteApprover for Levelled {

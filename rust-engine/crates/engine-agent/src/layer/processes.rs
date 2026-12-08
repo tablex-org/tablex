@@ -324,6 +324,8 @@ impl ToolLayer {
             statement: &shown,
             script: None,
             dangerous: Some(reason),
+            approval: info.approval_level(),
+            change: crate::policy::ChangeKind::Data,
             transaction: None,
         };
         self.ask_approval(ToolName::KillProcess, &info, &slot, &approval, WHAT, "approved", cancel, trace)?;

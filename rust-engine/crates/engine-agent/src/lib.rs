@@ -5,7 +5,9 @@
 //!   `commit_transaction`, `rollback_transaction`; two with [`ToolLayer::with_app`], the MCP server's
 //!   channel to the running app: `open_table`, `execute_and_show`; three with
 //!   [`ToolLayer::with_connection_admin`], which change the user's saved connections, each change put
-//!   to the user: `add_connection`, `duplicate_connection`, `remove_connection`): `list_connections`, `open_session`,
+//!   to the user: `add_connection`, `duplicate_connection`, `remove_connection`, and the two that read
+//!   and change how the user is asked about changes: `get_agent_settings`, `update_agent_settings`):
+//!   `list_connections`, `open_session`,
 //!   `close_session`, `list_namespaces`, `list_tables`, `describe_table`,
 //!   `get_schema_context`, `execute_query`, `execute_batch` (a script of SQL statements, approved
 //!   once when it is asked), `explain_query`, `execute_redis_command`, `mongo_find`, `mongo_aggregate`,

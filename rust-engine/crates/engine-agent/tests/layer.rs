@@ -2176,7 +2176,8 @@ fn a_write_the_approver_did_not_ask_about_runs_and_the_audit_says_so() {
         .filter(|e| e.tool == "execute_query")
         .map(|e| (e.outcome.clone(), e.approval.clone()))
         .collect();
-    let note = Some("auto (dangerous)".to_owned());
+    // The fake connections ask about every change (`testing::connection`), and this approver did not.
+    let note = Some("auto (every)".to_owned());
     assert_eq!(notes, [("ok".to_owned(), note.clone()), ("started".to_owned(), note)]);
 }
 
