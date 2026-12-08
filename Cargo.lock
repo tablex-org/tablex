@@ -8497,7 +8497,7 @@ dependencies = [
 
 [[package]]
 name = "tablex-gpui"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -8567,7 +8567,7 @@ dependencies = [
 
 [[package]]
 name = "tablex-mcp"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "bytes",
  "engine-agent",
