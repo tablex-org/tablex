@@ -330,7 +330,7 @@ pub(super) fn append_copy_name_items(menu: gpui_component::menu::PopupMenu, root
         };
         let (root, id) = (root.clone(), id.clone());
         menu.item(
-            PopupMenuItem::element(move |_, _| div().id(selector).debug_selector(move || selector.to_string()).child(label.clone())).on_click(move |_, _, app| {
+            PopupMenuItem::element(move |_, _| div().id(selector).debug_selector(move || selector.to_string()).child(label.clone())).icon(menu_icon(Lucide::Copy)).on_click(move |_, _, app| {
                 let _ = root.update(app, |this, cx| {
                     let ids = this.rows_for_name_action(&id);
                     this.copy_navigator_names(&ids, style, cx);

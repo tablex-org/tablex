@@ -28,6 +28,16 @@ impl ContextExportFormat {
         (Self::Text, "Text with Headers"),
     ];
 
+    /// The icon of a format in a menu: the kind of file it makes.
+    pub(in crate::app) fn icon(self) -> Icon {
+        menu_icon(match self {
+            Self::Csv | Self::CsvWithHeaders | Self::Xlsx | Self::Parquet => Lucide::FileSpreadsheet,
+            Self::Json => Lucide::FileBraces,
+            Self::Xml | Self::Html | Self::Sql => Lucide::FileCode,
+            Self::Markdown | Self::Text => Lucide::FileText,
+        })
+    }
+
     /// The name of a format in a menu: the formats' own names stay, the "with Headers" ones are text.
     pub(in crate::app) fn menu_name(self, name: &'static str) -> std::borrow::Cow<'static, str> {
         match self {

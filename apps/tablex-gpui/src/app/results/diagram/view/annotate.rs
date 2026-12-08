@@ -1082,7 +1082,7 @@ impl DiagramView {
         let mut menu = menu;
         if let Some(join) = join {
             let weak = weak.clone();
-            menu = menu.item(PopupMenuItem::new("Copy JOIN SQL").on_click(move |_, _, app| {
+            menu = menu.item(PopupMenuItem::new("Copy JOIN SQL").icon(menu_icon(Lucide::Copy)).on_click(move |_, _, app| {
                 let _ = weak.update(app, |view, cx| view.copy_join_sql(join, cx));
             }));
         }
@@ -1091,10 +1091,10 @@ impl DiagramView {
             ContextTarget::Relation(index) => Self::relation_menu(view, index, menu, window, cx),
             ContextTarget::Note(id) => {
                 let (edit, delete) = (weak.clone(), weak.clone());
-                menu.item(PopupMenuItem::new("Edit note").on_click(move |_, window, app| {
+                menu.item(PopupMenuItem::new("Edit note").icon(menu_icon(Lucide::Pencil)).on_click(move |_, window, app| {
                     let _ = edit.update(app, |view, cx| view.begin_note_edit(id, window, cx));
                 }))
-                .item(PopupMenuItem::new("Delete note").on_click(move |_, _, app| {
+                .item(PopupMenuItem::new("Delete note").icon(menu_icon(Lucide::Trash)).on_click(move |_, _, app| {
                     let _ = delete.update(app, |view, cx| view.delete_note(id, cx));
                 }))
             }
@@ -1107,16 +1107,16 @@ impl DiagramView {
                 let create = weak.clone();
                 let add_table = weak.clone();
                 let restore = weak.clone();
-                let mut menu = menu.item(PopupMenuItem::new("Add note").on_click(move |_, window, app| {
+                let mut menu = menu.item(PopupMenuItem::new("Add note").icon(menu_icon(Lucide::StickyNote)).on_click(move |_, window, app| {
                     let _ = weak.update(app, |view, cx| view.add_note(at, window, cx));
                 }));
                 if structure {
-                    menu = menu.item(PopupMenuItem::new("New table").disabled(!editable).on_click(move |_, window, app| {
+                    menu = menu.item(PopupMenuItem::new("New table").icon(menu_icon(Lucide::Table)).disabled(!editable).on_click(move |_, window, app| {
                         let _ = create.update(app, |view, cx| view.create_table_at(at, window, cx));
                     }));
                 }
                 if named {
-                    menu = menu.item(PopupMenuItem::new(tstatic!("diagram.add_table")).on_click(move |_, window, app| {
+                    menu = menu.item(PopupMenuItem::new(tstatic!("diagram.add_table")).icon(menu_icon(Lucide::Plus)).on_click(move |_, window, app| {
                         let handle = window.window_handle();
                         let _ = add_table.update(app, |_, cx| cx.emit(DiagramEvent::AddTables(handle)));
                     }));
@@ -1124,6 +1124,7 @@ impl DiagramView {
                 if removed > 0 {
                     menu = menu.item(
                         PopupMenuItem::new(format!("Show {removed} removed {}", if removed == 1 { "table" } else { "tables" }))
+                            .icon(menu_icon(Lucide::Undo2))
                             .on_click(move |_, _, app| {
                                 let _ = restore.update(app, |view, cx| view.restore_removed(cx));
                             }),
@@ -1140,7 +1141,7 @@ impl DiagramView {
             let view = view.read(cx);
             (view.entity_color(id), view.key_of(id).is_some_and(|key| view.annotations.group_of(&key).is_some()), view.action_entities(id).len())
         };
-        let menu = menu.separator().submenu("Color", window, cx, {
+        let menu = menu.separator().submenu_with_icon(Some(menu_icon(Lucide::Palette)), "Color", window, cx, {
             let weak = weak.clone();
             move |menu, _, _| {
                 let menu = SWATCHES.iter().fold(menu, |menu, &(name, color)| {
@@ -1164,6 +1165,7 @@ impl DiagramView {
         let group_weak = weak.clone();
         let menu = menu.item(
             PopupMenuItem::new(if selected > 1 { format!("Group {selected} selected tables") } else { "Group this table".to_string() })
+                .icon(menu_icon(Lucide::Group))
                 .on_click(move |_, _, app| {
                     let _ = group_weak.update(app, |view, cx| {
                         let targets = view.action_entities(id);
@@ -1173,7 +1175,7 @@ impl DiagramView {
         );
         let menu = if grouped {
             let weak = weak.clone();
-            menu.item(PopupMenuItem::new("Remove from group").on_click(move |_, _, app| {
+            menu.item(PopupMenuItem::new("Remove from group").icon(menu_icon(Lucide::Ungroup)).on_click(move |_, _, app| {
                 let _ = weak.update(app, |view, cx| view.leave_group(id, cx));
             }))
         } else {
@@ -1193,18 +1195,18 @@ impl DiagramView {
         let named = view.read(cx).named.is_some();
         let mut menu = menu
             .separator()
-            .item(PopupMenuItem::new("Add note here").on_click(move |_, window, app| {
+            .item(PopupMenuItem::new("Add note here").icon(menu_icon(Lucide::StickyNote)).on_click(move |_, window, app| {
                 let _ = weak.update(app, |view, cx| view.add_note(at, window, cx));
             }))
             .separator()
-            .item(PopupMenuItem::new("Remove from diagram").disabled(focus).on_click(move |_, _, app| {
+            .item(PopupMenuItem::new("Remove from diagram").icon(menu_icon(Lucide::CircleMinus)).disabled(focus).on_click(move |_, _, app| {
                 let _ = remove.update(app, |view, cx| {
                     let targets = view.action_entities(id);
                     view.remove_from_diagram(&targets, cx)
                 });
             }));
         if named {
-            menu = menu.item(PopupMenuItem::new(tstatic!("diagram.add_related")).on_click(move |_, _, app| {
+            menu = menu.item(PopupMenuItem::new(tstatic!("diagram.add_related")).icon(menu_icon(Lucide::Link)).on_click(move |_, _, app| {
                 let _ = related.update(app, |view, cx| {
                     let tables: Vec<TableRef> = view.action_entities(id).into_iter().filter_map(|id| view.graph()?.entities.get(id.0).map(|e| e.table.clone())).collect();
                     for table in tables {
@@ -1214,7 +1216,7 @@ impl DiagramView {
             }));
         }
         if structure {
-            menu = menu.item(PopupMenuItem::new("Drop table...").disabled(!editable || dropped).on_click(move |_, window, app| {
+            menu = menu.item(PopupMenuItem::new("Drop table...").icon(menu_icon(Lucide::Trash)).disabled(!editable || dropped).on_click(move |_, window, app| {
                 let _ = drop_table.update(app, |view, cx| view.request_drop_table(id.0, window, cx));
             }));
         }
@@ -1233,7 +1235,7 @@ impl DiagramView {
         let Some((id, optional, unique)) = logical else {
             return menu;
         };
-        let menu = menu.separator().submenu("Cardinality", window, cx, {
+        let menu = menu.separator().submenu_with_icon(Some(menu_icon(Lucide::Spline)), "Cardinality", window, cx, {
             let weak = weak.clone();
             move |menu, _, _| {
                 [(false, false), (true, false), (false, true), (true, true)].into_iter().fold(menu, |menu, (opt, uniq)| {
@@ -1246,7 +1248,7 @@ impl DiagramView {
                 })
             }
         });
-        menu.item(PopupMenuItem::new("Delete logical relationship").on_click(move |_, _, app| {
+        menu.item(PopupMenuItem::new("Delete logical relationship").icon(menu_icon(Lucide::Trash)).on_click(move |_, _, app| {
             let _ = weak.update(app, |view, cx| view.delete_relation(id, cx));
         }))
     }
@@ -1255,13 +1257,13 @@ impl DiagramView {
         let weak = view.downgrade();
         let current = view.read(cx).annotations.group(id).map(Group::rgb);
         let (rename, hide, collapse, ungroup) = (weak.clone(), weak.clone(), weak.clone(), weak.clone());
-        menu.item(PopupMenuItem::new("Rename").on_click(move |_, window, app| {
+        menu.item(PopupMenuItem::new("Rename").icon(menu_icon(Lucide::Pencil)).on_click(move |_, window, app| {
             let _ = rename.update(app, |view, cx| {
                 view.panel = Some(Panel::Layers);
                 view.begin_group_rename(id, window, cx);
             });
         }))
-        .submenu("Color", window, cx, {
+        .submenu_with_icon(Some(menu_icon(Lucide::Palette)), "Color", window, cx, {
             let weak = weak.clone();
             move |menu, _, _| {
                 SWATCHES.iter().fold(menu, |menu, &(name, color)| {
@@ -1272,14 +1274,14 @@ impl DiagramView {
                 })
             }
         })
-        .item(PopupMenuItem::new("Hide group").on_click(move |_, _, app| {
+        .item(PopupMenuItem::new("Hide group").icon(menu_icon(Lucide::EyeOff)).on_click(move |_, _, app| {
             let _ = hide.update(app, |view, cx| view.toggle_group_hidden(id, cx));
         }))
-        .item(PopupMenuItem::new("Collapse / expand").on_click(move |_, _, app| {
+        .item(PopupMenuItem::new("Collapse / expand").icon(menu_icon(Lucide::ChevronsUpDown)).on_click(move |_, _, app| {
             let _ = collapse.update(app, |view, cx| view.toggle_group_collapsed(id, cx));
         }))
         .separator()
-        .item(PopupMenuItem::new("Ungroup").on_click(move |_, _, app| {
+        .item(PopupMenuItem::new("Ungroup").icon(menu_icon(Lucide::Ungroup)).on_click(move |_, _, app| {
             let _ = ungroup.update(app, |view, cx| view.ungroup(id, cx));
         }))
     }

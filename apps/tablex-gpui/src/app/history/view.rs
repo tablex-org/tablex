@@ -22,6 +22,7 @@ use gpui_component::input::InputEvent;
 use gpui_component::menu::PopupMenu;
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
+use crate::ui::{menu_icon, Lucide};
 use gpui_component::IndexPath;
 
 use super::super::*;
@@ -195,11 +196,22 @@ impl TableDelegate for HistoryDelegate {
         let mut menu = menu;
         for act in actions_for(&row.row, analyze) {
             let (view, row) = (self.view.clone(), row.clone());
-            menu = menu.item(PopupMenuItem::new(act_label(act)).on_click(move |_, window, app| {
+            menu = menu.item(PopupMenuItem::new(act_label(act)).icon(menu_icon(act_icon(act))).on_click(move |_, window, app| {
                 let _ = view.update(app, |view, cx| view.act(act, row.clone(), window, cx));
             }));
         }
         menu
+    }
+}
+
+fn act_icon(act: Act) -> Lucide {
+    match act {
+        Act::OpenInTab => Lucide::FolderOpen,
+        Act::Copy => Lucide::Copy,
+        Act::Run => Lucide::Play,
+        Act::Analyze => Lucide::Sparkles,
+        Act::Details => Lucide::Eye,
+        Act::Delete => Lucide::Trash,
     }
 }
 

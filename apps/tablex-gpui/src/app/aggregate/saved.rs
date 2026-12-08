@@ -754,7 +754,7 @@ pub(in crate::app) fn build_saved_aggregate_menu(
     database: String,
     aggregate_id: String,
 ) -> gpui_component::menu::PopupMenu {
-    let entry = |selector: &'static str, label: &'static str, danger: bool| {
+    let entry = |selector: &'static str, label: &'static str, icon: Lucide, danger: bool| {
         PopupMenuItem::element(move |_, _| {
             let row = div()
                 .id(selector)
@@ -766,10 +766,11 @@ pub(in crate::app) fn build_saved_aggregate_menu(
                 row
             }
         })
+        .icon(menu_icon(icon))
     };
     let open = {
         let (root, connection, id) = (root.clone(), connection.clone(), aggregate_id.clone());
-        entry("agg-menu-open", tstatic!("aggregate.open"), false).on_click(move |_, _, app| {
+        entry("agg-menu-open", tstatic!("aggregate.open"), Lucide::FolderOpen, false).on_click(move |_, _, app| {
             let _ = root.update(app, |this, cx| this.open_saved_aggregate(&connection, &id, cx));
         })
     };
@@ -780,14 +781,14 @@ pub(in crate::app) fn build_saved_aggregate_menu(
             database.clone(),
             aggregate_id.clone(),
         );
-        entry("agg-menu-rename", tstatic!("aggregate.rename"), false).on_click(move |_, window, app| {
+        entry("agg-menu-rename", tstatic!("aggregate.rename"), Lucide::Pencil, false).on_click(move |_, window, app| {
             let (connection, database, id) = (connection.clone(), database.clone(), id.clone());
             let _ = root.update(app, |this, cx| {
                 this.open_rename_saved_aggregate_dialog(connection, database, id, window, cx)
             });
         })
     };
-    let delete = entry("agg-menu-delete", tstatic!("aggregate.delete"), true).on_click(move |_, window, app| {
+    let delete = entry("agg-menu-delete", tstatic!("aggregate.delete"), Lucide::Trash, true).on_click(move |_, window, app| {
         let (connection, database, id) = (connection.clone(), database.clone(), aggregate_id.clone());
         let _ = root.update(app, |this, cx| {
             this.confirm_delete_saved_aggregate(connection, database, id, window, cx)

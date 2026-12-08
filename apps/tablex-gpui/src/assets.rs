@@ -4,14 +4,44 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
+// The icons of the shared Lucide catalog (`ui::Lucide`) that the app has no file for: `icon_assets!` embeds just
+// these SVGs. An icon the app already carries under the same path (`icons/copy.svg`) is not listed here; the
+// `every_lucide_icon_the_app_uses_loads` test fails for a `Lucide::Name` that is in neither.
+gpui_kit_assets::icon_assets!(
+    ExtraIcons,
+    [
+        CircleMinus,
+        CircleStop,
+        FileBraces,
+        FileCode,
+        FileSpreadsheet,
+        FileText,
+        Group,
+        Image,
+        Layers,
+        Palette,
+        Power,
+        PowerOff,
+        Sparkles,
+        Spline,
+        StickyNote,
+        Timer,
+        Ungroup,
+    ]
+);
+
 impl AssetSource for Assets {
+    /// The app's own files first, then the selected Lucide icons.
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(asset(path).map(Cow::Borrowed))
+        match asset(path) {
+            Some(bytes) => Ok(Some(Cow::Borrowed(bytes))),
+            None => ExtraIcons.load(path),
+        }
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         if path == "icons" {
-            Ok(vec![
+            let mut names = vec![
                 "building-2.svg",
                 "check.svg",
                 "chevron-down.svg",
@@ -141,7 +171,17 @@ impl AssetSource for Assets {
             ]
             .into_iter()
             .map(SharedString::from)
-            .collect())
+            .collect::<Vec<_>>();
+            // `ExtraIcons` lists full paths (`icons/x.svg`), this list names (`x.svg`).
+            names.extend(
+                ExtraIcons
+                    .list(path)?
+                    .into_iter()
+                    .filter_map(|icon| icon.strip_prefix("icons/").map(|name| SharedString::from(name.to_owned()))),
+            );
+            names.sort();
+            names.dedup();
+            Ok(names)
         } else {
             Ok(Vec::new())
         }
@@ -307,6 +347,74 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
 
 #[cfg(test)]
 mod tests {
+    use gpui::AssetSource as _;
+
+    /// The code (the lines that are no comment) of every `.rs` file under `dir`.
+    fn sources(dir: &std::path::Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("source directory") {
+            let path = entry.expect("source entry").path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = std::fs::read_to_string(&path).expect("source file");
+                out.push(text.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n"));
+            }
+        }
+    }
+
+    /// What follows each `prefix` in `text`: a name (letters, digits, `-`) and the text after it.
+    fn names_after<'a>(text: &'a str, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+        text.match_indices(prefix).map(move |(at, _)| {
+            let rest = &text[at + prefix.len()..];
+            let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(rest.len());
+            rest.split_at(end)
+        })
+    }
+
+    /// An icon the code names must load: a `Lucide::Name` of the shared catalog (in the app's files or in
+    /// `ExtraIcons`) and an `icons/name.svg` path. A missing one draws nothing, with no error.
+    #[test]
+    fn every_icon_the_app_references_loads() {
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut checked = 0;
+        for text in &files {
+            for (name, _) in names_after(text, "Lucide::") {
+                // (A name that is no icon is a word in a string: a wrong `Lucide::Name` does not compile.)
+                if let Some(icon) = gpui_kit_assets::IconName::ALL.iter().find(|icon| format!("{icon:?}") == name) {
+                    let path = icon.path();
+                    let bytes = super::Assets.load(&path).expect("load").unwrap_or_default();
+                    assert!(!bytes.is_empty(), "Lucide::{name} is {path}: add `{name}` to `ExtraIcons`");
+                    checked += 1;
+                }
+            }
+            for (name, after) in names_after(text, "icons/") {
+                // (The `icons/{name}.svg` of a format string and the `icons/` of a comment are no path.)
+                if name.is_empty() || !after.starts_with(".svg") {
+                    continue;
+                }
+                // (`brand_logo`'s test asks for a path that is not there, on purpose.)
+                if name == "none" {
+                    continue;
+                }
+                let path = format!("icons/{name}.svg");
+                let bytes = super::Assets.load(&path).expect("load").unwrap_or_default();
+                assert!(!bytes.is_empty(), "{path} is not in the asset source");
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "the scan found only {checked} icons");
+    }
+
+    /// The listing names the selected Lucide icons too, once each.
+    #[test]
+    fn the_listing_has_the_selected_lucide_icons_once() {
+        let names = super::Assets.list("icons").expect("icon listing");
+        assert_eq!(names.iter().filter(|name| *name == "sparkles.svg").count(), 1);
+        assert_eq!(names.iter().filter(|name| *name == "copy.svg").count(), 1);
+        assert!(names.windows(2).all(|pair| pair[0] < pair[1]), "sorted and unique");
+    }
+
     #[test]
     fn component_icon_assets_are_available() {
         assert!(super::asset("icons/plus.svg").is_some());

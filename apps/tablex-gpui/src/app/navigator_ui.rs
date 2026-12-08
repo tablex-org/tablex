@@ -1862,7 +1862,7 @@ impl AppRoot {
                             );
                             if has_scope_filter {
                                 let item_root = scope_root.clone();
-                                built = built.item(PopupMenuItem::new(t!("sidebar.clear_filter")).on_click(
+                                built = built.item(PopupMenuItem::new(t!("sidebar.clear_filter")).icon(menu_icon(SidebarGlyph::Filter)).on_click(
                                     move |_, _, app| {
                                         let _ = item_root.update(app, |this, cx| {
                                             let mut options =
@@ -1883,6 +1883,7 @@ impl AppRoot {
                                 let id = selected_id.clone();
                                 built = built.item(
                                     PopupMenuItem::new(t!("sidebar.toggle_pin"))
+                                        .icon(menu_icon(Lucide::Pin))
                                         .disabled(id.is_none())
                                         .on_click(move |_, _, app| {
                                             let _ = item_root.update(app, |this, cx| {
@@ -1898,6 +1899,7 @@ impl AppRoot {
                                 let id = selected_id.clone();
                                 built = built.item(
                                     PopupMenuItem::new(t!("sidebar.hide_unhide"))
+                                        .icon(menu_icon(Lucide::EyeOff))
                                         .disabled(id.is_none())
                                         .on_click(move |_, _, app| {
                                             let _ = item_root.update(app, |this, cx| {
@@ -1922,6 +1924,7 @@ impl AppRoot {
                                 let id = settings_copy_target.clone();
                                 built = built.item(
                                     PopupMenuItem::new(t!("sidebar.copy_connection_config"))
+                                        .icon(menu_icon(SidebarGlyph::Copy))
                                         .disabled(id.is_none())
                                         .on_click(move |_, _, app| {
                                             let _ = item_root.update(app, |this, cx| {
@@ -1937,6 +1940,7 @@ impl AppRoot {
                                 let id = selected_id.clone();
                                 built = built.item(
                                     PopupMenuItem::new(t!("sidebar.export_connection_config"))
+                                        .icon(menu_icon(SidebarGlyph::Upload))
                                         .disabled(id.is_none())
                                         .on_click(move |_, window, app| {
                                             let _ = item_root.update(app, |this, cx| {
@@ -1958,6 +1962,7 @@ impl AppRoot {
                                 let item_root = settings_root.clone();
                                 built = built.item(
                                     PopupMenuItem::new(t!("sidebar.paste_connection_config"))
+                                        .icon(menu_icon(Lucide::ClipboardPaste))
                                         .on_click(move |_, window, app| {
                                             let _ = item_root.update(app, |this, cx| {
                                                 this.paste_sidebar_connection_config(window, cx);
@@ -1971,6 +1976,7 @@ impl AppRoot {
                                     PopupMenuItem::element(|_, _| {
                                         div().debug_selector(|| "sidebar-menu-reconnect-all".to_string()).child(t!("sidebar.reconnect_all"))
                                     })
+                                    .icon(menu_icon(SidebarGlyph::Refresh))
                                     .disabled(!any_connected)
                                     .on_click(move |_, window, app| {
                                         let _ = item_root.update(app, |this, cx| {
@@ -1983,6 +1989,7 @@ impl AppRoot {
                                 let item_root = settings_root.clone();
                                 built = built.item(
                                     PopupMenuItem::new(t!("sidebar.disconnect_all"))
+                                        .icon(menu_icon(SidebarGlyph::Connected))
                                         .disabled(!any_connected)
                                         .on_click(move |_, window, app| {
                                             let _ = item_root.update(app, |this, cx| {
@@ -2584,7 +2591,7 @@ impl AppRoot {
                                         })
                                         .unwrap_or(false);
                                     let parent = row_group.clone();
-                                    menu.item(PopupMenuItem::new(t!("sidebar.new_subgroup")).on_click(
+                                    menu.item(PopupMenuItem::new(t!("sidebar.new_subgroup")).icon(menu_icon(SidebarGlyph::NewGroup)).on_click(
                                         move |_, window, app| {
                                             let _ = new_root.update(app, |this, cx| {
                                                 this.open_new_sidebar_group_dialog(
@@ -2595,7 +2602,7 @@ impl AppRoot {
                                             });
                                         },
                                     ))
-                                    .item(PopupMenuItem::new(t!("sidebar.select_group_connections")).on_click(
+                                    .item(PopupMenuItem::new(t!("sidebar.select_group_connections")).icon(menu_icon(SidebarGlyph::SelectAll)).on_click(
                                         move |_, _, app| {
                                             let _ = select_root.update(app, |this, cx| {
                                                 if this
@@ -2613,7 +2620,7 @@ impl AppRoot {
                                             });
                                         },
                                     ))
-                                    .item(PopupMenuItem::new(t!("sidebar.rename_group")).on_click(
+                                    .item(PopupMenuItem::new(t!("sidebar.rename_group")).icon(menu_icon(SidebarGlyph::Edit)).on_click(
                                         move |_, window, app| {
                                             let _ = rename_root.update(app, |this, cx| {
                                                 this.open_rename_sidebar_group_dialog(
@@ -2625,7 +2632,7 @@ impl AppRoot {
                                             });
                                         },
                                     ))
-                                    .submenu(t!("sidebar.move_to_group"), window, cx, move |submenu, _, _| {
+                                    .submenu_with_icon(Some(menu_icon(SidebarGlyph::MoveToGroup)), t!("sidebar.move_to_group"), window, cx, move |submenu, _, _| {
                                         let ungroup_root = move_root.clone();
                                         let moved = row_group.clone();
                                         let mut built =
@@ -2682,6 +2689,7 @@ impl AppRoot {
                                     })
                                     .item(
                                         PopupMenuItem::new(t!("sidebar.disconnect_group"))
+                                            .icon(menu_icon(SidebarGlyph::Connected))
                                             .disabled(!group_has_connected)
                                             .on_click(move |_, window, app| {
                                                 let _ = disconnect_root.update(app, |this, cx| {
@@ -2694,7 +2702,7 @@ impl AppRoot {
                                             }),
                                     )
                                     .item(
-                                        PopupMenuItem::new(t!("sidebar.delete_group")).on_click(
+                                        PopupMenuItem::new(t!("sidebar.delete_group")).icon(menu_icon(SidebarGlyph::Trash)).on_click(
                                             move |_, window, app| {
                                                 let _ = delete_root.update(app, |this, cx| {
                                                     this.confirm_delete_sidebar_group(
@@ -2753,7 +2761,7 @@ impl AppRoot {
                                     let (source_root, source_row) =
                                         (source_root.clone(), source_row.clone());
                                     let copy_id = source_row.id.clone();
-                                    let menu = menu.item(PopupMenuItem::new(t!("sidebar.view_source")).on_click(
+                                    let menu = menu.item(PopupMenuItem::new(t!("sidebar.view_source")).icon(menu_icon(Lucide::FileCode)).on_click(
                                         move |_, _, app| {
                                             let _ = source_root.update(app, |this, cx| {
                                                 this.handle_navigator_open(&source_row, cx);
@@ -2810,7 +2818,7 @@ impl AppRoot {
                             return base
                                 .context_menu(move |menu, window, cx| {
                                     let (open_root, open_row) = (item_root.clone(), item_row.clone());
-                                    let menu = menu.item(PopupMenuItem::new(t!("sidebar.open")).on_click(move |_, _, app| {
+                                    let menu = menu.item(PopupMenuItem::new(t!("sidebar.open")).icon(menu_icon(Lucide::FolderOpen)).on_click(move |_, _, app| {
                                         let _ = open_root.update(app, |this, cx| this.handle_navigator_open(&open_row, cx));
                                     }));
                                     let menu = sidebar_names::append_copy_name_items(
@@ -2824,6 +2832,7 @@ impl AppRoot {
                                             PopupMenuItem::element(move |_, _| {
                                                 div().debug_selector(|| "sidebar-menu-copy-definition".to_string()).child(t!("sidebar.copy_definition"))
                                             })
+                                            .icon(menu_icon(SidebarGlyph::Copy))
                                             .on_click(move |_, _, app| {
                                                 app.write_to_clipboard(gpui::ClipboardItem::new_string(definition.clone()));
                                             }),
@@ -2873,6 +2882,7 @@ impl AppRoot {
                                 let query_root = query_root.clone();
                                 let query_id = query_id.clone();
                                 PopupMenuItem::new(t!("titlebar.new_query"))
+                                    .icon(menu_icon(Lucide::SquareTerminal))
                                     .disabled(!can_query)
                                     .on_click(move |_, _, app| {
                                         let _ = query_root.update(app, |this, cx| {
@@ -2916,11 +2926,11 @@ impl AppRoot {
                                             menu, &ask_root, &ask_id, cx,
                                         );
                                         let menu = menu
-                                            .menu(t!("sidebar.open"), Box::new(OpenNavigatorNode))
-                                            .menu(t!("sidebar.copy_sql"), Box::new(CopyNavigatorSql));
+                                            .menu_with_icon(t!("sidebar.open"), menu_icon(Lucide::FolderOpen), Box::new(OpenNavigatorNode))
+                                            .menu_with_icon(t!("sidebar.copy_sql"), menu_icon(SidebarGlyph::Copy), Box::new(CopyNavigatorSql));
                                         let menu = match view_source.clone() {
                                             Some((source_root, source_row)) => menu.item(
-                                                PopupMenuItem::new(t!("sidebar.view_source")).on_click(
+                                                PopupMenuItem::new(t!("sidebar.view_source")).icon(menu_icon(Lucide::FileCode)).on_click(
                                                     move |_, _, app| {
                                                         let _ = source_root.update(app, |this, cx| {
                                                             this.open_schema_object_source(
@@ -2941,6 +2951,7 @@ impl AppRoot {
                                                 PopupMenuItem::new(
                                                     t!("sidebar.ask_assistant_about_table"),
                                                 )
+                                                .icon(menu_icon(Lucide::Sparkles))
                                                 .on_click({
                                                     let (ask_root, ask_id) = (ask_root.clone(), ask_id.clone());
                                                     move |_, window, app| {
@@ -3057,7 +3068,7 @@ impl AppRoot {
                                             super::sidebar_pins::pin_menu_head(menu, &open_root, &open_id, cx);
                                         if can_open {
                                             built =
-                                                built.item(PopupMenuItem::new(t!("sidebar.open")).on_click(
+                                                built.item(PopupMenuItem::new(t!("sidebar.open")).icon(menu_icon(Lucide::FolderOpen)).on_click(
                                                     move |_, _, app| {
                                                         let _ =
                                                             open_root.update(app, |this, cx| {
@@ -3108,7 +3119,7 @@ impl AppRoot {
                                     let menu = match diagram_id.clone() {
                                         Some(id) => {
                                             let root = diagram_root.clone();
-                                            menu.item(PopupMenuItem::new(t!("sidebar.view_diagram")).on_click(move |_, _, app| {
+                                            menu.item(PopupMenuItem::new(t!("sidebar.view_diagram")).icon(menu_icon(Lucide::Network)).on_click(move |_, _, app| {
                                                 let _ = root.update(app, |this, cx| {
                                                     this.open_diagram_for_node(&id, cx);
                                                 });
@@ -3119,7 +3130,7 @@ impl AppRoot {
                                     let menu = match diagram_id.clone() {
                                         Some(id) => {
                                             let root = diagram_root.clone();
-                                            menu.item(PopupMenuItem::new(t!("diagram.menu_new")).on_click(move |_, window, app| {
+                                            menu.item(PopupMenuItem::new(t!("diagram.menu_new")).icon(menu_icon(Lucide::CirclePlus)).on_click(move |_, window, app| {
                                                 let _ = root.update(app, |this, cx| {
                                                     this.open_new_diagram_for_node(&id, window, cx);
                                                 });

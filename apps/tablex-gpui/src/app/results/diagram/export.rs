@@ -55,6 +55,16 @@ impl ExportFormat {
         }
     }
 
+    /// The icon of the format in the Export menu: a picture, or the kind of text file it makes.
+    pub(in crate::app) fn icon(self) -> crate::ui::Lucide {
+        use crate::ui::Lucide;
+        match self {
+            Self::Svg | Self::Png => Lucide::Image,
+            Self::Mermaid | Self::Dbml => Lucide::FileCode,
+            Self::Json => Lucide::FileBraces,
+        }
+    }
+
     pub(in crate::app) fn extension(self) -> &'static str {
         match self {
             Self::Svg => "svg",

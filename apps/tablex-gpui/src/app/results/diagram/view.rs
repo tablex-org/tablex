@@ -972,7 +972,7 @@ impl DiagramView {
                                 )
                             });
                             let view = view.clone();
-                            menu.separator().item(PopupMenuItem::new("Fit").on_click(move |_, _, app| {
+                            menu.separator().item(PopupMenuItem::new("Fit").icon(menu_icon(Lucide::Maximize)).on_click(move |_, _, app| {
                                 let _ = view.update(app, |this, cx| this.fit(cx));
                             }))
                         }
@@ -1078,12 +1078,12 @@ impl DiagramView {
                                 .into_iter()
                                 .fold(menu, |menu, format| {
                                     let view = view.clone();
-                                    menu.item(PopupMenuItem::new(format.label()).on_click(move |_, _, app| {
+                                    menu.item(PopupMenuItem::new(format.label()).icon(menu_icon(format.icon())).on_click(move |_, _, app| {
                                         let _ = view.update(app, |this, cx| this.export(format, cx));
                                     }))
                                 })
                                 .separator()
-                                .item(PopupMenuItem::new(tstatic!("diagram.export_ddl")).on_click(move |_, _, app| {
+                                .item(PopupMenuItem::new(tstatic!("diagram.export_ddl")).icon(menu_icon(Lucide::Database)).on_click(move |_, _, app| {
                                     let _ = ddl.update(app, |this, cx| this.export_ddl(cx));
                                 }))
                         }

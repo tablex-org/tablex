@@ -22,6 +22,7 @@ use crate::sessions::{ConnectionSessions, ConnectionStatus};
 use crate::staged_sql::{DeleteRowRequest, InsertRowRequest, MutationValue};
 use crate::ui_scenario::{FixtureKind, FixtureOutcome, FixtureService, UiScenario};
 use crate::workspace::{QueryMode, QueryModeExt, Tab, TabKind, TabMetadata, WorkspaceState};
+use crate::ui::{menu_icon, Lucide};
 use crate::{theme, ui};
 use engine_driver_api::{Capability, MutationRequest, OperationId, QueryRequest};
 use engine_export::{ExportDialect, ExportFormat, TableExporter};

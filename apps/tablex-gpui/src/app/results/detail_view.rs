@@ -526,10 +526,10 @@ impl AppRoot {
             .context_menu(move |menu, _, _| {
                 let close_root = root.clone();
                 let others_root = root.clone();
-                menu.item(PopupMenuItem::new(t!("common.close")).on_click(move |_, _, app| {
+                menu.item(PopupMenuItem::new(t!("common.close")).icon(menu_icon(IconName::Close)).on_click(move |_, _, app| {
                     let _ = close_root.update(app, |this, cx| this.close_cell_detail_tab(tab_id, tab, cx));
                 }))
-                .item(PopupMenuItem::new(t!("grid.close_others")).on_click(move |_, _, app| {
+                .item(PopupMenuItem::new(t!("grid.close_others")).icon(menu_icon(IconName::Close)).on_click(move |_, _, app| {
                     let _ = others_root
                         .update(app, |this, cx| this.close_other_cell_detail_tabs(tab_id, tab, cx));
                 }))

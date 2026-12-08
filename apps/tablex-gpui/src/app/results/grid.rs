@@ -1129,13 +1129,13 @@ impl AppRoot {
                         move |submenu, window, cx| {
                             use crate::app::results::copy::{CopyFormat, CopyScope};
                             let submenu = [
-                                (t!("grid.copy_cell"), CopyScope::Cell),
-                                (t!("grid.copy_selected_rows"), CopyScope::Rows),
-                                (t!("grid.copy_all_current_page"), CopyScope::Page),
-                                (t!("grid.copy_column_names"), CopyScope::ColumnNames),
-                            ].into_iter().fold(submenu.scrollable(true), |submenu, (label, scope)| {
+                                (t!("grid.copy_cell"), Lucide::Copy, CopyScope::Cell),
+                                (t!("grid.copy_selected_rows"), Lucide::Rows3, CopyScope::Rows),
+                                (t!("grid.copy_all_current_page"), Lucide::Table, CopyScope::Page),
+                                (t!("grid.copy_column_names"), Lucide::Columns3, CopyScope::ColumnNames),
+                            ].into_iter().fold(submenu.scrollable(true), |submenu, (label, icon, scope)| {
                                 let root = copy_root.clone();
-                                submenu.item(PopupMenuItem::new(label).on_click(move |_, _, app| {
+                                submenu.item(PopupMenuItem::new(label).icon(menu_icon(icon)).on_click(move |_, _, app| {
                                     let _ = root.update(app, |this, cx| this.copy_scope_to_clipboard(tab_id, scope, CopyFormat::Smart, cx));
                                 }))
                             });
@@ -1414,6 +1414,7 @@ impl AppRoot {
                                     let format = *format;
                                     submenu.item(
                                         PopupMenuItem::new(format.menu_name(label))
+                                            .icon(format.icon())
                                             .disabled(format == crate::app::results::export::ContextExportFormat::Sql && !sql_available)
                                             .on_click(move |_, window, app| {
                                                 let _ = root.update(app, |this, cx| this.export_context_selection(tab_id, format, false, window, cx));
@@ -1429,6 +1430,7 @@ impl AppRoot {
                                     let format = *format;
                                     submenu.item(
                                         PopupMenuItem::new(t!("grid.export_page", label = format.menu_name(label)))
+                                            .icon(format.icon())
                                             .disabled(format == crate::app::results::export::ContextExportFormat::Sql && !sql_available)
                                             .on_click(move |_, window, app| {
                                                 let _ = root.update(app, |this, cx| this.export_context_selection(tab_id, format, true, window, cx));

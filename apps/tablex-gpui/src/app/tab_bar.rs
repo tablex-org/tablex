@@ -2499,6 +2499,7 @@ pub(super) enum MenuIcon {
     None,
     Glyph(TabGlyph),
     Named(&'static str),
+    Lucide(Lucide),
 }
 
 /// Declarative menu content; the gpui menu and the tests both consume it, so
@@ -2605,7 +2606,7 @@ pub(super) fn tab_menu_entries(state: &TabMenuState) -> Vec<TabMenuEntry> {
         entries.push(E::item(
             "Move to Other Pane",
             TabCommand::MoveToOtherPane,
-            MenuIcon::None,
+            MenuIcon::Lucide(Lucide::ArrowLeftRight),
         ));
         entries.push(E::item("Close Pane", TabCommand::ClosePane, close));
     }
@@ -2730,6 +2731,7 @@ fn menu_item(
         MenuIcon::Named("close") => item.icon(Icon::new(IconName::Close)),
         MenuIcon::Named("reopen") => item.icon(Icon::new(IconName::Undo2)),
         MenuIcon::Named(_) => item.icon(Icon::new(IconName::Copy)),
+        MenuIcon::Lucide(name) => item.icon(Icon::new(*name)),
     };
     // Shows the key binding; the click handler above still wins.
     match command {
@@ -2754,7 +2756,7 @@ fn append_entries(
             TabMenuEntry::Separator => menu = menu.separator(),
             TabMenuEntry::GroupBySubmenu => {
                 let root = root.clone();
-                menu = menu.submenu(tab_menu_text("Group Tabs By"), window, cx, move |sub, _, _| {
+                menu = menu.submenu_with_icon(Some(menu_icon(Lucide::Layers)), tab_menu_text("Group Tabs By"), window, cx, move |sub, _, _| {
                     group_by_entries(group_by)
                         .iter()
                         .filter_map(|entry| menu_item(&root, tab_id, entry))

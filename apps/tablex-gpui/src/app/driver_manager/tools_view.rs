@@ -615,6 +615,7 @@ impl AppRoot {
                             let (root, id) = (root.clone(), id.clone());
                             menu.item(
                                 PopupMenuItem::new(t!("driver_manager.action_remove"))
+                                    .icon(menu_icon(Lucide::Trash))
                                     .disabled(!can_remove)
                                     .on_click(move |_, _, app| {
                                         let _ = root.update(app, |this, cx| {

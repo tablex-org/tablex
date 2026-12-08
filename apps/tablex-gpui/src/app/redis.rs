@@ -631,11 +631,14 @@ impl AppRoot {
             .dropdown_menu({
                 let root = cx.entity().downgrade();
                 move |menu, _, _| {
-                    [(crate::redis_download::Format::Json, t!("redis.download_json")), (crate::redis_download::Format::Csv, t!("redis.download_csv"))]
+                    [
+                        (crate::redis_download::Format::Json, t!("redis.download_json"), Lucide::FileBraces),
+                        (crate::redis_download::Format::Csv, t!("redis.download_csv"), Lucide::FileSpreadsheet),
+                    ]
                         .into_iter()
-                        .fold(menu, |menu, (format, label)| {
+                        .fold(menu, |menu, (format, label, icon)| {
                             let root = root.clone();
-                            menu.item(PopupMenuItem::new(label).on_click(move |_, window, app| {
+                            menu.item(PopupMenuItem::new(label).icon(menu_icon(icon)).on_click(move |_, window, app| {
                                 let _ = root.update(app, |this, cx| this.download_redis_value(tab_id, format, window, cx));
                             }))
                         })
@@ -2033,10 +2036,10 @@ pub(super) fn build_redis_node_menu(
     root: gpui::WeakEntity<AppRoot>,
     target: RedisTarget,
 ) -> gpui_component::menu::PopupMenu {
-    let item = |label: &'static str, root: &gpui::WeakEntity<AppRoot>, action: MenuAction| {
+    let item = |label: &'static str, icon: Icon, root: &gpui::WeakEntity<AppRoot>, action: MenuAction| {
         let root = root.clone();
         let action = std::rc::Rc::new(action);
-        PopupMenuItem::new(label).on_click(move |_, window, app| {
+        PopupMenuItem::new(label).icon(icon).on_click(move |_, window, app| {
             let action = action.clone();
             let _ = root.update(app, |this, cx| action(this, window, cx));
         })
@@ -2045,30 +2048,30 @@ pub(super) fn build_redis_node_menu(
         RedisTarget::Key { connection, db, key_raw, display, node } => {
             let open = {
                 let node = node.clone();
-                item(tstatic!("redis.open"), &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.open"), menu_icon(Lucide::FolderOpen), &root, Box::new(move |this, _, cx| {
                     this.open_redis_key_node(&node, cx);
                 }))
             };
             let copy = {
                 let display = display.clone();
-                item(tstatic!("redis.copy_key_name"), &root, Box::new(move |_, _, cx| {
+                item(tstatic!("redis.copy_key_name"), menu_icon(Lucide::Copy), &root, Box::new(move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(display.clone()));
                 }))
             };
             let rename = {
                 let (connection, db, key_raw, display) = (connection.clone(), db.clone(), key_raw.clone(), display.clone());
-                item(tstatic!("redis.rename"), &root, Box::new(move |this, window, cx| {
+                item(tstatic!("redis.rename"), menu_icon(Lucide::Pencil), &root, Box::new(move |this, window, cx| {
                     this.open_redis_rename_form(&connection, &db, &key_raw, &display, window, cx);
                 }))
             };
             let ttl = {
                 let (connection, db, key_raw, display) = (connection.clone(), db.clone(), key_raw.clone(), display.clone());
-                item(tstatic!("redis.set_expiry"), &root, Box::new(move |this, window, cx| {
+                item(tstatic!("redis.set_expiry"), menu_icon(Lucide::Timer), &root, Box::new(move |this, window, cx| {
                     let tab_id = this.open_redis_key_tab(&connection, &db, &key_raw, &display, cx);
                     this.open_redis_ttl_dialog(tab_id, window, cx);
                 }))
             };
-            let delete = item(tstatic!("redis.delete"), &root, Box::new(move |this, window, cx| {
+            let delete = item(tstatic!("redis.delete"), menu_icon(Lucide::Trash), &root, Box::new(move |this, window, cx| {
                 this.confirm_delete_redis_key_named(&connection, &db, &key_raw, &display, window, cx);
             }));
             menu.item(open).item(copy).separator().item(rename).item(ttl).separator().item(delete)
@@ -2076,11 +2079,11 @@ pub(super) fn build_redis_node_menu(
         RedisTarget::Namespace { connection, db, prefix } => {
             let copy = {
                 let prefix = prefix.clone();
-                item(tstatic!("redis.copy_prefix"), &root, Box::new(move |_, _, cx| {
+                item(tstatic!("redis.copy_prefix"), menu_icon(Lucide::Copy), &root, Box::new(move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(prefix.clone()));
                 }))
             };
-            let only = item(tstatic!("redis.show_only_this_namespace"), &root, Box::new(move |this, _, cx| {
+            let only = item(tstatic!("redis.show_only_this_namespace"), menu_icon(super::navigator_ui::SidebarGlyph::Filter), &root, Box::new(move |this, _, cx| {
                 let node = NavigatorNodeId::Provider { connection: connection.clone(), node: format!("database:{db}") };
                 let mut filter = this.navigator.redis_filter(&node);
                 filter.pattern = redis::subtree_pattern(&prefix, this.navigator.redis_delimiter(&connection));
@@ -2091,32 +2094,32 @@ pub(super) fn build_redis_node_menu(
         RedisTarget::Database { connection, db, node } => {
             let new_key = {
                 let (connection, db) = (connection.clone(), db.clone());
-                item(tstatic!("redis.new_key"), &root, Box::new(move |this, window, cx| {
+                item(tstatic!("redis.new_key"), menu_icon(Lucide::CirclePlus), &root, Box::new(move |this, window, cx| {
                     this.open_redis_new_key_dialog(&connection, &db, window, cx);
                 }))
             };
             let filter = {
                 let node = node.clone();
-                item(tstatic!("redis.filter_keys"), &root, Box::new(move |this, window, cx| {
+                item(tstatic!("redis.filter_keys"), menu_icon(super::navigator_ui::SidebarGlyph::Filter), &root, Box::new(move |this, window, cx| {
                     this.open_redis_filter_dialog(node.clone(), window, cx);
                 }))
             };
             let clear = {
                 let node = node.clone();
-                item(tstatic!("redis.clear_filter"), &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.clear_filter"), menu_icon(super::navigator_ui::SidebarGlyph::Filter), &root, Box::new(move |this, _, cx| {
                     this.apply_redis_filter(&node, KeyFilter::default(), cx);
                 }))
             };
             let console = {
                 let node = node.clone();
-                item(tstatic!("redis.new_query"), &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.new_query"), menu_icon(Lucide::SquareTerminal), &root, Box::new(move |this, _, cx| {
                     this.open_redis_console_for_node(&node);
                     this.notify_chrome(cx);
                 }))
             };
             let info = {
                 let (connection, db) = (connection.clone(), db.clone());
-                item(tstatic!("redis.server_info"), &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.server_info"), menu_icon(Lucide::Info), &root, Box::new(move |this, _, cx| {
                     let tab = this.open_redis_console_tab(&connection, &db);
                     if let Some(tab_state) = this.workspace.tab_mut(tab) {
                         tab_state.sql = "INFO".into();
@@ -2138,7 +2141,7 @@ pub(super) fn build_redis_node_menu(
             let pubsub = panel("redis-menu-pubsub", t!("redis.pubsub"), "icons/arrow-left-right.svg", false);
             let refresh = {
                 let (connection, db) = (connection.clone(), db.clone());
-                item(tstatic!("redis.refresh"), &root, Box::new(move |this, _, cx| {
+                item(tstatic!("redis.refresh"), menu_icon(Lucide::RefreshCw), &root, Box::new(move |this, _, cx| {
                     this.reload_redis_database(&connection, &db, cx);
                 }))
             };

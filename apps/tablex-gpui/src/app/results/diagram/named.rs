@@ -427,7 +427,7 @@ pub(in crate::app) fn append_diagram_items(
     };
     let label = if several { t!("diagram.add_tables_to") } else { t!("diagram.add_to") };
     let root_for_list = root.clone();
-    menu.submenu(label, window, cx, move |submenu, _, cx| {
+    menu.submenu_with_icon(Some(crate::ui::menu_icon(crate::ui::Lucide::Network)), label, window, cx, move |submenu, _, cx| {
         let diagrams = root_for_list.update(cx, |this, _| this.named_diagrams_of(&connection)).unwrap_or_default();
         let submenu = diagrams.into_iter().fold(submenu, |submenu, diagram| {
             let (root, tables, diagram_id) = (root_for_list.clone(), tables.clone(), diagram.id.clone());

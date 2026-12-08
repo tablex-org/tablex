@@ -336,7 +336,7 @@ pub(super) fn build_mongo_index_menu(menu: PopupMenu, root: WeakEntity<AppRoot>,
 
 /// The menu of the Indexes folder: Refresh.
 pub(super) fn build_mongo_index_folder_menu(menu: PopupMenu, root: WeakEntity<AppRoot>, connection: String, database: String, collection: String) -> PopupMenu {
-    menu.item(PopupMenuItem::new(t!("menu.refresh")).on_click(move |_, _, app| {
+    menu.item(PopupMenuItem::new(t!("menu.refresh")).icon(menu_icon(Lucide::RefreshCw)).on_click(move |_, _, app| {
         let _ = root.update(app, |this, cx| this.refresh_mongo_index_folder(&connection, &database, &collection, cx));
     }))
 }

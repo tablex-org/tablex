@@ -465,7 +465,7 @@ impl AppRoot {
                     .dropdown_menu(move |menu, _, _| {
                         let root = root.clone();
                         let import_root = root.clone();
-                        menu.item(PopupMenuItem::new(t!("driver_manager.menu_import")).on_click(
+                        menu.item(PopupMenuItem::new(t!("driver_manager.menu_import")).icon(menu_icon(Lucide::Download)).on_click(
                             move |_, _, app| {
                                 let _ =
                                     import_root.update(app, |this, cx| this.import_local_driver(cx));
@@ -1218,21 +1218,21 @@ fn driver_menu(
     can_reinstall: bool,
 ) -> PopupMenu {
     type MenuAction = Rc<dyn Fn(&mut AppRoot, &mut Window, &mut Context<AppRoot>)>;
-    let item = |label: std::borrow::Cow<'static, str>, run: MenuAction| {
+    let item = |label: std::borrow::Cow<'static, str>, icon: Lucide, run: MenuAction| {
         let root = root.clone();
-        PopupMenuItem::new(label).on_click(move |_, window, app| {
+        PopupMenuItem::new(label).icon(menu_icon(icon)).on_click(move |_, window, app| {
             let _ = root.update(app, |this, cx| run(this, window, cx));
         })
     };
     let (toggle, remove, reinstall, rollback, reveal, copy) = (id.to_string(), id.to_string(), id.to_string(), id.to_string(), id.to_string(), id.to_string());
     menu.item(if disabled {
-        item(t!("driver_manager.action_enable"), Rc::new(move |this, _, cx| this.set_driver_disabled(toggle.clone(), false, cx)))
+        item(t!("driver_manager.action_enable"), Lucide::Power, Rc::new(move |this, _, cx| this.set_driver_disabled(toggle.clone(), false, cx)))
     } else {
-        item(t!("driver_manager.menu_disable"), Rc::new(move |this, window, cx| this.request_driver_removal(toggle.clone(), false, window, cx)))
+        item(t!("driver_manager.menu_disable"), Lucide::PowerOff, Rc::new(move |this, window, cx| this.request_driver_removal(toggle.clone(), false, window, cx)))
     })
-    .item(item(t!("driver_manager.action_uninstall"), Rc::new(move |this, window, cx| this.request_driver_removal(remove.clone(), true, window, cx))))
+    .item(item(t!("driver_manager.action_uninstall"), Lucide::Trash, Rc::new(move |this, window, cx| this.request_driver_removal(remove.clone(), true, window, cx))))
     .item(
-        item(t!("driver_manager.menu_reinstall"), Rc::new(move |this, _, cx| {
+        item(t!("driver_manager.menu_reinstall"), Lucide::RefreshCw, Rc::new(move |this, _, cx| {
             let entry = this.driver_ui.model.row(&reinstall).and_then(|row| row.entry.clone());
             if let Some(entry) = entry {
                 this.enqueue_driver_install(entry, JobKind::Reinstall, cx);
@@ -1241,12 +1241,12 @@ fn driver_menu(
         .disabled(!can_reinstall),
     )
     .item(
-        item(t!("driver_manager.menu_rollback"), Rc::new(move |this, window, cx| this.request_driver_rollback(rollback.clone(), window, cx)))
+        item(t!("driver_manager.menu_rollback"), Lucide::Undo2, Rc::new(move |this, window, cx| this.request_driver_rollback(rollback.clone(), window, cx)))
             .disabled(!has_previous),
     )
     .separator()
-    .item(item(t!("driver_manager.menu_show_in_finder"), Rc::new(move |this, _, cx| this.reveal_driver(&reveal, cx))))
-    .item(item(t!("driver_manager.menu_copy_details"), Rc::new(move |this, _, cx| this.copy_driver_details(&copy, cx))))
+    .item(item(t!("driver_manager.menu_show_in_finder"), Lucide::FolderOpen, Rc::new(move |this, _, cx| this.reveal_driver(&reveal, cx))))
+    .item(item(t!("driver_manager.menu_copy_details"), Lucide::Copy, Rc::new(move |this, _, cx| this.copy_driver_details(&copy, cx))))
 }
 
 #[cfg(test)]

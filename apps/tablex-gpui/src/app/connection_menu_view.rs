@@ -17,10 +17,6 @@ fn connection_label(this: &AppRoot, connection_id: &str) -> String {
         .unwrap_or_else(|| "Connection".into())
 }
 
-fn menu_icon(glyph: navigator_ui::SidebarGlyph) -> Icon {
-    Icon::new(glyph).size(px(12.0))
-}
-
 fn history_menu_contents(
     submenu: PopupMenu,
     root: gpui::WeakEntity<AppRoot>,
@@ -1286,7 +1282,7 @@ pub(super) fn build_connection_menu(
     );
     let info_root = menu_root.clone();
     let info_id = connection_id.clone();
-    let menu = menu.submenu(t!("menu.copy_connection_info"), window, cx, move |submenu, _, _| {
+    let menu = menu.submenu_with_icon(Some(menu_icon(navigator_ui::SidebarGlyph::Copy)), t!("menu.copy_connection_info"), window, cx, move |submenu, _, _| {
         let mut built = submenu;
         for (label, item, action) in [
             (
@@ -1354,7 +1350,7 @@ pub(super) fn build_connection_menu(
     let _ = history_root.update(cx, |this, cx| {
         let _ = this.request_saved_query_history(&history_id, cx);
     });
-    let menu = menu.submenu(t!("menu.query_history"), window, cx, move |submenu, _, cx| {
+    let menu = menu.submenu_with_icon(Some(menu_icon(navigator_ui::SidebarGlyph::History)), t!("menu.query_history"), window, cx, move |submenu, _, cx| {
         let weak_submenu = cx.entity().downgrade();
         let _ = history_root.update(cx, |this, _| {
             this.history_popup = Some((
@@ -1694,7 +1690,7 @@ pub(super) fn build_connection_menu(
             // Its address and route, no secret, as a file of the project the user picks.
             let add_root = menu_root.clone();
             let add_id = connection_id.clone();
-            menu.submenu(t!("project.add_to_project"), window, cx, move |submenu, _, _| {
+            menu.submenu_with_icon(Some(menu_icon(Lucide::FolderOpen)), t!("project.add_to_project"), window, cx, move |submenu, _, _| {
                 let mut built = submenu;
                 for (key, name) in &projects {
                     let (root, id, key) = (add_root.clone(), add_id.clone(), key.clone());

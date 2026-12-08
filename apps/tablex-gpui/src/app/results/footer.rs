@@ -189,6 +189,7 @@ impl FooterMenu {
                     let refresh = root.clone();
                     let menu = menu.item(
                         footer_entry("more-refresh", t!("grid.refresh").into_owned())
+                            .icon(menu_icon(Lucide::RefreshCw))
                             .disabled(self.editing_document || self.shell_result)
                             .on_click(move |_, window, app| {
                                 let _ = refresh.update(app, |this, cx| this.refresh_tab_results(tab_id, window, cx));
@@ -200,18 +201,18 @@ impl FooterMenu {
                     } else {
                         let (root, is_mongo, auto_refresh) = (root.clone(), self.is_mongo, self.auto_refresh);
                         let label = auto_refresh.map_or_else(|| t!("grid.auto_refresh_off").into_owned(), |seconds| t!("grid.auto_refresh_every", seconds = seconds).into_owned());
-                        menu.submenu(label, window, cx, move |submenu, _, _| auto_refresh_menu(submenu, &root, tab_id, is_mongo, auto_refresh))
+                        menu.submenu_with_icon(Some(menu_icon(Lucide::Timer)), label, window, cx, move |submenu, _, _| auto_refresh_menu(submenu, &root, tab_id, is_mongo, auto_refresh))
                     }
                 }
                 FooterPart::Rows => self.rows(menu),
                 FooterPart::History => {
                     let (undo, redo) = (root.clone(), root.clone());
-                    menu.item(footer_entry("more-undo", t!("grid.undo").into_owned()).disabled(!self.can_undo || self.commit_running).on_click(
+                    menu.item(footer_entry("more-undo", t!("grid.undo").into_owned()).icon(menu_icon(Lucide::Undo2)).disabled(!self.can_undo || self.commit_running).on_click(
                         move |_, _, app| {
                             let _ = undo.update(app, |this, cx| this.undo_mongo_mutation(tab_id, cx));
                         },
                     ))
-                    .item(footer_entry("more-redo", t!("grid.redo").into_owned()).disabled(!self.can_redo || self.commit_running).on_click(
+                    .item(footer_entry("more-redo", t!("grid.redo").into_owned()).icon(menu_icon(Lucide::Redo2)).disabled(!self.can_redo || self.commit_running).on_click(
                         move |_, _, app| {
                             let _ = redo.update(app, |this, cx| this.redo_mongo_mutation(tab_id, cx));
                         },
@@ -219,12 +220,12 @@ impl FooterMenu {
                 }
                 FooterPart::Pagination => {
                     let (previous, next) = (root.clone(), root.clone());
-                    menu.item(footer_entry("more-previous", t!("grid.previous").into_owned()).disabled(!self.can_previous).on_click(
+                    menu.item(footer_entry("more-previous", t!("grid.previous").into_owned()).icon(menu_icon(Lucide::ChevronLeft)).disabled(!self.can_previous).on_click(
                         move |_, _, app| {
                             let _ = previous.update(app, |this, cx| this.page_tab_query(tab_id, false, cx));
                         },
                     ))
-                    .item(footer_entry("more-next", t!("grid.next").into_owned()).disabled(!self.can_next).on_click(move |_, _, app| {
+                    .item(footer_entry("more-next", t!("grid.next").into_owned()).icon(menu_icon(Lucide::ChevronRight)).disabled(!self.can_next).on_click(move |_, _, app| {
                         let _ = next.update(app, |this, cx| this.page_tab_query(tab_id, true, cx));
                     }))
                 }
@@ -268,33 +269,35 @@ impl FooterMenu {
         if self.is_redis_key {
             let add = root.clone();
             return menu
-                .item(footer_entry("more-add", t!("grid.add").into_owned()).on_click(move |_, window, app| {
+                .item(footer_entry("more-add", t!("grid.add").into_owned()).icon(menu_icon(Lucide::CirclePlus)).on_click(move |_, window, app| {
                     let _ = add.update(app, |this, cx| this.open_redis_add_dialog(tab_id, window, cx));
                 }))
-                .item(footer_entry("more-edit", t!("grid.edit").into_owned()).disabled(!self.has_selection).on_click(move |_, window, app| {
+                .item(footer_entry("more-edit", t!("grid.edit").into_owned()).icon(menu_icon(Lucide::Pencil)).disabled(!self.has_selection).on_click(move |_, window, app| {
                     let _ = edit.update(app, |this, cx| this.open_redis_element_editor(tab_id, window, cx));
                 }))
-                .item(footer_entry("more-delete", t!("grid.remove").into_owned()).disabled(!self.has_selection).on_click(move |_, window, app| {
+                .item(footer_entry("more-delete", t!("grid.remove").into_owned()).icon(menu_icon(Lucide::Trash)).disabled(!self.has_selection).on_click(move |_, window, app| {
                     let _ = delete.update(app, |this, cx| this.confirm_delete_redis_element(tab_id, window, cx));
                 }));
         }
-        let edit_item = footer_entry("more-edit", t!("grid.edit").into_owned()).disabled(!self.has_selection || busy).on_click(move |_, window, app| {
+        let edit_item = footer_entry("more-edit", t!("grid.edit").into_owned()).icon(menu_icon(Lucide::Pencil)).disabled(!self.has_selection || busy).on_click(move |_, window, app| {
             let _ = edit.update(app, |this, cx| this.open_cell_editor(tab_id, window, cx));
         });
         let delete_item = footer_entry("more-delete", t!("grid.delete").into_owned())
+            .icon(menu_icon(Lucide::Trash))
             .disabled(if self.is_mongo { !self.can_delete || self.commit_running } else { !self.has_selection || busy })
             .on_click(move |_, window, app| {
                 let _ = delete.update(app, |this, cx| this.confirm_delete_selected_row(tab_id, window, cx));
             });
         if self.is_mongo {
             let (new, duplicate) = (root.clone(), root.clone());
-            menu.item(footer_entry("more-new-document", t!("grid.new_document").into_owned()).disabled(self.commit_running).on_click(
+            menu.item(footer_entry("more-new-document", t!("grid.new_document").into_owned()).icon(menu_icon(Lucide::CirclePlus)).disabled(self.commit_running).on_click(
                 move |_, window, app| {
                     let _ = new.update(app, |this, cx| this.open_mongo_insert_row_editor_from_menu(tab_id, window, cx));
                 },
             ))
             .item(
                 footer_entry("more-duplicate", t!("grid.duplicate_selected").into_owned())
+                    .icon(menu_icon(Lucide::CopyPlus))
                     .disabled(!self.has_selection || self.commit_running)
                     .on_click(move |_, window, app| {
                         let _ = duplicate.update(app, |this, cx| this.open_mongo_duplicate_row_editor(tab_id, window, cx));
@@ -304,7 +307,7 @@ impl FooterMenu {
             .item(delete_item)
         } else {
             let insert = root.clone();
-            menu.item(footer_entry("more-insert", t!("grid.insert_row").into_owned()).disabled(!self.can_insert || self.sql_busy).on_click(
+            menu.item(footer_entry("more-insert", t!("grid.insert_row").into_owned()).icon(menu_icon(Lucide::CirclePlus)).disabled(!self.can_insert || self.sql_busy).on_click(
                 move |_, window, app| {
                     let _ = insert.update(app, |this, cx| this.open_insert_row_editor(tab_id, window, cx));
                 },
@@ -336,6 +339,7 @@ fn auto_refresh_menu(
     let mut menu = menu
         .item(
             PopupMenuItem::new(t!("grid.customize"))
+                .icon(menu_icon(Lucide::SlidersHorizontal))
                 .disabled(!is_mongo)
                 .on_click(move |_, window, app| {
                     let _ = root_customize.update(app, |this, cx| {
@@ -345,6 +349,7 @@ fn auto_refresh_menu(
         )
         .item(
             PopupMenuItem::new(t!("grid.stop"))
+                .icon(menu_icon(Lucide::CircleStop))
                 .disabled(auto_refresh.is_none())
                 .on_click(move |_, _, app| {
                     let _ = root_stop.update(app, |this, cx| {
@@ -681,7 +686,7 @@ impl AppRoot {
                             let selected_root = root.clone();
                             let format = *format;
                             menu.item(
-                                PopupMenuItem::new(t!("app_text.current_page", label = format.menu_name(label))).on_click(
+                                PopupMenuItem::new(t!("app_text.current_page", label = format.menu_name(label))).icon(format.icon()).on_click(
                                     move |_, window, app| {
                                         let _ = page_root.update(app, |this, cx| {
                                             this.export_context_selection(tab_id, format, true, window, cx)
@@ -690,7 +695,7 @@ impl AppRoot {
                                 ),
                             )
                             .item(
-                                PopupMenuItem::new(t!("grid.export_selected_cells", label = format.menu_name(label))).on_click(
+                                PopupMenuItem::new(t!("grid.export_selected_cells", label = format.menu_name(label))).icon(format.icon()).on_click(
                                     move |_, window, app| {
                                         let _ = selected_root.update(app, |this, cx| {
                                             this.export_context_selection(tab_id, format, false, window, cx)
@@ -702,6 +707,7 @@ impl AppRoot {
                         .when(result_sets > 1, |menu| {
                             menu.separator().item(
                                 PopupMenuItem::new(t!("grid.export_all_result_sets", count = result_sets))
+                                    .icon(menu_icon(Lucide::FileSpreadsheet))
                                     .on_click(move |_, window, app| {
                                         let _ = sets_root.update(app, |this, cx| this.export_all_result_sets(tab_id, window, cx));
                                     }),
@@ -889,7 +895,7 @@ impl AppRoot {
                     let root_new = root_add.clone();
                     let root_duplicate = root_add.clone();
                     menu.item(
-                        PopupMenuItem::new(t!("grid.new_document")).on_click(move |_, window, app| {
+                        PopupMenuItem::new(t!("grid.new_document")).icon(menu_icon(Lucide::CirclePlus)).on_click(move |_, window, app| {
                             let _ = root_new.update(app, |this, cx| {
                                 this.open_mongo_insert_row_editor_from_menu(tab_id, window, cx);
                             });
@@ -897,6 +903,7 @@ impl AppRoot {
                     )
                     .item(
                         PopupMenuItem::new(t!("grid.duplicate_selected"))
+                            .icon(menu_icon(Lucide::CopyPlus))
                             .disabled(!has_selection)
                             .on_click(move |_, window, app| {
                                 let _ = root_duplicate.update(app, |this, cx| {

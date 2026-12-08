@@ -83,7 +83,7 @@ pub(super) fn append_selected_connection_menu(
     menu.separator()
         .label(t!("sidebar.selected_connections", count = count))
         .item(
-            PopupMenuItem::new(t!("sidebar.group_selected")).on_click(move |_, window, app| {
+            PopupMenuItem::new(t!("sidebar.group_selected")).icon(menu_icon(Lucide::FolderPlus)).on_click(move |_, window, app| {
                 let _ = group_root.update(app, |this, cx| {
                     if this.selected_sidebar_snapshot_matches(&group_ids) {
                         this.open_create_selected_group_dialog(window, cx);
@@ -91,7 +91,8 @@ pub(super) fn append_selected_connection_menu(
                 });
             }),
         )
-        .submenu(
+        .submenu_with_icon(
+            Some(menu_icon(Lucide::FolderInput)),
             t!("sidebar.move_selected_to_group"),
             window,
             cx,
@@ -121,7 +122,7 @@ pub(super) fn append_selected_connection_menu(
             },
         )
         .item(
-            PopupMenuItem::new(t!("sidebar.hide_selected_connections")).on_click(move |_, _, app| {
+            PopupMenuItem::new(t!("sidebar.hide_selected_connections")).icon(menu_icon(Lucide::EyeOff)).on_click(move |_, _, app| {
                 let _ = hide_root.update(app, |this, cx| {
                     if this.selected_sidebar_snapshot_matches(&hide_ids) {
                         let _ = this.hide_selected_sidebar_connections(true, cx);
@@ -130,7 +131,7 @@ pub(super) fn append_selected_connection_menu(
             }),
         )
         .item(
-            PopupMenuItem::new(t!("sidebar.delete_selected_connections", count = count)).on_click(
+            PopupMenuItem::new(t!("sidebar.delete_selected_connections", count = count)).icon(menu_icon(Lucide::Trash)).on_click(
                 move |_, window, app| {
                     let _ = delete_root.update(app, |this, cx| {
                         if this.selected_sidebar_snapshot_matches(&snapshot) {
@@ -141,7 +142,7 @@ pub(super) fn append_selected_connection_menu(
             ),
         )
         .item(
-            PopupMenuItem::new(t!("sidebar.copy_selected_configs", count = count)).on_click(
+            PopupMenuItem::new(t!("sidebar.copy_selected_configs", count = count)).icon(menu_icon(Lucide::Copy)).on_click(
                 move |_, _, app| {
                     let _ = copy_root.update(app, |this, cx| {
                         if this.selected_sidebar_snapshot_matches(&copy_ids) {
@@ -152,7 +153,7 @@ pub(super) fn append_selected_connection_menu(
             ),
         )
         .item(
-            PopupMenuItem::new(t!("sidebar.export_selected_configs", count = count)).on_click(
+            PopupMenuItem::new(t!("sidebar.export_selected_configs", count = count)).icon(menu_icon(Lucide::Upload)).on_click(
                 move |_, window, app| {
                     let _ = export_root.update(app, |this, cx| {
                         if this.selected_sidebar_snapshot_matches(&export_ids) {
@@ -164,7 +165,7 @@ pub(super) fn append_selected_connection_menu(
         )
         .separator()
         .item(
-            PopupMenuItem::new(t!("sidebar.select_all_visible_connections")).on_click(move |_, _, app| {
+            PopupMenuItem::new(t!("sidebar.select_all_visible_connections")).icon(menu_icon(Lucide::ListChecks)).on_click(move |_, _, app| {
                 let _ = select_root.update(app, |this, cx| {
                     this.navigator.select_all_connections();
                     cx.notify();
@@ -172,7 +173,7 @@ pub(super) fn append_selected_connection_menu(
             }),
         )
         .item(
-            PopupMenuItem::new(t!("sidebar.exit_selection")).on_click(move |_, _, app| {
+            PopupMenuItem::new(t!("sidebar.exit_selection")).icon(menu_icon(IconName::Close)).on_click(move |_, _, app| {
                 let _ = exit_root.update(app, |this, cx| {
                     this.navigator.clear_multi_selection();
                     cx.notify();

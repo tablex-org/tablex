@@ -5,6 +5,16 @@ use gpui_component::{Icon, IconName};
 
 use crate::theme;
 
+/// The shared Lucide catalog: `Lucide::Copy` is `icons/copy.svg`. An icon the app does not carry as a file is
+/// listed in `assets::ExtraIcons`, which embeds just that SVG.
+pub use gpui_kit_assets::IconName as Lucide;
+
+/// The icon of a menu item, at the 12 px of the app's other menu icons: a `Lucide` name, an `IconName`, or one of
+/// the app's own glyph enums.
+pub fn menu_icon(icon: impl gpui_component::IconNamed) -> Icon {
+    Icon::new(icon).size(px(12.0))
+}
+
 pub fn icon_button(
     id: impl Into<gpui::ElementId>,
     icon: IconName,
