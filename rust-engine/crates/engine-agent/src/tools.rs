@@ -47,10 +47,11 @@ pub enum ToolName {
     ListProcesses,
     KillProcess,
     ServerStats,
+    GetDdl,
 }
 
 impl ToolName {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::ListConnections,
         Self::OpenSession,
         Self::CloseSession,
@@ -81,6 +82,7 @@ impl ToolName {
         Self::ListProcesses,
         Self::KillProcess,
         Self::ServerStats,
+        Self::GetDdl,
     ];
 
     /// The tools that work inside one database of a connection, and so are limited by its
@@ -107,6 +109,7 @@ impl ToolName {
                 | Self::OpenTable
                 | Self::ExecuteAndShow
                 | Self::ListProcesses
+                | Self::GetDdl
         )
     }
 
@@ -144,7 +147,7 @@ impl ToolName {
     /// `with_server_tools` offers (the MCP server's; the in-app assistant has the app's own
     /// Process List).
     pub const fn is_server_tool(self) -> bool {
-        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats)
+        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats | Self::GetDdl)
     }
 
     /// The tools only a layer built with `with_connection_admin` offers (they change the user's
@@ -188,6 +191,7 @@ impl ToolName {
             Self::ListProcesses => "list_processes",
             Self::KillProcess => "kill_process",
             Self::ServerStats => "server_stats",
+            Self::GetDdl => "get_ddl",
         }
     }
 
@@ -220,6 +224,7 @@ impl ToolName {
             | Self::GetSchemaContext
             | Self::ListRoutines
             | Self::GetRoutineSource
+            | Self::GetDdl
             | Self::OpenTable => AgentAccess::SchemaOnly,
             // A script is judged statement by statement: a write in it needs `read_write`.
             Self::ExecuteQuery
@@ -284,6 +289,7 @@ impl ToolName {
             | Self::ListRoutines
             | Self::GetRoutineSource
             | Self::ListProcesses
+            | Self::GetDdl
             | Self::ServerStats => hints(true, false, true, true),
             // Ends a session of the server, or the statement it runs: asked again, the session is gone.
             Self::KillProcess => hints(false, true, true, true),
@@ -342,6 +348,80 @@ impl RoutineKind {
             | SchemaObjectKind::Package => None,
         }
     }
+}
+
+/// What `get_ddl` writes out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DdlKind {
+    Table,
+    View,
+    MaterializedView,
+    Function,
+    Procedure,
+    Trigger,
+    Event,
+    Sequence,
+    /// A PostgreSQL enum, composite or domain type.
+    Type,
+    /// An Oracle package (specification and body).
+    Package,
+    Index,
+    /// A MongoDB collection or view.
+    Collection,
+}
+
+impl DdlKind {
+    /// The kind of schema object the driver reads as source text; `None` for the table-like kinds
+    /// (read through the table's description), an index and a collection.
+    pub const fn object_kind(self) -> Option<SchemaObjectKind> {
+        Some(match self {
+            Self::Function => SchemaObjectKind::Function,
+            Self::Procedure => SchemaObjectKind::Procedure,
+            Self::Trigger => SchemaObjectKind::Trigger,
+            Self::Event => SchemaObjectKind::Event,
+            Self::Sequence => SchemaObjectKind::Sequence,
+            Self::Type => SchemaObjectKind::Type,
+            Self::Package => SchemaObjectKind::Package,
+            Self::Table | Self::View | Self::MaterializedView | Self::Index | Self::Collection => return None,
+        })
+    }
+}
+
+/// `get_ddl`: the statement that creates one object, as the server or the driver prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GetDdlRequest {
+    pub connection_id: String,
+    /// The object's own name (a collection's name on MongoDB).
+    pub name: String,
+    /// Left out: a table (a collection on MongoDB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DdlKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// The table of an `index` or a `trigger`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+    /// PostgreSQL overloads of a function or procedure: the input argument types, e.g. `integer, text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetDdlResult {
+    pub kind: DdlKind,
+    pub name: String,
+    /// The statement (`sql`), or on MongoDB the collection's options, validator and indexes as JSON text (`json`).
+    pub ddl: String,
+    pub format: String,
+    /// The text was cut to the byte limit.
+    pub truncated: bool,
+    /// How the text was made when the server does not print it (a composed `CREATE INDEX`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

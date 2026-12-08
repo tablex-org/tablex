@@ -73,6 +73,20 @@ fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
 const CONNECTION_ID: &str = "Connection id from list_connections.";
 const ACCESS_LEVELS: [&str; 4] = ["off", "schema_only", "read", "read_write"];
 const ROUTINE_KINDS: [&str; 4] = ["function", "procedure", "trigger", "event"];
+const DDL_KINDS: [&str; 12] = [
+    "table",
+    "view",
+    "materialized_view",
+    "function",
+    "procedure",
+    "trigger",
+    "event",
+    "sequence",
+    "type",
+    "package",
+    "index",
+    "collection",
+];
 const KINDS: [&str; 11] = [
     "postgresql",
     "mysql",
@@ -1210,6 +1224,43 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             ),
             example: json!({"connection_id": "c1", "id": "4242", "mode": "cancel"}),
         },
+        ToolName::GetDdl => ToolSpec {
+            name: tool.as_str(),
+            description: "The statement that creates one object, as the server or the driver prints it (the same text the app's \
+                DDL tab shows): a table, view or materialized view (with its constraints, indexes and comments where the \
+                database gives them), a function, procedure, trigger, event, sequence, type or Oracle package, or an index. \
+                `kind` left out means a table. An index needs `table`; a trigger takes `table` too (MySQL, MariaDB, \
+                SQLite and others name triggers inside their table). PostgreSQL overloads of a function: `arguments`. \
+                A database that does not print an index (MySQL, MariaDB, SQL Server, ClickHouse) gets a `CREATE INDEX` \
+                composed from its columns, and `note` says so. On MongoDB `kind` is `collection` (or left out): the \
+                collection's options (capped, time series, view source and pipeline), its validator and its indexes, as \
+                JSON text (`format` is `json`). Redis has no objects with a DDL. Needs access `schema_only` or more; \
+                it reads the catalog, never data. The text is scrubbed of secrets and cut to a byte limit (`truncated`).",
+            input_schema: object(
+                vec![
+                    connection.clone(),
+                    ("name", string("The object's name (a collection's name on MongoDB).")),
+                    ("kind", string_enum(&DDL_KINDS, "What it is. Left out: a table (a collection on MongoDB).")),
+                    database("Database name; required when the connection has several."),
+                    ("schema", string("Schema name, on databases that have schemas (PostgreSQL, SQL Server, Oracle, Db2, DuckDB).")),
+                    ("table", string("The table of an index or a trigger.")),
+                    ("arguments", string("PostgreSQL function or procedure overloads: the input argument types, e.g. `integer, text`.")),
+                ],
+                &["connection_id", "name"],
+            ),
+            output_schema: object(
+                vec![
+                    ("kind", string_enum(&DDL_KINDS, "What was read.")),
+                    ("name", string("The object's name.")),
+                    ("ddl", string("The statement, or on MongoDB the JSON text of its options, validator and indexes.")),
+                    ("format", string_enum(&["sql", "json"], "What `ddl` is.")),
+                    ("truncated", boolean("The text was cut to the byte limit.")),
+                    ("note", string("How the text was made when the server does not print it.")),
+                ],
+                &["kind", "name", "ddl", "format", "truncated"],
+            ),
+            example: json!({"connection_id": "c1", "name": "orders", "kind": "table", "database": "shop", "schema": "public"}),
+        },
         ToolName::ExecuteRedisCommand => ToolSpec {
             name: tool.as_str(),
             description: concat!("Run one Redis command line on a Redis connection. Reads need access `read`; a command \
@@ -1543,6 +1594,7 @@ mod tests {
                 "list_processes",
                 "kill_process",
                 "server_stats",
+                "get_ddl",
             ]
         );
         // Off by default: neither the tools nor `transaction_id` exist for the model.
@@ -1556,8 +1608,8 @@ mod tests {
         assert_eq!(with_admin.len(), 22);
         assert_eq!(&with_admin[19..], ["add_connection", "duplicate_connection", "remove_connection"]);
         let with_server: Vec<_> = tool_specs_for(false, false, false, false, true).iter().map(|spec| spec.name).collect();
-        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats"]);
-        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 30);
+        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats", "get_ddl"]);
+        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 31);
         let execute = plain.iter().find(|spec| spec.name == "execute_query").unwrap();
         assert!(execute.input_schema["properties"].get("transaction_id").is_none());
         assert!(!execute.description.contains("transaction"));
@@ -1621,6 +1673,7 @@ mod tests {
                 ToolName::ListProcesses => parses::<ListProcessesRequest>(example),
                 ToolName::KillProcess => parses::<KillProcessRequest>(example),
                 ToolName::ServerStats => parses::<ConnectionRequest>(example),
+                ToolName::GetDdl => parses::<GetDdlRequest>(example),
             }
         }
     }
@@ -1903,6 +1956,19 @@ mod tests {
                     filter: Map::new(),
                     many: Some(true),
                     allow_all: Some(true),
+                })
+                .unwrap(),
+            ),
+            (
+                ToolName::GetDdl,
+                serde_json::to_value(GetDdlRequest {
+                    connection_id: "c".into(),
+                    name: "n".into(),
+                    kind: Some(DdlKind::Index),
+                    database: Some("d".into()),
+                    schema: Some("s".into()),
+                    table: Some("t".into()),
+                    arguments: Some("integer".into()),
                 })
                 .unwrap(),
             ),

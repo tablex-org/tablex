@@ -26,6 +26,10 @@ pub struct IndexDescription {
     pub name: String,
     pub columns: Vec<String>,
     pub unique: bool,
+    /// The statement that creates the index, where the driver has it (not shown by `describe_table`;
+    /// `get_ddl` reads it).
+    #[serde(skip)]
+    pub definition: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +196,7 @@ impl TableDescription {
                 name: index.name,
                 columns: index.columns,
                 unique: index.unique,
+                definition: index.definition,
             })
             .collect();
         let foreign_keys = properties

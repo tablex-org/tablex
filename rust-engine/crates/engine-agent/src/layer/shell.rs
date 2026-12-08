@@ -745,6 +745,7 @@ fn collection_description(name: &str, database: &str, indexes: &[Value]) -> Desc
             name: index_name,
             columns,
             unique,
+            definition: None,
         });
     }
     TableDescription {

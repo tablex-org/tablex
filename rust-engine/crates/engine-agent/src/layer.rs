@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod ddl;
 mod processes;
 mod shell;
 
@@ -1285,6 +1286,10 @@ impl ToolLayer {
             ToolName::KillProcess => {
                 let request: KillProcessRequest = self.parse(tool, arguments)?;
                 to_value(self.kill_process(request, cancel, trace)?)
+            }
+            ToolName::GetDdl => {
+                let request: GetDdlRequest = self.parse(tool, arguments)?;
+                to_value(self.get_ddl(request, cancel, trace)?)
             }
         }
     }

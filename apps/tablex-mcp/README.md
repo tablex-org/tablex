@@ -197,6 +197,25 @@ since the server started: a rate is the difference of two calls over the differe
 `sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, MongoDB and Redis; Db2, SQLite
 and DuckDB say why not. It needs access `read`.
 
+## Structure: `get_ddl`
+
+The statement that creates one object, as the driver prints it (the text of the app's DDL tab):
+`kind` is `table` (the default), `view`, `materialized_view`, `function`, `procedure`, `trigger`, `event`,
+`sequence`, `type`, `package` or `index` (an index and, on some engines, a trigger name their `table`).
+It needs access `schema_only` and reads the catalog, never data; the text is scrubbed of secrets and cut
+to a byte limit.
+
+| | PostgreSQL | MySQL, MariaDB | SQLite, DuckDB | ClickHouse | SQL Server | Oracle | Db2 | MongoDB | Redis |
+|---|---|---|---|---|---|---|---|---|---|
+| table, view | yes | yes | yes | yes | yes | yes | yes | collection | not applicable |
+| routine, trigger, sequence, ... | the kinds the driver lists | yes | yes | no | yes | yes | yes | no | not applicable |
+| index | the server's `CREATE INDEX` | composed from its columns | the stored SQL | composed | composed | composed (or the server's) | the server's | in the collection's JSON | not applicable |
+
+A `CREATE INDEX` the engine does not print is composed from the index's columns, and `note` says so.
+MongoDB has no DDL: the result is the collection's options (capped, time series, view source and pipeline),
+its validator and its indexes as JSON text (`format` is `json`). Redis keys have a type and a value, not a
+definition, so `get_ddl` says so.
+
 ## Connections that come from a project
 
 A Git project folder open in tablex (its `projects.json`) lists its connections with the project's
