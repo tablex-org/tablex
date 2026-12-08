@@ -175,6 +175,7 @@ impl ToolLayer {
             collection: &request.name,
             command: &command,
             dangerous: None,
+            schema: false,
         };
         let listed = self.run_mongo_slot(&call, false, info, slot, cancel, trace, |target| mongo::run(target, &command))?;
         let collections: Vec<serde_json::Value> = listed

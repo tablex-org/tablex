@@ -150,6 +150,7 @@ impl ToolLayer {
             collection: &request.name,
             command: &command,
             dangerous: None,
+            schema: false,
         };
         let (listed, indexes) = self.run_mongo_slot(&call, false, info, slot, cancel, trace, |target| {
             let listed = mongo::run(target, &command)?;
