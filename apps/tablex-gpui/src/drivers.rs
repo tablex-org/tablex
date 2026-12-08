@@ -486,7 +486,20 @@ fn update_check_path(store: &InstalledDriverStore) -> PathBuf {
         .join("last-update-check")
 }
 
+/// The app version that made the last check, next to its time (a file of its own, so older
+/// versions still read the time).
+fn update_check_app_path(store: &InstalledDriverStore) -> PathBuf {
+    update_check_path(store).with_file_name("last-update-check-app")
+}
+
+/// When this version of the app last checked the catalog. A check made by another version (or
+/// before the version was recorded) counts as none: an app that was just updated reads the
+/// catalog at once, so the drivers it is the first to support show without waiting a day.
 pub fn read_last_update_check(store: &InstalledDriverStore) -> Option<SystemTime> {
+    let version = std::fs::read_to_string(update_check_app_path(store)).ok()?;
+    if version.trim() != env!("CARGO_PKG_VERSION") {
+        return None;
+    }
     let seconds: u64 = std::fs::read_to_string(update_check_path(store))
         .ok()?
         .trim()
@@ -506,7 +519,8 @@ pub fn write_last_update_check(
     let seconds = at
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
-    std::fs::write(path, format!("{seconds}\n"))
+    std::fs::write(path, format!("{seconds}\n"))?;
+    std::fs::write(update_check_app_path(store), format!("{}\n", env!("CARGO_PKG_VERSION")))
 }
 
 pub struct HttpManifestFetcher {
@@ -762,6 +776,24 @@ mod tests {
         let (store, dir) = temp_store();
         assert_eq!(read_last_update_check(&store), None);
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        write_last_update_check(&store, at).expect("write");
+        assert_eq!(read_last_update_check(&store), Some(at));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_check_made_by_another_app_version_is_due_again() {
+        let (store, dir) = temp_store();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        write_last_update_check(&store, at).expect("write");
+        // An update to this version from one that recorded no version (0.1.18 and before).
+        std::fs::remove_file(update_check_app_path(&store)).expect("remove");
+        assert_eq!(read_last_update_check(&store), None);
+        // An update from another version.
+        std::fs::write(update_check_app_path(&store), "0.0.1\n").expect("write version");
+        assert_eq!(read_last_update_check(&store), None);
+        assert!(update_check_due(read_last_update_check(&store), at));
+        // The same version: the time stands.
         write_last_update_check(&store, at).expect("write");
         assert_eq!(read_last_update_check(&store), Some(at));
         let _ = std::fs::remove_dir_all(dir);
