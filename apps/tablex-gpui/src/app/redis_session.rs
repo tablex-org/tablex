@@ -39,6 +39,8 @@ pub(in crate::app) struct SlowlogEntry {
     pub(in crate::app) command: String,
     pub(in crate::app) client: Option<String>,
     pub(in crate::app) client_name: Option<String>,
+    /// The master of a cluster that logged it (`host:port`); `None` for one server.
+    pub(in crate::app) node: Option<String>,
 }
 
 /// What the server says about its slowlog.
@@ -280,6 +282,7 @@ fn parse_entries(batch: &RecordBatch) -> Option<Vec<SlowlogEntry>> {
                 command: text(batch, "command", row)?,
                 client: text(batch, "client", row),
                 client_name: text(batch, "client_name", row),
+                node: text(batch, "node", row),
             })
         })
         .collect()
@@ -578,7 +581,7 @@ mod tests {
         ];
         let entries = parse_entries(&RecordBatch::try_new(schema, columns).unwrap()).unwrap();
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0], SlowlogEntry { id: 2, time_ms: 2000, duration_us: 15, command: "GET k".into(), client: Some("1.2.3.4:5".into()), client_name: None });
+        assert_eq!(entries[0], SlowlogEntry { id: 2, time_ms: 2000, duration_us: 15, command: "GET k".into(), client: Some("1.2.3.4:5".into()), client_name: None, node: None });
         assert_eq!(entries[1].client_name.as_deref(), Some("w"));
 
         let schema = Arc::new(Schema::new(vec![

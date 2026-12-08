@@ -131,7 +131,7 @@ impl RpServer {
 }
 
 fn rp_entry(id: i64, duration_us: i64, command: &str) -> SlowlogEntry {
-    SlowlogEntry { id, time_ms: 1_700_000_000_000 + id * 1000, duration_us, command: command.into(), client: Some(format!("10.0.0.{id}:5000")), client_name: (id % 2 == 0).then(|| "worker".to_owned()) }
+    SlowlogEntry { id, time_ms: 1_700_000_000_000 + id * 1000, duration_us, command: command.into(), client: Some(format!("10.0.0.{id}:5000")), client_name: (id % 2 == 0).then(|| "worker".to_owned()), node: None }
 }
 
 fn rp_server() -> RpState {

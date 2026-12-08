@@ -79,6 +79,28 @@ struct SlowDelegate {
 }
 
 const COLUMNS: [(&str, f32, bool); 6] = [("id", 70.0, true), ("time", 160.0, false), ("duration", 120.0, true), ("command", 560.0, false), ("client", 170.0, false), ("client_name", 130.0, false)];
+/// The column of a cluster's log that says which master logged the entry, after the id.
+const NODE_COLUMN: (&str, f32, bool) = ("node", 150.0, false);
+
+impl SlowDelegate {
+    /// The entries come from the masters of a cluster: each says which.
+    fn clustered(&self) -> bool {
+        self.rows.iter().any(|entry| entry.node.is_some())
+    }
+
+    /// The column at `ix`: [`COLUMNS`], with the node's after the id for a cluster.
+    fn spec(&self, ix: usize) -> (&'static str, f32, bool) {
+        match (self.clustered(), ix) {
+            (false, ix) => COLUMNS[ix],
+            (true, 1) => NODE_COLUMN,
+            (true, ix) => COLUMNS[if ix == 0 { 0 } else { ix - 1 }],
+        }
+    }
+
+    fn duration_column(&self) -> usize {
+        DURATION_COLUMN + usize::from(self.clustered())
+    }
+}
 
 fn column_title(key: &str) -> std::borrow::Cow<'static, str> {
     match key {
@@ -87,13 +109,14 @@ fn column_title(key: &str) -> std::borrow::Cow<'static, str> {
         "duration" => t!("redis.col_duration_us"),
         "command" => t!("redis.col_command"),
         "client" => t!("redis.col_client"),
+        "node" => t!("redis.col_node"),
         _ => t!("redis.col_client_name"),
     }
 }
 
 impl TableDelegate for SlowDelegate {
     fn columns_count(&self, _: &gpui::App) -> usize {
-        COLUMNS.len()
+        COLUMNS.len() + usize::from(self.clustered())
     }
 
     fn rows_count(&self, _: &gpui::App) -> usize {
@@ -101,19 +124,19 @@ impl TableDelegate for SlowDelegate {
     }
 
     fn column(&self, ix: usize, _: &gpui::App) -> Column {
-        let (key, width, right) = COLUMNS[ix];
+        let (key, width, right) = self.spec(ix);
         let mut column = Column::new(key, column_title(key).into_owned()).width(px(width)).movable(false);
         if right {
             column = column.text_right();
         }
-        if ix == DURATION_COLUMN {
+        if ix == self.duration_column() {
             column = column.sort(self.sort);
         }
         column
     }
 
     fn perform_sort(&mut self, col_ix: usize, sort: ColumnSort, _: &mut Window, _: &mut Context<TableState<Self>>) {
-        if col_ix == DURATION_COLUMN {
+        if col_ix == self.duration_column() {
             self.sort = sort;
             self.shown = order(&self.rows, sort);
         }
@@ -133,12 +156,13 @@ impl TableDelegate for SlowDelegate {
         let Some(entry) = self.shown.get(row_ix).and_then(|at| self.rows.get(*at)) else {
             return div().into_any_element();
         };
-        let text: SharedString = match col_ix {
-            0 => entry.id.to_string().into(),
-            1 => local_time(entry.time_ms).into(),
-            2 => entry.duration_us.to_string().into(),
-            3 => entry.command.clone().into(),
-            4 => entry.client.clone().unwrap_or_default().into(),
+        let text: SharedString = match self.spec(col_ix).0 {
+            "id" => entry.id.to_string().into(),
+            "node" => entry.node.clone().unwrap_or_default().into(),
+            "time" => local_time(entry.time_ms).into(),
+            "duration" => entry.duration_us.to_string().into(),
+            "command" => entry.command.clone().into(),
+            "client" => entry.client.clone().unwrap_or_default().into(),
             _ => entry.client_name.clone().unwrap_or_default().into(),
         };
         div().size_full().truncate().text_size(px(12.0)).text_color(theme::text()).debug_selector(move || format!("redis-slowlog-cell-{row_ix}-{col_ix}")).child(text).into_any_element()
@@ -346,6 +370,8 @@ impl SlowlogView {
                 Some(_) => {}
                 None => table.clear_selection(cx),
             }
+            // A cluster's log has one more column than a server's.
+            table.refresh(cx);
             cx.notify();
             at
         });

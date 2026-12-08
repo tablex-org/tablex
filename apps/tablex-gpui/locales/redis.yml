@@ -632,6 +632,10 @@ redis:
     en: "Client"
     vi: "Client"
     zh-CN: 客户端
+  col_node:
+    en: Node
+    vi: Node
+    zh-CN: 节点
   col_client_name:
     en: "Client name"
     vi: "Tên client"

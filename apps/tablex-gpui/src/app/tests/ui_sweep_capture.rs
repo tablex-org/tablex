@@ -336,6 +336,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v019-redis-mode-cluster", "redis", "sample", |c| sweep_v019_redis_mode(c, 2)),
     ("v019-redis-cluster-keys", "redis", "sample", sweep_v019_redis_cluster_keys),
     ("v019-redis-cluster-processes", "redis", "sample", sweep_v019_redis_cluster_processes),
+    ("v019-redis-cluster-slowlog", "redis", "sample", |c| sweep_redis_panel(c, "slowlog-cluster")),
     ("file-changed", "connection-tree", "sample", |c| sweep_file_changed(c, false)),
     ("file-missing", "connection-tree", "sample", |c| sweep_file_changed(c, true)),
     ("mock-data-columns", "connection-tree", "sample", |c| sweep_mock_data(c, "columns", false)),
@@ -2031,6 +2032,13 @@ fn sweep_processes(c: &mut SweepCapture, redis: bool) -> Result<(), String> {
     c.shot(&name, c.handle)
 }
 
+/// The Redis fixture's connection is one to a cluster from now on.
+fn sweep_redis_cluster_uri(this: &mut crate::app::AppRoot) {
+    for saved in this.saved_connections.iter_mut().filter(|saved| saved.matches_id(crate::ui_fixture::REDIS_ID)) {
+        saved.uri = "redis://cache-1.example.com:7000?mode=cluster&nodes=cache-2.example.com:7000,cache-3.example.com:7000".into();
+    }
+}
+
 /// v0.1.19: the Mode select of a Redis connection's form. `steps` 0 is the dropdown open on Standalone; 1 and 2 pick Sentinel and
 /// Cluster with the keyboard (the dropdown opens on the selection, each key moves it one entry), so the form is the one of that mode.
 fn sweep_v019_redis_mode(c: &mut SweepCapture, steps: usize) -> Result<(), String> {
@@ -2060,9 +2068,7 @@ fn sweep_v019_redis_mode(c: &mut SweepCapture, steps: usize) -> Result<(), Strin
 fn sweep_v019_redis_cluster_keys(c: &mut SweepCapture) -> Result<(), String> {
     c.settle();
     c.with_app(|this, _, cx| {
-        for saved in this.saved_connections.iter_mut().filter(|saved| saved.matches_id(crate::ui_fixture::REDIS_ID)) {
-            saved.uri = "redis://cache-1.example.com:7000?mode=cluster&nodes=cache-2.example.com:7000,cache-3.example.com:7000".into();
-        }
+        sweep_redis_cluster_uri(this);
         this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::REDIS_ID.into() });
         this.navigator.toggle_expansion(&NavigatorNodeId::Provider { connection: crate::ui_fixture::REDIS_ID.into(), node: "database:0".into() });
         this.navigator_ui.generation = this.navigator.generation();
@@ -2081,11 +2087,13 @@ fn sweep_v019_redis_cluster_processes(c: &mut SweepCapture) -> Result<(), String
             let lines = [
                 "node=10.0.4.2:7000 id=21 addr=10.0.4.12:51022 name=checkout-api age=86400 idle=0 flags=N db=0 cmd=get user=app",
                 "node=10.0.4.2:7000 id=63 addr=192.168.1.40:52144 name=tablex age=5 idle=0 flags=N db=0 cmd=client|list user=default",
+                "node=10.0.4.3:7001 id=64 addr=192.168.1.40:52150 name=tablex age=5 idle=0 flags=N db=0 cmd=client|list user=default",
                 "node=10.0.4.3:7001 id=21 addr=10.0.4.13:51630 name=checkout-api age=86390 idle=1 flags=N db=0 cmd=set user=app",
                 "node=10.0.4.3:7001 id=35 addr=10.0.5.7:40118 name=email-worker age=7200 idle=7200 flags=b db=0 cmd=blpop user=worker",
                 "node=10.0.4.4:7002 id=9 addr=10.0.5.9:40222 name=metrics age=3600 idle=2 flags=N db=0 cmd=hgetall user=readonly",
             ];
-            Ok(lines.iter().map(|line| vec![Some((*line).to_owned()), Some("0".to_owned())]).collect())
+            // The app's own client of each node is the one named `tablex`.
+            Ok(lines.iter().map(|line| vec![Some((*line).to_owned()), Some(if line.contains("name=tablex") { "1" } else { "0" }.to_owned())]).collect())
         }
 
         fn run(&mut self, _: &str) -> Result<(), crate::sql_account::catalog::ReadError> {
@@ -2094,6 +2102,7 @@ fn sweep_v019_redis_cluster_processes(c: &mut SweepCapture) -> Result<(), String
     }
     let name = c.name.clone();
     c.with_app(|this, window, cx| {
+        sweep_redis_cluster_uri(this);
         this.process_list_injected = Some(Arc::new(|| -> Box<dyn crate::app::process_list::ProcessSession> { Box::new(Cluster) }) as Arc<crate::app::process_list::InjectedSession>);
         this.open_process_list(crate::ui_fixture::REDIS_ID, window, cx);
     });
@@ -2296,7 +2305,8 @@ fn sweep_partitions(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
 }
 
 /// A Redis session for the Slowlog and Pub/Sub tabs: a log, and (once something is subscribed) a few messages.
-struct SweepRedis(bool);
+/// The second flag: the log is a cluster's (each entry says its master).
+struct SweepRedis(bool, bool);
 
 impl crate::app::redis_session::RedisSession for SweepRedis {
     fn slowlog_summary(&mut self) -> Result<crate::app::redis_session::SlowlogSummary, crate::sql_account::catalog::ReadError> {
@@ -2304,7 +2314,9 @@ impl crate::app::redis_session::RedisSession for SweepRedis {
     }
 
     fn slowlog_entries(&mut self, _: u64) -> Result<Vec<crate::app::redis_session::SlowlogEntry>, crate::sql_account::catalog::ReadError> {
+        let cluster = self.1;
         let entry = |id: i64, duration_us: i64, command: &str, client: &str, name: Option<&str>| crate::app::redis_session::SlowlogEntry {
+            node: cluster.then(|| format!("10.0.4.{}:700{}", 2 + id % 3, id % 3)),
             id,
             time_ms: 1_764_000_000_000 + id * 61_000,
             duration_us,
@@ -2359,10 +2371,14 @@ impl crate::app::redis_session::RedisSession for SweepRedis {
 /// and one of them selected (`pubsub`).
 fn sweep_redis_panel(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
     let name = c.name.clone();
+    let cluster = mode.ends_with("-cluster");
     c.with_app(|this, window, cx| {
-        this.redis_session_injected = Some(Arc::new(|| -> Box<dyn crate::app::redis_session::RedisSession> { Box::new(SweepRedis(false)) })
+        if cluster {
+            sweep_redis_cluster_uri(this);
+        }
+        this.redis_session_injected = Some(Arc::new(move || -> Box<dyn crate::app::redis_session::RedisSession> { Box::new(SweepRedis(false, cluster)) })
             as Arc<crate::app::redis_session::InjectedRedisSession>);
-        if mode == "slowlog" {
+        if mode.starts_with("slowlog") {
             this.open_redis_slowlog(crate::ui_fixture::REDIS_ID, window, cx);
         } else {
             this.open_redis_pubsub(crate::ui_fixture::REDIS_ID, window, cx);
