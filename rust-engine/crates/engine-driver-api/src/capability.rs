@@ -101,6 +101,8 @@ capabilities! {
     QueryRedisSlowlog => "query.redis_slowlog",
     QueryRedisPubsub => "query.redis_pubsub",
     MutationSlowlogReset => "mutation.slowlog_reset",
+    // Redis 0.1.5: the address may name a Sentinel-managed master or a cluster (`mode=sentinel` / `mode=cluster`).
+    ConnectRedisTopology => "connect.redis_topology",
     // SQL drivers: one `MutationRequest` of kind `batch` applies a list of
     // `sql::SqlRowChange`s atomically (all-or-nothing "Apply All").
     MutationBatch => "mutation.batch",
