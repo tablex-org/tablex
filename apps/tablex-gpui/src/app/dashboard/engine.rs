@@ -3,10 +3,10 @@
 //!
 //! PostgreSQL reads `pg_stat_activity`, `pg_stat_database` and `pg_locks` in one statement; MySQL and MariaDB `SHOW GLOBAL STATUS`;
 //! ClickHouse `system.metrics` and `system.events`; Redis `INFO`; MongoDB the `serverStatus` command; SQL Server
-//! `sys.dm_os_performance_counters` with the session counts of `sys.dm_exec_sessions`; Oracle `V$SYSSTAT` and `V$SESSION`. Every statement
-//! is a plain read. **Nothing typed or read from the server is spliced into SQL**: the statements are constants.
+//! `sys.dm_os_performance_counters` with the session counts of `sys.dm_exec_sessions`; Oracle `V$SYSSTAT` and `V$SESSION`; Db2
+//! `MON_GET_DATABASE` and `MON_GET_TRANSACTION_LOG`. Every statement is a plain read. **Nothing typed or read from the server is spliced into SQL**: the statements are constants.
 //!
-//! Not here: Db2 (its own change), SQLite and DuckDB. They are files read in the process of the app: there is no server whose load
+//! Not here: SQLite and DuckDB. They are files read in the process of the app: there is no server whose load
 //! changes between two readings, and what they could chart (the size of the file, its free pages) only moves when this app writes.
 
 use std::sync::Arc;
@@ -28,6 +28,7 @@ pub(in crate::app) enum Family {
     Mongo,
     SqlServer,
     Oracle,
+    Db2,
 }
 
 impl Family {
@@ -40,7 +41,7 @@ impl Family {
         Self::of_kind(saved.kind)
     }
 
-    /// The family of a kind of connection; `None`: no dashboard (Db2: not yet; SQLite and DuckDB: see the module's notes).
+    /// The family of a kind of connection; `None`: no dashboard (SQLite and DuckDB: see the module's notes).
     pub(in crate::app) fn of_kind(kind: ConnectionKind) -> Option<Self> {
         match kind {
             ConnectionKind::Postgres => Some(Self::Postgres),
@@ -50,7 +51,8 @@ impl Family {
             ConnectionKind::Mongodb => Some(Self::Mongo),
             ConnectionKind::Mssql => Some(Self::SqlServer),
             ConnectionKind::Oracle => Some(Self::Oracle),
-            ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
+            ConnectionKind::Db2 => Some(Self::Db2),
+            ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
         }
     }
 
@@ -63,6 +65,7 @@ impl Family {
             Self::Mongo => MONGO_CHARTS,
             Self::SqlServer => MSSQL_CHARTS,
             Self::Oracle => ORACLE_CHARTS,
+            Self::Db2 => DB2_CHARTS,
         }
     }
 }
@@ -352,6 +355,53 @@ const ORACLE_CHARTS: &[ChartDef] = &[
     chart("locks_waiting", Unit::Count, &[gauge("", "sess_blocked")]),
 ];
 
+// ---- Db2 ---------------------------------------------------------------------------------------------------------------------
+
+/// The columns of [`DB2_SQL`], in order. The counters are totals since the database was activated, summed over its members; the
+/// buffer pool reads are the data and index pages. `log_available` is empty when the log is infinite.
+const DB2_KEYS: [&str; 17] = [
+    "conns",
+    "executing",
+    "commits",
+    "rollbacks",
+    "rows_read",
+    "rows_returned",
+    "rows_inserted",
+    "rows_updated",
+    "rows_deleted",
+    "lock_waits",
+    "deadlocks",
+    "lock_timeouts",
+    "sort_overflows",
+    "pool_l_reads",
+    "pool_p_reads",
+    "log_used",
+    "log_available",
+];
+
+/// One row from `MON_GET_DATABASE` and `MON_GET_TRANSACTION_LOG` (all members). The monitoring functions need EXECUTE on them and
+/// one of DATAACCESS, DBADM, SQLADM or WLMADM; without them the server refuses with its own message, which the tab shows.
+const DB2_SQL: &str = "SELECT d.conns, d.executing, d.commits, d.rollbacks, d.rows_read, d.rows_returned, d.rows_inserted, d.rows_updated, d.rows_deleted, \
+d.lock_waits, d.deadlocks, d.lock_timeouts, d.sort_overflows, d.logical_reads, d.physical_reads, l.log_used, l.log_available \
+FROM (SELECT SUM(APPLS_CUR_CONS) AS conns, SUM(APPLS_IN_DB2) AS executing, SUM(TOTAL_APP_COMMITS) AS commits, SUM(TOTAL_APP_ROLLBACKS) AS rollbacks, \
+SUM(ROWS_READ) AS rows_read, SUM(ROWS_RETURNED) AS rows_returned, SUM(ROWS_INSERTED) AS rows_inserted, SUM(ROWS_UPDATED) AS rows_updated, \
+SUM(ROWS_DELETED) AS rows_deleted, SUM(LOCK_WAITS) AS lock_waits, SUM(DEADLOCKS) AS deadlocks, SUM(LOCK_TIMEOUTS) AS lock_timeouts, \
+SUM(SORT_OVERFLOWS) AS sort_overflows, SUM(POOL_DATA_L_READS + POOL_INDEX_L_READS) AS logical_reads, \
+SUM(POOL_DATA_P_READS + POOL_INDEX_P_READS) AS physical_reads FROM TABLE(MON_GET_DATABASE(-2))) d, \
+(SELECT SUM(TOTAL_LOG_USED) AS log_used, SUM(CASE WHEN TOTAL_LOG_AVAILABLE >= 0 THEN TOTAL_LOG_AVAILABLE END) AS log_available \
+FROM TABLE(MON_GET_TRANSACTION_LOG(-2))) l";
+
+const DB2_CHARTS: &[ChartDef] = &[
+    chart("connections", Unit::Count, &[gauge("Connected", "conns"), gauge("Running", "executing")]),
+    chart("commits", Unit::PerSec, &[rate("Committed", &["commits"]), rate("Rolled back", &["rollbacks"])]),
+    chart("rows_read", Unit::PerSec, &[rate("Read", &["rows_read"]), rate("Returned", &["rows_returned"])]),
+    chart("rows_written", Unit::PerSec, &[rate("Inserted", &["rows_inserted"]), rate("Updated", &["rows_updated"]), rate("Deleted", &["rows_deleted"])]),
+    chart("lock_events", Unit::Count, &[delta("Lock waits", &["lock_waits"]), delta("Deadlocks", &["deadlocks"]), delta("Lock timeouts", &["lock_timeouts"])]),
+    chart("bp_hit", Unit::Percent, &[percent(&["bp_hit"], &["pool_l_reads"])]),
+    chart("sort_overflows", Unit::Count, &[delta("", &["sort_overflows"])]),
+    chart("log_used", Unit::Bytes, &[gauge("Used", "log_used"), gauge("Available", "log_available")]),
+];
+
 // ---- parsing -----------------------------------------------------------------------------------------------------------------
 
 /// A finite number out of a cell; `None` for NULL and for what is not a number.
@@ -363,6 +413,18 @@ fn number(cell: Option<&String>) -> Option<f64> {
 pub(super) fn parse_postgres(rows: &TextRows) -> Result<Vec<(&'static str, f64)>, ReadError> {
     let row = rows.first().ok_or_else(|| ReadError::Malformed("the server did not answer its statistics".into()))?;
     Ok(POSTGRES_KEYS.iter().enumerate().filter_map(|(at, key)| Some((*key, number(row.get(at)?.as_ref())?))).collect())
+}
+
+/// The cells of the one row [`DB2_SQL`] answers, by [`DB2_KEYS`], and the buffer pool hits (the logical reads the disk was not asked
+/// for).
+pub(super) fn parse_db2(rows: &TextRows) -> Result<Vec<(&'static str, f64)>, ReadError> {
+    let row = rows.first().ok_or_else(|| ReadError::Malformed("the server did not answer its monitor elements".into()))?;
+    let mut values: Vec<(&'static str, f64)> = DB2_KEYS.iter().enumerate().filter_map(|(at, key)| Some((*key, number(row.get(at)?.as_ref())?))).collect();
+    let find = |values: &[(&'static str, f64)], key: &str| values.iter().find(|(name, _)| *name == key).map(|(_, value)| *value);
+    if let (Some(logical), Some(physical)) = (find(&values, "pool_l_reads"), find(&values, "pool_p_reads")) {
+        values.push(("bp_hit", logical - physical));
+    }
+    Ok(values)
 }
 
 /// A row of two cells (a name and a number) as such.
@@ -588,6 +650,10 @@ impl Family {
                 let rows = session.rows(ORACLE_SQL).map_err(|error| view_access_error(error, &["ORA-00942", "ORA-01031"], t!("dashboard.oracle_no_v_views").into_owned()))?;
                 (parse_oracle(&rows), Top::Hidden)
             }
+            Self::Db2 => {
+                let rows = session.rows(DB2_SQL).map_err(|error| view_access_error(error, &["SQL0551N"], t!("dashboard.db2_no_monitoring").into_owned()))?;
+                (parse_db2(&rows)?, Top::Hidden)
+            }
         };
         Ok(Sample { raw: Raw { at: clock(), values }, top })
     }
@@ -677,13 +743,14 @@ mod tests {
             assert_eq!(Family::of(&saved(kind, id)), None, "{id} keeps none of the counters of its kind");
         }
         assert_eq!(Family::of(&saved(ConnectionKind::Mssql, "azuresql")), Some(Family::SqlServer));
+        assert_eq!(Family::of(&saved(ConnectionKind::Db2, "db2")), Some(Family::Db2));
         assert_eq!(Family::of(&saved(ConnectionKind::Mongodb, "mongodb")), Some(Family::Mongo));
         assert_eq!(Family::of(&saved(ConnectionKind::Mongodb, "ferretdb")), None, "FerretDB is not MongoDB: it keeps few of the counters of serverStatus");
     }
 
     #[test]
     fn every_chart_reads_keys_its_engine_provides() {
-        let provided: [(Family, Vec<&str>); 7] = [
+        let provided: [(Family, Vec<&str>); 8] = [
             (Family::Postgres, POSTGRES_KEYS.to_vec()),
             (Family::Mysql, MYSQL_STATUS.iter().copied().chain(["bp_hit"]).collect()),
             (Family::Clickhouse, CLICKHOUSE_KEYS.to_vec()),
@@ -691,6 +758,7 @@ mod tests {
             (Family::Mongo, MONGO_FIELDS.iter().map(|(key, _, _)| *key).collect()),
             (Family::SqlServer, MSSQL_KEYS.to_vec()),
             (Family::Oracle, ORACLE_KEYS.to_vec()),
+            (Family::Db2, DB2_KEYS.iter().copied().chain(["bp_hit"]).collect()),
         ];
         for (family, keys) in provided {
             for chart in family.charts() {
@@ -745,6 +813,42 @@ mod tests {
         // Status names are case-insensitive on some servers.
         assert_eq!(get(&parse_mysql(&text_rows(&[&["questions", "3"]])), "Questions"), Some(3.0));
         assert_eq!(get(&parse_mysql(&text_rows(&[&["Questions", "3"]])), "bp_hit"), None, "no pool, no derived key");
+    }
+
+    #[test]
+    fn db2_statement_has_a_column_for_each_key_and_a_row_becomes_its_keys() {
+        let list = DB2_SQL.split(" FROM ").next().unwrap();
+        assert_eq!(list.split(',').count(), DB2_KEYS.len(), "{list}");
+        assert!(DB2_SQL.contains("MON_GET_DATABASE(-2)") && DB2_SQL.contains("MON_GET_TRANSACTION_LOG(-2)"));
+        let row: Vec<String> = (1..=17).map(|n| n.to_string()).collect();
+        let values = parse_db2(&vec![row.into_iter().map(Some).collect::<Vec<_>>()]).unwrap();
+        assert_eq!((get(&values, "conns"), get(&values, "log_available")), (Some(1.0), Some(17.0)));
+        // Hits are the logical reads that did not go to disk.
+        assert_eq!(get(&values, "bp_hit"), Some(14.0 - 15.0));
+        assert!(parse_db2(&Vec::new()).is_err());
+        // A NULL (an infinite log has no space left to give) or a word is a missing key, not a zero; without reads there are no hits.
+        let odd = vec![(1..=17).map(|n| if n == 17 || n == 14 { None } else { Some(n.to_string()) }).collect::<Vec<_>>()];
+        let values = parse_db2(&odd).unwrap();
+        assert_eq!((get(&values, "log_available"), get(&values, "pool_l_reads"), get(&values, "bp_hit"), values.len()), (None, None, None, 15));
+    }
+
+    #[test]
+    fn db2_without_the_monitoring_privilege_is_one_line_of_its_own() {
+        struct Refused;
+        impl DashSession for Refused {
+            fn rows(&mut self, _: &str) -> Result<TextRows, ReadError> {
+                Err(ReadError::from_server("SQL0551N  \"APP\" does not have the required authorization or privilege to perform operation \"EXECUTE\" on object \"SYSPROC.MON_GET_DATABASE\".  SQLSTATE=42501".into()))
+            }
+            fn redis_info(&mut self) -> Result<String, ReadError> {
+                Ok(String::new())
+            }
+            fn server_status(&mut self) -> Result<serde_json::Value, ReadError> {
+                Ok(serde_json::Value::Null)
+            }
+        }
+        let clock: Clock = Arc::new(|| 1.0);
+        let error = Family::Db2.sample(&mut Refused, &mut Probe::default(), &clock).unwrap_err();
+        assert!(matches!(error, ReadError::Denied(_)) && error.to_string().contains("DATAACCESS") && !error.to_string().contains('\n'), "{error}");
     }
 
     #[test]

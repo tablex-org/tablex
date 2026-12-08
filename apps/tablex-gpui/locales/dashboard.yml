@@ -10,7 +10,7 @@ dashboard:
     en: "Open the connection first: the dashboard reads the server's counters."
     vi: "Hãy mở kết nối trước: bảng điều khiển đọc bộ đếm của máy chủ."
   not_supported:
-    en: "The dashboard covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis and MongoDB."
+    en: "The dashboard covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB and Db2."
     vi: "Bảng điều khiển hỗ trợ PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis và MongoDB."
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
@@ -33,6 +33,9 @@ dashboard:
   oracle_no_v_views:
     en: "This account cannot read V$SYSSTAT and V$SESSION: grant it SELECT_CATALOG_ROLE."
     vi: "Tài khoản này không đọc được V$SYSSTAT và V$SESSION: hãy cấp SELECT_CATALOG_ROLE."
+  db2_no_monitoring:
+    en: "This account cannot read the monitoring functions: grant it EXECUTE on them and DATAACCESS, DBADM, SQLADM or WLMADM."
+    vi: "Tài khoản này không đọc được các hàm giám sát: hãy cấp EXECUTE trên chúng và DATAACCESS, DBADM, SQLADM hoặc WLMADM."
   every:
     en: "Every"
     vi: "Mỗi"
@@ -198,6 +201,39 @@ dashboard:
   chart_parses:
     en: "Parses per second"
     vi: "Lượt phân tích mỗi giây"
+  chart_commits:
+    en: "Commits and rollbacks per second"
+    vi: "Commit và rollback mỗi giây"
+  chart_lock_events:
+    en: "Lock waits and deadlocks (per reading)"
+    vi: "Chờ khoá và deadlock (mỗi lần đọc)"
+  chart_sort_overflows:
+    en: "Sort overflows (per reading)"
+    vi: "Sort tràn bộ nhớ (mỗi lần đọc)"
+  chart_log_used:
+    en: "Transaction log"
+    vi: "Nhật ký giao dịch"
+  s_read:
+    en: "Read"
+    vi: "Đọc"
+  s_committed:
+    en: "Committed"
+    vi: "Commit"
+  s_rolled_back:
+    en: "Rolled back"
+    vi: "Rollback"
+  s_lock_waits:
+    en: "Lock waits"
+    vi: "Chờ khoá"
+  s_deadlocks:
+    en: "Deadlocks"
+    vi: "Deadlock"
+  s_lock_timeouts:
+    en: "Lock timeouts"
+    vi: "Hết thời gian chờ khoá"
+  s_available:
+    en: "Available"
+    vi: "Còn trống"
   s_reads:
     en: "Reads"
     vi: "Đọc"

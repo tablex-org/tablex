@@ -75,6 +75,10 @@ fn chart_title(id: &str) -> std::borrow::Cow<'static, str> {
         "physical_io" => t!("dashboard.chart_physical_io"),
         "redo" => t!("dashboard.chart_redo"),
         "parses" => t!("dashboard.chart_parses"),
+        "commits" => t!("dashboard.chart_commits"),
+        "lock_events" => t!("dashboard.chart_lock_events"),
+        "sort_overflows" => t!("dashboard.chart_sort_overflows"),
+        "log_used" => t!("dashboard.chart_log_used"),
         other => other.to_owned().into(),
     }
 }
@@ -104,6 +108,13 @@ fn series_label(english: &str) -> std::borrow::Cow<'static, str> {
         "Writes" => t!("dashboard.s_writes"),
         "Total" => t!("dashboard.s_total"),
         "Hard" => t!("dashboard.s_hard"),
+        "Read" => t!("dashboard.s_read"),
+        "Committed" => t!("dashboard.s_committed"),
+        "Rolled back" => t!("dashboard.s_rolled_back"),
+        "Lock waits" => t!("dashboard.s_lock_waits"),
+        "Deadlocks" => t!("dashboard.s_deadlocks"),
+        "Lock timeouts" => t!("dashboard.s_lock_timeouts"),
+        "Available" => t!("dashboard.s_available"),
         other => other.to_owned().into(),
     }
 }

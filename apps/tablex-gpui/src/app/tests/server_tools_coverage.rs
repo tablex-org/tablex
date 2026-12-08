@@ -8,6 +8,7 @@ use crate::app::process_list::ProcessEngine;
 enum Cover {
     Has,
     /// Not yet: somebody is on it. The test fails when the tool arrives, so the entry goes.
+    #[allow(dead_code)]
     Pending(&'static str),
     NotApplicable(&'static str),
 }
@@ -35,8 +36,8 @@ fn dashboard_cover(kind: ConnectionKind) -> Cover {
         | ConnectionKind::Redis
         | ConnectionKind::Mongodb
         | ConnectionKind::Mssql
-        | ConnectionKind::Oracle => Cover::Has,
-        ConnectionKind::Db2 => Cover::Pending("TODO(db2): another change adds its dashboard"),
+        | ConnectionKind::Oracle
+        | ConnectionKind::Db2 => Cover::Has,
         ConnectionKind::Sqlite | ConnectionKind::Duckdb => Cover::NotApplicable("an embedded file: nothing it could chart moves unless this app writes"),
     }
 }
@@ -50,8 +51,8 @@ fn process_list_cover(kind: ConnectionKind) -> Cover {
         | ConnectionKind::Redis
         | ConnectionKind::Mongodb
         | ConnectionKind::Mssql
-        | ConnectionKind::Oracle => Cover::Has,
-        ConnectionKind::Db2 => Cover::Pending("TODO(db2): another change adds its process list"),
+        | ConnectionKind::Oracle
+        | ConnectionKind::Db2 => Cover::Has,
         ConnectionKind::Sqlite | ConnectionKind::Duckdb => Cover::NotApplicable("runs inside this app: no other session to list or end"),
     }
 }

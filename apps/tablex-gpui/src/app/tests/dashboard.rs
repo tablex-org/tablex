@@ -297,7 +297,7 @@ fn the_connection_menu_opens_one_dashboard_tab_and_servers_without_one_are_refus
     rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.open_dashboard(connection, window, cx)));
     settle(rig.visual);
     let notice = rig.app.read_with(rig.visual, |this, _| this.sidebar.notice.clone());
-    assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis and MongoDB")), "{connection}: {notice:?}");
+    assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB and Db2")), "{connection}: {notice:?}");
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::Dashboard).count()), 1);
 }
 
@@ -900,6 +900,25 @@ fn live_mysql_the_rates_move_under_load(cx: &mut TestAppContext) {
             "DELETE FROM tablex_dash_load WHERE id % 5 = 0",
         ],
         &[("qps", 0), ("rows_read", 0), ("traffic", 0)],
+    );
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_DB2_URI (a Db2 server of its own, a user who may read the monitoring functions)"]
+fn live_db2_the_rates_move_under_load(cx: &mut TestAppContext) {
+    live_sql(
+        cx,
+        ConnectionKind::Db2,
+        ("dbengine-db2", ""),
+        "TABLEX_TEST_DB2_URI",
+        &[
+            "CREATE TABLE tablex_dash_load (id INT NOT NULL, v INT)",
+            "INSERT INTO tablex_dash_load (id, v) WITH r(n) AS (SELECT 1 FROM SYSIBM.SYSDUMMY1 UNION ALL SELECT n + 1 FROM r WHERE n < 200) SELECT n, n FROM r",
+            "UPDATE tablex_dash_load SET v = v + 1 WHERE MOD(id, 3) = 0",
+            "SELECT COUNT(*) FROM tablex_dash_load",
+            "DELETE FROM tablex_dash_load WHERE MOD(id, 5) = 0",
+        ],
+        &[("commits", 0), ("rows_read", 0), ("rows_written", 0)],
     );
 }
 
