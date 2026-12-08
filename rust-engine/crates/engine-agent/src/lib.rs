@@ -67,6 +67,7 @@ pub mod schema;
 pub mod secret;
 pub mod stores;
 pub mod table;
+mod targets;
 pub mod testing;
 pub mod tools;
 
@@ -79,6 +80,7 @@ pub use error::{AgentError, ToolError};
 pub use layer::{ToolLayer, ToolOutcome};
 pub use mongo_shell::{single_aggregate, ScriptAggregate};
 pub use limits::Limits;
+pub use policy::{ApprovalLevel, ChangeKind};
 pub use ports::{
     AppShow, ApprovalDecision, ConnectionAdmin, ConnectionCatalog, ConnectionChange,
     ConnectionChanged, ConnectionInfo, ConnectionKind, Language, OpenGeneration,

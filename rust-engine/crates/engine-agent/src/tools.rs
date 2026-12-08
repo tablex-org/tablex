@@ -44,6 +44,8 @@ pub enum ToolName {
     AddConnection,
     DuplicateConnection,
     RemoveConnection,
+    GetAgentSettings,
+    UpdateAgentSettings,
     ListProcesses,
     KillProcess,
     ServerStats,
@@ -56,7 +58,7 @@ pub enum ToolName {
 }
 
 impl ToolName {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 38] = [
         Self::ListConnections,
         Self::OpenSession,
         Self::CloseSession,
@@ -84,6 +86,8 @@ impl ToolName {
         Self::AddConnection,
         Self::DuplicateConnection,
         Self::RemoveConnection,
+        Self::GetAgentSettings,
+        Self::UpdateAgentSettings,
         Self::ListProcesses,
         Self::KillProcess,
         Self::ServerStats,
@@ -163,11 +167,16 @@ impl ToolName {
     }
 
     /// The tools only a layer built with `with_connection_admin` offers (they change the user's
-    /// saved connections, each change put to the user).
+    /// saved connections, each change put to the user, and read and change the settings that say
+    /// how agents are asked).
     pub const fn is_admin_tool(self) -> bool {
         matches!(
             self,
-            Self::AddConnection | Self::DuplicateConnection | Self::RemoveConnection
+            Self::AddConnection
+                | Self::DuplicateConnection
+                | Self::RemoveConnection
+                | Self::GetAgentSettings
+                | Self::UpdateAgentSettings
         )
     }
 
@@ -209,6 +218,8 @@ impl ToolName {
             Self::ListSnippets => "list_snippets",
             Self::GetSnippet => "get_snippet",
             Self::GenerateCode => "generate_code",
+            Self::GetAgentSettings => "get_agent_settings",
+            Self::UpdateAgentSettings => "update_agent_settings",
         }
     }
 
@@ -234,6 +245,8 @@ impl ToolName {
             | Self::AddConnection
             | Self::DuplicateConnection
             | Self::RemoveConnection
+            | Self::GetAgentSettings
+            | Self::UpdateAgentSettings
             // The user's snippets belong to no connection.
             | Self::ListSnippets
             | Self::GetSnippet => AgentAccess::Off,
@@ -338,6 +351,9 @@ impl ToolName {
             Self::ExecuteAndShow => hints(false, false, false, false),
             Self::AddConnection | Self::DuplicateConnection => hints(false, false, false, false),
             Self::RemoveConnection => hints(false, true, true, false),
+            Self::GetAgentSettings => hints(true, false, true, false),
+            // Setting the same values again changes nothing more.
+            Self::UpdateAgentSettings => hints(false, false, true, false),
         }
     }
 }
@@ -1015,6 +1031,14 @@ pub struct ConnectionSummary {
     /// an environment variable that is not set). Every other tool refuses it with the same text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// "Ask before agent changes" as it applies to this connection: `every`, `schema_and_dangerous`,
+    /// `dangerous` or `never` (which changes are put to the user first). Absent with access `off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<crate::policy::ApprovalLevel>,
+    /// The databases the user marked as production on the connection: writes to them are refused
+    /// as on a production connection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub production_databases: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1392,6 +1416,87 @@ pub struct ConnectionChangeResult {
     /// Something that went wrong after the change was made (a secret that could not be cleared).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+}
+
+/// `get_agent_settings` takes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GetAgentSettingsRequest {}
+
+/// `update_agent_settings`: the changes, grouped by what they are about. Every field is optional and
+/// a value is an id as `get_agent_settings` shows it (`default` clears a level or an access).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateAgentSettingsRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global: Option<GlobalSettingsChange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connection_types: Vec<TypeSettingsChange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<FolderSettingsChange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<ConnectionSettingsChange>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalSettingsChange {
+    /// The level for every connection that sets none: `every`, `schema_and_dangerous`, `dangerous`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    /// Where a question goes: `client_then_app`, `app_only`, `client_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_in: Option<String>,
+    /// 5, 10, 15, 30, or 0 for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_wait_minutes: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypeSettingsChange {
+    /// The connection type's id or name.
+    pub connection_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    /// `off`, `schema`, `read` or `read_write`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_access: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderSettingsChange {
+    /// The sidebar folder's id or name.
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionSettingsChange {
+    /// The connection's id or name.
+    pub connection: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_access: Option<String>,
+    /// The databases that count as production (empty clears the list).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production_databases: Option<Vec<String>>,
+}
+
+/// What `update_agent_settings` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAgentSettingsResult {
+    /// `applied`, or `unchanged` when every value was what the user's settings already say.
+    pub status: String,
+    /// The user approved it in the tablex app (a change that loosens protection); false for a change
+    /// that only tightens it, which is applied without a question.
+    pub approved_by_user: bool,
+    /// What changed, one line each (`before -> after`).
+    pub changes: Vec<String>,
 }
 
 #[cfg(test)]

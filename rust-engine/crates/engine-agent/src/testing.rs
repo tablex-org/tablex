@@ -45,6 +45,9 @@ pub fn connection(id: &str, kind: ConnectionKind, access: Option<AgentAccess>) -
         notes: None,
         project: None,
         unavailable: None,
+        // The tests of the approvers are about a user who asked to be asked about every change.
+        approval: crate::ApprovalLevel::Every,
+        production_databases: Vec::new(),
         revision: Revision::UNKNOWN,
     }
 }
@@ -534,6 +537,18 @@ pub struct ScriptedApprover {
     pub transactions: Mutex<Vec<TransactionAsk>>,
     /// The answer to a commit question, when it differs from `decision`.
     pub commit_decision: Mutex<Option<ApprovalDecision>>,
+    /// What each request said about the level, the kind of change, whether it would be asked and
+    /// whether its target counts as production.
+    pub levels: Mutex<Vec<RequestFacts>>,
+}
+
+/// See [`ScriptedApprover::levels`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestFacts {
+    pub approval: crate::ApprovalLevel,
+    pub change: crate::ChangeKind,
+    pub asks: bool,
+    pub production: bool,
 }
 
 impl ScriptedApprover {
@@ -546,6 +561,7 @@ impl ScriptedApprover {
             databases: Mutex::new(Vec::new()),
             transactions: Mutex::new(Vec::new()),
             commit_decision: Mutex::new(None),
+            levels: Mutex::new(Vec::new()),
         })
     }
 }
@@ -553,6 +569,12 @@ impl ScriptedApprover {
 impl WriteApprover for ScriptedApprover {
     fn approve(&self, request: &WriteApproval<'_>, _cancel: &CancelToken) -> ApprovalDecision {
         lock(&self.databases).push(request.database.map(str::to_owned));
+        lock(&self.levels).push(RequestFacts {
+            approval: request.approval,
+            change: request.change,
+            asks: request.asks(),
+            production: request.production,
+        });
         lock(&self.asked).push((
             request.statement.to_owned(),
             request.dangerous.map(str::to_owned),

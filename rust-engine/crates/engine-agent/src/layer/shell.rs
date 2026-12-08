@@ -471,6 +471,7 @@ impl ToolLayer {
             collection: &prepared.collection,
             command: &shown,
             dangerous: dangerous.as_deref(),
+            schema: command.is_schema(),
         };
         let result = self.run_mongo_slot(&call, prepared.write, info, slot, cancel, trace, |target| {
             execute(target, &prepared)
@@ -504,6 +505,7 @@ impl ToolLayer {
             collection: &request.table,
             command: &command,
             dangerous: None,
+            schema: false,
         };
         let found = self.run_mongo_slot(&call, false, info, slot, cancel, trace, |target| {
             mongo::documents(target, &command, MAX_INDEXES)
@@ -648,6 +650,7 @@ impl ToolLayer {
             collection: sampled_names.first().map_or("", String::as_str),
             command: &command,
             dangerous: None,
+            schema: false,
         };
         let mut described = Vec::new();
         let found = self.run_mongo_slot(&call, false, info, slot, cancel, trace, |target| {

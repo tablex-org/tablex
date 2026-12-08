@@ -122,6 +122,32 @@ impl Command {
         }
     }
 
+    /// The command changes structure (indexes, collections), not documents: `createIndex`,
+    /// `dropIndex`, `dropIndexes`, `drop`, `renameCollection`. A `$out` / `$merge` aggregate writes
+    /// documents. A write nobody classified counts as structure, so asking errs on the safe side.
+    pub(crate) fn is_schema(&self) -> bool {
+        match self {
+            Self::Rename { .. } => true,
+            Self::Write { method, .. } => !matches!(
+                *method,
+                "insertOne"
+                    | "insertMany"
+                    | "insert"
+                    | "updateOne"
+                    | "updateMany"
+                    | "update"
+                    | "replaceOne"
+                    | "deleteOne"
+                    | "deleteMany"
+                    | "bulkWrite"
+                    | "findOneAndUpdate"
+                    | "findOneAndReplace"
+                    | "findOneAndDelete"
+            ),
+            _ => false,
+        }
+    }
+
     /// The method or command name for messages.
     pub(crate) fn name(&self) -> &str {
         match self {

@@ -282,6 +282,7 @@ fn list_connections_never_carries_a_uri_or_secret() {
         keys,
         [
             "access",
+            "approval",
             "configured_access",
             "connection_type",
             "id",
@@ -2175,7 +2176,7 @@ fn a_write_the_approver_did_not_ask_about_runs_and_the_audit_says_so() {
         .filter(|e| e.tool == "execute_query")
         .map(|e| (e.outcome.clone(), e.approval.clone()))
         .collect();
-    let note = Some("not asked (access read_write)".to_owned());
+    let note = Some("auto (dangerous)".to_owned());
     assert_eq!(notes, [("ok".to_owned(), note.clone()), ("started".to_owned(), note)]);
 }
 

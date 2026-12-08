@@ -12,8 +12,8 @@
 //! "The approver decides" ([`Need::Approval`]): the front end's [`WriteApprover`](crate::WriteApprover)
 //! either asks a person (a yes runs it, a no or no answer does not) or, by policy, lets a plain write
 //! run without a question ([`ApprovalDecision::NotAsked`](crate::ApprovalDecision::NotAsked), audited
-//! as `not asked (access read_write)`). A dangerous write is always put to a person, and the
-//! connection tools too.
+//! as `auto (<level>)`). Which writes are put to a person is the user's [`ApprovalLevel`]
+//! ("Ask before agent changes"); the connection tools are always put to a person.
 //!
 //! Additive DDL (`CREATE ...`, `ALTER TABLE ... ADD ...`, `COMMENT ON`) is a plain write in the
 //! table, not a dangerous one: see [`crate::classify`]. A multi-statement script is `multi_statement`; transaction / session state
@@ -25,6 +25,80 @@
 use crate::access::AgentAccess;
 use crate::classify::{Classified, StatementClass};
 use crate::error::AgentError;
+use serde::{Deserialize, Serialize};
+
+/// "Ask before agent changes": which changes an agent makes on a connection with `read_write`
+/// access are put to the user first. The stored ids are `every`, `schema_and_dangerous`, `dangerous`
+/// (the default) and `never`.
+///
+/// | level                  | data change | schema change | dangerous | COMMIT of a transaction |
+/// |------------------------|-------------|---------------|-----------|-------------------------|
+/// | `every`                | ask         | ask           | ask       | ask                     |
+/// | `schema_and_dangerous` | run         | ask           | ask       | ask when a change of it was asked |
+/// | `dangerous`            | run         | run           | ask       | ask when a change of it was asked |
+/// | `never`                | run         | run           | run       | run                     |
+///
+/// What stays the same at every level: the access (`read_write`) is still needed, a dangerous
+/// statement still needs the model's `dangerous=true` and `execute_batch` never runs one, a change to
+/// the saved connections is always asked, and a production connection is never `never` (see
+/// [`ConnectionInfo::approval_level`](crate::ConnectionInfo::approval_level)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalLevel {
+    Every,
+    SchemaAndDangerous,
+    #[default]
+    Dangerous,
+    Never,
+}
+
+/// Whether a write changes data or the structure of the database (DDL, indexes, collections).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ChangeKind {
+    #[default]
+    Data,
+    Schema,
+}
+
+impl ApprovalLevel {
+    pub const ALL: [Self; 4] = [Self::Every, Self::SchemaAndDangerous, Self::Dangerous, Self::Never];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Every => "every",
+            Self::SchemaAndDangerous => "schema_and_dangerous",
+            Self::Dangerous => "dangerous",
+            Self::Never => "never",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.id() == id)
+    }
+
+    /// Whether a change of kind `change` is put to a person before it runs (`dangerous`: the
+    /// statement is flagged dangerous). Not for a transaction's COMMIT: see [`Self::asks_commit`].
+    pub const fn asks(self, change: ChangeKind, dangerous: bool) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Every => true,
+            Self::SchemaAndDangerous => dangerous || matches!(change, ChangeKind::Schema),
+            Self::Dangerous => dangerous,
+        }
+    }
+
+    /// Whether the COMMIT of a transaction is put to a person: at every level but `never`, when
+    /// the level asks about everything or a change of the transaction was put to a person
+    /// (`asked_writes`). A transaction of plain changes nobody was asked about commits without a
+    /// question, as it always did.
+    pub const fn asks_commit(self, asked_writes: bool) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Every => true,
+            Self::SchemaAndDangerous | Self::Dangerous => asked_writes,
+        }
+    }
+}
 
 /// What must happen before the statement runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +238,7 @@ mod tests {
             statements,
             class,
             danger: danger.map(str::to_owned),
+            schema: false,
             driver_confirms: false,
             verb: "X".into(),
             session_state: false,
@@ -216,6 +291,73 @@ mod tests {
             assert_eq!(check(sql, ReadWrite, true), "ask-dangerous", "{sql}");
             assert_eq!(check(sql, Read, true), "agent.write_refused", "{sql}");
         }
+    }
+
+    #[test]
+    fn each_level_asks_about_the_kinds_it_names_and_the_commit_follows_the_changes_asked() {
+        use ApprovalLevel::*;
+        use ChangeKind::{Data, Schema};
+        // (level, data, schema, dangerous data, dangerous schema)
+        let rows = [
+            (Every, [true, true, true, true]),
+            (SchemaAndDangerous, [false, true, true, true]),
+            (Dangerous, [false, false, true, true]),
+            (Never, [false, false, false, false]),
+        ];
+        for (level, [data, schema, dangerous_data, dangerous_schema]) in rows {
+            assert_eq!(level.asks(Data, false), data, "{level:?} data");
+            assert_eq!(level.asks(Schema, false), schema, "{level:?} schema");
+            assert_eq!(level.asks(Data, true), dangerous_data, "{level:?} dangerous data");
+            assert_eq!(level.asks(Schema, true), dangerous_schema, "{level:?} dangerous schema");
+        }
+        // The commit: always at `every`, never at `never`, otherwise when a change of it was asked.
+        assert!(Every.asks_commit(false) && Every.asks_commit(true));
+        assert!(!Never.asks_commit(false) && !Never.asks_commit(true));
+        for level in [SchemaAndDangerous, Dangerous] {
+            assert!(!level.asks_commit(false), "{level:?}: nothing was asked in the transaction");
+            assert!(level.asks_commit(true), "{level:?}");
+        }
+        // The ids are the stored ones.
+        for level in ApprovalLevel::ALL {
+            assert_eq!(ApprovalLevel::from_id(level.id()), Some(level));
+        }
+        assert_eq!(ApprovalLevel::from_id("ask"), None);
+        assert_eq!(ApprovalLevel::default(), Dangerous);
+        assert_eq!(serde_json::to_string(&SchemaAndDangerous).unwrap(), "\"schema_and_dangerous\"");
+    }
+
+    #[test]
+    fn a_request_asks_by_its_level_its_kind_and_whether_it_is_a_commit() {
+        use crate::ports::{Language, TransactionApproval, WriteApproval};
+        let statements = ["INSERT".to_owned()];
+        let request = |approval, change, dangerous: Option<&'static str>, commit: Option<bool>| WriteApproval {
+            connection_id: "c",
+            connection_name: "n",
+            connection_type: "t",
+            production: false,
+            language: Language::Sql,
+            database: None,
+            collection: None,
+            statement: "x",
+            script: None,
+            dangerous,
+            approval,
+            change,
+            transaction: commit.map(|asked_writes| TransactionApproval {
+                id: "tx",
+                commit: Some(&statements),
+                asked_writes,
+            }),
+        };
+        assert!(request(ApprovalLevel::Every, ChangeKind::Data, None, None).asks());
+        assert!(!request(ApprovalLevel::Dangerous, ChangeKind::Schema, None, None).asks());
+        assert!(request(ApprovalLevel::Dangerous, ChangeKind::Data, Some("DROP"), None).asks());
+        assert!(!request(ApprovalLevel::Never, ChangeKind::Data, Some("DROP"), None).asks());
+        // A commit does not ask by the kind of the change, only by its own rule.
+        assert!(!request(ApprovalLevel::Dangerous, ChangeKind::Data, None, Some(false)).asks());
+        assert!(request(ApprovalLevel::Dangerous, ChangeKind::Data, None, Some(true)).asks());
+        assert!(request(ApprovalLevel::Every, ChangeKind::Data, None, Some(false)).asks());
+        assert!(!request(ApprovalLevel::Never, ChangeKind::Data, None, Some(true)).asks());
     }
 
     #[test]

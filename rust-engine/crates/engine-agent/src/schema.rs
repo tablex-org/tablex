@@ -72,6 +72,7 @@ fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
 
 const CONNECTION_ID: &str = "Connection id from list_connections.";
 const ACCESS_LEVELS: [&str; 4] = ["off", "schema_only", "read", "read_write"];
+const APPROVAL_LEVELS: [&str; 4] = ["every", "schema_and_dangerous", "dangerous", "never"];
 const ROUTINE_KINDS: [&str; 4] = ["function", "procedure", "trigger", "event"];
 const DDL_KINDS: [&str; 12] = [
     "table",
@@ -452,6 +453,8 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                                 ("allowed_databases", names("The only databases you may use on this connection: the user limited them; every database tool names one of them in `database`.")),
                                 ("project", string("The Git project the connection belongs to (its name), for a connection that comes from a project folder.")),
                                 ("unavailable", string("Why the connection is listed but cannot be used now (a project the user has not trusted yet, an environment variable of the project's file that is not set). Every other tool refuses it with this text; the user can fix it in tablex.")),
+                                ("approval", string_enum(&APPROVAL_LEVELS, "Which changes the user is asked about on this connection (their Ask before agent changes level): every, schema_and_dangerous, dangerous, or never (nothing is asked).")),
+                                ("production_databases", names("Databases the user marked as production on this connection: a change aimed at one is refused, at every level.")),
                                 ("open", boolean("A session is open.")),
                             ],
                             &["id", "name", "access", "open"],
@@ -1224,6 +1227,101 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             ),
             example: json!({"connection_id": "c1", "id": "4242", "mode": "cancel"}),
         },
+        ToolName::GetAgentSettings => ToolSpec {
+            name: tool.as_str(),
+            description: "Read how the user's tablex settings ask about agent changes: the global \
+                level (`global.level`), where a question goes (`ask_in`), the longest wait for an \
+                approval, each connection type's and each sidebar folder's level and agent access, and \
+                for every connection the level that applies, which layer it comes from (`source`: \
+                connection, folder, type or global), its agent access and its production databases. \
+                Nothing secret is in it. Read this before update_agent_settings: it gives the ids and \
+                names to use.",
+            input_schema: object(vec![], &[]),
+            output_schema: document("The settings, as described."),
+            example: json!({}),
+        },
+        ToolName::UpdateAgentSettings => ToolSpec {
+            name: tool.as_str(),
+            description: concat!("Change how tablex asks about agent changes, for the user, in one call. \
+                Work out the plan with get_agent_settings first and confirm it with the user in chat. \
+                A change that only makes tablex ask more or allow less is applied at once. A change that \
+                loosens protection (a level that asks less, more agent access, a production database \
+                removed, `ask_in` client_only, a longer or no wait) is put to the user in the tablex \
+                app, which must be running, as a before and after list; the call is refused, and nothing \
+                changes, when it is not, or when they decline or do not answer. One call is one \
+                approval for all of its changes, and one loosening change makes the whole call a \
+                loosening one. Prefer setting a connection type or a folder to setting many connections. \
+                `level` is every, schema_and_dangerous, dangerous, never or default (clears it); \
+                `never` is not allowed for `global` or for a Production type or connection. \
+                `agent_access` is off, schema, read, read_write or default. ", refusal_text!()),
+            input_schema: object(
+                vec![
+                    (
+                        "global",
+                        object(
+                            vec![
+                                ("level", string_enum(&["every", "schema_and_dangerous", "dangerous"], "The level for every connection that sets none itself.")),
+                                ("ask_in", string_enum(&["client_then_app", "app_only", "client_only"], "Where a question goes: the MCP client else the tablex app, only the app, or only the client.")),
+                                ("approval_wait_minutes", integer("The longest wait for an approval: 5, 10, 15, 30, or 0 for no limit.")),
+                            ],
+                            &[],
+                        ),
+                    ),
+                    (
+                        "connection_types",
+                        array(
+                            object(
+                                vec![
+                                    ("connection_type", string("The type's id or name.")),
+                                    ("level", string("every, schema_and_dangerous, dangerous, never or default.")),
+                                    ("agent_access", string("off, schema, read, read_write or default (a type has no default: give a level).")),
+                                ],
+                                &["connection_type"],
+                            ),
+                            "Changes to connection types (Development, Test, Production, the user's own).",
+                        ),
+                    ),
+                    (
+                        "folders",
+                        array(
+                            object(
+                                vec![
+                                    ("folder", string("The sidebar folder's id or name.")),
+                                    ("level", string("every, schema_and_dangerous, dangerous, never or default.")),
+                                ],
+                                &["folder"],
+                            ),
+                            "Changes to sidebar folders: every connection in one without a level of its own follows it.",
+                        ),
+                    ),
+                    (
+                        "connections",
+                        array(
+                            object(
+                                vec![
+                                    ("connection", string("The connection's id or name.")),
+                                    ("level", string("every, schema_and_dangerous, dangerous, never or default.")),
+                                    ("agent_access", string("off, schema, read, read_write or default.")),
+                                    ("production_databases", array(string("A database name."), "The databases that count as production: a change aimed at one is refused, at every level. An empty list clears it.")),
+                                ],
+                                &["connection"],
+                            ),
+                            "Changes to single connections.",
+                        ),
+                    ),
+                ],
+                &[],
+            ),
+            output_schema: object(
+                vec![
+                    ("status", string_enum(&["applied", "unchanged"], "applied, or unchanged when everything was already as asked.")),
+                    ("approved_by_user", boolean("The user approved it in the tablex app (a loosening change).")),
+                    ("changes", names("What changed, one line each: before -> after.")),
+                ],
+                &["status", "approved_by_user", "changes"],
+            ),
+            example: json!({"connection_types": [{"connection_type": "Test", "level": "never"}]}),
+        },
         ToolName::GetDdl => ToolSpec {
             name: tool.as_str(),
             description: "The statement that creates one object, as the server or the driver prints it (the same text the app's \
@@ -1750,7 +1848,7 @@ mod tests {
                     // one, and they are never sent as strict tools (see `strict_tools`).
                     let free_form = node["type"] == "object"
                         && node.get("properties").is_none()
-                        && spec.name.starts_with("mongo_");
+                        && (spec.name.starts_with("mongo_") || spec.name == "get_agent_settings");
                     if free_form {
                         assert!(node.get("additionalProperties").is_none(), "{} {label} {path}", spec.name);
                     } else if node["type"] == "object" {
@@ -1809,6 +1907,8 @@ mod tests {
                 "add_connection",
                 "duplicate_connection",
                 "remove_connection",
+                "get_agent_settings",
+                "update_agent_settings",
                 "list_processes",
                 "kill_process",
                 "server_stats",
@@ -1828,11 +1928,14 @@ mod tests {
         assert_eq!(with_app.len(), 21);
         assert_eq!(&with_app[19..], ["open_table", "execute_and_show"]);
         let with_admin: Vec<_> = tool_specs_for(false, false, true, false, false).iter().map(|spec| spec.name).collect();
-        assert_eq!(with_admin.len(), 22);
-        assert_eq!(&with_admin[19..], ["add_connection", "duplicate_connection", "remove_connection"]);
+        assert_eq!(with_admin.len(), 24);
+        assert_eq!(
+            &with_admin[19..],
+            ["add_connection", "duplicate_connection", "remove_connection", "get_agent_settings", "update_agent_settings"]
+        );
         let with_server: Vec<_> = tool_specs_for(false, false, false, false, true).iter().map(|spec| spec.name).collect();
         assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats", "get_ddl", "object_dependencies", "query_history", "list_snippets", "get_snippet", "generate_code"]);
-        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 36);
+        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 38);
         let execute = plain.iter().find(|spec| spec.name == "execute_query").unwrap();
         assert!(execute.input_schema["properties"].get("transaction_id").is_none());
         assert!(!execute.description.contains("transaction"));
@@ -1902,6 +2005,8 @@ mod tests {
                 ToolName::ListSnippets => parses::<ListSnippetsRequest>(example),
                 ToolName::GetSnippet => parses::<GetSnippetRequest>(example),
                 ToolName::GenerateCode => parses::<GenerateCodeRequest>(example),
+                ToolName::GetAgentSettings => parses::<GetAgentSettingsRequest>(example),
+                ToolName::UpdateAgentSettings => parses::<UpdateAgentSettingsRequest>(example),
             }
         }
     }

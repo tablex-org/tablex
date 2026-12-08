@@ -1,0 +1,251 @@
+//! The database a write is aimed at, for the connection's "Production databases" list (override
+//! `agent.production_databases`): a statement or command whose target is in the list is treated as a
+//! write to a production connection. **Fails closed**: with a non-empty list, a target that cannot be
+//! told counts as production. Reads never come here.
+//!
+//! A target is the database the call runs in (the call's `database`, the one a pinned session
+//! switched to with `USE`, else the connection's own) and every database the text itself names: a
+//! qualified name (`db.table`, `db.schema.table`, `CREATE|DROP DATABASE db`) and, for MongoDB, the
+//! `{db, coll}` of `$out`, `$merge`, `$lookup` and `$unionWith`. A name that merely looks qualified
+//! (`alias.column`) counts too: a false alarm refuses a write, it never lets one through.
+
+use crate::ports::{ConnectionInfo, ConnectionKind, Language};
+use engine_driver_kit::sql::{tokens, SqlLexOptions, SqlToken, SqlTokenKind};
+use serde_json::Value;
+
+/// The databases a write names, and whether some target could not be told.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Targets {
+    pub names: Vec<String>,
+    pub unknown: bool,
+}
+
+impl Targets {
+    /// Whether the write counts as production for `list`: any target in it, or a target nobody can
+    /// tell. An empty list marks nothing.
+    pub(crate) fn is_production(&self, list: &[String]) -> bool {
+        !list.is_empty()
+            && (self.unknown
+                || self.names.iter().any(|name| {
+                    let name = name.trim().to_lowercase();
+                    list.iter().any(|listed| listed.trim().to_lowercase() == name)
+                }))
+    }
+
+    fn add(&mut self, name: Option<String>) {
+        match name.filter(|name| !name.is_empty()) {
+            Some(name) => self.names.push(name),
+            None => self.unknown = true,
+        }
+    }
+}
+
+/// The database a connection's endpoint (`host:port/database`) names.
+pub(crate) fn endpoint_database(endpoint: Option<&str>) -> Option<String> {
+    let endpoint = endpoint?;
+    let path = endpoint.split(['?', '#']).next().unwrap_or(endpoint);
+    path.rsplit_once('/')
+        .map(|(_, name)| name.to_owned())
+        .filter(|name| !name.is_empty())
+}
+
+/// Whether a write of `statements` (SQL text, or a Redis command) on `info` is aimed at a database
+/// of its "Production databases" list. The database it runs in is `current` (the call's `database`, or
+/// the one a pinned session switched to), else the connection's own (its endpoint), else `listed`
+/// (the only database the navigator shows).
+pub(crate) fn is_production_write(
+    info: &ConnectionInfo,
+    language: Language,
+    lex: Option<&SqlLexOptions>,
+    current: Option<String>,
+    listed: Option<String>,
+    statements: &[&str],
+) -> bool {
+    if info.production_databases.is_empty() {
+        return false;
+    }
+    let mut targets = Targets::default();
+    targets.add(current.or_else(|| endpoint_database(info.endpoint.as_deref())).or(listed));
+    if language == Language::Sql {
+        for statement in statements {
+            named_databases(statement, info.kind, lex, &mut targets);
+        }
+    }
+    targets.is_production(&info.production_databases)
+}
+
+/// [`Targets`] of a MongoDB write: the database it runs in and the ones its pipeline names.
+pub(crate) fn mongo_is_production(info: &ConnectionInfo, database: &str, command: &Value) -> bool {
+    if info.production_databases.is_empty() {
+        return false;
+    }
+    let mut targets = Targets::default();
+    targets.add(Some(database.to_owned()));
+    let mut documents = Vec::new();
+    collect_documents(command, &mut documents, &mut targets);
+    for named in crate::mongo_shell::pipeline_databases(&documents) {
+        targets.add(Some(named));
+    }
+    targets.is_production(&info.production_databases)
+}
+
+fn collect_documents(value: &Value, out: &mut Vec<bson::Document>, targets: &mut Targets) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| collect_documents(item, out, targets)),
+        Value::Object(_) => match bson::Bson::try_from(value.clone()) {
+            Ok(bson::Bson::Document(document)) => out.push(document),
+            _ => targets.unknown = true,
+        },
+        _ => {}
+    }
+}
+
+/// How many dotted parts a name needs before its first part is a database: `db.table` on the
+/// engines whose schema is the database, `db.schema.table` on the others.
+fn parts_for_database(kind: ConnectionKind) -> usize {
+    match kind {
+        ConnectionKind::MySql | ConnectionKind::MariaDb | ConnectionKind::ClickHouse | ConnectionKind::Sqlite => 2,
+        _ => 3,
+    }
+}
+
+fn is_dot(sql: &str, token: &SqlToken) -> bool {
+    token.kind == SqlTokenKind::Other && &sql[token.range.clone()] == "."
+}
+
+/// The identifier a name token spells (`None`: not an identifier, a string for one).
+fn identifier(sql: &str, token: &SqlToken) -> Option<String> {
+    let text = &sql[token.range.clone()];
+    match token.kind {
+        SqlTokenKind::Word => Some(text.to_owned()),
+        SqlTokenKind::Quoted => {
+            let (open, close) = match text.chars().next()? {
+                '"' => ('"', '"'),
+                '`' => ('`', '`'),
+                '[' => ('[', ']'),
+                _ => return None,
+            };
+            let inner = text.strip_prefix(open)?.strip_suffix(close)?;
+            Some(inner.replace(&format!("{close}{close}"), &close.to_string()))
+        }
+        _ => None,
+    }
+}
+
+/// Adds the databases `sql` names. A text the lexer cannot read to the end names an unknown one.
+fn named_databases(sql: &str, kind: ConnectionKind, lex: Option<&SqlLexOptions>, targets: &mut Targets) {
+    let Some(lex) = lex.copied().or_else(|| kind.lex_options()) else {
+        targets.unknown = true;
+        return;
+    };
+    let scan = tokens(sql, &lex);
+    if scan.unterminated || scan.executable_comment {
+        targets.unknown = true;
+        return;
+    }
+    let tokens = &scan.tokens;
+    let needed = parts_for_database(kind);
+    let mut at = 0;
+    while at < tokens.len() {
+        // `CREATE|DROP|ALTER DATABASE [IF [NOT] EXISTS] name` (`SCHEMA` where it is the database).
+        if tokens[at].kind == SqlTokenKind::Word {
+            let word = sql[tokens[at].range.clone()].to_ascii_uppercase();
+            let schema_is_database = needed == 2;
+            if word == "DATABASE" || (word == "SCHEMA" && schema_is_database) {
+                let mut next = at + 1;
+                while tokens.get(next).is_some_and(|token| {
+                    token.kind == SqlTokenKind::Word
+                        && matches!(sql[token.range.clone()].to_ascii_uppercase().as_str(), "IF" | "NOT" | "EXISTS")
+                }) {
+                    next += 1;
+                }
+                if let Some(name) = tokens.get(next).and_then(|token| identifier(sql, token)) {
+                    targets.add(Some(name));
+                }
+            }
+        }
+        let Some(first) = identifier(sql, &tokens[at]) else {
+            at += 1;
+            continue;
+        };
+        let mut parts = vec![first];
+        let mut end = at + 1;
+        while end + 1 < tokens.len() && is_dot(sql, &tokens[end]) {
+            match identifier(sql, &tokens[end + 1]) {
+                Some(part) => parts.push(part),
+                None => break,
+            }
+            end += 2;
+        }
+        if parts.len() >= needed {
+            targets.add(parts.into_iter().next());
+        }
+        at = end;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::connection;
+    use serde_json::json;
+
+    fn production(kind: ConnectionKind, current: Option<&str>, sql: &str) -> bool {
+        let mut info = connection("c1", kind, None);
+        info.production_databases = vec!["Shop".into()];
+        info.endpoint = Some("db.internal:5432/app".into());
+        is_production_write(&info, Language::Sql, None, current.map(str::to_owned), None, &[sql])
+    }
+
+    #[test]
+    fn the_current_database_and_the_names_in_the_text_are_the_targets() {
+        use ConnectionKind::{MySql, PostgreSql};
+        // The call's database, else the connection's own.
+        assert!(production(PostgreSql, Some("shop"), "DELETE FROM t WHERE a = 1"));
+        assert!(!production(PostgreSql, Some("other"), "DELETE FROM t WHERE a = 1"));
+        assert!(!production(PostgreSql, None, "DELETE FROM t WHERE a = 1"), "the endpoint is `app`");
+        // Qualified names: MySQL `db.table`, PostgreSQL `db.schema.table` only.
+        assert!(production(MySql, Some("other"), "UPDATE shop.orders SET a = 1 WHERE id = 2"));
+        assert!(production(MySql, Some("other"), "UPDATE `Shop`.`orders` SET a = 1 WHERE id = 2"));
+        assert!(production(PostgreSql, Some("other"), r#"UPDATE "shop".public.orders SET a = 1 WHERE id = 2"#));
+        assert!(!production(PostgreSql, Some("other"), "UPDATE shop.orders SET a = 1 WHERE id = 2"), "a schema");
+        assert!(production(PostgreSql, Some("other"), "DROP DATABASE IF EXISTS shop"));
+        assert!(production(MySql, Some("other"), "DROP SCHEMA shop"));
+        // A string is not a name.
+        assert!(!production(MySql, Some("other"), "UPDATE t SET a = 'shop.orders' WHERE id = 2"));
+    }
+
+    #[test]
+    fn a_target_nobody_can_tell_fails_closed_only_with_a_list() {
+        let mut info = connection("c1", ConnectionKind::PostgreSql, None);
+        let ask = |info: &ConnectionInfo, sql: &str| {
+            is_production_write(info, Language::Sql, None, None, None, &[sql])
+        };
+        assert!(!ask(&info, "DELETE FROM t WHERE a = 1"), "no list");
+        info.production_databases = vec!["shop".into()];
+        assert!(ask(&info, "DELETE FROM t WHERE a = 1"), "no endpoint database, no call database");
+        info.endpoint = Some("host:5432/app".into());
+        assert!(!ask(&info, "DELETE FROM t WHERE a = 1"));
+        assert!(ask(&info, "DELETE FROM t WHERE a = 'unterminated"), "unreadable text");
+    }
+
+    #[test]
+    fn mongodb_targets_are_the_database_and_the_pipeline_databases() {
+        let mut info = connection("m1", ConnectionKind::MongoDb, None);
+        info.production_databases = vec!["shop".into()];
+        let insert = json!({"insert": "orders", "documents": [{"a": 1}]});
+        assert!(mongo_is_production(&info, "Shop", &insert));
+        assert!(!mongo_is_production(&info, "scratch", &insert));
+        let out = json!({"aggregate": "orders", "pipeline": [{"$match": {}}, {"$out": {"db": "shop", "coll": "copy"}}]});
+        assert!(mongo_is_production(&info, "scratch", &out), "$out into a listed database");
+        let merge = json!({"aggregate": "orders", "pipeline": [{"$merge": {"into": {"db": "shop", "coll": "x"}}}]});
+        assert!(mongo_is_production(&info, "scratch", &merge));
+        let elsewhere = json!({"aggregate": "orders", "pipeline": [{"$out": {"db": "other", "coll": "x"}}]});
+        assert!(!mongo_is_production(&info, "scratch", &elsewhere));
+        let unreadable = json!({"aggregate": "orders", "pipeline": [{"$out": {"db": 7, "coll": "x"}}]});
+        assert!(mongo_is_production(&info, "scratch", &unreadable), "a db that is not a name");
+        assert!(mongo_is_production(&info, "", &insert), "no database");
+        info.production_databases.clear();
+        assert!(!mongo_is_production(&info, "shop", &insert), "no list");
+    }
+}

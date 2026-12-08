@@ -39,6 +39,11 @@ pub struct Classified {
     pub class: StatementClass,
     /// Why the statement is dangerous (needs explicit approval), if it is.
     pub danger: Option<String>,
+    /// A write that changes the structure of the database (DDL, `SELECT ... INTO`, an index or a
+    /// collection), not only its data. Only set for a write; what is not recognised as a data
+    /// change (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CALL`, ...) counts as a schema change, so
+    /// the level "schema and dangerous" errs on the side of asking. Redis has no schema.
+    pub schema: bool,
     /// The statement is additive DDL (`ALTER TABLE ... ADD COLUMN`, `CREATE SCHEMA`) that the
     /// driver's own classifier would still ask to confirm: the user's approval of the write
     /// covers that question, so the layer sends it as confirmed.
@@ -169,16 +174,20 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         || (matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb)
             && assigns_user_variable(sql, options))
         || crate::server_sql::changes_session(sql, kind, options);
+    // Oracle's `EXPLAIN PLAN FOR` writes its plan into `PLAN_TABLE`: a change, never a read.
+    let class = if kind == ConnectionKind::Oracle && verb == "EXPLAIN" {
+        StatementClass::Write
+    } else if classification.pageable || wraps_a_read(sql, &classification, options) {
+        StatementClass::Read
+    } else {
+        StatementClass::Write
+    };
+    let schema = class == StatementClass::Write
+        && classification.statements.iter().any(|statement| !changes_data_only(sql, statement));
     Classified {
         statements: split.ranges.len(),
-        // Oracle's `EXPLAIN PLAN FOR` writes its plan into `PLAN_TABLE`: a change, never a read.
-        class: if kind == ConnectionKind::Oracle && verb == "EXPLAIN" {
-            StatementClass::Write
-        } else if classification.pageable || wraps_a_read(sql, &classification, options) {
-            StatementClass::Read
-        } else {
-            StatementClass::Write
-        },
+        class,
+        schema,
         danger,
         driver_confirms,
         session_state,
@@ -190,6 +199,25 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
             .or(split.refused),
         blocked_function: functions::blocked_function(sql, kind, options),
         verb,
+    }
+}
+
+/// The statement is a plain data change: `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `MERGE`, a `WITH`
+/// that ends in one, `COPY`, `LOAD`, or a call of a stored routine (`CALL`, `EXEC`). Everything else
+/// that is not a read (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `GRANT`, `RENAME`, `COMMENT`,
+/// `SELECT ... INTO`, a word nobody classified) changes the structure, or cannot be told from a
+/// change of it.
+fn changes_data_only(sql: &str, statement: &engine_driver_kit::sql::Statement) -> bool {
+    match statement.keyword {
+        Some(
+            Keyword::Insert | Keyword::Update | Keyword::Delete | Keyword::Replace | Keyword::Merge | Keyword::With,
+        ) => true,
+        Some(Keyword::Other) => statement.keyword_range.clone().is_some_and(|range| {
+            ["CALL", "EXEC", "EXECUTE", "COPY", "LOAD", "UPSERT"]
+                .iter()
+                .any(|word| sql[range.clone()].eq_ignore_ascii_case(word))
+        }),
+        _ => false,
     }
 }
 
@@ -725,6 +753,7 @@ pub fn classify_redis(command: &str) -> Classified {
         statements: usize::from(!verb.is_empty()),
         class,
         danger,
+        schema: false,
         driver_confirms: false,
         session_state: REDIS_SESSION_VERBS.contains(&verb.as_str()),
         session_statement: REDIS_SESSION_VERBS
@@ -856,6 +885,53 @@ mod tests {
 
     fn pg(sql: &str) -> Classified {
         classify_sql(sql, ConnectionKind::PostgreSql, &SqlLexOptions::postgres())
+    }
+
+    #[test]
+    fn a_write_is_a_data_change_or_a_schema_change() {
+        for sql in [
+            "INSERT INTO t VALUES (1)",
+            "UPDATE t SET a = 1 WHERE id = 2",
+            "DELETE FROM t WHERE id = 2",
+            "UPDATE t SET a = 1",
+            "DELETE FROM t",
+            "REPLACE INTO t VALUES (1)",
+            "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1",
+            "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+            "CALL p(1)",
+            "COPY t FROM '/tmp/x'",
+        ] {
+            let got = pg(sql);
+            assert_eq!((got.class, got.schema), (StatementClass::Write, false), "{sql}");
+        }
+        for sql in [
+            "CREATE TABLE t (a int)",
+            "CREATE INDEX i ON t (a)",
+            "ALTER TABLE t ADD COLUMN b int",
+            "ALTER TABLE t DROP COLUMN b",
+            "DROP TABLE t",
+            "TRUNCATE t",
+            "COMMENT ON TABLE t IS 'x'",
+            "GRANT SELECT ON t TO u",
+            "SELECT * INTO copy FROM t",
+            "RENAME TABLE a TO b",
+            "VACUUM",
+        ] {
+            let got = pg(sql);
+            assert_eq!((got.class, got.schema), (StatementClass::Write, true), "{sql}");
+        }
+        // Dialects: SQL Server and Oracle style statements and the MySQL family.
+        let mysql = |sql: &str| classify_sql(sql, ConnectionKind::MySql, &SqlLexOptions::mysql());
+        assert!(!mysql("INSERT INTO t VALUES (1)").schema);
+        assert!(mysql("CREATE TABLE t (a int)").schema);
+        assert!(mysql("ALTER TABLE t ADD INDEX (a)").schema);
+        // A read is not a change at all.
+        assert!(!pg("SELECT 1").schema);
+        // A script is a schema change when any of its statements is.
+        assert!(pg("INSERT INTO t VALUES (1); CREATE TABLE u (a int)").schema);
+        // Redis has no schema.
+        assert!(!classify_redis_agent("SET k v").schema);
+        assert!(!classify_redis_agent("FLUSHDB").schema);
     }
 
     #[test]

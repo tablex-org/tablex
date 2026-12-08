@@ -11,7 +11,8 @@ use crate::error::{self, AgentError, ToolError};
 use crate::limits::Limits;
 use crate::lock_timeout::{Call, LockTimeout};
 use crate::mongo;
-use crate::policy::{check_statement, session_state_refusal, Need};
+use crate::policy::{check_statement, session_state_refusal, ApprovalLevel, ChangeKind, Need};
+use crate::targets;
 use crate::ports::{
     AppShow, ApprovalDecision, ConnectionAdmin, ConnectionCatalog, ConnectionChange,
     ConnectionChanged, ConnectionInfo, ConnectionKind, Language, NodeLevel,
@@ -506,6 +507,8 @@ struct MongoCall<'a> {
     command: &'a Value,
     /// A write that is dangerous (an empty filter it was allowed): why.
     dangerous: Option<&'a str>,
+    /// A write that changes the structure (an index, a collection), not documents.
+    schema: bool,
 }
 
 /// What a call learned that the audit line and the redaction need.
@@ -1340,6 +1343,15 @@ impl ToolLayer {
                 let request: GenerateCodeRequest = self.parse(tool, arguments)?;
                 to_value(self.generate_code(request, cancel, trace)?)
             }
+            ToolName::GetAgentSettings => {
+                let _: GetAgentSettingsRequest = self.parse(tool, arguments)?;
+                let admin = self.admin.as_ref().ok_or_else(|| AgentError::UnknownTool("get_agent_settings".into()))?;
+                admin.agent_settings()
+            }
+            ToolName::UpdateAgentSettings => {
+                let request: UpdateAgentSettingsRequest = self.parse(tool, arguments)?;
+                to_value(self.update_agent_settings(&request, cancel, trace)?)
+            }
         }
     }
 
@@ -1647,6 +1659,12 @@ impl ToolLayer {
                         .as_deref()
                         .filter(|_| visible)
                         .map(|reason| clean(reason, 400)),
+                    approval: visible.then(|| info.approval_level()),
+                    production_databases: if visible {
+                        info.production_databases.iter().map(|name| clean_name(name, MAX_NAME_CHARS)).collect()
+                    } else {
+                        Vec::new()
+                    },
                     name: clean_name(&info.name, MAX_NAME_CHARS),
                     id: clean_name(&info.id, MAX_NAME_CHARS),
                 }
@@ -2654,17 +2672,38 @@ impl ToolLayer {
         } else {
             self.approval_database(&slot, request.database.as_deref())
         };
+        let production = info.connection_type.production
+            || (!writes.is_empty()
+                && targets::is_production_write(
+                    &info,
+                    Language::Sql,
+                    Some(&lex),
+                    request
+                        .database
+                        .clone()
+                        .filter(|name| !name.is_empty())
+                        .or_else(|| self.used_database(trace)),
+                    resolved_database.clone(),
+                    &writes,
+                ));
+        let change = if plan.iter().any(|(_, classified, is_write)| *is_write && classified.schema) {
+            ChangeKind::Schema
+        } else {
+            ChangeKind::Data
+        };
         let approval = (!writes.is_empty()).then(|| WriteApproval {
             connection_id: &info.id,
             connection_name: &info.name,
             connection_type: &info.connection_type.name,
-            production: info.connection_type.production,
+            production,
             language: Language::Sql,
             database: resolved_database.as_deref(),
             collection: None,
             statement: &listing,
             script: Some(writes.len()),
             dangerous: None,
+            approval: info.approval_level(),
+            change,
             transaction: existing.as_ref().map(|used| TransactionApproval {
                 id: &used.tx.id,
                 commit: None,
@@ -2690,7 +2729,8 @@ impl ToolLayer {
                     Err(String::new())
                 } else {
                     all.extend(writes.iter().map(|text| (*text).to_owned()));
-                    self.approver.commit_reviewable(&all, asked)
+                    let level = info.approval_level();
+                    self.approver.commit_reviewable(&all, level.asks_commit(asked || level.asks(change, false)))
                 };
                 if let Err(reason) = reviewable {
                     return Err(AgentError::Limit(format!(
@@ -3113,6 +3153,7 @@ impl ToolLayer {
             collection: &request.collection,
             command: &command,
             dangerous: None,
+            schema: false,
         };
         let result = self.run_mongo(&call, cancel, trace, |target| {
             mongo::documents(target, &command, rows)
@@ -3158,6 +3199,7 @@ impl ToolLayer {
             collection: &request.collection,
             command: &command,
             dangerous: None,
+            schema: false,
         };
         let result = self.run_mongo(&call, cancel, trace, |target| {
             mongo::documents(target, &command, rows)
@@ -3180,6 +3222,7 @@ impl ToolLayer {
             collection: &request.collection,
             command: &command,
             dangerous: None,
+            schema: false,
         };
         let result = self.run_mongo(&call, cancel, trace, |target| mongo::count(target, &command))?;
         trace.rows = Some(result.count);
@@ -3269,6 +3312,7 @@ impl ToolLayer {
             collection,
             command: &built.command,
             dangerous: built.dangerous.as_deref(),
+            schema: false,
         };
         let result = self.run_mongo(&call, cancel, trace, |target| {
             mongo::write(target, &built.command)
@@ -3407,13 +3451,16 @@ impl ToolLayer {
             connection_id: &info.id,
             connection_name: &info.name,
             connection_type: &info.connection_type.name,
-            production: info.connection_type.production,
+            production: info.connection_type.production
+                || targets::mongo_is_production(info, call.database, call.command),
             language: Language::Mongo,
             database: Some(&database),
             collection: Some(&collection),
             statement: &shown,
             script: None,
             dangerous: call.dangerous,
+            approval: info.approval_level(),
+            change: if call.schema { ChangeKind::Schema } else { ChangeKind::Data },
             transaction: None,
         };
         self.ask_approval(call.tool, info, slot, &request, WHAT, "approved", cancel, trace).map(drop)
@@ -3600,6 +3647,7 @@ impl ToolLayer {
                 if let (Some(reason), false) = (&dangerous, self.approver.allows_dangerous(info)) {
                     return Err(self.dangerous_not_run(what, reason, info));
                 }
+                let change = if classified.schema { ChangeKind::Schema } else { ChangeKind::Data };
                 // No point asking the user for a write that could not be audited.
                 if self.audit.as_ref().is_some_and(|audit| !audit.is_healthy()) {
                     return Err(AgentError::AuditUnavailable);
@@ -3618,7 +3666,9 @@ impl ToolLayer {
                     } else {
                         // The hook runs without the transaction's lock held.
                         all.push(text.to_owned());
-                        self.approver.commit_reviewable(&all, asked || dangerous.is_some())
+                        let this = info.approval_level().asks(change, dangerous.is_some());
+                        self.approver
+                            .commit_reviewable(&all, info.approval_level().asks_commit(asked || this))
                     };
                     if let Err(reason) = reviewable {
                         return Err(AgentError::Limit(format!(
@@ -3639,17 +3689,31 @@ impl ToolLayer {
                         .flatten()
                         .or_else(|| self.approval_database(slot, database))
                 };
+                let production = info.connection_type.production
+                    || targets::is_production_write(
+                        info,
+                        language,
+                        slot.info.lex.as_ref(),
+                        database
+                            .filter(|name| !name.is_empty())
+                            .map(|name| clean_name(name, MAX_NAME_CHARS))
+                            .or_else(|| transaction.is_none().then(|| self.used_database(trace)).flatten()),
+                        resolved_database.clone(),
+                        &[text],
+                    );
                 let request = WriteApproval {
                     connection_id: &info.id,
                     connection_name: &info.name,
                     connection_type: &info.connection_type.name,
-                    production: info.connection_type.production,
+                    production,
                     language,
                     database: resolved_database.as_deref(),
                     collection: None,
                     statement: text,
                     script: None,
                     dangerous: dangerous.as_deref(),
+                    approval: info.approval_level(),
+                    change,
                     transaction: transaction.map(|used| TransactionApproval {
                         id: &used.tx.id,
                         commit: None,
@@ -3980,22 +4044,20 @@ impl ToolLayer {
     }
 
     /// How the audit note of a write that was let through starts: `approved` after a yes, `not
-    /// asked` when the policy asked nobody.
+    /// asked` when the policy asked nobody (the note is `auto (<level>)`).
     fn decided(trace: &Trace) -> &'static str {
-        if trace.approval.as_deref().is_some_and(|note| note.starts_with("not asked")) {
+        if trace.approval.as_deref().is_some_and(|note| note.starts_with("auto (")) {
             "not asked"
         } else {
             "approved"
         }
     }
 
-    /// The audit note of a write that ran without a question: `approved` (the note of a yes,
-    /// possibly with a detail in brackets) with the facts of a policy that asked nobody.
-    fn not_asked(approved: &str) -> String {
-        format!(
-            "not asked (access read_write){}",
-            approved.strip_prefix("approved").unwrap_or_default()
-        )
+    /// The audit note of a write that ran without a question: `auto (<level>)`, the user's "Ask
+    /// before agent changes" level that let it through, then the detail in brackets of `approved`
+    /// (the note of a yes) if it has one.
+    fn not_asked(approved: &str, level: ApprovalLevel) -> String {
+        format!("auto ({}){}", level.id(), approved.strip_prefix("approved").unwrap_or_default())
     }
 
     /// Puts `request` to the approver. On a yes the audit note is `approved` and the connection
@@ -4028,7 +4090,7 @@ impl ToolLayer {
                 self.recheck_after_approval(tool, info, request, cancel, trace).map(|()| true)
             }
             ApprovalDecision::NotAsked => {
-                trace.approval = Some(Self::not_asked(approved));
+                trace.approval = Some(Self::not_asked(approved, request.approval));
                 self.recheck_after_approval(tool, info, request, cancel, trace).map(|()| false)
             }
             declined => Err(Self::declined(declined, what, cancel, trace)),
@@ -4633,6 +4695,36 @@ impl ToolLayer {
         })
     }
 
+    /// `update_agent_settings`: the admin checks it, applies what only tightens at once and puts what
+    /// loosens to the user in the app. The audit line carries the request and how it was decided.
+    fn update_agent_settings(
+        &self,
+        request: &UpdateAgentSettingsRequest,
+        cancel: &CancelToken,
+        trace: &mut Trace,
+    ) -> Result<UpdateAgentSettingsResult, AgentError> {
+        let admin = self
+            .admin
+            .as_ref()
+            .ok_or_else(|| AgentError::UnknownTool("update_agent_settings".into()))?;
+        Self::check_not_cancelled(cancel)?;
+        trace.statement = Some(clean(&serde_json::to_string(request).unwrap_or_default(), 1000));
+        // No point asking the user for a change that could not be audited.
+        if self.audit.as_ref().is_some_and(|audit| !audit.is_healthy()) {
+            return Err(AgentError::AuditUnavailable);
+        }
+        match admin.update_agent_settings(request, cancel) {
+            Ok((result, note)) => {
+                trace.approval = Some(clean(&note, 200));
+                Ok(result)
+            }
+            Err(error) => {
+                trace.approval = Some(format!("refused: {}", clean(&error.to_string(), 200)));
+                Err(error)
+            }
+        }
+    }
+
     fn begin_transaction(
         &self,
         connection_id: &str,
@@ -4663,13 +4755,16 @@ impl ToolLayer {
             connection_id: &info.id,
             connection_name: &info.name,
             connection_type: &info.connection_type.name,
-            production: info.connection_type.production,
+            production: info.connection_type.production
+                || targets::is_production_write(&info, Language::Sql, None, None, None, &[]),
             language: Language::Sql,
             database: None,
             collection: None,
             statement: TxControl::Begin.sql_for(info.kind),
             script: None,
             dangerous: None,
+            approval: info.approval_level(),
+            change: ChangeKind::Data,
             transaction: None,
         };
         if let Err(reason) = self.approver.check_writable(&asked) {
@@ -4886,13 +4981,16 @@ impl ToolLayer {
                 connection_id: &info.id,
                 connection_name: &info.name,
                 connection_type: &info.connection_type.name,
-                production: info.connection_type.production,
+                production: info.connection_type.production
+                    || targets::is_production_write(&info, Language::Sql, None, None, None, &[]),
                 language: Language::Sql,
                 database: None,
                 collection: None,
                 statement: TxControl::Commit.sql(),
                 script: None,
                 dangerous: None,
+                approval: info.approval_level(),
+                change: ChangeKind::Data,
                 transaction: Some(TransactionApproval {
                     id: &tx.id,
                     commit: Some(&writes),
@@ -4928,7 +5026,7 @@ impl ToolLayer {
                         });
                     }
                 }
-                ApprovalDecision::NotAsked => trace.approval = Some(Self::not_asked("approved")),
+                ApprovalDecision::NotAsked => trace.approval = Some(Self::not_asked("approved", request.approval)),
                 declined => {
                     return Err(Self::annotate(
                         Self::declined(declined, "commit", cancel, trace),

@@ -5,6 +5,7 @@ use crate::access::{AgentAccess, ConnectionTypeInfo};
 use crate::cancel::CancelToken;
 use crate::error::AgentError;
 use crate::limits::Limits;
+use crate::policy::{ApprovalLevel, ChangeKind};
 use crate::result::QueryResult;
 use crate::secret::SecretText;
 use crate::table::TableDescription;
@@ -253,6 +254,16 @@ pub struct ConnectionInfo {
     /// Never holds a secret or a path.
     #[serde(default)]
     pub unavailable: Option<String>,
+    /// "Ask before agent changes" as it resolves for this connection (its own setting, else its
+    /// sidebar folder's, else its type's, else the global one). Use
+    /// [`approval_level`](Self::approval_level), which also holds the production clamp.
+    #[serde(default)]
+    pub approval: ApprovalLevel,
+    /// The databases the user marked as production on this connection: a write whose target is in
+    /// the list is refused as on a production connection (see
+    /// [`ToolLayer`](crate::ToolLayer)). Empty: none.
+    #[serde(default)]
+    pub production_databases: Vec<String>,
     /// See [`Revision`].
     #[serde(skip)]
     pub revision: Revision,
@@ -261,6 +272,15 @@ pub struct ConnectionInfo {
 impl ConnectionInfo {
     pub fn effective_access(&self) -> AgentAccess {
         AgentAccess::effective(self.agent_access, &self.connection_type)
+    }
+
+    /// The level that applies: [`approval`](Self::approval), except that a production connection is
+    /// never `never` (it is `dangerous`), whatever any layer of the settings says.
+    pub fn approval_level(&self) -> ApprovalLevel {
+        match self.approval {
+            ApprovalLevel::Never if self.connection_type.production => ApprovalLevel::Dangerous,
+            level => level,
+        }
     }
 
     pub(crate) fn statement_timeout(&self, limits: &Limits) -> Duration {
@@ -660,6 +680,25 @@ pub trait ConnectionAdmin: Send + Sync {
     /// Makes the change, and tells the running app. Called only after [`approve`](Self::approve)
     /// said yes.
     fn apply(&self, change: &ConnectionChange<'_>) -> Result<ConnectionChanged, AgentError>;
+
+    /// `get_agent_settings`: how the user's settings ask about agent changes, as JSON. Nothing
+    /// secret. Default: unsupported.
+    fn agent_settings(&self) -> Result<serde_json::Value, AgentError> {
+        Err(AgentError::Unsupported("this front end has no agent settings to read".into()))
+    }
+
+    /// `update_agent_settings`: checks the request, and either applies it at once (it only makes
+    /// asking more likely or access smaller) or puts it to the user, in the app and nowhere else (it
+    /// loosens something); `cancel` ends a question that waits. Nothing changes unless the app
+    /// applied it. The second value is a line for the audit log: what was asked and how it was
+    /// decided. Default: unsupported.
+    fn update_agent_settings(
+        &self,
+        _request: &crate::tools::UpdateAgentSettingsRequest,
+        _cancel: &CancelToken,
+    ) -> Result<(crate::tools::UpdateAgentSettingsResult, String), AgentError> {
+        Err(AgentError::Unsupported("this front end cannot change the agent settings".into()))
+    }
 }
 
 /// A write the front end is asked to approve.
@@ -685,9 +724,29 @@ pub struct WriteApproval<'a> {
     pub script: Option<usize>,
     /// Why the statement is dangerous, if it is.
     pub dangerous: Option<&'a str>,
+    /// The connection's effective "Ask before agent changes" level
+    /// ([`ConnectionInfo::approval_level`]).
+    pub approval: ApprovalLevel,
+    /// Whether the change is to data or to the structure of the database (a script: schema when any
+    /// of its changes is).
+    pub change: ChangeKind,
     /// Set when the question is about a transaction (`execute_query` with a `transaction_id`, or
     /// the commit): the change is not final until the transaction is committed.
     pub transaction: Option<TransactionApproval<'a>>,
+}
+
+impl WriteApproval<'_> {
+    /// Whether the user's level puts this write (or this COMMIT) to a person. A front end that asks
+    /// at all asks exactly when this is true; otherwise it answers
+    /// [`ApprovalDecision::NotAsked`].
+    pub fn asks(&self) -> bool {
+        match self.transaction {
+            Some(TransactionApproval { commit: Some(_), asked_writes, .. }) => {
+                self.approval.asks_commit(asked_writes)
+            }
+            _ => self.approval.asks(self.change, self.dangerous.is_some()),
+        }
+    }
 }
 
 /// The transaction a [`WriteApproval`] belongs to.
@@ -707,9 +766,10 @@ pub struct TransactionApproval<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalDecision {
     Approve,
-    /// Nobody was asked, and the write may run: the front end's policy lets a plain write on a
-    /// connection with `read_write` access run without a question. Never for a dangerous write or
-    /// a change to the saved connections; the audit line says `not asked (access read_write)`.
+    /// Nobody was asked, and the write may run: [`WriteApproval::asks`] is false (the user's "Ask
+    /// before agent changes" level lets this write on a connection with `read_write` access run
+    /// without a question). Never for a change to the saved connections; the audit line says
+    /// `auto (<level>)`.
     NotAsked,
     /// A person was asked and said no (`reason` is the front end's words for it).
     Deny {
@@ -762,8 +822,9 @@ pub trait WriteApprover: Send + Sync {
     /// `Err(reason)`: the COMMIT question for a transaction that holds exactly these write
     /// statements could not be reviewed (too long to show). The layer asks before it puts the next
     /// write of a transaction to the user, so a transaction never ends up with changes that were
-    /// each approved but cannot be committed. `asked_writes`: a change of the transaction, or the one
-    /// being added, is put to a person, so the commit is too. Default: always reviewable.
+    /// each approved but cannot be committed. `asked_writes`: the commit will be put to a person (the
+    /// user's level asks about it, see [`ApprovalLevel::asks_commit`]; with `false` nothing is shown, so
+    /// nothing has to fit). Default: always reviewable.
     fn commit_reviewable(&self, _statements: &[String], _asked_writes: bool) -> Result<(), String> {
         Ok(())
     }
