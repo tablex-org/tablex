@@ -39,7 +39,7 @@ driver_prompt:
   signer_team:
     en: "signed by Team %{team}"
     vi: "được ký bởi Team %{team}"
-    zh-CN: 由团队 %{team} 签名
+    zh-CN: 团队 %{team} 签名
   signer_unsigned:
     en: an unsigned developer build
     vi: bản dựng nhà phát triển chưa ký
