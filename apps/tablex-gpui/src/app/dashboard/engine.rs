@@ -2,7 +2,7 @@
 //! answer becomes a [`Raw`] reading.
 //!
 //! PostgreSQL reads `pg_stat_activity`, `pg_stat_database` and `pg_locks` in one statement; MySQL and MariaDB `SHOW GLOBAL STATUS`;
-//! ClickHouse `system.metrics` and `system.events`; Redis `INFO`. Every statement is a plain read. **Nothing typed or read from the
+//! ClickHouse `system.metrics` and `system.events`; Redis `INFO`; MongoDB the `serverStatus` command. Every statement is a plain read. **Nothing typed or read from the
 //! server is spliced into SQL**: the statements are constants.
 //!
 //! Not done: SQL Server (`sys.dm_os_performance_counters` keeps its per-second counters as running totals next to base counters, and
@@ -24,13 +24,14 @@ pub(in crate::app) enum Family {
     Mysql,
     Clickhouse,
     Redis,
+    Mongo,
 }
 
 impl Family {
     /// The family of a saved connection; `None`: its server has no dashboard (a preset that is not the engine it speaks the
-    /// protocol of: CockroachDB, TiDB and the like, do not keep these counters).
+    /// protocol of: CockroachDB, TiDB, FerretDB and the like, do not keep these counters).
     pub(in crate::app) fn of(saved: &SavedConnection) -> Option<Self> {
-        if saved.has_quirk(Quirk::NoProcessList) || saved.preset.is_some_and(|preset| preset.id == "tidb") {
+        if saved.has_quirk(Quirk::NoProcessList) || saved.preset.is_some_and(|preset| matches!(preset.id, "tidb" | "ferretdb")) {
             return None;
         }
         match saved.kind {
@@ -38,7 +39,8 @@ impl Family {
             ConnectionKind::Mysql | ConnectionKind::Mariadb => Some(Self::Mysql),
             ConnectionKind::Clickhouse => Some(Self::Clickhouse),
             ConnectionKind::Redis => Some(Self::Redis),
-            ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb => None,
+            ConnectionKind::Mongodb => Some(Self::Mongo),
+            ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
         }
     }
 
@@ -48,6 +50,7 @@ impl Family {
             Self::Mysql => MYSQL_CHARTS,
             Self::Clickhouse => CLICKHOUSE_CHARTS,
             Self::Redis => REDIS_CHARTS,
+            Self::Mongo => MONGO_CHARTS,
         }
     }
 }
@@ -198,6 +201,48 @@ const REDIS_CHARTS: &[ChartDef] = &[
     chart("keys", Unit::Count, &[gauge("", "keys")]),
 ];
 
+// ---- MongoDB -----------------------------------------------------------------------------------------------------------------
+
+const MIB: f64 = 1_048_576.0;
+
+/// What the charts read of the `serverStatus` document: the key, where it is in the document, and the factor that gives it its unit.
+/// A section the server does not have (a mongos has no `wiredTiger`, a 4.4 counts no `metrics.document`) gives no key, so its charts
+/// have no data.
+const MONGO_FIELDS: [(&str, &[&str], f64); 19] = [
+    ("op_insert", &["opcounters", "insert"], 1.0),
+    ("op_query", &["opcounters", "query"], 1.0),
+    ("op_update", &["opcounters", "update"], 1.0),
+    ("op_delete", &["opcounters", "delete"], 1.0),
+    ("op_getmore", &["opcounters", "getmore"], 1.0),
+    ("op_command", &["opcounters", "command"], 1.0),
+    ("conn_current", &["connections", "current"], 1.0),
+    ("conn_available", &["connections", "available"], 1.0),
+    ("net_in", &["network", "bytesIn"], 1.0),
+    ("net_out", &["network", "bytesOut"], 1.0),
+    ("mem_resident", &["mem", "resident"], MIB),
+    ("wt_cache_used", &["wiredTiger", "cache", "bytes currently in the cache"], 1.0),
+    ("wt_cache_max", &["wiredTiger", "cache", "maximum bytes configured"], 1.0),
+    ("clients_readers", &["globalLock", "activeClients", "readers"], 1.0),
+    ("clients_writers", &["globalLock", "activeClients", "writers"], 1.0),
+    ("doc_returned", &["metrics", "document", "returned"], 1.0),
+    ("doc_inserted", &["metrics", "document", "inserted"], 1.0),
+    ("doc_updated", &["metrics", "document", "updated"], 1.0),
+    ("doc_deleted", &["metrics", "document", "deleted"], 1.0),
+];
+
+const MONGO_CHARTS: &[ChartDef] = &[
+    chart("connections", Unit::Count, &[gauge("Connected", "conn_current"), gauge("Available", "conn_available")]),
+    chart("ops_read", Unit::PerSec, &[rate("Query", &["op_query"]), rate("Getmore", &["op_getmore"])]),
+    chart("ops_write", Unit::PerSec, &[rate("Inserted", &["op_insert"]), rate("Updated", &["op_update"]), rate("Deleted", &["op_delete"])]),
+    chart("ops", Unit::PerSec, &[rate("", &["op_command"])]),
+    chart("docs_read", Unit::PerSec, &[rate("", &["doc_returned"])]),
+    chart("docs_written", Unit::PerSec, &[rate("Inserted", &["doc_inserted"]), rate("Updated", &["doc_updated"]), rate("Deleted", &["doc_deleted"])]),
+    chart("traffic", Unit::BytesPerSec, &[rate("In", &["net_in"]), rate("Out", &["net_out"])]),
+    chart("memory", Unit::Bytes, &[gauge("", "mem_resident")]),
+    chart("wt_cache", Unit::Bytes, &[gauge("Used", "wt_cache_used"), gauge("Maximum", "wt_cache_max")]),
+    chart("active_clients", Unit::Count, &[gauge("Readers", "clients_readers"), gauge("Writers", "clients_writers")]),
+];
+
 // ---- parsing -----------------------------------------------------------------------------------------------------------------
 
 /// A finite number out of a cell; `None` for NULL and for what is not a number.
@@ -260,6 +305,33 @@ pub(super) fn parse_redis_info(info: &str) -> Vec<(&'static str, f64)> {
     // A server with no database keys has no Keyspace lines: that is zero keys, not an unknown.
     values.push(("keys", keys.unwrap_or(0.0)));
     values
+}
+
+/// A finite number of a reply in canonical Extended JSON: plain, or `{"$numberInt" | "$numberLong" | "$numberDouble": "text"}`.
+fn ejson_number(value: &serde_json::Value) -> Option<f64> {
+    let number = match value {
+        serde_json::Value::Number(number) => number.as_f64()?,
+        serde_json::Value::Object(object) => object.iter().find(|(key, _)| matches!(key.as_str(), "$numberInt" | "$numberLong" | "$numberDouble"))?.1.as_str()?.parse::<f64>().ok()?,
+        _ => return None,
+    };
+    number.is_finite().then_some(number)
+}
+
+/// The counters of a `serverStatus` reply, by [`MONGO_FIELDS`]. A server that answers `ok: 0` (no `clusterMonitor` role, a shared
+/// tier that has no `serverStatus`) is an error with its own words; a section it leaves out is a missing key, never an error.
+pub(super) fn parse_mongo_server_status(reply: &serde_json::Value) -> Result<Vec<(&'static str, f64)>, ReadError> {
+    match ejson_number(&reply["ok"]) {
+        Some(ok) if ok != 0.0 => {}
+        Some(_) => return Err(ReadError::from_server(reply["errmsg"].as_str().unwrap_or("the server refused serverStatus").to_owned())),
+        None => return Err(ReadError::Malformed("serverStatus did not answer".into())),
+    }
+    Ok(MONGO_FIELDS
+        .iter()
+        .filter_map(|(key, path, factor)| {
+            let node = path.iter().fold(reply, |node, step| &node[*step]);
+            Some((*key, ejson_number(node)? * factor))
+        })
+        .collect())
 }
 
 // ---- reading -----------------------------------------------------------------------------------------------------------------
@@ -325,6 +397,7 @@ impl Family {
             Self::Mysql => (parse_mysql(&session.rows(MYSQL_SQL)?), Top::Hidden),
             Self::Clickhouse => (parse_clickhouse(&session.rows(CLICKHOUSE_SQL)?), Top::Hidden),
             Self::Redis => (parse_redis_info(&session.redis_info()?), Top::Hidden),
+            Self::Mongo => (parse_mongo_server_status(&session.server_status()?)?, Top::Hidden),
         };
         Ok(Sample { raw: Raw { at: clock(), values }, top })
     }
@@ -414,15 +487,18 @@ mod tests {
             assert_eq!(Family::of(&saved(kind, id)), None, "{id} keeps none of the counters of its kind");
         }
         assert_eq!(Family::of(&saved(ConnectionKind::Mssql, "azuresql")), None, "SQL Server has no dashboard");
+        assert_eq!(Family::of(&saved(ConnectionKind::Mongodb, "mongodb")), Some(Family::Mongo));
+        assert_eq!(Family::of(&saved(ConnectionKind::Mongodb, "ferretdb")), None, "FerretDB is not MongoDB: it keeps few of the counters of serverStatus");
     }
 
     #[test]
     fn every_chart_reads_keys_its_engine_provides() {
-        let provided: [(Family, Vec<&str>); 4] = [
+        let provided: [(Family, Vec<&str>); 5] = [
             (Family::Postgres, POSTGRES_KEYS.to_vec()),
             (Family::Mysql, MYSQL_STATUS.iter().copied().chain(["bp_hit"]).collect()),
             (Family::Clickhouse, CLICKHOUSE_KEYS.to_vec()),
             (Family::Redis, REDIS_KEYS.iter().copied().chain(["keys"]).collect()),
+            (Family::Mongo, MONGO_FIELDS.iter().map(|(key, _, _)| *key).collect()),
         ];
         for (family, keys) in provided {
             for chart in family.charts() {
@@ -512,6 +588,124 @@ mod tests {
         fn redis_info(&mut self) -> Result<String, ReadError> {
             Ok(String::new())
         }
+
+        fn server_status(&mut self) -> Result<serde_json::Value, ReadError> {
+            Err(ReadError::Malformed("no MongoDB here".into()))
+        }
+    }
+
+    /// A MongoDB server that answers `serverStatus` with `reply`.
+    struct MongoScript(Result<serde_json::Value, ReadError>);
+
+    impl DashSession for MongoScript {
+        fn rows(&mut self, _: &str) -> Result<TextRows, ReadError> {
+            Err(ReadError::Malformed("no SQL here".into()))
+        }
+
+        fn redis_info(&mut self) -> Result<String, ReadError> {
+            Err(ReadError::Malformed("no Redis here".into()))
+        }
+
+        fn server_status(&mut self) -> Result<serde_json::Value, ReadError> {
+            self.0.clone()
+        }
+    }
+
+    /// A 7.0 replica-set member as the driver gives it: canonical Extended JSON (`$numberLong`, `$numberDouble`), every section the
+    /// charts read, and sections they do not.
+    fn status_7_0() -> serde_json::Value {
+        let long = |n: i64| serde_json::json!({ "$numberLong": n.to_string() });
+        serde_json::json!({
+            "host": "rs-a:27017", "version": "7.0.14", "process": "mongod", "pid": long(1), "uptime": { "$numberDouble": "86400.0" },
+            "asserts": { "regular": 0, "warning": 0, "msg": 0, "user": 12, "tripwire": 0, "rollovers": 0 },
+            "connections": { "current": 41, "available": 51159, "totalCreated": 900, "active": 3 },
+            "globalLock": { "totalTime": long(86_400_000_000), "currentQueue": { "total": 0, "readers": 0, "writers": 0 }, "activeClients": { "total": 12, "readers": 2, "writers": 1 } },
+            "mem": { "bits": 64, "resident": 2048, "virtual": 5120, "supported": true },
+            "metrics": { "document": { "deleted": long(10), "inserted": long(2000), "returned": long(500_000), "updated": long(300) }, "commands": { "find": { "total": long(7) } } },
+            "network": { "bytesIn": long(5_000_000_000), "bytesOut": long(9_000_000_000), "numRequests": long(100) },
+            "opcounters": { "insert": long(2000), "query": long(7000), "update": long(300), "delete": long(10), "getmore": long(50), "command": long(120_000) },
+            "repl": { "setName": "rs", "ismaster": true },
+            "wiredTiger": { "cache": { "bytes currently in the cache": long(1_500_000_000), "maximum bytes configured": long(3_221_225_472), "tracked dirty bytes in the cache": long(1) } },
+            "ok": { "$numberDouble": "1.0" }
+        })
+    }
+
+    /// A 4.4 standalone: no `wiredTiger` (an in-memory engine), no `metrics.document`, plain numbers.
+    fn status_4_4() -> serde_json::Value {
+        serde_json::json!({
+            "version": "4.4.29", "uptime": 5000.0,
+            "connections": { "current": 3, "available": 819_197 },
+            "globalLock": { "activeClients": { "total": 0, "readers": 0, "writers": 0 } },
+            "mem": { "resident": 120, "virtual": 1500 },
+            "metrics": { "commands": {} },
+            "network": { "bytesIn": 1000, "bytesOut": 2000 },
+            "opcounters": { "insert": 1, "query": 2, "update": 3, "delete": 4, "getmore": 5, "command": 6 },
+            "ok": 1.0
+        })
+    }
+
+    #[test]
+    fn a_mongodb_server_status_gives_its_counters_in_the_unit_of_their_chart() {
+        let values = parse_mongo_server_status(&status_7_0()).unwrap();
+        assert_eq!(values.len(), MONGO_FIELDS.len());
+        assert_eq!((get(&values, "op_query"), get(&values, "op_command")), (Some(7000.0), Some(120_000.0)));
+        assert_eq!((get(&values, "conn_current"), get(&values, "conn_available")), (Some(41.0), Some(51_159.0)));
+        assert_eq!((get(&values, "net_in"), get(&values, "net_out")), (Some(5.0e9), Some(9.0e9)));
+        assert_eq!(get(&values, "mem_resident"), Some(2048.0 * 1_048_576.0), "megabytes become bytes");
+        assert_eq!((get(&values, "wt_cache_used"), get(&values, "wt_cache_max")), (Some(1.5e9), Some(3_221_225_472.0)));
+        assert_eq!((get(&values, "clients_readers"), get(&values, "clients_writers")), (Some(2.0), Some(1.0)));
+        assert_eq!((get(&values, "doc_returned"), get(&values, "doc_deleted")), (Some(500_000.0), Some(10.0)));
+    }
+
+    #[test]
+    fn a_server_without_a_section_leaves_its_keys_out_and_is_not_an_error() {
+        let values = parse_mongo_server_status(&status_4_4()).unwrap();
+        for missing in ["wt_cache_used", "wt_cache_max", "doc_returned", "doc_inserted", "doc_updated", "doc_deleted"] {
+            assert_eq!(get(&values, missing), None, "{missing}");
+        }
+        assert_eq!((get(&values, "op_getmore"), get(&values, "net_out"), get(&values, "mem_resident")), (Some(5.0), Some(2000.0), Some(120.0 * 1_048_576.0)));
+        assert_eq!(values.len(), 13);
+        // A word, a NaN and a missing document are not numbers.
+        let odd = serde_json::json!({ "ok": 1, "opcounters": { "insert": "many", "query": { "$numberDouble": "NaN" } }, "mem": 7 });
+        assert_eq!(parse_mongo_server_status(&odd).unwrap(), []);
+    }
+
+    #[test]
+    fn a_server_that_refuses_server_status_is_one_error_in_its_own_words() {
+        let denied = serde_json::json!({ "ok": { "$numberDouble": "0.0" }, "errmsg": "not authorized on admin to execute command { serverStatus: 1 }", "code": 13, "codeName": "Unauthorized" });
+        let error = parse_mongo_server_status(&denied).unwrap_err();
+        assert_eq!(error.to_string(), "not authorized on admin to execute command { serverStatus: 1 }");
+        assert!(parse_mongo_server_status(&serde_json::json!({ "ok": 0 })).is_err());
+        assert!(parse_mongo_server_status(&serde_json::Value::Null).is_err(), "not a reply at all");
+        let mut session = MongoScript(Ok(denied));
+        assert!(Family::Mongo.sample(&mut session, &mut Probe::default(), &clock_at(vec![1.0])).is_err());
+    }
+
+    #[test]
+    fn mongodb_counters_become_per_second_rates_and_a_reset_is_a_gap() {
+        use super::super::series::eval_chart;
+        let mut session = MongoScript(Ok(status_7_0()));
+        let mut probe = Probe::default();
+        let clock = clock_at(vec![100.0, 110.0, 120.0]);
+        let first = Family::Mongo.sample(&mut session, &mut probe, &clock).unwrap();
+        assert_eq!((first.raw.at, &first.top), (100.0, &Top::Hidden));
+        // Ten seconds later: 100 queries, 20 inserts, 5 updates, nothing deleted, 10 000 bytes in.
+        let mut next = status_7_0();
+        for (section, key, grown) in [("opcounters", "query", 7100), ("opcounters", "insert", 2020), ("opcounters", "update", 305), ("opcounters", "delete", 10), ("network", "bytesIn", 5_000_010_000i64)] {
+            next[section][key] = serde_json::json!({ "$numberLong": grown.to_string() });
+        }
+        session.0 = Ok(next);
+        let second = Family::Mongo.sample(&mut session, &mut probe, &clock).unwrap();
+        let chart = |id: &str| MONGO_CHARTS.iter().find(|chart| chart.id == id).unwrap();
+        assert_eq!(eval_chart(chart("ops_read"), &second.raw, Some(&first.raw)), [Some(10.0), Some(0.0)]);
+        assert_eq!(eval_chart(chart("ops_write"), &second.raw, Some(&first.raw)), [Some(2.0), Some(0.5), Some(0.0)]);
+        assert_eq!(eval_chart(chart("traffic"), &second.raw, Some(&first.raw)), [Some(1000.0), Some(0.0)]);
+        assert_eq!(eval_chart(chart("connections"), &second.raw, None), [Some(41.0), Some(51_159.0)], "gauges need no second reading");
+        // The server restarted: its counters start again from a small number, which is a gap, not a negative rate.
+        session.0 = Ok(status_4_4());
+        let restarted = Family::Mongo.sample(&mut session, &mut probe, &clock).unwrap();
+        assert_eq!(eval_chart(chart("ops_read"), &restarted.raw, Some(&second.raw)), [None, None]);
+        assert_eq!(eval_chart(chart("docs_read"), &restarted.raw, Some(&second.raw)), [None], "a missing section is no data");
     }
 
     fn pg_row() -> TextRows {

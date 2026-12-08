@@ -6,7 +6,8 @@
 //!
 //! The tab keeps the session for as long as it lives, so a sample every second is a query, not a login. It opens when the first
 //! sample needs it, goes after a failed sample (the next one connects again) and with the tab. Everything runs off the UI thread, one
-//! sample at a time. A sample that takes too long is cancelled through [`Cancel`] (SQL servers; Redis answers `INFO` from memory).
+//! sample at a time. A sample that takes too long is cancelled through [`Cancel`] (SQL servers and MongoDB; Redis answers `INFO` from
+//! memory).
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -17,7 +18,7 @@ use arrow_array::{Array, RecordBatch};
 use super::super::accounts::{CancelOperation, DriverCatalog};
 use super::super::redis_session::DriverRedisSession;
 use super::super::structure_edit::apply::SessionSpec;
-use super::engine::{Clock, Probe};
+use super::engine::{Clock, Family, Probe};
 use crate::sql_account::catalog::{ReadError, TextRows};
 
 /// What a dashboard asks of its session.
@@ -26,6 +27,8 @@ pub(in crate::app) trait DashSession: Send {
     fn rows(&mut self, sql: &str) -> Result<TextRows, ReadError>;
     /// `INFO` (Redis): the server's report.
     fn redis_info(&mut self) -> Result<String, ReadError>;
+    /// `serverStatus` (MongoDB): the server's reply document, as the driver gives it (canonical Extended JSON).
+    fn server_status(&mut self) -> Result<serde_json::Value, ReadError>;
 }
 
 /// Where the cancel of the statement in flight is kept: the tab calls it when the sample has taken too long.
@@ -43,10 +46,11 @@ impl Live {
     }
 }
 
-/// A session of the driver: SQL, or Redis commands.
+/// A session of the driver: SQL, Redis commands, or MongoDB commands.
 enum DriverDash {
     Sql(DriverCatalog),
     Redis(DriverRedisSession),
+    Mongo(DriverCatalog),
 }
 
 struct Driver {
@@ -56,7 +60,7 @@ struct Driver {
 
 impl DashSession for Driver {
     fn rows(&mut self, sql: &str) -> Result<TextRows, ReadError> {
-        let DriverDash::Sql(catalog) = &mut self.inner else { return Err(ReadError::Malformed("this is a Redis session".into())) };
+        let DriverDash::Sql(catalog) = &mut self.inner else { return Err(ReadError::Malformed("this is not a SQL session".into())) };
         let cancel = Arc::clone(&self.cancel);
         let started = move |operation: CancelOperation| -> Result<(), ReadError> {
             *cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(operation);
@@ -71,6 +75,27 @@ impl DashSession for Driver {
         let DriverDash::Redis(redis) = &mut self.inner else { return Err(ReadError::Malformed("this is not a Redis session".into())) };
         let batch = redis.query("redis.command", crate::redis::command_payload("INFO", false), 0)?;
         info_text(&batch).ok_or_else(|| ReadError::Malformed("INFO did not answer a text".into()))
+    }
+
+    fn server_status(&mut self) -> Result<serde_json::Value, ReadError> {
+        let DriverDash::Mongo(catalog) = &mut self.inner else { return Err(ReadError::Malformed("this is not a MongoDB session".into())) };
+        let failure = |error: &dyn std::fmt::Display| ReadError::from_server(crate::sessions::redact_secrets(&error.to_string()));
+        let runner = catalog.driver_session().query_runner().map_err(|error| failure(&error))?;
+        // The one command a MongoDB dashboard sends, on `admin`. The sections the charts do not read (replication, lock details,
+        // allocator statistics) are left out: they are the big ones.
+        let command = serde_json::json!({ "serverStatus": 1, "repl": 0, "locks": 0, "tcmalloc": 0 });
+        let request = serde_json::json!({ "operation_id": runner.operation_id().0, "database": "admin", "command": command, "read_only": true });
+        let canceller = runner.clone();
+        *self.cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(move || {
+            let _ = canceller.cancel_operation();
+        }));
+        let reply = runner.mongo_command(&request.to_string());
+        self.cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        let envelope: serde_json::Value = serde_json::from_str(&reply.map_err(|error| failure(&error))?).map_err(|error| ReadError::Malformed(format!("bad driver reply: {error}")))?;
+        if envelope["ok"].as_bool() == Some(true) {
+            return Ok(envelope["value"]["reply"].clone());
+        }
+        Err(ReadError::from_server(crate::sessions::redact_secrets(envelope["error"]["message"].as_str().unwrap_or("the driver refused the command"))))
     }
 }
 
@@ -93,7 +118,7 @@ pub(in crate::app) struct Injected {
 
 /// How to open the session, when the tab has none.
 pub(in crate::app) enum SessionSource {
-    Driver { spec: Box<SessionSpec>, redis: bool },
+    Driver { spec: Box<SessionSpec>, family: Family },
     #[cfg(test)]
     Injected(Arc<Injected>),
 }
@@ -116,9 +141,13 @@ impl SessionSource {
 
     fn open(self, cancel: &Cancel) -> Result<Live, ReadError> {
         let session: Box<dyn DashSession> = match self {
-            Self::Driver { spec, redis } => {
+            Self::Driver { spec, family } => {
                 let catalog = DriverCatalog::open(*spec)?;
-                let inner = if redis { DriverDash::Redis(DriverRedisSession(catalog)) } else { DriverDash::Sql(catalog) };
+                let inner = match family {
+                    Family::Redis => DriverDash::Redis(DriverRedisSession(catalog)),
+                    Family::Mongo => DriverDash::Mongo(catalog),
+                    _ => DriverDash::Sql(catalog),
+                };
                 Box::new(Driver { inner, cancel: Arc::clone(cancel) })
             }
             #[cfg(test)]

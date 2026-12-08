@@ -89,8 +89,8 @@ command_palette:
       en: "Server Dashboard"
       vi: "Bảng điều khiển máy chủ"
     detail:
-      en: "Live charts of the focused connection's server (sessions, transactions, queries per second, cache hit ratio, memory), refreshed every few seconds, with the last 15 minutes in memory; Top queries on PostgreSQL with pg_stat_statements (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis)"
-      vi: "Biểu đồ trực tiếp của máy chủ thuộc kết nối đang chọn (phiên, giao dịch, truy vấn mỗi giây, tỉ lệ trúng cache, bộ nhớ), làm mới sau vài giây, giữ 15 phút gần nhất trong bộ nhớ; Top queries trên PostgreSQL có pg_stat_statements (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis)"
+      en: "Live charts of the focused connection's server (sessions, transactions, queries per second, cache hit ratio, memory), refreshed every few seconds, with the last 15 minutes in memory; Top queries on PostgreSQL with pg_stat_statements (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis, MongoDB)"
+      vi: "Biểu đồ trực tiếp của máy chủ thuộc kết nối đang chọn (phiên, giao dịch, truy vấn mỗi giây, tỉ lệ trúng cache, bộ nhớ), làm mới sau vài giây, giữ 15 phút gần nhất trong bộ nhớ; Top queries trên PostgreSQL có pg_stat_statements (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis, MongoDB)"
   redis_slowlog:
     title:
       en: "Redis Slowlog"

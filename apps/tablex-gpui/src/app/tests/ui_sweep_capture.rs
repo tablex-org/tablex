@@ -2087,6 +2087,10 @@ impl crate::app::dashboard::DashSession for SweepDash {
     fn redis_info(&mut self) -> Result<String, crate::sql_account::catalog::ReadError> {
         Ok("connected_clients:12\r\nused_memory:50000000\r\ntotal_commands_processed:996000\r\nkeyspace_hits:899000\r\nkeyspace_misses:99700\r\ndb0:keys=4200,expires=0\r\n".into())
     }
+
+    fn server_status(&mut self) -> Result<serde_json::Value, crate::sql_account::catalog::ReadError> {
+        Err(crate::sql_account::catalog::ReadError::Malformed("the sweep has no MongoDB".into()))
+    }
 }
 
 /// The fed history: 180 readings five seconds apart (15 minutes), with waves so every card has a line to look at.

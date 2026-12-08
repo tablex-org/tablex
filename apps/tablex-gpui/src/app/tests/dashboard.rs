@@ -16,6 +16,8 @@ struct DbServer {
     /// MySQL / MariaDB: `SHOW GLOBAL STATUS`; ClickHouse: its metrics and events.
     status: Vec<(String, String)>,
     info: String,
+    /// MongoDB: what `serverStatus` answers.
+    mongo: serde_json::Value,
     /// `pg_stat_statements` is created, and what it holds.
     extension: bool,
     top: TextRows,
@@ -70,6 +72,15 @@ impl DashSession for DbSession {
         match &state.fail {
             Some(message) => Err(ReadError::from_server(message.clone())),
             None => Ok(state.info.clone()),
+        }
+    }
+
+    fn server_status(&mut self) -> Result<serde_json::Value, ReadError> {
+        let mut state = self.0.lock().unwrap();
+        state.statements.push("serverStatus".into());
+        match &state.fail {
+            Some(message) => Err(ReadError::from_server(message.clone())),
+            None => Ok(state.mongo.clone()),
         }
     }
 }
@@ -245,9 +256,9 @@ fn menu_has(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, i
 // ---- offering it -----------------------------------------------------------------------------------------------------------
 
 #[gpui::test]
-fn the_connection_menu_opens_one_dashboard_tab_and_servers_without_one_have_no_entry(cx: &mut TestAppContext) {
+fn the_connection_menu_opens_one_dashboard_tab_and_servers_without_one_are_refused(cx: &mut TestAppContext) {
     let mut rig = pg_rig(cx);
-    assert!(!menu_has(&rig.app, rig.visual, &NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() }, "connection-menu-dashboard"));
+    assert!(menu_has(&rig.app, rig.visual, &NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() }, "connection-menu-dashboard"));
     rig.open_pg_from_the_menu();
     let (kind, title, connection) = rig.app.read_with(rig.visual, |this, _| {
         let tab = this.workspace.active_tab().unwrap();
@@ -272,18 +283,17 @@ fn the_connection_menu_opens_one_dashboard_tab_and_servers_without_one_have_no_e
     // Asking again activates the same tab.
     oa_menu_on(&rig.app, rig.visual, &NavigatorNodeId::Connection { connection: OA_PG.into() }, "connection-menu-dashboard");
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::Dashboard).count()), 1);
-    // SQLite and MongoDB have no dashboard: no entry, and the way in says why.
-    for connection in [crate::ui_fixture::SQLITE_ID, crate::ui_fixture::MONGO_ID] {
-        assert!(!rig.app.read_with(rig.visual, |this, _| this.dashboard_supported(connection)), "{connection}");
-        rig.app.update(rig.visual, |this, cx| {
-            this.sidebar.notice = None;
-            cx.notify();
-        });
-        rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.open_dashboard(connection, window, cx)));
-        settle(rig.visual);
-        let notice = rig.app.read_with(rig.visual, |this, _| this.sidebar.notice.clone());
-        assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, ClickHouse and Redis")), "{connection}: {notice:?}");
-    }
+    // SQLite has no dashboard: no entry, and the way in says why.
+    let connection = crate::ui_fixture::SQLITE_ID;
+    assert!(!rig.app.read_with(rig.visual, |this, _| this.dashboard_supported(connection)), "{connection}");
+    rig.app.update(rig.visual, |this, cx| {
+        this.sidebar.notice = None;
+        cx.notify();
+    });
+    rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.open_dashboard(connection, window, cx)));
+    settle(rig.visual);
+    let notice = rig.app.read_with(rig.visual, |this, _| this.sidebar.notice.clone());
+    assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, ClickHouse, Redis and MongoDB")), "{connection}: {notice:?}");
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::Dashboard).count()), 1);
 }
 
@@ -399,6 +409,66 @@ fn redis_reads_info_through_the_commands_path(cx: &mut TestAppContext) {
     let second = rig.snapshot();
     assert_eq!(chart(&second, "ops").current, [Some(100.0)]);
     assert_eq!(chart(&second, "hit_ratio").current, [Some(80.0)], "400 hits, 100 misses in the interval");
+}
+
+fn mongo_status(queries: i64, inserts: i64, bytes_in: i64) -> serde_json::Value {
+    let long = |n: i64| serde_json::json!({ "$numberLong": n.to_string() });
+    serde_json::json!({
+        "connections": { "current": 12, "available": 800 },
+        "mem": { "resident": 512 },
+        "network": { "bytesIn": long(bytes_in), "bytesOut": long(bytes_in * 10) },
+        "opcounters": { "insert": long(inserts), "query": long(queries), "update": long(0), "delete": long(0), "getmore": long(0), "command": long(queries * 2) },
+        "globalLock": { "activeClients": { "readers": 2, "writers": 1 } },
+        "ok": { "$numberDouble": "1.0" }
+    })
+}
+
+#[gpui::test]
+fn mongodb_reads_server_status_and_a_server_that_refuses_it_is_one_line(cx: &mut TestAppContext) {
+    let mut rig = pg_rig(cx);
+    rig.server.lock().unwrap().mongo = mongo_status(1000, 100, 1_000_000);
+    oa_menu_on(&rig.app, rig.visual, &NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() }, "connection-menu-dashboard");
+    rig.wait_samples(1);
+    assert_eq!(rig.server.lock().unwrap().statements, ["serverStatus"]);
+    let first = rig.snapshot();
+    assert_eq!(first.error, None);
+    assert_eq!(
+        first.charts.iter().map(|chart| chart.id).collect::<Vec<_>>(),
+        ["connections", "ops_read", "ops_write", "ops", "docs_read", "docs_written", "traffic", "memory", "wt_cache", "active_clients"]
+    );
+    assert_eq!(first.top, None, "no top queries on MongoDB");
+    // Every card is drawn, with its value or legend and its plot.
+    for chart in &first.charts {
+        for part in ["card", "plot", "range"] {
+            let selector = format!("dashboard-{part}-{}", chart.id);
+            assert!(rig.visual.debug_bounds(Box::leak(selector.into_boxed_str())).is_some(), "{part} of {}", chart.id);
+        }
+    }
+    assert_eq!(chart(&first, "connections").current, [Some(12.0), Some(800.0)]);
+    assert_eq!(chart(&first, "memory").current, [Some(512.0 * 1_048_576.0)]);
+    assert_eq!(chart(&first, "active_clients").current, [Some(2.0), Some(1.0)]);
+    assert_eq!(chart(&first, "ops").current, [None], "a rate needs two readings");
+    // A section this server does not report: its charts have no data and no error.
+    assert_eq!((chart(&first, "wt_cache").current.clone(), chart(&first, "docs_read").current.clone()), (vec![None, None], vec![None]));
+    // Five seconds later: 500 more queries, 50 more inserts, 50 000 more bytes in.
+    rig.tick(5, |server| server.mongo = mongo_status(1500, 150, 1_050_000));
+    let second = rig.snapshot();
+    assert_eq!(chart(&second, "ops_read").current, [Some(100.0), Some(0.0)]);
+    assert_eq!(chart(&second, "ops_write").current, [Some(10.0), Some(0.0), Some(0.0)]);
+    assert_eq!(chart(&second, "ops").current, [Some(200.0)]);
+    assert_eq!(chart(&second, "traffic").current, [Some(10_000.0), Some(100_000.0)]);
+    // A restart: the counters begin again, a gap.
+    rig.tick(5, |server| server.mongo = mongo_status(10, 1, 100));
+    assert_eq!(chart(&rig.snapshot(), "ops_read").values[0], [None, Some(100.0), None]);
+    // The server refuses serverStatus: one clear line, a gap in every chart.
+    let denied = serde_json::json!({ "ok": { "$numberDouble": "0.0" }, "errmsg": "not authorized on admin to execute command { serverStatus: 1 }", "codeName": "Unauthorized" });
+    for _ in 0..2 {
+        rig.tick(5, |server| server.mongo = denied.clone());
+    }
+    let refused = rig.snapshot();
+    assert_eq!(refused.error.as_deref(), Some("not authorized on admin to execute command { serverStatus: 1 }"));
+    assert!(rig.visual.debug_bounds("dashboard-error").is_some());
+    assert!(refused.charts.iter().all(|chart| chart.values.iter().all(|series| series.len() == 5)));
 }
 
 // ---- top queries -----------------------------------------------------------------------------------------------------------
@@ -828,4 +898,56 @@ fn live_redis_the_rates_move_under_load(cx: &mut TestAppContext) {
     thread.join().unwrap();
     eprintln!("redis: {:?}", moved.charts.iter().map(|chart| (chart.id, chart.current.clone())).collect::<Vec<_>>());
     assert!(chart(&moved, "keys").current[0].is_some());
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MONGO_URI (a MongoDB container)"]
+fn live_mongodb_the_rates_move_under_load(cx: &mut TestAppContext) {
+    let Ok(uri) = std::env::var("TABLEX_TEST_MONGO_URI") else {
+        eprintln!("skipped: set TABLEX_TEST_MONGO_URI to a dedicated container URI");
+        return;
+    };
+    let rig = nav_rig(cx, ConnectionKind::Mongodb, ("dbengine-mongo", "abi-v2"), &uri);
+    let SqlRig { app, visual, key, handle, .. } = rig;
+    let mut rig = DbRig { app, visual, server: Default::default() };
+    // The real session: nothing injected.
+    rig.open(&key);
+    let first = rig.snapshot();
+    assert_eq!(first.error, None, "{first:?}");
+    assert!(chart(&first, "connections").current[0].is_some_and(|clients| clients >= 1.0), "{first:?}");
+    assert!(chart(&first, "memory").current[0].is_some_and(|bytes| bytes > 0.0));
+    rig.click("dashboard-interval");
+    rig.visual.simulate_keystrokes("up up enter");
+    settle(rig.visual);
+    // Load: inserts and finds in a database of this process's own, on another connection, through the driver's commands path.
+    let database = format!("tablex_dash_live_{}", std::process::id());
+    let worker = handle.connect(&serde_json::json!({ "uri": uri }).to_string()).unwrap_or_else(|error| panic!("a second connection: {error}"));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let running = stop.clone();
+    let thread = std::thread::spawn(move || {
+        let run = |command: serde_json::Value, read_only: bool| {
+            let runner = worker.query_runner().expect("a runner");
+            let request = serde_json::json!({ "operation_id": runner.operation_id().0, "database": database, "command": command, "read_only": read_only });
+            let _ = runner.mongo_command(&request.to_string());
+        };
+        let mut n = 0;
+        while !running.load(std::sync::atomic::Ordering::Relaxed) {
+            n += 1;
+            run(serde_json::json!({ "insert": "load", "documents": [{ "_id": n, "v": n }] }), false);
+            run(serde_json::json!({ "find": "load", "filter": { "v": { "$gte": 0 } }, "limit": 50 }), true);
+        }
+        run(serde_json::json!({ "dropDatabase": 1 }), false);
+    });
+    let moved = live_wait_for(&mut rig, "the operation rates move", |snapshot| {
+        chart(snapshot, "ops_write").current[0].is_some_and(|inserts| inserts > 0.0) && chart(snapshot, "ops_read").current[0].is_some_and(|queries| queries > 0.0)
+    });
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    thread.join().unwrap();
+    eprintln!("mongodb: {:?}", moved.charts.iter().map(|chart| (chart.id, chart.current.clone())).collect::<Vec<_>>());
+    assert!(chart(&moved, "ops").current[0].is_some_and(|commands| commands > 0.0));
+    // Closing the tab ends its session.
+    let tab = rig.app.read_with(rig.visual, |this, _| this.workspace.active_tab().unwrap().id);
+    rig.app.update(rig.visual, |this, cx| this.close_tab(tab, cx));
+    settle(rig.visual);
+    assert!(rig.app.read_with(rig.visual, |this, _| this.dashboards.is_empty()));
 }

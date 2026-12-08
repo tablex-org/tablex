@@ -1516,7 +1516,7 @@ pub(super) fn build_connection_menu(
         menu
     };
 
-    // Server Dashboard (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis): hidden for the others.
+    // Server Dashboard (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis, MongoDB): hidden for the others.
     let menu = if can_dashboard {
         let (root, id) = (menu_root.clone(), connection_id.clone());
         menu.item(super::mongo_admin_view::entry_item(

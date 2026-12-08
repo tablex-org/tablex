@@ -10,8 +10,8 @@ dashboard:
     en: "Open the connection first: the dashboard reads the server's counters."
     vi: "Hãy mở kết nối trước: bảng điều khiển đọc bộ đếm của máy chủ."
   not_supported:
-    en: "The dashboard covers PostgreSQL, MySQL, MariaDB, ClickHouse and Redis."
-    vi: "Bảng điều khiển hỗ trợ PostgreSQL, MySQL, MariaDB, ClickHouse và Redis."
+    en: "The dashboard covers PostgreSQL, MySQL, MariaDB, ClickHouse, Redis and MongoDB."
+    vi: "Bảng điều khiển hỗ trợ PostgreSQL, MySQL, MariaDB, ClickHouse, Redis và MongoDB."
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
@@ -24,6 +24,9 @@ dashboard:
   redis_driver_too_old:
     en: "This Redis driver is too old for the dashboard; update it in the Driver Manager."
     vi: "Driver Redis này quá cũ cho bảng điều khiển; hãy cập nhật trong Driver Manager."
+  mongo_driver_too_old:
+    en: "This MongoDB driver is too old for the dashboard; update it in the Driver Manager."
+    vi: "Driver MongoDB này quá cũ cho bảng điều khiển; hãy cập nhật trong Driver Manager."
   every:
     en: "Every"
     vi: "Mỗi"
@@ -147,6 +150,45 @@ dashboard:
   chart_keys:
     en: "Keys"
     vi: "Số khoá"
+  chart_ops_read:
+    en: "Reads per second"
+    vi: "Lượt đọc mỗi giây"
+  chart_ops_write:
+    en: "Writes per second"
+    vi: "Lượt ghi mỗi giây"
+  chart_docs_read:
+    en: "Documents read per second"
+    vi: "Tài liệu đọc mỗi giây"
+  chart_docs_written:
+    en: "Documents written per second"
+    vi: "Tài liệu ghi mỗi giây"
+  chart_wt_cache:
+    en: "WiredTiger cache"
+    vi: "Cache WiredTiger"
+  chart_active_clients:
+    en: "Active clients"
+    vi: "Máy khách đang hoạt động"
+  s_query:
+    en: "Query"
+    vi: "Truy vấn"
+  s_getmore:
+    en: "Getmore"
+    vi: "Getmore"
+  s_available:
+    en: "Available"
+    vi: "Còn trống"
+  s_used:
+    en: "Used"
+    vi: "Đã dùng"
+  s_maximum:
+    en: "Maximum"
+    vi: "Tối đa"
+  s_readers:
+    en: "Readers"
+    vi: "Đọc"
+  s_writers:
+    en: "Writers"
+    vi: "Ghi"
   s_active:
     en: "Active"
     vi: "Đang chạy"

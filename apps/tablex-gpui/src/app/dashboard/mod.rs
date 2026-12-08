@@ -1,5 +1,5 @@
 //! Server Dashboard: live charts of a server's load. "Server Dashboard" in a connection's menu and in the command palette opens one
-//! tab per connection (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis).
+//! tab per connection (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis, MongoDB).
 //!
 //! * `series`: the arithmetic (rates, deltas, percentages, counter resets) and the bounded history of a chart, with no window;
 //! * `engine`: per kind of server, as data: the charts, the statement that reads the counters, how its answer is parsed;
@@ -66,13 +66,12 @@ impl AppRoot {
             return Ok(SessionSource::Injected(std::sync::Arc::clone(injected)));
         }
         let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).cloned().ok_or_else(|| t!("dashboard.this_connection_no_longer_exists").into_owned())?;
-        let redis = family == Family::Redis;
-        let spec = if redis {
-            self.secondary_session_spec_needing(&saved, connection, engine_driver_api::Capability::QueryRedisCommand, &t!("dashboard.redis_driver_too_old"))
-        } else {
-            self.secondary_session_spec(&saved, connection)
+        let spec = match family {
+            Family::Redis => self.secondary_session_spec_needing(&saved, connection, engine_driver_api::Capability::QueryRedisCommand, &t!("dashboard.redis_driver_too_old")),
+            Family::Mongo => self.secondary_session_spec_needing(&saved, connection, engine_driver_api::Capability::MongoCommand, &t!("dashboard.mongo_driver_too_old")),
+            _ => self.secondary_session_spec(&saved, connection),
         };
-        spec.map(|spec| SessionSource::Driver { spec: Box::new(spec), redis })
+        spec.map(|spec| SessionSource::Driver { spec: Box::new(spec), family })
     }
 
     /// "Server Dashboard" of a connection: its tab (one per connection), sampling from the first moment.

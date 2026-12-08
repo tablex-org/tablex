@@ -61,6 +61,12 @@ fn chart_title(id: &str) -> std::borrow::Cow<'static, str> {
         "ops" => t!("dashboard.chart_ops"),
         "hit_ratio" => t!("dashboard.chart_hit_ratio"),
         "keys" => t!("dashboard.chart_keys"),
+        "ops_read" => t!("dashboard.chart_ops_read"),
+        "ops_write" => t!("dashboard.chart_ops_write"),
+        "docs_read" => t!("dashboard.chart_docs_read"),
+        "docs_written" => t!("dashboard.chart_docs_written"),
+        "wt_cache" => t!("dashboard.chart_wt_cache"),
+        "active_clients" => t!("dashboard.chart_active_clients"),
         other => other.to_owned().into(),
     }
 }
@@ -80,6 +86,13 @@ fn series_label(english: &str) -> std::borrow::Cow<'static, str> {
         "Running" => t!("dashboard.s_running"),
         "In" => t!("dashboard.s_in"),
         "Out" => t!("dashboard.s_out"),
+        "Query" => t!("dashboard.s_query"),
+        "Getmore" => t!("dashboard.s_getmore"),
+        "Available" => t!("dashboard.s_available"),
+        "Used" => t!("dashboard.s_used"),
+        "Maximum" => t!("dashboard.s_maximum"),
+        "Readers" => t!("dashboard.s_readers"),
+        "Writers" => t!("dashboard.s_writers"),
         other => other.to_owned().into(),
     }
 }
