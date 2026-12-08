@@ -96,7 +96,11 @@ pub fn when(updated: u64, now: u64) -> String {
             .timestamp_millis_opt(i64::try_from(updated).unwrap_or(i64::MAX))
             .single()
             .map_or_else(String::new, |time| {
-                let format = if crate::i18n::current() == crate::i18n::Locale::Vi { "%-d/%-m/%Y" } else { "%-d %b %Y" };
+                let format = match crate::i18n::current() {
+                    crate::i18n::Locale::Vi => "%-d/%-m/%Y",
+                    crate::i18n::Locale::Zh => "%Y\u{5e74}%-m\u{6708}%-d\u{65e5}",
+                    crate::i18n::Locale::En => "%-d %b %Y",
+                };
                 time.format(format).to_string()
             }),
     }

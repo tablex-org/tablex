@@ -424,11 +424,12 @@ choice_enum!(
 );
 
 choice_enum!(
-    /// The interface language; `System` follows the OS preferred language (Vietnamese or English).
+    /// The interface language; `System` follows the OS preferred language (Vietnamese, Simplified Chinese or English).
     LanguageChoice {
         System => ("system", "System (follow the OS)"),
         En => ("en", "English"),
         Vi => ("vi", "Tiếng Việt"),
+        Zh => ("zh", "简体中文 (Beta)"),
     }
 );
 

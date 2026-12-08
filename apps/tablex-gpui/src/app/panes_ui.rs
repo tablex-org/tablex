@@ -785,8 +785,8 @@ impl AppRoot {
         // The Run button reads "Cancel" while a statement runs: another width, so another measure.
         let running = !self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.query.can_run());
         let key = u64::from(self.is_transactional_tab(tab_id) && self.commit_mode(tab_id) == CommitMode::Manual)
-            | (u64::from(crate::i18n::current() == crate::i18n::Locale::Vi) << 1)
-            | (u64::from(running) << 2);
+            | ((crate::i18n::current() as u64) << 1)
+            | (u64::from(running) << 3);
         let collapsed = {
             let mut fits = self.query_editors.header_fit.borrow_mut();
             let fit = fits.entry(tab_id).or_default();

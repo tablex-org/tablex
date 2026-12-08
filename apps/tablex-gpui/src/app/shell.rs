@@ -555,7 +555,7 @@ impl Render for AppRoot {
                 .xsmall()
                 .compact()
                 .ghost()
-                .label(crate::i18n::code().to_uppercase())
+                .label(crate::i18n::current().short())
                 .text_color(theme::text_muted())
                 .tooltip(t!("titlebar.language"))
                 .dropdown_menu_with_anchor(gpui::Anchor::BottomRight, move |menu, _, _| {

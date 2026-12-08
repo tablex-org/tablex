@@ -1,10 +1,12 @@
 //! The interface language. The texts live in `locales/*.yml` (rust-i18n format 2: one entry per key with an
-//! `en` and a `vi` value; `en` is the fallback) and are read with `t!("area.key")`. The locale is one of
-//! two values kept in an atomic, so a lookup is a hash lookup and no allocation for a plain text.
+//! `en`, a `vi` and a `zh-CN` value; `en` is the fallback) and are read with `t!("area.key")`. The locale is
+//! one of three values kept in an atomic, so a lookup is a hash lookup and no allocation for a plain text.
+//! `locales/README.md` has the glossary every language follows.
 //!
 //! The language is the Appearance > Language setting: `System` follows the OS preferred language
-//! (`vi*` is Vietnamese, anything else English). [`apply`] sets the locale of the app and of gpui-component
-//! (whose own strings the app extends with its Vietnamese from `locales/gpui_component.yml`).
+//! (`vi*` is Vietnamese, Simplified Chinese is Chinese, anything else English). [`apply`] sets the locale of
+//! the app and of gpui-component (which has Simplified Chinese of its own; the app extends it with its
+//! Vietnamese from `locales/gpui_component.yml`).
 //!
 //! Never translated: data, SQL, database and driver messages, shortcuts, connection names.
 
@@ -14,21 +16,36 @@ use crate::settings::LanguageChoice;
 pub enum Locale {
     En,
     Vi,
+    /// Simplified Chinese.
+    Zh,
 }
 
 impl Locale {
+    /// The code the texts and gpui-component know the language by (`zh-CN` is the one gpui-component has).
     pub const fn code(self) -> &'static str {
         match self {
             Self::En => "en",
             Self::Vi => "vi",
+            Self::Zh => "zh-CN",
         }
     }
 
-    /// The locale of an OS language tag (`vi-VN`, `fr-FR`): Vietnamese for `vi*`, English for the rest.
+    /// The short name of the status bar (`EN`, `VI`, `ZH`).
+    pub fn short(self) -> String {
+        self.code().split('-').next().unwrap_or_default().to_uppercase()
+    }
+
+    /// The locale of an OS language tag (`vi-VN`, `zh-Hans-CN`, `fr-FR`): Vietnamese for `vi*`, Simplified Chinese for
+    /// `zh` with no Traditional script or region (`zh`, `zh-CN`, `zh-SG`, `zh-Hans`), English for the rest.
     pub fn from_tag(tag: &str) -> Self {
-        let primary = tag.split(['-', '_']).next().unwrap_or_default();
+        let mut parts = tag.split(['-', '_']);
+        let primary = parts.next().unwrap_or_default();
         if primary.eq_ignore_ascii_case("vi") {
             Self::Vi
+        } else if primary.eq_ignore_ascii_case("zh")
+            && !parts.any(|part| ["hant", "tw", "hk", "mo"].iter().any(|traditional| part.eq_ignore_ascii_case(traditional)))
+        {
+            Self::Zh
         } else {
             Self::En
         }
@@ -40,6 +57,7 @@ pub fn resolve(choice: LanguageChoice, system: Option<&str>) -> Locale {
     match choice {
         LanguageChoice::En => Locale::En,
         LanguageChoice::Vi => Locale::Vi,
+        LanguageChoice::Zh => Locale::Zh,
         LanguageChoice::System => system.map_or(Locale::En, Locale::from_tag),
     }
 }
@@ -81,6 +99,7 @@ pub fn code() -> &'static str {
 pub fn current() -> Locale {
     match CURRENT.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Locale::Vi,
+        2 => Locale::Zh,
         _ => Locale::En,
     }
 }
@@ -97,10 +116,10 @@ pub fn lookup(key: &str) -> std::borrow::Cow<'static, str> {
         .unwrap_or_else(|| std::borrow::Cow::Owned(key.to_owned()))
 }
 
-/// The English ending of a counted noun (`one` for 1, `many` otherwise); Vietnamese has none, and its texts keep the
-/// placeholder at the place the ending would be.
+/// The English ending of a counted noun (`one` for 1, `many` otherwise); Vietnamese and Chinese have none, and their texts
+/// keep the placeholder at the place the ending would be.
 pub fn inflect(count: impl TryInto<u64>, one: &'static str, many: &'static str) -> &'static str {
-    if current() == Locale::Vi {
+    if current() != Locale::En {
         ""
     } else if count.try_into().ok() == Some(1) {
         one
@@ -133,7 +152,7 @@ pub fn set(locale: Locale) -> bool {
     let changed = current() != locale;
     #[cfg(not(test))]
     CURRENT.store(
-        u8::from(locale == Locale::Vi),
+        locale as u8,
         std::sync::atomic::Ordering::Relaxed,
     );
     #[cfg(test)]
@@ -244,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn a_language_tag_maps_to_vietnamese_or_english() {
+    fn a_language_tag_maps_to_its_language() {
         for (tag, locale) in [
             ("vi", Locale::Vi),
             ("vi-VN", Locale::Vi),
@@ -252,7 +271,19 @@ mod tests {
             ("VI-vn", Locale::Vi),
             ("en-US", Locale::En),
             ("fr-FR", Locale::En),
+            ("zh", Locale::Zh),
+            ("zh-CN", Locale::Zh),
+            ("zh_CN", Locale::Zh),
+            ("zh-SG", Locale::Zh),
+            ("zh-Hans", Locale::Zh),
+            ("zh-Hans-CN", Locale::Zh),
+            ("ZH-cn", Locale::Zh),
+            ("zh-Hant", Locale::En),
             ("zh-Hant-TW", Locale::En),
+            ("zh-TW", Locale::En),
+            ("zh-HK", Locale::En),
+            ("zh-MO", Locale::En),
+            ("zh_Hant_HK", Locale::En),
             ("", Locale::En),
         ] {
             assert_eq!(Locale::from_tag(tag), locale, "{tag}");
@@ -264,6 +295,9 @@ mod tests {
         assert_eq!(resolve(LanguageChoice::En, Some("vi-VN")), Locale::En);
         assert_eq!(resolve(LanguageChoice::Vi, Some("en-US")), Locale::Vi);
         assert_eq!(resolve(LanguageChoice::System, Some("vi-VN")), Locale::Vi);
+        assert_eq!(resolve(LanguageChoice::Zh, Some("en-US")), Locale::Zh);
+        assert_eq!(resolve(LanguageChoice::System, Some("zh-CN")), Locale::Zh);
+        assert_eq!(resolve(LanguageChoice::System, Some("zh-TW")), Locale::En);
         assert_eq!(resolve(LanguageChoice::System, Some("fr-FR")), Locale::En);
         assert_eq!(resolve(LanguageChoice::System, None), Locale::En);
     }
