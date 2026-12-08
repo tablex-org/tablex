@@ -318,6 +318,10 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("dashboard-postgres", "connection-tree", "sample", |c| sweep_dashboard(c, "postgres")),
     ("dashboard-postgres-gaps", "connection-tree", "sample", |c| sweep_dashboard(c, "gaps")),
     ("dashboard-redis", "redis", "sample", |c| sweep_dashboard(c, "redis")),
+    ("v019-dashboard-mssql", "connection-tree", "sample", |c| sweep_dashboard(c, "mssql")),
+    ("v019-dashboard-oracle", "connection-tree", "sample", |c| sweep_dashboard(c, "oracle")),
+    ("v019-processes-mongo", "connection-tree", "sample", |c| sweep_processes(c, false)),
+    ("v019-processes-redis", "redis", "sample", |c| sweep_processes(c, true)),
     ("file-changed", "connection-tree", "sample", |c| sweep_file_changed(c, false)),
     ("file-missing", "connection-tree", "sample", |c| sweep_file_changed(c, true)),
     ("mock-data-columns", "connection-tree", "sample", |c| sweep_mock_data(c, "columns", false)),
@@ -1838,6 +1842,54 @@ fn sweep_process_list(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
     c.shot(&name, c.handle)
 }
 
+/// What MongoDB (`$currentOp`) and Redis (`CLIENT LIST`) answer a Process List.
+struct SweepNoSqlServer {
+    redis: bool,
+}
+
+impl crate::app::process_list::ProcessSession for SweepNoSqlServer {
+    fn rows(&mut self, _: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+        let row = |cells: &[&str]| -> Vec<Option<String>> { cells.iter().map(|cell| Some((*cell).to_owned())).collect() };
+        if self.redis {
+            let clients = [
+                ("id=21 addr=10.0.4.12:51022 laddr=10.0.4.2:6379 fd=11 name=checkout-api age=86400 idle=0 flags=N db=0 cmd=get user=app", "0"),
+                ("id=22 addr=10.0.4.13:51630 laddr=10.0.4.2:6379 fd=12 name=checkout-api age=86390 idle=1 flags=N db=0 cmd=set user=app", "0"),
+                ("id=35 addr=10.0.5.7:40118 laddr=10.0.4.2:6379 fd=14 name=email-worker age=7200 idle=7200 flags=b db=2 cmd=blpop user=worker", "0"),
+                ("id=41 addr=10.0.5.9:40222 laddr=10.0.4.2:6379 fd=15 name=metrics age=3600 idle=2 flags=N db=0 cmd=hgetall user=readonly", "0"),
+                ("id=58 addr=10.0.6.20:33900 laddr=10.0.4.2:6379 fd=17 name= age=420 idle=420 flags=N db=1 cmd=expire user=default", "0"),
+                ("id=63 addr=192.168.1.40:52144 laddr=10.0.4.2:6379 fd=18 name= age=5 idle=0 flags=N db=0 cmd=client|list user=default", "1"),
+            ];
+            return Ok(clients.iter().map(|(line, own)| row(&[line, own])).collect());
+        }
+        let ops = [
+            r#"{"opid":104233,"active":true,"client":"10.0.2.15:49222","appName":"orders-api","effectiveUsers":[{"user":"orders_app","db":"admin"}],"microsecs_running":18400000,"op":"query","ns":"shop.orders","command":{"find":"orders","filter":{"status":"open","region":"eu"},"sort":{"createdAt":-1}},"waitingForLock":false}"#,
+            r#"{"opid":104290,"active":true,"client":"10.0.2.16:49310","appName":"orders-api","effectiveUsers":[{"user":"orders_app","db":"admin"}],"microsecs_running":2300000,"op":"update","ns":"shop.carts","command":{"q":{"_id":"c-9981"},"u":{"$set":{"state":"paid"}}},"waitingForLock":true}"#,
+            r#"{"opid":104301,"active":true,"client":"10.0.3.8:58002","appName":"reports","effectiveUsers":[{"user":"analyst","db":"admin"}],"microsecs_running":950000,"op":"command","ns":"shop.events","command":{"aggregate":"events","pipeline":[{"$match":{"type":"view"}},{"$group":{"_id":"$page","n":{"$sum":1}}}]},"waitingForLock":false}"#,
+            r#"{"opid":104312,"active":true,"client":"192.168.1.40:52210","appName":"tablex","effectiveUsers":[{"user":"admin","db":"admin"}],"microsecs_running":400,"op":"command","ns":"admin.$cmd.aggregate","command":{"aggregate":1,"pipeline":[{"$currentOp":{"allUsers":true,"idleConnections":true}}]}}"#,
+            r#"{"opid":103877,"active":false,"client":"10.0.2.15:49100","appName":"orders-api","effectiveUsers":[{"user":"orders_app","db":"admin"}],"op":"none","ns":""}"#,
+        ];
+        Ok(ops.iter().map(|op| row(&[op])).collect())
+    }
+
+    fn run(&mut self, _: &str) -> Result<(), crate::sql_account::catalog::ReadError> {
+        Ok(())
+    }
+}
+
+/// v0.1.19: the Process List of a MongoDB server (its operations, one waiting for a lock) and of a Redis server (its clients, one blocked).
+fn sweep_processes(c: &mut SweepCapture, redis: bool) -> Result<(), String> {
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        this.process_list_injected = Some(Arc::new(move || -> Box<dyn crate::app::process_list::ProcessSession> { Box::new(SweepNoSqlServer { redis }) })
+            as Arc<crate::app::process_list::InjectedSession>);
+        this.open_process_list(if redis { crate::ui_fixture::REDIS_ID } else { crate::ui_fixture::MONGO_ID }, window, cx);
+    });
+    for _ in 0..10 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
 const SWEEP_PL_X: f32 = 700.0;
 const SWEEP_PL_ROW_Y: f32 = 277.0;
 
@@ -2081,6 +2133,30 @@ impl crate::app::dashboard::DashSession for SweepDash {
         if sql.contains("server_version_num") {
             return Ok(vec![row(&["170002", "0"])]);
         }
+        if sql.contains("sys.dm_os_performance_counters") {
+            return Ok(vec![
+                row(&["SQLServer:SQL Statistics", "Batch Requests/sec", "9000000"]),
+                row(&["SQLServer:Databases", "Transactions/sec", "4000000"]),
+                row(&["SQLServer:Buffer Manager", "Page life expectancy", "5400"]),
+                row(&["SQLServer:Buffer Manager", "Buffer cache hit ratio", "9980"]),
+                row(&["SQLServer:Buffer Manager", "Buffer cache hit ratio base", "10000"]),
+                row(&["SQLServer:General Statistics", "User Connections", "42"]),
+                row(&["SQLServer:Memory Manager", "Total Server Memory (KB)", "8388608"]),
+                row(&["sessions", "RUNNING", "5"]),
+                row(&["sessions", "SLEEPING", "37"]),
+                row(&["requests", "BLOCKED", "1"]),
+            ]);
+        }
+        if sql.contains("v$sysstat") {
+            return Ok(vec![
+                row(&["user commits", "3000000"]),
+                row(&["session logical reads", "900000000"]),
+                row(&["physical reads cache", "5000000"]),
+                row(&["sess_active", "6"]),
+                row(&["sess_inactive", "31"]),
+                row(&["sess_blocked", "1"]),
+            ]);
+        }
         Ok(vec![row(&["4", "12", "1", "3.2", "998000", "4990", "99950000", "9995000", "999700", "399800", "99950", "999970000", "9999500", "5000000000", "0"])])
     }
 
@@ -2094,8 +2170,12 @@ impl crate::app::dashboard::DashSession for SweepDash {
 }
 
 /// The fed history: 180 readings five seconds apart (15 minutes), with waves so every card has a line to look at.
-fn sweep_dash_history(redis: bool, gaps: bool) -> Vec<crate::app::dashboard::Sample> {
+fn sweep_dash_history(mode: &str) -> Vec<crate::app::dashboard::Sample> {
     use crate::app::dashboard::{Raw, Sample, Top};
+    let (redis, gaps) = (mode == "redis", mode == "gaps");
+    let (mut batches, mut transactions, mut lock_waits, mut deadlocks) = (9.0e6, 4.0e6, 2.0e4, 12.0);
+    let (mut commits_o, mut rollbacks_o, mut executions, mut logical, mut physical_reads, mut physical_writes, mut redo, mut parses, mut hard) =
+        (3.0e6, 2.0e3, 2.0e7, 9.0e8, 5.0e6, 2.0e6, 4.0e9, 8.0e6, 9.0e4);
     let (mut commits, mut rollbacks, mut returned, mut fetched, mut inserted, mut updated, mut deleted, mut hit, mut read) = (1.0e6, 5.0e3, 1.0e8, 1.0e7, 1.0e6, 4.0e5, 1.0e5, 1.0e9, 1.0e7);
     let (mut commands, mut hits, mut misses) = (1.0e6, 9.0e5, 1.0e5);
     let mut samples = Vec::new();
@@ -2113,6 +2193,49 @@ fn sweep_dash_history(redis: bool, gaps: bool) -> Vec<crate::app::dashboard::Sam
                 ("keyspace_hits", hits),
                 ("keyspace_misses", misses),
                 ("keys", 4200.0 + t * 8.0),
+            ]
+        } else if mode == "mssql" {
+            batches += (1800.0 + wave(8.0, 700.0)) * 5.0;
+            transactions += (950.0 + wave(6.0, 350.0)) * 5.0;
+            lock_waits += (6.0 + wave(9.0, 5.0)) * 5.0;
+            deadlocks += if k % 61 == 0 { 1.0 } else { 0.0 };
+            vec![
+                ("sess_running", (5.0 + wave(7.0, 3.0)).round()),
+                ("sess_sleeping", (37.0 + wave(11.0, 5.0)).round()),
+                ("blocked", (0.5 + wave(15.0, 1.5)).round().max(0.0)),
+                ("transactions", transactions),
+                ("batch_requests", batches),
+                ("buffer_hit", 99.6 + wave(13.0, 0.3)),
+                ("page_life", 5400.0 + t * 12.0 + wave(9.0, 300.0)),
+                ("user_connections", (42.0 + wave(12.0, 6.0)).round()),
+                ("lock_waits", lock_waits),
+                ("deadlocks", deadlocks),
+                ("server_memory", 8.0e9 + t * 4.0e6 + wave(17.0, 1.0e8)),
+            ]
+        } else if mode == "oracle" {
+            commits_o += (600.0 + wave(6.0, 220.0)) * 5.0;
+            rollbacks_o += (4.0 + wave(8.0, 3.0)) * 5.0;
+            executions += (5200.0 + wave(10.0, 1800.0)) * 5.0;
+            logical += (80_000.0 + wave(5.0, 20_000.0)) * 5.0;
+            physical_reads += (900.0 + wave(4.0, 500.0)) * 5.0;
+            physical_writes += (300.0 + wave(7.0, 150.0)) * 5.0;
+            redo += (900_000.0 + wave(9.0, 400_000.0)) * 5.0;
+            parses += (700.0 + wave(11.0, 250.0)) * 5.0;
+            hard += (12.0 + wave(13.0, 8.0)).max(0.0) * 5.0;
+            vec![
+                ("sess_active", (6.0 + wave(7.0, 3.0)).round()),
+                ("sess_inactive", (31.0 + wave(11.0, 5.0)).round()),
+                ("sess_blocked", (0.5 + wave(15.0, 1.5)).round().max(0.0)),
+                ("user_commits", commits_o),
+                ("user_rollbacks", rollbacks_o),
+                ("executions", executions),
+                ("logical_reads", logical),
+                ("cache_hits", logical - physical_reads),
+                ("physical_reads", physical_reads),
+                ("physical_writes", physical_writes),
+                ("redo_size", redo),
+                ("parse_total", parses),
+                ("parse_hard", hard),
             ]
         } else if gaps && (70..78).contains(&k) {
             // The server did not answer: nothing was read.
@@ -2160,6 +2283,24 @@ fn sweep_dash_top() -> Vec<crate::app::dashboard::TopQuery> {
     ]
 }
 
+/// A saved connection of `kind` that the fixture does not have (the sweep's SQL Server and Oracle): its id.
+fn sweep_added_connection(this: &mut AppRoot, kind: ConnectionKind, uri: &str, cx: &mut Context<AppRoot>) -> String {
+    let id = uuid::Uuid::new_v4();
+    this.saved_connections.push(SavedConnection {
+        id,
+        name: if kind == ConnectionKind::Mssql { "Inventory SQL Server" } else { "Billing Oracle" }.into(),
+        uri: uri.into(),
+        kind,
+        save_password: false,
+        is_pinned: false,
+        disabled: false,
+        ssh_tunnel: false,
+        preset: None,
+    });
+    cx.notify();
+    id.to_string()
+}
+
 /// B-dashboard: the Server Dashboard on a server that has run for 15 minutes (`postgres`), with a stretch where it did not answer and the
 /// message that goes with it (`gaps`), and the Redis one.
 fn sweep_dashboard(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
@@ -2171,8 +2312,13 @@ fn sweep_dashboard(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
             make: Box::new(|| Box::new(SweepDash) as Box<dyn crate::app::dashboard::DashSession>),
             clock: Arc::new(|| f64::from(SWEEP_DASH_NOW.fetch_add(5, std::sync::atomic::Ordering::Relaxed))),
         }));
-        let connection = if mode == "redis" { crate::ui_fixture::REDIS_ID } else { crate::ui_fixture::POSTGRES_ID };
-        this.open_dashboard(connection, window, cx);
+        let connection = match mode {
+            "redis" => crate::ui_fixture::REDIS_ID.to_owned(),
+            "mssql" => sweep_added_connection(this, ConnectionKind::Mssql, "sqlserver://monitor@sql01.example.com:1433/master", cx),
+            "oracle" => sweep_added_connection(this, ConnectionKind::Oracle, "oracle://monitor@ora01.example.com:1521/FREEPDB1", cx),
+            _ => crate::ui_fixture::POSTGRES_ID.to_owned(),
+        };
+        this.open_dashboard(&connection, window, cx);
         // The clock stops before it can tick: the fake time of the sweep must not read over the history that is fed in.
         let view = this.dashboards.values().next().cloned().expect("a Server Dashboard tab");
         view.update(cx, |view, _| view.stop_clock());
@@ -2186,8 +2332,8 @@ fn sweep_dashboard(c: &mut SweepCapture, mode: &str) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(10));
         c.settle();
     }
-    let mut history = sweep_dash_history(mode == "redis", mode == "gaps");
-    if mode != "redis" {
+    let mut history = sweep_dash_history(mode);
+    if !matches!(mode, "redis" | "mssql" | "oracle") {
         if let Some(last) = history.last_mut() {
             last.top = Top::Rows(sweep_dash_top());
         }
