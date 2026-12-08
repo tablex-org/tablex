@@ -13,6 +13,9 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+/// The dir this process made for its data dir and its temp dir (the one that goes at exit).
+#[cfg(unix)]
+static OWN_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 thread_local! {
     static REAL_MODE_ASKED_FOR: Cell<bool> = const { Cell::new(false) };
@@ -26,12 +29,42 @@ pub(super) fn isolate() {
         if let Some(dir) = data_dir_override().filter(|dir| dir.starts_with(std::env::temp_dir())) {
             return dir;
         }
-        let dir = std::env::temp_dir().join(format!("tablex-gpui-test-data-{}", uuid::Uuid::new_v4()));
+        let base = std::env::temp_dir();
+        // The process gets a temp dir of its own, and its data dir lives in it: the many tests that make a
+        // `tablex-*` dir in the temp dir and never remove it leave nothing behind once it goes. (Short: the
+        // socket path of a test has to fit in 103 bytes.)
+        #[cfg(unix)]
+        let base = {
+            let own = base.join(format!("txg-{}", &uuid::Uuid::new_v4().to_string()[..8]));
+            std::fs::create_dir_all(&own).expect("create the temporary dir of the test");
+            std::env::set_var("TMPDIR", &own);
+            let _ = OWN_ROOT.set(own.clone());
+            own
+        };
+        let dir = base.join(format!("tablex-gpui-test-data-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("create the temporary data dir");
         std::env::set_var(DATA_DIR_ENV, &dir);
+        remove_at_exit();
         dir
     });
 }
+
+/// Removes the dir this process made when the process exits (a passing or a failing test alike; a
+/// killed process still leaves it). The temporary dirs of a test run used to pile up in the temp
+/// dir, one per test process.
+#[cfg(unix)]
+fn remove_at_exit() {
+    extern "C" fn remove() {
+        if let Some(dir) = OWN_ROOT.get() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    // SAFETY: `remove` is a plain `extern "C" fn()`; `atexit` only stores it.
+    unsafe { libc::atexit(remove) };
+}
+
+#[cfg(not(unix))]
+fn remove_at_exit() {}
 
 /// Every test of this binary runs on the temporary data dir, set before `main` while no thread
 /// exists yet. Building an `AppRoot` isolated too late for the plain `#[test]`s that write through

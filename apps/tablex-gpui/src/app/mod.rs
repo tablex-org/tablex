@@ -541,8 +541,12 @@ impl AppRoot {
                         .is_some_and(|(root, temp)| root != temp)
                 })
                 .unwrap_or_else(|| {
-                    std::env::temp_dir()
-                        .join(format!("tablex-scenario-sql-{}", uuid::Uuid::new_v4()))
+                    // A test's lives in the test data dir, which goes when the test process exits.
+                    #[cfg(test)]
+                    let root = test_data::private_file("scenario-sql");
+                    #[cfg(not(test))]
+                    let root = std::env::temp_dir().join(format!("tablex-scenario-sql-{}", uuid::Uuid::new_v4()));
+                    root
                 })
         });
         let ui_scenario = scenario.clone().map(FixtureService::new);
