@@ -16,8 +16,13 @@ fn capture_size(default: (f32, f32)) -> gpui::Size<gpui::Pixels> {
 
 #[cfg(feature = "bench")]
 fn capture_apply_locale(cx: &mut gpui::HeadlessAppContext, handle: gpui::AnyWindowHandle, app: &gpui::Entity<AppRoot>) {
-    if std::env::var("TABLEX_CAPTURE_LOCALE").as_deref() == Ok("vi") {
-        crate::i18n::set(crate::i18n::Locale::Vi);
+    let locale = match std::env::var("TABLEX_CAPTURE_LOCALE").as_deref() {
+        Ok("vi") => Some(crate::i18n::Locale::Vi),
+        Ok("zh") => Some(crate::i18n::Locale::Zh),
+        _ => None,
+    };
+    if let Some(locale) = locale {
+        crate::i18n::set(locale);
         let _ = cx.update_window(handle, |_, window, app_cx| app.update(app_cx, |this, cx| this.settings_language_changed(window, cx)));
     }
 }

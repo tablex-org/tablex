@@ -58,7 +58,7 @@ fn language_menu_checked(current: LanguageChoice) -> Vec<bool> {
 fn open_language_menu(visual: &mut gpui::VisualTestContext) {
     assert!(!rendered(visual, "title-language-vi".into()), "closed");
     click(visual, "status-language".into());
-    for entry in ["system", "en", "vi"] {
+    for entry in ["system", "en", "vi", "zh"] {
         assert!(
             rendered(visual, format!("title-language-{entry}")),
             "{entry} is listed"
@@ -180,7 +180,7 @@ fn the_title_bar_language_menu_switches_the_language_without_a_restart(cx: &mut 
     let bar = visual.debug_bounds("status-bar").expect("status bar");
     assert!(bar.contains(&button.center()), "the segment is in the status bar");
 
-    // Opens with the three entries; Escape dismisses without a change.
+    // Opens with the four entries; Escape dismisses without a change.
     open_language_menu(visual);
     visual.simulate_keystrokes("escape");
     settle(visual);
@@ -188,9 +188,10 @@ fn the_title_bar_language_menu_switches_the_language_without_a_restart(cx: &mut 
     assert_eq!(applied(&app, visual).appearance.language, LanguageChoice::System);
 
     // The current choice is the checked entry.
-    assert_eq!(language_menu_checked(LanguageChoice::System), [true, false, false]);
-    assert_eq!(language_menu_checked(LanguageChoice::En), [false, true, false]);
-    assert_eq!(language_menu_checked(LanguageChoice::Vi), [false, false, true]);
+    assert_eq!(language_menu_checked(LanguageChoice::System), [true, false, false, false]);
+    assert_eq!(language_menu_checked(LanguageChoice::En), [false, true, false, false]);
+    assert_eq!(language_menu_checked(LanguageChoice::Vi), [false, false, true, false]);
+    assert_eq!(language_menu_checked(LanguageChoice::Zh), [false, false, false, true]);
 
     // Tiếng Việt: applied at once, no Apply, no restart.
     open_language_menu(visual);
@@ -224,7 +225,7 @@ fn the_title_bar_language_menu_switches_the_language_without_a_restart(cx: &mut 
 
     // Reopening: Tiếng Việt is checked; choosing English restores everything.
     visual.update(|_, _| {});
-    assert_eq!(language_menu_checked(applied(&app, visual).appearance.language), [false, false, true]);
+    assert_eq!(language_menu_checked(applied(&app, visual).appearance.language), [false, false, true, false]);
     open_language_menu(visual);
     click(visual, "title-language-en".into());
     assert_eq!(applied(&app, visual).appearance.language, LanguageChoice::En);
@@ -246,7 +247,7 @@ fn the_settings_page_language_applies_with_apply_and_system_follows_the_os(cx: &
     open_settings_page(&app, visual);
     settings_nav(visual, "appearance");
 
-    // Settings > Appearance > Language: System, English, Tiếng Việt; a draft until Apply.
+    // Settings > Appearance > Language: System, English, Tiếng Việt, 简体中文 (Beta); a draft until Apply.
     click(visual, "setting-control-appearance.language".into());
     visual.simulate_keystrokes("down down enter");
     settle(visual);
@@ -276,6 +277,55 @@ fn the_settings_page_language_applies_with_apply_and_system_follows_the_os(cx: &
     click(visual, "title-language-system".into());
     assert_eq!(applied(&app, visual).appearance.language, LanguageChoice::System);
     assert_eq!(i18n::current(), Locale::En, "fr-FR maps to English");
+    assert_eq!(menu_bar_names(visual)[1], "File");
+    i18n::set_system_language(Some("en-US"));
+}
+
+#[gpui::test]
+fn the_settings_select_switches_the_interface_to_simplified_chinese(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = settings_app(cx);
+    visual.update(|_, cx| cx.set_menus(super::menus::build()));
+    open_settings_page(&app, visual);
+    settings_nav(visual, "appearance");
+    assert_eq!(theme_select_text(&app, visual).as_deref(), Some("Dark"));
+    assert_eq!(menu_bar_names(visual)[1], "File");
+    assert_eq!(sort_menu_labels()[0], "Sort Database Ascending");
+
+    // The select lists 简体中文 (Beta) last, in its own language; choosing it is a draft until Apply.
+    click(visual, "setting-control-appearance.language".into());
+    visual.simulate_keystrokes("down down down enter");
+    settle(visual);
+    assert_eq!(draft_of(&app, visual).appearance.language, LanguageChoice::Zh);
+    assert_eq!(i18n::current(), Locale::En, "a draft changes nothing yet");
+    click(visual, "settings-apply".into());
+    assert_eq!(applied(&app, visual).appearance.language, LanguageChoice::Zh);
+    assert_eq!(i18n::current(), Locale::Zh);
+    assert_eq!(gpui_component::locale().to_string(), "zh-CN");
+    // Visible labels changed: the native menus, a grid menu, the open page's selects and the status bar.
+    assert_eq!(menu_bar_names(visual)[1], "文件");
+    assert_ne!(sort_menu_labels()[0], "Sort Database Ascending");
+    settle(visual);
+    assert_eq!(theme_select_text(&app, visual).as_deref(), Some("深色"));
+    assert_eq!(language_select_text(&app, visual).as_deref(), Some("简体中文 (Beta)"));
+    assert_eq!(t!("titlebar.settings"), "设置");
+    assert_eq!(i18n::current().short(), "ZH");
+    // A count has no plural: the same text for one and for many.
+    assert_eq!(t!("grid.rows_one"), "1 行");
+    assert_eq!(t!("grid.rows_other", count = 1234), "1234 行");
+
+    // System with a Simplified Chinese OS: Chinese; with a Traditional one: English.
+    i18n::set_system_language(Some("zh-Hans-CN"));
+    open_language_menu(visual);
+    click(visual, "title-language-system".into());
+    assert_eq!(applied(&app, visual).appearance.language, LanguageChoice::System);
+    assert_eq!(i18n::current(), Locale::Zh, "zh-Hans-CN maps to Simplified Chinese");
+    i18n::set_system_language(Some("zh-TW"));
+    open_language_menu(visual);
+    click(visual, "title-language-en".into());
+    open_language_menu(visual);
+    click(visual, "title-language-system".into());
+    assert_eq!(i18n::current(), Locale::En, "zh-TW maps to English");
     assert_eq!(menu_bar_names(visual)[1], "File");
     i18n::set_system_language(Some("en-US"));
 }

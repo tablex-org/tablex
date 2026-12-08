@@ -3382,11 +3382,12 @@ impl Drop for SweepEnv {
     }
 }
 
-/// The sweep's language (`TABLEX_SWEEP_LOCALE`, `en` by default). A fresh app applies the language of its settings
+/// The sweep's language (`TABLEX_SWEEP_LOCALE`: `en` by default, `vi` or `zh`). A fresh app applies the language of its settings
 /// (English in tests), so each capture sets this again after the app is built.
 fn sweep_locale() -> crate::i18n::Locale {
     match std::env::var("TABLEX_SWEEP_LOCALE").as_deref() {
         Ok("vi") => crate::i18n::Locale::Vi,
+        Ok("zh") => crate::i18n::Locale::Zh,
         Ok("en") | Err(_) => crate::i18n::Locale::En,
         Ok(other) => panic!("TABLEX_SWEEP_LOCALE: unknown locale {other}"),
     }

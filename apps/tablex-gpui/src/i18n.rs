@@ -323,6 +323,33 @@ mod tests {
     }
 
     #[test]
+    fn every_key_has_a_simplified_chinese_text_with_the_same_placeholders() {
+        let (en, zh) = (messages("en"), messages("zh-CN"));
+        let (en, zh) = (own(&en), own(&zh));
+        let missing: Vec<_> = en.keys().filter(|key| !zh.contains_key(*key)).collect();
+        let extra: Vec<_> = zh.keys().filter(|key| !en.contains_key(*key)).collect();
+        assert!(missing.is_empty(), "no Simplified Chinese text: {missing:?}");
+        assert!(extra.is_empty(), "a Chinese text with no English one: {extra:?}");
+        for (key, english) in &en {
+            let chinese = zh[key];
+            assert!(!chinese.trim().is_empty(), "{key}");
+            assert_eq!(placeholders(english), placeholders(chinese), "{key}: the texts take different values");
+            // The name of the app is never translated or capitalised (the TABLEX_ environment variables are names too).
+            let text = chinese.replace("TABLEX_", "");
+            assert!(!text.contains("TableX") && !text.contains("Tablex") && !text.contains("TABLEX"), "{key}");
+        }
+    }
+
+    #[test]
+    fn gpui_component_has_simplified_chinese_for_every_key_the_app_extends() {
+        // The component library ships `zh-CN`: the app's file only adds Vietnamese, so no Chinese is needed there.
+        let vi = messages("vi");
+        for key in vi.keys().filter_map(|key| key.strip_prefix("gpui_component.")) {
+            assert!(gpui_component_text("zh-CN", key).is_some(), "gpui-component has no zh-CN text for {key}");
+        }
+    }
+
+    #[test]
     fn the_vietnamese_of_gpui_component_is_for_keys_it_has() {
         let vi = messages("vi");
         let keys: Vec<_> = vi

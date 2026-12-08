@@ -10,7 +10,7 @@
 #   TABLEX_SWEEP_THEMES    dark,light (default)
 #   TABLEX_SWEEP_FIXTURES  default fixture of each scenario; "all" adds populated, pending-edits, empty, ...
 #   TABLEX_SWEEP_SIZES     1360x860 (default); e.g. 1360x860,1000x700,800x600
-#   TABLEX_SWEEP_LOCALE    en (default) or vi: the language of the whole sweep
+#   TABLEX_SWEEP_LOCALE    en (default), vi or zh: the language of the whole sweep
 #   CARGO_JOBS             cargo -j value (default 4)
 set -euo pipefail
 
