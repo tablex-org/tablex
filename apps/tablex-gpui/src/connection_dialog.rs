@@ -2106,6 +2106,14 @@ impl ConnectionDialogInputs {
                 }
             }));
         }
+        // A TLS parameter typed into the URL params moves onto the TLS tab once the box is done
+        // with (not while the caret is in it).
+        let options_handler = handler.clone();
+        subscriptions.push(cx.subscribe(&self.uri_options, move |_, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                defer_sync(handle, &options_handler, cx, Self::move_typed_tls_to_tab);
+            }
+        }));
         // The tunnel's switch decides whether a remote host gets TLS by default.
         let ssh_handler = handler.clone();
         self.ssh.set_changed_handler(move |window, cx| {
@@ -2118,6 +2126,42 @@ impl ConnectionDialogInputs {
             defer_sync(handle, &tls_handler, cx, Self::sync_url_from_fields)
         }));
         (subscriptions, owner)
+    }
+
+    /// The URL params box was left (or Enter pressed): the TLS parameters typed in it (`sslmode`,
+    /// `tls`, ...; ClickHouse: `secure`, `ca_cert`) are the user's latest edit, so they move onto
+    /// the TLS tab (the Secure switch and CA file for ClickHouse) and out of the text. The form
+    /// already lets a typed parameter win, so Test and Save are right before this runs; this makes
+    /// the tab show it, with no parameter in both places.
+    fn move_typed_tls_to_tab(&self, window: &mut Window, cx: &mut App) {
+        let kind = self.kind.get();
+        if self.use_uri.get() {
+            return;
+        }
+        let text = self.uri_options.read(cx).value().to_string();
+        let options = text.trim();
+        let rest = if let Some(family) = TlsFamily::of(kind) {
+            let (typed, rest) = TlsSettings::extract(family, options);
+            if rest.len() == options.len() {
+                return;
+            }
+            self.tls.fill(&typed.or(self.tls.read(cx)), window, cx);
+            rest
+        } else {
+            let (secure, ca_cert, rest) = crate::connection_form::take_clickhouse_tls(kind, options);
+            if rest.len() == options.len() {
+                return;
+            }
+            if let Some(secure) = secure {
+                self.secure.set(secure);
+            }
+            if let Some(ca_cert) = ca_cert {
+                replace_input(&self.ca_cert, &ca_cert, window, cx);
+            }
+            rest
+        };
+        replace_input(&self.uri_options, &rest, window, cx);
+        self.sync_url_from_fields(window, cx);
     }
 
     /// The user edited the URL: a complete URL for a database type fills the fields. An unfinished
@@ -5816,6 +5860,104 @@ mod tests {
         type_in(cx, &inputs.port, "8443");
         paste_in(cx, &inputs.uri, "clickhouse://u:pw@ch.example.com:8443/db?secure=true");
         assert!(!inputs.secure.get());
+    }
+
+    /// A saved connection of `kind` whose URL says `uri`, as the Edit dialog opens it.
+    fn reopened(kind: ConnectionKind, uri: &str) -> ConnectionFormState {
+        ConnectionFormState::from_saved(&crate::connections::SavedConnection {
+            id: uuid::Uuid::new_v4(),
+            name: "Saved".into(),
+            uri: uri.into(),
+            kind,
+            save_password: false,
+            is_pinned: false,
+            disabled: false,
+            ssh_tunnel: false,
+            preset: None,
+        })
+    }
+
+    #[gpui::test]
+    fn a_tls_mode_typed_into_the_url_params_beats_the_saved_one_and_moves_to_the_tab(cx: &mut TestAppContext) {
+        use crate::connection_tls::TlsMode;
+        cx.dispatcher.allow_parking();
+        let saved = reopened(ConnectionKind::Postgres, "postgresql://app_user@db.example.test:5432/app?sslmode=require");
+        let (cx, inputs) = open_form(cx, saved.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| cx.read(|app| inputs.tls.shown_for_test(app)).0;
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, TlsMode::Require);
+        assert_eq!(shown(cx).as_deref(), Some(&*t!("connection_dialog.tls_mode_require")));
+        assert_eq!(text_of(cx, &inputs.uri_options), "");
+        // The user types in the URL params, the caret still in the box.
+        type_in(cx, &inputs.uri_options, "sslmode=disable");
+        let form = cx.read(|app| inputs.read_form(app, saved.clone()));
+        assert_eq!(form.runtime_uri().unwrap(), "postgresql://app_user@db.example.test:5432/app?sslmode=disable", "Test");
+        assert_eq!(form.persisted_uri().unwrap(), "postgresql://app_user@db.example.test:5432/app?sslmode=disable", "Save");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://app_user@db.example.test:5432/app?sslmode=disable", "the URL box");
+        assert_eq!(text_of(cx, &inputs.uri_options), "sslmode=disable", "the text is not touched under the caret");
+        // The box loses focus: the tab shows the typed mode, and the params no longer say it.
+        type_in(cx, &inputs.name, "Renamed");
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, TlsMode::Disable);
+        assert_eq!(shown(cx).as_deref(), Some(&*t!("connection_dialog.tls_mode_off")));
+        assert_eq!(text_of(cx, &inputs.uri_options), "");
+        let form = cx.read(|app| inputs.read_form(app, saved.clone()));
+        assert_eq!(form.persisted_uri().unwrap(), "postgresql://app_user@db.example.test:5432/app?sslmode=disable");
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://app_user@db.example.test:5432/app?sslmode=disable");
+        // Enter commits too, and a CA file typed with it goes to the tab as well.
+        type_in(cx, &inputs.uri_options, "application_name=x&sslmode=verify-ca&sslrootcert=%2Fetc%2Fca.pem");
+        cx.simulate_keystrokes("enter");
+        settle_dialog(cx);
+        let tls = cx.read(|app| inputs.tls.read(app));
+        assert_eq!((tls.mode, tls.ca_file.as_str()), (TlsMode::VerifyCa, "/etc/ca.pem"));
+        assert_eq!(text_of(cx, &inputs.uri_options), "application_name=x");
+    }
+
+    #[gpui::test]
+    fn a_remote_default_does_not_override_a_tls_mode_typed_into_the_url_params(cx: &mut TestAppContext) {
+        use crate::connection_tls::TlsMode;
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Postgres));
+        type_in(cx, &inputs.host, "db.example.test");
+        assert!(inputs.url_default_tls.get());
+        type_in(cx, &inputs.uri_options, "sslmode=disable");
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Postgres)));
+        form.name = "n".into();
+        assert_eq!(form.runtime_uri().unwrap(), "postgresql://db.example.test/postgres?sslmode=disable");
+        type_in(cx, &inputs.name, "n");
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, TlsMode::Disable);
+        assert!(!inputs.url_default_tls.get());
+        assert_eq!(text_of(cx, &inputs.uri), "postgresql://db.example.test?sslmode=disable");
+    }
+
+    #[gpui::test]
+    fn a_mongo_tls_switch_typed_into_the_url_params_moves_to_the_tab(cx: &mut TestAppContext) {
+        use crate::connection_tls::TlsMode;
+        cx.dispatcher.allow_parking();
+        let saved = reopened(ConnectionKind::Mongodb, "mongodb://app_user@db.example.test:27017/app?tls=true");
+        let (cx, inputs) = open_form(cx, saved.clone());
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, TlsMode::VerifyFull);
+        type_in(cx, &inputs.uri_options, "tls=false");
+        let form = cx.read(|app| inputs.read_form(app, saved.clone()));
+        assert_eq!(form.runtime_uri().unwrap(), "mongodb://app_user@db.example.test:27017/app?tls=false");
+        type_in(cx, &inputs.name, "Renamed");
+        assert_eq!(cx.read(|app| inputs.tls.read(app)).mode, TlsMode::Disable);
+        assert_eq!(cx.read(|app| inputs.tls.shown_for_test(app)).0.as_deref(), Some(&*t!("connection_dialog.tls_mode_off")));
+        assert_eq!(text_of(cx, &inputs.uri_options), "");
+        assert_eq!(text_of(cx, &inputs.uri), "mongodb://app_user@db.example.test:27017/app?tls=false");
+    }
+
+    #[gpui::test]
+    fn clickhouse_secure_typed_into_the_url_params_moves_to_the_switch(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let saved = reopened(ConnectionKind::Clickhouse, "clickhouse://app_user@db.example.test:8443/app?secure=true");
+        let (cx, inputs) = open_form(cx, saved.clone());
+        assert!(inputs.secure.get());
+        type_in(cx, &inputs.uri_options, "secure=false&log_comment=x");
+        let form = cx.read(|app| inputs.read_form(app, saved.clone()));
+        assert_eq!(form.runtime_uri().unwrap(), "clickhouse://app_user@db.example.test:8443/app?log_comment=x");
+        type_in(cx, &inputs.name, "Renamed");
+        assert!(!inputs.secure.get());
+        assert_eq!(text_of(cx, &inputs.uri_options), "log_comment=x");
+        assert_eq!(text_of(cx, &inputs.uri), "clickhouse://app_user@db.example.test:8443/app?log_comment=x");
     }
 
     #[gpui::test]

@@ -340,20 +340,21 @@ impl TlsSettings {
         (tls, kept.join("&"))
     }
 
-    /// The settings of the tab with the blanks filled from `typed` (TLS parameters found in the
-    /// free-text options): the tab wins, so a parameter is never written twice.
-    pub fn or(mut self, typed: Self) -> Self {
+    /// These settings with the blanks filled from `other`: what is set here wins, so a parameter
+    /// is never written twice. The form puts the TLS parameters typed into the free-text options
+    /// first, because the user's latest edit beats what the tab held from an earlier one.
+    pub fn or(mut self, other: Self) -> Self {
         if self.mode == TlsMode::Default {
-            self.mode = typed.mode;
+            self.mode = other.mode;
         }
-        for (own, other) in [
-            (&mut self.ca_file, typed.ca_file),
-            (&mut self.client_cert, typed.client_cert),
-            (&mut self.client_key, typed.client_key),
-            (&mut self.server_name, typed.server_name),
+        for (own, value) in [
+            (&mut self.ca_file, other.ca_file),
+            (&mut self.client_cert, other.client_cert),
+            (&mut self.client_key, other.client_key),
+            (&mut self.server_name, other.server_name),
         ] {
             if own.trim().is_empty() {
-                *own = other;
+                *own = value;
             }
         }
         self
@@ -600,11 +601,16 @@ mod tests {
     }
 
     #[test]
-    fn typed_options_fill_blanks_but_the_tab_wins() {
-        let typed = TlsSettings { mode: TlsMode::Require, ca_file: "/typed.pem".into(), ..Default::default() };
-        let tab = TlsSettings { mode: TlsMode::VerifyFull, ..Default::default() };
-        let merged = tab.or(typed);
-        assert_eq!((merged.mode, merged.ca_file.as_str()), (TlsMode::VerifyFull, "/typed.pem"));
+    fn what_is_set_wins_and_the_other_fills_the_blanks() {
+        let typed = TlsSettings { mode: TlsMode::Disable, ca_file: "/typed.pem".into(), ..Default::default() };
+        let tab = TlsSettings { mode: TlsMode::VerifyFull, client_cert: "/tab.pem".into(), ..Default::default() };
+        let merged = typed.or(tab.clone());
+        assert_eq!(
+            (merged.mode, merged.ca_file.as_str(), merged.client_cert.as_str()),
+            (TlsMode::Disable, "/typed.pem", "/tab.pem")
+        );
+        // Nothing typed about the mode: the tab's stays.
+        assert_eq!(TlsSettings::default().or(tab).mode, TlsMode::VerifyFull);
     }
 
     #[test]

@@ -477,11 +477,12 @@ impl ConnectionFormState {
 
     /// The TLS settings the fields produce and the free-text options without TLS parameters; `None`
     /// for a kind without a TLS tab or a URL used as entered. A TLS parameter typed into the
-    /// options fills what the tab leaves blank, so none is ever written twice.
+    /// options beats the tab (the latest edit wins: the tab may hold what a saved URL said), and the
+    /// tab fills what was not typed, so none is ever written twice.
     fn tls_in_fields(&self) -> Option<(TlsFamily, TlsSettings, String)> {
         let family = TlsFamily::of(self.kind).filter(|_| !self.use_uri)?;
         let (typed, rest) = TlsSettings::extract(family, self.uri_options.trim());
-        let mut tls = self.tls.clone().or(typed);
+        let mut tls = typed.or(self.tls.clone());
         // A socket is no network: nothing to encrypt there (`REQUIRED` would be refused).
         let socket = rest.split('&').any(|part| part.starts_with("socket=") || part.starts_with("host="));
         if self.tls_secure_default
@@ -617,6 +618,9 @@ impl ConnectionFormState {
             Some((_, _, rest)) => rest.clone(),
             None => self.uri_options.trim().to_string(),
         };
+        // ClickHouse: `secure` / `ca_cert` typed into the options beat the Connection tab's.
+        let (typed_secure, typed_ca, rest) = take_clickhouse_tls(self.kind, &options);
+        options = rest;
         if let Some(param) = self.connect_timeout_param() {
             if !options.is_empty() {
                 options.push('&');
@@ -633,8 +637,8 @@ impl ConnectionFormState {
             url.query_pairs_mut()
                 .append_pair("authSource", self.auth_database.trim());
         }
-        let ca_cert = self.ca_cert.trim();
-        let secure = self.clickhouse_secure();
+        let ca_cert = typed_ca.as_deref().unwrap_or(self.ca_cert.trim());
+        let secure = typed_secure.unwrap_or_else(|| self.clickhouse_secure());
         if self.kind == ConnectionKind::Clickhouse && (secure || !ca_cert.is_empty()) {
             let mut pairs = url.query_pairs_mut();
             if secure {
@@ -684,6 +688,27 @@ impl ConnectionFormState {
         }
         connections::wallet_password_option_of_uri(&self.effective_uri().ok()?)
     }
+}
+
+/// ClickHouse: the `secure` / `ssl` and `ca_cert` typed into the URL options (what the Connection
+/// tab holds as the Secure switch and the CA file), and the options without them. Any other kind
+/// keeps its options.
+pub(crate) fn take_clickhouse_tls(kind: ConnectionKind, options: &str) -> (Option<bool>, Option<String>, String) {
+    if kind != ConnectionKind::Clickhouse {
+        return (None, None, options.to_string());
+    }
+    let (mut secure, mut ca_cert) = (None, None);
+    let mut kept = Vec::new();
+    for part in options.split('&').filter(|part| !part.is_empty()) {
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        let value = decode_uri_component(value);
+        match name {
+            "secure" | "ssl" => secure = Some(matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on")),
+            "ca_cert" => ca_cert = Some(value.trim().to_string()).filter(|path| !path.is_empty()),
+            _ => kept.push(part),
+        }
+    }
+    (secure, ca_cert, kept.join("&"))
 }
 
 /// The database a saved address names in its path (`None` when it names none).
@@ -1718,9 +1743,111 @@ mod tests {
         form.uri_options = "sslmode=require&application_name=x".into();
         // The tab is blank: the typed value is used, once.
         assert_eq!(form.persisted_uri().unwrap(), "postgresql://h?application_name=x&sslmode=require");
-        // The tab wins over the typed value.
+        // A mode on the tab and none typed: the tab's is written.
+        form.uri_options = "application_name=x".into();
         form.tls.mode = TlsMode::Disable;
         assert_eq!(form.persisted_uri().unwrap(), "postgresql://h?application_name=x&sslmode=disable");
+        // Both: the typed one is the later edit (the tab held what a saved URL said), so it wins.
+        form.uri_options = "sslmode=require&application_name=x".into();
+        assert_eq!(form.persisted_uri().unwrap(), "postgresql://h?application_name=x&sslmode=require");
+    }
+
+    /// A saved connection of `kind` whose URL says `saved_tls`, reopened (the TLS tab holds what
+    /// the URL said), then `typed` goes into the URL params.
+    fn reopened_with_typed(kind: ConnectionKind, saved: &str, typed: &str) -> ConnectionFormState {
+        let saved = connections::SavedConnection {
+            id: uuid::Uuid::nil(),
+            name: "Orders".into(),
+            uri: saved.into(),
+            kind,
+            save_password: false,
+            is_pinned: false,
+            disabled: false,
+            ssh_tunnel: false,
+            preset: None,
+        };
+        let mut form = ConnectionFormState::from_saved(&saved);
+        form.uri_options = typed.into();
+        form
+    }
+
+    #[test]
+    fn a_tls_mode_typed_into_the_url_params_beats_the_one_a_saved_url_put_on_the_tab() {
+        // (kind, saved URL, typed params, the tab before, the TLS part of the URL after)
+        let cases = [
+            (ConnectionKind::Postgres, "postgresql://app_user@db.example.test:5432/app?sslmode=require", "sslmode=disable", TlsMode::Require, "sslmode=disable"),
+            (ConnectionKind::Mysql, "mysql://app_user@db.example.test:3306/app?ssl-mode=REQUIRED", "ssl-mode=DISABLED", TlsMode::Require, "ssl-mode=DISABLED"),
+            (ConnectionKind::Mariadb, "mariadb://app_user@db.example.test:3306/app?ssl-mode=REQUIRED", "ssl-mode=DISABLED", TlsMode::Require, "ssl-mode=DISABLED"),
+            (ConnectionKind::Mongodb, "mongodb://app_user@db.example.test:27017/app?tls=true", "tls=false", TlsMode::VerifyFull, "tls=false"),
+            (ConnectionKind::Mssql, "sqlserver://app_user@db.example.test:1433/app?encrypt=true", "encrypt=false", TlsMode::VerifyFull, "encrypt=false"),
+        ];
+        for (kind, saved, typed, before, after) in cases {
+            let mut form = reopened_with_typed(kind, saved, typed);
+            assert_eq!(form.tls.mode, before, "{kind:?}: reopening puts the saved mode on the tab");
+            form.name = "Orders".into();
+            let family = TlsFamily::of(kind).unwrap();
+            for uri in [form.persisted_uri().unwrap(), form.runtime_uri().unwrap(), form.fields_uri().unwrap()] {
+                let query = uri.split_once('?').map_or("", |(_, query)| query);
+                assert_eq!(query, after, "{kind:?}: only the typed mode is in {uri}");
+            }
+            // The tab is then what the typed text says: moving it over changes nothing in the URL.
+            let (typed_tls, rest) = TlsSettings::extract(family, &form.uri_options);
+            assert_eq!(rest, "");
+            let persisted = form.persisted_uri().unwrap();
+            form.tls = typed_tls;
+            form.uri_options = rest;
+            assert_eq!(form.persisted_uri().unwrap(), persisted, "{kind:?}");
+            // Saving and reopening shows the typed mode on the tab.
+            let record = form.to_record(1.0, None).unwrap();
+            let reopened = ConnectionFormState::from_saved(&connections::SavedConnection::from_record(&record));
+            assert_ne!(reopened.tls.mode, before, "{kind:?}");
+            assert_eq!(reopened.uri_options, "");
+        }
+    }
+
+    #[test]
+    fn the_remote_default_never_overrides_a_tls_mode_the_user_typed() {
+        let mut form = ConnectionFormState::new(ConnectionKind::Postgres);
+        form.name = "Orders".into();
+        form.host = "db.example.test".into();
+        form.uri_options = "sslmode=disable".into();
+        assert_eq!(form.persisted_uri().unwrap(), "postgresql://db.example.test?sslmode=disable");
+        form.uri_options.clear();
+        assert_eq!(form.persisted_uri().unwrap(), "postgresql://db.example.test?sslmode=require");
+    }
+
+    #[test]
+    fn clickhouse_secure_typed_into_the_url_params_beats_the_switch_and_is_not_written_twice() {
+        let mut form = reopened_with_typed(
+            ConnectionKind::Clickhouse,
+            "clickhouse://app_user@db.example.test:8443/app?secure=true",
+            "secure=false&log_comment=x",
+        );
+        form.name = "Orders".into();
+        assert!(form.secure, "reopening puts the saved switch on the tab");
+        assert_eq!(form.persisted_uri().unwrap(), "clickhouse://app_user@db.example.test:8443/app?log_comment=x");
+        // The reverse: typed on, switch off.
+        form.secure = false;
+        form.uri_options = "secure=true&ca_cert=%2Fetc%2Fca.pem".into();
+        assert_eq!(form.persisted_uri().unwrap(), "clickhouse://app_user@db.example.test:8443/app?secure=true&ca_cert=%2Fetc%2Fca.pem");
+        // The new-connection default for a TLS port does not override a typed choice either.
+        let mut fresh = ConnectionFormState::new(ConnectionKind::Clickhouse);
+        fresh.name = "Orders".into();
+        fresh.host = "db.example.test".into();
+        fresh.port = "8443".into();
+        fresh.uri_options = "secure=false".into();
+        assert!(!fresh.persisted_uri().unwrap().contains("secure"));
+    }
+
+    #[test]
+    fn a_ca_file_typed_into_the_url_params_beats_the_one_on_the_tab() {
+        let mut form = ConnectionFormState::new(ConnectionKind::Postgres);
+        form.tls_secure_default = false;
+        form.name = "Orders".into();
+        form.host = "db.example.test".into();
+        form.tls = TlsSettings { mode: TlsMode::Require, ca_file: "system".into(), ..TlsSettings::default() };
+        form.uri_options = "sslmode=verify-full&sslrootcert=system".into();
+        assert_eq!(form.persisted_uri().unwrap(), "postgresql://db.example.test?sslmode=verify-full&sslrootcert=system");
     }
 
     #[test]
