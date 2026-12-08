@@ -2094,6 +2094,7 @@ dependencies = [
  "engine-driver-api",
  "engine-driver-host",
  "engine-driver-kit",
+ "engine-plan",
  "getrandom 0.3.4",
  "libc",
  "serde",
