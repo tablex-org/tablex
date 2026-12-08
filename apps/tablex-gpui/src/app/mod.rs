@@ -1147,6 +1147,10 @@ mod tests {
         use super::*;
         include!("tests/dashboard.rs");
     }
+    mod server_tools_coverage_ui {
+        use super::*;
+        include!("tests/server_tools_coverage.rs");
+    }
     mod schema_compare_ui {
         use super::*;
         include!("tests/schema_compare.rs");

@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use gpui::{Context, Entity, Window};
 
 use super::*;
-use engine::Family;
+pub(in crate::app) use engine::Family;
 #[cfg(test)]
 pub(in crate::app) use engine::TopQuery;
 #[cfg(all(test, feature = "bench"))]
