@@ -197,8 +197,8 @@ settings:
       en: Agent access
       vi: Quyền của agent
     agent_access_help:
-      en: "What an AI agent (the in-app assistant, MCP clients) may do on connections of this type that set nothing themselves. Read and write is allowed on types that are not Production: the assistant puts each change to you for approval, and MCP clients are asked only about dangerous ones (or all of them with Ask before every agent change). A Production type always needs the connection's own setting, and a read-only type caps every connection at Read."
-      vi: "Việc mà một agent AI (trợ lý trong ứng dụng, client MCP) được làm trên các kết nối thuộc loại này mà không tự đặt gì. Đọc và ghi được phép trên các loại không phải Production: trợ lý hỏi bạn duyệt từng thay đổi, còn client MCP chỉ bị hỏi với thay đổi nguy hiểm (hoặc tất cả khi bật Hỏi trước mọi thay đổi của agent). Loại Production luôn cần cài đặt riêng của kết nối, và loại chỉ đọc giới hạn mọi kết nối ở mức Đọc."
+      en: "What an AI agent (the in-app assistant, MCP clients) may do on connections of this type that set nothing themselves. Read and write is allowed on types that are not Production: the assistant puts each change to you for approval, and MCP clients are asked only about dangerous ones (or all of them with Ask before agent changes). A Production type always needs the connection's own setting, and a read-only type caps every connection at Read."
+      vi: "Việc mà một agent AI (trợ lý trong ứng dụng, client MCP) được làm trên các kết nối thuộc loại này mà không tự đặt gì. Đọc và ghi được phép trên các loại không phải Production: trợ lý hỏi bạn duyệt từng thay đổi, còn client MCP chỉ bị hỏi với thay đổi nguy hiểm (hoặc tất cả khi bật Hỏi trước thay đổi của agent). Loại Production luôn cần cài đặt riêng của kết nối, và loại chỉ đọc giới hạn mọi kết nối ở mức Đọc."
     delete:
       en: Delete type
       vi: Xoá loại
@@ -1246,8 +1246,8 @@ settings:
           en: Default agent access
           vi: Quyền truy cập mặc định của agent
         description:
-          en: "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production: the assistant puts each change to you for approval, and an MCP client runs a plain change (an insert, an update, a new table or column) without a question. Dropping, truncating and deleting without a filter, and a routine, trigger or rule that holds one, are still put to you; calling an existing routine runs as a plain change, and what it does inside is not checked. Turn on Ask before every agent change to be asked about all of them."
-          vi: "Mức mà trợ lý và các client MCP được phép làm trên một kết nối không tự đặt mức. Kết nối Production luôn tắt: chúng cần mức riêng. Đọc và ghi áp dụng cho các kết nối không phải Production: trợ lý hỏi bạn duyệt từng thay đổi, còn client MCP chạy thay đổi thông thường (thêm, sửa dữ liệu, tạo bảng hoặc cột mới) mà không hỏi. Xoá bảng, làm rỗng bảng, xoá không có bộ lọc và thủ tục, trigger hay rule chứa các lệnh đó vẫn được hỏi bạn; gọi một thủ tục có sẵn chạy như thay đổi thông thường và việc nó làm bên trong không được kiểm tra. Bật Hỏi trước mọi thay đổi của agent để được hỏi về tất cả."
+          en: "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production: the assistant puts each change to you for approval, and an MCP client runs a plain change (an insert, an update, a new table or column) without a question. Dropping, truncating and deleting without a filter, and a routine, trigger or rule that holds one, are still put to you; calling an existing routine runs as a plain change, and what it does inside is not checked. Turn on Ask before agent changes to be asked about all of them."
+          vi: "Mức mà trợ lý và các client MCP được phép làm trên một kết nối không tự đặt mức. Kết nối Production luôn tắt: chúng cần mức riêng. Đọc và ghi áp dụng cho các kết nối không phải Production: trợ lý hỏi bạn duyệt từng thay đổi, còn client MCP chạy thay đổi thông thường (thêm, sửa dữ liệu, tạo bảng hoặc cột mới) mà không hỏi. Xoá bảng, làm rỗng bảng, xoá không có bộ lọc và thủ tục, trigger hay rule chứa các lệnh đó vẫn được hỏi bạn; gọi một thủ tục có sẵn chạy như thay đổi thông thường và việc nó làm bên trong không được kiểm tra. Bật Hỏi trước thay đổi của agent để được hỏi về tất cả."
         options:
           "off":
             en: "Off"
@@ -1261,13 +1261,23 @@ settings:
           read_write:
             en: Read and write
             vi: Đọc và ghi
-      ask_every_change:
+      agent_changes:
         title:
-          en: Ask before every agent change
-          vi: Hỏi trước mọi thay đổi của agent
+          en: Ask before agent changes
+          vi: Hỏi trước thay đổi của agent
         description:
-          en: "When on, every change an MCP client makes (statements, commands and transactions, not only dropping, truncating and deleting without a filter) is put to you for approval first. Off by default: with Read and write access, plain changes run without a question. Adding, copying and removing a connection are always put to you. Calling an existing routine runs as a plain change: what it does inside is not checked."
-          vi: "Khi bật, mọi thay đổi mà client MCP thực hiện (câu lệnh, lệnh và giao dịch, không chỉ xoá bảng, làm rỗng bảng và xoá không có bộ lọc) đều được hỏi bạn duyệt trước. Mặc định tắt: với quyền Đọc và ghi, thay đổi thông thường chạy mà không hỏi. Thêm, sao chép và xoá kết nối luôn được hỏi bạn. Gọi một thủ tục có sẵn chạy như thay đổi thông thường: việc nó làm bên trong không được kiểm tra."
+          en: "Which changes an agent makes on a connection with Read and write access are put to you for approval first. Every change: all of them. Schema changes and dangerous ones: creating and altering tables, indexes and collections, plus the dangerous ones below. Dangerous changes only (default): dropping, truncating, deleting or updating without a filter, and a routine, trigger or rule that holds one. A connection type, a sidebar folder and a connection can set their own level, which wins over this one; they can also choose Never. Adding, copying and removing a connection are always put to you. Calling an existing routine runs as a plain change: what it does inside is not checked."
+          vi: "Những thay đổi nào của agent trên kết nối có quyền Đọc và ghi sẽ được hỏi bạn duyệt trước. Mọi thay đổi: tất cả. Thay đổi cấu trúc và thay đổi nguy hiểm: tạo và sửa bảng, chỉ mục, collection, cộng với các thay đổi nguy hiểm bên dưới. Chỉ thay đổi nguy hiểm (mặc định): xoá bảng, làm rỗng bảng, xoá hoặc cập nhật không có bộ lọc, và thủ tục, trigger hay rule chứa các lệnh đó. Loại kết nối, thư mục ở thanh bên và từng kết nối có thể đặt mức riêng, mức đó được ưu tiên hơn mức này; chúng cũng có thể chọn Không bao giờ. Thêm, sao chép và xoá kết nối luôn được hỏi bạn. Gọi một thủ tục có sẵn chạy như thay đổi thông thường: việc nó làm bên trong không được kiểm tra."
+        options:
+          every:
+            en: Every change
+            vi: Mọi thay đổi
+          schema_and_dangerous:
+            en: Schema changes and dangerous ones
+            vi: Thay đổi cấu trúc và thay đổi nguy hiểm
+          dangerous:
+            en: Dangerous changes only
+            vi: Chỉ thay đổi nguy hiểm
       approval_wait_minutes:
         title:
           en: Longest wait for an approval
@@ -1291,13 +1301,23 @@ settings:
           none:
             en: No limit
             vi: Không giới hạn
-      approve_in_app_only:
+      approvals_in:
         title:
-          en: Approve agent changes only in the tablex app
-          vi: Chỉ duyệt thay đổi của agent trong ứng dụng tablex
+          en: Ask for agent approvals in
+          vi: Hỏi duyệt thay đổi của agent ở
         description:
-          en: "When on, MCP clients are never asked to approve a change: every change they ask for (statements, commands, transactions, and adding, copying or removing a connection) is put to you in this app, and refused while the app is not running. A client can answer a question without showing it to you, so turn this on when you do not fully trust yours. Turning this on also turns on Ask before every agent change, so every change (not only dangerous ones) is put to you here; turn that off after if only dangerous ones should be. Off by default."
-          vi: "Khi bật, client MCP không bao giờ được hỏi để duyệt thay đổi: mọi thay đổi chúng yêu cầu (câu lệnh, lệnh, giao dịch, thêm, sao chép hoặc xoá kết nối) đều được hỏi bạn ngay trong ứng dụng này, và bị từ chối khi ứng dụng không chạy. Client có thể trả lời mà không cho bạn thấy câu hỏi, nên hãy bật khi bạn không hoàn toàn tin client của mình. Bật mục này cũng bật Hỏi trước mọi thay đổi của agent, nên mọi thay đổi (không chỉ thay đổi nguy hiểm) đều được hỏi bạn ngay tại đây; hãy tắt mục đó sau nếu chỉ muốn được hỏi về thay đổi nguy hiểm. Mặc định tắt."
+          en: "Where an MCP client's question about a change appears. The MCP client, else the tablex app (default): the client when it can show questions, otherwise a card in this app. Only in the tablex app: the client is never asked, since a client can answer a question without showing it to you; changes are refused while the app is not running, and choosing this also sets Ask before agent changes to Every change if you have not chosen a level. Only in the MCP client: this app never shows a card; a client that cannot ask makes the change refused, so nothing runs."
+          vi: "Câu hỏi của client MCP về một thay đổi hiện ở đâu. Client MCP, nếu không thì ứng dụng tablex (mặc định): client khi nó có thể hiện câu hỏi, nếu không thì một thẻ trong ứng dụng này. Chỉ trong ứng dụng tablex: client không bao giờ được hỏi, vì client có thể trả lời mà không cho bạn thấy câu hỏi; thay đổi bị từ chối khi ứng dụng không chạy, và chọn mục này cũng đặt Hỏi trước thay đổi của agent thành Mọi thay đổi nếu bạn chưa chọn mức. Chỉ trong client MCP: ứng dụng này không bao giờ hiện thẻ; client không hỏi được thì thay đổi bị từ chối và không có gì chạy."
+        options:
+          client_then_app:
+            en: The MCP client, else the tablex app
+            vi: Client MCP, nếu không thì ứng dụng tablex
+          app_only:
+            en: Only in the tablex app
+            vi: Chỉ trong ứng dụng tablex
+          client_only:
+            en: Only in the MCP client
+            vi: Chỉ trong client MCP
       base_url:
         title:
           en: Base URL

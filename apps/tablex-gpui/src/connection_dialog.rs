@@ -4,7 +4,8 @@ use crate::connections::ConnectionKind;
 use crate::agent_access::{agent_select, AgentChoice};
 use crate::settings::connection::{
     supports_database_scope, AgentLevel, AgentResolution, ConnectionProfile, ConnectionType, OverrideValue,
-    OverrideValueExt as _, Overrides, AGENT_ACCESS, ONLY_CONNECTION_DATABASE, SESSION_TIME_ZONE,
+    OverrideValueExt as _, Overrides, AGENT_ACCESS, AGENT_CHANGES, AGENT_PRODUCTION_DATABASES,
+    ONLY_CONNECTION_DATABASE, SESSION_TIME_ZONE,
 };
 use crate::settings::registry::{self, Kind, SettingDescriptor, Value};
 use crate::settings::Settings;
@@ -195,6 +196,16 @@ pub struct ConnectionDialogInputs {
     agent_level: Rc<Cell<AgentLevel>>,
     agent_select: Entity<SelectState<Vec<AgentChoice>>>,
     _agent_subscription: Rc<gpui::Subscription>,
+    /// The Overrides tab's "Ask before agent changes" row: the stored level id (`None`: Default),
+    /// its `Select`, whether the type is a production one (`Never` is disabled then), and the
+    /// "Production databases" input.
+    changes_value: Rc<RefCell<Option<String>>>,
+    changes_select: Entity<SelectState<Vec<crate::agent_changes::ChangesChoice>>>,
+    /// Shared with the select's rows; read by the captures to switch the type.
+    #[cfg_attr(not(all(test, feature = "bench")), allow(dead_code))]
+    changes_production: Rc<Cell<bool>>,
+    production_databases: Entity<InputState>,
+    _changes_subscription: Rc<gpui::Subscription>,
     /// Overrides the record had; ones this tab cannot show are kept on save.
     initial_overrides: Rc<Overrides>,
     /// "Show only the connection's database" (stored with the overrides, see
@@ -268,9 +279,16 @@ impl ConnectionDialogInputs {
             )
         });
         let type_id = Rc::new(RefCell::new(profile.type_id.clone()));
+        let is_production_type = {
+            let types = types.clone();
+            move |id: &str| ConnectionType::agent_info_in(&types, id, AgentLevel::Off).production
+        };
+        // `Never` of "Ask before agent changes" is not for a production type: the select disables it.
+        let changes_production = Rc::new(Cell::new(is_production_type(&profile.type_id)));
         let type_subscription = {
             let type_id = type_id.clone();
             let type_ids = type_ids.clone();
+            let changes_production = changes_production.clone();
             cx.subscribe(
                 &type_select,
                 move |select, event: &SelectEvent<Vec<gpui::SharedString>>, cx| {
@@ -282,10 +300,46 @@ impl ConnectionDialogInputs {
                         .checked_sub(1)
                         .and_then(|position| type_ids.get(position).cloned())
                         .unwrap_or_default();
+                    changes_production.set(is_production_type(&type_id.borrow()));
                     cx.refresh_windows();
                 },
             )
         };
+        // The connection's own "Ask before agent changes" level, as the record stores it (an id this
+        // build does not know is kept until the user picks one), and its production databases.
+        let changes_value = Rc::new(RefCell::new(match profile.overrides.get(AGENT_CHANGES) {
+            Some(OverrideValue::Text(id)) => Some(id.clone()),
+            Some(_) => Some(String::new()),
+            None => None,
+        }));
+        let changes_select = crate::agent_changes::changes_select(
+            crate::agent_changes::level_of(changes_value.borrow().as_deref()),
+            changes_production.clone(),
+            window,
+            cx,
+        );
+        let changes_subscription = {
+            let changes_value = changes_value.clone();
+            cx.subscribe(
+                &changes_select,
+                move |_, event: &SelectEvent<Vec<crate::agent_changes::ChangesChoice>>, cx| {
+                    if let SelectEvent::Confirm(Some(level)) = event {
+                        *changes_value.borrow_mut() = level.map(|level| level.id().to_owned());
+                        cx.refresh_windows();
+                    }
+                },
+            )
+        };
+        let production_databases = input(
+            window,
+            cx,
+            &match profile.overrides.get(AGENT_PRODUCTION_DATABASES) {
+                Some(OverrideValue::Text(names)) => names.clone(),
+                Some(_) => "*".to_owned(),
+                None => String::new(),
+            },
+            false,
+        );
         let session_zone = input(
             window,
             cx,
@@ -463,6 +517,11 @@ impl ConnectionDialogInputs {
             agent_level,
             agent_select,
             _agent_subscription: Rc::new(agent_subscription),
+            changes_value,
+            changes_select,
+            changes_production,
+            production_databases,
+            _changes_subscription: Rc::new(changes_subscription),
             initial_overrides: Rc::new(profile.overrides),
             only_database,
             only_database_touched,
@@ -791,6 +850,15 @@ impl ConnectionDialogInputs {
         overrides.clear(AGENT_ACCESS);
         if self.agent_custom.get() {
             overrides.set(AGENT_ACCESS, OverrideValue::Text(self.agent_level.get().id().to_owned()));
+        }
+        overrides.clear(AGENT_CHANGES);
+        if let Some(id) = self.changes_value.borrow().clone() {
+            overrides.set(AGENT_CHANGES, OverrideValue::Text(id));
+        }
+        overrides.clear(AGENT_PRODUCTION_DATABASES);
+        let production = self.production_databases.read(cx).value().trim().to_owned();
+        if !production.is_empty() {
+            overrides.set(AGENT_PRODUCTION_DATABASES, OverrideValue::Text(production));
         }
         overrides.clear(SESSION_TIME_ZONE);
         let zone = self.session_zone.read(cx).value().trim().to_owned();
@@ -1711,6 +1779,47 @@ impl ConnectionDialogInputs {
         cx.refresh_windows();
     }
 
+    /// Puts the dialog on the Overrides tab with the connection of the type Production (or none) and
+    /// the "Ask before agent changes" dropdown open (offscreen captures).
+    #[cfg(all(test, feature = "bench"))]
+    pub fn show_agent_changes_for_capture(&self, production: bool, window: &mut Window, cx: &mut App) {
+        self.tab.set(ConfigTab::Overrides);
+        *self.type_id.borrow_mut() = if production { "production".into() } else { String::new() };
+        self.changes_production.set(production);
+        *self.changes_value.borrow_mut() = Some("schema_and_dangerous".into());
+        self.changes_select.update(cx, |select, cx| {
+            select.set_selected_value(&Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous), window, cx)
+        });
+        self.production_databases.update(cx, |input, cx| input.set_value("shop, billing", window, cx));
+        self.changes_select.update(cx, |select, cx| select.focus(window, cx));
+        window.dispatch_keystroke(gpui::Keystroke::parse("down").expect("a key"), cx);
+        cx.refresh_windows();
+    }
+
+    /// The level the "Ask before agent changes" select shows (tests).
+    #[cfg(test)]
+    pub fn changes_select_value(&self, cx: &App) -> Option<crate::agent_changes::Level> {
+        self.changes_select.read(cx).selected_value().copied()
+    }
+
+    /// Types `names` in the "Production databases" input (tests).
+    #[cfg(test)]
+    pub fn set_production_databases_for_test(&self, names: &str, visual: &mut gpui::VisualTestContext) {
+        visual.update(|window, cx| self.production_databases.update(cx, |input, cx| input.set_value(names.to_owned(), window, cx)));
+    }
+
+    /// What the "Production databases" input holds (tests).
+    #[cfg(test)]
+    pub fn production_databases_value(&self, cx: &App) -> String {
+        self.production_databases.read(cx).value().to_string()
+    }
+
+    /// The raw level the dialog would save (tests).
+    #[cfg(test)]
+    pub fn changes_stored(&self) -> Option<String> {
+        self.changes_value.borrow().clone()
+    }
+
     /// What the Agent access row says the connection ends up with (tests).
     #[cfg(test)]
     pub fn effective_agent_for_test(&self, visual: &mut gpui::VisualTestContext) -> engine_connect::profile::AgentAccess {
@@ -1759,6 +1868,40 @@ impl ConnectionDialogInputs {
                     .map(|(index, row)| self.override_row(index, row)),
             )
             .child(self.agent_access_row())
+            .child(self.agent_changes_row())
+            .into_any_element()
+    }
+
+    /// "Ask before agent changes": the connection's own level (Default follows its folder, its type,
+    /// then Settings → AI) and its "Production databases".
+    fn agent_changes_row(&self) -> AnyElement {
+        let heading = |text: std::borrow::Cow<'static, str>| {
+            div().text_size(px(14.0)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::text()).child(text)
+        };
+        let help = |text: std::borrow::Cow<'static, str>| {
+            div().text_size(px(11.0)).text_color(theme::text_muted()).child(text)
+        };
+        div()
+            .debug_selector(|| "override-row-agent.changes".into())
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(heading(t!("agent_changes.title")))
+            .child(help(t!("agent_changes.connection_help")))
+            .child(
+                div()
+                    .debug_selector(|| "override-control-agent.changes".into())
+                    .w(px(260.0))
+                    .child(Select::new(&self.changes_select).menu_width(px(440.0))),
+            )
+            .child(div().mt(px(8.0)).child(heading(t!("agent_changes.production_databases"))))
+            .child(help(t!("agent_changes.production_databases_help")))
+            .child(
+                div()
+                    .debug_selector(|| "override-control-agent.production_databases".into())
+                    .w(px(360.0))
+                    .child(Input::new(&self.production_databases)),
+            )
             .into_any_element()
     }
 

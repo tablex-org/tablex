@@ -95,6 +95,8 @@ struct TypeEditor {
     color: Entity<InputState>,
     /// The type's default agent access (never above Read).
     agent: Entity<SelectState<Vec<AgentChoice>>>,
+    /// The type's "Ask before agent changes" level (`Never` is disabled for Production).
+    changes: Entity<SelectState<Vec<crate::agent_changes::ChangesChoice>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -266,6 +268,12 @@ impl SettingsPage {
         self.recording.is_some()
     }
 
+    /// The level the open connection type's "Ask before agent changes" select shows (tests).
+    #[cfg(test)]
+    pub(super) fn type_changes_for_test(&self, cx: &gpui::App) -> Option<crate::agent_changes::Level> {
+        self.type_editor.as_ref()?.changes.read(cx).selected_value().copied()
+    }
+
     /// The level the open connection type's Agent access select shows (tests).
     #[cfg(test)]
     pub(super) fn type_agent_for_test(&self, cx: &gpui::App) -> Option<AgentLevel> {
@@ -386,6 +394,26 @@ impl AppRoot {
             .type_editor
             .as_ref()
             .map(|editor| editor.agent.clone())
+    }
+
+    /// The Query & Connections page on the Production type (offscreen captures): its "Ask before agent
+    /// changes" select, where Never is disabled.
+    #[cfg(all(test, feature = "bench"))]
+    pub(super) fn show_production_type_changes_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_connection_types_for_capture(AgentLevel::Off, window, cx);
+        if let Some(page) = self.settings_ui.page.as_mut() {
+            page.selected_type = connection::PRODUCTION.into();
+            page.type_editor = None;
+        }
+        cx.notify();
+    }
+
+    /// The open type's "Ask before agent changes" select, once rendered (offscreen captures open its dropdown).
+    #[cfg(all(test, feature = "bench"))]
+    pub(super) fn type_changes_select_for_capture(
+        &self,
+    ) -> Option<Entity<SelectState<Vec<crate::agent_changes::ChangesChoice>>>> {
+        self.settings_ui.page.as_ref()?.type_editor.as_ref().map(|editor| editor.changes.clone())
     }
 
     /// `--ui-scenario settings`: the Editor page with unapplied edits.
@@ -1755,6 +1783,8 @@ impl AppRoot {
             ty.color.clone(),
             ty.agent_access,
         );
+        let (changes_level, production) =
+            (crate::agent_changes::level_of(ty.agent_changes.as_deref()), ty.is_production());
         let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name));
         let color_input = cx.new(|cx| InputState::new(window, cx).default_value(color));
         let subscribe = |input: &Entity<InputState>,
@@ -1786,16 +1816,36 @@ impl AppRoot {
                 },
             )
         };
+        let changes = crate::agent_changes::changes_select(
+            changes_level,
+            std::rc::Rc::new(std::cell::Cell::new(production)),
+            window,
+            cx,
+        );
+        let changes_subscription = {
+            let type_id = id.clone();
+            cx.subscribe_in(
+                &changes,
+                window,
+                move |this: &mut AppRoot, _, event: &SelectEvent<Vec<crate::agent_changes::ChangesChoice>>, _, cx| {
+                    if let SelectEvent::Confirm(Some(level)) = event {
+                        this.settings_type_set_changes(&type_id, *level, cx);
+                    }
+                },
+            )
+        };
         let subscriptions = vec![
             subscribe(&name_input, Self::settings_type_set_name, window, cx),
             subscribe(&color_input, Self::settings_type_set_color, window, cx),
             agent_subscription,
+            changes_subscription,
         ];
         if let Some(page) = self.settings_ui.page.as_mut() {
             page.type_editor = Some(TypeEditor {
                 id,
                 name: name_input,
                 color: color_input,
+                changes,
                 agent,
                 _subscriptions: subscriptions,
             });
@@ -1834,6 +1884,22 @@ impl AppRoot {
     ) {
         if let Some(ty) = self.settings_type_mut(id) {
             ty.agent_access = level;
+        }
+        self.notify_pane_views(cx);
+    }
+
+    /// Sets the type's "Ask before agent changes" level (`None`: Default). `never` is refused for a
+    /// production type, as the select does.
+    pub(super) fn settings_type_set_changes(
+        &mut self,
+        id: &str,
+        level: crate::agent_changes::Level,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ty) = self.settings_type_mut(id) {
+            if !(ty.is_production() && level == Some(connection::ApprovalLevel::Never)) {
+                ty.agent_changes = level.map(|level| level.id().to_owned());
+            }
         }
         self.notify_pane_views(cx);
     }
@@ -2150,6 +2216,36 @@ impl AppRoot {
                             .flex_shrink_0()
                             .w(px(160.0))
                             .child(Select::new(&editor.agent).menu_width(px(400.0))),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "connection-type-changes".into())
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .gap(px(16.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(div().text_size(px(13.0)).text_color(theme::text()).child(t!("agent_changes.title")))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(theme::text_muted())
+                                    .child(t!("agent_changes.type_help")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "connection-type-changes-select".into())
+                            .flex_shrink_0()
+                            .w(px(220.0))
+                            .child(Select::new(&editor.changes).menu_width(px(420.0))),
                     ),
             )
             .when(!builtin, |this| {

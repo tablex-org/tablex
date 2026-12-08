@@ -28,6 +28,11 @@ pub struct ConnectionGroup {
     pub name: String,
     pub parent: Option<String>,
     pub order: usize,
+    /// The folder's "Ask before agent changes" level for the connections in it (and in the folders
+    /// below it that set none): a level id as the file has it, absent is "Default". `tablex-mcp`
+    /// reads it from this file (`engine_connect::sidebar_groups`).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "engine_connect::profile::lenient_level_text")]
+    pub agent_changes: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -564,6 +569,7 @@ impl SidebarPreferences {
             name: name.trim().into(),
             parent: parent.map(str::to_owned),
             order: usize::MAX,
+            agent_changes: None,
         });
         self.reorder_siblings(parent, Some(Sibling::Group(id.into())), usize::MAX);
         Ok(())
@@ -579,6 +585,13 @@ impl SidebarPreferences {
             .find(|group| group.id == id)
             .ok_or("Missing connection group")?;
         group.name = name.trim().into();
+        Ok(())
+    }
+
+    /// Sets the folder's "Ask before agent changes" level (`None`: Default).
+    pub fn set_group_agent_changes(&mut self, id: &str, level: Option<engine_connect::profile::ApprovalLevel>) -> Result<(), String> {
+        let group = self.groups.iter_mut().find(|group| group.id == id).ok_or("Missing connection group")?;
+        group.agent_changes = level.map(|level| level.id().to_owned());
         Ok(())
     }
 

@@ -13,7 +13,7 @@ pub mod store;
 
 use crate::sidebar_preferences::{ConnectionSort, TabGroupBy};
 use engine_ai::Effort;
-use engine_connect::profile::AgentLevel;
+use engine_connect::profile::{AgentLevel, ApprovalLevel, ApprovalRoute};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -251,6 +251,38 @@ impl Choice for AgentLevel {
     }
     fn from_id(id: &str) -> Option<Self> {
         AgentLevel::from_id(id)
+    }
+}
+
+/// The levels the global "Ask before agent changes" takes: every change, schema changes and dangerous
+/// ones, or only dangerous ones (the default). `never` is for a connection type, a folder or a
+/// connection, never for everything.
+impl Choice for ApprovalLevel {
+    const OPTIONS: &'static [(&'static str, &'static str)] = &[
+        (ApprovalLevel::Every.id(), "Every change"),
+        (ApprovalLevel::SchemaAndDangerous.id(), "Schema changes and dangerous ones"),
+        (ApprovalLevel::Dangerous.id(), "Dangerous changes only"),
+    ];
+    fn id(self) -> &'static str {
+        ApprovalLevel::id(self)
+    }
+    fn from_id(id: &str) -> Option<Self> {
+        ApprovalLevel::from_id(id).filter(|level| *level != ApprovalLevel::Never)
+    }
+}
+
+/// "Ask for agent approvals in": where `tablex-mcp` puts a question (see [`ApprovalRoute`]).
+impl Choice for ApprovalRoute {
+    const OPTIONS: &'static [(&'static str, &'static str)] = &[
+        (ApprovalRoute::ClientThenApp.id(), "The MCP client, else the tablex app"),
+        (ApprovalRoute::AppOnly.id(), "Only in the tablex app"),
+        (ApprovalRoute::ClientOnly.id(), "Only in the MCP client"),
+    ];
+    fn id(self) -> &'static str {
+        ApprovalRoute::id(self)
+    }
+    fn from_id(id: &str) -> Option<Self> {
+        ApprovalRoute::from_id(id)
     }
 }
 
@@ -951,17 +983,28 @@ pub struct AiSettings {
     /// "Default agent access": the level of every connection that sets none itself and is not of a
     /// production type, up to `read_write`. Off by default; `tablex-mcp` reads it from this file.
     pub agent_access: AgentLevel,
-    /// "Approve agent changes only in the tablex app": `tablex-mcp` never asks the MCP client to
-    /// approve a change (a client can answer without showing the question); every change is put to
-    /// the user in this app, and refused when the app is not running. Off by default; a file
-    /// without the key reads off. `tablex-mcp` reads it from this file.
+    /// **Mirror of [`approval_route`](Self::approval_route)** for an older `tablex-mcp`, which knows
+    /// only this switch: `true` when the route is the app only. Kept in step by the setter and on load;
+    /// an older `tablex-mcp` would still put a card in the app under "only in the MCP client", which asks
+    /// more, never less. A file without the key reads off.
     pub approve_in_app_only: bool,
-    /// "Ask before every agent change": on a connection with Read and write access, `tablex-mcp`
-    /// runs a plain change without a question (the access level is the permission) and asks only
-    /// about a dangerous one and about changes to the saved connections; with this on it asks about
-    /// every change. Off by default; a file without the key reads off. `tablex-mcp` reads it from
-    /// this file. The in-app assistant always asks.
+    /// **Mirror of [`agent_changes_level`](Self::agent_changes_level)** for an older `tablex-mcp`,
+    /// which knows only this switch: `true` when the global level is `every`. An older `tablex-mcp` ignores
+    /// the levels of a connection, its folder and its type, so it asks at least as often as the
+    /// user's levels would (never less). A file without the key reads off.
     pub ask_every_change: bool,
+    /// `ai.agent_changes`, "Ask before agent changes": the global level (`every`, `schema_and_dangerous`;
+    /// `dangerous` is the default and no key). Kept as the file has it, so a value this build does
+    /// not know (a newer one's, or a typo) reads as `every` and stays in the file until the user
+    /// picks a level. `tablex-mcp` reads it from this file; a file without it has the older toggle
+    /// (`ask_every_change`) instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_changes: Option<serde_json::Value>,
+    /// `ai.approvals_in`, "Ask for agent approvals in": `app_only` or `client_only` (`client_then_app`
+    /// is the default and no key). Kept as the file has it, like [`agent_changes`](Self::agent_changes);
+    /// a value this build does not know reads as `app_only`. `tablex-mcp` reads it from this file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approvals_in: Option<serde_json::Value>,
     /// `ai.approval_wait_minutes`, "Longest wait for an approval": the minutes (5, 10, 15 or 30;
     /// `0` for no limit) `tablex-mcp` keeps a question about a change open. Kept as the file has it,
     /// like [`mcp_tools`](Self::mcp_tools): a file without the key means 10 minutes, and a value this
@@ -1002,6 +1045,8 @@ impl Default for AiSettings {
             agent_access: AgentLevel::Off,
             approve_in_app_only: false,
             ask_every_change: false,
+            agent_changes: None,
+            approvals_in: None,
             approval_wait_minutes: None,
             access_notice_pending: false,
             mcp_tools: None,
@@ -1012,6 +1057,51 @@ impl Default for AiSettings {
 }
 
 impl AiSettings {
+    /// The global "Ask before agent changes" level as `tablex-mcp` applies it (see
+    /// `engine_connect::profile::agent_changes_level`).
+    pub fn agent_changes_level(&self) -> ApprovalLevel {
+        self.agent_changes
+            .as_ref()
+            .map_or(ApprovalLevel::Dangerous, engine_connect::profile::agent_changes_level)
+    }
+
+    /// The user's choice. `dangerous` is the default: no key, so a file never written to stays as it was.
+    pub fn set_agent_changes_level(&mut self, level: ApprovalLevel) {
+        self.agent_changes = (level != ApprovalLevel::Dangerous).then(|| level.id().into());
+        self.ask_every_change = level == ApprovalLevel::Every;
+    }
+
+    /// Where approvals are asked, as `tablex-mcp` applies it.
+    pub fn approval_route(&self) -> ApprovalRoute {
+        self.approvals_in
+            .as_ref()
+            .map_or(ApprovalRoute::ClientThenApp, engine_connect::profile::approval_route_of)
+    }
+
+    /// The user's choice. Approving only in the app does not trust the client with a plain change
+    /// either: while the user has not moved the level off its default it becomes `every` (the user can
+    /// lower it after).
+    pub fn set_approval_route(&mut self, route: ApprovalRoute) {
+        self.approvals_in = (route != ApprovalRoute::ClientThenApp).then(|| route.id().into());
+        self.approve_in_app_only = route == ApprovalRoute::AppOnly;
+        if route == ApprovalRoute::AppOnly && self.agent_changes.is_none() {
+            self.set_agent_changes_level(ApprovalLevel::Every);
+        }
+    }
+
+    /// [`set_approval_route`](Self::set_approval_route) without moving the level (an agent's change,
+    /// which says exactly what it changes).
+    pub fn set_approval_route_only(&mut self, route: ApprovalRoute) {
+        self.approvals_in = (route != ApprovalRoute::ClientThenApp).then(|| route.id().into());
+        self.approve_in_app_only = route == ApprovalRoute::AppOnly;
+    }
+
+    /// Brings the two mirrors in step with the values they stand for (after a load).
+    pub(super) fn sync_approval_mirrors(&mut self) {
+        self.ask_every_change = self.agent_changes_level() == ApprovalLevel::Every;
+        self.approve_in_app_only = self.approval_route() == ApprovalRoute::AppOnly;
+    }
+
     /// The limit as the page shows it: what `tablex-mcp` applies (the choice the file has, else 10 minutes).
     pub fn approval_wait(&self) -> ApprovalWait {
         match engine_connect::profile::approval_wait_minutes(self.approval_wait_minutes.as_ref()) {

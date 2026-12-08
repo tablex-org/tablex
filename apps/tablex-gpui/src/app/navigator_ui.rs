@@ -2581,6 +2581,8 @@ impl AppRoot {
                                     let move_root = menu_root.clone();
                                     let disconnect_root = menu_root.clone();
                                     let disconnect_group = row_group.clone();
+                                    let changes_root = menu_root.clone();
+                                    let changes_group = row_group.clone();
                                     let group_has_connected = menu_root
                                         .update(cx, |this, _| {
                                             !this
@@ -2686,6 +2688,34 @@ impl AppRoot {
                                             ));
                                         }
                                         built
+                                    })
+                                    .submenu(t!("agent_changes.folder_menu"), window, cx, move |submenu, _, cx| {
+                                        let current = changes_root
+                                            .update(cx, |this, _| {
+                                                this.navigator
+                                                    .preferences()
+                                                    .groups
+                                                    .iter()
+                                                    .find(|group| group.id == changes_group)
+                                                    .and_then(|group| group.agent_changes.clone())
+                                            })
+                                            .unwrap_or_default();
+                                        let current = crate::agent_changes::level_of(current.as_deref());
+                                        let mut built = submenu;
+                                        for level in crate::agent_changes::LEVELS {
+                                            let item_root = changes_root.clone();
+                                            let group = changes_group.clone();
+                                            built = built.item(
+                                                PopupMenuItem::new(crate::agent_changes::level_label(level).into_owned())
+                                                    .checked(level == current)
+                                                    .on_click(move |_, _, app| {
+                                                        let _ = item_root.update(app, |this, cx| {
+                                                            let _ = this.set_sidebar_group_agent_changes(&group, level, cx);
+                                                        });
+                                                    }),
+                                            );
+                                        }
+                                        built.item(PopupMenuItem::new(t!("agent_changes.folder_menu_note")).disabled(true))
                                     })
                                     .item(
                                         PopupMenuItem::new(t!("sidebar.disconnect_group"))

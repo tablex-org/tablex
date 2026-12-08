@@ -194,7 +194,11 @@ fn populated_settings() -> Settings {
     settings.ai.approve_in_app_only = true;
     settings.appearance.history_detail_place = Some(crate::settings::HistoryDetailPlace::Window);
     // Since v0.1.15: ask before every agent change (`results.map_osm_tiles` is on the page, set above).
-    settings.ai.ask_every_change = true;
+    // Since the release after v0.1.18 that is the level `every` of "Ask before agent changes", and the
+    // approvals go to the client only; `ask_every_change` and `approve_in_app_only` stay in the file for an
+    // older tablex-mcp (the last is off here, the route is not the app only).
+    settings.ai.set_agent_changes_level(engine_connect::profile::ApprovalLevel::SchemaAndDangerous);
+    settings.ai.set_approval_route(engine_connect::profile::ApprovalRoute::ClientOnly);
     // Since the release after v0.1.18: the longest wait for an approval (a choice of the AI page, kept as the minutes).
     settings.ai.set_approval_wait(crate::settings::ApprovalWait::Thirty);
     // Since v0.1.16: the idle lock of the master password (the zone, the pattern with an offset, the MongoDB tools and the
@@ -212,6 +216,7 @@ fn populated_settings() -> Settings {
         smart_commit: true,
         idle_transaction_secs: Some(120),
         agent_access: engine_connect::profile::AgentLevel::Schema,
+        agent_changes: Some("never".into()),
         ..Default::default()
     });
     settings.shortcuts = BTreeMap::from([
@@ -233,8 +238,8 @@ fn populated_sidebar() -> SidebarPreferences {
     };
     SidebarPreferences {
         groups: vec![
-            ConnectionGroup { id: "work".into(), name: "Work".into(), parent: None, order: 0 },
-            ConnectionGroup { id: "work-data".into(), name: "Data".into(), parent: Some("work".into()), order: 0 },
+            ConnectionGroup { id: "work".into(), name: "Work".into(), parent: None, order: 0, agent_changes: Some("every".into()) },
+            ConnectionGroup { id: "work-data".into(), name: "Data".into(), parent: Some("work".into()), order: 0, agent_changes: None },
         ],
         connections: vec![
             display(SHOP, Some("work"), 0, Some("#e11d48"), false),
@@ -1399,6 +1404,80 @@ fn the_settings_of_v0_1_13_keep_the_approval_switch_the_history_place_and_the_er
         assert!(written["appearance"].get("history_detail_place").is_none() && written["appearance"].get("error_log_float").is_none(), "{version}");
         assert!(!engine_connect::profile::read_approve_in_app_only(Some(&path)), "{version}: an older file asks the MCP client as before");
     }
+}
+
+/// "Ask before agent changes" and "Ask for agent approvals in" replaced the two switches in the release after v0.1.18: the
+/// settings of every released version read as the levels the switches stood for (`ask_every_change` true is `every`, false
+/// or nothing is `dangerous`, `approve_in_app_only` true without a word about asking is `every` too; the route is the app
+/// only when the switch is on), a load writes nothing, the first save keeps both old keys (an older `tablex-mcp` reads
+/// them, and asks at least as often as the user's levels say) and writes the new ones, and the file `tablex-mcp` reads
+/// says the same as the app.
+#[test]
+fn the_settings_of_every_release_read_as_levels_and_keep_the_switches_for_an_older_tablex_mcp() {
+    use engine_connect::profile::{read_agent_changes, read_approval_route, read_ask_every_change, ApprovalLevel, ApprovalRoute};
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let path = tablex.join("settings.json");
+        let old = read_json(&path);
+        let (every, app_only) = (old["ai"]["ask_every_change"].as_bool(), old["ai"]["approve_in_app_only"] == true);
+        let level = match every {
+            Some(true) => ApprovalLevel::Every,
+            Some(false) => ApprovalLevel::Dangerous,
+            None if app_only => ApprovalLevel::Every,
+            None => ApprovalLevel::Dangerous,
+        };
+        let route = if app_only { ApprovalRoute::AppOnly } else { ApprovalRoute::ClientThenApp };
+        // What tablex-mcp reads from the file as it is.
+        assert_eq!((read_agent_changes(Some(&path)), read_approval_route(Some(&path))), (level, route), "{version}: the file as it is");
+        let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+        assert_eq!(
+            (loaded.settings.ai.agent_changes_level(), loaded.settings.ai.approval_route()),
+            (level, route),
+            "{version}: the app reads the same"
+        );
+        store::save(&path, &loaded.settings).unwrap();
+        let written = read_json(&path);
+        assert_survives(version, "settings.json", &old, &written);
+        // The older keys: written, and what an older tablex-mcp reads (every, the app only).
+        assert_eq!(written["ai"]["ask_every_change"], (level == ApprovalLevel::Every), "{version}");
+        assert_eq!(written["ai"]["approve_in_app_only"], (route == ApprovalRoute::AppOnly), "{version}");
+        assert_eq!(read_ask_every_change(Some(&path)), level == ApprovalLevel::Every, "{version}");
+        // The new ones, and the same levels from the saved file.
+        assert_eq!(written["ai"].get("agent_changes").is_some(), level != ApprovalLevel::Dangerous, "{version}");
+        assert_eq!(written["ai"].get("approvals_in").is_some(), route != ApprovalRoute::ClientThenApp, "{version}");
+        assert_eq!((read_agent_changes(Some(&path)), read_approval_route(Some(&path))), (level, route), "{version}: after a save");
+        let again = store::load(&path, &store::Legacy::read(None));
+        assert_eq!((again.settings.ai.agent_changes_level(), again.settings.ai.approval_route()), (level, route), "{version}");
+        // The connection types and the folders of an older release have no level: Default.
+        assert!(loaded.settings.connection_types.iter().all(|ty| ty.agent_changes.is_none()), "{version}");
+    }
+}
+
+/// A level this build does not know (a later release's, or a typo) reads as `every`, the route as the app only, and neither
+/// is rewritten by a load or by a save of something else; only the user picking a level replaces it.
+#[test]
+fn a_level_nobody_knows_reads_as_every_and_is_never_rewritten() {
+    use engine_connect::profile::{ApprovalLevel, ApprovalRoute};
+    let dir = std::env::temp_dir().join(format!("tablex-unknown-level-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+    std::fs::write(
+        &path,
+        r#"{"schema_version": 7, "ai": {"agent_changes": "later", "approvals_in": "elsewhere", "ask_every_change": false, "approve_in_app_only": false},
+            "connection_types": [{"id": "test", "name": "Test", "color": "#3b82f6", "agent_changes": "later"}]}"#,
+    )
+    .unwrap();
+    let loaded = store::load(&path, &store::Legacy::default());
+    assert_eq!((loaded.settings.ai.agent_changes_level(), loaded.settings.ai.approval_route()), (ApprovalLevel::Every, ApprovalRoute::AppOnly));
+    // The older keys follow what is in effect (asking, the app): an older tablex-mcp stays on the safe side.
+    assert!(loaded.settings.ai.ask_every_change && loaded.settings.ai.approve_in_app_only);
+    assert_eq!(loaded.settings.connection_type("test").unwrap().agent_changes.as_deref(), Some("later"));
+    store::save(&path, &loaded.settings).unwrap();
+    let written = read_json(&path);
+    assert_eq!((&written["ai"]["agent_changes"], &written["ai"]["approvals_in"]), (&json!("later"), &json!("elsewhere")));
+    assert_eq!(written["connection_types"][0]["agent_changes"], "later");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// What 0.1.15 does with the files of v0.1.14. Its `settings.json` approves only in the app and says nothing about

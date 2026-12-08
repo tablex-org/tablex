@@ -696,6 +696,7 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
         "mongo_supports_script",
         "move_selected_sidebar_connections",
         "move_sidebar_group",
+        "set_sidebar_group_agent_changes",
         "new_query_for_sidebar_node",
         "open_connection_dialog",
         "open_create_selected_group_dialog",

@@ -1,0 +1,39 @@
+_version: 2
+agent_settings:
+  title:
+    en: Change the agent settings
+    vi: Đổi cài đặt của agent
+  loosens:
+    en: "An AI agent asks to change how tablex asks about agent changes. Something here asks less or allows more, so it needs your approval. Nothing changes unless you approve."
+    vi: "Một agent AI muốn đổi cách tablex hỏi về thay đổi của agent. Có mục ở đây hỏi ít hơn hoặc cho phép nhiều hơn, nên cần bạn duyệt. Không có gì thay đổi nếu bạn không duyệt."
+  none:
+    en: none
+    vi: không có
+  line:
+    global_level:
+      en: "Ask before agent changes (every connection): %{before} → %{after}"
+      vi: "Hỏi trước thay đổi của agent (mọi kết nối): %{before} → %{after}"
+    ask_in:
+      en: "Ask for agent approvals in: %{before} → %{after}"
+      vi: "Hỏi duyệt thay đổi của agent ở: %{before} → %{after}"
+    approval_wait:
+      en: "Longest wait for an approval: %{before} → %{after}"
+      vi: "Thời gian chờ duyệt tối đa: %{before} → %{after}"
+    type_level:
+      en: "Connection type %{target}: Ask before agent changes: %{before} → %{after}"
+      vi: "Loại kết nối %{target}: Hỏi trước thay đổi của agent: %{before} → %{after}"
+    type_access:
+      en: "Connection type %{target}: Agent access: %{before} → %{after}"
+      vi: "Loại kết nối %{target}: Quyền của agent: %{before} → %{after}"
+    folder_level:
+      en: "Folder %{target}: Ask before agent changes: %{before} → %{after}"
+      vi: "Thư mục %{target}: Hỏi trước thay đổi của agent: %{before} → %{after}"
+    connection_level:
+      en: "Connection %{target}: Ask before agent changes: %{before} → %{after}"
+      vi: "Kết nối %{target}: Hỏi trước thay đổi của agent: %{before} → %{after}"
+    connection_access:
+      en: "Connection %{target}: Agent access: %{before} → %{after}"
+      vi: "Kết nối %{target}: Quyền của agent: %{before} → %{after}"
+    production_databases:
+      en: "Connection %{target}: Production databases: %{before} → %{after}"
+      vi: "Kết nối %{target}: Cơ sở dữ liệu production: %{before} → %{after}"

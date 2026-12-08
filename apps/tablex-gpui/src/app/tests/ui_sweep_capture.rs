@@ -278,7 +278,12 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("navigator-transfer-drop", "connection-tree", "sample", sweep_transfer_drop),
     ("export-format-parquet", "connection-tree", "sample", |c| sweep_export_format(c, crate::app::data_transfer::sink::FileFormat::Parquet(engine_export::ParquetCompression::None))),
     ("export-format-xml", "connection-tree", "sample", |c| sweep_export_format(c, crate::app::data_transfer::sink::FileFormat::Xml)),
-    ("settings-ask-every-change", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.ask_every_change")),
+    ("settings-ask-every-change", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.agent_changes")),
+    ("v019-agent-changes-settings", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.agent_changes")),
+    ("v019-agent-approvals-where", "settings-ai", "sample", |c| sweep_settings_jump(c, "ai.approvals_in")),
+    ("v019-agent-changes-type", "settings", "sample", sweep_v019_changes_type),
+    ("v019-agent-changes-overrides", "connection-overrides", "sample", sweep_v019_changes_overrides),
+    ("v019-agent-changes-folder", "connection-tree", "sample", sweep_v019_changes_folder),
     ("settings-map-tiles", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.map_osm_tiles")),
     ("master-password-settings", "settings-ai", "sample", |c| sweep_master_password(c, SweepVault::Settings)),
     ("master-password-enable", "settings-ai", "sample", |c| sweep_master_password(c, SweepVault::Enable)),
@@ -833,6 +838,59 @@ fn sweep_settings_jump(c: &mut SweepCapture, id: &'static str) -> Result<(), Str
     c.settle();
     c.with_app(|this, window, cx| this.settings_jump_to(id, window, cx));
     c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// Connection Types > Production, with its "Ask before agent changes" dropdown open: Never is disabled.
+fn sweep_v019_changes_type(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| this.show_production_type_changes_for_capture(window, cx));
+    c.settle();
+    c.with_app(|this, window, cx| {
+        if let Some(select) = this.type_changes_select_for_capture() {
+            select.update(cx, |select, cx| select.focus(window, cx));
+        }
+    });
+    c.key("down");
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The connection dialog's Overrides tab on a Production connection, the level dropdown open (Never disabled) and
+/// the "Production databases" input filled.
+fn sweep_v019_changes_overrides(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| this.open_scenario_overrides_dialog(window, cx));
+    c.settle();
+    let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the dialog did not open")?;
+    c.with_app(|_, window, cx| inputs.show_agent_changes_for_capture(true, window, cx));
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The context menu of a sidebar folder with its "Agent Changes" submenu open.
+fn sweep_v019_changes_folder(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, _, cx| {
+        this.seed_connection_tree_scenario();
+        let group = this.create_sidebar_group("Testing", None, cx).expect("a folder");
+        let _ = this.set_sidebar_group_agent_changes(&group, Some(engine_connect::profile::ApprovalLevel::Never), cx);
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+    });
+    c.settle();
+    let group = c
+        .with_app(|this, _, _| this.navigator.preferences().groups.first().map(|group| group.id.clone()))
+        .ok_or("no folder")?;
+    c.right_click_row(&NavigatorNodeId::Group { id: group });
+    // New subgroup, select connections, rename, move to folder, then Agent Changes.
+    for _ in 0..5 {
+        c.key("down");
+    }
+    c.key("right");
     let name = c.name.clone();
     c.shot(&name, c.handle)
 }

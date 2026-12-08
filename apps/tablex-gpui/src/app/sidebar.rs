@@ -871,6 +871,16 @@ impl AppRoot {
         self.change_sidebar_preferences(|prefs| prefs.rename_group(id, name), cx)
     }
 
+    /// A folder's "Ask before agent changes" level (`None`: Default), saved with the sidebar file.
+    pub(super) fn set_sidebar_group_agent_changes(
+        &mut self,
+        id: &str,
+        level: Option<engine_connect::profile::ApprovalLevel>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.change_sidebar_preferences(|prefs| prefs.set_group_agent_changes(id, level), cx)
+    }
+
     pub(super) fn move_sidebar_group(
         &mut self,
         id: &str,

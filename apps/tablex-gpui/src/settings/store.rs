@@ -86,6 +86,30 @@ fn ask_every_change_key(text: &str) -> Option<bool> {
     serde_json::from_str::<serde_json::Value>(text).ok()?.get("ai")?.get("ask_every_change")?.as_bool()
 }
 
+/// Reads the two older switches (`approve_in_app_only`, `ask_every_change`) into the values that
+/// replaced them (`ai.approvals_in`, `ai.agent_changes`) for a file that has not got those yet, and
+/// puts the two switches back in step with what they mirror. A file that only approves in the app and
+/// does not say whether to ask about every change keeps asking about every change; the result says
+/// so (the file itself is not rewritten unless the caller saves). Values this build does not know are
+/// left as they are.
+fn adopt_approval_keys(settings: &mut Settings, text: &str) -> bool {
+    let ai = &mut settings.ai;
+    if ai.approvals_in.is_none() && ai.approve_in_app_only {
+        ai.approvals_in = Some("app_only".into());
+    }
+    let mut asks_by_default = false;
+    if ai.agent_changes.is_none() {
+        if ai.ask_every_change {
+            ai.agent_changes = Some("every".into());
+        } else if ai.approve_in_app_only && ask_every_change_key(text).is_none() {
+            ai.agent_changes = Some("every".into());
+            asks_by_default = true;
+        }
+    }
+    ai.sync_approval_mirrors();
+    asks_by_default
+}
+
 /// `ai.mcp_writes` as the file says it (`None`: no such key, or a file that is not an object).
 fn mcp_writes_key(text: &str) -> Option<bool> {
     serde_json::from_str::<serde_json::Value>(text).ok()?.get("ai")?.get("mcp_writes")?.as_bool()
@@ -203,9 +227,7 @@ pub fn load(path: &Path, legacy: &Legacy) -> Loaded {
             }
             // `tablex-mcp` asks before every change when a file that only approves in the app does
             // not say otherwise; the page shows the same (the file itself is not rewritten).
-            if settings.ai.approve_in_app_only && ask_every_change_key(&text).is_none() {
-                settings.ai.ask_every_change = true;
-            }
+            adopt_approval_keys(&mut settings, &text);
             Loaded {
                 notice: Some(format!(
                     "The settings were written by a newer version of tablex (format {}); unknown settings are ignored",
@@ -232,10 +254,7 @@ pub fn load(path: &Path, legacy: &Legacy) -> Loaded {
             }
             // A user who only approves in the app does not trust their client enough to let it
             // change data unasked: a file that does not say (an older tablex) keeps them asked.
-            let asks_by_default = settings.ai.approve_in_app_only && ask_every_change_key(&text).is_none();
-            if asks_by_default {
-                settings.ai.ask_every_change = true;
-            }
+            let asks_by_default = adopt_approval_keys(&mut settings, &text);
             Loaded {
                 settings,
                 notice: None,

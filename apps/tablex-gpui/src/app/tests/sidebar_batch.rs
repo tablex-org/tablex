@@ -417,3 +417,62 @@ fn selected_delete_menu_opens_confirmation_without_deleting_before_acceptance(cx
         assert_eq!(this.navigator.selected_connection_count(), 2);
     });
 }
+
+#[gpui::test]
+fn the_folder_menu_sets_ask_before_agent_changes_through_its_real_submenu_and_the_file_keeps_it(
+    cx: &mut TestAppContext,
+) {
+    let (app, visual) = sidebar_test_app(cx);
+    let path = std::env::temp_dir().join(format!("tablex-sidebar-folder-changes-{}.json", uuid::Uuid::new_v4()));
+    app.update(visual, |this, cx| {
+        this.sidebar.path = Some(path.clone());
+        let group = this.create_sidebar_group("Testing", None, cx).unwrap();
+        this.move_sidebar_connection(crate::ui_fixture::POSTGRES_ID, Some(&group), 0, cx).unwrap();
+    });
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let stored = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| this.navigator.preferences().groups[0].agent_changes.clone())
+    };
+    // The file the app writes, and the reader `tablex-mcp` uses on it.
+    let on_disk = |path: &std::path::Path| {
+        let text = std::fs::read(path).unwrap();
+        engine_connect::sidebar_groups::agent_changes_in(&text)
+            .get(&crate::ui_fixture::POSTGRES_ID.to_ascii_lowercase())
+            .cloned()
+    };
+    assert_eq!(stored(&app, visual), None, "a folder starts at Default");
+    // Open the folder's menu: new subfolder, select connections, rename, move, then Agent Changes.
+    let open_submenu = |visual: &mut gpui::VisualTestContext| {
+        let row = visual.debug_bounds("sidebar-row-0").expect("the folder row");
+        visual.simulate_mouse_down(row.center(), gpui::MouseButton::Right, Default::default());
+        visual.simulate_mouse_up(row.center(), gpui::MouseButton::Right, Default::default());
+        visual.run_until_parked();
+        for _ in 0..5 {
+            visual.simulate_keystrokes("down");
+        }
+        visual.simulate_keystrokes("right");
+        visual.run_until_parked();
+    };
+    // The submenu opens on its first row: Default, Every change, Schema changes and dangerous ones, Dangerous
+    // changes only, Never. Pick Never.
+    open_submenu(visual);
+    visual.simulate_keystrokes("down down down down enter");
+    visual.run_until_parked();
+    assert_eq!(stored(&app, visual).as_deref(), Some("never"), "Never is allowed on a folder");
+    assert_eq!(on_disk(&path).as_deref(), Some("never"), "and reaches the file tablex-mcp reads");
+    // Reopen: pick Every change, then Default again.
+    open_submenu(visual);
+    visual.simulate_keystrokes("down enter");
+    visual.run_until_parked();
+    assert_eq!(stored(&app, visual).as_deref(), Some("every"));
+    assert_eq!(on_disk(&path).as_deref(), Some("every"));
+    open_submenu(visual);
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert_eq!(stored(&app, visual), None, "Default clears it");
+    assert_eq!(on_disk(&path), None);
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(written["groups"][0].get("agent_changes").is_none(), "nothing is written for Default");
+    std::fs::remove_file(path).unwrap();
+}

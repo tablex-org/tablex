@@ -375,6 +375,14 @@ impl WriteApprover for AppApprover {
                 "this chat is about another connection; ask the user to open a chat for it",
             );
         }
+        // The user's "Ask before agent changes" level for this connection is resolved as it is for
+        // `tablex-mcp`. The assistant has always put every change to the user in its chat, and the
+        // levels between `every` and `dangerous` describe what an MCP client is asked: so the
+        // assistant keeps asking about everything, except where the level is `never`. A production
+        // connection (or a production database) is always asked (its level is never `never`).
+        if request.approval == engine_agent::ApprovalLevel::Never && !request.production {
+            return ApprovalDecision::NotAsked;
+        }
         // A dangerous statement on a production connection asks for its name on the card.
         let name = (request.production && request.dangerous.is_some())
             .then(|| spell_out(request.connection_name, false).0);
@@ -434,6 +442,8 @@ pub(super) mod tests {
             statement,
             script: None,
             dangerous: None,
+            approval: engine_agent::ApprovalLevel::Every,
+            change: engine_agent::ChangeKind::Data,
             transaction: None,
         }
     }
@@ -518,6 +528,28 @@ pub(super) mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         handle.join().unwrap()
+    }
+
+    #[test]
+    fn the_assistant_asks_about_everything_except_where_the_level_is_never_and_always_on_production() {
+        use engine_agent::ApprovalLevel;
+        let (shared, _woken) = Shared::new();
+        let run = |approval: ApprovalLevel, production: bool| {
+            let _scope = RunScope::enter(Arc::clone(&shared), Some("c1".into()));
+            let mut ask = request("UPDATE t SET a = 1 WHERE id = 3");
+            ask.approval = approval;
+            ask.production = production;
+            let cancel = CancelToken::new();
+            // A question that is asked waits for a person: cancel it so the call comes back.
+            cancel.cancel();
+            approver().approve(&ask, &cancel)
+        };
+        assert_eq!(run(ApprovalLevel::Never, false), ApprovalDecision::NotAsked);
+        for level in [ApprovalLevel::Every, ApprovalLevel::SchemaAndDangerous, ApprovalLevel::Dangerous] {
+            assert_ne!(run(level, false), ApprovalDecision::NotAsked, "{level:?}: asked as before");
+        }
+        // A production connection is never `never`, and is asked whatever the level says.
+        assert_ne!(run(ApprovalLevel::Never, true), ApprovalDecision::NotAsked);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! entry here (plus the code that reads it).
 
 use super::{AiProvider, ApprovalWait, Choice, FormatterChoice, LanguageChoice, Settings, ThemeChoice};
+use engine_connect::profile::{ApprovalLevel, ApprovalRoute};
 use crate::sidebar_preferences::{ConnectionSort, TabGroupBy};
 use engine_ai::Effort;
 use engine_connect::profile::{self, AgentLevel};
@@ -1274,15 +1275,15 @@ fn build_registry() -> Vec<SettingDescriptor> {
             d,
         ),
         choice::<AgentLevel>(
-            place!("ai.agent_access", Ai, "Agent access", "Default agent access", "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production: the assistant puts each change to you for approval, and an MCP client runs a plain change (an insert, an update, a new table or column) without a question. Dropping, truncating and deleting without a filter, and a routine, trigger or rule that holds one, are still put to you; calling an existing routine runs as a plain change, and what it does inside is not checked. Turn on Ask before every agent change to be asked about all of them."),
+            place!("ai.agent_access", Ai, "Agent access", "Default agent access", "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production: the assistant puts each change to you for approval, and an MCP client runs a plain change (an insert, an update, a new table or column) without a question. Dropping, truncating and deleting without a filter, and a routine, trigger or rule that holds one, are still put to you; calling an existing routine runs as a plain change, and what it does inside is not checked. Turn on Ask before agent changes to be asked about all of them."),
             |s| s.ai.agent_access,
             |s, v| s.ai.agent_access = v,
             d,
         ),
-        toggle(
-            place!("ai.ask_every_change", Ai, "Agent access", "Ask before every agent change", "When on, every change an MCP client makes (statements, commands and transactions, not only dropping, truncating and deleting without a filter) is put to you for approval first. Off by default: with Read and write access, plain changes run without a question. Adding, copying and removing a connection are always put to you. Calling an existing routine runs as a plain change: what it does inside is not checked."),
-            |s| s.ai.ask_every_change,
-            |s, v| s.ai.ask_every_change = v,
+        choice::<ApprovalLevel>(
+            place!("ai.agent_changes", Ai, "Agent access", "Ask before agent changes", "Which changes an agent makes on a connection with Read and write access are put to you for approval first. Every change: all of them. Schema changes and dangerous ones: creating and altering tables, indexes and collections, plus the dangerous ones below. Dangerous changes only (default): dropping, truncating, deleting or updating without a filter, and a routine, trigger or rule that holds one. A connection type, a sidebar folder and a connection can set their own level, which wins over this one; they can also choose Never. Adding, copying and removing a connection are always put to you. Calling an existing routine runs as a plain change: what it does inside is not checked."),
+            |s| s.ai.agent_changes_level(),
+            |s, v| s.ai.set_agent_changes_level(v),
             d,
         ),
         choice::<ApprovalWait>(
@@ -1291,17 +1292,10 @@ fn build_registry() -> Vec<SettingDescriptor> {
             |s, v| s.ai.set_approval_wait(v),
             d,
         ),
-        toggle(
-            place!("ai.approve_in_app_only", Ai, "Agent access", "Approve agent changes only in the tablex app", "When on, MCP clients are never asked to approve a change: every change they ask for (statements, commands, transactions, and adding, copying or removing a connection) is put to you in this app, and refused while the app is not running. A client can answer a question without showing it to you, so turn this on when you do not fully trust yours. Turning this on also turns on Ask before every agent change, so every change (not only dangerous ones) is put to you here; turn that off after if only dangerous ones should be. Off by default."),
-            |s| s.ai.approve_in_app_only,
-            |s, v| {
-                s.ai.approve_in_app_only = v;
-                // Whoever does not trust their client with a question does not trust it with a plain
-                // change either: the user can turn the other switch off afterwards.
-                if v {
-                    s.ai.ask_every_change = true;
-                }
-            },
+        choice::<ApprovalRoute>(
+            place!("ai.approvals_in", Ai, "Agent access", "Ask for agent approvals in", "Where an MCP client's question about a change appears. The MCP client, else the tablex app (default): the client when it can show questions, otherwise a card in this app. Only in the tablex app: the client is never asked, since a client can answer a question without showing it to you; changes are refused while the app is not running, and choosing this also sets Ask before agent changes to Every change if you have not chosen a level. Only in the MCP client: this app never shows a card; a client that cannot ask makes the change refused, so nothing runs."),
+            |s| s.ai.approval_route(),
+            |s, v| s.ai.set_approval_route(v),
             d,
         ),
         text(
@@ -1491,9 +1485,9 @@ mod tests {
             // The provider choice moves the rows of the selected provider's entry with it.
             let expected = if descriptor.id == "ai.provider" {
                 vec!["ai.provider", "ai.model", "ai.base_url"]
-            } else if descriptor.id == "ai.approve_in_app_only" {
-                // Approving only in the app also asks about every change.
-                vec!["ai.ask_every_change", "ai.approve_in_app_only"]
+            } else if descriptor.id == "ai.approvals_in" {
+                // The first non-default route, the app only, also asks about every change.
+                vec!["ai.agent_changes", "ai.approvals_in"]
             } else {
                 vec![descriptor.id]
             };
@@ -1505,8 +1499,8 @@ mod tests {
             );
             assert!(!descriptor.is_default(&settings));
             descriptor.reset(&mut settings);
-            if descriptor.id == "ai.approve_in_app_only" {
-                find("ai.ask_every_change").unwrap().reset(&mut settings);
+            if descriptor.id == "ai.approvals_in" {
+                find("ai.agent_changes").unwrap().reset(&mut settings);
             }
             assert_eq!(settings, Settings::default(), "{}", descriptor.id);
         }

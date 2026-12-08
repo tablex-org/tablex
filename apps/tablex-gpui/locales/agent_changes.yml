@@ -1,0 +1,59 @@
+_version: 2
+agent_changes:
+  title:
+    en: Ask before agent changes
+    vi: Hỏi trước thay đổi của agent
+  default:
+    en: Default
+    vi: Mặc định
+  default_description:
+    en: "Follow the next level: the folder, the connection type, then Settings → AI."
+    vi: "Theo mức kế tiếp: thư mục, loại kết nối, rồi Cài đặt → AI."
+  every:
+    en: Every change
+    vi: Mọi thay đổi
+  every_description:
+    en: "Every change an agent makes is put to you first."
+    vi: "Mọi thay đổi của agent đều được hỏi bạn trước."
+  schema_and_dangerous:
+    en: Schema changes and dangerous ones
+    vi: Thay đổi cấu trúc và thay đổi nguy hiểm
+  schema_and_dangerous_description:
+    en: "Creating or altering tables, indexes and collections, and dangerous changes, are put to you first; data changes run."
+    vi: "Tạo hoặc sửa bảng, chỉ mục, collection và các thay đổi nguy hiểm được hỏi bạn trước; thay đổi dữ liệu thì chạy."
+  dangerous:
+    en: Dangerous changes only
+    vi: Chỉ thay đổi nguy hiểm
+  dangerous_description:
+    en: "Dropping, truncating and deleting or updating without a filter are put to you first; everything else runs."
+    vi: "Xoá bảng, làm rỗng bảng, xoá hoặc cập nhật không có bộ lọc được hỏi bạn trước; mọi thứ khác chạy."
+  never:
+    en: Never ask
+    vi: Không bao giờ hỏi
+  never_description:
+    en: "Nothing is put to you: every change runs, a dangerous one only when the agent says it is. Needs Read and write access."
+    vi: "Không hỏi gì cả: mọi thay đổi chạy, thay đổi nguy hiểm chỉ khi agent nói rõ. Cần quyền Đọc và ghi."
+  never_production:
+    en: "Not available on a Production connection: it always asks about dangerous changes."
+    vi: "Không dùng được trên kết nối Production: luôn hỏi về thay đổi nguy hiểm."
+  type_help:
+    en: "Which agent changes are put to you on connections of this type. Default follows the global level (Settings → AI). A connection's own level, or its folder's, wins over this one."
+    vi: "Những thay đổi nào của agent được hỏi bạn trên các kết nối thuộc loại này. Mặc định theo mức chung (Cài đặt → AI). Mức riêng của kết nối hoặc của thư mục chứa nó được ưu tiên hơn."
+  connection_help:
+    en: "Which agent changes are put to you on this connection. Default follows its folder, then its type, then Settings → AI. Never is not available when the type is Production."
+    vi: "Những thay đổi nào của agent được hỏi bạn trên kết nối này. Mặc định theo thư mục, rồi loại kết nối, rồi Cài đặt → AI. Không dùng được Không bao giờ hỏi khi loại là Production."
+  production_databases:
+    en: Production databases
+    vi: Cơ sở dữ liệu production
+  production_databases_help:
+    en: "Names separated by commas. An agent's change whose target database is in the list is refused as on a Production connection, at every level; a change whose target cannot be told is refused too. Reads are not affected."
+    vi: "Các tên cách nhau bằng dấu phẩy. Thay đổi của agent nhắm tới cơ sở dữ liệu trong danh sách bị từ chối như trên kết nối Production, ở mọi mức; thay đổi không xác định được đích cũng bị từ chối. Truy vấn đọc không bị ảnh hưởng."
+  production_databases_placeholder:
+    en: "shop, billing"
+    vi: "shop, billing"
+  folder_menu:
+    en: Agent Changes
+    vi: Thay đổi của agent
+  folder_menu_note:
+    en: "Never does not apply to Production connections."
+    vi: "Không bao giờ hỏi không áp dụng cho kết nối Production."

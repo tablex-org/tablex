@@ -34,6 +34,8 @@ macro_rules! ts {
 mod affected_rows;
 #[cfg(feature = "ui")]
 mod agent_access;
+#[cfg(feature = "ui")]
+mod agent_changes;
 mod aggregate;
 #[cfg(feature = "ui")]
 mod binary_value;

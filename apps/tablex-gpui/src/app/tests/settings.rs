@@ -1592,7 +1592,7 @@ fn the_ai_page_has_no_mcp_switch_and_its_default_agent_access_offers_read_and_wr
         "not Production",
         "to you for approval",
         "without a question",
-        "Ask before every agent change",
+        "Ask before agent changes",
     ] {
         assert!(help.contains(phrase), "{phrase}: {help}");
     }
@@ -2888,30 +2888,127 @@ fn in_a_narrow_window_a_shortcut_tag_never_runs_into_its_keys(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn turning_on_approve_only_in_the_app_turns_on_ask_before_every_change_and_the_user_can_turn_it_off(
-    cx: &mut TestAppContext,
-) {
+fn ask_before_agent_changes_offers_three_levels_never_and_is_saved_for_the_mcp_server(cx: &mut TestAppContext) {
+    use engine_connect::profile::{read_agent_changes, read_ask_every_change, ApprovalLevel};
     cx.dispatcher.allow_parking();
     let (app, visual) = settings_app(cx);
+    let path = settings_temp_path();
+    app.update(visual, |this, _| this.settings_ui.path = Some(path.clone()));
     open_settings_page(&app, visual);
     settings_nav(visual, "ai");
-    assert!(rendered(visual, "setting-control-ai.approve_in_app_only".into()));
-    assert!(rendered(visual, "setting-control-ai.ask_every_change".into()));
-    let draft = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
-        let ai = draft_of(app, visual).ai;
-        (ai.approve_in_app_only, ai.ask_every_change)
+    assert!(rendered(visual, "setting-control-ai.agent_changes".into()));
+    let selected = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, cx| {
+            this.settings_ui
+                .page
+                .as_ref()
+                .unwrap()
+                .select_for_test("ai.agent_changes")
+                .read(cx)
+                .selected_value()
+                .map(|label| label.to_string())
+        })
     };
-    assert_eq!(draft(&app, visual), (false, false));
-    // The switch of the app-only approval, through the page.
-    click(visual, "setting-control-ai.approve_in_app_only".into());
+    // The choices, in the interface language: no `never` for everything.
+    let descriptor = crate::settings::registry::find("ai.agent_changes").unwrap();
+    let crate::settings::registry::Kind::Choice { options } = &descriptor.kind else {
+        panic!("a choice");
+    };
+    let labels: Vec<_> = options.iter().map(|(id, _)| descriptor.option_text(id).into_owned()).collect();
+    assert_eq!(labels, ["Every change", "Schema changes and dangerous ones", "Dangerous changes only"]);
+    assert_eq!(selected(&app, visual).as_deref(), Some("Dangerous changes only"));
+    assert_eq!(draft_of(&app, visual).ai.agent_changes_level(), ApprovalLevel::Dangerous);
+
+    // Dangerous -> Every change through the dropdown (two steps up), applied and saved for both readers.
+    click(visual, "setting-control-ai.agent_changes".into());
+    visual.simulate_keystrokes("up up enter");
     settle(visual);
-    assert_eq!(draft(&app, visual), (true, true), "asking about every change comes with it");
-    // And the user can still turn the other one off.
-    click(visual, "setting-control-ai.ask_every_change".into());
+    assert_eq!(draft_of(&app, visual).ai.agent_changes_level(), ApprovalLevel::Every);
+    click(visual, "settings-apply".into());
+    visual.executor().advance_clock(std::time::Duration::from_millis(400));
+    wait_until(visual, "every on disk", |_| read_agent_changes(Some(&path)) == ApprovalLevel::Every);
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["ai"]["agent_changes"], "every");
+    assert_eq!(written["ai"]["ask_every_change"], true, "an older tablex-mcp reads this key");
+    assert!(read_ask_every_change(Some(&path)));
+
+    // Reopen on the chosen value, then pick Schema changes and dangerous ones, then back to the default.
+    assert_eq!(selected(&app, visual).as_deref(), Some("Every change"));
+    click(visual, "setting-control-ai.agent_changes".into());
+    visual.simulate_keystrokes("down enter");
     settle(visual);
-    assert_eq!(draft(&app, visual), (true, false));
-    // Turning the first off does not touch the second.
-    click(visual, "setting-control-ai.approve_in_app_only".into());
+    click(visual, "settings-apply".into());
+    visual.executor().advance_clock(std::time::Duration::from_millis(400));
+    wait_until(visual, "schema_and_dangerous on disk", |_| {
+        read_agent_changes(Some(&path)) == ApprovalLevel::SchemaAndDangerous
+    });
+    assert!(!read_ask_every_change(Some(&path)));
+    click(visual, "setting-control-ai.agent_changes".into());
+    visual.simulate_keystrokes("down enter");
     settle(visual);
-    assert_eq!(draft(&app, visual), (false, false));
+    click(visual, "settings-apply".into());
+    visual.executor().advance_clock(std::time::Duration::from_millis(400));
+    wait_until(visual, "dangerous on disk", |_| read_agent_changes(Some(&path)) == ApprovalLevel::Dangerous);
+    assert_eq!(selected(&app, visual).as_deref(), Some("Dangerous changes only"));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[gpui::test]
+fn ask_for_agent_approvals_in_offers_three_places_and_only_in_the_app_asks_about_every_change(
+    cx: &mut TestAppContext,
+) {
+    use engine_connect::profile::{read_agent_changes, read_approval_route, ApprovalLevel, ApprovalRoute};
+    cx.dispatcher.allow_parking();
+    let (app, visual) = settings_app(cx);
+    let path = settings_temp_path();
+    app.update(visual, |this, _| this.settings_ui.path = Some(path.clone()));
+    open_settings_page(&app, visual);
+    settings_nav(visual, "ai");
+    assert!(rendered(visual, "setting-control-ai.approvals_in".into()));
+    let selected = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, cx| {
+            this.settings_ui
+                .page
+                .as_ref()
+                .unwrap()
+                .select_for_test("ai.approvals_in")
+                .read(cx)
+                .selected_value()
+                .map(|label| label.to_string())
+        })
+    };
+    let descriptor = crate::settings::registry::find("ai.approvals_in").unwrap();
+    let crate::settings::registry::Kind::Choice { options } = &descriptor.kind else {
+        panic!("a choice");
+    };
+    let labels: Vec<_> = options.iter().map(|(id, _)| descriptor.option_text(id).into_owned()).collect();
+    assert_eq!(labels, ["The MCP client, else the tablex app", "Only in the tablex app", "Only in the MCP client"]);
+    assert_eq!(selected(&app, visual).as_deref(), Some("The MCP client, else the tablex app"));
+
+    // Only in the tablex app: the level the user has not chosen becomes `every`, and the older key follows.
+    click(visual, "setting-control-ai.approvals_in".into());
+    visual.simulate_keystrokes("down enter");
+    settle(visual);
+    let ai = draft_of(&app, visual).ai;
+    assert_eq!((ai.approval_route(), ai.agent_changes_level()), (ApprovalRoute::AppOnly, ApprovalLevel::Every));
+    click(visual, "settings-apply".into());
+    visual.executor().advance_clock(std::time::Duration::from_millis(400));
+    wait_until(visual, "app_only on disk", |_| read_approval_route(Some(&path)) == ApprovalRoute::AppOnly);
+    assert_eq!(read_agent_changes(Some(&path)), ApprovalLevel::Every);
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["ai"]["approvals_in"], "app_only");
+    assert_eq!(written["ai"]["approve_in_app_only"], true, "an older tablex-mcp reads this key");
+    assert!(engine_connect::profile::read_approve_in_app_only(Some(&path)));
+
+    // Only in the MCP client: the app never shows a card; the older key is off.
+    assert_eq!(selected(&app, visual).as_deref(), Some("Only in the tablex app"));
+    click(visual, "setting-control-ai.approvals_in".into());
+    visual.simulate_keystrokes("down enter");
+    settle(visual);
+    click(visual, "settings-apply".into());
+    visual.executor().advance_clock(std::time::Duration::from_millis(400));
+    wait_until(visual, "client_only on disk", |_| read_approval_route(Some(&path)) == ApprovalRoute::ClientOnly);
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["ai"]["approve_in_app_only"], false);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }

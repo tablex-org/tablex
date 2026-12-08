@@ -789,6 +789,166 @@ fn the_connection_types_page_sets_a_default_agent_access_up_to_read_and_write(cx
 }
 
 #[gpui::test]
+fn the_connection_types_page_sets_ask_before_agent_changes_and_never_is_not_offered_for_production(
+    cx: &mut TestAppContext,
+) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = settings_app(cx);
+    let path = settings_temp_path();
+    app.update(visual, |this, _| this.settings_ui.path = Some(path.clone()));
+    open_settings_page(&app, visual);
+    settings_nav(visual, "query");
+    let shown = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, cx| this.settings_ui.page.as_ref().unwrap().type_changes_for_test(cx))
+    };
+    let stored = |settings: &Settings, id: &str| settings.connection_type(id).unwrap().agent_changes.clone();
+
+    // Development: the select starts at Default and nothing is stored.
+    click(visual, format!("connection-type-row-{DEVELOPMENT}"));
+    assert!(rendered(visual, "connection-type-changes-select".into()));
+    assert_eq!(shown(&app, visual), Some(None));
+    assert_eq!(stored(&draft_of(&app, visual), DEVELOPMENT), None);
+    // Default, Every change, Schema changes and dangerous ones, Dangerous changes only, Never: Never is allowed.
+    click(visual, "connection-type-changes-select".into());
+    visual.simulate_keystrokes("down down down down enter");
+    settle(visual);
+    assert_eq!(shown(&app, visual), Some(Some(engine_connect::profile::ApprovalLevel::Never)));
+    assert_eq!(stored(&draft_of(&app, visual), DEVELOPMENT).as_deref(), Some("never"));
+    assert_eq!(stored(&applied(&app, visual), DEVELOPMENT), None, "the app did not apply it yet");
+    // Dismissal changes nothing; reopening starts on the chosen row (one step up is Dangerous).
+    click(visual, "connection-type-changes-select".into());
+    visual.simulate_keystrokes("up escape");
+    settle(visual);
+    assert_eq!(stored(&draft_of(&app, visual), DEVELOPMENT).as_deref(), Some("never"));
+    click(visual, "connection-type-changes-select".into());
+    visual.simulate_keystrokes("up up enter");
+    settle(visual);
+    assert_eq!(stored(&draft_of(&app, visual), DEVELOPMENT).as_deref(), Some("schema_and_dangerous"));
+
+    // Production: Never is there but cannot be chosen.
+    click(visual, format!("connection-type-row-{PRODUCTION}"));
+    assert_eq!(shown(&app, visual), Some(None));
+    click(visual, "connection-type-changes-select".into());
+    visual.simulate_keystrokes("down down down down enter");
+    settle(visual);
+    assert_ne!(stored(&draft_of(&app, visual), PRODUCTION).as_deref(), Some("never"), "Never is disabled for Production");
+    // (A row that cannot be confirmed leaves the dropdown open: close it.)
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    click(visual, "connection-type-changes-select".into());
+    visual.simulate_keystrokes("down enter");
+    settle(visual);
+    let production = stored(&draft_of(&app, visual), PRODUCTION);
+    assert!(production.is_some() && production.as_deref() != Some("never"), "{production:?}");
+    // Another type and back: the select reopens on the saved choice.
+    click(visual, format!("connection-type-row-{DEVELOPMENT}"));
+    assert_eq!(shown(&app, visual), Some(Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous)));
+
+    // Apply: the file keeps it, and the reader of `tablex-mcp` resolves it.
+    click(visual, "settings-apply".into());
+    visual.executor().advance_clock(std::time::Duration::from_millis(400));
+    wait_until(visual, "the settings file", |_| path.exists());
+    let shared = engine_connect::profile::ProfileSettings::load(&path).expect("the shared reader parses the app's file");
+    assert_eq!(
+        shared.connection_types.iter().find(|ty| ty.id == DEVELOPMENT).unwrap().approval(),
+        Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous)
+    );
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let types = written["connection_types"].as_array().unwrap();
+    assert_eq!(types.iter().find(|ty| ty["id"] == DEVELOPMENT).unwrap()["agent_changes"], "schema_and_dangerous");
+    assert!(types.iter().find(|ty| ty["id"] == "test").unwrap().get("agent_changes").is_none(), "nothing for Default");
+}
+
+#[gpui::test]
+fn the_overrides_tab_sets_ask_before_agent_changes_and_the_production_databases_and_never_is_disabled_for_production(
+    cx: &mut TestAppContext,
+) {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = dialog_app(cx);
+    publish_types(&app, visual, false);
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    let inputs = open_fixture_dialog(&app, visual, pg);
+    click(visual, "connection-config-tab-overrides".into());
+    scroll_overrides_to_the_end(visual);
+    assert!(rendered(visual, "override-row-agent.changes".into()));
+    assert!(rendered(visual, "override-control-agent.changes".into()));
+    assert!(rendered(visual, "override-control-agent.production_databases".into()));
+
+    // Default: nothing stored.
+    assert_eq!(visual.update(|_, cx| inputs.changes_select_value(cx)), Some(None));
+    assert_eq!(dialog_profile(&inputs, visual).overrides.get(engine_connect::profile::AGENT_CHANGES), None);
+    assert!(dialog_profile(&inputs, visual).overrides.production_databases().is_empty());
+
+    // Default, Every, Schema and dangerous: two steps down.
+    click(visual, "override-control-agent.changes".into());
+    visual.simulate_keystrokes("down down enter");
+    settle(visual);
+    assert_eq!(
+        visual.update(|_, cx| inputs.changes_select_value(cx)),
+        Some(Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous)),
+        "the select updated"
+    );
+    assert_eq!(
+        dialog_profile(&inputs, visual).overrides.get(engine_connect::profile::AGENT_CHANGES),
+        Some(&OverrideValue::Text("schema_and_dangerous".into())),
+        "the profile carries the stored id"
+    );
+    // The production databases.
+    inputs.set_production_databases_for_test("shop, billing", visual);
+    assert_eq!(dialog_profile(&inputs, visual).overrides.production_databases(), ["shop", "billing"]);
+
+    // Never is allowed on a connection that is not production ...
+    click(visual, "override-control-agent.changes".into());
+    visual.simulate_keystrokes("down down enter");
+    settle(visual);
+    assert_eq!(visual.update(|_, cx| inputs.changes_select_value(cx)), Some(Some(engine_connect::profile::ApprovalLevel::Never)));
+    // ... and disabled on a Production one.
+    click(visual, "connection-config-tab-connection".into());
+    click(visual, "connection-config-environment-select".into());
+    visual.simulate_keystrokes("down down down enter");
+    settle(visual);
+    assert_eq!(dialog_profile(&inputs, visual).type_id, PRODUCTION);
+    click(visual, "connection-config-tab-overrides".into());
+    scroll_overrides_to_the_end(visual);
+    click(visual, "override-control-agent.changes".into());
+    visual.simulate_keystrokes("up up up up enter");
+    settle(visual);
+    assert_eq!(visual.update(|_, cx| inputs.changes_select_value(cx)), Some(None), "back to Default");
+    click(visual, "override-control-agent.changes".into());
+    visual.simulate_keystrokes("down down down down enter");
+    settle(visual);
+    assert_ne!(
+        visual.update(|_, cx| inputs.changes_select_value(cx)),
+        Some(Some(engine_connect::profile::ApprovalLevel::Never)),
+        "Never cannot be chosen on a Production connection"
+    );
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+
+    // Save: the record carries both, and reopening shows them.
+    click(visual, "override-control-agent.changes".into());
+    visual.simulate_keystrokes("up up up up enter");
+    settle(visual);
+    click(visual, "override-control-agent.changes".into());
+    visual.simulate_keystrokes("down down enter");
+    settle(visual);
+    click(visual, "connection-save".into());
+    let stored = app.read_with(visual, |this, _| this.connection_policy.profile(pg).cloned()).expect("a profile");
+    assert_eq!(stored.overrides.agent_changes(), Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous));
+    assert_eq!(stored.overrides.production_databases(), ["shop", "billing"]);
+    let again = open_fixture_dialog(&app, visual, pg);
+    click(visual, "connection-config-tab-overrides".into());
+    scroll_overrides_to_the_end(visual);
+    assert_eq!(
+        visual.update(|_, cx| again.changes_select_value(cx)),
+        Some(Some(engine_connect::profile::ApprovalLevel::SchemaAndDangerous))
+    );
+    assert_eq!(visual.update(|_, cx| again.production_databases_value(cx)), "shop, billing");
+    // A level this build does not know is kept until the user picks one, and shows as Every change.
+    assert_eq!(again.changes_stored().as_deref(), Some("schema_and_dangerous"));
+}
+
+#[gpui::test]
 fn a_duplicated_connection_opens_with_use_default_off_and_keeps_its_other_overrides(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
     let (app, visual) = dialog_app(cx);

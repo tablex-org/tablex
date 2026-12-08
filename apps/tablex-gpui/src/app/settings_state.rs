@@ -685,7 +685,7 @@ impl AppRoot {
     }
 
     /// A save failed: logged and shown.
-    fn settings_save_failed(&mut self, error: &std::io::Error, cx: &mut Context<Self>) {
+    pub(super) fn settings_save_failed(&mut self, error: &std::io::Error, cx: &mut Context<Self>) {
         let message = t!("app_dialogs.could_not_save_the_settings", error = error).into_owned();
         self.report_error(Area::App, None, message.clone());
         self.sidebar.notice = Some(message);
@@ -697,7 +697,7 @@ impl AppRoot {
     ///
     /// Returns what went wrong (an encoding error as well as the write's), so a caller that must
     /// know can say so; the quit-time caller has nowhere left to say it.
-    fn flush_settings_blocking(&mut self) -> std::io::Result<()> {
+    pub(super) fn flush_settings_blocking(&mut self) -> std::io::Result<()> {
         let Some(path) = self.settings_ui.path.clone() else {
             return Ok(());
         };

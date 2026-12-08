@@ -73,6 +73,9 @@ pub(super) const TOO_MANY: &str = "tablex has too many questions waiting";
 struct Question {
     ask: ApprovalAsk,
     reply: Sender<Reply>,
+    /// A change of the agent settings the app accepted (see `agent_settings_ui`): applied, and the
+    /// client told, only when the user approves.
+    apply: Option<Vec<engine_connect::agent_settings::Resolved>>,
 }
 
 impl Question {
@@ -273,7 +276,13 @@ impl ApprovalQueue {
 
     #[cfg(test)]
     pub(super) fn push_waiting_for_test(&mut self, ask: ApprovalAsk, reply: Sender<Reply>) {
-        self.waiting.push_back(Question { ask, reply });
+        self.waiting.push_back(Question { ask, reply, apply: None });
+    }
+
+    /// The question on screen as it is shown (tests).
+    #[cfg(test)]
+    pub(super) fn shown_ask(&self) -> Option<ApprovalAsk> {
+        self.shown.as_ref().map(|shown| shown.question.ask.clone())
     }
 
     /// The id of the question on screen, and of the ones waiting, in order.
@@ -460,6 +469,10 @@ impl AppRoot {
     /// `reply` gets the answer (see [`Reply::approval`]) or an error when the question cannot be
     /// taken or is ended without one.
     pub(super) fn enqueue_approval(&mut self, ask: ApprovalAsk, reply: Sender<Reply>, cx: &mut Context<Self>) {
+        // A change of the agent settings is worked out and decided by the app itself.
+        if ask.settings.is_some() {
+            return self.enqueue_settings_change(ask, reply, cx);
+        }
         let refuse = |text: &str| {
             let _ = reply.send(Reply::error(text));
         };
@@ -472,7 +485,32 @@ impl AppRoot {
         if self.approvals.waiting.len() >= MAX_WAITING {
             return refuse(TOO_MANY);
         }
-        self.approvals.waiting.push_back(Question { ask, reply });
+        self.approvals.waiting.push_back(Question { ask, reply, apply: None });
+        self.show_next_approval(cx);
+    }
+
+    /// Queues the card of a change of the agent settings that the app worked out (see
+    /// `agent_settings_ui`): `resolved` is applied when the user approves.
+    pub(super) fn enqueue_settings_question(
+        &mut self,
+        ask: ApprovalAsk,
+        reply: Sender<Reply>,
+        resolved: Vec<engine_connect::agent_settings::Resolved>,
+        cx: &mut Context<Self>,
+    ) {
+        let refuse = |text: &str| {
+            let _ = reply.send(Reply::error(text));
+        };
+        if self.driver_runtime.window.is_none() {
+            return refuse("tablex has no window to ask in");
+        }
+        if self.approvals.knows(&ask.id) {
+            return refuse("this question is already open");
+        }
+        if self.approvals.waiting.len() >= MAX_WAITING {
+            return refuse(TOO_MANY);
+        }
+        self.approvals.waiting.push_back(Question { ask, reply, apply: Some(resolved) });
         self.show_next_approval(cx);
     }
 
@@ -764,7 +802,16 @@ impl AppRoot {
             return;
         }
         if let Some(shown) = self.approvals.shown.take() {
-            let _ = shown.question.reply.send(Reply::approval(approve));
+            let answer = match (approve, shown.question.apply) {
+                // A yes to a change of the agent settings applies it first: the client is told only
+                // what really happened.
+                (true, Some(resolved)) => match self.apply_agent_settings(&resolved, cx) {
+                    Ok(()) => Reply { note: Some("approved".into()), ..Reply::approval(true) },
+                    Err(error) => Reply::error(error),
+                },
+                (approve, _) => Reply::approval(approve),
+            };
+            let _ = shown.question.reply.send(answer);
         }
         self.show_next_approval(cx);
     }

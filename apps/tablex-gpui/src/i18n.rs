@@ -332,7 +332,18 @@ mod tests {
     fn no_key_goes_unused() {
         // Keys read by a name built at run time: the registry (a setting's id, its group, a page) and
         // the ones below, each tested where it is built.
-        const BUILT: &[&str] = &["settings.item.", "settings.group.", "settings.nav.", "menu.tab.", "shortcut."];
+        const BUILT: &[&str] = &[
+            "settings.item.",
+            "settings.group.",
+            "settings.nav.",
+            "menu.tab.",
+            "shortcut.",
+            // The levels of "Ask before agent changes" and their explanations (`agent_changes::level_label`).
+            "agent_changes.every",
+            "agent_changes.schema_and_dangerous",
+            "agent_changes.dangerous",
+            "agent_changes.never",
+        ];
         let sources = sources();
         let unused: Vec<_> = messages("en")
             .keys()

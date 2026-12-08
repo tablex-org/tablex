@@ -51,6 +51,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 mod actions;
+mod agent_settings_ui;
 mod affected_preview;
 mod aggregate;
 mod app_channel;
@@ -1253,6 +1254,7 @@ mod tests {
     include!("tests/connection_types.rs");
     include!("tests/app_channel.rs");
     include!("tests/approval_dialog.rs");
+    include!("tests/agent_settings_ui.rs");
     include!("tests/connection_tls.rs");
     include!("tests/ssh_tunnel.rs");
     include!("tests/ssh_profiles.rs");
