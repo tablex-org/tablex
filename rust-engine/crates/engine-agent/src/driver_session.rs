@@ -618,6 +618,7 @@ impl Session for DriverSessionAdapter {
                     | "drop"
                     | "renameCollection"
                     | "aggregate"
+                    | "killOp"
             )
         ) {
             return Err(AgentError::Internal(

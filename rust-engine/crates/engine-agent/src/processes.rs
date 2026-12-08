@@ -51,8 +51,10 @@ pub(crate) fn modes(kind: ConnectionKind) -> &'static [KillMode] {
     match kind {
         PostgreSql | MySql | MariaDb | Oracle => &[Cancel, Terminate],
         ClickHouse => &[Cancel],
-        Mssql | Db2 => &[Terminate],
-        Sqlite | DuckDb | MongoDb | Redis => &[],
+        Mssql | Db2 | Redis => &[Terminate],
+        // `killOp` stops an operation; the client's connection stays.
+        MongoDb => &[Cancel],
+        Sqlite | DuckDb => &[],
     }
 }
 
@@ -146,6 +148,7 @@ pub(crate) fn own_id_sql(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Oracle => "SELECT SYS_CONTEXT('USERENV', 'SID') || ',' || SYS_CONTEXT('USERENV', 'SERIAL#') FROM dual",
         ConnectionKind::Db2 => "SELECT CAST(MON_GET_APPLICATION_HANDLE() AS VARCHAR(20)) FROM SYSIBM.SYSDUMMY1",
         ConnectionKind::ClickHouse => "SELECT queryID()",
+        ConnectionKind::Redis => "CLIENT ID",
         _ => return None,
     })
 }
@@ -186,6 +189,21 @@ pub(crate) fn action_sql(kind: ConnectionKind, id: &str, mode: KillMode) -> Resu
                 Terminate => format!("ALTER SYSTEM KILL SESSION '{sid},{serial}' IMMEDIATE"),
             }
         }
+        (ConnectionKind::Redis, Terminate) => format!("CLIENT KILL ID {}", digits(id)?),
+        (ConnectionKind::MongoDb, Cancel) => {
+            // A number, or the `shard:number` text a sharded cluster gives; sent as JSON, never as text in a command.
+            let op = match digits(id) {
+                Ok(number) => serde_json::json!(number.parse::<u64>().map_err(|_| AgentError::invalid("`id` is too large"))?),
+                Err(_) if !id.is_empty()
+                    && id.len() <= 64
+                    && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-')) =>
+                {
+                    serde_json::json!(id)
+                }
+                Err(_) => return Err(AgentError::invalid("`id` is the operation id list_processes shows")),
+            };
+            serde_json::json!({ "killOp": 1, "op": op }).to_string()
+        }
         (ConnectionKind::ClickHouse, Cancel) => {
             let plain = !id.is_empty()
                 && id.len() <= 128
@@ -203,6 +221,123 @@ pub(crate) fn action_sql(kind: ConnectionKind, id: &str, mode: KillMode) -> Resu
             )))
         }
     })
+}
+
+/// `$currentOp` on `admin` for every user's operations and the idle connections, as the `aggregate`
+/// command the session sends (what the app's Process List reads).
+pub(crate) fn mongo_list_command() -> serde_json::Value {
+    serde_json::json!({
+        "aggregate": 1,
+        "pipeline": [
+            {"$currentOp": {"allUsers": true, "idleConnections": true}},
+            {"$match": {"opid": {"$exists": true}}}
+        ],
+        "cursor": {"batchSize": 5000}
+    })
+}
+
+/// A number the server wrote as plain JSON or as Extended JSON (`{"$numberInt": "7"}`).
+fn number(value: &serde_json::Value) -> Option<f64> {
+    match value {
+        serde_json::Value::Number(number) => number.as_f64(),
+        serde_json::Value::Object(object) if object.len() == 1 => {
+            let (key, inner) = object.iter().next()?;
+            matches!(key.as_str(), "$numberInt" | "$numberLong" | "$numberDouble" | "$numberDecimal")
+                .then(|| inner.as_str()?.parse().ok())
+                .flatten()
+        }
+        _ => None,
+    }
+}
+
+/// An operation id as text: a number (plain or Extended JSON) or a string.
+fn op_id(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(text) if !text.is_empty() => Some(text.clone()),
+        other => number(other).filter(|n| n.fract() == 0.0 && *n >= 0.0).map(|n| format!("{n:.0}")),
+    }
+}
+
+/// The operations in the reply of [`mongo_list_command`] (`cursor.firstBatch`, as canonical or
+/// relaxed Extended JSON). The `$currentOp` this very call runs is the session's own. A server
+/// without `$currentOp` (a compatible one) answers an error the caller shows.
+pub(crate) fn mongo_items(
+    reply: &serde_json::Value,
+    redact: &dyn Fn(&str) -> String,
+    clean: &dyn Fn(&str, usize) -> String,
+) -> Vec<ProcessItem> {
+    let Some(batch) = reply["cursor"]["firstBatch"].as_array() else {
+        return Vec::new();
+    };
+    batch
+        .iter()
+        .filter_map(|op| {
+            let id = op_id(&op["opid"])?;
+            let text = |key: &str| op[key].as_str().unwrap_or("");
+            let namespace = text("ns");
+            let user = op["effectiveUsers"]
+                .as_array()
+                .map(|users| users.iter().filter_map(|user| user["user"].as_str()).collect::<Vec<_>>().join(", "))
+                .unwrap_or_default();
+            let active = op["active"].as_bool().unwrap_or(false);
+            let seconds = number(&op["microsecs_running"])
+                .map(|micros| micros / 1e6)
+                .or_else(|| number(&op["secs_running"]))
+                .filter(|s| s.is_finite() && *s >= 0.0);
+            let own = op["command"]["pipeline"][0].get("$currentOp").is_some();
+            let command = (!op["command"].is_null()).then(|| op["command"].to_string());
+            let query = command.map(|text| {
+                let lower = text.to_ascii_lowercase();
+                if SECRET_WORDS.iter().any(|word| lower.contains(word)) {
+                    "[not shown: the statement mentions a credential]".to_owned()
+                } else {
+                    clean(&redact(&text), QUERY_CHARS)
+                }
+            });
+            Some(ProcessItem {
+                id: clean(&id, 128),
+                user: some(&user).map(|t| clean(&t, 128)),
+                database: some(namespace.split('.').next().unwrap_or("")).map(|t| clean(&t, 128)),
+                client: some(text("client")).map(|t| clean(&t, 200)),
+                state: Some(if active { "active" } else { "idle" }.to_owned()),
+                seconds: seconds.filter(|_| active),
+                wait: op["waitingForLock"].as_bool().filter(|w| *w).map(|_| "lock".to_owned()),
+                query,
+                own,
+            })
+        })
+        .collect()
+}
+
+/// The value of `key` in a `CLIENT LIST` line (`id=7 addr=127.0.0.1:51514 ... cmd=client|list`).
+fn redis_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    line.split_ascii_whitespace().find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
+}
+
+/// The clients in the text of `CLIENT LIST`: one line of `key=value` pairs each. The client that
+/// ran the command (`cmd=client|list`) is the session's own.
+pub(crate) fn redis_items(text: &str, clean: &dyn Fn(&str, usize) -> String) -> Vec<ProcessItem> {
+    text.lines()
+        .filter_map(|line| {
+            let field = |key: &str| redis_field(line, key).unwrap_or("");
+            let id = field("id");
+            if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            Some(ProcessItem {
+                id: id.to_owned(),
+                user: some(field("user")).map(|t| clean(&t, 128)),
+                database: some(field("db")).map(|t| clean(&t, 32)),
+                client: some(field("addr")).map(|t| clean(&t, 200)),
+                state: some(field("flags")).map(|t| clean(&t, 32)),
+                seconds: field("age").parse::<f64>().ok().filter(|s| s.is_finite()),
+                wait: None,
+                // The last command, not a statement that is running now.
+                query: some(field("cmd")).map(|t| clean(&t, 100)),
+                own: field("cmd") == "client|list",
+            })
+        })
+        .collect()
 }
 
 fn oracle_id_error() -> AgentError {
@@ -378,7 +513,39 @@ mod tests {
         assert!(action_sql(Mssql, "1", Cancel).is_err());
         assert!(action_sql(ClickHouse, "x", Terminate).is_err());
         assert!(action_sql(Db2, "1", Cancel).is_err());
-        assert!(modes(Sqlite).is_empty() && modes(Redis).is_empty());
+        assert!(modes(Sqlite).is_empty() && modes(DuckDb).is_empty());
+    }
+
+    #[test]
+    fn mongo_operations_and_redis_clients_become_sessions() {
+        let clean = |text: &str, max: usize| text.chars().take(max).collect::<String>();
+        let reply = serde_json::json!({"cursor": {"firstBatch": [
+            {"opid": {"$numberInt": "4321"}, "active": true, "microsecs_running": {"$numberLong": "12500000"}, "ns": "shop.orders",
+             "client": "10.0.0.5:51024", "effectiveUsers": [{"user": "app", "db": "admin"}], "command": {"find": "orders"}, "waitingForLock": true},
+            {"opid": "shard-a:77", "active": false, "ns": ""},
+            {"opid": 9, "active": true, "command": {"aggregate": 1, "pipeline": [{"$currentOp": {}}]}},
+            {"desc": "no id"}
+        ]}, "ok": 1});
+        let shown = mongo_items(&reply, &|text| text.to_owned(), &clean);
+        assert_eq!(shown.len(), 3);
+        assert_eq!((shown[0].id.as_str(), shown[0].seconds, shown[0].wait.as_deref()), ("4321", Some(12.5), Some("lock")));
+        assert_eq!(shown[0].user.as_deref(), Some("app"));
+        assert_eq!(shown[0].database.as_deref(), Some("shop"));
+        assert_eq!(shown[1].id, "shard-a:77");
+        assert!(shown[2].own && !shown[0].own);
+        let text = "id=5 addr=10.0.0.1:5000 name= db=0 age=120 idle=3 flags=N cmd=get user=app
+id=7 addr=127.0.0.1:1 db=0 age=1 idle=0 flags=N cmd=client|list user=default
+not a client";
+        let clients = redis_items(text, &clean);
+        assert_eq!(clients.len(), 2);
+        assert_eq!((clients[0].id.as_str(), clients[0].seconds, clients[0].own), ("5", Some(120.0), false));
+        assert!(clients[1].own);
+        assert_eq!(action_sql(ConnectionKind::Redis, "5", KillMode::Terminate).unwrap(), "CLIENT KILL ID 5");
+        assert!(action_sql(ConnectionKind::Redis, "5 6", KillMode::Terminate).is_err());
+        assert_eq!(action_sql(ConnectionKind::MongoDb, "4321", KillMode::Cancel).unwrap(), r#"{"killOp":1,"op":4321}"#);
+        assert_eq!(action_sql(ConnectionKind::MongoDb, "sh:7", KillMode::Cancel).unwrap(), r#"{"killOp":1,"op":"sh:7"}"#);
+        assert!(action_sql(ConnectionKind::MongoDb, "1}, {\"x", KillMode::Cancel).is_err());
+        assert!(action_sql(ConnectionKind::MongoDb, "1", KillMode::Terminate).is_err());
     }
 
     #[test]

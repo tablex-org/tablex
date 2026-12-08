@@ -34,7 +34,7 @@ struct Fixture {
     ran: Arc<Mutex<Vec<(String, bool, bool)>>>,
 }
 
-const KINDS: [(&str, ConnectionKind); 8] = [
+const KINDS: [(&str, ConnectionKind); 9] = [
     ("pg", ConnectionKind::PostgreSql),
     ("my", ConnectionKind::MySql),
     ("ch", ConnectionKind::ClickHouse),
@@ -43,6 +43,7 @@ const KINDS: [(&str, ConnectionKind); 8] = [
     ("db2", ConnectionKind::Db2),
     ("lite", ConnectionKind::Sqlite),
     ("mongo", ConnectionKind::MongoDb),
+    ("redis", ConnectionKind::Redis),
 ];
 
 fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
@@ -59,6 +60,14 @@ fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
             if request.text.contains("pg_backend_pid()::text") && !request.text.contains("FROM") || request.text.starts_with("SELECT CAST(CONNECTION_ID()") || request.text.starts_with("SELECT CAST(@@SPID") || request.text.starts_with("SELECT queryID()") || request.text.contains("USERENV") && request.text.contains("FROM dual") && !request.text.contains("v$session") || request.text.starts_with("SELECT CAST(MON_GET_APPLICATION_HANDLE()") {
                 return Ok(table(vec![vec![if request.text.contains("USERENV") { "7,70" } else { "7" }]]));
             }
+            if request.text == "CLIENT ID" {
+                return Ok(table(vec![vec!["7"]]));
+            }
+            if request.text == "CLIENT LIST" {
+                return Ok(table(vec![vec![
+                    "id=5 addr=10.0.0.1:5000 name= db=0 age=120 idle=3 flags=N cmd=get user=app\nid=7 addr=127.0.0.1:1 db=0 age=1 idle=0 flags=N cmd=client|list user=default",
+                ]]));
+            }
             if request.text.starts_with("SELECT pg_cancel_backend") || request.text.starts_with("SELECT pg_terminate_backend") {
                 return Ok(table(vec![vec!["true"]]));
             }
@@ -73,6 +82,20 @@ fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
             done.affected_rows = Some(0);
             Ok(done)
         })));
+        if kind == ConnectionKind::MongoDb {
+            let log = Arc::clone(&ran);
+            session.set_mongo(move |_database, command, _cancel| {
+                log.lock().unwrap().push((command.to_string(), command.get("killOp").is_some(), false));
+                if command.get("killOp").is_some() {
+                    return Ok(json!({"ok": 1}));
+                }
+                Ok(json!({"cursor": {"firstBatch": [
+                    {"opid": {"$numberInt": "4321"}, "active": true, "microsecs_running": {"$numberLong": "12500000"}, "ns": "shop.orders",
+                     "effectiveUsers": [{"user": "app", "db": "admin"}], "command": {"find": "orders"}},
+                    {"opid": 9, "active": true, "command": {"aggregate": 1, "pipeline": [{"$currentOp": {}}]}}
+                ]}, "ok": 1}))
+            });
+        }
         sessions.push((id, Arc::clone(&session)));
         provider.with_session(id, session);
         infos.push(connection(id, kind, Some(access)));
@@ -143,9 +166,33 @@ fn engines_without_sessions_say_why() {
     assert!(message(&refused).contains("no server with other sessions"), "{}", message(&refused));
     let refused = fx.layer.call("kill_process", json!({"connection_id": "lite", "id": "1"}));
     assert_eq!(code(&refused), "agent.unsupported", "{}", message(&refused));
-    // A kind that has sessions but not in this build.
-    let refused = fx.layer.call("list_processes", json!({"connection_id": "mongo"}));
-    assert_eq!(code(&refused), "agent.unsupported", "{}", message(&refused));
+}
+
+#[test]
+fn mongodb_operations_and_redis_clients_are_listed_and_killable() {
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    let listed = value(fx.layer.call("list_processes", json!({"connection_id": "mongo"})));
+    assert_eq!(listed["count"], 2, "{listed}");
+    assert_eq!(listed["processes"][0]["id"], "4321");
+    assert_eq!(listed["processes"][0]["seconds"], 12.5);
+    assert_eq!(listed["processes"][1]["own"], true);
+    let listed = value(fx.layer.call("list_processes", json!({"connection_id": "redis"})));
+    assert_eq!(listed["count"], 2, "{listed}");
+    assert_eq!(listed["processes"][0]["id"], "5");
+    assert_eq!(listed["processes"][1]["own"], true);
+    let refused = fx.layer.call("list_processes", json!({"connection_id": "redis", "database": "0"}));
+    assert_eq!(code(&refused), "agent.invalid_arguments");
+    // killOp for an operation (cancel only), CLIENT KILL ID for a client (terminate only); each asked.
+    let killed = value(fx.layer.call("kill_process", json!({"connection_id": "mongo", "id": "4321"})));
+    assert_eq!((killed["done"].as_bool(), killed["mode"].as_str()), (Some(true), Some("cancel")));
+    assert!(fx.ran.lock().unwrap().iter().any(|(text, write, _)| text == r#"{"killOp":1,"op":4321}"# && *write));
+    let killed = value(fx.layer.call("kill_process", json!({"connection_id": "redis", "id": "5"})));
+    assert_eq!(killed["mode"], "terminate");
+    assert!(fx.ran.lock().unwrap().iter().any(|(text, read_only, confirmed)| text == "CLIENT KILL ID 5" && !read_only && *confirmed));
+    assert_eq!(fx.approver.asked.lock().unwrap().len(), 2);
+    // Never the client the tools run on.
+    let own = fx.layer.call("kill_process", json!({"connection_id": "redis", "id": "7"}));
+    assert_eq!(code(&own), "agent.invalid_arguments", "{}", message(&own));
 }
 
 #[test]

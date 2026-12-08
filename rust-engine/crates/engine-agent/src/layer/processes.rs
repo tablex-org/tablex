@@ -55,6 +55,39 @@ impl ToolLayer {
         })
     }
 
+    /// One MongoDB command of tablex's own on the `admin` database: busy-checked, cancellable and
+    /// bound by the statement timeout. `write` goes through [`Session::mongo_write`] (a `killOp`).
+    fn run_own_mongo(
+        &self,
+        info: &ConnectionInfo,
+        slot: &OpenSession,
+        command: &Value,
+        write: bool,
+        cancel: &CancelToken,
+    ) -> Result<Value, AgentError> {
+        let Some(_busy) = BusyGuard::acquire(&slot.busy) else {
+            return Err(AgentError::Limit(
+                "another statement is still running on this connection; wait for it or cancel it".into(),
+            ));
+        };
+        let _active = ActiveStatement::begin(slot, cancel)?;
+        let timeout = info.statement_timeout(&self.limits);
+        let watchdog = Watchdog::arm(cancel, timeout);
+        let outcome = if write {
+            slot.session.mongo_write("admin", command, timeout, cancel)
+        } else {
+            slot.session.mongo_command("admin", command, timeout, cancel)
+        };
+        drop(watchdog);
+        outcome.map_err(|error| match error {
+            AgentError::Cancelled if cancel.timed_out() => AgentError::Limit(format!(
+                "the statement was cancelled after the {} s statement timeout",
+                timeout.as_secs()
+            )),
+            error => error,
+        })
+    }
+
     pub(super) fn list_processes(
         &self,
         request: ListProcessesRequest,
@@ -70,24 +103,62 @@ impl ToolLayer {
         if let Some(why) = processes::not_applicable(kind) {
             return Err(AgentError::Unsupported(format!("list_processes: {why}")));
         }
-        let Some(sql) = processes::list_sql(kind, request.database.as_deref())? else {
-            return Err(AgentError::Unsupported(format!(
-                "list_processes is not available on {} connections",
-                kind.display_name()
-            )));
-        };
         let limit = request.limit.unwrap_or(DEFAULT_PROCESSES).clamp(1, MAX_PROCESSES);
-        trace.statement = Some(sql.clone());
-        // One more than asked for: that it came says there are more.
-        let result = self.run_own_statement(&info, &slot, &sql, limit + 1, false, cancel)?;
-        let mut processes = processes::items(&result, &|text| slot.masks.redact(text), &|text, max| clean(text, max));
-        let truncated = processes.len() > limit || result.truncated;
+        let redact = |text: &str| slot.masks.redact(text);
+        let (mut processes, more) = match kind {
+            ConnectionKind::MongoDb | ConnectionKind::Redis => {
+                if request.database.is_some() {
+                    return Err(AgentError::invalid("`database` filters the sessions of SQL servers only"));
+                }
+                if kind == ConnectionKind::MongoDb {
+                    let command = processes::mongo_list_command();
+                    trace.statement = Some(command.to_string());
+                    let reply = self.run_own_mongo(&info, &slot, &command, false, cancel)?;
+                    if reply["ok"].as_f64().is_some_and(|ok| ok == 0.0) || reply.get("errmsg").is_some() {
+                        return Err(AgentError::Unsupported(format!(
+                            "the server did not list its operations: {}",
+                            clean(reply["errmsg"].as_str().unwrap_or("no reason given (it may not support $currentOp, or the user lacks the inprog privilege)"), 300)
+                        )));
+                    }
+                    (processes::mongo_items(&reply, &redact, &|text, max| clean(text, max)), false)
+                } else {
+                    trace.statement = Some("CLIENT LIST".to_owned());
+                    let result = self
+                        .run_own_statement(&info, &slot, "CLIENT LIST", 5000, false, cancel)
+                        .map_err(|error| match error {
+                            AgentError::Driver { code, message, retryable } => AgentError::Driver {
+                                code,
+                                message: format!("{message}. A Redis driver older than 0.1.4 does not allow CLIENT LIST: update the Redis driver in tablex's Driver Manager"),
+                                retryable,
+                            },
+                            other => other,
+                        })?;
+                    let text = result.rows.iter().flatten().cloned().collect::<Vec<_>>().join("\n");
+                    (processes::redis_items(&text, &|text, max| clean(text, max)), result.truncated)
+                }
+            }
+            _ => {
+                let Some(sql) = processes::list_sql(kind, request.database.as_deref())? else {
+                    return Err(AgentError::Unsupported(format!(
+                        "list_processes is not available on {} connections",
+                        kind.display_name()
+                    )));
+                };
+                trace.statement = Some(sql.clone());
+                // One more than asked for: that it came says there are more.
+                let result = self.run_own_statement(&info, &slot, &sql, limit + 1, false, cancel)?;
+                (processes::items(&result, &redact, &|text, max| clean(text, max)), result.truncated)
+            }
+        };
+        let truncated = processes.len() > limit || more;
         processes.truncate(limit);
         trace.rows = Some(processes.len() as u64);
         let note = match kind {
             ConnectionKind::PostgreSql => Some("the server shows other users' sessions in full only to a role that may (pg_read_all_stats, a superuser)"),
             ConnectionKind::Mssql => Some("without the VIEW SERVER STATE permission the server shows a login its own sessions only"),
             ConnectionKind::Oracle => Some("reading the session views needs SELECT_CATALOG_ROLE"),
+            ConnectionKind::MongoDb => Some("seeing other users' operations needs the inprog privilege (clusterMonitor); only an operation can be cancelled (killOp), a client's connection stays"),
+            ConnectionKind::Redis => Some("clients, not statements: the `query` is the last command, `seconds` the age of the connection; needs a Redis driver of 0.1.4 or later"),
             ConnectionKind::Db2 => Some("reading the monitoring functions needs the EXECUTE privilege on MON_GET_CONNECTION and MON_GET_ACTIVITY (and DATAACCESS or a monitor authority to see other users' sessions)"),
             _ => None,
         };
@@ -197,7 +268,38 @@ impl ToolLayer {
                 return Err(AgentError::AuditUnavailable);
             }
         }
-        let result = self.run_own_statement(&info, &slot, &statement, 5, true, cancel)?;
+        let result = if kind == ConnectionKind::MongoDb {
+            let command: Value = serde_json::from_str(&statement)
+                .map_err(|error| AgentError::Internal(format!("the killOp command is not JSON: {error}")))?;
+            let reply = self.run_own_mongo(&info, &slot, &command, true, cancel)?;
+            if reply["ok"].as_f64().is_some_and(|ok| ok == 0.0) {
+                return Err(AgentError::Unsupported(format!(
+                    "the server refused killOp: {}",
+                    clean(reply["errmsg"].as_str().unwrap_or("no reason given"), 300)
+                )));
+            }
+            crate::result::QueryResult {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                row_count: 0,
+                truncated: false,
+                truncation: None,
+                cells_truncated: 0,
+                affected_rows: Some(1),
+                row_limit: 0,
+                read_only_enforced: false,
+                elapsed_ms: 0,
+            }
+        } else {
+            self.run_own_statement(&info, &slot, &statement, 5, true, cancel).map_err(|error| match error {
+                AgentError::Driver { code, message, retryable } if kind == ConnectionKind::Redis => AgentError::Driver {
+                    code,
+                    message: format!("{message}. A Redis driver older than 0.1.4 does not allow CLIENT KILL: update the Redis driver in tablex's Driver Manager"),
+                    retryable,
+                },
+                other => other,
+            })?
+        };
         // PostgreSQL answers one row for a session it found, none for one that is gone or not a client backend.
         let (done, note) = match (kind, result.rows.first().and_then(|row| row.first())) {
             (ConnectionKind::PostgreSql, None) => (false, Some("no client session has this id (it may have ended already)".to_owned())),
