@@ -804,6 +804,17 @@ impl AppRoot {
         self.driver_ui.availability()
     }
 
+    /// Whether the installed Redis driver can reach Sentinels and clusters (`connect.redis_topology`): said by the loaded driver, else
+    /// by the version installed (0.1.5 and later). `None`: no Redis driver is known, and nothing is said.
+    pub(super) fn redis_topology_support(&self) -> Option<bool> {
+        let id = crate::connections::ConnectionKind::Redis.driver_id();
+        if let Some(handle) = self.driver_ui.handles.get(id) {
+            return Some(handle.capabilities().has(engine_driver_api::Capability::ConnectRedisTopology));
+        }
+        let record = self.driver_ui.records.get(id)?;
+        Some(super::process_list::parse_version(&record.version) >= super::process_list::parse_version("0.1.5"))
+    }
+
     fn driver_info(&mut self, message: impl AsRef<str>) {
         let report = crate::error_log::Report::new(
             crate::error_log::Severity::Info,

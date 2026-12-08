@@ -324,6 +324,10 @@ connection_dialog:
     en: Mode
     vi: Chế độ
     zh-CN: 模式
+  redis_driver_too_old:
+    en: "Needs Redis driver 0.1.5 or later — update it in the Driver Manager"
+    vi: "Cần driver Redis 0.1.5 trở lên — cập nhật trong Driver Manager"
+    zh-CN: "需要 Redis 驱动 0.1.5 或更高版本——请在驱动管理器中更新"
   redis_master:
     en: Master name
     vi: Tên master

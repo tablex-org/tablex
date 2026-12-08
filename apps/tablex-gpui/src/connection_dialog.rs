@@ -168,6 +168,10 @@ pub struct ConnectionDialogInputs {
     redis_nodes: Entity<InputState>,
     redis_sentinel_user: Entity<InputState>,
     redis_sentinel_password: Entity<InputState>,
+    /// The mode the port was last set for (see `redis_mode_changed`).
+    redis_mode_applied: Rc<Cell<RedisMode>>,
+    /// Whether the installed Redis driver reaches Sentinels and clusters (`None`: not known).
+    redis_topology_support: Rc<Cell<Option<bool>>>,
     /// DuckDB: open the file read-only (`?mode=ro`).
     pub read_only: Rc<Cell<bool>>,
     /// The TLS/SSL tab (PostgreSQL, MySQL / MariaDB, MongoDB).
@@ -518,6 +522,8 @@ impl ConnectionDialogInputs {
             redis_nodes,
             redis_sentinel_user,
             redis_sentinel_password,
+            redis_mode_applied: Rc::new(Cell::new(form.redis_mode)),
+            redis_topology_support: Rc::new(Cell::new(None)),
             url_revealed: Rc::new(Cell::new(false)),
             url_has_secret: Rc::new(Cell::new(password_range(&url_text).is_some_and(|range| !range.is_empty()))),
             saved_password,
@@ -772,6 +778,11 @@ impl ConnectionDialogInputs {
     /// Tells the picker which drivers exist (installed / downloadable).
     pub fn set_driver_availability(&self, drivers: DriverAvailability) {
         *self.drivers.borrow_mut() = drivers;
+    }
+
+    /// Tells the Redis form whether the installed driver reaches Sentinels and clusters.
+    pub fn set_redis_topology_support(&self, support: Option<bool>) {
+        self.redis_topology_support.set(support);
     }
 
     /// What a click on the download badge of a tile does; it gets the driver id.
@@ -1370,11 +1381,21 @@ impl ConnectionDialogInputs {
 
     /// Redis: how the connection reaches its servers.
     fn redis_mode_rows(&self) -> AnyElement {
-        config_row(
+        let select = config_row(
             t!("connection_dialog.redis_mode"),
             "connection-config-redis-mode",
             div().debug_selector(|| "connection-config-redis-mode-select".into()).w(px(220.0)).child(Select::new(&self.redis_mode_select)),
-        )
+        );
+        // A driver from before Sentinels and clusters opens the first node as a single server: say so as soon as one is picked.
+        let note = (self.redis_mode.get() != RedisMode::Standalone && self.redis_topology_support.get() == Some(false)).then(|| {
+            div()
+                .debug_selector(|| "connection-config-redis-driver-note".into())
+                .pl(px(LABEL_WIDTH + 12.0))
+                .text_size(px(12.0))
+                .text_color(theme::warning())
+                .child(t!("connection_dialog.redis_driver_too_old"))
+        });
+        div().flex().flex_col().gap(px(4.0)).child(select).children(note).into_any_element()
     }
 
     /// Redis Sentinels and clusters: the nodes besides the host above, the master's name and the Sentinels' own login.
@@ -1882,7 +1903,7 @@ impl ConnectionDialogInputs {
     #[cfg(all(test, feature = "bench"))]
     pub fn focus_redis_mode_for_capture(&self, window: &mut Window, cx: &mut App) {
         replace_input(&self.host, "sentinel-1.example.com", window, cx);
-        replace_input(&self.port, "26379", window, cx);
+        replace_input(&self.port, "6379", window, cx);
         replace_input(&self.redis_master, "mymaster", window, cx);
         replace_input(&self.redis_nodes, "sentinel-2.example.com:26379, sentinel-3.example.com:26379", window, cx);
         replace_input(&self.redis_sentinel_user, "watch", window, cx);
@@ -2222,7 +2243,7 @@ impl ConnectionDialogInputs {
                 let row = select.read(cx).selected_index(cx).map_or(0, |index| index.row);
                 mode.set(RedisMode::ALL[row.min(RedisMode::ALL.len() - 1)]);
                 cx.refresh_windows();
-                defer_sync(handle, &mode_handler, cx, Self::sync_url_from_fields);
+                defer_sync(handle, &mode_handler, cx, Self::redis_mode_changed);
             }
         }));
         // A TLS parameter typed into the URL params moves onto the TLS tab once the box is done
@@ -2306,6 +2327,20 @@ impl ConnectionDialogInputs {
         cx.refresh_windows();
     }
 
+    /// The Mode was changed: a port that still holds the default of the mode before (6379, or 26379 for Sentinels) takes the default of the
+    /// new one, a port the user typed stays; then the URL box spells the fields again.
+    fn redis_mode_changed(&self, window: &mut Window, cx: &mut App) {
+        let (was, now) = (self.redis_mode_applied.replace(self.redis_mode.get()), self.redis_mode.get());
+        let default = |mode: RedisMode| if mode == RedisMode::Sentinel { "26379" } else { "6379" };
+        if default(was) != default(now) {
+            let port = self.port.read(cx).value().trim().to_owned();
+            if port.is_empty() || port == default(was) {
+                replace_input(&self.port, default(now), window, cx);
+            }
+        }
+        self.sync_url_from_fields(window, cx);
+    }
+
     /// The Redis deployment of a URL that was read: the mode and the fields under it. A URL that names no Sentinel password
     /// leaves the one typed (the box never shows it).
     fn set_redis_mode(&self, form: &ConnectionFormState, window: &mut Window, cx: &mut App) {
@@ -2313,6 +2348,7 @@ impl ConnectionDialogInputs {
             return;
         }
         self.redis_mode.set(form.redis_mode);
+        self.redis_mode_applied.set(form.redis_mode);
         let at = RedisMode::ALL.iter().position(|mode| *mode == form.redis_mode).unwrap_or(0);
         self.redis_mode_select
             .update(cx, |select, cx| select.set_selected_index(Some(gpui_component::IndexPath::default().row(at)), window, cx));
@@ -6121,14 +6157,60 @@ mod tests {
         let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Redis)));
         assert_eq!(
             form.persisted_uri().unwrap(),
-            "redis://app@cache-1.example.test:26379?mode=cluster&nodes=cache-2.example.test:26379,cache-3.example.test",
-            "a cluster has no master and no Sentinel login"
+            "redis://app@cache-1.example.test:6379?mode=cluster&nodes=cache-2.example.test:26379,cache-3.example.test",
+            "a cluster has no master and no Sentinel login, and the port was the Sentinels' default"
         );
 
         // Back to Standalone: the URL is the plain one again.
         pick_redis_mode(cx, "up", 2);
         assert_eq!(inputs.redis_mode.get(), RedisMode::Standalone);
-        assert_eq!(text_of(cx, &inputs.uri), "redis://app@cache-1.example.test:26379");
+        assert_eq!(text_of(cx, &inputs.uri), "redis://app@cache-1.example.test:6379");
+    }
+
+    #[gpui::test]
+    fn the_redis_port_follows_the_mode_only_while_it_holds_the_default_of_the_one_before(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Redis));
+        type_in(cx, &inputs.host, "cache-1.example.test");
+        type_in(cx, &inputs.port, "6379");
+        pick_redis_mode(cx, "down", 1);
+        assert_eq!(text_of(cx, &inputs.port), "26379", "Sentinels listen on 26379");
+        pick_redis_mode(cx, "down", 1);
+        assert_eq!(text_of(cx, &inputs.port), "6379", "a cluster's nodes on 6379 again");
+        // A port the user typed stays through every switch.
+        type_in(cx, &inputs.port, "7000");
+        pick_redis_mode(cx, "up", 1);
+        assert_eq!(text_of(cx, &inputs.port), "7000");
+        pick_redis_mode(cx, "up", 1);
+        assert_eq!(text_of(cx, &inputs.port), "7000");
+        // Standalone to Cluster changes nothing: both use 6379.
+        type_in(cx, &inputs.port, "6379");
+        pick_redis_mode(cx, "down", 2);
+        assert_eq!((inputs.redis_mode.get(), text_of(cx, &inputs.port).as_str()), (RedisMode::Cluster, "6379"));
+    }
+
+    #[gpui::test]
+    fn a_driver_that_cannot_reach_sentinels_or_clusters_says_so_when_one_is_picked(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Redis));
+        let note = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("connection-config-redis-driver-note").is_some();
+        inputs.set_redis_topology_support(Some(false));
+        settle_dialog(cx);
+        assert!(!note(cx), "Standalone needs nothing new");
+        pick_redis_mode(cx, "down", 1);
+        assert!(note(cx), "Sentinel");
+        pick_redis_mode(cx, "down", 1);
+        assert!(note(cx), "Cluster");
+        inputs.set_redis_topology_support(Some(true));
+        settle_dialog(cx);
+        assert!(!note(cx), "a driver that has it says nothing");
+        inputs.set_redis_topology_support(None);
+        settle_dialog(cx);
+        assert!(!note(cx), "nor does one that is not known");
+        pick_redis_mode(cx, "up", 2);
+        inputs.set_redis_topology_support(Some(false));
+        settle_dialog(cx);
+        assert!(!note(cx));
     }
 
     #[gpui::test]

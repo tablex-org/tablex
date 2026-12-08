@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use gpui::{Context, Entity, Window};
 
 use super::*;
-pub(in crate::app) use engine::ProcessEngine;
+pub(in crate::app) use engine::{parse_version, ProcessEngine};
 
 /// The text of a word of the engine tables (column titles, the action labels and questions, kept in English in their statics)
 /// in the interface language.

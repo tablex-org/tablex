@@ -2017,6 +2017,7 @@ impl AppRoot {
             self.refresh_catalog_for_picker(cx);
         }
         inputs.set_driver_availability(self.driver_availability());
+        inputs.set_redis_topology_support(self.redis_topology_support());
         // The saved password goes into the Password field, read off the UI thread like the copy
         // of a connection URL with its password reads it (a failed read leaves the field empty).
         if let Some(record) = original_record.as_ref().filter(|record| {
@@ -2309,6 +2310,7 @@ impl AppRoot {
             // The tiles follow the downloads (progress, done, failed) of the Driver Manager's queue.
             if let Some(root) = root.upgrade() {
                 inputs.set_driver_availability(root.read(_cx).driver_availability());
+                inputs.set_redis_topology_support(root.read(_cx).redis_topology_support());
             }
             #[cfg(feature = "ui-scenarios")]
             let dialog_id = inputs.scenario_id();
