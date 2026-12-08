@@ -714,7 +714,7 @@ mod tests {
     fn actions_in(locale: crate::i18n::Locale) -> Index {
         crate::i18n::set(locale);
         let asks = crate::app::assistant::EditorAsks { explain: true, fix: true };
-        let offers = super::super::index::ConnectedOffers { any: true, reconnect: true, bookmarks: true, can_lock: true, can_unlock: true };
+        let offers = super::super::index::ConnectedOffers { any: true, reconnect: true, bookmarks: true, can_lock: true, can_unlock: true, script_aggregate: true };
         let segment = super::super::index::actions_segment(&Default::default(), asks, true, true, offers);
         crate::i18n::set(crate::i18n::Locale::En);
         Index { segments: vec![Arc::new(segment)] }

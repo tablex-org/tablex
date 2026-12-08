@@ -28,6 +28,8 @@ gpui::actions!(
         FormatSql,
         CompareEditorWithClipboard,
         LocateInSidebar,
+        OpenInAggregationBuilder,
+        SaveScriptAsPipeline,
         AddSnippetFromSelection,
         CopyEditorSelectionAsImage,
         SaveEditorSelectionAsImage,

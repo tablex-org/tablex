@@ -444,6 +444,26 @@ impl AppRoot {
                                 assistant::native_menu(assistant::editor_menu_rows(editing, asks))
                             })
                         })
+                        // A MongoDB script's menu: the editing items, and the aggregation actions while the
+                        // statement under the caret is one aggregation call (read when the menu opens).
+                        .when(has_editor && is_mongo_script, |this| {
+                            let (root, editor) = (cx.entity().downgrade(), editor.downgrade());
+                            this.context_menu(move |_, _, cx| {
+                                let aggregate = root
+                                    .read_with(cx, |this, _| this.active_script_tab().is_some_and(|tab| this.script_has_aggregate(tab)))
+                                    .unwrap_or(false);
+                                let Some(capabilities) = editor.read_with(cx, |editor, _| editor.context_menu_capabilities()).ok() else {
+                                    return assistant::native_menu(Vec::new());
+                                };
+                                let editable = !capabilities.is_disabled() && !capabilities.is_readonly();
+                                let editing = assistant::Editing {
+                                    cut: editable && capabilities.is_copyable(),
+                                    copy: capabilities.is_copyable(),
+                                    paste: editable,
+                                };
+                                assistant::native_menu(assistant::script_menu_rows(editing, aggregate))
+                            })
+                        })
                         .into_any_element(), cx),
                 )
                         .child(self.render_editor_status(tab_id, &editor, status_language, true, cx)),

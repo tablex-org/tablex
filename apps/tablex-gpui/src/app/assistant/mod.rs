@@ -43,7 +43,7 @@ pub(in crate::app) use ask::{compose_fix_withheld, mask_error};
 // What the offscreen sweep (`tests/ui_sweep_capture.rs`) draws the editor's menu from.
 #[cfg(all(test, feature = "bench"))]
 pub(in crate::app) use ask::{menu_label, MenuRow};
-pub(in crate::app) use ask::{editor_menu_rows, native_menu, Editing, EditorAsk, EditorAsks};
+pub(in crate::app) use ask::{editor_menu_rows, native_menu, script_menu_rows, Editing, EditorAsk, EditorAsks};
 pub(in crate::app) use dock::{is_sql_editor, DockState};
 pub use layers::LayerSource;
 pub use model::ChatError;

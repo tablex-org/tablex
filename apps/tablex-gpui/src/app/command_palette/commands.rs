@@ -41,6 +41,9 @@ pub(in crate::app) enum StaticAction {
     /// A Text tool of the SQL editor (the editor's Text menu).
     Text(TextTool),
     LocateInSidebar,
+    /// The MongoDB script's aggregation call, in the aggregation builder.
+    OpenInAggregationBuilder,
+    SaveScriptAsPipeline,
     AddSnippetFromSelection,
     ManageSnippets,
     CompareSelectionWithClipboard,
@@ -91,7 +94,7 @@ pub(in crate::app) enum StaticAction {
 }
 
 impl StaticAction {
-    pub(super) const ALL: [Self; 87] = [
+    pub(super) const ALL: [Self; 89] = [
         Self::NewQuery,
         Self::NewConnection,
         Self::SaveQuery,
@@ -132,6 +135,8 @@ impl StaticAction {
         Self::Text(TextTool::CompressDroppingComments),
         Self::Text(TextTool::DeleteEmptyLines),
         Self::LocateInSidebar,
+        Self::OpenInAggregationBuilder,
+        Self::SaveScriptAsPipeline,
         Self::AddSnippetFromSelection,
         Self::ManageSnippets,
         Self::CompareSelectionWithClipboard,
@@ -216,6 +221,8 @@ impl StaticAction {
             Self::FormatSql => rust_i18n::t!("command_palette.format_sql.title", locale = locale),
             Self::Text(tool) => tool.title_in(locale),
             Self::LocateInSidebar => rust_i18n::t!("editor.locate_in_sidebar", locale = locale),
+            Self::OpenInAggregationBuilder => rust_i18n::t!("aggregate.open_in_builder", locale = locale),
+            Self::SaveScriptAsPipeline => rust_i18n::t!("aggregate.save_as_pipeline", locale = locale),
             Self::AddSnippetFromSelection => rust_i18n::t!("editor.add_snippet_from_selection", locale = locale),
             Self::ManageSnippets => rust_i18n::t!("snippets.palette_title", locale = locale),
             Self::CompareSelectionWithClipboard => rust_i18n::t!("command_palette.compare_selection_with_clipboard.title", locale = locale),
@@ -326,6 +333,8 @@ impl StaticAction {
             Self::FormatSql => rust_i18n::t!("command_palette.format_sql.detail", locale = locale),
             Self::Text(tool) => tool.detail_in(locale),
             Self::LocateInSidebar => rust_i18n::t!("editor.locate_in_sidebar_detail", locale = locale),
+            Self::OpenInAggregationBuilder => rust_i18n::t!("aggregate.open_in_builder_detail", locale = locale),
+            Self::SaveScriptAsPipeline => rust_i18n::t!("aggregate.save_as_pipeline_detail", locale = locale),
             Self::AddSnippetFromSelection => rust_i18n::t!("editor.add_snippet_from_selection_detail", locale = locale),
             Self::ManageSnippets => rust_i18n::t!("snippets.palette_detail", locale = locale),
             Self::CompareSelectionWithClipboard => rust_i18n::t!("command_palette.compare_selection_with_clipboard.detail", locale = locale),
@@ -406,6 +415,8 @@ impl StaticAction {
             Self::FormatSql => "format beautify prettify indent reformat sql query",
             Self::Text(tool) => tool.keywords(),
             Self::LocateInSidebar => "locate reveal find select navigator tree sidebar table view caret identifier",
+            Self::OpenInAggregationBuilder => "aggregate aggregation pipeline builder stages open mongodb script",
+            Self::SaveScriptAsPipeline => "aggregate aggregation pipeline save saved mongodb script",
             Self::AddSnippetFromSelection => "snippet save template boilerplate selection new add",
             Self::ManageSnippets => "snippets templates manage edit delete list prefix",
             Self::CompareSelectionWithClipboard => "compare diff clipboard paste editor selection query text difference",
@@ -484,6 +495,7 @@ impl StaticAction {
             Self::ProfileTable => "icons/chart-column-big.svg",
             Self::FormatSql | Self::Text(_) => "icons/braces.svg",
             Self::LocateInSidebar => "icons/locate-fixed.svg",
+            Self::OpenInAggregationBuilder | Self::SaveScriptAsPipeline => "icons/list-ordered.svg",
             Self::AddSnippetFromSelection | Self::ManageSnippets => "icons/braces.svg",
             Self::CompareSelectionWithClipboard | Self::CompareCellWithClipboard => "icons/git-compare.svg",
             Self::ExplainPlan | Self::ExplainPlanAnalyze => "icons/network.svg",
@@ -561,6 +573,16 @@ impl StaticAction {
             Self::FormatSql => app.format_sql(window, cx),
             Self::Text(tool) => app.run_text_tool(tool, window, cx),
             Self::LocateInSidebar => app.locate_identifier_in_sidebar(window, cx),
+            Self::OpenInAggregationBuilder => {
+                if let Some(tab_id) = app.active_script_tab() {
+                    app.open_script_in_aggregation_builder(tab_id, cx);
+                }
+            }
+            Self::SaveScriptAsPipeline => {
+                if let Some(tab_id) = app.active_script_tab() {
+                    app.save_script_as_pipeline(tab_id, window, cx);
+                }
+            }
             Self::AddSnippetFromSelection => app.add_snippet_from_selection(window, cx),
             Self::ManageSnippets => app.open_snippets_manager(window, cx),
             Self::CompareSelectionWithClipboard => app.compare_editor_with_clipboard(cx),

@@ -22,7 +22,7 @@ use super::*;
 use crate::app::text_tools::RunTextTool;
 use crate::app::{
     AddSnippetFromSelection, AssistantExplain, AssistantFix, AssistantOptimise, CompareEditorWithClipboard, CopyEditorSelectionAsImage, FormatSql,
-    LocateInSidebar, SaveEditorSelectionAsImage,
+    LocateInSidebar, OpenInAggregationBuilder, SaveEditorSelectionAsImage, SaveScriptAsPipeline,
 };
 use crate::sql_text::TextTool;
 use crate::navigator::NavigatorNodeId;
@@ -392,6 +392,37 @@ pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
             Box::new(AssistantOptimise),
             false,
         ));
+    }
+    rows
+}
+
+/// The rows of the right-click menu of a MongoDB script editor: the editing items, and, while the statement
+/// under the caret is one aggregation call, the two actions that take it to the aggregation builder.
+pub fn script_menu_rows(editing: Editing, aggregate: bool) -> Vec<MenuRow> {
+    use gpui_component::input::{Copy, Cut, Paste, SelectAll};
+    let item = |label, action: Box<dyn gpui::Action>, disabled| MenuRow {
+        label,
+        action: Some(action),
+        disabled,
+        submenu: Vec::new(),
+    };
+    let separator = || MenuRow {
+        label: "",
+        action: None,
+        disabled: true,
+        submenu: Vec::new(),
+    };
+    let mut rows = vec![
+        item("Cut", Box::new(Cut), !editing.cut),
+        item("Copy", Box::new(Copy), !editing.copy),
+        item("Paste", Box::new(Paste), !editing.paste),
+        separator(),
+        item("Select All", Box::new(SelectAll), false),
+    ];
+    if aggregate {
+        rows.push(separator());
+        rows.push(item(tstatic!("aggregate.open_in_builder"), Box::new(OpenInAggregationBuilder), false));
+        rows.push(item(tstatic!("aggregate.save_as_pipeline"), Box::new(SaveScriptAsPipeline), false));
     }
     rows
 }

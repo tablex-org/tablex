@@ -54,6 +54,8 @@ pub(super) struct WorkspaceEditors {
     /// Per SQL tab, a line start outside every string and comment with the text before it unedited
     /// since: where the lexer of "Recase keywords as you type" starts instead of the top.
     pub(super) lex_safe: HashMap<u64, usize>,
+    /// Per MongoDB script tab, whether the statement under the caret is one aggregation call.
+    pub(super) script_aggregate: HashMap<u64, super::script_aggregate::ScriptAggregateState>,
     /// Vim keys: each tab's switch and mode, and the register all tabs share.
     pub(super) vim: super::vim::VimState,
     /// How much of each SQL editor header fits its panel, as last painted.
@@ -450,6 +452,7 @@ impl AppRoot {
                         }
                         this.schedule_sql_highlight(tab_id_for_events, cx);
                         this.schedule_sql_diagnostics(tab_id_for_events, cx);
+                        this.note_script_edit(tab_id_for_events);
                     }
                     // Cmd+Enter arrives as the secondary enter binding.
                     gpui_component::input::InputEvent::PressEnter {
@@ -501,6 +504,7 @@ impl AppRoot {
         self.query_editors.sql_highlight.remove(&tab_id);
         self.query_editors.diagnostics.remove(&tab_id);
         self.query_editors.lex_safe.remove(&tab_id);
+        self.query_editors.script_aggregate.remove(&tab_id);
         self.query_editors.vim.tab_removed(tab_id);
         self.query_editors.header_fit.borrow_mut().remove(&tab_id);
         self.script_toolbar.remove_tab(tab_id);

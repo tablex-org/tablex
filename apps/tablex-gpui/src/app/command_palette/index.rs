@@ -515,6 +515,8 @@ pub(super) struct ConnectedOffers {
     pub(super) can_lock: bool,
     /// The master password is on and tablex is locked (Unlock tablex).
     pub(super) can_unlock: bool,
+    /// The statement under the caret of the active MongoDB script is one aggregation call.
+    pub(super) script_aggregate: bool,
 }
 
 /// Builds the icon-bearing entries of the static action list.
@@ -537,6 +539,7 @@ pub(super) fn actions_segment(
             StaticAction::GoToBookmark => connections.bookmarks,
             StaticAction::LockNow => connections.can_lock,
             StaticAction::UnlockNow => connections.can_unlock,
+            StaticAction::OpenInAggregationBuilder | StaticAction::SaveScriptAsPipeline => connections.script_aggregate,
             StaticAction::ExplainPlan | StaticAction::ExplainPlanAnalyze => explain,
             StaticAction::FormatSql
             | StaticAction::Text(_)

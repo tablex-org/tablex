@@ -276,6 +276,7 @@ impl AppRoot {
                         bookmarks: !self.navigator.preferences().bookmarks.is_empty(),
                         can_lock: self.vault_status() == crate::credentials::VaultStatus::Unlocked,
                         can_unlock: self.vault_status() == crate::credentials::VaultStatus::Locked,
+                        script_aggregate: self.active_script_tab().is_some_and(|tab| self.script_has_aggregate(tab)),
                     },
                 )),
                 Arc::new(self.palette_tabs_segment()),

@@ -121,6 +121,7 @@ mod data_dictionary;
 mod results;
 mod scenario;
 mod schema_columns;
+mod script_aggregate;
 mod script_highlight;
 mod script_run;
 mod script_toolbar;

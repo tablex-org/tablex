@@ -48,12 +48,22 @@ pub(super) struct ScriptToolbarUi {
     loading: HashSet<String>,
     /// One-line message per tab (file opened / saved / format result).
     notice: HashMap<u64, String>,
+    /// The painted width of the toolbar row, from which the aggregation button keeps or drops its label.
+    width: std::rc::Rc<std::cell::Cell<f32>>,
 }
+
+/// The toolbar row width from which "Open in Aggregation Builder" shows its label.
+const SCRIPT_LABEL_WIDTH: f32 = 900.0;
 
 impl ScriptToolbarUi {
     pub(super) fn remove_tab(&mut self, tab_id: u64) {
         self.tabs.remove(&tab_id);
         self.notice.remove(&tab_id);
+    }
+
+    /// The one line under the toolbar.
+    pub(super) fn set_notice(&mut self, tab_id: u64, notice: String) {
+        self.notice.insert(tab_id, notice);
     }
 
     #[cfg(test)]
@@ -670,6 +680,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.sync_script_toolbar(tab_id, window, cx);
+        self.sync_script_aggregate(tab_id, cx);
         let Some((connection, database)) = self
             .workspace
             .tab(tab_id)
@@ -819,6 +830,33 @@ impl AppRoot {
                 t!("editor.set_as_default_database_for_this_connection")
             })
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_script_default_database(tab_id, cx)));
+        // "Open in Aggregation Builder": only while the statement under the caret is one aggregation call. The
+        // label goes first when the toolbar is narrow (the icon and its tooltip stay).
+        let width = self.script_toolbar.width.clone();
+        let labelled = width.get() <= 0.0 || width.get() >= SCRIPT_LABEL_WIDTH;
+        let aggregate = self.script_has_aggregate(tab_id).then(|| {
+            Button::new(("script-aggregate", tab_id))
+                .small()
+                .debug_selector(|| "script-open-aggregate".into())
+                .icon(Icon::empty().path("icons/list-ordered.svg").size(px(12.0)))
+                .when(labelled, |button| button.label(t!("aggregate.open_in_builder")))
+                .compact()
+                .ghost()
+                .tooltip(t!("aggregate.open_in_builder_tip"))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_script_in_aggregation_builder(tab_id, cx)))
+        });
+        let width_probe = gpui::canvas(
+            move |bounds, window, _| {
+                let now = f32::from(bounds.size.width);
+                let before = width.replace(now);
+                if (before >= SCRIPT_LABEL_WIDTH) != (now >= SCRIPT_LABEL_WIDTH) {
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         let separator = || div().w(px(1.0)).h(px(16.0)).bg(theme::border());
         // Each picker is as wide as the name it shows (within limits), so a long database
         // name is read whole; on a narrow pane both still shrink to their minimum.
@@ -841,6 +879,7 @@ impl AppRoot {
                 // One row: the action group keeps its size and the two pickers
                 // shrink (down to a readable minimum) instead of wrapping.
                 div()
+                    .relative()
                     .min_h(px(theme::HEADER_HEIGHT + 6.0))
                     .px(px(8.0))
                     .py(px(2.0))
@@ -848,6 +887,7 @@ impl AppRoot {
                     .items_center()
                     .gap(px(4.0))
                     .overflow_hidden()
+                    .child(width_probe)
                     .child(
                         div()
                             .flex()
@@ -861,6 +901,7 @@ impl AppRoot {
                             .child(open)
                             .child(save_file)
                             .child(save)
+                            .children(aggregate)
                             .child(separator())
                             .child(export),
                     )

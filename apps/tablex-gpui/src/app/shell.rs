@@ -844,6 +844,16 @@ impl Render for AppRoot {
             .on_action(cx.listener(|this, _: &LocateInSidebar, window, cx| {
                 this.locate_identifier_in_sidebar(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &OpenInAggregationBuilder, _, cx| {
+                if let Some(tab_id) = this.active_script_tab() {
+                    this.open_script_in_aggregation_builder(tab_id, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveScriptAsPipeline, window, cx| {
+                if let Some(tab_id) = this.active_script_tab() {
+                    this.save_script_as_pipeline(tab_id, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &AddSnippetFromSelection, window, cx| {
                 this.add_snippet_from_selection(window, cx);
             }))
