@@ -1532,11 +1532,11 @@ settings:
         title:
           en: Provider
           vi: Nhà cung cấp
-          zh-CN: 提供方
+          zh-CN: 服务商
         description:
           en: "Who answers the assistant's questions. The API key, the model and the address below are kept for each provider."
           vi: "Bên trả lời các câu hỏi của trợ lý. Khoá API, mô hình và địa chỉ bên dưới được lưu riêng cho từng nhà cung cấp."
-          zh-CN: 由谁回答助手的问题。下方的 API 密钥、模型和地址按提供方分别保存。
+          zh-CN: 由谁回答助手的问题。下方的 API 密钥、模型和地址按服务商分别保存。
         options:
           anthropic:
             en: Anthropic
@@ -1562,7 +1562,7 @@ settings:
         description:
           en: "The model the assistant uses. Refresh loads the provider's current list."
           vi: Mô hình mà trợ lý dùng. Làm mới sẽ tải danh sách hiện tại của nhà cung cấp.
-          zh-CN: 助手使用的模型。“刷新”会加载提供方当前的列表。
+          zh-CN: 助手使用的模型。“刷新”会加载服务商当前的列表。
       effort:
         title:
           en: Reasoning effort
@@ -1719,7 +1719,7 @@ settings:
         description:
           en: "The provider's address. Use https://; http:// only for a server on this machine, such as Ollama or LM Studio."
           vi: "Địa chỉ của nhà cung cấp. Dùng https://; http:// chỉ cho máy chủ trên máy này, như Ollama hoặc LM Studio."
-          zh-CN: 提供方的地址。请使用 https://；http:// 仅用于本机上的服务器，例如 Ollama 或 LM Studio。
+          zh-CN: 服务商的地址。请使用 https://；http:// 仅用于本机上的服务器，例如 Ollama 或 LM Studio。
   group:
     interface:
       en: Interface
