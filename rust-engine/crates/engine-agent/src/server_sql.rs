@@ -1,0 +1,396 @@
+//! What an agent may not send to SQL Server, Oracle or Db2 without a person looking at it, beyond
+//! what the drivers' own classifier asks about (`DROP`, `TRUNCATE`, `DELETE` without `WHERE`).
+//!
+//! Those three engines have verbs that administer the server, its files, its accounts or its
+//! security by plain SQL (`BACKUP`, `ALTER SYSTEM`, `CALL SYSPROC.ADMIN_CMD`, `GRANT`, a stored
+//! procedure such as `xp_cmdshell`). Each is a **dangerous** statement: it is put to the user every
+//! time, whatever the access level, and a front end that does not allow dangerous statements
+//! refuses it. Found in the lexed token stream, so a string, a comment or a quoted name never counts.
+//!
+//! Like every denylist this is the first of two layers: the second is the driver running a read
+//! read-only (SQL Server refuses a text with a word that writes, Oracle runs it in `SET TRANSACTION
+//! READ ONLY`, Db2 rolls the unit of work back), and the database user's own privileges.
+
+use crate::ports::ConnectionKind;
+use engine_driver_kit::sql::{tokens, SqlLexOptions, SqlToken, SqlTokenKind};
+
+/// Statements whose first words administer the server or its security. Each entry is the words a
+/// statement starts with (after `OR REPLACE`, `PUBLIC`, `GLOBAL`, `TEMPORARY` and the like are
+/// skipped); `*` matches any word.
+const MSSQL: &[&[&str]] = &[
+    &["BACKUP"],
+    &["RESTORE"],
+    &["DBCC"],
+    &["SHUTDOWN"],
+    &["RECONFIGURE"],
+    &["KILL"],
+    &["BULK"],
+    &["GRANT"],
+    &["REVOKE"],
+    &["DENY"],
+    &["SETUSER"],
+    &["REVERT"],
+    &["ALTER", "AUTHORIZATION"],
+    &["ALTER", "SERVER"],
+    &["CREATE", "SERVER"],
+    &["DROP", "SERVER"],
+    &["CREATE", "LOGIN"],
+    &["ALTER", "LOGIN"],
+    &["DROP", "LOGIN"],
+    &["CREATE", "USER"],
+    &["ALTER", "USER"],
+    &["DROP", "USER"],
+    &["CREATE", "ROLE"],
+    &["ALTER", "ROLE"],
+    &["DROP", "ROLE"],
+    &["CREATE", "CREDENTIAL"],
+    &["ALTER", "CREDENTIAL"],
+    &["DROP", "CREDENTIAL"],
+    &["CREATE", "ASSEMBLY"],
+    &["ALTER", "ASSEMBLY"],
+    &["CREATE", "CERTIFICATE"],
+    &["CREATE", "ASYMMETRIC"],
+    &["CREATE", "SYMMETRIC"],
+    &["CREATE", "MASTER"],
+    &["CREATE", "ENDPOINT"],
+    &["CREATE", "EXTERNAL"],
+    &["ALTER", "EXTERNAL"],
+    &["CREATE", "AVAILABILITY"],
+    &["ALTER", "AVAILABILITY"],
+    &["CREATE", "SECURITY"],
+    &["ALTER", "SECURITY"],
+    &["ALTER", "DATABASE"],
+    &["DROP", "DATABASE"],
+];
+
+const ORACLE: &[&[&str]] = &[
+    &["ALTER", "SYSTEM"],
+    &["ALTER", "DATABASE"],
+    &["CREATE", "DATABASE"],
+    &["ALTER", "PLUGGABLE"],
+    &["CREATE", "PLUGGABLE"],
+    &["DROP", "PLUGGABLE"],
+    &["GRANT"],
+    &["REVOKE"],
+    &["AUDIT"],
+    &["NOAUDIT"],
+    &["SHUTDOWN"],
+    &["STARTUP"],
+    &["FLASHBACK", "DATABASE"],
+    &["CREATE", "USER"],
+    &["ALTER", "USER"],
+    &["DROP", "USER"],
+    &["CREATE", "ROLE"],
+    &["ALTER", "ROLE"],
+    &["DROP", "ROLE"],
+    &["CREATE", "PROFILE"],
+    &["ALTER", "PROFILE"],
+    &["DROP", "PROFILE"],
+    &["CREATE", "DIRECTORY"],
+    &["DROP", "DIRECTORY"],
+    &["CREATE", "DATABASE", "LINK"],
+    &["DROP", "DATABASE", "LINK"],
+    &["CREATE", "JAVA"],
+    &["ALTER", "JAVA"],
+    &["DROP", "JAVA"],
+    &["CREATE", "LIBRARY"],
+    &["DROP", "LIBRARY"],
+    &["CREATE", "TABLESPACE"],
+    &["ALTER", "TABLESPACE"],
+    &["DROP", "TABLESPACE"],
+    &["CREATE", "CONTEXT"],
+    &["CREATE", "PFILE"],
+    &["CREATE", "SPFILE"],
+    &["ADMINISTER"],
+];
+
+const DB2: &[&[&str]] = &[
+    &["GRANT"],
+    &["REVOKE"],
+    &["CREATE", "ROLE"],
+    &["DROP", "ROLE"],
+    &["CREATE", "SERVER"],
+    &["ALTER", "SERVER"],
+    &["DROP", "SERVER"],
+    &["CREATE", "WRAPPER"],
+    &["ALTER", "WRAPPER"],
+    &["CREATE", "USER", "MAPPING"],
+    &["ALTER", "USER", "MAPPING"],
+    &["CREATE", "TABLESPACE"],
+    &["ALTER", "TABLESPACE"],
+    &["DROP", "TABLESPACE"],
+    &["CREATE", "BUFFERPOOL"],
+    &["ALTER", "BUFFERPOOL"],
+    &["DROP", "BUFFERPOOL"],
+    &["CREATE", "STOGROUP"],
+    &["ALTER", "STOGROUP"],
+    &["CREATE", "WORKLOAD"],
+    &["ALTER", "WORKLOAD"],
+    &["CREATE", "SERVICE"],
+    &["CREATE", "AUDIT"],
+    &["ALTER", "AUDIT"],
+    &["CREATE", "SECURITY"],
+    &["ALTER", "SECURITY"],
+    &["CREATE", "PERMISSION"],
+    &["ALTER", "PERMISSION"],
+    &["CREATE", "MASK"],
+    &["ALTER", "MASK"],
+    &["CREATE", "TRUSTED"],
+    &["CREATE", "EVENT"],
+    &["CREATE", "EXTERNAL"],
+    &["DROP", "DATABASE"],
+    &["CREATE", "FUNCTION", "MAPPING"],
+];
+
+/// Words skipped between the verb and what it makes.
+const MODIFIERS: &[&str] = &[
+    "OR", "REPLACE", "PUBLIC", "GLOBAL", "TEMPORARY", "SHARED", "EDITIONABLE", "NONEDITIONABLE", "FORCE", "NOFORCE",
+    "UNIQUE", "CLUSTERED", "NONCLUSTERED",
+];
+
+/// SQL Server system procedures an agent may call after approval without the call being
+/// dangerous: they read the catalog.
+const MSSQL_READING_PROCEDURES: &[&str] = &[
+    "sp_help", "sp_helptext", "sp_helpindex", "sp_helpconstraint", "sp_columns", "sp_tables", "sp_stored_procedures",
+    "sp_spaceused", "sp_who", "sp_who2", "sp_pkeys", "sp_fkeys", "sp_sproc_columns", "sp_databases",
+    "sp_describe_first_result_set", "sp_depends", "sp_help_job",
+];
+
+fn word_text(sql: &str, token: &SqlToken) -> Option<String> {
+    (token.kind == SqlTokenKind::Word).then(|| sql[token.range.clone()].to_ascii_uppercase())
+}
+
+/// The words a statement starts with, modifiers skipped, at most four.
+fn lead_words(sql: &str, statement: &[SqlToken]) -> Vec<String> {
+    let mut words = Vec::with_capacity(4);
+    for token in statement.iter().take(12) {
+        let Some(word) = word_text(sql, token) else { break };
+        if !words.is_empty() && MODIFIERS.contains(&word.as_str()) {
+            continue;
+        }
+        words.push(word);
+        if words.len() == 4 {
+            break;
+        }
+    }
+    words
+}
+
+fn pattern_matches(pattern: &[&str], words: &[String]) -> bool {
+    pattern.len() <= words.len() && pattern.iter().zip(words).all(|(want, word)| *want == "*" || want == word)
+}
+
+/// The name of the thing a statement calls after `EXEC`, `EXECUTE` or `CALL`: the unquoted last part
+/// of its (possibly qualified) name, lower-cased, with its qualifier.
+fn call_target(sql: &str, statement: &[SqlToken], start: usize) -> (Vec<String>, bool) {
+    let mut parts = Vec::new();
+    let mut at = start;
+    let mut dynamic = false;
+    while let Some(token) = statement.get(at) {
+        let text = &sql[token.range.clone()];
+        match token.kind {
+            SqlTokenKind::Word => parts.push(text.to_ascii_lowercase()),
+            SqlTokenKind::Quoted if text.starts_with(['"', '[']) => {
+                parts.push(text.trim_matches(['"', '[', ']']).to_ascii_lowercase());
+            }
+            // `EXEC ('text')` and `EXEC @name`: text built at run time.
+            SqlTokenKind::Open | SqlTokenKind::Quoted => {
+                dynamic = parts.is_empty();
+                break;
+            }
+            SqlTokenKind::Other if text == "@" && parts.is_empty() => {
+                dynamic = true;
+                break;
+            }
+            _ => break,
+        }
+        // A `.` continues the name.
+        match statement.get(at + 1) {
+            Some(dot) if dot.kind == SqlTokenKind::Other && &sql[dot.range.clone()] == "." => at += 2,
+            _ => break,
+        }
+    }
+    (parts, dynamic)
+}
+
+fn procedure_danger(kind: ConnectionKind, sql: &str, statement: &[SqlToken], words: &[String]) -> Option<String> {
+    let verb = words.first()?.as_str();
+    match (kind, verb) {
+        (ConnectionKind::Mssql, "EXEC" | "EXECUTE") => {
+            // `EXEC @rc = name` assigns the return code.
+            let mut start = 1;
+            if statement.get(1).is_some_and(|t| &sql[t.range.clone()] == "@") {
+                let equals = statement.iter().position(|t| &sql[t.range.clone()] == "=");
+                start = equals.map_or(1, |at| at + 1);
+            }
+            let (parts, dynamic) = call_target(sql, statement, start);
+            if dynamic {
+                return Some("EXEC of text built at run time runs a statement nobody read".to_owned());
+            }
+            let name = parts.last()?;
+            let schema_qualified = parts.len() > 1;
+            let system = name.starts_with("xp_") || name.starts_with("sp_") || name.starts_with("fn_");
+            let reading = MSSQL_READING_PROCEDURES.contains(&name.as_str());
+            (system && !reading && (!schema_qualified || parts.iter().any(|part| part == "sys" || part == "master" || part == "msdb" || part == "dbo")))
+                .then(|| format!("`{name}` is a system procedure of the server (it can run programs, change the server's settings, accounts or jobs)"))
+        }
+        (ConnectionKind::Oracle, "CALL" | "EXEC" | "EXECUTE") | (ConnectionKind::Db2, "CALL") => {
+            let (parts, _) = call_target(sql, statement, 1);
+            let first = parts.first().map(String::as_str).unwrap_or_default();
+            let package_call = parts.len() > 1 || kind == ConnectionKind::Db2;
+            let system = match kind {
+                ConnectionKind::Oracle => {
+                    first == "sys" || first.starts_with("dbms_") || first.starts_with("utl_") || first.starts_with("owa_")
+                }
+                _ => matches!(first, "sysproc" | "sysibm" | "sysibmadm" | "sysfun" | "sysstat") || parts.last().is_some_and(|name| name.starts_with("admin_")),
+            };
+            (package_call && system).then(|| {
+                format!(
+                    "`{}` is a procedure of the server's own packages (it can run jobs, touch files, change accounts or the server's settings)",
+                    parts.join(".")
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Why `sql` administers the server, its files, its accounts or its security, if it does (one
+/// statement at a time; for SQL Server also the words of the whole text, since T-SQL needs no `;`).
+pub fn danger(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> Option<String> {
+    let table = match kind {
+        ConnectionKind::Mssql => MSSQL,
+        ConnectionKind::Oracle => ORACLE,
+        ConnectionKind::Db2 => DB2,
+        _ => return None,
+    };
+    let scan = tokens(sql, options);
+    if scan.tokens.is_empty() {
+        return None;
+    }
+    // An executable comment does not exist on these engines; a text that does not close is not read.
+    if scan.unterminated {
+        return None;
+    }
+    for statement in scan.tokens.split(|token| token.kind == SqlTokenKind::Semicolon) {
+        let words = lead_words(sql, statement);
+        if let Some(pattern) = table.iter().find(|pattern| pattern_matches(pattern, &words)) {
+            return Some(format!(
+                "`{}` administers the server, its files, its accounts or its security",
+                pattern.join(" ")
+            ));
+        }
+        if let Some(reason) = procedure_danger(kind, sql, statement, &words) {
+            return Some(reason);
+        }
+    }
+    if kind == ConnectionKind::Mssql {
+        // No `;` between statements in T-SQL: a system procedure after a SELECT is still called.
+        for token in &scan.tokens {
+            let Some(word) = word_text(sql, token) else { continue };
+            if word.starts_with("XP_") || word.starts_with("SP_OA") || matches!(word.as_str(), "SP_CONFIGURE" | "RECONFIGURE") {
+                return Some(format!(
+                    "`{}` is a system procedure of the server (it can run programs or change the server's settings)",
+                    word.to_ascii_lowercase()
+                ));
+            }
+        }
+    }
+    if kind == ConnectionKind::Oracle {
+        // `ORGANIZATION EXTERNAL`: a table that is a file on the server.
+        let mut words = scan.tokens.iter().filter_map(|token| word_text(sql, token));
+        let mut previous = String::new();
+        for word in &mut words {
+            if previous == "ORGANIZATION" && word == "EXTERNAL" {
+                return Some("an external table reads a file of the server's machine".to_owned());
+            }
+            previous = word;
+        }
+    }
+    None
+}
+
+/// The statement changes the session's own state in a way the agent tools keep to themselves
+/// (Oracle `ALTER SESSION`, Db2 `CONNECT` / `TERMINATE`), as `SET` and `USE` do elsewhere.
+pub fn changes_session(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> bool {
+    if !matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2) {
+        return false;
+    }
+    let scan = tokens(sql, options);
+    let words = lead_words(sql, scan.tokens.as_slice());
+    match (kind, words.first().map(String::as_str), words.get(1).map(String::as_str)) {
+        (ConnectionKind::Oracle, Some("ALTER"), Some("SESSION")) => true,
+        (ConnectionKind::Oracle, Some("CONNECT" | "DISCONNECT"), _) => true,
+        (ConnectionKind::Db2, Some("CONNECT" | "TERMINATE" | "DISCONNECT"), _) => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn danger_of(kind: ConnectionKind, sql: &str) -> Option<String> {
+        danger(sql, kind, &kind.lex_options().unwrap())
+    }
+
+    #[test]
+    fn server_administration_is_dangerous_on_each_engine() {
+        use ConnectionKind::{Db2, Mssql, Oracle};
+        for (kind, sql) in [
+            (Mssql, "BACKUP DATABASE d TO DISK = 'x'"),
+            (Mssql, "exec xp_cmdshell 'dir'"),
+            (Mssql, "EXEC master.dbo.sp_configure 'show advanced options', 1"),
+            (Mssql, "EXEC sp_executesql N'select 1'"),
+            (Mssql, "EXEC ('DROP TABLE t')"),
+            (Mssql, "EXEC @sql"),
+            (Mssql, "SELECT 1 EXEC xp_cmdshell 'dir'"),
+            (Mssql, "CREATE LOGIN x WITH PASSWORD = 'y'"),
+            (Mssql, "GRANT SELECT ON t TO u"),
+            (Mssql, "ALTER DATABASE d SET RECOVERY SIMPLE"),
+            (Oracle, "ALTER SYSTEM KILL SESSION '1,2'"),
+            (Oracle, "grant dba to scott"),
+            (Oracle, "CREATE PUBLIC DATABASE LINK l CONNECT TO u IDENTIFIED BY p USING 't'"),
+            (Oracle, "CREATE OR REPLACE DIRECTORY d AS '/tmp'"),
+            (Oracle, "CALL dbms_scheduler.create_job('j')"),
+            (Oracle, "CREATE TABLE t (a int) ORGANIZATION EXTERNAL (TYPE oracle_loader)"),
+            (Db2, "CALL SYSPROC.ADMIN_CMD('EXPORT TO x OF DEL SELECT 1 FROM t')"),
+            (Db2, "call admin_cmd('x')"),
+            (Db2, "GRANT SELECT ON t TO u"),
+            (Db2, "CREATE ROLE r"),
+        ] {
+            assert!(danger_of(kind, sql).is_some(), "{kind:?}: {sql}");
+        }
+    }
+
+    #[test]
+    fn ordinary_work_is_not_dangerous() {
+        use ConnectionKind::{Db2, Mssql, Oracle};
+        for (kind, sql) in [
+            (Mssql, "SELECT backup, restore FROM t"),
+            (Mssql, "SELECT 'xp_cmdshell' AS note -- sp_configure"),
+            (Mssql, "EXEC dbo.refresh_totals @year = 2024"),
+            (Mssql, "EXEC sp_help 'dbo.t'"),
+            (Mssql, "CREATE TABLE t (a int)"),
+            (Mssql, "INSERT INTO t VALUES (1)"),
+            (Oracle, "SELECT grant_date FROM t"),
+            (Oracle, "CALL refresh_totals(2024)"),
+            (Oracle, "CREATE TABLE t (a number)"),
+            (Oracle, "UPDATE t SET a = 1 WHERE b = 2"),
+            (Db2, "CALL myschema.refresh_totals(2024)"),
+            (Db2, "CREATE TABLE t (a int)"),
+            (Db2, "INSERT INTO t VALUES (1)"),
+        ] {
+            assert_eq!(danger_of(kind, sql), None, "{kind:?}: {sql}");
+        }
+    }
+
+    #[test]
+    fn session_statements_of_oracle_and_db2_are_session_state() {
+        let on = |kind: ConnectionKind, sql: &str| changes_session(sql, kind, &kind.lex_options().unwrap());
+        assert!(on(ConnectionKind::Oracle, "ALTER SESSION SET current_schema = x"));
+        assert!(on(ConnectionKind::Db2, "CONNECT TO sample"));
+        assert!(!on(ConnectionKind::Oracle, "ALTER TABLE t ADD c int"));
+        assert!(!on(ConnectionKind::Mssql, "ALTER SESSION"));
+    }
+}

@@ -629,24 +629,18 @@ impl Session for DriverSessionAdapter {
 
     /// `BEGIN` / `COMMIT` / `ROLLBACK` as a plain driver query, not read-only and not through
     /// the agent policy (which refuses statements that change transaction state). Only for the
-    /// engines whose transaction lives on one session: PostgreSQL, MySQL, MariaDB, SQLite and DuckDB.
+    /// engines whose transaction lives on one session (see
+    /// [`ConnectionKind::supports_transactions`]).
     fn control(&self, action: TxControl, cancel: &CancelToken) -> Result<(), AgentError> {
-        if !matches!(
-            self.kind,
-            ConnectionKind::PostgreSql
-                | ConnectionKind::Sqlite
-                | ConnectionKind::MySql
-                | ConnectionKind::MariaDb
-                | ConnectionKind::DuckDb
-        ) {
+        if !self.kind.supports_transactions() {
             return Err(AgentError::Unsupported(
-                "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB connections".into(),
+                "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle and Db2 connections".into(),
             ));
         }
         self.run(
             &RunRequest {
                 language: Language::Sql,
-                text: action.sql(),
+                text: action.sql_for(self.kind),
                 database: None,
                 limits: &Limits::default(),
                 row_limit: 1,

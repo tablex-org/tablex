@@ -160,10 +160,15 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
     // A routine body runs later, when it is called or its trigger fires, and nobody is asked then.
     let danger = danger
         .or_else(|| routines::danger(sql, kind, options))
-        .or_else(|| routines::verb_danger(sql, kind, options));
-    let session_state = SQL_SESSION_WORDS.contains(&functions::first_word(sql, options).as_str())
+        .or_else(|| routines::verb_danger(sql, kind, options))
+        .or_else(|| crate::server_sql::danger(sql, kind, options));
+    let first_word = functions::first_word(sql, options);
+    // T-SQL's `EXECUTE` calls a stored procedure (the same as `EXEC`), not a prepared statement.
+    let session_state = (SQL_SESSION_WORDS.contains(&first_word.as_str())
+        && !(kind == ConnectionKind::Mssql && first_word == "EXECUTE"))
         || (matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb)
-            && assigns_user_variable(sql, options));
+            && assigns_user_variable(sql, options))
+        || crate::server_sql::changes_session(sql, kind, options);
     Classified {
         statements: split.ranges.len(),
         class: if classification.pageable || wraps_a_read(sql, &classification, options) {
@@ -1135,6 +1140,9 @@ mod tests {
             ConnectionKind::Sqlite => SqlLexOptions::sqlite(),
             ConnectionKind::ClickHouse => SqlLexOptions::clickhouse(),
             ConnectionKind::DuckDb => SqlLexOptions::duckdb(),
+            ConnectionKind::Mssql => SqlLexOptions::mssql(),
+            ConnectionKind::Oracle => SqlLexOptions::oracle(),
+            ConnectionKind::Db2 => SqlLexOptions::db2(),
             other => panic!("{other:?} is not SQL"),
         }
     }
@@ -2313,6 +2321,127 @@ CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW EXECUTE 
             "INSERT INTO t SELECT * FROM read_csv('/etc/hosts')",
         ] {
             assert!(duck(sql).blocked_function.is_some(), "{sql}");
+        }
+    }
+
+    // ---- SQL Server, Oracle, Db2 ---------------------------------------------------------------
+
+    fn classified(kind: ConnectionKind, sql: &str) -> Classified {
+        classify_sql(sql, kind, &kind.lex_options().unwrap())
+    }
+
+    #[test]
+    fn plain_reads_are_reads_and_plain_changes_are_writes_on_sql_server_oracle_and_db2() {
+        use ConnectionKind::{Db2, Mssql, Oracle};
+        for kind in [Mssql, Oracle, Db2] {
+            for sql in [
+                "SELECT 1",
+                "SELECT a, b FROM t WHERE c = 'x;y' -- ; DROP TABLE t",
+                "WITH c AS (SELECT 1 AS n) SELECT n FROM c",
+                "SELECT * FROM t ORDER BY a",
+            ] {
+                let class = classified(kind, sql);
+                assert_eq!(class.class, StatementClass::Read, "{kind:?}: {sql}");
+                assert_eq!(class.statements, 1, "{kind:?}: {sql}");
+                assert!(class.danger.is_none() && class.blocked_function.is_none(), "{kind:?}: {sql}");
+            }
+            for sql in ["INSERT INTO t VALUES (1)", "UPDATE t SET a = 1 WHERE b = 2", "DELETE FROM t WHERE a = 1", "CREATE TABLE t (a int)"] {
+                assert_eq!(class_of(kind, sql), StatementClass::Write, "{kind:?}: {sql}");
+            }
+            for sql in ["DELETE FROM t", "DROP TABLE t", "TRUNCATE TABLE t"] {
+                assert!(classified(kind, sql).danger.is_some(), "{kind:?}: {sql}");
+            }
+            // Two statements are two statements; a `;` in a string is not.
+            assert_eq!(classified(kind, "SELECT 1; SELECT 2").statements, 2);
+            assert_eq!(classified(kind, "SELECT 'a;b'").statements, 1);
+        }
+    }
+
+    #[test]
+    fn the_session_words_of_each_engine_are_session_state() {
+        use ConnectionKind::{Db2, Mssql, Oracle};
+        for (kind, sql) in [
+            (Mssql, "USE other"),
+            (Mssql, "SET NOCOUNT ON"),
+            (Mssql, "BEGIN TRANSACTION"),
+            (Mssql, "COMMIT"),
+            (Oracle, "ALTER SESSION SET CURRENT_SCHEMA = x"),
+            (Oracle, "COMMIT"),
+            (Oracle, "SAVEPOINT s"),
+            (Oracle, "BEGIN null; END;"),
+            (Oracle, "DECLARE x number; BEGIN null; END;"),
+            (Db2, "SET SCHEMA x"),
+            (Db2, "SET CURRENT SQLID = 'x'"),
+            (Db2, "CONNECT TO sample"),
+            (Db2, "COMMIT"),
+        ] {
+            assert!(classified(kind, sql).session_state, "{kind:?}: {sql}");
+        }
+        // T-SQL's `EXECUTE` is the call of a stored procedure, a write like `EXEC`.
+        for sql in ["EXEC dbo.p", "EXECUTE dbo.p @a = 1"] {
+            let class = classified(Mssql, sql);
+            assert!(!class.session_state, "{sql}");
+            assert_eq!(class.class, StatementClass::Write, "{sql}");
+        }
+        assert!(classified(ConnectionKind::PostgreSql, "EXECUTE p").session_state);
+    }
+
+    #[test]
+    fn what_reaches_beyond_the_tables_is_blocked_on_sql_server_oracle_and_db2() {
+        use ConnectionKind::{Db2, Mssql, Oracle};
+        for (kind, sql) in [
+            (Mssql, "SELECT * FROM OPENROWSET(BULK 'C:/x.csv', SINGLE_CLOB) AS r"),
+            (Mssql, "SELECT * FROM OPENQUERY(ls, 'select 1')"),
+            (Mssql, "SELECT NEXT VALUE FOR s"),
+            (Mssql, "SELECT * FROM sys.fn_get_audit_file('x', DEFAULT, DEFAULT)"),
+            (Oracle, "SELECT UTL_HTTP.REQUEST('http://x') FROM dual"),
+            (Oracle, "select sys.dbms_scheduler.x from dual"),
+            (Oracle, "SELECT s.NEXTVAL FROM dual"),
+            (Oracle, "SELECT * FROM t@remote"),
+            (Oracle, "SELECT BFILENAME('D', 'f') FROM dual"),
+            (Oracle, "SELECT httpuritype('http://x').getclob() FROM dual"),
+            (Db2, "SELECT NEXT VALUE FOR s FROM sysibm.sysdummy1"),
+            (Db2, "VALUES NEXTVAL FOR s"),
+            (Db2, "SELECT * FROM TABLE(SYSPROC.ADMIN_CMD('x'))"),
+            (Db2, "SELECT UTL_FILE.FOPEN('d', 'f', 'r') FROM sysibm.sysdummy1"),
+        ] {
+            assert!(classified(kind, sql).blocked_function.is_some(), "{kind:?}: {sql}");
+        }
+        for (kind, sql) in [
+            (Mssql, "SELECT 'openrowset(' AS s -- openquery("),
+            (Mssql, "SELECT next_value FROM t"),
+            (Oracle, "SELECT DBMS_LOB.GETLENGTH(c), dbms_random.value FROM t"),
+            (Oracle, "SELECT 'a@b.c' AS mail FROM dual"),
+            (Oracle, "SELECT last_name FROM employees WHERE note = 'faq''s'"),
+            (Oracle, "SELECT seq_nextval FROM t"),
+            (Db2, "SELECT CURRENT SCHEMA FROM sysibm.sysdummy1"),
+        ] {
+            assert_eq!(classified(kind, sql).blocked_function, None, "{kind:?}: {sql}");
+        }
+    }
+
+    #[test]
+    fn oracle_alternative_quoting_is_not_available_to_agents() {
+        for sql in ["SELECT q'[it's]' FROM dual", "SELECT Q'{a}' FROM dual", "SELECT nq'#x#' FROM dual", "SELECT 1 FROM dual WHERE a = 'x' || q'!y!'"] {
+            assert!(classified(ConnectionKind::Oracle, sql).unsupported_clause.is_some(), "{sql}");
+        }
+        for sql in ["SELECT faq FROM dual", "SELECT 'text' FROM t WHERE seq = 1", "SELECT 1 FROM dual"] {
+            assert_eq!(classified(ConnectionKind::Oracle, sql).unsupported_clause, None, "{sql}");
+        }
+        // The other engines do not have it.
+        assert_eq!(classified(ConnectionKind::Db2, "SELECT q'x' FROM t").unsupported_clause, None);
+    }
+
+    #[test]
+    fn server_administration_is_dangerous_in_the_classification() {
+        for (kind, sql) in [
+            (ConnectionKind::Mssql, "EXEC xp_cmdshell 'dir'"),
+            (ConnectionKind::Oracle, "ALTER SYSTEM SET x = 1"),
+            (ConnectionKind::Db2, "CALL SYSPROC.ADMIN_CMD('x')"),
+        ] {
+            let class = classified(kind, sql);
+            assert_eq!(class.class, StatementClass::Write, "{sql}");
+            assert!(class.danger.is_some(), "{sql}");
         }
     }
 }

@@ -27,9 +27,30 @@ pub enum ConnectionKind {
     MongoDb,
     Redis,
     DuckDb,
+    /// SQL Server (driver id `mssql`).
+    Mssql,
+    Oracle,
+    Db2,
 }
 
 impl ConnectionKind {
+    /// Every kind, in declaration order. The test that walks the app's own connection kinds
+    /// (`engine-connect`) maps each of them to one of these, so a kind added to the app cannot be
+    /// forgotten here.
+    pub const ALL: [Self; 11] = [
+        Self::PostgreSql,
+        Self::MySql,
+        Self::MariaDb,
+        Self::Sqlite,
+        Self::ClickHouse,
+        Self::MongoDb,
+        Self::Redis,
+        Self::DuckDb,
+        Self::Mssql,
+        Self::Oracle,
+        Self::Db2,
+    ];
+
     pub const fn driver_id(self) -> &'static str {
         match self {
             Self::PostgreSql => "postgresql",
@@ -40,6 +61,9 @@ impl ConnectionKind {
             Self::MongoDb => "mongodb",
             Self::Redis => "redis",
             Self::DuckDb => "duckdb",
+            Self::Mssql => "mssql",
+            Self::Oracle => "oracle",
+            Self::Db2 => "db2",
         }
     }
 
@@ -53,6 +77,9 @@ impl ConnectionKind {
             "mongodb" => Self::MongoDb,
             "redis" => Self::Redis,
             "duckdb" => Self::DuckDb,
+            "mssql" => Self::Mssql,
+            "oracle" => Self::Oracle,
+            "db2" => Self::Db2,
             _ => return None,
         })
     }
@@ -65,7 +92,10 @@ impl ConnectionKind {
             | Self::MariaDb
             | Self::Sqlite
             | Self::ClickHouse
-            | Self::DuckDb => Language::Sql,
+            | Self::DuckDb
+            | Self::Mssql
+            | Self::Oracle
+            | Self::Db2 => Language::Sql,
             Self::Redis => Language::Redis,
             Self::MongoDb => Language::Mongo,
         }
@@ -82,8 +112,45 @@ impl ConnectionKind {
             // DuckDB's own PEG tokenizer: dollar quotes, `E'..'` strings, nested block comments and
             // `` `..` `` names (a lexer that missed them could be made to read a `'` as a string).
             Self::DuckDb => SqlLexOptions::duckdb(),
+            Self::Mssql => SqlLexOptions::mssql(),
+            Self::Oracle => SqlLexOptions::oracle(),
+            Self::Db2 => SqlLexOptions::db2(),
             Self::MongoDb | Self::Redis => return None,
         })
+    }
+
+    /// The engine keeps a transaction on the one session that began it, so `begin_transaction`
+    /// can give an agent a session of its own (PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL
+    /// Server, Oracle, Db2). ClickHouse, MongoDB and Redis have none that fits.
+    pub const fn supports_transactions(self) -> bool {
+        matches!(
+            self,
+            Self::PostgreSql
+                | Self::MySql
+                | Self::MariaDb
+                | Self::Sqlite
+                | Self::DuckDb
+                | Self::Mssql
+                | Self::Oracle
+                | Self::Db2
+        )
+    }
+
+    /// Human name for messages.
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::PostgreSql => "PostgreSQL",
+            Self::MySql => "MySQL",
+            Self::MariaDb => "MariaDB",
+            Self::Sqlite => "SQLite",
+            Self::ClickHouse => "ClickHouse",
+            Self::MongoDb => "MongoDB",
+            Self::Redis => "Redis",
+            Self::DuckDb => "DuckDB",
+            Self::Mssql => "SQL Server",
+            Self::Oracle => "Oracle",
+            Self::Db2 => "Db2",
+        }
     }
 }
 
@@ -279,12 +346,25 @@ pub enum TxControl {
 }
 
 impl TxControl {
-    /// The statement the driver runs.
+    /// The statement the driver runs (the common spelling; see [`sql_for`](Self::sql_for)).
     pub const fn sql(self) -> &'static str {
         match self {
             Self::Begin => "BEGIN",
             Self::Commit => "COMMIT",
             Self::Rollback => "ROLLBACK",
+        }
+    }
+
+    /// The statement that does this on `kind`. `BEGIN` alone opens a block on SQL Server and a
+    /// PL/SQL block on Oracle, and Db2 starts a unit of work with the first statement, so those
+    /// three say it the way their drivers read it: SQL Server `BEGIN TRANSACTION`; Oracle `SET
+    /// TRANSACTION READ WRITE` (the driver then leaves the commit to the agent); Db2 `BEGIN
+    /// TRANSACTION` (the driver stops committing after each statement).
+    pub const fn sql_for(self, kind: ConnectionKind) -> &'static str {
+        match (self, kind) {
+            (Self::Begin, ConnectionKind::Mssql | ConnectionKind::Db2) => "BEGIN TRANSACTION",
+            (Self::Begin, ConnectionKind::Oracle) => "SET TRANSACTION READ WRITE",
+            _ => self.sql(),
         }
     }
 }

@@ -290,6 +290,9 @@ fn only_sql_connections_with_a_session_of_their_own_and_no_read_only_type_can_be
             (LITE, ConnectionKind::Sqlite),
             ("my", ConnectionKind::MySql),
             ("duck", ConnectionKind::DuckDb),
+            ("ms", ConnectionKind::Mssql),
+            ("ora", ConnectionKind::Oracle),
+            ("db2", ConnectionKind::Db2),
             ("ch", ConnectionKind::ClickHouse),
             ("rd", ConnectionKind::Redis),
         ],
@@ -298,7 +301,7 @@ fn only_sql_connections_with_a_session_of_their_own_and_no_read_only_type_can_be
     for id in ["ch", "rd"] {
         let outcome = fx.call("begin_transaction", json!({"connection_id": id}));
         assert_eq!(code(&outcome), "agent.unsupported", "{id}");
-        assert!(message(&outcome).contains("available on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB"), "{id}");
+        assert!(message(&outcome).contains("available on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle and Db2"), "{id}");
         assert!(fx.own(id).control_calls().is_empty());
     }
     // A read-only type refuses BEGIN: unsupported (its access is capped at `read` anyway).
@@ -317,6 +320,14 @@ fn only_sql_connections_with_a_session_of_their_own_and_no_read_only_type_can_be
     fx.begin(PG);
     fx.begin(LITE);
     fx.begin("duck");
+    // SQL Server, Oracle and Db2 say BEGIN the way their drivers read it.
+    for (id, begin) in [("ms", "BEGIN TRANSACTION"), ("ora", "SET TRANSACTION READ WRITE"), ("db2", "BEGIN TRANSACTION")] {
+        let transaction = fx.begin(id);
+        assert_eq!(fx.own(id).control_calls(), [TxControl::Begin], "{id}");
+        fx.ok("rollback_transaction", json!({"transaction_id": transaction}));
+        assert_eq!(fx.own(id).control_calls(), [TxControl::Begin, TxControl::Rollback], "{id}");
+        assert_eq!(TxControl::Begin.sql_for(fx.own(id).info.kind), begin);
+    }
     // A connection with access `off` is not described at all.
     fx.catalog.update("my", |info| info.agent_access = Some(AgentAccess::Off));
     assert_eq!(

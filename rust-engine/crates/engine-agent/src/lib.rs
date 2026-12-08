@@ -45,6 +45,7 @@ mod lock_timeout;
 mod mongo;
 mod mongo_filter;
 mod mongo_shell;
+mod server_sql;
 mod session_sql;
 #[allow(dead_code)]
 #[path = "../../engine-mongo-script/src/shell_value.rs"]

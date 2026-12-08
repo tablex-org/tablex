@@ -73,7 +73,7 @@ fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
 const CONNECTION_ID: &str = "Connection id from list_connections.";
 const ACCESS_LEVELS: [&str; 4] = ["off", "schema_only", "read", "read_write"];
 const ROUTINE_KINDS: [&str; 4] = ["function", "procedure", "trigger", "event"];
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 11] = [
     "postgresql",
     "mysql",
     "mariadb",
@@ -82,6 +82,9 @@ const KINDS: [&str; 8] = [
     "mongodb",
     "redis",
     "duckdb",
+    "mssql",
+    "oracle",
+    "db2",
 ];
 
 fn name_item() -> Value {
@@ -92,7 +95,7 @@ fn name_item() -> Value {
                 "kind",
                 string("database, schema, table, view, materialized_view, ..."),
             ),
-            ("comment", string("The comment of a table or view, where the database has one (PostgreSQL, MySQL, MariaDB, ClickHouse).")),
+            ("comment", string("The comment of a table or view, where the database has one (PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2).")),
         ],
         &["name", "kind"],
     )
@@ -675,7 +678,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                 description: if transactions {
                     concat!(
                         execute_batch_text!(),
-                        " With `use_transaction` the script is one transaction on a PostgreSQL, MySQL, MariaDB, SQLite or DuckDB \
+                        " With `use_transaction` the script is one transaction on a PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle or Db2 \
                         connection: it is committed when every statement succeeded, and when one fails \
                         everything is rolled back (`transaction` is `rolled_back`, and the failed \
                         statement is named); the user approves the changes once, with the script. With \
@@ -892,7 +895,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
         },
         ToolName::BeginTransaction => ToolSpec {
             name: tool.as_str(),
-            description: concat!("Begin a transaction on a PostgreSQL, MySQL, MariaDB, SQLite or DuckDB connection, on a session of its own. \
+            description: concat!("Begin a transaction on a PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle or Db2 connection, on a session of its own. \
                 Needs access `read_write` and the user's permission to change data through this front end. \
                 Run statements in it with execute_query and `transaction_id`; nothing a write does is \
                 committed until commit_transaction, and the user is asked to approve the commit with the list \

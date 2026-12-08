@@ -44,6 +44,12 @@ const MYSQL_IMPLICIT_COMMIT: &[&str] = &[
     "XA",
 ];
 
+/// The first words of the statements that make Oracle commit the open transaction (all DDL).
+const ORACLE_IMPLICIT_COMMIT: &[&str] = &[
+    "ALTER", "ANALYZE", "AUDIT", "COMMENT", "CREATE", "DROP", "FLASHBACK", "GRANT", "NOAUDIT", "PURGE",
+    "RENAME", "REVOKE", "TRUNCATE",
+];
+
 /// Tables a `get_schema_context` call may name in `tables`.
 /// What `execute_and_show` says when it only put a DuckDB query in the editor (see there).
 const DUCKDB_NOT_RUN: &str = "The query is in an editor tab but was not run: DuckDB SQL can read and write files and reach the network, so it is never run from here. Tell the user to run it in tablex (the Run button), or use execute_query, which runs it with file access turned off.";
@@ -4145,6 +4151,13 @@ impl ToolLayer {
                     .into(),
             ));
         }
+        // Oracle commits by itself before and after every DDL statement.
+        if kind == ConnectionKind::Oracle && ORACLE_IMPLICIT_COMMIT.contains(&classified.verb.as_str()) {
+            return Err(AgentError::Unsupported(format!(
+                "{} is not available inside a transaction on oracle: it makes the server COMMIT the transaction by itself, which a rollback cannot undo. Run it outside a transaction",
+                classified.verb
+            )));
+        }
         if matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb)
             && MYSQL_IMPLICIT_COMMIT.contains(&classified.verb.as_str())
         {
@@ -4172,15 +4185,8 @@ impl ToolLayer {
 
     /// Why a connection cannot have a transaction, whatever its access.
     fn transactions_unsupported(info: &ConnectionInfo) -> Option<&'static str> {
-        const ONLY: &str = "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite and DuckDB connections";
-        if !matches!(
-            info.kind,
-            ConnectionKind::PostgreSql
-                | ConnectionKind::Sqlite
-                | ConnectionKind::MySql
-                | ConnectionKind::MariaDb
-                | ConnectionKind::DuckDb
-        ) {
+        const ONLY: &str = "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle and Db2 connections";
+        if !info.kind.supports_transactions() {
             return Some(ONLY);
         }
         if info.connection_type.read_only {
@@ -4480,7 +4486,7 @@ impl ToolLayer {
             language: Language::Sql,
             database: None,
             collection: None,
-            statement: TxControl::Begin.sql(),
+            statement: TxControl::Begin.sql_for(info.kind),
             script: None,
             dangerous: None,
             transaction: None,
@@ -4494,7 +4500,7 @@ impl ToolLayer {
         if self.audit.as_ref().is_some_and(|audit| !audit.is_healthy()) {
             return Err(AgentError::AuditUnavailable);
         }
-        trace.statement = Some(TxControl::Begin.sql().into());
+        trace.statement = Some(TxControl::Begin.sql_for(info.kind).into());
         // One open or close per connection at a time, shared with `revoke` and `close_session`: one
         // that comes after this begin started sees the transaction and rolls it back.
         let Some(_gate) = self.enter(&info.id, Some(cancel)) else {

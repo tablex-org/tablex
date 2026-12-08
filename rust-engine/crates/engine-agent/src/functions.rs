@@ -153,8 +153,62 @@ const SQLITE: &[Pattern] = &[
     "fts3_tokenizer",
 ];
 
+/// SQL Server: `OPENROWSET` (with `BULK`, reads a file of the server; also reaches other servers),
+/// `OPENDATASOURCE` and `OPENQUERY` reach other servers and run text there, and the table
+/// functions that read the server's own files (`fn_xe_file_target_read_file`, `fn_get_audit_file`,
+/// `fn_trace_gettable`) or its transaction log (`fn_dblog`, `fn_dump_dblog`).
+const MSSQL: &[Pattern] = &[
+    "openrowset",
+    "opendatasource",
+    "openquery",
+    "fn_xe_file_target_read_file",
+    "fn_get_audit_file",
+    "fn_trace_gettable",
+    "fn_dblog",
+    "fn_dump_dblog",
+];
+
+/// Oracle: `BFILENAME` names a file of the server; the URI types (`HTTPURITYPE('http://...')`,
+/// `DBURITYPE`) fetch from the network or the database. The packages that reach files, the network
+/// and server state are judged by the package name, see [`package_blocked`].
+const ORACLE: &[Pattern] = &["bfilename", "httpuritype", "xdburitype", "dburitype", "urifactory", "sys_dburigen"];
+
+/// Db2: `ADMIN_CMD` runs the server's administrative commands (`EXPORT`, `LOAD`, `BACKUP`...). The
+/// modules that reach files and the network are judged by the module name, see [`package_blocked`].
+const DB2: &[Pattern] = &["admin_cmd"];
+
+/// Oracle and Db2 packages (modules) that read or write files, call out to the network, run text or
+/// schedule jobs: any `NAME.` of these, wherever it appears, is refused. `DBMS_*` is refused except
+/// the packages below, which only compute or read the catalog.
+fn package_blocked(kind: ConnectionKind, name: &str) -> bool {
+    const SAFE: &[&str] = &[
+        "dbms_lob",
+        "dbms_random",
+        "dbms_utility",
+        "dbms_metadata",
+        "dbms_xplan",
+        "dbms_assert",
+        "dbms_output",
+        "dbms_crypto",
+    ];
+    if !matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2) {
+        return false;
+    }
+    let name = name.to_ascii_lowercase();
+    if name.starts_with("utl_") || name.starts_with("owa_") {
+        return true;
+    }
+    if kind == ConnectionKind::Oracle && matches!(name.as_str(), "htp" | "htf" | "wpg_docload" | "ctx_ddl") {
+        return true;
+    }
+    name.starts_with("dbms_") && !SAFE.contains(&name.as_str())
+}
+
 fn table(kind: ConnectionKind) -> &'static [Pattern] {
     match kind {
+        ConnectionKind::Mssql => MSSQL,
+        ConnectionKind::Oracle => ORACLE,
+        ConnectionKind::Db2 => DB2,
         ConnectionKind::ClickHouse => CLICKHOUSE,
         ConnectionKind::PostgreSql => POSTGRESQL,
         ConnectionKind::MySql | ConnectionKind::MariaDb => MYSQL,
@@ -198,6 +252,8 @@ enum Token {
     Dot,
     Semicolon,
     Equals,
+    /// `@` (Oracle: a database link `table@link`).
+    At,
     Other,
 }
 
@@ -422,6 +478,10 @@ impl<'a> Scanner<'a> {
                 self.at += 1;
                 Token::Equals
             }
+            b'@' => {
+                self.at += 1;
+                Token::At
+            }
             _ => {
                 self.at += 1;
                 Token::Other
@@ -505,6 +565,9 @@ pub fn blocked_function(
                     ConnectionKind::MySql | ConnectionKind::MariaDb | ConnectionKind::ClickHouse
                 ),
                 ("FROM", Some("INFILE")) => kind == ConnectionKind::ClickHouse,
+                // A sequence advances for everybody, whatever the transaction does.
+                ("NEXT", Some("VALUE")) => matches!(kind, ConnectionKind::Mssql | ConnectionKind::Db2),
+                ("NEXTVAL", _) => matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2),
                 ("LOAD", Some("DATA" | "XML")) => {
                     matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb)
                         && starts_statement(&tokens, index)
@@ -517,9 +580,19 @@ pub fn blocked_function(
             };
             if is_clause {
                 return Some(match next {
-                    Some(next) if upper != "HANDLER" => format!("{upper} {next}"),
+                    Some(next) if upper != "HANDLER" && upper != "NEXTVAL" => format!("{upper} {next}"),
                     _ => upper,
                 });
+            }
+        }
+        // Oracle: `table@link` reads another database.
+        if kind == ConnectionKind::Oracle && *token == Token::At {
+            return Some("a database link (`name@link`)".to_owned());
+        }
+        // Oracle and Db2: a package that reaches files, the network or server state.
+        if let (Token::Word(name) | Token::Ident { text: name, .. }, Some(Token::Dot)) = (token, tokens.get(index + 1)) {
+            if package_blocked(kind, name) {
+                return Some(crate::sanitize::clean_name(name, crate::sanitize::MAX_NAME_CHARS));
             }
         }
         // Calls: a name followed by `(`.
@@ -1131,6 +1204,9 @@ pub fn unsupported_clause(
     kind: ConnectionKind,
     options: &SqlLexOptions,
 ) -> Option<String> {
+    if kind == ConnectionKind::Oracle {
+        return oracle_alternative_quote(sql);
+    }
     if kind != ConnectionKind::ClickHouse {
         return None;
     }
@@ -1142,6 +1218,22 @@ pub fn unsupported_clause(
             Some(CLICKHOUSE_CLAUSE.to_owned())
         }
         _ => None,
+    })
+}
+
+/// Oracle `q'[...]'` (alternative quoting) ends at its own delimiter, not at the next `'`: the lexer
+/// does not read it, so text after one could be hidden from, or shown wrongly to, every check. Found
+/// in the raw text (a `q'` inside a string is refused too: write the string with doubled quotes).
+fn oracle_alternative_quote(sql: &str) -> Option<String> {
+    let bytes = sql.as_bytes();
+    (1..bytes.len()).find_map(|at| {
+        let quote = bytes[at] == b'\'' && matches!(bytes[at - 1], b'q' | b'Q');
+        let word_byte = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$' | b'#');
+        // `q'..'` or `nq'..'`, at the start of a word.
+        let boundary = at < 2
+            || !word_byte(bytes[at - 2])
+            || (matches!(bytes[at - 2], b'n' | b'N') && (at < 3 || !word_byte(bytes[at - 3])));
+        (quote && boundary).then(|| "q'...' alternative quoting (write the string with doubled quotes)".to_owned())
     })
 }
 
@@ -1182,7 +1274,7 @@ pub fn first_word(sql: &str, options: &SqlLexOptions) -> String {
         .into_iter()
         .find_map(|token| match token {
             Token::Word(word) => Some(word.to_ascii_uppercase()),
-            Token::Open | Token::Other | Token::Equals | Token::Ident { .. } | Token::Dot => None,
+            Token::Open | Token::Other | Token::At | Token::Equals | Token::Ident { .. } | Token::Dot => None,
             Token::Semicolon => None,
         })
         .unwrap_or_default()

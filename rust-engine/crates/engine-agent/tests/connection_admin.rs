@@ -210,7 +210,7 @@ fn the_arguments_are_validated_before_the_admin_sees_them() {
     let rig = rig(None, ApprovalDecision::Approve, true);
     for (tool, args) in [
         ("add_connection", json!({"name": "x"})),
-        ("add_connection", json!({"name": "x", "kind": "oracle"})),
+        ("add_connection", json!({"name": "x", "kind": "sybase"})),
         ("add_connection", json!({"name": "x", "kind": "sqlite", "path": "/a.db", "ssh": {"host": "b"}})),
         ("add_connection", json!({"name": "x", "kind": "postgresql", "host": "h", "options": {"tls": "maybe"}})),
         ("add_connection", json!({"name": "x", "kind": "postgresql", "host": "h", "port": "5432"})),
@@ -221,7 +221,7 @@ fn the_arguments_are_validated_before_the_admin_sees_them() {
     }
     assert!(rig.admin.calls().is_empty());
     // Not even the password of a refused request reaches the model.
-    let result = rig.layer.call("add_connection", json!({"name": "x", "kind": "oracle", "password": SECRET}));
+    let result = rig.layer.call("add_connection", json!({"name": "x", "kind": "sybase", "password": SECRET}));
     assert!(!message(&result).contains(SECRET));
 }
 
