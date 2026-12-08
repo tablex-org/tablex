@@ -12,11 +12,27 @@ A fast, native, cross-platform database client written in Rust with [GPUI](https
 
 ## Databases
 
-PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, IBM Db2, SQLite, DuckDB, MongoDB, Redis and ClickHouse. Each is a separate driver, installed from **Driver Manager** inside the app.
+<p>
+<img src="https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
+<img src="https://img.shields.io/badge/MySQL-4479A1?logo=mysql&logoColor=white" alt="MySQL" />
+<img src="https://img.shields.io/badge/MariaDB-003545?logo=mariadb&logoColor=white" alt="MariaDB" />
+<img src="https://img.shields.io/badge/SQL%20Server-CC2927?logo=microsoftsqlserver&logoColor=white" alt="SQL Server" />
+<img src="https://img.shields.io/badge/Oracle-F80000?logo=oracle&logoColor=white" alt="Oracle" />
+<img src="https://img.shields.io/badge/IBM%20Db2-054ADA?logo=ibm&logoColor=white" alt="IBM Db2" />
+<img src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white" alt="SQLite" />
+<img src="https://img.shields.io/badge/DuckDB-FFF000?logo=duckdb&logoColor=black" alt="DuckDB" />
+<img src="https://img.shields.io/badge/ClickHouse-FFCC01?logo=clickhouse&logoColor=black" alt="ClickHouse" />
+<img src="https://img.shields.io/badge/MongoDB-47A248?logo=mongodb&logoColor=white" alt="MongoDB" />
+<img src="https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white" alt="Redis" />
+<img src="https://img.shields.io/badge/Valkey-6983FF" alt="Valkey" />
+<img src="https://img.shields.io/badge/CockroachDB-6933FF?logo=cockroachlabs&logoColor=white" alt="CockroachDB" />
+<img src="https://img.shields.io/badge/TiDB-DC150B?logo=tidb&logoColor=white" alt="TiDB" />
+<img src="https://img.shields.io/badge/Supabase-3FCF8E?logo=supabase&logoColor=white" alt="Supabase" />
+<img src="https://img.shields.io/badge/Amazon%20Redshift-8C4FFF?logo=amazonredshift&logoColor=white" alt="Amazon Redshift" />
+<a href="https://tablex-org.github.io/docs/introduction.html#databases"><img src="https://img.shields.io/badge/and%20more-555555" alt="and more" /></a>
+</p>
 
-### Redis
-
-Redis and Valkey connect as a single server, to the master a set of **Sentinels** watches, or to a **Cluster**: the **Mode** of the connection form picks one. A Sentinel connection takes the Sentinels (the first in Host and Port, the others in **Other Sentinels**), the **Master name** and, when the Sentinels have a login of their own, its user and password; after a failover the next call reaches the new master. A cluster connection takes seed nodes the same way and has database 0 only: the sidebar scans every master, a key's commands go to its node, keys of several slots are the server's `CROSSSLOT` error, and the Process List, Server Dashboard and Slowlog read every master. TLS covers every node. Neither can go through an SSH tunnel or a proxy (the nodes name each other by their own addresses), and both need Redis driver 0.1.5 or later (**Driver Manager → Updates**).
+Each database has its own driver, installed from **Driver Manager** inside the app. [The full list](https://tablex-org.github.io/docs/introduction.html#databases) includes the servers and cloud services that speak one of these protocols.
 
 ## Features
 
