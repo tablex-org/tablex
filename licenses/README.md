@@ -1,11 +1,11 @@
 # Third-party licences
 
-tablex is licensed under AGPL-3.0-only. The libraries it is built with keep their own licences; this
+tablex is licensed under Apache-2.0 (releases up to 0.1.18: AGPL-3.0-only). The libraries it is built with keep their own licences; this
 folder lists the ones its drivers bundle.
 
 ## Drivers
 
-Every driver is tablex code and is released under AGPL-3.0-only, like the app. Each one is built
+Every driver is tablex code and is released under Apache-2.0, like the app (drivers up to 0.1.18 were AGPL-3.0-only). Each one is built
 with the client library of its database, which keeps its own licence:
 
 | Driver | Client library it bundles | Licence of that library |
@@ -18,7 +18,7 @@ with the client library of its database, which keeps its own licence:
 | DuckDB | `duckdb`, DuckDB | MIT |
 | SQL Server | `tiberius` (vendored in `rust-engine/vendor/tiberius`, changed) | MIT OR Apache-2.0 |
 | ClickHouse | none (HTTP with `ureq`) | MIT OR Apache-2.0 |
-| IBM Db2 | `engine-drda` (our own clean-room DRDA client, `rust-engine/crates/engine-drda`; no IBM client libraries) | AGPL-3.0-only (the project's own) |
+| IBM Db2 | `engine-drda` (our own clean-room DRDA client, `rust-engine/crates/engine-drda`; no IBM client libraries) | Apache-2.0 (the project's own) |
 | Oracle | `oracledb` (Oracle's own pure-Rust client, vendored in `rust-engine/vendor/oracledb`, changed; no Oracle Client libraries) | UPL-1.0 OR Apache-2.0 |
 
 ## Vendored code

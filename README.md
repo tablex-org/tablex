@@ -110,7 +110,7 @@ Tests that need a live database are ignored by default; they read `TABLEX_TEST_*
 
 ## Licence
 
-AGPL-3.0, see `LICENSE`. The libraries tablex is built with keep their own licences; see `licenses/`.
+Apache-2.0 since 0.1.19; releases up to 0.1.18 were AGPL-3.0. See `LICENSE` and `NOTICE`. The name and logo are not covered by the licence: see [TRADEMARKS.md](TRADEMARKS.md). The libraries tablex is built with keep their own licences; see `licenses/`.
 
 ## Feedback
 
