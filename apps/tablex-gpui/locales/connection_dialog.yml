@@ -323,33 +323,43 @@ connection_dialog:
   redis_mode:
     en: Mode
     vi: Chế độ
+    zh-CN: 模式
   redis_master:
     en: Master name
     vi: Tên master
+    zh-CN: 主节点名称
   redis_master_placeholder:
     en: "The name the Sentinels watch, e.g. mymaster"
     vi: "Tên mà các Sentinel theo dõi, ví dụ mymaster"
+    zh-CN: 哨兵所监控的名称，例如 mymaster
   redis_other_sentinels:
     en: Other Sentinels
     vi: Sentinel khác
+    zh-CN: 其他哨兵
   redis_other_nodes:
     en: Other seed nodes
     vi: Node khởi tạo khác
+    zh-CN: 其他种子节点
   redis_nodes_placeholder:
     en: "host:port, host:port"
     vi: "host:port, host:port"
+    zh-CN: host:port, host:port
   redis_sentinel_user:
     en: Sentinel user
     vi: User của Sentinel
+    zh-CN: 哨兵用户
   redis_sentinel_user_placeholder:
     en: "Only if the Sentinels have their own login"
     vi: "Chỉ khi Sentinel có tài khoản riêng"
+    zh-CN: 仅当哨兵有自己的登录时填写
   redis_sentinel_password:
     en: Sentinel password
     vi: Mật khẩu Sentinel
+    zh-CN: 哨兵密码
   redis_sentinel_password_placeholder:
     en: "Optional; saved with the connection's password"
     vi: "Tuỳ chọn; lưu cùng mật khẩu của kết nối"
+    zh-CN: 可选；与连接的密码一起保存
   use_tls_rediss:
     en: "Use TLS (rediss://)"
     vi: "Dùng TLS (rediss://)"

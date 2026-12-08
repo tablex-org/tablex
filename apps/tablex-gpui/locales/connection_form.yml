@@ -15,18 +15,23 @@ connection_form:
   redis_mode_standalone:
     en: "Standalone"
     vi: "Máy chủ đơn"
+    zh-CN: 单机
   redis_mode_sentinel:
     en: "Sentinel"
     vi: "Sentinel"
+    zh-CN: 哨兵
   redis_mode_cluster:
     en: "Cluster"
     vi: "Cluster"
+    zh-CN: 集群
   redis_master_required:
     en: "Enter the name of the master the Sentinels watch"
     vi: "Nhập tên master mà các Sentinel theo dõi"
+    zh-CN: 请输入哨兵所监控的主节点名称
   redis_node_invalid:
     en: "`%{p1}` is not a node: write host or host:port"
     vi: "`%{p1}` không phải một node: viết host hoặc host:port"
+    zh-CN: "`%{p1}` 不是节点：请写 host 或 host:port"
   uri_required:
     en: "Connection URI is required"
     vi: "Cần nhập URI kết nối"
