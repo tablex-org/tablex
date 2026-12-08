@@ -119,13 +119,12 @@ fn open_wide_grid_window(
         theme::init(app);
         actions::bind_keys(app);
     });
-    let handle = cx.update(|app| {
+    let task = cx.update(|app| {
         let bounds = gpui::Bounds {
             origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
             size: gpui::size(gpui::px(1200.0), gpui::px(700.0)),
         };
-        let handle = app
-            .open_window(
+        app.open_window(
                 gpui::WindowOptions {
                     window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -135,13 +134,15 @@ fn open_wide_grid_window(
                     cx.new(|cx| gpui_component::Root::new(view, window, cx))
                 },
             )
-            .expect("the benchmark window should open");
-        // As `BenchAppContext::add_empty_window` does: an inactive window is
-        // frame-throttled, which would hide the cost being measured.
-        app.update_window(handle.into(), |_, window, _| window.activate_window())
-            .expect("the benchmark window should activate");
-        handle
     });
+    // open_window is async since gpui-pre 0.3.16: run the app until the window exists.
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let sink = opened.clone();
+    cx.foreground_executor().spawn(async move { *sink.borrow_mut() = Some(task.await) }).detach();
+    let handle = cx.run_until(|| opened.borrow_mut().take()).expect("the benchmark window should open");
+    // As `BenchAppContext::add_empty_window` does: an inactive window is frame-throttled.
+    cx.update(|app| app.update_window(handle.into(), |_, window, _| window.activate_window()))
+        .expect("the benchmark window should activate");
     let root = handle.entity(&*cx).expect("window root should be alive");
     let app = cx.read(|cx| {
         root.read(cx)
