@@ -727,7 +727,7 @@ impl AppRoot {
                         this.report_error(Area::Export, Some(&connection), &error);
                         window.open_alert_dialog(cx, move |dialog, _, _| dialog.title(t!("redis.download_failed")).child(error.clone()))
                     }
-                }
+                };
                 cx.notify();
             });
         })

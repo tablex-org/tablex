@@ -1,6 +1,6 @@
-# Vendored gpui-pre-macros 0.3.15
+# Vendored gpui-pre-macros 0.3.16
 
-A copy of `gpui-pre-macros` 0.3.15 from crates.io (Apache-2.0, licence in this directory) minus its
+A copy of `gpui-pre-macros` 0.3.16 from crates.io (Apache-2.0, licence in this directory) minus its
 tests, with one change. The workspace uses it through `[patch.crates-io]` in the root `Cargo.toml`.
 
 1. **Test teardown quits the test context.** The `#[gpui::test]` teardown (`src/test.rs`, the three

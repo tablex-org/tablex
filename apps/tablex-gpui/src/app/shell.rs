@@ -978,13 +978,15 @@ pub(crate) fn open_with_scenario(scenario: Option<UiScenario>, cx: &mut gpui::Ap
             root
         },
     );
-    if let Err(error) = opened {
+    // The window opens on the next turn of the event loop.
+    cx.spawn(async move |cx| match opened.await {
+        // After the first window exists: install the menu bar and take the
+        // foreground so the previous app's menus do not stay on screen.
+        Ok(_) => cx.update(|cx| super::menus::finish_launch(cx, |cx| cx.activate(true))),
         // No graphics backend: a panic would leave a double-click with no window and no word.
-        super::window_failure::report_and_exit(&error);
-    }
-    // After the first window exists: install the menu bar and take the
-    // foreground so the previous app's menus do not stay on screen.
-    super::menus::finish_launch(cx, |cx| cx.activate(true));
+        Err(error) => super::window_failure::report_and_exit(&error),
+    })
+    .detach();
 }
 
 #[cfg(test)]

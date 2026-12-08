@@ -449,7 +449,10 @@ impl AppRoot {
                 let content = cx.new(|cx| ResultsWindow::new(content_root, tab_id, shown, content, window_title, window, cx));
                 cx.new(|cx| gpui_component::Root::new(content, window, cx))
             });
-            root.update(cx, |this, cx| {
+            // The window opens on the next turn of the event loop: settle it when the task is done.
+            cx.spawn(async move |cx| {
+              let opened = opened.await;
+              cx.update(|cx| root.update(cx, |this, cx| {
                 // Still wanted: the place may have changed while the window opened.
                 let wanted = match content {
                     WindowContent::Results => this.results_place(tab_id) == ResultsPlace::Window,
@@ -526,7 +529,9 @@ impl AppRoot {
                         cx.notify();
                     }
                 }
-            });
+              }));
+            })
+            .detach();
         });
     }
 

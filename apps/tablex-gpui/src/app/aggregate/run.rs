@@ -622,7 +622,7 @@ fn export_result_dialog(
                     .child(message.clone()),
             )
         }),
-    }
+    };
 }
 
 /// `~/Downloads/tablex/<collection>-<name>-<id>.<ext>` (the folder the other

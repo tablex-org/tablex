@@ -438,7 +438,7 @@ impl AppRoot {
                     dialog.title("Export failed").child(error.clone())
                 })
             }
-        }
+        };
         self.notify_tab(tab_id, cx);
     }
 }
