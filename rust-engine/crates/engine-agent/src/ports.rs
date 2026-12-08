@@ -624,6 +624,13 @@ pub enum ApprovalDecision {
     Unanswered {
         reason: String,
     },
+    /// The tool layer took the question back before anybody answered: its session closed, or it
+    /// waited longer than [`WriteApprover::wait_limit`] (the call's token is
+    /// [`withdrawn`](CancelToken::withdrawn)). Nobody said no, so a front end must not count it as
+    /// a decline; a client that gave up on the call is not this (that is a no, as before).
+    Withdrawn {
+        reason: String,
+    },
 }
 
 /// Asked before a write when the access is `read + write`. The in-app
@@ -657,6 +664,14 @@ pub trait WriteApprover: Send + Sync {
     /// being added, is put to a person, so the commit is too. Default: always reviewable.
     fn commit_reviewable(&self, _statements: &[String], _asked_writes: bool) -> Result<(), String> {
         Ok(())
+    }
+
+    /// The longest a question may stay open: the layer takes it back (see
+    /// [`ApprovalDecision::Withdrawn`]) when no answer came in that time, and nothing runs. Read
+    /// for each question, so a changed setting applies to the next one. `None`: no limit, which is
+    /// the default.
+    fn wait_limit(&self) -> Option<std::time::Duration> {
+        None
     }
 
     /// `false`: a dangerous statement on this connection is refused without asking. Default:

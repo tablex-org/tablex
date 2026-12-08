@@ -1433,7 +1433,11 @@ struct Waits {
     commit_asked: Latch,
     answered: std::sync::atomic::AtomicBool,
     saw_cancel: std::sync::atomic::AtomicBool,
+    /// The cancel it saw was the layer taking the question back ([`CancelToken::withdrawn`]).
+    saw_withdrawn: std::sync::atomic::AtomicBool,
     ignore_cancel: bool,
+    /// The longest the question may stay open (`None`: no limit).
+    limit: Option<Duration>,
 }
 
 impl WriteApprover for Waits {
@@ -1447,6 +1451,7 @@ impl WriteApprover for Waits {
         loop {
             if !self.ignore_cancel && cancel.is_cancelled() {
                 self.saw_cancel.store(true, Ordering::SeqCst);
+                self.saw_withdrawn.store(cancel.withdrawn(), Ordering::SeqCst);
                 return ApprovalDecision::Deny {
                     reason: Some("cancelled".into()),
                 };
@@ -1458,16 +1463,30 @@ impl WriteApprover for Waits {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
+
+    fn wait_limit(&self) -> Option<Duration> {
+        self.limit
+    }
 }
 
 fn waiting_fixture(ignore_cancel: bool) -> (Fixture, Arc<Waits>) {
+    waiting_fixture_with(ignore_cancel, None, None)
+}
+
+fn waiting_fixture_with(
+    ignore_cancel: bool,
+    limit: Option<Duration>,
+    idle: Option<Duration>,
+) -> (Fixture, Arc<Waits>) {
     let waits = Arc::new(Waits {
         ignore_cancel,
+        limit,
         ..Waits::default()
     });
     let fx = fixture(Options {
         approver: Some(waits.clone()),
         pinned: true,
+        idle,
         ..Options::default()
     });
     fx.shared(PG).set_behavior(Behavior::Affected(1));
@@ -1601,4 +1620,148 @@ fn closing_the_session_withdraws_the_commit_question_too() {
     assert!(waits.saw_cancel.load(Ordering::SeqCst));
     assert!(!fx.own(PG).control_calls().contains(&TxControl::Commit));
     assert!(approval_notes(&fx, "commit_transaction")[0].starts_with("withdrawn"));
+}
+
+// ------------------------------------------------------------------ the wait limit
+
+const LIMIT: Duration = Duration::from_millis(150);
+
+#[test]
+fn a_question_nobody_answers_is_withdrawn_at_the_limit_and_nothing_runs() {
+    let (fx, waits) = waiting_fixture_with(false, Some(LIMIT), None);
+    fx.ok("open_session", json!({"connection_id": PG}));
+    let started = Instant::now();
+    let call = write_in_thread(
+        &fx,
+        json!({"connection_id": PG, "statement": "INSERT INTO t VALUES (1)"}),
+        &CancelToken::new(),
+    );
+    waits.asked.wait();
+    let outcome = call.join().unwrap();
+    assert!(started.elapsed() >= LIMIT, "it waited the limit out");
+    assert_eq!(code(&outcome), "agent.write_refused", "{outcome:?}");
+    assert_eq!(
+        message(&outcome),
+        "no answer to the approval of this SQL statement within 150 ms, so it was withdrawn and nothing ran; ask the user and send it again"
+    );
+    assert!(waits.saw_cancel.load(Ordering::SeqCst), "the approver was told to take the question back");
+    assert!(waits.saw_withdrawn.load(Ordering::SeqCst), "and that it was the layer, not the client");
+    assert_eq!(statements_run(&fx), 0, "nothing ran");
+    assert_eq!(approval_notes(&fx, "execute_query"), ["timed out after 150 ms"]);
+    // The session is still there for the next call.
+    fx.ok("execute_query", json!({"connection_id": PG, "statement": "SELECT 1"}));
+}
+
+#[test]
+fn a_yes_that_comes_after_the_limit_runs_nothing() {
+    // An approver that never looks at the token answers once the limit has passed.
+    let (fx, waits) = waiting_fixture_with(true, Some(LIMIT), None);
+    fx.ok("open_session", json!({"connection_id": PG}));
+    let call = write_in_thread(
+        &fx,
+        json!({"connection_id": PG, "statement": "INSERT INTO t VALUES (1)"}),
+        &CancelToken::new(),
+    );
+    waits.asked.wait();
+    std::thread::sleep(LIMIT * 3);
+    waits.answered.store(true, Ordering::SeqCst);
+    let outcome = call.join().unwrap();
+    assert_eq!(code(&outcome), "agent.write_refused", "{outcome:?}");
+    assert!(message(&outcome).contains("within 150 ms"), "{}", message(&outcome));
+    assert_eq!(statements_run(&fx), 0);
+    assert_eq!(approval_notes(&fx, "execute_query"), ["approved, then timed out after 150 ms"]);
+}
+
+#[test]
+fn an_answer_inside_the_limit_runs_the_statement_and_does_not_wait_for_the_limit() {
+    let (fx, waits) = waiting_fixture_with(false, Some(Duration::from_secs(60)), None);
+    fx.ok("open_session", json!({"connection_id": PG}));
+    waits.answered.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+    let outcome = fx.call("execute_query", json!({"connection_id": PG, "statement": "INSERT INTO t VALUES (1)"}));
+    assert!(!outcome.is_error(), "{outcome:?}");
+    assert!(started.elapsed() < Duration::from_secs(10), "the timer did not hold the call up");
+    assert_eq!(statements_run(&fx), 1);
+    // The start of the write and its outcome are two lines of the audit log.
+    assert!(approval_notes(&fx, "execute_query").iter().all(|note| note == "approved"));
+}
+
+#[test]
+fn with_no_limit_a_question_waits_for_as_long_as_it_takes() {
+    let (fx, waits) = waiting_fixture_with(false, None, None);
+    fx.ok("open_session", json!({"connection_id": PG}));
+    let call = write_in_thread(
+        &fx,
+        json!({"connection_id": PG, "statement": "INSERT INTO t VALUES (1)"}),
+        &CancelToken::new(),
+    );
+    waits.asked.wait();
+    // Several times what the tests above use as a limit.
+    std::thread::sleep(LIMIT * 4);
+    assert!(!call.is_finished(), "still waiting");
+    waits.answered.store(true, Ordering::SeqCst);
+    let outcome = call.join().unwrap();
+    assert!(!outcome.is_error(), "{outcome:?}");
+    assert_eq!(statements_run(&fx), 1);
+    // The start of the write and its outcome are two lines of the audit log.
+    assert!(approval_notes(&fx, "execute_query").iter().all(|note| note == "approved"));
+}
+
+#[test]
+fn a_commit_question_nobody_answers_is_withdrawn_and_the_transaction_stays_open() {
+    let idle = Duration::from_millis(700);
+    let (fx, waits) = waiting_fixture_with(false, Some(LIMIT), Some(idle));
+    fx.ok("open_session", json!({"connection_id": PG}));
+    let tx = fx.begin_only(PG);
+    // The statement in the transaction is asked about too: answer that one, then leave the commit.
+    waits.answered.store(true, Ordering::SeqCst);
+    assert!(!fx.run_in(PG, &tx, "INSERT INTO t VALUES (1)").is_error());
+    waits.answered.store(false, Ordering::SeqCst);
+    let outcome = commit_in_thread(&fx, &tx).join().unwrap();
+    assert_eq!(code(&outcome), "agent.write_refused", "{outcome:?}");
+    let text = message(&outcome);
+    assert!(
+        text.starts_with("no answer to the approval of this commit within 150 ms, so it was withdrawn and nothing ran; ask the user and send it again"),
+        "{text}"
+    );
+    assert!(text.contains("still open and nothing is committed"), "{text}");
+    assert!(waits.saw_withdrawn.load(Ordering::SeqCst));
+    assert!(!fx.own(PG).control_calls().contains(&TxControl::Commit), "no COMMIT was sent");
+    assert_eq!(approval_notes(&fx, "commit_transaction"), ["timed out after 150 ms"]);
+    // The transaction is as it was: it takes another statement, and then the idle rule rolls it
+    // back like any other transaction nobody calls for.
+    waits.answered.store(true, Ordering::SeqCst);
+    assert!(!fx.run_in(PG, &tx, "INSERT INTO t VALUES (2)").is_error());
+    assert_eq!(fx.layer.expire_idle_transactions(), 0, "not idle yet");
+    std::thread::sleep(idle + Duration::from_millis(100));
+    assert_eq!(fx.layer.expire_idle_transactions(), 1);
+    assert_eq!(fx.own(PG).control_calls().last(), Some(&TxControl::Rollback));
+    assert!(!fx.own(PG).control_calls().contains(&TxControl::Commit));
+}
+
+#[test]
+fn the_approver_can_tell_the_layer_withdrawing_a_question_from_the_client_giving_up() {
+    // The first is not a decline for the MCP approver, the second is: see its `Answer::Withdrawn`.
+    let (fx, waits) = waiting_fixture(false);
+    let session = open_pinned(&fx);
+    let call = write_in_thread(
+        &fx,
+        json!({"connection_id": PG, "session_id": session, "statement": "INSERT INTO t VALUES (1)"}),
+        &CancelToken::new(),
+    );
+    waits.asked.wait();
+    fx.ok("close_session", json!({"session_id": session}));
+    call.join().unwrap();
+    assert!(waits.saw_cancel.load(Ordering::SeqCst));
+    assert!(waits.saw_withdrawn.load(Ordering::SeqCst), "a closed session withdraws the question");
+
+    let (fx, waits) = waiting_fixture(false);
+    fx.ok("open_session", json!({"connection_id": PG}));
+    let token = CancelToken::new();
+    let call = write_in_thread(&fx, json!({"connection_id": PG, "statement": "INSERT INTO t VALUES (1)"}), &token);
+    waits.asked.wait();
+    token.cancel();
+    call.join().unwrap();
+    assert!(waits.saw_cancel.load(Ordering::SeqCst));
+    assert!(!waits.saw_withdrawn.load(Ordering::SeqCst), "the client giving up is not a withdrawal");
 }

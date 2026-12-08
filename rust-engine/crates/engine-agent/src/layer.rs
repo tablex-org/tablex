@@ -163,6 +163,55 @@ impl Drop for ActiveStatement<'_> {
     }
 }
 
+/// The clock of one open question: [`run`](Self::run) on a thread of its own withdraws the call's
+/// token when the limit passes before [`answered`](Self::answered) says the approver is back.
+#[derive(Default)]
+struct WaitClock {
+    state: Mutex<WaitState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct WaitState {
+    answered: bool,
+    expired: bool,
+}
+
+impl WaitClock {
+    fn run(&self, limit: Duration, cancel: &CancelToken) {
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(lock(&self.state), limit, |state| !state.answered)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.answered {
+            // Under the lock: the approver's return and this are one or the other.
+            state.expired = true;
+            cancel.withdraw_detached();
+        }
+    }
+
+    /// The approver returned. Whether the limit had passed before that.
+    fn answered(&self) -> bool {
+        let mut state = lock(&self.state);
+        state.answered = true;
+        self.changed.notify_all();
+        state.expired
+    }
+}
+
+/// `limit` for the error to the model ("10 minutes") and for the audit note ("10 min"); a limit
+/// that is not whole minutes (a test's) is in milliseconds.
+fn limit_text(limit: Duration) -> (String, String) {
+    let secs = limit.as_secs();
+    if limit.subsec_nanos() == 0 && secs >= 60 && secs.is_multiple_of(60) {
+        let minutes = secs / 60;
+        (format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" }), format!("{minutes} min"))
+    } else {
+        let millis = format!("{} ms", limit.as_millis());
+        (millis.clone(), millis)
+    }
+}
+
 /// A call whose question about a statement of `slot` is open. Closing the session (`close_session`,
 /// an edit of the connection, an idle rollback) cancels the call's token, which makes the
 /// front end withdraw the question: nobody is left to approve a statement that cannot run.
@@ -176,7 +225,7 @@ impl<'a> Asking<'a> {
         lock(&slot.asking).push(cancel.clone());
         // The closer sets the flag and then reads the list: one of the two sees the other.
         if slot.closing.load(Ordering::SeqCst) {
-            cancel.cancel_detached();
+            cancel.withdraw_detached();
         }
         Self { slot, cancel }
     }
@@ -894,7 +943,7 @@ impl ToolLayer {
         // front end's hook must not hold the closer up).
         let asking = lock(&slot.asking).clone();
         for token in &asking {
-            token.cancel_detached();
+            token.withdraw_detached();
         }
         // The guard is gone before the cancel runs: the driver's cancel can take seconds and the
         // statement's own bookkeeping needs this lock to finish.
@@ -3777,11 +3826,14 @@ impl ToolLayer {
         cancel: &CancelToken,
         trace: &mut Trace,
     ) -> Result<bool, AgentError> {
-        let decision = self.approve_watched(slot, request, cancel);
+        let (decision, expired) = self.approve_watched(slot, request, cancel);
         if Self::withdrawn(slot, &decision, cancel, trace) {
             return Err(AgentError::NotConnected(format!(
                 "the session closed while the approval of this {what} was pending, so the approval was withdrawn and nothing ran; open a new session and send it again"
             )));
+        }
+        if let Some(limit) = expired.filter(|_| decision != ApprovalDecision::NotAsked) {
+            return Err(Self::timed_out(&decision, limit, what, trace));
         }
         match decision {
             ApprovalDecision::Approve => {
@@ -3796,15 +3848,46 @@ impl ToolLayer {
         }
     }
 
-    /// Puts `request` to the approver while `slot` is watched: closing the session cancels `cancel`.
+    /// Puts `request` to the approver while `slot` is watched: closing the session withdraws
+    /// `cancel`, and so does the approver's [`wait_limit`](WriteApprover::wait_limit) running out
+    /// before it answered (the limit is then the second value: nothing may run on that answer, a
+    /// yes that came as the time ran out included).
     fn approve_watched(
         &self,
         slot: &OpenSession,
         request: &WriteApproval<'_>,
         cancel: &CancelToken,
-    ) -> ApprovalDecision {
+    ) -> (ApprovalDecision, Option<Duration>) {
         let _asking = Asking::begin(slot, cancel);
-        self.approver.approve(request, cancel)
+        let Some(limit) = self.approver.wait_limit() else {
+            return (self.approver.approve(request, cancel), None);
+        };
+        let clock = WaitClock::default();
+        std::thread::scope(|scope| {
+            let timer = std::thread::Builder::new()
+                .name("agent-approval-wait".into())
+                .spawn_scoped(scope, || clock.run(limit, cancel));
+            if timer.is_err() {
+                // No timer, no limit: the question is not asked rather than left to wait for ever.
+                let reason = "the timer of the approval could not be started".to_owned();
+                return (ApprovalDecision::Refuse { reason }, None);
+            }
+            let decision = self.approver.approve(request, cancel);
+            (decision, clock.answered().then_some(limit))
+        })
+    }
+
+    /// The question ran out of time (see [`approve_watched`](Self::approve_watched)): nothing
+    /// runs. Sets the audit note and gives the error for the model.
+    fn timed_out(decision: &ApprovalDecision, limit: Duration, what: &str, trace: &mut Trace) -> AgentError {
+        let (long, short) = limit_text(limit);
+        trace.approval = Some(match decision {
+            ApprovalDecision::Approve => format!("approved, then timed out after {short}"),
+            _ => format!("timed out after {short}"),
+        });
+        AgentError::WriteRefused(format!(
+            "no answer to the approval of this {what} within {long}, so it was withdrawn and nothing ran; ask the user and send it again"
+        ))
     }
 
     /// The session of the question closed while it was open (so the question was withdrawn, or a
@@ -3884,6 +3967,14 @@ impl ToolLayer {
                 }
                 trace.approval = Some(format!("unanswered: {}", clean(&reason, 200)));
                 AgentError::WriteRefused(format!("this {what} was not run: {reason}"))
+            }
+            // The layer's own withdrawals (a closed session, the limit) are handled before this;
+            // one that reaches here is a front end's own, and nobody said no.
+            ApprovalDecision::Withdrawn { reason } => {
+                trace.approval = Some(format!("withdrawn: {}", clean(&reason, 200)));
+                AgentError::WriteRefused(format!(
+                    "the approval of this {what} was withdrawn and nothing ran: {reason}"
+                ))
             }
             ApprovalDecision::Deny { reason } => {
                 if cancel.is_cancelled() {
@@ -4621,12 +4712,15 @@ impl ToolLayer {
                     asked_writes,
                 }),
             };
-            let decision = self.approve_watched(slot, &request, cancel);
+            let (decision, expired) = self.approve_watched(slot, &request, cancel);
             if Self::withdrawn(slot, &decision, cancel, trace) {
                 return Err(AgentError::TransactionGone(format!(
                     "transaction `{}` was rolled back while the approval of its commit was pending, so the approval was withdrawn and nothing was committed",
                     tx.id
                 )));
+            }
+            if let Some(limit) = expired.filter(|_| decision != ApprovalDecision::NotAsked) {
+                return Err(Self::annotate(Self::timed_out(&decision, limit, "commit", trace), still_open));
             }
             match decision {
                 ApprovalDecision::Approve => {
@@ -4962,6 +5056,16 @@ mod tests {
 
     const SQL: &str = "sql1";
     const WAIT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn a_limit_is_told_in_minutes_when_it_is_whole_minutes() {
+        let text = |secs: u64| limit_text(Duration::from_secs(secs));
+        assert_eq!(text(60), ("1 minute".into(), "1 min".into()));
+        assert_eq!(text(600), ("10 minutes".into(), "10 min".into()));
+        assert_eq!(text(1800), ("30 minutes".into(), "30 min".into()));
+        assert_eq!(limit_text(Duration::from_millis(150)), ("150 ms".into(), "150 ms".into()));
+        assert_eq!(text(90), ("90000 ms".into(), "90000 ms".into()));
+    }
 
     /// A one-shot latch the tests use as a barrier.
     #[derive(Default)]

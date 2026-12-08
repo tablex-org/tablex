@@ -58,10 +58,11 @@ impl Gate {
     fn wait(&self) -> Reply {
         let mut state = self.state.lock().unwrap();
         loop {
-            if let Some(approve) = state.0 {
+            // Taken: the next question of the same app waits for its own answer.
+            if let Some(approve) = state.0.take() {
                 return Reply::approval(approve);
             }
-            if state.1 {
+            if std::mem::take(&mut state.1) {
                 return Reply::error("withdrawn");
             }
             state = self.changed.wait(state).unwrap();
@@ -75,6 +76,8 @@ struct App {
     path: PathBuf,
     asks: Arc<Mutex<Vec<ApprovalAsk>>>,
     withdrawn: Arc<Mutex<Vec<String>>>,
+    /// Questions the app is done with (answered or withdrawn), in `Mode::Hold`.
+    finished: Arc<std::sync::atomic::AtomicUsize>,
     gate: Arc<Gate>,
     _listener: Listener,
 }
@@ -86,7 +89,9 @@ impl App {
         let asks = Arc::new(Mutex::new(Vec::new()));
         let withdrawn = Arc::new(Mutex::new(Vec::new()));
         let gate = Arc::new(Gate::default());
-        let (log, gone, held) = (Arc::clone(&asks), Arc::clone(&withdrawn), Arc::clone(&gate));
+        let finished = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (log, gone, held, done) =
+            (Arc::clone(&asks), Arc::clone(&withdrawn), Arc::clone(&gate), Arc::clone(&finished));
         let listener = Listener::bind(
             &path,
             Arc::new(move |request| match request {
@@ -95,7 +100,11 @@ impl App {
                     log.lock().unwrap().push(ask);
                     match mode {
                         Mode::Answer(approve) => Reply::approval(approve),
-                        Mode::Hold => held.wait(),
+                        Mode::Hold => {
+                            let reply = held.wait();
+                            done.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            reply
+                        }
                     }
                 }
                 Request::Withdraw { id } => {
@@ -107,7 +116,7 @@ impl App {
             }),
         )
         .unwrap();
-        Self { _dir: dir, path, asks, withdrawn, gate, _listener: listener }
+        Self { _dir: dir, path, asks, withdrawn, finished, gate, _listener: listener }
     }
 
     fn client(&self) -> AppClient {
@@ -430,6 +439,149 @@ async fn closing_the_session_withdraws_the_question_in_the_app() {
         .expect("the call in the audit log");
     assert!(entry.approval.as_deref().is_some_and(|note| note.starts_with("withdrawn")), "{entry:?}");
     assert_ne!(entry.outcome, "started");
+}
+
+/// The approver of `tablex-mcp` with a wait limit of the test's own (the setting counts whole minutes).
+struct Limited {
+    inner: tablex_mcp::approver::ElicitingApprover,
+    /// Milliseconds; the test changes it between questions.
+    limit: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl engine_agent::WriteApprover for Limited {
+    fn approve(&self, request: &engine_agent::WriteApproval<'_>, cancel: &engine_agent::CancelToken) -> engine_agent::ApprovalDecision {
+        self.inner.approve(request, cancel)
+    }
+
+    fn still_allowed(&self, request: &engine_agent::WriteApproval<'_>) -> Result<(), String> {
+        self.inner.still_allowed(request)
+    }
+
+    fn check_writable(&self, request: &engine_agent::WriteApproval<'_>) -> Result<(), String> {
+        self.inner.check_writable(request)
+    }
+
+    fn commit_reviewable(&self, statements: &[String], asked_writes: bool) -> Result<(), String> {
+        self.inner.commit_reviewable(statements, asked_writes)
+    }
+
+    fn allows_dangerous(&self, connection: &engine_agent::ConnectionInfo) -> bool {
+        self.inner.allows_dangerous(connection)
+    }
+
+    fn wait_limit(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_millis(self.limit.load(std::sync::atomic::Ordering::SeqCst)))
+    }
+}
+
+/// [`rig`] with the approver of `tablex-mcp` limited to `limit` milliseconds, which the returned
+/// handle changes.
+async fn limited_rig(app: &App, limit: u64) -> (Rig, Arc<std::sync::atomic::AtomicU64>) {
+    let limit = Arc::new(std::sync::atomic::AtomicU64::new(limit));
+    let (client, shared) = (app.client(), Arc::clone(&limit));
+    let fixture = Fixture::with_approver(Some(app.client()), move |settings| {
+        let inner = tablex_mcp::approver::ElicitingApprover::new(Some(settings)).with_app(Some(client));
+        Arc::new(Limited { inner, limit: shared })
+    });
+    fixture.set_mcp_writes(true);
+    let conn = fixture.typed_connection(Some("read_write"), "");
+    let asker = Asker::answering(false, Ok(accepted(true)));
+    let seen = Arc::clone(&asker.seen);
+    let harness = Harness::start_with(fixture, asker).await;
+    let opened = harness.call("open_session", json!({"connection_id": conn.id})).await;
+    assert_eq!(code(&opened), "ok", "{}", text(&opened));
+    (Rig { harness, seen, connection: conn.id }, limit)
+}
+
+#[tokio::test]
+async fn a_question_nobody_answers_in_the_app_is_withdrawn_at_the_limit_and_nothing_runs() {
+    let app = App::listening(Mode::Hold);
+    let (rig, _) = limited_rig(&app, 300).await;
+    let started = std::time::Instant::now();
+    let result = within("the call", rig.insert()).await;
+    assert!(started.elapsed() >= std::time::Duration::from_millis(300), "it waited the limit out");
+    assert_eq!(code(&result), "agent.write_refused", "{}", text(&result));
+    assert!(
+        text(&result).contains(
+            "no answer to the approval of this SQL statement within 300 ms, so it was withdrawn and nothing ran; ask the user and send it again"
+        ),
+        "{}",
+        text(&result)
+    );
+    // The card in the app goes away.
+    let id = app.asked()[0].id.clone();
+    poll("the withdrawal", async || (app.withdrawn.lock().unwrap().contains(&id)).then_some(())).await;
+    // A late yes changes nothing.
+    app.gate.decide(true);
+    assert_eq!(rig.written().await, 0);
+    let entry = rig
+        .harness
+        .fixture
+        .audit_entries()
+        .into_iter()
+        .find(|entry| entry.tool == "execute_query" && entry.statement.as_deref() == Some(INSERT))
+        .expect("the call in the audit log");
+    assert_eq!(entry.approval.as_deref(), Some("timed out after 300 ms"), "{entry:?}");
+    assert_ne!(entry.outcome, "started");
+}
+
+#[tokio::test]
+async fn questions_withdrawn_by_a_closed_session_or_the_limit_are_not_declines_but_explicit_noes_are() {
+    let app = App::listening(Mode::Hold);
+    let (rig, limit) = limited_rig(&app, 60_000).await;
+    let finished = |n: usize| {
+        let finished = Arc::clone(&app.finished);
+        async move {
+            poll("the app is done with the question", async || {
+                (finished.load(std::sync::atomic::Ordering::SeqCst) == n).then_some(())
+            })
+            .await
+        }
+    };
+    // More than the three declines that end a connection's changes: closed sessions...
+    for round in 1..=4 {
+        let call = rig.harness.start_call("execute_query", rig.insert_args()).await;
+        poll("the question in the app", async || (app.asked().len() == round).then_some(())).await;
+        let closed = rig.harness.call("close_session", json!({"connection_id": rig.connection})).await;
+        assert_eq!(code(&closed), "ok", "{}", text(&closed));
+        let result = unwrap_call(within("the call", call.await_response()).await.unwrap());
+        assert_eq!(code(&result), "agent.not_connected", "{}", text(&result));
+        finished(round).await;
+        let opened = rig.harness.call("open_session", json!({"connection_id": rig.connection})).await;
+        assert_eq!(code(&opened), "ok", "{}", text(&opened));
+    }
+    // ... and questions nobody answered.
+    limit.store(200, std::sync::atomic::Ordering::SeqCst);
+    for round in 5..=8 {
+        let result = within("the call", rig.insert()).await;
+        assert_eq!(code(&result), "agent.write_refused", "{}", text(&result));
+        assert!(text(&result).contains("no answer to the approval"), "{}", text(&result));
+        finished(round).await;
+    }
+    // The connection is not blocked: the next question is asked, and a yes runs the statement.
+    limit.store(60_000, std::sync::atomic::Ordering::SeqCst);
+    let call = rig.harness.start_call("execute_query", rig.insert_args()).await;
+    poll("the ninth question", async || (app.asked().len() == 9).then_some(())).await;
+    app.gate.decide(true);
+    let result = unwrap_call(within("the call", call.await_response()).await.unwrap());
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    assert_eq!(rig.written().await, 1);
+    finished(9).await;
+    // Three explicit noes still end it.
+    for round in 10..=12 {
+        let call = rig.harness.start_call("execute_query", rig.insert_args()).await;
+        poll("the question in the app", async || (app.asked().len() == round).then_some(())).await;
+        app.gate.decide(false);
+        let result = unwrap_call(within("the call", call.await_response()).await.unwrap());
+        assert_eq!(code(&result), "agent.write_refused", "{}", text(&result));
+        assert!(text(&result).contains("did not approve"), "{}", text(&result));
+        finished(round).await;
+    }
+    let refused = rig.insert().await;
+    assert_eq!(code(&refused), "agent.write_refused", "{}", text(&refused));
+    assert!(text(&refused).contains(&refusal(tablex_mcp::approver::REASON_DECLINED_OFTEN)), "{}", text(&refused));
+    assert_eq!(app.asked().len(), 12, "the fourth no was not asked");
+    assert_eq!(rig.written().await, 1);
 }
 
 #[cfg(unix)]

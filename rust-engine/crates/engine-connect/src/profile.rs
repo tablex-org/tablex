@@ -259,6 +259,43 @@ pub fn ask_every_change_in_effect(path: Option<&Path>) -> bool {
     }
 }
 
+/// "Longest wait for an approval": `{"ai": {"approval_wait_minutes": 10}}`. How long `tablex-mcp`
+/// keeps a question (an SQL or MongoDB change, a commit) open before it takes it back: nothing runs
+/// and the agent is told to ask the user and send it again. One of [`APPROVAL_WAIT_CHOICES`], or `0`
+/// for no limit.
+pub const APPROVAL_WAIT_KEY: &str = "ai.approval_wait_minutes";
+/// The minutes when the file does not say (a file of an older app has no such key).
+pub const DEFAULT_APPROVAL_WAIT_MINUTES: u32 = 10;
+/// The limits the app offers, besides `0` (no limit).
+pub const APPROVAL_WAIT_CHOICES: [u32; 4] = [5, 10, 15, 30];
+
+/// What the `ai.approval_wait_minutes` value `value` (`None`: no such key) means, in minutes; `None`
+/// is no limit. A value this build does not know (another number, text, a newer app's choice) reads
+/// as the default, and is left in the file as it is: only the user's own choice replaces it.
+pub fn approval_wait_minutes(value: Option<&serde_json::Value>) -> Option<u32> {
+    match value.and_then(serde_json::Value::as_u64) {
+        Some(0) => None,
+        Some(minutes) => Some(
+            u32::try_from(minutes)
+                .ok()
+                .filter(|minutes| APPROVAL_WAIT_CHOICES.contains(minutes))
+                .unwrap_or(DEFAULT_APPROVAL_WAIT_MINUTES),
+        ),
+        None => Some(DEFAULT_APPROVAL_WAIT_MINUTES),
+    }
+}
+
+/// [`APPROVAL_WAIT_KEY`] read from the file at the time of each question; `None` is no limit. The
+/// default (see [`approval_wait_minutes`]) when there is no file, it cannot be read (writes are
+/// refused anyway then) or the key is missing.
+pub fn read_approval_wait(path: Option<&Path>) -> Option<std::time::Duration> {
+    let root = path
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let value = root.as_ref().and_then(|root| root.get("ai")?.get("approval_wait_minutes"));
+    approval_wait_minutes(value).map(|minutes| std::time::Duration::from_secs(u64::from(minutes) * 60))
+}
+
 /// Rows per page when nothing says otherwise (the app's `DEFAULT_OUTPUT_LIMIT`).
 pub const DEFAULT_PAGE_SIZE: u32 = 200;
 
@@ -2207,6 +2244,35 @@ mod tests {
         assert!(read(r#"{"ai": "on"}"#), "an ai section that is not an object");
         assert!(read(r#"{"ai": null}"#));
         assert!(read("{ not json"));
+    }
+
+    #[test]
+    fn the_approval_wait_is_ten_minutes_unless_the_file_says_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let minutes = |wait: Option<std::time::Duration>| wait.map(|wait| wait.as_secs() / 60);
+        assert_eq!(minutes(read_approval_wait(None)), Some(10));
+        assert_eq!(minutes(read_approval_wait(Some(&path))), Some(10), "no file");
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            minutes(read_approval_wait(Some(&path)))
+        };
+        // A file of an older app has no such key.
+        assert_eq!(read(r#"{"schema_version": 7, "ai": {"agent_access": "read_write"}}"#), Some(10));
+        assert_eq!(read(r#"{"schema_version": 7}"#), Some(10));
+        for choice in [5, 10, 15, 30] {
+            assert_eq!(read(&format!(r#"{{"ai": {{"approval_wait_minutes": {choice}}}}}"#)), Some(choice));
+        }
+        assert_eq!(read(r#"{"ai": {"approval_wait_minutes": 0}}"#), None, "no limit");
+        // What this build does not know is the default, never no limit.
+        assert_eq!(read(r#"{"ai": {"approval_wait_minutes": 45}}"#), Some(10));
+        assert_eq!(read(r#"{"ai": {"approval_wait_minutes": 4294967301}}"#), Some(10));
+        assert_eq!(read(r#"{"ai": {"approval_wait_minutes": -5}}"#), Some(10));
+        assert_eq!(read(r#"{"ai": {"approval_wait_minutes": 7.5}}"#), Some(10));
+        assert_eq!(read(r#"{"ai": {"approval_wait_minutes": "none"}}"#), Some(10));
+        assert_eq!(read(r#"{"ai": {"approval_wait_minutes": null}}"#), Some(10));
+        assert_eq!(read(r#"{"ai": "on"}"#), Some(10));
+        assert_eq!(read("{ not json"), Some(10));
     }
 
     #[test]

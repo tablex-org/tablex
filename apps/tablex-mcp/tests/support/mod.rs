@@ -209,6 +209,24 @@ impl Fixture {
         })
     }
 
+    /// [`with_notify`](Self::with_notify), with the approver `approver` makes from this fixture's
+    /// `settings.json` path in place of the one `tablex-mcp` builds (a test's, with a wait limit
+    /// of its own: the setting counts whole minutes).
+    pub fn with_approver(
+        notify: Option<engine_connect::app_channel::AppClient>,
+        approver: impl FnOnce(PathBuf) -> Arc<dyn engine_agent::WriteApprover>,
+    ) -> Self {
+        Self::build(|connector, audit, settings| {
+            tablex_mcp::setup::build_layer_with_channel(
+                connector,
+                audit,
+                Arc::new(tablex_mcp::app_port::AppChannel::at_default_location()),
+                notify,
+            )
+            .with_approver(approver(settings))
+        })
+    }
+
     /// A fixture whose layer is made by `make` (fakes instead of the connector) and audited into
     /// this fixture's audit log.
     pub fn with_layer(make: impl FnOnce(Arc<AuditLog>) -> ToolLayer) -> Self {

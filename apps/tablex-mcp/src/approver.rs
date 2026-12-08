@@ -30,8 +30,10 @@
 //! 4. the statement is small enough to be reviewed, as shown ([`MAX_LINES`], [`MAX_CHARS`],
 //!    [`MAX_LINE_CHARS`]);
 //! 5. the connection's declines plus its open questions stay under [`MAX_DECLINES`] (a decline is
-//!    a no, a dismissal, no usable answer, or the call cancelled after the question was sent;
-//!    counted for this server session), and fewer than [`MAX_OPEN_QUESTIONS`] questions are open in all.
+//!    a no, a dismissal, no usable answer, or the call cancelled by the client after the question was
+//!    sent; counted for this server session; a question the tool layer took back, because its
+//!    session closed or no answer came within the wait limit below, is not a decline), and fewer
+//!    than [`MAX_OPEN_QUESTIONS`] questions are open in all.
 //!
 //! Dangerous statements (`DROP`, `TRUNCATE`, a `DELETE` without `WHERE`, ...) are asked about like
 //! any write, with the danger and its reason stated first, but only on a connection that is not of
@@ -69,9 +71,17 @@
 //! channel. The wait ends in these ways and no other: the client answers, the connection to it
 //! ends (end of input, a signal: the server stops writing, so the client is not told), or the
 //! call's [`CancelToken`] fires. When the request itself is cancelled the client is told with
-//! `notifications/cancelled` for the question. There is no timeout that approves; an unanswered
-//! question holds one call permit and one blocking thread until one of those ends it, which is why
-//! at most [`MAX_OPEN_QUESTIONS`] may be open.
+//! `notifications/cancelled` for the question. There is no timeout that approves.
+//!
+//! **The wait limit.** An unanswered question holds one call permit and one blocking thread, so the
+//! tool layer takes it back when no answer came within the user's "Longest wait for an approval"
+//! ([`WriteApprover::wait_limit`], read from `ai.approval_wait_minutes` for each question: 10 minutes
+//! unless the file says 5, 15, 30 or `0` for no limit). It cancels the call's token as a
+//! withdrawal ([`CancelToken::withdrawn`]), which ends the wait like a client's cancel does (the
+//! question disappears in the app, the client is told with `notifications/cancelled`), but is
+//! answered with [`ApprovalDecision::Withdrawn`], never counted as a decline. Nothing runs, and
+//! the agent is told to ask the user and send it again. At most [`MAX_OPEN_QUESTIONS`] may be open
+//! in any case.
 //!
 //! **Which peer.** The layer's approver gets only the request and the call's token, so the server
 //! hands the call's client to the approver through a thread-local set around the call
@@ -96,7 +106,9 @@ use engine_agent::{
 };
 use crate::app_launch::{AppOpener, OpenError};
 use engine_connect::app_channel::{new_request_id, AppClient, ApprovalAsk, ClientError};
-use engine_connect::profile::{ask_every_change_in_effect, mcp_writes_state, read_approve_in_app_only, McpWrites};
+use engine_connect::profile::{
+    ask_every_change_in_effect, mcp_writes_state, read_approval_wait, read_approve_in_app_only, McpWrites,
+};
 use rmcp::model::{
     ClientResult, ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction,
     ElicitationSchema, EnumSchema, LegacyEnumSchema, ServerRequest,
@@ -226,6 +238,9 @@ pub const REASON_DISMISSED: &str = "the question was dismissed";
 /// The reason when the call was cancelled while the question was open (the layer turns a decision
 /// under a cancelled token into its own `Cancelled`).
 const REASON_CANCELLED: &str = "cancelled";
+/// The reason when the tool layer took the question back (its session closed, or it waited longer
+/// than the limit): nobody answered, and it is not a decline.
+const REASON_WITHDRAWN: &str = "the question was withdrawn before anybody answered";
 
 /// The one property of the requested schema: a required choice with no default.
 pub const ANSWER_PROPERTY: &str = "answer";
@@ -626,6 +641,9 @@ impl ElicitingApprover {
     /// client.
     fn counts_against_the_connection(reply: &Answer) -> bool {
         let result = match reply {
+            // The tool layer took the question back (its session closed, or the wait limit ran
+            // out): nobody said no.
+            Answer::Withdrawn => return false,
             Answer::Reply(result) => result,
             // The call was cancelled after the question was sent: a user who dismisses it by
             // interrupting the tool call has said no.
@@ -673,6 +691,9 @@ impl ElicitingApprover {
                 reason: refusal(&format!("the tablex app could not take the question: {text}")),
             },
             Answer::Cancelled => deny(Some(REASON_CANCELLED)),
+            Answer::Withdrawn => ApprovalDecision::Withdrawn {
+                reason: REASON_WITHDRAWN.to_owned(),
+            },
             Answer::NotDelivered => ApprovalDecision::Refuse {
                 reason: refusal(REASON_NOT_DELIVERED),
             },
@@ -844,7 +865,7 @@ impl ElicitingApprover {
         ask.client = name.map(|name| cut_spelled(&spell_out(&name, false).0, MAX_CLIENT_NAME));
         match client.ask_approval(&ask, &|| cancel.is_cancelled()) {
             Ok(approved) => Answer::App { approved },
-            Err(ClientError::Cancelled) => Answer::Cancelled,
+            Err(ClientError::Cancelled) => Answer::Cancelled.or_withdrawn(cancel),
             Err(ClientError::Refused(text)) => Answer::AppRefused(text),
             Err(_) => Answer::NotDelivered,
         }
@@ -1123,6 +1144,12 @@ impl WriteApprover for ElicitingApprover {
         }
     }
 
+    /// The most minutes a question stays open ("Longest wait for an approval", read from the
+    /// settings for each question).
+    fn wait_limit(&self) -> Option<std::time::Duration> {
+        read_approval_wait(self.settings_path.as_deref())
+    }
+
     /// A dangerous statement is put to the user like any write, except on a production
     /// connection, where the layer refuses it without asking.
     fn allows_dangerous(&self, connection: &ConnectionInfo) -> bool {
@@ -1139,13 +1166,25 @@ pub enum Answer {
     App { approved: bool },
     /// The app was reached but would not take the question (it says why).
     AppRefused(String),
-    /// The call was cancelled after the question was sent.
+    /// The call was cancelled after the question was sent: the client gave up on it.
     Cancelled,
+    /// The tool layer took the question back after it was sent ([`CancelToken::withdrawn`]).
+    Withdrawn,
     /// The question did not reach the client (the connection is closed or gone).
     NotDelivered,
     /// The question was sent but nothing usable came back (an error from the client, a reply of
     /// another kind, the connection ended while it waited).
     NoReply,
+}
+
+impl Answer {
+    /// A cancel that the tool layer made to take the question back is not the client giving up.
+    fn or_withdrawn(self, cancel: &CancelToken) -> Self {
+        match self {
+            Self::Cancelled if cancel.withdrawn() => Self::Withdrawn,
+            answer => answer,
+        }
+    }
 }
 
 /// The client of the call being run and the runtime that drives its protocol task.
@@ -1228,7 +1267,7 @@ impl Caller {
         // down): nothing will ever answer, and the question did not get through.
         let answer = answered.blocking_recv().unwrap_or(Answer::NotDelivered);
         drop(hook);
-        answer
+        answer.or_withdrawn(cancel)
     }
 
     /// The protocol side, on the server's runtime: send, then wait for the reply or the stop.
@@ -1678,6 +1717,43 @@ mod tests {
         assert!(!ElicitingApprover::counts_against_the_connection(&Answer::NotDelivered));
         assert!(!ElicitingApprover::counts_against_the_connection(&reply(Accept, Some(json!({"answer": "run"})))));
         assert!(matches!(decide(Answer::Cancelled), ApprovalDecision::Deny { .. }));
+    }
+
+    #[test]
+    fn a_question_the_layer_took_back_is_no_decline_but_a_client_giving_up_is() {
+        // The client cancelled the call: a no, as before.
+        let client = CancelToken::new();
+        client.cancel();
+        assert!(matches!(Answer::Cancelled.or_withdrawn(&client), Answer::Cancelled));
+        assert!(ElicitingApprover::counts_against_the_connection(&Answer::Cancelled.or_withdrawn(&client)));
+        // The layer withdrew it (a closed session, the wait limit): nobody said no.
+        let layer = CancelToken::new();
+        layer.withdraw_detached();
+        let withdrawn = Answer::Cancelled.or_withdrawn(&layer);
+        assert!(matches!(withdrawn, Answer::Withdrawn));
+        assert!(!ElicitingApprover::counts_against_the_connection(&withdrawn));
+        assert!(matches!(ElicitingApprover::decide(withdrawn), ApprovalDecision::Withdrawn { .. }));
+        // Only a cancel is turned into a withdrawal: an answer that came is still an answer.
+        assert!(matches!(Answer::App { approved: false }.or_withdrawn(&layer), Answer::App { approved: false }));
+        assert!(ElicitingApprover::counts_against_the_connection(&Answer::App { approved: false }.or_withdrawn(&layer)));
+    }
+
+    #[test]
+    fn the_wait_limit_is_ten_minutes_unless_the_settings_say_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let approver = ElicitingApprover::new(Some(path.clone()));
+        let minutes = || approver.wait_limit().map(|wait| wait.as_secs() / 60);
+        assert_eq!(minutes(), Some(10), "no file");
+        std::fs::write(&path, r#"{"schema_version": 7, "ai": {"mcp_writes": true}}"#).unwrap();
+        assert_eq!(minutes(), Some(10), "a file of an older app");
+        std::fs::write(&path, r#"{"ai": {"approval_wait_minutes": 15}}"#).unwrap();
+        assert_eq!(minutes(), Some(15), "read for each question");
+        std::fs::write(&path, r#"{"ai": {"approval_wait_minutes": 0}}"#).unwrap();
+        assert_eq!(minutes(), None, "no limit");
+        std::fs::write(&path, r#"{"ai": {"approval_wait_minutes": "later"}}"#).unwrap();
+        assert_eq!(minutes(), Some(10), "a value this build does not know");
+        assert_eq!(ElicitingApprover::new(None).wait_limit(), Some(std::time::Duration::from_secs(600)));
     }
 
     #[test]

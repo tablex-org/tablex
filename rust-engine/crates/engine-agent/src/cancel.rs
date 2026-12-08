@@ -15,6 +15,7 @@ use std::time::Duration;
 const LIVE: u8 = 0;
 const CANCELLED: u8 = 1;
 const EXPIRED: u8 = 2;
+const WITHDRAWN: u8 = 3;
 
 type Hook = Box<dyn FnOnce() + Send>;
 
@@ -62,7 +63,18 @@ impl CancelToken {
     /// each ends when its hooks returned, which for a driver is its own cancel timeout (a few
     /// seconds) at most.
     pub fn cancel_detached(&self) {
-        let Some(hooks) = self.mark(CANCELLED) else {
+        self.end_detached(CANCELLED);
+    }
+
+    /// Like [`cancel_detached`](Self::cancel_detached), but records that the tool layer took the
+    /// call's open approval question back itself (its session closed, or it waited longer than
+    /// the limit), so the approver does not read it as the client giving up.
+    pub fn withdraw_detached(&self) {
+        self.end_detached(WITHDRAWN);
+    }
+
+    fn end_detached(&self, state: u8) {
+        let Some(hooks) = self.mark(state) else {
             return;
         };
         if hooks.is_empty() {
@@ -119,6 +131,12 @@ impl CancelToken {
 
     pub fn is_cancelled(&self) -> bool {
         self.0.state.load(Ordering::Acquire) != LIVE
+    }
+
+    /// The call was cancelled by the tool layer to take an approval question back (see
+    /// [`withdraw_detached`](Self::withdraw_detached)): not a decline, not the client's doing.
+    pub fn withdrawn(&self) -> bool {
+        self.0.state.load(Ordering::Acquire) == WITHDRAWN
     }
 
     /// The call was cancelled because its statement timeout ran out.

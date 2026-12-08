@@ -8,10 +8,12 @@ use common::recorder::Recorder;
 use engine_agent::testing::{connection, FakeCatalog, FakeProvider, FakeSession};
 use engine_agent::{
     read_entries, AgentAccess, AgentError, ApprovalDecision, AuditConfig, AuditLog, CancelToken,
-    ConnectionKind, ConnectionTypeInfo, Language, ToolLayer, ToolName, ToolOutcome,
+    ConnectionKind, ConnectionTypeInfo, Language, ToolLayer, ToolName, ToolOutcome, WriteApproval, WriteApprover,
 };
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const MONGO: &str = "mongo1";
 const SQL: &str = "sql1";
@@ -19,6 +21,7 @@ const SQL: &str = "sql1";
 struct Rig {
     layer: ToolLayer,
     mongo: Arc<FakeSession>,
+    provider: Arc<FakeProvider>,
     catalog: Arc<FakeCatalog>,
     approver: Arc<Recorder>,
     audit: Arc<AuditLog>,
@@ -49,12 +52,13 @@ fn rig_typed(
         connection(SQL, ConnectionKind::PostgreSql, access),
     ]);
     let approver = approver.arc();
-    let layer = ToolLayer::new(catalog.clone(), provider, "test")
+    let layer = ToolLayer::new(catalog.clone(), provider.clone(), "test")
         .with_audit(Arc::clone(&audit))
         .with_approver(approver.clone());
     let rig = Rig {
         layer,
         mongo,
+        provider,
         catalog,
         approver,
         audit,
@@ -640,4 +644,50 @@ fn a_write_that_cannot_be_audited_is_not_sent() {
     assert_eq!(rig.sent(), sent, "the writes never reached the server");
     // Reads proceed.
     assert!(!rig.call("mongo_count", args(json!({}))).is_error());
+}
+
+/// Never answers: waits until the call's token is cancelled, then says no, as the MCP approver
+/// does when its question is taken back.
+struct Unanswering {
+    limit: Duration,
+    saw_withdrawn: AtomicBool,
+}
+
+impl WriteApprover for Unanswering {
+    fn approve(&self, _request: &WriteApproval<'_>, cancel: &CancelToken) -> ApprovalDecision {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !cancel.is_cancelled() {
+            assert!(Instant::now() < deadline, "the question was never withdrawn");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.saw_withdrawn.store(cancel.withdrawn(), Ordering::SeqCst);
+        ApprovalDecision::Deny { reason: Some("cancelled".into()) }
+    }
+
+    fn wait_limit(&self) -> Option<Duration> {
+        Some(self.limit)
+    }
+}
+
+#[test]
+fn a_mongodb_write_nobody_answers_is_withdrawn_at_the_limit_and_sends_nothing() {
+    let rig = rig(Some(AgentAccess::ReadWrite), approving());
+    let approver = Arc::new(Unanswering { limit: Duration::from_millis(150), saw_withdrawn: AtomicBool::new(false) });
+    let layer = ToolLayer::new(rig.catalog.clone(), rig.provider.clone(), "test")
+        .with_audit(Arc::clone(&rig.audit))
+        .with_approver(approver.clone());
+    assert!(!layer.call("open_session", json!({"connection_id": MONGO})).is_error());
+    let outcome = layer.call("mongo_insert", insert());
+    assert_eq!(code(&outcome), "agent.write_refused", "{outcome:?}");
+    assert!(
+        outcome.to_text().contains("no answer to the approval of this MongoDB command within 150 ms, so it was withdrawn and nothing ran; ask the user and send it again"),
+        "{outcome:?}"
+    );
+    assert!(approver.saw_withdrawn.load(Ordering::SeqCst));
+    assert_eq!(rig.sent(), 0, "nothing was sent");
+    rig.audit.flush();
+    let entries = read_entries(&rig.audit_path, 100).unwrap().entries;
+    let entry = entries.iter().find(|entry| entry.tool == "mongo_insert").unwrap();
+    assert_eq!(entry.approval.as_deref(), Some("timed out after 150 ms"));
+    assert!(entries.iter().all(|entry| entry.outcome != "started"));
 }
