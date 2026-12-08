@@ -3,270 +3,360 @@ schema_compare:
   menu_with:
     en: Compare Schema With…
     vi: So sánh schema với…
+    zh-CN: 与…对比模式
   menu_pair:
     en: Compare Schemas
     vi: So sánh hai schema
+    zh-CN: 对比模式
   pick_placeholder:
     en: Pick the schema to compare with…
     vi: Chọn schema để so sánh…
+    zh-CN: 选择要对比的模式…
   pick_schema:
     en: Pick a schema to compare with
     vi: Hãy chọn một schema để so sánh
+    zh-CN: 选择要对比的模式
   source:
     en: Source
     vi: Nguồn
+    zh-CN: 源端
   target:
     en: Target
     vi: Đích
+    zh-CN: 目标端
   compare:
     en: Compare
     vi: So sánh
+    zh-CN: 对比
   cancel:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   progress:
     en: "Reading the %{side}: %{done} of %{total} tables"
     vi: "Đang đọc %{side}: %{done}/%{total} bảng"
+    zh-CN: 正在读取%{side}：%{done}/%{total} 张表
   stale:
     en: The target or the options changed, or Execute was opened. Compare again to update the list.
     vi: Đích hoặc tuỳ chọn đã đổi, hoặc đã mở Thực thi. Hãy so sánh lại để cập nhật danh sách.
+    zh-CN: 目标或选项已更改，或已打开“执行”。请重新对比以更新列表。
   cancelled:
     en: Cancelled.
     vi: Đã huỷ.
+    zh-CN: 已取消。
   failed:
     en: The schemas could not be read.
     vi: Không đọc được các schema.
+    zh-CN: 无法读取这些模式。
   not_compared:
     en: Choose the target and press Compare.
     vi: Chọn đích rồi bấm So sánh.
+    zh-CN: 选择目标，然后点击“对比”。
   nothing_found:
     en: Nothing to compare in these schemas.
     vi: Không có gì để so sánh trong các schema này.
+    zh-CN: 这些模式中没有可对比的内容。
   nothing_shown:
     en: No object matches the filters.
     vi: Không có đối tượng nào khớp bộ lọc.
+    zh-CN: 没有符合筛选条件的对象。
   select_object:
     en: Select an object to see its source and target definitions.
     vi: Chọn một đối tượng để xem định nghĩa ở nguồn và ở đích.
+    zh-CN: 选择一个对象，查看其源端和目标端的定义。
   note_only_target:
     en: This object exists only in the target. It is dropped only when dropping objects only in the target is on.
     vi: Đối tượng này chỉ có ở đích. Chỉ xoá khi bật tuỳ chọn xoá đối tượng chỉ có ở đích.
+    zh-CN: 此对象只存在于目标端。仅当启用“删除仅在目标端的对象”时才会被删除。
   note_same_ddl:
     en: The definitions are the same.
     vi: Hai định nghĩa giống nhau.
+    zh-CN: 定义相同。
   only_source:
     en: Only in source
     vi: Chỉ ở nguồn
+    zh-CN: 仅在源端
   only_target:
     en: Only in target
     vi: Chỉ ở đích
+    zh-CN: 仅在目标端
   different:
     en: Different
     vi: Khác nhau
+    zh-CN: 不同
   identical:
     en: Identical
     vi: Giống nhau
+    zh-CN: 相同
   column_status:
     en: Status
     vi: Trạng thái
+    zh-CN: 状态
   column_type:
     en: Type
     vi: Loại
+    zh-CN: 类型
   column_name:
     en: Name
     vi: Tên
+    zh-CN: 名称
   column_differences:
     en: Differences
     vi: Khác biệt
+    zh-CN: 差异
   kind_table:
     en: Table
     vi: Bảng
+    zh-CN: 表
   kind_view:
     en: View
     vi: Khung nhìn
+    zh-CN: 视图
   opt_tables:
     en: Tables
     vi: Bảng
+    zh-CN: 表
   opt_views:
     en: Views
     vi: Khung nhìn
+    zh-CN: 视图
   opt_indexes:
     en: Indexes
     vi: Chỉ mục
+    zh-CN: 索引
   opt_foreign_keys:
     en: Foreign keys
     vi: Khoá ngoại
+    zh-CN: 外键
   opt_primary_keys:
     en: Primary keys
     vi: Khoá chính
+    zh-CN: 主键
   opt_comments:
     en: Column comments
     vi: Ghi chú cột
+    zh-CN: 列注释
   opt_ignore_case:
     en: Ignore case of names
     vi: Bỏ qua hoa/thường của tên
+    zh-CN: 忽略名称大小写
   opt_ignore_order:
     en: Ignore column order
     vi: Bỏ qua thứ tự cột
+    zh-CN: 忽略列顺序
   opt_drop:
     en: Drop objects only in target
     vi: Xoá đối tượng chỉ có ở đích
+    zh-CN: 删除仅在目标端的对象
   counts:
     en: "%{checked} checked · %{shown} shown"
     vi: "%{checked} đã chọn · %{shown} đang hiện"
+    zh-CN: 已勾选 %{checked} · 已显示 %{shown}
   select_all:
     en: Check all
     vi: Chọn tất cả
+    zh-CN: 全部勾选
   select_none:
     en: Check none
     vi: Bỏ chọn tất cả
+    zh-CN: 全部取消勾选
   preview:
     en: Preview script
     vi: Xem trước script
+    zh-CN: 预览脚本
   execute:
     en: Execute…
     vi: Thực thi…
+    zh-CN: 执行…
   open_editor:
     en: Open in editor
     vi: Mở trong trình soạn thảo
+    zh-CN: 在编辑器中打开
   copy:
     en: Copy
     vi: Sao chép
+    zh-CN: 复制
   save:
     en: Save to file…
     vi: Lưu ra tệp…
+    zh-CN: 保存到文件…
   copied:
     en: Script copied.
     vi: Đã sao chép script.
+    zh-CN: 脚本已复制。
   saved:
     en: "Saved %{path}"
     vi: "Đã lưu %{path}"
+    zh-CN: 已保存 %{path}
   not_saved:
     en: "Could not save %{path}: %{error}"
     vi: "Không lưu được %{path}: %{error}"
+    zh-CN: 无法保存 %{path}：%{error}
   nothing_to_run:
     en: Nothing in the checked objects can be run.
     vi: Không có gì trong các đối tượng đã chọn có thể thực thi.
+    zh-CN: 勾选的对象中没有可执行的内容。
   script_counts:
     en: "%{statements} statements · %{skipped} not generated · %{destructive} destructive"
     vi: "%{statements} câu lệnh · %{skipped} không tạo được · %{destructive} phá huỷ"
+    zh-CN: "%{statements} 条语句 · %{skipped} 项未生成 · %{destructive} 项具破坏性"
   title:
     en: "Compare %{name}"
     vi: "So sánh %{name}"
+    zh-CN: 对比 %{name}
   title_ddl:
     en: "Compare %{left} ↔ %{right}"
     vi: "So sánh %{left} ↔ %{right}"
+    zh-CN: 对比 %{left} ↔ %{right}
   sum_column:
     en: "1 column"
     vi: "1 cột"
+    zh-CN: 1 列
   sum_columns:
     en: "%{count} columns"
     vi: "%{count} cột"
+    zh-CN: "%{count} 列"
   sum_primary_key:
     en: "1 primary key"
     vi: "1 khoá chính"
+    zh-CN: 1 个主键
   sum_primary_keys:
     en: "%{count} primary keys"
     vi: "%{count} khoá chính"
+    zh-CN: "%{count} 个主键"
   sum_index:
     en: "1 index"
     vi: "1 chỉ mục"
+    zh-CN: 1 个索引
   sum_indexes:
     en: "%{count} indexes"
     vi: "%{count} chỉ mục"
+    zh-CN: "%{count} 个索引"
   sum_foreign_key:
     en: "1 foreign key"
     vi: "1 khoá ngoại"
+    zh-CN: 1 个外键
   sum_foreign_keys:
     en: "%{count} foreign keys"
     vi: "%{count} khoá ngoại"
+    zh-CN: "%{count} 个外键"
   sum_constraint:
     en: "1 constraint"
     vi: "1 ràng buộc"
+    zh-CN: 1 个约束
   sum_constraints:
     en: "%{count} constraints"
     vi: "%{count} ràng buộc"
+    zh-CN: "%{count} 个约束"
   sum_definition:
     en: "definition"
     vi: "định nghĩa"
+    zh-CN: 定义
   sum_column_order:
     en: "column order"
     vi: "thứ tự cột"
+    zh-CN: 列顺序
   sum_may_lose_data:
     en: "may lose data"
     vi: "có thể mất dữ liệu"
+    zh-CN: 可能丢失数据
   d_type:
     en: "type %{from} → %{to}"
     vi: "kiểu %{from} → %{to}"
+    zh-CN: 类型 %{from} → %{to}
   d_default:
     en: "default %{from} → %{to}"
     vi: "mặc định %{from} → %{to}"
+    zh-CN: 默认值 %{from} → %{to}
   d_none:
     en: "none"
     vi: "không có"
+    zh-CN: 无
   d_comment:
     en: "comment"
     vi: "ghi chú"
+    zh-CN: 注释
   d_on_update:
     en: "on update %{from} → %{to}"
     vi: "khi cập nhật %{from} → %{to}"
+    zh-CN: 更新时 %{from} → %{to}
   d_invisible:
     en: "invisible"
     vi: "ẩn"
+    zh-CN: 不可见
   d_visible:
     en: "visible"
     vi: "hiện"
+    zh-CN: 可见
   d_auto_increment:
     en: "auto-increment %{from} → %{to}"
     vi: "tự tăng %{from} → %{to}"
+    zh-CN: 自增 %{from} → %{to}
   d_on:
     en: "on"
     vi: "bật"
+    zh-CN: 开
   d_off:
     en: "off"
     vi: "tắt"
+    zh-CN: 关
   d_generated:
     en: "generated expression"
     vi: "biểu thức sinh tự động"
+    zh-CN: 生成表达式
   d_may_lose:
     en: "%{parts}; may lose data"
     vi: "%{parts}; có thể mất dữ liệu"
+    zh-CN: "%{parts}；可能丢失数据"
   item_primary_key:
     en: "primary key"
     vi: "khoá chính"
+    zh-CN: 主键
   item_column_order:
     en: "column order"
     vi: "thứ tự cột"
+    zh-CN: 列顺序
   d_order:
     en: "the columns are in another order"
     vi: "các cột có thứ tự khác"
+    zh-CN: 列的顺序不同
   d_view_vs_table:
     en: "a view in the source, a table in the target"
     vi: "là khung nhìn ở nguồn, là bảng ở đích"
+    zh-CN: 源端是视图，目标端是表
   d_table_vs_view:
     en: "a table in the source, a view in the target"
     vi: "là bảng ở nguồn, là khung nhìn ở đích"
+    zh-CN: 源端是表，目标端是视图
   d_definition:
     en: "the definition differs"
     vi: "định nghĩa khác nhau"
+    zh-CN: 定义不同
   err_kind:
     en: "These connections are not the same kind of database."
     vi: "Các kết nối này không cùng loại cơ sở dữ liệu."
+    zh-CN: 这些连接不是同一类数据库。
   err_sqlite:
     en: "Two databases of one SQLite connection cannot be compared: its statements cannot name the other database. Open each file as a connection of its own."
     vi: "Không thể so sánh hai cơ sở dữ liệu của cùng một kết nối SQLite: câu lệnh của nó không gọi được tên cơ sở dữ liệu kia. Hãy mở mỗi tệp thành một kết nối riêng."
+    zh-CN: 同一个 SQLite 连接的两个数据库无法对比：其语句无法指定另一个数据库。请把每个文件作为单独的连接打开。
   err_closed:
     en: "The connection is closed. Open it, then compare."
     vi: "Kết nối đã đóng. Hãy mở nó rồi so sánh."
+    zh-CN: 连接已关闭。请先打开它，再对比。
   err_gone:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
+    zh-CN: 此连接已不存在。
   notice_sql_only:
     en: "Schema compare covers SQL connections whose driver describes tables."
     vi: "So sánh schema chỉ áp dụng cho các kết nối SQL có driver mô tả được bảng."
+    zh-CN: 模式对比适用于驱动能描述表的 SQL 连接。
   notice_open_first:
     en: "Open the connection first: the schema is read from the server."
     vi: "Hãy mở kết nối trước: schema được đọc từ máy chủ."
+    zh-CN: 请先打开连接：模式是从服务器读取的。
   notice_select:
     en: "Select a schema in the navigator first."
     vi: "Hãy chọn một schema trong trình duyệt trước."
+    zh-CN: 请先在导航器中选择模式。

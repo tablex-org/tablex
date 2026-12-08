@@ -3,72 +3,96 @@ virtual_keys:
   mark:
     en: (virtual)
     vi: (ảo)
+    zh-CN: (虚拟)
   menu:
     en: Virtual Keys…
     vi: Khoá ảo…
+    zh-CN: 虚拟键…
   title:
     en: Virtual keys
     vi: Khoá ảo
+    zh-CN: 虚拟键
   intro:
     en: "Keys of %{table} that tablex keeps for itself: they are never sent to the server. A virtual primary or unique key lets a table or view without a key be edited; a virtual foreign key can be followed from a cell and shows in the diagram and in Properties."
     vi: "Các khoá của %{table} mà tablex tự lưu: chúng không bao giờ được gửi lên máy chủ. Khoá chính hoặc khoá duy nhất ảo cho phép sửa bảng hoặc view không có khoá; khoá ngoại ảo có thể đi theo từ một ô và hiện trong sơ đồ và Thuộc tính."
+    zh-CN: "%{table} 的键由 tablex 自己保存：它们不会发送到服务器。虚拟主键或唯一键可让没有键的表或视图可以编辑；虚拟外键可从单元格跳转，并显示在关系图和属性中。"
   none:
     en: No virtual keys on this table yet.
     vi: Bảng này chưa có khoá ảo nào.
+    zh-CN: 此表还没有虚拟键。
   add:
     en: Add key
     vi: Thêm khoá
+    zh-CN: 添加键
   remove:
     en: Remove
     vi: Xoá
+    zh-CN: 移除
   add_column:
     en: Add column
     vi: Thêm cột
+    zh-CN: 添加列
   column:
     en: Column
     vi: Cột
+    zh-CN: 列
   target_column:
     en: Target column
     vi: Cột đích
+    zh-CN: 目标列
   target_schema:
     en: Target schema
     vi: Schema đích
+    zh-CN: 目标模式
   target_table:
     en: Target table
     vi: Bảng đích
+    zh-CN: 目标表
   kind_primary:
     en: Primary key
     vi: Khoá chính
+    zh-CN: 主键
   kind_unique:
     en: Unique key
     vi: Khoá duy nhất
+    zh-CN: 唯一键
   kind_foreign:
     en: Foreign key
     vi: Khoá ngoại
+    zh-CN: 外键
   suggested:
     en: "Suggested foreign keys (from the column names):"
     vi: "Khoá ngoại gợi ý (theo tên cột):"
+    zh-CN: 建议的外键（根据列名）：
   suggest_add:
     en: Add
     vi: Thêm
+    zh-CN: 添加
   apply_notice:
     en: "The row key is a virtual key (%{columns}), declared in tablex and not on the server: a change that does not touch exactly one row is rolled back."
     vi: "Khoá của dòng là khoá ảo (%{columns}), khai báo trong tablex chứ không phải trên máy chủ: thay đổi không tác động đúng một dòng sẽ bị hoàn tác."
+    zh-CN: 行键是虚拟键（%{columns}），在 tablex 中声明而非在服务器上：未恰好改动一行的更改会被回滚。
   save_failed:
     en: "Could not save the virtual key: %{error}"
     vi: "Không lưu được khoá ảo: %{error}"
+    zh-CN: 无法保存虚拟键：%{error}
   err_pick_columns:
     en: Pick a column in every row.
     vi: Hãy chọn một cột ở mỗi dòng.
+    zh-CN: 每一行都要选择一列。
   err_repeated_column:
     en: A column is picked twice.
     vi: Có cột được chọn hai lần.
+    zh-CN: 同一列被选了两次。
   err_pick_target:
     en: Pick the table the key points at.
     vi: Hãy chọn bảng mà khoá trỏ tới.
+    zh-CN: 请选择该键指向的表。
   err_pick_target_columns:
     en: Pick the target column of every row.
     vi: Hãy chọn cột đích ở mỗi dòng.
+    zh-CN: 请为每一行选择目标列。
   describe_failed:
     en: "Could not read the columns: %{error}"
     vi: "Không đọc được các cột: %{error}"
+    zh-CN: 无法读取列：%{error}

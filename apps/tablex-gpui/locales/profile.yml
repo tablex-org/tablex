@@ -3,141 +3,188 @@ profile:
   menu_table:
     en: Profile Table…
     vi: Phân tích bảng…
+    zh-CN: 分析表…
   menu_column:
     en: Profile Column
     vi: Phân tích cột
+    zh-CN: 分析列
   palette_title:
     en: Profile Table
     vi: Phân tích bảng
+    zh-CN: 分析表
   palette_detail:
     en: Per-column statistics of the selected table or view
     vi: Thống kê từng cột của bảng hoặc view đang chọn
+    zh-CN: 所选表或视图的各列统计
   tab_title:
     en: "Profile · %{name}"
     vi: "Phân tích · %{name}"
+    zh-CN: 分析 · %{name}
   tab_title_column:
     en: "Profile · %{table}.%{column}"
     vi: "Phân tích · %{table}.%{column}"
+    zh-CN: 分析 · %{table}.%{column}
   pick_table:
     en: Select a table or view in the navigator first.
     vi: Hãy chọn một bảng hoặc view trong trình duyệt trước.
+    zh-CN: 请先在导航器中选择表或视图。
   open_first:
     en: "Open the connection first: the columns are read from the server."
     vi: "Hãy mở kết nối trước: các cột được đọc từ máy chủ."
+    zh-CN: 请先打开连接：列是从服务器读取的。
   closed:
     en: The connection is closed. Open it, then profile.
     vi: Kết nối đã đóng. Hãy mở lại rồi phân tích.
+    zh-CN: 连接已关闭。请先打开它，再进行分析。
   scope_sample:
     en: "Sample of %{rows} rows"
     vi: "Mẫu %{rows} dòng"
+    zh-CN: 抽样 %{rows} 行
   scope_sample_of:
     en: "Sample of %{rows} rows (the table has about %{total})"
     vi: "Mẫu %{rows} dòng (bảng có khoảng %{total})"
+    zh-CN: 抽样 %{rows} 行（该表约有 %{total} 行）
   scope_all:
     en: "All %{rows} rows"
     vi: "Toàn bộ %{rows} dòng"
+    zh-CN: 全部 %{rows} 行
   scope_all_big:
     en: "All rows (more than %{rows}); distinct counts may be approximate"
     vi: "Toàn bộ các dòng (hơn %{rows}); số giá trị khác nhau có thể là ước lượng"
+    zh-CN: 全部行（超过 %{rows} 行）；唯一值计数可能是近似值
   scope_reading:
     en: Reading the size of the table…
     vi: Đang đọc kích thước bảng…
+    zh-CN: 正在读取表的大小…
   profile_all_rows:
     en: Profile all rows
     vi: Phân tích toàn bộ dòng
+    zh-CN: 分析所有行
   profile_all_columns:
     en: Profile all columns
     vi: Phân tích mọi cột
+    zh-CN: 分析所有列
   refresh:
     en: Refresh
     vi: Làm mới
+    zh-CN: 刷新
   cancel:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   copy_markdown:
     en: Copy as Markdown
     vi: Sao chép dạng Markdown
+    zh-CN: 复制为 Markdown
   copy_csv:
     en: Copy as CSV
     vi: Sao chép dạng CSV
+    zh-CN: 复制为 CSV
   copied_markdown:
     en: Copied the profile as Markdown.
     vi: Đã sao chép bản phân tích dạng Markdown.
+    zh-CN: 已将分析结果复制为 Markdown。
   copied_csv:
     en: Copied the profile as CSV.
     vi: Đã sao chép bản phân tích dạng CSV.
+    zh-CN: 已将分析结果复制为 CSV。
   report_title:
     en: "Profile of %{table}"
     vi: "Phân tích %{table}"
+    zh-CN: "%{table} 的分析"
   progress:
     en: "%{done} / %{total} columns"
     vi: "%{done} / %{total} cột"
+    zh-CN: "%{done} / %{total} 列"
   finished:
     en: "%{total} columns profiled"
     vi: "Đã phân tích %{total} cột"
+    zh-CN: 已分析 %{total} 列
   cancelled:
     en: "Cancelled after %{done} of %{total} columns"
     vi: "Đã huỷ sau %{done} / %{total} cột"
+    zh-CN: 已取消，完成 %{done}/%{total} 列
   failed:
     en: "Could not profile: %{error}"
     vi: "Không phân tích được: %{error}"
+    zh-CN: 无法分析：%{error}
   header_column:
     en: Column
     vi: Cột
+    zh-CN: 列
   header_type:
     en: Type
     vi: Kiểu
+    zh-CN: 类型
   header_rows:
     en: Rows
     vi: Dòng
+    zh-CN: 行数
   header_null:
     en: "NULL"
     vi: "NULL"
+    zh-CN: "NULL"
   header_distinct:
     en: Distinct
     vi: Khác nhau
+    zh-CN: 唯一值
   header_min:
     en: Min
     vi: Nhỏ nhất
+    zh-CN: 最小值
   header_max:
     en: Max
     vi: Lớn nhất
+    zh-CN: 最大值
   header_average:
     en: Average
     vi: Trung bình
+    zh-CN: 平均值
   header_median:
     en: Median
     vi: Trung vị
+    zh-CN: 中位数
   header_top:
     en: Top values
     vi: Giá trị phổ biến
+    zh-CN: 高频值
   stat_length:
     en: Length (min / avg / max)
     vi: Độ dài (nhỏ nhất / TB / lớn nhất)
+    zh-CN: 长度（最小 / 平均 / 最大）
   stat_approximate:
     en: approximate
     vi: ước lượng
+    zh-CN: 近似
   top_title:
     en: Most frequent values
     vi: Giá trị phổ biến nhất
+    zh-CN: 最常见的值
   distribution_title:
     en: Distribution
     vi: Phân bố
+    zh-CN: 分布
   empty_value:
     en: (empty)
     vi: (rỗng)
+    zh-CN: (空)
   reading:
     en: Reading…
     vi: Đang đọc…
+    zh-CN: 正在读取…
   no_values:
     en: No values to list.
     vi: Không có giá trị để liệt kê.
+    zh-CN: 没有可列出的值。
   no_histogram:
     en: This kind of column has no histogram; its most frequent values are listed instead.
     vi: Kiểu cột này không có biểu đồ phân bố; các giá trị phổ biến nhất được liệt kê thay thế.
+    zh-CN: 此类列没有直方图，改为列出其最常见的值。
   select_column:
     en: Select a column to see its values.
     vi: Chọn một cột để xem các giá trị của nó.
+    zh-CN: 选择一列以查看其值。
   bar_name:
     en: Rows
     vi: Dòng
+    zh-CN: 行数

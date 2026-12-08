@@ -3,78 +3,104 @@ deps:
   menu:
     en: Dependencies…
     vi: Phụ thuộc…
+    zh-CN: 依赖关系…
   title:
     en: "Dependencies · %{name}"
     vi: "Phụ thuộc · %{name}"
+    zh-CN: 依赖关系 · %{name}
   uses:
     en: Uses
     vi: Dùng
+    zh-CN: 使用
   used_by:
     en: Used by
     vi: Được dùng bởi
+    zh-CN: 被使用
   related:
     en: Same name elsewhere
     vi: Cùng tên ở nơi khác
+    zh-CN: 其他位置的同名对象
   grade_certain:
     en: Certain
     vi: Chắc chắn
+    zh-CN: 确定
   grade_likely:
     en: Likely
     vi: Nhiều khả năng
+    zh-CN: 很可能
   grade_possible:
     en: Possible
     vi: Có thể
+    zh-CN: 可能
   kind_foreign_key:
     en: Foreign key
     vi: Khoá ngoại
+    zh-CN: 外键
   kind_table:
     en: Table
     vi: Bảng
+    zh-CN: 表
   kind_view:
     en: View
     vi: Khung nhìn
+    zh-CN: 视图
   kind_materialized_view:
     en: Materialized view
     vi: Khung nhìn vật chất hoá
+    zh-CN: 物化视图
   kind_routine:
     en: Routine
     vi: Hàm / thủ tục
+    zh-CN: 例程
   kind_trigger:
     en: Trigger
     vi: Trigger
+    zh-CN: 触发器
   kind_column:
     en: Column
     vi: Cột
+    zh-CN: 列
   kind_history:
     en: History
     vi: Lịch sử
+    zh-CN: 历史记录
   show_possible:
     en: Show possible
     vi: Hiện cả "có thể"
+    zh-CN: 显示可能项
   refresh:
     en: Refresh
     vi: Làm mới
+    zh-CN: 刷新
   loading:
     en: Reading the catalogs…
     vi: Đang đọc danh mục…
+    zh-CN: 正在读取目录…
   failed:
     en: "Could not read the dependencies: %{error}"
     vi: "Không đọc được các phụ thuộc: %{error}"
+    zh-CN: 无法读取依赖关系：%{error}
   empty:
     en: Nothing was found that uses it, or that it uses.
     vi: Không tìm thấy gì dùng nó, hay được nó dùng.
+    zh-CN: 没有找到使用它或被它使用的对象。
   legend:
     en: "Certain: a foreign key or the server's own dependency record. Likely: a definition that names it with its schema, or a column of a table the server says it depends on. Possible: only the name matches, or a statement of the history. Click a row to open it."
     vi: "Chắc chắn: khoá ngoại hoặc bản ghi phụ thuộc của chính máy chủ. Nhiều khả năng: định nghĩa gọi nó kèm schema, hoặc cột của bảng mà máy chủ nói là có phụ thuộc. Có thể: chỉ trùng tên, hoặc một câu lệnh trong lịch sử. Bấm vào một dòng để mở."
+    zh-CN: 确定：外键或服务器自己的依赖记录。很可能：用模式名引用它的定义，或服务器所述其依赖的表的列。可能：仅名称相符，或历史记录中的语句。点击一行即可打开。
   note_catalog_views:
     en: "This server has no dependency catalog for views (%{error}): definitions were searched as text, so the views are likely or possible, not certain."
     vi: "Máy chủ này không có danh mục phụ thuộc cho view (%{error}): định nghĩa được tìm như văn bản, nên view chỉ ở mức nhiều khả năng hoặc có thể."
+    zh-CN: 此服务器没有视图的依赖目录（%{error}）：已按文本搜索定义，因此视图的结果为“很可能”或“可能”，而非“确定”。
   note_same_name:
     en: "The columns of the same name could not be read (%{error})."
     vi: "Không đọc được các cột cùng tên (%{error})."
+    zh-CN: 无法读取同名的列（%{error}）。
   note_no_session:
     en: "The catalogs could not be read (%{error}): only the foreign keys, the triggers and the history are shown."
     vi: "Không đọc được danh mục (%{error}): chỉ hiện khoá ngoại, trigger và lịch sử."
+    zh-CN: 无法读取目录（%{error}）：只显示外键、触发器和历史记录。
   note_history:
     en: The query history could not be read.
     vi: Không đọc được lịch sử truy vấn.
+    zh-CN: 无法读取查询历史记录。

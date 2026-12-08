@@ -3,213 +3,288 @@ multi_run:
   menu:
     en: Run on Databases…
     vi: Chạy trên nhiều cơ sở dữ liệu…
+    zh-CN: 在多个数据库上运行…
   tab_title:
     en: Run on Databases
     vi: Chạy trên nhiều CSDL
+    zh-CN: 在多个数据库上运行
   tooltip:
     en: Run the statements on several databases or connections at once
     vi: Chạy câu lệnh trên nhiều cơ sở dữ liệu hoặc kết nối cùng lúc
+    zh-CN: 同时在多个数据库或连接上运行这些语句
   no_statement:
     en: Type a statement in the SQL editor first.
     vi: Hãy nhập một câu lệnh trong trình soạn SQL trước.
+    zh-CN: 请先在 SQL 编辑器中输入语句。
   no_editor:
     en: Open a SQL editor on a connection first.
     vi: Hãy mở một trình soạn SQL trên một kết nối trước.
+    zh-CN: 请先在某个连接上打开 SQL 编辑器。
   statements:
     en: "%{count} statements"
     vi: "%{count} câu lệnh"
+    zh-CN: "%{count} 条语句"
   statement_one:
     en: 1 statement
     vi: 1 câu lệnh
+    zh-CN: 1 条语句
   targets:
     en: Targets
     vi: Đích chạy
+    zh-CN: 目标
   targets_chosen:
     en: "%{chosen} of %{total} chosen"
     vi: "Đã chọn %{chosen} / %{total}"
+    zh-CN: 已选 %{chosen}/%{total}
   select_all:
     en: All
     vi: Tất cả
+    zh-CN: 全部
   select_none:
     en: None
     vi: Bỏ chọn
+    zh-CN: 无
   not_loaded:
     en: "Its databases are not loaded: expand the connection in the navigator."
     vi: "Chưa tải các cơ sở dữ liệu của nó: hãy mở rộng kết nối trong trình duyệt."
+    zh-CN: 它的数据库尚未加载：请在导航器中展开该连接。
   on_error:
     en: When a target fails
     vi: Khi một đích lỗi
+    zh-CN: 目标失败时
   on_error_stop:
     en: Stop at the first error
     vi: Dừng ở lỗi đầu tiên
+    zh-CN: 在第一个错误处停止
   on_error_continue:
     en: Continue with the others
     vi: Tiếp tục với các đích khác
+    zh-CN: 继续处理其他目标
   parallel:
     en: At a time
     vi: Cùng lúc
+    zh-CN: 同时运行数
   transaction:
     en: Manual transaction per target
     vi: Giao dịch thủ công cho mỗi đích
+    zh-CN: 每个目标使用手动事务
   transaction_hint:
     en: Each target keeps its transaction open until you commit all or roll back all at the end. A target that fails is rolled back at once.
     vi: Mỗi đích giữ giao dịch mở cho đến khi bạn xác nhận tất cả hoặc huỷ tất cả ở cuối. Đích bị lỗi được huỷ ngay.
+    zh-CN: 每个目标的事务保持打开，直到你在最后全部提交或全部回滚。失败的目标会立即回滚。
   transaction_unavailable:
     en: "%{name} has no transactions: the option is off while it is chosen."
     vi: "%{name} không có giao dịch: tuỳ chọn này tắt khi nó được chọn."
+    zh-CN: "%{name} 没有事务：选中它时此选项会关闭。"
   implicit_commit:
     en: "MySQL and MariaDB commit by themselves at DDL statements: a rollback does not undo those."
     vi: "MySQL và MariaDB tự xác nhận ở các câu lệnh DDL: huỷ giao dịch không hoàn tác được chúng."
+    zh-CN: MySQL 和 MariaDB 在 DDL 语句处会自动提交：回滚无法撤销这些语句。
   run:
     en: "Run on %{count} targets"
     vi: "Chạy trên %{count} đích"
+    zh-CN: 在 %{count} 个目标上运行
   run_one:
     en: Run on 1 target
     vi: Chạy trên 1 đích
+    zh-CN: 在 1 个目标上运行
   cancel:
     en: Cancel all
     vi: Huỷ tất cả
+    zh-CN: 全部取消
   cancelling:
     en: Cancelling…
     vi: Đang huỷ…
+    zh-CN: 正在取消…
   commit_all:
     en: Commit all
     vi: Xác nhận tất cả
+    zh-CN: 全部提交
   rollback_all:
     en: Roll back all
     vi: Huỷ tất cả giao dịch
+    zh-CN: 全部回滚
   col_target:
     en: Target
     vi: Đích
+    zh-CN: 目标
   col_status:
     en: Status
     vi: Trạng thái
+    zh-CN: 状态
   col_result:
     en: Result
     vi: Kết quả
+    zh-CN: 结果
   col_time:
     en: Time
     vi: Thời gian
+    zh-CN: 时间
   col_error:
     en: Error / transaction
     vi: Lỗi / giao dịch
+    zh-CN: 错误 / 事务
   status_waiting:
     en: Waiting
     vi: Đang chờ
+    zh-CN: 等待中
   status_running:
     en: Running
     vi: Đang chạy
+    zh-CN: 运行中
   status_done:
     en: Done
     vi: Xong
+    zh-CN: 完成
   status_failed:
     en: Failed
     vi: Lỗi
+    zh-CN: 失败
   status_skipped:
     en: Skipped
     vi: Bỏ qua
+    zh-CN: 已跳过
   status_cancelled:
     en: Cancelled
     vi: Đã huỷ
+    zh-CN: 已取消
   result_statements:
     en: "%{count} ran"
     vi: "%{count} đã chạy"
+    zh-CN: 已执行 %{count} 条
   result_rows_changed:
     en: "%{rows} rows changed"
     vi: "%{rows} dòng đổi"
+    zh-CN: 更改了 %{rows} 行
   result_rows:
     en: "%{rows} rows"
     vi: "%{rows} dòng"
+    zh-CN: "%{rows} 行"
   tx_open:
     en: Transaction open
     vi: Giao dịch đang mở
+    zh-CN: 事务已打开
   tx_committed:
     en: Committed
     vi: Đã xác nhận
+    zh-CN: 已提交
   tx_rolled_back:
     en: Rolled back
     vi: Đã huỷ giao dịch
+    zh-CN: 已回滚
   tx_commit_failed:
     en: "Commit refused, rolled back: %{error}"
     vi: "Xác nhận bị từ chối, đã huỷ: %{error}"
+    zh-CN: 提交被拒绝，已回滚：%{error}
   summary_done:
     en: "Ran on %{done} of %{total} targets."
     vi: "Đã chạy trên %{done} / %{total} đích."
+    zh-CN: 已在 %{done}/%{total} 个目标上运行。
   summary_failed:
     en: "%{failed} failed."
     vi: "%{failed} lỗi."
+    zh-CN: "%{failed} 个失败。"
   summary_skipped:
     en: "%{skipped} skipped."
     vi: "%{skipped} bị bỏ qua."
+    zh-CN: "%{skipped} 个已跳过。"
   summary_cancelled:
     en: "%{cancelled} cancelled."
     vi: "%{cancelled} bị huỷ."
+    zh-CN: "%{cancelled} 个已取消。"
   pending_transactions:
     en: "%{count} transactions are open: commit them all or roll them all back."
     vi: "%{count} giao dịch đang mở: hãy xác nhận tất cả hoặc huỷ tất cả."
+    zh-CN: 有 %{count} 个事务处于打开状态：请全部提交或全部回滚。
   detail_none:
     en: Click a target to see what it returned.
     vi: Bấm một đích để xem nó trả về gì.
+    zh-CN: 点击目标查看它返回的内容。
   detail_no_rows:
     en: "No result set. %{rows} rows changed."
     vi: "Không có tập kết quả. %{rows} dòng đổi."
+    zh-CN: 没有结果集。更改了 %{rows} 行。
   detail_waiting:
     en: Not run yet.
     vi: Chưa chạy.
+    zh-CN: 尚未运行。
   detail_skipped:
     en: "Not run: an earlier target failed and the run stops at the first error."
     vi: "Không chạy: một đích trước đó bị lỗi và lần chạy dừng ở lỗi đầu tiên."
+    zh-CN: 未运行：之前的目标失败，运行已在第一个错误处停止。
   detail_cancelled:
     en: Cancelled.
     vi: Đã huỷ.
+    zh-CN: 已取消。
   kept_rows:
     en: "The first %{rows} rows of the last result set."
     vi: "%{rows} dòng đầu của tập kết quả cuối."
+    zh-CN: 最后一个结果集的前 %{rows} 行。
   confirm_title:
     en: Run on several targets?
     vi: Chạy trên nhiều đích?
+    zh-CN: 在多个目标上运行？
   confirm_title_write:
     en: Change data on several targets?
     vi: Đổi dữ liệu trên nhiều đích?
+    zh-CN: 要更改多个目标上的数据吗？
   confirm_body:
     en: "The statements will run on:\n%{targets}\n\n%{summary}"
     vi: "Các câu lệnh sẽ chạy trên:\n%{targets}\n\n%{summary}"
+    zh-CN: 将在以下目标上运行这些语句：
+%{targets}
+
+%{summary}
   confirm_dangerous:
     en: "%{count} of them need your confirmation:\n%{list}"
     vi: "%{count} trong số đó cần bạn xác nhận:\n%{list}"
+    zh-CN: 其中 %{count} 个需要你确认：
+%{list}
   confirm_run:
     en: Run
     vi: Chạy
+    zh-CN: 运行
   refused_connection:
     en: "The connection %{name} cannot take part: %{reason}"
     vi: "Kết nối %{name} không tham gia được: %{reason}"
+    zh-CN: 连接 %{name} 无法参与：%{reason}
   refused_not_open:
     en: it is not open
     vi: nó chưa mở
+    zh-CN: 它未打开
   refused_not_sql:
     en: it is not a SQL connection
     vi: nó không phải kết nối SQL
+    zh-CN: 它不是 SQL 连接
   refused_in_memory:
     en: an in-memory SQLite database is not shared between sessions
     vi: cơ sở dữ liệu SQLite trong bộ nhớ không dùng chung giữa các phiên
+    zh-CN: 内存中的 SQLite 数据库不会在会话之间共享
   refused_no_target:
     en: Choose at least one target.
     vi: Hãy chọn ít nhất một đích.
+    zh-CN: 请至少选择一个目标。
   refused_session:
     en: "Could not prepare a session for %{name}: %{error}"
     vi: "Không chuẩn bị được phiên cho %{name}: %{error}"
+    zh-CN: 无法为 %{name} 准备会话：%{error}
   close_running_title:
     en: Cancel the run?
     vi: Huỷ lần chạy?
+    zh-CN: 取消运行？
   close_running_body:
     en: The statements are still running on several targets. Closing the tab cancels them and rolls back what is open.
     vi: Các câu lệnh vẫn đang chạy trên nhiều đích. Đóng tab sẽ huỷ chúng và huỷ các giao dịch đang mở.
+    zh-CN: 这些语句仍在多个目标上运行。关闭标签页会取消它们，并回滚尚未提交的内容。
   close_open_title:
     en: Roll back the open transactions?
     vi: Huỷ các giao dịch đang mở?
+    zh-CN: 回滚未提交的事务？
   close_open_body:
     en: "%{count} transactions are still open. Closing the tab rolls them back."
     vi: "%{count} giao dịch vẫn đang mở. Đóng tab sẽ huỷ chúng."
+    zh-CN: 仍有 %{count} 个事务处于打开状态。关闭标签页会将它们回滚。
   logged_failures:
     en: "Run on Databases: %{failed} of %{total} targets failed (%{first})."
     vi: "Chạy trên nhiều CSDL: %{failed} / %{total} đích bị lỗi (%{first})."
+    zh-CN: 在多个数据库上运行：%{total} 个目标中有 %{failed} 个失败（%{first}）。

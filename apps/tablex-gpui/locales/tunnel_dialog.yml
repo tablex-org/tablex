@@ -3,132 +3,176 @@ tunnel_dialog:
   auth_password:
     en: "Password"
     vi: "Mật khẩu"
+    zh-CN: 密码
   auth_key:
     en: "Private key"
     vi: "Khoá riêng"
+    zh-CN: 私钥
   auth_agent:
     en: "SSH agent"
     vi: "SSH agent"
+    zh-CN: SSH Agent
   auth_ki:
     en: "Keyboard-interactive"
     vi: "Tương tác bàn phím"
+    zh-CN: 键盘交互
   config_unreadable:
     en: "Could not read ~/.ssh/config: %{error}"
     vi: "Không đọc được ~/.ssh/config: %{error}"
+    zh-CN: 无法读取 ~/.ssh/config：%{error}
   config_ignored:
     en: "Not applied from ~/.ssh/config: %{keywords}"
     vi: "Không áp dụng từ ~/.ssh/config: %{keywords}"
+    zh-CN: ~/.ssh/config 中未应用的项：%{keywords}
   secret_reset:
     en: "Changing the SSH host, port or user removes the saved password or passphrase when you save: a secret is never sent to a server it was not entered for. Enter it again below."
     vi: "Đổi máy chủ, cổng hoặc người dùng SSH sẽ xoá mật khẩu hoặc cụm mật khẩu đã lưu khi bạn lưu: một bí mật không bao giờ được gửi tới máy chủ mà nó không được nhập cho. Hãy nhập lại bên dưới."
+    zh-CN: 更改 SSH 主机、端口或用户后保存，会移除已保存的密码或口令：密钥不会被发送给它未曾输入过的服务器。请在下方重新输入。
   remote_hint:
     en: "Optional. Leave empty to reach the database host and port of the connection from the SSH server."
     vi: "Không bắt buộc. Để trống để máy chủ SSH tới máy chủ và cổng cơ sở dữ liệu của kết nối."
+    zh-CN: 可选。留空则通过 SSH 服务器访问该连接的数据库主机和端口。
   what_password:
     en: "password"
     vi: "mật khẩu"
+    zh-CN: 密码
   what_passphrase:
     en: "passphrase"
     vi: "cụm mật khẩu"
+    zh-CN: 口令
   what_passwords:
     en: "passwords"
     vi: "mật khẩu"
+    zh-CN: 密码
   what_passphrases:
     en: "passphrases"
     vi: "cụm mật khẩu"
+    zh-CN: 口令
   what_both:
     en: "passwords and passphrases"
     vi: "mật khẩu và cụm mật khẩu"
+    zh-CN: 密码和口令
   save_secrets:
     en: "Save %{what}"
     vi: "Lưu %{what}"
+    zh-CN: 保存%{what}
   save_help:
     en: "The %{what} is stored in the %{store}. Unsaved, you are asked for it when you connect and it is kept in memory only while the connection is open."
     vi: "Lưu %{what} trong %{store}. Nếu không lưu, bạn sẽ được hỏi khi kết nối và nó chỉ nằm trong bộ nhớ khi kết nối còn mở."
+    zh-CN: "%{what}存储在 %{store} 中。未保存时，连接时会向你询问，且仅在连接打开期间保存在内存中。"
   save_help_kept:
     en: " A saved one is kept when this field is left empty."
     vi: " Giá trị đã lưu được giữ lại khi để trống ô này."
+    zh-CN: 此字段留空时，会保留已保存的内容。
   jump_host:
     en: "Jump host %{number} of %{count}"
     vi: "Máy chủ nhảy %{number}/%{count}"
+    zh-CN: 跳板机 %{number}/%{count}
   http_note:
     en: "HTTP proxy Basic credentials are sent to the proxy unencrypted. Use them only on a network you trust, or use a SOCKS5 proxy."
     vi: "Thông tin xác thực Basic của proxy HTTP được gửi tới proxy mà không mã hoá. Chỉ dùng trên mạng bạn tin cậy, hoặc dùng proxy SOCKS5."
+    zh-CN: HTTP 代理的 Basic 凭据会以未加密方式发送给代理。仅在可信网络中使用，或改用 SOCKS5 代理。
   proxy_note:
     en: "With an SSH tunnel the proxy carries the connection to the first SSH server only. Without SSH it carries the connection to the database. Leave the user empty for a proxy without a login."
     vi: "Khi có đường hầm SSH, proxy chỉ chuyển kết nối tới máy chủ SSH đầu tiên. Khi không có SSH, nó chuyển kết nối tới cơ sở dữ liệu. Để trống người dùng nếu proxy không cần đăng nhập."
+    zh-CN: 使用 SSH 隧道时，代理仅承载到第一台 SSH 服务器的连接；不使用 SSH 时，代理承载到数据库的连接。无需登录的代理请将用户留空。
   testing_tunnel:
     en: "Testing the tunnel..."
     vi: "Đang kiểm tra đường hầm..."
+    zh-CN: 正在测试隧道…
   tunnel_works:
     en: "Tunnel works (%{millis} ms)"
     vi: "Đường hầm hoạt động (%{millis} ms)"
+    zh-CN: 隧道可用（%{millis} ms）
   testing:
     en: "Testing..."
     vi: "Đang kiểm tra..."
+    zh-CN: 正在测试…
   test_tunnel:
     en: "Test tunnel"
     vi: "Kiểm tra đường hầm"
+    zh-CN: 测试隧道
   move_up:
     en: "Move up (dialled earlier)"
     vi: "Chuyển lên (kết nối sớm hơn)"
+    zh-CN: 上移（更早拨号）
   move_down:
     en: "Move down (dialled later)"
     vi: "Chuyển xuống (kết nối muộn hơn)"
+    zh-CN: 下移（更晚拨号）
   remove_jump:
     en: "Remove this jump host"
     vi: "Gỡ máy chủ nhảy này"
+    zh-CN: 移除此跳板机
   profile_select:
     en: "SSH profile"
     vi: "Hồ sơ SSH"
+    zh-CN: SSH 配置
   custom_settings:
     en: "Custom (this connection)"
     vi: "Tuỳ chỉnh (kết nối này)"
+    zh-CN: 自定义（仅此连接）
   edit_profile:
     en: "Edit profile…"
     vi: "Sửa hồ sơ…"
+    zh-CN: 编辑配置…
   detach_profile:
     en: "Detach (copy into this connection)"
     vi: "Tách ra (sao chép vào kết nối này)"
+    zh-CN: 分离（复制到此连接）
   save_as_profile:
     en: "Save as profile…"
     vi: "Lưu thành hồ sơ…"
+    zh-CN: 另存为配置…
   profile_missing:
     en: "This connection uses SSH profile '%{name}', which no longer exists. Pick another profile or Custom."
     vi: "Kết nối này dùng hồ sơ SSH '%{name}' nhưng hồ sơ đó không còn. Hãy chọn hồ sơ khác hoặc Tuỳ chỉnh."
+    zh-CN: 此连接使用的 SSH 配置“%{name}”已不存在。请选择其他配置或“自定义”。
   profile_route_note:
     en: "The route comes from the profile and is shared by every connection that uses it. Remote host and port stay per connection. Passwords and passphrases are kept with the profile."
     vi: "Tuyến đi lấy từ hồ sơ và dùng chung cho mọi kết nối dùng nó. Máy chủ và cổng từ xa vẫn riêng cho từng kết nối. Mật khẩu và cụm mật khẩu được lưu cùng hồ sơ."
+    zh-CN: 路由来自配置，并由所有使用它的连接共享。远程主机和端口仍按连接设置。密码和口令随配置保存。
   profile_name:
     en: "Profile name"
     vi: "Tên hồ sơ"
+    zh-CN: 配置名称
   profile_name_required:
     en: "Give the profile a name."
     vi: "Hãy đặt tên cho hồ sơ."
+    zh-CN: 请为配置命名。
   profile_save_failed:
     en: "Could not save the SSH profile: %{error}"
     vi: "Không lưu được hồ sơ SSH: %{error}"
+    zh-CN: 无法保存 SSH 配置：%{error}
   profile_new_title:
     en: "New SSH profile"
     vi: "Hồ sơ SSH mới"
+    zh-CN: 新建 SSH 配置
   profile_edit_title:
     en: "Edit SSH profile"
     vi: "Sửa hồ sơ SSH"
+    zh-CN: 编辑 SSH 配置
   profile_save_as_title:
     en: "Save the tunnel as a profile"
     vi: "Lưu tunnel thành hồ sơ"
+    zh-CN: 将隧道保存为配置
   profile_save_as_hint:
     en: "Other connections can then use this tunnel. This connection will use the profile from now on."
     vi: "Các kết nối khác có thể dùng tunnel này. Kết nối này sẽ dùng hồ sơ từ giờ."
+    zh-CN: 之后其他连接也可以使用此隧道。此连接将从现在起使用该配置。
   profile_save:
     en: "Save"
     vi: "Lưu"
+    zh-CN: 保存
   profile_cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   profile_test_note:
     en: "The test opens the route and asks the last SSH server to reach itself."
     vi: "Thử nghiệm mở tuyến đi và nhờ máy chủ SSH cuối tự kết nối tới chính nó."
+    zh-CN: 测试会打开该路由，并让最后一台 SSH 服务器访问它自己。
   profile_name_taken:
     en: "Another SSH profile has this name."
     vi: "Đã có hồ sơ SSH khác dùng tên này."
+    zh-CN: 已有另一个 SSH 配置使用此名称。

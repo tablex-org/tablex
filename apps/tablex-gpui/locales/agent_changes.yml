@@ -3,60 +3,80 @@ agent_changes:
   title:
     en: Ask before agent changes
     vi: Hỏi trước thay đổi của agent
+    zh-CN: 智能体更改前询问
   default:
     en: Default
     vi: Mặc định
+    zh-CN: 默认
   default_description_connection:
     en: "Follow the folder, then the connection type, then Settings → AI."
     vi: "Theo thư mục, rồi loại kết nối, rồi Cài đặt → AI."
+    zh-CN: 依次跟随文件夹、连接类型，然后是 设置 → AI。
   default_description_type:
     en: "Follow Settings → AI."
     vi: "Theo Cài đặt → AI."
+    zh-CN: 跟随 设置 → AI。
   every:
     en: Every change
     vi: Mọi thay đổi
+    zh-CN: 每项更改
   every_description:
     en: "Every change an agent makes is put to you first."
     vi: "Mọi thay đổi của agent đều được hỏi bạn trước."
+    zh-CN: 智能体所做的每项更改都会先询问你。
   schema_and_dangerous:
     en: Schema changes and dangerous ones
     vi: Thay đổi cấu trúc và thay đổi nguy hiểm
+    zh-CN: 结构更改和危险更改
   schema_and_dangerous_description:
     en: "Creating or altering tables, indexes and collections, and dangerous changes, are put to you first; data changes run."
     vi: "Tạo hoặc sửa bảng, chỉ mục, collection và các thay đổi nguy hiểm được hỏi bạn trước; thay đổi dữ liệu thì chạy."
+    zh-CN: 创建或修改表、索引和集合，以及危险更改，会先询问你；数据更改直接执行。
   dangerous:
     en: Dangerous changes only
     vi: Chỉ thay đổi nguy hiểm
+    zh-CN: 仅危险更改
   dangerous_description:
     en: "Dropping, truncating and deleting or updating without a filter are put to you first; everything else runs."
     vi: "Xoá bảng, làm rỗng bảng, xoá hoặc cập nhật không có bộ lọc được hỏi bạn trước; mọi thứ khác chạy."
+    zh-CN: 删除、清空，以及不带筛选条件的删除或更新，会先询问你；其余直接执行。
   never:
     en: Never ask
     vi: Không bao giờ hỏi
+    zh-CN: 从不询问
   never_description:
     en: "Nothing is put to you: every change runs, a dangerous one only when the agent says it is. Needs Read and write access."
     vi: "Không hỏi gì cả: mọi thay đổi chạy, thay đổi nguy hiểm chỉ khi agent nói rõ. Cần quyền Đọc và ghi."
+    zh-CN: 不询问任何内容：所有更改都会执行，危险更改仅在智能体声明其危险时才执行。需要读写权限。
   never_production:
     en: "Not available on a Production connection: it always asks about dangerous changes."
     vi: "Không dùng được trên kết nối Production: luôn hỏi về thay đổi nguy hiểm."
+    zh-CN: 生产连接不可用：它始终会就危险更改询问。
   type_help:
     en: "Which agent changes are put to you on connections of this type. Default follows the global level (Settings → AI). A connection's own level, or its folder's, wins over this one."
     vi: "Những thay đổi nào của agent được hỏi bạn trên các kết nối thuộc loại này. Mặc định theo mức chung (Cài đặt → AI). Mức riêng của kết nối hoặc của thư mục chứa nó được ưu tiên hơn."
+    zh-CN: 此类型的连接上，哪些智能体更改需要询问你。“默认”跟随全局级别（设置 → AI）。连接自己的级别或其所在文件夹的级别优先于此项。
   connection_help:
     en: "Which agent changes are put to you on this connection. Default follows its folder, then its type, then Settings → AI. Never is not available when the type is Production."
     vi: "Những thay đổi nào của agent được hỏi bạn trên kết nối này. Mặc định theo thư mục, rồi loại kết nối, rồi Cài đặt → AI. Không dùng được Không bao giờ hỏi khi loại là Production."
+    zh-CN: 此连接上，哪些智能体更改需要询问你。“默认”依次跟随其文件夹、其类型，然后是 设置 → AI。类型为生产时不可选“从不”。
   production_databases:
     en: Production databases
     vi: Cơ sở dữ liệu production
+    zh-CN: 生产数据库
   production_databases_help:
     en: "Names separated by commas. An agent's change whose target database is in the list is refused as on a Production connection, at every level; a change whose target cannot be told is refused too. Reads are not affected."
     vi: "Các tên cách nhau bằng dấu phẩy. Thay đổi của agent nhắm tới cơ sở dữ liệu trong danh sách bị từ chối như trên kết nối Production, ở mọi mức; thay đổi không xác định được đích cũng bị từ chối. Truy vấn đọc không bị ảnh hưởng."
+    zh-CN: 名称以逗号分隔。智能体对列表中数据库的更改会像在生产连接上一样被拒绝，无论级别如何；无法判断目标的更改同样会被拒绝。读取不受影响。
   production_databases_placeholder:
     en: "shop, billing"
     vi: "shop, billing"
+    zh-CN: shop, billing
   folder_menu:
     en: Agent Changes
     vi: Thay đổi của agent
+    zh-CN: 智能体更改
   folder_menu_note:
     en: "Never does not apply to Production connections."
     vi: "Không bao giờ hỏi không áp dụng cho kết nối Production."
+    zh-CN: “从不”不适用于生产连接。

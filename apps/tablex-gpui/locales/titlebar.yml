@@ -3,78 +3,104 @@ titlebar:
   theme:
     en: Theme
     vi: Chủ đề
+    zh-CN: 主题
   theme_light:
     en: Light
     vi: Sáng
+    zh-CN: 浅色
   theme_dark:
     en: Dark
     vi: Tối
+    zh-CN: 深色
   theme_system:
     en: System
     vi: Hệ thống
+    zh-CN: 跟随系统
   settings:
     en: Settings
     vi: Cài đặt
+    zh-CN: 设置
   new_connection:
     en: New Connection
     vi: Kết nối mới
+    zh-CN: 新建连接
   new_connection_tooltip:
     en: New connection
     vi: Kết nối mới
+    zh-CN: 新建连接
   new_query:
     en: New Query
     vi: Truy vấn mới
+    zh-CN: 新建查询
   new_query_tooltip:
     en: New query for the selected sidebar node
     vi: Truy vấn mới cho mục đang chọn trên thanh bên
+    zh-CN: 为侧边栏所选节点新建查询
   data_transfer:
     en: Data Transfer
     vi: Chuyển dữ liệu
+    zh-CN: 数据传输
   data_transfer_tooltip:
     en: Copy tables or a query into tables or files
     vi: Sao chép bảng hoặc truy vấn vào bảng hoặc tệp
+    zh-CN: 将表或查询复制到表或文件
   driver_manager:
     en: Driver Manager
     vi: Quản lý driver
+    zh-CN: 驱动管理器
   driver_manager_tooltip:
     en: "Install, update and remove database drivers"
     vi: "Cài đặt, cập nhật và gỡ driver cơ sở dữ liệu"
+    zh-CN: 安装、更新和移除数据库驱动
   driver_manager_tooltip_updates:
     en: "Install, update and remove database drivers (updates available)"
     vi: "Cài đặt, cập nhật và gỡ driver cơ sở dữ liệu (có bản cập nhật)"
+    zh-CN: 安装、更新和移除数据库驱动（有可用更新）
   assistant:
     en: Assistant
     vi: Trợ lý
+    zh-CN: 助手
   assistant_tooltip:
     en: Show or hide the AI assistant
     vi: Hiện hoặc ẩn trợ lý AI
+    zh-CN: 显示或隐藏 AI 助手
   assistant_tooltip_asking:
     en: A statement waits for your answer. Show or hide the AI assistant
     vi: Có câu lệnh đang chờ bạn trả lời. Hiện hoặc ẩn trợ lý AI
+    zh-CN: 有语句在等待你的答复。显示或隐藏 AI 助手
   commands:
     en: Commands
     vi: Lệnh
+    zh-CN: 命令
   commands_tooltip:
     en: Open the command palette
     vi: Mở bảng lệnh
+    zh-CN: 打开命令面板
   read_only:
     en: "%{name} · read-only"
     vi: "%{name} · chỉ đọc"
+    zh-CN: "%{name} · 只读"
   show_sidebar:
     en: Show sidebar
     vi: Hiện thanh bên
+    zh-CN: 显示侧边栏
   language:
     en: Language
     vi: Ngôn ngữ
+    zh-CN: 语言
   status_ready:
     en: Ready
     vi: Sẵn sàng
+    zh-CN: 就绪
   status_running:
     en: Running query…
     vi: Đang chạy truy vấn…
+    zh-CN: 正在运行查询…
   status_cancelled:
     en: Cancelled
     vi: Đã huỷ
+    zh-CN: 已取消
   status_no_tab:
     en: No tab
     vi: Không có tab
+    zh-CN: 无标签页

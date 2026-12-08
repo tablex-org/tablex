@@ -3,33 +3,44 @@ tunnel_route:
   via:
     en: "via %{route}"
     vi: "qua %{route}"
+    zh-CN: 经 %{route}
   via_ssh:
     en: "via SSH %{host}"
     vi: "qua SSH %{host}"
+    zh-CN: 经 SSH %{host}
   jump_one:
     en: "(1 jump)"
     vi: "(1 chặng)"
+    zh-CN: (1 跳)
   jump_other:
     en: "(%{count} jumps)"
     vi: "(%{count} chặng)"
+    zh-CN: (%{count} 跳)
   through:
     en: "through %{proxy}"
     vi: "qua %{proxy}"
+    zh-CN: 通过 %{proxy}
   forwards:
     en: "(forwards to %{target})"
     vi: "(chuyển tiếp tới %{target})"
+    zh-CN: (转发到 %{target})
   shared:
     en: "(one tunnel shared by all sessions)"
     vi: "(một tunnel dùng chung cho mọi phiên)"
+    zh-CN: (所有会话共用一条隧道)
   none_imported:
     en: "no tunnel or proxy imported"
     vi: "không nhập đường hầm hay proxy nào"
+    zh-CN: 未导入隧道或代理
   off:
     en: "(off: %{reason})"
     vi: "(đang tắt: %{reason})"
+    zh-CN: (已关闭：%{reason})
   off_secret:
     en: "(off: a secret is missing)"
     vi: "(đang tắt: thiếu một bí mật)"
+    zh-CN: (已关闭：缺少密钥)
   import_note:
     en: "%{tunnels} of these connections use an SSH tunnel or a proxy (shown on their rows). It is switched on only where nothing is missing; check every hop before you connect."
     vi: "%{tunnels} trong số các kết nối này dùng đường hầm SSH hoặc proxy (hiển thị trên từng dòng). Nó chỉ được bật khi không thiếu gì; hãy kiểm tra từng chặng trước khi kết nối."
+    zh-CN: 这些连接中有 %{tunnels} 个使用 SSH 隧道或代理（显示在其所在行）。仅当不缺任何信息时才会启用；连接前请检查每一跳。

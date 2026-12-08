@@ -3,123 +3,164 @@ find_data:
   menu:
     en: Find Data…
     vi: Tìm dữ liệu…
+    zh-CN: 查找数据…
   tab_title:
     en: "Find in %{name}"
     vi: "Tìm trong %{name}"
+    zh-CN: 在 %{name} 中查找
   pick_schema:
     en: Select a schema in the navigator first.
     vi: Hãy chọn một schema trong trình duyệt trước.
+    zh-CN: 请先在导航器中选择模式。
   not_supported:
     en: Find Data covers SQL connections whose driver describes tables.
     vi: Tìm dữ liệu dùng cho kết nối SQL mà driver mô tả được bảng.
+    zh-CN: 查找数据适用于驱动能描述表的 SQL 连接。
   open_first:
     en: "Open the connection first: the tables are read from the server."
     vi: "Hãy mở kết nối trước: bảng được đọc từ máy chủ."
+    zh-CN: 请先打开连接：表是从服务器读取的。
   closed:
     en: The connection is closed. Open it, then search.
     vi: Kết nối đã đóng. Hãy mở lại rồi tìm.
+    zh-CN: 连接已关闭。请先打开它，再搜索。
   placeholder:
     en: Text to find in the tables
     vi: Văn bản cần tìm trong các bảng
+    zh-CN: 要在表中查找的文本
   find:
     en: Find
     vi: Tìm
+    zh-CN: 查找
   cancel:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   mode_contains:
     en: Contains
     vi: Chứa
+    zh-CN: 包含
   mode_whole:
     en: Whole word
     vi: Cả từ
+    zh-CN: 全词匹配
   mode_starts:
     en: Starts with
     vi: Bắt đầu bằng
+    zh-CN: 开头为
   mode_regex:
     en: Regex
     vi: Regex
+    zh-CN: 正则表达式
   case_sensitive:
     en: Case sensitive
     vi: Phân biệt hoa thường
+    zh-CN: 区分大小写
   json_columns:
     en: JSON columns
     vi: Cột JSON
+    zh-CN: JSON 列
   tables_all:
     en: "All tables (%{count})"
     vi: "Tất cả bảng (%{count})"
+    zh-CN: 全部表（%{count}）
   tables_some:
     en: "%{checked} of %{count} tables"
     vi: "%{checked}/%{count} bảng"
+    zh-CN: 已选 %{checked}/%{count} 张表
   tables_loading:
     en: Reading the tables…
     vi: Đang đọc danh sách bảng…
+    zh-CN: 正在读取表…
   tables_failed:
     en: "Could not read the tables: %{error}"
     vi: "Không đọc được danh sách bảng: %{error}"
+    zh-CN: 无法读取表：%{error}
   select_all:
     en: Select all
     vi: Chọn tất cả
+    zh-CN: 全选
   select_none:
     en: Select none
     vi: Bỏ chọn
+    zh-CN: 全不选
   progress:
     en: "Searched %{done} of %{total} tables · %{hits} hits"
     vi: "Đã tìm %{done}/%{total} bảng · %{hits} kết quả"
+    zh-CN: 已搜索 %{done}/%{total} 张表 · %{hits} 处命中
   finished:
     en: "Searched %{total} tables · %{hits} hits"
     vi: "Đã tìm %{total} bảng · %{hits} kết quả"
+    zh-CN: 已搜索 %{total} 张表 · %{hits} 处命中
   cancelled:
     en: "Cancelled after %{done} of %{total} tables · %{hits} hits"
     vi: "Đã huỷ sau %{done}/%{total} bảng · %{hits} kết quả"
+    zh-CN: 已取消，已搜索 %{done}/%{total} 张表 · %{hits} 处命中
   idle:
     en: Type the text to find and press Find. Only read-only SELECTs are sent.
     vi: Nhập văn bản cần tìm rồi bấm Tìm. Chỉ có lệnh SELECT chỉ đọc được gửi đi.
+    zh-CN: 输入要查找的文本，然后点击“查找”。只会发送只读的 SELECT。
   no_hits:
     en: Nothing found.
     vi: Không tìm thấy gì.
+    zh-CN: 未找到任何内容。
   rows:
     en: "%{count} rows"
     vi: "%{count} dòng"
+    zh-CN: "%{count} 行"
   row_one:
     en: 1 row
     vi: 1 dòng
+    zh-CN: 1 行
   rows_limited:
     en: "first %{count} rows"
     vi: "%{count} dòng đầu"
+    zh-CN: 前 %{count} 行
   copy_sql:
     en: Copy SQL
     vi: Sao chép SQL
+    zh-CN: 复制 SQL
   sql_copied:
     en: "SQL of %{table} (copied)"
     vi: "SQL của %{table} (đã sao chép)"
+    zh-CN: "%{table} 的 SQL（已复制）"
   confirm_title:
     en: Search this connection?
     vi: Tìm trong kết nối này?
+    zh-CN: 搜索此连接？
   confirm_body:
     en: "It will read the tables of %{subject}, one at a time, with read-only SELECTs."
     vi: "Sẽ đọc các bảng của %{subject}, lần lượt từng bảng, bằng lệnh SELECT chỉ đọc."
+    zh-CN: 将用只读的 SELECT 逐张读取 %{subject} 的表。
   confirm_run:
     en: Search
     vi: Tìm
+    zh-CN: 搜索
   confirm_cancel:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   no_tables:
     en: This schema has no tables.
     vi: Schema này không có bảng nào.
+    zh-CN: 此模式下没有表。
   nothing_checked:
     en: Check at least one table.
     vi: Hãy chọn ít nhất một bảng.
+    zh-CN: 请至少勾选一张表。
   empty_text:
     en: Type the text to find.
     vi: Hãy nhập văn bản cần tìm.
+    zh-CN: 请输入要查找的文本。
   filter_tables:
     en: Filter tables
     vi: Lọc bảng
+    zh-CN: 筛选表
   nul_text:
     en: The text has a NUL character, which no column can hold.
     vi: Văn bản có ký tự NUL, mà không cột nào chứa được.
+    zh-CN: 文本包含 NUL 字符，任何列都无法存放。
   bad_regex:
     en: "Not a valid regular expression: %{error}"
     vi: "Biểu thức chính quy không hợp lệ: %{error}"
+    zh-CN: 不是有效的正则表达式：%{error}

@@ -3,228 +3,304 @@ shortcut:
   category_general:
     en: "General"
     vi: "Chung"
+    zh-CN: 通用
   category_editor:
     en: "Editor"
     vi: "Trình soạn thảo"
+    zh-CN: 编辑器
   category_tabs___panes:
     en: "Tabs & Panes"
     vi: "Tab và ngăn"
+    zh-CN: 标签页与窗格
   category_results:
     en: "Results"
     vi: "Kết quả"
+    zh-CN: 结果
   category_sidebar:
     en: "Sidebar"
     vi: "Thanh bên"
+    zh-CN: 侧边栏
   category_diagram:
     en: "Diagram"
     vi: "Sơ đồ"
+    zh-CN: 关系图
   category_properties:
     en: "Properties"
     vi: "Thuộc tính"
+    zh-CN: 属性
   category_command_palette:
     en: "Command Palette"
     vi: "Bảng lệnh"
+    zh-CN: 命令面板
   category_tab_picker:
     en: "Tab Picker"
     vi: "Chọn tab"
+    zh-CN: 标签页选择器
   category_mongo_query_bar:
     en: "Mongo Query Bar"
     vi: "Thanh truy vấn Mongo"
+    zh-CN: Mongo 查询栏
   category_transactions:
     en: "Transactions"
     vi: "Giao dịch"
+    zh-CN: 事务
   title_workspace_open_command_palette:
     en: "Open Command Palette"
     vi: "Mở bảng lệnh"
+    zh-CN: 打开命令面板
   title_workspace_open_settings:
     en: "Open Settings"
     vi: "Mở Cài đặt"
+    zh-CN: 打开设置
   title_settings_close:
     en: "Close Settings"
     vi: "Đóng Cài đặt"
+    zh-CN: 关闭设置
   title_app_quit:
     en: "Quit"
     vi: "Thoát"
+    zh-CN: 退出
   title_app_hide:
     en: "Hide tablex"
     vi: "Ẩn tablex"
+    zh-CN: 隐藏 tablex
   title_app_hide_others:
     en: "Hide Other Applications"
     vi: "Ẩn các ứng dụng khác"
+    zh-CN: 隐藏其他应用
   title_app_minimize:
     en: "Minimize Window"
     vi: "Thu nhỏ cửa sổ"
+    zh-CN: 最小化窗口
   title_editor_save_script:
     en: "Save Script"
     vi: "Lưu script"
+    zh-CN: 保存脚本
   title_editor_save_sql_file_as:
     en: "Save SQL File As"
     vi: "Lưu tệp SQL thành"
+    zh-CN: SQL 文件另存为
   title_editor_open_sql_file:
     en: "Open SQL File"
     vi: "Mở tệp SQL"
+    zh-CN: 打开 SQL 文件
   title_editor_format_sql:
     en: "Format SQL"
     vi: "Định dạng SQL"
+    zh-CN: 格式化 SQL
   title_editor_run:
     en: "Run Query"
     vi: "Chạy truy vấn"
+    zh-CN: 运行查询
   title_editor_run_script:
     en: "Run Script"
     vi: "Chạy script"
+    zh-CN: 运行脚本
   title_editor_run_selection:
     en: "Run Selection / Statement at Cursor"
     vi: "Chạy phần đã chọn / câu lệnh tại con trỏ"
+    zh-CN: 运行所选内容 / 光标处的语句
   title_editor_run_from_cursor:
     en: "Run From Cursor"
     vi: "Chạy từ con trỏ"
+    zh-CN: 从光标处运行
   title_editor_explain:
     en: "Explain Plan"
     vi: "Giải thích kế hoạch"
+    zh-CN: 执行计划
   title_editor_explain_analyze:
     en: "Explain Analyze Plan"
     vi: "Giải thích kế hoạch (Analyze)"
+    zh-CN: 分析执行计划
   title_workspace_close_tab:
     en: "Close Tab"
     vi: "Đóng tab"
+    zh-CN: 关闭标签页
   title_workspace_reopen_closed_tab:
     en: "Reopen Closed Tab"
     vi: "Mở lại tab đã đóng"
+    zh-CN: 重新打开已关闭的标签页
   title_workspace_next_tab_group:
     en: "Next Tab Group"
     vi: "Nhóm tab kế tiếp"
+    zh-CN: 下一个标签页分组
   title_workspace_previous_tab_group:
     en: "Previous Tab Group"
     vi: "Nhóm tab trước"
+    zh-CN: 上一个标签页分组
   title_workspace_toggle_error_log:
     en: "Show Event and Error Log"
     vi: "Hiện nhật ký sự kiện và lỗi"
+    zh-CN: 显示事件和错误日志
   title_assistant_escape:
     en: "Stop the Assistant or Leave Its Panel"
     vi: "Dừng trợ lý hoặc rời khỏi bảng của nó"
+    zh-CN: 停止助手或离开其面板
   title_navigation_go_to_object:
     en: "Go to Object"
     vi: "Đi tới đối tượng"
+    zh-CN: 转到对象
   title_workspace_toggle_assistant:
     en: "Show AI Assistant"
     vi: "Hiện trợ lý AI"
+    zh-CN: 显示 AI 助手
   title_workspace_focus_pane_left:
     en: "Focus Pane to the Left"
     vi: "Chuyển tiêu điểm sang ngăn bên trái"
+    zh-CN: 聚焦左侧窗格
   title_workspace_focus_pane_right:
     en: "Focus Pane to the Right"
     vi: "Chuyển tiêu điểm sang ngăn bên phải"
+    zh-CN: 聚焦右侧窗格
   title_workspace_focus_pane_up:
     en: "Focus Pane Above"
     vi: "Chuyển tiêu điểm sang ngăn phía trên"
+    zh-CN: 聚焦上方窗格
   title_workspace_focus_pane_down:
     en: "Focus Pane Below"
     vi: "Chuyển tiêu điểm sang ngăn phía dưới"
+    zh-CN: 聚焦下方窗格
   title_results_copy_selection:
     en: "Copy Selection"
     vi: "Sao chép vùng chọn"
+    zh-CN: 复制所选内容
   title_results_select_all:
     en: "Select All Cells"
     vi: "Chọn tất cả ô"
+    zh-CN: 选择所有单元格
   title_results_refresh:
     en: "Refresh Results"
     vi: "Làm mới kết quả"
+    zh-CN: 刷新结果
   title_results_open_referenced_row:
     en: "Open Referenced Row"
     vi: "Mở dòng được tham chiếu"
+    zh-CN: 打开引用的行
   title_results_show_referencing_rows:
     en: "Show Referencing Rows"
     vi: "Xem các dòng tham chiếu tới"
+    zh-CN: 显示引用此行的行
   title_results_edit_cell:
     en: "Edit Cell"
     vi: "Sửa ô"
+    zh-CN: 编辑单元格
   title_results_toggle_record_view:
     en: "Toggle Record View"
     vi: "Bật/tắt chế độ xem bản ghi"
+    zh-CN: 切换记录视图
   title_results_cancel_cell_edit:
     en: "Cancel Cell Edit"
     vi: "Huỷ sửa ô"
+    zh-CN: 取消单元格编辑
   title_results_find:
     en: "Find in Results"
     vi: "Tìm trong kết quả"
+    zh-CN: 在结果中查找
   title_results_toggle:
     en: "Toggle Results"
     vi: "Bật/tắt kết quả"
+    zh-CN: 切换结果
   title_results_close_find:
     en: "Close Find Bar"
     vi: "Đóng thanh tìm kiếm"
+    zh-CN: 关闭查找栏
   title_editor_find:
     en: "Find in Editor"
     vi: "Tìm trong trình soạn thảo"
+    zh-CN: 在编辑器中查找
   title_editor_complete:
     en: "Show Completions"
     vi: "Hiện gợi ý"
+    zh-CN: 显示补全
   title_sidebar_copy_connection_name:
     en: "Copy Connection Name"
     vi: "Sao chép tên kết nối"
+    zh-CN: 复制连接名称
   title_sidebar_edit_connection:
     en: "Edit Connection"
     vi: "Sửa kết nối"
+    zh-CN: 编辑连接
   title_sidebar_refresh_connection:
     en: "Refresh Connection"
     vi: "Làm mới kết nối"
+    zh-CN: 刷新连接
   title_sidebar_copy_qualified_name:
     en: "Copy Qualified Name"
     vi: "Sao chép tên đầy đủ"
+    zh-CN: 复制限定名称
   title_sidebar_rename_selection:
     en: "Rename Selected Object"
     vi: "Đổi tên đối tượng đang chọn"
+    zh-CN: 重命名所选对象
   title_sidebar_delete_selection:
     en: "Delete Selected Object"
     vi: "Xoá đối tượng đang chọn"
+    zh-CN: 删除所选对象
   title_sidebar_open_selection:
     en: "Open Selected Object"
     vi: "Mở đối tượng đang chọn"
+    zh-CN: 打开所选对象
   title_sidebar_paste_tables:
     en: "Paste Tables"
     vi: "Dán bảng"
+    zh-CN: 粘贴表
   title_diagram_find:
     en: "Find in Diagram"
     vi: "Tìm trong sơ đồ"
+    zh-CN: 在关系图中查找
   title_diagram_clear:
     en: "Clear Selection and Search"
     vi: "Xoá vùng chọn và tìm kiếm"
+    zh-CN: 清除选择和搜索
   title_diagram_undo:
     en: "Undo Diagram Edit"
     vi: "Hoàn tác sửa sơ đồ"
+    zh-CN: 撤销关系图编辑
   title_diagram_redo:
     en: "Redo Diagram Edit"
     vi: "Làm lại sửa sơ đồ"
+    zh-CN: 重做关系图编辑
   title_properties_undo:
     en: "Undo Structure Edit"
     vi: "Hoàn tác sửa cấu trúc"
+    zh-CN: 撤销结构编辑
   title_properties_redo:
     en: "Redo Structure Edit"
     vi: "Làm lại sửa cấu trúc"
+    zh-CN: 重做结构编辑
   title_palette_new_query:
     en: "New Query for the Highlighted Database"
     vi: "Truy vấn mới cho cơ sở dữ liệu đang chọn"
+    zh-CN: 为高亮的数据库新建查询
   title_tab_picker_previous:
     en: "Previous Tab"
     vi: "Tab trước"
+    zh-CN: 上一个标签页
   title_tab_picker_next:
     en: "Next Tab"
     vi: "Tab kế tiếp"
+    zh-CN: 下一个标签页
   title_mongo_run_filter:
     en: "Run the Filter"
     vi: "Chạy bộ lọc"
+    zh-CN: 运行筛选
   title_mongo_run_sort:
     en: "Apply the Sort"
     vi: "Áp dụng sắp xếp"
+    zh-CN: 应用排序
   title_editor_commit:
     en: "Commit Transaction"
     vi: "Commit giao dịch"
+    zh-CN: 提交事务
   title_editor_rollback:
     en: "Roll Back Transaction"
     vi: "Roll back giao dịch"
+    zh-CN: 回滚事务
   title_editor_toggle_auto_commit:
     en: "Toggle Auto-commit / Manual"
     vi: "Bật/tắt auto-commit / thủ công"
+    zh-CN: 切换自动提交 / 手动
   title_editor_toggle_vim:
     en: "Toggle Vim Mode"
     vi: "Bật/tắt chế độ Vim"
+    zh-CN: 切换 Vim 模式

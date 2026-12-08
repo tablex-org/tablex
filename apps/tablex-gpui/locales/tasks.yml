@@ -3,372 +3,496 @@ tasks:
   title:
     en: Tasks
     vi: Tác vụ
+    zh-CN: 任务
   menu:
     en: Tasks
     vi: Tác vụ
+    zh-CN: 任务
   only_while_open:
     en: Tasks run only while tablex is open.
     vi: Tác vụ chỉ chạy khi tablex đang mở.
+    zh-CN: 任务仅在 tablex 打开时运行。
   empty:
     en: "No tasks yet. Use Save as Task… on the last step of Data Transfer, Backup, Restore, Run SQL File, Compare Data or Compare Schemas, or add a SQL script here."
     vi: "Chưa có tác vụ nào. Dùng Lưu thành tác vụ… ở bước cuối của Chuyển dữ liệu, Sao lưu, Khôi phục, Chạy tệp SQL, So sánh dữ liệu hoặc So sánh schema, hoặc thêm một script SQL tại đây."
+    zh-CN: 还没有任务。在数据传输、备份、恢复、运行 SQL 文件、对比数据或对比模式的最后一步使用“另存为任务…”，或在此添加 SQL 脚本。
   new_script:
     en: New SQL script
     vi: Script SQL mới
+    zh-CN: 新建 SQL 脚本
   save_as_task:
     en: Save as Task…
     vi: Lưu thành tác vụ…
+    zh-CN: 另存为任务…
   kind_data_transfer:
     en: Data Transfer
     vi: Chuyển dữ liệu
+    zh-CN: 数据传输
   kind_backup:
     en: Backup
     vi: Sao lưu
+    zh-CN: 备份
   kind_restore:
     en: Restore
     vi: Khôi phục
+    zh-CN: 恢复
   kind_compare_data:
     en: Compare Data
     vi: So sánh dữ liệu
+    zh-CN: 对比数据
   kind_compare_schema:
     en: Compare Schemas
     vi: So sánh schema
+    zh-CN: 对比模式
   kind_run_script:
     en: SQL Script
     vi: Script SQL
+    zh-CN: SQL 脚本
   col_name:
     en: Name
     vi: Tên
+    zh-CN: 名称
   col_kind:
     en: Kind
     vi: Loại
+    zh-CN: 类型
   col_connection:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   col_schedule:
     en: Schedule
     vi: Lịch
+    zh-CN: 计划
   col_last_run:
     en: Last run
     vi: Lần chạy cuối
+    zh-CN: 上次运行
   col_next_run:
     en: Next run
     vi: Lần chạy tới
+    zh-CN: 下次运行
   never_run:
     en: Never run
     vi: Chưa chạy
+    zh-CN: 从未运行
   disabled:
     en: Disabled
     vi: Đã tắt
+    zh-CN: 已停用
   connection_gone:
     en: (connection removed)
     vi: (kết nối đã bị xoá)
+    zh-CN: (连接已移除)
   outcome_ok:
     en: Succeeded
     vi: Thành công
+    zh-CN: 成功
   outcome_failed:
     en: Failed
     vi: Thất bại
+    zh-CN: 失败
   outcome_cancelled:
     en: Cancelled
     vi: Đã huỷ
+    zh-CN: 已取消
   run_now:
     en: Run Now
     vi: Chạy ngay
+    zh-CN: 立即运行
   cancel_run:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   edit:
     en: Edit…
     vi: Sửa…
+    zh-CN: 编辑…
   duplicate:
     en: Duplicate
     vi: Nhân bản
+    zh-CN: 创建副本
   enable:
     en: Enable
     vi: Bật
+    zh-CN: 启用
   disable:
     en: Disable
     vi: Tắt
+    zh-CN: 停用
   delete:
     en: Delete
     vi: Xoá
+    zh-CN: 删除
   delete_title:
     en: Delete this task?
     vi: Xoá tác vụ này?
+    zh-CN: 删除此任务？
   delete_body:
     en: "\"%{name}\" and its run history are deleted. What it wrote stays."
     vi: "\"%{name}\" và lịch sử chạy của nó sẽ bị xoá. Những gì nó đã ghi vẫn còn."
+    zh-CN: “%{name}”及其运行历史将被删除。它已写入的内容会保留。
   history_title:
     en: Runs (the last 50)
     vi: Các lần chạy (50 lần gần nhất)
+    zh-CN: 运行记录（最近 50 次）
   no_runs:
     en: This task has not run yet.
     vi: Tác vụ này chưa chạy lần nào.
+    zh-CN: 此任务尚未运行。
   open_output:
     en: Open output
     vi: Mở kết quả
+    zh-CN: 打开输出
   by_schedule:
     en: Started by the schedule
     vi: Chạy theo lịch
+    zh-CN: 由计划启动
   by_hand:
     en: Started by hand
     vi: Chạy thủ công
+    zh-CN: 手动启动
   rows_count:
     en: "%{n} rows"
     vi: "%{n} dòng"
+    zh-CN: "%{n} 行"
   schedule_manual:
     en: Manual (no schedule)
     vi: Thủ công (không có lịch)
+    zh-CN: 手动（无计划）
   schedule_minutes:
     en: Every N minutes
     vi: Mỗi N phút
+    zh-CN: 每 N 分钟
   schedule_hours:
     en: Every N hours
     vi: Mỗi N giờ
+    zh-CN: 每 N 小时
   schedule_daily:
     en: Daily
     vi: Hằng ngày
+    zh-CN: 每天
   schedule_weekly:
     en: Weekly
     vi: Hằng tuần
+    zh-CN: 每周
   every_minutes:
     en: Every %{n} min
     vi: Mỗi %{n} phút
+    zh-CN: 每 %{n} 分钟
   every_hours:
     en: Every %{n} h
     vi: Mỗi %{n} giờ
+    zh-CN: 每 %{n} 小时
   daily_at:
     en: Daily at %{time}
     vi: Hằng ngày lúc %{time}
+    zh-CN: 每天 %{time}
   weekly_at:
     en: "%{days} at %{time}"
     vi: "%{days} lúc %{time}"
+    zh-CN: "%{days} %{time}"
   weekdays_at:
     en: "Mon\u2013Fri at %{time}"
     vi: "T2\u2013T6 l\u00fac %{time}"
+    zh-CN: 周一至周五 %{time}
   day_mon:
     en: Mon
     vi: T2
+    zh-CN: 周一
   day_tue:
     en: Tue
     vi: T3
+    zh-CN: 周二
   day_wed:
     en: Wed
     vi: T4
+    zh-CN: 周三
   day_thu:
     en: Thu
     vi: T5
+    zh-CN: 周四
   day_fri:
     en: Fri
     vi: T6
+    zh-CN: 周五
   day_sat:
     en: Sat
     vi: T7
+    zh-CN: 周六
   day_sun:
     en: Sun
     vi: CN
+    zh-CN: 周日
   save_title:
     en: Save as Task
     vi: Lưu thành tác vụ
+    zh-CN: 另存为任务
   edit_title:
     en: Edit Task
     vi: Sửa tác vụ
+    zh-CN: 编辑任务
   save:
     en: Save
     vi: Lưu
+    zh-CN: 保存
   cancel:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   field_name:
     en: Name
     vi: Tên
+    zh-CN: 名称
   field_connection:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   field_sql:
     en: SQL statements
     vi: Câu lệnh SQL
+    zh-CN: SQL 语句
   sql_placeholder:
     en: "Statements separated by ;"
     vi: "Các câu lệnh, ngăn cách bằng ;"
+    zh-CN: 语句以 ; 分隔
   field_schedule:
     en: Schedule
     vi: Lịch chạy
+    zh-CN: 计划
   field_every_minutes:
     en: Minutes
     vi: Số phút
+    zh-CN: 分钟
   field_every_hours:
     en: Hours
     vi: Số giờ
+    zh-CN: 小时
   field_time:
     en: "Time (HH:MM, local time)"
     vi: "Giờ (HH:MM, giờ địa phương)"
+    zh-CN: 时间（HH:MM，本地时间）
   field_report_folder:
     en: Folder for the report
     vi: Thư mục lưu báo cáo
+    zh-CN: 报告文件夹
   enabled:
     en: Enabled
     vi: Bật
+    zh-CN: 已启用
   run_missed:
     en: Run missed runs at start
     vi: Chạy bù lần bị lỡ khi khởi động
+    zh-CN: 启动时补跑错过的运行
   notify_success:
     en: Notify me when it succeeds (a failure is always shown)
     vi: Thông báo khi thành công (thất bại luôn được báo)
+    zh-CN: 成功时通知我（失败总会显示）
   allow_production:
     en: This task is allowed to change a Production connection unattended
     vi: Tác vụ này được phép thay đổi kết nối Production khi không có người giám sát
+    zh-CN: 允许此任务在无人值守时更改生产连接
   name_needed:
     en: Give the task a name.
     vi: Hãy đặt tên cho tác vụ.
+    zh-CN: 请为任务命名。
   name_taken:
     en: "A task named \"%{name}\" exists already."
     vi: "Đã có một tác vụ tên \"%{name}\"."
+    zh-CN: 已存在名为“%{name}”的任务。
   schedule_invalid:
     en: The schedule is not valid.
     vi: Lịch chạy không hợp lệ.
+    zh-CN: 计划无效。
   interval_invalid:
     en: Enter a whole number between 1 and 10000.
     vi: Nhập một số nguyên từ 1 đến 10000.
+    zh-CN: 请输入 1 到 10000 之间的整数。
   time_invalid:
     en: "Enter the time as HH:MM (00:00 to 23:59)."
     vi: "Nhập giờ dạng HH:MM (00:00 đến 23:59)."
+    zh-CN: 请按 HH:MM 输入时间（00:00 至 23:59）。
   days_needed:
     en: Choose at least one day.
     vi: Hãy chọn ít nhất một ngày.
+    zh-CN: 请至少选择一天。
   connection_needed:
     en: Choose a connection.
     vi: Hãy chọn một kết nối.
+    zh-CN: 请选择连接。
   folder_needed:
     en: Choose the folder the report is written to.
     vi: Hãy chọn thư mục để ghi báo cáo.
+    zh-CN: 请选择写入报告的文件夹。
   production_needs_tick:
     en: "\"%{name}\" is a Production connection: tick that this task may change it unattended, or do not save it."
     vi: "\"%{name}\" là kết nối Production: hãy tích chọn cho phép tác vụ này thay đổi nó khi không có người giám sát, hoặc đừng lưu."
+    zh-CN: “%{name}”是生产连接：请勾选允许此任务无人值守地更改它，否则不要保存。
   production_not_allowed:
     en: "This task changes \"%{name}\", which asks for a confirmation, and it was not saved with that allowed. Edit it and tick the permission."
     vi: "Tác vụ này thay đổi \"%{name}\", kết nối đòi xác nhận, và nó chưa được lưu kèm quyền đó. Hãy sửa tác vụ và tích chọn quyền."
+    zh-CN: 此任务会更改“%{name}”，而它需要确认，保存时却未允许这一点。请编辑任务并勾选该权限。
   create_tables_first:
     en: "Some tables do not exist yet: run the transfer once to create them, then save it as a task."
     vi: "Một số bảng chưa tồn tại: hãy chạy chuyển dữ liệu một lần để tạo chúng, rồi lưu thành tác vụ."
+    zh-CN: 部分表尚不存在：请先运行一次传输以创建它们，然后再另存为任务。
   restore_selection_not_saved:
     en: A restore of chosen entries cannot be saved as a task.
     vi: Không thể lưu thành tác vụ một lần khôi phục chỉ gồm các mục đã chọn.
+    zh-CN: 恢复所选条目的操作无法保存为任务。
   copy_name:
     en: "%{name} (copy)"
     vi: "%{name} (bản sao)"
+    zh-CN: "%{name}（副本）"
   copy_name_n:
     en: "%{name} (copy %{n})"
     vi: "%{name} (bản sao %{n})"
+    zh-CN: "%{name}（副本 %{n}）"
   default_name_new_script:
     en: SQL script
     vi: Script SQL
+    zh-CN: SQL 脚本
   default_name_query:
     en: Export of a query
     vi: Xuất kết quả truy vấn
+    zh-CN: 查询导出
   default_name_table:
     en: "Transfer %{table}"
     vi: "Chuyển %{table}"
+    zh-CN: 传输 %{table}
   default_name_tables:
     en: "Transfer from %{place}"
     vi: "Chuyển từ %{place}"
+    zh-CN: 从 %{place} 传输
   default_name_script:
     en: "Run %{file}"
     vi: "Chạy %{file}"
+    zh-CN: 运行 %{file}
   default_name_backup:
     en: "Backup %{database}"
     vi: "Sao lưu %{database}"
+    zh-CN: 备份 %{database}
   default_name_restore:
     en: "Restore %{database}"
     vi: "Khôi phục %{database}"
+    zh-CN: 恢复 %{database}
   default_name_schema_compare:
     en: "Compare schemas %{source} / %{target}"
     vi: "So sánh schema %{source} / %{target}"
+    zh-CN: 对比模式 %{source} / %{target}
   default_name_data_compare:
     en: "Compare data %{source} / %{target}"
     vi: "So sánh dữ liệu %{source} / %{target}"
+    zh-CN: 对比数据 %{source} / %{target}
   nothing_to_transfer:
     en: This task has nothing to transfer.
     vi: Tác vụ này không có gì để chuyển.
+    zh-CN: 此任务没有要传输的内容。
   gone:
     en: This task no longer exists.
     vi: Tác vụ này không còn nữa.
+    zh-CN: 此任务已不存在。
   already_running:
     en: This task is running already.
     vi: Tác vụ này đang chạy.
+    zh-CN: 此任务已在运行。
   connect_failed:
     en: "Could not open the connection: %{error}"
     vi: "Không mở được kết nối: %{error}"
+    zh-CN: 无法打开连接：%{error}
   connect_timeout:
     en: The connection did not open in time.
     vi: Kết nối không mở kịp thời gian.
+    zh-CN: 连接未能在时限内打开。
   was_cancelled:
     en: The run was cancelled.
     vi: Lần chạy đã bị huỷ.
+    zh-CN: 运行已取消。
   progress_connecting:
     en: Connecting…
     vi: Đang kết nối…
+    zh-CN: 正在连接…
   progress_running:
     en: Starting…
     vi: Đang bắt đầu…
+    zh-CN: 正在启动…
   progress_cancelling:
     en: Cancelling…
     vi: Đang huỷ…
+    zh-CN: 正在取消…
   progress_transfer:
     en: "Table %{n} of %{total}, %{rows} rows read"
     vi: "Bảng %{n}/%{total}, đã đọc %{rows} dòng"
+    zh-CN: 第 %{n}/%{total} 张表，已读取 %{rows} 行
   progress_script:
     en: "%{ok} statements run, %{failed} failed"
     vi: "Đã chạy %{ok} câu lệnh, %{failed} lỗi"
+    zh-CN: 已执行 %{ok} 条语句，%{failed} 条失败
   progress_bytes:
     en: "%{bytes} written"
     vi: "Đã ghi %{bytes}"
+    zh-CN: 已写入 %{bytes}
   progress_data_compare:
     en: "%{same} rows alike, %{different} different"
     vi: "%{same} dòng giống, %{different} khác"
+    zh-CN: "%{same} 行相同，%{different} 行不同"
   notice_failed:
     en: "Task \"%{name}\" failed: %{message}"
     vi: "Tác vụ \"%{name}\" thất bại: %{message}"
+    zh-CN: 任务“%{name}”失败：%{message}
   notice_done:
     en: "Task \"%{name}\" finished: %{message}"
     vi: "Tác vụ \"%{name}\" đã xong: %{message}"
+    zh-CN: 任务“%{name}”已完成：%{message}
   notice_cancelled:
     en: "Task \"%{name}\" was cancelled."
     vi: "Tác vụ \"%{name}\" đã bị huỷ."
+    zh-CN: 任务“%{name}”已取消。
   script_file_missing:
     en: The script file is not set.
     vi: Chưa chọn tệp script.
+    zh-CN: 未设置脚本文件。
   script_empty:
     en: The script has no statements.
     vi: Script không có câu lệnh nào.
+    zh-CN: 脚本中没有语句。
   report_folder_failed:
     en: "Could not create the folder %{folder}: %{error}"
     vi: "Không tạo được thư mục %{folder}: %{error}"
+    zh-CN: 无法创建文件夹 %{folder}：%{error}
   report_write_failed:
     en: "Could not write %{path}: %{error}"
     vi: "Không ghi được %{path}: %{error}"
+    zh-CN: 无法写入 %{path}：%{error}
   transfer_done:
     en: "%{tables} table(s), %{rows} rows"
     vi: "%{tables} bảng, %{rows} dòng"
+    zh-CN: "%{tables} 张表，%{rows} 行"
   script_done:
     en: "%{ok} statements ran, %{failed} failed"
     vi: "Đã chạy %{ok} câu lệnh, %{failed} lỗi"
+    zh-CN: 已执行 %{ok} 条语句，%{failed} 条失败
   backup_done:
     en: "Done, %{bytes}"
     vi: "Xong, %{bytes}"
+    zh-CN: 完成，%{bytes}
   schema_compare_done:
     en: "%{only_source} only in the source, %{only_target} only in the target, %{different} different, %{identical} identical"
     vi: "%{only_source} chỉ ở nguồn, %{only_target} chỉ ở đích, %{different} khác nhau, %{identical} giống nhau"
+    zh-CN: 仅源端有 %{only_source}，仅目标端有 %{only_target}，不同 %{different}，相同 %{identical}
   data_compare_done:
     en: "%{same} alike, %{different} different, %{only_source} only in the source, %{only_target} only in the target"
     vi: "%{same} giống, %{different} khác, %{only_source} chỉ ở nguồn, %{only_target} chỉ ở đích"
+    zh-CN: 相同 %{same}，不同 %{different}，仅源端有 %{only_source}，仅目标端有 %{only_target}
   data_compare_tables_done:
     en: "%{tables} tables: %{identical} identical, %{differs} differ, %{errors} failed; %{rows} differing rows"
     vi: "%{tables} bảng: %{identical} giống nhau, %{differs} khác nhau, %{errors} lỗi; %{rows} dòng khác"
+    zh-CN: "%{tables} 张表：相同 %{identical}，有差异 %{differs}，失败 %{errors}；差异行 %{rows}"
   default_name_data_compare_tables:
     en: "Compare data of %{count} tables %{source} / %{target}"
     vi: "So sánh dữ liệu %{count} bảng %{source} / %{target}"
+    zh-CN: 对比 %{count} 张表的数据 %{source} / %{target}
   default_name_data_compare_queries:
     en: "Compare query results %{source} / %{target}"
     vi: "So sánh kết quả truy vấn %{source} / %{target}"
+    zh-CN: 对比查询结果 %{source} / %{target}

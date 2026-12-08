@@ -3,51 +3,68 @@ welcome:
   title:
     en: Welcome
     vi: Chào mừng
+    zh-CN: 欢迎
   subtitle:
     en: Connect to a database to get started.
     vi: Kết nối tới một cơ sở dữ liệu để bắt đầu.
+    zh-CN: 连接数据库即可开始。
   start:
     en: Start
     vi: Bắt đầu
+    zh-CN: 开始
   recent:
     en: Recent connections
     vi: Kết nối gần đây
+    zh-CN: 最近的连接
   keyboard:
     en: Keyboard
     vi: Phím tắt
+    zh-CN: 键盘
   links:
     en: Links
     vi: Liên kết
+    zh-CN: 链接
   open_sql_file:
     en: Open SQL File
     vi: Mở tệp SQL
+    zh-CN: 打开 SQL 文件
   import_connections:
     en: Import Connections
     vi: Nhập kết nối
+    zh-CN: 导入连接
   recent_empty:
     en: No saved connections yet. Add one with New Connection.
     vi: Chưa có kết nối nào được lưu. Hãy thêm bằng Kết nối mới.
+    zh-CN: 还没有保存的连接。请用“新建连接”添加。
   no_drivers_title:
     en: No database drivers are installed
     vi: Chưa cài driver cơ sở dữ liệu nào
+    zh-CN: 尚未安装数据库驱动
   no_drivers_body:
     en: Install the drivers for the databases you use from Driver Manager, then connect.
     vi: Cài driver cho các cơ sở dữ liệu bạn dùng trong Quản lý driver, rồi kết nối.
+    zh-CN: 请在驱动管理器中安装所用数据库的驱动，然后连接。
   install_drivers:
     en: Install Drivers
     vi: Cài driver
+    zh-CN: 安装驱动
   command_palette:
     en: Command palette
     vi: Bảng lệnh
+    zh-CN: 命令面板
   go_to_object:
     en: Go to object
     vi: Đi tới đối tượng
+    zh-CN: 转到对象
   run_query:
     en: Run query
     vi: Chạy truy vấn
+    zh-CN: 运行查询
   repository:
     en: tablex on GitHub
     vi: tablex trên GitHub
+    zh-CN: GitHub 上的 tablex
   release_notes:
     en: Release notes
     vi: Ghi chú phát hành
+    zh-CN: 发行说明

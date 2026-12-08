@@ -3,45 +3,60 @@ approval:
   title:
     en: Approve a change from an MCP client
     vi: Duyệt thay đổi từ client MCP
+    zh-CN: 审批来自 MCP 客户端的更改
   intro:
     en: The MCP client cannot ask you itself, so tablex asks. Nothing runs unless you approve.
     vi: Client MCP không thể tự hỏi bạn nên tablex hỏi thay. Sẽ không có gì chạy nếu bạn không duyệt.
+    zh-CN: MCP 客户端无法自行询问你，因此由 tablex 询问。未经你批准，不会执行任何操作。
   client:
     en: "Requested by: %{name}"
     vi: "Yêu cầu bởi: %{name}"
+    zh-CN: 请求方：%{name}
   connection:
     en: "Connection: %{name}"
     vi: "Kết nối: %{name}"
+    zh-CN: 连接：%{name}
   connection_type:
     en: "Type: %{name}"
     vi: "Loại: %{name}"
+    zh-CN: 类型：%{name}
   database:
     en: "Database: %{name}"
     vi: "Cơ sở dữ liệu: %{name}"
+    zh-CN: 数据库：%{name}
   collection:
     en: "Collection: %{name}"
     vi: "Collection: %{name}"
+    zh-CN: 集合：%{name}
   danger:
     en: "Dangerous: %{reason}"
     vi: "Nguy hiểm: %{reason}"
+    zh-CN: 危险：%{reason}
   decline:
     en: Decline
     vi: Từ chối
+    zh-CN: 拒绝
   approve:
     en: Approve
     vi: Duyệt
+    zh-CN: 批准
   size:
     en: "Lines: %{lines} · Characters: %{characters}"
     vi: "Số dòng: %{lines} · Số ký tự: %{characters}"
+    zh-CN: 行数：%{lines} · 字符数：%{characters}
   change:
     en: "Change %{k} of %{n}"
     vi: "Thay đổi %{k} trên %{n}"
+    zh-CN: 第 %{k}/%{n} 项更改
   withdrawn:
     en: The MCP client withdrew this question. Nothing ran.
     vi: Client MCP đã rút lại câu hỏi này. Không có gì được chạy.
+    zh-CN: MCP 客户端已撤回此询问，未执行任何操作。
   close:
     en: Close
     vi: Đóng
+    zh-CN: 关闭
   click_hint:
     en: Click Approve to run it
     vi: Nhấn chuột vào Duyệt để chạy
+    zh-CN: 点击“批准”以执行

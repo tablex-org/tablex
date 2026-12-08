@@ -3,12 +3,16 @@ explain:
   create_the_explain_tables:
     en: "Create the explain tables?"
     vi: "Tạo các bảng explain?"
+    zh-CN: 创建执行计划表？
   db2_keeps_a_plan_in_explain_tables:
     en: "Db2 keeps the plan of a statement in explain tables, and {user} has none. tablex can create them in the schema {user}: they hold only the plans of Explain, and nothing else on the server changes. It runs:"
     vi: "Db2 lưu kế hoạch của câu lệnh trong các bảng explain, mà {user} chưa có bảng nào. tablex có thể tạo chúng trong schema {user}: chúng chỉ chứa các kế hoạch của Explain, không có gì khác trên máy chủ bị thay đổi. Lệnh sẽ chạy:"
+    zh-CN: Db2 将语句的执行计划保存在 explain 表中，而 {user} 没有这些表。tablex 可以在模式 {user} 中创建它们：它们只保存 Explain 的计划，服务器上的其他内容都不会改变。将执行：
   create:
     en: "Create"
     vi: "Tạo"
+    zh-CN: 创建
   creating_the_explain_tables_is:
     en: "Creating the explain tables is"
     vi: "Tạo các bảng explain bị"
+    zh-CN: 创建执行计划表

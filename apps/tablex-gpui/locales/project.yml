@@ -3,168 +3,224 @@ project:
   menu_open:
     en: Open Project Folder…
     vi: Mở thư mục dự án…
+    zh-CN: 打开项目文件夹…
   menu_new:
     en: New Project…
     vi: Dự án mới…
+    zh-CN: 新建项目…
   palette_open_title:
     en: Open Project Folder
     vi: Mở thư mục dự án
+    zh-CN: 打开项目文件夹
   palette_open_detail:
     en: "Open a team project: a folder of connections and queries kept in Git"
     vi: Mở một dự án nhóm, là thư mục chứa kết nối và truy vấn lưu trong Git
+    zh-CN: 打开团队项目：一个用 Git 保存连接和查询的文件夹
   palette_new_title:
     en: New Project
     vi: Dự án mới
+    zh-CN: 新建项目
   palette_new_detail:
     en: Make a project folder to share connections and queries through Git
     vi: Tạo thư mục dự án để chia sẻ kết nối và truy vấn qua Git
+    zh-CN: 创建项目文件夹，通过 Git 共享连接和查询
   welcome_recent:
     en: Recent projects
     vi: Dự án gần đây
+    zh-CN: 最近的项目
   open_prompt:
     en: Open project
     vi: Mở dự án
+    zh-CN: 打开项目
   cannot_open:
     en: "Could not open the project %{path}: %{error}"
     vi: "Không mở được dự án %{path}: %{error}"
+    zh-CN: 无法打开项目 %{path}：%{error}
   cannot_write:
     en: "Could not write %{path}: %{error}"
     vi: "Không ghi được %{path}: %{error}"
+    zh-CN: 无法写入 %{path}：%{error}
   opened_read_only:
     en: This project was made by a newer tablex. It is open read-only.
     vi: Dự án này do bản tablex mới hơn tạo ra. Dự án được mở ở chế độ chỉ đọc.
+    zh-CN: 此项目由更新版本的 tablex 创建，将以只读方式打开。
   unreadable:
     en: cannot be read
     vi: không đọc được
+    zh-CN: 无法读取
   read_only:
     en: read-only
     vi: chỉ đọc
+    zh-CN: 只读
   too_many:
     en: "only the first %{count} connections are read"
     vi: "chỉ đọc %{count} kết nối đầu tiên"
+    zh-CN: 仅读取前 %{count} 个连接
   not_trusted:
     en: not trusted
     vi: chưa tin cậy
+    zh-CN: 未信任
   detached:
     en: detached
     vi: tách rời
+    zh-CN: 已分离
   git_state:
     en: "%{branch} ↑%{ahead} ↓%{behind}"
     vi: "%{branch} ↑%{ahead} ↓%{behind}"
+    zh-CN: "%{branch} ↑%{ahead} ↓%{behind}"
   git_changed:
     en: "%{count} changed"
     vi: "%{count} thay đổi"
+    zh-CN: "%{count} 项更改"
   git_busy:
     en: "%{op}…"
     vi: "%{op}…"
+    zh-CN: "%{op}…"
   git_failed:
     en: "git %{op} failed: %{error}"
     vi: "git %{op} thất bại: %{error}"
+    zh-CN: git %{op} 失败：%{error}
   op_pull:
     en: pull
     vi: pull
+    zh-CN: 拉取
   op_push:
     en: push
     vi: push
+    zh-CN: 推送
   op_refresh:
     en: refresh
     vi: làm mới
+    zh-CN: 刷新
   op_commit:
     en: commit
     vi: commit
+    zh-CN: 提交
   pulled:
     en: Pulled the latest changes.
     vi: Đã pull các thay đổi mới nhất.
+    zh-CN: 已拉取最新更改。
   pushed:
     en: Pushed your commits.
     vi: Đã push các commit của bạn.
+    zh-CN: 已推送你的提交。
   committed:
     en: Committed the changes of the project.
     vi: Đã commit các thay đổi của dự án.
+    zh-CN: 已提交项目的更改。
   pull:
     en: Pull
     vi: Pull
+    zh-CN: 拉取
   commit:
     en: Commit…
     vi: Commit…
+    zh-CN: 提交…
   push:
     en: Push
     vi: Push
+    zh-CN: 推送
   refresh:
     en: Refresh
     vi: Làm mới
+    zh-CN: 刷新
   close:
     en: Close Project
     vi: Đóng dự án
+    zh-CN: 关闭项目
   copy_path:
     en: Copy Path
     vi: Sao chép đường dẫn
+    zh-CN: 复制路径
   nothing_to_commit:
     en: There is nothing to commit in this project.
     vi: Dự án này không có gì để commit.
+    zh-CN: 此项目中没有需要提交的内容。
   commit_title:
     en: Commit
     vi: Commit
+    zh-CN: 提交
   commit_files:
     en: "Files of the project to commit (%{count}):"
     vi: "Các tệp của dự án sẽ được commit (%{count}):"
+    zh-CN: 要提交的项目文件（%{count}）：
   commit_more:
     en: "…and %{count} more"
     vi: "…và %{count} tệp nữa"
+    zh-CN: …另有 %{count} 个
   commit_message:
     en: Commit message
     vi: Nội dung commit
+    zh-CN: 提交说明
   commit_ok:
     en: Commit
     vi: Commit
+    zh-CN: 提交
   commit_needs_message:
     en: Write a commit message first.
     vi: Hãy viết nội dung commit trước.
+    zh-CN: 请先填写提交说明。
   trust_menu:
     en: Trust This Project…
     vi: Tin cậy dự án này…
+    zh-CN: 信任此项目…
   trust_title:
     en: "Trust the project %{name}?"
     vi: "Tin cậy dự án %{name}?"
+    zh-CN: 信任项目 %{name}？
   trust_body:
     en: This folder comes from other people. Until you trust it, its SSH tunnels and proxies stay off and connecting asks first. tablex never runs anything from it.
     vi: Thư mục này đến từ người khác. Khi chưa tin cậy, các đường hầm SSH và proxy của nó sẽ tắt và việc kết nối sẽ hỏi trước. tablex không bao giờ chạy gì từ thư mục này.
+    zh-CN: 此文件夹来自他人。在你信任它之前，其中的 SSH 隧道和代理保持关闭，连接时会先询问。tablex 绝不会运行其中的任何内容。
   trust:
     en: Trust
     vi: Tin cậy
+    zh-CN: 信任
   trust_not_now:
     en: Not Now
     vi: Để sau
+    zh-CN: 暂不
   untrusted_connect:
     en: This project is not trusted yet. Trust it from its menu to connect.
     vi: Dự án này chưa được tin cậy. Hãy tin cậy từ menu của dự án để kết nối.
+    zh-CN: 此项目尚未被信任。请在其菜单中信任后再连接。
   connect_cancelled:
     en: The project was not trusted, so the connection was not opened.
     vi: Dự án chưa được tin cậy nên kết nối chưa được mở.
+    zh-CN: 项目未被信任，因此没有打开连接。
   unknown_connection:
     en: "This query names the connection %{slug}, which is not in this project."
     vi: "Truy vấn này nêu kết nối %{slug}, nhưng dự án không có kết nối đó."
+    zh-CN: 此查询指定的连接 %{slug} 不在此项目中。
   add_to_project:
     en: Add to Project
     vi: Thêm vào dự án
+    zh-CN: 添加到项目
   cannot_add:
     en: Only a connection saved in tablex can be added to a project.
     vi: Chỉ kết nối đã lưu trong tablex mới thêm được vào dự án.
+    zh-CN: 只有保存在 tablex 中的连接才能添加到项目。
   cannot_add_error:
     en: "Could not add the connection to the project: %{error}"
     vi: "Không thêm được kết nối vào dự án: %{error}"
+    zh-CN: 无法将连接添加到项目：%{error}
   secret_env:
     en: "%{file} reads the environment variable %{name}, which looks like a secret. A project file may not read it: a pulled file could send it to a server."
     vi: "%{file} đọc biến môi trường %{name}, trông như một bí mật. Tệp dự án không được đọc biến này: một tệp được pull về có thể gửi nó tới máy chủ."
+    zh-CN: "%{file} 读取了环境变量 %{name}，它看起来像是密钥。项目文件不能读取它：拉取下来的文件可能会把它发送给服务器。"
   cannot_save:
     en: "This connection's file cannot be written back (%{error}). Nothing was saved."
     vi: "Không ghi lại được tệp của kết nối này (%{error}). Chưa lưu gì cả."
+    zh-CN: 此连接的文件无法写回（%{error}）。未保存任何内容。
   added:
     en: "Added %{name} to the project as connections/%{slug}.toml. Its password is not copied: everyone enters their own."
     vi: "Đã thêm %{name} vào dự án thành connections/%{slug}.toml. Mật khẩu không được sao chép: mỗi người tự nhập mật khẩu của mình."
+    zh-CN: 已将 %{name} 添加到项目，文件为 connections/%{slug}.toml。其密码不会被复制：每个人输入各自的密码。
   remove_connection:
     en: Remove from Project
     vi: Gỡ khỏi dự án
+    zh-CN: 从项目中移除
   remove_body:
     en: "Remove %{name} from the project? Its file %{file} is deleted, so your team loses it with the next push."
     vi: "Gỡ %{name} khỏi dự án? Tệp %{file} sẽ bị xoá, nên cả nhóm sẽ mất kết nối này sau lần push tiếp theo."
+    zh-CN: 将 %{name} 从项目中移除？其文件 %{file} 会被删除，团队会在下次推送后失去它。

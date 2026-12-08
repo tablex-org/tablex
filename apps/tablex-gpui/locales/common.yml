@@ -3,12 +3,16 @@ common:
   cancel:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   close:
     en: Close
     vi: Đóng
+    zh-CN: 关闭
   group_name:
     en: Group name
     vi: Tên nhóm
+    zh-CN: 分组名称
   create:
     en: Create
     vi: Tạo
+    zh-CN: 创建

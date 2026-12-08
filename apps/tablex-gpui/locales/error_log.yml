@@ -3,159 +3,212 @@ error_log:
   position:
     en: Error Log position
     vi: Vị trí nhật ký lỗi
+    zh-CN: 错误日志位置
   could_not_open_window:
     en: "Could not open the Error Log window: %{error}"
     vi: "Không mở được cửa sổ nhật ký lỗi: %{error}"
+    zh-CN: 无法打开错误日志窗口：%{error}
   sev_info:
     en: "Info"
     vi: "Thông tin"
+    zh-CN: 信息
   sev_warning:
     en: "Warning"
     vi: "Cảnh báo"
+    zh-CN: 警告
   sev_error:
     en: "Error"
     vi: "Lỗi"
+    zh-CN: 错误
   area_query:
     en: "Query"
     vi: "Truy vấn"
+    zh-CN: 查询
   area_connect:
     en: "Connect"
     vi: "Kết nối"
+    zh-CN: 连接
   area_navigator:
     en: "Navigator"
     vi: "Trình duyệt"
+    zh-CN: 导航器
   area_mutation:
     en: "Mutation"
     vi: "Ghi dữ liệu"
+    zh-CN: 变更
   area_export:
     en: "Export"
     vi: "Xuất"
+    zh-CN: 导出
   area_driver:
     en: "Driver"
     vi: "Driver"
+    zh-CN: 驱动
   area_admin:
     en: "Admin"
     vi: "Quản trị"
+    zh-CN: 管理
   area_diagram:
     en: "Diagram"
     vi: "Sơ đồ"
+    zh-CN: 关系图
   area_app:
     en: "App"
     vi: "Ứng dụng"
+    zh-CN: 应用
   filter_all:
     en: "All"
     vi: "Tất cả"
+    zh-CN: 全部
   filter_errors:
     en: "Errors"
     vi: "Lỗi"
+    zh-CN: 错误
   filter_warnings:
     en: "Warnings"
     vi: "Cảnh báo"
+    zh-CN: 警告
   filter_info:
     en: "Info"
     vi: "Thông tin"
+    zh-CN: 信息
   search:
     en: "Search messages, sources, codes"
     vi: "Tìm thông báo, nguồn, mã"
+    zh-CN: 搜索消息、来源、代码
   copied:
     en: "Copied the selected entry"
     vi: "Đã sao chép mục đã chọn"
+    zh-CN: 已复制所选条目
   cleared:
     en: "Viewer cleared (the log file is kept)"
     vi: "Đã xoá khung xem (tệp nhật ký được giữ lại)"
+    zh-CN: 查看器已清空（日志文件仍保留）
   delete_title:
     en: "Delete the error log?"
     vi: "Xoá nhật ký lỗi?"
+    zh-CN: 删除错误日志？
   delete_body:
     en: "Clears the viewer and deletes the saved log files. This cannot be undone."
     vi: "Xoá khung xem và các tệp nhật ký đã lưu. Không thể hoàn tác."
+    zh-CN: 清空查看器并删除已保存的日志文件。此操作无法撤销。
   delete:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   deleted:
     en: "Log deleted"
     vi: "Đã xoá nhật ký"
+    zh-CN: 日志已删除
   no_disk:
     en: "Saving the log to disk is disabled in this run"
     vi: "Lần chạy này đã tắt việc lưu nhật ký xuống đĩa"
+    zh-CN: 本次运行已停用日志的磁盘保存
   no_file:
     en: "No log file has been written yet"
     vi: "Chưa có tệp nhật ký nào được ghi"
+    zh-CN: 尚未写入日志文件
   save_dialog:
     en: "Could not open the save dialog"
     vi: "Không mở được hộp thoại lưu"
+    zh-CN: 无法打开保存对话框
   exported:
     en: "Exported %{count} entries to %{path}"
     vi: "Đã xuất %{count} mục ra %{path}"
+    zh-CN: 已将 %{count} 条记录导出到 %{path}
   export_failed:
     en: "Could not export the log to %{path}: %{error}"
     vi: "Không xuất được nhật ký ra %{path}: %{error}"
+    zh-CN: 无法将日志导出到 %{path}：%{error}
   details_title:
     en: "Event details"
     vi: "Chi tiết sự kiện"
+    zh-CN: 事件详情
   copy:
     en: "Copy"
     vi: "Sao chép"
+    zh-CN: 复制
   close:
     en: "Close"
     vi: "Đóng"
+    zh-CN: 关闭
   count_of:
     en: "%{shown} of %{total}"
     vi: "%{shown}/%{total}"
+    zh-CN: "%{shown}/%{total}"
   tip_copy:
     en: "Copy selected"
     vi: "Sao chép mục đã chọn"
+    zh-CN: 复制所选
   tip_export:
     en: "Export log…"
     vi: "Xuất nhật ký…"
+    zh-CN: 导出日志…
   tip_open:
     en: "Open log file"
     vi: "Mở tệp nhật ký"
+    zh-CN: 打开日志文件
   tip_clear:
     en: "Clear viewer"
     vi: "Xoá khung xem"
+    zh-CN: 清空查看器
   tip_delete:
     en: "Delete log…"
     vi: "Xoá nhật ký…"
+    zh-CN: 删除日志…
   col_message:
     en: "Message"
     vi: "Thông báo"
+    zh-CN: 消息
   col_source:
     en: "Source"
     vi: "Nguồn"
+    zh-CN: 来源
   col_date:
     en: "Date"
     vi: "Ngày"
+    zh-CN: 日期
   empty:
     en: "No errors logged"
     vi: "Chưa có lỗi nào được ghi"
+    zh-CN: 没有错误记录
   empty_filter:
     en: "No entries match the filter"
     vi: "Không có mục nào khớp bộ lọc"
+    zh-CN: 没有符合筛选条件的记录
   d_severity:
     en: "Severity"
     vi: "Mức độ"
+    zh-CN: 严重程度
   d_time:
     en: "Time"
     vi: "Thời gian"
+    zh-CN: 时间
   d_source:
     en: "Source"
     vi: "Nguồn"
+    zh-CN: 来源
   d_connection:
     en: "Connection"
     vi: "Kết nối"
+    zh-CN: 连接
   d_code:
     en: "Code"
     vi: "Mã"
+    zh-CN: 代码
   d_retryable:
     en: "Retryable"
     vi: "Thử lại được"
+    zh-CN: 可重试
   d_yes:
     en: "Yes"
     vi: "Có"
+    zh-CN: 是
   d_no:
     en: "No"
     vi: "Không"
+    zh-CN: 否
   d_occurrences:
     en: "Occurrences"
     vi: "Số lần"
+    zh-CN: 出现次数

@@ -3,465 +3,620 @@ sidebar:
   delete_selected_one:
     en: Delete 1 selected connection
     vi: Xoá 1 kết nối đã chọn
+    zh-CN: 删除 1 个所选连接
   delete_selected_other:
     en: "Delete %{count} selected connections"
     vi: "Xoá %{count} kết nối đã chọn"
+    zh-CN: 删除 %{count} 个所选连接
   regex_tip:
     en: "Match sidebar names with regular expressions."
     vi: "Khớp tên trên thanh bên bằng biểu thức chính quy."
+    zh-CN: 用正则表达式匹配侧边栏名称。
   local_search_regex_tip:
     en: Local search is unavailable in regular expression mode.
     vi: Không dùng được tìm cục bộ ở chế độ biểu thức chính quy.
+    zh-CN: 正则表达式模式下无法使用本地搜索。
   local_search_tip:
     en: Search only currently loaded sidebar objects without remote requests.
     vi: "Chỉ tìm trong các đối tượng thanh bên đã tải, không gửi yêu cầu đến máy chủ."
+    zh-CN: 仅搜索当前已加载的侧边栏对象，不发出远程请求。
   databases_not_searched_one:
     en: 1 more database not searched
     vi: 1 cơ sở dữ liệu nữa chưa được tìm
+    zh-CN: 另有 1 个数据库未搜索
   databases_not_searched_other:
     en: "%{count} more databases not searched"
     vi: "%{count} cơ sở dữ liệu nữa chưa được tìm"
+    zh-CN: 另有 %{count} 个数据库未搜索
   sort_manual:
     en: Manual
     vi: Thủ công
+    zh-CN: 手动
   sort_ascending:
     en: Ascending
     vi: Tăng dần
+    zh-CN: 升序
   sort_descending:
     en: Descending
     vi: Giảm dần
+    zh-CN: 降序
   scope_all:
     en: All
     vi: Tất cả
+    zh-CN: 全部
   scope_databases:
     en: Databases
     vi: Cơ sở dữ liệu
+    zh-CN: 数据库
   scope_objects:
     en: Objects
     vi: Đối tượng
+    zh-CN: 对象
   connection_failed:
     en: Connection failed
     vi: Kết nối thất bại
+    zh-CN: 连接失败
   could_not_load:
     en: Could not load
     vi: Không tải được
+    zh-CN: 无法加载
   clear:
     en: Clear
     vi: Xoá
+    zh-CN: 清除
   copy:
     en: Copy
     vi: Sao chép
+    zh-CN: 复制
   retry:
     en: Retry
     vi: Thử lại
+    zh-CN: 重试
   delete_group_confirm:
     en: "Delete %{name}? Its subgroups and connections will move to the parent group."
     vi: "Xoá %{name}? Các nhóm con và kết nối của nó sẽ được chuyển lên nhóm cha."
+    zh-CN: 删除 %{name}？其子分组和连接将移到上级分组。
   load_more:
     en: Load More
     vi: Tải thêm
+    zh-CN: 加载更多
   pin:
     en: Pin
     vi: Ghim
+    zh-CN: 置顶
   unpin:
     en: Unpin
     vi: Bỏ ghim
+    zh-CN: 取消置顶
   new_group:
     en: New Group
     vi: Nhóm mới
+    zh-CN: 新建分组
   rename_group:
     en: Rename Group
     vi: Đổi tên nhóm
+    zh-CN: 重命名分组
   rename:
     en: Rename
     vi: Đổi tên
+    zh-CN: 重命名
   import_export:
     en: Import / Export
     vi: Nhập / Xuất
+    zh-CN: 导入 / 导出
   import_or_export_connection_configurations:
     en: Import or export connection configurations
     vi: Nhập hoặc xuất cấu hình kết nối
+    zh-CN: 导入或导出连接配置
   export_connections:
     en: Export Connections
     vi: Xuất kết nối
+    zh-CN: 导出连接
   import_tablex_file:
     en: Import tablex file…
     vi: Nhập tệp tablex…
+    zh-CN: 导入 tablex 文件…
   collapse_all:
     en: Collapse all
     vi: Thu gọn tất cả
+    zh-CN: 全部折叠
   new_group_2:
     en: New group
     vi: Nhóm mới
+    zh-CN: 新建分组
   refresh_connections:
     en: Refresh connections
     vi: Làm mới kết nối
+    zh-CN: 刷新连接
   hide_sidebar:
     en: Hide sidebar
     vi: Ẩn thanh bên
+    zh-CN: 隐藏侧边栏
   connections:
     en: Connections
     vi: Kết nối
+    zh-CN: 连接
   group_selected_connections:
     en: Group selected connections
     vi: Gom nhóm các kết nối đã chọn
+    zh-CN: 将所选连接分组
   move_selected_to_group:
     en: Move selected to group
     vi: Chuyển mục đã chọn vào nhóm
+    zh-CN: 将所选项移到分组
   ungrouped:
     en: Ungrouped
     vi: Chưa phân nhóm
+    zh-CN: 未分组
   select_all_visible_connections:
     en: Select all visible connections
     vi: Chọn tất cả kết nối đang hiện
+    zh-CN: 选择所有可见的连接
   exit_selection:
     en: Exit selection
     vi: Thoát chế độ chọn
+    zh-CN: 退出选择
   regular_expression_search:
     en: Regular expression search
     vi: Tìm bằng biểu thức chính quy
+    zh-CN: 正则表达式搜索
   local_search:
     en: Local search
     vi: Tìm cục bộ
+    zh-CN: 本地搜索
   locate_in_sidebar:
     en: Locate in sidebar
     vi: Định vị trên thanh bên
+    zh-CN: 在侧边栏中定位
   link_with_editor:
     en: Link with editor
     vi: Liên kết với trình soạn thảo
+    zh-CN: 与编辑器联动
   sort_connections_filter_by_type:
     en: Sort connections / Filter by type
     vi: Sắp xếp kết nối / Lọc theo loại
+    zh-CN: 排序连接 / 按类型筛选
   sort_connections:
     en: Sort connections
     vi: Sắp xếp kết nối
+    zh-CN: 排序连接
   filter_by_type:
     en: Filter by type
     vi: Lọc theo loại
+    zh-CN: 按类型筛选
   show_hidden_connections:
     en: Show hidden connections
     vi: Hiện kết nối đã ẩn
+    zh-CN: 显示隐藏的连接
   clear_filter:
     en: Clear filter
     vi: Xoá bộ lọc
+    zh-CN: 清除筛选
   selected_connection:
     en: Selected connection
     vi: Kết nối đã chọn
+    zh-CN: 所选连接
   toggle_pin:
     en: Toggle Pin
     vi: Ghim / Bỏ ghim
+    zh-CN: 切换置顶
   hide_unhide:
     en: Hide / Unhide
     vi: Ẩn / Hiện
+    zh-CN: 隐藏 / 取消隐藏
   copy_connection_config:
     en: Copy Connection Config
     vi: Sao chép cấu hình kết nối
+    zh-CN: 复制连接配置
   export_connection_config:
     en: Export Connection Config…
     vi: Xuất cấu hình kết nối…
+    zh-CN: 导出连接配置…
   paste_connection_config:
     en: Paste Connection Config
     vi: Dán cấu hình kết nối
+    zh-CN: 粘贴连接配置
   show_active_connections_only:
     en: Show active connections only
     vi: Chỉ hiện kết nối đang hoạt động
+    zh-CN: 仅显示活动连接
   new_subgroup:
     en: New Subgroup
     vi: Nhóm con mới
+    zh-CN: 新建子分组
   select_group_connections:
     en: Select group connections
     vi: Chọn các kết nối trong nhóm
+    zh-CN: 选择分组中的连接
   move_to_group:
     en: Move to Group
     vi: Chuyển vào nhóm
+    zh-CN: 移到分组
   delete_group:
     en: Delete Group
     vi: Xoá nhóm
+    zh-CN: 删除分组
   view_source:
     en: View Source
     vi: Xem mã nguồn
+    zh-CN: 查看源码
   open:
     en: Open
     vi: Mở
+    zh-CN: 打开
   folder_columns:
     en: Columns
     vi: Cột
+    zh-CN: 列
   mongo_index_unique:
     en: "unique"
     vi: "duy nhất"
+    zh-CN: 唯一
   mongo_index_sparse:
     en: "sparse"
     vi: "thưa"
+    zh-CN: 稀疏
   mongo_index_ttl:
     en: "TTL %{seconds} s"
     vi: "TTL %{seconds} giây"
+    zh-CN: TTL %{seconds} s
   mongo_index_partial:
     en: "partial"
     vi: "một phần"
+    zh-CN: 部分
   mongo_index_drop_prompt:
     en: "Drop the index %{name} of %{database}.%{collection}? Queries that rely on it get slower. This command runs:"
     vi: "Xoá chỉ mục %{name} của %{database}.%{collection}? Các truy vấn dựa vào nó sẽ chậm đi. Lệnh sẽ chạy:"
+    zh-CN: 要删除 %{database}.%{collection} 的索引 %{name} 吗？依赖它的查询会变慢。将执行以下命令：
   folder_indexes:
     en: Indexes
     vi: Chỉ mục
+    zh-CN: 索引
   folder_constraints:
     en: Constraints
     vi: Ràng buộc
+    zh-CN: 约束
   folder_foreign_keys:
     en: Foreign Keys
     vi: Khoá ngoại
+    zh-CN: 外键
   folder_triggers:
     en: Triggers
     vi: Trigger
+    zh-CN: 触发器
   folder_partitions:
     en: Partitions
     vi: Phân vùng
+    zh-CN: 分区
   partitioned_by:
     en: "Partitioned by %{key}"
     vi: "Phân vùng theo %{key}"
+    zh-CN: 按 %{key} 分区
   partition_default:
     en: default
     vi: mặc định
+    zh-CN: 默认
   partition_detaching:
     en: detaching
     vi: đang tách
+    zh-CN: 正在分离
   copy_definition:
     en: Copy Definition
     vi: Sao chép định nghĩa
+    zh-CN: 复制定义
   copy_sql:
     en: Copy SQL
     vi: Sao chép SQL
+    zh-CN: 复制 SQL
   view_diagram:
     en: View Diagram
     vi: Xem sơ đồ
+    zh-CN: 查看关系图
   connect_as_another_user:
     en: Connect as Another User…
     vi: Kết nối bằng người dùng khác…
+    zh-CN: 以其他用户身份连接…
   delete:
     en: Delete
     vi: Xoá
+    zh-CN: 删除
   search:
     en: Search...
     vi: Tìm kiếm...
+    zh-CN: 搜索…
   create_group:
     en: Create Group
     vi: Tạo nhóm
+    zh-CN: 创建分组
   group_selected:
     en: Group selected…
     vi: Gom nhóm mục đã chọn…
+    zh-CN: 将所选项分组…
   hide_selected_connections:
     en: Hide selected connections
     vi: Ẩn các kết nối đã chọn
+    zh-CN: 隐藏所选连接
   drag_move:
     en: "Move %{label}"
     vi: "Di chuyển %{label}"
+    zh-CN: 移动 %{label}
   drag_objects:
     en: "%{count} objects"
     vi: "%{count} đối tượng"
+    zh-CN: "%{count} 个对象"
   copy_qualified_name:
     en: "Copy Qualified Name"
     vi: "Sao chép tên đầy đủ"
+    zh-CN: 复制限定名称
   name_failed:
     en: "Could not use the name: %{error}"
     vi: "Không dùng được tên: %{error}"
+    zh-CN: 无法使用该名称：%{error}
   ask_assistant_about_table:
     en: "Ask the assistant about this table"
     vi: "Hỏi trợ lý về bảng này"
+    zh-CN: 就此表询问助手
   import_dbx:
     en: "Import DBX Config"
     vi: "Nhập cấu hình DBX"
+    zh-CN: 导入 DBX 配置
   import_navicat:
     en: "Import Navicat NCX"
     vi: "Nhập Navicat NCX"
+    zh-CN: 导入 Navicat NCX
   import_dbeaver:
     en: "Import DBeaver"
     vi: "Nhập từ DBeaver"
+    zh-CN: 导入 DBeaver
   import_datagrip:
     en: "Import DataGrip"
     vi: "Nhập từ DataGrip"
+    zh-CN: 导入 DataGrip
   locate_no_connection:
     en: "Active tab has no saved connection"
     vi: "Tab đang mở không có kết nối đã lưu"
+    zh-CN: 当前标签页没有已保存的连接
   locate_mongo_target:
     en: "MongoDB tab has no database and collection target"
     vi: "Tab MongoDB không có cơ sở dữ liệu và collection đích"
+    zh-CN: MongoDB 标签页没有数据库和集合目标
   locate_no_schema:
     en: "Cannot locate SQL object without a schema"
     vi: "Không thể định vị đối tượng SQL khi không có schema"
+    zh-CN: 没有模式时无法定位 SQL 对象
   locate_not_expandable:
     en: "Provider node cannot be expanded"
     vi: "Không thể mở rộng nút của nhà cung cấp"
+    zh-CN: 提供方节点无法展开
   group_selected_title:
     en: "Group %{count} Selected Connections"
     vi: "Gom nhóm %{count} kết nối đã chọn"
+    zh-CN: 将 %{count} 个所选连接分组
   group_selection_changed:
     en: "Selection changed; retry creating the group"
     vi: "Vùng chọn đã thay đổi; hãy thử tạo nhóm lại"
+    zh-CN: 所选内容已更改；请重新创建分组
   selected_connections:
     en: "%{count} selected connections"
     vi: "%{count} kết nối đã chọn"
+    zh-CN: 已选 %{count} 个连接
   delete_selected_connections:
     en: "Delete %{count} selected connections…"
     vi: "Xoá %{count} kết nối đã chọn…"
+    zh-CN: 删除 %{count} 个所选连接…
   copy_selected_configs:
     en: "Copy %{count} connection configs"
     vi: "Sao chép cấu hình của %{count} kết nối"
+    zh-CN: 复制 %{count} 个连接配置
   export_selected_configs:
     en: "Export %{count} connection configs…"
     vi: "Xuất cấu hình của %{count} kết nối…"
+    zh-CN: 导出 %{count} 个连接配置…
   saved_connection_not_found:
     en: "Saved connection not found"
     vi: "Không tìm thấy kết nối đã lưu"
+    zh-CN: 未找到已保存的连接
   duplicate_in_scenario:
     en: "Cannot duplicate connections in a UI scenario"
     vi: "Không thể nhân bản kết nối trong kịch bản giao diện"
+    zh-CN: 在 UI 场景中无法创建连接副本
   duplicated_redacted:
     en: "Duplicated redacted connection; SSH/proxy disabled and credentials omitted. Review options before connecting"
     vi: "Đã nhân bản kết nối đã ẩn thông tin; SSH/proxy bị tắt và thông tin đăng nhập bị bỏ. Hãy xem lại tuỳ chọn trước khi kết nối"
+    zh-CN: 已创建脱敏的连接副本；SSH/代理已停用，凭据已省略。连接前请检查选项
   group_not_found:
     en: "Connection group not found"
     vi: "Không tìm thấy nhóm kết nối"
+    zh-CN: 未找到连接分组
   drag_node_gone:
     en: "Dragged sidebar node is no longer visible"
     vi: "Mục đang kéo không còn hiển thị trên thanh bên"
+    zh-CN: 被拖动的侧边栏节点已不可见
   drag_selection_changed:
     en: "Sidebar selection changed during drag"
     vi: "Vùng chọn trên thanh bên đã thay đổi khi kéo"
+    zh-CN: 拖动期间侧边栏的选择已更改
   drag_no_roots:
     en: "Drag contains no visible connection or group roots"
     vi: "Mục kéo không chứa kết nối hoặc nhóm nào đang hiển thị"
+    zh-CN: 拖动内容中没有可见的连接或分组根
   drag_mixed:
     en: "Select only groups or only connections to drag"
     vi: "Chỉ chọn nhóm hoặc chỉ chọn kết nối để kéo"
+    zh-CN: 请只选择分组或只选择连接来拖动
   drop_invalid_target:
     en: "Invalid sidebar drop target"
     vi: "Đích thả trên thanh bên không hợp lệ"
+    zh-CN: 无效的侧边栏放置目标
   batch_select_connections:
     en: "Select connections to use a batch action"
     vi: "Hãy chọn kết nối để dùng thao tác hàng loạt"
+    zh-CN: 请选择连接以使用批量操作
   batch_connection_gone:
     en: "Selected connection is no longer available"
     vi: "Kết nối đã chọn không còn tồn tại"
+    zh-CN: 所选连接已不可用
   batch_selection_changed:
     en: "Selection changed; reopen the confirmation"
     vi: "Vùng chọn đã thay đổi; hãy mở lại hộp xác nhận"
+    zh-CN: 所选内容已更改；请重新打开确认
   locate_hidden_connection:
     en: "Connection is hidden or filtered from the sidebar"
     vi: "Kết nối đang bị ẩn hoặc bị lọc khỏi thanh bên"
+    zh-CN: 该连接已被隐藏或被侧边栏筛选掉
   locate_clear_search:
     en: "Clear sidebar search to locate the active tab"
     vi: "Hãy xoá tìm kiếm trên thanh bên để định vị tab đang mở"
+    zh-CN: 请清除侧边栏搜索以定位当前标签页
   locate_not_in_catalog:
     en: "Target is not in the loaded catalog; refresh the connection and retry"
     vi: "Đích không có trong danh mục đã tải; hãy làm mới kết nối rồi thử lại"
+    zh-CN: 目标不在已加载的目录中；请刷新连接后重试
   locate_hidden_by_filter:
     en: "Target is hidden by the current sidebar filter"
     vi: "Đích đang bị ẩn bởi bộ lọc hiện tại của thanh bên"
+    zh-CN: 目标被当前侧边栏筛选隐藏
   locate_stopped:
     en: "Locate stopped after 32 provider pages; narrow the target or browse manually"
     vi: "Việc định vị dừng sau 32 trang; hãy thu hẹp đích hoặc tự duyệt"
+    zh-CN: 定位在 32 页提供方结果后停止；请缩小目标范围或手动浏览
   locate_not_in_provider_catalog:
     en: "Target is not in the loaded provider catalog"
     vi: "Đích không có trong danh mục nhà cung cấp đã tải"
+    zh-CN: 目标不在已加载的提供方目录中
   import_passphrase_hint:
     en: "Enter the passphrase chosen when the file was exported."
     vi: "Nhập cụm mật khẩu đã chọn khi xuất tệp."
+    zh-CN: 请输入导出文件时设置的口令。
   import_select_all:
     en: "Select all"
     vi: "Chọn tất cả"
+    zh-CN: 全选
   import_select_none:
     en: "Select none"
     vi: "Bỏ chọn tất cả"
+    zh-CN: 全不选
   disconnect_all:
     en: Disconnect All
     vi: Ngắt tất cả kết nối
+    zh-CN: 全部断开
   disconnect_group:
     en: Disconnect All in Group
     vi: Ngắt mọi kết nối trong nhóm
+    zh-CN: 断开分组内全部连接
   folder_filtered:
     en: "(filtered)"
     vi: "(đã lọc)"
+    zh-CN: (已筛选)
   folder_filtered_count:
     en: "(filtered %{shown}/%{total})"
     vi: "(đã lọc %{shown}/%{total})"
+    zh-CN: (已筛选 %{shown}/%{total})
   tree_copy_left_out:
     en: "Copied the tables of the first one's schema; %{count} from other schemas left out"
     vi: "Đã sao chép các bảng cùng lược đồ với bảng đầu tiên; bỏ qua %{count} bảng thuộc lược đồ khác"
+    zh-CN: 已复制第一张表所在模式的表；其他模式的 %{count} 张表未包含
   paste_connecting:
     en: Connecting first; paste again once the connection is open
     vi: Đang kết nối trước; hãy dán lại khi kết nối đã mở
+    zh-CN: 正在先连接；连接打开后请再次粘贴
   stats_rows:
     en: "About %{rows} (estimate)"
     vi: "Khoảng %{rows} (ước tính)"
+    zh-CN: 约 %{rows}（估计）
   stats_size:
     en: "%{size} on disk"
     vi: "%{size} trên đĩa"
+    zh-CN: 磁盘占用 %{size}
   compare_title:
     en: DDL compare
     vi: So sánh DDL
+    zh-CN: DDL 对比
   compare_counts:
     en: "+%{added} −%{removed} lines"
     vi: "+%{added} −%{removed} dòng"
+    zh-CN: +%{added} −%{removed} 行
   compare_identical:
     en: The two definitions are identical.
     vi: Hai định nghĩa giống hệt nhau.
+    zh-CN: 两个定义完全相同。
   compare_loading:
     en: Reading the definitions…
     vi: Đang đọc các định nghĩa…
+    zh-CN: 正在读取定义…
   bookmarks:
     en: Bookmarks
     vi: Dấu trang
+    zh-CN: 书签
   bookmark_unavailable:
     en: The connection of this bookmark no longer exists
     vi: Kết nối của dấu trang này không còn tồn tại
+    zh-CN: 此书签的连接已不存在
   no_bookmarks:
     en: There are no bookmarks yet
     vi: Chưa có dấu trang nào
+    zh-CN: 还没有书签
   no_bookmarks_match:
     en: No matching bookmarks
     vi: Không có dấu trang phù hợp
+    zh-CN: 没有匹配的书签
   no_active_connections:
     en: No active connections
     vi: Không có kết nối đang hoạt động
+    zh-CN: 没有活动连接
   show_all_connections:
     en: Show all connections
     vi: Hiện mọi kết nối
+    zh-CN: 显示所有连接
   group_tables:
     en: Tables
     vi: Bảng
+    zh-CN: 表
   group_views:
     en: Views
     vi: Khung nhìn
+    zh-CN: 视图
   group_materialized_views:
     en: Materialized Views
     vi: Khung nhìn vật chất hoá
+    zh-CN: 物化视图
   group_functions:
     en: Functions
     vi: Hàm
+    zh-CN: 函数
   group_procedures:
     en: Procedures
     vi: Thủ tục
+    zh-CN: 存储过程
   group_sequences:
     en: Sequences
     vi: Sequence
+    zh-CN: 序列
   group_triggers:
     en: Triggers
     vi: Trigger
+    zh-CN: 触发器
   group_types:
     en: Types
     vi: Kiểu
+    zh-CN: 类型
   reconnect_all:
     en: "Reconnect All"
     vi: "Kết nối lại tất cả"
+    zh-CN: 全部重新连接
   reconnect_all_done:
     en: "Reconnected %{count} connections."
     vi: "Đã kết nối lại %{count} kết nối."
+    zh-CN: 已重新连接 %{count} 个连接。
   reconnect_all_failed:
     en: "Reconnected %{ok} of %{total} connections. Failed: %{failures}"
     vi: "Đã kết nối lại %{ok} trên %{total} kết nối. Thất bại: %{failures}"
+    zh-CN: 已重新连接 %{ok}/%{total} 个连接。失败：%{failures}
   group_extensions:
     en: Extensions
     vi: Tiện ích mở rộng
+    zh-CN: 扩展
   group_events:
     en: Events
     vi: Sự kiện
+    zh-CN: 事件

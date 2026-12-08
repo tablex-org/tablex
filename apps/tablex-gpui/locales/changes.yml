@@ -3,78 +3,104 @@ changes:
   title:
     en: "Changes"
     vi: "Thay đổi"
+    zh-CN: 更改
   title_count:
     en: "Changes (%{count})"
     vi: "Thay đổi (%{count})"
+    zh-CN: 更改（%{count}）
   copy_sql:
     en: "Copy SQL"
     vi: "Sao chép SQL"
+    zh-CN: 复制 SQL
   copied:
     en: "SQL copied to the clipboard"
     vi: "Đã sao chép SQL vào clipboard"
+    zh-CN: SQL 已复制到剪贴板
   discard_all:
     en: "Discard all"
     vi: "Bỏ tất cả"
+    zh-CN: 全部放弃
   cancelling:
     en: "Cancelling..."
     vi: "Đang huỷ..."
+    zh-CN: 正在取消…
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   close:
     en: "Close"
     vi: "Đóng"
+    zh-CN: 关闭
   applying:
     en: "Applying..."
     vi: "Đang áp dụng..."
+    zh-CN: 正在应用…
   apply:
     en: "Apply"
     vi: "Áp dụng"
+    zh-CN: 应用
   on:
     en: "On %{subject}"
     vi: "Trên %{subject}"
+    zh-CN: 在 %{subject} 上
   mode_transactional:
     en: "%{label} runs the statements in one transaction: all of them apply, or none."
     vi: "%{label} chạy các câu lệnh trong một giao dịch: hoặc tất cả được áp dụng, hoặc không câu nào."
+    zh-CN: "%{label} 在一个事务中执行这些语句：要么全部生效，要么全部不生效。"
   mode_create_database:
     en: "%{label} cannot run CREATE DATABASE inside a transaction: the statements run one by one and stop at the first error; what ran stays applied."
     vi: "%{label} không thể chạy CREATE DATABASE trong giao dịch: các câu lệnh chạy lần lượt và dừng ở lỗi đầu tiên; phần đã chạy vẫn được giữ lại."
+    zh-CN: "%{label} 无法在事务中执行 CREATE DATABASE：语句将逐条执行，遇到第一个错误即停止；已执行的部分保持生效。"
   mode_no_rollback:
     en: "%{label} cannot roll DDL back: the statements run one by one and stop at the first error; what ran stays applied."
     vi: "%{label} không thể roll back DDL: các câu lệnh chạy lần lượt và dừng ở lỗi đầu tiên; phần đã chạy vẫn được giữ lại."
+    zh-CN: "%{label} 无法回滚 DDL：语句将逐条执行，遇到第一个错误即停止；已执行的部分保持生效。"
   understood:
     en: "I understand that data will be lost"
     vi: "Tôi hiểu rằng dữ liệu sẽ bị mất"
+    zh-CN: 我了解数据将会丢失
   confirm:
     en: "Run %{statements} on %{subject}"
     vi: "Chạy %{statements} trên %{subject}"
+    zh-CN: 在 %{subject} 上执行 %{statements}
   cancelling_text:
     en: "Cancelling: the running statement is being stopped..."
     vi: "Đang huỷ: câu lệnh đang chạy đang được dừng..."
+    zh-CN: 正在取消：正在停止运行中的语句…
   applying_rollback:
     en: "Applying %{statements} on a separate session of the connection (your own transaction is not touched). Cancel stops it and rolls everything back."
     vi: "Đang áp dụng %{statements} trên một phiên riêng của kết nối (giao dịch của bạn không bị ảnh hưởng). Huỷ sẽ dừng nó và roll back mọi thứ."
+    zh-CN: 正在连接的独立会话中应用 %{statements}（不影响你自己的事务）。取消会将其停止并回滚所有内容。
   applying_kept:
     en: "Applying %{statements} on a separate session of the connection (your own transaction is not touched). Cancel stops it; what already ran stays applied."
     vi: "Đang áp dụng %{statements} trên một phiên riêng của kết nối (giao dịch của bạn không bị ảnh hưởng). Huỷ sẽ dừng nó; phần đã chạy vẫn được giữ lại."
+    zh-CN: 正在连接的独立会话中应用 %{statements}（不影响你自己的事务）。取消会将其停止；已执行的部分保持生效。
   stale:
     en: "Stale: %{reason}"
     vi: "Đã lỗi thời: %{reason}"
+    zh-CN: 已过期：%{reason}
   folded:
     en: "Part of the CREATE TABLE statement of change %{change}."
     vi: "Một phần của câu lệnh CREATE TABLE của thay đổi %{change}."
+    zh-CN: 属于更改 %{change} 的 CREATE TABLE 语句的一部分。
   discard:
     en: "Discard"
     vi: "Bỏ"
+    zh-CN: 放弃
   statements:
     en: "%{count} statement%{s}"
     vi: "%{count} câu lệnh%{s}"
+    zh-CN: "%{count} 条语句%{s}"
   empty_diagram:
     en: "No pending changes. Edit a table in the Inspector, or right click the canvas > New table."
     vi: "Không có thay đổi nào đang chờ. Hãy sửa một bảng trong Inspector, hoặc nhấp chuột phải vào canvas > Bảng mới."
+    zh-CN: 没有待应用的更改。在检查器中编辑表，或右键点击画布 > 新建表。
   empty_object:
     en: "Nothing is left to apply."
     vi: "Không còn gì để áp dụng."
+    zh-CN: 没有需要应用的内容。
   empty_properties:
     en: "No pending changes. Turn on Edit structure, then change a column or the primary key, or add a column."
     vi: "Không có thay đổi nào đang chờ. Hãy bật Sửa cấu trúc, rồi đổi một cột hoặc khoá chính, hoặc thêm một cột."
+    zh-CN: 没有待应用的更改。请开启“编辑结构”，然后修改列或主键，或添加列。

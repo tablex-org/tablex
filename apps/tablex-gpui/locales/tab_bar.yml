@@ -3,45 +3,60 @@ tab_bar:
   search_tabs:
     en: Search open tabs...
     vi: Tìm tab đang mở...
+    zh-CN: 搜索已打开的标签页…
   two_rows:
     en: Group tabs in two rows
     vi: Xếp tab thành hai hàng
+    zh-CN: 将标签页分为两行
   open_tabs:
     en: Open tabs
     vi: Tab đang mở
+    zh-CN: 已打开的标签页
   no_matching:
     en: No matching tabs
     vi: Không có tab phù hợp
+    zh-CN: 没有匹配的标签页
   close_tab:
     en: Close tab
     vi: Đóng tab
+    zh-CN: 关闭标签页
   copied:
     en: Copied
     vi: Đã sao chép
+    zh-CN: 已复制
   other_group:
     en: Other
     vi: Khác
+    zh-CN: 其他
   connection_fallback:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   closing_ends_sessions:
     en: Closing the tabs ends their sessions.
     vi: Đóng các tab sẽ kết thúc phiên của chúng.
+    zh-CN: 关闭标签页会结束其会话。
   dirty_structure:
     en: "These tabs have changes that have not been committed or applied: %{tabs}."
     vi: "Các tab này có thay đổi chưa được commit hoặc áp dụng: %{tabs}."
+    zh-CN: 这些标签页有尚未提交或应用的更改：%{tabs}。
   dirty_staged:
     en: "These tabs have staged changes that have not been committed: %{tabs}."
     vi: "Các tab này có thay đổi đang chờ chưa được commit: %{tabs}."
+    zh-CN: 这些标签页有尚未提交的暂存更改：%{tabs}。
   unsaved_files:
     en: "These files have changes that have not been saved: %{files}."
     vi: "Các tệp này có thay đổi chưa được lưu: %{files}."
+    zh-CN: 这些文件有尚未保存的更改：%{files}。
   discard_title:
     en: Discard pending changes?
     vi: Bỏ các thay đổi đang chờ?
+    zh-CN: 放弃未保存的更改？
   discard:
     en: Discard
     vi: Bỏ thay đổi
+    zh-CN: 放弃
   query:
     en: "Query"
     vi: "Truy vấn"
+    zh-CN: 查询

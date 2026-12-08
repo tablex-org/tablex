@@ -3,45 +3,60 @@ script_run:
   time:
     en: "Time"
     vi: "Thời gian"
+    zh-CN: 时间
   rows:
     en: "Rows"
     vi: "Dòng"
+    zh-CN: 行数
   status:
     en: "Status"
     vi: "Trạng thái"
+    zh-CN: 状态
   statement:
     en: "Statement"
     vi: "Câu lệnh"
+    zh-CN: 语句
   running_statement_of:
     en: "Running statement %{p1} of %{p2}…"
     vi: "Đang chạy câu lệnh %{p1} trên %{p2}…"
+    zh-CN: 正在运行第 %{p1}/%{p2} 条语句…
   and_more:
     en: "and %{more} more"
     vi: "và %{more} câu nữa"
+    zh-CN: 另有 %{more} 条
   the_script_has_statements_of_them:
     en: "The script has %{total} statements; %{p1} of them need your confirmation:"
     vi: "Script có %{total} câu lệnh; %{p1} trong số đó cần bạn xác nhận:"
+    zh-CN: 脚本共有 %{total} 条语句，其中 %{p1} 条需要你确认：
   could_not_ask_for_confirmation_no:
     en: "Could not ask for confirmation: no window to ask in"
     vi: "Không xin được xác nhận: không có cửa sổ để hỏi"
+    zh-CN: 无法请求确认：没有可用于询问的窗口
   result:
     en: "Result %{p1}"
     vi: "Kết quả %{p1}"
+    zh-CN: 结果 %{p1}
   min_s:
     en: "%{p1} min %{p2} s"
     vi: "%{p1} phút %{p2} giây"
+    zh-CN: "%{p1} 分 %{p2} 秒"
   skipped:
     en: " · %{skipped} skipped"
     vi: "· %{skipped} bỏ qua"
+    zh-CN: " · 跳过 %{skipped} 条"
   failed:
     en: " · %{failed} failed"
     vi: "· %{failed} lỗi"
+    zh-CN: " · 失败 %{failed} 条"
   statements:
     en: "%{p1} statements"
     vi: "%{p1} câu lệnh"
+    zh-CN: "%{p1} 条语句"
   affected:
     en: "%{affected} affected"
     vi: "%{affected} bị ảnh hưởng"
+    zh-CN: 影响 %{affected}
   rows_not_kept:
     en: "%{rows} (rows not kept)"
     vi: "%{rows} (dòng không được giữ)"
+    zh-CN: "%{rows}（未保留行）"

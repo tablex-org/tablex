@@ -4,153 +4,204 @@ vault:
     in_vault:
       en: "The key to your saved passwords is in the master password vault, not in the system keyring."
       vi: "Khoá của các mật khẩu đã lưu nằm trong kho khoá của mật khẩu chính, không nằm trong kho khoá hệ thống."
+      zh-CN: 已保存密码的密钥在主密码保险库中，而不在系统密钥环中。
   heading:
     en: "Master password"
     vi: "Mật khẩu chính"
+    zh-CN: 主密码
   use:
     en: "Use a master password"
     vi: "Dùng mật khẩu chính"
+    zh-CN: 使用主密码
   intro_off:
     en: "Protect the saved passwords, SSH passphrases and the AI key with a master password. tablex then starts locked and asks for it the first time a saved secret is needed. It is not stored anywhere: if you forget it, the saved passwords cannot be recovered."
     vi: "Bảo vệ mật khẩu đã lưu, cụm mật khẩu SSH và khoá AI bằng một mật khẩu chính. Khi đó tablex khởi động ở trạng thái khoá và hỏi mật khẩu lần đầu cần dùng một bí mật đã lưu. Mật khẩu này không được lưu ở đâu cả: nếu quên, các mật khẩu đã lưu không thể khôi phục."
+    zh-CN: 用主密码保护已保存的密码、SSH 口令和 AI 密钥。之后 tablex 启动时处于锁定状态，首次需要已保存的密钥时会询问主密码。主密码不会存储在任何地方：忘记后，已保存的密码将无法恢复。
   state_off:
     en: "Off: saved passwords are not behind a master password."
     vi: "Tắt: mật khẩu đã lưu không nằm sau mật khẩu chính."
+    zh-CN: 已关闭：已保存的密码不受主密码保护。
   state_locked:
     en: "Locked: tablex asks for the master password the first time a saved password is needed."
     vi: "Đã khoá: tablex hỏi mật khẩu chính lần đầu cần dùng một mật khẩu đã lưu."
+    zh-CN: 已锁定：首次需要已保存的密码时，tablex 会询问主密码。
   state_unlocked:
     en: "Unlocked: saved passwords are available until you lock tablex or it locks itself."
     vi: "Đã mở khoá: mật khẩu đã lưu dùng được cho đến khi bạn khoá tablex hoặc tablex tự khoá."
+    zh-CN: 已解锁：在你锁定 tablex 或它自动锁定之前，可以使用已保存的密码。
   lock_now:
     en: "Lock now"
     vi: "Khoá ngay"
+    zh-CN: 立即锁定
   unlock:
     en: "Unlock"
     vi: "Mở khoá"
+    zh-CN: 解锁
   change:
     en: "Change master password…"
     vi: "Đổi mật khẩu chính…"
+    zh-CN: 更改主密码…
   forgot:
     en: "Forgot it…"
     vi: "Quên mật khẩu…"
+    zh-CN: 忘记了…
   auto_lock:
     en: "Lock when idle"
     vi: "Khoá khi không dùng"
+    zh-CN: 空闲时锁定
   auto_lock_never:
     en: "Never"
     vi: "Không bao giờ"
+    zh-CN: 从不
   auto_lock_after:
     en: "After %{count} minutes without using a saved password"
     vi: "Sau %{count} phút không dùng mật khẩu đã lưu"
+    zh-CN: 在 %{count} 分钟内未使用已保存的密码后
   agents_note:
     en: "While the master password is on, tablex-mcp and other agents cannot read saved passwords: they never ask for it. Connections that ask for their password are not affected."
     vi: "Khi mật khẩu chính đang bật, tablex-mcp và các agent khác không đọc được mật khẩu đã lưu vì chúng không bao giờ hỏi mật khẩu. Các kết nối tự hỏi mật khẩu không bị ảnh hưởng."
+    zh-CN: 开启主密码期间，tablex-mcp 和其他智能体无法读取已保存的密码：它们不会询问主密码。会询问密码的连接不受影响。
   older_note:
     en: "An older tablex that opens this data reports the key of the saved passwords as missing. Do not reset them there: turn the master password off here first."
     vi: "Bản tablex cũ hơn mở dữ liệu này sẽ báo thiếu khóa của các mật khẩu đã lưu. Đừng đặt lại mật khẩu ở bản đó: hãy tắt master password ở đây trước."
+    zh-CN: 打开这些数据的旧版 tablex 会提示已保存密码的密钥丢失。请不要在旧版中重置：请先在这里关闭主密码。
   unlock_title:
     en: "Unlock tablex"
     vi: "Mở khoá tablex"
+    zh-CN: 解锁 tablex
   enable_title:
     en: "Use a master password"
     vi: "Dùng mật khẩu chính"
+    zh-CN: 使用主密码
   change_title:
     en: "Change master password"
     vi: "Đổi mật khẩu chính"
+    zh-CN: 更改主密码
   disable_title:
     en: "Turn off the master password"
     vi: "Tắt mật khẩu chính"
+    zh-CN: 关闭主密码
   unlock_body:
     en: "Enter the master password to use the saved passwords."
     vi: "Nhập mật khẩu chính để dùng các mật khẩu đã lưu."
+    zh-CN: 输入主密码以使用已保存的密码。
   enable_body:
     en: "Choose a master password of at least 8 characters. It is not stored anywhere: if you forget it, the saved passwords cannot be recovered."
     vi: "Chọn một mật khẩu chính từ 8 ký tự trở lên. Mật khẩu này không được lưu ở đâu cả: nếu quên, các mật khẩu đã lưu không thể khôi phục."
+    zh-CN: 请选择至少 8 个字符的主密码。它不会存储在任何地方：忘记后，已保存的密码将无法恢复。
   change_body:
     en: "Enter the current master password and a new one."
     vi: "Nhập mật khẩu chính hiện tại và mật khẩu mới."
+    zh-CN: 请输入当前主密码和新的主密码。
   disable_body:
     en: "Enter the master password to move the key of the saved passwords back to the %{store}."
     vi: "Nhập mật khẩu chính để chuyển khoá của các mật khẩu đã lưu về %{store}."
+    zh-CN: 输入主密码，将已保存密码的密钥移回%{store}。
   password:
     en: "Master password"
     vi: "Mật khẩu chính"
+    zh-CN: 主密码
   current:
     en: "Current master password"
     vi: "Mật khẩu chính hiện tại"
+    zh-CN: 当前主密码
   new:
     en: "New master password"
     vi: "Mật khẩu chính mới"
+    zh-CN: 新主密码
   confirm:
     en: "Repeat the master password"
     vi: "Nhập lại mật khẩu chính"
+    zh-CN: 再次输入主密码
   strength_weak:
     en: "Strength: weak"
     vi: "Độ mạnh: yếu"
+    zh-CN: 强度：弱
   strength_fair:
     en: "Strength: fair"
     vi: "Độ mạnh: khá"
+    zh-CN: 强度：中
   strength_strong:
     en: "Strength: strong"
     vi: "Độ mạnh: mạnh"
+    zh-CN: 强度：强
   ok_unlock:
     en: "Unlock"
     vi: "Mở khoá"
+    zh-CN: 解锁
   ok_enable:
     en: "Turn on"
     vi: "Bật"
+    zh-CN: 开启
   ok_change:
     en: "Change"
     vi: "Đổi"
+    zh-CN: 更改
   ok_disable:
     en: "Turn off"
     vi: "Tắt"
+    zh-CN: 关闭
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   working:
     en: "Working…"
     vi: "Đang xử lý…"
+    zh-CN: 处理中…
   enter_password:
     en: "Enter the master password."
     vi: "Hãy nhập mật khẩu chính."
+    zh-CN: 请输入主密码。
   too_short:
     en: "The master password needs at least 8 characters."
     vi: "Mật khẩu chính cần ít nhất 8 ký tự."
+    zh-CN: 主密码至少需要 8 个字符。
   mismatch:
     en: "The two passwords are different."
     vi: "Hai mật khẩu không giống nhau."
+    zh-CN: 两次输入的密码不一致。
   wrong_password:
     en: "That is not the master password."
     vi: "Đó không phải mật khẩu chính."
+    zh-CN: 这不是主密码。
   enabled_notice:
     en: "The master password is on. Saved passwords are locked behind it."
     vi: "Mật khẩu chính đã bật. Các mật khẩu đã lưu nằm sau nó."
+    zh-CN: 主密码已开启。已保存的密码被锁在它后面。
   enabled_leftovers:
     en: "The master password is on, but %{count} older item(s) could not be removed from the %{store}: %{items}"
     vi: "Mật khẩu chính đã bật, nhưng không xoá được %{count} mục cũ khỏi %{store}: %{items}"
+    zh-CN: 主密码已开启，但有 %{count} 个旧项无法从%{store}中移除：%{items}
   changed_notice:
     en: "The master password was changed."
     vi: "Đã đổi mật khẩu chính."
+    zh-CN: 主密码已更改。
   disabled_notice:
     en: "The master password is off. The key of the saved passwords is back in the %{store}."
     vi: "Đã tắt mật khẩu chính. Khoá của các mật khẩu đã lưu đã về %{store}."
+    zh-CN: 主密码已关闭。已保存密码的密钥已移回%{store}。
   locked_notice:
     en: "tablex is locked. Open connections stay open."
     vi: "tablex đã khoá. Các kết nối đang mở vẫn giữ nguyên."
+    zh-CN: tablex 已锁定。已打开的连接保持打开。
   locked_idle_notice:
     en: "tablex locked itself after being idle. Open connections stay open."
     vi: "tablex đã tự khoá do không dùng. Các kết nối đang mở vẫn giữ nguyên."
+    zh-CN: tablex 因空闲已自动锁定。已打开的连接保持打开。
   locked_connect:
     en: "tablex is locked: unlock it (command palette: Unlock tablex) and connect again."
     vi: "tablex đang khoá: hãy mở khoá (bảng lệnh: Mở khoá tablex) rồi kết nối lại."
+    zh-CN: tablex 已锁定：请先解锁（命令面板：解锁 tablex）后重新连接。
   forgot_title:
     en: "Forgot the master password?"
     vi: "Quên mật khẩu chính?"
+    zh-CN: 忘记了主密码？
   forgot_body:
     en: "This deletes the vault and every saved password, SSH passphrase and the AI key; they cannot be recovered without the master password. Connections, query history and settings are kept, connections ask for their passwords again, and the master password is turned off. This cannot be undone."
     vi: "Thao tác này xoá kho khoá và mọi mật khẩu đã lưu, cụm mật khẩu SSH và khoá AI; không thể khôi phục nếu thiếu mật khẩu chính. Kết nối, lịch sử truy vấn và cài đặt được giữ lại, các kết nối sẽ hỏi lại mật khẩu, và mật khẩu chính bị tắt. Không thể hoàn tác."
+    zh-CN: 这会删除保险库以及所有已保存的密码、SSH 口令和 AI 密钥；没有主密码就无法恢复它们。连接、查询历史和设置会保留，连接会重新询问密码，主密码会被关闭。此操作无法撤销。
   forgot_ok:
     en: "Delete saved passwords"
     vi: "Xoá mật khẩu đã lưu"
+    zh-CN: 删除已保存的密码

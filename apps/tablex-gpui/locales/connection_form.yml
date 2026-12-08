@@ -3,12 +3,15 @@ connection_form:
   unsupported:
     en: "This database type is not supported by the current shell"
     vi: "Loại cơ sở dữ liệu này không được hỗ trợ ở phiên bản hiện tại"
+    zh-CN: 当前环境不支持此数据库类型
   session_time_zone_invalid:
     en: "The session time zone must be a zone name or an offset such as UTC, Asia/Tokyo or +07:00"
     vi: "Múi giờ của phiên phải là tên múi giờ hoặc độ lệch như UTC, Asia/Tokyo hoặc +07:00"
+    zh-CN: 会话时区必须是时区名称或偏移量，例如 UTC、Asia/Tokyo 或 +07:00
   session_time_zone_name_only:
     en: "ClickHouse takes a zone name such as UTC or Asia/Tokyo as the session time zone, not an offset"
     vi: "ClickHouse nhận tên múi giờ như UTC hoặc Asia/Tokyo cho múi giờ của phiên, không nhận độ lệch"
+    zh-CN: ClickHouse 的会话时区需要时区名称（如 UTC 或 Asia/Tokyo），不能是偏移量
   redis_mode_standalone:
     en: "Standalone"
     vi: "Máy chủ đơn"
@@ -27,15 +30,20 @@ connection_form:
   uri_required:
     en: "Connection URI is required"
     vi: "Cần nhập URI kết nối"
+    zh-CN: 需要填写连接 URI
   password_required:
     en: "Connection password is required"
     vi: "Cần nhập mật khẩu kết nối"
+    zh-CN: 需要填写连接密码
   mongo_password_encoding:
     en: "A MongoDB password with / or # must be percent-encoded (%2F, %23) in the URI"
     vi: "Mật khẩu MongoDB có / hoặc # phải được mã hoá phần trăm (%2F, %23) trong URI"
+    zh-CN: "MongoDB 密码中的 / 或 # 必须在 URI 中进行百分号编码（%2F、%23）"
   invalid_uri:
     en: "Invalid connection URI"
     vi: "URI kết nối không hợp lệ"
+    zh-CN: 连接 URI 无效
   port_range:
     en: "Port must be between 1 and 65535"
     vi: "Cổng phải nằm trong khoảng 1 đến 65535"
+    zh-CN: 端口必须在 1 到 65535 之间

@@ -3,126 +3,168 @@ time_zone:
   as_returned:
     en: As the database returns them
     vi: Như cơ sở dữ liệu trả về
+    zh-CN: 按数据库返回的原样
   this_computer:
     en: "This computer's zone (%{zone})"
     vi: "Múi giờ của máy này (%{zone})"
+    zh-CN: 此电脑的时区（%{zone}）
   unit:
     en: Integer unit
     vi: Đơn vị của số nguyên
+    zh-CN: 整数单位
   unit_auto:
     en: Auto (10 digits = seconds, 13 = milliseconds)
     vi: Tự động (10 chữ số = giây, 13 = mili giây)
+    zh-CN: 自动（10 位为秒，13 位为毫秒）
   unit_seconds:
     en: Seconds
     vi: Giây
+    zh-CN: 秒
   unit_millis:
     en: Milliseconds
     vi: Mili giây
+    zh-CN: 毫秒
   unit_micros:
     en: Microseconds
     vi: Micro giây
+    zh-CN: 微秒
   unit_nanos:
     en: Nanoseconds
     vi: Nano giây
+    zh-CN: 纳秒
   read_as:
     en: Read a value without an offset as
     vi: Đọc giá trị không có độ lệch là
+    zh-CN: 将不带偏移量的值解读为
   target:
     en: Show in
     vi: Hiển thị theo
+    zh-CN: 显示为
   pattern:
     en: Pattern
     vi: Mẫu hiển thị
+    zh-CN: 格式
   pattern_iso:
     en: ISO 8601 with offset
     vi: ISO 8601 có độ lệch
+    zh-CN: 带偏移量的 ISO 8601
   pattern_date_time:
     en: "YYYY-MM-DD HH:mm:ss"
     vi: "YYYY-MM-DD HH:mm:ss"
+    zh-CN: YYYY-MM-DD HH:mm:ss
   pattern_date_time_millis:
     en: "YYYY-MM-DD HH:mm:ss.SSS"
     vi: "YYYY-MM-DD HH:mm:ss.SSS"
+    zh-CN: YYYY-MM-DD HH:mm:ss.SSS
   pattern_date_time_offset:
     en: "YYYY-MM-DD HH:mm:ss with offset"
     vi: "YYYY-MM-DD HH:mm:ss có độ lệch"
+    zh-CN: 带偏移量的 YYYY-MM-DD HH:mm:ss
   pattern_date_time_zone:
     en: "YYYY-MM-DD HH:mm:ss with zone name"
     vi: "YYYY-MM-DD HH:mm:ss có tên múi giờ"
+    zh-CN: 带时区名称的 YYYY-MM-DD HH:mm:ss
   search:
     en: Search zones
     vi: Tìm múi giờ
+    zh-CN: 搜索时区
   fold_note:
     en: "Also valid as %{later} (the clocks were turned back, so this time happened twice; the earlier one is shown)."
     vi: "Cũng có thể là %{later} (đồng hồ được chỉnh lùi nên giờ này xảy ra hai lần; đang hiện lần sớm hơn)."
+    zh-CN: 也可解读为 %{later}（时钟被拨回，此时间出现了两次；这里显示较早的一次）。
   error_not_a_time:
     en: This value is not a date or time.
     vi: Giá trị này không phải ngày hoặc giờ.
+    zh-CN: 此值不是日期或时间。
   error_needs_unit:
     en: "Choose the unit: only 10 digits (seconds) and 13 digits (milliseconds) are recognised automatically."
     vi: "Hãy chọn đơn vị: chỉ số có 10 chữ số (giây) và 13 chữ số (mili giây) được nhận tự động."
+    zh-CN: 请选择单位：只有 10 位（秒）和 13 位（毫秒）会被自动识别。
   error_out_of_range:
     en: This value is outside the range of dates that can be shown.
     vi: Giá trị này nằm ngoài khoảng ngày có thể hiển thị.
+    zh-CN: 此值超出了可显示的日期范围。
   error_gap:
     en: "This time does not exist in %{zone}: a clock change skipped it."
     vi: "Giờ này không tồn tại ở %{zone}: đồng hồ đã nhảy qua nó."
+    zh-CN: 此时间在 %{zone} 中不存在：时钟调整跳过了它。
   error_unknown_zone:
     en: "Unknown time zone: %{zone}"
     vi: "Múi giờ không tồn tại: %{zone}"
+    zh-CN: 未知时区：%{zone}
   menu_show_as_date_time:
     en: Show as Date-Time…
     vi: Hiển thị dạng ngày giờ…
+    zh-CN: 显示为日期时间…
   menu_time_zone:
     en: Time Zone…
     vi: Múi giờ…
+    zh-CN: 时区…
   column_title:
     en: "Date-time format of %{column}"
     vi: "Định dạng ngày giờ của %{column}"
+    zh-CN: "%{column} 的日期时间格式"
   column_help_integer:
     en: "Show the integers of this column as dates and times. Only the display changes: editing, copying, sorting and filtering use the stored numbers."
     vi: "Hiển thị các số nguyên của cột này dưới dạng ngày giờ. Chỉ phần hiển thị thay đổi: sửa, sao chép, sắp xếp và lọc vẫn dùng số đã lưu."
+    zh-CN: 将此列的整数显示为日期和时间。仅改变显示：编辑、复制、排序和筛选仍使用存储的数字。
   column_help_date_time:
     en: "Show the date-times of this column in another time zone. Only the display changes: editing, copying, sorting and filtering use the stored values."
     vi: "Hiển thị ngày giờ của cột này theo múi giờ khác. Chỉ phần hiển thị thay đổi: sửa, sao chép, sắp xếp và lọc vẫn dùng giá trị đã lưu."
+    zh-CN: 在另一个时区显示此列的日期时间。仅改变显示：编辑、复制、排序和筛选仍使用存储的值。
   clear_format:
     en: Clear format
     vi: Xóa định dạng
+    zh-CN: 清除格式
   apply:
     en: Apply
     vi: Áp dụng
+    zh-CN: 应用
   not_saved:
     en: "The column format was not saved: %{reason}"
     vi: "Chưa lưu được định dạng cột: %{reason}"
+    zh-CN: 未能保存列格式：%{reason}
   mark_column:
     en: "Shown in %{zone} by this column's date-time format (right-click the header, Time Zone…). The stored values are unchanged."
     vi: "Đang hiển thị theo %{zone} do định dạng ngày giờ của cột này (chuột phải vào tiêu đề, Múi giờ…). Giá trị đã lưu không đổi."
+    zh-CN: 按此列的日期时间格式显示为 %{zone}（右键点击列头，选择“时区…”）。存储的值不变。
   mark_settings:
     en: "Shown in %{zone} by Settings → Results & Data → Show date-times in. The stored values are unchanged."
     vi: "Đang hiển thị theo %{zone} do Cài đặt → Kết quả & dữ liệu → Hiển thị ngày giờ theo. Giá trị đã lưu không đổi."
+    zh-CN: 按 设置 → 结果与数据 → 日期时间显示时区 显示为 %{zone}。存储的值不变。
   mark_connection:
     en: "Shown in %{zone} by this connection's overrides (Show date-times in). The stored values are unchanged."
     vi: "Đang hiển thị theo %{zone} do phần ghi đè của kết nối này (Hiển thị ngày giờ theo). Giá trị đã lưu không đổi."
+    zh-CN: 按此连接的覆盖设置（日期时间显示时区）显示为 %{zone}。存储的值不变。
   detail_shown_in:
     en: "Shown in %{zone}, as in the grid. Stored: %{value}"
     vi: "Đang hiển thị theo %{zone}, giống trên lưới. Giá trị đã lưu: %{value}"
+    zh-CN: 与网格一致，显示为 %{zone}。存储值：%{value}
   session_title:
     en: Session time zone
     vi: Múi giờ của phiên
+    zh-CN: 会话时区
   session_pick:
     en: Pick a zone
     vi: Chọn một múi giờ
+    zh-CN: 选择时区
   session_server_default:
     en: Server default
     vi: Mặc định của máy chủ
+    zh-CN: 服务器默认
   session_help:
     en: "Applied when the connection opens, through the PostgreSQL options startup parameter (connection poolers such as PgBouncer may refuse it). Empty keeps the server's own. A zone name, or an offset such as +07:00."
     vi: "Áp dụng khi mở kết nối, qua tham số khởi động options của PostgreSQL (bộ gộp kết nối như PgBouncer có thể từ chối). Để trống là dùng múi giờ của máy chủ. Tên múi giờ, hoặc độ lệch như +07:00."
+    zh-CN: 在连接打开时通过 PostgreSQL 的 options 启动参数应用（PgBouncer 等连接池可能会拒绝）。留空则沿用服务器自己的设置。可填时区名称，或 +07:00 这样的偏移量。
   session_help_clickhouse:
     en: "Applied when the connection opens (the session_timezone setting, ClickHouse 23.6 or later). Empty keeps the server's own. A zone name such as Asia/Tokyo; ClickHouse takes no offsets."
     vi: "Áp dụng khi mở kết nối (cài đặt session_timezone, ClickHouse 23.6 trở lên). Để trống là dùng múi giờ của máy chủ. Tên múi giờ như Asia/Tokyo; ClickHouse không nhận độ lệch."
+    zh-CN: 在连接打开时应用（session_timezone 设置，需要 ClickHouse 23.6 或更高版本）。留空则沿用服务器自己的设置。可填 Asia/Tokyo 这样的时区名称；ClickHouse 不接受偏移量。
   session_help_mysql:
     en: "Applied when the connection opens (SET time_zone). Empty keeps the server's own. A named zone needs the server's time zone tables: a server without them refuses the connection and says so. Needs the MySQL / MariaDB driver of this release."
     vi: "Áp dụng khi mở kết nối (SET time_zone). Để trống là dùng múi giờ của máy chủ. Tên múi giờ cần bảng múi giờ của máy chủ: máy chủ không có sẽ từ chối kết nối và báo lỗi. Cần driver MySQL / MariaDB của bản này."
+    zh-CN: 在连接打开时应用（SET time_zone）。留空则沿用服务器自己的设置。使用时区名称需要服务器的时区表：没有时区表的服务器会拒绝连接并说明原因。需要本版本的 MySQL / MariaDB 驱动。
   session_not_offered:
     en: "Not offered for this database: its sessions take no time zone from tablex (only PostgreSQL, MySQL, MariaDB and ClickHouse do)."
     vi: "Không áp dụng cho cơ sở dữ liệu này: phiên của nó không nhận múi giờ từ tablex (chỉ PostgreSQL, MySQL, MariaDB và ClickHouse nhận)."
+    zh-CN: 此数据库不提供：其会话不从 tablex 获取时区（只有 PostgreSQL、MySQL、MariaDB 和 ClickHouse 支持）。

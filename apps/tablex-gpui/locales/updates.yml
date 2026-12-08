@@ -3,117 +3,156 @@ updates:
   title:
     en: Updates
     vi: Cập nhật
+    zh-CN: 更新
   installing_version:
     en: "Installing tablex %{version}"
     vi: "Đang cài tablex %{version}"
+    zh-CN: 正在安装 tablex %{version}
   downloading_version:
     en: "Downloading tablex %{version}"
     vi: "Đang tải tablex %{version}"
+    zh-CN: 正在下载 tablex %{version}
   installing:
     en: Installing tablex
     vi: Đang cài tablex
+    zh-CN: 正在安装 tablex
   checking:
     en: Checking for updates…
     vi: Đang kiểm tra cập nhật…
+    zh-CN: 正在检查更新…
   installed_restart:
     en: "Installed %{version} — restart to finish"
     vi: "Đã cài %{version} — khởi động lại để hoàn tất"
+    zh-CN: 已安装 %{version} — 重启以完成
   no_check:
     en: No check has run yet.
     vi: Chưa kiểm tra lần nào.
+    zh-CN: 尚未检查。
   up_to_date:
     en: "tablex is up to date (%{version})"
     vi: "tablex đã là bản mới nhất (%{version})"
+    zh-CN: tablex 已是最新版本（%{version}）
   is_available:
     en: "tablex %{version} is available"
     vi: "Đã có tablex %{version}"
+    zh-CN: tablex %{version} 可用
   check_failed:
     en: Couldn't check for updates
     vi: Không kiểm tra được cập nhật
+    zh-CN: 无法检查更新
   check_failed_why:
     en: "Couldn't check for updates: %{error}"
     vi: "Không kiểm tra được cập nhật: %{error}"
+    zh-CN: 无法检查更新：%{error}
   you_are_up_to_date:
     en: "You're up to date (%{version})"
     vi: "Bạn đang dùng bản mới nhất (%{version})"
+    zh-CN: 已是最新版本（%{version}）
   changelog:
     en: Changelog
     vi: Nhật ký thay đổi
+    zh-CN: 更新日志
   open_release:
     en: Open Release
     vi: Mở bản phát hành
+    zh-CN: 打开发行页面
   check_now:
     en: Check Now
     vi: Kiểm tra ngay
+    zh-CN: 立即检查
   no_notes:
     en: No release notes.
     vi: Không có ghi chú phát hành.
+    zh-CN: 没有发行说明。
   downloading:
     en: "Downloading %{percent}%"
     vi: "Đang tải %{percent}%"
+    zh-CN: 正在下载 %{percent}%
   verifying:
     en: Verifying
     vi: Đang xác minh
+    zh-CN: 正在验证
   installing_stage:
     en: Installing
     vi: Đang cài
+    zh-CN: 正在安装
   restart:
     en: Restart & Update
     vi: Khởi động lại và cập nhật
+    zh-CN: 重启并更新
   skipped:
     en: You chose to skip this version. Check Now offers it again.
     vi: Bạn đã chọn bỏ qua phiên bản này. Kiểm tra ngay sẽ đề xuất lại.
+    zh-CN: 你已选择跳过此版本。点击“立即检查”会再次提供。
   retry:
     en: Retry
     vi: Thử lại
+    zh-CN: 重试
   download_background:
     en: Download in Background
     vi: Tải về trong nền
+    zh-CN: 在后台下载
   downloaded_restart:
     en: "New version v%{version} is downloaded. Restart to update."
     vi: "Đã tải phiên bản mới v%{version}. Khởi động lại để cập nhật."
+    zh-CN: 新版本 v%{version} 已下载。重启即可更新。
   download:
     en: Download
     vi: Tải về
+    zh-CN: 下载
   skip:
     en: Skip This Version
     vi: Bỏ qua phiên bản này
+    zh-CN: 跳过此版本
   loading_releases:
     en: Loading releases…
     vi: Đang tải các bản phát hành…
+    zh-CN: 正在加载发行版本…
   releases_failed:
     en: Couldn't load the releases
     vi: Không tải được các bản phát hành
+    zh-CN: 无法加载发行版本
   no_releases:
     en: No releases found.
     vi: Không tìm thấy bản phát hành nào.
+    zh-CN: 没有找到发行版本。
   later:
     en: Later
     vi: Để sau
+    zh-CN: 稍后
   is_installed:
     en: "tablex %{version} is installed"
     vi: "Đã cài tablex %{version}"
+    zh-CN: tablex %{version} 已安装
   ready_to_install:
     en: "tablex %{version} is ready to install. Restart to finish."
     vi: "tablex %{version} đã sẵn sàng để cài. Khởi động lại để hoàn tất."
+    zh-CN: tablex %{version} 已可安装。重启以完成。
   restart_to_finish:
     en: Restart to finish updating.
     vi: Khởi động lại để hoàn tất cập nhật.
+    zh-CN: 重启以完成更新。
   tablex_can_t_update_itself_is_not:
     en: "tablex can't update itself: %{p1} is not writable."
     vi: "tablex không tự cập nhật được: %{p1} không ghi được."
+    zh-CN: tablex 无法自行更新：%{p1} 不可写。
   move_tablex_to_applications_to_update:
     en: "Move tablex to Applications to update it."
     vi: "Hãy chuyển tablex vào thư mục Applications để cập nhật."
+    zh-CN: 请将 tablex 移到“应用程序”文件夹后再更新。
   portable_copy_cannot_update:
     en: "This portable copy of tablex can't update itself. Download the new version."
     vi: "Bản tablex di động này không tự cập nhật được. Hãy tải phiên bản mới."
+    zh-CN: 这个便携版 tablex 无法自行更新。请下载新版本。
   dev_build_cannot_update:
     en: "This is a development build of tablex: it can't install a release over itself. Open the release page instead."
     vi: "Đây là bản tablex dựng để phát triển: không thể cài bản phát hành đè lên. Hãy mở trang phát hành."
+    zh-CN: 这是 tablex 的开发版本：无法在自身之上安装发行版本。请改为打开发行页面。
   couldn_t_install:
     en: "Couldn't install: %{reason}"
     vi: "Không cài được: %{reason}"
+    zh-CN: 无法安装：%{reason}
   github_answered:
     en: "GitHub answered %{p1}"
     vi: "GitHub phản hồi %{p1}"
+    zh-CN: GitHub 返回 %{p1}

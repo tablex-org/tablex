@@ -3,132 +3,176 @@ overview:
   not_found:
     en: "Connection not found"
     vi: "Không tìm thấy kết nối"
+    zh-CN: 未找到连接
   not_found_detail:
     en: "This tab belongs to a deleted saved connection."
     vi: "Tab này thuộc về một kết nối đã lưu nhưng đã bị xoá."
+    zh-CN: 此标签页属于已删除的已保存连接。
   unsupported:
     en: "Unsupported connection"
     vi: "Kết nối không được hỗ trợ"
+    zh-CN: 不支持的连接
   unsupported_detail:
     en: "This GPUI shell currently supports PostgreSQL, MySQL, MariaDB, SQLite, and MongoDB."
     vi: "Hiện hỗ trợ PostgreSQL, MySQL, MariaDB, SQLite và MongoDB."
+    zh-CN: 当前的 GPUI 外壳仅支持 PostgreSQL、MySQL、MariaDB、SQLite 和 MongoDB。
   connected:
     en: "Connected"
     vi: "Đã kết nối"
+    zh-CN: 已连接
   connecting:
     en: "Connecting…"
     vi: "Đang kết nối…"
+    zh-CN: 正在连接…
   failed:
     en: "Connection failed"
     vi: "Kết nối thất bại"
+    zh-CN: 连接失败
   password_required:
     en: "Password required"
     vi: "Cần mật khẩu"
+    zh-CN: 需要密码
   disconnected:
     en: "Disconnected"
     vi: "Đã ngắt kết nối"
+    zh-CN: 已断开
   read_only:
     en: "READ-ONLY"
     vi: "CHỈ ĐỌC"
+    zh-CN: 只读
   read_only_tip:
     en: "Writes are blocked on this connection"
     vi: "Kết nối này chặn thao tác ghi"
+    zh-CN: 此连接上禁止写入
   new_query:
     en: "New Query"
     vi: "Truy vấn mới"
+    zh-CN: 新建查询
   edit:
     en: "Edit"
     vi: "Sửa"
+    zh-CN: 编辑
   refresh:
     en: "Refresh"
     vi: "Làm mới"
+    zh-CN: 刷新
   disconnect:
     en: "Disconnect"
     vi: "Ngắt kết nối"
+    zh-CN: 断开连接
   connect:
     en: "Connect"
     vi: "Kết nối"
+    zh-CN: 连接
   route:
     en: "Route"
     vi: "Tuyến kết nối"
+    zh-CN: 路由
   databases:
     en: "DATABASES"
     vi: "CƠ SỞ DỮ LIỆU"
+    zh-CN: 数据库
   databases_count:
     en: "DATABASES (%{count})"
     vi: "CƠ SỞ DỮ LIỆU (%{count})"
+    zh-CN: 数据库（%{count}）
   databases_filtered:
     en: "DATABASES (%{shown} of %{total})"
     vi: "CƠ SỞ DỮ LIỆU (%{shown}/%{total})"
+    zh-CN: 数据库（%{shown}/%{total}）
   filter:
     en: "Filter databases"
     vi: "Lọc cơ sở dữ liệu"
+    zh-CN: 筛选数据库
   sorted_asc:
     en: "Sorted A to Z. Click for Z to A"
     vi: "Đang xếp A đến Z. Bấm để xếp Z đến A"
+    zh-CN: 已按 A 到 Z 排序。点击改为 Z 到 A
   sorted_desc:
     en: "Sorted Z to A. Click for A to Z"
     vi: "Đang xếp Z đến A. Bấm để xếp A đến Z"
+    zh-CN: 已按 Z 到 A 排序。点击改为 A 到 Z
   reload:
     en: "Reload the databases"
     vi: "Tải lại danh sách cơ sở dữ liệu"
+    zh-CN: 重新加载数据库
   load_failed:
     en: "Could not load databases"
     vi: "Không tải được danh sách cơ sở dữ liệu"
+    zh-CN: 无法加载数据库
   retry:
     en: "Retry"
     vi: "Thử lại"
+    zh-CN: 重试
   none:
     en: "No databases."
     vi: "Không có cơ sở dữ liệu."
+    zh-CN: 没有数据库。
   none_match:
     en: "No databases match the filter."
     vi: "Không có cơ sở dữ liệu nào khớp bộ lọc."
+    zh-CN: 没有符合筛选条件的数据库。
   loading:
     en: "Loading databases…"
     vi: "Đang tải cơ sở dữ liệu…"
+    zh-CN: 正在加载数据库…
   enter_password:
     en: "Enter Password"
     vi: "Nhập mật khẩu"
+    zh-CN: 输入密码
   edit_connection:
     en: "Edit Connection"
     vi: "Sửa kết nối"
+    zh-CN: 编辑连接
   reenter:
     en: "Re-enter the password and save the connection."
     vi: "Hãy nhập lại mật khẩu và lưu kết nối."
+    zh-CN: 重新输入密码并保存连接。
   copy:
     en: "Copy"
     vi: "Sao chép"
+    zh-CN: 复制
   reset_passwords:
     en: "Reset Saved Passwords…"
     vi: "Đặt lại mật khẩu đã lưu…"
+    zh-CN: 重置已保存的密码…
   not_connected:
     en: "Not connected"
     vi: "Chưa kết nối"
+    zh-CN: 未连接
   connect_to_list:
     en: "Connect to list this connection's databases."
     vi: "Hãy kết nối để liệt kê các cơ sở dữ liệu của kết nối này."
+    zh-CN: 连接后才会列出此连接的数据库。
   route_pending:
     en: "SSH tunnel or proxy, opened when connecting"
     vi: "Đường hầm SSH hoặc proxy, mở khi kết nối"
+    zh-CN: SSH 隧道或代理，在连接时打开
   info_type:
     en: "Type"
     vi: "Loại"
+    zh-CN: 类型
   info_file:
     en: "File"
     vi: "Tệp"
+    zh-CN: 文件
   info_hosts:
     en: "Hosts"
     vi: "Hosts"
+    zh-CN: 主机
   info_host:
     en: "Host"
     vi: "Host"
+    zh-CN: 主机
   info_user:
     en: "User"
     vi: "Người dùng"
+    zh-CN: 用户
   info_database:
     en: "Database"
     vi: "Cơ sở dữ liệu"
+    zh-CN: 数据库
   connection:
     en: "CONNECTION"
     vi: "KẾT NỐI"
+    zh-CN: 连接

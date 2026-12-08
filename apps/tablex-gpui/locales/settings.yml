@@ -4,329 +4,432 @@ settings:
     appearance:
       en: Appearance
       vi: Giao diện
+      zh-CN: 外观
     editor:
       en: Editor
       vi: Trình soạn thảo
+      zh-CN: 编辑器
     results:
       en: "Results & Data"
       vi: "Kết quả & dữ liệu"
+      zh-CN: 结果与数据
     query:
       en: "Query & Connections"
       vi: "Truy vấn & kết nối"
+      zh-CN: 查询与连接
     navigation:
       en: Navigation
       vi: Điều hướng
+      zh-CN: 导航
     ai:
       en: AI Assistant
       vi: Trợ lý AI
+      zh-CN: AI 助手
     shortcuts:
       en: Shortcuts
       vi: Phím tắt
+      zh-CN: 快捷键
     security:
       en: Security
       vi: Bảo mật
+      zh-CN: 安全
     drivers:
       en: Drivers
       vi: Driver
+      zh-CN: 驱动
     about:
       en: About
       vi: Giới thiệu
+      zh-CN: 关于
   default_font:
     en: Default
     vi: Mặc định
+    zh-CN: 默认
   search_placeholder:
     en: Search settings
     vi: Tìm cài đặt
+    zh-CN: 搜索设置
   discard:
     title:
       en: "Discard changes?"
       vi: "Bỏ các thay đổi?"
+      zh-CN: 放弃更改？
     body:
       en: Some settings were changed but not applied.
       vi: Một số cài đặt đã được đổi nhưng chưa áp dụng.
+      zh-CN: 有些设置已更改但尚未应用。
     confirm:
       en: Discard
       vi: Bỏ
+      zh-CN: 放弃
   error:
     not_a_number:
       en: Enter a number
       vi: Nhập một số
+      zh-CN: 请输入数字
     out_of_range:
       en: "Enter a value from %{min} to %{max}"
       vi: "Nhập giá trị từ %{min} đến %{max}"
+      zh-CN: 请输入 %{min} 到 %{max} 之间的值
     not_whole:
       en: Enter a whole number
       vi: Nhập một số nguyên
+      zh-CN: 请输入整数
     too_long:
       en: "At most %{max} characters"
       vi: "Tối đa %{max} ký tự"
+      zh-CN: 最多 %{max} 个字符
     choose_model:
       en: Choose a model
       vi: Chọn một mô hình
+      zh-CN: 请选择模型
     min_over_max:
       en: Must not exceed the maximum width
       vi: Không được vượt quá độ rộng tối đa
+      zh-CN: 不能超过最大宽度
     default_out_of_range:
       en: Must lie between the minimum and maximum width
       vi: Phải nằm giữa độ rộng tối thiểu và tối đa
+      zh-CN: 必须介于最小宽度和最大宽度之间
     enter_delimiter:
       en: Enter a delimiter
       vi: Nhập dấu phân cách
+      zh-CN: 请输入分隔符
     install_sqruff:
       en: Install SQL Formatter (sqruff) from the Driver Manager first
       vi: Hãy cài SQL Formatter (sqruff) từ Quản lý driver trước
+      zh-CN: 请先在驱动管理器中安装 SQL Formatter (sqruff)
   unavailable:
     external_sets_case:
       en: The external command sets the case itself.
       vi: Lệnh ngoài tự đặt kiểu chữ.
+      zh-CN: 外部命令自行决定大小写。
     external_sets_indent:
       en: The external command sets the indent itself.
       vi: Lệnh ngoài tự đặt thụt lề.
+      zh-CN: 外部命令自行决定缩进。
     built_in_only:
       en: Only the built-in formatter uses this.
       vi: Chỉ trình định dạng tích hợp sẵn dùng mục này.
+      zh-CN: 仅内置格式化工具使用此项。
     external_only:
       en: Used when the formatter is an external command.
       vi: Dùng khi trình định dạng là lệnh ngoài.
+      zh-CN: 格式化工具为外部命令时使用。
     built_in_needs_no_process:
       en: The built-in formatter needs no process.
       vi: Trình định dạng tích hợp sẵn không cần tiến trình.
+      zh-CN: 内置格式化工具不需要进程。
     no_escape_sequence:
       en: Needs an escape sequence of two keys.
       vi: Cần một chuỗi phím thoát gồm hai phím.
+      zh-CN: 需要由两个键组成的退出序列。
     needs_ignore_case:
       en: Needs Search ignores case.
       vi: Cần bật Tìm kiếm không phân biệt hoa thường.
+      zh-CN: 需要开启“搜索忽略大小写”。
     fallback_anthropic_only:
       en: "Not available: only Anthropic can retry on a fallback model."
       vi: "Không khả dụng: chỉ Anthropic mới thử lại được bằng mô hình dự phòng."
+      zh-CN: 不可用：只有 Anthropic 能在备用模型上重试。
   model:
     id_placeholder:
       en: Model id
       vi: ID mô hình
+      zh-CN: 模型 ID
     pick_placeholder:
       en: Pick from the list
       vi: Chọn từ danh sách
+      zh-CN: 从列表中选择
     search:
       en: Search models
       vi: Tìm mô hình
+      zh-CN: 搜索模型
     choose:
       en: Choose a model
       vi: Chọn một mô hình
+      zh-CN: 选择模型
   font:
     search:
       en: Search fonts
       vi: Tìm phông
+      zh-CN: 搜索字体
   reset_to_default:
     en: Reset to default
     vi: Đặt lại mặc định
+    zh-CN: 重置为默认值
   reset_section:
     en: Reset section
     vi: Đặt lại mục này
+    zh-CN: 重置此部分
   search_results:
     en: Search results
     vi: Kết quả tìm kiếm
+    zh-CN: 搜索结果
   found_one:
     en: "1 setting for “%{query}”"
     vi: "1 cài đặt cho “%{query}”"
+    zh-CN: “%{query}”的 1 项设置
   found_other:
     en: "%{count} settings for “%{query}”"
     vi: "%{count} cài đặt cho “%{query}”"
+    zh-CN: “%{query}”的 %{count} 项设置
   shortcuts_found:
     en: "SHORTCUTS (%{count})"
     vi: "PHÍM TẮT (%{count})"
+    zh-CN: 快捷键（%{count}）
   api_key:
     en: API KEY
     vi: KHOÁ API
+    zh-CN: API 密钥
   developer:
     title:
       en: Developer mode
       vi: Chế độ nhà phát triển
+      zh-CN: 开发者模式
     description:
       en: "Accept unsigned local drivers and manifests. Takes effect immediately; it is stored with the drivers, not in this Settings file."
       vi: "Chấp nhận driver và manifest cục bộ chưa ký. Có hiệu lực ngay; được lưu cùng các driver, không lưu trong tệp Cài đặt này."
+      zh-CN: 接受未签名的本地驱动和清单。立即生效；它与驱动存放在一起，不保存在此设置文件中。
     open_driver_manager:
       en: Open Driver Manager
       vi: Mở Quản lý driver
+      zh-CN: 打开驱动管理器
   about:
     not_saved:
       en: not saved (no config folder)
       vi: không lưu (không có thư mục cấu hình)
+      zh-CN: 未保存（没有配置文件夹）
     version:
       en: Version
       vi: Phiên bản
+      zh-CN: 版本
     settings_file:
       en: Settings file
       vi: Tệp cài đặt
+      zh-CN: 设置文件
   footer:
     reset_defaults:
       en: Reset Defaults
       vi: Đặt lại mặc định
+      zh-CN: 恢复默认值
     fix_values:
       en: Fix the highlighted values to apply
       vi: Sửa các giá trị được tô sáng để áp dụng
+      zh-CN: 请修正高亮的值后再应用
     not_applied:
       en: Changes not applied
       vi: Thay đổi chưa được áp dụng
+      zh-CN: 更改尚未应用
     apply:
       en: Apply
       vi: Áp dụng
+      zh-CN: 应用
     apply_close:
       en: Apply and Close
       vi: Áp dụng và đóng
+      zh-CN: 应用并关闭
   types:
     unnamed:
       en: "(unnamed)"
       vi: "(chưa đặt tên)"
+      zh-CN: (未命名)
     add:
       en: Add type
       vi: Thêm loại
+      zh-CN: 添加类型
     heading:
       en: CONNECTION TYPES
       vi: LOẠI KẾT NỐI
+      zh-CN: 连接类型
     help:
       en: A connection type gives its connections a color and safety presets. Pick one in the connection dialog (Environment); connections without a type follow the global settings only.
       vi: Loại kết nối cho các kết nối của nó một màu và các cài đặt an toàn có sẵn. Chọn loại trong hộp thoại kết nối (Môi trường); kết nối không có loại chỉ theo cài đặt chung.
+      zh-CN: 连接类型为其连接提供颜色和安全预设。请在连接对话框中选择（环境）；没有类型的连接只遵循全局设置。
     name:
       en: Name
       vi: Tên
+      zh-CN: 名称
     color:
       en: Color
       vi: Màu
+      zh-CN: 颜色
     agent_access:
       en: Agent access
       vi: Quyền của agent
+      zh-CN: 智能体访问
     agent_access_help:
       en: "What an AI agent (the in-app assistant, MCP clients) may do on connections of this type that set nothing themselves. Read and write is allowed on types that are not Production: the assistant puts each change to you for approval, and MCP clients are asked only about dangerous ones (or all of them with Ask before agent changes). A Production type always needs the connection's own setting, and a read-only type caps every connection at Read."
       vi: "Việc mà một agent AI (trợ lý trong ứng dụng, client MCP) được làm trên các kết nối thuộc loại này mà không tự đặt gì. Đọc và ghi được phép trên các loại không phải Production: trợ lý hỏi bạn duyệt từng thay đổi, còn client MCP chỉ bị hỏi với thay đổi nguy hiểm (hoặc tất cả khi bật Hỏi trước thay đổi của agent). Loại Production luôn cần cài đặt riêng của kết nối, và loại chỉ đọc giới hạn mọi kết nối ở mức Đọc."
+      zh-CN: AI 智能体（应用内助手、MCP 客户端）在此类型的连接上、且连接自身未设置时可以做什么。非生产类型允许读写：助手会把每项更改交给你审批，而 MCP 客户端只会被询问危险的更改（或在“智能体更改前询问”中设为全部询问）。生产类型始终需要连接自己的设置，只读类型会把每个连接限制为只读取。
     delete:
       en: Delete type
       vi: Xoá loại
+      zh-CN: 删除类型
   ai:
     key_placeholder:
       en: Paste your API key
       vi: Dán khoá API của bạn
+      zh-CN: 粘贴你的 API 密钥
     save:
       en: Save
       vi: Lưu
+      zh-CN: 保存
     remove:
       en: Remove
       vi: Gỡ
+      zh-CN: 移除
     delete_all:
       en: Delete all conversations
       vi: Xoá mọi cuộc trò chuyện
+      zh-CN: 删除所有对话
     kept_in:
       en: "Kept in the app database, %{path}."
       vi: "Được lưu trong cơ sở dữ liệu của ứng dụng, %{path}."
+      zh-CN: 保存在应用数据库 %{path} 中。
     nothing_kept:
       en: Nothing is kept in this window.
       vi: Cửa sổ này không lưu gì cả.
+      zh-CN: 此窗口中没有保存任何内容。
     deleted_one:
       en: 1 conversation deleted
       vi: Đã xoá 1 cuộc trò chuyện
+      zh-CN: 已删除 1 个对话
     deleted_many:
       en: "%{count} conversations deleted"
       vi: "Đã xoá %{count} cuộc trò chuyện"
+      zh-CN: 已删除 %{count} 个对话
     delete_rest_failed:
       en: "%{count}; could not delete the rest: %{why}"
       vi: "%{count}; không xoá được phần còn lại: %{why}"
+      zh-CN: "%{count}；无法删除其余的：%{why}"
     delete_failed:
       en: "Could not delete: %{why}"
       vi: "Không xoá được: %{why}"
+      zh-CN: 无法删除：%{why}
     delete_all_title:
       en: Delete all conversations?
       vi: Xoá mọi cuộc trò chuyện?
+      zh-CN: 删除所有对话？
     delete_all_body:
       en: Every conversation the assistant kept on this computer, for every connection, is deleted. This cannot be undone.
       vi: Mọi cuộc trò chuyện mà trợ lý đã lưu trên máy tính này, của mọi kết nối, sẽ bị xoá. Không thể hoàn tác.
+      zh-CN: 助手在这台电脑上为所有连接保存的每个对话都会被删除。此操作无法撤销。
     delete_all_ok:
       en: Delete all
       vi: Xoá tất cả
+      zh-CN: 全部删除
     key_saved:
       en: the saved API key
       vi: khoá API đã lưu
+      zh-CN: 已保存的 API 密钥
     key_saved_if_any:
       en: the saved API key, if there is one
       vi: khoá API đã lưu, nếu có
+      zh-CN: 已保存的 API 密钥（如果有）
     refresh_asks:
       en: "Refresh asks %{url} with %{key} (the Base URL below, applied or not)."
       vi: "Làm mới sẽ hỏi %{url} bằng %{key} (URL gốc bên dưới, đã áp dụng hay chưa)."
+      zh-CN: 刷新会用 %{key} 向 %{url} 发出请求（下方的 Base URL，无论是否已应用）。
     models_none:
       en: "No models listed yet. %{asked}"
       vi: "Chưa có mô hình nào trong danh sách. %{asked}"
+      zh-CN: 尚未列出任何模型。%{asked}
     models_none_type:
       en: "No models listed yet: type the model id above, or ask the server. %{asked}"
       vi: "Chưa có mô hình nào trong danh sách: hãy gõ mã mô hình ở trên, hoặc hỏi máy chủ. %{asked}"
+      zh-CN: 尚未列出任何模型：请在上方输入模型 ID，或向服务器查询。%{asked}
     models_count:
       en: "%{count} models in the list. %{asked}"
       vi: "Có %{count} mô hình trong danh sách. %{asked}"
+      zh-CN: 列表中有 %{count} 个模型。%{asked}
   shortcuts:
     intro:
       en: "Click a shortcut to change it or Record to add one; Escape cancels. Search above also finds shortcuts by name or keys."
       vi: "Nhấp vào phím tắt để đổi hoặc Ghi phím để thêm; Escape để huỷ. Ô tìm kiếm phía trên cũng tìm phím tắt theo tên hoặc phím."
+      zh-CN: 点击快捷键可更改，点击“录制”可添加；按 Esc 取消。上方的搜索也可按名称或按键查找快捷键。
     reset_all:
       en: Reset all
       vi: Đặt lại tất cả
+      zh-CN: 全部重置
     fixed:
       en: Fixed
       vi: Cố định
+      zh-CN: 固定
     press_keys:
       en: Press keys…
       vi: Nhấn phím…
+      zh-CN: 请按键…
     change:
       en: Click to change this shortcut
       vi: Bấm để đổi phím tắt này
+      zh-CN: 点击以更改此快捷键
     remove:
       en: Remove this shortcut
       vi: Xoá phím tắt này
+      zh-CN: 移除此快捷键
     not_set:
       en: Not set
       vi: Chưa đặt
+      zh-CN: 未设置
     record:
       en: Record
       vi: Ghi phím
+      zh-CN: 录制
     needs_modifier:
       en: Add Ctrl, Alt or Cmd to this key; a bare character is typed text
       vi: Hãy thêm Ctrl, Alt hoặc Cmd vào phím này; một ký tự trần sẽ được gõ thành văn bản
+      zh-CN: 请为此键加上 Ctrl、Alt 或 Cmd；单个字符会被当作输入的文本
     conflict:
       en: "Already used by “%{title}”"
       vi: "Đã được dùng bởi “%{title}”"
+      zh-CN: 已被“%{title}”使用
   item:
     appearance:
       theme:
         title:
           en: Theme
           vi: Chủ đề
+          zh-CN: 主题
         description:
           en: "Dark, Light, or follow the operating system's appearance and switch with it."
           vi: "Tối, Sáng hoặc theo giao diện của hệ điều hành và đổi theo nó."
+          zh-CN: 深色、浅色，或跟随操作系统的外观并随之切换。
         options:
           dark:
             en: Dark
             vi: Tối
+            zh-CN: 深色
           light:
             en: Light
             vi: Sáng
+            zh-CN: 浅色
           system:
             en: System (follow the OS)
             vi: Hệ thống (theo hệ điều hành)
+            zh-CN: 跟随系统
       language:
         title:
           en: Language
           vi: Ngôn ngữ
+          zh-CN: 语言
         description:
           en: "Language of menus, labels and messages. System follows the preferred language of the operating system. Data, SQL and database messages are never translated."
           vi: "Ngôn ngữ của menu, nhãn và thông báo. Hệ thống theo ngôn ngữ ưu tiên của hệ điều hành. Dữ liệu, SQL và thông báo của cơ sở dữ liệu không bao giờ được dịch."
+          zh-CN: 菜单、标签和消息的语言。“跟随系统”使用操作系统的首选语言。数据、SQL 和数据库消息永远不会被翻译。
         options:
           system:
             en: System (follow the OS)
             vi: Hệ thống (theo hệ điều hành)
+            zh-CN: 跟随系统
           en:
             en: English
             vi: English
+            zh-CN: English
           vi:
             en: Tiếng Việt
             vi: Tiếng Việt
+            zh-CN: Tiếng Việt
           zh:
             en: 简体中文 (Beta)
             vi: 简体中文 (Beta)
@@ -335,1183 +438,1532 @@ settings:
         title:
           en: UI scale
           vi: Tỷ lệ giao diện
+          zh-CN: 界面缩放
         description:
           en: Zoom of the whole interface.
           vi: Thu phóng toàn bộ giao diện.
+          zh-CN: 整个界面的缩放比例。
       interface_font:
         title:
           en: Interface font
           vi: Phông giao diện
+          zh-CN: 界面字体
         description:
           en: "Font of menus, tabs, the sidebar and dialogs. Empty uses the system font."
           vi: "Phông của menu, tab, thanh bên và hộp thoại. Để trống để dùng phông hệ thống."
+          zh-CN: 菜单、标签页、侧边栏和对话框的字体。留空则使用系统字体。
       grid_font:
         title:
           en: Grid font
           vi: Phông lưới
+          zh-CN: 网格字体
         description:
           en: Font of result grid cells. Empty uses the interface font.
           vi: Phông của các ô trong lưới kết quả. Để trống để dùng phông giao diện.
+          zh-CN: 结果网格单元格的字体。留空则使用界面字体。
       grid_font_size:
         title:
           en: Grid font size
           vi: Cỡ chữ lưới
+          zh-CN: 网格字号
         description:
           en: "Text size of result grid cells, in pixels."
           vi: "Cỡ chữ của các ô trong lưới kết quả, tính bằng pixel."
+          zh-CN: 结果网格单元格的文字大小，单位为像素。
       editor_font:
         title:
           en: Editor font
           vi: Phông trình soạn thảo
+          zh-CN: 编辑器字体
         description:
           en: Monospace font of SQL and script editors. Empty uses the platform default.
           vi: Phông đơn cách của trình soạn thảo SQL và script. Để trống để dùng phông mặc định của nền tảng.
+          zh-CN: SQL 和脚本编辑器的等宽字体。留空则使用平台默认字体。
       editor_font_size:
         title:
           en: Editor font size
           vi: Cỡ chữ trình soạn thảo
+          zh-CN: 编辑器字号
         description:
           en: "Text size of SQL and script editors, in pixels."
           vi: "Cỡ chữ của trình soạn thảo SQL và script, tính bằng pixel."
+          zh-CN: SQL 和脚本编辑器的文字大小，单位为像素。
       tab_group_by:
         title:
           en: Group tabs by
           vi: Nhóm tab theo
+          zh-CN: 标签页分组方式
         description:
           en: Default grouping of the tab bar.
           vi: Cách nhóm mặc định của thanh tab.
+          zh-CN: 标签栏的默认分组方式。
         options:
           none:
             en: Do not group
             vi: Không nhóm
+            zh-CN: 不分组
           connection:
             en: Connection
             vi: Kết nối
+            zh-CN: 连接
           database:
             en: Database
             vi: Cơ sở dữ liệu
+            zh-CN: 数据库
       tab_rows:
         title:
           en: Show tabs in a second row
           vi: Hiện tab ở dòng thứ hai
+          zh-CN: 在第二行显示标签页
         description:
           en: "Group chips on one row and the active group's tabs on a second. Needs grouping."
           vi: "Các nhóm nằm trên một dòng, tab của nhóm đang chọn nằm ở dòng thứ hai. Cần bật nhóm tab."
+          zh-CN: 分组标签放在一行，当前分组的标签页放在第二行。需要先启用分组。
       compact_tab_titles:
         title:
           en: Shorten tab titles
           vi: Rút gọn tiêu đề tab
+          zh-CN: 缩短标签页标题
         description:
           en: "Drop the @database suffix from tab labels."
           vi: "Bỏ phần @database ở cuối tiêu đề tab."
+          zh-CN: 去掉标签页标题末尾的“@数据库名”。
       show_fps:
         title:
           en: Show FPS counter
           vi: Hiện bộ đếm FPS
+          zh-CN: 显示 FPS 计数器
         description:
           en: "Debug metric: frames per second in the status bar."
           vi: "Chỉ số gỡ lỗi: số khung hình mỗi giây trên thanh trạng thái."
+          zh-CN: 调试指标：在状态栏显示每秒帧数。
       error_log_place:
         title:
           en: Error Log position
           vi: Vị trí nhật ký lỗi
+          zh-CN: 错误日志位置
         description:
           en: "Where the Error Log opens: at the bottom of the window, on the right, in a tab of its own, as a floating popup, or in a window of its own. The position button in the Error Log header changes it too."
           vi: "Nơi nhật ký lỗi mở ra: ở dưới cửa sổ, ở bên phải, trong một tab riêng, dạng cửa sổ nổi hoặc trong một cửa sổ riêng. Nút vị trí trên tiêu đề nhật ký lỗi cũng đổi được mục này."
+          zh-CN: 错误日志的打开位置：窗口底部、右侧、独立标签页、浮动弹窗或独立窗口。错误日志标题栏中的位置按钮也可以更改它。
         options:
           bottom:
             en: Bottom
             vi: Dưới
+            zh-CN: 底部
           right:
             en: Right
             vi: Bên phải
+            zh-CN: 右侧
           tab:
             en: In a tab of its own
             vi: Trong tab riêng
+            zh-CN: 独立标签页
           popup:
             en: Popup
             vi: Cửa sổ nổi
+            zh-CN: 弹窗
           window:
             en: In a window of its own
             vi: Ở cửa sổ riêng
+            zh-CN: 独立窗口
     updates:
       check_automatically:
         title:
           en: Check for updates automatically
           vi: Tự động kiểm tra cập nhật
+          zh-CN: 自动检查更新
         description:
           en: "Once a day, when tablex starts, ask GitHub whether a newer version exists. Nothing but the request itself is sent. Check for Updates in the command palette works either way."
           vi: "Mỗi ngày một lần, khi tablex khởi động, hỏi GitHub xem có phiên bản mới không. Chỉ gửi đúng yêu cầu đó. Lệnh Kiểm tra cập nhật trong bảng lệnh vẫn dùng được dù bật hay tắt."
+          zh-CN: 每天一次，在 tablex 启动时向 GitHub 查询是否有新版本。除请求本身外不会发送任何内容。无论是否开启，命令面板中的“检查更新”都可用。
     editor:
       line_numbers:
         title:
           en: Line numbers
           vi: Số dòng
+          zh-CN: 行号
         description:
           en: Show line numbers in the gutter.
           vi: Hiện số dòng ở lề trái.
+          zh-CN: 在边栏中显示行号。
       soft_wrap:
         title:
           en: Soft wrap
           vi: Tự xuống dòng
+          zh-CN: 自动换行
         description:
           en: Wrap long lines instead of scrolling horizontally.
           vi: Xuống dòng với dòng dài thay vì cuộn ngang.
+          zh-CN: 长行自动换行，而不是水平滚动。
       tab_size:
         title:
           en: Tab size
           vi: Cỡ tab
+          zh-CN: 制表符宽度
         description:
           en: "Width of an indent, in spaces."
           vi: "Độ rộng của một mức thụt lề, tính bằng khoảng trắng."
+          zh-CN: 一级缩进的宽度，以空格数计。
       auto_close:
         title:
           en: Auto-close brackets and quotes
           vi: Tự đóng ngoặc và dấu nháy
+          zh-CN: 自动补全括号和引号
         description:
           en: Type an opening bracket or quote and get the closing one.
           vi: Gõ ngoặc hoặc dấu nháy mở thì tự thêm dấu đóng.
+          zh-CN: 输入左括号或引号时自动补上右括号或引号。
       live_diagnostics:
         title:
           en: Underline unknown tables and columns
           vi: Gạch chân bảng và cột không tồn tại
+          zh-CN: 为未知的表和列加下划线
         description:
           en: "While you type, underline the tables and columns of the statement under the caret that the schema loaded in the sidebar does not have, and say why when the pointer rests on them. Only what is already loaded is used: nothing is asked of the server."
           vi: "Khi bạn gõ, gạch chân các bảng và cột của câu lệnh dưới con trỏ mà lược đồ đã tải trên thanh bên không có, và nói lý do khi trỏ chuột vào. Chỉ dùng những gì đã tải: không hỏi máy chủ gì cả."
+          zh-CN: 输入时，为光标所在语句中、侧边栏已加载的模式里没有的表和列加下划线，指针停在其上时会说明原因。只使用已加载的内容：不会向服务器查询。
       recase_keywords_on_space:
         title:
           en: Recase keywords as you type
           vi: Đổi kiểu chữ của từ khoá khi gõ
+          zh-CN: 输入时自动调整关键字大小写
         description:
           en: "A space typed after a SQL keyword changes it to the Keyword case chosen for Format SQL (UPPER or lower). Names, strings and comments are left as typed; with Keep as typed, nothing changes."
           vi: "Gõ dấu cách sau một từ khoá SQL sẽ đổi nó sang kiểu chữ từ khoá đã chọn cho Định dạng SQL (HOA hoặc thường). Tên, chuỗi và chú thích giữ nguyên như đã gõ; với Giữ nguyên như đã gõ thì không đổi gì."
+          zh-CN: 在 SQL 关键字后输入空格时，会把它改为“格式化 SQL”所选的关键字大小写（大写或小写）。名称、字符串和注释保持输入时的样子；选择“保持输入”则不做任何更改。
       vim_mode:
         title:
           en: Vim keys
           vi: Phím Vim
+          zh-CN: Vim 键位
         description:
           en: "Use Vim keys (Normal, Insert and Visual modes) in the query editors. Each editor also has its own switch in its status line."
           vi: "Dùng phím Vim (chế độ Normal, Insert và Visual) trong trình soạn truy vấn. Mỗi trình soạn cũng có công tắc riêng ở thanh trạng thái."
+          zh-CN: 在查询编辑器中使用 Vim 键位（普通、插入和可视模式）。每个编辑器的状态行中也有各自的开关。
       vim_default_mode:
         title:
           en: Start in
           vi: Bắt đầu ở chế độ
+          zh-CN: 启动模式
         description:
           en: The Vim mode an editor starts in, when it opens or when Vim is switched on for it.
           vi: Chế độ Vim mà trình soạn bắt đầu, khi mở ra hoặc khi bật Vim cho nó.
+          zh-CN: 编辑器打开时，或为其开启 Vim 时，所处的 Vim 模式。
         options:
           normal:
             en: Normal
             vi: Normal
+            zh-CN: 普通
           insert:
             en: Insert
             vi: Insert
+            zh-CN: 插入
       vim_clipboard:
         title:
           en: Use the system clipboard
           vi: Dùng bộ nhớ tạm của hệ thống
+          zh-CN: 使用系统剪贴板
         description:
           en: "Always: every yank, delete and change is copied to the system clipboard and p pastes from it. On yank: only a yank is copied; p pastes the last yank or delete. Never: Vim keeps its own register."
           vi: "Luôn luôn: mọi lệnh yank, xoá và đổi đều được chép vào bộ nhớ tạm của hệ thống và p dán từ đó. Khi yank: chỉ yank được chép; p dán lần yank hoặc xoá gần nhất. Không bao giờ: Vim dùng thanh ghi riêng."
+          zh-CN: 始终：每次复制 (yank)、删除和修改都会复制到系统剪贴板，p 从中粘贴。复制时：只复制 yank 的内容；p 粘贴最近一次 yank 或删除的内容。从不：Vim 使用自己的寄存器。
         options:
           always:
             en: Always
             vi: Luôn luôn
+            zh-CN: 始终
           on_yank:
             en: On yank
             vi: Khi yank
+            zh-CN: 复制时
           never:
             en: Never
             vi: Không bao giờ
+            zh-CN: 从不
       vim_escape_sequence:
         title:
           en: Escape sequence
           vi: Chuỗi phím thoát
+          zh-CN: 退出序列
         description:
           en: "Two keys typed one after the other in Insert mode that leave it, such as jk or jj. Empty turns it off. While you type the first key, it is held back until the second one comes or the time below runs out."
           vi: "Hai phím gõ liên tiếp trong chế độ Insert để thoát khỏi nó, như jk hoặc jj. Để trống là tắt. Phím đầu được giữ lại cho đến khi phím thứ hai tới hoặc hết thời gian chờ bên dưới."
+          zh-CN: 在插入模式下连续输入两个键以退出该模式，例如 jk 或 jj。留空则关闭。输入第一个键时，它会被暂时保留，直到第二个键到来或下方的时间用完。
       vim_escape_timeout:
         title:
           en: Escape sequence timeout
           vi: Thời gian chờ chuỗi phím thoát
+          zh-CN: 退出序列超时
         description:
           en: Milliseconds the second key of the escape sequence may take.
           vi: Số mili giây tối đa cho phím thứ hai của chuỗi phím thoát.
+          zh-CN: 退出序列的第二个键允许花费的毫秒数。
       vim_highlight_yank:
         title:
           en: Highlight on yank
           vi: Tô sáng khi yank
+          zh-CN: 复制时高亮
         description:
           en: Milliseconds the yanked text stays highlighted. 0 turns it off.
           vi: Số mili giây văn bản vừa yank được tô sáng. 0 là tắt.
+          zh-CN: 被复制 (yank) 的文本保持高亮的毫秒数。0 表示关闭。
       vim_ctrl_keys:
         title:
           en: Take Ctrl keys
           vi: Dùng phím Ctrl
+          zh-CN: 接管 Ctrl 键
         description:
           en: "Vim handles Ctrl-R (redo), Ctrl-D and Ctrl-U (half a page) and Ctrl-[ (Escape). Off leaves them to the editor and the app; Escape works either way."
           vi: "Vim xử lý Ctrl-R (làm lại), Ctrl-D và Ctrl-U (nửa trang) và Ctrl-[ (Escape). Tắt thì để các phím này cho trình soạn và ứng dụng; phím Escape vẫn dùng được."
+          zh-CN: 由 Vim 处理 Ctrl-R（重做）、Ctrl-D 和 Ctrl-U（半页）以及 Ctrl-[（Esc）。关闭后这些键交给编辑器和应用；Esc 在两种情况下都有效。
       vim_ignore_case:
         title:
           en: Search ignores case
           vi: Tìm kiếm không phân biệt hoa thường
+          zh-CN: 搜索忽略大小写
         description:
           en: "A search with / ? * # does not tell a from A."
           vi: "Tìm bằng / ? * # không phân biệt a với A."
+          zh-CN: "用 / ? * # 搜索时不区分 a 和 A。"
       vim_smart_case:
         title:
           en: Smart case
           vi: Phân biệt hoa thường thông minh
+          zh-CN: 智能大小写
         description:
           en: A search that contains a capital letter is case sensitive again. Needs Search ignores case.
           vi: Tìm kiếm có chứa chữ hoa thì lại phân biệt hoa thường. Cần bật Tìm kiếm không phân biệt hoa thường.
+          zh-CN: 搜索内容含有大写字母时，重新区分大小写。需要开启“搜索忽略大小写”。
       autocomplete_auto_trigger:
         title:
           en: Open suggestions while typing
           vi: Mở gợi ý khi đang gõ
+          zh-CN: 输入时打开建议
         description:
           en: Show the suggestion list while typing. Off disables the list.
           vi: Hiện danh sách gợi ý khi đang gõ. Tắt thì không hiện danh sách.
+          zh-CN: 输入时显示建议列表。关闭则停用该列表。
       autocomplete_insert_space:
         title:
           en: Insert a space after keywords
           vi: Thêm khoảng trắng sau từ khoá
+          zh-CN: 在关键字后插入空格
         description:
           en: Accepting a keyword suggestion adds a trailing space.
           vi: Chọn một gợi ý từ khoá sẽ thêm một khoảng trắng phía sau.
+          zh-CN: 接受关键字建议时，会在末尾添加空格。
       autocomplete_max_items:
         title:
           en: Maximum suggestions
           vi: Số gợi ý tối đa
+          zh-CN: 最大建议数
         description:
           en: Most entries the suggestion list shows.
           vi: Số mục nhiều nhất mà danh sách gợi ý hiện ra.
+          zh-CN: 建议列表最多显示的条目数。
       highlight_current_statement:
         title:
           en: Highlight the current statement
           vi: Tô sáng câu lệnh hiện tại
+          zh-CN: 高亮当前语句
         description:
           en: Tint the statement under the cursor.
           vi: Tô nền câu lệnh đang chứa con trỏ.
+          zh-CN: 为光标所在的语句着色。
       run_scope:
         title:
           en: Run executes
           vi: Chạy
+          zh-CN: 运行范围
         description:
           en: What the Run button and the run shortcut execute. A selection is always preferred except for the whole-script choice.
           vi: "Phạm vi mà nút Chạy và phím tắt chạy sẽ thực thi. Phần đang chọn luôn được ưu tiên, trừ khi chọn chạy cả script."
+          zh-CN: “运行”按钮和运行快捷键所执行的内容。除“整个脚本”外，始终优先执行选中的内容。
         options:
           current:
             en: Current statement
             vi: Câu lệnh hiện tại
+            zh-CN: 当前语句
           selection:
             en: Selection (else everything)
             vi: Phần đã chọn (không thì tất cả)
+            zh-CN: 所选内容（否则全部）
           all:
             en: Whole script
             vi: Cả script
+            zh-CN: 整个脚本
       confirm_dangerous:
         title:
           en: Confirm dangerous statements
           vi: Xác nhận câu lệnh nguy hiểm
+          zh-CN: 确认危险语句
         description:
           en: "Ask before running statements a driver flags as dangerous (DROP, DELETE without WHERE, ...). Off runs them without asking."
           vi: "Hỏi trước khi chạy câu lệnh mà driver đánh dấu là nguy hiểm (DROP, DELETE không có WHERE, ...). Tắt thì chạy mà không hỏi."
+          zh-CN: 运行驱动标记为危险的语句（DROP、不带 WHERE 的 DELETE 等）前先询问。关闭则不询问直接运行。
       preview_affected_rows:
         title:
           en: Preview affected rows before UPDATE/DELETE
           vi: Xem trước các dòng bị ảnh hưởng trước UPDATE/DELETE
+          zh-CN: UPDATE/DELETE 之前预览受影响的行
         description:
           en: "When a confirmation asks before an UPDATE or DELETE, also count the rows it will change and show the first few, read-only. A statement without WHERE is called out. Statements it cannot read beforehand (joins, CTEs) run as before."
           vi: "Khi hộp xác nhận hỏi trước UPDATE hoặc DELETE, đếm luôn số dòng sẽ bị thay đổi và hiện vài dòng đầu, ở chế độ chỉ đọc. Câu lệnh không có WHERE sẽ được cảnh báo. Câu lệnh không thể đọc trước (join, CTE) vẫn chạy như cũ."
+          zh-CN: 在 UPDATE 或 DELETE 的确认询问中，同时统计它将更改的行数，并以只读方式显示前几行。没有 WHERE 的语句会特别标出。无法事先读取的语句（联接、CTE）照常运行。
       confirm_unsaved_close:
         title:
           en: Confirm closing unsaved scripts
           vi: Xác nhận khi đóng script chưa lưu
+          zh-CN: 关闭未保存的脚本前确认
         description:
           en: Ask before closing a query tab whose script was never saved.
           vi: Hỏi trước khi đóng tab truy vấn có script chưa từng được lưu.
+          zh-CN: 关闭脚本从未保存过的查询标签页前先询问。
       formatter:
         title:
           en: Formatter
           vi: Trình định dạng
+          zh-CN: 格式化工具
         description:
           en: What formats SQL. The built-in formatter needs nothing. SQL Formatter (sqruff) is a separate program installed from the Driver Manager. An external command is a program of yours that reads SQL on its standard input and writes the formatted SQL on its standard output.
           vi: "Thứ dùng để định dạng SQL. Trình tích hợp sẵn không cần gì thêm. SQL Formatter (sqruff) là chương trình riêng, cài từ Quản lý driver. Lệnh ngoài là chương trình của bạn, đọc SQL từ đầu vào chuẩn và ghi SQL đã định dạng ra đầu ra chuẩn."
+          zh-CN: 用什么来格式化 SQL。内置格式化工具无需任何东西。SQL Formatter (sqruff) 是需要从驱动管理器安装的独立程序。外部命令是你自己的程序，它从标准输入读取 SQL，并把格式化后的 SQL 写到标准输出。
         options:
           built_in:
             en: Built-in
             vi: Tích hợp sẵn
+            zh-CN: 内置
           sqruff:
             en: SQL Formatter (sqruff)
             vi: SQL Formatter (sqruff)
+            zh-CN: SQL Formatter (sqruff)
           external:
             en: External command
             vi: Lệnh ngoài
+            zh-CN: 外部命令
       format_keyword_case:
         title:
           en: Keyword case
           vi: Kiểu chữ của từ khoá
+          zh-CN: 关键字大小写
         description:
           en: "The case Format SQL gives reserved words (SELECT, FROM, WHERE, ...) and completion gives the keywords and functions it inserts. Other words keep the case they were typed in. As typed: completion follows the case of the word being typed."
           vi: "Kiểu chữ mà Định dạng SQL áp cho các từ dành riêng (SELECT, FROM, WHERE, ...) và mà gợi ý áp cho từ khoá và hàm nó chèn vào. Các từ khác giữ nguyên như đã gõ. Như đã gõ: gợi ý theo kiểu chữ của từ đang gõ."
+          zh-CN: “格式化 SQL”赋予保留字（SELECT、FROM、WHERE 等）的大小写，补全插入的关键字和函数也使用它。其他单词保持输入时的大小写。保持输入：补全跟随正在输入的单词的大小写。
         options:
           upper:
             en: UPPER CASE
             vi: CHỮ HOA
+            zh-CN: 大写
           lower:
             en: lower case
             vi: chữ thường
+            zh-CN: 小写
           keep:
             en: As typed
             vi: Như đã gõ
+            zh-CN: 保持输入
       format_indent:
         title:
           en: Indent width
           vi: Độ rộng thụt lề
+          zh-CN: 缩进宽度
         description:
           en: Spaces per indent level in formatted SQL. 0 uses the tab size.
           vi: Số khoảng trắng cho mỗi mức thụt lề trong SQL đã định dạng. 0 là dùng cỡ tab.
+          zh-CN: 格式化后 SQL 每级缩进的空格数。0 表示使用制表符宽度。
       format_lines_between_statements:
         title:
           en: Blank lines between statements
           vi: Dòng trống giữa các câu lệnh
+          zh-CN: 语句之间的空行
         description:
           en: "Blank lines Format SQL leaves after each statement's semicolon."
           vi: Số dòng trống mà Định dạng SQL để lại sau dấu chấm phẩy của mỗi câu lệnh.
+          zh-CN: “格式化 SQL”在每条语句的分号后留下的空行数。
       format_external_program:
         title:
           en: External command
           vi: Lệnh ngoài
+          zh-CN: 外部命令
         description:
           en: "The program for an external formatter: a name found on your PATH (sqruff, sqlfluff, pg_format, sql-formatter) or a full path."
           vi: "Chương trình của trình định dạng ngoài: tên có trong PATH (sqruff, sqlfluff, pg_format, sql-formatter) hoặc đường dẫn đầy đủ."
+          zh-CN: 外部格式化工具所用的程序：PATH 中能找到的名称（sqruff、sqlfluff、pg_format、sql-formatter）或完整路径。
       format_external_args:
         title:
           en: External command arguments
           vi: Tham số của lệnh ngoài
+          zh-CN: 外部命令参数
         description:
           en: "Arguments, separated by blanks (quote one that contains blanks). {dialect} becomes postgres, mysql, mariadb, sqlite, clickhouse or ansi; {language} the name sql-formatter uses (postgresql, sql, ...)."
           vi: "Các tham số, cách nhau bằng khoảng trắng (đặt trong dấu nháy nếu tham số có khoảng trắng). {dialect} thành postgres, mysql, mariadb, sqlite, clickhouse hoặc ansi; {language} là tên mà sql-formatter dùng (postgresql, sql, ...)."
+          zh-CN: 参数以空白分隔（含空白的参数请加引号）。{dialect} 会变成 postgres、mysql、mariadb、sqlite、clickhouse 或 ansi；{language} 是 sql-formatter 使用的名称（postgresql、sql 等）。
       format_external_exit_codes:
         title:
           en: External command exit codes that succeed
           vi: Mã thoát của lệnh ngoài được coi là thành công
+          zh-CN: 外部命令视为成功的退出码
         description:
           en: "Exit codes, separated by commas, that mean the command worked. A command that prints its result and exits 1 when it could not fix everything (sqruff fix, sqlfluff) needs 0,1. Anything else is a failure and its error output is shown."
           vi: "Các mã thoát, cách nhau bằng dấu phẩy, cho biết lệnh đã chạy được. Lệnh in kết quả rồi thoát với mã 1 khi không sửa hết (sqruff fix, sqlfluff) cần 0,1. Mã khác là lỗi và nội dung lỗi sẽ được hiện ra."
+          zh-CN: 表示命令成功的退出码，以逗号分隔。若命令打印结果后因未能全部修复而以 1 退出（sqruff fix、sqlfluff），则需要 0,1。其他情况都视为失败，并显示其错误输出。
       format_timeout:
         title:
           en: Formatter timeout
           vi: Thời gian chờ của trình định dạng
+          zh-CN: 格式化超时
         description:
           en: Seconds SQL Formatter (sqruff) or an external command may take before it is stopped.
           vi: Số giây tối đa SQL Formatter (sqruff) hoặc lệnh ngoài được chạy trước khi bị dừng.
+          zh-CN: SQL Formatter (sqruff) 或外部命令在被停止之前最多可以运行的秒数。
       results_position:
         title:
           en: Results position
           vi: Vị trí kết quả
+          zh-CN: 结果位置
         description:
           en: "Where a query tab shows its results: below the editor or right of it. Each tab can also move them to a tab or a window of their own from the Results header."
           vi: "Nơi tab truy vấn hiện kết quả: dưới hoặc bên phải trình soạn thảo. Mỗi tab cũng có thể chuyển kết quả sang một tab hoặc một cửa sổ riêng từ tiêu đề Kết quả."
+          zh-CN: 查询标签页显示结果的位置：编辑器下方或右侧。每个标签页也可以在“结果”标题栏中把它们移到独立标签页或窗口。
         options:
           below:
             en: Below the editor
             vi: Dưới trình soạn thảo
+            zh-CN: 编辑器下方
           right:
             en: Right of the editor
             vi: Bên phải trình soạn thảo
+            zh-CN: 编辑器右侧
       on_script_error:
         title:
           en: On error in a script
           vi: Khi script gặp lỗi
+          zh-CN: 脚本出错时
         description:
           en: "What a script of several statements does when one fails: stop there (the rest show as skipped in Statistics) or run the remaining statements."
           vi: "Việc script nhiều câu lệnh làm khi một câu lệnh lỗi: dừng tại đó (phần còn lại hiện là đã bỏ qua trong Thống kê) hoặc chạy tiếp các câu lệnh còn lại."
+          zh-CN: 包含多条语句的脚本在某条失败时的行为：在此停止（其余在统计中显示为已跳过），或继续运行其余语句。
         options:
           stop:
             en: Stop at the failing statement
             vi: Dừng ở câu lệnh lỗi
+            zh-CN: 在失败的语句处停止
           continue:
             en: Run the remaining statements
             vi: Chạy các câu lệnh còn lại
+            zh-CN: 继续运行其余语句
       max_result_tabs:
         title:
           en: Result tabs per script
           vi: Số tab kết quả mỗi script
+          zh-CN: 每个脚本的结果标签页数
         description:
           en: Most result tabs a script run keeps. Statements past it still run and appear in Statistics as rows not kept.
           vi: Số tab kết quả nhiều nhất mà một lần chạy script giữ lại. Các câu lệnh vượt quá vẫn chạy và hiện trong Thống kê là dòng không được giữ.
+          zh-CN: 一次脚本运行最多保留的结果标签页数。超出的语句仍会运行，并在统计中显示为未保留的行。
       parameters:
         title:
           en: Ask for parameters
           vi: Hỏi tham số
+          zh-CN: 询问参数
         description:
           en: "Ask for a value before running a statement that has :name or ${name} parameters. Off runs the text as written."
           vi: "Hỏi giá trị trước khi chạy câu lệnh có tham số :name hoặc ${name}. Tắt thì chạy nguyên văn bản."
+          zh-CN: 运行含有 :name 或 ${name} 参数的语句前先询问取值。关闭则按原文运行。
     results:
       page_size:
         title:
           en: Default page size
           vi: Số dòng mỗi trang
+          zh-CN: 默认分页大小
         description:
           en: Rows fetched per page in a new tab.
           vi: Số dòng tải về mỗi trang trong một tab mới.
+          zh-CN: 新标签页每页获取的行数。
       null_text:
         title:
           en: NULL display text
           vi: Chữ hiện cho NULL
+          zh-CN: NULL 显示文本
         description:
           en: What a NULL value shows in the grid.
           vi: Thứ hiện ra trong lưới khi giá trị là NULL.
+          zh-CN: 网格中 NULL 值显示的内容。
       right_align_numbers:
         title:
           en: Right-align numbers
           vi: Căn phải số
+          zh-CN: 数字右对齐
         description:
           en: Align numeric columns to the right.
           vi: Căn các cột số về bên phải.
+          zh-CN: 数值列靠右对齐。
       show_row_numbers:
         title:
           en: Show row numbers
           vi: Hiện số dòng
+          zh-CN: 显示行号
         description:
           en: Show the row number gutter.
           vi: Hiện cột số thứ tự dòng.
+          zh-CN: 显示行号边栏。
       column_width_default:
         title:
           en: Default column width
           vi: Độ rộng cột mặc định
+          zh-CN: 默认列宽
         description:
           en: "Initial width of a column, in pixels."
           vi: "Độ rộng ban đầu của một cột, tính bằng pixel."
+          zh-CN: 列的初始宽度，单位为像素。
       column_width_min:
         title:
           en: Minimum column width
           vi: Độ rộng cột tối thiểu
+          zh-CN: 最小列宽
         description:
           en: "Smallest width a column can be resized to, in pixels."
           vi: "Độ rộng nhỏ nhất khi kéo đổi cỡ cột, tính bằng pixel."
+          zh-CN: 调整列宽时允许的最小宽度，单位为像素。
       column_width_max:
         title:
           en: Maximum column width
           vi: Độ rộng cột tối đa
+          zh-CN: 最大列宽
         description:
           en: "Largest width a column can be resized to, in pixels."
           vi: "Độ rộng lớn nhất khi kéo đổi cỡ cột, tính bằng pixel."
+          zh-CN: 调整列宽时允许的最大宽度，单位为像素。
       auto_size_columns:
         title:
           en: Size columns from their values
           vi: Cỡ cột theo giá trị
+          zh-CN: 按内容调整列宽
         description:
           en: Fit each column to a sample of its values (within the minimum and maximum) instead of the default width.
           vi: Vừa mỗi cột với một mẫu giá trị của nó (trong khoảng tối thiểu và tối đa) thay vì dùng độ rộng mặc định.
+          zh-CN: 根据一部分样本值让每列自适应宽度（在最小和最大宽度范围内），而不是使用默认宽度。
       boolean_display:
         title:
           en: Booleans
           vi: Giá trị boolean
+          zh-CN: 布尔值
         description:
           en: Show boolean values as text or as a checkbox.
           vi: Hiện giá trị boolean dạng chữ hoặc ô đánh dấu.
+          zh-CN: 以文本或复选框显示布尔值。
         options:
           text:
             en: Text
             vi: Chữ
+            zh-CN: 文本
           checkbox:
             en: Checkbox
             vi: Ô đánh dấu
+            zh-CN: 复选框
       datetime_format:
         title:
           en: Date and time format
           vi: Định dạng ngày giờ
+          zh-CN: 日期时间格式
         description:
           en: How date-time values are written.
           vi: Cách ghi giá trị ngày giờ.
+          zh-CN: 日期时间值的写法。
         options:
           source:
             en: As returned by the database
             vi: Như cơ sở dữ liệu trả về
+            zh-CN: 按数据库返回的原样
           iso:
             en: "YYYY-MM-DD HH:MM:SS"
             vi: "YYYY-MM-DD HH:MM:SS"
+            zh-CN: YYYY-MM-DD HH:MM:SS
           iso_millis:
             en: "YYYY-MM-DD HH:MM:SS.mmm"
             vi: "YYYY-MM-DD HH:MM:SS.mmm"
+            zh-CN: YYYY-MM-DD HH:MM:SS.mmm
           with_offset:
             en: "YYYY-MM-DD HH:MM:SS with offset"
             vi: "YYYY-MM-DD HH:MM:SS có độ lệch"
+            zh-CN: 带偏移量的 YYYY-MM-DD HH:MM:SS
       datetime_zone:
         title:
           en: Show date-times in
           vi: Hiển thị ngày giờ theo
+          zh-CN: 日期时间显示时区
         description:
           en: The time zone of date-times that carry an offset or are instants (timestamptz, datetimeoffset, MySQL and MariaDB TIMESTAMP, MongoDB dates). Values without a zone (DATETIME, timestamp without time zone) are never moved.
           vi: Múi giờ của các giá trị ngày giờ có độ lệch hoặc là một thời điểm (timestamptz, datetimeoffset, TIMESTAMP của MySQL và MariaDB, ngày của MongoDB). Giá trị không có múi giờ (DATETIME, timestamp without time zone) không bao giờ bị dịch.
+          zh-CN: 带偏移量或表示时刻的日期时间（timestamptz、datetimeoffset、MySQL 和 MariaDB 的 TIMESTAMP、MongoDB 日期）所用的时区。不带时区的值（DATETIME、timestamp without time zone）永远不会被调整。
       binary_display:
         title:
           en: Binary values
           vi: Giá trị nhị phân
+          zh-CN: 二进制值
         description:
           en: Show binary values as hexadecimal or Base64.
           vi: Hiện giá trị nhị phân dạng thập lục phân hoặc Base64.
+          zh-CN: 以十六进制或 Base64 显示二进制值。
         options:
           hex:
             en: Hexadecimal
             vi: Thập lục phân
+            zh-CN: 十六进制
           base64:
             en: Base64
             vi: Base64
+            zh-CN: Base64
       binary_preview_max:
         title:
           en: Binary preview length
           vi: Độ dài xem trước nhị phân
+          zh-CN: 二进制预览长度
         description:
           en: Most bytes of a binary value shown in a cell.
           vi: Số byte nhiều nhất của giá trị nhị phân hiện trong một ô.
+          zh-CN: 单元格中最多显示二进制值的字节数。
       mongo_json_mode:
         title:
           en: MongoDB JSON mode
           vi: Chế độ JSON của MongoDB
+          zh-CN: MongoDB JSON 模式
         description:
           en: Relaxed or canonical extended JSON for documents.
           vi: JSON mở rộng dạng Relaxed hoặc Canonical cho các document.
+          zh-CN: 文档使用宽松或规范的扩展 JSON。
         options:
           relaxed:
             en: Relaxed
             vi: Relaxed
+            zh-CN: 宽松
           canonical:
             en: Canonical
             vi: Canonical
+            zh-CN: 规范
       default_copy_format:
         title:
           en: Default copy format
           vi: Định dạng sao chép mặc định
+          zh-CN: 默认复制格式
         description:
           en: Format used by the plain Copy command.
           vi: Định dạng mà lệnh Sao chép thông thường dùng.
+          zh-CN: 普通“复制”命令使用的格式。
         options:
           smart:
             en: Smart
             vi: Thông minh
+            zh-CN: 智能
           raw:
             en: Raw values
             vi: Giá trị thô
+            zh-CN: 原始值
           tsv:
             en: TSV
             vi: TSV
+            zh-CN: TSV
           tsv_with_headers:
             en: TSV with headers
             vi: TSV có tiêu đề
+            zh-CN: 带表头的 TSV
           csv:
             en: CSV
             vi: CSV
+            zh-CN: CSV
           csv_with_headers:
             en: CSV with headers
             vi: CSV có tiêu đề
+            zh-CN: 带表头的 CSV
           json:
             en: JSON
             vi: JSON
+            zh-CN: JSON
           markdown:
             en: Markdown
             vi: Markdown
+            zh-CN: Markdown
       export_delimiter:
         title:
           en: Export delimiter
           vi: Dấu phân cách khi xuất
+          zh-CN: 导出分隔符
         description:
           en: Column separator of CSV exports.
           vi: Ký tự ngăn cách các cột trong tệp CSV xuất ra.
+          zh-CN: CSV 导出的列分隔符。
       export_header:
         title:
           en: Export header row
           vi: Dòng tiêu đề khi xuất
+          zh-CN: 导出表头行
         description:
           en: Write column names as the first row of CSV exports.
           vi: Ghi tên cột ở dòng đầu của tệp CSV xuất ra.
+          zh-CN: 在 CSV 导出的第一行写入列名。
       export_xlsx_sql_sheet:
         title:
           en: "XLSX: add a sheet with the SQL"
           vi: "XLSX: thêm một sheet chứa SQL"
+          zh-CN: XLSX：添加含 SQL 的工作表
         description:
           en: An XLSX export gets a second sheet with the statement that made the result (and, for all the result sets of a script, one row per statement).
           vi: Tệp XLSX xuất ra có thêm sheet thứ hai chứa câu lệnh đã tạo ra kết quả (với tất cả kết quả của một script, mỗi câu lệnh một dòng).
+          zh-CN: XLSX 导出会多出第二个工作表，其中是产生该结果的语句（对于脚本的所有结果集，则每条语句一行）。
       export_xlsx_comment_headers:
         title:
           en: "XLSX: column comments as headers"
           vi: "XLSX: dùng chú thích cột làm tiêu đề"
+          zh-CN: XLSX：用列注释作表头
         description:
           en: An XLSX export writes the comment of each column as its header, and the name where a column has no comment.
           vi: Tệp XLSX xuất ra ghi chú thích của mỗi cột làm tiêu đề, và dùng tên cột khi cột không có chú thích.
+          zh-CN: XLSX 导出会把每列的注释写作其表头；没有注释的列则写列名。
       export_null_text:
         title:
           en: Export NULL text
           vi: Chữ cho NULL khi xuất
+          zh-CN: 导出 NULL 文本
         description:
           en: What a NULL is written as in CSV exports.
           vi: Cách ghi giá trị NULL trong tệp CSV xuất ra.
+          zh-CN: CSV 导出中 NULL 的写法。
       export_folder:
         title:
           en: Export folder
           vi: Thư mục xuất
+          zh-CN: 导出文件夹
         description:
           en: Where exports are saved. Empty uses the downloads folder.
           vi: Nơi lưu các tệp xuất ra. Để trống để dùng thư mục Tải về.
+          zh-CN: 导出文件的保存位置。留空则使用下载文件夹。
       map_osm_tiles:
         title:
           en: OpenStreetMap tiles
           vi: Ô bản đồ OpenStreetMap
+          zh-CN: OpenStreetMap 瓦片
         description:
           en: "Draw OpenStreetMap tiles under a map of geometry in SRID 4326 or 3857. Off by default: the map is drawn offline and sends nothing. When on, the tiles of the area shown are fetched from tile.openstreetmap.org and kept on disk."
           vi: Vẽ ô bản đồ OpenStreetMap bên dưới bản đồ dữ liệu hình học có SRID 4326 hoặc 3857. Mặc định tắt - bản đồ vẽ ngoại tuyến và không gửi gì ra ngoài. Khi bật, các ô của vùng đang xem được tải từ tile.openstreetmap.org và lưu trên đĩa.
+          zh-CN: 在 SRID 为 4326 或 3857 的几何地图下方绘制 OpenStreetMap 瓦片。默认关闭：地图离线绘制，不发送任何内容。开启后，所显示区域的瓦片会从 tile.openstreetmap.org 获取并保存在磁盘上。
     query:
       query_timeout_secs:
         title:
           en: Query timeout
           vi: Thời gian chờ truy vấn
+          zh-CN: 查询超时
         description:
           en: Seconds a query may run before it is cancelled. 0 means no limit.
           vi: Số giây một truy vấn được chạy trước khi bị huỷ. 0 là không giới hạn.
+          zh-CN: 查询被取消前可运行的秒数。0 表示不限制。
       connect_timeout_secs:
         title:
           en: Connect timeout
           vi: Thời gian chờ kết nối
+          zh-CN: 连接超时
         description:
           en: Seconds to wait for a connection. 0 means the driver default.
           vi: Số giây chờ một kết nối. 0 là dùng mặc định của driver.
+          zh-CN: 等待连接的秒数。0 表示使用驱动默认值。
       keep_alive_secs:
         title:
           en: Connection keep-alive interval
           vi: Chu kỳ giữ kết nối
+          zh-CN: 连接保活间隔
         description:
           en: "Seconds an open connection may sit idle before tablex checks it is still alive, so one that died (a server restart, a night asleep) is noticed and reopened on its next use. 0 means never check."
           vi: "Số giây một kết nối đang mở được nằm yên trước khi tablex kiểm tra nó còn sống không, để kết nối đã chết (máy chủ khởi động lại, máy ngủ qua đêm) được phát hiện và mở lại ở lần dùng kế tiếp. 0 là không kiểm tra."
+          zh-CN: 已打开的连接空闲多少秒后，tablex 会检查它是否仍然存活，这样已失效的连接（服务器重启、睡眠一夜）会在下次使用时被发现并重新打开。0 表示从不检查。
       history_record:
         title:
           en: Record query history
           vi: Ghi lại lịch sử truy vấn
+          zh-CN: 记录查询历史
         description:
           en: "Put every run in the Query History: when, how long, how many rows or the error, and the statement. Off records nothing new; what is already there stays until you delete it."
           vi: "Ghi mọi lần chạy vào Lịch sử truy vấn: thời điểm, thời gian chạy, số dòng hoặc lỗi, và câu lệnh. Tắt thì không ghi thêm; những gì đã có vẫn còn cho đến khi bạn xoá."
+          zh-CN: 把每次运行记入查询历史：时间、耗时、行数或错误，以及语句。关闭后不再记录新内容；已有的内容会保留，直到你删除。
       history_keep_days:
         title:
           en: Keep query history for (days)
           vi: Giữ lịch sử truy vấn trong (ngày)
+          zh-CN: 查询历史保留天数
         description:
           en: "Runs older than this are deleted from the Query History when tablex starts. 0 keeps them for ever."
           vi: "Những lần chạy cũ hơn số ngày này bị xoá khỏi Lịch sử truy vấn khi tablex khởi động. 0 là giữ mãi."
+          zh-CN: tablex 启动时，会从查询历史中删除早于此天数的运行记录。0 表示永久保留。
       pg_dump_path:
         title:
           en: pg_dump
           vi: pg_dump
+          zh-CN: pg_dump
         description:
           en: The pg_dump program to back up PostgreSQL with. Empty looks for it on your PATH and in the usual install folders and takes the newest version that is not older than the server. A path set here is used as it is.
           vi: "Chương trình pg_dump dùng để sao lưu PostgreSQL. Để trống thì tìm trong PATH và các thư mục cài đặt thường dùng, rồi lấy bản mới nhất không cũ hơn máy chủ. Đường dẫn đặt ở đây được dùng nguyên như vậy."
+          zh-CN: 用于备份 PostgreSQL 的 pg_dump 程序。留空则在 PATH 和常见安装文件夹中查找，并选用不低于服务器版本的最新版本。此处设置的路径会按原样使用。
       pg_restore_path:
         title:
           en: pg_restore
           vi: pg_restore
+          zh-CN: pg_restore
         description:
           en: The pg_restore program to restore PostgreSQL archives with. Empty looks for it like pg_dump.
           vi: Chương trình pg_restore dùng để khôi phục tệp lưu trữ PostgreSQL. Để trống thì tìm giống như pg_dump.
+          zh-CN: 用于恢复 PostgreSQL 归档的 pg_restore 程序。留空则像 pg_dump 一样查找。
       mysqldump_path:
         title:
           en: mysqldump
           vi: mysqldump
+          zh-CN: mysqldump
         description:
           en: "The mysqldump program to back up MySQL with (and MariaDB, when it has no mariadb-dump). Empty looks for it on your PATH and in the usual install folders."
           vi: "Chương trình mysqldump dùng để sao lưu MySQL (và MariaDB, khi không có mariadb-dump). Để trống thì tìm trong PATH và các thư mục cài đặt thường dùng."
+          zh-CN: 用于备份 MySQL（以及没有 mariadb-dump 时的 MariaDB）的 mysqldump 程序。留空则在 PATH 和常见安装文件夹中查找。
       mariadb_dump_path:
         title:
           en: mariadb-dump
           vi: mariadb-dump
+          zh-CN: mariadb-dump
         description:
           en: The mariadb-dump program to back up MariaDB with. Empty looks for it on your PATH and in the usual install folders.
           vi: Chương trình mariadb-dump dùng để sao lưu MariaDB. Để trống thì tìm trong PATH và các thư mục cài đặt thường dùng.
+          zh-CN: 用于备份 MariaDB 的 mariadb-dump 程序。留空则在 PATH 和常见安装文件夹中查找。
       mongodump_path:
         title:
           en: mongodump
           vi: mongodump
+          zh-CN: mongodump
         description:
           en: The mongodump program (MongoDB Database Tools 100.3 or newer) to back up MongoDB with. Empty looks for it on your PATH and in the usual install folders.
           vi: Chương trình mongodump (MongoDB Database Tools 100.3 trở lên) dùng để sao lưu MongoDB. Để trống thì tìm trong PATH và các thư mục cài đặt thường dùng.
+          zh-CN: 用于备份 MongoDB 的 mongodump 程序（MongoDB Database Tools 100.3 或更高版本）。留空则在 PATH 和常见安装文件夹中查找。
       mongorestore_path:
         title:
           en: mongorestore
           vi: mongorestore
+          zh-CN: mongorestore
         description:
           en: The mongorestore program to restore MongoDB backups with. Empty looks for it like mongodump.
           vi: Chương trình mongorestore dùng để khôi phục bản sao lưu MongoDB. Để trống thì tìm giống như mongodump.
+          zh-CN: 用于恢复 MongoDB 备份的 mongorestore 程序。留空则像 mongodump 一样查找。
     navigation:
       connection_sort:
         title:
           en: Sort connections
           vi: Sắp xếp kết nối
+          zh-CN: 连接排序
         description:
           en: Order of connections in the sidebar.
           vi: Thứ tự các kết nối trên thanh bên.
+          zh-CN: 侧边栏中连接的顺序。
         options:
           manual:
             en: Manual
             vi: Thủ công
+            zh-CN: 手动
           ascending:
             en: Name A-Z
             vi: Tên A-Z
+            zh-CN: 名称 A-Z
           descending:
             en: Name Z-A
             vi: Tên Z-A
+            zh-CN: 名称 Z-A
       global_search:
         title:
           en: Search unloaded catalogs
           vi: Tìm trong catalog chưa tải
+          zh-CN: 搜索未加载的目录
         description:
           en: Sidebar search also crawls catalogs that were never expanded.
           vi: Tìm kiếm trên thanh bên cũng quét cả các catalog chưa từng được mở.
+          zh-CN: 侧边栏搜索也会遍历从未展开过的目录。
       show_system_objects:
         title:
           en: Show system objects
           vi: Hiện đối tượng hệ thống
+          zh-CN: 显示系统对象
         description:
           en: Default for connections without their own visible-objects filter.
           vi: Mặc định cho các kết nối không có bộ lọc đối tượng hiển thị riêng.
+          zh-CN: 没有自己的可见对象筛选的连接所用的默认值。
       navigator_page_size:
         title:
           en: Navigator page size
           vi: Số mục mỗi lần tải của thanh bên
+          zh-CN: 导航器分页大小
         description:
           en: "Objects loaded per \"load more\" in the sidebar tree."
           vi: "Số đối tượng tải về mỗi lần bấm \"tải thêm\" trong cây thanh bên."
+          zh-CN: 侧边栏树中每次“加载更多”加载的对象数。
       connection_double_click:
         title:
           en: Double-click a connection
           vi: Nhấp đúp vào kết nối
+          zh-CN: 双击连接
         description:
           en: What double-clicking a connection does. Connect or disconnect and Open a new SQL editor leave a single click to only select it; the arrow still expands.
           vi: Việc xảy ra khi nhấp đúp vào một kết nối. Với Kết nối hoặc ngắt kết nối và Mở trình soạn SQL mới, nhấp một lần chỉ chọn; mũi tên vẫn mở rộng nhánh.
+          zh-CN: 双击连接时的行为。“连接或断开”和“打开新的 SQL 编辑器”会让单击仅选中连接；箭头仍可展开。
         options:
           expand:
             en: Expand or collapse
             vi: Mở rộng hoặc thu gọn
+            zh-CN: 展开或折叠
           connect:
             en: Connect or disconnect
             vi: Kết nối hoặc ngắt kết nối
+            zh-CN: 连接或断开
           new_query:
             en: Open a new SQL editor
             vi: Mở trình soạn SQL mới
+            zh-CN: 打开新的 SQL 编辑器
       expand_on_connect:
         title:
           en: Expand on connect
           vi: Mở rộng khi kết nối
+          zh-CN: 连接时展开
         description:
           en: A connection made by hand (Connect, a double-click, the palette) opens its first level in the tree.
           vi: Kết nối do bạn tự thực hiện (Kết nối, nhấp đúp, bảng lệnh) sẽ mở cấp đầu tiên trong cây.
+          zh-CN: 手动建立的连接（连接、双击、命令面板）会在树中展开第一层。
       group_by_driver:
         title:
           en: Group by database type
           vi: Nhóm theo loại cơ sở dữ liệu
+          zh-CN: 按数据库类型分组
         description:
           en: The tree lists connections under a section per database type; your own groups stay inside each section.
           vi: Cây liệt kê kết nối dưới từng mục theo loại cơ sở dữ liệu; các nhóm của bạn nằm trong mỗi mục.
+          zh-CN: 树中按数据库类型分节列出连接；你自己的分组保留在各节之内。
       restore_tree_state:
         title:
           en: Remember the tree
           vi: Ghi nhớ cây
+          zh-CN: 记住树的状态
         description:
           en: The nodes you left open come back when their connection connects after a restart. Nothing connects only to restore the tree.
           vi: Các nút bạn để mở sẽ quay lại khi kết nối của chúng được kết nối sau khi khởi động lại. Không có kết nối nào được tạo chỉ để khôi phục cây.
+          zh-CN: 重启后，你展开过的节点会在其连接建立时恢复。不会仅为恢复树而建立连接。
       show_table_stats:
         title:
           en: Show table sizes
           vi: Hiện kích thước bảng
+          zh-CN: 显示表大小
         description:
           en: Table rows show an estimate of their rows and size, read from the server's catalog once per folder.
           vi: Các dòng bảng hiện ước tính số dòng và dung lượng, đọc từ danh mục của máy chủ một lần cho mỗi thư mục.
+          zh-CN: 表所在行显示其行数和大小的估计值，每个文件夹从服务器目录读取一次。
       partitions_under_table:
         title:
           en: Show partitions under their table
           vi: Hiện phân vùng bên dưới bảng của nó
+          zh-CN: 在其表下显示分区
         description:
           en: PostgreSQL lists the partitions of a partitioned table in its Partitions folder, not among the tables.
           vi: PostgreSQL liệt kê các phân vùng của bảng phân vùng trong thư mục Phân vùng của nó, không liệt kê cùng các bảng.
+          zh-CN: PostgreSQL 把分区表的分区列在其“分区”文件夹中，而不是列在表之间。
       table_double_click:
         title:
           en: Double-click a table
           vi: Nhấp đúp vào bảng
+          zh-CN: 双击表
         description:
           en: What double-clicking a table or view opens.
           vi: Việc xảy ra khi nhấp đúp vào một bảng hoặc view.
+          zh-CN: 双击表或视图时打开的内容。
         options:
           data:
             en: Open data
             vi: Mở dữ liệu
+            zh-CN: 打开数据
           properties:
             en: Open properties
             vi: Mở thuộc tính
+            zh-CN: 打开属性
           diagram:
             en: Open diagram
             vi: Mở sơ đồ
+            zh-CN: 打开关系图
       single_click_opens:
         title:
           en: Single click opens
           vi: Nhấp một lần để mở
+          zh-CN: 单击时打开
         description:
           en: A single click on a table opens it instead of only selecting it.
           vi: Nhấp một lần vào bảng sẽ mở nó thay vì chỉ chọn.
+          zh-CN: 单击表时直接打开它，而不是仅选中。
       open_data_tabs_next_to_active:
         title:
           en: Open data tabs next to the active tab
           vi: Mở tab dữ liệu cạnh tab đang chọn
+          zh-CN: 在当前标签页旁打开数据标签页
         description:
           en: New data tabs open beside the active tab instead of at the end.
           vi: Tab dữ liệu mới mở ngay cạnh tab đang chọn thay vì ở cuối.
+          zh-CN: 新的数据标签页打开在当前标签页旁边，而不是末尾。
       restore_tabs:
         title:
           en: Restore tabs on start
           vi: Khôi phục tab khi khởi động
+          zh-CN: 启动时恢复标签页
         description:
           en: Which tabs come back after restarting tablex.
           vi: Những tab nào quay lại sau khi khởi động lại tablex.
+          zh-CN: 重启 tablex 后恢复哪些标签页。
         options:
           all:
             en: All tabs
             vi: Tất cả tab
+            zh-CN: 所有标签页
           pinned:
             en: Pinned tabs only
             vi: Chỉ tab đã ghim
+            zh-CN: 仅固定的标签页
           none:
             en: None
             vi: Không
+            zh-CN: 无
     ai:
       provider:
         title:
           en: Provider
           vi: Nhà cung cấp
+          zh-CN: 提供方
         description:
           en: "Who answers the assistant's questions. The API key, the model and the address below are kept for each provider."
           vi: "Bên trả lời các câu hỏi của trợ lý. Khoá API, mô hình và địa chỉ bên dưới được lưu riêng cho từng nhà cung cấp."
+          zh-CN: 由谁回答助手的问题。下方的 API 密钥、模型和地址按提供方分别保存。
         options:
           anthropic:
             en: Anthropic
             vi: Anthropic
+            zh-CN: Anthropic
           openai:
             en: OpenAI
             vi: OpenAI
+            zh-CN: OpenAI
           openai_compatible:
             en: OpenAI-compatible
             vi: OpenAI-compatible
+            zh-CN: 兼容 OpenAI
           ollama:
             en: Ollama
             vi: Ollama
+            zh-CN: Ollama
       model:
         title:
           en: Model
           vi: Mô hình
+          zh-CN: 模型
         description:
           en: "The model the assistant uses. Refresh loads the provider's current list."
           vi: Mô hình mà trợ lý dùng. Làm mới sẽ tải danh sách hiện tại của nhà cung cấp.
+          zh-CN: 助手使用的模型。“刷新”会加载提供方当前的列表。
       effort:
         title:
           en: Reasoning effort
           vi: Mức suy luận
+          zh-CN: 推理强度
         description:
           en: "How much the model thinks before it answers: low is quick, max is thorough and slower. A change applies from the next new chat."
           vi: "Mức mô hình suy nghĩ trước khi trả lời: thấp thì nhanh, tối đa thì kỹ hơn nhưng chậm hơn. Thay đổi có hiệu lực từ cuộc trò chuyện mới kế tiếp."
+          zh-CN: 模型回答前思考的程度：低则快速，最高则周全但较慢。更改从下一次新对话起生效。
         options:
           low:
             en: Low
             vi: Thấp
+            zh-CN: 低
           medium:
             en: Medium
             vi: Trung bình
+            zh-CN: 中
           high:
             en: High
             vi: Cao
+            zh-CN: 高
           xhigh:
             en: Extra high
             vi: Rất cao
+            zh-CN: 超高
           max:
             en: Max
             vi: Tối đa
+            zh-CN: 最高
       fallback:
         title:
           en: Retry a declined request on a fallback model
           vi: Thử lại bằng mô hình dự phòng khi yêu cầu bị từ chối
+          zh-CN: 被拒绝的请求在备用模型上重试
         description:
           en: "When the model declines a request, let Anthropic answer it with a fallback model instead. Only Anthropic has this."
           vi: "Khi mô hình từ chối một yêu cầu, để Anthropic trả lời bằng một mô hình dự phòng. Chỉ Anthropic có tính năng này."
+          zh-CN: 当模型拒绝某个请求时，改由 Anthropic 用备用模型回答。仅 Anthropic 支持。
       keep_conversations:
         title:
           en: Keep conversations on this computer
           vi: Lưu cuộc trò chuyện trên máy này
+          zh-CN: 在这台电脑上保存对话
         description:
           en: "Each finished conversation is saved in tablex's app database (tablex.db in its data folder), so History can reopen it. They can contain query results. Turning this off stops saving; it does not delete what is saved."
           vi: "Mỗi cuộc trò chuyện đã xong được lưu trong cơ sở dữ liệu ứng dụng của tablex (tablex.db trong thư mục dữ liệu), để Lịch sử có thể mở lại. Chúng có thể chứa kết quả truy vấn. Tắt thì ngừng lưu; không xoá những gì đã lưu."
+          zh-CN: 每个结束的对话都会保存在 tablex 的应用数据库中（数据文件夹中的 tablex.db），以便历史记录重新打开它。对话中可能包含查询结果。关闭后不再保存；已保存的内容不会被删除。
       agent_access:
         title:
           en: Default agent access
           vi: Quyền truy cập mặc định của agent
+          zh-CN: 默认智能体访问
         description:
           en: "How far the assistant and MCP clients may go on a connection that sets no level itself. Production connections stay off: they need a level of their own. Read and write applies to connections that are not Production: the assistant puts each change to you for approval, and an MCP client runs a plain change (an insert, an update, a new table or column) without a question. Dropping, truncating and deleting without a filter, and a routine, trigger or rule that holds one, are still put to you; calling an existing routine runs as a plain change, and what it does inside is not checked. Set Ask before agent changes to Every change to be asked about all of them."
           vi: "Mức mà trợ lý và các client MCP được phép làm trên một kết nối không tự đặt mức. Kết nối Production luôn tắt: chúng cần mức riêng. Đọc và ghi áp dụng cho các kết nối không phải Production: trợ lý hỏi bạn duyệt từng thay đổi, còn client MCP chạy thay đổi thông thường (thêm, sửa dữ liệu, tạo bảng hoặc cột mới) mà không hỏi. Xoá bảng, làm rỗng bảng, xoá không có bộ lọc và thủ tục, trigger hay rule chứa các lệnh đó vẫn được hỏi bạn; gọi một thủ tục có sẵn chạy như thay đổi thông thường và việc nó làm bên trong không được kiểm tra. Đặt Hỏi trước thay đổi của agent thành Mọi thay đổi để được hỏi về tất cả."
+          zh-CN: 助手和 MCP 客户端在未自行设置级别的连接上可以做到什么程度。生产连接保持关闭：它们需要自己的级别。“读写”适用于非生产连接：助手会把每项更改交给你审批，而 MCP 客户端会不经询问直接运行普通更改（插入、更新、新建表或列）。删除、清空、不带筛选条件的删除，以及包含这些操作的例程、触发器或规则，仍会询问你；调用现有例程按普通更改运行，其内部的操作不会被检查。把“智能体更改前询问”设为“每项更改”，即可对所有更改都询问。
         options:
           "off":
             en: "Off"
             vi: Tắt
+            zh-CN: 关闭
           schema:
             en: Schema only
             vi: Chỉ schema
+            zh-CN: 仅结构
           read:
             en: Read
             vi: Đọc
+            zh-CN: 读取
           read_write:
             en: Read and write
             vi: Đọc và ghi
+            zh-CN: 读写
       agent_changes:
         title:
           en: Ask before agent changes
           vi: Hỏi trước thay đổi của agent
+          zh-CN: 智能体更改前询问
         description:
           en: "Which changes an agent makes on a connection with Read and write access are put to you for approval first. Every change: all of them. Schema changes and dangerous ones: creating and altering tables, indexes and collections, plus the dangerous ones below. Dangerous changes only (default): dropping, truncating, deleting or updating without a filter, and a routine, trigger or rule that holds one. A connection type, a sidebar folder and a connection can set their own level, which wins over this one; they can also choose Never. Adding, copying and removing a connection are always put to you. Calling an existing routine runs as a plain change: what it does inside is not checked."
           vi: "Những thay đổi nào của agent trên kết nối có quyền Đọc và ghi sẽ được hỏi bạn duyệt trước. Mọi thay đổi: tất cả. Thay đổi cấu trúc và thay đổi nguy hiểm: tạo và sửa bảng, chỉ mục, collection, cộng với các thay đổi nguy hiểm bên dưới. Chỉ thay đổi nguy hiểm (mặc định): xoá bảng, làm rỗng bảng, xoá hoặc cập nhật không có bộ lọc, và thủ tục, trigger hay rule chứa các lệnh đó. Loại kết nối, thư mục ở thanh bên và từng kết nối có thể đặt mức riêng, mức đó được ưu tiên hơn mức này; chúng cũng có thể chọn Không bao giờ. Thêm, sao chép và xoá kết nối luôn được hỏi bạn. Gọi một thủ tục có sẵn chạy như thay đổi thông thường: việc nó làm bên trong không được kiểm tra."
+          zh-CN: 智能体在具有读写权限的连接上所做的哪些更改，需要先交给你审批。每项更改：全部。结构更改和危险更改：创建和修改表、索引和集合，以及下面的危险更改。仅危险更改（默认）：删除、清空、不带筛选条件的删除或更新，以及包含这些操作的例程、触发器或规则。连接类型、侧边栏文件夹和连接都可以设置自己的级别，其优先于此项；它们也可以选择“从不”。添加、复制和移除连接始终会询问你。调用现有例程按普通更改运行：其内部的操作不会被检查。
         options:
           every:
             en: Every change
             vi: Mọi thay đổi
+            zh-CN: 每项更改
           schema_and_dangerous:
             en: Schema changes and dangerous ones
             vi: Thay đổi cấu trúc và thay đổi nguy hiểm
+            zh-CN: 结构更改和危险更改
           dangerous:
             en: Dangerous changes only
             vi: Chỉ thay đổi nguy hiểm
+            zh-CN: 仅危险更改
       approval_wait_minutes:
         title:
           en: Longest wait for an approval
           vi: Thời gian chờ duyệt tối đa
+          zh-CN: 审批的最长等待时间
         description:
           en: "How long an MCP client's question about a change (a statement, a MongoDB command or a commit) stays open. When nobody answers in that time the question is withdrawn, nothing runs and the agent is told to ask you and send it again; a withdrawn question does not count as a decline. A commit that was withdrawn leaves its transaction open, and the idle rollback applies to it as usual. The in-app assistant's questions are not limited. Default 10 minutes."
           vi: "Câu hỏi của client MCP về một thay đổi (câu lệnh, lệnh MongoDB hoặc commit) được giữ mở trong bao lâu. Nếu không ai trả lời trong thời gian đó, câu hỏi bị rút lại, không có gì chạy và agent được báo hãy hỏi bạn rồi gửi lại; câu hỏi bị rút lại không tính là từ chối. Commit bị rút lại để giao dịch của nó mở nguyên, và quy tắc tự rollback khi nhàn rỗi vẫn áp dụng như thường. Câu hỏi của trợ lý trong ứng dụng không bị giới hạn. Mặc định 10 phút."
+          zh-CN: MCP 客户端就某项更改（语句、MongoDB 命令或提交）发出的询问保持打开的时长。若在此时间内无人回答，询问会被撤回，不会执行任何操作，并告知智能体去询问你并重新发送；被撤回的询问不算拒绝。被撤回的提交会让其事务保持打开，空闲回滚照常适用。应用内助手的询问不受限制。默认 10 分钟。
         options:
           "5":
             en: 5 minutes
             vi: 5 phút
+            zh-CN: 5 分钟
           "10":
             en: 10 minutes
             vi: 10 phút
+            zh-CN: 10 分钟
           "15":
             en: 15 minutes
             vi: 15 phút
+            zh-CN: 15 分钟
           "30":
             en: 30 minutes
             vi: 30 phút
+            zh-CN: 30 分钟
           none:
             en: No limit
             vi: Không giới hạn
+            zh-CN: 不限制
       approvals_in:
         title:
           en: Ask for agent approvals in
           vi: Hỏi duyệt thay đổi của agent ở
+          zh-CN: 智能体审批的询问位置
         description:
           en: "Where an MCP client's question about a change appears. The MCP client, else the tablex app (default): the client when it can show questions, otherwise a card in this app. Only in the tablex app: the client is never asked, since a client can answer a question without showing it to you; changes are refused while the app is not running, and choosing this also sets Ask before agent changes to Every change if you have not chosen a level. Only in the MCP client: this app never shows a card; a client that cannot ask makes the change refused, so nothing runs."
           vi: "Câu hỏi của client MCP về một thay đổi hiện ở đâu. Client MCP, nếu không thì ứng dụng tablex (mặc định): client khi nó có thể hiện câu hỏi, nếu không thì một thẻ trong ứng dụng này. Chỉ trong ứng dụng tablex: client không bao giờ được hỏi, vì client có thể trả lời mà không cho bạn thấy câu hỏi; thay đổi bị từ chối khi ứng dụng không chạy, và chọn mục này cũng đặt Hỏi trước thay đổi của agent thành Mọi thay đổi nếu bạn chưa chọn mức. Chỉ trong client MCP: ứng dụng này không bao giờ hiện thẻ; client không hỏi được thì thay đổi bị từ chối và không có gì chạy."
+          zh-CN: MCP 客户端就某项更改发出的询问出现的位置。MCP 客户端，否则 tablex 应用（默认）：客户端能显示询问时用客户端，否则在此应用中显示卡片。仅在 tablex 应用中：绝不询问客户端，因为客户端可以不给你看就回答询问；应用未运行时更改会被拒绝；若你尚未选择级别，选择此项还会把“智能体更改前询问”设为“每项更改”。仅在 MCP 客户端中：此应用从不显示卡片；无法询问的客户端会使更改被拒绝，因此不会执行任何操作。
         options:
           client_then_app:
             en: Client, then app
             vi: Client, rồi ứng dụng
+            zh-CN: 先客户端，后应用
           app_only:
             en: Only the app
             vi: Chỉ ứng dụng
+            zh-CN: 仅应用
           client_only:
             en: Only the client
             vi: Chỉ client
+            zh-CN: 仅客户端
       base_url:
         title:
           en: Base URL
           vi: URL gốc
+          zh-CN: Base URL
         description:
           en: "The provider's address. Use https://; http:// only for a server on this machine, such as Ollama or LM Studio."
           vi: "Địa chỉ của nhà cung cấp. Dùng https://; http:// chỉ cho máy chủ trên máy này, như Ollama hoặc LM Studio."
+          zh-CN: 提供方的地址。请使用 https://；http:// 仅用于本机上的服务器，例如 Ollama 或 LM Studio。
   group:
     interface:
       en: Interface
       vi: Chung
+      zh-CN: 界面
     result_grid:
       en: Result grid
       vi: Lưới kết quả
+      zh-CN: 结果网格
     editor:
       en: Editor
       vi: Trình soạn thảo
+      zh-CN: 编辑器
     tab_bar:
       en: Tab bar
       vi: Thanh tab
+      zh-CN: 标签栏
     status_bar:
       en: Status bar
       vi: Thanh trạng thái
+      zh-CN: 状态栏
     updates:
       en: Updates
       vi: Cập nhật
+      zh-CN: 更新
     display:
       en: Display
       vi: Hiển thị
+      zh-CN: 显示
     typing:
       en: Typing
       vi: Nhập liệu
+      zh-CN: 输入
     vim:
       en: Vim
       vi: Vim
+      zh-CN: Vim
     autocomplete:
       en: Autocomplete
       vi: Tự động hoàn thành
+      zh-CN: 自动补全
     running:
       en: Running
       vi: Chạy
+      zh-CN: 运行
     safety:
       en: Safety
       vi: An toàn
+      zh-CN: 安全
     format_sql:
       en: Format SQL
       vi: Định dạng SQL
+      zh-CN: 格式化 SQL
     fetching:
       en: Fetching
       vi: Tải dữ liệu
+      zh-CN: 获取
     cells:
       en: Cells
       vi: Ô
+      zh-CN: 单元格
     columns:
       en: Columns
       vi: Cột
+      zh-CN: 列
     formats:
       en: Formats
       vi: Định dạng
+      zh-CN: 格式
     copy_and_export:
       en: Copy and export
       vi: Sao chép và xuất
+      zh-CN: 复制和导出
     map:
       en: Map
       vi: Bản đồ
+      zh-CN: 地图
     timeouts:
       en: Timeouts
       vi: Thời gian chờ
+      zh-CN: 超时
     history:
       en: History
       vi: Lịch sử
+      zh-CN: 历史记录
     backup_tools:
       en: Backup tools
       vi: Công cụ sao lưu
+      zh-CN: 备份工具
     sidebar:
       en: Sidebar
       vi: Thanh bên
+      zh-CN: 侧边栏
     scripts:
       en: Scripts
       vi: Script
+      zh-CN: 脚本
     opening:
       en: Opening
       vi: Mở
+      zh-CN: 打开
     model:
       en: Model
       vi: Mô hình
+      zh-CN: 模型
     conversations:
       en: Conversations
       vi: Cuộc trò chuyện
+      zh-CN: 对话
     agent_access:
       en: Agent access
       vi: Quyền của agent
+      zh-CN: 智能体访问
     advanced:
       en: Advanced
       vi: Nâng cao
+      zh-CN: 高级
 access_notice:
   title:
     en: MCP clients can now ask to run changes
     vi: Client MCP giờ có thể xin chạy thay đổi
+    zh-CN: MCP 客户端现在可以请求执行更改
   message:
     en: "These connections are set to Read and write: %{names}. MCP clients may now ask to run changes on them; each change still needs your approval."
     vi: "Các kết nối này được đặt ở mức Đọc và ghi: %{names}. Client MCP giờ có thể xin chạy thay đổi trên chúng; mỗi thay đổi vẫn cần bạn duyệt."
+    zh-CN: 这些连接已设为读写：%{names}。MCP 客户端现在可以请求在其上执行更改；每项更改仍需你的批准。
   more:
     en: " and %{count} more"
     vi: " và %{count} kết nối khác"
+    zh-CN: " 及另外 %{count} 个"
   open_settings:
     en: Open AI settings
     vi: Mở cài đặt AI
+    zh-CN: 打开 AI 设置
 ssh_profiles:
   nav:
     en: "SSH Profiles"
     vi: "Hồ sơ SSH"
+    zh-CN: SSH 配置
   description:
     en: "Reusable SSH tunnels. A connection can pick one on its Tunnel tab; editing a profile changes every connection that uses it."
     vi: "Các tunnel SSH dùng lại được. Một kết nối có thể chọn một hồ sơ ở tab Tunnel; sửa hồ sơ sẽ đổi mọi kết nối đang dùng nó."
+    zh-CN: 可复用的 SSH 隧道。连接可在其“隧道”标签页中选择一个；编辑配置会更改所有使用它的连接。
   empty:
     en: "No SSH profiles yet"
     vi: "Chưa có hồ sơ SSH nào"
+    zh-CN: 还没有 SSH 配置
   add:
     en: "Add profile"
     vi: "Thêm hồ sơ"
+    zh-CN: 添加配置
   edit:
     en: "Edit"
     vi: "Sửa"
+    zh-CN: 编辑
   duplicate:
     en: "Duplicate"
     vi: "Nhân bản"
+    zh-CN: 创建副本
   delete:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   test:
     en: "Test"
     vi: "Thử"
+    zh-CN: 测试
   testing:
     en: "Testing…"
     vi: "Đang thử…"
+    zh-CN: 正在测试…
   copy_suffix:
     en: "%{name} copy"
     vi: "%{name} (bản sao)"
+    zh-CN: "%{name} 副本"
   jumps_one:
     en: "1 jump host"
     vi: "1 máy chủ nhảy"
+    zh-CN: 1 台跳板机
   jumps_other:
     en: "%{count} jump hosts"
     vi: "%{count} máy chủ nhảy"
+    zh-CN: "%{count} 台跳板机"
   used_by_none:
     en: "not used"
     vi: "chưa dùng"
+    zh-CN: 未被使用
   used_by_one:
     en: "used by 1 connection"
     vi: "dùng bởi 1 kết nối"
+    zh-CN: 被 1 个连接使用
   used_by_other:
     en: "used by %{count} connections"
     vi: "dùng bởi %{count} kết nối"
+    zh-CN: 被 %{count} 个连接使用
   delete_title:
     en: "Delete SSH profile"
     vi: "Xoá hồ sơ SSH"
+    zh-CN: 删除 SSH 配置
   delete_unused:
     en: "Delete the SSH profile '%{name}'? Its saved passwords are removed too."
     vi: "Xoá hồ sơ SSH '%{name}'? Mật khẩu đã lưu của nó cũng bị xoá."
+    zh-CN: 删除 SSH 配置“%{name}”？其保存的密码也会一并移除。
   delete_used:
     en: "The SSH profile '%{name}' is used by: %{names}. Deleting it copies its settings into each of these connections, so they keep working on their own."
     vi: "Hồ sơ SSH '%{name}' đang được dùng bởi: %{names}. Xoá sẽ sao chép cài đặt của nó vào từng kết nối này để chúng vẫn chạy riêng."
+    zh-CN: SSH 配置“%{name}”正被以下连接使用：%{names}。删除它会把其设置复制到这些连接中，让它们能独立继续工作。
   delete_secrets_failed:
     en: "The SSH profile '%{name}' was not deleted: its saved passwords could not be copied to '%{connection}' (%{error}). Fix that and delete it again."
     vi: "Hồ sơ SSH '%{name}' chưa bị xoá: không sao chép được mật khẩu đã lưu của nó sang '%{connection}' (%{error}). Hãy xử lý rồi xoá lại."
+    zh-CN: SSH 配置“%{name}”未被删除：无法把它保存的密码复制到“%{connection}”（%{error}）。请先解决此问题，然后再次删除。
   duplicate_secrets_failed:
     en: "The copy was made without the saved passwords of its source: %{error}"
     vi: "Bản sao được tạo nhưng không có mật khẩu đã lưu của bản gốc: %{error}"
+    zh-CN: 副本已创建，但没有带上源配置保存的密码：%{error}
   delete_confirm:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   detach_and_delete:
     en: "Detach and delete"
     vi: "Tách ra và xoá"
+    zh-CN: 分离并删除
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   failed:
     en: "SSH profile: %{error}"
     vi: "Hồ sơ SSH: %{error}"
+    zh-CN: SSH 配置：%{error}
   reconnect_title:
     en: "SSH profile saved"
     vi: "Đã lưu hồ sơ SSH"
+    zh-CN: SSH 配置已保存
   reconnect_message:
     en: "Open connections keep their current tunnel until they reconnect."
     vi: "Các kết nối đang mở giữ tunnel hiện tại cho đến khi kết nối lại."
+    zh-CN: 已打开的连接在重新连接之前会继续使用当前的隧道。
   reconnect_one:
     en: "Reconnect 1 connection"
     vi: "Kết nối lại 1 kết nối"
+    zh-CN: 重新连接 1 个连接
   reconnect_other:
     en: "Reconnect %{count} connections"
     vi: "Kết nối lại %{count} kết nối"
+    zh-CN: 重新连接 %{count} 个连接

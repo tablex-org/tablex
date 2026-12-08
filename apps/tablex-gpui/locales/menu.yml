@@ -3,727 +3,969 @@ menu:
   mongo_unsupported:
     en: Not supported by this MongoDB driver version
     vi: Driver MongoDB phiên bản này không hỗ trợ
+    zh-CN: 此 MongoDB 驱动版本不支持
   view_data:
     en: View Data
     vi: Xem dữ liệu
+    zh-CN: 查看数据
   view_in_new_tab:
     en: View in New Tab
     vi: Xem trong tab mới
+    zh-CN: 在新标签页中查看
   manage_indexes:
     en: Manage Indexes
     vi: Quản lý chỉ mục
+    zh-CN: 管理索引
   rename:
     en: Rename
     vi: Đổi tên
+    zh-CN: 重命名
   clone_collection:
     en: Clone Collection
     vi: Nhân bản collection
+    zh-CN: 克隆集合
   drop_collection:
     en: Drop Collection
     vi: Xoá collection
+    zh-CN: 删除集合
   clear_default_database:
     en: Clear Default Database
     vi: Bỏ cơ sở dữ liệu mặc định
+    zh-CN: 清除默认数据库
   set_as_default_database:
     en: Set as Default Database
     vi: Đặt làm cơ sở dữ liệu mặc định
+    zh-CN: 设为默认数据库
   system_databases_cannot_be_dropped:
     en: System databases cannot be dropped
     vi: Không thể xoá cơ sở dữ liệu hệ thống
+    zh-CN: 系统数据库无法删除
   about:
     en: "About %{name}"
     vi: "Giới thiệu %{name}"
+    zh-CN: 关于 %{name}
   hide:
     en: "Hide %{name}"
     vi: "Ẩn %{name}"
+    zh-CN: 隐藏 %{name}
   quit:
     en: "Quit %{name}"
     vi: "Thoát %{name}"
+    zh-CN: 退出 %{name}
   tab:
     show_full_tab_titles:
       en: Show Full Tab Titles
       vi: Hiện đầy đủ tiêu đề tab
+      zh-CN: 显示完整标签页标题
     shorten_tab_titles:
       en: Shorten Tab Titles
       vi: Rút gọn tiêu đề tab
+      zh-CN: 缩短标签页标题
     rename_tab:
       en: Rename Tab
       vi: Đổi tên tab
+      zh-CN: 重命名标签页
     duplicate_tab:
       en: Duplicate Tab
       vi: Nhân bản tab
+      zh-CN: 创建标签页副本
     copy_name:
       en: Copy Name
       vi: Sao chép tên
+      zh-CN: 复制名称
     locate_in_sidebar:
       en: Locate in Sidebar
       vi: Định vị trên thanh bên
+      zh-CN: 在侧边栏中定位
     unpin_tab:
       en: Unpin Tab
       vi: Bỏ ghim tab
+      zh-CN: 取消固定标签页
     pin_tab:
       en: Pin Tab
       vi: Ghim tab
+      zh-CN: 固定标签页
     split_right:
       en: Split Right
       vi: Chia sang phải
+      zh-CN: 向右拆分
     split_down:
       en: Split Down
       vi: Chia xuống dưới
+      zh-CN: 向下拆分
     move_to_other_pane:
       en: Move to Other Pane
       vi: Chuyển sang ngăn khác
+      zh-CN: 移到另一个窗格
     close_pane:
       en: Close Pane
       vi: Đóng ngăn
+      zh-CN: 关闭窗格
     close_tabs_to_the_left:
       en: Close Tabs to the Left
       vi: Đóng các tab bên trái
+      zh-CN: 关闭左侧标签页
     close_tabs_to_the_right:
       en: Close Tabs to the Right
       vi: Đóng các tab bên phải
+      zh-CN: 关闭右侧标签页
     reopen_closed_tab:
       en: Reopen Closed Tab
       vi: Mở lại tab đã đóng
+      zh-CN: 重新打开已关闭的标签页
     close_tab_group:
       en: Close Tab Group
       vi: Đóng nhóm tab
+      zh-CN: 关闭标签页分组
     close_pinned_tab:
       en: Close Pinned Tab
       vi: Đóng tab đã ghim
+      zh-CN: 关闭固定的标签页
     close_tab:
       en: Close Tab
       vi: Đóng tab
+      zh-CN: 关闭标签页
     close_other_pinned_tabs:
       en: Close Other Pinned Tabs
       vi: Đóng các tab đã ghim khác
+      zh-CN: 关闭其他固定的标签页
     close_other_regular_tabs:
       en: Close Other Regular Tabs
       vi: Đóng các tab thường khác
+      zh-CN: 关闭其他普通标签页
     close_other_tabs:
       en: Close Other Tabs
       vi: Đóng các tab khác
+      zh-CN: 关闭其他标签页
     close_all_pinned_tabs:
       en: Close All Pinned Tabs
       vi: Đóng tất cả tab đã ghim
+      zh-CN: 关闭所有固定的标签页
     close_all_regular_tabs:
       en: Close All Regular Tabs
       vi: Đóng tất cả tab thường
+      zh-CN: 关闭所有普通标签页
     close_all_tabs:
       en: Close All Tabs
       vi: Đóng tất cả tab
+      zh-CN: 关闭所有标签页
     group_tabs_by:
       en: Group Tabs By
       vi: Nhóm tab theo
+      zh-CN: 标签页分组方式
     none:
       en: None
       vi: Không nhóm
+      zh-CN: 无
     connection:
       en: Connection
       vi: Kết nối
+      zh-CN: 连接
     database:
       en: Database
       vi: Cơ sở dữ liệu
+      zh-CN: 数据库
     new_query:
       en: New Query
       vi: Truy vấn mới
+      zh-CN: 新建查询
     close_all_tabs_in_group:
       en: Close All Tabs in Group
       vi: Đóng tất cả tab trong nhóm
+      zh-CN: 关闭分组中的所有标签页
     disconnect:
       en: Disconnect
       vi: Ngắt kết nối
+      zh-CN: 断开连接
   loading:
     en: Loading…
     vi: Đang tải…
+    zh-CN: 正在加载…
   no_saved_queries:
     en: No Saved Queries
     vi: Chưa có truy vấn đã lưu
+    zh-CN: 没有已保存的查询
   script_name:
     en: Script name
     vi: Tên script
+    zh-CN: 脚本名称
   save:
     en: Save
     vi: Lưu
+    zh-CN: 保存
   invalid_script_name:
     en: Invalid script name
     vi: Tên script không hợp lệ
+    zh-CN: 脚本名称无效
   enter_a_name_without_leading_or_trailing_whitesp:
     en: Enter a name without leading or trailing whitespace.
     vi: Nhập tên không có khoảng trắng ở đầu hoặc cuối.
+    zh-CN: 请输入首尾不含空白的名称。
   database_name:
     en: Database name
     vi: Tên cơ sở dữ liệu
+    zh-CN: 数据库名称
   create_database:
     en: Create Database
     vi: Tạo cơ sở dữ liệu
+    zh-CN: 创建数据库
   names_must_not_be_empty_or_padded_with_whitespac:
     en: Names must not be empty or padded with whitespace.
     vi: Tên không được để trống hoặc có khoảng trắng ở hai đầu.
+    zh-CN: 名称不能为空，也不能带有首尾空白。
   invalid_database_name:
     en: Invalid database name
     vi: Tên cơ sở dữ liệu không hợp lệ
+    zh-CN: 数据库名称无效
   create_this_database:
     en: "Create this database?"
     vi: "Tạo cơ sở dữ liệu này?"
+    zh-CN: 创建此数据库？
   move_to_new_group:
     en: Move to New Group
     vi: Chuyển vào nhóm mới
+    zh-CN: 移到新分组
   move:
     en: Move
     vi: Chuyển
+    zh-CN: 移动
   invalid_group_name:
     en: Invalid group name
     vi: Tên nhóm không hợp lệ
+    zh-CN: 分组名称无效
   enter_a_non_empty_group_name:
     en: Enter a non-empty group name.
     vi: Nhập tên nhóm không để trống.
+    zh-CN: 请输入非空的分组名称。
   search_databases:
     en: Search databases
     vi: Tìm cơ sở dữ liệu
+    zh-CN: 搜索数据库
   regex_patterns_one_per_line_optional:
     en: "Regex patterns, one per line (optional)"
     vi: "Mẫu regex, mỗi dòng một mẫu (không bắt buộc)"
+    zh-CN: 正则表达式，每行一个（可选）
   visible_object_filter:
     en: Visible Object Filter
     vi: Bộ lọc đối tượng hiển thị
+    zh-CN: 可见对象筛选
   select_all:
     en: Select all
     vi: Chọn tất cả
+    zh-CN: 全选
   select_filtered:
     en: Select filtered
     vi: Chọn các mục đã lọc
+    zh-CN: 选择已筛选的
   clear:
     en: Clear
     vi: Xoá
+    zh-CN: 清除
   show_system_databases:
     en: Show system databases
     vi: Hiện cơ sở dữ liệu hệ thống
+    zh-CN: 显示系统数据库
   database_for_schemas:
     en: Database for schemas
     vi: Cơ sở dữ liệu cho schema
+    zh-CN: 用于模式的数据库
   show_all:
     en: Show All
     vi: Hiện tất cả
+    zh-CN: 全部显示
   close_connection:
     en: Close Connection
     vi: Đóng kết nối
+    zh-CN: 关闭连接
   connect:
     en: Connect
     vi: Kết nối
+    zh-CN: 连接
   copy_name:
     en: Copy Name
     vi: Sao chép tên
+    zh-CN: 复制名称
   copy_connection_info:
     en: Copy Connection Info
     vi: Sao chép thông tin kết nối
+    zh-CN: 复制连接信息
   query_history:
     en: Query History
     vi: Lịch sử truy vấn
+    zh-CN: 查询历史
   run_sql_file:
     en: Run SQL File…
     vi: Chạy tệp SQL…
+    zh-CN: 运行 SQL 文件…
   open_data_file:
     en: Open Data File…
     vi: Mở tệp dữ liệu…
+    zh-CN: 打开数据文件…
   users_privileges:
     en: "Users & Privileges…"
     vi: "Người dùng & quyền…"
+    zh-CN: 用户与权限…
   process_list:
     en: Process List…
     vi: Danh sách tiến trình…
+    zh-CN: 进程列表…
   dashboard:
     en: Server Dashboard…
     vi: Bảng điều khiển máy chủ…
+    zh-CN: 服务器仪表盘…
   redis_slowlog:
     en: Redis Slowlog…
     vi: Slowlog Redis…
+    zh-CN: Redis 慢日志…
   redis_pubsub:
     en: Redis Pub/Sub…
     vi: Pub/Sub Redis…
+    zh-CN: Redis 发布/订阅…
   refresh:
     en: Refresh
     vi: Làm mới
+    zh-CN: 刷新
   edit_connection:
     en: Edit Connection
     vi: Sửa kết nối
+    zh-CN: 编辑连接
   duplicate_connection:
     en: Duplicate Connection
     vi: Nhân bản kết nối
+    zh-CN: 创建连接副本
   delete_connection:
     en: Delete Connection
     vi: Xoá kết nối
+    zh-CN: 删除连接
   new_aggregation:
     en: New Aggregation
     vi: Aggregation mới
+    zh-CN: 新建聚合
   drop_database:
     en: Drop Database
     vi: Xoá cơ sở dữ liệu
+    zh-CN: 删除数据库
   include_indexes:
     en: Include indexes
     vi: Gồm cả chỉ mục
+    zh-CN: 包含索引
   field_name:
     en: Field name
     vi: Tên trường
+    zh-CN: 字段名
   drop_index:
     en: Drop Index
     vi: Xoá chỉ mục
+    zh-CN: 删除索引
   create_index:
     en: Create Index
     vi: Tạo chỉ mục
+    zh-CN: 创建索引
   this_collection_has_no_indexes_yet:
     en: This collection has no indexes yet.
     vi: Collection này chưa có chỉ mục.
+    zh-CN: 此集合还没有索引。
   index_fields:
     en: Index fields
     vi: Các trường của chỉ mục
+    zh-CN: 索引字段
   add_field:
     en: Add field
     vi: Thêm trường
+    zh-CN: 添加字段
   unique:
     en: Unique
     vi: Duy nhất
+    zh-CN: 唯一
   sparse:
     en: Sparse
     vi: Thưa (sparse)
+    zh-CN: 稀疏
   name_generated_if_blank:
     en: Name (generated if blank)
     vi: Tên (tự tạo nếu để trống)
+    zh-CN: 名称（留空则自动生成）
   expire_after_seconds:
     en: Expire after (seconds)
     vi: Hết hạn sau (giây)
+    zh-CN: 过期时间（秒）
   new_table:
     en: New Table…
     vi: Bảng mới…
+    zh-CN: 新建表…
   import_data:
     en: Import Data…
     vi: Nhập dữ liệu…
+    zh-CN: 导入数据…
   generate_test_data:
     en: Generate Test Data…
     vi: Tạo dữ liệu thử…
+    zh-CN: 生成测试数据…
   transfer_data:
     en: Transfer Data…
     vi: Chuyển dữ liệu…
+    zh-CN: 传输数据…
   export_data:
     en: Export Data…
     vi: Xuất dữ liệu…
+    zh-CN: 导出数据…
   export_data_dictionary:
     en: Export Data Dictionary…
     vi: Xuất từ điển dữ liệu…
+    zh-CN: 导出数据字典…
   backup:
     en: Backup…
     vi: Sao lưu…
+    zh-CN: 备份…
   restore:
     en: Restore…
     vi: Khôi phục…
+    zh-CN: 恢复…
   new_schema:
     en: New Schema…
     vi: Schema mới…
+    zh-CN: 新建模式…
   new_database:
     en: New Database…
     vi: Cơ sở dữ liệu mới…
+    zh-CN: 新建数据库…
   truncate_table:
     en: Truncate Table…
     vi: Làm rỗng bảng…
+    zh-CN: 清空表…
   duplicate_table:
     en: Duplicate Table…
     vi: Nhân bản bảng…
+    zh-CN: 创建表副本…
   duplicate_title:
     en: Duplicate table
     vi: Nhân bản bảng
+    zh-CN: 创建表副本
   duplicate_prompt:
     en: "Name of the copy of %{name}"
     vi: "Tên bản sao của %{name}"
+    zh-CN: "%{name} 副本的名称"
   duplicate_placeholder:
     en: "Name of the new table"
     vi: "Tên bảng mới"
+    zh-CN: 新表的名称
   duplicate_copy_rows:
     en: "Copy rows"
     vi: "Chép cả các dòng"
+    zh-CN: 复制行
   duplicate_not_copied:
     en: "Not copied:"
     vi: "Không chép được:"
+    zh-CN: 未复制：
   duplicate_more:
     en: "and %{count} more"
     vi: "và %{count} mục nữa"
+    zh-CN: 另有 %{count} 项
   duplicate_hint:
     en: "Columns, primary key, indexes and foreign keys are copied. The SQL is shown next, and nothing runs until you apply it."
     vi: "Cột, khoá chính, chỉ mục và khoá ngoại được chép. SQL được hiện ở bước sau, và không có gì chạy cho tới khi bạn áp dụng."
+    zh-CN: 会复制列、主键、索引和外键。接下来会显示 SQL，在你应用之前不会执行任何操作。
   duplicate_no_window:
     en: "The window is not ready to ask for the name of the copy."
     vi: "Cửa sổ chưa sẵn sàng để hỏi tên bản sao."
+    zh-CN: 窗口尚未就绪，无法询问副本的名称。
   duplicate_describe_failed:
     en: "Could not read the table to copy it: %{error}"
     vi: "Không đọc được bảng để nhân bản: %{error}"
+    zh-CN: 无法读取该表以进行复制：%{error}
   rename_table:
     en: Rename Table…
     vi: Đổi tên bảng…
+    zh-CN: 重命名表…
   rename_view:
     en: Rename View…
     vi: Đổi tên view…
+    zh-CN: 重命名视图…
   rename_materialized_view:
     en: Rename Materialized View…
     vi: Đổi tên materialized view…
+    zh-CN: 重命名物化视图…
   drop_table:
     en: Drop Table…
     vi: Xoá bảng…
+    zh-CN: 删除表…
   drop_view:
     en: Drop View…
     vi: Xoá view…
+    zh-CN: 删除视图…
   drop_materialized_view:
     en: Drop Materialized View…
     vi: Xoá materialized view…
+    zh-CN: 删除物化视图…
   generate_sql:
     en: Generate SQL
     vi: Tạo SQL
+    zh-CN: 生成 SQL
   review_sql:
     en: Review SQL
     vi: Xem lại SQL
+    zh-CN: 审阅 SQL
   common_types:
     en: Common types
     vi: Kiểu thường dùng
+    zh-CN: 常用类型
   remove_the_column:
     en: Remove the column
     vi: Xoá cột
+    zh-CN: 移除该列
   add_column:
     en: Add column
     vi: Thêm cột
+    zh-CN: 添加列
   table_name:
     en: Table name
     vi: Tên bảng
+    zh-CN: 表名
   table_comment_optional:
     en: Table comment (optional)
     vi: Ghi chú của bảng (không bắt buộc)
+    zh-CN: 表注释（可选）
   check_for_updates:
     en: Check for Updates…
     vi: Kiểm tra cập nhật…
+    zh-CN: 检查更新…
   settings:
     en: Settings…
     vi: Cài đặt…
+    zh-CN: 设置…
   driver_manager:
     en: Driver Manager…
     vi: Quản lý driver…
+    zh-CN: 驱动管理器…
   hide_others:
     en: Hide Others
     vi: Ẩn các ứng dụng khác
+    zh-CN: 隐藏其他
   file:
     en: File
     vi: Tệp
+    zh-CN: 文件
   new_connection:
     en: New Connection
     vi: Kết nối mới
+    zh-CN: 新建连接
   new_query:
     en: New Query
     vi: Truy vấn mới
+    zh-CN: 新建查询
   pending_transactions:
     en: Pending Transactions…
     vi: Giao dịch đang chờ…
+    zh-CN: 待处理的事务…
   close_tab:
     en: Close Tab
     vi: Đóng tab
+    zh-CN: 关闭标签页
   edit:
     en: Edit
     vi: Sửa
+    zh-CN: 编辑
   undo:
     en: Undo
     vi: Hoàn tác
+    zh-CN: 撤销
   redo:
     en: Redo
     vi: Làm lại
+    zh-CN: 重做
   cut:
     en: Cut
     vi: Cắt
+    zh-CN: 剪切
   copy:
     en: Copy
     vi: Sao chép
+    zh-CN: 复制
   paste:
     en: Paste
     vi: Dán
+    zh-CN: 粘贴
   select_all_2:
     en: Select All
     vi: Chọn tất cả
+    zh-CN: 全选
   view:
     en: View
     vi: Xem
+    zh-CN: 显示
   toggle_sidebar:
     en: Toggle Sidebar
     vi: Bật/tắt thanh bên
+    zh-CN: 切换侧边栏
   error_log:
     en: Error Log
     vi: Nhật ký lỗi
+    zh-CN: 错误日志
   ai_assistant:
     en: AI Assistant
     vi: Trợ lý AI
+    zh-CN: AI 助手
   split_right:
     en: Split Right
     vi: Chia sang phải
+    zh-CN: 向右拆分
   split_down:
     en: Split Down
     vi: Chia xuống dưới
+    zh-CN: 向下拆分
   command_palette:
     en: Command Palette
     vi: Bảng lệnh
+    zh-CN: 命令面板
   window:
     en: Window
     vi: Cửa sổ
+    zh-CN: 窗口
   minimize:
     en: Minimize
     vi: Thu nhỏ
+    zh-CN: 最小化
   zoom:
     en: Zoom
     vi: Phóng to
+    zh-CN: 缩放
   help:
     en: Help
     vi: Trợ giúp
+    zh-CN: 帮助
   error_detail:
     en: "Error: %{error}"
     vi: "Lỗi: %{error}"
+    zh-CN: 错误：%{error}
   copy_connection_url:
     en: "Connection URL"
     vi: "URL kết nối"
+    zh-CN: 连接 URL
   copy_connection_url_with_password:
     en: "Connection URL (with password)"
     vi: "URL kết nối (kèm mật khẩu)"
+    zh-CN: 连接 URL（含密码）
   copy_host_port:
     en: "Host:Port"
     vi: "Máy chủ:Cổng"
+    zh-CN: 主机:端口
   copy_name_not_found:
     en: "Could not copy name: saved connection not found"
     vi: "Không sao chép được tên: không tìm thấy kết nối đã lưu"
+    zh-CN: 无法复制名称：未找到已保存的连接
   move_connection_not_found:
     en: "Could not move connection: not found"
     vi: "Không di chuyển được kết nối: không tìm thấy"
+    zh-CN: 无法移动连接：未找到
   visible_filter_unavailable:
     en: "Visible Object Filter is unavailable"
     vi: "Bộ lọc đối tượng hiển thị không khả dụng"
+    zh-CN: 可见对象筛选不可用
   create_database_unsupported:
     en: "Create Database is unavailable for this connection"
     vi: "Kết nối này không hỗ trợ tạo cơ sở dữ liệu"
+    zh-CN: 此连接无法创建数据库
   create_database_disabled:
     en: "Enable this connection to create a database"
     vi: "Hãy bật kết nối này để tạo cơ sở dữ liệu"
+    zh-CN: 请先启用此连接，再创建数据库
   reconnect:
     en: Reconnect
     vi: Kết nối lại
+    zh-CN: 重新连接
   new_object:
     en: New
     vi: Tạo mới
+    zh-CN: 新建
   new_view:
     en: New View…
     vi: View mới…
+    zh-CN: 新建视图…
   new_materialized_view:
     en: New Materialized View…
     vi: Materialized view mới…
+    zh-CN: 新建物化视图…
   new_function:
     en: New Function…
     vi: Hàm mới…
+    zh-CN: 新建函数…
   new_procedure:
     en: New Procedure…
     vi: Thủ tục mới…
+    zh-CN: 新建存储过程…
   new_sequence:
     en: New Sequence…
     vi: Sequence mới…
+    zh-CN: 新建序列…
   new_trigger:
     en: New Trigger…
     vi: Trigger mới…
+    zh-CN: 新建触发器…
   new_type:
     en: New Type…
     vi: Kiểu mới…
+    zh-CN: 新建类型…
   new_column:
     en: New Column…
     vi: Cột mới…
+    zh-CN: 新建列…
   new_index:
     en: New Index…
     vi: Chỉ mục mới…
+    zh-CN: 新建索引…
   new_constraint:
     en: New Constraint…
     vi: Ràng buộc mới…
+    zh-CN: 新建约束…
   new_foreign_key:
     en: New Foreign Key…
     vi: Khoá ngoại mới…
+    zh-CN: 新建外键…
   new_collection:
     en: New Collection…
     vi: Collection mới…
+    zh-CN: 新建集合…
   filter_databases:
     en: Filter Databases…
     vi: Lọc cơ sở dữ liệu…
+    zh-CN: 筛选数据库…
   filter_schemas:
     en: Filter Schemas…
     vi: Lọc schema…
+    zh-CN: 筛选模式…
   filter_folder:
     en: Filter…
     vi: Lọc…
+    zh-CN: 筛选…
   folder_filter_title:
     en: "Filter %{folder}"
     vi: "Lọc %{folder}"
+    zh-CN: 筛选%{folder}
   folder_filter_include:
     en: Include
     vi: Bao gồm
+    zh-CN: 包含
   folder_filter_exclude:
     en: Exclude
     vi: Loại trừ
+    zh-CN: 排除
   folder_filter_include_placeholder:
     en: "Names to show, e.g. user_*, order?"
     vi: "Tên cần hiện, ví dụ user_*, order?"
+    zh-CN: 要显示的名称，例如 user_*、order?
   folder_filter_exclude_placeholder:
     en: "Names to hide, e.g. tmp_*, *_old"
     vi: "Tên cần ẩn, ví dụ tmp_*, *_old"
+    zh-CN: 要隐藏的名称，例如 tmp_*、*_old
   folder_filter_hint:
     en: "Comma-separated names. * matches any characters, ? one character; case does not matter. Only this folder is filtered, and only what is already loaded."
     vi: "Các tên cách nhau bằng dấu phẩy. * khớp mọi ký tự, ? khớp một ký tự; không phân biệt hoa thường. Chỉ lọc thư mục này và chỉ những mục đã tải."
+    zh-CN: 名称以逗号分隔。* 匹配任意多个字符，? 匹配一个字符；不区分大小写。仅筛选此文件夹，且只作用于已加载的内容。
   folder_filter_apply:
     en: Apply
     vi: Áp dụng
+    zh-CN: 应用
   paste_tables_empty:
     en: Copy tables in the tree first
     vi: Hãy sao chép bảng trong cây trước
+    zh-CN: 请先在树中复制表
   compare_ddl:
     en: Compare DDL
     vi: So sánh DDL
+    zh-CN: 对比 DDL
   copy_table:
     en: Copy Table
     vi: Sao chép bảng
+    zh-CN: 复制表
   copy_tables:
     en: Copy Tables
     vi: Sao chép các bảng
+    zh-CN: 复制多张表
   compare_ddl_with:
     en: Compare DDL With…
     vi: So sánh DDL với…
+    zh-CN: 对比 DDL 与…
   compare_pick_placeholder:
     en: Compare with a table or view…
     vi: So sánh với bảng hoặc view…
+    zh-CN: 与表或视图对比…
   compare_pick_table:
     en: Pick a table or view to compare with
     vi: Hãy chọn một bảng hoặc view để so sánh
+    zh-CN: 选择要对比的表或视图
   add_bookmark:
     en: Add Bookmark…
     vi: Thêm dấu trang…
+    zh-CN: 添加书签…
   add_bookmark_title:
     en: Add bookmark
     vi: Thêm dấu trang
+    zh-CN: 添加书签
   rename_bookmark:
     en: Rename…
     vi: Đổi tên…
+    zh-CN: 重命名…
   rename_bookmark_title:
     en: Rename bookmark
     vi: Đổi tên dấu trang
+    zh-CN: 重命名书签
   remove_bookmark:
     en: Remove
     vi: Xoá
+    zh-CN: 移除
   bookmark_save:
     en: Save
     vi: Lưu
+    zh-CN: 保存
   bookmark_name_placeholder:
     en: Name of the bookmark
     vi: Tên dấu trang
+    zh-CN: 书签名称
   go_to_bookmark_placeholder:
     en: Go to bookmark…
     vi: Đi tới dấu trang…
+    zh-CN: 转到书签…
   rename_schema:
     en: "Rename Schema…"
     vi: "Đổi tên schema…"
+    zh-CN: 重命名模式…
   rename_database:
     en: "Rename Database…"
     vi: "Đổi tên cơ sở dữ liệu…"
+    zh-CN: 重命名数据库…
   drop_schema:
     en: "Drop Schema…"
     vi: "Xoá schema…"
+    zh-CN: 删除模式…
   drop_database_item:
     en: "Drop Database…"
     vi: "Xoá cơ sở dữ liệu…"
+    zh-CN: 删除数据库…
   rename_column:
     en: "Rename Column…"
     vi: "Đổi tên cột…"
+    zh-CN: 重命名列…
   drop_column:
     en: "Drop Column…"
     vi: "Xoá cột…"
+    zh-CN: 删除列…
   truncate_tables:
     en: "Truncate Tables…"
     vi: "Làm rỗng các bảng…"
+    zh-CN: 清空多张表…
   drop_tables:
     en: "Drop Tables…"
     vi: "Xoá các bảng…"
+    zh-CN: 删除多张表…
   drop_views:
     en: "Drop Views…"
     vi: "Xoá các view…"
+    zh-CN: 删除多个视图…
   drop_materialized_views:
     en: "Drop Materialized Views…"
     vi: "Xoá các materialized view…"
+    zh-CN: 删除多个物化视图…
   maintenance:
     en: "Maintenance"
     vi: "Bảo trì"
+    zh-CN: 维护
   maintenance_vacuum:
     en: "Vacuum"
     vi: "Vacuum"
+    zh-CN: Vacuum
   maintenance_vacuum_analyze:
     en: "Vacuum Analyze"
     vi: "Vacuum Analyze"
+    zh-CN: Vacuum Analyze
   maintenance_analyze:
     en: "Analyze"
     vi: "Analyze"
+    zh-CN: Analyze
   maintenance_reindex:
     en: "Reindex"
     vi: "Reindex"
+    zh-CN: Reindex
   maintenance_optimize:
     en: "Optimize"
     vi: "Optimize"
+    zh-CN: Optimize
   maintenance_check:
     en: "Check"
     vi: "Check"
+    zh-CN: Check
   maintenance_repair:
     en: "Repair"
     vi: "Repair"
+    zh-CN: Repair
   maintenance_checkpoint:
     en: "Checkpoint"
     vi: "Checkpoint"
+    zh-CN: Checkpoint
   rename_title:
     en: "Rename %{what}"
     vi: "Đổi tên %{what}"
+    zh-CN: 重命名%{what}
   rename_prompt:
     en: "New name for the %{what} %{name}"
     vi: "Tên mới cho %{what} %{name}"
+    zh-CN: "%{what} %{name} 的新名称"
   rename_database_note:
     en: "The server refuses to rename a database while any session is connected to it, tablex's own included."
     vi: "Máy chủ từ chối đổi tên cơ sở dữ liệu khi còn phiên nào kết nối tới nó, kể cả phiên của tablex."
+    zh-CN: 只要还有会话连接着数据库（包括 tablex 自己的），服务器就会拒绝重命名它。
   rename_database_connected:
     en: "tablex is connected to %{name} through this connection, so the server would refuse. Connect through another database (or edit the connection), then rename it."
     vi: "tablex đang kết nối tới %{name} qua kết nối này nên máy chủ sẽ từ chối. Hãy kết nối qua cơ sở dữ liệu khác (hoặc sửa kết nối) rồi đổi tên."
+    zh-CN: tablex 正通过此连接连着 %{name}，所以服务器会拒绝。请通过另一个数据库连接（或编辑连接），然后再重命名。
   drop_database_connected:
     en: "tablex is connected to %{name} through this connection, so the server would refuse to drop it. Connect through another database (or edit the connection), then drop it."
     vi: "tablex đang kết nối tới %{name} qua kết nối này nên máy chủ sẽ từ chối xoá. Hãy kết nối qua cơ sở dữ liệu khác (hoặc sửa kết nối) rồi xoá."
+    zh-CN: tablex 正通过此连接连着 %{name}，所以服务器会拒绝删除它。请通过另一个数据库连接（或编辑连接），然后再删除。
   name_exists:
     en: "A %{what} named \"%{name}\" exists already."
     vi: "Đã có %{what} tên \"%{name}\"."
+    zh-CN: 已存在名为“%{name}”的%{what}。
   name_is_current:
     en: "That is the current name."
     vi: "Đó là tên hiện tại."
+    zh-CN: 这是当前的名称。
   name_exists_table_or_view:
     en: "A table or view named \"%{name}\" exists already."
     vi: "Đã có bảng hoặc khung nhìn tên \"%{name}\"."
+    zh-CN: 已存在名为“%{name}”的表或视图。
   option_restart_identity:
     en: "Restart the identity (sequence) columns (RESTART IDENTITY)"
     vi: "Đặt lại các cột định danh (sequence) (RESTART IDENTITY)"
+    zh-CN: 重置标识（序列）列 (RESTART IDENTITY)
   tabs_kept_with_unsaved_work:
     en: "%{count} open tab(s) showing %{names} have unsaved work and stay open; close them when you are done."
     vi: "%{count} tab đang mở của %{names} có thay đổi chưa lưu nên được giữ lại; hãy đóng khi xong việc."
+    zh-CN: 有 %{count} 个打开的标签页（显示 %{names}）带有未保存的内容，将保持打开；完成后请关闭它们。
   tabs_of_dropped_namespace:
     en: "%{count} open tab(s) of %{name} stay open, but it no longer exists; close them when you are done."
     vi: "%{count} tab đang mở của %{name} được giữ lại, nhưng nó không còn tồn tại; hãy đóng khi xong việc."
+    zh-CN: "%{name} 的 %{count} 个打开的标签页会保持打开，但它已不存在；完成后请关闭它们。"
   tabs_of_renamed_namespace:
     en: "%{count} open tab(s) of %{name} stay open under the old name; open the object again from the tree to see it under the new one."
     vi: "%{count} tab đang mở của %{name} được giữ lại với tên cũ; hãy mở lại đối tượng từ cây để thấy nó dưới tên mới."
+    zh-CN: "%{name} 的 %{count} 个打开的标签页会以旧名称保持打开；请从树中重新打开该对象，以查看它的新名称。"
   option_cascade_many:
     en: "Also drop everything that depends on these %{count} objects (CASCADE)"
     vi: "Xoá luôn mọi thứ phụ thuộc vào %{count} đối tượng này (CASCADE)"
+    zh-CN: 同时删除依赖这 %{count} 个对象的所有内容 (CASCADE)
   option_cascade_truncate_many:
     en: "Also empty the tables that reference these %{count} tables (CASCADE)"
     vi: "Làm rỗng luôn các bảng tham chiếu tới %{count} bảng này (CASCADE)"
+    zh-CN: 同时清空引用这 %{count} 张表的表 (CASCADE)
   option_cascade_table:
     en: "Also drop everything that depends on %{table} (CASCADE)"
     vi: "Xoá luôn mọi thứ phụ thuộc vào %{table} (CASCADE)"
+    zh-CN: 同时删除依赖 %{table} 的所有内容 (CASCADE)
   option_cascade_truncate_table:
     en: "Also empty the tables that reference %{table} (CASCADE)"
     vi: "Làm rỗng luôn các bảng tham chiếu tới %{table} (CASCADE)"
+    zh-CN: 同时清空引用 %{table} 的表 (CASCADE)
   option_cascade_schema:
     en: "Also drop everything in the schema %{name} (CASCADE)"
     vi: "Xoá luôn mọi thứ trong schema %{name} (CASCADE)"
+    zh-CN: 同时删除模式 %{name} 中的所有内容 (CASCADE)

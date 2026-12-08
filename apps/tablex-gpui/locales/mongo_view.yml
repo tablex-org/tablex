@@ -3,63 +3,84 @@ mongo_view:
   select_doc:
     en: "Select a document to inspect"
     vi: "Chọn một tài liệu để xem"
+    zh-CN: 选择一个文档以查看
   fields_note:
     en: "New fields are added at the end; the order of top-level fields is not changed."
     vi: "Trường mới được thêm vào cuối; thứ tự các trường cấp cao nhất không đổi."
+    zh-CN: 新字段添加在末尾；顶层字段的顺序不会改变。
   deleted:
     en: "Deleted"
     vi: "Đã xoá"
+    zh-CN: 已删除
   documents:
     en: "%{count} document%{s}"
     vi: "%{count} tài liệu%{s}"
+    zh-CN: "%{count} 个文档%{s}"
   no_id:
     en: "no _id in this page"
     vi: "trang này không có _id"
+    zh-CN: 此页没有 _id
   loading:
     en: "Loading document..."
     vi: "Đang tải tài liệu..."
+    zh-CN: 正在加载文档…
   read_only:
     en: "Read only"
     vi: "Chỉ đọc"
+    zh-CN: 只读
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   save:
     en: "Save"
     vi: "Lưu"
+    zh-CN: 保存
   edit:
     en: "Edit"
     vi: "Sửa"
+    zh-CN: 编辑
   edit_tip:
     en: "Edit document"
     vi: "Sửa tài liệu"
+    zh-CN: 编辑文档
   shell:
     en: "Shell"
     vi: "Shell"
+    zh-CN: Shell
   canonical:
     en: "Canonical"
     vi: "Canonical"
+    zh-CN: Canonical
   tree_view:
     en: "Tree view"
     vi: "Dạng cây"
+    zh-CN: 树形视图
   json_view:
     en: "JSON view"
     vi: "Dạng JSON"
+    zh-CN: JSON 视图
   table_view:
     en: "Table view"
     vi: "Dạng bảng"
+    zh-CN: 表格视图
   document_view:
     en: "Document view"
     vi: "Dạng tài liệu"
+    zh-CN: 文档视图
   columns_count:
     en: "Columns %{visible}/%{total}"
     vi: "Cột %{visible}/%{total}"
+    zh-CN: 列 %{visible}/%{total}
   columns:
     en: "Columns"
     vi: "Cột"
+    zh-CN: 列
   n_fields:
     en: "{%{count} fields}"
     vi: "{%{count} trường}"
+    zh-CN: "{%{count} 个字段}"
   n_items:
     en: "[%{count} items]"
     vi: "[%{count} phần tử]"
+    zh-CN: "[%{count} 项]"

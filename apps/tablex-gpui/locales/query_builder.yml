@@ -3,96 +3,128 @@ query_builder:
   menu:
     en: Build Query…
     vi: Tạo truy vấn…
+    zh-CN: 构建查询…
   tab_title:
     en: Query builder
     vi: Tạo truy vấn
+    zh-CN: 查询构建器
   not_supported:
     en: Build Query is for SQL connections.
     vi: Tạo truy vấn dành cho kết nối SQL.
+    zh-CN: 构建查询仅适用于 SQL 连接。
   open_first:
     en: Open the connection first.
     vi: Hãy mở kết nối trước.
+    zh-CN: 请先打开连接。
   pick_schema:
     en: Select a table or a schema in the navigator first.
     vi: Hãy chọn một bảng hoặc một schema trong trình duyệt trước.
+    zh-CN: 请先在导航器中选择表或模式。
   pick_table:
     en: Pick a table or view of the same connection.
     vi: Hãy chọn một bảng hoặc view của cùng kết nối.
+    zh-CN: 请选择同一连接中的表或视图。
   pick_placeholder:
     en: Pick a table or view to add…
     vi: Chọn bảng hoặc view để thêm…
+    zh-CN: 选择要添加的表或视图…
   add_table:
     en: Add Table…
     vi: Thêm bảng…
+    zh-CN: 添加表…
   fit:
     en: Fit
     vi: Vừa khung
+    zh-CN: 适应窗口
   run:
     en: Run
     vi: Chạy
+    zh-CN: 运行
   open_in_editor:
     en: Open in SQL Editor
     vi: Mở trong trình soạn SQL
+    zh-CN: 在 SQL 编辑器中打开
   reading:
     en: Reading the table…
     vi: Đang đọc bảng…
+    zh-CN: 正在读取表…
   read_failed:
     en: "Could not read %{table}: %{error}"
     vi: "Không đọc được %{table}: %{error}"
+    zh-CN: 无法读取 %{table}：%{error}
   empty_canvas:
     en: Drag tables here from the navigator, or use Add Table…
     vi: Kéo bảng vào đây từ trình duyệt, hoặc dùng Thêm bảng…
+    zh-CN: 从导航器拖入表，或使用“添加表…”
   delete_join:
     en: Delete this join
     vi: Xóa phép nối này
+    zh-CN: 删除此联接
   remove_row:
     en: Remove this column from the query
     vi: Bỏ cột này khỏi truy vấn
+    zh-CN: 从查询中移除此列
   column:
     en: Column
     vi: Cột
+    zh-CN: 列
   alias:
     en: Alias
     vi: Bí danh
+    zh-CN: 别名
   aggregate:
     en: Aggregate
     vi: Hàm gộp
+    zh-CN: 聚合
   sort:
     en: Sort
     vi: Sắp xếp
+    zh-CN: 排序
   sort_order:
     en: Order
     vi: Thứ tự
+    zh-CN: 顺序
   filter:
     en: Filter
     vi: Điều kiện lọc
+    zh-CN: 筛选
   output:
     en: Output
     vi: Hiển thị
+    zh-CN: 输出
   none:
     en: None
     vi: Không
+    zh-CN: 无
   asc:
     en: Asc
     vi: Tăng
+    zh-CN: 升序
   desc:
     en: Desc
     vi: Giảm
+    zh-CN: 降序
   alias_hint:
     en: alias
     vi: bí danh
+    zh-CN: 别名
   filter_hint:
     en: "e.g. > 5"
     vi: "vd. > 5"
+    zh-CN: 例如 > 5
   grid_empty:
     en: Tick the columns in the boxes above to put them in the query.
     vi: Đánh dấu các cột trong các hộp phía trên để đưa chúng vào truy vấn.
+    zh-CN: 勾选上方方框中的列，将其加入查询。
   no_columns:
     en: Tick at least one column to write the SQL.
     vi: Hãy đánh dấu ít nhất một cột để tạo SQL.
+    zh-CN: 至少勾选一列才能生成 SQL。
   bad_name:
     en: "A name cannot be written for this connection: %{error}"
     vi: "Không thể viết một tên cho kết nối này: %{error}"
+    zh-CN: 无法为此连接写出名称：%{error}
   no_dialect:
     en: This connection has no SQL dialect.
     vi: Kết nối này không có phương ngữ SQL.
+    zh-CN: 此连接没有 SQL 方言。

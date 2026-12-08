@@ -3,78 +3,104 @@ delta:
   left:
     en: Left
     vi: Bên trái
+    zh-CN: 左
   right:
     en: Right
     vi: Bên phải
+    zh-CN: 右
   left_utc:
     en: Left (UTC)
     vi: Bên trái (UTC)
+    zh-CN: 左 (UTC)
   right_utc:
     en: Right (UTC)
     vi: Bên phải (UTC)
+    zh-CN: 右 (UTC)
   same_time:
     en: Same time
     vi: Cùng thời điểm
+    zh-CN: 时间相同
   later:
     en: "Right is %{span} later"
     vi: "Bên phải muộn hơn %{span}"
+    zh-CN: 右侧晚 %{span}
   earlier:
     en: "Right is %{span} earlier"
     vi: "Bên phải sớm hơn %{span}"
+    zh-CN: 右侧早 %{span}
   b_later:
     en: "B is %{span} later"
     vi: "B muộn hơn %{span}"
+    zh-CN: B 晚 %{span}
   b_earlier:
     en: "B is %{span} earlier"
     vi: "B sớm hơn %{span}"
+    zh-CN: B 早 %{span}
   days:
     en: "%{n} day%{s}"
     vi: "%{n} ngày%{s}"
+    zh-CN: "%{n} 天%{s}"
   hours:
     en: "%{n} h"
     vi: "%{n} giờ"
+    zh-CN: "%{n} h"
   minutes:
     en: "%{n} m"
     vi: "%{n} phút"
+    zh-CN: "%{n} m"
   seconds:
     en: "%{n} s"
     vi: "%{n} giây"
+    zh-CN: "%{n} s"
   note_utc:
     en: "The offsets differ: compared as instants, in UTC."
     vi: "Độ lệch múi giờ khác nhau: so sánh như các thời điểm, theo UTC."
+    zh-CN: 偏移量不同：按时刻比较，以 UTC 计。
   note_zone:
     en: "The value without a zone is read in %{zone}."
     vi: "Giá trị không có múi giờ được hiểu theo %{zone}."
+    zh-CN: 没有时区的值按 %{zone} 读取。
   exact_span:
     en: "Exact span: %{seconds} s (%{iso})"
     vi: "Khoảng chính xác: %{seconds} giây (%{iso})"
+    zh-CN: 精确间隔：%{seconds} s（%{iso}）
   number:
     en: "Right − Left = %{diff}%{percent}"
     vi: "Phải − Trái = %{diff}%{percent}"
+    zh-CN: 右 − 左 = %{diff}%{percent}
   b_number:
     en: "B − A = %{diff}%{percent}"
     vi: "B − A = %{diff}%{percent}"
+    zh-CN: B − A = %{diff}%{percent}
   equal:
     en: Equal
     vi: Bằng nhau
+    zh-CN: 相等
   equal_numbers:
     en: Equal as numbers
     vi: Bằng nhau về giá trị
+    zh-CN: 数值相等
   exact_difference:
     en: Difference
     vi: Chênh lệch
+    zh-CN: 差值
   span:
     en: "Span %{span}"
     vi: "Khoảng %{span}"
+    zh-CN: 间隔 %{span}
   gap:
     en: "Gap %{span}"
     vi: "Cách %{span}"
+    zh-CN: 间隙 %{span}
   earliest:
     en: Earliest
     vi: Sớm nhất
+    zh-CN: 最早
   latest:
     en: Latest
     vi: Muộn nhất
+    zh-CN: 最晚
   copied:
     en: Copied
     vi: Đã sao chép
+    zh-CN: 已复制

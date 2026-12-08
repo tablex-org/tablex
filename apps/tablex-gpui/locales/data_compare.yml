@@ -3,354 +3,472 @@ data_compare:
   source:
     en: Source
     vi: Nguồn
+    zh-CN: 源端
   target:
     en: Target
     vi: Đích
+    zh-CN: 目标端
   cancelled:
     en: Cancelled.
     vi: Đã huỷ.
+    zh-CN: 已取消。
   err_no_key:
     en: The compare needs the columns that identify a row (a primary key).
     vi: Cần cột xác định một dòng (khoá chính) để so sánh.
+    zh-CN: 对比需要能标识一行的列（主键）。
   err_key_missing:
     en: "The key column %{column} is not in both tables."
     vi: "Cột khoá %{column} không có ở cả hai bảng."
+    zh-CN: 键列 %{column} 并不同时存在于两张表中。
   err_only_key:
     en: The tables share no column besides the key.
     vi: Hai bảng không có cột chung nào ngoài khoá.
+    zh-CN: 除键之外，两张表没有共同的列。
   err_order:
     en: "The %{side} did not come in the order of its key as bytes (the server sorts the key by a collation)."
     vi: "%{side} không theo thứ tự byte của khoá (máy chủ sắp xếp khoá theo collation)."
+    zh-CN: "%{side}没有按键的字节顺序返回（服务器按排序规则对键排序）。"
   err_duplicate:
     en: "The key (%{key}) appears twice in the %{side}: it does not identify a row."
     vi: "Khoá (%{key}) xuất hiện hai lần ở %{side}: nó không xác định một dòng."
+    zh-CN: 键 (%{key}) 在%{side}中出现了两次：它无法标识一行。
   err_key_null:
     en: "The %{side} has a row whose key column %{column} is NULL."
     vi: "%{side} có dòng mà cột khoá %{column} là NULL."
+    zh-CN: "%{side}中有一行的键列 %{column} 为 NULL。"
   err_missing_column:
     en: "The %{side} did not return the column %{column}."
     vi: "%{side} không trả về cột %{column}."
+    zh-CN: "%{side}没有返回列 %{column}。"
   err_spill:
     en: "Could not use a temporary file: %{error}"
     vi: "Không dùng được tệp tạm: %{error}"
+    zh-CN: 无法使用临时文件：%{error}
   err_partition_big:
     en: A part of the table is too big to compare in memory. Compare a narrower set of columns.
     vi: Một phần của bảng quá lớn để so sánh trong bộ nhớ. Hãy so sánh ít cột hơn.
+    zh-CN: 表的一部分太大，无法在内存中对比。请对比更少的列。
   skip_generated:
     en: Only generated columns differ.
     vi: Chỉ các cột được sinh tự động khác nhau.
+    zh-CN: 只有生成列不同。
   err_open:
     en: "Could not open a session to read the %{side}: %{error}"
     vi: "Không mở được phiên để đọc %{side}: %{error}"
+    zh-CN: 无法打开会话来读取%{side}：%{error}
   title_sync_rows:
     en: "Write rows to %{table}: %{deletes} delete%{d}, %{updates} update%{u}, %{inserts} insert%{i}"
     vi: "Ghi dòng vào %{table}: xoá %{deletes}, cập nhật %{updates}, thêm %{inserts}%{d}%{u}%{i}"
+    zh-CN: 向 %{table} 写入行：删除 %{deletes} 行%{d}，更新 %{updates} 行%{u}，插入 %{inserts} 行%{i}
   warn_deletes:
     en: "%{count} row%{s} of %{table} will be deleted."
     vi: "%{count} dòng%{s} của %{table} sẽ bị xoá."
+    zh-CN: "%{table} 的 %{count} 行%{s}将被删除。"
   menu:
     en: Compare Data…
     vi: So sánh dữ liệu…
+    zh-CN: 对比数据…
   tab_title_scoped:
     en: Compare Data
     vi: So sánh dữ liệu
+    zh-CN: 对比数据
   tab_title:
     en: "Compare %{name}"
     vi: "So sánh %{name}"
+    zh-CN: 对比 %{name}
   not_supported:
     en: Data compare works on SQL connections (not MongoDB or Redis).
     vi: So sánh dữ liệu dùng được với kết nối SQL (không gồm MongoDB, Redis).
+    zh-CN: 数据对比适用于 SQL 连接（不适用于 MongoDB 或 Redis）。
   open_first:
     en: Open the connection first.
     vi: Hãy mở kết nối trước.
+    zh-CN: 请先打开连接。
   pick_table:
     en: Select a table in the navigator first.
     vi: Hãy chọn một bảng trong trình duyệt trước.
+    zh-CN: 请先在导航器中选择表。
   closed:
     en: The connection is closed.
     vi: Kết nối đã đóng.
+    zh-CN: 连接已关闭。
   closing:
     en: The window is closing.
     vi: Cửa sổ đang đóng.
+    zh-CN: 窗口正在关闭。
   gone:
     en: This connection no longer exists.
     vi: Kết nối này không còn tồn tại.
+    zh-CN: 此连接已不存在。
   table_gone:
     en: The table does not exist any more.
     vi: Bảng này không còn tồn tại.
+    zh-CN: 该表已不存在。
   compare:
     en: Compare
     vi: So sánh
+    zh-CN: 对比
   cancel:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   key:
     en: Key
     vi: Khoá
+    zh-CN: 键
   key_placeholder:
     en: Key columns, comma separated
     vi: Các cột khoá, ngăn cách bằng dấu phẩy
+    zh-CN: 键列，以逗号分隔
   ignore:
     en: Leave out
     vi: Bỏ qua
+    zh-CN: 排除
   ignore_placeholder:
     en: Columns not compared
     vi: Các cột không so sánh
+    zh-CN: 不参与对比的列
   tolerance:
     en: Tolerance
     vi: Sai số
+    zh-CN: 容差
   mode:
     en: Mode
     vi: Chế độ
+    zh-CN: 模式
   mode_auto:
     en: Automatic
     vi: Tự động
+    zh-CN: 自动
   mode_merge:
     en: Merge (sorted by key)
     vi: Trộn (theo thứ tự khoá)
+    zh-CN: 合并（按键排序）
   mode_partition:
     en: Partition (any order)
     vi: Chia phần (mọi thứ tự)
+    zh-CN: 分区（任意顺序）
   guard:
     en: Update only rows still as compared
     vi: Chỉ cập nhật dòng còn như lúc so sánh
+    zh-CN: 仅更新仍与对比时一致的行
   different:
     en: Different
     vi: Khác nhau
+    zh-CN: 不同
   only_source:
     en: Only in source
     vi: Chỉ ở nguồn
+    zh-CN: 仅在源端
   only_target:
     en: Only in target
     vi: Chỉ ở đích
+    zh-CN: 仅在目标端
   column_status:
     en: Status
     vi: Trạng thái
+    zh-CN: 状态
   not_compared:
     en: Pick the target table and press Compare.
     vi: Chọn bảng đích rồi bấm So sánh.
+    zh-CN: 选择目标表，然后点击“对比”。
   press_compare:
     en: Press Compare.
     vi: Bấm So sánh.
+    zh-CN: 点击“对比”。
   failed:
     en: The compare failed.
     vi: So sánh không thành công.
+    zh-CN: 对比失败。
   no_differences:
     en: The tables hold the same rows.
     vi: Hai bảng có các dòng giống nhau.
+    zh-CN: 两张表的行相同。
   nothing_shown:
     en: No difference of the kinds checked above.
     vi: Không có khác biệt thuộc loại đã chọn ở trên.
+    zh-CN: 在上方勾选的类别中没有差异。
   progress:
     en: "Read %{source} source row%{s} and %{target} target row%{t}, %{differences} difference%{d}"
     vi: "Đã đọc %{source} dòng%{s} nguồn và %{target} dòng%{t} đích, %{differences} khác biệt%{d}"
+    zh-CN: 已读取源端 %{source} 行%{s}、目标端 %{target} 行%{t}，差异 %{differences} 处%{d}
   stale:
     en: The tables or options changed since the last compare. Compare again.
     vi: Bảng hoặc tuỳ chọn đã đổi từ lần so sánh trước. Hãy so sánh lại.
+    zh-CN: 自上次对比以来，表或选项已更改。请重新对比。
   counts:
     en: "%{checked} of %{shown} shown row%{s} in the script"
     vi: "%{checked} trong %{shown} dòng%{s} đang hiện nằm trong script"
+    zh-CN: 已显示的 %{shown} 行中有 %{checked} 行写入脚本%{s}
   select_all:
     en: Select all
     vi: Chọn tất cả
+    zh-CN: 全选
   select_none:
     en: Select none
     vi: Bỏ chọn
+    zh-CN: 全不选
   summary_same:
     en: "%{same} row%{s} equal"
     vi: "%{same} dòng%{s} giống nhau"
+    zh-CN: "%{same} 行相同%{s}"
   summary_mode:
     en: "mode: %{mode}"
     vi: "chế độ: %{mode}"
+    zh-CN: 模式：%{mode}
   summary_fell_back:
     en: a side was not in key order, so the rows were compared by partition
     vi: một phía không theo thứ tự khoá nên các dòng được so sánh theo phân vùng
+    zh-CN: 有一端不是按键排序的，因此按分区对比了各行
   summary_truncated:
     en: "%{kept} of %{total} difference%{s} kept (%{cause}); the rest are only counted. Save writes the whole script; Execute is not available."
     vi: "Giữ %{kept} trong %{total} khác biệt%{s} (%{cause}); phần còn lại chỉ được đếm. Lưu ghi toàn bộ script; không dùng được Thực thi."
+    zh-CN: "%{total} 处差异中保留了 %{kept} 处%{s}（%{cause}）；其余仅计数。“保存”会写出完整脚本；无法使用“执行”。"
   cut_rows:
     en: the limit on rows
     vi: giới hạn số dòng
+    zh-CN: 行数上限
   cut_bytes:
     en: the limit on the text they hold
     vi: giới hạn dung lượng văn bản
+    zh-CN: 所含文本的长度上限
   err_truncated:
     en: "Only some of the differences are kept, so Execute would run part of the script. Use Save: it writes the whole script, and it can be run as a file."
     vi: "Chỉ một phần khác biệt được giữ lại nên Thực thi sẽ chạy một phần script. Hãy dùng Lưu: nó ghi toàn bộ script và có thể chạy như một tệp."
+    zh-CN: 只保留了部分差异，因此“执行”只会运行脚本的一部分。请使用“保存”：它会写出完整脚本，可作为文件运行。
   warn_identity:
     en: "The inserts into %{table} write its identity columns with OVERRIDING SYSTEM VALUE: their sequences are not advanced, so set them past the largest value if rows are added later."
     vi: "Các lệnh thêm vào %{table} ghi cả cột identity bằng OVERRIDING SYSTEM VALUE: sequence của chúng không tăng, hãy đặt lại qua giá trị lớn nhất nếu sau này còn thêm dòng."
+    zh-CN: 对 %{table} 的插入使用 OVERRIDING SYSTEM VALUE 写入其标识列：其序列不会前进，因此之后若再添加行，请把序列设为大于最大值。
   summary_columns:
     en: "%{count} columns exist on one side only and are not compared"
     vi: "%{count} cột chỉ có ở một phía nên không được so sánh"
+    zh-CN: 有 %{count} 列只存在于一端，不参与对比
   summary_no_snapshot:
     en: "the %{side} was read without a snapshot (%{reason})"
     vi: "%{side} được đọc không có snapshot (%{reason})"
+    zh-CN: "%{side}读取时没有使用快照（%{reason}）"
   preview:
     en: Preview script
     vi: Xem trước script
+    zh-CN: 预览脚本
   execute:
     en: Execute…
     vi: Thực thi…
+    zh-CN: 执行…
   open_editor:
     en: Open in editor
     vi: Mở trong trình soạn thảo
+    zh-CN: 在编辑器中打开
   copy:
     en: Copy
     vi: Sao chép
+    zh-CN: 复制
   save:
     en: Save…
     vi: Lưu…
+    zh-CN: 保存…
   copied:
     en: Script copied.
     vi: Đã sao chép script.
+    zh-CN: 脚本已复制。
   saving:
     en: Writing the script…
     vi: Đang ghi script…
+    zh-CN: 正在写出脚本…
   saved:
     en: "Saved %{path}"
     vi: "Đã lưu %{path}"
+    zh-CN: 已保存 %{path}
   not_saved:
     en: "Could not save %{path}: %{error}"
     vi: "Không lưu được %{path}: %{error}"
+    zh-CN: 无法保存 %{path}：%{error}
   nothing_to_run:
     en: Nothing is checked, or the checked rows need no statement.
     vi: Chưa chọn dòng nào, hoặc các dòng đã chọn không cần câu lệnh.
+    zh-CN: 没有勾选任何内容，或勾选的行不需要语句。
   too_many:
     en: "Execute handles at most %{limit} row%{s}. Save the script and run it as a file."
     vi: "Thực thi tối đa %{limit} dòng%{s}. Hãy lưu script rồi chạy như một tệp."
+    zh-CN: “执行”最多处理 %{limit} 行%{s}。请保存脚本并作为文件运行。
   script_counts:
     en: "%{deletes} delete%{d}, %{updates} update%{u}, %{inserts} insert%{i}, %{skipped} skipped"
     vi: "xoá %{deletes}, cập nhật %{updates}, thêm %{inserts}, bỏ qua %{skipped}%{d}%{u}%{i}"
+    zh-CN: 删除 %{deletes} 行%{d}，更新 %{updates} 行%{u}，插入 %{inserts} 行%{i}，跳过 %{skipped} 行
   script_cut:
     en: "the first %{lines} lines are shown; Copy and Save have it all"
     vi: "hiện %{lines} dòng đầu; Sao chép và Lưu có đầy đủ"
+    zh-CN: 仅显示前 %{lines} 行；“复制”和“保存”包含全部内容
   confirm_title:
     en: Compare data on this connection?
     vi: So sánh dữ liệu trên kết nối này?
+    zh-CN: 在此连接上对比数据？
   confirm_body:
     en: "%{subject} asks for confirmation. The compare reads every row of both tables (read only) and can take a while."
     vi: "%{subject} yêu cầu xác nhận. So sánh sẽ đọc mọi dòng của cả hai bảng (chỉ đọc) và có thể mất thời gian."
+    zh-CN: "%{subject} 要求确认。对比会读取两张表的每一行（只读），可能需要一段时间。"
   confirm_run:
     en: Compare
     vi: So sánh
+    zh-CN: 对比
   confirm_cancel:
     en: Cancel
     vi: Huỷ
+    zh-CN: 取消
   err_not_loaded:
     en: The columns of the tables are still being read.
     vi: Các cột của bảng vẫn đang được đọc.
+    zh-CN: 仍在读取表的列。
   err_no_target:
     en: Pick the target table.
     vi: Hãy chọn bảng đích.
+    zh-CN: 请选择目标表。
   err_same_table:
     en: The source and the target are the same table.
     vi: Nguồn và đích là cùng một bảng.
+    zh-CN: 源端和目标端是同一张表。
   err_tolerance:
     en: The tolerance must be a number that is not negative.
     vi: Sai số phải là một số không âm.
+    zh-CN: 容差必须是非负数。
   warn_no_rollback:
     en: "%{table} is stored by %{engine}, an engine that cannot roll back: a failed or stale sync keeps the statements that ran."
     vi: "%{table} được lưu bởi %{engine}, engine không thể hoàn tác: một lần đồng bộ lỗi hoặc đã cũ sẽ giữ lại các câu lệnh đã chạy."
+    zh-CN: "%{table} 由 %{engine} 存储，该引擎无法回滚：失败或过期的同步会保留已执行的语句。"
   scope_table:
     en: Table
     vi: Bảng
+    zh-CN: 表
   scope_tables:
     en: Tables
     vi: Nhiều bảng
+    zh-CN: 表
   scope_queries:
     en: Query results
     vi: Kết quả truy vấn
+    zh-CN: 查询结果
   err_query_empty:
     en: A query is empty.
     vi: Một truy vấn đang trống.
+    zh-CN: 有查询为空。
   err_query_duplicate_column:
     en: "The query returns the column %{column} twice: name each column once (AS …)."
     vi: "Truy vấn trả về cột %{column} hai lần: hãy đặt tên mỗi cột một lần (AS …)."
+    zh-CN: 查询返回了两次列 %{column}：请让每一列只出现一次（AS …）。
   err_query_no_columns:
     en: The query returns no columns.
     vi: Truy vấn không trả về cột nào.
+    zh-CN: 查询没有返回任何列。
   err_query_no_shared:
     en: The two queries return no column with the same name.
     vi: Hai truy vấn không có cột nào trùng tên.
+    zh-CN: 两个查询返回的列中没有同名的列。
   err_columns_not_read:
     en: Read the columns of the queries first and choose the key.
     vi: Hãy đọc cột của hai truy vấn và chọn khoá trước.
+    zh-CN: 请先读取查询的列，再选择键。
   query_label:
     en: query
     vi: truy vấn
+    zh-CN: 查询
   many_progress:
     en: "%{done} of %{total} tables compared · %{table}"
     vi: "Đã so sánh %{done}/%{total} bảng · %{table}"
+    zh-CN: 已对比 %{done}/%{total} 张表 · %{table}
   pick_pair:
     en: Tick the tables and press Compare, then click a table to see its differences.
     vi: Tick các bảng rồi bấm So sánh, sau đó bấm một bảng để xem khác biệt.
+    zh-CN: 勾选表并点击“对比”，然后点击某张表查看其差异。
   press_compare_queries:
     en: Read the columns, choose the key and press Compare.
     vi: Đọc cột, chọn khoá rồi bấm So sánh.
+    zh-CN: 读取列，选择键，然后点击“对比”。
   err_clickhouse_execute:
     en: "ClickHouse changes rows with mutations that report no row count: save or copy the script and run it yourself."
     vi: "ClickHouse sửa dòng bằng mutation không báo số dòng: hãy lưu hoặc sao chép script rồi tự chạy."
+    zh-CN: ClickHouse 用不报告行数的变更（mutation）来修改行：请保存或复制脚本并自行运行。
   shown_count:
     en: "%{shown} difference%{s} shown"
     vi: "Đang hiện %{shown} khác biệt%{s}"
+    zh-CN: 已显示 %{shown} 处差异%{s}
   export_diff:
     en: Export diff…
     vi: Xuất khác biệt…
+    zh-CN: 导出差异…
   exported:
     en: "%{rows} rows exported to %{path}"
     vi: "Đã xuất %{rows} dòng ra %{path}"
+    zh-CN: 已将 %{rows} 行导出到 %{path}
   delete_extra:
     en: Delete rows only in the target
     vi: Xoá dòng chỉ có ở đích
+    zh-CN: 删除仅在目标端的行
   err_nothing_ticked:
     en: Tick at least one table that has a namesake on both sides.
     vi: Hãy tick ít nhất một bảng có ở cả hai bên.
+    zh-CN: 请至少勾选一张两端都有同名表的表。
   err_same_schema:
     en: The source and the target are the same schema.
     vi: Nguồn và đích là cùng một schema.
+    zh-CN: 源端和目标端是同一个模式。
   script_working:
     en: Reading the tables to write the script…
     vi: Đang đọc các bảng để viết script…
+    zh-CN: 正在读取表以生成脚本…
   script_too_large:
     en: The script is too large to copy or open in the editor. Use Save, which writes it straight to a file.
     vi: Script quá lớn để sao chép hoặc mở trong trình soạn thảo. Hãy dùng Lưu, ghi thẳng ra tệp.
+    zh-CN: 脚本太大，无法复制或在编辑器中打开。请使用“保存”，它会直接写入文件。
   query_key:
     en: "Key:"
     vi: "Khoá:"
+    zh-CN: 键：
   query_read_first:
     en: The key is chosen from the columns the queries return.
     vi: Khoá được chọn trong các cột mà truy vấn trả về.
+    zh-CN: 键从查询返回的列中选择。
   source_query:
     en: Source query
     vi: Truy vấn nguồn
+    zh-CN: 源端查询
   target_query:
     en: Target query
     vi: Truy vấn đích
+    zh-CN: 目标端查询
   read_columns:
     en: Read columns
     vi: Đọc cột
+    zh-CN: 读取列
   pairs_loading:
     en: Reading the tables…
     vi: Đang đọc danh sách bảng…
+    zh-CN: 正在读取表…
   pairs_summary:
     en: "%{tables} tables, %{ticked} ticked · %{identical} identical, %{differs} differ, %{only_source} only in the source, %{only_target} only in the target, %{errors} failed"
     vi: "%{tables} bảng, đã tick %{ticked} · %{identical} giống nhau, %{differs} khác nhau, %{only_source} chỉ ở nguồn, %{only_target} chỉ ở đích, %{errors} lỗi"
+    zh-CN: "%{tables} 张表，已勾选 %{ticked} 张 · 相同 %{identical}，有差异 %{differs}，仅源端有 %{only_source}，仅目标端有 %{only_target}，失败 %{errors}"
   pair_only_source:
     en: only in the source
     vi: chỉ ở nguồn
+    zh-CN: 仅在源端
   pair_only_target:
     en: only in the target
     vi: chỉ ở đích
+    zh-CN: 仅在目标端
   pair_running:
     en: comparing…
     vi: đang so sánh…
+    zh-CN: 正在对比…
   pair_identical:
     en: identical
     vi: giống nhau
+    zh-CN: 相同
   pair_differs:
     en: "differs: %{count} rows"
     vi: "khác: %{count} dòng"
+    zh-CN: 有差异：%{count} 行
   pair_error:
     en: "error: %{error}"
     vi: "lỗi: %{error}"
+    zh-CN: 错误：%{error}

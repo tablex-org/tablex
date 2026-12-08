@@ -3,37 +3,49 @@ agent_settings:
   title:
     en: Change the agent settings
     vi: Đổi cài đặt của agent
+    zh-CN: 更改智能体设置
   loosens:
     en: "An AI agent asks to change how tablex asks about agent changes. Something here asks less or allows more, so it needs your approval. Nothing changes unless you approve."
     vi: "Một agent AI muốn đổi cách tablex hỏi về thay đổi của agent. Có mục ở đây hỏi ít hơn hoặc cho phép nhiều hơn, nên cần bạn duyệt. Không có gì thay đổi nếu bạn không duyệt."
+    zh-CN: 有 AI 智能体请求更改 tablex 询问智能体更改的方式。其中有的设置会减少询问或放宽权限，因此需要你的批准。未经批准不会有任何更改。
   none:
     en: none
     vi: không có
+    zh-CN: 无
   line:
     global_level:
       en: "Ask before agent changes (every connection): %{before} → %{after}"
       vi: "Hỏi trước thay đổi của agent (mọi kết nối): %{before} → %{after}"
+      zh-CN: 智能体更改前询问（所有连接）：%{before} → %{after}
     ask_in:
       en: "Ask for agent approvals in: %{before} → %{after}"
       vi: "Hỏi duyệt thay đổi của agent ở: %{before} → %{after}"
+      zh-CN: 智能体审批的询问位置：%{before} → %{after}
     approval_wait:
       en: "Longest wait for an approval: %{before} → %{after}"
       vi: "Thời gian chờ duyệt tối đa: %{before} → %{after}"
+      zh-CN: 审批的最长等待时间：%{before} → %{after}
     type_level:
       en: "Connection type %{target}: Ask before agent changes: %{before} → %{after}"
       vi: "Loại kết nối %{target}: Hỏi trước thay đổi của agent: %{before} → %{after}"
+      zh-CN: 连接类型 %{target}：智能体更改前询问：%{before} → %{after}
     type_access:
       en: "Connection type %{target}: Agent access: %{before} → %{after}"
       vi: "Loại kết nối %{target}: Quyền của agent: %{before} → %{after}"
+      zh-CN: 连接类型 %{target}：智能体访问：%{before} → %{after}
     folder_level:
       en: "Folder %{target}: Ask before agent changes: %{before} → %{after}"
       vi: "Thư mục %{target}: Hỏi trước thay đổi của agent: %{before} → %{after}"
+      zh-CN: 文件夹 %{target}：智能体更改前询问：%{before} → %{after}
     connection_level:
       en: "Connection %{target}: Ask before agent changes: %{before} → %{after}"
       vi: "Kết nối %{target}: Hỏi trước thay đổi của agent: %{before} → %{after}"
+      zh-CN: 连接 %{target}：智能体更改前询问：%{before} → %{after}
     connection_access:
       en: "Connection %{target}: Agent access: %{before} → %{after}"
       vi: "Kết nối %{target}: Quyền của agent: %{before} → %{after}"
+      zh-CN: 连接 %{target}：智能体访问：%{before} → %{after}
     production_databases:
       en: "Connection %{target}: Production databases: %{before} → %{after}"
       vi: "Kết nối %{target}: Cơ sở dữ liệu production: %{before} → %{after}"
+      zh-CN: 连接 %{target}：生产数据库：%{before} → %{after}

@@ -4,74 +4,98 @@ security:
     title:
       en: "No system keyring found"
       vi: "Không tìm thấy kho khoá hệ thống"
+      zh-CN: 未找到系统密钥环
     intro:
       en: "tablex keeps saved passwords encrypted. The key to them normally lives in the system keyring (Secret Service), but none is running here. That is common with i3, sway or Hyprland, over SSH or in WSL."
       vi: "tablex lưu mật khẩu đã mã hoá. Khoá của chúng thường nằm trong kho khoá hệ thống (Secret Service), nhưng ở đây không có kho nào đang chạy. Điều này hay gặp với i3, sway, Hyprland, qua SSH hoặc trong WSL."
+      zh-CN: tablex 会加密保存的密码。解锁它们的密钥通常存放在系统密钥环（Secret Service）中，但这里没有运行密钥环。这在 i3、sway、Hyprland 下，以及通过 SSH 或在 WSL 中很常见。
     file:
       en: "Store the key in a local file: passwords are saved, and the key sits in a file only you can read. This is less secure: anyone who can read your files can decrypt the saved passwords."
       vi: "Lưu khoá trong một tệp cục bộ: mật khẩu được lưu, còn khoá nằm trong một tệp chỉ bạn đọc được. Cách này kém an toàn hơn: bất kỳ ai đọc được tệp của bạn đều giải mã được các mật khẩu đã lưu."
+      zh-CN: 将密钥存放在本地文件：密码会被保存，密钥存放在只有你能读取的文件中。安全性较低：任何能读取你文件的人都可以解密已保存的密码。
     none:
       en: "Don't save passwords: tablex asks for the password each time you connect."
       vi: "Không lưu mật khẩu: tablex hỏi mật khẩu mỗi lần bạn kết nối."
+      zh-CN: 不保存密码：每次连接时 tablex 都会询问密码。
     keyring:
       en: "To get a keyring instead, install gnome-keyring, enable the Secret Service in KWallet, or turn on Secret Service integration in KeePassXC, then restart tablex. You can change this later in Settings > Security."
       vi: "Muốn dùng kho khoá hệ thống, hãy cài gnome-keyring, bật Secret Service trong KWallet hoặc bật tích hợp Secret Service trong KeePassXC, rồi khởi động lại tablex. Bạn có thể đổi lại trong Cài đặt > Bảo mật."
+      zh-CN: 如需使用密钥环，请安装 gnome-keyring、在 KWallet 中启用 Secret Service，或在 KeePassXC 中开启 Secret Service 集成，然后重启 tablex。以后可在 设置 > 安全 中更改。
     unreachable_title:
       en: "Your saved passwords are out of reach"
       vi: "Không truy cập được các mật khẩu đã lưu"
+      zh-CN: 无法访问已保存的密码
     unreachable:
       en: "The saved passwords are encrypted with a key that is most likely in the system keyring of your desktop session, and no keyring is running here. Nothing was changed or lost. To use them, start or unlock the keyring (or run tablex in the desktop session) and restart tablex."
       vi: "Các mật khẩu đã lưu được mã hoá bằng một khoá rất có thể nằm trong kho khoá hệ thống của phiên desktop, còn ở đây không có kho khoá nào đang chạy. Không có gì bị đổi hay mất. Để dùng chúng, hãy khởi động hoặc mở khoá kho khoá (hoặc chạy tablex trong phiên desktop) rồi khởi động lại tablex."
+      zh-CN: 已保存的密码使用一个密钥加密，该密钥很可能在你桌面会话的系统密钥环中，而这里没有运行密钥环。没有任何内容被更改或丢失。要使用它们，请启动或解锁密钥环（或在桌面会话中运行 tablex），然后重启 tablex。
     unreachable_session:
       en: "Until then tablex saves nothing and connections ask for their password. This is not remembered: tablex asks again at the next start."
       vi: "Cho đến lúc đó tablex không lưu gì và các kết nối sẽ hỏi mật khẩu. Lựa chọn này không được nhớ: tablex sẽ hỏi lại ở lần khởi động sau."
+      zh-CN: 在此之前，tablex 不会保存任何内容，连接会询问密码。此选择不会被记住：下次启动时 tablex 会再次询问。
     session_no_save:
       en: "Don't save passwords for this session"
       vi: "Không lưu mật khẩu trong phiên này"
+      zh-CN: 本次会话不保存密码
     use_file:
       en: "Store the key in a local file"
       vi: "Lưu khoá trong tệp cục bộ"
+      zh-CN: 将密钥存放在本地文件
     no_save:
       en: "Don't save passwords"
       vi: "Không lưu mật khẩu"
+      zh-CN: 不保存密码
   page:
     heading:
       en: "Saved passwords"
       vi: "Mật khẩu đã lưu"
+      zh-CN: 已保存的密码
     in_keyring:
       en: "The key to your saved passwords is in the system keyring."
       vi: "Khoá của các mật khẩu đã lưu nằm trong kho khoá hệ thống."
+      zh-CN: 已保存密码的密钥位于系统密钥环中。
     in_file:
       en: "The key to your saved passwords is in a local file: %{path}. This is less secure: anyone who can read your files can decrypt them."
       vi: "Khoá của các mật khẩu đã lưu nằm trong một tệp cục bộ: %{path}. Cách này kém an toàn hơn: bất kỳ ai đọc được tệp của bạn đều giải mã được chúng."
+      zh-CN: 已保存密码的密钥位于本地文件：%{path}。安全性较低：任何能读取你文件的人都可以解密它们。
     not_saving:
       en: "Passwords are not saved: tablex asks for the password each time you connect."
       vi: "Mật khẩu không được lưu: tablex hỏi mật khẩu mỗi lần bạn kết nối."
+      zh-CN: 不保存密码：每次连接时 tablex 都会询问密码。
     no_keyring:
       en: "No system keyring is running. Install gnome-keyring, enable the Secret Service in KWallet, or turn on Secret Service integration in KeePassXC, then restart tablex."
       vi: "Không có kho khoá hệ thống nào đang chạy. Hãy cài gnome-keyring, bật Secret Service trong KWallet hoặc bật tích hợp Secret Service trong KeePassXC, rồi khởi động lại tablex."
+      zh-CN: 没有运行系统密钥环。请安装 gnome-keyring、在 KWallet 中启用 Secret Service，或在 KeePassXC 中开启 Secret Service 集成，然后重启 tablex。
     checking:
       en: "Looking for a system keyring…"
       vi: "Đang tìm kho khoá hệ thống…"
+      zh-CN: 正在查找系统密钥环…
     use_keyring:
       en: "Move the key to the system keyring"
       vi: "Chuyển khoá vào kho khoá hệ thống"
+      zh-CN: 将密钥移到系统密钥环
     use_keyring_again:
       en: "Use the system keyring"
       vi: "Dùng kho khoá hệ thống"
+      zh-CN: 使用系统密钥环
   changed:
     file:
       en: "The key is now stored in a local file."
       vi: "Khoá hiện được lưu trong tệp cục bộ."
+      zh-CN: 密钥现在存放在本地文件中。
     keyring:
       en: "The key is now in the system keyring."
       vi: "Khoá hiện nằm trong kho khoá hệ thống."
+      zh-CN: 密钥现在位于系统密钥环中。
     session:
       en: "Passwords are not saved in this session. Connections ask for the password."
       vi: "Mật khẩu không được lưu trong phiên này. Các kết nối sẽ hỏi mật khẩu."
+      zh-CN: 本次会话不保存密码，连接会询问密码。
     none:
       en: "Passwords are no longer saved. Connections ask for the password."
       vi: "Mật khẩu không còn được lưu. Các kết nối sẽ hỏi mật khẩu."
+      zh-CN: 不再保存密码，连接会询问密码。
     failed:
       en: "Could not change where the key is stored: %{error}"
       vi: "Không đổi được nơi lưu khoá: %{error}"
+      zh-CN: 无法更改密钥的存放位置：%{error}

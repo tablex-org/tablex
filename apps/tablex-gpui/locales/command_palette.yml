@@ -4,546 +4,706 @@ command_palette:
     title:
       en: "New Query"
       vi: "Truy vấn mới"
+      zh-CN: 新建查询
     detail:
       en: "Open a query editor for the selected sidebar node"
       vi: "Mở trình soạn truy vấn cho mục đang chọn trên thanh bên"
+      zh-CN: 为所选侧边栏节点打开查询编辑器
   new_connection:
     title:
       en: "New Connection"
       vi: "Kết nối mới"
+      zh-CN: 新建连接
     detail:
       en: "Add a database connection"
       vi: "Thêm một kết nối cơ sở dữ liệu"
+      zh-CN: 添加数据库连接
   save_query:
     title:
       en: "Save Script"
       vi: "Lưu script"
+      zh-CN: 保存脚本
     detail:
       en: "Save the active query (its file, when it has one)"
       vi: "Lưu truy vấn đang mở (vào tệp của nó, nếu có)"
+      zh-CN: 保存当前查询（若有文件则保存到文件）
   save_sql_file_as:
     title:
       en: "Save SQL File As"
       vi: "Lưu tệp SQL thành"
+      zh-CN: SQL 文件另存为
     detail:
       en: "Write the query to a .sql file and keep the tab bound to it"
       vi: "Ghi truy vấn ra tệp .sql và giữ tab gắn với tệp đó"
+      zh-CN: 把查询写入 .sql 文件，并让标签页绑定到该文件
   open_sql_file:
     title:
       en: "Open SQL File"
       vi: "Mở tệp SQL"
+      zh-CN: 打开 SQL 文件
     detail:
       en: "Open a .sql file in a query tab"
       vi: "Mở tệp .sql trong một tab truy vấn"
+      zh-CN: 在查询标签页中打开 .sql 文件
   run_sql_file:
     title:
       en: "Run SQL File"
       vi: "Chạy tệp SQL"
+      zh-CN: 运行 SQL 文件
     detail:
       en: "Run a .sql file of any size on a connection, without opening it"
       vi: "Chạy tệp .sql có kích thước bất kỳ trên một kết nối, không cần mở tệp"
+      zh-CN: 在连接上运行任意大小的 .sql 文件，无需打开它
   run_on_databases:
     title:
       en: "Run on Databases"
       vi: "Chạy trên nhiều CSDL"
+      zh-CN: 在多个数据库上运行
     detail:
       en: "Run the statements of the SQL editor on several databases or connections at once"
       vi: "Chạy các câu lệnh của trình soạn SQL trên nhiều cơ sở dữ liệu hoặc kết nối cùng lúc"
+      zh-CN: 同时在多个数据库或连接上运行 SQL 编辑器中的语句
   open_data_file:
     title:
       en: "Open Data File"
       vi: "Mở tệp dữ liệu"
+      zh-CN: 打开数据文件
     detail:
       en: "Open a CSV, TSV, JSON, NDJSON or Parquet file as a table"
       vi: "Mở tệp CSV, TSV, JSON, NDJSON hoặc Parquet như một bảng"
+      zh-CN: 把 CSV、TSV、JSON、NDJSON 或 Parquet 文件作为表打开
   backup_database:
     title:
       en: "Backup Database"
       vi: "Sao lưu cơ sở dữ liệu"
+      zh-CN: 备份数据库
     detail:
       en: "Back a PostgreSQL, MySQL or MariaDB database up with pg_dump or mysqldump"
       vi: "Sao lưu cơ sở dữ liệu PostgreSQL, MySQL hoặc MariaDB bằng pg_dump hoặc mysqldump"
+      zh-CN: 用 pg_dump 或 mysqldump 备份 PostgreSQL、MySQL 或 MariaDB 数据库
   restore_database:
     title:
       en: "Restore Database"
       vi: "Khôi phục cơ sở dữ liệu"
+      zh-CN: 恢复数据库
     detail:
       en: "Restore a backup with pg_restore, or an SQL script with Run SQL File"
       vi: "Khôi phục bản sao lưu bằng pg_restore, hoặc script SQL bằng Chạy tệp SQL"
+      zh-CN: 用 pg_restore 恢复备份，或用“运行 SQL 文件”恢复 SQL 脚本
   users_and_privileges:
     title:
       en: "Users & Privileges"
       vi: "Người dùng & quyền"
+      zh-CN: 用户与权限
     detail:
       en: "List, create, alter and drop the roles of PostgreSQL or the users of MySQL and MariaDB, and grant privileges, through a reviewed change-set"
       vi: "Liệt kê, tạo, sửa và xoá role của PostgreSQL hoặc người dùng của MySQL và MariaDB, và cấp quyền, qua một bộ thay đổi được xem lại"
+      zh-CN: 列出、创建、修改和删除 PostgreSQL 的角色或 MySQL 和 MariaDB 的用户，并通过经过审阅的变更集授予权限
   process_list:
     title:
       en: "Process List"
       vi: "Danh sách tiến trình"
+      zh-CN: 进程列表
     detail:
       en: "List the sessions running on the focused connection's server, and cancel a query or kill a session after a confirmation (PostgreSQL, MySQL, MariaDB, ClickHouse)"
       vi: "Liệt kê các phiên đang chạy trên máy chủ của kết nối đang chọn, rồi huỷ truy vấn hoặc kết thúc phiên sau khi xác nhận (PostgreSQL, MySQL, MariaDB, ClickHouse)"
+      zh-CN: 列出当前连接所在服务器上运行的会话，并在确认后取消查询或终止会话（PostgreSQL、MySQL、MariaDB、ClickHouse）
   server_dashboard:
     title:
       en: "Server Dashboard"
       vi: "Bảng điều khiển máy chủ"
+      zh-CN: 服务器仪表盘
     detail:
       en: "Live charts of the focused connection's server (sessions, transactions, queries per second, cache hit ratio, memory), refreshed every few seconds, with the last 15 minutes in memory; Top queries on PostgreSQL with pg_stat_statements (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis, MongoDB)"
       vi: "Biểu đồ trực tiếp của máy chủ thuộc kết nối đang chọn (phiên, giao dịch, truy vấn mỗi giây, tỉ lệ trúng cache, bộ nhớ), làm mới sau vài giây, giữ 15 phút gần nhất trong bộ nhớ; Top queries trên PostgreSQL có pg_stat_statements (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis, MongoDB)"
+      zh-CN: 当前连接所在服务器的实时图表（会话、事务、每秒查询数、缓存命中率、内存），每隔几秒刷新，内存中保留最近 15 分钟；PostgreSQL 上有基于 pg_stat_statements 的热门查询（PostgreSQL、MySQL、MariaDB、ClickHouse、Redis、MongoDB）
   redis_slowlog:
     title:
       en: "Redis Slowlog"
       vi: "Slowlog Redis"
+      zh-CN: Redis 慢日志
     detail:
       en: "List the commands the Redis server logged for being slow, and reset the log after a confirmation (Redis and Valkey)"
       vi: "Liệt kê các lệnh máy chủ Redis đã ghi lại vì chạy chậm, và xoá log sau khi xác nhận (Redis và Valkey)"
+      zh-CN: 列出 Redis 服务器因过慢而记录的命令，并在确认后重置日志（Redis 和 Valkey）
   redis_pubsub:
     title:
       en: "Redis Pub/Sub"
       vi: "Pub/Sub Redis"
+      zh-CN: Redis 发布/订阅
     detail:
       en: "Subscribe to channels and patterns of a Redis server, watch the messages live, and publish one (Redis and Valkey)"
       vi: "Đăng ký kênh và mẫu của máy chủ Redis, xem tin nhắn trực tiếp và gửi một tin (Redis và Valkey)"
+      zh-CN: 订阅 Redis 服务器的频道和模式，实时查看消息，并发布消息（Redis 和 Valkey）
   schema_compare:
     title:
       en: "Compare Schemas"
       vi: "So sánh hai schema"
+      zh-CN: 对比模式
     detail:
       en: "Compare the schema selected in the navigator with another one, see what differs and make a script that makes the target like the source (SQL connections)"
       vi: "So sánh schema đang chọn trong trình duyệt với schema khác, xem điểm khác nhau và tạo script đưa đích về giống nguồn (kết nối SQL)"
+      zh-CN: 把导航器中选中的模式与另一个模式对比，查看差异，并生成使目标与源端一致的脚本（SQL 连接）
   find_data:
     title:
       en: "Find Data in Database"
       vi: "Tìm dữ liệu trong cơ sở dữ liệu"
+      zh-CN: 在数据库中查找数据
     detail:
       en: "Search every table of the schema selected in the navigator for a value, with the hits grouped by table (SQL connections)"
       vi: "Tìm một giá trị trong mọi bảng của schema đang chọn trong trình duyệt, kết quả nhóm theo bảng (kết nối SQL)"
+      zh-CN: 在导航器中选中的模式的每张表中搜索某个值，命中结果按表分组（SQL 连接）
   query_builder:
     title:
       en: "Build Query"
       vi: "Tạo truy vấn trực quan"
+      zh-CN: 构建查询
     detail:
       en: "Design a SELECT by dragging tables onto a canvas, joining them and ticking columns; the SQL is written for you (SQL connections)"
       vi: "Thiết kế câu SELECT bằng cách kéo bảng vào khung, nối bảng và chọn cột; SQL được viết sẵn (kết nối SQL)"
+      zh-CN: 把表拖到画布上、联接它们并勾选列来设计 SELECT；SQL 由工具为你写好（SQL 连接）
   data_dictionary:
     title:
       en: "Export Data Dictionary"
       vi: "Xuất từ điển dữ liệu"
+      zh-CN: 导出数据字典
     detail:
       en: "Write the tables, views and columns of the schema or database selected in the navigator (collections of a MongoDB database) to a Markdown or HTML file"
       vi: "Ghi bảng, view và cột của schema hoặc cơ sở dữ liệu đang chọn trong trình duyệt (collection của cơ sở dữ liệu MongoDB) ra tệp Markdown hoặc HTML"
+      zh-CN: 把导航器中选中的模式或数据库的表、视图和列（MongoDB 数据库则是集合）写入 Markdown 或 HTML 文件
   compare_data:
     title:
       en: "Compare Data"
       vi: "So sánh dữ liệu"
+      zh-CN: 对比数据
     detail:
       en: "Compare the rows of the table selected in the navigator with the rows of another table, see what differs and make a script that makes the target like the source (SQL connections)"
       vi: "So sánh các dòng của bảng đang chọn trong trình duyệt với các dòng của bảng khác, xem điểm khác nhau và tạo script đưa đích về giống nguồn (kết nối SQL)"
+      zh-CN: 把导航器中选中的表的行与另一张表的行对比，查看差异，并生成使目标与源端一致的脚本（SQL 连接）
   generate_test_data:
     title:
       en: "Generate Test Data"
       vi: "Tạo dữ liệu thử"
+      zh-CN: 生成测试数据
     detail:
       en: "Fill the table selected in the navigator with made-up rows: a generator for each column, a seed for the same rows every time, foreign keys and unique keys respected (SQL connections)"
       vi: "Điền các dòng giả vào bảng đang chọn trong trình duyệt: mỗi cột một bộ tạo, seed để có cùng các dòng mỗi lần, tôn trọng khoá ngoại và khoá duy nhất (kết nối SQL)"
+      zh-CN: 用虚构的行填充导航器中选中的表：每列有各自的生成器，可用种子每次生成相同的行，并遵守外键和唯一键（SQL 连接）
   format_sql:
     title:
       en: "Format SQL"
       vi: "Định dạng SQL"
+      zh-CN: 格式化 SQL
     detail:
       en: "Re-lay out the selected statements, or the whole editor"
       vi: "Dàn lại các câu lệnh đang chọn, hoặc cả trình soạn thảo"
+      zh-CN: 重新排版所选语句，或整个编辑器
   compare_selection_with_clipboard:
     title:
       en: "Compare Selection with Clipboard"
       vi: "So sánh vùng chọn với clipboard"
+      zh-CN: 将所选内容与剪贴板对比
     detail:
       en: "Diff the editor's selection (or all its text) against the clipboard"
       vi: "So sánh vùng chọn của trình soạn thảo (hoặc cả văn bản) với clipboard"
+      zh-CN: 将编辑器中的所选内容（或全部文本）与剪贴板进行差异对比
   compare_cell_with_clipboard:
     title:
       en: "Compare Cell with Clipboard"
       vi: "So sánh ô với clipboard"
+      zh-CN: 将单元格与剪贴板对比
     detail:
       en: "Diff the selected cell of the results against the clipboard"
       vi: "So sánh ô đang chọn của kết quả với clipboard"
+      zh-CN: 将结果中选中的单元格与剪贴板进行差异对比
   explain_plan:
     title:
       en: "Explain"
       vi: "Giải thích"
+      zh-CN: 执行计划
     detail:
       en: "Show the execution plan of the statement"
       vi: "Hiện kế hoạch thực thi của câu lệnh"
+      zh-CN: 显示语句的执行计划
   explain_plan_analyze:
     title:
       en: "Explain Analyze"
       vi: "Giải thích và phân tích"
+      zh-CN: 分析执行计划
     detail:
       en: "Run the statement and show its plan with timings (read-only statements)"
       vi: "Chạy câu lệnh và hiện kế hoạch kèm thời gian (câu lệnh chỉ đọc)"
+      zh-CN: 运行语句并显示带耗时的执行计划（只读语句）
   commit_transaction:
     title:
       en: "Commit Transaction"
       vi: "Commit giao dịch"
+      zh-CN: 提交事务
     detail:
       en: "Commit the open transaction of the query tab"
       vi: "Commit giao dịch đang mở của tab truy vấn"
+      zh-CN: 提交查询标签页中打开的事务
   rollback_transaction:
     title:
       en: "Roll Back Transaction"
       vi: "Roll back giao dịch"
+      zh-CN: 回滚事务
     detail:
       en: "Roll back the open transaction of the query tab"
       vi: "Roll back giao dịch đang mở của tab truy vấn"
+      zh-CN: 回滚查询标签页中打开的事务
   toggle_auto_commit:
     title:
       en: "Toggle Auto-commit / Manual"
       vi: "Đổi tự động commit / thủ công"
+      zh-CN: 切换自动提交 / 手动
     detail:
       en: "Switch the query tab between auto-commit and manual commit"
       vi: "Chuyển tab truy vấn giữa tự động commit và commit thủ công"
+      zh-CN: 在自动提交和手动提交之间切换查询标签页
   pending_transactions:
     title:
       en: "Pending Transactions"
       vi: "Giao dịch đang chờ"
+      zh-CN: 待处理的事务
     detail:
       en: "List every open transaction, and commit or roll back each or the selected"
       vi: "Liệt kê mọi giao dịch đang mở, rồi commit hoặc roll back từng cái hoặc các cái đã chọn"
+      zh-CN: 列出所有打开的事务，并提交或回滚每一个或所选的事务
   find_in_results:
     title:
       en: "Find in Results"
       vi: "Tìm trong kết quả"
+      zh-CN: 在结果中查找
     detail:
       en: "Search the result grid"
       vi: "Tìm trong lưới kết quả"
+      zh-CN: 搜索结果网格
   toggle_results:
     title:
       en: "Toggle Results"
       vi: "Bật/tắt kết quả"
+      zh-CN: 切换结果
     detail:
       en: "Hide or show the results of the active query tab"
       vi: "Ẩn hoặc hiện kết quả của tab truy vấn đang mở"
+      zh-CN: 隐藏或显示当前查询标签页的结果
   toggle_vim_mode:
     title:
       en: "Toggle Vim Mode"
       vi: "Bật/tắt chế độ Vim"
+      zh-CN: 切换 Vim 模式
     detail:
       en: "Turn Vim keys on or off in the active editor"
       vi: "Bật hoặc tắt phím Vim trong trình soạn thảo đang mở"
+      zh-CN: 在当前编辑器中开启或关闭 Vim 键位
   close_tab:
     title:
       en: "Close Tab"
       vi: "Đóng tab"
+      zh-CN: 关闭标签页
     detail:
       en: "Close the active tab"
       vi: "Đóng tab đang mở"
+      zh-CN: 关闭当前标签页
   reopen_closed_tab:
     title:
       en: "Reopen Closed Tab"
       vi: "Mở lại tab đã đóng"
+      zh-CN: 重新打开已关闭的标签页
     detail:
       en: "Bring back the tab closed last"
       vi: "Mở lại tab vừa đóng gần nhất"
+      zh-CN: 恢复最近关闭的标签页
   driver_manager:
     title:
       en: "Driver Manager"
       vi: "Quản lý driver"
+      zh-CN: 驱动管理器
     detail:
       en: "Install and manage database drivers"
       vi: "Cài đặt và quản lý driver cơ sở dữ liệu"
+      zh-CN: 安装和管理数据库驱动
   settings:
     title:
       en: "Settings"
       vi: "Cài đặt"
+      zh-CN: 设置
     detail:
       en: "Open application settings"
       vi: "Mở cài đặt ứng dụng"
+      zh-CN: 打开应用设置
   error_log:
     title:
       en: "Error Log"
       vi: "Nhật ký lỗi"
+      zh-CN: 错误日志
     detail:
       en: "Show the event and error log"
       vi: "Hiện nhật ký sự kiện và lỗi"
+      zh-CN: 显示事件和错误日志
   query_history:
     title:
       en: "Query History"
       vi: "Lịch sử truy vấn"
+      zh-CN: 查询历史
     detail:
       en: "Search what was run on every connection, and the calls MCP clients made"
       vi: "Tìm những gì đã chạy trên mọi kết nối, và các lời gọi của client MCP"
+      zh-CN: 搜索所有连接上运行过的内容，以及 MCP 客户端发出的调用
   tasks:
     title:
       en: "Tasks"
       vi: "Tác vụ"
+      zh-CN: 任务
     detail:
       en: "Saved transfers, backups, comparisons and SQL scripts with a schedule: run them now, see their history"
       vi: "Các tác vụ đã lưu (chuyển dữ liệu, sao lưu, so sánh, script SQL) kèm lịch chạy: chạy ngay, xem lịch sử"
+      zh-CN: 带计划的已保存传输、备份、对比和 SQL 脚本：立即运行，查看其历史
   assistant:
     title:
       en: "AI Assistant"
       vi: "Trợ lý AI"
+      zh-CN: AI 助手
     detail:
       en: "Show or hide the AI assistant panel"
       vi: "Hiện hoặc ẩn bảng trợ lý AI"
+      zh-CN: 显示或隐藏 AI 助手面板
   explain_query:
     title:
       en: "Assistant: Explain Query"
       vi: "Trợ lý: Giải thích truy vấn"
+      zh-CN: 助手：解释查询
     detail:
       en: "Ask the assistant to explain the selected SQL, or the whole editor"
       vi: "Nhờ trợ lý giải thích SQL đang chọn, hoặc cả trình soạn thảo"
+      zh-CN: 请助手解释所选 SQL 或整个编辑器
   fix_query:
     title:
       en: "Assistant: Fix Query"
       vi: "Trợ lý: Sửa truy vấn"
+      zh-CN: 助手：修复查询
     detail:
       en: "Ask the assistant to fix the SQL whose last run failed, with the error"
       vi: "Nhờ trợ lý sửa SQL vừa chạy lỗi, kèm thông báo lỗi"
+      zh-CN: 请助手根据错误修复上次运行失败的 SQL
   optimise_query:
     title:
       en: "Assistant: Optimise Query"
       vi: "Trợ lý: Tối ưu truy vấn"
+      zh-CN: 助手：优化查询
     detail:
       en: "Ask the assistant to make the selected SQL, or the whole editor, faster"
       vi: "Nhờ trợ lý làm SQL đang chọn, hoặc cả trình soạn thảo, chạy nhanh hơn"
+      zh-CN: 请助手让所选 SQL 或整个编辑器运行得更快
   focus_sidebar:
     title:
       en: "Focus Sidebar"
       vi: "Chuyển tiêu điểm sang thanh bên"
+      zh-CN: 聚焦侧边栏
     detail:
       en: "Move keyboard focus to the connection tree"
       vi: "Chuyển tiêu điểm bàn phím sang cây kết nối"
+      zh-CN: 将键盘焦点移到连接树
   toggle_sidebar:
     title:
       en: "Toggle Sidebar"
       vi: "Bật/tắt thanh bên"
+      zh-CN: 切换侧边栏
     detail:
       en: "Show or hide the sidebar"
       vi: "Hiện hoặc ẩn thanh bên"
+      zh-CN: 显示或隐藏侧边栏
   reveal_active_tab:
     title:
       en: "Reveal Active Tab in Sidebar"
       vi: "Định vị tab đang mở trên thanh bên"
+      zh-CN: 在侧边栏中定位当前标签页
     detail:
       en: "Locate the active tab's object in the tree"
       vi: "Tìm đối tượng của tab đang mở trong cây"
+      zh-CN: 在树中定位当前标签页的对象
   collapse_sidebar:
     title:
       en: "Collapse Sidebar Tree"
       vi: "Thu gọn cây thanh bên"
+      zh-CN: 折叠侧边栏树
     detail:
       en: "Collapse every expanded tree node"
       vi: "Thu gọn mọi nút đang mở của cây"
+      zh-CN: 折叠所有已展开的树节点
   go_to_object:
     title:
       en: "Go to Object"
       vi: "Đi tới đối tượng"
+      zh-CN: 转到对象
     detail:
       en: "Jump to a table, view, function or collection"
       vi: "Nhảy tới bảng, view, hàm hoặc collection"
+      zh-CN: 跳转到表、视图、函数或集合
   go_to_bookmark:
     title:
       en: "Go to Bookmark"
       vi: "Đi tới dấu trang"
+      zh-CN: 转到书签
     detail:
       en: "Open one of the bookmarks of the tree"
       vi: "Mở một trong các dấu trang của cây"
+      zh-CN: 打开树中的某个书签
   reconnect_connection:
     title:
       en: "Reconnect"
       vi: "Kết nối lại"
+      zh-CN: 重新连接
     detail:
       en: "Drop the session of the selected (or active tab's) connection and connect again"
       vi: "Bỏ phiên của kết nối đang chọn (hoặc của tab đang mở) và kết nối lại"
+      zh-CN: 丢弃所选连接（或当前标签页的连接）的会话并重新连接
   disconnect_all:
     title:
       en: "Disconnect All"
       vi: "Ngắt tất cả kết nối"
+      zh-CN: 全部断开
     detail:
       en: "Disconnect every connected connection"
       vi: "Ngắt mọi kết nối đang kết nối"
+      zh-CN: 断开所有已连接的连接
   view_diagram:
     title:
       en: "View Diagram"
       vi: "Xem sơ đồ"
+      zh-CN: 查看关系图
     detail:
       en: "ER diagram of the selected schema  (%{shortcut} on a database or schema)"
       vi: "Sơ đồ ER của schema đang chọn  (%{shortcut} trên cơ sở dữ liệu hoặc schema)"
+      zh-CN: 所选模式的 ER 图（在数据库或模式上按 %{shortcut}）
   new_diagram:
     title:
       en: "New Diagram"
       vi: "Sơ đồ mới"
+      zh-CN: 新建关系图
     detail:
       en: "Create an empty diagram on the connection and add tables from any schema"
       vi: "Tạo sơ đồ trống trên kết nối và thêm bảng từ bất kỳ schema nào"
+      zh-CN: 在连接上创建空关系图，并添加任意模式中的表
   open_diagram:
     title:
       en: "Open Diagram"
       vi: "Mở sơ đồ"
+      zh-CN: 打开关系图
     detail:
       en: "Open, rename, duplicate or delete the diagrams of the connection"
       vi: "Mở, đổi tên, nhân bản hoặc xoá các sơ đồ của kết nối"
+      zh-CN: 打开、重命名、创建副本或删除连接的关系图
   split_editor_right:
     title:
       en: "Split Editor Right"
       vi: "Chia trình soạn thảo sang phải"
+      zh-CN: 向右拆分编辑器
     detail:
       en: "Move the active tab into a new pane on the right"
       vi: "Chuyển tab đang mở sang một ngăn mới bên phải"
+      zh-CN: 把当前标签页移到右侧的新窗格
   split_editor_down:
     title:
       en: "Split Editor Down"
       vi: "Chia trình soạn thảo xuống dưới"
+      zh-CN: 向下拆分编辑器
     detail:
       en: "Move the active tab into a new pane below"
       vi: "Chuyển tab đang mở sang một ngăn mới bên dưới"
+      zh-CN: 把当前标签页移到下方的新窗格
   focus_next_pane:
     title:
       en: "Focus Next Pane"
       vi: "Chuyển tiêu điểm sang ngăn kế tiếp"
+      zh-CN: 聚焦下一个窗格
     detail:
       en: "Move focus to the next editor pane"
       vi: "Chuyển tiêu điểm sang ngăn soạn thảo kế tiếp"
+      zh-CN: 把焦点移到下一个编辑器窗格
   toggle_tab_rows:
     title:
       en: "Show Tabs in a Second Row"
       vi: "Hiện tab ở dòng thứ hai"
+      zh-CN: 在第二行显示标签页
     detail:
       en: "Group chips on one row, the active group's tabs on a second (groups tabs by connection)"
       vi: "Các nhóm nằm trên một dòng, tab của nhóm đang chọn nằm ở dòng thứ hai (nhóm tab theo kết nối)"
+      zh-CN: 分组标签放在一行，当前分组的标签页放在第二行（按连接对标签页分组）
   next_tab_group:
     title:
       en: "Next Tab Group"
       vi: "Nhóm tab kế tiếp"
+      zh-CN: 下一个标签页分组
     detail:
       en: "Show the next connection group of tabs"
       vi: "Hiện nhóm tab của kết nối kế tiếp"
+      zh-CN: 显示下一个连接的标签页分组
   previous_tab_group:
     title:
       en: "Previous Tab Group"
       vi: "Nhóm tab trước"
+      zh-CN: 上一个标签页分组
     detail:
       en: "Show the previous connection group of tabs"
       vi: "Hiện nhóm tab của kết nối trước"
+      zh-CN: 显示上一个连接的标签页分组
   about:
     title:
       en: "About tablex"
       vi: "Giới thiệu tablex"
+      zh-CN: 关于 tablex
     detail:
       en: "Show the application version"
       vi: "Hiện phiên bản ứng dụng"
+      zh-CN: 显示应用版本
   check_for_updates:
     title:
       en: "Check for Updates"
       vi: "Kiểm tra cập nhật"
+      zh-CN: 检查更新
     detail:
       en: "Ask GitHub whether a newer version of tablex exists"
       vi: "Hỏi GitHub xem có phiên bản tablex mới hơn không"
+      zh-CN: 向 GitHub 查询是否有更新版本的 tablex
   reset_saved_passwords:
     title:
       en: "Reset Saved Passwords…"
       vi: "Đặt lại mật khẩu đã lưu…"
+      zh-CN: 重置已保存的密码…
     detail:
       en: "Remove every saved password and the AI key, after a confirmation; connections and history are kept"
       vi: "Xoá mọi mật khẩu đã lưu và khoá AI sau khi xác nhận; kết nối và lịch sử được giữ lại"
+      zh-CN: 确认后移除所有已保存的密码和 AI 密钥；连接和历史会保留
   lock_now:
     title:
       en: "Lock tablex"
       vi: "Khoá tablex"
+      zh-CN: 锁定 tablex
     detail:
       en: "Forget the master password from memory; open connections stay open"
       vi: "Xoá mật khẩu chính khỏi bộ nhớ; các kết nối đang mở vẫn giữ nguyên"
+      zh-CN: 从内存中清除主密码；已打开的连接保持打开
   unlock_now:
     title:
       en: "Unlock tablex"
       vi: "Mở khoá tablex"
+      zh-CN: 解锁 tablex
     detail:
       en: "Enter the master password to use the saved passwords"
       vi: "Nhập mật khẩu chính để dùng các mật khẩu đã lưu"
+      zh-CN: 输入主密码以使用已保存的密码
   quit:
     title:
       en: "Quit tablex"
       vi: "Thoát tablex"
+      zh-CN: 退出 tablex
     detail:
       en: "Close tablex"
       vi: "Đóng tablex"
+      zh-CN: 关闭 tablex
   search_placeholder:
     en: "Search tabs, tables, connections, actions…"
     vi: "Tìm tab, bảng, kết nối, thao tác…"
+    zh-CN: 搜索标签页、表、连接、操作…
   goto_placeholder:
     en: "Go to table, view, function, collection…"
     vi: "Đi tới bảng, view, hàm, collection…"
+    zh-CN: 转到表、视图、函数、集合…
   no_match:
     en: No matching items
     vi: Không có mục phù hợp
+    zh-CN: 没有匹配项
   section_recent:
     en: Recent
     vi: Gần đây
+    zh-CN: 最近
   section_tabs:
     en: Open Tabs
     vi: Tab đang mở
+    zh-CN: 已打开的标签页
   section_actions:
     en: Actions
     vi: Thao tác
+    zh-CN: 操作
   section_connections:
     en: Connections
     vi: Kết nối
+    zh-CN: 连接
   section_scripts:
     en: Saved Scripts
     vi: Script đã lưu
+    zh-CN: 已保存的脚本
   section_pipelines:
     en: Saved Pipelines
     vi: Pipeline đã lưu
+    zh-CN: 已保存的管道
   section_databases:
     en: Databases
     vi: Cơ sở dữ liệu
+    zh-CN: 数据库
   section_schemas:
     en: Schemas
     vi: Schema
+    zh-CN: 模式
   section_tables:
     en: Tables
     vi: Bảng
+    zh-CN: 表
   section_views:
     en: Views
     vi: View
+    zh-CN: 视图
   section_collections:
     en: Collections
     vi: Collection
+    zh-CN: 集合
   section_routines:
     en: Routines
     vi: Hàm và thủ tục
+    zh-CN: 例程
   badge_tab:
     en: Tab
     vi: Tab
+    zh-CN: 标签页
   badge_action:
     en: Action
     vi: Thao tác
+    zh-CN: 操作
   badge_connection:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   badge_script:
     en: Script
     vi: Script
+    zh-CN: 脚本
   badge_pipeline:
     en: Pipeline
     vi: Pipeline
+    zh-CN: 管道
   badge_database:
     en: Database
     vi: CSDL
+    zh-CN: 数据库
   badge_schema:
     en: Schema
     vi: Schema
+    zh-CN: 模式
   badge_table:
     en: Table
     vi: Bảng
+    zh-CN: 表
   badge_view:
     en: View
     vi: View
+    zh-CN: 视图
   badge_collection:
     en: Collection
     vi: Collection
+    zh-CN: 集合
   badge_routine:
     en: Routine
     vi: Hàm
+    zh-CN: 例程

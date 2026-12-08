@@ -3,27 +3,36 @@ settings_ai:
   api_key_optional:
     en: "API key (optional)"
     vi: "Khoá API (không bắt buộc)"
+    zh-CN: API 密钥（可选）
   api_key:
     en: "API key"
     vi: "Khoá API"
+    zh-CN: API 密钥
   detail_optional:
     en: "%{provider} works without a key; add one only if your server asks for it. Kept in the system credential store, never in the settings file. Saving does not wait for Apply, and a saved key is never shown again."
     vi: "%{provider} hoạt động không cần khoá; chỉ thêm khi máy chủ của bạn yêu cầu. Khoá được giữ trong kho thông tin xác thực của hệ thống, không bao giờ nằm trong tệp cài đặt. Lưu không cần chờ Áp dụng, và khoá đã lưu sẽ không được hiển thị lại."
+    zh-CN: "%{provider} 无需密钥即可使用；仅当你的服务器要求时才需添加。密钥保存在系统凭据库中，不会写入设置文件。保存无需等待“应用”，已保存的密钥不会再次显示。"
   detail_required:
     en: "The %{provider} key. Kept in the system credential store, never in the settings file. Saving does not wait for Apply, and a saved key is never shown again."
     vi: "Khoá %{provider}. Được giữ trong kho thông tin xác thực của hệ thống, không bao giờ nằm trong tệp cài đặt. Lưu không cần chờ Áp dụng, và khoá đã lưu sẽ không được hiển thị lại."
+    zh-CN: "%{provider} 密钥。保存在系统凭据库中，不会写入设置文件。保存无需等待“应用”，已保存的密钥不会再次显示。"
   checking:
     en: "Checking…"
     vi: "Đang kiểm tra…"
+    zh-CN: 正在检查…
   saved:
     en: "Saved"
     vi: "Đã lưu"
+    zh-CN: 已保存
   not_set_optional:
     en: "Not set (optional)"
     vi: "Chưa đặt (không bắt buộc)"
+    zh-CN: 未设置（可选）
   not_set:
     en: "Not set"
     vi: "Chưa đặt"
+    zh-CN: 未设置
   unavailable:
     en: "Unavailable"
     vi: "Không khả dụng"
+    zh-CN: 不可用

@@ -3,96 +3,128 @@ connection_tls:
   prefer:
     en: "Encrypts when the server offers TLS, otherwise connects in clear text. Protects against passive eavesdropping only."
     vi: "Mã hoá khi máy chủ hỗ trợ TLS, nếu không thì kết nối dạng văn bản thường. Chỉ chống được nghe lén thụ động."
+    zh-CN: 服务器支持 TLS 时加密，否则以明文连接。仅能防范被动窃听。
   default_remote:
     en: "A new connection to a remote host requires TLS. A connection to this machine, and one saved without a TLS mode, uses TLS when the server offers it and clear text otherwise."
     vi: "Kết nối mới tới máy chủ từ xa bắt buộc dùng TLS. Kết nối tới chính máy này, và kết nối đã lưu không có chế độ TLS, dùng TLS khi máy chủ hỗ trợ, nếu không thì văn bản thường."
+    zh-CN: 连接远程主机的新连接必须使用 TLS。连接本机的连接，以及保存时没有 TLS 模式的连接，在服务器支持时使用 TLS，否则使用明文。
   sql_verified:
     en: "Encrypts everything; the server certificate is checked against the system trust store (or the CA file) and the host name."
     vi: "Mã hoá toàn bộ; chứng chỉ máy chủ được kiểm tra với kho tin cậy của hệ thống (hoặc tệp CA) và tên máy chủ."
+    zh-CN: 全部加密；根据系统信任库（或 CA 文件）和主机名校验服务器证书。
   sql_login_only:
     en: "Encrypts the login only; queries and results travel in clear text (a server that forces encryption still gets it)."
     vi: "Chỉ mã hoá phần đăng nhập; truy vấn và kết quả đi dưới dạng văn bản thường (máy chủ bắt buộc mã hoá vẫn sẽ được mã hoá)."
+    zh-CN: 仅加密登录过程；查询和结果以明文传输（强制加密的服务器仍会加密）。
   sql_require:
     en: "Encrypts everything but accepts any server certificate (a self-signed one): no protection against an active attacker."
     vi: "Mã hoá toàn bộ nhưng chấp nhận mọi chứng chỉ máy chủ (kể cả tự ký): không chống được kẻ tấn công chủ động."
+    zh-CN: 全部加密，但接受任何服务器证书（包括自签名证书）：无法防范主动攻击。
   never:
     en: "Never uses TLS."
     vi: "Không bao giờ dùng TLS."
+    zh-CN: 从不使用 TLS。
   mongo_default:
     en: "No TLS unless a CA or client certificate file is set below."
     vi: "Không dùng TLS trừ khi có đặt tệp CA hoặc chứng chỉ máy khách bên dưới."
+    zh-CN: 不使用 TLS，除非下方设置了 CA 或客户端证书文件。
   allow:
     en: "Clear text first; TLS only when the server refuses it."
     vi: "Thử văn bản thường trước; chỉ dùng TLS khi máy chủ từ chối."
+    zh-CN: 先使用明文；仅在服务器拒绝时才使用 TLS。
   mongo_require:
     en: "Encrypts but accepts any server certificate: no protection against an active attacker."
     vi: "Mã hoá nhưng chấp nhận mọi chứng chỉ máy chủ: không chống được kẻ tấn công chủ động."
+    zh-CN: 加密，但接受任何服务器证书：无法防范主动攻击。
   require:
     en: "TLS or an error. The certificate is verified against the CA file only when one is set."
     vi: "TLS hoặc báo lỗi. Chứng chỉ chỉ được kiểm tra với tệp CA khi có đặt tệp này."
+    zh-CN: 使用 TLS，否则报错。仅在设置了 CA 文件时才据此校验证书。
   verify_ca:
     en: "TLS with the certificate chain verified against the CA file (required); the host name is not checked."
     vi: "TLS với chuỗi chứng chỉ được kiểm tra bằng tệp CA (bắt buộc); không kiểm tra tên máy chủ."
+    zh-CN: 使用 TLS，并根据 CA 文件（必填）校验证书链；不检查主机名。
   verify_full:
     en: "TLS with the certificate chain and host name verified (the CA file or the system trust store)."
     vi: "TLS với chuỗi chứng chỉ và tên máy chủ được kiểm tra (tệp CA hoặc kho tin cậy của hệ thống)."
+    zh-CN: 使用 TLS，并校验证书链和主机名（使用 CA 文件或系统信任库）。
   ca_required:
     en: "%{label} needs a CA certificate file; use %{full} to verify against the system trust store"
     vi: "%{label} cần có tệp chứng chỉ CA; hãy dùng %{full} để kiểm tra với kho tin cậy của hệ thống"
+    zh-CN: "%{label} 需要 CA 证书文件；要根据系统信任库校验，请使用 %{full}"
   system_needs_verify_full:
     en: "A CA certificate of \"system\" works only with verify-full"
     vi: "Chứng chỉ CA là \"system\" chỉ dùng được với verify-full"
+    zh-CN: CA 证书设为“system”仅适用于 verify-full
   incomplete_key:
     en: "The client certificate and the client key must be given together"
     vi: "Chứng chỉ máy khách và khoá máy khách phải được cung cấp cùng nhau"
+    zh-CN: 客户端证书和客户端密钥必须同时提供
   incomplete_pem:
     en: "The client certificate file must hold both the certificate and its key"
     vi: "Tệp chứng chỉ máy khách phải chứa cả chứng chỉ và khoá của nó"
+    zh-CN: 客户端证书文件必须同时包含证书及其密钥
   files_tls_off:
     en: "TLS is off, but a CA or client certificate file is set; clear the files or turn TLS on"
     vi: "TLS đang tắt nhưng có đặt tệp CA hoặc chứng chỉ máy khách; hãy xoá các tệp hoặc bật TLS"
+    zh-CN: TLS 已关闭，但设置了 CA 或客户端证书文件；请清除这些文件或开启 TLS
   file_missing:
     en: "The %{what} file '%{path}' does not exist"
     vi: "Tệp %{what} '%{path}' không tồn tại"
+    zh-CN: "%{what}文件“%{path}”不存在"
   not_a_file:
     en: "The %{what} path '%{path}' is not a file"
     vi: "Đường dẫn %{what} '%{path}' không phải là tệp"
+    zh-CN: "%{what}路径“%{path}”不是文件"
   unreadable:
     en: "Cannot read the %{what} file '%{path}' (%{kind})"
     vi: "Không đọc được tệp %{what} '%{path}' (%{kind})"
+    zh-CN: 无法读取%{what}文件“%{path}”（%{kind}）
   trust_with_ca:
     en: "On (skip verification) accepts any certificate, so a CA file has no use: clear the CA file or choose On (verify certificate)"
     vi: "“Bật (bỏ qua xác minh)” chấp nhận mọi chứng chỉ nên tệp CA không có tác dụng: hãy xoá tệp CA hoặc chọn “Bật (xác minh chứng chỉ)”"
+    zh-CN: “开启（跳过验证）”接受任何证书，CA 文件没有用处：请清除 CA 文件，或选择“开启（验证证书）”
   passphrase:
     en: "'%{name}' would store a key passphrase in the connection URI, and no driver supports encrypted keys; decrypt the key (for example `openssl pkcs8 -in key.pem -out key-plain.pem`) and keep the file private"
     vi: "'%{name}' sẽ lưu cụm mật khẩu của khoá trong URI kết nối, mà không driver nào hỗ trợ khoá mã hoá; hãy giải mã khoá (ví dụ `openssl pkcs8 -in key.pem -out key-plain.pem`) và giữ tệp ở chế độ riêng tư"
+    zh-CN: “%{name}”会把密钥口令存入连接 URI，而且没有驱动支持加密的密钥；请先解密密钥（例如 `openssl pkcs8 -in key.pem -out key-plain.pem`），并妥善保管该文件
   what_ca:
     en: "CA certificate"
     vi: "chứng chỉ CA"
+    zh-CN: CA 证书
   what_cert:
     en: "client certificate"
     vi: "chứng chỉ máy khách"
+    zh-CN: 客户端证书
   what_cert_key:
     en: "client certificate and key"
     vi: "chứng chỉ và khoá máy khách"
+    zh-CN: 客户端证书和密钥
   what_key:
     en: "client key"
     vi: "khoá máy khách"
+    zh-CN: 客户端密钥
   ph_ca:
     en: "PEM file, e.g. /path/to/ca.pem"
     vi: "Tệp PEM, ví dụ /path/to/ca.pem"
+    zh-CN: PEM 文件，例如 /path/to/ca.pem
   ph_cert:
     en: "Optional PEM file"
     vi: "Tệp PEM (không bắt buộc)"
+    zh-CN: 可选的 PEM 文件
   ph_key:
     en: "Optional unencrypted PEM file"
     vi: "Tệp PEM không mã hoá (không bắt buộc)"
+    zh-CN: 可选的未加密 PEM 文件
   ph_server_name:
     en: "Optional, the name in the server certificate"
     vi: "Không bắt buộc, tên trong chứng chỉ máy chủ"
+    zh-CN: 可选，服务器证书中的名称
   ph_unused:
     en: "Not used"
     vi: "Không dùng"
+    zh-CN: 未使用
   url_note:
     en: "This URL is used as entered: put the TLS options in the URL itself (tls=true, tlsCAFile=..., tlsCertificateKeyFile=...)."
     vi: "URL này được dùng nguyên như đã nhập: hãy đặt các tuỳ chọn TLS ngay trong URL (tls=true, tlsCAFile=..., tlsCertificateKeyFile=...)."
+    zh-CN: 此 URL 按输入原样使用：请把 TLS 选项写在 URL 里（tls=true、tlsCAFile=...、tlsCertificateKeyFile=...）。

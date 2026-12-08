@@ -3,393 +3,524 @@ data_import:
   is_not_a_timestamp_in_the_format_of:
     en: "is not a timestamp in the format of the file"
     vi: "không phải timestamp theo định dạng của tệp"
+    zh-CN: 不是文件格式所要求的时间戳
   is_not_a_date_in_the_format_of_the:
     en: "is not a date in the format of the file"
     vi: "không phải ngày theo định dạng của tệp"
+    zh-CN: 不是文件格式所要求的日期
   is_not_binary_0x_followed_by_an_even:
     en: "is not binary (0x followed by an even number of hex digits)"
     vi: "không phải dữ liệu nhị phân (0x theo sau là một số chẵn chữ số hex)"
+    zh-CN: 不是二进制（0x 后跟偶数个十六进制数字）
   is_not_a_boolean_true_false_t_f_yes:
     en: "is not a boolean (true, false, t, f, yes, no, on, off, 1 or 0)"
     vi: "không phải boolean (true, false, t, f, yes, no, on, off, 1 hoặc 0)"
+    zh-CN: 不是布尔值（true、false、t、f、yes、no、on、off、1 或 0）
   is_not_a_number:
     en: "is not a number"
     vi: "không phải số"
+    zh-CN: 不是数字
   is_not_a_whole_number:
     en: "is not a whole number"
     vi: "không phải số nguyên"
+    zh-CN: 不是整数
   the_primary_key_column_is_left_out:
     en: "The primary key column \"%{missing}\" is left out: include it, or the table has no primary key."
     vi: "Cột khoá chính \"%{missing}\" bị bỏ qua: hãy đưa nó vào, nếu không bảng sẽ không có khoá chính."
+    zh-CN: 主键列“%{missing}”被排除了：请包含它，否则该表没有主键。
   a_table_needs_at_least_one_column:
     en: "A table needs at least one column: include one of the file's."
     vi: "Một bảng cần ít nhất một cột: hãy đưa vào một cột của tệp."
+    zh-CN: 表至少需要一列：请包含文件中的一列。
   there_is_a_column_with_this_name:
     en: "there is a column with this name already."
     vi: "đã có một cột trùng tên này."
+    zh-CN: 已有同名的列。
   needs_a_type:
     en: "needs a type."
     vi: "cần một kiểu."
+    zh-CN: 需要指定类型。
   column:
     en: "Column \"%{p1}\": %{problem}"
     vi: "Cột \"%{p1}\": %{problem}"
+    zh-CN: 列“%{p1}”：%{problem}
   a_table_or_view_named_exists_already:
     en: "A table or view named \"%{p1}\" exists already."
     vi: "Đã có bảng hoặc view tên \"%{p1}\"."
+    zh-CN: 已存在名为“%{p1}”的表或视图。
   no_column_of_the_file_is_mapped_to_a:
     en: "No column of the file is mapped to a column of the table"
     vi: "Không có cột nào của tệp được ánh xạ vào cột của bảng"
+    zh-CN: 文件中没有任何列映射到表的列
   does_not_accept_null_and_has_no:
     en: "\"%{p1}\" does not accept NULL and has no default, and no column of the file goes to it: every row will be refused"
     vi: "\"%{p1}\" không nhận NULL và không có giá trị mặc định, mà không có cột nào của tệp đi vào nó: mọi dòng sẽ bị từ chối"
+    zh-CN: “%{p1}”不接受 NULL 且没有默认值，而文件中没有列对应它：每一行都会被拒绝
   of_values_of_are_empty_and_does_not:
     en: "%{empty} of %{p1} values of \"%{p2}\" are empty, and \"%{p3}\" does not accept NULL"
     vi: "%{empty} trên %{p1} giá trị của \"%{p2}\" bị trống, mà \"%{p3}\" không nhận NULL"
+    zh-CN: “%{p2}”的 %{p1} 个值中有 %{empty} 个为空，而“%{p3}”不接受 NULL
   of_values_for_row:
     en: "%{failing} of %{p1} values %{problem} for %{p2} \"%{p3}\" (row %{row}: \"%{text}\")"
     vi: "%{failing} trên %{p1} giá trị %{problem} cho %{p2} \"%{p3}\" (dòng %{row}: \"%{text}\")"
+    zh-CN: "%{p1} 个值中有 %{failing} 个%{problem}（%{p2}“%{p3}”，第 %{row} 行：“%{text}”）"
   is_a_generated_column_the_server:
     en: "\"%{p1}\" is a generated column: the server computes it and refuses a value"
     vi: "\"%{p1}\" là cột được sinh ra: máy chủ tự tính và từ chối giá trị"
+    zh-CN: “%{p1}”是生成列：由服务器计算，会拒绝写入值
   preview:
     en: "Preview"
     vi: "Xem trước"
+    zh-CN: 预览
   rolled_back:
     en: "%{p1} rolled back · "
     vi: "%{p1} đã roll back ·"
+    zh-CN: "回滚 %{p1} 行 · "
   import:
     en: "Import"
     vi: "Nhập"
+    zh-CN: 导入
   create_table:
     en: "Create table…"
     vi: "Tạo bảng…"
+    zh-CN: 创建表…
   next:
     en: "Next"
     vi: "Tiếp"
+    zh-CN: 下一步
   back:
     en: "Back"
     vi: "Quay lại"
+    zh-CN: 返回
   close:
     en: "Close"
     vi: "Đóng"
+    zh-CN: 关闭
   import_another_file:
     en: "Import another file"
     vi: "Nhập tệp khác"
+    zh-CN: 导入另一个文件
   cancel_import:
     en: "Cancel import"
     vi: "Huỷ nhập"
+    zh-CN: 取消导入
   the_first_of:
     en: " (the first %{ERROR_LOG_CAP} of %{p1})"
     vi: "(%{ERROR_LOG_CAP} dòng đầu trên %{p1})"
+    zh-CN: " (前 %{ERROR_LOG_CAP} 条，共 %{p1} 条)"
   rows_may_or_may_not_have_been_saved:
     en: "%{p1} row%{s} may or may not have been saved: check the table before importing again."
     vi: "%{p1} dòng%{s} có thể đã hoặc chưa được lưu: hãy kiểm tra bảng trước khi nhập lại."
+    zh-CN: "%{p1} 行%{s}可能已保存也可能未保存：再次导入前请检查该表。"
   no_rows_were_added:
     en: "No rows were added."
     vi: "Không có dòng nào được thêm."
+    zh-CN: 没有添加任何行。
   rows_were_already_committed_and_stay:
     en: "%{p1} row%{s} %{were} already committed and %{stay} in the table."
     vi: "%{p1} dòng%{s}%{were}%{stay} đã được commit và vẫn ở trong bảng."
+    zh-CN: "%{p1} 行%{s}%{were}已提交，并%{stay}保留在表中。"
   the_transaction_was_rolled_back_none:
     en: "The transaction was rolled back: none of the %{p1} row%{s} loaded before the stop %{were} kept."
     vi: "Giao dịch đã được roll back: không giữ lại dòng nào trong %{p1} dòng%{s}%{were} đã nạp trước khi dừng."
+    zh-CN: 事务已回滚：停止前加载的 %{p1} 行%{s}%{were}均未保留。
   failed:
     en: "Failed: %{message}"
     vi: "Thất bại: %{message}"
+    zh-CN: 失败：%{message}
   cancelled:
     en: "Cancelled"
     vi: "Đã huỷ"
+    zh-CN: 已取消
   stopped:
     en: "Stopped: %{reason}"
     vi: "Đã dừng: %{reason}"
+    zh-CN: 已停止：%{reason}
   imported_rows_into_skipped:
     en: "Imported %{p1} row%{s} into %{p2}, skipped %{p3}"
     vi: "Đã nhập %{p1} dòng%{s} vào %{p2}, bỏ qua %{p3}"
+    zh-CN: 已向 %{p2} 导入 %{p1} 行%{s}，跳过 %{p3} 行
   imported_rows_into:
     en: "Imported %{p1} row%{s} into %{p2}"
     vi: "Đã nhập %{p1} dòng%{s} vào %{p2}"
+    zh-CN: 已向 %{p2} 导入 %{p1} 行%{s}
   rows_read_inserted_skipped:
     en: "%{p1} row%{s} read, %{p2} inserted, %{p3} skipped"
     vi: "Đã đọc %{p1} dòng%{s}, đã chèn %{p2}, đã bỏ qua %{p3}"
+    zh-CN: 已读取 %{p1} 行%{s}，插入 %{p2} 行，跳过 %{p3} 行
   importing:
     en: "Importing…"
     vi: "Đang nhập…"
+    zh-CN: 正在导入…
   cancelling:
     en: "Cancelling…"
     vi: "Đang huỷ…"
+    zh-CN: 正在取消…
   rows_are_inserted_in_batches_of_up_to:
     en: "Rows are inserted in batches of up to %{p1} through the connection's driver, on a session of their own."
     vi: "Các dòng được chèn theo lô tối đa %{p1} qua driver của kết nối, trên một phiên riêng."
+    zh-CN: 行通过连接的驱动，在独立的会话中分批插入，每批最多 %{p1} 行。
   commit_every_batch_keeps_the_batches:
     en: "Commit every batch keeps the batches already loaded if the import stops. One transaction keeps nothing unless the whole file loads."
     vi: "Commit mỗi lô giữ lại các lô đã nạp nếu việc nhập dừng. Một giao dịch không giữ gì trừ khi nạp xong toàn bộ tệp."
+    zh-CN: “每批提交”会在导入中断时保留已加载的批次。“单个事务”则只有整个文件加载完成才会保留。
   when_a_row_is_refused:
     en: "When a row is refused"
     vi: "Khi một dòng bị từ chối"
+    zh-CN: 行被拒绝时
   transactions:
     en: "Transactions"
     vi: "Giao dịch"
+    zh-CN: 事务
   rows_per_batch:
     en: "Rows per batch"
     vi: "Số dòng mỗi lô"
+    zh-CN: 每批行数
   the_table_does_not_exist_yet_its_sql:
     en: "The table does not exist yet: its SQL is shown for review, and nothing runs until you apply it."
     vi: "Bảng chưa tồn tại: SQL của nó được hiển thị để xem lại, và không có gì chạy cho đến khi bạn áp dụng."
+    zh-CN: 该表尚不存在：会显示其 SQL 供审阅，在你应用之前不会执行任何操作。
   possible_problem_found_in_the_preview:
     en: "%{problems} possible problem%{p1} found in the preview: see the Mapping step. Rows the server refuses follow the error policy below."
     vi: "Có %{problems} vấn đề có thể có%{p1} trong bản xem trước: xem bước Ánh xạ. Các dòng máy chủ từ chối theo chính sách lỗi bên dưới."
+    zh-CN: 预览中发现 %{problems} 个可能的问题%{p1}：请查看“映射”步骤。被服务器拒绝的行按下方的错误策略处理。
   the_table_is_created_first:
     en: " (the table is created first)"
     vi: "(bảng được tạo trước)"
+    zh-CN: " (先创建表)"
   common_types:
     en: "Common types"
     vi: "Kiểu chung"
+    zh-CN: 常用类型
   table_name:
     en: "Table name"
     vi: "Tên bảng"
+    zh-CN: 表名
   choose_a_file_first:
     en: "Choose a file first."
     vi: "Hãy chọn tệp trước."
+    zh-CN: 请先选择文件。
   reading_the_columns_of_the_table:
     en: "Reading the columns of the table…"
     vi: "Đang đọc các cột của bảng…"
+    zh-CN: 正在读取表的列…
   each_column_of_the_file_goes_to_a:
     en: "Each column of the file goes to a column of the table, or is skipped. Columns with the same name are matched already."
     vi: "Mỗi cột của tệp đi vào một cột của bảng, hoặc bị bỏ qua. Các cột cùng tên đã được ghép sẵn."
+    zh-CN: 文件的每一列对应表中的一列，或被跳过。同名的列已自动匹配。
   a_new_table_is_created_from_the:
     en: "A new table is created from the columns of the file. Name them, change their types, leave out what you do not need."
     vi: "Một bảng mới được tạo từ các cột của tệp. Hãy đặt tên cho chúng, đổi kiểu, bỏ những gì bạn không cần."
+    zh-CN: 根据文件的列创建新表。请为它们命名、更改类型，并排除不需要的列。
   timestamp_format:
     en: "Timestamp format"
     vi: "Định dạng timestamp"
+    zh-CN: 时间戳格式
   date_format:
     en: "Date format"
     vi: "Định dạng ngày"
+    zh-CN: 日期格式
   numbers:
     en: "Numbers"
     vi: "Số"
+    zh-CN: 数字
   trim_spaces:
     en: "Trim spaces"
     vi: "Cắt khoảng trắng"
+    zh-CN: 去除空格
   empty_is_null:
     en: "Empty is NULL"
     vi: "Rỗng là NULL"
+    zh-CN: 空值视为 NULL
   null_text:
     en: "NULL text"
     vi: "Văn bản NULL"
+    zh-CN: NULL 文本
   first_row_is_the_header:
     en: "First row is the header"
     vi: "Dòng đầu là tiêu đề"
+    zh-CN: 首行为表头
   skip_lines:
     en: "Skip lines"
     vi: "Bỏ qua dòng"
+    zh-CN: 跳过行数
   escape:
     en: "Escape"
     vi: "Ký tự thoát"
+    zh-CN: 转义符
   quote:
     en: "Quote"
     vi: "Dấu nháy"
+    zh-CN: 引号
   delimiter:
     en: "Delimiter"
     vi: "Dấu phân cách"
+    zh-CN: 分隔符
   encoding:
     en: "Encoding"
     vi: "Mã hoá"
+    zh-CN: 编码
   format:
     en: "Format"
     vi: "Định dạng"
+    zh-CN: 格式
   of_the_first_rows_cannot_be_read_for:
     en: "%{p1} of the first rows cannot be read (for example row %{p2} %{p3}). The load applies the error policy you choose to rows like that."
     vi: "%{p1} dòng trong số các dòng đầu không đọc được (ví dụ dòng %{p2} %{p3}). Lần nạp sẽ áp dụng chính sách lỗi bạn chọn cho những dòng như vậy."
+    zh-CN: 前几行中有 %{p1} 行无法读取（例如第 %{p2} 行 %{p3}）。加载时会对这类行应用你选择的错误策略。
   reading_the_file:
     en: "Reading the file…"
     vi: "Đang đọc tệp…"
+    zh-CN: 正在读取文件…
   choose_the_file_to_import:
     en: "Choose the file to import."
     vi: "Hãy chọn tệp cần nhập."
+    zh-CN: 请选择要导入的文件。
   load:
     en: "Load"
     vi: "Nạp"
+    zh-CN: 加载
   mapping:
     en: "Mapping"
     vi: "Ánh xạ"
+    zh-CN: 映射
   source:
     en: "Source"
     vi: "Nguồn"
+    zh-CN: 源
   choose_file:
     en: "Choose file…"
     vi: "Chọn tệp…"
+    zh-CN: 选择文件…
   import_data_into:
     en: "Import data into %{p1}"
     vi: "Nhập dữ liệu vào %{p1}"
+    zh-CN: 将数据导入 %{p1}
   rows:
     en: "%{p1} row%{s}"
     vi: "%{p1} dòng%{s}"
+    zh-CN: "%{p1} 行%{s}"
   preview_of_the_first:
     en: "preview of the first %{p1}"
     vi: "xem trước %{p1} dòng đầu"
+    zh-CN: 前 %{p1} 行的预览
   no_file_chosen:
     en: "no file chosen"
     vi: "chưa chọn tệp"
+    zh-CN: 未选择文件
   a_new_table_in:
     en: "a new table in %{place}"
     vi: "một bảng mới trong %{place}"
+    zh-CN: "%{place} 中的新表"
   rows_left_out:
     en: "Rows left out%{p1}:"
     vi: "Các dòng bị bỏ qua%{p1}:"
+    zh-CN: 被跳过的行%{p1}：
   will_be_loaded_into_of_columns:
     en: "%{p1} will be loaded into %{p2}: %{mapped} of %{columns} columns%{p3}."
     vi: "%{p1} sẽ được nạp vào %{p2}: %{mapped} trên %{columns} cột%{p3}."
+    zh-CN: 将把 %{p1} 加载到 %{p2}：%{columns} 列中映射 %{mapped} 列%{p3}。
   columns:
     en: "%{p1} · %{p2} · %{p3} columns · %{p4}"
     vi: "%{p1} · %{p2} · %{p3} cột · %{p4}"
+    zh-CN: "%{p1} · %{p2} · %{p3} 列 · %{p4}"
   a_batch_was_only_partly_applied_and:
     en: "A batch was only partly applied and the table cannot undo it: %{message}"
     vi: "Một lô chỉ được áp dụng một phần và bảng không hoàn tác được: %{message}"
+    zh-CN: 某一批只应用了一部分，而该表无法撤销：%{message}
   the_commit_did_not_answer_the_rows_of:
     en: "The COMMIT did not answer (%{failure}): the %{p1} row%{s} of the transaction may or may not have been saved. Check the table before importing again."
     vi: "COMMIT không có phản hồi (%{failure}): %{p1} dòng%{s} của giao dịch có thể đã hoặc chưa được lưu. Hãy kiểm tra bảng trước khi nhập lại."
+    zh-CN: COMMIT 没有应答（%{failure}）：该事务的 %{p1} 行%{s}可能已保存也可能未保存。再次导入前请检查该表。
   the_transaction_was_not_committed_and:
     en: "The transaction was not committed and was rolled back: %{message}"
     vi: "Giao dịch không được commit và đã roll back: %{message}"
+    zh-CN: 事务未提交，已回滚：%{message}
   the_server_refused_every_row_of_the:
     en: "The server refused every row of the last %{REFUSED_BATCHES_LIMIT} batches: %{message}"
     vi: "Máy chủ từ chối mọi dòng của %{REFUSED_BATCHES_LIMIT} lô cuối: %{message}"
+    zh-CN: 服务器拒绝了最后 %{REFUSED_BATCHES_LIMIT} 批的每一行：%{message}
   the_server_refused_rows:
     en: "The server refused rows %{first}–%{last}: %{message}"
     vi: "Máy chủ từ chối các dòng %{first}–%{last}: %{message}"
+    zh-CN: 服务器拒绝了第 %{first}–%{last} 行：%{message}
   has_the_key_which_is_no_column_of_the:
     en: "has the key \"%{key}\", which is no column of the preview or of the table"
     vi: "có khoá \"%{key}\", không phải cột của bản xem trước hay của bảng"
+    zh-CN: 的键“%{key}”既不是预览中的列，也不是表中的列
   import_into_was_cancelled_rows_were:
     en: "Import into %{table} was cancelled: %{p1} row%{s} %{were} already added and %{stay} in the table."
     vi: "Việc nhập vào %{table} đã bị huỷ: %{p1} dòng%{s}%{were}%{stay} đã được thêm và vẫn ở trong bảng."
+    zh-CN: 向 %{table} 的导入已取消：已添加 %{p1} 行%{s}%{were}，并%{stay}保留在表中。
   import_into_rows_were_added_and:
     en: "Import into %{table}: %{p1} row%{s} %{were} added and %{p2} skipped."
     vi: "Nhập vào %{table}: đã thêm %{p1} dòng%{s}%{were} và bỏ qua %{p2}."
+    zh-CN: 向 %{table} 导入：已添加 %{p1} 行%{s}%{were}，跳过 %{p2} 行。
   the_import_stopped_unexpectedly_rows:
     en: "The import stopped unexpectedly. Rows may have been added: check the table before trying again."
     vi: "Việc nhập đã dừng bất ngờ. Có thể đã có dòng được thêm: hãy kiểm tra bảng trước khi thử lại."
+    zh-CN: 导入意外停止。可能已添加了一些行：再次尝试前请检查该表。
   the_file_has_changed_since_it_was:
     en: "The file has changed since it was previewed: its columns are now %{p1} and the mapping was made for %{p2}. Go back, and map it again."
     vi: "Tệp đã thay đổi kể từ khi xem trước: các cột của nó giờ là %{p1} còn ánh xạ được làm cho %{p2}. Hãy quay lại và ánh xạ lại."
+    zh-CN: 文件自预览后已更改：它现在有 %{p1} 列，而映射是按 %{p2} 列做的。请返回并重新映射。
   could_not_open_a_session_for_the:
     en: "Could not open a session for the import: %{message}"
     vi: "Không mở được phiên cho việc nhập: %{message}"
+    zh-CN: 无法为导入打开会话：%{message}
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
+    zh-CN: 此连接已不存在。
   now_asks_for_a_confirmation_before_it:
     en: "%{p1} now asks for a confirmation before it changes anything. Start the import again to confirm it."
     vi: "%{p1} giờ yêu cầu xác nhận trước khi thay đổi bất cứ thứ gì. Hãy bắt đầu lại việc nhập để xác nhận."
+    zh-CN: "%{p1} 现在会在更改任何内容前要求确认。请重新开始导入以确认。"
   will_be_added_on:
     en: "%{summary} will be added on %{subject}."
     vi: "%{summary} sẽ được thêm vào %{subject}."
+    zh-CN: 将在 %{subject} 上添加 %{summary}。
   import_this_data:
     en: "Import this data?"
     vi: "Nhập dữ liệu này?"
+    zh-CN: 导入这些数据？
   import_into:
     en: "Import into %{p1}"
     vi: "Nhập vào %{p1}"
+    zh-CN: 导入到 %{p1}
   import_into_2:
     en: "Import into %{namespace}"
     vi: "Nhập vào %{namespace}"
+    zh-CN: 导入到 %{namespace}
   the_connection_is_not_open:
     en: "The connection is not open."
     vi: "Kết nối chưa mở."
+    zh-CN: 连接未打开。
   is_off_for_an_in_memory_database_the:
     en: "%{activity} is off for an in-memory %{p1} database: the load would run on a second connection that sees a different, empty database."
     vi: "%{activity} bị tắt với cơ sở dữ liệu %{p1} trong bộ nhớ: lần nạp sẽ chạy trên kết nối thứ hai, nơi thấy một cơ sở dữ liệu khác, trống."
+    zh-CN: 内存中的 %{p1} 数据库不支持%{activity}：加载会在第二个连接上运行，而它看到的是另一个空数据库。
   data_is:
     en: "%{activity} data is"
     vi: "%{activity} dữ liệu bị"
+    zh-CN: 写入%{activity}数据
   data_can_be_written_to_the_tables_of:
     en: "Data can be written to the tables of SQL connections."
     vi: "Có thể ghi dữ liệu vào các bảng của kết nối SQL."
+    zh-CN: 可以向 SQL 连接的表中写入数据。
   importing_2:
     en: "Importing"
     vi: "Đang nhập"
+    zh-CN: 导入
   the_rows_of_into:
     en: "The rows of %{p1} (%{size}) into %{table}"
     vi: "Các dòng của %{p1} (%{size}) vào %{table}"
+    zh-CN: 将 %{p1}（%{size}）的行导入 %{table}
   map_at_least_one_column_of_the_file:
     en: "Map at least one column of the file to a column of the table."
     vi: "Hãy ánh xạ ít nhất một cột của tệp vào một cột của bảng."
+    zh-CN: 请至少把文件的一列映射到表的一列。
   the_storage_engine_of_this_table_is:
     en: "The storage engine of this table is not known to have transactions: every batch is loaded on its own and stays when the import stops."
     vi: "Chưa biết storage engine của bảng này có giao dịch: mỗi lô được nạp riêng và vẫn ở lại khi việc nhập dừng."
+    zh-CN: 此表的存储引擎不确定是否支持事务：每一批各自加载，导入停止时仍会保留。
   this_table_uses_the_engine_which_has:
     en: "This table uses the %{engine} engine, which has no transactions: every batch is loaded on its own and stays when the import stops."
     vi: "Bảng này dùng engine %{engine}, không có giao dịch: mỗi lô được nạp riêng và vẫn ở lại khi việc nhập dừng."
+    zh-CN: 此表使用 %{engine} 引擎，它没有事务：每一批各自加载，导入停止时仍会保留。
   this_database_has_no_transactions:
     en: "This database has no transactions: every batch is loaded on its own and stays when the import stops."
     vi: "Cơ sở dữ liệu này không có giao dịch: mỗi lô được nạp riêng và vẫn ở lại khi việc nhập dừng."
+    zh-CN: 此数据库没有事务：每一批各自加载，导入停止时仍会保留。
   the_batch_size_must_be_between_1_and:
     en: "The batch size must be between 1 and %{p1}"
     vi: "Cỡ lô phải từ 1 đến %{p1}"
+    zh-CN: 批大小必须在 1 到 %{p1} 之间
   the_batch_size_must_be_a_number:
     en: "The batch size must be a number"
     vi: "Cỡ lô phải là một số"
+    zh-CN: 批大小必须是数字
   skip:
     en: "(skip)"
     vi: "(bỏ qua)"
+    zh-CN: (跳过)
   could_not_read_the_table_again:
     en: "Could not read the table again: %{message}"
     vi: "Không đọc lại được bảng: %{message}"
+    zh-CN: 无法重新读取该表：%{message}
   the_file_has_columns_at_most_can_be:
     en: "The file has %{p1} columns; at most %{MAX_COLUMNS} can be mapped."
     vi: "Tệp có %{p1} cột; chỉ ánh xạ được tối đa %{MAX_COLUMNS} cột."
+    zh-CN: 文件有 %{p1} 列；最多只能映射 %{MAX_COLUMNS} 列。
   lines_to_skip_must_be_a_number:
     en: "Lines to skip must be a number"
     vi: "Số dòng cần bỏ qua phải là một số"
+    zh-CN: 跳过的行数必须是数字
   enter_the_delimiter:
     en: "Enter the delimiter"
     vi: "Hãy nhập dấu phân cách"
+    zh-CN: 请输入分隔符
   the_must_be_a_single_ascii_character:
     en: "The %{name} must be a single ASCII character"
     vi: "%{name} phải là một ký tự ASCII duy nhất"
+    zh-CN: "%{name}必须是单个 ASCII 字符"
   could_not_open_the_file_picker:
     en: "Could not open the file picker."
     vi: "Không mở được hộp chọn tệp."
+    zh-CN: 无法打开文件选择器。
   import_file:
     en: "Import file"
     vi: "Nhập tệp"
+    zh-CN: 导入文件
   e_g_null_or_n:
     en: "e.g. NULL or \\N"
     vi: "ví dụ NULL hoặc \\N"
+    zh-CN: 例如 NULL 或 \N
   quote_2:
     en: "= quote"
     vi: "= dấu nháy"
+    zh-CN: = 引号
   json_array_or_one_object_per_line:
     en: "JSON (array or one object per line)"
     vi: "JSON (một mảng hoặc mỗi dòng một object)"
+    zh-CN: JSON（数组，或每行一个对象）
   delimited_custom_character:
     en: "Delimited (custom character)"
     vi: "Phân cách tuỳ chỉnh (ký tự tuỳ chọn)"
+    zh-CN: 分隔文本（自定义字符）
   tsv_tab:
     en: "TSV (tab)"
     vi: "TSV (tab)"
+    zh-CN: TSV（制表符）
   csv_comma:
     en: "CSV (comma)"
     vi: "CSV (dấu phẩy)"
+    zh-CN: CSV（逗号）
   this_driver_cannot_insert_rows:
     en: "This driver cannot insert rows."
     vi: "Driver này không chèn được dòng."
+    zh-CN: 此驱动无法插入行。
   this_driver_cannot_apply_batched_row:
     en: "This driver cannot apply batched row changes."
     vi: "Driver này không áp dụng được thay đổi dòng theo lô."
+    zh-CN: 此驱动无法应用批量的行更改。
   the_target_server_does_not_take_a:
     en: "The target server does not take a session time zone (ClickHouse needs 23.6 or later): its timestamps would be shifted."
     vi: "Máy chủ đích không nhận múi giờ phiên (ClickHouse cần 23.6 trở lên): timestamp của nó sẽ bị lệch."
+    zh-CN: 目标服务器不接受会话时区（ClickHouse 需要 23.6 或更高版本）：其时间戳会发生偏移。
   the_target_session_could_not_be_set:
     en: "The target session could not be set to UTC: %{error}"
     vi: "Không đặt được phiên đích sang UTC: %{error}"
+    zh-CN: 无法将目标会话设为 UTC：%{error}
   bytes_of_read_rate:
     en: "%{p1} of %{p2} read · %{p3} rows/s · %{p4} s"
     vi: "Đã đọc %{p1} trên %{p2} · %{p3} dòng/giây · %{p4} giây"
+    zh-CN: 已读取 %{p1}/%{p2} · %{p3} rows/s · %{p4} s
   row_error:
     en: "Row %{p1}: %{p2}"
     vi: "Dòng %{p1}: %{p2}"
+    zh-CN: 第 %{p1} 行：%{p2}
   row_line_error:
     en: "Row %{p1} (line %{p2}): %{p3}"
     vi: "Dòng %{p1} (dòng tệp %{p2}): %{p3}"
+    zh-CN: 第 %{p1} 行（文件第 %{p2} 行）：%{p3}

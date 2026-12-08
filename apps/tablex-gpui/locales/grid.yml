@@ -3,783 +3,1044 @@ grid:
   select_a_column:
     en: Select a column
     vi: Chọn một cột
+    zh-CN: 选择一列
   edit_value:
     en: Edit value
     vi: Sửa giá trị
+    zh-CN: 编辑值
   copy_value:
     en: Copy value
     vi: Sao chép giá trị
+    zh-CN: 复制值
   copy_column_name:
     en: Copy Column Name
     vi: Sao chép tên cột
+    zh-CN: 复制列名
   select_a_cell_in_the_grid:
     en: Select a cell in the grid
     vi: Chọn một ô trong lưới
+    zh-CN: 请在网格中选择一个单元格
   refresh_every_one:
     en: Refresh every 1 second
     vi: Làm mới mỗi 1 giây
+    zh-CN: 每 1 秒刷新
   refresh_every_other:
     en: "Refresh every %{seconds} seconds"
     vi: "Làm mới mỗi %{seconds} giây"
+    zh-CN: 每 %{seconds} 秒刷新
   auto_refresh_off_short:
     en: "Off"
     vi: Tắt
+    zh-CN: 关闭
   rows_one:
     en: 1 row
     vi: 1 dòng
+    zh-CN: 1 行
   rows_other:
     en: "%{count} rows"
     vi: "%{count} dòng"
+    zh-CN: "%{count} 行"
   commit:
     en: Commit
     vi: Commit
+    zh-CN: 提交
   rollback:
     en: Rollback
     vi: Rollback
+    zh-CN: 回滚
   discard:
     en: Discard
     vi: Bỏ
+    zh-CN: 放弃
   record_view_tab:
     en: Record view (Tab)
     vi: Xem từng bản ghi (Tab)
+    zh-CN: 记录视图 (Tab)
   committing:
     en: Committing...
     vi: Đang commit...
+    zh-CN: 正在提交…
   auto_refresh_every:
     en: "Auto refresh: every %{seconds}s"
     vi: "Tự làm mới: mỗi %{seconds} giây"
+    zh-CN: 自动刷新：每 %{seconds} 秒
   auto_refresh_off:
     en: "Auto refresh: off"
     vi: "Tự làm mới: tắt"
+    zh-CN: 自动刷新：关闭
   no_rows:
     en: No rows
     vi: Không có dòng
+    zh-CN: 没有行
   row_of:
     en: "Row %{row} of %{rows}"
     vi: "Dòng %{row} / %{rows}"
+    zh-CN: 第 %{row}/%{rows} 行
   next_row_page_down:
     en: Next row (Page Down)
     vi: Dòng sau (Page Down)
+    zh-CN: 下一行 (Page Down)
   previous_row_page_up:
     en: Previous row (Page Up)
     vi: Dòng trước (Page Up)
+    zh-CN: 上一行 (Page Up)
   no_result_script_failed:
     en: "No result: the script failed"
     vi: "Không có kết quả: script đã lỗi"
+    zh-CN: 没有结果：脚本失败
   no_rows_returned:
     en: No rows returned
     vi: Không có dòng nào được trả về
+    zh-CN: 没有返回行
   running_query:
     en: Running query…
     vi: Đang chạy truy vấn…
+    zh-CN: 正在运行查询…
   query_cancelled:
     en: Query cancelled
     vi: Truy vấn đã bị huỷ
+    zh-CN: 查询已取消
   run_a_query_to_see_results:
     en: Run a query to see results
     vi: Chạy một truy vấn để xem kết quả
+    zh-CN: 运行查询以查看结果
   load_the_data_to_see_rows:
     en: Load the data to see rows
     vi: Tải dữ liệu để xem các dòng
+    zh-CN: 加载数据以查看行
   load_the_data:
     en: Load the data
     vi: Tải dữ liệu
+    zh-CN: 加载数据
   connection_lost:
     en: "The connection to the database was lost (%{detail}). Reconnect, then run the query again."
     vi: "Mất kết nối đến cơ sở dữ liệu (%{detail}). Hãy kết nối lại rồi chạy lại truy vấn."
+    zh-CN: 与数据库的连接已断开（%{detail}）。请重新连接，然后再次运行查询。
   query_failed:
     en: "Query failed: %{error}"
     vi: "Truy vấn thất bại: %{error}"
+    zh-CN: 查询失败：%{error}
   server_out_of_memory:
     en: "The database server ran out of memory. This is a problem on the server (for example too many connections or its memory settings), not in tablex."
     vi: "Máy chủ cơ sở dữ liệu đã hết bộ nhớ. Đây là sự cố ở phía máy chủ (ví dụ quá nhiều kết nối hoặc cấu hình bộ nhớ), không phải do tablex."
+    zh-CN: 数据库服务器内存不足。这是服务器端的问题（例如连接过多或其内存设置），而不是 tablex 的问题。
   results:
     en: Results
     vi: Kết quả
+    zh-CN: 结果
   results_position:
     en: Where the results show
     vi: Nơi hiện kết quả
+    zh-CN: 结果的显示位置
   results_below:
     en: Below the editor
     vi: Dưới trình soạn thảo
+    zh-CN: 编辑器下方
   results_right:
     en: Right of the editor
     vi: Bên phải trình soạn thảo
+    zh-CN: 编辑器右侧
   results_in_tab:
     en: In a tab of their own
     vi: Ở tab riêng
+    zh-CN: 独立标签页
   results_in_window:
     en: In a window of their own
     vi: Ở cửa sổ riêng
+    zh-CN: 独立窗口
   results_are_in_a_tab:
     en: The results are in a tab of their own.
     vi: Kết quả đang mở ở tab riêng.
+    zh-CN: 结果显示在独立标签页中。
   results_are_in_a_window:
     en: The results are in a window of their own.
     vi: Kết quả đang mở ở cửa sổ riêng.
+    zh-CN: 结果显示在独立窗口中。
   hide_results:
     en: Hide results
     vi: Ẩn kết quả
+    zh-CN: 隐藏结果
   show_results:
     en: Show
     vi: Hiện
+    zh-CN: 显示
   results_are_hidden:
     en: Results hidden
     vi: Kết quả đang ẩn
+    zh-CN: 结果已隐藏
   show_hidden_results:
     en: Show results
     vi: Hiện kết quả
+    zh-CN: 显示结果
   bring_results_back:
     en: Bring back
     vi: Đưa về
+    zh-CN: 恢复
   could_not_open_results_window:
     en: "Could not open the results window: %{error}"
     vi: "Không mở được cửa sổ kết quả: %{error}"
+    zh-CN: 无法打开结果窗口：%{error}
   could_not_open_detail_window:
     en: "Could not open the details window: %{error}"
     vi: "Không mở được cửa sổ chi tiết: %{error}"
+    zh-CN: 无法打开详情窗口：%{error}
   limit:
     en: "Limit %{count}"
     vi: "Giới hạn %{count}"
+    zh-CN: 限制 %{count}
   clear_sort:
     en: Clear Sort
     vi: Bỏ sắp xếp
+    zh-CN: 清除排序
   sorted_on_the_loaded_rows_only:
     en: Sorted on the loaded rows only
     vi: Chỉ sắp xếp trên các dòng đã tải
+    zh-CN: 仅对已加载的行排序
   configure_dsv:
     en: Configure DSV…
     vi: Cấu hình DSV…
+    zh-CN: 配置 DSV…
   a_connected_table:
     en: a connected table.
     vi: một bảng đã kết nối.
+    zh-CN: 一个已连接的表。
   increment:
     en: Increment…
     vi: Tăng dần…
+    zh-CN: 递增…
   snowflake:
     en: Snowflake…
     vi: Snowflake…
+    zh-CN: Snowflake…
   screenshot_selected_cells:
     en: Screenshot Selected Cells
     vi: Chụp ảnh các ô đã chọn
+    zh-CN: 截取所选单元格的图片
   copy_as_image:
     en: Copy as Image
     vi: Sao chép dạng ảnh
+    zh-CN: 复制为图片
   save_as_image:
     en: Save as Image…
     vi: Lưu thành ảnh…
+    zh-CN: 另存为图片…
   clone_as_new_row:
     en: Clone as New Row
     vi: Nhân bản thành dòng mới
+    zh-CN: 克隆为新行
   clone_blocked_loading:
     en: Loading the table structure…
     vi: Đang tải cấu trúc bảng…
+    zh-CN: 正在加载表结构…
   clone_blocked_structure:
     en: The table structure could not be read.
     vi: Không đọc được cấu trúc bảng.
+    zh-CN: 无法读取表结构。
   clone_blocked_metadata:
     en: This driver is out of date and cannot tell which columns are generated.
     vi: Trình điều khiển đã cũ nên không biết cột nào tự sinh.
+    zh-CN: 此驱动版本过旧，无法判断哪些列是生成列。
   clone_update_driver:
     en: Update driver…
     vi: Cập nhật trình điều khiển…
+    zh-CN: 更新驱动…
   staged_insert_auto:
     en: auto
     vi: tự động
+    zh-CN: 自动
   discard_new_row:
     en: Discard New Row
     vi: Bỏ dòng mới
+    zh-CN: 放弃新行
   clone_blocked_applying:
     en: Wait for the staged changes to finish applying.
     vi: Chờ các thay đổi đã chuẩn bị áp dụng xong.
+    zh-CN: 请等待暂存的更改应用完成。
   clone_blocked_query:
     en: The tab's query is not a plain SELECT of this table.
     vi: Truy vấn của tab không phải SELECT đơn giản của bảng này.
+    zh-CN: 此标签页的查询不是对该表的普通 SELECT。
   delete_row:
     en: Delete Row…
     vi: Xoá dòng…
+    zh-CN: 删除行…
   selected_cells:
     en: Selected Cells
     vi: Các ô đã chọn
+    zh-CN: 所选单元格
   current_page:
     en: Current Page
     vi: Trang hiện tại
+    zh-CN: 当前页
   export_page:
     en: "Page %{label}"
     vi: "Trang %{label}"
+    zh-CN: 第 %{label} 页
   export_csv_headers:
     en: CSV with Headers
     vi: CSV kèm tiêu đề
+    zh-CN: 带表头的 CSV
   export_text_headers:
     en: Text with Headers
     vi: Văn bản kèm tiêu đề
+    zh-CN: 带表头的文本
   export_selected_cells:
     en: "Selected Cells %{label}"
     vi: "Các ô đã chọn %{label}"
+    zh-CN: 所选单元格 %{label}
   sql_export_needs:
     en: SQL export needs
     vi: Xuất SQL cần
+    zh-CN: SQL 导出需要
   whole_result_to_files_or_tables:
     en: Whole Result to Files or Tables…
     vi: Cả kết quả ra tệp hoặc bảng…
+    zh-CN: 整个结果导出到文件或表…
   database_sort_needs:
     en: Database sort needs
     vi: Sắp xếp bằng cơ sở dữ liệu cần
+    zh-CN: 数据库排序需要
   customize:
     en: Customize...
     vi: Tuỳ chỉnh...
+    zh-CN: 自定义…
   stop:
     en: Stop
     vi: Dừng
+    zh-CN: 停止
   previous:
     en: Previous
     vi: Trước
+    zh-CN: 上一页
   next:
     en: Next
     vi: Tiếp
+    zh-CN: 下一页
   refresh:
     en: Refresh
     vi: Làm mới
+    zh-CN: 刷新
   run_the_script_again_with_run:
     en: Run the script again with Run
     vi: Chạy lại script bằng Chạy
+    zh-CN: 请用“运行”再次运行脚本
   export:
     en: Export
     vi: Xuất
+    zh-CN: 导出
   add_row:
     en: Add Row
     vi: Thêm dòng
+    zh-CN: 添加行
   new_document:
     en: New Document
     vi: Document mới
+    zh-CN: 新建文档
   duplicate_selected:
     en: Duplicate Selected
     vi: Nhân bản mục đã chọn
+    zh-CN: 复制所选
   search:
     en: Search…
     vi: Tìm…
+    zh-CN: 搜索…
   search_options:
     en: Search options
     vi: Tuỳ chọn tìm kiếm
+    zh-CN: 搜索选项
   previous_match_shift_enter:
     en: Previous match (Shift+Enter)
     vi: Kết quả trước (Shift+Enter)
+    zh-CN: 上一个匹配 (Shift+Enter)
   next_match_enter:
     en: Next match (Enter)
     vi: Kết quả sau (Enter)
+    zh-CN: 下一个匹配 (Enter)
   close_esc:
     en: Close (Esc)
     vi: Đóng (Esc)
+    zh-CN: 关闭 (Esc)
   match_case:
     en: Match case
     vi: Phân biệt hoa thường
+    zh-CN: 区分大小写
   whole_cell:
     en: Whole cell
     vi: Cả ô
+    zh-CN: 整个单元格
   value:
     en: Value
     vi: Giá trị
+    zh-CN: 值
   range_end:
     en: Range end
     vi: Cuối khoảng
+    zh-CN: 范围结束
   values_separated_by_commas_or_new_lines:
     en: "Values, separated by commas or new lines"
     vi: "Các giá trị, cách nhau bằng dấu phẩy hoặc xuống dòng"
+    zh-CN: 多个值以逗号或换行分隔
   column:
     en: Column
     vi: Cột
+    zh-CN: 列
   search_columns:
     en: Search columns
     vi: Tìm cột
+    zh-CN: 搜索列
   no_value:
     en: No value
     vi: Không có giá trị
+    zh-CN: 无值
   remove_rule:
     en: Remove rule
     vi: Xoá điều kiện
+    zh-CN: 移除规则
   toggle_and_or:
     en: Toggle AND / OR
     vi: Đổi AND / OR
+    zh-CN: 切换 AND / OR
   clear_filter:
     en: Remove filter
     vi: Bỏ lọc
+    zh-CN: 移除筛选
   clear_filter_tooltip:
     en: Remove the filter and run the query again without it
     vi: Bỏ bộ lọc và chạy lại truy vấn không lọc
+    zh-CN: 移除筛选并重新运行不带筛选的查询
   add_rule:
     en: Add rule
     vi: Thêm điều kiện
+    zh-CN: 添加规则
   reset_rules:
     en: Start over
     vi: Soạn lại
+    zh-CN: 重新开始
   reset_rules_tooltip:
     en: Clear the rules below. The data stays filtered until you apply.
     vi: Xoá các điều kiện bên dưới. Dữ liệu vẫn lọc như cũ cho tới khi bấm Áp dụng.
+    zh-CN: 清除下方的规则。在你应用之前，数据仍保持筛选状态。
   apply_filter:
     en: Apply Filter
     vi: Áp dụng bộ lọc
+    zh-CN: 应用筛选
   filter:
     en: Filter
     vi: Bộ lọc
+    zh-CN: 筛选
   where_edited_manually_apply_filter_replaces_it_w:
     en: WHERE edited manually - Apply Filter replaces it with these rules.
     vi: WHERE đã được sửa tay - Áp dụng bộ lọc sẽ thay nó bằng các điều kiện này.
+    zh-CN: WHERE 已手动编辑 - “应用筛选”会用这些规则替换它。
   filter_builder:
     en: Filter builder
     vi: Trình tạo bộ lọc
+    zh-CN: 筛选构建器
   snowflake_worker_id:
     en: Snowflake Worker ID
     vi: ID worker Snowflake
+    zh-CN: Snowflake 工作节点 ID
   enter_0_1023_use_a_unique_worker_id_across_machi:
     en: Enter 0–1023. Use a unique worker ID across machines and users that do not share this state folder. Processes sharing this folder coordinate through a lock. Keep the state file; deleting or restoring it can reuse IDs.
     vi: Nhập 0–1023. Dùng một ID worker riêng cho mỗi máy và người dùng không chung thư mục trạng thái này. Các tiến trình dùng chung thư mục này phối hợp qua một khoá. Hãy giữ tệp trạng thái; xoá hoặc khôi phục nó có thể làm trùng ID.
+    zh-CN: 请输入 0–1023。在不共享此状态文件夹的机器和用户之间，请使用唯一的工作节点 ID。共享此文件夹的进程通过锁协调。请保留状态文件；删除或恢复它可能导致 ID 重复使用。
   stage_snowflake_ids:
     en: Stage Snowflake IDs
     vi: Chuẩn bị ID Snowflake
+    zh-CN: 暂存 Snowflake ID
   refresh_unavailable:
     en: Refresh unavailable
     vi: Không thể làm mới
+    zh-CN: 无法刷新
   wait_for_the_current_operation_to_finish:
     en: Wait for the current operation to finish.
     vi: Hãy chờ thao tác hiện tại kết thúc.
+    zh-CN: 请等待当前操作完成。
   discard_staged_changes_and_refresh:
     en: "Discard staged changes and refresh?"
     vi: "Bỏ các thay đổi đang chờ và làm mới?"
+    zh-CN: 放弃暂存的更改并刷新？
   cancel_preserves_all_edits_inserts_and_deletions:
     en: "Cancel preserves all edits, inserts and deletions in this tab."
     vi: "Huỷ sẽ giữ nguyên mọi thay đổi sửa, thêm và xoá trong tab này."
+    zh-CN: 取消会保留此标签页中的所有编辑、插入和删除。
   discard_and_refresh:
     en: Discard and Refresh
     vi: Bỏ và làm mới
+    zh-CN: 放弃并刷新
   increment_from:
     en: Increment from
     vi: Tăng dần từ
+    zh-CN: 递增起点
   stage_values:
     en: Stage values
     vi: Chuẩn bị giá trị
+    zh-CN: 暂存值
   cannot_set_null:
     en: Cannot set NULL
     vi: Không thể đặt NULL
+    zh-CN: 无法设为 NULL
   bulk_edit_selected_cells:
     en: Bulk edit selected cells
     vi: Sửa hàng loạt các ô đã chọn
+    zh-CN: 批量编辑所选单元格
   stage_changes:
     en: Stage changes
     vi: Chuẩn bị thay đổi
+    zh-CN: 暂存更改
   sort_unavailable:
     en: Sort unavailable
     vi: Không thể sắp xếp
+    zh-CN: 无法排序
   sort_failed:
     en: Sort failed
     vi: Sắp xếp thất bại
+    zh-CN: 排序失败
   database_sort_unavailable:
     en: Database sort unavailable
     vi: Không dùng được sắp xếp bằng cơ sở dữ liệu
+    zh-CN: 无法进行数据库排序
   this_sql_connection_cannot_run_a_table_sort:
     en: This SQL connection cannot run a table sort.
     vi: Kết nối SQL này không thể sắp xếp bảng.
+    zh-CN: 此 SQL 连接无法对表排序。
   wait_for_the_query_and_finish_pending_changes_be:
     en: Wait for the query and finish pending changes before clearing sort.
     vi: Hãy chờ truy vấn và hoàn tất các thay đổi đang chờ trước khi bỏ sắp xếp.
+    zh-CN: 请等待查询完成并处理完待提交的更改，再清除排序。
   cannot_clone_sql_row:
     en: Cannot clone SQL row
     vi: Không thể nhân bản dòng SQL
+    zh-CN: 无法克隆 SQL 行
   select_a_row_to_inspect:
     en: Select a row to inspect
     vi: Chọn một dòng để xem
+    zh-CN: 选择一行以查看
   close_tab:
     en: Close tab
     vi: Đóng tab
+    zh-CN: 关闭标签页
   close_others:
     en: Close Others
     vi: Đóng các tab khác
+    zh-CN: 关闭其他
   panel_placement:
     en: Panel placement
     vi: Vị trí bảng
+    zh-CN: 面板位置
   close_panel:
     en: Close panel
     vi: Đóng bảng
+    zh-CN: 关闭面板
   preview_truncated_edit_to_inspect_the_full_value:
     en: Preview truncated; edit to inspect the full value.
     vi: Bản xem trước đã bị cắt; hãy sửa để xem toàn bộ giá trị.
+    zh-CN: 预览已截断；请编辑以查看完整的值。
   convert_preview:
     en: View as
     vi: Xem dưới dạng
+    zh-CN: 查看为
   view_as_unix_timestamp:
     en: Unix timestamp → date-time
     vi: Unix timestamp → ngày giờ
+    zh-CN: Unix 时间戳 → 日期时间
   view_as_iso_to_seconds:
     en: ISO date/time → Unix seconds
     vi: Ngày giờ ISO → Unix giây
+    zh-CN: ISO 日期时间 → Unix 秒
   view_as_iso_to_millis:
     en: ISO date/time → Unix milliseconds
     vi: Ngày giờ ISO → Unix mili giây
+    zh-CN: ISO 日期时间 → Unix 毫秒
   view_as_json_pretty:
     en: JSON pretty
     vi: JSON dễ đọc
+    zh-CN: JSON 格式化
   view_as_json_compact:
     en: JSON compact
     vi: JSON gọn
+    zh-CN: JSON 压缩
   view_as_xml_pretty:
     en: XML pretty
     vi: XML dễ đọc
+    zh-CN: XML 格式化
   view_as_xml_compact:
     en: XML compact
     vi: XML gọn
+    zh-CN: XML 压缩
   view_as_base64_text:
     en: Base64 → UTF-8 text
     vi: Base64 → văn bản UTF-8
+    zh-CN: Base64 → UTF-8 文本
   view_as_base64_image:
     en: Base64 → image
     vi: Base64 → ảnh
+    zh-CN: Base64 → 图片
   view_as_base64_hex:
     en: Base64 → hex
     vi: Base64 → hex
+    zh-CN: Base64 → 十六进制
   view_as_hex_text:
     en: Hex → UTF-8 text
     vi: Hex → văn bản UTF-8
+    zh-CN: 十六进制 → UTF-8 文本
   view_as_url_decode:
     en: URL decode
     vi: Giải mã URL
+    zh-CN: URL 解码
   view_as_url_encode:
     en: URL encode
     vi: Mã hoá URL
+    zh-CN: URL 编码
   view_as_radix_dec:
     en: Integer → decimal
     vi: Số nguyên → thập phân
+    zh-CN: 整数 → 十进制
   view_as_radix_hex:
     en: Integer → hex
     vi: Số nguyên → hex
+    zh-CN: 整数 → 十六进制
   view_as_radix_bin:
     en: Integer → binary
     vi: Số nguyên → nhị phân
+    zh-CN: 整数 → 二进制
   view_as_radix_oct:
     en: Integer → octal
     vi: Số nguyên → bát phân
+    zh-CN: 整数 → 八进制
   view_as_preview:
     en: "View as · %{kind}"
     vi: "Xem dưới dạng · %{kind}"
+    zh-CN: 查看为 · %{kind}
   copy_as_converted:
     en: Copy as Converted
     vi: Sao chép dạng đã đổi
+    zh-CN: 复制转换后的值
   export_all_result_sets:
     en: "All %{count} Result Sets to One Workbook (XLSX)"
     vi: "Cả %{count} kết quả vào một workbook (XLSX)"
+    zh-CN: 全部 %{count} 个结果集到一个工作簿 (XLSX)
   timing_title:
     en: Where the time went
     vi: Thời gian đi đâu
+    zh-CN: 时间花在哪里
   timing_waiting:
     en: Waiting for the connection
     vi: Chờ kết nối
+    zh-CN: 等待连接
   timing_server:
     en: Server running the query and sending the rows
     vi: Máy chủ chạy truy vấn và gửi các dòng
+    zh-CN: 服务器运行查询并发送行
   timing_read:
     en: Reading the rows
     vi: Đọc các dòng
+    zh-CN: 读取行
   timing_prepare:
     en: Preparing the grid
     vi: Dựng lưới
+    zh-CN: 准备网格
   timing_total:
     en: "Shown in the footer: %{time}"
     vi: "Hiện ở chân bảng: %{time}"
+    zh-CN: 显示在页脚：%{time}
   convert_time_zone:
     en: Date/time → time zone
     vi: Ngày giờ → múi giờ
+    zh-CN: 日期时间 → 时区
   original_value:
     en: Original value
     vi: Giá trị gốc
+    zh-CN: 原始值
   confirm:
     en: Confirm
     vi: Xác nhận
+    zh-CN: 确认
   table:
     en: Table
     vi: Bảng
+    zh-CN: 表
   back_to_the_table_tab:
     en: Back to the table (Tab)
     vi: Quay lại bảng (Tab)
+    zh-CN: 返回表 (Tab)
   type:
     en: Type
     vi: Loại
+    zh-CN: 类型
   no_rows_to_show:
     en: No rows to show
     vi: Không có dòng nào để hiện
+    zh-CN: 没有可显示的行
   execute:
     en: Execute
     vi: Thực thi
+    zh-CN: 执行
   enter_executes_shift_enter_inserts_a_newline:
     en: Enter executes. Shift+Enter inserts a newline.
     vi: Enter để chạy. Shift+Enter để xuống dòng.
+    zh-CN: Enter 执行，Shift+Enter 插入换行。
   query:
     en: Query
     vi: Truy vấn
+    zh-CN: 查询
   show_generated_sql:
     en: Show generated SQL
     vi: Hiện SQL đã tạo
+    zh-CN: 显示生成的 SQL
   copy_query:
     en: Copy query
     vi: Sao chép truy vấn
+    zh-CN: 复制查询
   no_collection_selected:
     en: No collection selected
     vi: Chưa chọn collection
+    zh-CN: 未选择集合
   close_preview:
     en: Close preview
     vi: Đóng xem trước
+    zh-CN: 关闭预览
   sql_query_preview:
     en: SQL Query Preview
     vi: Xem trước truy vấn SQL
+    zh-CN: SQL 查询预览
   execute_query:
     en: Execute query
     vi: Thực thi truy vấn
+    zh-CN: 执行查询
   unpin_column:
     en: Unpin column
     vi: Bỏ ghim cột
+    zh-CN: 取消固定列
   pin_column:
     en: Pin column
     vi: Ghim cột
+    zh-CN: 固定列
   freeze_first_column:
     en: Freeze first column
     vi: Cố định cột đầu
+    zh-CN: 冻结第一列
   unpin_all_columns:
     en: Unpin all columns
     vi: Bỏ ghim tất cả cột
+    zh-CN: 取消固定所有列
   sort_database_ascending:
     en: Sort Database Ascending
     vi: Sắp xếp bằng cơ sở dữ liệu tăng dần
+    zh-CN: 按数据库升序排序
   sort_database_descending:
     en: Sort Database Descending
     vi: Sắp xếp bằng cơ sở dữ liệu giảm dần
+    zh-CN: 按数据库降序排序
   sort_current_page_ascending:
     en: Sort Current Page Ascending
     vi: Sắp xếp trang hiện tại tăng dần
+    zh-CN: 按当前页升序排序
   sort_current_page_descending:
     en: Sort Current Page Descending
     vi: Sắp xếp trang hiện tại giảm dần
+    zh-CN: 按当前页降序排序
   open_cell_details:
     en: Open Cell Details
     vi: Mở chi tiết ô
+    zh-CN: 打开单元格详情
   open_column_details:
     en: Open Column Details
     vi: Mở chi tiết cột
+    zh-CN: 打开列详情
   open_row_details:
     en: Open Row Details
     vi: Mở chi tiết dòng
+    zh-CN: 打开行详情
   compare_values:
     en: Compare Values
     vi: So sánh giá trị
+    zh-CN: 对比值
   compare_with_clipboard:
     en: Compare with Clipboard
     vi: So sánh với clipboard
+    zh-CN: 与剪贴板对比
   mark_for_compare:
     en: Mark for Compare
     vi: Đánh dấu để so sánh
+    zh-CN: 标记以对比
   compare_with_marked:
     en: "Compare with Marked (%{name})"
     vi: "So sánh với giá trị đã đánh dấu (%{name})"
+    zh-CN: 与已标记的 (%{name}) 对比
   clear_compare_mark:
     en: Clear Compare Mark
     vi: Bỏ đánh dấu so sánh
+    zh-CN: 清除对比标记
   compare_documents:
     en: Compare Documents
     vi: So sánh tài liệu
+    zh-CN: 对比文档
   compare_with_original:
     en: Compare with Original
     vi: So với giá trị gốc
+    zh-CN: 与原始值对比
   compare_original:
     en: Original
     vi: Gốc
+    zh-CN: 原始
   compare_edited:
     en: Edited
     vi: Đã sửa
+    zh-CN: 已编辑
   compare_tab:
     en: Compare
     vi: So sánh
+    zh-CN: 对比
   compare_select_two_cells:
     en: Select two cells to compare
     vi: Chọn hai ô để so sánh
+    zh-CN: 请选择两个单元格进行对比
   compare_row:
     en: "row %{row}"
     vi: "dòng %{row}"
+    zh-CN: 第 %{row} 行
   compare_row_loading:
     en: Row details are still loading; try again in a moment.
     vi: Chi tiết dòng đang tải; hãy thử lại sau giây lát.
+    zh-CN: 行详情仍在加载；请稍后再试。
   compare_no_value:
     en: This cell has no value to compare.
     vi: Ô này không có giá trị để so sánh.
+    zh-CN: 此单元格没有可对比的值。
   compare_select_one_cell:
     en: Select one cell to compare with the clipboard.
     vi: Chọn một ô để so sánh với clipboard.
+    zh-CN: 请选择一个单元格与剪贴板对比。
   unpin_column_2:
     en: Unpin Column
     vi: Bỏ ghim cột
+    zh-CN: 取消固定列
   pin_column_2:
     en: Pin Column
     vi: Ghim cột
+    zh-CN: 固定列
   open_referenced_row:
     en: Open Referenced Row
     vi: Mở dòng được tham chiếu
+    zh-CN: 打开引用的行
   show_referencing_rows:
     en: Show Referencing Rows
     vi: Xem các dòng tham chiếu tới
+    zh-CN: 显示引用此行的行
   fk_via:
     en: "%{table} (%{columns}) via %{name}"
     vi: "%{table} (%{columns}) qua %{name}"
+    zh-CN: "%{table} (%{columns})，经 %{name}"
   fk_loading:
     en: Loading keys…
     vi: Đang tải khoá…
+    zh-CN: 正在加载键…
   fk_null:
     en: The key value is NULL
     vi: Giá trị khoá là NULL
+    zh-CN: 键值为 NULL
   fk_column_missing:
     en: "Column %{column} is not in this result"
     vi: "Cột %{column} không có trong kết quả này"
+    zh-CN: 列 %{column} 不在此结果中
   fk_unwritable:
     en: The key value cannot be written as SQL
     vi: Không thể viết giá trị khoá thành SQL
+    zh-CN: 该键值无法写成 SQL
   copy:
     en: Copy
     vi: Sao chép
+    zh-CN: 复制
   copy_cell:
     en: Copy Cell
     vi: Sao chép ô
+    zh-CN: 复制单元格
   copy_selected_rows:
     en: Copy Selected Rows
     vi: Sao chép các dòng đã chọn
+    zh-CN: 复制所选行
   copy_all_current_page:
     en: Copy All (Current Page)
     vi: Sao chép tất cả (trang hiện tại)
+    zh-CN: 复制全部（当前页）
   copy_column_names:
     en: Copy Column Names
     vi: Sao chép tên cột
+    zh-CN: 复制列名
   copy_as:
     en: Copy As
     vi: Sao chép dạng
+    zh-CN: 复制为
   copy_as_sql:
     en: Copy As SQL
     vi: Sao chép dạng SQL
+    zh-CN: 复制为 SQL
   configure_default:
     en: Configure Default
     vi: Cấu hình mặc định
+    zh-CN: 配置默认值
   set_null:
     en: Set NULL
     vi: Đặt NULL
+    zh-CN: 设为 NULL
   bulk_edit_selection:
     en: Bulk Edit Selection
     vi: Sửa hàng loạt phần đã chọn
+    zh-CN: 批量编辑所选内容
   generate_value:
     en: Generate Value
     vi: Tạo giá trị
+    zh-CN: 生成值
   transpose_row:
     en: Transpose Row
     vi: Chuyển vị dòng
+    zh-CN: 转置行
   clear_selection:
     en: Clear Selection
     vi: Bỏ chọn
+    zh-CN: 清除选择
   frequent_refresh_increases_server_load:
     en: Frequent refresh increases server load
     vi: Làm mới thường xuyên làm tăng tải cho máy chủ
+    zh-CN: 频繁刷新会增加服务器负载
   automatic_refresh_requires_a_read_only_driver_qu:
     en: Automatic refresh requires a read-only driver query; unavailable for SQL
     vi: Tự làm mới cần truy vấn chỉ đọc của driver; không dùng được cho SQL
+    zh-CN: 自动刷新需要只读的驱动查询；SQL 不可用
   apply:
     en: Apply
     vi: Áp dụng
+    zh-CN: 应用
   apply_all:
     en: Apply All
     vi: Áp dụng tất cả
+    zh-CN: 全部应用
   add:
     en: Add
     vi: Thêm
+    zh-CN: 添加
   edit:
     en: Edit
     vi: Sửa
+    zh-CN: 编辑
   remove:
     en: Remove
     vi: Gỡ
+    zh-CN: 移除
   delete:
     en: Delete
     vi: Xoá
+    zh-CN: 删除
   insert_row:
     en: Insert Row
     vi: Chèn dòng
+    zh-CN: 插入行
   undo:
     en: Undo
     vi: Hoàn tác
+    zh-CN: 撤销
   redo:
     en: Redo
     vi: Làm lại
+    zh-CN: 重做
   cell_details:
     en: Cell details
     vi: Chi tiết ô
+    zh-CN: 单元格详情
   column_details:
     en: Column details
     vi: Chi tiết cột
+    zh-CN: 列详情
   row_details:
     en: Row details
     vi: Chi tiết dòng
+    zh-CN: 行详情
   tree:
     en: Tree
     vi: Cây
+    zh-CN: 树
   row:
     en: Row
     vi: Dòng
+    zh-CN: 行
   place_right:
     en: Right
     vi: Bên phải
+    zh-CN: 右侧
   place_bottom:
     en: Bottom
     vi: Dưới
+    zh-CN: 底部
   place_popup:
     en: Popup
     vi: Cửa sổ nổi
+    zh-CN: 弹窗
   place_window:
     en: Window
     vi: Cửa sổ riêng
+    zh-CN: 窗口
   place_tab:
     en: Tab
     vi: Tab riêng
+    zh-CN: 标签页
   length:
     en: Length
     vi: Độ dài
+    zh-CN: 长度
   comment:
     en: Comment
     vi: Ghi chú
+    zh-CN: 注释
   formatted:
     en: Formatted
     vi: Đã định dạng
+    zh-CN: 已格式化
   canonical:
     en: Canonical
     vi: Canonical
+    zh-CN: 规范
   raw:
     en: Raw
     vi: Thô
+    zh-CN: 原始
   formatted_json:
     en: Formatted JSON
     vi: JSON đã định dạng
+    zh-CN: 格式化的 JSON
   load_from_file:
     en: Load from file
     vi: Tải từ tệp
+    zh-CN: 从文件加载
   save_to_file:
     en: Save to file
     vi: Lưu ra tệp
+    zh-CN: 保存到文件
   copy_sql_condition:
     en: Copy SQL Condition
     vi: Sao chép điều kiện SQL
+    zh-CN: 复制 SQL 条件
   fetched_one:
     en: 1 row fetched
     vi: Đã tải 1 dòng
+    zh-CN: 已获取 1 行
   fetched_other:
     en: "%{count} rows fetched"
     vi: "Đã tải %{count} dòng"
+    zh-CN: 已获取 %{count} 行
   fetched_more:
     en: "%{count}+ rows fetched"
     vi: "Đã tải %{count}+ dòng"
+    zh-CN: 已获取 %{count}+ 行
   selected:
     en: "Selected:"
     vi: "Đang chọn:"
+    zh-CN: 已选择：
   cells_one:
     en: 1 cell
     vi: 1 ô
+    zh-CN: 1 个单元格
   cells_other:
     en: "%{count} cells"
     vi: "%{count} ô"
+    zh-CN: "%{count} 个单元格"

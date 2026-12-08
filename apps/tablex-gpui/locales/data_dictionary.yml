@@ -3,192 +3,256 @@ data_dictionary:
   title:
     en: "Data dictionary: %{name}"
     vi: "Từ điển dữ liệu: %{name}"
+    zh-CN: 数据字典：%{name}
   pick_schema:
     en: Select a schema or database in the navigator first.
     vi: Hãy chọn một schema hoặc cơ sở dữ liệu trong trình duyệt trước.
+    zh-CN: 请先在导航器中选择模式或数据库。
   not_supported:
     en: A data dictionary covers SQL connections whose driver describes tables, and MongoDB.
     vi: Từ điển dữ liệu dùng cho kết nối SQL mà driver mô tả được bảng, và MongoDB.
+    zh-CN: 数据字典适用于驱动能描述表的 SQL 连接，以及 MongoDB。
   open_first:
     en: "Open the connection first: the tables are read from the server."
     vi: "Hãy mở kết nối trước: bảng được đọc từ máy chủ."
+    zh-CN: 请先打开连接：表是从服务器读取的。
   filter:
     en: Filter the tables
     vi: Lọc bảng
+    zh-CN: 筛选表
   filter_collections:
     en: Filter the collections
     vi: Lọc collection
+    zh-CN: 筛选集合
   select_all:
     en: All
     vi: Tất cả
+    zh-CN: 全部
   select_none:
     en: None
     vi: Không
+    zh-CN: 无
   loading:
     en: Reading the tables…
     vi: Đang đọc danh sách bảng…
+    zh-CN: 正在读取表…
   load_failed:
     en: "Could not read the tables: %{error}"
     vi: "Không đọc được danh sách bảng: %{error}"
+    zh-CN: 无法读取表：%{error}
   empty:
     en: No tables or views
     vi: Không có bảng hoặc view
+    zh-CN: 没有表或视图
   format:
     en: Format
     vi: Định dạng
+    zh-CN: 格式
   include:
     en: Include
     vi: Gồm
+    zh-CN: 包含
   include_indexes:
     en: Indexes
     vi: Chỉ mục
+    zh-CN: 索引
   include_fks:
     en: Foreign keys
     vi: Khoá ngoại
+    zh-CN: 外键
   include_definitions:
     en: View definitions
     vi: Định nghĩa view
+    zh-CN: 视图定义
   include_rows:
     en: Row estimates
     vi: Ước lượng số dòng
+    zh-CN: 行数估计
   sample_size:
     en: Sample size
     vi: Cỡ mẫu
+    zh-CN: 样本大小
   sample_hint:
     en: "documents per collection (1 to %{max})"
     vi: "tài liệu mỗi collection (1 đến %{max})"
+    zh-CN: 每个集合的文档数（1 到 %{max}）
   bad_sample:
     en: "The sample size is a number from 1 to %{max}."
     vi: "Cỡ mẫu là một số từ 1 đến %{max}."
+    zh-CN: 样本大小必须是 1 到 %{max} 之间的数字。
   export:
     en: Export…
     vi: Xuất…
+    zh-CN: 导出…
   progress:
     en: "Read %{done} / %{total} objects"
     vi: "Đã đọc %{done} / %{total} đối tượng"
+    zh-CN: 已读取 %{done}/%{total} 个对象
   saved:
     en: "Saved %{path} (%{count} objects)."
     vi: "Đã lưu %{path} (%{count} đối tượng)."
+    zh-CN: 已保存 %{path}（%{count} 个对象）。
   some_failed:
     en: "%{count} could not be read; the file lists each with its error."
     vi: "%{count} đối tượng không đọc được; tệp ghi mỗi đối tượng cùng lỗi của nó."
+    zh-CN: 有 %{count} 个无法读取；文件中列出了每一个及其错误。
   open:
     en: Open
     vi: Mở
+    zh-CN: 打开
   reveal:
     en: Reveal in Finder
     vi: Hiện trong Finder
+    zh-CN: 在 Finder 中显示
   close:
     en: Close
     vi: Đóng
+    zh-CN: 关闭
   write_failed:
     en: "Could not write %{path}: %{error}"
     vi: "Không ghi được %{path}: %{error}"
+    zh-CN: 无法写入 %{path}：%{error}
   gone:
     en: It no longer exists.
     vi: Đối tượng không còn nữa.
+    zh-CN: 它已不存在。
   present:
     en: "%{percent}% of the documents"
     vi: "%{percent}% số tài liệu"
+    zh-CN: "%{percent}% 的文档"
   sampled:
     en: "Sampled, %{count} documents"
     vi: "Lấy mẫu, %{count} tài liệu"
+    zh-CN: 已抽样，%{count} 个文档
   h_title:
     en: Data dictionary
     vi: Từ điển dữ liệu
+    zh-CN: 数据字典
   h_connection:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   h_schema:
     en: Schema
     vi: Schema
+    zh-CN: 模式
   h_database:
     en: Database
     vi: Cơ sở dữ liệu
+    zh-CN: 数据库
   h_generated:
     en: Generated
     vi: Tạo lúc
+    zh-CN: 生成时间
   h_contents:
     en: Contents
     vi: Mục lục
+    zh-CN: 目录
   h_table:
     en: Table
     vi: Bảng
+    zh-CN: 表
   h_view:
     en: View
     vi: View
+    zh-CN: 视图
   h_materialized_view:
     en: Materialized view
     vi: Materialized view
+    zh-CN: 物化视图
   h_collection:
     en: Collection
     vi: Collection
+    zh-CN: 集合
   h_rows:
     en: Rows (estimate)
     vi: Số dòng (ước lượng)
+    zh-CN: 行数（估计）
   h_columns:
     en: Columns
     vi: Cột
+    zh-CN: 列
   h_number:
     en: "#"
     vi: "#"
+    zh-CN: "#"
   h_name:
     en: Name
     vi: Tên
+    zh-CN: 名称
   h_type:
     en: Type
     vi: Kiểu
+    zh-CN: 类型
   h_nullable:
     en: Nullable
     vi: Cho phép NULL
+    zh-CN: 可为空
   h_default:
     en: Default
     vi: Mặc định
+    zh-CN: 默认值
   h_pk:
     en: PK
     vi: Khoá chính
+    zh-CN: 主键
   h_comment:
     en: Comment
     vi: Ghi chú
+    zh-CN: 注释
   h_keys:
     en: Keys
     vi: Khoá
+    zh-CN: 键
   h_fks:
     en: Foreign keys
     vi: Khoá ngoại
+    zh-CN: 外键
   h_indexes:
     en: Indexes
     vi: Chỉ mục
+    zh-CN: 索引
   h_unique:
     en: Unique
     vi: Duy nhất
+    zh-CN: 唯一
   h_method:
     en: Method
     vi: Phương thức
+    zh-CN: 方法
   h_on_delete:
     en: on delete
     vi: khi xoá
+    zh-CN: 删除时
   h_on_update:
     en: on update
     vi: khi cập nhật
+    zh-CN: 更新时
   h_definition:
     en: Definition
     vi: Định nghĩa
+    zh-CN: 定义
   h_validator:
     en: Validator
     vi: Bộ kiểm tra
+    zh-CN: 验证器
   h_error:
     en: Could not be read
     vi: Không đọc được
+    zh-CN: 无法读取
   h_yes:
     en: "yes"
     vi: "có"
+    zh-CN: 是
   h_no:
     en: "no"
     vi: "không"
+    zh-CN: 否
   h_key_primary:
     en: Primary key
     vi: Khoá chính
+    zh-CN: 主键
   h_key_unique:
     en: Unique key
     vi: Khoá duy nhất
+    zh-CN: 唯一键

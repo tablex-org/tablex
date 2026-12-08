@@ -3,144 +3,192 @@ quick_preview:
   loading:
     en: Reading the columns…
     vi: Đang đọc các cột…
+    zh-CN: 正在读取列…
   more_columns:
     en: "and %{count} more columns"
     vi: "và %{count} cột nữa"
+    zh-CN: 另有 %{count} 列
   no_columns:
     en: The table has no columns.
     vi: Bảng không có cột nào.
+    zh-CN: 该表没有列。
   loading_facts:
     en: Reading…
     vi: Đang đọc…
+    zh-CN: 正在读取…
   answer_yes:
     en: "Yes"
     vi: "Có"
+    zh-CN: 是
   answer_no:
     en: "No"
     vi: "Không"
+    zh-CN: 否
   state_on:
     en: "On"
     vi: "Bật"
+    zh-CN: 开
   state_off:
     en: "Off"
     vi: "Tắt"
+    zh-CN: 关
   conn_driver:
     en: Driver
     vi: Driver
+    zh-CN: 驱动
   conn_environment:
     en: Environment
     vi: Môi trường
+    zh-CN: 环境
   conn_group:
     en: Group
     vi: Nhóm
+    zh-CN: 分组
   conn_ssh:
     en: SSH tunnel
     vi: Đường hầm SSH
+    zh-CN: SSH 隧道
   conn_proxy:
     en: Proxy
     vi: Proxy
+    zh-CN: 代理
   conn_tls:
     en: TLS
     vi: TLS
+    zh-CN: TLS
   conn_tls_on:
     en: "On · %{mode}"
     vi: "Bật · %{mode}"
+    zh-CN: 开 · %{mode}
   conn_read_only:
     en: Read only
     vi: Chỉ đọc
+    zh-CN: 只读
   conn_agent:
     en: Agent access
     vi: Quyền của agent
+    zh-CN: 智能体访问
   conn_status:
     en: Status
     vi: Trạng thái
+    zh-CN: 状态
   conn_server_version:
     en: Server version
     vi: Phiên bản máy chủ
+    zh-CN: 服务器版本
   conn_connected_since:
     en: Connected since
     vi: Kết nối từ
+    zh-CN: 连接时间
   mongo_type:
     en: Type
     vi: Loại
+    zh-CN: 类型
   mongo_collection:
     en: Collection
     vi: Collection
+    zh-CN: 集合
   mongo_view:
     en: View
     vi: View
+    zh-CN: 视图
   mongo_time_series:
     en: Time-series collection
     vi: Collection chuỗi thời gian
+    zh-CN: 时间序列集合
   mongo_capped_collection:
     en: Capped collection
     vi: Collection giới hạn dung lượng
+    zh-CN: 固定集合
   mongo_documents:
     en: Documents
     vi: Số document
+    zh-CN: 文档数
   mongo_data_size:
     en: Data size
     vi: Kích thước dữ liệu
+    zh-CN: 数据大小
   mongo_storage_size:
     en: Storage size
     vi: Dung lượng lưu trữ
+    zh-CN: 存储大小
   mongo_avg_size:
     en: Average document size
     vi: Kích thước document trung bình
+    zh-CN: 平均文档大小
   mongo_capped:
     en: Capped
     vi: Giới hạn dung lượng
+    zh-CN: 固定大小
   mongo_capped_max:
     en: "Yes · up to %{size}"
     vi: "Có · tối đa %{size}"
+    zh-CN: 是 · 最大 %{size}
   mongo_time_series_flag:
     en: Time-series
     vi: Chuỗi thời gian
+    zh-CN: 时间序列
   mongo_validator:
     en: Validator
     vi: Validator
+    zh-CN: 验证器
   mongo_view_on:
     en: View on
     vi: View của
+    zh-CN: 视图源
   mongo_pipeline:
     en: Pipeline
     vi: Pipeline
+    zh-CN: 管道
   mongo_stages:
     en: "%{count} stage%{s}"
     vi: "%{count} giai đoạn%{s}"
+    zh-CN: "%{count} 个阶段%{s}"
   mongo_indexes:
     en: "Indexes (%{count})"
     vi: "Index (%{count})"
+    zh-CN: 索引（%{count}）
   mongo_more_indexes:
     en: "and %{count} more indexes"
     vi: "và %{count} index nữa"
+    zh-CN: 另有 %{count} 个索引
   mongo_stats_unreadable:
     en: "Storage statistics are not readable: %{reason}"
     vi: "Không đọc được thống kê lưu trữ: %{reason}"
+    zh-CN: 无法读取存储统计：%{reason}
   mongo_stats_unavailable:
     en: This driver cannot read storage statistics.
     vi: Driver này không đọc được thống kê lưu trữ.
+    zh-CN: 此驱动无法读取存储统计。
   mongo_indexes_unreadable:
     en: "The indexes are not readable: %{reason}"
     vi: "Không đọc được các index: %{reason}"
+    zh-CN: 无法读取索引：%{reason}
   redis_type:
     en: Type
     vi: Loại
+    zh-CN: 类型
   redis_database:
     en: Database
     vi: Database
+    zh-CN: 数据库
   redis_ttl:
     en: Time to live
     vi: Thời gian sống
+    zh-CN: 存活时间
   redis_elements:
     en: Elements
     vi: Phần tử
+    zh-CN: 元素数
   redis_encoding:
     en: Encoding
     vi: Mã hóa
+    zh-CN: 编码
   redis_memory:
     en: Memory
     vi: Bộ nhớ
+    zh-CN: 内存
   redis_memory_unavailable:
     en: Memory usage is not available for this key.
     vi: Không có thông tin bộ nhớ của key này.
+    zh-CN: 无法获取此键的内存用量。

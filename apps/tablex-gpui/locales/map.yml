@@ -3,138 +3,184 @@ map:
   rail_map:
     en: Map
     vi: Bản đồ
+    zh-CN: 地图
   column:
     en: Column
     vi: Cột
+    zh-CN: 列
   search_columns:
     en: Search columns
     vi: Tìm cột
+    zh-CN: 搜索列
   loading:
     en: Reading the shapes…
     vi: Đang đọc các hình…
+    zh-CN: 正在读取形状…
   nothing_to_draw:
     en: Nothing to draw. No row holds a shape the map can show.
     vi: Không có gì để vẽ. Không dòng nào có hình mà bản đồ vẽ được.
+    zh-CN: 没有可绘制的内容。没有任何一行含有地图可显示的形状。
   cannot_draw:
     en: "Cannot draw this value: %{why}"
     vi: "Không vẽ được giá trị này: %{why}"
+    zh-CN: 无法绘制此值：%{why}
   issue_truncated:
     en: the value ends too early
     vi: giá trị kết thúc quá sớm
+    zh-CN: 值过早结束
   issue_invalid:
     en: "not a geometry value (%{why})"
     vi: "không phải giá trị hình học (%{why})"
+    zh-CN: 不是几何值（%{why}）
   issue_unsupported:
     en: "shape not drawn: %{what}"
     vi: "hình chưa vẽ được: %{what}"
+    zh-CN: 未绘制的形状：%{what}
   why_hex:
     en: bad hex digits
     vi: chữ số hex không hợp lệ
+    zh-CN: 十六进制数字无效
   why_byte_order:
     en: byte order
     vi: thứ tự byte
+    zh-CN: 字节序
   why_geometry_type:
     en: geometry type
     vi: loại hình học
+    zh-CN: 几何类型
   why_trailing_bytes:
     en: bytes after the value
     vi: còn byte sau giá trị
+    zh-CN: 值之后还有多余字节
   why_nested:
     en: nested too deeply
     vi: lồng nhau quá sâu
+    zh-CN: 嵌套过深
   why_version:
     en: version
     vi: phiên bản
+    zh-CN: 版本
   why_properties:
     en: properties
     vi: thuộc tính
+    zh-CN: 属性
   why_figure:
     en: figure table
     vi: bảng hình con
+    zh-CN: 图形表
   why_shape_type:
     en: shape type
     vi: loại hình
+    zh-CN: 形状类型
   why_srid:
     en: SRID
     vi: SRID
+    zh-CN: SRID
   why_trailing_text:
     en: text after the value
     vi: còn văn bản sau giá trị
+    zh-CN: 值之后还有多余文本
   why_wkt_syntax:
     en: WKT syntax
     vi: cú pháp WKT
+    zh-CN: WKT 语法
   why_wkt_number:
     en: number in the WKT
     vi: số trong WKT
+    zh-CN: WKT 中的数字
   why_wkt_type:
     en: type word in the WKT
     vi: từ chỉ loại trong WKT
+    zh-CN: WKT 中的类型词
   why_unknown_form:
     en: unknown form
     vi: dạng không nhận ra
+    zh-CN: 未知形式
   what_circular_string:
     en: CircularString
     vi: CircularString
+    zh-CN: CircularString
   what_compound_curve:
     en: CompoundCurve
     vi: CompoundCurve
+    zh-CN: CompoundCurve
   what_curve_polygon:
     en: CurvePolygon
     vi: CurvePolygon
+    zh-CN: CurvePolygon
   what_curve_collection:
     en: curve or surface collection
     vi: tập hợp đường cong hoặc bề mặt
+    zh-CN: 曲线或曲面集合
   what_polyhedral_surface:
     en: PolyhedralSurface
     vi: PolyhedralSurface
+    zh-CN: PolyhedralSurface
   what_triangulated_surface:
     en: TIN
     vi: TIN
+    zh-CN: TIN
   what_triangle:
     en: Triangle
     vi: Triangle
+    zh-CN: Triangle
   what_curve:
     en: curve
     vi: đường cong
+    zh-CN: 曲线
   what_full_globe:
     en: the full globe
     vi: toàn bộ địa cầu
+    zh-CN: 整个地球
   what_curve_or_surface:
     en: curve or surface
     vi: đường cong hoặc bề mặt
+    zh-CN: 曲线或曲面
   too_large:
     en: "This value is too large to draw (the limit is %{limit}). Save it to a file to inspect it."
     vi: "Giá trị này quá lớn để vẽ (giới hạn là %{limit}). Hãy lưu ra tệp để xem."
+    zh-CN: 此值过大，无法绘制（上限为 %{limit}）。请将其保存为文件后再查看。
   zoom_in:
     en: Zoom in
     vi: Phóng to
+    zh-CN: 放大
   zoom_out:
     en: Zoom out
     vi: Thu nhỏ
+    zh-CN: 缩小
   fit:
     en: Fit to the data
     vi: Vừa với dữ liệu
+    zh-CN: 适应数据
   mode_text:
     en: Text
     vi: Văn bản
+    zh-CN: 文本
   mode_map:
     en: Map
     vi: Bản đồ
+    zh-CN: 地图
   tooltip_row:
     en: "Row %{row} · %{kind}"
     vi: "Dòng %{row} · %{kind}"
+    zh-CN: 第 %{row} 行 · %{kind}
   tooltip_part:
     en: "Part %{part} of %{count} · %{kind}"
     vi: "Phần %{part}/%{count} · %{kind}"
+    zh-CN: 第 %{part}/%{count} 部分 · %{kind}
   status_shapes_one:
     en: 1 shape
     vi: 1 hình
+    zh-CN: 1 个形状
   status_shapes_other:
     en: "%{count} shapes"
     vi: "%{count} hình"
+    zh-CN: "%{count} 个形状"
   status_skipped:
     en: "%{count} not drawn"
     vi: "%{count} không vẽ được"
+    zh-CN: "%{count} 个未绘制"
   status_no_tiles:
     en: OpenStreetMap tiles need SRID 4326 or 3857
     vi: Ô OpenStreetMap cần SRID 4326 hoặc 3857
+    zh-CN: OpenStreetMap 瓦片需要 SRID 4326 或 3857

@@ -3,75 +3,100 @@ snippets:
   nav:
     en: "Snippets"
     vi: "Snippet"
+    zh-CN: 代码片段
   description:
     en: "Text you insert from the completion: type the prefix in a SQL editor and pick the snippet. In the body, $0 marks where the caret goes and ${1:name} writes a placeholder (the editor has no tab stops, so the placeholder is inserted as text). A Project's snippets/*.sql files show here too, read only."
     vi: "Văn bản chèn từ gợi ý: gõ tiền tố trong trình soạn SQL rồi chọn snippet. Trong nội dung, $0 đánh dấu nơi con trỏ dừng và ${1:tên} ghi một chỗ giữ chỗ (trình soạn không có tab stop nên chỗ giữ chỗ được chèn như văn bản). Các tệp snippets/*.sql của một Project cũng hiện ở đây, chỉ để đọc."
+    zh-CN: 从补全中插入的文本：在 SQL 编辑器中输入前缀并选择代码片段。正文中，$0 表示光标位置，${1:name} 写入占位符（编辑器没有 Tab 停靠点，占位符会作为文本插入）。项目的 snippets/*.sql 文件也会显示在这里，只读。
   add:
     en: "Add Snippet"
     vi: "Thêm snippet"
+    zh-CN: 添加代码片段
   edit:
     en: "Edit"
     vi: "Sửa"
+    zh-CN: 编辑
   delete:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   empty:
     en: "No snippets yet. Add one here, or select text in a SQL editor and choose Add Snippet from Selection."
     vi: "Chưa có snippet nào. Thêm ở đây, hoặc chọn văn bản trong trình soạn SQL rồi chọn Thêm snippet từ vùng chọn."
+    zh-CN: 还没有代码片段。在此添加，或在 SQL 编辑器中选中文本并选择“从所选内容添加代码片段”。
   from_project:
     en: "From %{name}"
     vi: "Từ %{name}"
+    zh-CN: 来自 %{name}
   add_title:
     en: "Add Snippet"
     vi: "Thêm snippet"
+    zh-CN: 添加代码片段
   edit_title:
     en: "Edit Snippet"
     vi: "Sửa snippet"
+    zh-CN: 编辑代码片段
   name:
     en: "Name"
     vi: "Tên"
+    zh-CN: 名称
   prefix:
     en: "Prefix"
     vi: "Tiền tố"
+    zh-CN: 前缀
   body:
     en: "Body"
     vi: "Nội dung"
+    zh-CN: 正文
   name_placeholder:
     en: "Count rows"
     vi: "Đếm số dòng"
+    zh-CN: 统计行数
   prefix_placeholder:
     en: "cnt"
     vi: "cnt"
+    zh-CN: cnt
   body_placeholder:
     en: "SELECT COUNT(*) FROM $0"
     vi: "SELECT COUNT(*) FROM $0"
+    zh-CN: SELECT COUNT(*) FROM $0
   body_help:
     en: "The prefix is one word; completion offers the snippet when you type it. $0 is where the caret goes, ${1:name} a placeholder."
     vi: "Tiền tố là một từ; gợi ý đưa ra snippet khi bạn gõ nó. $0 là nơi con trỏ dừng, ${1:tên} là chỗ giữ chỗ."
+    zh-CN: 前缀为一个单词；输入它时，补全会提供该代码片段。$0 是光标位置，${1:name} 是占位符。
   save:
     en: "Save"
     vi: "Lưu"
+    zh-CN: 保存
   problem_prefix_empty:
     en: "The prefix is empty."
     vi: "Tiền tố đang trống."
+    zh-CN: 前缀为空。
   problem_prefix_word:
     en: "The prefix is one word of letters, digits and underscores."
     vi: "Tiền tố là một từ gồm chữ, số và dấu gạch dưới."
+    zh-CN: 前缀是由字母、数字和下划线组成的一个单词。
   problem_body_empty:
     en: "The body is empty."
     vi: "Nội dung đang trống."
+    zh-CN: 正文为空。
   problem_body_long:
     en: "The body is too long."
     vi: "Nội dung quá dài."
+    zh-CN: 正文过长。
   file_unreadable:
     en: "The snippets file could not be read and is left as it is: %{error}"
     vi: "Không đọc được tệp snippet nên giữ nguyên: %{error}"
+    zh-CN: 无法读取代码片段文件，已保持原样：%{error}
   save_failed:
     en: "The snippets could not be saved: %{error}"
     vi: "Không lưu được các snippet: %{error}"
+    zh-CN: 无法保存代码片段：%{error}
   palette_title:
     en: "Manage Snippets"
     vi: "Quản lý snippet"
+    zh-CN: 管理代码片段
   palette_detail:
     en: "List, edit and delete the snippets of the SQL editor"
     vi: "Xem, sửa và xoá các snippet của trình soạn SQL"
+    zh-CN: 列出、编辑和删除 SQL 编辑器的代码片段
