@@ -819,6 +819,44 @@ fn a_write_is_audited_before_it_runs() {
 }
 
 #[test]
+fn explain_analyze_of_a_read_runs_unasked_and_read_only_and_of_a_write_still_asks() {
+    let rig = make(ConnectionKind::PostgreSql, AgentAccess::ReadWrite);
+    let plan = rig.ok(
+        "execute_query",
+        json!({"connection_id": ID, "statement": "EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) SELECT count(*) FROM t b WHERE b.a_flag = false AND EXISTS (SELECT 1 FROM u p WHERE p.t_id = b.id)"}),
+    );
+    assert_eq!(plan["read_only_enforced"], true);
+    assert!(rig.approver.asked.lock().unwrap().is_empty(), "a read is not put to the user");
+    assert_eq!(*rig.session.read_only_runs.lock().unwrap(), [true]);
+    rig.session.set_behavior(Behavior::Affected(1));
+    let delete = rig.ok(
+        "execute_query",
+        json!({"connection_id": ID, "statement": "EXPLAIN ANALYZE DELETE FROM t WHERE id = 1"}),
+    );
+    assert_eq!(delete["read_only_enforced"], false);
+    assert_eq!(rig.approver.asked.lock().unwrap().len(), 1, "a write is");
+    assert_eq!(*rig.session.read_only_runs.lock().unwrap(), [true, false]);
+}
+
+#[test]
+fn explain_analyze_of_a_read_needs_only_read_access_and_of_a_write_is_refused_there() {
+    let rig = make(ConnectionKind::PostgreSql, AgentAccess::Read);
+    for statement in ["EXPLAIN ANALYZE SELECT 1", "EXPLAIN (ANALYZE) WITH c AS (SELECT 1) SELECT * FROM c"] {
+        assert_eq!(code(&rig.sql(statement)), "ok", "{statement}");
+    }
+    for statement in [
+        "EXPLAIN ANALYZE DELETE FROM t WHERE id = 1",
+        "EXPLAIN (ANALYZE) WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+        "EXPLAIN ANALYZE SELECT * INTO c FROM t",
+        "EXPLAIN ANALYZE SELECT 1; DELETE FROM t",
+    ] {
+        assert_ne!(code(&rig.sql(statement)), "ok", "{statement}");
+    }
+    assert_eq!(*rig.session.read_only_runs.lock().unwrap(), [true, true]);
+    assert!(rig.approver.asked.lock().unwrap().is_empty());
+}
+
+#[test]
 fn the_layer_asks_for_read_only_exactly_for_reads_and_explains() {
     for capable in [true, false] {
         let mut session = FakeSession::new(ConnectionKind::PostgreSql);

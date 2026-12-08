@@ -166,7 +166,7 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
             && assigns_user_variable(sql, options));
     Classified {
         statements: split.ranges.len(),
-        class: if classification.pageable {
+        class: if classification.pageable || wraps_a_read(sql, &classification, options) {
             StatementClass::Read
         } else {
             StatementClass::Write
@@ -183,6 +183,27 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         blocked_function: functions::blocked_function(sql, kind, options),
         verb,
     }
+}
+
+/// The text is one `EXPLAIN` / `DESCRIBE` / MariaDB `ANALYZE` that ANALYZEs (so the kit does not
+/// call it pageable) of a statement that is itself a pure read: it runs that read and nothing
+/// else, so it is a read too, and still runs in the driver's READ ONLY scope. Anything the
+/// wrapper's words do not make plain (an unknown option, a comment the server runs) is not.
+fn wraps_a_read(sql: &str, classification: &Classification, options: &SqlLexOptions) -> bool {
+    let [statement] = classification.statements.as_slice() else {
+        return false;
+    };
+    if !statement.wraps_statement || statement.read_only || classification.version_ambiguous {
+        return false;
+    }
+    let scan = tokens(sql, options);
+    if scan.executable_comment || scan.unterminated {
+        return false;
+    }
+    let words = Words::of(sql, scan.tokens.as_slice(), &statement.range);
+    words
+        .wrapped_start()
+        .is_some_and(|at| classify(&sql[words.tokens[at].range.start..], options).pageable)
 }
 
 /// MySQL / MariaDB: the statement assigns a user variable (`SELECT @a := 1`, `SELECT 1 INTO @a`).
@@ -329,6 +350,65 @@ impl<'a> Words<'a> {
 
     fn kind(&self, at: usize) -> Option<SqlTokenKind> {
         self.tokens.get(at).map(|token| token.kind)
+    }
+
+    /// The index of the token where the statement wrapped by `EXPLAIN`, `DESCRIBE` or MariaDB
+    /// `ANALYZE` begins, after the words that only say how to explain it: PostgreSQL's option
+    /// list (`(ANALYZE, BUFFERS, FORMAT JSON)`) and old `ANALYZE VERBOSE`, MySQL `FORMAT=TREE`,
+    /// ClickHouse's kind and `name = value` settings, SQLite's `QUERY PLAN`. `None` when a word
+    /// is not one of those: the caller then does not call it a read.
+    fn wrapped_start(&self) -> Option<usize> {
+        const WORDS: &[&str] = &[
+            "ANALYZE", "ANALYSE", "VERBOSE", "EXTENDED", "PARTITIONS", "AST", "SYNTAX", "PLAN", "PIPELINE",
+            "ESTIMATE",
+        ];
+        const OPTIONS: &[&str] = &[
+            "ANALYZE", "ANALYSE", "VERBOSE", "COSTS", "SETTINGS", "GENERIC_PLAN", "BUFFERS", "SERIALIZE", "WAL",
+            "TIMING", "SUMMARY", "MEMORY", "FORMAT",
+        ];
+        let value = |at: usize| {
+            matches!(
+                self.kind(at),
+                Some(SqlTokenKind::Word | SqlTokenKind::Number | SqlTokenKind::Quoted)
+            )
+        };
+        if !["EXPLAIN", "DESCRIBE", "DESC", "ANALYZE"].iter().any(|word| self.is(0, word)) {
+            return None;
+        }
+        let mut at = 1;
+        if self.kind(at) == Some(SqlTokenKind::Open) {
+            at += 1;
+            loop {
+                if !OPTIONS.iter().any(|name| self.is(at, name)) {
+                    return None;
+                }
+                at += 1;
+                if value(at) {
+                    at += 1;
+                }
+                match self.kind(at) {
+                    Some(SqlTokenKind::Comma) => at += 1,
+                    Some(SqlTokenKind::Close) => break,
+                    _ => return None,
+                }
+            }
+            at += 1;
+        }
+        loop {
+            if WORDS.iter().any(|word| self.is(at, word)) {
+                at += 1;
+            } else if self.is(at, "QUERY") && (self.is(at + 1, "PLAN") || self.is(at + 1, "TREE")) {
+                at += 2;
+            } else if self.kind(at) == Some(SqlTokenKind::Word) && self.is_symbol(at + 1, b'=') && value(at + 2) {
+                at += 3;
+                if self.kind(at) == Some(SqlTokenKind::Comma) {
+                    at += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        (at < self.tokens.len()).then_some(at)
     }
 
     /// The token at `at` is this bare word.
@@ -842,13 +922,114 @@ mod tests {
         }
         assert_eq!(
             classify_sql(
-                "ANALYZE SELECT 1",
+                "ANALYZE DELETE FROM t WHERE a = 1",
                 ConnectionKind::MariaDb,
                 &SqlLexOptions::mariadb()
             )
             .class,
             StatementClass::Write
         );
+    }
+
+    fn class_of(kind: ConnectionKind, sql: &str) -> StatementClass {
+        classify_sql(sql, kind, &kind.lex_options().unwrap()).class
+    }
+
+    #[test]
+    fn explain_analyze_of_a_read_is_a_read_in_every_dialect() {
+        use ConnectionKind::{ClickHouse, DuckDb, MariaDb, MySql, PostgreSql, Sqlite};
+        let forms: &[(ConnectionKind, &str)] = &[
+            (PostgreSql, "EXPLAIN ANALYZE SELECT 1"),
+            (PostgreSql, "EXPLAIN ANALYZE VERBOSE SELECT * FROM t WHERE a = false"),
+            (PostgreSql, "explain (analyze) select 1"),
+            (PostgreSql, "EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) SELECT count(*) FROM t b WHERE EXISTS (SELECT 1 FROM u p WHERE p.id = b.id)"),
+            (PostgreSql, "EXPLAIN (ANALYZE true, VERBOSE off, SERIALIZE TEXT, FORMAT 'json') WITH c AS (SELECT 1) SELECT * FROM c"),
+            (PostgreSql, "EXPLAIN /* a */ ( /* b */ ANALYZE /* c */ , BUFFERS ) /* d */ SELECT 1"),
+            (PostgreSql, "EXPLAIN -- note\n (ANALYZE)\n VALUES (1)"),
+            (PostgreSql, "EXPLAIN (ANALYZE) SELECT 1;"),
+            (MySql, "EXPLAIN ANALYZE SELECT * FROM t"),
+            (MySql, "EXPLAIN ANALYZE FORMAT=TREE SELECT * FROM t"),
+            (MySql, "EXPLAIN FORMAT=JSON SELECT * FROM t"),
+            (MySql, "DESCRIBE ANALYZE SELECT * FROM t"),
+            (MySql, "DESC ANALYZE SELECT * FROM t"),
+            (MySql, "EXPLAIN /* x */ ANALYZE /* y */ SELECT 1"),
+            (MariaDb, "ANALYZE SELECT * FROM t"),
+            (MariaDb, "ANALYZE FORMAT=JSON SELECT * FROM t"),
+            (MariaDb, "ANALYZE FORMAT = JSON WITH c AS (SELECT 1) SELECT * FROM c"),
+            (DuckDb, "EXPLAIN ANALYZE SELECT * FROM t"),
+            (DuckDb, "EXPLAIN ANALYZE WITH c AS (SELECT 1) SELECT * FROM c"),
+            (ClickHouse, "EXPLAIN AST SELECT 1"),
+            (ClickHouse, "EXPLAIN PLAN SELECT 1"),
+            (ClickHouse, "EXPLAIN PIPELINE SELECT 1"),
+            (ClickHouse, "EXPLAIN SYNTAX SELECT 1"),
+            (ClickHouse, "EXPLAIN ESTIMATE SELECT 1"),
+            (ClickHouse, "EXPLAIN PLAN header = 1, actions = 1 SELECT * FROM t"),
+            (ClickHouse, "EXPLAIN PIPELINE graph=1 SELECT * FROM t"),
+            (Sqlite, "EXPLAIN SELECT * FROM t"),
+            (Sqlite, "EXPLAIN QUERY PLAN SELECT * FROM t"),
+        ];
+        for (kind, sql) in forms {
+            assert_eq!(class_of(*kind, sql), StatementClass::Read, "{kind:?}: {sql}");
+        }
+    }
+
+    #[test]
+    fn explain_analyze_in_a_mysql_transaction_still_shows_a_stored_function_call() {
+        // Inside a transaction the READ ONLY scope cannot be narrowed: the layer treats a read
+        // that calls a function that is not a known built-in as a change, and it looks at the
+        // whole text, the wrapped read included.
+        let lex = ConnectionKind::MySql.lex_options().unwrap();
+        let sql = "EXPLAIN ANALYZE SELECT my_fn(1)";
+        assert_eq!(class_of(ConnectionKind::MySql, sql), StatementClass::Read);
+        assert!(crate::functions::calls_unknown_function(sql, &lex).is_some());
+    }
+
+    #[test]
+    fn explain_analyze_of_a_write_or_anything_unclear_stays_a_write() {
+        use ConnectionKind::{ClickHouse, DuckDb, MariaDb, MySql, PostgreSql};
+        let forms: &[(ConnectionKind, &str)] = &[
+            (PostgreSql, "EXPLAIN ANALYZE INSERT INTO t VALUES (1)"),
+            (PostgreSql, "EXPLAIN (ANALYZE) UPDATE t SET a = 1 WHERE id = 1"),
+            (PostgreSql, "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM t WHERE id = 1"),
+            (PostgreSql, "EXPLAIN (ANALYZE) MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE"),
+            (PostgreSql, "EXPLAIN ANALYZE WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d"),
+            (PostgreSql, "EXPLAIN (ANALYZE) WITH d AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM d"),
+            (PostgreSql, "EXPLAIN ANALYZE SELECT * INTO copy FROM t"),
+            (PostgreSql, "EXPLAIN (ANALYZE) CREATE TABLE c AS SELECT 1"),
+            (PostgreSql, "EXPLAIN (ANALYZE) EXECUTE p"),
+            (PostgreSql, "EXPLAIN ANALYZE SELECT 1; DELETE FROM t"),
+            (PostgreSql, "EXPLAIN (ANALYZE) SELECT 1; SELECT 2"),
+            // A word that is not a known option or modifier: the start is not certain.
+            (PostgreSql, "EXPLAIN (ANALYZE, FUTURE_OPTION) SELECT 1"),
+            (PostgreSql, "EXPLAIN (ANALYZE) (DELETE FROM t)"),
+            (PostgreSql, "EXPLAIN (ANALYZE) (WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d)"),
+            (PostgreSql, "EXPLAIN (ANALYZE, SELECT 1)"),
+            (PostgreSql, "EXPLAIN (ANALYZE"),
+            (PostgreSql, "EXPLAIN (ANALYZE)"),
+            (PostgreSql, "EXPLAIN ANALYZE"),
+            (PostgreSql, "EXPLAIN ANALYZE (DELETE FROM t) SELECT 1"),
+            (PostgreSql, "EXPLAIN ANALYZE 'SELECT 1'"),
+            (MySql, "EXPLAIN ANALYZE DELETE FROM t WHERE a = 1"),
+            (MySql, "EXPLAIN ANALYZE UPDATE t SET a = 1"),
+            (MySql, "EXPLAIN ANALYZE SELECT * FROM t INTO OUTFILE '/tmp/x'"),
+            (MySql, "EXPLAIN ANALYZE SELECT 1 INTO @a"),
+            (MySql, "EXPLAIN ANALYZE FORMAT=TREE DELETE FROM t"),
+            (MySql, "EXPLAIN ANALYZE FOR CONNECTION 5"),
+            (MySql, "EXPLAIN ANALYZE /*!50000 DELETE FROM t */"),
+            (MySql, "EXPLAIN ANALYZE SELECT 1; DROP TABLE t"),
+            (MariaDb, "ANALYZE DELETE FROM t WHERE a = 1"),
+            (MariaDb, "ANALYZE FORMAT=JSON UPDATE t SET a = 1"),
+            (MariaDb, "ANALYZE SELECT * FROM t INTO OUTFILE '/tmp/x'"),
+            (MariaDb, "ANALYZE TABLE t"),
+            (DuckDb, "EXPLAIN ANALYZE INSERT INTO t VALUES (1)"),
+            (DuckDb, "EXPLAIN ANALYZE SELECT 1; DELETE FROM t"),
+            // (An EXPLAIN that does not ANALYZE runs nothing, so the kit calls it a read already.)
+            (ClickHouse, "EXPLAIN ANALYZE PLAN header = 1 INSERT INTO t VALUES (1)"),
+            (ClickHouse, "EXPLAIN ANALYZE PLAN header = SELECT 1"),
+        ];
+        for (kind, sql) in forms {
+            assert_eq!(class_of(*kind, sql), StatementClass::Write, "{kind:?}: {sql}");
+        }
     }
 
     #[test]

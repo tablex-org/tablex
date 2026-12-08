@@ -835,7 +835,7 @@ fn explain_is_built_per_dialect_and_judged_like_any_statement() {
         ("EXPLAIN SELECT 1", "agent.invalid_arguments"),
         ("describe t", "agent.invalid_arguments"),
         ("SELECT 1; DROP TABLE t", "agent.multi_statement"),
-        ("ANALYZE SELECT 1", "agent.write_refused"),
+        ("ANALYZE DELETE FROM t WHERE id = 1", "agent.write_refused"),
         ("", "agent.invalid_arguments"),
     ] {
         let outcome = fx.call(
