@@ -146,6 +146,32 @@ impl DriverCatalog {
         self.session.open_query(&json).map_err(|error| failure(&error))
     }
 
+    /// One raw MongoDB command on `admin` (the driver's `mongo_command`; `read_only` lets the driver refuse anything that writes): the
+    /// server's reply document, as canonical Extended JSON. A server's refusal (`ok: 0`) is a reply, not an error. `started` is handed a
+    /// function that cancels the command (callable from any thread) before it is sent.
+    pub(in crate::app) fn mongo_admin_command(
+        &mut self,
+        command: serde_json::Value,
+        read_only: bool,
+        started: Option<&dyn Fn(CancelOperation)>,
+    ) -> Result<serde_json::Value, ReadError> {
+        let refused = |error: &dyn std::fmt::Display| ReadError::from_server(crate::sessions::redact_secrets(&error.to_string()));
+        let runner = self.session.query_runner().map_err(|error| refused(&error))?;
+        let request = serde_json::json!({ "operation_id": runner.operation_id().0, "database": "admin", "command": command, "read_only": read_only });
+        if let Some(started) = started {
+            let canceller = runner.clone();
+            started(std::sync::Arc::new(move || {
+                let _ = canceller.cancel_operation();
+            }));
+        }
+        let reply = runner.mongo_command(&request.to_string());
+        let envelope: serde_json::Value = serde_json::from_str(&reply.map_err(|error| refused(&error))?).map_err(|error| ReadError::Malformed(format!("bad driver reply: {error}")))?;
+        if envelope["ok"].as_bool() == Some(true) {
+            return Ok(envelope["value"]["reply"].clone());
+        }
+        Err(ReadError::from_server(crate::sessions::redact_secrets(envelope["error"]["message"].as_str().unwrap_or("the driver refused the command"))))
+    }
+
     /// Runs one statement and drops what it answers (a `KILL`, a `pg_cancel_backend`).
     pub(in crate::app) fn run(&mut self, sql: &str) -> Result<(), ReadError> {
         let page = self.send(sql)?;

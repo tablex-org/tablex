@@ -148,6 +148,16 @@ pub(in crate::app) fn release(slot: &Slot) {
     }
 }
 
+/// The one cell a command that answers a text (`INFO`, `CLIENT LIST`) gives: bytes of a bulk string, or text of a verbatim one.
+pub(in crate::app) fn text_reply(batch: &RecordBatch) -> Option<String> {
+    let column = batch.column_by_name("value")?;
+    if let Some(bytes) = column.as_binary_opt::<i32>() {
+        return (bytes.len() == 1 && !bytes.is_null(0)).then(|| String::from_utf8_lossy(bytes.value(0)).into_owned());
+    }
+    let text = column.as_string_opt::<i32>()?;
+    (text.len() == 1 && !text.is_null(0)).then(|| text.value(0).to_owned())
+}
+
 /// A session of the driver.
 pub(in crate::app) struct DriverRedisSession(pub(in crate::app) DriverCatalog);
 

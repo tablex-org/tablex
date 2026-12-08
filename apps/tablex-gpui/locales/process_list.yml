@@ -10,8 +10,8 @@ process_list:
     en: "Open the connection first: its sessions are read from the server."
     vi: "Hãy mở kết nối trước: các phiên của nó được đọc từ máy chủ."
   process_list_covers_postgresql_mysql:
-    en: "Process List covers PostgreSQL, MySQL, MariaDB and ClickHouse."
-    vi: "Danh sách tiến trình hỗ trợ PostgreSQL, MySQL, MariaDB và ClickHouse."
+    en: "Process List covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, MongoDB and Redis."
+    vi: "Danh sách tiến trình hỗ trợ PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, MongoDB và Redis."
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
@@ -30,6 +30,42 @@ process_list:
   reading:
     en: "Reading…"
     vi: "Đang đọc…"
+  mongo_driver_too_old:
+    en: "This MongoDB driver is too old for the Process List; update it in the Driver Manager."
+    vi: "Driver MongoDB này quá cũ cho Danh sách tiến trình; hãy cập nhật trong Driver Manager."
+  redis_driver_too_old:
+    en: "This Redis driver is too old for the Process List; update it in the Driver Manager."
+    vi: "Driver Redis này quá cũ cho Danh sách tiến trình; hãy cập nhật trong Driver Manager."
+  q_cancel_operation:
+    en: "Cancel this operation?"
+    vi: "Huỷ thao tác này?"
+  waiting_for_lock:
+    en: "Waiting for a lock"
+    vi: "Đang chờ khoá"
+  operation:
+    en: "Operation %{id} · %{p1}"
+    vi: "Thao tác %{id} · %{p1}"
+  col_operation_id:
+    en: "Operation ID"
+    vi: "Mã thao tác"
+  col_type:
+    en: "Type"
+    vi: "Loại"
+  col_namespace:
+    en: "Namespace"
+    vi: "Không gian tên"
+  col_name:
+    en: "Name"
+    vi: "Tên"
+  col_age:
+    en: "Age"
+    vi: "Tuổi kết nối"
+  col_idle:
+    en: "Idle"
+    vi: "Nhàn rỗi"
+  col_flags:
+    en: "Flags"
+    vi: "Cờ"
   cancel_query:
     en: "Cancel Query"
     vi: "Huỷ truy vấn"

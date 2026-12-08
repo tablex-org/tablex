@@ -12,11 +12,8 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use arrow_array::cast::AsArray;
-use arrow_array::{Array, RecordBatch};
-
 use super::super::accounts::{CancelOperation, DriverCatalog};
-use super::super::redis_session::DriverRedisSession;
+use super::super::redis_session::{text_reply, DriverRedisSession};
 use super::super::structure_edit::apply::SessionSpec;
 use super::engine::{Clock, Family, Probe};
 use crate::sql_account::catalog::{ReadError, TextRows};
@@ -74,39 +71,20 @@ impl DashSession for Driver {
     fn redis_info(&mut self) -> Result<String, ReadError> {
         let DriverDash::Redis(redis) = &mut self.inner else { return Err(ReadError::Malformed("this is not a Redis session".into())) };
         let batch = redis.query("redis.command", crate::redis::command_payload("INFO", false), 0)?;
-        info_text(&batch).ok_or_else(|| ReadError::Malformed("INFO did not answer a text".into()))
+        text_reply(&batch).ok_or_else(|| ReadError::Malformed("INFO did not answer a text".into()))
     }
 
     fn server_status(&mut self) -> Result<serde_json::Value, ReadError> {
         let DriverDash::Mongo(catalog) = &mut self.inner else { return Err(ReadError::Malformed("this is not a MongoDB session".into())) };
-        let failure = |error: &dyn std::fmt::Display| ReadError::from_server(crate::sessions::redact_secrets(&error.to_string()));
-        let runner = catalog.driver_session().query_runner().map_err(|error| failure(&error))?;
         // The one command a MongoDB dashboard sends, on `admin`. The sections the charts do not read (replication, lock details,
         // allocator statistics) are left out: they are the big ones.
         let command = serde_json::json!({ "serverStatus": 1, "repl": 0, "locks": 0, "tcmalloc": 0 });
-        let request = serde_json::json!({ "operation_id": runner.operation_id().0, "database": "admin", "command": command, "read_only": true });
-        let canceller = runner.clone();
-        *self.cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(move || {
-            let _ = canceller.cancel_operation();
-        }));
-        let reply = runner.mongo_command(&request.to_string());
+        let cancel = Arc::clone(&self.cancel);
+        let started = move |operation: CancelOperation| *cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(operation);
+        let reply = catalog.mongo_admin_command(command, true, Some(&started));
         self.cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
-        let envelope: serde_json::Value = serde_json::from_str(&reply.map_err(|error| failure(&error))?).map_err(|error| ReadError::Malformed(format!("bad driver reply: {error}")))?;
-        if envelope["ok"].as_bool() == Some(true) {
-            return Ok(envelope["value"]["reply"].clone());
-        }
-        Err(ReadError::from_server(crate::sessions::redact_secrets(envelope["error"]["message"].as_str().unwrap_or("the driver refused the command"))))
+        reply
     }
-}
-
-/// The one cell `INFO` answers: bytes of a bulk string, or text of a verbatim one.
-fn info_text(batch: &RecordBatch) -> Option<String> {
-    let column = batch.column_by_name("value")?;
-    if let Some(bytes) = column.as_binary_opt::<i32>() {
-        return (bytes.len() == 1 && !bytes.is_null(0)).then(|| String::from_utf8_lossy(bytes.value(0)).into_owned());
-    }
-    let text = column.as_string_opt::<i32>()?;
-    (text.len() == 1 && !text.is_null(0)).then(|| text.value(0).to_owned())
 }
 
 /// Test double: what a tab gets for its session, and the clock that stamps its samples.

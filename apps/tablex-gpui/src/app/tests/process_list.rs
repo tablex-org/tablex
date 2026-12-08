@@ -259,8 +259,8 @@ fn the_connection_menu_opens_one_process_list_tab_and_servers_without_sessions_h
     oa_menu_on(&rig.app, rig.visual, &NavigatorNodeId::Connection { connection: OA_PG.into() }, "connection-menu-process-list");
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::ProcessList).count()), 1);
 
-    // SQLite and MongoDB (and Redis) have no sessions to list: no entry, and the palette's way in says why.
-    for connection in [crate::ui_fixture::SQLITE_ID, crate::ui_fixture::MONGO_ID] {
+    // SQLite runs inside this app: no session to list, no entry, and the palette's way in says why.
+    for connection in [crate::ui_fixture::SQLITE_ID] {
         assert!(!rig.app.read_with(rig.visual, |this, _| this.process_list_supported(connection)), "{connection}");
         rig.app.update(rig.visual, |this, cx| {
             this.sidebar.notice = None;
@@ -269,7 +269,7 @@ fn the_connection_menu_opens_one_process_list_tab_and_servers_without_sessions_h
         rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.open_process_list(connection, window, cx)));
         settle(rig.visual);
         let notice = rig.app.read_with(rig.visual, |this, _| this.sidebar.notice.clone());
-        assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB and ClickHouse")), "{connection}: {notice:?}");
+        assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, MongoDB and Redis")), "{connection}: {notice:?}");
     }
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::ProcessList).count()), 1);
     assert!(rig.app.read_with(rig.visual, |this, _| this.process_list_supported(OA_PG)));
@@ -605,6 +605,107 @@ fn clickhouse_cancels_by_a_quoted_query_id_and_has_no_session_to_kill(cx: &mut T
     rig.select_key("own-1");
     rig.click("process-list-cancel");
     assert!(!rig.dialog_open());
+}
+
+// ---- MongoDB and Redis ------------------------------------------------------------------------------------------------------
+
+/// The fixture app (PostgreSQL, MongoDB, SQLite, ... connections) with `server` standing in for the session of whichever it opens.
+fn pl_fixture_rig(cx: &mut TestAppContext, server: PlState) -> PlRig<'_> {
+    let (app, visual, _, _) = oa_pg(cx);
+    pl_wire(&app, visual, &server);
+    PlRig { app, visual, server }
+}
+
+#[gpui::test]
+fn mongodb_lists_current_op_and_cancels_an_operation_with_kill_op_after_the_dialog(cx: &mut TestAppContext) {
+    let ops = [
+        r#"{"type":"op","client":"10.0.0.5:51024","appName":"billing","active":true,"effectiveUsers":[{"user":"app","db":"admin"}],"opid":4321,"microsecs_running":12500000,"op":"query","ns":"shop.orders","command":{"find":"orders","filter":{"status":"open"}}}"#,
+        r#"{"type":"op","client":"10.0.0.9:40000","active":false,"opid":77,"op":"none","ns":""}"#,
+        r#"{"type":"op","client":"10.0.0.7:50500","active":true,"opid":99,"microsecs_running":300,"op":"command","ns":"admin.$cmd.aggregate","command":{"aggregate":1,"pipeline":[{"$currentOp":{"allUsers":true}}]}}"#,
+    ];
+    let server = std::sync::Arc::new(std::sync::Mutex::new(PlServer { rows: ops.iter().map(|op| pl_row(&[op])).collect(), ..PlServer::default() }));
+    let mut rig = pl_fixture_rig(cx, server);
+    assert!(rig.app.read_with(rig.visual, |this, _| this.process_list_supported(crate::ui_fixture::MONGO_ID)));
+    rig.open(crate::ui_fixture::MONGO_ID);
+    let command: serde_json::Value = serde_json::from_str(&rig.server.lock().unwrap().list_sql[0]).expect("the list is a JSON command");
+    assert_eq!(command["pipeline"][0]["$currentOp"], serde_json::json!({ "allUsers": true, "idleConnections": true }));
+    // The idle connection is hidden until asked for; the operation shows its user, database, time, type, namespace and command.
+    assert_eq!(rig.snapshot().keys, ["4321", "99"]);
+    let cells = rig.snapshot().cells[0].clone();
+    assert_eq!((cells[1].as_str(), cells[2].as_str(), cells[3].as_str(), cells[5].as_str(), cells[7].as_str(), cells[9].as_str()), ("app", "shop", "active", "query", "shop.orders", "billing"));
+    assert!(cells[6].contains("\"find\":\"orders\""), "{cells:?}");
+    rig.click("process-list-hide-idle");
+    assert_eq!(rig.snapshot().keys, ["4321", "99", "77"]);
+    // Cancel Query is the one action; the dialog shows the command, the run sends it.
+    rig.select_key("4321");
+    assert!(rig.snapshot().cancel_enabled && !rig.snapshot().kill_enabled);
+    rig.click("process-list-kill");
+    assert!(!rig.dialog_open(), "an operation has no session to kill");
+    rig.click("process-list-cancel");
+    let shown = rig.dialog_sql();
+    assert_eq!(shown, r#"{"killOp":1,"op":4321}"#);
+    rig.click("process-confirm-run");
+    rig.wait_ran(1);
+    assert_eq!(rig.ran(), [shown]);
+    // The `$currentOp` that reads the list is not cancelled.
+    rig.select_key("99");
+    rig.click("process-list-cancel");
+    assert!(!rig.dialog_open());
+    assert_eq!(rig.ran().len(), 1);
+}
+
+#[gpui::test]
+fn mongodb_that_refuses_current_op_shows_one_line_in_its_own_words(cx: &mut TestAppContext) {
+    let server = std::sync::Arc::new(std::sync::Mutex::new(PlServer {
+        list_error: Some("not authorized on admin to execute command { aggregate: 1, pipeline: [ { $currentOp: { allUsers: true } } ] }".into()),
+        ..PlServer::default()
+    }));
+    let mut rig = pl_fixture_rig(cx, server);
+    oa_menu_on(&rig.app, rig.visual, &NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() }, "connection-menu-process-list");
+    rig.wait_idle();
+    let snapshot = rig.snapshot();
+    assert!(snapshot.error.as_deref().is_some_and(|error| error.contains("not authorized on admin")), "{snapshot:?}");
+    assert_eq!(snapshot.total, 0);
+}
+
+fn pl_redis_rig(cx: &mut TestAppContext, server: PlState) -> PlRig<'_> {
+    cx.dispatcher.allow_parking();
+    let (app, visual) = redis_scenario_app(cx);
+    pl_wire(&app, visual, &server);
+    PlRig { app, visual, server }
+}
+
+#[gpui::test]
+fn redis_lists_clients_and_kills_one_by_id_after_the_dialog(cx: &mut TestAppContext) {
+    // `CLIENT LIST` lines as the session hands them over: the line, and whether it is this session.
+    let lines = [
+        ("id=8 addr=172.17.0.1:50822 fd=9 name= age=3 idle=0 flags=N db=0 sub=0 cmd=client|list user=default", "1"),
+        ("id=5 addr=172.17.0.1:50810 fd=8 name=worker-1 age=640 idle=600 flags=N db=3 sub=0 cmd=get user=app", "0"),
+    ];
+    let server = std::sync::Arc::new(std::sync::Mutex::new(PlServer { rows: lines.iter().map(|(line, own)| pl_row(&[line, own])).collect(), ..PlServer::default() }));
+    let mut rig = pl_redis_rig(cx, server);
+    assert!(rig.app.read_with(rig.visual, |this, _| this.process_list_supported(crate::ui_fixture::REDIS_ID)));
+    rig.open(crate::ui_fixture::REDIS_ID);
+    assert_eq!(rig.server.lock().unwrap().list_sql[0], "CLIENT LIST");
+    // Every client is listed, a long idle one too: Hide idle has nothing to hide for a connection.
+    assert_eq!(rig.snapshot().keys, ["5", "8"]);
+    let cells = rig.snapshot().cells[0].clone();
+    assert_eq!((cells[1].as_str(), cells[2].as_str(), cells[3].as_str(), cells[4].as_str(), cells[7].as_str(), cells[8].as_str()), ("app", "172.17.0.1:50810", "worker-1", "3", "get", "N"));
+    rig.select_key("5");
+    assert!(rig.snapshot().kill_enabled && !rig.snapshot().cancel_enabled);
+    rig.click("process-list-cancel");
+    assert!(!rig.dialog_open(), "Redis cannot stop a command, only end the client");
+    rig.click("process-list-kill");
+    let shown = rig.dialog_sql();
+    assert_eq!(shown, "CLIENT KILL ID 5");
+    rig.click("process-confirm-run");
+    rig.wait_ran(1);
+    assert_eq!(rig.ran(), [shown]);
+    // The client the list is read through is not killed.
+    rig.select_key("8");
+    rig.click("process-list-kill");
+    assert!(!rig.dialog_open());
+    assert_eq!(rig.ran().len(), 1);
 }
 
 // ---- the clock -------------------------------------------------------------------------------------------------------------

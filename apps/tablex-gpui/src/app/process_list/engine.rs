@@ -1,8 +1,12 @@
 //! What each kind of server offers for its running sessions, as data (no window): the query that lists them, the columns of the list,
 //! how a row of that query becomes a [`ProcessRow`], and the statements that cancel a query or end a session.
 //!
-//! A kind is one [`ProcessEngine`]; a server without one has no Process List. MongoDB (`currentOp` / `killOp`) and Redis
-//! (`CLIENT LIST` / `CLIENT KILL`) are one more entry each: a list command, a parser and the actions.
+//! A kind is one [`ProcessEngine`]; a server without one has no Process List. MongoDB (`$currentOp` / `killOp`) and Redis
+//! (`CLIENT LIST` / `CLIENT KILL`) are one more entry each: a list command, a parser and the actions. Their `list` and the statements
+//! of their actions are commands (a JSON document, a Redis command line) that the tab's session of that kind sends; what the
+//! session answers is one row per operation or client, whose first cell is the document or the line the parser reads.
+//!
+//! Not here: Db2 (its own change), SQLite and DuckDB (they run inside this app: there is no other session to list or end).
 //!
 //! **Nothing typed or read from the server is spliced into SQL as text.** A session id is parsed as an unsigned integer and printed
 //! as one; the only text a statement carries (ClickHouse's `query_id`) goes through the dialect's string-literal quoting.
@@ -297,7 +301,9 @@ impl ProcessEngine {
             ConnectionKind::Clickhouse => Some(&CLICKHOUSE),
             ConnectionKind::Mssql => Some(&MSSQL),
             ConnectionKind::Oracle => Some(&ORACLE),
-            ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
+            ConnectionKind::Mongodb => Some(&MONGO),
+            ConnectionKind::Redis => Some(&REDIS),
+            ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
         }
     }
 
@@ -309,6 +315,8 @@ impl ProcessEngine {
         }
         match saved.preset.map(|preset| preset.id) {
             Some("tidb") => Some(&TIDB),
+            // FerretDB has no `$currentOp`.
+            Some("ferretdb") => None,
             _ => Self::of(saved.kind),
         }
     }
@@ -1009,6 +1017,179 @@ static ORACLE: ProcessEngine = ProcessEngine {
     locks: None,
 };
 
+// ---- MongoDB ---------------------------------------------------------------------------------------------------------------------------
+
+/// `$currentOp` on `admin` for every user's operations and the idle connections, as a `aggregate` command (what the session sends, read
+/// only). Only the stages and options that MongoDB 3.6 already has: the entries without an `opid` (idle sessions and cursors, which a
+/// newer server adds by default) are dropped. Seeing the operations of other users needs the `inprog` privilege (`clusterMonitor`).
+const MONGO_LIST: &str = r#"{"aggregate":1,"pipeline":[{"$currentOp":{"allUsers":true,"idleConnections":true}},{"$match":{"opid":{"$exists":true}}}],"cursor":{"batchSize":5000}}"#;
+
+static MONGO_COLUMNS: [Column; 11] = [
+    column("Operation ID", 110.0),
+    column("User", 110.0),
+    column("Database", 120.0),
+    column("State", 80.0),
+    number("Elapsed", 90.0),
+    column("Type", 90.0),
+    column("Query", QUERY_WIDTH),
+    column("Namespace", 200.0),
+    column("Client", 150.0),
+    column("Application", 150.0),
+    column("Wait", 130.0),
+];
+
+/// One operation of `$currentOp`, as the relaxed JSON the session hands over in the first cell.
+fn mongo_row(row: &Fields) -> Result<ProcessRow, String> {
+    let text = row.text(0)?;
+    let op: serde_json::Value = serde_json::from_str(text).map_err(|_| t!("process_list.is_not_a_session_id", text = text).into_owned())?;
+    let target = match &op["opid"] {
+        serde_json::Value::Number(number) => number.as_u64().map(Target::Number),
+        serde_json::Value::String(id) if !id.is_empty() => Some(Target::Text(id.clone())),
+        _ => None,
+    }
+    .ok_or_else(|| t!("process_list.is_not_a_session_id", text = op["opid"].to_string()).into_owned())?;
+    let word = |key: &str| op[key].as_str().unwrap_or("");
+    let namespace = word("ns");
+    let database = namespace.split('.').next().unwrap_or("");
+    let user = op["effectiveUsers"].as_array().map(|users| users.iter().filter_map(|user| user["user"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    let application = if word("appName").is_empty() { op["clientMetadata"]["application"]["name"].as_str().unwrap_or("") } else { word("appName") };
+    let active = op["active"].as_bool().unwrap_or(false);
+    let seconds = op["microsecs_running"].as_f64().map(|micros| micros / 1e6).or_else(|| op["secs_running"].as_f64()).filter(|seconds| seconds.is_finite()).unwrap_or(0.0).max(0.0);
+    let command = if op["command"].is_null() { String::new() } else { op["command"].to_string() };
+    // The `$currentOp` this very session runs (or another tablex tab's): ending it would end the list.
+    let own = op["command"]["pipeline"][0].get("$currentOp").is_some();
+    let wait = if op["waitingForLock"].as_bool() == Some(true) { t!("process_list.waiting_for_lock").into_owned() } else { word("msg").to_owned() };
+    let id = target.key();
+    let cells = vec![
+        id.clone(),
+        user.clone(),
+        database.to_owned(),
+        if active { "active" } else { "idle" }.to_owned(),
+        if active { duration_text(seconds) } else { String::new() },
+        word("op").to_owned(),
+        String::new(),
+        namespace.to_owned(),
+        word("client").to_owned(),
+        application.to_owned(),
+        wait,
+    ];
+    Ok(Parts {
+        summary: t!("process_list.operation", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.clone() }, id = id).into_owned(),
+        target,
+        cells,
+        user: &user,
+        database,
+        query: &command,
+        idle: !active,
+        resting: !active,
+        blocked_by: Vec::new(),
+        wait_note: None,
+        own,
+        seconds,
+    }
+    .build(0, 6))
+}
+
+/// `killOp`: the operation stops, the connection of its client stays. The id is a JSON number or string, never text in the command.
+fn mongo_cancel(target: &Target) -> Option<String> {
+    let op = match target {
+        Target::Number(id) => serde_json::json!(id),
+        Target::Text(id) => serde_json::json!(id),
+    };
+    Some(serde_json::json!({ "killOp": 1, "op": op }).to_string())
+}
+
+static MONGO: ProcessEngine = ProcessEngine {
+    label: "MongoDB",
+    list: MONGO_LIST,
+    columns: &MONGO_COLUMNS,
+    parse: mongo_row,
+    cancel: Some(Action { label: "Cancel Query", question: "Cancel this operation?", statement: mongo_cancel }),
+    kill: None,
+    blocked_column: None,
+    waits: &[],
+    locks: None,
+};
+
+// ---- Redis and Valkey ------------------------------------------------------------------------------------------------------------------
+
+/// `CLIENT LIST`: one line of `key=value` pairs per connected client. The session turns each line into a row of two cells: the line,
+/// and whether it is the client the list is read through.
+const REDIS_LIST: &str = "CLIENT LIST";
+
+static REDIS_COLUMNS: [Column; 9] = [
+    number("ID", 80.0),
+    column("User", 100.0),
+    column("Address", 160.0),
+    column("Name", 120.0),
+    number("Database", 90.0),
+    number("Age", 90.0),
+    number("Idle", 90.0),
+    column("Command", 200.0),
+    column("Flags", 80.0),
+];
+
+/// The value of `key` in a `CLIENT LIST` line (`id=7 addr=127.0.0.1:51514 ... cmd=client|list`).
+pub(super) fn redis_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    line.split_ascii_whitespace().find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
+}
+
+fn redis_row(row: &Fields) -> Result<ProcessRow, String> {
+    let line = row.text(0)?;
+    let field = |key: &str| redis_field(line, key).unwrap_or("");
+    let id: u64 = field("id").parse().map_err(|_| t!("process_list.is_not_a_session_id", text = field("id")).into_owned())?;
+    let seconds = |key: &str| field(key).parse::<f64>().ok().filter(|seconds| seconds.is_finite()).unwrap_or(0.0).max(0.0);
+    let (age, idle) = (seconds("age"), seconds("idle"));
+    let (user, command) = (field("user"), field("cmd"));
+    let cells = vec![
+        id.to_string(),
+        user.to_owned(),
+        field("addr").to_owned(),
+        field("name").to_owned(),
+        field("db").to_owned(),
+        duration_text(age),
+        duration_text(idle),
+        String::new(),
+        field("flags").to_owned(),
+    ];
+    Ok(Parts {
+        target: Target::Number(id),
+        cells,
+        summary: t!("process_list.connection", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, id = id).into_owned(),
+        user,
+        database: field("db"),
+        query: command,
+        // A client is a connection, not a statement: all of them stay in the list, the longest connected first.
+        idle: false,
+        resting: false,
+        blocked_by: Vec::new(),
+        wait_note: None,
+        own: row.flag(1)?,
+        seconds: age,
+    }
+    .build(0, 7))
+}
+
+/// `CLIENT KILL ID <id>`: the id is parsed as a number and printed as one.
+fn redis_kill(target: &Target) -> Option<String> {
+    match target {
+        Target::Number(id) => Some(format!("CLIENT KILL ID {id}")),
+        Target::Text(_) => None,
+    }
+}
+
+static REDIS: ProcessEngine = ProcessEngine {
+    label: "Redis",
+    list: REDIS_LIST,
+    columns: &REDIS_COLUMNS,
+    parse: redis_row,
+    cancel: None,
+    kill: Some(Action { label: "Kill Session", question: "Kill this connection?", statement: redis_kill }),
+    blocked_column: None,
+    waits: &[],
+    locks: None,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1055,6 +1236,8 @@ mod tests {
             let engine = ProcessEngine::for_connection(&saved).map(|engine| engine.label);
             if preset.has(Quirk::NoProcessList) {
                 assert_eq!(engine, None, "{}", preset.id);
+            } else if preset.id == "ferretdb" {
+                assert_eq!(engine, None, "FerretDB has no $currentOp");
             } else if preset.id != "tidb" {
                 assert_eq!(engine, ProcessEngine::of(preset.kind).map(|engine| engine.label), "{}", preset.id);
             }
@@ -1084,12 +1267,11 @@ mod tests {
 
     #[test]
     fn every_server_with_sessions_has_an_engine_and_the_others_do_not() {
-        for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Clickhouse] {
+        for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Clickhouse, ConnectionKind::Mongodb, ConnectionKind::Redis] {
             assert!(ProcessEngine::of(kind).is_some(), "{kind:?}");
         }
-        for kind in [ConnectionKind::Sqlite, ConnectionKind::Mongodb, ConnectionKind::Redis] {
-            assert!(ProcessEngine::of(kind).is_none(), "{kind:?}");
-        }
+        // SQLite runs inside this app: there is no other session to list.
+        assert!(ProcessEngine::of(ConnectionKind::Sqlite).is_none());
     }
 
     #[test]
@@ -1370,6 +1552,90 @@ mod tests {
         let rows = pg.rows(&answer(&[&pg_row("1", "active", "1", "false", &long)])).unwrap();
         assert!(rows[0].query.chars().count() <= QUERY_LIMIT + 2);
         assert!(rows[0].query.ends_with('\u{2026}'));
+    }
+
+    /// What `$currentOp` answers on a 7.0 replica-set member (relaxed JSON, as the session hands it over): a query that has run 12 s, an
+    /// idle connection, and the `$currentOp` the list itself is read with.
+    fn mongo_ops() -> TextRows {
+        answer(&[
+            &[r#"{"type":"op","host":"rs-a:27017","desc":"conn812","connectionId":812,"client":"10.0.0.5:51024","appName":"billing","clientMetadata":{"application":{"name":"billing"}},"active":true,"currentOpTime":"2026-12-08T06:00:00.123+00:00","effectiveUsers":[{"user":"app","db":"admin"}],"opid":4321,"secs_running":12,"microsecs_running":12500000,"op":"query","ns":"shop.orders","command":{"find":"orders","filter":{"status":"open"},"$db":"shop"},"planSummary":"COLLSCAN","numYields":3,"waitingForLock":false}"#],
+            &[r#"{"type":"op","host":"rs-a:27017","desc":"conn77","connectionId":77,"client":"10.0.0.9:40000","clientMetadata":{"application":{"name":"mongosh 2.3.0"}},"active":false,"currentOpTime":"2026-12-08T06:00:00.200+00:00","effectiveUsers":[{"user":"ops","db":"admin"},{"user":"ops2","db":"admin"}],"opid":77,"op":"none","ns":""}"#],
+            &[r#"{"type":"op","host":"rs-a:27017","desc":"conn900","connectionId":900,"client":"10.0.0.7:50500","active":true,"opid":99,"microsecs_running":300,"op":"command","ns":"admin.$cmd.aggregate","command":{"aggregate":1,"pipeline":[{"$currentOp":{"allUsers":true,"idleConnections":true}},{"$match":{"opid":{"$exists":true}}}],"cursor":{"batchSize":5000},"$db":"admin"},"effectiveUsers":[{"user":"app","db":"admin"}],"waitingForLock":true}"#],
+        ])
+    }
+
+    #[test]
+    fn mongodb_lists_the_operations_of_current_op_and_cancels_with_kill_op() {
+        let engine = ProcessEngine::of(ConnectionKind::Mongodb).expect("MongoDB has a process list");
+        assert!(engine.list.contains("$currentOp") && engine.list.contains("\"allUsers\":true") && engine.list.contains("\"idleConnections\":true"));
+        assert!(serde_json::from_str::<serde_json::Value>(engine.list).is_ok(), "the list command is JSON");
+        let rows = engine.rows(&mongo_ops()).unwrap();
+        // The operation running longest first, the idle connection last.
+        assert_eq!(rows.iter().map(ProcessRow::key).collect::<Vec<_>>(), ["4321", "99", "77"]);
+        let titles: Vec<&str> = engine.columns.iter().map(|column| column.title).collect();
+        assert_eq!(titles, ["Operation ID", "User", "Database", "State", "Elapsed", "Type", "Query", "Namespace", "Client", "Application", "Wait"]);
+        assert!(rows.iter().all(|row| row.cells.len() == titles.len()));
+        let query = &rows[0];
+        assert_eq!((query.cells[1].as_ref(), query.cells[2].as_ref(), query.cells[3].as_ref(), query.cells[5].as_ref()), ("app", "shop", "active", "query"));
+        assert_eq!((query.cells[7].as_ref(), query.cells[8].as_ref(), query.cells[9].as_ref()), ("shop.orders", "10.0.0.5:51024", "billing"));
+        assert!(query.query.contains("\"find\":\"orders\"") && query.cells[6] == query.query && !query.idle && !query.own);
+        assert!(query.matches("orders") && query.matches("app") && query.matches("shop"), "the filter reads user, database and the command");
+        // The session's own `$currentOp` is marked and says it waits on a lock; the idle connection has a user list and an application.
+        assert!(rows[1].own && rows[1].cells[0].contains("(this app)") && rows[1].cells[10].as_ref() == t!("process_list.waiting_for_lock").as_ref());
+        assert!(rows[2].idle && rows[2].resting && rows[2].cells[1].as_ref() == "ops, ops2" && rows[2].cells[9].as_ref() == "mongosh 2.3.0" && rows[2].cells[4].is_empty());
+        // Only the operation can be stopped, with `killOp`, the id as a JSON number; there is no session to kill.
+        assert!(engine.kill.is_none() && !engine.blocking() && engine.locks.is_none());
+        assert_eq!(engine.action(ActionKind::Cancel).unwrap().statement(&query.target).as_deref(), Some(r#"{"killOp":1,"op":4321}"#));
+    }
+
+    #[test]
+    fn a_mongos_operation_id_is_text_and_goes_into_the_command_as_a_json_string() {
+        let engine = ProcessEngine::of(ConnectionKind::Mongodb).unwrap();
+        let hostile = r#"shardA:12"}, "x": {"$where": "1"#;
+        let op = serde_json::json!({ "opid": hostile, "active": true, "op": "getmore", "ns": "shop.orders", "secs_running": 2 }).to_string();
+        let rows = engine.rows(&answer(&[&[op.as_str()]])).unwrap();
+        assert_eq!(rows[0].target, Target::Text(hostile.into()));
+        let statement = engine.action(ActionKind::Cancel).unwrap().statement(&rows[0].target).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&statement).unwrap();
+        assert_eq!((parsed["killOp"].as_i64(), parsed["op"].as_str(), parsed.as_object().unwrap().len()), (Some(1), Some(hostile), 2));
+        // An operation with no id (or a document that is not one) is an error with the offending text, not a row.
+        assert!(engine.rows(&answer(&[&[r#"{"active":true}"#]])).is_err());
+        assert!(engine.rows(&answer(&[&["not json"]])).is_err());
+    }
+
+    /// `CLIENT LIST` of a Redis 7.2 server: this session (`cmd=client|list`), a worker that has been idle, and a blocked consumer.
+    fn redis_clients() -> TextRows {
+        answer(&[
+            &["id=8 addr=172.17.0.1:50822 laddr=172.17.0.2:6379 fd=9 name= age=3 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=26 qbuf-free=20448 argv-mem=10 multi-mem=0 rbs=1024 rbp=0 obl=0 oll=0 omem=0 tot-mem=22298 events=r cmd=client|list user=default redir=-1 resp=2 lib-name= lib-ver=", "1"],
+            &["id=5 addr=172.17.0.1:50810 laddr=172.17.0.2:6379 fd=8 name=worker-1 age=640 idle=600 flags=N db=3 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=0 qbuf-free=20474 argv-mem=0 multi-mem=0 rbs=1024 rbp=1024 obl=0 oll=0 omem=0 tot-mem=1800 events=r cmd=get user=app redir=-1 resp=2 lib-name=redis-py lib-ver=5.0.1", "0"],
+            &["id=6 addr=172.17.0.1:50812 laddr=172.17.0.2:6379 fd=10 name= age=100 idle=100 flags=b db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=0 qbuf-free=20474 argv-mem=0 multi-mem=0 rbs=1024 rbp=1024 obl=0 oll=0 omem=0 tot-mem=1800 events=r cmd=blpop user=default redir=-1 resp=2 lib-name= lib-ver=", "0"],
+        ])
+    }
+
+    #[test]
+    fn redis_lists_the_clients_of_client_list_and_ends_one_by_id() {
+        let engine = ProcessEngine::of(ConnectionKind::Redis).expect("Redis has a process list");
+        assert_eq!(engine.list, "CLIENT LIST");
+        let rows = engine.rows(&redis_clients()).unwrap();
+        // The longest connected first; every client stays (a client is a connection, not a statement), so Hide idle hides none.
+        assert_eq!(rows.iter().map(ProcessRow::key).collect::<Vec<_>>(), ["5", "6", "8"]);
+        assert!(rows.iter().all(|row| !row.idle && !row.resting && row.cells.len() == engine.columns.len()));
+        let titles: Vec<&str> = engine.columns.iter().map(|column| column.title).collect();
+        assert_eq!(titles, ["ID", "User", "Address", "Name", "Database", "Age", "Idle", "Command", "Flags"]);
+        let worker = &rows[0];
+        assert_eq!((worker.cells[1].as_ref(), worker.cells[2].as_ref(), worker.cells[3].as_ref(), worker.cells[4].as_ref()), ("app", "172.17.0.1:50810", "worker-1", "3"));
+        assert_eq!((worker.cells[7].as_ref(), worker.cells[8].as_ref()), ("get", "N"));
+        assert_eq!(rows[1].cells[8].as_ref(), "b", "a blocked client says so in its flags");
+        assert!(!worker.matches("worker") && worker.matches("get") && worker.matches("app"), "the filter reads user, database and the command");
+        assert!(rows[2].own && rows[2].cells[0].contains("(this app)") && !rows[0].own);
+        // `CLIENT KILL ID`, the id printed as a number; no way to stop a command, and no blocking tree.
+        assert!(engine.cancel.is_none() && !engine.blocking() && engine.locks.is_none());
+        let kill = engine.action(ActionKind::Kill).unwrap();
+        assert_eq!(kill.statement(&worker.target).as_deref(), Some("CLIENT KILL ID 5"));
+        assert_eq!(kill.statement(&Target::Text("5 SKIPME no".into())), None);
+        assert_eq!((redis_field("id=8 name= age=3", "age"), redis_field("id=8 name= age=3", "name"), redis_field("id=8", "ag")), (Some("3"), Some(""), None));
+        // A line with no id is an error, not a row.
+        assert!(engine.rows(&answer(&[&["addr=1.2.3.4:5 age=1", "0"]])).is_err());
     }
 
     #[test]

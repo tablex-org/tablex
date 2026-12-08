@@ -2,8 +2,8 @@
 //! menu and in the command palette opens one tab per connection.
 //!
 //! * `engine`: per kind of server, as data: the query that lists the sessions, the columns, and the statements of the actions
-//!   (PostgreSQL, MySQL, MariaDB, ClickHouse; MongoDB's `currentOp` / `killOp` and Redis' `CLIENT LIST` / `CLIENT KILL` are one more
-//!   entry each);
+//!   (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse; MongoDB's `$currentOp` / `killOp` and Redis' `CLIENT LIST` /
+//!   `CLIENT KILL` are commands the tab's session of those kinds sends);
 //! * `session`: the session of the tab's own it reads and acts through, off the UI thread;
 //! * `view`: the tab.
 //!
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use gpui::{Context, Entity, Window};
 
 use super::*;
-use engine::ProcessEngine;
+pub(in crate::app) use engine::ProcessEngine;
 
 /// The text of a word of the engine tables (column titles, the action labels and questions, kept in English in their statics)
 /// in the interface language.
@@ -56,10 +56,18 @@ pub(super) fn pl(english: &str) -> std::borrow::Cow<'static, str> {
         "Granted" => t!("process_list.col_granted"),
         "Details" => t!("process_list.col_lock_detail"),
         "Waiting since" => t!("process_list.col_waiting_since"),
+        "Operation ID" => t!("process_list.col_operation_id"),
+        "Type" => t!("process_list.col_type"),
+        "Namespace" => t!("process_list.col_namespace"),
+        "Name" => t!("process_list.col_name"),
+        "Age" => t!("process_list.col_age"),
+        "Idle" => t!("process_list.col_idle"),
+        "Flags" => t!("process_list.col_flags"),
         "Cancel Query" => t!("process_list.cancel_query"),
         "Kill Session" => t!("process_list.kill_session"),
         "Cancel this query?" => t!("process_list.q_cancel_query"),
         "Kill this session?" => t!("process_list.q_kill_session"),
+        "Cancel this operation?" => t!("process_list.q_cancel_operation"),
         "Kill this connection?" => t!("process_list.q_kill_connection"),
         "Kill this session? Its open transaction is rolled back." => t!("process_list.q_kill_session_rollback"),
         other => other.to_owned().into(),
@@ -107,7 +115,7 @@ impl GateCache {
 }
 
 impl AppRoot {
-    /// Whether the connection has sessions to list (PostgreSQL, MySQL, MariaDB, ClickHouse).
+    /// Whether the connection has sessions, operations or clients to list.
     pub(in crate::app) fn process_list_supported(&self, connection: &str) -> bool {
         self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| ProcessEngine::for_connection(saved).is_some())
     }
@@ -147,9 +155,10 @@ impl AppRoot {
         self.workspace.panes().panes().any(|pane| pane.active() == Some(tab_id))
     }
 
-    /// The connection is open (a fixture's has no driver session to look for).
+    /// The connection is open (a fixture's has no driver session to look for; a Redis fixture's status says).
     fn process_list_connected(&self, connection: &str) -> bool {
-        self.scenario_ui.service.is_some() || self.driver_runtime.sessions.contains_key(connection)
+        let redis = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| saved.kind == ConnectionKind::Redis);
+        if redis { self.redis_panel_connected(connection) } else { self.scenario_ui.service.is_some() || self.driver_runtime.sessions.contains_key(connection) }
     }
 
     /// Where the tab of `connection` gets its session: a second one of the connection (never a SQL tab's). A connection that is not open
@@ -163,7 +172,12 @@ impl AppRoot {
             return Ok(SessionSource::Injected(std::sync::Arc::clone(make)));
         }
         let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).cloned().ok_or(t!("process_list.this_connection_no_longer_exists"))?;
-        self.secondary_session_spec(&saved, connection).map(|spec| SessionSource::Driver(Box::new(spec)))
+        let spec = match saved.kind {
+            ConnectionKind::Redis => self.secondary_session_spec_needing(&saved, connection, engine_driver_api::Capability::QueryRedisCommand, &t!("process_list.redis_driver_too_old")),
+            ConnectionKind::Mongodb => self.secondary_session_spec_needing(&saved, connection, engine_driver_api::Capability::MongoCommand, &t!("process_list.mongo_driver_too_old")),
+            _ => self.secondary_session_spec(&saved, connection),
+        };
+        spec.map(|spec| SessionSource::Driver(Box::new(spec), saved.kind))
     }
 
     /// "Process List" of a connection: its tab (one per connection), read from the server.
