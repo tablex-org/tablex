@@ -3,300 +3,400 @@ dashboard:
   title:
     en: "Server Dashboard"
     vi: "Bảng điều khiển máy chủ"
+    zh-CN: 服务器仪表盘
   select_a_connection_in_the_navigator:
     en: "Select a connection in the navigator first."
     vi: "Hãy chọn một kết nối trong trình duyệt trước."
+    zh-CN: 请先在导航器中选择连接。
   open_the_connection_first:
     en: "Open the connection first: the dashboard reads the server's counters."
     vi: "Hãy mở kết nối trước: bảng điều khiển đọc bộ đếm của máy chủ."
+    zh-CN: 请先打开连接：仪表盘会读取服务器的计数器。
   not_supported:
     en: "The dashboard covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB and Db2."
     vi: "Bảng điều khiển hỗ trợ PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis và MongoDB."
+    zh-CN: 仪表盘适用于 PostgreSQL、MySQL、MariaDB、SQL Server、Oracle、ClickHouse、Redis、MongoDB 和 Db2。
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
+    zh-CN: 此连接已不存在。
   window_closing:
     en: "The window is closing."
     vi: "Cửa sổ đang đóng."
+    zh-CN: 窗口正在关闭。
   connection_closed:
     en: "The connection is closed. Open it, then the dashboard reads again."
     vi: "Kết nối đã đóng. Hãy mở lại, bảng điều khiển sẽ đọc tiếp."
+    zh-CN: 连接已关闭。请先打开它，仪表盘才会重新读取。
   redis_driver_too_old:
     en: "This Redis driver is too old for the dashboard; update it in the Driver Manager."
     vi: "Driver Redis này quá cũ cho bảng điều khiển; hãy cập nhật trong Driver Manager."
+    zh-CN: 此 Redis 驱动版本太旧，不支持仪表盘；请在驱动管理器中更新。
   mongo_driver_too_old:
     en: "This MongoDB driver is too old for the dashboard; update it in the Driver Manager."
     vi: "Driver MongoDB này quá cũ cho bảng điều khiển; hãy cập nhật trong Driver Manager."
+    zh-CN: 此 MongoDB 驱动版本太旧，不支持仪表盘；请在驱动管理器中更新。
   mssql_no_view_state:
     en: "This login cannot read the server's counters: grant it VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022 and later)."
     vi: "Tài khoản này không đọc được bộ đếm của máy chủ: hãy cấp VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE trên SQL Server 2022 trở lên)."
+    zh-CN: 此登录无法读取服务器的计数器：请授予 VIEW SERVER STATE（SQL Server 2022 及更高版本为 VIEW SERVER PERFORMANCE STATE）。
   oracle_no_v_views:
     en: "This account cannot read V$SYSSTAT and V$SESSION: grant it SELECT_CATALOG_ROLE."
     vi: "Tài khoản này không đọc được V$SYSSTAT và V$SESSION: hãy cấp SELECT_CATALOG_ROLE."
+    zh-CN: 此账户无法读取 V$SYSSTAT 和 V$SESSION：请授予 SELECT_CATALOG_ROLE。
   db2_no_monitoring:
     en: "This account cannot read the monitoring functions: grant it EXECUTE on them and DATAACCESS, DBADM, SQLADM or WLMADM."
     vi: "Tài khoản này không đọc được các hàm giám sát: hãy cấp EXECUTE trên chúng và DATAACCESS, DBADM, SQLADM hoặc WLMADM."
+    zh-CN: 此账户无法读取监控函数：请授予对它们的 EXECUTE 权限，以及 DATAACCESS、DBADM、SQLADM 或 WLMADM。
   every:
     en: "Every"
     vi: "Mỗi"
+    zh-CN: 每
   pause:
     en: "Pause"
     vi: "Tạm dừng"
+    zh-CN: 暂停
   resume:
     en: "Resume"
     vi: "Tiếp tục"
+    zh-CN: 继续
   paused:
     en: "Paused: nothing is read until you resume"
     vi: "Đã tạm dừng: không đọc gì cho đến khi tiếp tục"
+    zh-CN: 已暂停：继续之前不会读取任何内容
   window:
     en: "Last 15 minutes, read every %{seconds} s"
     vi: "15 phút gần nhất, đọc mỗi %{seconds} giây"
+    zh-CN: 最近 15 分钟，每 %{seconds} s 读取一次
   reading:
     en: "Reading…"
     vi: "Đang đọc…"
+    zh-CN: 正在读取…
   not_available:
     en: "Not available on this server"
     vi: "Máy chủ này không cung cấp"
+    zh-CN: 此服务器不可用
   range:
     en: "min %{min} · max %{max}"
     vi: "nhỏ nhất %{min} · lớn nhất %{max}"
+    zh-CN: 最小 %{min} · 最大 %{max}
   reading_failed:
     en: "The last reading failed: %{error}"
     vi: "Lần đọc gần nhất thất bại: %{error}"
+    zh-CN: 上次读取失败：%{error}
   timed_out:
     en: "The server did not answer in %{seconds} s; the reading was cancelled."
     vi: "Máy chủ không trả lời trong %{seconds} giây; lần đọc đã bị huỷ."
+    zh-CN: 服务器在 %{seconds} s 内没有应答；本次读取已取消。
   top_queries:
     en: "Top queries"
     vi: "Top truy vấn"
+    zh-CN: 热门查询
   top_queries_note:
     en: "pg_stat_statements, by total time"
     vi: "pg_stat_statements, theo tổng thời gian"
+    zh-CN: pg_stat_statements，按总耗时
   col_query:
     en: "Query"
     vi: "Truy vấn"
+    zh-CN: 查询
   col_calls:
     en: "Calls"
     vi: "Lượt gọi"
+    zh-CN: 调用次数
   col_total:
     en: "Total"
     vi: "Tổng"
+    zh-CN: 总计
   col_mean:
     en: "Mean"
     vi: "Trung bình"
+    zh-CN: 平均
   col_rows:
     en: "Rows"
     vi: "Hàng"
+    zh-CN: 行数
   chart_sessions:
     en: "Sessions by state"
     vi: "Phiên theo trạng thái"
+    zh-CN: 按状态划分的会话
   chart_tps:
     en: "Transactions per second"
     vi: "Giao dịch mỗi giây"
+    zh-CN: 每秒事务数
   chart_rows_read:
     en: "Rows read per second"
     vi: "Hàng đọc mỗi giây"
+    zh-CN: 每秒读取行数
   chart_rows_written:
     en: "Rows written per second"
     vi: "Hàng ghi mỗi giây"
+    zh-CN: 每秒写入行数
   chart_cache_hit:
     en: "Cache hit ratio"
     vi: "Tỉ lệ trúng cache"
+    zh-CN: 缓存命中率
   chart_blocks_read:
     en: "Blocks read from disk per second"
     vi: "Khối đọc từ đĩa mỗi giây"
+    zh-CN: 每秒从磁盘读取的块数
   chart_locks_waiting:
     en: "Locks waiting"
     vi: "Khoá đang chờ"
+    zh-CN: 等待中的锁
   chart_longest_query:
     en: "Longest running query"
     vi: "Truy vấn chạy lâu nhất"
+    zh-CN: 运行最久的查询
   chart_db_size:
     en: "Database size"
     vi: "Dung lượng cơ sở dữ liệu"
+    zh-CN: 数据库大小
   chart_threads:
     en: "Threads"
     vi: "Luồng"
+    zh-CN: 线程
   chart_qps:
     en: "Queries per second"
     vi: "Truy vấn mỗi giây"
+    zh-CN: 每秒查询数
   chart_bp_hit:
     en: "Buffer pool hit ratio"
     vi: "Tỉ lệ trúng buffer pool"
+    zh-CN: 缓冲池命中率
   chart_slow_queries:
     en: "Slow queries (per reading)"
     vi: "Truy vấn chậm (mỗi lần đọc)"
+    zh-CN: 慢查询（每次读取）
   chart_lock_waits:
     en: "Row lock waits (per reading)"
     vi: "Lượt chờ khoá hàng (mỗi lần đọc)"
+    zh-CN: 行锁等待（每次读取）
   chart_traffic:
     en: "Network traffic"
     vi: "Lưu lượng mạng"
+    zh-CN: 网络流量
   chart_running_queries:
     en: "Running queries"
     vi: "Truy vấn đang chạy"
+    zh-CN: 运行中的查询
   chart_connections:
     en: "Connections"
     vi: "Kết nối"
+    zh-CN: 连接数
   chart_memory:
     en: "Memory used"
     vi: "Bộ nhớ đang dùng"
+    zh-CN: 已用内存
   chart_failed_queries:
     en: "Failed queries (per reading)"
     vi: "Truy vấn lỗi (mỗi lần đọc)"
+    zh-CN: 失败的查询（每次读取）
   chart_rows_inserted:
     en: "Rows inserted per second"
     vi: "Hàng chèn mỗi giây"
+    zh-CN: 每秒插入行数
   chart_clients:
     en: "Connected clients"
     vi: "Máy khách đang kết nối"
+    zh-CN: 已连接的客户端
   chart_ops:
     en: "Commands per second"
     vi: "Lệnh mỗi giây"
+    zh-CN: 每秒命令数
   chart_hit_ratio:
     en: "Hit ratio"
     vi: "Tỉ lệ trúng"
+    zh-CN: 命中率
   chart_keys:
     en: "Keys"
     vi: "Số khoá"
+    zh-CN: 键数
   chart_ops_read:
     en: "Reads per second"
     vi: "Lượt đọc mỗi giây"
+    zh-CN: 每秒读取数
   chart_ops_write:
     en: "Writes per second"
     vi: "Lượt ghi mỗi giây"
+    zh-CN: 每秒写入数
   chart_docs_read:
     en: "Documents read per second"
     vi: "Tài liệu đọc mỗi giây"
+    zh-CN: 每秒读取文档数
   chart_docs_written:
     en: "Documents written per second"
     vi: "Tài liệu ghi mỗi giây"
+    zh-CN: 每秒写入文档数
   chart_wt_cache:
     en: "WiredTiger cache"
     vi: "Cache WiredTiger"
+    zh-CN: WiredTiger 缓存
   chart_active_clients:
     en: "Active clients"
     vi: "Máy khách đang hoạt động"
+    zh-CN: 活动客户端
   chart_batch_requests:
     en: "Batch requests per second"
     vi: "Yêu cầu batch mỗi giây"
+    zh-CN: 每秒批请求数
   chart_page_life:
     en: "Page life expectancy"
     vi: "Thời gian giữ trang trong bộ nhớ"
+    zh-CN: 页面预期寿命
   chart_lock_wait_rate:
     en: "Lock waits per second"
     vi: "Lượt chờ khoá mỗi giây"
+    zh-CN: 每秒锁等待数
   chart_deadlocks:
     en: "Deadlocks per second"
     vi: "Deadlock mỗi giây"
+    zh-CN: 每秒死锁数
   chart_executions:
     en: "Statements executed per second"
     vi: "Câu lệnh thực thi mỗi giây"
+    zh-CN: 每秒执行语句数
   chart_physical_io:
     en: "Physical reads and writes per second"
     vi: "Đọc và ghi vật lý mỗi giây"
+    zh-CN: 每秒物理读写数
   chart_redo:
     en: "Redo generated per second"
     vi: "Redo sinh ra mỗi giây"
+    zh-CN: 每秒生成重做日志量
   chart_parses:
     en: "Parses per second"
     vi: "Lượt phân tích mỗi giây"
+    zh-CN: 每秒解析数
   chart_commits:
     en: "Commits and rollbacks per second"
     vi: "Commit và rollback mỗi giây"
+    zh-CN: 每秒提交和回滚数
   chart_lock_events:
     en: "Lock waits and deadlocks (per reading)"
     vi: "Chờ khoá và deadlock (mỗi lần đọc)"
+    zh-CN: 锁等待和死锁（每次读取）
   chart_sort_overflows:
     en: "Sort overflows (per reading)"
     vi: "Sort tràn bộ nhớ (mỗi lần đọc)"
+    zh-CN: 排序溢出（每次读取）
   chart_log_used:
     en: "Transaction log"
     vi: "Nhật ký giao dịch"
+    zh-CN: 事务日志
   s_read:
     en: "Read"
     vi: "Đọc"
+    zh-CN: 读取
   s_committed:
     en: "Committed"
     vi: "Commit"
+    zh-CN: 已提交
   s_rolled_back:
     en: "Rolled back"
     vi: "Rollback"
+    zh-CN: 已回滚
   s_lock_waits:
     en: "Lock waits"
     vi: "Chờ khoá"
+    zh-CN: 锁等待
   s_deadlocks:
     en: "Deadlocks"
     vi: "Deadlock"
+    zh-CN: 死锁
   s_lock_timeouts:
     en: "Lock timeouts"
     vi: "Hết thời gian chờ khoá"
+    zh-CN: 锁超时
   s_available:
     en: "Available"
     vi: "Còn trống"
+    zh-CN: 可用
   s_reads:
     en: "Reads"
     vi: "Đọc"
+    zh-CN: 读
   s_writes:
     en: "Writes"
     vi: "Ghi"
+    zh-CN: 写
   s_total:
     en: "Total"
     vi: "Tổng"
+    zh-CN: 总计
   s_hard:
     en: "Hard"
     vi: "Hard"
+    zh-CN: Hard
   s_query:
     en: "Query"
     vi: "Truy vấn"
+    zh-CN: Query
   s_getmore:
     en: "Getmore"
     vi: "Getmore"
+    zh-CN: Getmore
   s_used:
     en: "Used"
     vi: "Đã dùng"
+    zh-CN: 已用
   s_maximum:
     en: "Maximum"
     vi: "Tối đa"
+    zh-CN: 最大
   s_readers:
     en: "Readers"
     vi: "Đọc"
+    zh-CN: 读取者
   s_writers:
     en: "Writers"
     vi: "Ghi"
+    zh-CN: 写入者
   s_active:
     en: "Active"
     vi: "Đang chạy"
+    zh-CN: 活动
   s_idle:
     en: "Idle"
     vi: "Nhàn rỗi"
+    zh-CN: 空闲
   s_idle_in_transaction:
     en: "Idle in transaction"
     vi: "Nhàn rỗi trong giao dịch"
+    zh-CN: 事务中空闲
   s_returned:
     en: "Returned"
     vi: "Trả về"
+    zh-CN: 已返回
   s_fetched:
     en: "Fetched"
     vi: "Lấy qua chỉ mục"
+    zh-CN: 已获取
   s_inserted:
     en: "Inserted"
     vi: "Chèn"
+    zh-CN: 已插入
   s_updated:
     en: "Updated"
     vi: "Cập nhật"
+    zh-CN: 已更新
   s_deleted:
     en: "Deleted"
     vi: "Xoá"
+    zh-CN: 已删除
   s_connected:
     en: "Connected"
     vi: "Đã kết nối"
+    zh-CN: 已连接
   s_running:
     en: "Running"
     vi: "Đang chạy"
+    zh-CN: 运行中
   s_in:
     en: "In"
     vi: "Vào"
+    zh-CN: 入
   s_out:
     en: "Out"
     vi: "Ra"
+    zh-CN: 出

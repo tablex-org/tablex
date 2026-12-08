@@ -3,315 +3,420 @@ process_list:
   select_a_connection_in_the_navigator:
     en: "Select a connection in the navigator first."
     vi: "Hãy chọn một kết nối trong trình duyệt trước."
+    zh-CN: 请先在导航器中选择连接。
   process_list:
     en: "Process List"
     vi: "Danh sách tiến trình"
+    zh-CN: 进程列表
   open_the_connection_first_its:
     en: "Open the connection first: its sessions are read from the server."
     vi: "Hãy mở kết nối trước: các phiên của nó được đọc từ máy chủ."
+    zh-CN: 请先打开连接：会话是从服务器读取的。
   process_list_covers_postgresql_mysql:
     en: "Process List covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, MongoDB and Redis."
     vi: "Danh sách tiến trình hỗ trợ PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, MongoDB và Redis."
+    zh-CN: 进程列表适用于 PostgreSQL、MySQL、MariaDB、SQL Server、Oracle、ClickHouse、MongoDB 和 Redis。
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
+    zh-CN: 此连接已不存在。
   cancelling_queries_and_killing:
     en: "Cancelling queries and killing sessions are"
     vi: "Huỷ truy vấn và kill phiên bị"
+    zh-CN: 取消查询和终止会话
   hide_idle:
     en: "Hide idle"
     vi: "Ẩn phiên nhàn rỗi"
+    zh-CN: 隐藏空闲
   auto_refresh:
     en: "Auto refresh"
     vi: "Tự động làm mới"
+    zh-CN: 自动刷新
   refresh:
     en: "Refresh"
     vi: "Làm mới"
+    zh-CN: 刷新
   reading:
     en: "Reading…"
     vi: "Đang đọc…"
+    zh-CN: 正在读取…
   mongo_driver_too_old:
     en: "This MongoDB driver is too old for the Process List; update it in the Driver Manager."
     vi: "Driver MongoDB này quá cũ cho Danh sách tiến trình; hãy cập nhật trong Driver Manager."
+    zh-CN: 此 MongoDB 驱动版本太旧，不支持进程列表；请在驱动管理器中更新。
   redis_driver_too_old:
     en: "This Redis driver is too old for the Process List; update it in the Driver Manager."
     vi: "Driver Redis này quá cũ cho Danh sách tiến trình; hãy cập nhật trong Driver Manager."
+    zh-CN: 此 Redis 驱动版本太旧，不支持进程列表；请在驱动管理器中更新。
   q_cancel_operation:
     en: "Cancel this operation?"
     vi: "Huỷ thao tác này?"
+    zh-CN: 取消此操作？
   waiting_for_lock:
     en: "Waiting for a lock"
     vi: "Đang chờ khoá"
+    zh-CN: 正在等待锁
   operation:
     en: "Operation %{id} · %{p1}"
     vi: "Thao tác %{id} · %{p1}"
+    zh-CN: 操作 %{id} · %{p1}
   col_operation_id:
     en: "Operation ID"
     vi: "Mã thao tác"
+    zh-CN: 操作 ID
   col_type:
     en: "Type"
     vi: "Loại"
+    zh-CN: 类型
   col_namespace:
     en: "Namespace"
     vi: "Không gian tên"
+    zh-CN: 命名空间
   col_name:
     en: "Name"
     vi: "Tên"
+    zh-CN: 名称
   col_age:
     en: "Age"
     vi: "Tuổi kết nối"
+    zh-CN: 持续时间
   col_idle:
     en: "Idle"
     vi: "Nhàn rỗi"
+    zh-CN: 空闲
   col_flags:
     en: "Flags"
     vi: "Cờ"
+    zh-CN: 标志
   cancel_query:
     en: "Cancel Query"
     vi: "Huỷ truy vấn"
+    zh-CN: 取消查询
   kill_session:
     en: "Kill Session"
     vi: "Kill phiên"
+    zh-CN: 终止会话
   the_connection:
     en: "the connection"
     vi: "kết nối"
+    zh-CN: 此连接
   failed:
     en: "%{what} failed: %{error}"
     vi: "%{what} thất bại: %{error}"
+    zh-CN: "%{what}失败：%{error}"
   sent_the_server_stops_it_on_its_own:
     en: "%{what}: sent. The server stops it on its own time."
     vi: "%{what}: đã gửi. Máy chủ sẽ dừng nó theo thời gian của riêng nó."
+    zh-CN: "%{what}：已发送。服务器会按自己的节奏停止它。"
   confirm_the_connection_first:
     en: "Confirm the connection first."
     vi: "Hãy xác nhận kết nối trước."
+    zh-CN: 请先确认连接。
   the_window_is_closing:
     en: "The window is closing."
     vi: "Cửa sổ đang đóng."
+    zh-CN: 窗口正在关闭。
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   copy_sql:
     en: "Copy SQL"
     vi: "Sao chép SQL"
+    zh-CN: 复制 SQL
   run_it_on:
     en: "Run it on %{p1}"
     vi: "Chạy trên %{p1}"
+    zh-CN: 在 %{p1} 上运行
   this_statement_will_be_sent:
     en: "This statement will be sent:"
     vi: "Câu lệnh này sẽ được gửi:"
+    zh-CN: 将发送以下语句：
   an_action_is_running:
     en: "An action is running."
     vi: "Một thao tác đang chạy."
+    zh-CN: 有操作正在运行。
   this_is_the_session_this_list_is_read:
     en: "This is the session this list is read through."
     vi: "Đây là phiên mà danh sách này được đọc qua."
+    zh-CN: 这是读取此列表所用的会话。
   select_a_session_to_use:
     en: "Select a session to use %{p1}."
     vi: "Hãy chọn một phiên để dùng %{p1}."
+    zh-CN: 请选择一个会话来%{p1}。
   cancel_a_query:
     en: "cancel a query"
     vi: "huỷ một truy vấn"
+    zh-CN: 取消查询
   end_a_session:
     en: "end a session"
     vi: "kết thúc một phiên"
+    zh-CN: 结束会话
   no_session_matches_idle_sessions_are:
     en: "No session matches. Idle sessions are hidden, and the filter applies."
     vi: "Không có phiên nào khớp. Các phiên nhàn rỗi đang bị ẩn, và bộ lọc đang áp dụng."
+    zh-CN: 没有匹配的会话。空闲会话已隐藏，且筛选条件生效。
   no_sessions:
     en: "No sessions."
     vi: "Không có phiên nào."
+    zh-CN: 没有会话。
   the_sessions_could_not_be_read:
     en: "The sessions could not be read."
     vi: "Không đọc được các phiên."
+    zh-CN: 无法读取会话。
   reading_the_sessions:
     en: "Reading the sessions…"
     vi: "Đang đọc các phiên…"
+    zh-CN: 正在读取会话…
   filter_by_user_database_or_query:
     en: "Filter by user, database or query"
     vi: "Lọc theo user, cơ sở dữ liệu hoặc truy vấn"
+    zh-CN: 按用户、数据库或查询筛选
   has_no_way_to:
     en: "%{p1} has no way to %{p2}."
     vi: "%{p1} không có cách nào để %{p2}."
+    zh-CN: "%{p1} 无法%{p2}。"
   col_user:
     en: "User"
     vi: "Người dùng"
+    zh-CN: 用户
   col_database:
     en: "Database"
     vi: "Cơ sở dữ liệu"
+    zh-CN: 数据库
   col_state:
     en: "State"
     vi: "Trạng thái"
+    zh-CN: 状态
   col_duration:
     en: "Duration"
     vi: "Thời lượng"
+    zh-CN: 耗时
   col_query:
     en: "Query"
     vi: "Truy vấn"
+    zh-CN: 查询
   col_application:
     en: "Application"
     vi: "Ứng dụng"
+    zh-CN: 应用程序
   col_client:
     en: "Client"
     vi: "Client"
+    zh-CN: 客户端
   col_wait:
     en: "Wait"
     vi: "Chờ"
+    zh-CN: 等待
   col_backend_start:
     en: "Backend start"
     vi: "Backend bắt đầu"
+    zh-CN: 后端启动时间
   col_transaction_start:
     en: "Transaction start"
     vi: "Giao dịch bắt đầu"
+    zh-CN: 事务开始时间
   col_query_start:
     en: "Query start"
     vi: "Truy vấn bắt đầu"
+    zh-CN: 查询开始时间
   col_command:
     en: "Command"
     vi: "Lệnh"
+    zh-CN: 命令
   col_time:
     en: "Time"
     vi: "Thời gian"
+    zh-CN: 时间
   col_host:
     en: "Host"
     vi: "Host"
+    zh-CN: 主机
   col_query_id:
     en: "Query ID"
     vi: "Mã truy vấn"
+    zh-CN: 查询 ID
   col_elapsed:
     en: "Elapsed"
     vi: "Đã chạy"
+    zh-CN: 已用时间
   col_address:
     en: "Address"
     vi: "Địa chỉ"
+    zh-CN: 地址
   col_read_rows:
     en: "Read rows"
     vi: "Dòng đã đọc"
+    zh-CN: 已读行数
   col_memory:
     en: "Memory"
     vi: "Bộ nhớ"
+    zh-CN: 内存
   col_session:
     en: "Session"
     vi: "Phiên"
+    zh-CN: 会话
   col_login:
     en: "Login"
     vi: "Đăng nhập"
+    zh-CN: 登录名
   col_status:
     en: "Status"
     vi: "Trạng thái"
+    zh-CN: 状态
   col_program:
     en: "Program"
     vi: "Chương trình"
+    zh-CN: 程序
   q_cancel_query:
     en: "Cancel this query?"
     vi: "Huỷ truy vấn này?"
+    zh-CN: 取消此查询？
   q_kill_session:
     en: "Kill this session?"
     vi: "Kill phiên này?"
+    zh-CN: 终止此会话？
   q_kill_connection:
     en: "Kill this connection?"
     vi: "Kill kết nối này?"
+    zh-CN: 终止此连接？
   q_kill_session_rollback:
     en: "Kill this session? Its open transaction is rolled back."
     vi: "Kill phiên này? Giao dịch đang mở của nó sẽ bị roll back."
+    zh-CN: 终止此会话？它打开的事务会被回滚。
   no_user:
     en: "no user"
     vi: "không có user"
+    zh-CN: 无用户
   a_query_has_no_id:
     en: "A query has no id."
     vi: "Một truy vấn không có mã."
+    zh-CN: 查询没有 ID。
   is_not_a_duration:
     en: "\"%{text}\" is not a duration."
     vi: "\"%{text}\" không phải khoảng thời gian."
+    zh-CN: “%{text}”不是时长。
   is_not_a_session_id:
     en: "\"%{text}\" is not a session id."
     vi: "\"%{text}\" không phải mã phiên."
+    zh-CN: “%{text}”不是会话 ID。
   the_server_s_answer_has_no_column:
     en: "The server's answer has no column %{p1}."
     vi: "Câu trả lời của máy chủ không có cột %{p1}."
+    zh-CN: 服务器的响应中没有列 %{p1}。
   this_app:
     en: " (this app)"
     vi: " (ứng dụng này)"
+    zh-CN: " (本应用)"
   session:
     en: "Session %{id} · %{p1}"
     vi: "Phiên %{id} · %{p1}"
+    zh-CN: 会话 %{id} · %{p1}
   query:
     en: "Query %{id} · %{p1}"
     vi: "Truy vấn %{id} · %{p1}"
+    zh-CN: 查询 %{id} · %{p1}
   connection:
     en: "Connection %{id} · %{p1}"
     vi: "Kết nối %{id} · %{p1}"
+    zh-CN: 连接 %{id} · %{p1}
   pid:
     en: "PID %{pid} · %{p1}"
     vi: "PID %{pid} · %{p1}"
+    zh-CN: PID %{pid} · %{p1}
   showing_of:
     en: "%{p1} of %{p2}"
     vi: "%{p1} trên %{p2}"
+    zh-CN: "%{p1}/%{p2}"
   interval_off:
     en: "Off"
     vi: "Tắt"
+    zh-CN: 关闭
   on:
     en: "%{p1} on %{p2}"
     vi: "%{p1} trên %{p2}"
+    zh-CN: "%{p1}，位于 %{p2}"
   col_blocked_by:
     en: "Blocked by"
     vi: "Bị chặn bởi"
+    zh-CN: 被谁阻塞
   blocking_tree:
     en: "Blocking tree"
     vi: "Cây chặn"
+    zh-CN: 阻塞树
   blocks_n:
     en: "blocks %{count}"
     vi: "chặn %{count}"
+    zh-CN: 阻塞 %{count} 个
   no_lock_waits:
     en: "No session is waiting on a lock."
     vi: "Không có phiên nào đang chờ khoá."
+    zh-CN: 没有会话在等待锁。
   lock_waits_unavailable:
     en: "Lock waits unavailable: %{error}"
     vi: "Không đọc được thông tin chờ khoá: %{error}"
+    zh-CN: 无法获取锁等待信息：%{error}
   locks:
     en: "Locks"
     vi: "Khoá"
+    zh-CN: 锁
   kill_blocker:
     en: "Kill Blocker (%{id})"
     vi: "Kill phiên chặn (%{id})"
+    zh-CN: 终止阻塞者 (%{id})
   deadlock_cycle:
     en: "These sessions wait on each other; the server ends one of them."
     vi: "Các phiên này chờ lẫn nhau; máy chủ sẽ kết thúc một phiên."
+    zh-CN: 这些会话在互相等待；服务器会结束其中一个。
   col_lock_type:
     en: "Lock type"
     vi: "Loại khoá"
+    zh-CN: 锁类型
   col_object:
     en: "Object"
     vi: "Đối tượng"
+    zh-CN: 对象
   col_mode:
     en: "Mode"
     vi: "Chế độ"
+    zh-CN: 锁模式
   col_granted:
     en: "Granted"
     vi: "Đã cấp"
+    zh-CN: 已授予
   col_lock_detail:
     en: "Details"
     vi: "Chi tiết"
+    zh-CN: 详情
   col_waiting_since:
     en: "Waiting since"
     vi: "Chờ từ"
+    zh-CN: 等待开始时间
   innodb_locks_waits_only:
     en: "Only locks that are part of a wait are listed."
     vi: "Chỉ liệt kê các khoá đang có phiên chờ."
+    zh-CN: 只列出参与等待的锁。
   metadata_lock:
     en: "metadata lock"
     vi: "khoá siêu dữ liệu"
+    zh-CN: 元数据锁
   blocker_orphaned_transaction:
     en: "orphaned transaction"
     vi: "giao dịch mồ côi"
+    zh-CN: 孤立事务
   blocker_deferred_recovery:
     en: "transaction in deferred recovery"
     vi: "giao dịch đang chờ phục hồi"
+    zh-CN: 处于延迟恢复的事务
   blocker_latch:
     en: "latch"
     vi: "latch"
+    zh-CN: 闩锁
   select_a_session_to_see_its_locks:
     en: "Select a session to see its locks."
     vi: "Chọn một phiên để xem khoá của nó."
+    zh-CN: 选择一个会话以查看其锁。
   no_locks:
     en: "This session holds no locks."
     vi: "Phiên này không giữ khoá nào."
+    zh-CN: 此会话没有持有任何锁。

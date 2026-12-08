@@ -3,420 +3,560 @@ backup:
   all_or_nothing_one_transaction_single:
     en: "All or nothing: one transaction (--single-transaction)"
     vi: "Tất cả hoặc không gì: một giao dịch (--single-transaction)"
+    zh-CN: 全有或全无：单个事务 (--single-transaction)
   do_not_set_owners_no_owner:
     en: "Do not set owners (--no-owner)"
     vi: "Không đặt chủ sở hữu (--no-owner)"
+    zh-CN: 不设置所有者 (--no-owner)
   drop_objects_before_restoring_them:
     en: "Drop objects before restoring them (--clean --if-exists)"
     vi: "Xoá đối tượng trước khi khôi phục (--clean --if-exists)"
+    zh-CN: 恢复前先删除对象 (--clean --if-exists)
   include_create_database_and_use:
     en: "Include CREATE DATABASE and USE (--databases)"
     vi: "Kèm CREATE DATABASE và USE (--databases)"
+    zh-CN: 包含 CREATE DATABASE 和 USE (--databases)
   several_rows_per_insert_extended:
     en: "Several rows per INSERT (--extended-insert)"
     vi: "Nhiều dòng trong mỗi INSERT (--extended-insert)"
+    zh-CN: 每条 INSERT 含多行 (--extended-insert)
   structure_only_no_rows_no_data:
     en: "Structure only, no rows (--no-data)"
     vi: "Chỉ cấu trúc, không có dòng (--no-data)"
+    zh-CN: 仅结构，不含行 (--no-data)
   events_events:
     en: "Events (--events)"
     vi: "Event (--events)"
+    zh-CN: 事件 (--events)
   triggers_triggers:
     en: "Triggers (--triggers)"
     vi: "Trigger (--triggers)"
+    zh-CN: 触发器 (--triggers)
   stored_procedures_and_functions:
     en: "Stored procedures and functions (--routines)"
     vi: "Stored procedure và hàm (--routines)"
+    zh-CN: 存储过程和函数 (--routines)
   one_consistent_transaction_single:
     en: "One consistent transaction (--single-transaction)"
     vi: "Một giao dịch nhất quán (--single-transaction)"
+    zh-CN: 单个一致性事务 (--single-transaction)
   include_create_database_create:
     en: "Include CREATE DATABASE (--create)"
     vi: "Kèm CREATE DATABASE (--create)"
+    zh-CN: 包含 CREATE DATABASE (--create)
   drop_objects_first_clean_if_exists:
     en: "Drop objects first (--clean --if-exists)"
     vi: "Xoá đối tượng trước (--clean --if-exists)"
+    zh-CN: 先删除对象 (--clean --if-exists)
   do_not_dump_privileges_no_privileges:
     en: "Do not dump privileges (--no-privileges)"
     vi: "Không dump quyền (--no-privileges)"
+    zh-CN: 不导出权限 (--no-privileges)
   selected_tables:
     en: "Selected tables"
     vi: "Các bảng đã chọn"
+    zh-CN: 所选表
   selected_schemas:
     en: "Selected schemas"
     vi: "Các schema đã chọn"
+    zh-CN: 所选模式
   the_whole_database:
     en: "The whole database"
     vi: "Toàn bộ cơ sở dữ liệu"
+    zh-CN: 整个数据库
   restore:
     en: "Restore"
     vi: "Khôi phục"
+    zh-CN: 恢复
   backup:
     en: "Backup"
     vi: "Sao lưu"
+    zh-CN: 备份
   next:
     en: "Next"
     vi: "Tiếp"
+    zh-CN: 下一步
   back:
     en: "Back"
     vi: "Quay lại"
+    zh-CN: 返回
   close:
     en: "Close"
     vi: "Đóng"
+    zh-CN: 关闭
   restore_another:
     en: "Restore another"
     vi: "Khôi phục cái khác"
+    zh-CN: 再恢复一个
   back_up_again:
     en: "Back up again"
     vi: "Sao lưu lại"
+    zh-CN: 再次备份
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   output_of_the_tool:
     en: "Output of the tool"
     vi: "Đầu ra của công cụ"
+    zh-CN: 工具的输出
   output_of_the_tool_the_last_lines:
     en: "Output of the tool (the last %{p1} lines; %{p2} earlier ones are not kept)"
     vi: "Đầu ra của công cụ (%{p1} dòng cuối; %{p2} dòng trước đó không được giữ)"
+    zh-CN: 工具的输出（最后 %{p1} 行；更早的 %{p2} 行未保留）
   through:
     en: "through %{via}"
     vi: "qua %{via}"
+    zh-CN: 经由 %{via}
   what_the_tool_had_restored_stays:
     en: "What the tool had restored stays: check the database before restoring again."
     vi: "Những gì công cụ đã khôi phục vẫn còn: hãy kiểm tra cơ sở dữ liệu trước khi khôi phục lại."
+    zh-CN: 工具已恢复的内容会保留：再次恢复前请检查数据库。
   the_unfinished_file_was_removed_an:
     en: "The unfinished file was removed; an older backup of the same name is untouched."
     vi: "Tệp dở dang đã bị xoá; bản sao lưu cũ cùng tên không bị đụng đến."
+    zh-CN: 未完成的文件已删除；同名的旧备份不受影响。
   warnings_the_tool_printed_are_in_the:
     en: "Warnings the tool printed are in the log. The navigator is refreshed."
     vi: "Các cảnh báo mà công cụ in ra nằm trong nhật ký. Trình duyệt đã được làm mới."
+    zh-CN: 工具打印的警告在日志中。导航器已刷新。
   written_to:
     en: "Written to %{p1}"
     vi: "Đã ghi vào %{p1}"
+    zh-CN: 已写入 %{p1}
   failed:
     en: "Failed: %{message}"
     vi: "Thất bại: %{message}"
+    zh-CN: 失败：%{message}
   cancelled:
     en: "Cancelled"
     vi: "Đã huỷ"
+    zh-CN: 已取消
   restore_finished:
     en: "Restore finished"
     vi: "Khôi phục xong"
+    zh-CN: 恢复完成
   backup_complete:
     en: "Backup complete · %{p1}"
     vi: "Sao lưu xong · %{p1}"
+    zh-CN: 备份完成 · %{p1}
   lines_from_the_tool:
     en: "%{p1} lines from the tool · %{elapsed}"
     vi: "%{p1} dòng từ công cụ · %{elapsed}"
+    zh-CN: 工具输出 %{p1} 行 · %{elapsed}
   written_s:
     en: "%{p1} written · %{p2}/s · %{elapsed}"
     vi: "Đã ghi %{p1} · %{p2}/s · %{elapsed}"
+    zh-CN: 已写入 %{p1} · %{p2}/s · %{elapsed}
   restoring:
     en: "Restoring…"
     vi: "Đang khôi phục…"
+    zh-CN: 正在恢复…
   backing_up:
     en: "Backing up…"
     vi: "Đang sao lưu…"
+    zh-CN: 正在备份…
   cancelling:
     en: "Cancelling…"
     vi: "Đang huỷ…"
+    zh-CN: 正在取消…
   objects_the_backup_holds_are_created:
     en: "Objects the backup holds are created in the database, and with the drop option they replace the ones that exist. A restore is not undone by cancelling it."
     vi: "Các đối tượng mà bản sao lưu chứa sẽ được tạo trong cơ sở dữ liệu, và với tuỳ chọn xoá chúng thay thế những cái đang có. Huỷ việc khôi phục không hoàn tác được nó."
+    zh-CN: 备份中包含的对象会在数据库中创建；启用删除选项时，它们会替换已有的同名对象。取消恢复并不能撤销已恢复的内容。
   the_password_is_given_to_the_tool:
     en: "The password is given to the tool through a private file that is deleted afterwards, never on the command line."
     vi: "Mật khẩu được đưa cho công cụ qua một tệp riêng được xoá sau đó, không bao giờ qua dòng lệnh."
+    zh-CN: 密码通过一个私有文件交给工具，用后即删除，绝不会出现在命令行上。
   will_be_restored_into_on:
     en: "%{p1} will be restored into %{p2} on %{p3}."
     vi: "%{p1} sẽ được khôi phục vào %{p2} trên %{p3}."
+    zh-CN: 将把 %{p1} 恢复到 %{p3} 上的 %{p2}。
   a_backup_of_on_will_be_written_to:
     en: "A backup of %{p1} on %{p2} will be written to %{p3}."
     vi: "Bản sao lưu %{p1} trên %{p2} sẽ được ghi vào %{p3}."
+    zh-CN: 将把 %{p2} 上 %{p1} 的备份写入 %{p3}。
   runs:
     en: "Runs %{p1}"
     vi: "Chạy %{p1}"
+    zh-CN: 运行 %{p1}
   looking_for_the_tool:
     en: "Looking for the tool…"
     vi: "Đang tìm công cụ…"
+    zh-CN: 正在查找工具…
   what_to_restore_every_object_is:
     en: "What to restore. Every object is selected; clear the ones to leave out. Leaving out a table's definition but not its data makes the restore fail."
     vi: "Cần khôi phục gì. Mọi đối tượng đều được chọn; hãy bỏ chọn những cái cần bỏ qua. Bỏ định nghĩa của một bảng nhưng giữ dữ liệu của nó sẽ làm việc khôi phục thất bại."
+    zh-CN: 要恢复的内容。所有对象都已选中；请取消勾选要排除的对象。排除某张表的定义却保留其数据，会使恢复失败。
   reading_what_is_in_the_backup:
     en: "Reading what is in the backup…"
     vi: "Đang đọc những gì có trong bản sao lưu…"
+    zh-CN: 正在读取备份中的内容…
   the_backup_is_written_next_to_the:
     en: "The backup is written next to the chosen name and moved into place when it is complete, so a failed or cancelled run never leaves a half file there, and never replaces an older backup."
     vi: "Bản sao lưu được ghi bên cạnh tên đã chọn và chuyển vào đúng chỗ khi hoàn tất, nên một lần chạy thất bại hoặc bị huỷ không bao giờ để lại nửa tệp ở đó, và không bao giờ thay thế bản sao lưu cũ hơn."
+    zh-CN: 备份会先写在所选名称旁边，完成后再移动到位，因此失败或取消的运行不会在那里留下半个文件，也不会替换较早的备份。
   choose:
     en: "Choose…"
     vi: "Chọn…"
+    zh-CN: 选择…
   output_file:
     en: "Output file"
     vi: "Tệp đầu ra"
+    zh-CN: 输出文件
   output_folder:
     en: "Output folder"
     vi: "Thư mục đầu ra"
+    zh-CN: 输出文件夹
   dropping_objects_first_and_create:
     en: "Dropping objects first and CREATE DATABASE belong to the restore of an archive: choose them there."
     vi: "Xoá đối tượng trước và CREATE DATABASE thuộc về việc khôi phục archive: hãy chọn chúng ở đó."
+    zh-CN: 先删除对象和 CREATE DATABASE 属于归档的恢复：请在那里选择它们。
   parallel_jobs:
     en: "Parallel jobs"
     vi: "Số tác vụ song song"
+    zh-CN: 并行任务数
   compression_0_to_9:
     en: "Compression (0 to 9)"
     vi: "Nén (0 đến 9)"
+    zh-CN: 压缩（0 到 9）
   content:
     en: "Content"
     vi: "Nội dung"
+    zh-CN: 内容
   format:
     en: "Format"
     vi: "Định dạng"
+    zh-CN: 格式
   pg_restore_restores_this_archive_next:
     en: "pg_restore restores this archive. Next lists what is in it."
     vi: "pg_restore khôi phục archive này. Bước Tiếp liệt kê những gì có trong đó."
+    zh-CN: pg_restore 会恢复此归档。点击“下一步”列出其中的内容。
   this_is_a_pg_dump_archive_it_restores:
     en: "This is a pg_dump archive: it restores into PostgreSQL only. Choose a PostgreSQL connection, or an SQL script for this one."
     vi: "Đây là một archive pg_dump: nó chỉ khôi phục vào PostgreSQL. Hãy chọn một kết nối PostgreSQL, hoặc một script SQL cho kết nối này."
+    zh-CN: 这是 pg_dump 归档：只能恢复到 PostgreSQL。请选择 PostgreSQL 连接，或为此连接选择 SQL 脚本。
   open_in_run_sql_file:
     en: "Open in Run SQL File"
     vi: "Mở trong Chạy tệp SQL"
+    zh-CN: 在“运行 SQL 文件”中打开
   mysql_and_mariadb_backups_are_sql:
     en: "MySQL and MariaDB backups are SQL scripts."
     vi: "Bản sao lưu MySQL và MariaDB là script SQL."
+    zh-CN: MySQL 和 MariaDB 的备份是 SQL 脚本。
   this_is_an_sql_script:
     en: "This is an SQL script."
     vi: "Đây là một script SQL."
+    zh-CN: 这是 SQL 脚本。
   choose_directory_backup:
     en: "Choose directory backup…"
     vi: "Chọn bản sao lưu dạng thư mục…"
+    zh-CN: 选择目录备份…
   choose_backup_file:
     en: "Choose backup file…"
     vi: "Chọn tệp sao lưu…"
+    zh-CN: 选择备份文件…
   looking_at_the_file:
     en: "Looking at the file…"
     vi: "Đang xem tệp…"
+    zh-CN: 正在查看文件…
   choose_the_backup_to_restore_a_custom:
     en: "Choose the backup to restore: a custom, tar or directory archive of pg_dump, or an SQL script."
     vi: "Hãy chọn bản sao lưu cần khôi phục: một archive dạng custom, tar hoặc thư mục của pg_dump, hoặc một script SQL."
+    zh-CN: 请选择要恢复的备份：pg_dump 的自定义、tar 或目录归档，或 SQL 脚本。
   of_selected:
     en: "%{p1} of %{p2} selected"
     vi: "Đã chọn %{p1} trên %{p2}"
+    zh-CN: 已选 %{p1}/%{p2}
   clear:
     en: "Clear"
     vi: "Bỏ chọn"
+    zh-CN: 清除
   select_all:
     en: "Select all"
     vi: "Chọn tất cả"
+    zh-CN: 全选
   nothing_to_choose_from_here:
     en: "Nothing to choose from here."
     vi: "Không có gì để chọn ở đây."
+    zh-CN: 这里没有可选的内容。
   reading_the_list:
     en: "Reading the list…"
     vi: "Đang đọc danh sách…"
+    zh-CN: 正在读取列表…
   the_tables_of_the_schema_chosen_above:
     en: "The tables of the schema chosen above, as the navigator lists them."
     vi: "Các bảng của schema đã chọn ở trên, như trình duyệt liệt kê."
+    zh-CN: 上方所选模式的表，与导航器列出的一致。
   only_the_schemas_the_navigator_has:
     en: "Only the schemas the navigator has loaded are listed: expand the database in the navigator to see them all."
     vi: "Chỉ liệt kê các schema mà trình duyệt đã tải: hãy mở rộng cơ sở dữ liệu trong trình duyệt để thấy tất cả."
+    zh-CN: 只列出导航器已加载的模式：请在导航器中展开数据库以查看全部。
   every_table_view_and_routine_of_the:
     en: "Every table, view and routine of the database is included."
     vi: "Mọi bảng, view và routine của cơ sở dữ liệu đều được đưa vào."
+    zh-CN: 包含数据库的每一张表、视图和例程。
   no_database_is_chosen_expand_the:
     en: "No database is chosen: expand the connection in the navigator so its databases are listed, then choose one above."
     vi: "Chưa chọn cơ sở dữ liệu: hãy mở rộng kết nối trong trình duyệt để các cơ sở dữ liệu của nó được liệt kê, rồi chọn một cái ở trên."
+    zh-CN: 未选择数据库：请在导航器中展开连接以列出其数据库，然后在上方选择一个。
   what_to_back_up:
     en: "What to back up"
     vi: "Sao lưu gì"
+    zh-CN: 备份内容
   connection:
     en: "Connection"
     vi: "Kết nối"
+    zh-CN: 连接
   restore_into_database:
     en: "Restore into database"
     vi: "Khôi phục vào cơ sở dữ liệu"
+    zh-CN: 恢复到数据库
   database_or_schema_to_back_up:
     en: "Database or schema to back up"
     vi: "Cơ sở dữ liệu hoặc schema cần sao lưu"
+    zh-CN: 要备份的数据库或模式
   run:
     en: "Run"
     vi: "Chạy"
+    zh-CN: 运行
   settings:
     en: "Settings"
     vi: "Cài đặt"
+    zh-CN: 设置
   source:
     en: "Source"
     vi: "Nguồn"
+    zh-CN: 源
   restore_into:
     en: "Restore into %{p1}"
     vi: "Khôi phục vào %{p1}"
+    zh-CN: 恢复到 %{p1}
   backup_of:
     en: "Backup of %{p1}"
     vi: "Sao lưu %{p1}"
+    zh-CN: "%{p1} 的备份"
   no_backup_chosen:
     en: "no backup chosen"
     vi: "chưa chọn bản sao lưu"
+    zh-CN: 未选择备份
   now_asks_for_a_confirmation_before_it:
     en: "%{p1} now asks for a confirmation before it changes anything. Restore again to confirm it."
     vi: "%{p1} giờ yêu cầu xác nhận trước khi thay đổi bất cứ thứ gì. Hãy khôi phục lại để xác nhận."
+    zh-CN: "%{p1} 现在会在更改任何内容前要求确认。请再次恢复以确认。"
   objects_it_holds_are_created_and_with:
     en: "%{summary}. Objects it holds are created, and with the drop option replace the ones that exist, on %{p1}."
     vi: "%{summary}. Các đối tượng nó chứa sẽ được tạo, và với tuỳ chọn xoá thì thay thế những cái đang có, trên %{p1}."
+    zh-CN: "%{summary}。它包含的对象会创建在 %{p1} 上；启用删除选项时，会替换已有的同名对象。"
   restore_this_backup:
     en: "Restore this backup?"
     vi: "Khôi phục bản sao lưu này?"
+    zh-CN: 恢复此备份？
   the_tool_is_stopped_and_an_unfinished:
     en: "%{consequence} The tool is stopped and an unfinished backup file is removed; what a restore had already restored stays in the database."
     vi: "%{consequence} Công cụ bị dừng và tệp sao lưu dở dang bị xoá; những gì một lần khôi phục đã khôi phục vẫn ở lại trong cơ sở dữ liệu."
+    zh-CN: "%{consequence} 工具会被停止，未完成的备份文件会被删除；恢复已经恢复的内容会保留在数据库中。"
   cancel_the_running_backups_and:
     en: "Cancel the %{count} running backups and restores?"
     vi: "Huỷ %{count} bản sao lưu và khôi phục đang chạy?"
+    zh-CN: 取消正在运行的 %{count} 个备份和恢复？
   cancel_the_running_backup_or_restore:
     en: "Cancel the running backup or restore?"
     vi: "Huỷ bản sao lưu hoặc khôi phục đang chạy?"
+    zh-CN: 取消正在运行的备份或恢复？
   select_a_connection_a_schema_or_a:
     en: "Select a connection, a schema or a table in the navigator first."
     vi: "Hãy chọn một kết nối, schema hoặc bảng trong trình duyệt trước."
+    zh-CN: 请先在导航器中选择连接、模式或表。
   the_connection_is_not_open:
     en: "The connection is not open."
     vi: "Kết nối chưa mở."
+    zh-CN: 连接未打开。
   backup_and_restore_use_the_native:
     en: "Backup and restore use the native tools of PostgreSQL, MySQL, MariaDB and MongoDB."
     vi: "Sao lưu và khôi phục dùng công cụ gốc của PostgreSQL, MySQL, MariaDB và MongoDB."
+    zh-CN: 备份和恢复使用 PostgreSQL、MySQL、MariaDB 和 MongoDB 的原生工具。
   backup_uses_the_server_s_own_tools:
     en: "Backup uses the server's own tools, which DuckDB does not have: copy the database file instead."
     vi: "Sao lưu dùng công cụ riêng của máy chủ, mà DuckDB không có: hãy sao chép tệp cơ sở dữ liệu."
+    zh-CN: 备份使用服务器自带的工具，而 DuckDB 没有：请改为复制数据库文件。
   backup_uses_the_server_s_own_tools_2:
     en: "Backup uses the server's own tools, which SQLite does not have: copy the database file instead."
     vi: "Sao lưu dùng công cụ riêng của máy chủ, mà SQLite không có: hãy sao chép tệp cơ sở dữ liệu."
+    zh-CN: 备份使用服务器自带的工具，而 SQLite 没有：请改为复制数据库文件。
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
+    zh-CN: 此连接已不存在。
   the_backup_restored_into_on:
     en: "The backup %{p1} restored into %{p2} on %{p3}"
     vi: "Bản sao lưu %{p1} được khôi phục vào %{p2} trên %{p3}"
+    zh-CN: 备份 %{p1} 已恢复到 %{p3} 上的 %{p2}
   a_backup_of_on_to:
     en: "A backup of %{p1} on %{p2} to %{p3}"
     vi: "Bản sao lưu %{p1} trên %{p2} vào %{p3}"
+    zh-CN: "%{p2} 上 %{p1} 的备份，写入 %{p3}"
   the_number_of_jobs:
     en: "The number of jobs"
     vi: "Số tác vụ"
+    zh-CN: 任务数
   the_compression_level:
     en: "The compression level"
     vi: "Mức nén"
+    zh-CN: 压缩级别
   could_not_open_the_save_dialog:
     en: "Could not open the save dialog."
     vi: "Không mở được hộp thoại lưu."
+    zh-CN: 无法打开保存对话框。
   the_connection:
     en: "the connection"
     vi: "kết nối"
+    zh-CN: 此连接
   could_not_open_the_file_picker:
     en: "Could not open the file picker."
     vi: "Không mở được hộp chọn tệp."
+    zh-CN: 无法打开文件选择器。
   filter:
     en: "Filter"
     vi: "Lọc"
+    zh-CN: 筛选
   nothing_is_selected_to_restore_select:
     en: "Nothing is selected to restore: select at least one entry of the backup."
     vi: "Chưa chọn gì để khôi phục: hãy chọn ít nhất một mục của bản sao lưu."
+    zh-CN: 没有选择要恢复的内容：请至少选择备份中的一项。
   the_backup_is_still_being_read:
     en: "The backup is still being read."
     vi: "Bản sao lưu vẫn đang được đọc."
+    zh-CN: 仍在读取备份。
   choose_the_backup_to_restore:
     en: "Choose the backup to restore."
     vi: "Hãy chọn bản sao lưu cần khôi phục."
+    zh-CN: 请选择要恢复的备份。
   choose_the_file_to_write_the_backup:
     en: "Choose the file to write the backup to."
     vi: "Hãy chọn tệp để ghi bản sao lưu."
+    zh-CN: 请选择写入备份的文件。
   restoring_a_backup_is:
     en: "Restoring a backup is"
     vi: "Khôi phục một bản sao lưu bị"
+    zh-CN: 恢复备份
   failed_2:
     en: "failed: %{message}"
     vi: "thất bại: %{message}"
+    zh-CN: 失败：%{message}
   selected_collections:
     en: "Selected collections"
     vi: "Các collection đã chọn"
+    zh-CN: 所选集合
   compress_with_gzip_gzip:
     en: "Compress with gzip (--gzip)"
     vi: "Nén bằng gzip (--gzip)"
+    zh-CN: 用 gzip 压缩 (--gzip)
   drop_each_collection_first_drop:
     en: "Drop each collection before restoring it (--drop)"
     vi: "Xoá từng collection trước khi khôi phục (--drop)"
+    zh-CN: 恢复前先删除每个集合 (--drop)
   do_not_restore_indexes_no_index_restore:
     en: "Do not restore indexes (--noIndexRestore)"
     vi: "Không khôi phục index (--noIndexRestore)"
+    zh-CN: 不恢复索引 (--noIndexRestore)
   stop_at_the_first_error_stop_on_error:
     en: "Stop at the first error (--stopOnError)"
     vi: "Dừng ở lỗi đầu tiên (--stopOnError)"
+    zh-CN: 在第一个错误处停止 (--stopOnError)
   only_read_the_backup_dry_run:
     en: "Only read the backup, restore nothing (--dryRun)"
     vi: "Chỉ đọc bản sao lưu, không khôi phục gì (--dryRun)"
+    zh-CN: 只读取备份，不恢复任何内容 (--dryRun)
   mongo_folder_format:
     en: "Folder (one .bson file per collection)"
     vi: "Thư mục (mỗi collection một tệp .bson)"
+    zh-CN: 文件夹（每个集合一个 .bson 文件）
   mongo_archive_format:
     en: "Archive (one file)"
     vi: "Archive (một tệp)"
+    zh-CN: 归档（单个文件）
   read_from_read_preference:
     en: "Read from (--readPreference)"
     vi: "Đọc từ (--readPreference)"
+    zh-CN: 读取自 (--readPreference)
   server_default:
     en: "Server default"
     vi: "Mặc định của máy chủ"
+    zh-CN: 服务器默认
   parallel_collections:
     en: "Parallel collections (--numParallelCollections)"
     vi: "Số collection song song (--numParallelCollections)"
+    zh-CN: 并行集合数 (--numParallelCollections)
   mongo_filter_query_file:
     en: "Filter, Extended JSON (--queryFile)"
     vi: "Bộ lọc, Extended JSON (--queryFile)"
+    zh-CN: 筛选，扩展 JSON (--queryFile)
   mongo_filter_note:
     en: "Only the documents that match are written."
     vi: "Chỉ các tài liệu khớp được ghi."
+    zh-CN: 只写入匹配的文档。
   mongo_ns_include:
     en: "Only restore these namespaces (--nsInclude), separated by commas"
     vi: "Chỉ khôi phục các namespace này (--nsInclude), cách nhau bằng dấu phẩy"
+    zh-CN: 只恢复这些命名空间 (--nsInclude)，以逗号分隔
   mongo_ns_from:
     en: "Database in the backup to restore into the one chosen (--nsFrom, --nsTo)"
     vi: "Cơ sở dữ liệu trong bản sao lưu cần khôi phục vào cái đã chọn (--nsFrom, --nsTo)"
+    zh-CN: 将备份中的数据库恢复到所选的数据库 (--nsFrom, --nsTo)
   mongo_ns_from_note:
     en: "Empty: every database is restored under the name it has in the backup."
     vi: "Để trống: mọi cơ sở dữ liệu được khôi phục với tên trong bản sao lưu."
+    zh-CN: 留空：每个数据库都以其在备份中的名称恢复。
   every_collection_of_the_database_is_included:
     en: "Every collection of the database is included, with its indexes. A filter applies to one collection: choose Selected collections and select exactly one."
     vi: "Mọi collection của cơ sở dữ liệu đều được đưa vào, cùng index của chúng. Bộ lọc áp dụng cho một collection: hãy chọn Các collection đã chọn và chọn đúng một collection."
+    zh-CN: 包含数据库的每个集合及其索引。筛选只作用于一个集合：请选择“所选集合”并恰好选中一个。
   the_collections_of_the_database_chosen_above:
     en: "The collections of the database chosen above, as the navigator lists them."
     vi: "Các collection của cơ sở dữ liệu đã chọn ở trên, như trình duyệt liệt kê."
+    zh-CN: 上方所选数据库的集合，与导航器列出的一致。
   too_many_collections_for_a_list:
     en: "The navigator has not loaded every collection of this database (use Load More there first), so the ones to leave out cannot be told."
     vi: "Trình duyệt chưa tải hết các collection của cơ sở dữ liệu này (hãy bấm Load More ở đó trước), nên không biết được những cái cần bỏ."
+    zh-CN: 导航器尚未加载此数据库的所有集合（请先在那里使用“加载更多”），因此无法确定要排除哪些。
   expand_the_connection_first:
     en: "The databases of this connection are not loaded: expand the connection in the navigator first."
     vi: "Chưa tải các cơ sở dữ liệu của kết nối này: hãy mở rộng kết nối trong trình duyệt trước."
+    zh-CN: 此连接的数据库尚未加载：请先在导航器中展开连接。
   this_is_a_mongodump_backup_it_restores:
     en: "This is a mongodump backup: it restores into MongoDB only. Choose a MongoDB connection."
     vi: "Đây là bản sao lưu của mongodump: nó chỉ khôi phục vào MongoDB. Hãy chọn một kết nối MongoDB."
+    zh-CN: 这是 mongodump 备份：只能恢复到 MongoDB。请选择 MongoDB 连接。
   this_is_not_a_mongodump_backup:
     en: "This is not a mongodump backup: choose a mongodump archive file, or the folder it wrote (a folder of .bson files)."
     vi: "Đây không phải bản sao lưu của mongodump: hãy chọn tệp archive của mongodump, hoặc thư mục nó đã ghi (thư mục chứa các tệp .bson)."
+    zh-CN: 这不是 mongodump 备份：请选择 mongodump 归档文件，或它写出的文件夹（一个 .bson 文件夹）。
   choose_the_backup_to_restore_mongo:
     en: "Choose the backup to restore: a mongodump archive file, or the folder mongodump wrote."
     vi: "Hãy chọn bản sao lưu cần khôi phục: một tệp archive của mongodump, hoặc thư mục mongodump đã ghi."
+    zh-CN: 请选择要恢复的备份：mongodump 归档文件，或 mongodump 写出的文件夹。
   mongorestore_restores_this_backup_next:
     en: "mongorestore restores this backup next. Its options are on the next step."
     vi: "mongorestore sẽ khôi phục bản sao lưu này ở bước kế. Các tuỳ chọn của nó ở bước sau."
+    zh-CN: 接下来由 mongorestore 恢复此备份。其选项在下一步。
   choose_mongo_folder:
     en: "Choose mongodump folder…"
     vi: "Chọn thư mục mongodump…"
+    zh-CN: 选择 mongodump 文件夹…
   on_collection_percent:
     en: "%{name} · %{percent}%"
     vi: "%{name} · %{percent}%"
+    zh-CN: "%{name} · %{percent}%"
   collections_started_and_done:
     en: "%{done} of %{seen} collections done so far"
     vi: "Đã xong %{done} trên %{seen} collection cho đến lúc này"
+    zh-CN: 目前已完成 %{done}/%{seen} 个集合
   documents_restored_and_failed:
     en: "%{restored} documents restored, %{failed} failed"
     vi: "Đã khôi phục %{restored} tài liệu, %{failed} lỗi"
+    zh-CN: 已恢复 %{restored} 个文档，%{failed} 个失败
   dropping_each_collection_first:
     en: "dropping each collection first"
     vi: "xoá từng collection trước"
+    zh-CN: 先删除每个集合

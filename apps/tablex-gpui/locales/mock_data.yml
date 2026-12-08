@@ -3,294 +3,392 @@ mock_data:
   activity:
     en: "Generating test data"
     vi: "Tạo dữ liệu thử"
+    zh-CN: 生成测试数据
   tab_title:
     en: "Test data: %{table}"
     vi: "Dữ liệu thử: %{table}"
+    zh-CN: 测试数据：%{table}
   header:
     en: "Generate test data for %{table}"
     vi: "Tạo dữ liệu thử cho %{table}"
+    zh-CN: 为 %{table} 生成测试数据
   pick_table:
     en: "Select a table or collection in the navigator first."
     vi: "Hãy chọn một bảng hoặc collection trong trình duyệt trước."
+    zh-CN: 请先在导航器中选择表或集合。
   reading_the_table:
     en: "Reading the table…"
     vi: "Đang đọc bảng…"
+    zh-CN: 正在读取表…
   columns_count:
     en: "%{count} columns"
     vi: "%{count} cột"
+    zh-CN: "%{count} 列"
   step_columns:
     en: "Columns"
     vi: "Cột"
+    zh-CN: 列
   step_settings:
     en: "Settings"
     vi: "Cài đặt"
+    zh-CN: 设置
   step_run:
     en: "Run"
     vi: "Chạy"
+    zh-CN: 运行
   column:
     en: "Column"
     vi: "Cột"
+    zh-CN: 列
   type:
     en: "Type"
     vi: "Kiểu"
+    zh-CN: 类型
   generator:
     en: "Generator"
     vi: "Bộ tạo"
+    zh-CN: 生成器
   parameters:
     en: "Parameters"
     vi: "Tham số"
+    zh-CN: 参数
   null_percent:
     en: "NULL %"
     vi: "NULL %"
+    zh-CN: NULL %
   unique:
     en: "unique"
     vi: "duy nhất"
+    zh-CN: 唯一
   preview:
     en: "Preview (first %{rows} rows)"
     vi: "Xem trước (%{rows} dòng đầu)"
+    zh-CN: 预览（前 %{rows} 行）
   rows:
     en: "Rows"
     vi: "Số dòng"
+    zh-CN: 行数
   seed:
     en: "Seed"
     vi: "Seed"
+    zh-CN: 种子
   new_seed:
     en: "New seed"
     vi: "Seed mới"
+    zh-CN: 新种子
   seed_note:
     en: "The same seed gives the same rows on every computer. Another seed gives other rows."
     vi: "Cùng một seed cho cùng các dòng trên mọi máy. Seed khác cho các dòng khác."
+    zh-CN: 相同的种子在每台电脑上生成相同的行。不同的种子生成不同的行。
   commit_every_batch:
     en: "Commit every batch"
     vi: "Commit từng lô"
+    zh-CN: 每批提交
   one_transaction:
     en: "One transaction"
     vi: "Một giao dịch"
+    zh-CN: 单个事务
   transaction_note:
     en: "One transaction: a cancel or an error undoes every row of the run. Commit every batch keeps the batches already inserted."
     vi: "Một giao dịch: huỷ hoặc lỗi sẽ hoàn tác mọi dòng của lần chạy. Commit từng lô giữ lại các lô đã chèn."
+    zh-CN: 单个事务：取消或出错会撤销本次运行的每一行。“每批提交”会保留已插入的批次。
   no_transaction_note:
     en: "This table has no transactions: every batch is committed by itself, and a cancel keeps the rows already inserted."
     vi: "Bảng này không có giao dịch: mỗi lô được commit riêng, và huỷ sẽ giữ lại các dòng đã chèn."
+    zh-CN: 此表没有事务：每一批各自提交，取消时会保留已插入的行。
   will_insert:
     en: "%{rows} rows will be inserted into %{table}, from %{columns} generated columns (batches: %{batches})."
     vi: "%{rows} dòng sẽ được chèn vào %{table}, từ %{columns} cột được tạo, trong %{batches} lô."
+    zh-CN: 将向 %{table} 插入 %{rows} 行，来自 %{columns} 个生成的列（批次：%{batches}）。
   review_first:
     en: "Review SQL shows the INSERT of the first batch. The rows are written only from there."
     vi: "Xem SQL hiển thị lệnh INSERT của lô đầu tiên. Các dòng chỉ được ghi từ đó."
+    zh-CN: “审阅 SQL”会显示第一批的 INSERT。只有从那里开始才会写入行。
   review_sql:
     en: "Review SQL…"
     vi: "Xem SQL…"
+    zh-CN: 审阅 SQL…
   review_documents:
     en: "Review documents…"
     vi: "Xem tài liệu…"
+    zh-CN: 审阅文档…
   mongo_note:
     en: "A collection has no transactions: every batch is inserted by itself, and a cancel stops after the batch in flight and keeps the documents already inserted."
     vi: "Collection không có giao dịch: mỗi lô được chèn riêng, và huỷ sẽ dừng sau lô đang chạy và giữ lại các tài liệu đã chèn."
+    zh-CN: 集合没有事务：每一批各自插入，取消时会在当前批次之后停止，并保留已插入的文档。
   mongo_slow_driver:
     en: "This driver cannot run the insert command: the documents go one request each, which is slow. Update the MongoDB driver."
     vi: "Driver này không chạy được lệnh insert: mỗi tài liệu là một yêu cầu riêng nên rất chậm. Hãy cập nhật driver MongoDB."
+    zh-CN: 此驱动无法运行 insert 命令：文档会逐个请求发送，速度很慢。请更新 MongoDB 驱动。
   collection_is_empty:
     en: "%{collection} has no documents to learn the fields from."
     vi: "%{collection} chưa có tài liệu nào để suy ra các trường."
+    zh-CN: "%{collection} 中没有可用来了解字段的文档。"
   review_title:
     en: "Insert test data into %{table}"
     vi: "Chèn dữ liệu thử vào %{table}"
+    zh-CN: 向 %{table} 插入测试数据
   review_more:
     en: "The first %{shown} of %{rows} rows; batches in all: %{batches}."
     vi: "%{shown} trong %{rows} dòng đầu tiên; tổng cộng %{batches} lô."
+    zh-CN: 共 %{rows} 行中的前 %{shown} 行；总批次数：%{batches}。
   review_all:
     en: "All %{rows} rows."
     vi: "Toàn bộ %{rows} dòng."
+    zh-CN: 全部 %{rows} 行。
   generate:
     en: "Generate"
     vi: "Tạo"
+    zh-CN: 生成
   generating:
     en: "Generating test data…"
     vi: "Đang tạo dữ liệu thử…"
+    zh-CN: 正在生成测试数据…
   progress:
     en: "%{made} of %{total} rows made · batch %{batches} of %{of} · %{rate} rows/s · %{seconds} s"
     vi: "Đã tạo %{made} / %{total} dòng · lô %{batches} / %{of} · %{rate} dòng/giây · %{seconds} giây"
+    zh-CN: 已生成 %{made}/%{total} 行 · 第 %{batches}/%{of} 批 · %{rate} rows/s · %{seconds} s
   inserted:
     en: "Inserted %{rows} rows into %{table}"
     vi: "Đã chèn %{rows} dòng vào %{table}"
+    zh-CN: 已向 %{table} 插入 %{rows} 行
   stats:
     en: "%{inserted} rows inserted · %{seconds} s · %{rate} rows/s · %{bytes} of values"
     vi: "Đã chèn %{inserted} dòng · %{seconds} giây · %{rate} dòng/giây · %{bytes} giá trị"
+    zh-CN: 已插入 %{inserted} 行 · %{seconds} s · %{rate} rows/s · 值共 %{bytes}
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   generate_more:
     en: "Generate more"
     vi: "Tạo thêm"
+    zh-CN: 再生成一些
   cancel_the_run:
     en: "Cancel the run?"
     vi: "Huỷ lần chạy?"
+    zh-CN: 取消运行？
   the_run_is_still_writing:
     en: "The run is still writing rows. Closing the tab cancels it."
     vi: "Lần chạy vẫn đang ghi dòng. Đóng tab sẽ huỷ nó."
+    zh-CN: 运行仍在写入行。关闭标签页会取消它。
   stopped_unexpectedly:
     en: "The run stopped unexpectedly. Rows may or may not have been saved: check the table."
     vi: "Lần chạy dừng bất ngờ. Các dòng có thể đã hoặc chưa được lưu: hãy kiểm tra bảng."
+    zh-CN: 运行意外停止。行可能已保存，也可能没有：请检查该表。
   production_banner:
     en: "Production connection: test data goes into real tables. The table's name must be typed to run."
     vi: "Kết nối Production: dữ liệu thử sẽ vào bảng thật. Phải gõ tên bảng để chạy."
+    zh-CN: 生产连接：测试数据会写入真实的表。必须输入表名才能运行。
   type_the_table_name:
     en: "table name"
     vi: "tên bảng"
+    zh-CN: 表名
   type_the_table_name_label:
     en: "Type %{table} to confirm"
     vi: "Gõ %{table} để xác nhận"
+    zh-CN: 输入 %{table} 以确认
   type_the_table_name_to_go_on:
     en: "Type the table's name (%{table}) to go on."
     vi: "Hãy gõ tên bảng (%{table}) để tiếp tục."
+    zh-CN: 请输入表名 (%{table}) 以继续。
   parent_keys_unread:
     en: "The keys of %{parent} could not be read: its rows cannot be referenced."
     vi: "Không đọc được khoá của %{parent}: không thể tham chiếu các dòng của nó."
+    zh-CN: 无法读取 %{parent} 的键：其行无法被引用。
   no_columns:
     en: "Every column is skipped: choose a generator for at least one."
     vi: "Mọi cột đều bị bỏ qua: hãy chọn bộ tạo cho ít nhất một cột."
+    zh-CN: 每一列都被跳过了：请至少为一列选择生成器。
   the_seed_must_be_a_number:
     en: "The seed must be a whole number."
     vi: "Seed phải là một số nguyên."
+    zh-CN: 种子必须是整数。
   the_row_count_must_be_a_number:
     en: "The row count must be a number."
     vi: "Số dòng phải là một số."
+    zh-CN: 行数必须是数字。
   the_row_count_must_be_between:
     en: "The row count must be between 1 and %{max}."
     vi: "Số dòng phải nằm trong khoảng từ 1 đến %{max}."
+    zh-CN: 行数必须在 1 到 %{max} 之间。
   problem_range:
     en: "\"%{column}\": the parameters must be low..high (for example 1..100)."
     vi: "\"%{column}\": tham số phải có dạng thấp..cao (ví dụ 1..100)."
+    zh-CN: “%{column}”：参数必须是 low..high（例如 1..100）。
   problem_number:
     en: "\"%{column}\": a parameter is not a number."
     vi: "\"%{column}\": một tham số không phải là số."
+    zh-CN: “%{column}”：有参数不是数字。
   problem_date:
     en: "\"%{column}\": the dates must be like 2024-01-31 or 2024-01-31 12:30:00, as from..to."
     vi: "\"%{column}\": ngày phải có dạng 2024-01-31 hoặc 2024-01-31 12:30:00, theo kiểu từ..đến."
+    zh-CN: “%{column}”：日期必须形如 2024-01-31 或 2024-01-31 12:30:00，格式为 from..to。
   problem_empty_list:
     en: "\"%{column}\": the list has no value; separate values with commas."
     vi: "\"%{column}\": danh sách không có giá trị; hãy ngăn cách các giá trị bằng dấu phẩy."
+    zh-CN: “%{column}”：列表中没有值；请用逗号分隔各值。
   problem_exhausted:
     en: "\"%{column}\": no more unique values could be found. Widen the range or pick another generator."
     vi: "\"%{column}\": không tìm thêm được giá trị duy nhất. Hãy mở rộng khoảng hoặc chọn bộ tạo khác."
+    zh-CN: “%{column}”：找不到更多唯一值。请放宽范围或选择其他生成器。
   problem_no_parent:
     en: "\"%{column}\": %{parent} has no rows to point to. Generate rows in %{parent} first."
     vi: "\"%{column}\": %{parent} chưa có dòng nào để trỏ tới. Hãy tạo dòng trong %{parent} trước."
+    zh-CN: “%{column}”：%{parent} 中没有可指向的行。请先在 %{parent} 中生成行。
   problem_null_percent:
     en: "\"%{column}\": NULL % must be a number from 0 to 100."
     vi: "\"%{column}\": NULL % phải là số từ 0 đến 100."
+    zh-CN: “%{column}”：NULL % 必须是 0 到 100 之间的数字。
   problem_partial_reference:
     en: "\"%{column}\": a foreign key takes all of its columns from the parent table, or none."
     vi: "\"%{column}\": khoá ngoại lấy mọi cột của nó từ bảng cha, hoặc không cột nào."
+    zh-CN: “%{column}”：外键要么从父表获取其所有列，要么都不获取。
   hint_range:
     en: "low..high"
     vi: "thấp..cao"
+    zh-CN: low..high
   hint_percent:
     en: "% true"
     vi: "% true"
+    zh-CN: "% true"
   hint_dates:
     en: "from..to (2024-01-31)"
     vi: "từ..đến (2024-01-31)"
+    zh-CN: from..to (2024-01-31)
   hint_sequence:
     en: "start,step"
     vi: "đầu,bước"
+    zh-CN: start,step
   hint_words:
     en: "words low..high"
     vi: "số từ thấp..cao"
+    zh-CN: words low..high
   hint_list:
     en: "a, b, c"
     vi: "a, b, c"
+    zh-CN: a, b, c
   hint_pattern:
     en: "# digit, ? letter"
     vi: "# chữ số, ? chữ cái"
+    zh-CN: "# 数字，? 字母"
   hint_bytes:
     en: "bytes"
     vi: "số byte"
+    zh-CN: 字节数
   hint_text:
     en: "text"
     vi: "văn bản"
+    zh-CN: 文本
   kind_skip:
     en: "Skip (not inserted)"
     vi: "Bỏ qua (không chèn)"
+    zh-CN: 跳过（不插入）
   kind_server_default:
     en: "Server default (omit)"
     vi: "Mặc định của máy chủ (bỏ)"
+    zh-CN: 服务器默认值（省略）
   kind_null:
     en: "NULL"
     vi: "NULL"
+    zh-CN: "NULL"
   kind_reference:
     en: "Key of the parent table"
     vi: "Khoá của bảng cha"
+    zh-CN: 父表的键
   kind_first_name:
     en: "First name"
     vi: "Tên"
+    zh-CN: 名
   kind_last_name:
     en: "Last name"
     vi: "Họ"
+    zh-CN: 姓
   kind_full_name:
     en: "Full name"
     vi: "Họ và tên"
+    zh-CN: 姓名
   kind_email:
     en: "Email"
     vi: "Email"
+    zh-CN: 电子邮件
   kind_phone:
     en: "Phone"
     vi: "Điện thoại"
+    zh-CN: 电话
   kind_city:
     en: "City"
     vi: "Thành phố"
+    zh-CN: 城市
   kind_country:
     en: "Country"
     vi: "Quốc gia"
+    zh-CN: 国家
   kind_url:
     en: "URL"
     vi: "URL"
+    zh-CN: URL
   kind_lorem:
     en: "Text (lorem ipsum)"
     vi: "Văn bản (lorem ipsum)"
+    zh-CN: 文本（lorem ipsum）
   kind_integer:
     en: "Integer in a range"
     vi: "Số nguyên trong khoảng"
+    zh-CN: 范围内的整数
   kind_decimal:
     en: "Decimal in a range"
     vi: "Số thập phân trong khoảng"
+    zh-CN: 范围内的小数
   kind_float:
     en: "Float in a range"
     vi: "Số thực trong khoảng"
+    zh-CN: 范围内的浮点数
   kind_boolean:
     en: "Boolean"
     vi: "Boolean"
+    zh-CN: 布尔值
   kind_date:
     en: "Date in a range"
     vi: "Ngày trong khoảng"
+    zh-CN: 范围内的日期
   kind_datetime:
     en: "Date and time in a range"
     vi: "Ngày giờ trong khoảng"
+    zh-CN: 范围内的日期时间
   kind_time:
     en: "Time"
     vi: "Giờ"
+    zh-CN: 时间
   kind_uuid:
     en: "UUID"
     vi: "UUID"
+    zh-CN: UUID
   kind_sequence:
     en: "Sequence"
     vi: "Dãy số"
+    zh-CN: 序列
   kind_enum:
     en: "Enum value"
     vi: "Giá trị enum"
+    zh-CN: 枚举值
   kind_pick_list:
     en: "Pick from a list"
     vi: "Chọn từ danh sách"
+    zh-CN: 从列表中选取
   kind_pattern:
     en: "Pattern"
     vi: "Mẫu"
+    zh-CN: 格式模板
   kind_json:
     en: "JSON object"
     vi: "Đối tượng JSON"
+    zh-CN: JSON 对象
   kind_binary:
     en: "Binary"
     vi: "Nhị phân"
+    zh-CN: 二进制
   kind_constant:
     en: "Constant"
     vi: "Hằng số"
+    zh-CN: 常量
