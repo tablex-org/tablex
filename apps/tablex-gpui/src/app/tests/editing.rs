@@ -54,6 +54,27 @@ fn mongo_script_request_is_never_an_sql_or_find_filter_request() {
 }
 
 #[test]
+fn a_script_request_carries_no_comments_or_trailing_array_commas_for_older_drivers() {
+    let request = |script| {
+        super::results::mongo::query::mongo_request(
+            engine_driver_api::OperationId(7),
+            "warehouse",
+            "orders",
+            0,
+            10,
+            "",
+            "",
+            "",
+            Some(script),
+        )
+    };
+    let sent = request("// active ones\ndb.orders.find({ s: \"// kept\", a: { $in: [1, 2,] } }) /* end */;");
+    assert_eq!(sent.payload["script"], "db.orders.find({ s: \"// kept\", a: { $in: [1, 2] } })  ;");
+    // What is not a read is sent as it is (the driver refuses it).
+    assert_eq!(request("print(1)").payload["script"], "print(1)");
+}
+
+#[test]
 fn insert_input_accepts_known_columns_and_rejects_unknown_columns() {
     let columns = vec![
         crate::catalog::CatalogColumn {

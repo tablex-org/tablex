@@ -175,6 +175,34 @@ fn a_read_aggregate_script_goes_to_the_driver_as_an_aggregate_not_to_the_shell(c
 }
 
 #[gpui::test]
+fn a_commented_find_runs_on_the_driver_and_the_tab_keeps_the_text_as_typed(cx: &mut TestAppContext) {
+    let (app, visual, tab, _session) =
+        script_tab_on_real_session(cx, &["navigator", "query.find", "query.mongo_script"]);
+    visual.dispatcher.allow_parking();
+    app.update(visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.editor.run_scope = crate::settings::RunScope::All;
+        *this.settings = std::sync::Arc::new(settings);
+    });
+    script_type(visual, "// the active ones\ndb.orders.find({ a: [1, 2,] })");
+    click_debug_button(visual, "run-query");
+    wait_until(visual, "the find run to finish", |visual| {
+        app.read_with(visual, |this, _| {
+            !matches!(
+                this.workspace.runtime(tab).unwrap().query.status(),
+                crate::query::QueryStatus::Running { .. } | crate::query::QueryStatus::Idle
+            )
+        })
+    });
+    assert_eq!(query_failure(&app, visual, tab), None);
+    let typed = script_text(&app, visual);
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.workspace.runtime(tab).unwrap().last_executed_query.as_deref(), Some(typed.as_str()));
+    });
+    assert!(visual.debug_bounds("shell-prompt-body").is_none());
+}
+
+#[gpui::test]
 fn a_driver_without_aggregate_support_says_so_for_a_read_aggregate_script(cx: &mut TestAppContext) {
     let (failure, _, prompt) =
         run_aggregate_script_on_real_session(cx, &["navigator", "query.find", "query.mongo_script"]);

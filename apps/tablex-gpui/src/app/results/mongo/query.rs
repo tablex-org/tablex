@@ -44,7 +44,11 @@ pub(in crate::app) fn mongo_request(
         offset,
         limit: limit.max(1),
         payload: match script {
-            Some(script) => serde_json::json!({"script":script}),
+            // The driver gets the read without its comments and trailing array commas, the form
+            // every released driver accepts; the tab keeps (and shows) the text as typed.
+            Some(script) => serde_json::json!({
+                "script": engine_mongo_script::normalized_read_script(script).unwrap_or_else(|_| script.to_string())
+            }),
             None => mongo_query_payload(filter, sort, project),
         },
     }

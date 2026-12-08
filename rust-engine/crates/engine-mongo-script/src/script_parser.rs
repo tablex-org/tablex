@@ -268,20 +268,35 @@ fn parse_javascript(source: &str) -> Result<tree_sitter::Tree, ParseError> {
         .ok_or_else(|| ParseError::InvalidSyntax("Unable to parse script".into()))
 }
 
-fn comment_ranges(node: Node, ranges: &mut Vec<std::ops::Range<usize>>) {
+/// The parts of a script a read does not need: every comment, and the comma after the last
+/// element of an array (`[1, 2,]`). Strings are single nodes, so their contents are never touched.
+fn removable_ranges(node: Node, ranges: &mut Vec<std::ops::Range<usize>>) {
     if node.kind() == "comment" {
         ranges.push(node.byte_range());
         return;
     }
     let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        comment_ranges(child, ranges);
+    let children: Vec<Node> = node.children(&mut cursor).collect();
+    if node.kind() == "array" {
+        let last_element = children
+            .iter()
+            .rposition(|child| child.is_named() && child.kind() != "comment");
+        if let Some(last) = last_element {
+            let mut commas = children[last + 1..].iter().filter(|child| child.kind() == ",");
+            if let (Some(comma), None) = (commas.next(), commas.next()) {
+                ranges.push(comma.byte_range());
+            }
+        }
+    }
+    for child in children {
+        removable_ranges(child, ranges);
     }
 }
 
 /// The text a read script is checked and run from: trimmed, with every `//` and `/* */` comment
-/// removed (a block comment leaves a space so its neighbours stay apart).
-fn read_source(input: &str) -> Result<String, ParseError> {
+/// and the trailing comma of an array removed (a block comment leaves a space so its neighbours
+/// stay apart). Every released driver accepts this form of a read it would refuse as written.
+pub fn normalized_read_script(input: &str) -> Result<String, ParseError> {
     let not_a_read = || {
         ParseError::UnsupportedExpression(
             "Use a single db.collection.find(...), findOne(...) or aggregate(...) expression".into(),
@@ -294,7 +309,8 @@ fn read_source(input: &str) -> Result<String, ParseError> {
     }
     let tree = parse_javascript(input)?;
     let mut ranges = Vec::new();
-    comment_ranges(tree.root_node(), &mut ranges);
+    removable_ranges(tree.root_node(), &mut ranges);
+    ranges.sort_by_key(|range| range.start);
     let mut source = String::with_capacity(input.len());
     let mut kept = 0;
     for range in ranges {
@@ -330,7 +346,7 @@ fn single_expression(tree: &tree_sitter::Tree) -> Result<Node<'_>, ParseError> {
 }
 
 pub fn inspect_read_script(input: &str) -> Result<MongoReadScript, ParseError> {
-    let source = read_source(input)?;
+    let source = normalized_read_script(input)?;
     let source = source.as_str();
     let tree = parse_javascript(source)?;
     validate_read_call(single_expression(&tree)?, source.as_bytes())?;
@@ -450,7 +466,7 @@ fn aggregate_collection(object: Node, source: &[u8]) -> Result<String, ParseErro
 /// allowed) whose pipeline is literal and has no `$out` / `$merge`, and whose options are only
 /// `allowDiskUse`, `maxTimeMS` and `collation`. Anything else is an error.
 pub fn inspect_read_aggregate(input: &str) -> Result<MongoReadAggregate, ParseError> {
-    let source = read_source(input)?;
+    let source = normalized_read_script(input)?;
     let source = source.as_str();
     let tree = parse_javascript(source)?;
     let bytes = source.as_bytes();
@@ -1917,6 +1933,32 @@ mod tests {
         assert_eq!(plan.filter.get_document("a").unwrap().get_array("$in").unwrap().len(), 2);
         assert!(inspect_read_script("db.users.find({ a: [1,,2] })").is_err());
         assert!(inspect_read_script("db.users.find({ a: [,] })").is_err());
+    }
+
+    #[test]
+    fn the_normalized_read_has_no_comments_or_trailing_array_commas_and_keeps_strings() {
+        for (script, expected) in [
+            ("// note\ndb.u.find({ a: 1 }) // end", "db.u.find({ a: 1 })"),
+            ("db.u.find({ a: /* x */ 1 });", "db.u.find({ a:   1 });"),
+            ("db.u.find({ a: { $in: [1, 2,] } })", "db.u.find({ a: { $in: [1, 2] } })"),
+            ("db.u.find({ a: [1, /* c */ 2 , // c\n] })", "db.u.find({ a: [1,   2  \n] })"),
+            (r#"db.u.find({ s: "// not, a comment /* x */", t: [",]"] })"#, r#"db.u.find({ s: "// not, a comment /* x */", t: [",]"] })"#),
+            ("db.u.find({ a: [] })", "db.u.find({ a: [] })"),
+        ] {
+            let normalized = normalized_read_script(script).unwrap();
+            assert_eq!(normalized, expected, "{script}");
+            assert_eq!(normalized_read_script(&normalized).unwrap(), normalized, "idempotent: {script}");
+            assert_eq!(
+                inspect_read_script(&normalized).map(|plan| plan.filter),
+                inspect_read_script(script).map(|plan| plan.filter),
+                "{script}"
+            );
+        }
+        // A hole is not a trailing comma: it stays and the read is refused.
+        let holes = normalized_read_script("db.u.find({ a: [1,,] })").unwrap();
+        assert!(holes.contains("[1,,]"));
+        assert!(inspect_read_script("db.u.find({ a: [1,,] })").is_err());
+        assert!(normalized_read_script("print(1)").is_err());
     }
 
     #[test]
