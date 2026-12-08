@@ -46,10 +46,11 @@ pub enum ToolName {
     RemoveConnection,
     ListProcesses,
     KillProcess,
+    ServerStats,
 }
 
 impl ToolName {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::ListConnections,
         Self::OpenSession,
         Self::CloseSession,
@@ -79,6 +80,7 @@ impl ToolName {
         Self::RemoveConnection,
         Self::ListProcesses,
         Self::KillProcess,
+        Self::ServerStats,
     ];
 
     /// The tools that work inside one database of a connection, and so are limited by its
@@ -142,7 +144,7 @@ impl ToolName {
     /// `with_server_tools` offers (the MCP server's; the in-app assistant has the app's own
     /// Process List).
     pub const fn is_server_tool(self) -> bool {
-        matches!(self, Self::ListProcesses | Self::KillProcess)
+        matches!(self, Self::ListProcesses | Self::KillProcess | Self::ServerStats)
     }
 
     /// The tools only a layer built with `with_connection_admin` offers (they change the user's
@@ -185,6 +187,7 @@ impl ToolName {
             Self::RemoveConnection => "remove_connection",
             Self::ListProcesses => "list_processes",
             Self::KillProcess => "kill_process",
+            Self::ServerStats => "server_stats",
         }
     }
 
@@ -227,6 +230,7 @@ impl ToolName {
             | Self::MongoAggregate
             | Self::MongoCount
             | Self::ListProcesses
+            | Self::ServerStats
             | Self::ExecuteAndShow => AgentAccess::Read,
             Self::MongoInsert
             | Self::MongoUpdate
@@ -279,7 +283,8 @@ impl ToolName {
             | Self::MongoCount
             | Self::ListRoutines
             | Self::GetRoutineSource
-            | Self::ListProcesses => hints(true, false, true, true),
+            | Self::ListProcesses
+            | Self::ServerStats => hints(true, false, true, true),
             // Ends a session of the server, or the statement it runs: asked again, the session is gone.
             Self::KillProcess => hints(false, true, true, true),
             // Open a connection to the server; a pinned session is a new one every time.
@@ -769,6 +774,18 @@ pub struct NameItem {
     /// The comment of a table or view (`list_tables`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServerStatsResult {
+    pub connection_id: String,
+    pub kind: ConnectionKind,
+    pub stats: Vec<crate::stats::StatItem>,
+    /// Unix time of the read, in seconds. A rate is the difference of a `counter` between two calls
+    /// over the difference of their `sampled_at`.
+    pub sampled_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

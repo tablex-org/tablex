@@ -184,8 +184,18 @@ credential (`password`, `identified by`, `secret`, `token`, ...) is not shown. W
 authority on Db2) is in its `note`. `kill_process` needs `read_write`, is put to the user every time
 (whatever "Ask before every agent change" says), is never available on a production connection, on
 one limited to some databases, or on the session the tools themselves run on, waits for an
-answer no longer than the approval limit, and is written to the audit log before it runs. The
-MongoDB (`$currentOp`) and Redis (`CLIENT LIST`) lists are not in this release.
+answer no longer than the approval limit, and is written to the audit log before it runs. MongoDB lists
+its operations (`$currentOp`; `cancel` is `killOp`, the client's connection stays) and Redis its clients
+(`CLIENT LIST`; `terminate` is `CLIENT KILL ID`, which needs the Redis driver 0.1.4 or later: an older
+one is told to update).
+
+### `server_stats`
+
+One snapshot of the numbers the Server Dashboard charts, as `name`, `value` and `unit` (`count`,
+`bytes`, `seconds`, `percent`, `counter`), with `sampled_at`. A name ending in `_total` is a counter
+since the server started: a rate is the difference of two calls over the difference of their
+`sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, MongoDB and Redis; Db2, SQLite
+and DuckDB say why not. It needs access `read`.
 
 ## Connections that come from a project
 

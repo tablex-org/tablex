@@ -1278,6 +1278,10 @@ impl ToolLayer {
                 let request: ListProcessesRequest = self.parse(tool, arguments)?;
                 to_value(self.list_processes(request, cancel, trace)?)
             }
+            ToolName::ServerStats => {
+                let request: ConnectionRequest = self.parse(tool, arguments)?;
+                to_value(self.server_stats(&request.connection_id, cancel, trace)?)
+            }
             ToolName::KillProcess => {
                 let request: KillProcessRequest = self.parse(tool, arguments)?;
                 to_value(self.kill_process(request, cancel, trace)?)

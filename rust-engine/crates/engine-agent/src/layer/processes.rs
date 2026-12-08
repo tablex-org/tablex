@@ -6,7 +6,8 @@
 
 use super::*;
 use crate::processes::{self, KillMode, MAX_PROCESSES};
-use crate::tools::{KillProcessRequest, KillProcessResult, ListProcessesRequest, ListProcessesResult};
+use crate::stats;
+use crate::tools::{KillProcessRequest, KillProcessResult, ListProcessesRequest, ListProcessesResult, ServerStatsResult};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Sessions a call returns when it names no `limit`.
@@ -168,6 +169,57 @@ impl ToolLayer {
             count: processes.len(),
             processes,
             truncated,
+            sampled_at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs()),
+            note: note.map(str::to_owned),
+        })
+    }
+
+    pub(super) fn server_stats(
+        &self,
+        connection_id: &str,
+        cancel: &CancelToken,
+        trace: &mut Trace,
+    ) -> Result<ServerStatsResult, AgentError> {
+        Self::check_not_cancelled(cancel)?;
+        let (info, _access) = self.authorize(ToolName::ServerStats, connection_id)?;
+        let slot = self.open_slot(&info, trace)?;
+        Self::require_locked_file_access(&slot, ToolName::ServerStats)?;
+        let kind = slot.info.kind;
+        if let Some(why) = stats::not_available(kind) {
+            return Err(AgentError::Unsupported(format!("server_stats: {why}")));
+        }
+        let (stats, note) = match kind {
+            ConnectionKind::MongoDb => {
+                let command = serde_json::json!({"serverStatus": 1});
+                trace.statement = Some(command.to_string());
+                let reply = self.run_own_mongo(&info, &slot, &command, false, cancel)?;
+                (stats::mongo_items(&reply)?, Some("needs the clusterMonitor role; a compatible server that has no serverStatus answers fewer numbers"))
+            }
+            ConnectionKind::Redis => {
+                trace.statement = Some("INFO".to_owned());
+                let result = self.run_own_statement(&info, &slot, "INFO", 1000, false, cancel)?;
+                let text = result.rows.iter().flatten().cloned().collect::<Vec<_>>().join("\n");
+                (stats::redis_items(&text), None)
+            }
+            _ => {
+                let Some((sql, map)) = stats::sql(kind) else {
+                    return Err(AgentError::Unsupported(format!("server_stats is not available on {} connections", kind.display_name())));
+                };
+                trace.statement = Some(clean(sql, 300));
+                let result = self.run_own_statement(&info, &slot, sql, 200, false, cancel)?;
+                let note = match kind {
+                    ConnectionKind::Mssql => Some("needs VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022 and later); the `*_total` ones are cumulative counters the server counts per second since start"),
+                    ConnectionKind::Oracle => Some("needs SELECT_CATALOG_ROLE"),
+                    _ => None,
+                };
+                (stats::from_rows(kind, map, &result.rows), note)
+            }
+        };
+        trace.rows = Some(stats.len() as u64);
+        Ok(ServerStatsResult {
+            connection_id: info.id,
+            kind,
+            stats,
             sampled_at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs()),
             note: note.map(str::to_owned),
         })

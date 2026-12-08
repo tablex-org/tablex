@@ -1147,6 +1147,41 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             ),
             example: json!({"connection_id": "c1", "database": "app", "limit": 50}),
         },
+        ToolName::ServerStats => ToolSpec {
+            name: tool.as_str(),
+            description: "One snapshot of the numbers that say how a database server is doing (sessions, \
+                transactions or queries, cache, memory, locks, uptime; the ones the Server Dashboard charts), as \
+                name, value and unit. Needs access `read` and an open session. PostgreSQL, MySQL, MariaDB, \
+                ClickHouse, SQL Server, Oracle, MongoDB and Redis (not Db2, SQLite or DuckDB). A name ending in \
+                `_total` is a counter that grows since the server started: a rate needs two calls, so take \
+                `sampled_at` of both and divide the difference of the counter by the difference of the times. \
+                Other names are levels read now; units are `count`, `bytes`, `seconds`, `percent` and `counter`.",
+            input_schema: object(vec![connection.clone()], &["connection_id"]),
+            output_schema: object(
+                vec![
+                    connection.clone(),
+                    ("kind", string_enum(&KINDS, "Database engine.")),
+                    (
+                        "stats",
+                        array(
+                            object(
+                                vec![
+                                    ("name", string("What the number is, e.g. `sessions_active`, `commits_total`.")),
+                                    ("value", json!({"type": "number", "description": "The number."})),
+                                    ("unit", string_enum(&["count", "bytes", "seconds", "percent", "counter"], "Its unit.")),
+                                ],
+                                &["name", "value", "unit"],
+                            ),
+                            "The numbers.",
+                        ),
+                    ),
+                    ("sampled_at", integer("Unix time of the read, in seconds.")),
+                    ("note", string("What the numbers need or leave out on this server.")),
+                ],
+                &["connection_id", "kind", "stats", "sampled_at"],
+            ),
+            example: json!({"connection_id": "c1"}),
+        },
         ToolName::KillProcess => ToolSpec {
             name: tool.as_str(),
             description: concat!("Cancel the statement another session is running (`cancel`) or end that session (`terminate`), \
@@ -1507,6 +1542,7 @@ mod tests {
                 "remove_connection",
                 "list_processes",
                 "kill_process",
+                "server_stats",
             ]
         );
         // Off by default: neither the tools nor `transaction_id` exist for the model.
@@ -1520,8 +1556,8 @@ mod tests {
         assert_eq!(with_admin.len(), 22);
         assert_eq!(&with_admin[19..], ["add_connection", "duplicate_connection", "remove_connection"]);
         let with_server: Vec<_> = tool_specs_for(false, false, false, false, true).iter().map(|spec| spec.name).collect();
-        assert_eq!(&with_server[19..], ["list_processes", "kill_process"]);
-        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 29);
+        assert_eq!(&with_server[19..], ["list_processes", "kill_process", "server_stats"]);
+        assert_eq!(tool_specs_for(true, true, true, false, true).len(), 30);
         let execute = plain.iter().find(|spec| spec.name == "execute_query").unwrap();
         assert!(execute.input_schema["properties"].get("transaction_id").is_none());
         assert!(!execute.description.contains("transaction"));
@@ -1584,6 +1620,7 @@ mod tests {
                 ToolName::RemoveConnection => parses::<ConnectionRequest>(example),
                 ToolName::ListProcesses => parses::<ListProcessesRequest>(example),
                 ToolName::KillProcess => parses::<KillProcessRequest>(example),
+                ToolName::ServerStats => parses::<ConnectionRequest>(example),
             }
         }
     }

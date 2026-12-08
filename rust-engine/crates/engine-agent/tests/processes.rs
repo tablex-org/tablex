@@ -60,6 +60,15 @@ fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
             if request.text.contains("pg_backend_pid()::text") && !request.text.contains("FROM") || request.text.starts_with("SELECT CAST(CONNECTION_ID()") || request.text.starts_with("SELECT CAST(@@SPID") || request.text.starts_with("SELECT queryID()") || request.text.contains("USERENV") && request.text.contains("FROM dual") && !request.text.contains("v$session") || request.text.starts_with("SELECT CAST(MON_GET_APPLICATION_HANDLE()") {
                 return Ok(table(vec![vec![if request.text.contains("USERENV") { "7,70" } else { "7" }]]));
             }
+            if request.text.starts_with("SELECT 'sessions_active'") {
+                return Ok(table(vec![vec!["sessions_active", "3"], vec!["commits_total", "1500"], vec!["cache_hit_percent", "99.5"]]));
+            }
+            if request.text.starts_with("SHOW GLOBAL STATUS") {
+                return Ok(table(vec![vec!["Threads_connected", "12"], vec!["Questions", "9000"]]));
+            }
+            if request.text == "INFO" {
+                return Ok(table(vec![vec!["connected_clients:4\r\nused_memory:1048576\r\ndb0:keys=3,expires=0"]]));
+            }
             if request.text == "CLIENT ID" {
                 return Ok(table(vec![vec!["7"]]));
             }
@@ -88,6 +97,9 @@ fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
                 log.lock().unwrap().push((command.to_string(), command.get("killOp").is_some(), false));
                 if command.get("killOp").is_some() {
                     return Ok(json!({"ok": 1}));
+                }
+                if command.get("serverStatus").is_some() {
+                    return Ok(json!({"ok": 1, "connections": {"current": {"$numberInt": "7"}}, "opcounters": {"insert": 10}}));
                 }
                 Ok(json!({"cursor": {"firstBatch": [
                     {"opid": {"$numberInt": "4321"}, "active": true, "microsecs_running": {"$numberLong": "12500000"}, "ns": "shop.orders",
@@ -301,4 +313,33 @@ fn the_tools_exist_only_on_a_layer_that_offers_them() {
     let with = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
     let names: Vec<&str> = with.layer.tools().iter().map(|tool| tool.name).collect();
     assert!(names.contains(&"list_processes") && names.contains(&"kill_process"));
+}
+
+#[test]
+fn server_stats_is_one_snapshot_of_named_numbers_with_units() {
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::Read);
+    let pg = value(fx.layer.call("server_stats", json!({"connection_id": "pg"})));
+    assert_eq!(pg["kind"], "postgresql");
+    assert!(pg["sampled_at"].as_u64().unwrap() > 1_700_000_000);
+    let stats = pg["stats"].as_array().unwrap();
+    let get = |name: &str| stats.iter().find(|item| item["name"] == name).cloned().unwrap_or_else(|| panic!("{name} in {stats:?}"));
+    assert_eq!((get("sessions_active")["value"].as_f64(), get("sessions_active")["unit"].as_str()), (Some(3.0), Some("count")));
+    assert_eq!(get("commits_total")["unit"], "counter");
+    assert_eq!(get("cache_hit_percent")["unit"], "percent");
+    let my = value(fx.layer.call("server_stats", json!({"connection_id": "my"})));
+    assert_eq!(my["stats"][0]["name"], "sessions_connected");
+    assert_eq!(my["stats"][1]["name"], "queries_total");
+    let redis = value(fx.layer.call("server_stats", json!({"connection_id": "redis"})));
+    let names: Vec<&str> = redis["stats"].as_array().unwrap().iter().map(|item| item["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["clients_connected", "memory_bytes", "keys"]);
+    let mongo = value(fx.layer.call("server_stats", json!({"connection_id": "mongo"})));
+    assert_eq!(mongo["stats"][0]["name"], "connections_current");
+    assert_eq!(mongo["stats"][1]["unit"], "counter");
+    // Read-only runs; Db2, SQLite and the rest say why not.
+    assert!(fx.ran.lock().unwrap().iter().all(|(text, flag, confirmed)| text.contains("serverStatus") || (*flag && !*confirmed)));
+    for id in ["db2", "lite"] {
+        let refused = fx.layer.call("server_stats", json!({"connection_id": id}));
+        assert_eq!(code(&refused), "agent.unsupported", "{id}");
+    }
+    assert!(fx.approver.asked.lock().unwrap().is_empty());
 }
