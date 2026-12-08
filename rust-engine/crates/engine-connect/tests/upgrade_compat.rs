@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 /// The data of a release only grows: change no value below once a fixture set holds it, add new
 /// rows (the checks look each expected row up, so a later set may hold more).
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"];
 
 /// The master key of the fixtures' secrets: made up, used only here (base64 of 32 bytes `0x24`).
 const FIXTURE_KEY: &str = "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ=";
@@ -291,6 +291,41 @@ const PINS_V0_1_18: &[(&str, &str)] = &[
     (ORDERS, r#"["node","14:6:orders/carts/indexes"]"#),
 ];
 
+/// What v0.1.19 saves that the releases before did not. Expected in the sets from v0.1.19 on.
+const SENTINEL: &str = "AAAAAAAA-0000-4000-8000-00000000001D";
+const CLUSTER: &str = "AAAAAAAA-0000-4000-8000-00000000001E";
+const GUARDED: &str = "AAAAAAAA-0000-4000-8000-00000000001F";
+
+/// The overrides of `GUARDED`, as the connection dialog writes them: the agent's access, its own "Ask before agent changes"
+/// level and the databases that count as production for an agent.
+fn guarded_overrides() -> String {
+    use engine_connect::profile::{OverrideValue, Overrides, AGENT_ACCESS, AGENT_CHANGES, AGENT_PRODUCTION_DATABASES};
+    let mut overrides = Overrides::default();
+    overrides.set(AGENT_ACCESS, OverrideValue::Text("read_write".into()));
+    overrides.set(AGENT_CHANGES, OverrideValue::Text("schema_and_dangerous".into()));
+    overrides.set(AGENT_PRODUCTION_DATABASES, OverrideValue::Text("shop,reporting".into()));
+    overrides.to_json()
+}
+
+/// Connections of v0.1.19: a Redis one behind Sentinels (`mode=sentinel`, the monitored `master`, the other Sentinels in `nodes`,
+/// their user name in `sentinel_user`, no password in the URI), a Redis cluster (`mode=cluster`, the other nodes in `nodes`), and
+/// a PostgreSQL one whose overrides hold the agent's level of asking and its production databases.
+fn connections_v0_1_19() -> Vec<SavedConnectionRecord> {
+    vec![
+        record(SENTINEL, "Sessions (Sentinel)", "redis://app@sentinel-1.example.com:26379?mode=sentinel&master=main&nodes=sentinel-2.example.com:26379,sentinel-3.example.com:26379&sentinel_user=watch", "redis", "#DC2626", false, "production", "", "{}"),
+        record(CLUSTER, "Queues (cluster)", "redis://queue@cluster-1.example.com:7000?mode=cluster&nodes=cluster-2.example.com:7000,cluster-3.example.com:7000", "redis", "#14B8A6", false, "test", "", "{}"),
+        record(GUARDED, "Reporting (agent asks)", "postgresql://reporting@pg-guarded.example.com:5432/reporting", "postgresql", "#0891B2", false, "development", &guarded_overrides(), "{}"),
+    ]
+}
+
+/// The secrets of v0.1.19: the password of the Sentinels (a kind of its own, never in the URI) beside the data nodes' password.
+fn secrets_v0_1_19() -> Vec<(SecretKind, String, &'static str)> {
+    vec![
+        (SecretKind::Database, SENTINEL.into(), "example-redis-password"),
+        (SecretKind::SentinelPassword, SENTINEL.into(), "example-sentinel-password"),
+    ]
+}
+
 /// The secrets a set of `version` holds.
 fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
     let mut all = secrets();
@@ -302,6 +337,9 @@ fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
     }
     if since(version, "v0.1.18") {
         all.extend(secrets_v0_1_18());
+    }
+    if since(version, "v0.1.19") {
+        all.extend(secrets_v0_1_19());
     }
     all
 }
@@ -556,6 +594,8 @@ fn generate_fixture_set() {
     connection::upsert_connections_batch(&connections_v0_1_17()).unwrap();
     // Since v0.1.18: a Db2 connection and one with a generated name.
     connection::upsert_connections_batch(&connections_v0_1_18()).unwrap();
+    // Since v0.1.19: Redis behind Sentinels, a Redis cluster, and a connection with the agent's overrides.
+    connection::upsert_connections_batch(&connections_v0_1_19()).unwrap();
     for (conn, state) in VIEW_STATE {
         view_state::save_state(conn, state).unwrap();
     }
@@ -567,7 +607,7 @@ fn generate_fixture_set() {
         pinned_nodes::pin(&db, conn, node).unwrap();
     }
     let store = secret_store(&db);
-    for (kind, account, value) in secrets_of("v0.1.18") {
+    for (kind, account, value) in secrets_of("v0.1.19") {
         store.write(kind, &account, value).unwrap();
     }
     // Since v0.1.11 (Linux without a keyring): the key in a file of the data dir, chosen once.
@@ -693,6 +733,37 @@ fn assert_connections(version: &str) {
         assert_eq!((by_id[DB2].kind, by_id[DB2].disabled, by_id[DB2].preset.is_none()), (ConnectionKind::Db2, false, true), "{version}");
         assert!(!by_id[DB2].uri.contains("example-db2-password"), "{version}");
         assert_eq!((by_id[GENERATED_NAME].kind, by_id[GENERATED_NAME].name.as_str()), (ConnectionKind::Postgres, "shop-12.5-3f9a"), "{version}");
+    }
+
+    if since(version, "v0.1.19") {
+        use engine_connect::profile::{ApprovalLevel, ConnectionProfile, OverrideValue, Overrides, AGENT_CHANGES, AGENT_PRODUCTION_DATABASES};
+        for expected in connections_v0_1_19() {
+            assert_eq!(loaded.iter().find(|record| record.id == expected.id), Some(&expected), "{version}: saved connection {}", expected.name);
+            assert!(records::validate_uri(by_id[expected.id.as_str()].kind, &expected.uri).is_ok(), "{version}: {}", expected.uri);
+            assert_eq!(records::sanitized_uri(&expected.uri).unwrap(), expected.uri, "{version}: {}", expected.uri);
+        }
+        // The deployment is options of the URI; the Sentinels' password is not one of them.
+        assert_eq!((by_id[SENTINEL].kind, by_id[CLUSTER].kind), (ConnectionKind::Redis, ConnectionKind::Redis), "{version}");
+        assert_eq!((records::redis_mode_of_uri(&by_id[SENTINEL].uri), records::redis_mode_of_uri(&by_id[CLUSTER].uri)), (Some("sentinel"), Some("cluster")), "{version}");
+        assert!(records::uri_has_sentinels(&by_id[SENTINEL].uri) && !records::uri_has_sentinels(&by_id[CLUSTER].uri), "{version}");
+        assert!(by_id[SENTINEL].uri.contains("master=main&nodes=sentinel-2.example.com:26379,sentinel-3.example.com:26379&sentinel_user=watch"), "{version}");
+        assert!(by_id[CLUSTER].uri.contains("nodes=cluster-2.example.com:7000,cluster-3.example.com:7000"), "{version}");
+        assert!(records::sentinel_password_option_of_uri(&by_id[SENTINEL].uri).is_none() && !by_id[SENTINEL].uri.contains("example-sentinel-password"), "{version}");
+        assert!(records::public_connection_uri(&by_id[SENTINEL].uri).unwrap().contains("sentinel_user=watch"), "{version}: a shared URL keeps the deployment");
+        // The overrides are text the dialog writes; the level and the production databases read back and are written as they were.
+        let guarded = loaded.iter().find(|record| record.id == GUARDED).unwrap();
+        assert_eq!(guarded.overrides_json, r#"{"agent.access":"read_write","agent.changes":"schema_and_dangerous","agent.production_databases":"shop,reporting"}"#, "{version}");
+        let overrides = Overrides::from_json(&guarded.overrides_json);
+        assert_eq!(overrides.get(AGENT_CHANGES), Some(&OverrideValue::Text("schema_and_dangerous".into())), "{version}");
+        assert_eq!(overrides.get(AGENT_PRODUCTION_DATABASES), Some(&OverrideValue::Text("shop,reporting".into())), "{version}");
+        assert_eq!((overrides.agent_changes(), overrides.production_databases()), (Some(ApprovalLevel::SchemaAndDangerous), vec!["shop".to_owned(), "reporting".to_owned()]), "{version}");
+        assert_eq!(overrides.to_json(), guarded.overrides_json, "{version}: written back as it was");
+        assert_eq!(ConnectionProfile::from_record(guarded).overrides.agent_changes(), Some(ApprovalLevel::SchemaAndDangerous), "{version}");
+    }
+    // A connection of an earlier release states neither a level nor a production database: Default, and none.
+    for older in loaded.iter().filter(|record| record.id != GUARDED) {
+        let overrides = engine_connect::profile::Overrides::from_json(&older.overrides_json);
+        assert_eq!((overrides.agent_changes(), overrides.production_databases().is_empty()), (None, true), "{version}: {}", older.name);
     }
 
     let loaded_projects = connection::list_projects().unwrap();
@@ -1107,6 +1178,26 @@ fn assert_redis_deployments_of_0_1_19(version: &str, db: &Path) {
     connection::upsert_connection(&cache).unwrap();
 }
 
+/// The Sentinel password of the v0.1.19 set is a row of its own, found under the connection's account, put into the connect URI
+/// as `sentinel_password` and kept out of the saved URI; the cluster asks the store for nothing. Every set before holds none.
+fn assert_sentinel_password_of_0_1_19(version: &str, db: &Path) {
+    let store = secret_store(db);
+    if !since(version, "v0.1.19") {
+        assert_eq!(store.load(SecretKind::SentinelPassword, SENTINEL).unwrap(), None, "{version}");
+        return;
+    }
+    let by_id = |id: &str| SavedConnection::from_record(&connection::get_connection(id).unwrap().unwrap());
+    let (sentinel, cluster) = (by_id(SENTINEL), by_id(CLUSTER));
+    assert_eq!(records::saved_sentinel_password(&sentinel, &store).unwrap().as_deref(), Some("example-sentinel-password"), "{version}");
+    assert_eq!(records::saved_sentinel_password(&cluster, &store).unwrap(), None, "{version}");
+    assert_eq!(store.load(SecretKind::Database, SENTINEL).unwrap().as_deref(), Some("example-redis-password"), "{version}: the data nodes' password is another row");
+    let runtime = records::with_sentinel_password(&sentinel.uri, "example-sentinel-password");
+    assert_eq!(records::sanitized_uri(&runtime).unwrap(), sentinel.uri, "{version}");
+    // Deleting the connection's secrets takes the Sentinel password with the others.
+    store.delete_all(SENTINEL).unwrap();
+    assert_eq!((store.load(SecretKind::SentinelPassword, SENTINEL).unwrap(), store.load(SecretKind::Database, SENTINEL).unwrap()), (None, None), "{version}");
+}
+
 fn check_version(version: &str) {
     let _turn = serial();
     let (_dir, db) = use_fixture(version);
@@ -1151,4 +1242,5 @@ fn check_version(version: &str) {
     assert_ssh_profile_and_virtual_keys_of_0_1_16(version, &db);
     assert_wallet_password_of_0_1_17(version, &db);
     assert_redis_deployments_of_0_1_19(version, &db);
+    assert_sentinel_password_of_0_1_19(version, &db);
 }

@@ -20,6 +20,7 @@ v0.1.10/
     code-templates.json        (v0.1.18 on) the custom Generate Code template of one language
     sidebar-preferences.json   groups, colors, hidden, sort, widths, visible filters, ...
     Drivers/v2/                driver store: records, manifest watermark, update-check marker
+                               (+ `last-update-check-app`, v0.1.19 on: the app version that made the check)
     Projects/General/          saved SQL and scripts (+ .tablex/resource-metadata.json)
     logs/errors.log            error log
     key-home, master.key       (v0.1.11 on) the Linux choice to keep the key in a file, and that file
@@ -84,6 +85,18 @@ the way back, with `previousSource: developer`), MongoDB 0.2.8 (0.2.0 the way ba
 0.1.13. The schema did not change (still 11, `min_reader_version` 5), nor did the sidebar preferences: the file is the v0.1.17 one.
 Team projects are new in 0.1.18 but live in a project folder, not in the data dir, so the set holds no `Projects` state file of its own:
 `projects/format-1/` (above) is what pins them.
+
+From v0.1.19 on: in `tablex.db` three connections, a Redis one behind Sentinels (`mode=sentinel`, `master=`, `nodes=` with two more
+Sentinels, `sentinel_user=` in the URI, no password in it), a Redis cluster (`mode=cluster`, `nodes=` with two more nodes) and a
+PostgreSQL one whose `overrides_json` holds `agent.access`, `agent.changes` (`schema_and_dangerous`) and `agent.production_databases`
+(`shop,reporting`); two sealed secrets of the Sentinel connection, its password (`SecretKind::SentinelPassword`, service
+`tablex.connection.sentinel.password`, a kind of its own) and the data nodes' password (`SecretKind::Database`); in `settings.json`
+`ai.agent_changes` (`schema_and_dangerous`), `ai.approvals_in` (`client_only`), `ai.approval_wait_minutes` (30), the two older
+switches `ai.ask_every_change` and `ai.approve_in_app_only` (both off: the app keeps writing them for an older `tablex-mcp`, in step
+with the level and the route), `connection_types[].agent_changes` (`never` on the custom type), `appearance.language` `zh`; in
+`sidebar-preferences.json` `groups[].agent_changes` (`every` on the folder `work`); in the driver store the Redis driver 0.1.5
+(0.1.3 the way back) and `Drivers/v2/last-update-check-app` (`0.1.19`); `tablex-mcp` stays 0.1.13. The schema did not change (still 11,
+`min_reader_version` 5): the set is the v0.1.18 one with more rows.
 
 Named (free-form) diagrams, one document each of the kind `named-diagram` in the `documents` table
 of `tablex.db` (name: the diagram's id; no schema change, so `min_reader_version` is what it was). Its JSON is a
@@ -238,6 +251,23 @@ other records are as they were. `tools/tablex-mcp/` is the v0.1.17 one. What the
 `the_drivers_and_the_mcp_tool_of_v0_1_18_are_read_as_installed` (`engine-driver-host`), and in `tablex-gpui` the settings, the snippets and
 the code template, and the scoped provider ids (`the_settings_of_v0_1_18_...`, `the_snippets_and_the_code_template_of_v0_1_18_...`,
 `the_scoped_provider_ids_of_v0_1_18_...`); the sets before are checked to hold none of them and to read the four settings as defaults.
+
+### v0.1.19 was generated from the 0.1.19 tree, before its tag
+
+The two generators (with the data added for 0.1.19, above; the settings and sidebar generators of `tablex-gpui` already held the levels,
+the route, the wait and the folder and type levels, and the language comes from the loop over the registry) were run on the Linux box on
+the tree that became 0.1.19, so `tablex.db` (schema 11, `min_reader_version` 5), the settings, the sidebar preferences, the session, the
+audit log, `master.vault` and the documents are what that build writes. The vault has a random salt and nonce: do not generate the set a
+second time, edit the files that need it. As in v0.1.18 the master password is on. By hand: `Drivers/v2/` is the v0.1.18 one with the Redis
+record added (ids sorted: version 0.1.5 over 0.1.3, both catalog installs, the schemes `redis` and `rediss`), the two markers moved on and
+`last-update-check-app` added (the version the check was made by, as `write_last_update_check` writes it); the other records are as they
+were. `tools/tablex-mcp/` is the v0.1.18 one. What the set checks: `the_v0_1_19_set_is_at_the_schema_of_v0_1_18_and_only_holds_more_rows`
+(`engine-storage`), `assert_connections` and `assert_sentinel_password_of_0_1_19` (`engine-connect`),
+`the_redis_driver_and_the_update_check_marker_of_v0_1_19_are_read_as_installed` (`engine-driver-host`), and in `tablex-gpui` the settings,
+the folder level and the update-check marker (`the_settings_of_v0_1_19_...`, `every_level_and_route_survive_...`,
+`the_folder_level_of_v0_1_19_...`, `the_update_check_of_a_release_is_due_again_...`, and the approval wait and level tests, which treat
+the v0.1.19 set as the first one that holds a level); the sets before are checked to hold none of them, to read each as its default and to
+keep every value of their own through a save.
 
 ### 0.1.17 adds the wallet password of an Oracle connection
 

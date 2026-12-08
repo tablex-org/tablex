@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"];
 
 /// Whether a set was written by `first` or later.
 fn since(version: &str, first: &str) -> bool {
@@ -631,4 +631,36 @@ fn the_v0_1_18_set_is_at_the_schema_of_v0_1_17_and_only_holds_more_rows() {
             assert!(before[table].contains(row), "`{table}`: {row:?}");
         }
     }
+}
+
+/// 0.1.19 added no migration either (`SCHEMA_VERSION` is still 11, `min_reader_version` still 5): its set has the tables and columns of the
+/// v0.1.18 one, opens unchanged, and what is new in it is rows: three more connections (Redis behind Sentinels, a Redis cluster, and a
+/// PostgreSQL one whose overrides hold the agent's level of asking and its production databases) and two more sealed secrets (the
+/// Sentinels' password, a kind of its own, and the data nodes' password of that connection).
+#[test]
+fn the_v0_1_19_set_is_at_the_schema_of_v0_1_18_and_only_holds_more_rows() {
+    let (_old_dir, old_path) = copy_of("v0.1.18");
+    let (_dir, path) = copy_of("v0.1.19");
+    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
+    assert_eq!(app_db::SCHEMA_VERSION, 11, "a migration of 0.1.19 needs a test of its own: the set says it added none");
+    assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.19 raised the minimum");
+    assert_eq!(columns(&path), columns(&old_path));
+    assert_eq!(schema(&path), schema(&old_path));
+    let before = dump(&path);
+    drop(app_db::open(&path).unwrap());
+    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(min_reader_version(&path), 5);
+
+    let old = dump(&old_path);
+    assert_eq!(before["saved_connections"].len(), old["saved_connections"].len() + 3);
+    assert_eq!(before["secrets"].len(), old["secrets"].len() + 2, "the Sentinel password is one more item of the same table");
+    assert_eq!(before["pinned_nodes"].len(), old["pinned_nodes"].len());
+    for table in ["saved_connections", "pinned_nodes"] {
+        for row in &old[table] {
+            assert!(before[table].contains(row), "`{table}`: {row:?}");
+        }
+    }
+    // The agent's level and production databases are keys of a connection's own `overrides_json`, not columns.
+    let guarded = before["saved_connections"].iter().find(|row| format!("{row:?}").contains("agent.production_databases"));
+    assert!(guarded.is_some_and(|row| format!("{row:?}").contains("agent.changes")), "the overrides of the connection that sets them");
 }

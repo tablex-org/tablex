@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -951,7 +951,7 @@ fn named_diagrams_are_added_to_the_database_of_every_release_without_touching_it
         let tablex = dir.path().join("tablex");
         let store = LayoutStore::new(tablex.clone());
         let before = store.list_named().unwrap();
-        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
+        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         assert!(layouts > 0, "{version}");
         let mut diagram = NamedDiagram::new(SHOP, "Orders and customers", Some(Home { database: "shop".into(), schema: Some("public".into()) }));
@@ -1176,6 +1176,138 @@ fn the_scoped_provider_ids_of_v0_1_18_are_read_as_the_ids_this_build_builds() {
     }
 }
 
+// ---- 0.1.19 -----------------------------------------------------------------------------------------------------
+
+/// What 0.1.19 added to `settings.json`: the global level of "Ask before agent changes" (`ai.agent_changes`), where the questions go
+/// (`ai.approvals_in`), the longest wait (checked above), a level on a connection type (`connection_types[].agent_changes`) and the
+/// language `zh`. The v0.1.19 set holds each away from its default; the sets before read them as defaults (the language as what they
+/// wrote), a load writes nothing, a save keeps every value and the two older switches in step with them, and the file `tablex-mcp`
+/// reads says the same as the app.
+#[test]
+fn the_settings_of_v0_1_19_hold_the_levels_the_route_and_the_language_and_the_sets_before_read_them_as_defaults() {
+    use crate::settings::LanguageChoice;
+    use engine_connect::profile::{read_agent_changes, read_approval_route, ApprovalLevel, ApprovalRoute};
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let path = tablex.join("settings.json");
+        let old = read_json(&path);
+        let original = std::fs::read(&path).unwrap();
+        let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+        assert_eq!(std::fs::read(&path).unwrap(), original, "{version}: loading does not write");
+        let ai = &loaded.settings.ai;
+        if since(version, "v0.1.19") {
+            assert_eq!((&old["ai"]["agent_changes"], &old["ai"]["approvals_in"]), (&json!("schema_and_dangerous"), &json!("client_only")), "{version}");
+            // The mirrors an older tablex-mcp reads: neither is on, as the level is not `every` and the route not the app only.
+            assert_eq!((&old["ai"]["ask_every_change"], &old["ai"]["approve_in_app_only"]), (&json!(false), &json!(false)), "{version}");
+            assert_eq!((ai.agent_changes_level(), ai.approval_route()), (ApprovalLevel::SchemaAndDangerous, ApprovalRoute::ClientOnly), "{version}");
+            assert_eq!(old["appearance"]["language"], "zh", "{version}");
+            assert_eq!(loaded.settings.appearance.language, LanguageChoice::Zh, "{version}");
+            assert_eq!((read_agent_changes(Some(&path)), read_approval_route(Some(&path))), (ApprovalLevel::SchemaAndDangerous, ApprovalRoute::ClientOnly), "{version}: tablex-mcp");
+            let typed = old["connection_types"].as_array().unwrap().iter().find(|ty| ty["id"] == "staging").unwrap();
+            assert_eq!(typed["agent_changes"], "never", "{version}");
+        } else {
+            assert!(old["ai"].get("agent_changes").is_none() && old["ai"].get("approvals_in").is_none(), "{version}: an earlier release wrote neither");
+            assert_ne!(old["appearance"]["language"], "zh", "{version}");
+            assert_ne!(loaded.settings.appearance.language, LanguageChoice::Zh, "{version}");
+        }
+
+        // A save keeps every value; the language and the levels read back from the saved file.
+        store::save(&path, &loaded.settings).unwrap();
+        assert_survives(version, "settings.json", &old, &read_json(&path));
+        let again = store::load(&path, &store::Legacy::read(None));
+        assert_eq!((again.notice, again.needs_save), (None, false), "{version}");
+        assert_eq!(again.settings, loaded.settings, "{version}: save then load");
+    }
+}
+
+/// Every level and every route of the choices, put into the v0.1.19 settings and saved: the file says what the user chose
+/// (`dangerous` and `client_then_app`, the defaults, as no key), the two older switches follow (`ask_every_change` on for `every`,
+/// `approve_in_app_only` on for the app only), and the app and `tablex-mcp` read the choice back from the file.
+#[test]
+fn every_level_and_route_survive_a_save_of_the_v0_1_19_settings_with_the_switches_for_an_older_tablex_mcp() {
+    use engine_connect::profile::{read_agent_changes, read_approval_route, read_ask_every_change, ApprovalLevel, ApprovalRoute};
+    let dir = copy_of("v0.1.19");
+    let tablex = dir.path().join("tablex");
+    let path = tablex.join("settings.json");
+    let legacy = store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")));
+    for level in [ApprovalLevel::Every, ApprovalLevel::SchemaAndDangerous, ApprovalLevel::Dangerous] {
+        for route in ApprovalRoute::ALL {
+            let mut settings = store::load(&path, &legacy).settings;
+            settings.ai.set_agent_changes_level(level);
+            settings.ai.set_approval_route_only(route);
+            store::save(&path, &settings).unwrap();
+            let written = read_json(&path);
+            assert_eq!(written["ai"].get("agent_changes").is_some(), level != ApprovalLevel::Dangerous, "{level:?} {route:?}");
+            assert_eq!(written["ai"].get("approvals_in").is_some(), route != ApprovalRoute::ClientThenApp, "{level:?} {route:?}");
+            assert_eq!(written["ai"]["ask_every_change"], (level == ApprovalLevel::Every), "{level:?} {route:?}");
+            assert_eq!(written["ai"]["approve_in_app_only"], (route == ApprovalRoute::AppOnly), "{level:?} {route:?}");
+            assert_eq!((read_agent_changes(Some(&path)), read_approval_route(Some(&path))), (level, route), "{level:?} {route:?}: tablex-mcp");
+            assert_eq!(read_ask_every_change(Some(&path)), level == ApprovalLevel::Every, "{level:?} {route:?}");
+            let again = store::load(&path, &legacy);
+            assert_eq!((again.notice, again.needs_save), (None, false), "{level:?} {route:?}");
+            assert_eq!((again.settings.ai.agent_changes_level(), again.settings.ai.approval_route()), (level, route), "{level:?} {route:?}");
+            assert_eq!(again.settings, settings, "{level:?} {route:?}: save then load");
+        }
+    }
+}
+
+/// A sidebar folder has its own "Ask before agent changes" level (`groups[].agent_changes`): the sets before hold none, the v0.1.19 set
+/// has one on the folder `work`, which survives a save, is inherited by the connections in the folders below it as `tablex-mcp`
+/// resolves it (from the same file), and is no key at all on a folder that sets none.
+#[test]
+fn the_folder_level_of_v0_1_19_is_read_kept_and_inherited_and_the_sets_before_have_none() {
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let path = dir.path().join("tablex").join("sidebar-preferences.json");
+        let old = read_json(&path);
+        let loaded = SidebarPreferences::load(&path).unwrap_or_else(|error| panic!("{version}: {error}"));
+        let levels: Vec<(&str, Option<&str>)> = loaded.groups.iter().map(|group| (group.id.as_str(), group.agent_changes.as_deref())).collect();
+        let by_connection = engine_connect::sidebar_groups::agent_changes_in(&std::fs::read(&path).unwrap());
+        if since(version, "v0.1.19") {
+            assert_eq!(levels, [("work", Some("every")), ("work-data", None)], "{version}");
+            assert_eq!(old["groups"][0]["agent_changes"], "every", "{version}");
+            assert!(old["groups"][1].get("agent_changes").is_none(), "{version}: a folder without a level has no key");
+            // The connection in the folder, and the one in the folder below it that sets none, are asked by the folder's level.
+            assert_eq!((by_connection.get(SHOP).map(String::as_str), by_connection.get(ANALYTICS).map(String::as_str)), (Some("every"), Some("every")), "{version}");
+            assert_eq!(by_connection.get(CACHE), None, "{version}: no folder");
+        } else {
+            assert!(levels.iter().all(|(_, level)| level.is_none()), "{version}");
+            assert!(old["groups"].as_array().unwrap().iter().all(|group| group.get("agent_changes").is_none()), "{version}");
+            assert!(by_connection.is_empty(), "{version}");
+        }
+        loaded.save(&path).unwrap();
+        assert_survives(version, "sidebar-preferences.json", &old, &read_json(&path));
+        assert_eq!(SidebarPreferences::load(&path).unwrap(), loaded, "{version}: save then load");
+    }
+}
+
+/// The drivers app keeps the version that made its last catalog check in `Drivers/v2/last-update-check-app`, next to the time (which
+/// an older build still reads): the sets before 0.1.19 have no such file, and the check they hold counts as none (the catalog is read
+/// at once after an update); the v0.1.19 set holds the version it was made by, read as the time of the check only while the app
+/// is that version.
+#[test]
+fn the_update_check_of_a_release_is_due_again_after_an_update_and_the_marker_of_v0_1_19_is_read() {
+    use engine_driver_host::InstalledDriverStore;
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let store = InstalledDriverStore::new(&tablex);
+        let marker = tablex.join("Drivers/v2/last-update-check-app");
+        let seconds: u64 = std::fs::read_to_string(tablex.join("Drivers/v2/last-update-check")).unwrap().trim().parse().unwrap();
+        // Another version made the check (or none was recorded): due at once.
+        if since(version, "v0.1.19") {
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), "0.1.19\n", "{version}");
+        } else {
+            assert!(!marker.exists(), "{version}: an earlier release wrote no marker");
+        }
+        assert_eq!(crate::drivers::read_last_update_check(&store).is_some(), env!("CARGO_PKG_VERSION") == "0.1.19" && since(version, "v0.1.19"), "{version}");
+        // As this app version: the time of the file stands.
+        std::fs::write(&marker, format!("{}\n", env!("CARGO_PKG_VERSION"))).unwrap();
+        assert_eq!(crate::drivers::read_last_update_check(&store), Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)), "{version}");
+    }
+}
+
 // ---- the formats this release introduced, pinned ------------------------------------------------------------
 
 /// The text of what the sidebar preferences and the session tree keep of the features of 0.1.11, written
@@ -1221,6 +1353,18 @@ fn the_persisted_forms_of_the_features_of_this_release_are_pinned() {
         serde_json::to_value(&scoped_provider_nodes()[1]).unwrap(),
         json!({"Provider": {"connection": ORDERS, "node": "6:orders/carts"}})
     );
+    // 0.1.19: the keys and ids of "Ask before agent changes" (global, per connection, per folder and type), the routes, and the language.
+    use engine_connect::profile::{ApprovalLevel, ApprovalRoute};
+    assert_eq!(
+        (engine_connect::profile::AGENT_CHANGES_KEY, engine_connect::profile::APPROVALS_IN_KEY, engine_connect::profile::AGENT_CHANGES, engine_connect::profile::AGENT_PRODUCTION_DATABASES),
+        ("ai.agent_changes", "ai.approvals_in", "agent.changes", "agent.production_databases")
+    );
+    assert_eq!(
+        [ApprovalLevel::Every, ApprovalLevel::SchemaAndDangerous, ApprovalLevel::Dangerous, ApprovalLevel::Never].map(ApprovalLevel::id),
+        ["every", "schema_and_dangerous", "dangerous", "never"]
+    );
+    assert_eq!(ApprovalRoute::ALL.map(ApprovalRoute::id), ["client_then_app", "app_only", "client_only"]);
+    assert_eq!(serde_json::to_value(crate::settings::LanguageChoice::Zh).unwrap(), "zh");
 }
 
 /// `ai.mcp_tools` and `ai.mcp_databases` are written by hand and read by `tablex-mcp` from the same
@@ -1264,9 +1408,10 @@ fn the_mcp_tool_and_database_limits_survive_the_app_saving_the_settings() {
     assert_eq!(engine_connect::profile::read_mcp_tools(Some(&path)), None);
 }
 
-/// `ai.approval_wait_minutes`: no set of a release holds it yet, so every set reads as ten minutes (what `tablex-mcp` reads from
-/// the same file, which a load does not write); a choice of the user is written as minutes and read the same; a value this build does
-/// not know is read as the default and stays in the file through a load, a save and a load, until the user picks one.
+/// `ai.approval_wait_minutes`: no set before v0.1.19 holds it, so those read as ten minutes (what `tablex-mcp` reads from the same
+/// file, which a load does not write) and a save writes nothing for it; the v0.1.19 set holds 30, read and written back as that; a
+/// choice of the user is written as minutes and read the same; a value this build does not know is read as the default and stays in
+/// the file through a load, a save and a load, until the user picks one.
 #[test]
 fn the_approval_wait_is_ten_minutes_in_every_release_and_a_value_this_build_does_not_know_is_kept() {
     use crate::settings::ApprovalWait;
@@ -1276,6 +1421,14 @@ fn the_approval_wait_is_ten_minutes_in_every_release_and_a_value_this_build_does
         let tablex = dir.path().join("tablex");
         let path = tablex.join("settings.json");
         let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+        if since(version, "v0.1.19") {
+            assert_eq!(loaded.settings.ai.approval_wait(), ApprovalWait::Thirty, "{version}");
+            assert_eq!(loaded.settings.ai.approval_wait_minutes, Some(json!(30)), "{version}");
+            assert_eq!(engine_connect::profile::read_approval_wait(Some(&path)), Some(std::time::Duration::from_secs(1800)), "{version}");
+            store::save(&path, &loaded.settings).unwrap();
+            assert_eq!(read_json(&path)["ai"]["approval_wait_minutes"], 30, "{version}");
+            continue;
+        }
         assert_eq!(loaded.settings.ai.approval_wait(), ApprovalWait::Ten, "{version}");
         assert_eq!(loaded.settings.ai.approval_wait_minutes, None, "{version}: the file has no such key");
         assert_eq!(engine_connect::profile::read_approval_wait(Some(&path)), ten, "{version}");
@@ -1428,6 +1581,8 @@ fn the_settings_of_every_release_read_as_levels_and_keep_the_switches_for_an_old
             None => ApprovalLevel::Dangerous,
         };
         let route = if app_only { ApprovalRoute::AppOnly } else { ApprovalRoute::ClientThenApp };
+        // The v0.1.19 set says its levels itself (and both switches are off for them: the level is not `every`, the route not the app only).
+        let (level, route) = if since(version, "v0.1.19") { (ApprovalLevel::SchemaAndDangerous, ApprovalRoute::ClientOnly) } else { (level, route) };
         // What tablex-mcp reads from the file as it is.
         assert_eq!((read_agent_changes(Some(&path)), read_approval_route(Some(&path))), (level, route), "{version}: the file as it is");
         let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
@@ -1449,8 +1604,9 @@ fn the_settings_of_every_release_read_as_levels_and_keep_the_switches_for_an_old
         assert_eq!((read_agent_changes(Some(&path)), read_approval_route(Some(&path))), (level, route), "{version}: after a save");
         let again = store::load(&path, &store::Legacy::read(None));
         assert_eq!((again.settings.ai.agent_changes_level(), again.settings.ai.approval_route()), (level, route), "{version}");
-        // The connection types and the folders of an older release have no level: Default.
-        assert!(loaded.settings.connection_types.iter().all(|ty| ty.agent_changes.is_none()), "{version}");
+        // The connection types of an older release have no level: Default (the v0.1.19 set has one that says `never`).
+        let typed = loaded.settings.connection_types.iter().filter(|ty| ty.agent_changes.is_some()).map(|ty| (ty.id.as_str(), ty.agent_changes.as_deref())).collect::<Vec<_>>();
+        assert_eq!(typed, if since(version, "v0.1.19") { vec![("staging", Some("never"))] } else { Vec::new() }, "{version}");
     }
 }
 
@@ -1635,7 +1791,7 @@ fn the_column_time_documents_of_v0_1_16_read_back_and_an_earlier_set_gains_one_w
         let dir = copy_of(version);
         let tablex = dir.path().join("tablex");
         let db = tablex.join(engine_storage::app_db::FILE_NAME);
-        let has = ["v0.1.16", "v0.1.17", "v0.1.18"].contains(version);
+        let has = ["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"].contains(version);
         assert_eq!(documents::count(&db, COLUMN_TIME).unwrap(), if has { 2 } else { 0 }, "{version}");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         if has {
@@ -1684,7 +1840,7 @@ fn the_task_of_v0_1_16_reads_with_its_schedule_and_body_and_keeps_the_keys_it_do
         let dir = copy_of(version);
         let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
         let tasks = engine_storage::tasks::list(&db).unwrap();
-        if !["v0.1.16", "v0.1.17", "v0.1.18"].contains(version) {
+        if !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"].contains(version) {
             assert!(tasks.is_empty(), "{version}");
             continue;
         }

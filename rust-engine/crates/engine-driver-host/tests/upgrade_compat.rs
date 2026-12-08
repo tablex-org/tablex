@@ -10,15 +10,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"];
 
 /// The releases whose records say how the install was accepted (`source`, `previousSource`).
-const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18"];
+const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"];
 
-/// The MongoDB record of a set: `(version, previous version, previous source)`. The v0.1.18 set holds 0.2.8, a catalog install over
+/// The MongoDB record of a set: `(version, previous version, previous source)`. The v0.1.18 and v0.1.19 sets hold 0.2.8, a catalog install over
 /// 0.2.0 (a catalog install too); the sets before hold 0.2.0 over a developer-installed 0.1.0.
 fn mongodb_of(version: &str) -> (&'static str, &'static str, InstallSource) {
-    if version == "v0.1.18" {
+    if matches!(version, "v0.1.18" | "v0.1.19") {
         ("0.2.8", "0.2.0", InstallSource::Catalog)
     } else {
         ("0.2.0", "0.1.0", InstallSource::Developer)
@@ -469,5 +469,50 @@ fn the_drivers_and_the_mcp_tool_of_v0_1_18_are_read_as_installed() {
     fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
     fs::copy(fixture.join("tablex-mcp"), store.executable_path("tablex-mcp").unwrap()).unwrap();
     let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.18 is installed");
+    assert_eq!((record.version.as_str(), record.size_bytes, record.installed_at.as_str()), ("0.1.13", 55, "2026-12-04T09:20:00Z"));
+}
+
+/// What the v0.1.19 set holds beside the earlier ones: the Redis driver 0.1.5 (a catalog update of 0.1.3, the release that connects to
+/// Sentinels and clusters; its record is as any other: the capability it adds is read from the library, not stored). The other
+/// records are the v0.1.18 ones, `tablex-mcp` stays 0.1.13, and the update-check marker of the app (`last-update-check-app`, the
+/// version that made the check) sits beside the time, which an older build still reads as the seconds it always was.
+#[test]
+fn the_redis_driver_and_the_update_check_marker_of_v0_1_19_are_read_as_installed() {
+    use engine_driver_host::ToolStore;
+    let (_temp, base, old) = rig("v0.1.19", |temp| temp.join("tablex"));
+    let store = InstalledDriverStore::new(&base);
+    let records = store.load_all().unwrap();
+    assert_eq!(
+        records.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["db2", "duckdb", "mariadb", "mongodb", "mssql", "mysql", "oracle", "postgres", "redis", "sqlite"]
+    );
+    let redis = &records["redis"];
+    assert_eq!((redis.version.as_str(), redis.previous_version.as_deref(), redis.source, redis.previous_source), ("0.1.5", Some("0.1.3"), Some(InstallSource::Catalog), Some(InstallSource::Catalog)));
+    assert_eq!((redis.disabled, redis.app_abi_version, redis.uri_schemes.as_slice()), (false, 2, ["redis".to_owned(), "rediss".to_owned()].as_slice()));
+    assert!(redis.path.starts_with(&base) && redis.path.is_file() && redis.previous_path.as_ref().is_some_and(|path| path.is_file()));
+    // The records of 0.1.18 are as they were, and a write that touches another one keeps the Redis record as it is.
+    for (id, version) in [("postgres", "0.1.9"), ("duckdb", "0.1.3"), ("mongodb", "0.2.8"), ("db2", "0.1.0")] {
+        assert_eq!(records[id].version, version, "{id}");
+    }
+    assert!(store.set_disabled("sqlite", false).unwrap());
+    assert!(store.set_disabled("sqlite", true).unwrap());
+    assert_eq!(store.load_all().unwrap()["redis"], records["redis"]);
+    assert_survives("v0.1.19: installed-drivers.json", "", &old_with_base(&old, &base), &written(&store));
+    let rolled = store.rollback("redis").unwrap();
+    assert_eq!((rolled.version.as_str(), rolled.source), ("0.1.3", Some(InstallSource::Catalog)));
+
+    // The marker: the seconds in the file an older build reads, and the app version next to it.
+    let marker = store.store_path().with_file_name("last-update-check-app");
+    assert_eq!(fs::read_to_string(marker).unwrap(), "0.1.19\n");
+    assert!(fs::read_to_string(store.store_path().with_file_name("last-update-check")).unwrap().trim().parse::<i64>().unwrap() > 0);
+
+    let temp = tempfile::tempdir().unwrap();
+    let tools = temp.path().join("tablex").join("tools");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/compat/v0.1.19/tablex/tools/tablex-mcp");
+    fs::create_dir_all(tools.join("tablex-mcp")).unwrap();
+    let store = ToolStore::new(&tools);
+    fs::copy(fixture.join("installed.json"), tools.join("tablex-mcp/installed.json")).unwrap();
+    fs::copy(fixture.join("tablex-mcp"), store.executable_path("tablex-mcp").unwrap()).unwrap();
+    let record = store.installed("tablex-mcp").unwrap().expect("the tool of 0.1.19 is installed");
     assert_eq!((record.version.as_str(), record.size_bytes, record.installed_at.as_str()), ("0.1.13", 55, "2026-12-04T09:20:00Z"));
 }
