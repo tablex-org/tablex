@@ -6,24 +6,31 @@ pub mod aggregate;
 #[cfg_attr(not(feature = "abi-v2"), allow(dead_code))]
 mod aggregate_export;
 #[path = "../../dbengine/src/arrow.rs"]
+#[cfg_attr(not(feature = "abi-v2"), allow(dead_code))]
 mod arrow;
 #[path = "../../dbengine/src/autocomplete.rs"]
+#[cfg_attr(not(feature = "abi-v2"), allow(dead_code))]
 mod autocomplete;
 #[path = "../../dbengine/src/connection.rs"]
 mod connection;
+#[cfg_attr(not(feature = "abi-v2"), allow(dead_code, unused_imports))]
 mod driver;
 #[path = "../../dbengine/src/error.rs"]
+#[cfg_attr(not(feature = "abi-v2"), allow(dead_code))]
 mod error;
 #[path = "../../dbengine/src/export.rs"]
 mod export;
+#[cfg_attr(not(feature = "abi-v2"), allow(dead_code, unused_imports))]
 mod ffi;
 #[path = "../../dbengine/src/field_parser.rs"]
 mod field_parser;
+#[cfg_attr(not(feature = "abi-v2"), allow(dead_code))]
 mod models;
 #[cfg_attr(not(feature = "abi-v2"), allow(dead_code))]
 mod mongo_command;
 #[path = "../../dbengine/src/mongo_script_parser.rs"]
 mod mongo_script_parser;
+#[cfg_attr(not(feature = "abi-v2"), allow(dead_code))]
 mod pages;
 #[path = "../../dbengine/src/pipeline.rs"]
 mod pipeline;
@@ -31,8 +38,6 @@ mod pipeline;
 mod query_parser;
 #[path = "../../dbengine/src/render.rs"]
 mod render;
-
-use driver::MongoDriver;
 
 use arrow_array::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
 use bson::Document;
@@ -46,7 +51,6 @@ use std::os::raw::c_char;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use tracing::{error, info};
 
 #[derive(serde::Deserialize)]
 struct ExportTableRequest {
@@ -68,18 +72,6 @@ const MAX_COUNT_CACHE_SIZE: usize = 50;
 const MAX_FIELD_CACHE_SIZE: usize = 100;
 const MAX_DOCUMENT_CACHE_SIZE: usize = 8;
 const MAX_DOCUMENT_CACHE_BYTES: usize = 256 * 1024 * 1024;
-
-fn detail_perf_logs_enabled() -> bool {
-    std::env::var("TABLELEAF_DETAIL_PERF")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
-}
-
-fn query_perf_logs_enabled() -> bool {
-    std::env::var("TABLELEAF_QUERY_PERF")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
-}
 
 /// The id the next connection gets (ABI 1 `dbengine_connect`).
 #[cfg(not(feature = "abi-v2"))]
@@ -434,6 +426,12 @@ pub extern "C" fn dbengine_is_loaded() -> bool {
 }
 
 #[cfg(not(feature = "abi-v2"))]
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_connect(uri: *const c_char, name: *const c_char) -> *mut c_char {
     let uri_str = match c_string(uri, "uri") {
@@ -1723,6 +1721,12 @@ pub extern "C" fn dbengine_render_cell_text_batch(
 }
 
 #[cfg(not(feature = "abi-v2"))]
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_free_rendered_cell_batch(batch: *mut CRenderedCellBatch) {
     if batch.is_null() {
@@ -1748,8 +1752,14 @@ pub unsafe extern "C" fn dbengine_free_rendered_cell_batch(batch: *mut CRendered
 }
 
 #[cfg(not(feature = "abi-v2"))]
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_free_field_info_array(arr: *mut CFieldInfoArray) {
+pub unsafe extern "C" fn dbengine_free_field_info_array(arr: *mut CFieldInfoArray) {
     if arr.is_null() {
         return;
     }
@@ -1769,8 +1779,14 @@ pub extern "C" fn dbengine_free_field_info_array(arr: *mut CFieldInfoArray) {
 }
 
 #[cfg(not(feature = "abi-v2"))]
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
-pub extern "C" fn dbengine_clear_field_cache(collection: *const c_char) {
+pub unsafe extern "C" fn dbengine_clear_field_cache(collection: *const c_char) {
     if let Ok(mut state) = ENGINE.write() {
         if collection.is_null() {
             state.field_cache.clear();
@@ -1857,6 +1873,12 @@ pub extern "C" fn dbengine_update_schema_cache(
 }
 
 #[cfg(not(feature = "abi-v2"))]
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_free_arrow_cdata(
     schema_ptr: *mut FFI_ArrowSchema,
@@ -1875,6 +1897,12 @@ pub unsafe extern "C" fn dbengine_free_arrow_cdata(
 }
 
 #[cfg(not(feature = "abi-v2"))]
+/// # Safety
+///
+/// Every pointer argument must be null (where the function handles null) or valid for
+/// what the function does with it: a NUL-terminated string for a `*const c_char`, a
+/// writable location for an output pointer, a pointer returned by this library for a
+/// handle.
 #[no_mangle]
 pub unsafe extern "C" fn dbengine_free_string(s: *mut c_char) {
     unsafe { engine_ffi_util::free_string(s) };

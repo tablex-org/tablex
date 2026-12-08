@@ -240,6 +240,7 @@ impl BsonPageCache {
         (columns, raw_data, raw_slices, bytes)
     }
 
+    #[allow(clippy::too_many_arguments)] // the pieces of one prepared page, built once by the caller
     fn insert_prepared(
         &mut self,
         connection_id: u64,
@@ -723,10 +724,7 @@ mod tests {
         for slice in slices {
             let start = slice.offset as usize;
             let end = start + slice.length as usize;
-            assert_eq!(
-                bson::Document::from_reader(&bytes[start..end]).is_ok(),
-                true
-            );
+            assert!(bson::Document::from_reader(&bytes[start..end]).is_ok());
         }
         assert_eq!(
             bytes.len(),

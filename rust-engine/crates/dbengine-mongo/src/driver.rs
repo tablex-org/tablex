@@ -66,6 +66,7 @@ pub(crate) trait MongoBackend: Send + Sync {
     fn list_database_names(&self) -> Result<Vec<String>, String>;
     fn create_database(&self, name: &str) -> Result<(), CreateDatabaseError>;
     fn list_collection_names(&self, database: &str) -> Result<Vec<String>, String>;
+    #[allow(clippy::too_many_arguments)] // one argument per find option, as the backend call takes them
     fn find_documents(
         &self,
         database: &str,
@@ -958,6 +959,7 @@ impl MongoDriver {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // one argument per find option
     pub(crate) fn mongo_find(
         &self,
         database: &str,
@@ -994,6 +996,7 @@ impl MongoDriver {
     /// A find whose filter, sort and projection are already BSON (a parsed
     /// script): typed values reach the server exactly as parsed, with no text
     /// round trip in between.
+    #[allow(clippy::too_many_arguments)] // one argument per find option
     pub(crate) fn mongo_find_documents(
         &self,
         database: &str,
@@ -1376,19 +1379,7 @@ mod tests {
         created: std::sync::Arc<Mutex<Vec<String>>>,
         collections: HashMap<String, Vec<String>>,
         find_result: Vec<Document>,
-        find_calls: std::sync::Arc<
-            Mutex<
-                Vec<(
-                    String,
-                    String,
-                    Document,
-                    Document,
-                    u64,
-                    u64,
-                    Option<Document>,
-                )>,
-            >,
-        >,
+        find_calls: FindCalls,
         aggregate_result: Result<Vec<Document>, String>,
         explain_result: Result<Document, String>,
         /// Rows an update / delete reports (the defaults are 2 and 3).
@@ -1399,6 +1390,9 @@ mod tests {
         explain_calls: ExplainCalls,
     }
 
+    type FindCalls = std::sync::Arc<
+        Mutex<Vec<(String, String, Document, Document, u64, u64, Option<Document>)>>,
+    >;
     type AggregateCalls = std::sync::Arc<Mutex<Vec<(String, String, Vec<Document>, AggOpts)>>>;
     type ExplainCalls =
         std::sync::Arc<Mutex<Vec<(Vec<Document>, crate::aggregate::ExplainVerbosity)>>>;

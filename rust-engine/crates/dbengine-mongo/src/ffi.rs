@@ -1274,7 +1274,7 @@ pub unsafe extern "C" fn dbengine_free_cell_text_batch(batch: *mut CCellTextBatc
 
 fn success_json(value: serde_json::Value) -> *mut c_char {
     let envelope = SuccessEnvelope { ok: true, value };
-    string_to_c_ptr(&serde_json::to_string(&envelope).expect("envelope serializes"))
+    string_to_c_ptr(serde_json::to_string(&envelope).expect("envelope serializes"))
 }
 
 fn request_string(ptr: *const c_char, name: &str) -> Result<String, String> {
@@ -1296,7 +1296,7 @@ fn error_envelope(code: &str, message: &str) -> *mut c_char {
             "retryable": false,
         }
     });
-    string_to_c_ptr(&body.to_string())
+    string_to_c_ptr(body.to_string())
 }
 
 #[cfg(all(test, feature = "abi-v2"))]
