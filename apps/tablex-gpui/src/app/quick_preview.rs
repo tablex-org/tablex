@@ -1,21 +1,26 @@
 //! Quick structure preview: a card with the columns of a table, view or materialized view (name, type, null, key, comment) and the
-//! estimates the tree already read (rows, size, comment), without opening a tab.
+//! estimates the tree already read (rows, size, comment), without opening a tab. The rows of a connection, a MongoDB collection or view
+//! have a card of facts too (see `quick_facts`), shown, cached and dropped the same way.
 //!
-//! * hovering a table row for a moment (the tooltip delay) shows the card, and it goes when the pointer leaves;
-//! * Space on the selected row shows it next to the tree, stays while the selection moves (it follows an arrow key to the next table),
-//!   and Space again, Esc, or a selection that is not a table closes it.
+//! * hovering such a row for a moment (the tooltip delay) shows the card, and it goes when the pointer leaves;
+//! * Space on the selected row shows it next to the tree, stays while the selection moves (it follows an arrow key to the next row that
+//!   has one), and Space again, Esc, or a selection that has none closes it.
 //!
 //! The columns come from metadata that is already loaded when it can be (a table tab whose Properties were read, or a card shown a
 //! moment ago: a small cache, dropped when the tree refreshes), else one `describe_object` on the connection's session, off the UI
 //! thread. The read belongs to the card: closing the card drops the task, so a pointer that moved on does not keep a read waiting, and its
-//! answer is not applied. Every SQL driver that describes tables is covered; a driver that does not gets no card.
+//! answer is not applied. Every SQL driver that describes tables is covered; a driver that does not gets no card. A connection's card reads
+//! nothing from the server; a collection's is read like a table's.
 
 use std::sync::Arc;
 
 use engine_driver_api::sql::TableProperties;
 use gpui::{Entity, Subscription, Task, WeakEntity};
 
+use super::data_dictionary::job::{MongoSource, SessionMongo};
+use super::mongo_admin::MongoNodeTarget;
 use super::object_actions::ObjectKind;
+use super::quick_facts::{self, Facts};
 use super::*;
 use crate::properties_model::PropertiesKey;
 
@@ -25,38 +30,66 @@ const MAX_COLUMNS: usize = 16;
 const CACHE: usize = 16;
 const CARD_WIDTH: f32 = 520.0;
 
+/// A row whose facts were read, on the session they were read on.
+#[derive(Clone, PartialEq)]
+struct FactsKey {
+    id: NavigatorNodeId,
+    session: u64,
+}
+
+/// A cache of the last [`CACHE`] reads, the one used last at the end.
+fn lru_get<K: PartialEq, V>(cache: &mut Vec<(K, Arc<V>)>, key: &K) -> Option<Arc<V>> {
+    let at = cache.iter().position(|(cached, _)| cached == key)?;
+    let entry = cache.remove(at);
+    let found = Arc::clone(&entry.1);
+    cache.push(entry);
+    Some(found)
+}
+
+fn lru_put<K: PartialEq, V>(cache: &mut Vec<(K, Arc<V>)>, key: K, value: Arc<V>) {
+    cache.retain(|(cached, _)| *cached != key);
+    cache.push((key, value));
+    if cache.len() > CACHE {
+        cache.remove(0);
+    }
+}
+
 /// What the app keeps for the card.
 #[derive(Default)]
 pub(super) struct QuickPreviewState {
     /// Descriptions read for a card, the last one used last.
     cache: Vec<(PropertiesKey, Arc<TableProperties>)>,
+    /// The facts read for a collection or a key, the last one used last.
+    facts: Vec<(FactsKey, Arc<Facts>)>,
     /// The card Space opened: its row and the card.
     pinned: Option<(NavigatorNodeId, Entity<QuickPreviewCard>)>,
-    /// Descriptions asked of the driver (tests count them).
+    /// Descriptions and facts asked of the driver (tests count them).
     #[cfg(test)]
     pub(super) reads: usize,
+    /// What answers a collection card's reads in a test (no MongoDB server in the tests that are not live).
+    #[cfg(test)]
+    pub(super) mongo_source: Option<Arc<dyn Fn() -> Box<dyn MongoSource> + Send + Sync>>,
 }
 
 impl QuickPreviewState {
     fn cached(&mut self, key: &PropertiesKey) -> Option<Arc<TableProperties>> {
-        let at = self.cache.iter().position(|(cached, _)| cached == key)?;
-        let entry = self.cache.remove(at);
-        let found = Arc::clone(&entry.1);
-        self.cache.push(entry);
-        Some(found)
+        lru_get(&mut self.cache, key)
     }
 
     fn remember(&mut self, key: PropertiesKey, properties: Arc<TableProperties>) {
-        self.cache.retain(|(cached, _)| *cached != key);
-        self.cache.push((key, properties));
-        if self.cache.len() > CACHE {
-            self.cache.remove(0);
-        }
+        lru_put(&mut self.cache, key, properties);
     }
 
     /// The tree refreshed (a node, a connection, a structure change): what was read may be out of date.
     pub(super) fn forget(&mut self) {
         self.cache.clear();
+        self.facts.clear();
+    }
+
+    /// Facts kept for the next card (tests).
+    #[cfg(test)]
+    pub(super) fn facts_len(&self) -> usize {
+        self.facts.len()
     }
 
     /// The row the pinned card is of.
@@ -68,6 +101,7 @@ impl QuickPreviewState {
 /// How a card's read starts.
 enum Started {
     Ready(Arc<TableProperties>),
+    Facts(Arc<Facts>),
     Failed(String),
     Pending(Task<()>),
 }
@@ -75,6 +109,8 @@ enum Started {
 enum Phase {
     Loading,
     Ready(Arc<TableProperties>),
+    /// The card of a connection, a collection or a key.
+    Facts(Arc<Facts>),
     Failed(String),
 }
 
@@ -97,6 +133,7 @@ impl QuickPreviewCard {
     fn begin(&mut self, started: Started, root: Option<Entity<AppRoot>>, cx: &mut Context<Self>) {
         match started {
             Started::Ready(properties) => self.phase = Phase::Ready(properties),
+            Started::Facts(facts) => self.phase = Phase::Facts(facts),
             Started::Failed(error) => self.phase = Phase::Failed(error),
             Started::Pending(task) => self._load = Some(task),
         }
@@ -125,6 +162,31 @@ impl QuickPreviewCard {
         cx.notify();
     }
 
+    fn finish_facts(&mut self, result: Result<Arc<Facts>, String>, cx: &mut Context<Self>) {
+        self.phase = match result {
+            Ok(facts) => Phase::Facts(facts),
+            Err(error) => Phase::Failed(error),
+        };
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn facts_for_test(&self) -> Option<Arc<Facts>> {
+        match &self.phase {
+            Phase::Facts(facts) => Some(Arc::clone(facts)),
+            _ => None,
+        }
+    }
+
+    /// The error a card that failed shows.
+    #[cfg(test)]
+    pub(in crate::app) fn error_for_test(&self) -> Option<String> {
+        match &self.phase {
+            Phase::Failed(error) => Some(error.clone()),
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     pub(in crate::app) fn columns_for_test(&self) -> Option<Vec<String>> {
         match &self.phase {
@@ -138,22 +200,92 @@ fn key_flag(text: &'static str, color: gpui::Rgba) -> gpui::AnyElement {
     div().w(px(16.0)).flex_shrink_0().text_size(px(9.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(text).into_any_element()
 }
 
+/// The card's frame: width, padding, border and shadow, the same for every kind.
+fn frame() -> gpui::Div {
+    div()
+        .debug_selector(|| "quick-preview".into())
+        .w(px(CARD_WIDTH))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .p(px(10.0))
+        .bg(theme::background())
+        .border_1()
+        .border_color(theme::border())
+        .rounded(px(6.0))
+        .shadow_md()
+        .text_size(px(12.0))
+        .text_color(theme::text())
+}
+
+fn name_line(name: String) -> gpui::Div {
+    div().debug_selector({ let name = name.clone(); move || format!("sidebar-tooltip-name {name}") }).min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(name)
+}
+
+/// The card of a connection, a collection or a key: its name (and the logo of a connection's type), the facts, the list, the notes.
+fn render_facts(facts: &Facts) -> gpui::AnyElement {
+    let logo = facts.kind.and_then(super::navigator_ui::connection_brand_asset).map(|asset| crate::brand_logo::brand_logo(asset, 16.0));
+    let header = div().flex().items_center().gap(px(6.0)).children(logo).child(name_line(facts.title.clone()));
+    let rows = facts.rows.iter().map(|row| {
+        let selector = format!("quick-preview-fact {}", row.label);
+        div()
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(18.0))
+            .child(div().w(px(130.0)).flex_shrink_0().truncate().text_color(theme::text_muted()).child(row.label.clone()))
+            .children(row.tag.as_ref().map(|ty| super::connection_policy::type_badge(ty, "quick-preview-type-badge".into())))
+            .child(div().flex_1().min_w_0().truncate().child(row.value.clone()))
+    });
+    let list = facts.list_heading.as_ref().map(|heading| {
+        div()
+            .debug_selector(|| "quick-preview-list".into())
+            .flex()
+            .flex_col()
+            .text_size(px(11.5))
+            .child(div().h(px(18.0)).text_color(theme::text_muted()).child(heading.clone()))
+            .children(facts.list.iter().map(|(name, detail)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(18.0))
+                    .child(div().w(px(150.0)).flex_shrink_0().truncate().child(name.clone()))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(11.0)).text_color(theme::text_faint()).child(detail.clone()))
+            }))
+            .children(facts.list_more.as_ref().map(|more| div().text_size(px(11.0)).text_color(theme::text_faint()).child(more.clone())))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(header)
+        .child(div().debug_selector(|| "quick-preview-facts".into()).flex().flex_col().text_size(px(11.5)).children(rows))
+        .children(list)
+        .children(facts.notes.iter().map(|note| div().debug_selector(|| "quick-preview-note".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(note.clone())))
+        .into_any_element()
+}
+
 impl Render for QuickPreviewCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = match &self.id {
-            NavigatorNodeId::Object { schema, object, .. } if !schema.is_empty() => format!("{schema}.{object}"),
-            NavigatorNodeId::Object { object, .. } => object.clone(),
-            _ => String::new(),
-        };
+        if let Phase::Facts(facts) = &self.phase {
+            return frame().child(render_facts(facts));
+        }
+        let table = matches!(self.id, NavigatorNodeId::Object { .. });
+        let name = self.root.read_with(&*cx, |root, _| root.quick_preview_title(&self.id)).unwrap_or_default();
         let stats_lines = self.root.read_with(&*cx, |root, _| root.table_stats_of(&self.id)).ok().flatten().map(|stats| stats.tooltip_lines()).unwrap_or_default();
         let header = div()
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(div().debug_selector({ let name = name.clone(); move || format!("sidebar-tooltip-name {name}") }).font_weight(gpui::FontWeight::SEMIBOLD).child(name))
+            .child(name_line(name))
             .children(stats_lines.into_iter().map(|line| div().text_size(px(11.0)).text_color(theme::text_muted()).child(line)));
         let body: gpui::AnyElement = match &self.phase {
-            Phase::Loading => div().debug_selector(|| "quick-preview-loading".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(t!("quick_preview.loading")).into_any_element(),
+            Phase::Loading | Phase::Facts(_) => {
+                let text = if table { t!("quick_preview.loading") } else { t!("quick_preview.loading_facts") };
+                div().debug_selector(|| "quick-preview-loading".into()).text_size(px(11.0)).text_color(theme::text_muted()).child(text).into_any_element()
+            }
             Phase::Failed(error) => div().debug_selector(|| "quick-preview-error".into()).text_size(px(11.0)).text_color(theme::danger()).child(error.clone()).into_any_element(),
             Phase::Ready(properties) => {
                 let foreign: std::collections::HashSet<&str> = properties.foreign_keys.iter().flatten().flat_map(|key| key.columns.iter().map(String::as_str)).collect();
@@ -190,22 +322,7 @@ impl Render for QuickPreviewCard {
                     .into_any_element()
             }
         };
-        div()
-            .debug_selector(|| "quick-preview".into())
-            .w(px(CARD_WIDTH))
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .p(px(10.0))
-            .bg(theme::background())
-            .border_1()
-            .border_color(theme::border())
-            .rounded(px(6.0))
-            .shadow_md()
-            .text_size(px(12.0))
-            .text_color(theme::text())
-            .child(header)
-            .child(body)
+        frame().child(header).child(body)
     }
 }
 
@@ -225,22 +342,108 @@ impl AppRoot {
 }
 
 impl AppRoot {
-    /// Whether the row `id` is one that shows a card: a table, view or materialized view of a SQL connection. What the tree draws
-    /// reads only this (the tree and the connections: what it asks is watched); a driver that cannot describe a table says so in the card.
+    /// Whether the row `id` is one that shows a card: a table, view or materialized view of a SQL connection, a connection, a MongoDB
+    /// collection or view. What the tree draws reads only this (the tree and the connections: what it asks is watched); a
+    /// driver that cannot describe a table says so in the card.
     pub(in crate::app) fn quick_preview_row(&self, id: &NavigatorNodeId) -> bool {
-        let NavigatorNodeId::Object { connection, .. } = id else { return false };
-        ObjectKind::of(self.navigator.object_kind(id)).is_some() && self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| crate::sql_ddl::dialect_for(saved.kind).is_some())
+        match id {
+            NavigatorNodeId::Object { connection, .. } => {
+                ObjectKind::of(self.navigator.object_kind(id)).is_some() && self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| crate::sql_ddl::dialect_for(saved.kind).is_some())
+            }
+            NavigatorNodeId::Connection { connection } => self.saved_connections.iter().any(|saved| saved.matches_id(connection)),
+            NavigatorNodeId::Provider { .. } => self.mongo_node_target(id).is_some_and(|target| target.collection.is_some()),
+            _ => false,
+        }
     }
 
     /// [`Self::quick_preview_row`] on a connection whose driver describes tables: what Space (and a test) asks.
     pub(in crate::app) fn quick_preview_supported(&self, id: &NavigatorNodeId) -> bool {
-        let NavigatorNodeId::Object { connection, .. } = id else { return false };
-        self.quick_preview_row(id) && self.schema_compare_supported(connection)
+        match id {
+            NavigatorNodeId::Object { connection, .. } => self.quick_preview_row(id) && self.schema_compare_supported(connection),
+            _ => self.quick_preview_row(id),
+        }
     }
 
-    /// Starts the read of the columns of the row `id` for `card`: from what is loaded when there is any, else on the driver's session.
-    /// `None`: the row has nothing to describe.
+    /// The name the card of the row `id` leads with: `schema.table`, a connection's name, `database.collection`.
+    pub(in crate::app) fn quick_preview_title(&self, id: &NavigatorNodeId) -> String {
+        match id {
+            NavigatorNodeId::Object { schema, object, .. } if !schema.is_empty() => format!("{schema}.{object}"),
+            NavigatorNodeId::Object { object, .. } => object.clone(),
+            NavigatorNodeId::Connection { connection } => self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| saved.name.clone()).unwrap_or_default(),
+            NavigatorNodeId::Provider { .. } => match self.mongo_node_target(id) {
+                Some(MongoNodeTarget { database, collection: Some(collection), .. }) => format!("{database}.{collection}"),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        }
+    }
+
+    /// Starts the read of the row `id` for `card`: a table's columns from what is loaded when there is any, else on the driver's session;
+    /// a connection's facts at once; a collection's off the UI thread. `None`: the row has no card.
     fn quick_preview_read(&mut self, id: NavigatorNodeId, card: WeakEntity<QuickPreviewCard>, cx: &mut Context<Self>) -> Option<Started> {
+        match &id {
+            NavigatorNodeId::Object { .. } => self.table_preview_read(id, card, cx),
+            NavigatorNodeId::Connection { connection } => self.connection_facts(connection).map(|facts| Started::Facts(Arc::new(facts))),
+            NavigatorNodeId::Provider { .. } => {
+                let target = self.mongo_node_target(&id).filter(|target| target.collection.is_some())?;
+                Some(self.mongo_preview_read(id, target, card, cx))
+            }
+            _ => None,
+        }
+    }
+
+    /// The session the facts of `id` are read on (a reconnect makes a new one, so what was read on the old is not shown again).
+    fn facts_key(&self, id: &NavigatorNodeId, connection: &str) -> FactsKey {
+        FactsKey { id: id.clone(), session: self.driver_runtime.connection_ids.get(connection).copied().unwrap_or(0) }
+    }
+
+    /// Reads for the card with `work`; the answer is cached when it is good and applied only while the card lives (it owns the task).
+    fn spawn_facts(&mut self, key: FactsKey, work: Task<Result<Facts, String>>, card: WeakEntity<QuickPreviewCard>, cx: &mut Context<Self>) -> Started {
+        #[cfg(test)]
+        {
+            self.quick_preview.reads += 1;
+        }
+        Started::Pending(cx.spawn(async move |this, cx| {
+            let result = work.await.map(Arc::new);
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(facts) = &result {
+                    lru_put(&mut this.quick_preview.facts, key, Arc::clone(facts));
+                }
+                let _ = card.update(cx, |card, cx| card.finish_facts(result, cx));
+            });
+        }))
+    }
+
+    /// The card of a MongoDB collection or view: `listCollections`, `collStats` and the indexes, on the connection's session.
+    fn mongo_preview_read(&mut self, id: NavigatorNodeId, target: MongoNodeTarget, card: WeakEntity<QuickPreviewCard>, cx: &mut Context<Self>) -> Started {
+        let key = self.facts_key(&id, &target.connection);
+        if let Some(facts) = lru_get(&mut self.quick_preview.facts, &key) {
+            return Started::Facts(facts);
+        }
+        let (database, collection) = (target.database.clone(), target.collection.clone().unwrap_or_default());
+        let mut source = match self.mongo_preview_source(&target, &collection) {
+            Ok(source) => source,
+            Err(error) => return Started::Failed(error),
+        };
+        let work = cx.background_executor().spawn(async move { smol::unblock(move || quick_facts::read_collection(&mut *source, &database, &collection)).await });
+        self.spawn_facts(key, work, card, cx)
+    }
+
+    fn mongo_preview_source(&self, target: &MongoNodeTarget, collection: &str) -> Result<Box<dyn MongoSource>, String> {
+        #[cfg(test)]
+        if let Some(make) = &self.quick_preview.mongo_source {
+            return Ok(make());
+        }
+        if let Some(service) = self.scenario_ui.service.as_ref() {
+            let indexes = service.fixture().list_mongo_indexes(&target.connection, &target.database, collection);
+            return Ok(Box::new(quick_facts::FixtureMongo { indexes }));
+        }
+        let session = self.driver_runtime.sessions.get(&target.connection).cloned().ok_or_else(|| t!("app_dialogs.the_mongodb_connection_is_not").into_owned())?;
+        Ok(Box::new(SessionMongo::new(session, target.database.clone(), None)))
+    }
+
+    /// The columns of a table, view or materialized view (see [`Self::quick_preview_read`]).
+    fn table_preview_read(&mut self, id: NavigatorNodeId, card: WeakEntity<QuickPreviewCard>, cx: &mut Context<Self>) -> Option<Started> {
         let NavigatorNodeId::Object { connection, database, schema, object } = &id else { return None };
         let key = PropertiesKey {
             connection: connection.clone(),

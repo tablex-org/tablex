@@ -417,6 +417,8 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v018b-db2-sidebar", "connection-tree", "sample", |c| sweep_v018b_db2_sidebar(c, false)),
     ("v018b-db2-palette", "connection-tree", "sample", |c| sweep_v018b_db2_sidebar(c, true)),
     ("v018b-completion-detail", "connection-tree", "sample", sweep_v018b_completion_detail),
+    ("v019-hover-connection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "connection")),
+    ("v019-hover-mongo-collection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "mongo")),
 ];
 
 /// What a capture seed does in its window before the shot, if anything.
@@ -4069,6 +4071,42 @@ fn sweep_v018b_quick_preview(c: &mut SweepCapture, space: bool) -> Result<(), St
         sweep_hover_at(c, (SWEEP_TREE_X, y))?;
         c.settle();
     }
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The hover card of a connection row (a production connection, connected, with a route) or of a MongoDB collection (the fixture
+/// server's stats and indexes).
+fn sweep_v019_hover_card(c: &mut SweepCapture, subject: &str) -> Result<(), String> {
+    c.settle();
+    let id = c.with_app(|this, _, cx| {
+        let id = match subject {
+            "connection" => {
+                this.seed_connection_tree_scenario();
+                let pg = crate::ui_fixture::POSTGRES_ID;
+                this.navigator.toggle_expansion(&NavigatorNodeId::Connection { connection: crate::ui_fixture::MONGO_ID.into() });
+                this.connection_policy.set_profile(pg, crate::settings::connection::ConnectionProfile { type_id: crate::settings::connection::PRODUCTION.into(), ..Default::default() });
+                this.driver_runtime.server_versions.insert(pg.into(), 160_002);
+                NavigatorNodeId::Connection { connection: pg.into() }
+            }
+            "mongo" => {
+                this.seed_connection_tree_scenario();
+                let mongo = crate::ui_fixture::MONGO_ID;
+                if let Some(generation) = this.sessions.begin_connect(mongo) {
+                    this.sessions.finish_connect(mongo, generation, Ok(()));
+                }
+                this.navigator.visible_rows().into_iter().find(|row| row.label == "fixture_collection_00").map(|row| row.id).unwrap_or(NavigatorNodeId::Connection { connection: mongo.into() })
+            }
+            _ => unreachable!("a sweep subject"),
+        };
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+        id
+    });
+    c.settle();
+    let y = sweep_row_y(c, &id);
+    sweep_hover_at(c, (SWEEP_TREE_X, y))?;
+    c.settle();
     let name = c.name.clone();
     c.shot(&name, c.handle)
 }

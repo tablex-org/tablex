@@ -9,7 +9,7 @@
 //! The file is made of `crate::data_dictionary` (no GPUI): no host, port or user name is read into it. A write error keeps the dialog
 //! open with the error. Nothing is sent to the server but the catalog reads Schema Compare and the sidebar's table sizes already send.
 
-mod job;
+pub(super) mod job;
 // In a `tests` folder: it opens a driver session itself, which `no_app_code_opens_a_driver_session_except_through_the_connector` allows only there.
 #[cfg(test)]
 #[path = "tests/live.rs"]

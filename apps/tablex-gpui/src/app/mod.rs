@@ -157,6 +157,7 @@ mod virtual_keys;
 mod tab_bar;
 mod partitions;
 mod pg_extensions;
+mod quick_facts;
 mod quick_preview;
 mod table_stats;
 #[cfg(test)]

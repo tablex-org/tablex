@@ -9,3 +9,117 @@ quick_preview:
   no_columns:
     en: The table has no columns.
     vi: Bảng không có cột nào.
+  loading_facts:
+    en: Reading…
+    vi: Đang đọc…
+  answer_yes:
+    en: "Yes"
+    vi: "Có"
+  answer_no:
+    en: "No"
+    vi: "Không"
+  state_on:
+    en: "On"
+    vi: "Bật"
+  state_off:
+    en: "Off"
+    vi: "Tắt"
+  conn_driver:
+    en: Driver
+    vi: Driver
+  conn_environment:
+    en: Environment
+    vi: Môi trường
+  conn_group:
+    en: Group
+    vi: Nhóm
+  conn_ssh:
+    en: SSH tunnel
+    vi: Đường hầm SSH
+  conn_proxy:
+    en: Proxy
+    vi: Proxy
+  conn_tls:
+    en: TLS
+    vi: TLS
+  conn_tls_on:
+    en: "On · %{mode}"
+    vi: "Bật · %{mode}"
+  conn_read_only:
+    en: Read only
+    vi: Chỉ đọc
+  conn_agent:
+    en: Agent access
+    vi: Quyền của agent
+  conn_status:
+    en: Status
+    vi: Trạng thái
+  conn_server_version:
+    en: Server version
+    vi: Phiên bản máy chủ
+  conn_connected_since:
+    en: Connected since
+    vi: Kết nối từ
+  mongo_type:
+    en: Type
+    vi: Loại
+  mongo_collection:
+    en: Collection
+    vi: Collection
+  mongo_view:
+    en: View
+    vi: View
+  mongo_time_series:
+    en: Time-series collection
+    vi: Collection chuỗi thời gian
+  mongo_capped_collection:
+    en: Capped collection
+    vi: Collection giới hạn dung lượng
+  mongo_documents:
+    en: Documents
+    vi: Số document
+  mongo_data_size:
+    en: Data size
+    vi: Kích thước dữ liệu
+  mongo_storage_size:
+    en: Storage size
+    vi: Dung lượng lưu trữ
+  mongo_avg_size:
+    en: Average document size
+    vi: Kích thước document trung bình
+  mongo_capped:
+    en: Capped
+    vi: Giới hạn dung lượng
+  mongo_capped_max:
+    en: "Yes · up to %{size}"
+    vi: "Có · tối đa %{size}"
+  mongo_time_series_flag:
+    en: Time-series
+    vi: Chuỗi thời gian
+  mongo_validator:
+    en: Validator
+    vi: Validator
+  mongo_view_on:
+    en: View on
+    vi: View của
+  mongo_pipeline:
+    en: Pipeline
+    vi: Pipeline
+  mongo_stages:
+    en: "%{count} stage%{s}"
+    vi: "%{count} stage"
+  mongo_indexes:
+    en: "Indexes (%{count})"
+    vi: "Index (%{count})"
+  mongo_more_indexes:
+    en: "and %{count} more indexes"
+    vi: "và %{count} index nữa"
+  mongo_stats_unreadable:
+    en: "Storage statistics are not readable: %{reason}"
+    vi: "Không đọc được thống kê lưu trữ: %{reason}"
+  mongo_stats_unavailable:
+    en: This driver cannot read storage statistics.
+    vi: Driver này không đọc được thống kê lưu trữ.
+  mongo_indexes_unreadable:
+    en: "The indexes are not readable: %{reason}"
+    vi: "Không đọc được các index: %{reason}"

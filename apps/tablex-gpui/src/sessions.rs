@@ -95,6 +95,8 @@ pub struct ConnectionSessions {
     /// Live sessions the computer slept under: nothing says they died, nothing vouches that they
     /// did not. The next use reconnects them first (see `app::recovery`).
     stale: HashSet<String>,
+    /// When each live session finished connecting (the quick preview of a connection row says it).
+    connected_at: HashMap<String, std::time::SystemTime>,
     /// Counts the changes of what a connection shows (its status, and being dropped): a view that draws
     /// them knows it is out of date when this moved.
     revision: u64,
@@ -122,6 +124,7 @@ impl ConnectionSessions {
             ConnectionStatus::Disconnected | ConnectionStatus::Failed(_) => {
                 self.dropped.remove(connection);
                 self.stale.remove(connection);
+                self.connected_at.remove(connection);
                 self.next_generation = self.next_generation.wrapping_add(1);
                 let generation = self.next_generation;
                 self.generations.insert(connection.to_string(), generation);
@@ -146,7 +149,10 @@ impl ConnectionSessions {
         match self.statuses.get_mut(connection) {
             Some(status) if matches!(status, ConnectionStatus::Connecting) => {
                 *status = match result {
-                    Ok(()) => ConnectionStatus::Connected,
+                    Ok(()) => {
+                        self.connected_at.insert(connection.to_string(), std::time::SystemTime::now());
+                        ConnectionStatus::Connected
+                    }
                     Err(error) => ConnectionStatus::Failed(redact_secrets(&error)),
                 };
                 self.revision += 1;
@@ -172,6 +178,7 @@ impl ConnectionSessions {
         }
         self.generations.remove(connection);
         self.stale.remove(connection);
+        self.connected_at.remove(connection);
         self.statuses
             .insert(connection.to_string(), ConnectionStatus::Failed(reason));
         self.revision += 1;
@@ -196,6 +203,11 @@ impl ConnectionSessions {
         self.dropped.contains(connection)
     }
 
+    /// When the live session of `connection` finished connecting.
+    pub fn connected_since(&self, connection: &str) -> Option<std::time::SystemTime> {
+        self.connected_at.get(connection).copied().filter(|_| self.is_connected(connection))
+    }
+
     pub fn generation(&self, connection: &str) -> Option<u64> {
         self.generations.get(connection).copied()
     }
@@ -205,6 +217,7 @@ impl ConnectionSessions {
     pub fn disconnect(&mut self, connection: &str) -> bool {
         self.generations.remove(connection);
         self.stale.remove(connection);
+        self.connected_at.remove(connection);
         let removed = self.statuses.remove(connection);
         if removed.is_some() {
             self.revision += 1;
@@ -266,6 +279,21 @@ mod tests {
             sessions.begin_connect(CONN).is_some(),
             "disconnected allows reconnect"
         );
+    }
+
+    #[test]
+    fn a_session_knows_since_when_it_is_connected() {
+        let mut sessions = ConnectionSessions::default();
+        assert!(sessions.connected_since(CONN).is_none());
+        let generation = sessions.begin_connect(CONN).expect("connect should start");
+        assert!(sessions.connected_since(CONN).is_none(), "not connected yet");
+        sessions.finish_connect(CONN, generation, Ok(()));
+        assert!(sessions.connected_since(CONN).is_some());
+        assert!(sessions.mark_lost(CONN));
+        assert!(sessions.connected_since(CONN).is_none(), "a lost session has no time");
+        let generation = sessions.begin_connect(CONN).expect("reconnect");
+        sessions.finish_connect(CONN, generation, Err("refused".into()));
+        assert!(sessions.connected_since(CONN).is_none());
     }
 
     #[test]

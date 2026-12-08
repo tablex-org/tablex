@@ -54,6 +54,11 @@ pub(in crate::app) trait MongoSource: Send {
     fn validator(&mut self, collection: &str) -> Result<Option<String>, String>;
     fn sample(&mut self, collection: &str, size: u32, cancel: &AtomicBool) -> Result<Sample, String>;
     fn indexes(&mut self, collection: &str) -> Result<Vec<MongoIndexInfo>, String>;
+    /// The server's reply to one read-only command on the database, `None` when the driver cannot run commands (the quick preview of a
+    /// collection reads `listCollections` and `collStats` through it).
+    fn command(&mut self, _command: serde_json::Value) -> Result<Option<serde_json::Value>, String> {
+        Ok(None)
+    }
 }
 
 pub(super) struct MongoWork {
@@ -215,7 +220,7 @@ fn index_of(info: &MongoIndexInfo) -> DictIndex {
 
 /// The user's MongoDB session, through the lock-free runner every read of a tab uses (a server that does not answer must not queue the
 /// session's own page bookkeeping behind this read).
-pub(super) struct SessionMongo {
+pub(in crate::app) struct SessionMongo {
     pub(super) session: Arc<SharedDriverSession>,
     pub(super) database: String,
     /// The navigator's own request for the collections of the database (what the tree asks when it expands it).
@@ -225,7 +230,7 @@ pub(super) struct SessionMongo {
 }
 
 impl SessionMongo {
-    pub(super) fn new(session: Arc<SharedDriverSession>, database: String, list_request: Option<engine_driver_api::NavigatorRequest>) -> Self {
+    pub(in crate::app) fn new(session: Arc<SharedDriverSession>, database: String, list_request: Option<engine_driver_api::NavigatorRequest>) -> Self {
         Self { session, database, list_request, use_command: true }
     }
 
@@ -324,6 +329,10 @@ impl MongoSource for SessionMongo {
             self.sample_by_pages(collection, size, cancel, &mut sampler)?;
         }
         Ok(sampler.finish())
+    }
+
+    fn command(&mut self, command: serde_json::Value) -> Result<Option<serde_json::Value>, String> {
+        SessionMongo::command(self, command)
     }
 
     fn indexes(&mut self, collection: &str) -> Result<Vec<MongoIndexInfo>, String> {
