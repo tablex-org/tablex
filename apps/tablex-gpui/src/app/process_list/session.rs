@@ -80,13 +80,24 @@ impl ProcessSession for RedisProcess {
     /// One row per client: its line of `CLIENT LIST`, and `1` when it is this session.
     fn rows(&mut self, command: &str) -> Result<TextRows, ReadError> {
         let batch = self.redis.query("redis.command", crate::redis::command_payload_each(command, false, "nodes"), 0).map_err(too_old_for_clients)?;
-        // Every node of a cluster lists its own clients (their ids count per node): a line says which node it is from, and
-        // none of them is marked as this session, which the ids cannot tell.
+        // Every node of a cluster lists its own clients, and a client's id is its node's. This session has one connection to each
+        // node, the one that listed: `CLIENT ID` on each node says which line is the app's own.
         let nodes = node_texts(&batch);
         if !nodes.is_empty() {
+            let own: std::collections::HashMap<String, String> = self
+                .redis
+                .query("redis.command", crate::redis::command_payload_each("CLIENT ID", false, "nodes"), 0)
+                .map(|ids| node_texts(&ids).into_iter().map(|(node, id)| (node, id.trim().to_owned())).collect())
+                .unwrap_or_default();
             return Ok(nodes
                 .iter()
-                .flat_map(|(node, text)| text.lines().filter(|line| !line.trim().is_empty()).map(move |line| vec![Some(format!("node={node} {line}")), Some("0".to_owned())]))
+                .flat_map(|(node, text)| {
+                    let own_id = own.get(node).cloned();
+                    text.lines().filter(|line| !line.trim().is_empty()).map(move |line| {
+                        let mine = own_id.as_deref().is_some_and(|id| redis_field(line, "id") == Some(id));
+                        vec![Some(format!("node={node} {line}")), Some(if mine { "1" } else { "0" }.to_owned())]
+                    })
+                })
                 .collect());
         }
         let own = self.own_id().map(str::to_owned);

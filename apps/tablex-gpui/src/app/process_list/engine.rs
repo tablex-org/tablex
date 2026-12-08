@@ -318,6 +318,8 @@ impl ProcessEngine {
             Some("tidb") => Some(&TIDB),
             // FerretDB has no `$currentOp`.
             Some("ferretdb") => None,
+            // A cluster's clients are told apart by their node: a column of its own.
+            _ if saved.kind == ConnectionKind::Redis && crate::connections::redis_mode_of_uri(&saved.uri) == Some("cluster") => Some(&REDIS_CLUSTER),
             _ => Self::of(saved.kind),
         }
     }
@@ -1136,19 +1138,27 @@ pub(super) fn redis_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn redis_row(row: &Fields) -> Result<ProcessRow, String> {
+    redis_row_of(row, false)
+}
+
+/// The same for a cluster, whose rows have a Node column after the ID.
+fn redis_cluster_row(row: &Fields) -> Result<ProcessRow, String> {
+    redis_row_of(row, true)
+}
+
+fn redis_row_of(row: &Fields, cluster: bool) -> Result<ProcessRow, String> {
     let line = row.text(0)?;
     let field = |key: &str| redis_field(line, key).unwrap_or("");
     let id: u64 = field("id").parse().map_err(|_| t!("process_list.is_not_a_session_id", text = field("id")).into_owned())?;
     let seconds = |key: &str| field(key).parse::<f64>().ok().filter(|seconds| seconds.is_finite()).unwrap_or(0.0).max(0.0);
     let (age, idle) = (seconds("age"), seconds("idle"));
     let (user, command) = (field("user"), field("cmd"));
-    // A line of a cluster node says which (`node=host:port`); the address of the client is shown with it.
+    // A line of a cluster node says which (`node=host:port`).
     let node = field("node");
-    let address = if node.is_empty() { field("addr").to_owned() } else { format!("{} on {node}", field("addr")) };
-    let cells = vec![
+    let mut cells = vec![
         id.to_string(),
         user.to_owned(),
-        address,
+        field("addr").to_owned(),
         field("name").to_owned(),
         field("db").to_owned(),
         duration_text(age),
@@ -1156,6 +1166,9 @@ fn redis_row(row: &Fields) -> Result<ProcessRow, String> {
         String::new(),
         field("flags").to_owned(),
     ];
+    if cluster {
+        cells.insert(1, node.to_owned());
+    }
     Ok(Parts {
         // An id is the node's own: in a cluster the kill names the node too.
         target: if node.is_empty() { Target::Number(id) } else { Target::Text(format!("{node} {id}")) },
@@ -1172,7 +1185,7 @@ fn redis_row(row: &Fields) -> Result<ProcessRow, String> {
         own: row.flag(1)?,
         seconds: age,
     }
-    .build(0, 7))
+    .build(0, if cluster { 8 } else { 7 }))
 }
 
 /// `CLIENT KILL ID <id>`: the id is parsed as a number and printed as one.
@@ -1186,6 +1199,32 @@ fn redis_kill(target: &Target) -> Option<String> {
         }
     }
 }
+
+static REDIS_CLUSTER_COLUMNS: [Column; 10] = [
+    number("ID", 140.0),
+    column("Node", 150.0),
+    column("User", 100.0),
+    column("Address", 160.0),
+    column("Name", 120.0),
+    number("Database", 90.0),
+    number("Age", 90.0),
+    number("Idle", 90.0),
+    column("Command", 200.0),
+    column("Flags", 80.0),
+];
+
+/// The clients of a cluster: every node lists its own, so an id means something with its node.
+static REDIS_CLUSTER: ProcessEngine = ProcessEngine {
+    label: "Redis",
+    list: REDIS_LIST,
+    columns: &REDIS_CLUSTER_COLUMNS,
+    parse: redis_cluster_row,
+    cancel: None,
+    kill: Some(Action { label: "Kill Session", question: "Kill this connection?", statement: redis_kill }),
+    blocked_column: None,
+    waits: &[],
+    locks: None,
+};
 
 static REDIS: ProcessEngine = ProcessEngine {
     label: "Redis",
@@ -1711,9 +1750,25 @@ mod tests {
     fn a_cluster_client_names_its_node_and_is_ended_on_it() {
         let engine = ProcessEngine::of(ConnectionKind::Redis).expect("Redis has a process list");
         let line = "node=10.0.4.3:7001 id=21 addr=10.0.4.13:51630 name=api age=86390 idle=1 flags=N db=0 cmd=set user=app";
-        let rows = engine.rows(&vec![vec![Some(line.to_owned()), Some("0".to_owned())]]).unwrap();
+        let saved = |uri: &str| SavedConnection {
+            id: uuid::Uuid::nil(),
+            name: "c".into(),
+            uri: uri.into(),
+            kind: ConnectionKind::Redis,
+            save_password: false,
+            is_pinned: false,
+            disabled: false,
+            ssh_tunnel: false,
+            preset: None,
+        };
+        assert!(std::ptr::eq(ProcessEngine::for_connection(&saved("redis://h:7000?mode=sentinel")).unwrap(), engine));
+        let engine = ProcessEngine::for_connection(&saved("redis://h:7000?mode=cluster&nodes=h2:7000")).unwrap();
+        let titles: Vec<&str> = engine.columns.iter().map(|column| column.title).collect();
+        assert_eq!(titles, ["ID", "Node", "User", "Address", "Name", "Database", "Age", "Idle", "Command", "Flags"]);
+        let rows = engine.rows(&vec![vec![Some(line.to_owned()), Some("1".to_owned())]]).unwrap();
         let row = &rows[0];
-        assert!(row.cells[2].contains("10.0.4.13:51630") && row.cells[2].contains("10.0.4.3:7001"), "{}", row.cells[2]);
+        assert_eq!((row.cells[1].as_ref(), row.cells[3].as_ref(), row.cells[8].as_ref()), ("10.0.4.3:7001", "10.0.4.13:51630", "set"));
+        assert!(row.own && row.cells[0].contains("(this app)"), "{}", row.cells[0]);
         let kill = engine.action(ActionKind::Kill).expect("a client can be ended");
         assert_eq!(kill.statement(&row.target).as_deref(), Some("ON 10.0.4.3:7001 CLIENT KILL ID 21"));
         // The id of a client of one server has no node, and its statement is the plain one.
