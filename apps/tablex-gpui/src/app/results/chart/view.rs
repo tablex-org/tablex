@@ -269,7 +269,7 @@ impl AppRoot {
                     .child(field(
                         "chart.field_values",
                         "chart-values",
-                        190.0,
+                        170.0,
                         Combobox::new(&values_state)
                             .with_size(Size::Small)
                             .placeholder(if count { tstatic!("chart.rows") } else { tstatic!("chart.choose_columns") })
@@ -290,7 +290,7 @@ impl AppRoot {
                     .child(field(
                         "chart.field_series_by",
                         "chart-series",
-                        150.0,
+                        140.0,
                         Select::new(&series_state)
                             .id(("chart-series-select", tab_id))
                             .with_size(Size::Small)
@@ -305,7 +305,6 @@ impl AppRoot {
         let export = |format: ChartExportFormat, selector: &'static str, tooltip: &'static str| {
             Button::new((selector, tab_id))
                 .label(format.label())
-                .icon(Icon::empty().path("icons/download.svg").size(px(14.0)))
                 .with_size(Size::Small)
                 .compact()
                 .ghost()
@@ -314,10 +313,17 @@ impl AppRoot {
                 .debug_selector(move || selector.into())
                 .on_click(cx.listener(move |this, _, _, cx| this.export_chart(tab_id, format, cx)))
         };
-        let strip = strip
-            .child(div().flex_1().min_w(px(0.0)))
-            .child(export(ChartExportFormat::Png, "chart-export-png", "chart.save_png"))
-            .child(export(ChartExportFormat::Svg, "chart-export-svg", "chart.save_svg"));
+        // Text only, side by side at the right end: with a download icon each, the pair wrapped onto a second row of a 1360 px window.
+        let strip = strip.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .flex_shrink_0()
+                .ml_auto()
+                .child(export(ChartExportFormat::Png, "chart-export-png", "chart.save_png"))
+                .child(export(ChartExportFormat::Svg, "chart-export-svg", "chart.save_svg")),
+        );
 
         let body = match &outcome {
             None => message(&t!("chart.preparing"), false),

@@ -509,6 +509,19 @@ fn empty_non_numeric_and_too_wide_results_say_why_there_is_no_chart(cx: &mut Tes
 }
 
 #[gpui::test]
+fn the_settings_and_the_export_buttons_share_one_row_in_a_1360_px_window(cx: &mut TestAppContext) {
+    let (app, visual) = chart_app(cx, sales_batch(8));
+    visual.simulate_resize(gpui::size(gpui::px(1360.0), gpui::px(800.0)));
+    show_chart(&app, visual);
+    let strip = visual.debug_bounds("chart-settings").expect("the settings strip");
+    for selector in ["chart-kind", "chart-series", "chart-export-png", "chart-export-svg"] {
+        let bounds = visual.debug_bounds(selector).expect(selector);
+        assert!(bounds.top() >= strip.top() && bounds.bottom() <= strip.top() + gpui::px(40.0), "{selector} {bounds:?} is not on the first row of {strip:?}");
+    }
+    assert!(strip.size.height < gpui::px(48.0), "one row: {strip:?}");
+}
+
+#[gpui::test]
 fn an_empty_result_and_too_many_series_each_get_their_message(cx: &mut TestAppContext) {
     let (app, visual) = chart_app(cx, sales_batch(0));
     show_chart(&app, visual);
