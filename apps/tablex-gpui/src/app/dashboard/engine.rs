@@ -216,7 +216,7 @@ const MONGO_FIELDS: [(&str, &[&str], f64); 19] = [
     ("op_getmore", &["opcounters", "getmore"], 1.0),
     ("op_command", &["opcounters", "command"], 1.0),
     ("conn_current", &["connections", "current"], 1.0),
-    ("conn_available", &["connections", "available"], 1.0),
+    ("conn_active", &["connections", "active"], 1.0),
     ("net_in", &["network", "bytesIn"], 1.0),
     ("net_out", &["network", "bytesOut"], 1.0),
     ("mem_resident", &["mem", "resident"], MIB),
@@ -231,7 +231,7 @@ const MONGO_FIELDS: [(&str, &[&str], f64); 19] = [
 ];
 
 const MONGO_CHARTS: &[ChartDef] = &[
-    chart("connections", Unit::Count, &[gauge("Connected", "conn_current"), gauge("Available", "conn_available")]),
+    chart("connections", Unit::Count, &[gauge("Connected", "conn_current"), gauge("Active", "conn_active")]),
     chart("ops_read", Unit::PerSec, &[rate("Query", &["op_query"]), rate("Getmore", &["op_getmore"])]),
     chart("ops_write", Unit::PerSec, &[rate("Inserted", &["op_insert"]), rate("Updated", &["op_update"]), rate("Deleted", &["op_delete"])]),
     chart("ops", Unit::PerSec, &[rate("", &["op_command"])]),
@@ -649,7 +649,7 @@ mod tests {
         let values = parse_mongo_server_status(&status_7_0()).unwrap();
         assert_eq!(values.len(), MONGO_FIELDS.len());
         assert_eq!((get(&values, "op_query"), get(&values, "op_command")), (Some(7000.0), Some(120_000.0)));
-        assert_eq!((get(&values, "conn_current"), get(&values, "conn_available")), (Some(41.0), Some(51_159.0)));
+        assert_eq!((get(&values, "conn_current"), get(&values, "conn_active")), (Some(41.0), Some(3.0)));
         assert_eq!((get(&values, "net_in"), get(&values, "net_out")), (Some(5.0e9), Some(9.0e9)));
         assert_eq!(get(&values, "mem_resident"), Some(2048.0 * 1_048_576.0), "megabytes become bytes");
         assert_eq!((get(&values, "wt_cache_used"), get(&values, "wt_cache_max")), (Some(1.5e9), Some(3_221_225_472.0)));

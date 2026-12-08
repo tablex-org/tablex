@@ -88,7 +88,6 @@ fn series_label(english: &str) -> std::borrow::Cow<'static, str> {
         "Out" => t!("dashboard.s_out"),
         "Query" => t!("dashboard.s_query"),
         "Getmore" => t!("dashboard.s_getmore"),
-        "Available" => t!("dashboard.s_available"),
         "Used" => t!("dashboard.s_used"),
         "Maximum" => t!("dashboard.s_maximum"),
         "Readers" => t!("dashboard.s_readers"),

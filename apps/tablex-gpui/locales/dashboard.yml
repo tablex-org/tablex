@@ -174,9 +174,6 @@ dashboard:
   s_getmore:
     en: "Getmore"
     vi: "Getmore"
-  s_available:
-    en: "Available"
-    vi: "Còn trống"
   s_used:
     en: "Used"
     vi: "Đã dùng"

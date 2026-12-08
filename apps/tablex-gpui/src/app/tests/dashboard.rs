@@ -414,7 +414,7 @@ fn redis_reads_info_through_the_commands_path(cx: &mut TestAppContext) {
 fn mongo_status(queries: i64, inserts: i64, bytes_in: i64) -> serde_json::Value {
     let long = |n: i64| serde_json::json!({ "$numberLong": n.to_string() });
     serde_json::json!({
-        "connections": { "current": 12, "available": 800 },
+        "connections": { "current": 12, "available": 800, "active": 2 },
         "mem": { "resident": 512 },
         "network": { "bytesIn": long(bytes_in), "bytesOut": long(bytes_in * 10) },
         "opcounters": { "insert": long(inserts), "query": long(queries), "update": long(0), "delete": long(0), "getmore": long(0), "command": long(queries * 2) },
