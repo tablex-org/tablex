@@ -609,20 +609,10 @@ pub(crate) fn parse(input: &str) -> Result<Parsed, String> {
     interpret(segments(text)?)
 }
 
-/// One `db.<collection>.aggregate(<pipeline>[, <options>])` read out of a script, with the
-/// pipeline as it was written (comments kept), for a client that has an aggregation builder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptAggregate {
-    /// The database of a `db.getSiblingDB(name)` prefix.
-    pub database: Option<String>,
-    pub collection: String,
-    pub pipeline: String,
-}
-
-/// The aggregation `text` is, when it is exactly one call: `db.<coll>.aggregate([...])` or
-/// `db.getCollection("<coll>").aggregate([...])`, with comments and a trailing `;` allowed.
-/// Several statements, a `find` or any other command give `None`.
-pub fn single_aggregate(text: &str) -> Option<ScriptAggregate> {
+/// The one statement of `text`, from its first word (leading comments and whitespace skipped) to
+/// the end of the statement (a trailing `;` and what follows it as a comment are not part of it),
+/// when it starts with `db`. Several statements, or none, give `None`.
+fn sole_db_statement(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
     let mut ends = Vec::new();
     walk(bytes, 0, bytes.len(), |i, depth| {
@@ -643,14 +633,39 @@ pub fn single_aggregate(text: &str) -> Option<ScriptAggregate> {
     let &[(start, end)] = spans.as_slice() else {
         return None;
     };
-    let statement = &text[skip_trivia(bytes, start)..end];
-    let call = statement.trim_end();
+    let call = text[skip_trivia(bytes, start)..end].trim_end();
     let starts_with_db = call
         .strip_prefix("db")
         .is_some_and(|rest| rest.chars().next().is_some_and(|ch| ch == '.' || ch == '[' || ch.is_whitespace()));
-    if !starts_with_db {
-        return None;
-    }
+    starts_with_db.then_some(call)
+}
+
+/// [`parse`] for a text that may begin with `//` or `/* */` comments (a pipeline a client wrote with
+/// notes above it): the one `db...` statement after them is read as `parse` reads it, so what it
+/// does is judged the same way (`$out` and `$merge` stay writes). Text without comments goes
+/// through `parse` unchanged.
+pub(crate) fn parse_skipping_comments(text: &str) -> Result<Parsed, String> {
+    parse(text).or_else(|why| match sole_db_statement(text) {
+        Some(call) => parse(call),
+        None => Err(why),
+    })
+}
+
+/// One `db.<collection>.aggregate(<pipeline>[, <options>])` read out of a script, with the
+/// pipeline as it was written (comments kept), for a client that has an aggregation builder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptAggregate {
+    /// The database of a `db.getSiblingDB(name)` prefix.
+    pub database: Option<String>,
+    pub collection: String,
+    pub pipeline: String,
+}
+
+/// The aggregation `text` is, when it is exactly one call: `db.<coll>.aggregate([...])` or
+/// `db.getCollection("<coll>").aggregate([...])`, with comments and a trailing `;` allowed.
+/// Several statements, a `find` or any other command give `None`.
+pub fn single_aggregate(text: &str) -> Option<ScriptAggregate> {
+    let call = sole_db_statement(text)?;
     let parsed = parse(call).ok()?;
     let Command::Aggregate { collection, .. } = parsed.command else {
         return None;

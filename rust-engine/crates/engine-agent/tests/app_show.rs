@@ -258,6 +258,23 @@ fn a_query_that_would_change_data_is_only_shown_never_run() {
             let outcome = layer.call("execute_and_show", json!({"connection_id": MONGO, "query": query}));
             assert_eq!(code(&outcome), "agent.write_refused", "{query}");
         }
+        // Comments above or inside a pipeline do not hide what it does: a read still runs, `$out` and
+        // `$merge` still never do.
+        for query in [
+            "// the orders of 2024\ndb.orders.aggregate([{$match: {y: 2024}}])",
+            "/* notes */ db.orders.aggregate([\n  // by status\n  {$group: {_id: '$s'}}\n]);",
+        ] {
+            ok(layer.call("execute_and_show", json!({"connection_id": MONGO, "query": query})));
+        }
+        for query in [
+            "// save it\ndb.orders.aggregate([{$match: {}}, {$out: 'copy'}])",
+            "/* x */ db.orders.aggregate([{$merge: {into: 'copy'}}])",
+            "// two\ndb.orders.aggregate([{$match: {}}]); db.orders.drop()",
+            "// c\ndb.orders.deleteMany({})",
+        ] {
+            let outcome = layer.call("execute_and_show", json!({"connection_id": MONGO, "query": query}));
+            assert_eq!(code(&outcome), "agent.write_refused", "{query}");
+        }
         // Redis: a read runs, a write does not.
         ok(layer.call("execute_and_show", json!({"connection_id": REDIS, "query": "GET k"})));
         let outcome = layer.call("execute_and_show", json!({"connection_id": REDIS, "query": "SET k v"}));

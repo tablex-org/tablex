@@ -4420,7 +4420,7 @@ impl ToolLayer {
             Language::Redis => Some(classify_redis_agent(query)),
             // One shell command that reads (the parser accepts nothing else in the text).
             Language::Mongo => {
-                return match crate::mongo_shell::parse(query) {
+                return match crate::mongo_shell::parse_skipping_comments(query) {
                     Ok(parsed) if parsed.command.class() == crate::mongo_shell::Class::Read => Ok(()),
                     _ => Err(AgentError::WriteRefused(
                         "this MongoDB script cannot be judged to be one read (find, count, aggregate without $out or $merge, getIndexes, ...), so it is not run from here; call with run false to put it in the editor and let the user run it".into(),
