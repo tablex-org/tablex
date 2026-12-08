@@ -580,7 +580,7 @@ impl Family {
             Self::Redis => (parse_redis_info(&session.redis_info()?), Top::Hidden),
             Self::Mongo => (parse_mongo_server_status(&session.server_status()?)?, Top::Hidden),
             Self::SqlServer => {
-                let denied = ["VIEW SERVER STATE", "VIEW SERVER PERFORMANCE STATE", "VIEW DATABASE STATE"];
+                let denied = ["VIEW SERVER STATE", "VIEW SERVER PERFORMANCE STATE", "VIEW DATABASE STATE", "does not have permission"];
                 let rows = session.rows(MSSQL_SQL).map_err(|error| view_access_error(error, &denied, t!("dashboard.mssql_no_view_state").into_owned()))?;
                 (parse_mssql(&rows), Top::Hidden)
             }

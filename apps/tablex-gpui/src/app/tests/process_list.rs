@@ -1701,3 +1701,142 @@ fn live_timescaledb_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it
     use_preset("timescaledb");
     pl_live_blocking(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_TIMESCALE_URI", false);
 }
+
+// MongoDB and Redis, live: an operation (a `$where` that sleeps) found by the tag in its command and cancelled with `killOp`; a second
+// client found by its `CLIENT ID` and ended with `CLIENT KILL ID`, while the client the list is read through is marked and kept.
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MONGO_URI (a MongoDB container)"]
+fn live_mongodb_a_long_operation_is_found_and_cancelled_with_kill_op(cx: &mut TestAppContext) {
+    let Ok(uri) = std::env::var("TABLEX_TEST_MONGO_URI") else {
+        eprintln!("skipped: set TABLEX_TEST_MONGO_URI to a dedicated container URI");
+        return;
+    };
+    let rig = nav_rig(cx, ConnectionKind::Mongodb, ("dbengine-mongo", "abi-v2"), &uri);
+    let SqlRig { app, visual, key, handle, .. } = rig;
+    let mut rig = PlRig { app, visual, server: Default::default() };
+    rig.open(&key);
+    assert!(rig.snapshot().error.is_none(), "{:?}", rig.snapshot());
+    // The tab's own `$currentOp` is in the list, marked.
+    assert!(rig.snapshot().cells.iter().any(|cells| cells[0].contains("(this app)")), "{:?}", rig.snapshot().cells);
+    let worker = handle.connect(&serde_json::json!({ "uri": uri }).to_string()).unwrap_or_else(|error| panic!("a second connection: {error}"));
+    let database = format!("tablex_pl_live_{}", std::process::id());
+    let run = move |command: serde_json::Value, database: &str| {
+        let runner = worker.query_runner().expect("a runner");
+        let request = serde_json::json!({ "operation_id": runner.operation_id().0, "database": database, "command": command, "read_only": false });
+        runner.mongo_command(&request.to_string())
+    };
+    run(serde_json::json!({ "insert": "load", "documents": [{ "_id": 1 }] }), &database).expect("a document to scan");
+    let tag = format!("tagpl{}", &uuid::Uuid::new_v4().to_simple().to_string()[..10]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let started = std::time::Instant::now();
+    let sleeper = database.clone();
+    let tagged = tag.clone();
+    std::thread::spawn(move || {
+        let reply = run(serde_json::json!({ "find": "load", "filter": { "$where": format!("sleep(30000) || true /* {tagged} */") } }), &sleeper);
+        let _ = sender.send((reply.map_err(|error| error.to_string()), started.elapsed()));
+        let _ = run(serde_json::json!({ "dropDatabase": 1 }), &sleeper);
+    });
+    oa_type(rig.visual, "process-list-filter", &tag);
+    let mut found = false;
+    for _ in 0..40 {
+        rig.click("process-list-refresh");
+        rig.wait_idle();
+        if rig.snapshot().keys.len() == 1 {
+            found = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    assert!(found, "the long operation is in the list: {:?}", rig.snapshot());
+    rig.select(0);
+    let id = rig.snapshot().selected.expect("a selected row");
+    assert!(rig.snapshot().cancel_enabled && !rig.snapshot().kill_enabled);
+    rig.click("process-list-cancel");
+    assert!(rig.dialog_open());
+    let shown = rig.dialog_sql();
+    eprintln!("cancel: {shown}");
+    assert!(shown.contains("\"killOp\":1") && shown.contains(&id), "{shown}");
+    rig.click("process-confirm-run");
+    let (reply, took) = loop {
+        rig.visual.run_until_parked();
+        match receiver.try_recv() {
+            Ok(done) => break done,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                assert!(started.elapsed() < std::time::Duration::from_secs(20), "the operation did not end");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    eprintln!("cancel: ended after {took:?}: {reply:?}");
+    assert!(took < std::time::Duration::from_secs(20), "it ended after {took:?}");
+    assert!(reply.as_ref().map_or(true, |reply| reply.contains("interrupted") || reply.contains("\"ok\"")), "{reply:?}");
+    rig.wait_idle();
+    assert!(rig.snapshot().error.is_none(), "{:?}", rig.snapshot());
+}
+
+fn pl_live_redis_clients(cx: &mut TestAppContext, env: &str) {
+    use crate::app::accounts::DriverCatalog;
+    use crate::grid_arrow::{ArrowCellReader, BinaryDisplay};
+    let Ok(uri) = std::env::var(env) else {
+        eprintln!("skipped: set {env} to a dedicated container URI");
+        return;
+    };
+    let rig = nav_rig(cx, ConnectionKind::Redis, ("dbengine-redis", "abi-v2"), &uri);
+    let SqlRig { app, visual, key, handle, .. } = rig;
+    let mut rig = PlRig { app, visual, server: Default::default() };
+    // A second client, known by its id.
+    let mut worker = crate::app::redis_session::DriverRedisSession(
+        handle.connect(&serde_json::json!({ "uri": uri }).to_string()).map(DriverCatalog::of_session).unwrap_or_else(|error| panic!("a second connection: {error}")),
+    );
+    let batch = worker.query("redis.command", crate::redis::command_payload("CLIENT ID", false), 0).expect("CLIENT ID is allowed");
+    let worker_id = ArrowCellReader::new(batch.column_by_name("value").expect("a value").as_ref(), BinaryDisplay::Hex).text(0, &mut String::new()).trim().to_owned();
+    rig.open(&key);
+    let snapshot = rig.snapshot();
+    assert!(snapshot.error.is_none(), "{snapshot:?}");
+    eprintln!("clients: {:?}", snapshot.cells);
+    assert!(snapshot.keys.contains(&worker_id), "the worker {worker_id} is listed: {:?}", snapshot.keys);
+    // The client this list is read through is the one marked, and it is not the worker.
+    let own: Vec<&Vec<String>> = snapshot.cells.iter().filter(|cells| cells[0].contains("(this app)")).collect();
+    assert_eq!(own.len(), 1, "{:?}", snapshot.cells);
+    assert!(own[0][0] != worker_id && !own[0][0].starts_with(&format!("{worker_id} ")), "{own:?}");
+    let listed = snapshot.cells.iter().find(|cells| cells[0] == worker_id).expect("the worker's row");
+    assert!(listed[2].contains(':'), "an address: {listed:?}");
+    // End it.
+    rig.select_key(&worker_id);
+    assert!(rig.snapshot().kill_enabled && !rig.snapshot().cancel_enabled);
+    rig.click("process-list-kill");
+    assert!(rig.dialog_open());
+    let shown = rig.dialog_sql();
+    assert_eq!(shown, format!("CLIENT KILL ID {worker_id}"));
+    rig.click("process-confirm-run");
+    rig.wait_idle();
+    let mut gone = false;
+    for _ in 0..40 {
+        rig.click("process-list-refresh");
+        rig.wait_idle();
+        let snapshot = rig.snapshot();
+        assert!(snapshot.error.is_none(), "{snapshot:?}");
+        if !snapshot.keys.contains(&worker_id) {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    assert!(gone, "the killed client is no longer listed: {:?}", rig.snapshot());
+    // The client of the list itself stays.
+    assert!(rig.snapshot().cells.iter().any(|cells| cells[0].contains("(this app)")));
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI (a Redis container)"]
+fn live_redis_a_client_is_found_and_killed_by_id(cx: &mut TestAppContext) {
+    pl_live_redis_clients(cx, "TABLEX_TEST_REDIS_URI");
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_VALKEY_URI (a Valkey container)"]
+fn live_valkey_a_client_is_found_and_killed_by_id(cx: &mut TestAppContext) {
+    pl_live_redis_clients(cx, "TABLEX_TEST_VALKEY_URI");
+}

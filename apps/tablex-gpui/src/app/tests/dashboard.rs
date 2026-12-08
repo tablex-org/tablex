@@ -1044,3 +1044,70 @@ fn live_mongodb_the_rates_move_under_load(cx: &mut TestAppContext) {
     settle(rig.visual);
     assert!(rig.app.read_with(rig.visual, |this, _| this.dashboards.is_empty()));
 }
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MSSQL_URI (a SQL Server container)"]
+fn live_sql_server_the_rates_move_under_load(cx: &mut TestAppContext) {
+    live_sql(
+        cx,
+        ConnectionKind::Mssql,
+        ("dbengine-mssql", ""),
+        "TABLEX_TEST_MSSQL_URI",
+        &[
+            "IF OBJECT_ID('tablex_dash_load') IS NULL CREATE TABLE tablex_dash_load (id int IDENTITY PRIMARY KEY, v int)",
+            "INSERT INTO tablex_dash_load (v) VALUES (1), (2), (3), (4), (5), (6), (7), (8)",
+            "UPDATE tablex_dash_load SET v = v + 1 WHERE id % 3 = 0",
+            "SELECT count(*) FROM tablex_dash_load",
+            "DELETE FROM tablex_dash_load WHERE id % 5 = 0",
+        ],
+        &[("tps", 0), ("batch_requests", 0)],
+    );
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_ORACLE_URI (an Oracle container)"]
+fn live_oracle_the_rates_move_under_load(cx: &mut TestAppContext) {
+    live_sql(
+        cx,
+        ConnectionKind::Oracle,
+        ("dbengine-oracle", ""),
+        "TABLEX_TEST_ORACLE_URI",
+        &[
+            "CREATE TABLE tablex_dash_load (id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v NUMBER)",
+            "INSERT INTO tablex_dash_load (v) SELECT level FROM dual CONNECT BY level <= 200",
+            "UPDATE tablex_dash_load SET v = v + 1 WHERE MOD(id, 3) = 0",
+            "SELECT COUNT(*) FROM tablex_dash_load",
+            "DELETE FROM tablex_dash_load WHERE MOD(id, 5) = 0",
+            "COMMIT",
+        ],
+        &[("tps", 0), ("executions", 0), ("redo", 0)],
+    );
+}
+
+/// A login that may connect and nothing else: the dashboard says in one line what to grant.
+fn live_denied(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str, &'static str), env: &str, grant: &str) {
+    let Ok(uri) = std::env::var(env) else {
+        eprintln!("skipped: set {env} to the URI of a login that can connect and has no privileges");
+        return;
+    };
+    let rig = nav_rig(cx, kind, driver, &uri);
+    let SqlRig { app, visual, key, .. } = rig;
+    let mut rig = DbRig { app, visual, server: Default::default() };
+    rig.open(&key);
+    let snapshot = rig.snapshot();
+    eprintln!("{env}: {:?}", snapshot.error);
+    assert!(snapshot.error.as_deref().is_some_and(|error| error.contains(grant) && !error.contains('\n')), "{snapshot:?}");
+    assert!(rig.visual.debug_bounds("dashboard-error").is_some(), "the line is drawn");
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_MSSQL_LIMITED_URI (a SQL Server login with no VIEW SERVER STATE)"]
+fn live_sql_server_a_login_without_view_server_state_gets_one_line(cx: &mut TestAppContext) {
+    live_denied(cx, ConnectionKind::Mssql, ("dbengine-mssql", ""), "TABLEX_TEST_MSSQL_LIMITED_URI", "grant it VIEW SERVER STATE");
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_ORACLE_LIMITED_URI (an Oracle account with CREATE SESSION only)"]
+fn live_oracle_an_account_without_the_v_views_gets_one_line(cx: &mut TestAppContext) {
+    live_denied(cx, ConnectionKind::Oracle, ("dbengine-oracle", ""), "TABLEX_TEST_ORACLE_LIMITED_URI", "SELECT_CATALOG_ROLE");
+}
