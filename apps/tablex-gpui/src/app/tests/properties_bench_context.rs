@@ -432,7 +432,7 @@ fn run_frames(name: &'static str, case: &PropCase, report: &gpui::BenchReport) -
 fn commit_step(session: &mut PropSession, frame: u64, window: &mut Window, cx: &mut gpui::App) {
     let PropWindow { app, tab_id, commit_column, .. } = session.window.clone();
     let edit = app.read(cx).properties_edits.get(&tab_id).cloned().expect("the commit case runs in edit mode");
-    if frame % 2 == 0 {
+    if frame.is_multiple_of(2) {
         edit.update(cx, |edit, cx| {
             let opened = edit.begin_edit(commit_column, Field::Name, window, cx);
             assert!(opened, "the Name cell opens: column {commit_column}, rows {}, editable {}, selected {:?}, report {:?}", edit.rows().len(), edit.editable(), edit.selected(), edit.review_report());
@@ -440,7 +440,7 @@ fn commit_step(session: &mut PropSession, frame: u64, window: &mut Window, cx: &
         return;
     }
     let original = format!("col{commit_column}");
-    let text = if (frame / 2) % 2 == 0 { format!("{original}_x") } else { original };
+    let text = if (frame / 2).is_multiple_of(2) { format!("{original}_x") } else { original };
     let pending = edit.read(cx).pending_count();
     let (rebuilds, plans) = (counters::read(&counters::REBUILD), counters::read(&counters::PLAN_AGAINST));
     let started = mark();

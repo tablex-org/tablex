@@ -174,8 +174,11 @@ struct SweepJob {
     required: bool,
 }
 
+/// A scenario variant: its job name, the scenario it runs and the environment of the seed.
+type SweepSeed = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+
 /// Scenario variants that the scenario flags alone do not reach: the capture seeds the binary reads.
-const SWEEP_SEEDS: &[(&str, &str, &[(&str, &str)])] = &[
+const SWEEP_SEEDS: &[SweepSeed] = &[
     ("connection-tree-colors", "connection-tree", &[("TABLEX_SEED_CONNECTION_TREE", "1")]),
     ("schema-compare", "connection-tree", &[("TABLEX_SEED_SCHEMA_COMPARE", "1")]),
     ("find-data", "connection-tree", &[("TABLEX_SEED_FIND_DATA", "1")]),
@@ -1611,16 +1614,6 @@ fn sweep_open_orders(c: &mut SweepCapture) {
         this.seed_connection_tree_scenario();
         let row = this.navigator.visible_rows().into_iter().find(|row| row.label == "orders").expect("the orders row");
         this.handle_navigator_open(&row, cx);
-    });
-    c.settle();
-}
-
-/// Scrolls the grid of the active tab all the way to the right.
-fn sweep_scroll_right(c: &mut SweepCapture) {
-    c.with_app(|this, _, cx| {
-        let scroll = this.av().grid_horizontal_scroll.clone();
-        scroll.set_offset(gpui::point(-scroll.max_offset().x, scroll.offset().y));
-        cx.notify();
     });
     c.settle();
 }

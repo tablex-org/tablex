@@ -18,7 +18,8 @@ fn capture_query_history_screens() {
     // Two connections deleted since their runs: one whose runs kept the name, one from an older release that did not.
     let (billing, unnamed) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
     let ago = |minutes: f64| minutes;
-    let runs: Vec<(String, &str, &str, f64, Option<&str>, i64, i64)> = vec![
+    type Run<'a> = (String, &'a str, &'a str, f64, Option<&'a str>, i64, i64);
+    let runs: Vec<Run> = vec![
         (billing.to_string(), "invoices", "SELECT id, total FROM invoices WHERE paid = false ORDER BY due_on", ago(4.0), None, 12, 21),
         (unnamed.to_string(), "legacy", "SELECT count(*) FROM audit_log", ago(6.0), None, 1, 7),
         (shop.to_string(), "shop", "SELECT o.id, c.name, o.total\n  FROM orders o\n  JOIN customers c ON c.id = o.customer_id\n WHERE o.created_at > now() - interval '7 days'\n ORDER BY o.total DESC\n LIMIT 100", ago(2.0), None, 100, 38),

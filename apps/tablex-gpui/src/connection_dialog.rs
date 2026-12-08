@@ -3528,7 +3528,7 @@ fn config_type_selector(
         });
     #[cfg(feature = "ui-scenarios")]
     {
-        return div()
+        div()
             .on_children_prepainted(move |children, window, _| {
                 if !scenario_enabled {
                     return;
@@ -3538,14 +3538,14 @@ fn config_type_selector(
                         "connection-config-type-control",
                         "config",
                         dialog_id,
-                        bounds.clone(),
+                        *bounds,
                         true,
                         window,
                     );
                 }
             })
             .child(button)
-            .into_any_element();
+            .into_any_element()
     }
     #[cfg(not(feature = "ui-scenarios"))]
     {

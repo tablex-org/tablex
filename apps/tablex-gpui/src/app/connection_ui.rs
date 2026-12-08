@@ -2363,7 +2363,7 @@ impl AppRoot {
                                                 "connection-picker-next",
                                                 "picker",
                                                 dialog_id,
-                                                bounds.clone(),
+                                                *bounds,
                                                 enabled,
                                                 window,
                                             );

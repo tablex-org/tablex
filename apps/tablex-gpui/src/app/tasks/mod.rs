@@ -554,7 +554,7 @@ impl AppRoot {
     }
 }
 
-#[cfg(feature = "bench")]
+#[cfg(all(feature = "bench", test))]
 impl AppRoot {
     /// The headless sweep: a run that is in flight, with this progress line.
     pub(in crate::app) fn seed_task_running_for_scenario(&mut self, id: &str, progress: &str, cx: &mut Context<Self>) {

@@ -1,5 +1,9 @@
 use super::*;
 
+/// The bounds `(x, y, w, h)` of a sidebar probe and its label.
+#[cfg(feature = "ui-scenarios")]
+type SidebarBounds = ((f32, f32, f32, f32), String);
+
 pub(super) struct ScenarioUiState {
     pub(super) service: Option<FixtureService>,
     #[cfg(feature = "ui-scenarios")]
@@ -10,7 +14,7 @@ pub(super) struct ScenarioUiState {
     /// Labels ride along because recycled uniform_list slots reuse
     /// geometry when rows scroll or collapse.
     #[cfg(feature = "ui-scenarios")]
-    pub(super) sidebar_bounds: std::collections::HashMap<String, ((f32, f32, f32, f32), String)>,
+    pub(super) sidebar_bounds: std::collections::HashMap<String, SidebarBounds>,
     /// `table-properties-edit`: the tab whose edit mode and sample edits are still to be staged.
     pub(super) properties_edit_seed: Option<u64>,
     #[cfg(test)]
