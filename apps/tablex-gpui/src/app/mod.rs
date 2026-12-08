@@ -82,6 +82,7 @@ mod drivers;
 mod editor_status;
 mod error_log_view;
 mod explain;
+mod explain_db2;
 mod menus;
 mod mongo_admin;
 mod multi_run;
@@ -296,6 +297,8 @@ pub struct AppRoot {
     compare_marked: Option<ddl_compare::values::Marked>,
     /// The banner and the running check of each tab bound to a `.sql` file (see `file_changed`).
     file_changes: file_changed::FileChanges,
+    /// The schema of each Db2 connection's explain tables, once found (see `explain_db2`).
+    db2_explain_tables: HashMap<String, String>,
     /// The tab of each connection's Process List.
     process_lists: process_list::ProcessListViews,
     /// The tab of each connection's Server Dashboard.
@@ -675,6 +678,7 @@ impl AppRoot {
             #[cfg(test)]
             table_stats_injected: None,
             partitions: Default::default(),
+            db2_explain_tables: HashMap::new(),
             process_lists: HashMap::new(),
             dashboards: HashMap::new(),
             #[cfg(test)]

@@ -12,7 +12,7 @@ use super::assistant::is_sql_editor;
 use super::connection_policy::GatedRun;
 use super::*;
 use engine_driver_kit::sql::{classify, SqlLexOptions};
-use engine_plan::{explain_sql, ExplainDialect, ExplainError, ExplainMode};
+use engine_plan::{explain_sql_in, ExplainDialect, ExplainError, ExplainMode};
 
 /// Why Explain Analyze is refused on a driver that cannot run a statement read-only.
 const ANALYZE_NEEDS_READ_ONLY_DRIVER: &str =
@@ -53,7 +53,7 @@ pub(super) fn is_pure_read(sql: &str, lex: &SqlLexOptions) -> bool {
     classify(sql, lex).pageable
 }
 
-/// The explain dialect of a connection kind; `None` for MongoDB, Redis, SQL Server and Db2. It also says the connection speaks SQL
+/// The explain dialect of a connection kind; `None` for MongoDB, Redis and SQL Server. It also says the connection speaks SQL
 /// the editor's scanners read (see `sql_lex`).
 pub(super) fn explain_dialect(kind: ConnectionKind) -> Option<ExplainDialect> {
     match kind {
@@ -65,9 +65,10 @@ pub(super) fn explain_dialect(kind: ConnectionKind) -> Option<ExplainDialect> {
         ConnectionKind::Duckdb => Some(ExplainDialect::DuckDb),
         // The rows of `PLAN_TABLE` (`EXPLAIN PLAN`), not the text of `DBMS_XPLAN`.
         ConnectionKind::Oracle => Some(ExplainDialect::Oracle),
+        // The rows of the EXPLAIN tables; where they are is found per connection (`explain_db2`).
+        ConnectionKind::Db2 => Some(ExplainDialect::Db2),
         // SHOWPLAN_XML is not parsed into a plan tree yet: no Explain for SQL Server.
-        // No Explain for Db2 yet: its plan lives in the EXPLAIN tables, which a connection may not have.
-        ConnectionKind::Mssql | ConnectionKind::Db2 | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
+        ConnectionKind::Mssql | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
 }
 
@@ -205,6 +206,10 @@ impl AppRoot {
         let Some(run) = self.explain_statement(tab_id, mode, &sql, cx) else {
             return;
         };
+        // Db2 keeps the plan in tables whose place is looked for once per connection (and made, when the user agrees).
+        if run.1.dialect == ExplainDialect::Db2 && self.db2_explain_tables_of(tab_id).is_none() {
+            return self.find_db2_explain_tables(tab_id, mode, sql, cx);
+        }
         // Analyze executes the statement: the connection's execute confirmation applies to it.
         if mode == ExplainMode::Analyze && self.gate_statement(tab_id, &sql, GatedRun::Explain(mode), cx) {
             return;
@@ -241,7 +246,8 @@ impl AppRoot {
             return None;
         }
         let read_only = classified.pageable;
-        match explain_sql(dialect, mode, sql, read_only, &lex) {
+        let tables = self.db2_explain_tables_of(tab_id).unwrap_or(engine_plan::DB2_DEFAULT_TABLES);
+        match explain_sql_in(dialect, mode, sql, read_only, &lex, tables) {
             // Analyze, and the Estimate of a pure read, run in the driver's read-only execution. The
             // Estimate of a single write does not: MySQL / MariaDB refuse the statement itself in
             // a READ ONLY transaction, and an EXPLAIN executes nothing (`explain_sql` has just
@@ -251,8 +257,10 @@ impl AppRoot {
                 ExplainRun {
                     dialect,
                     mode,
-                    // Oracle's EXPLAIN PLAN writes its rows to `PLAN_TABLE` (a session-private table), which a read-only run refuses.
-                    read_only: dialect != ExplainDialect::Oracle && (mode == ExplainMode::Analyze || read_only),
+                    // Oracle's EXPLAIN PLAN writes its rows to `PLAN_TABLE` (a session-private table), and Db2's to its explain tables,
+                    // which a read-only run refuses.
+                    read_only: !matches!(dialect, ExplainDialect::Oracle | ExplainDialect::Db2)
+                        && (mode == ExplainMode::Analyze || read_only),
                 },
             )),
             Err(error) => {

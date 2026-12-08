@@ -1817,3 +1817,113 @@ fn live_explain_write_mariadb(cx: &mut TestAppContext) {
         live_uri("TABLEX_TEST_MARIADB_URI", "mariadb://tablex:tablex@127.0.0.1:53307/tablex"),
     );
 }
+
+// ---- Db2: the explain tables are found (or made, when the user says so) before the plan is asked for -------------------------
+
+/// A Db2 catalog that answers the probe of the explain tables with `row`, and keeps every statement it is asked.
+struct Db2Catalog {
+    row: [&'static str; 3],
+    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl crate::sql_account::catalog::CatalogSession for Db2Catalog {
+    fn rows(&mut self, sql: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+        self.log.lock().unwrap().push(sql.to_owned());
+        Ok(if sql.contains("SYSCAT.TABLES") { vec![self.row.iter().map(|cell| Some(cell.to_string())).collect()] } else { Vec::new() })
+    }
+}
+
+impl ExplainRig<'_> {
+    /// Makes the Db2 connections of this rig read their explain tables through a catalog that answers `row`.
+    fn db2_catalog(&mut self, row: [&'static str; 3]) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+        let log: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let reads = log.clone();
+        self.app.update(self.visual, |this, _| {
+            this.table_stats_injected = Some(std::sync::Arc::new(move |_: Option<&str>| -> Box<dyn crate::sql_account::catalog::CatalogSession + Send> {
+                Box::new(Db2Catalog { row, log: reads.clone() })
+            }));
+        });
+        log
+    }
+
+    fn wait_rendered_selector(&mut self, selector: &'static str) {
+        wait_until(self.visual, "the dialog", |visual| visual.debug_bounds(selector).is_some());
+        settle(self.visual);
+    }
+}
+
+fn db2_script(sql: &str, tables: &str) -> String {
+    let dialect = ExplainDialect::Db2;
+    engine_plan::explain_sql_in(dialect, ExplainMode::Estimate, sql, true, &dialect.default_lex_options(), tables).unwrap().sql
+}
+
+#[gpui::test]
+fn db2_explain_finds_the_users_explain_tables_once_and_hands_the_driver_the_script_that_reads_them(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let log = rig.db2_catalog(["APP", "7", "7"]);
+    let select = "SELECT id FROM items WHERE id > 3";
+    let tab = rig.tab(ConnectionKind::Db2, select);
+    assert!(rig.rendered("explain-query"), "Db2 offers Explain");
+    rig.click("explain-query");
+    rig.wait_failed(tab);
+    // The user's own tables come first, and the script is the one that writes the plan to them and reads it back.
+    assert_eq!(rig.failed_sql(tab).as_deref(), Some(db2_script(select, "APP").as_str()));
+    assert_eq!(log.lock().unwrap().len(), 1, "one look at the catalog: {:?}", log.lock().unwrap());
+    assert!(log.lock().unwrap()[0].contains("SESSION_USER") && log.lock().unwrap()[0].contains("EXPLAIN_OPERATOR"));
+    // The second Explain of the connection does not look again.
+    rig.click("explain-query");
+    rig.wait_failed(tab);
+    assert_eq!(log.lock().unwrap().len(), 1);
+    // A plan is written to the tables, so the run is not read-only (a read-only run would refuse it).
+    let run = rig.app.update(rig.visual, |this, cx| this.explain_statement(tab, ExplainMode::Estimate, select, cx));
+    assert!(!run.expect("Db2 explains a read").1.read_only);
+}
+
+#[gpui::test]
+fn db2_explain_falls_back_to_the_shared_tables_and_has_no_analyze(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let log = rig.db2_catalog(["APP", "0", "7"]);
+    let select = "SELECT 1 FROM SYSIBM.SYSDUMMY1";
+    let tab = rig.tab(ConnectionKind::Db2, select);
+    assert_eq!(rig.explain_analyze_block(tab).as_deref(), Some("Db2 has no EXPLAIN ANALYZE"));
+    rig.click("explain-query");
+    rig.wait_failed(tab);
+    let sql = rig.failed_sql(tab).unwrap();
+    assert_eq!(sql, db2_script(select, "SYSTOOLS"));
+    assert!(!sql.contains("DELETE"), "the shared tables are not cleaned: {sql}");
+    assert_eq!(log.lock().unwrap().len(), 1);
+}
+
+#[gpui::test]
+fn db2_explain_asks_before_it_creates_the_tables_and_does_nothing_when_told_no(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let log = rig.db2_catalog(["APP", "0", "0"]);
+    let select = "SELECT id FROM items";
+    let tab = rig.tab(ConnectionKind::Db2, select);
+    rig.click("explain-query");
+    rig.wait_rendered_selector("db2-explain-tables-create");
+    // The dialog says what will run, in the user's own schema, and nothing has been created yet.
+    assert!(rig.rendered("db2-explain-tables-statement"));
+    assert_eq!(log.lock().unwrap().len(), 1, "only the look: {:?}", log.lock().unwrap());
+    assert_eq!(rig.status(tab), crate::query::QueryStatus::Idle);
+    // No: the dialog closes, nothing is created, the Explain does not run.
+    rig.click("db2-explain-tables-cancel");
+    settle(rig.visual);
+    assert!(!rig.rendered("db2-explain-tables-create"));
+    assert_eq!(log.lock().unwrap().len(), 1);
+    assert_eq!(rig.status(tab), crate::query::QueryStatus::Idle);
+    assert!(rig.failed_sql(tab).is_none());
+
+    // Yes: the tables are made in the schema of the user, and the Explain goes on with them.
+    rig.click("explain-query");
+    rig.wait_rendered_selector("db2-explain-tables-create");
+    rig.click("db2-explain-tables-create");
+    rig.wait_failed(tab);
+    assert_eq!(
+        log.lock().unwrap().iter().filter(|sql| sql.starts_with("CALL SYSPROC.SYSINSTALLOBJECTS('EXPLAIN', 'C', CAST(NULL AS VARCHAR(128)), 'APP')")).count(),
+        1,
+        "{:?}",
+        log.lock().unwrap()
+    );
+    assert_eq!(rig.failed_sql(tab).as_deref(), Some(db2_script(select, "APP").as_str()));
+}

@@ -297,3 +297,83 @@ fn live_verify_db2_navigator_generate_sql_stats_profile_find_data_and_object_act
     assert_eq!(oa_scalar(&mut rig, &format!("SELECT COUNT(*) FROM SYSCAT.TABLES WHERE TABSCHEMA = '{scratch}' AND TABNAME = 'BULK_C'")), "0");
     assert_eq!(oa_scalar(&mut rig, &format!("SELECT COUNT(*) FROM {scratch}.ORDERS")), "3", "an unselected table keeps its rows");
 }
+
+/// Explain on a real Db2: the tables are looked for, made after the user's yes when there are none (and dropped again by the test),
+/// and the plan is read back from them into the tree.
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_DB2_URI (a Db2 server of its own, a user with DBADM)"]
+fn live_verify_db2_explain_reads_the_plan_from_the_explain_tables(cx: &mut TestAppContext) {
+    let Some(uri) = vc_uri("TABLEX_TEST_DB2_URI") else { return };
+    let scratch = vc_name("cf_vx").to_uppercase();
+    let mut rig = nav_rig(cx, ConnectionKind::Db2, DB2_DRIVER, &uri);
+    // What the server has before: only the explain tables this test makes are dropped.
+    let user = oa_scalar(&mut rig, "VALUES SESSION_USER");
+    let count = |rig: &mut SqlRig<'_>, schema: &str| {
+        oa_scalar(rig, &format!("SELECT COUNT(*) FROM SYSCAT.TABLES WHERE TABSCHEMA = '{schema}' AND TABNAME = 'EXPLAIN_OPERATOR'")) != "0"
+    };
+    let (had_own, had_shared) = (count(&mut rig, &user), count(&mut rig, "SYSTOOLS"));
+    let mut cleanup = ["DROP TABLE {s}.ORDERS", "DROP TABLE {s}.CUSTOMERS", "DROP SCHEMA {s} RESTRICT"].map(|sql| sql.replace("{s}", &scratch)).to_vec();
+    if !had_own && !had_shared {
+        cleanup.insert(0, format!("CALL SYSPROC.SYSINSTALLOBJECTS('EXPLAIN', 'D', CAST(NULL AS VARCHAR(128)), '{}')", user.replace('\'', "''")));
+    }
+    let _cleanup = Db2Cleanup(rig.session.clone(), cleanup);
+    run_confirmed(&mut rig, &format!("CREATE SCHEMA {scratch}"));
+    run_confirmed(&mut rig, &format!("CREATE TABLE {scratch}.CUSTOMERS (ID INTEGER NOT NULL PRIMARY KEY, NAME VARCHAR(40) NOT NULL)"));
+    run_confirmed(&mut rig, &format!("CREATE TABLE {scratch}.ORDERS (ID INTEGER NOT NULL PRIMARY KEY, CUSTOMER_ID INTEGER REFERENCES {scratch}.CUSTOMERS (ID), TOTAL DECIMAL(10,2))"));
+    run_confirmed(&mut rig, &format!("INSERT INTO {scratch}.CUSTOMERS VALUES (1, 'Ann'), (2, 'Bob')"));
+    run_confirmed(&mut rig, &format!("INSERT INTO {scratch}.ORDERS VALUES (1, 1, 10.5), (2, 1, 20), (3, 2, 30)"));
+
+    let app = rig.app.clone();
+    let tab = rig.tab;
+    rig.set_sql(&format!("SELECT c.NAME, o.TOTAL FROM {scratch}.CUSTOMERS c JOIN {scratch}.ORDERS o ON o.CUSTOMER_ID = c.ID WHERE o.TOTAL > 5"));
+    assert!(rig.rendered("explain-query"));
+    rig.click("explain-query");
+    if had_own || had_shared {
+        // The tables are there: no question, and the plan comes.
+        assert!(!rig.rendered("db2-explain-tables-create"));
+    } else {
+        // None: the user is asked first, and nothing is made before the yes.
+        rig.wait_rendered("db2-explain-tables-create");
+        assert!(rig.rendered("db2-explain-tables-statement"));
+        assert!(!count(&mut rig, &user), "nothing is created before the user says yes");
+        rig.click("db2-explain-tables-create");
+    }
+    let mut waited = 0;
+    while rig.plan_nodes().is_none() && waited < 600 {
+        settle(rig.visual);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        waited += 1;
+    }
+    let nodes = rig.plan_nodes().unwrap_or_else(|| panic!("the run produced a plan; status {:?}, log {:?}", rig.status(), rig.log_text()));
+    assert!(nodes >= 4, "{nodes}");
+    assert_eq!(rig.presentation(), crate::columns_panel::Presentation::Plan);
+    app.read_with(rig.visual, |this, _| {
+        let view = this.workspace.runtime(tab).unwrap().plan.as_ref().unwrap();
+        assert_eq!(view.dialect, ExplainDialect::Db2);
+        assert!(view.sql.contains("EXPLAIN PLAN SET QUERYTAG = 'tablex_plan' FOR SELECT c.NAME"), "{}", view.sql);
+        assert_eq!(view.plan.nodes[0].operation, "RETURN");
+        assert!(view.plan.total_cost.is_some_and(|cost| cost > 0.0), "{:?}", view.plan.total_cost);
+        let scan = view.plan.nodes.iter().find(|node| node.object.as_deref().is_some_and(|object| object.starts_with(&format!("{scratch}.")))).expect("a scan of a table of the scratch schema");
+        assert!(scan.est_rows.is_some());
+        assert!(view.plan.nodes.iter().all(|node| node.parent.is_some() || node.depth == 0));
+    });
+    assert!(rig.rendered("plan-view") && rig.rendered("plan-row-0"));
+    // A second Explain replaces the plan: the user's own tables keep one plan of ours, not two.
+    rig.set_sql(&format!("SELECT * FROM {scratch}.ORDERS"));
+    rig.click("explain-query");
+    rig.wait_not_running("the second explain run");
+    app.read_with(rig.visual, |this, _| {
+        let view = this.workspace.runtime(tab).unwrap().plan.as_ref().unwrap();
+        assert!(view.sql.contains(&format!("FROM {scratch}.ORDERS")) && view.plan.nodes.len() <= 3, "{} nodes", view.plan.nodes.len());
+    });
+    let schema = if had_own || !had_shared { user.clone() } else { "SYSTOOLS".into() };
+    if schema == user {
+        let plans = oa_scalar(&mut rig, &format!("SELECT COUNT(*) FROM \"{schema}\".EXPLAIN_STATEMENT WHERE QUERYTAG = 'tablex_plan' AND EXPLAIN_LEVEL = 'P'"));
+        assert_eq!(plans, "1", "the earlier plan of ours was deleted");
+    }
+    // A Run brings the rows back (the count above ran in the editor: its text is the table's again).
+    rig.set_sql(&format!("SELECT * FROM {scratch}.ORDERS"));
+    rig.click("run-query");
+    rig.wait_not_running("the Run after the plan");
+    assert_eq!(rig.rows(), 3);
+}

@@ -1467,6 +1467,7 @@ impl AppRoot {
             self.navigator.remember_tree(connection_id);
         }
         self.navigator_ui.expand_after_connect.remove(connection_id);
+        self.forget_db2_explain_tables(connection_id);
         self.process_list_connection_released(connection_id, cx);
         self.dashboard_connection_released(connection_id, cx);
         self.redis_panels_connection_released(connection_id, cx);
