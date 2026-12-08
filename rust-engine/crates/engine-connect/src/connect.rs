@@ -1364,9 +1364,13 @@ impl ConnectionCatalog for AgentConnections {
             return Vec::new();
         };
         let folders = crate::sidebar_groups::folders_by_connection();
+        let levels = crate::sidebar_groups::agent_changes_by_connection();
         let settings = self.connector.profile_settings();
         let info_of = |record: &SavedConnectionRecord| match &settings {
-            Ok(settings) => settings.agent_info(record),
+            Ok(settings) => {
+                let key = display_connection_id(&record.id).to_ascii_lowercase();
+                settings.agent_info_in(record, levels.get(&key).map(String::as_str))
+            }
             // Without the types there is no way to know which connections are read-only or
             // production: nothing may be used.
             Err(_) => ProfileSettings::default().agent_info(record).map(|info| ConnectionInfo {
@@ -2170,6 +2174,8 @@ mod tests {
             notes: None,
             project: None,
             unavailable: None,
+            approval: Default::default(),
+            production_databases: Vec::new(),
             revision: Default::default(),
         };
         agent.close(&info);
@@ -2190,6 +2196,8 @@ mod tests {
             notes: None,
             project: None,
             unavailable: None,
+            approval: Default::default(),
+            production_databases: Vec::new(),
             revision: Default::default(),
         }
     }

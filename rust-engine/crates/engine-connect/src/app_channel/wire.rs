@@ -261,6 +261,7 @@ fn ask_user<S: Duplex>(
             let proof = answer_proof(&auth.token, &signed, nonce, answer.approve);
             Reply {
                 answer: Some(ApprovalAnswer { id, approve: answer.approve, proof }),
+                note: reply.note,
                 ..Reply::ok()
             }
         }
@@ -439,6 +440,17 @@ impl AppClient {
         ask: &ApprovalAsk,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<bool, ClientError> {
+        self.ask_with_note(ask, cancelled).map(|(approved, _)| approved)
+    }
+
+    /// [`ask_approval`](Self::ask_approval), and the note the app put in its reply (for a settings
+    /// question: what it did). The note is not signed: it is for the audit line and the agent, never
+    /// something that decides.
+    pub fn ask_with_note(
+        &self,
+        ask: &ApprovalAsk,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(bool, Option<String>), ClientError> {
         let mut stream = imp::connect(&self.path)?;
         let token = imp::read_token(&self.path)?;
         let mut lines = Self::start(&mut stream, ASK_TICK, Some(&launch_id(&token)))?;
@@ -470,11 +482,11 @@ impl AppClient {
                         error.unwrap_or_else(|| "no reason given".into()),
                     ))
                 }
-                Some(Reply { answer: Some(answer), .. })
+                Some(Reply { answer: Some(answer), note, .. })
                     if answer.id == ask.id
                         && same_secret(&answer.proof, &answer_proof(&token, ask, &nonce, answer.approve)) =>
                 {
-                    return Ok(answer.approve);
+                    return Ok((answer.approve, note));
                 }
                 _ => {
                     stray += 1;

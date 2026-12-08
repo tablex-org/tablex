@@ -411,7 +411,19 @@ pub struct ApprovalAsk {
     /// What runs, each in a block of its own: a statement, a command, every change of a commit.
     #[serde(default)]
     pub statements: Vec<String>,
+    /// Not a statement: a change of the agent settings (a JSON list of
+    /// [`crate::agent_settings::Change`]). The app works out for itself what changes and whether
+    /// anything loosens protection; it applies what only tightens at once, puts the rest to the user
+    /// as a before → after list (not the `statements`, which are what the sender says it is) and applies
+    /// it when they approve. The answer is `approve: true` when it was applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
 }
+
+/// The title of the question that asks to change the agent settings.
+pub const SETTINGS_TITLE: &str = "Change the agent settings";
+/// The longest `settings` text of a question.
+pub const MAX_SETTINGS_BYTES: usize = 64 * 1024;
 
 fn is_false(value: &bool) -> bool {
     !*value
@@ -440,6 +452,11 @@ impl ApprovalAsk {
             parts.push((list.len() as u64).to_be_bytes().to_vec());
             parts.extend(list.iter().map(|text| text.clone().into_bytes()));
         }
+        // Only a settings question has it: the digest of every other one is what it always was.
+        if let Some(settings) = &self.settings {
+            parts.push(b"settings".to_vec());
+            parts.push(settings.clone().into_bytes());
+        }
         let fields: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
         Sha256::digest(frame(&fields)).into()
     }
@@ -465,6 +482,9 @@ impl ApprovalAsk {
         }
         if self.statements.is_empty() || self.statements.iter().all(|text| text.trim().is_empty()) {
             return Err("the question shows nothing to approve".into());
+        }
+        if self.settings.as_ref().is_some_and(|text| text.len() > MAX_SETTINGS_BYTES) {
+            return Err("the settings change is too long".into());
         }
         Ok(())
     }
@@ -499,6 +519,10 @@ pub struct Reply {
     /// running: why (its own rules), for the agent that asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_run: Option<String>,
+    /// Only in the answer to a settings question: what the app did, in a word (`tightened`: applied
+    /// at once, `approved`: applied after the user said yes, `unchanged`: there was nothing to change).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl Reply {
@@ -510,6 +534,7 @@ impl Reply {
             answer: None,
             launch: None,
             not_run: None,
+            note: None,
         }
     }
 
@@ -521,6 +546,7 @@ impl Reply {
             answer: None,
             launch: None,
             not_run: None,
+            note: None,
         }
     }
 

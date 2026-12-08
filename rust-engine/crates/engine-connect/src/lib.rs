@@ -28,6 +28,7 @@
 // add noise to every `match`.
 #![allow(clippy::result_large_err)]
 
+pub mod agent_settings;
 pub mod app_channel;
 pub mod connect;
 pub mod credentials;

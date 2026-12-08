@@ -14,7 +14,7 @@
 //! A saved connection without a type (every connection saved before this
 //! existed) behaves exactly as before: global settings only, no badge.
 
-pub use engine_agent::AgentAccess;
+pub use engine_agent::{AgentAccess, ApprovalLevel};
 use engine_agent::{ConnectionInfo, ConnectionTypeInfo};
 use engine_storage::connection::SavedConnectionRecord;
 use serde::{Deserialize, Serialize};
@@ -259,6 +259,213 @@ pub fn ask_every_change_in_effect(path: Option<&Path>) -> bool {
     }
 }
 
+/// "Ask before agent changes", the global level: `{"ai": {"agent_changes": "dangerous"}}`, one of
+/// `every`, `schema_and_dangerous` and `dangerous` (the default; `never` is not offered globally).
+/// It replaces the toggle "Ask before every agent change" ([`ASK_EVERY_CHANGE_KEY`]): a file without
+/// this key reads `ask_every_change: true` as `every` and `false` or nothing as `dangerous` (and,
+/// with neither key, `approve_in_app_only: true` as `every`, see [`ask_every_change_in_effect`]).
+/// The app keeps writing `ai.ask_every_change` (`true` when this is `every`) so that an older
+/// `tablex-mcp`, which knows only that key, still asks about everything the user wants asked about
+/// everywhere; it ignores the layers below the global one (a connection's own level, its folder, its
+/// type) and so asks at least as often as the user's levels would.
+pub const AGENT_CHANGES_KEY: &str = "ai.agent_changes";
+
+/// The id of a connection's own level in its overrides, a connection type's field and a sidebar
+/// folder's field: `every`, `schema_and_dangerous`, `dangerous` or `never`; absent is "Default".
+pub const AGENT_CHANGES: &str = "agent.changes";
+
+/// The databases of the connection that count as production for an AI agent: names separated by
+/// commas (`shop,billing`). Absent or empty: none. A value that is not text marks every database
+/// (`*`: it fails closed). A write whose target is in the list is refused as on a production
+/// connection, at every level; a target nobody can tell counts as production while the list is not
+/// empty (see `engine_agent`'s `targets`).
+pub const AGENT_PRODUCTION_DATABASES: &str = "agent.production_databases";
+
+/// The level a stored id stands for; `None` is "Default" (nothing stored). **A value that is not a
+/// level id reads as `every`**: a hand-edited or newer file fails toward asking, and nothing
+/// rewrites it until the user picks a level.
+pub fn approval_of(stored: Option<&str>) -> Option<ApprovalLevel> {
+    stored.map(|id| ApprovalLevel::from_id(id).unwrap_or(ApprovalLevel::Every))
+}
+
+/// The level that applies, strongest first: the connection's own (`connection`), its sidebar folder's
+/// (`folder`, the nearest folder that sets one), its type's (`kind`), the global one.
+///
+/// * A folder's `never` does not apply to a production connection (that falls through to the type
+///   and the global level), and a production connection is never `never`, whatever any layer says
+///   (a hand-edited file included): it is `dangerous`.
+/// * A global `never` (hand-edited: the app does not offer it) is `dangerous`.
+pub fn resolve_approval(
+    connection: Option<ApprovalLevel>,
+    folder: Option<ApprovalLevel>,
+    kind: Option<ApprovalLevel>,
+    global: ApprovalLevel,
+    production: bool,
+) -> ApprovalLevel {
+    resolve_approval_with_source(connection, folder, kind, global, production).0
+}
+
+/// Which layer a connection's level comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalSource {
+    Connection,
+    Folder,
+    Type,
+    Global,
+}
+
+impl ApprovalSource {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Connection => "connection",
+            Self::Folder => "folder",
+            Self::Type => "type",
+            Self::Global => "global",
+        }
+    }
+}
+
+/// [`resolve_approval`] and the layer the level comes from (the clamp keeps the layer that said it).
+pub fn resolve_approval_with_source(
+    connection: Option<ApprovalLevel>,
+    folder: Option<ApprovalLevel>,
+    kind: Option<ApprovalLevel>,
+    global: ApprovalLevel,
+    production: bool,
+) -> (ApprovalLevel, ApprovalSource) {
+    let folder = folder.filter(|level| !(production && *level == ApprovalLevel::Never));
+    let global = if global == ApprovalLevel::Never { ApprovalLevel::Dangerous } else { global };
+    let (level, source) = match (connection, folder, kind) {
+        (Some(level), _, _) => (level, ApprovalSource::Connection),
+        (None, Some(level), _) => (level, ApprovalSource::Folder),
+        (None, None, Some(level)) => (level, ApprovalSource::Type),
+        (None, None, None) => (global, ApprovalSource::Global),
+    };
+    match level {
+        ApprovalLevel::Never if production => (ApprovalLevel::Dangerous, source),
+        level => (level, source),
+    }
+}
+
+/// The global level an `ai.agent_changes` value stands for: an id, except that `never` (not
+/// offered globally) is `dangerous`; an id nobody knows, or a value that is not text, is `every`.
+pub fn agent_changes_level(value: &serde_json::Value) -> ApprovalLevel {
+    match value {
+        serde_json::Value::String(id) => match approval_of(Some(id)) {
+            Some(ApprovalLevel::Never) | None => ApprovalLevel::Dangerous,
+            Some(level) => level,
+        },
+        _ => ApprovalLevel::Every,
+    }
+}
+
+/// The global level of an `ai` section (`None`: no section): [`AGENT_CHANGES_KEY`], else the
+/// toggle of the older apps. Unusable (not an object, an id nobody knows, a non-text value) is
+/// `every`.
+fn global_approval(ai: Option<&serde_json::Value>) -> ApprovalLevel {
+    let Some(ai) = ai else { return ApprovalLevel::Dangerous };
+    let Some(ai) = ai.as_object() else { return ApprovalLevel::Every };
+    match ai.get("agent_changes").filter(|value| !value.is_null()) {
+        Some(value) => agent_changes_level(value),
+        None => match ai.get("ask_every_change") {
+            Some(serde_json::Value::Bool(true)) => ApprovalLevel::Every,
+            Some(serde_json::Value::Bool(false)) => ApprovalLevel::Dangerous,
+            Some(_) => ApprovalLevel::Every,
+            None => match ai.get("approve_in_app_only") {
+                None | Some(serde_json::Value::Bool(false)) => ApprovalLevel::Dangerous,
+                Some(_) => ApprovalLevel::Every,
+            },
+        },
+    }
+}
+
+/// [`AGENT_CHANGES_KEY`] as the file says it, read at the time of each call. No file or no `ai`
+/// section is `dangerous`; a file that cannot be read or parsed is `every`.
+pub fn read_agent_changes(path: Option<&Path>) -> ApprovalLevel {
+    let Some(path) = path else { return ApprovalLevel::Dangerous };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ApprovalLevel::Dangerous,
+        Err(_) => return ApprovalLevel::Every,
+    };
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(root @ serde_json::Value::Object(_)) => global_approval(root.get("ai")),
+        _ => ApprovalLevel::Every,
+    }
+}
+
+/// "Ask for agent approvals in": `{"ai": {"approvals_in": "client_then_app"}}`. Where `tablex-mcp`
+/// puts a question about an agent change: the MCP client when it can ask, else the tablex app
+/// (`client_then_app`, the default), only the app (`app_only`: a client may answer without showing the
+/// question) or only the client (`client_only`: the app never shows a card; a client that cannot
+/// ask refuses the change). It replaces the toggle [`APPROVE_IN_APP_ONLY_KEY`]: a file without this
+/// key reads `approve_in_app_only: true` as `app_only` and `false` or nothing as `client_then_app`.
+/// The app keeps writing `approve_in_app_only` (`true` for `app_only`) for an older `tablex-mcp`; it
+/// knows no `client_only` and would still put a card in the app, which asks more, never less.
+pub const APPROVALS_IN_KEY: &str = "ai.approvals_in";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ApprovalRoute {
+    #[default]
+    ClientThenApp,
+    AppOnly,
+    ClientOnly,
+}
+
+impl ApprovalRoute {
+    pub const ALL: [Self; 3] = [Self::ClientThenApp, Self::AppOnly, Self::ClientOnly];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::ClientThenApp => "client_then_app",
+            Self::AppOnly => "app_only",
+            Self::ClientOnly => "client_only",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|route| route.id() == id)
+    }
+}
+
+/// The route an `ai.approvals_in` value stands for; one nobody knows is `app_only`.
+pub fn approval_route_of(value: &serde_json::Value) -> ApprovalRoute {
+    match value {
+        serde_json::Value::String(id) => ApprovalRoute::from_id(id).unwrap_or(ApprovalRoute::AppOnly),
+        _ => ApprovalRoute::AppOnly,
+    }
+}
+
+/// The route an `ai` section says (`None`: no section). A value nobody knows is `app_only` (it fails
+/// toward asking in tablex, and never to a client that may answer without showing the question).
+fn route_of(ai: Option<&serde_json::Value>) -> ApprovalRoute {
+    let Some(ai) = ai else { return ApprovalRoute::ClientThenApp };
+    let Some(ai) = ai.as_object() else { return ApprovalRoute::AppOnly };
+    match ai.get("approvals_in").filter(|value| !value.is_null()) {
+        Some(value) => approval_route_of(value),
+        None => match ai.get("approve_in_app_only") {
+            None | Some(serde_json::Value::Bool(false)) => ApprovalRoute::ClientThenApp,
+            Some(_) => ApprovalRoute::AppOnly,
+        },
+    }
+}
+
+/// [`APPROVALS_IN_KEY`] read from the file at the time of each question. No file is
+/// `client_then_app`; a file that cannot be read or parsed is `app_only` (as
+/// [`read_approve_in_app_only`] fails closed).
+pub fn read_approval_route(path: Option<&Path>) -> ApprovalRoute {
+    let Some(path) = path else { return ApprovalRoute::ClientThenApp };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ApprovalRoute::ClientThenApp,
+        Err(_) => return ApprovalRoute::AppOnly,
+    };
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(root @ serde_json::Value::Object(_)) => route_of(root.get("ai")),
+        _ => ApprovalRoute::AppOnly,
+    }
+}
+
 /// "Longest wait for an approval": `{"ai": {"approval_wait_minutes": 10}}`. How long `tablex-mcp`
 /// keeps a question (an SQL or MongoDB change, a commit) open before it takes it back: nothing runs
 /// and the agent is told to ask the user and send it again. One of [`APPROVAL_WAIT_CHOICES`], or `0`
@@ -370,6 +577,29 @@ impl Overrides {
                 (!names.is_empty()).then_some(names)
             }
             _ => Some(Vec::new()),
+        }
+    }
+
+    /// The databases marked as production ([`AGENT_PRODUCTION_DATABASES`]); empty is none.
+    pub fn production_databases(&self) -> Vec<String> {
+        match self.get(AGENT_PRODUCTION_DATABASES) {
+            None => Vec::new(),
+            Some(OverrideValue::Text(text)) => text
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            Some(_) => vec!["*".to_owned()],
+        }
+    }
+
+    /// The connection's own "Ask before agent changes" level ([`AGENT_CHANGES`]); `None` is
+    /// "Default". A value that is not a level id is `every` (see [`approval_of`]).
+    pub fn agent_changes(&self) -> Option<ApprovalLevel> {
+        match self.get(AGENT_CHANGES)? {
+            OverrideValue::Text(id) => approval_of(Some(id)),
+            _ => Some(ApprovalLevel::Every),
         }
     }
 
@@ -535,6 +765,22 @@ pub struct ConnectionType {
     /// type never grants it (the connection has to say so itself); a read-only type caps it at
     /// `read` ([`AgentAccess::effective`]).
     pub agent_access: AgentLevel,
+    /// "Ask before agent changes" for connections of this type that set nothing themselves (and sit
+    /// in no folder that does): a level id, kept as the file has it (an unknown one reads as
+    /// `every`, see [`approval_of`]). `None` is "Default": the global level. `never` is not
+    /// offered for a production type, and a production type is never `never` in effect.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_level_text")]
+    pub agent_changes: Option<String>,
+}
+
+/// A level id as text; anything else that is not `null` is an id nobody knows (so it reads as
+/// `every`, see [`approval_of`]) rather than an error that would make the whole file unreadable.
+pub fn lenient_level_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(id) => Some(id),
+        _ => Some(String::new()),
+    })
 }
 
 impl Default for ConnectionType {
@@ -552,6 +798,7 @@ impl Default for ConnectionType {
             auto_close_idle_transactions: false,
             idle_transaction_secs: None,
             agent_access: AgentLevel::Off,
+            agent_changes: None,
         }
     }
 }
@@ -596,6 +843,11 @@ impl ConnectionType {
 
     pub fn is_builtin(&self) -> bool {
         is_builtin_id(&self.id)
+    }
+
+    /// The type's own "Ask before agent changes" level; `None` is "Default" (see [`approval_of`]).
+    pub fn approval(&self) -> Option<ApprovalLevel> {
+        approval_of(self.agent_changes.as_deref())
     }
 
     /// Production-grade: a warning color and a status-bar note.
@@ -912,6 +1164,12 @@ impl Overrides {
                         Some(value) => overrides.set(&key, value),
                         None if key == AGENT_ACCESS => {
                             overrides.set(&key, OverrideValue::Text(AgentLevel::Off.id().into()))
+                        }
+                        // The same for the two that decide what an agent may change unasked.
+                        None if key == AGENT_CHANGES => overrides
+                            .set(&key, OverrideValue::Text(ApprovalLevel::Every.id().into())),
+                        None if key == AGENT_PRODUCTION_DATABASES => {
+                            overrides.set(&key, OverrideValue::Text("*".into()))
                         }
                         None => {}
                     }
@@ -1232,6 +1490,8 @@ pub struct ProfileSettings {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct AiValues {
     agent_access: AgentLevel,
+    /// `ai.agent_changes`, with the older keys it replaces (see [`global_approval`]).
+    agent_changes: ApprovalLevel,
     /// `ai.mcp_databases`: connection id or name (lower case) to the databases agents may use.
     databases: Vec<(String, Vec<String>)>,
 }
@@ -1275,7 +1535,7 @@ fn lenient_ai<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<AiVal
             .collect(),
         _ => Vec::new(),
     };
-    Ok(AiValues { agent_access, databases })
+    Ok(AiValues { agent_access, agent_changes: global_approval(Some(&value)), databases })
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -1393,19 +1653,38 @@ impl ProfileSettings {
     /// The tool layer's view of a saved connection, or `None` for a record whose kind no driver
     /// serves. There is no URI, password or key in it.
     pub fn agent_info(&self, record: &SavedConnectionRecord) -> Option<ConnectionInfo> {
+        self.agent_info_in(record, None)
+    }
+
+    /// The global level of "Ask before agent changes".
+    pub fn agent_changes(&self) -> ApprovalLevel {
+        self.ai.agent_changes
+    }
+
+    /// [`agent_info`](Self::agent_info) for a connection in a sidebar folder whose own level (the
+    /// nearest folder that sets one, as the file has it) is `folder`.
+    pub fn agent_info_in(&self, record: &SavedConnectionRecord, folder: Option<&str>) -> Option<ConnectionInfo> {
         let kind = ConnectionKind::from_persisted(&record.db_type)
             .and_then(|kind| engine_agent::ConnectionKind::from_driver_id(kind.driver_id()))?;
         let profile = ConnectionProfile::from_record(record);
         let effective = self.effective(&profile);
+        let connection_type = ConnectionType::agent_info_in(
+            &self.connection_types,
+            &profile.type_id,
+            self.ai.agent_access,
+        );
+        let approval = resolve_approval(
+            profile.overrides.agent_changes(),
+            approval_of(folder),
+            find_type(&self.connection_types, &profile.type_id).and_then(ConnectionType::approval),
+            self.ai.agent_changes,
+            connection_type.production,
+        );
         Some(ConnectionInfo {
             id: crate::records::display_connection_id(&record.id),
             name: record.name.clone(),
             kind,
-            connection_type: ConnectionType::agent_info_in(
-                &self.connection_types,
-                &profile.type_id,
-                self.ai.agent_access,
-            ),
+            connection_type,
             agent_access: profile.agent_level().map(AgentLevel::access),
             statement_timeout_secs: effective.query_timeout.map(|timeout| timeout.as_secs()),
             // The connection's own setting wins; else the list the settings file keeps for it.
@@ -1419,6 +1698,8 @@ impl ProfileSettings {
             notes: profile.overrides.notes(),
             project: None,
             unavailable: None,
+            approval,
+            production_databases: profile.overrides.production_databases(),
             revision: revision_of(record),
         })
     }
@@ -2709,5 +2990,177 @@ mod tests {
                 "{agent:?} is not a kind of the app"
             );
         }
+    }
+
+    // ---- "Ask before agent changes": the levels and where they come from
+
+    use ApprovalLevel::{Dangerous, Every, Never, SchemaAndDangerous};
+
+    #[test]
+    fn the_strongest_layer_wins_connection_then_folder_then_type_then_global() {
+        let global = Dangerous;
+        let layers = |connection, folder, kind| resolve_approval(connection, folder, kind, global, false);
+        assert_eq!(layers(None, None, None), Dangerous, "the global level");
+        assert_eq!(layers(None, None, Some(Every)), Every, "the type beats the global level");
+        assert_eq!(layers(None, Some(Never), Some(Every)), Never, "the folder beats the type");
+        assert_eq!(layers(Some(SchemaAndDangerous), Some(Never), Some(Every)), SchemaAndDangerous, "the connection beats the folder");
+        // Every level, at every layer.
+        for level in ApprovalLevel::ALL {
+            assert_eq!(layers(Some(level), None, None), level);
+            assert_eq!(layers(None, Some(level), None), level);
+            assert_eq!(layers(None, None, Some(level)), level);
+        }
+    }
+
+    #[test]
+    fn a_production_connection_is_never_never_and_a_folders_never_does_not_reach_it() {
+        let production = |connection, folder, kind, global| resolve_approval(connection, folder, kind, global, true);
+        // Whatever layer says never (a hand-edited file included): dangerous.
+        assert_eq!(production(Some(Never), None, None, Dangerous), Dangerous);
+        assert_eq!(production(None, None, Some(Never), Every), Dangerous);
+        assert_eq!(production(None, None, None, Never), Dangerous, "a global never is dangerous anyway");
+        // A folder's never is skipped: the type's and the global level apply.
+        assert_eq!(production(None, Some(Never), Some(Every), Dangerous), Every);
+        assert_eq!(production(None, Some(Never), None, SchemaAndDangerous), SchemaAndDangerous);
+        // Other levels of a folder do reach it.
+        assert_eq!(production(None, Some(Every), None, Dangerous), Every);
+        // And off production, never is never.
+        assert_eq!(resolve_approval(None, Some(Never), None, Dangerous, false), Never);
+    }
+
+    #[test]
+    fn a_value_nobody_knows_reads_as_every_and_none_as_default() {
+        assert_eq!(approval_of(None), None);
+        for id in ["every", "schema_and_dangerous", "dangerous", "never"] {
+            assert_eq!(approval_of(Some(id)).map(ApprovalLevel::id), Some(id));
+        }
+        for unknown in ["", "Never", "ask", "default", "dangerous "] {
+            assert_eq!(approval_of(Some(unknown)), Some(Every), "{unknown:?}");
+        }
+        let overrides = Overrides::from_json(r#"{"agent.changes": 5}"#);
+        assert_eq!(overrides.agent_changes(), Some(Every), "a number");
+        let overrides = Overrides::from_json(r#"{"agent.changes": null}"#);
+        assert_eq!(overrides.agent_changes(), Some(Every), "a damaged value is not Default");
+        assert_eq!(Overrides::from_json(r#"{"agent.changes": "never"}"#).agent_changes(), Some(Never));
+        assert_eq!(Overrides::from_json("{}").agent_changes(), None);
+        // A type with an unreadable value still loads, and its value is kept as it was.
+        let types: Vec<ConnectionType> =
+            serde_json::from_str(r#"[{"id":"t","name":"T","agent_changes":7},{"id":"u","name":"U","agent_changes":"later"}]"#)
+                .unwrap();
+        assert_eq!(types[0].approval(), Some(Every));
+        assert_eq!(types[1].approval(), Some(Every));
+        assert_eq!(types[1].agent_changes.as_deref(), Some("later"), "never rewritten");
+        assert_eq!(serde_json::to_value(&types[1]).unwrap()["agent_changes"], "later");
+        assert!(serde_json::to_value(ConnectionType::default()).unwrap().get("agent_changes").is_none());
+    }
+
+    #[test]
+    fn the_global_level_reads_the_new_key_then_the_older_switches() {
+        let level = |json: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(&path, json).unwrap();
+            read_agent_changes(Some(&path))
+        };
+        // The new key.
+        for (id, want) in [("every", Every), ("schema_and_dangerous", SchemaAndDangerous), ("dangerous", Dangerous)] {
+            assert_eq!(level(&format!(r#"{{"ai": {{"agent_changes": "{id}"}}}}"#)), want);
+        }
+        assert_eq!(level(r#"{"ai": {"agent_changes": "never"}}"#), Dangerous, "not offered globally");
+        assert_eq!(level(r#"{"ai": {"agent_changes": "later"}}"#), Every, "unknown");
+        assert_eq!(level(r#"{"ai": {"agent_changes": 3}}"#), Every, "not text");
+        // The new key wins over the older ones the app keeps writing for an older tablex-mcp.
+        assert_eq!(level(r#"{"ai": {"agent_changes": "schema_and_dangerous", "ask_every_change": false}}"#), SchemaAndDangerous);
+        // A file of an older tablex: `ask_every_change` true is every, false or nothing is dangerous.
+        assert_eq!(level(r#"{"ai": {"ask_every_change": true}}"#), Every);
+        assert_eq!(level(r#"{"ai": {"ask_every_change": false}}"#), Dangerous);
+        assert_eq!(level(r#"{"ai": {}}"#), Dangerous);
+        assert_eq!(level(r#"{}"#), Dangerous);
+        assert_eq!(level(r#"{"ai": {"approve_in_app_only": true}}"#), Every, "app only asks about everything until said otherwise");
+        assert_eq!(level(r#"{"ai": {"approve_in_app_only": true, "ask_every_change": false}}"#), Dangerous);
+        // Damaged: toward asking.
+        assert_eq!(level("not json"), Every);
+        assert_eq!(level(r#"{"ai": 3}"#), Every);
+        assert_eq!(read_agent_changes(None), Dangerous);
+        assert_eq!(read_agent_changes(Some(Path::new("/definitely/not/here.json"))), Dangerous);
+    }
+
+    #[test]
+    fn where_to_ask_reads_the_new_key_then_the_older_switch_and_unknown_is_the_app() {
+        let route = |json: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(&path, json).unwrap();
+            read_approval_route(Some(&path))
+        };
+        for route_id in ApprovalRoute::ALL {
+            assert_eq!(route(&format!(r#"{{"ai": {{"approvals_in": "{}"}}}}"#, route_id.id())), route_id);
+        }
+        assert_eq!(route(r#"{"ai": {"approvals_in": "later"}}"#), ApprovalRoute::AppOnly);
+        assert_eq!(route(r#"{"ai": {"approvals_in": false}}"#), ApprovalRoute::AppOnly);
+        assert_eq!(route(r#"{"ai": {"approvals_in": "client_only", "approve_in_app_only": true}}"#), ApprovalRoute::ClientOnly);
+        assert_eq!(route(r#"{"ai": {"approve_in_app_only": true}}"#), ApprovalRoute::AppOnly);
+        assert_eq!(route(r#"{"ai": {"approve_in_app_only": false}}"#), ApprovalRoute::ClientThenApp);
+        assert_eq!(route(r#"{"ai": {}}"#), ApprovalRoute::ClientThenApp);
+        assert_eq!(route("not json"), ApprovalRoute::AppOnly);
+        assert_eq!(read_approval_route(None), ApprovalRoute::ClientThenApp);
+        assert_eq!(read_approval_route(Some(Path::new("/definitely/not/here.json"))), ApprovalRoute::ClientThenApp);
+    }
+
+    fn approval_record(type_id: &str, overrides: &str) -> SavedConnectionRecord {
+        let mut record = crate::records::tests_record_for("0F8FAD5B-D9CB-469F-A165-70867728950E");
+        record.uri = "postgresql://alice:hunter2@db.internal/app".into();
+        record.connection_type = type_id.into();
+        record.overrides_json = overrides.into();
+        record
+    }
+
+    #[test]
+    fn the_connection_info_carries_the_resolved_level_and_the_production_databases() {
+        let mut settings = ProfileSettings::default();
+        let level = |settings: &ProfileSettings, type_id: &str, overrides: &str, folder: Option<&str>| {
+            settings.agent_info_in(&approval_record(type_id, overrides), folder).unwrap().approval
+        };
+        assert_eq!(level(&settings, "", "", None), Dangerous, "nothing set: the default");
+        settings.ai.agent_changes = SchemaAndDangerous;
+        assert_eq!(level(&settings, TEST, "", None), SchemaAndDangerous, "the global level");
+        settings.connection_types.iter_mut().find(|ty| ty.id == TEST).unwrap().agent_changes = Some("never".into());
+        assert_eq!(level(&settings, TEST, "", None), Never, "the type");
+        assert_eq!(level(&settings, DEVELOPMENT, "", None), SchemaAndDangerous, "another type follows the global level");
+        assert_eq!(level(&settings, TEST, "", Some("every")), Every, "the folder beats the type");
+        assert_eq!(level(&settings, TEST, r#"{"agent.changes":"dangerous"}"#, Some("every")), Dangerous, "the connection beats the folder");
+        assert_eq!(level(&settings, TEST, "", Some("later")), Every, "an unknown folder level");
+        // Production: never is dangerous whoever says it.
+        assert_eq!(level(&settings, PRODUCTION, r#"{"agent.changes":"never"}"#, None), Dangerous);
+        assert_eq!(level(&settings, PRODUCTION, "", Some("never")), SchemaAndDangerous, "the folder's never does not reach it");
+        // A type that is gone is restrictive: production for the clamp.
+        assert_eq!(level(&settings, "custom-gone", r#"{"agent.changes":"never"}"#, None), Dangerous);
+        // The production databases of the connection.
+        let databases = |overrides: &str| settings.agent_info(&approval_record("", overrides)).unwrap().production_databases;
+        assert!(databases("").is_empty());
+        assert_eq!(databases(r#"{"agent.production_databases":"shop, billing ,,"}"#), ["shop", "billing"]);
+        assert_eq!(databases(r#"{"agent.production_databases":true}"#), ["*"], "damaged: everything");
+        assert_eq!(databases(r#"{"agent.production_databases":null}"#), ["*"], "damaged: everything");
+    }
+
+    #[test]
+    fn the_settings_file_gives_the_global_level_to_the_connection_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let load = |json: &str| {
+            std::fs::write(&path, json).unwrap();
+            ProfileSettings::load(&path).unwrap()
+        };
+        assert_eq!(load("{}").agent_changes(), Dangerous);
+        assert_eq!(load(r#"{"ai": {"agent_changes": "every"}}"#).agent_changes(), Every);
+        assert_eq!(load(r#"{"ai": {"ask_every_change": true}}"#).agent_changes(), Every);
+        assert_eq!(load(r#"{"ai": {"agent_changes": "later"}}"#).agent_changes(), Every);
+        assert_eq!(load(r#"{"ai": 5}"#).agent_changes(), Every);
+        let types = load(
+            r#"{"connection_types": [{"id":"production","name":"Production","agent_changes":"never"},
+                {"id":"test","name":"Test","agent_changes":"never"}]}"#,
+        );
+        assert_eq!(types.agent_info(&approval_record(TEST, "")).unwrap().approval, Never);
+        assert_eq!(types.agent_info(&approval_record(PRODUCTION, "")).unwrap().approval, Dangerous);
     }
 }
