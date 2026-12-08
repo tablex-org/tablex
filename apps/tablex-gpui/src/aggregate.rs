@@ -720,6 +720,17 @@ impl AggregateDraft {
         payload
     }
 
+    /// `mongo_aggregate` preview payload of the enabled stage at `index` alone with the stages before it: later
+    /// stages are not sent, so a broken one does not stop this one.
+    pub fn prefix_payload(&self, index: usize) -> serde_json::Value {
+        let kept: Vec<StageDraft> = self.enabled_stages().take(index + 1).cloned().collect();
+        let mut payload = self.base_payload();
+        payload["pipeline"] = generate_text(&kept).into();
+        payload["mode"] = "preview".into();
+        payload["stage_index"] = index.into();
+        payload
+    }
+
     /// `mongo_aggregate` preview payload of the collection itself (an empty pipeline): the
     /// documents the first stage receives.
     pub fn input_payload(&self) -> serde_json::Value {

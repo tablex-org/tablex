@@ -109,7 +109,8 @@ fn menu_entry(
     .on_click(move |_, window, app| on_click(window, app))
 }
 
-/// The "..." menu of a stage: add before / after, duplicate, disable / enable, delete.
+/// The "..." menu of a stage: add before / after, duplicate, disable / enable, then delete (in the danger colour, after a
+/// separator), with the icons and the entry style of the sidebar's menus.
 pub(in crate::app) fn stage_menu(
     menu: PopupMenu,
     root: gpui::WeakEntity<AppRoot>,
@@ -117,26 +118,51 @@ pub(in crate::app) fn stage_menu(
     stage_id: u64,
     enabled: bool,
 ) -> PopupMenu {
+    use super::super::mongo_admin_view::{entry_item, glyph, Entry};
+    use super::super::navigator_ui::SidebarGlyph;
     let (before, after, duplicate, toggle, delete) = (root.clone(), root.clone(), root.clone(), root.clone(), root);
-    menu.item(menu_entry("agg-stage-menu-before", tstatic!("aggregate.menu_add_before"), move |window, app| {
-        let _ = before.update(app, |this, cx| this.aggregate_add_stage_before(tab_id, stage_id, window, cx));
-    }))
-    .item(menu_entry("agg-stage-menu-after", tstatic!("aggregate.menu_add_after"), move |window, app| {
-        let _ = after.update(app, |this, cx| this.aggregate_add_stage(tab_id, Some(stage_id), window, cx));
-    }))
-    .item(menu_entry("agg-stage-menu-duplicate", tstatic!("aggregate.menu_duplicate"), move |window, app| {
-        let _ = duplicate.update(app, |this, cx| this.aggregate_duplicate_stage(tab_id, stage_id, window, cx));
-    }))
-    .item(menu_entry(
-        "agg-stage-menu-toggle",
-        if enabled { tstatic!("aggregate.menu_disable") } else { tstatic!("aggregate.menu_enable") },
+    let plain = |selector, label: std::borrow::Cow<'static, str>, icon| Entry { selector, label, icon, disabled: None, destructive: false };
+    menu.item(entry_item(
+        plain("agg-stage-menu-before", t!("aggregate.menu_add_before"), Icon::empty().path("icons/plus.svg").size(px(12.0))),
+        move |window, app| {
+            let _ = before.update(app, |this, cx| this.aggregate_add_stage_before(tab_id, stage_id, window, cx));
+        },
+    ))
+    .item(entry_item(
+        plain("agg-stage-menu-after", t!("aggregate.menu_add_after"), Icon::empty().path("icons/plus.svg").size(px(12.0))),
+        move |window, app| {
+            let _ = after.update(app, |this, cx| this.aggregate_add_stage(tab_id, Some(stage_id), window, cx));
+        },
+    ))
+    .item(entry_item(
+        plain("agg-stage-menu-duplicate", t!("aggregate.menu_duplicate"), glyph(SidebarGlyph::CopyPlus)),
+        move |window, app| {
+            let _ = duplicate.update(app, |this, cx| this.aggregate_duplicate_stage(tab_id, stage_id, window, cx));
+        },
+    ))
+    .item(entry_item(
+        plain(
+            "agg-stage-menu-toggle",
+            if enabled { t!("aggregate.menu_disable") } else { t!("aggregate.menu_enable") },
+            Icon::empty().path(if enabled { "icons/eye-off.svg" } else { "icons/eye.svg" }).size(px(12.0)),
+        ),
         move |window, app| {
             let _ = toggle.update(app, |this, cx| this.aggregate_toggle_stage(tab_id, stage_id, window, cx));
         },
     ))
-    .item(menu_entry("agg-stage-menu-delete", tstatic!("aggregate.menu_delete"), move |window, app| {
-        let _ = delete.update(app, |this, cx| this.aggregate_delete_stage(tab_id, stage_id, window, cx));
-    }))
+    .separator()
+    .item(entry_item(
+        Entry {
+            selector: "agg-stage-menu-delete",
+            label: t!("aggregate.menu_delete"),
+            icon: glyph(SidebarGlyph::Trash),
+            disabled: None,
+            destructive: true,
+        },
+        move |window, app| {
+            let _ = delete.update(app, |this, cx| this.aggregate_delete_stage(tab_id, stage_id, window, cx));
+        },
+    ))
 }
 
 fn muted(text: impl Into<gpui::SharedString>) -> gpui::Div {
@@ -1128,8 +1154,15 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .w(px(12.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .text_color(theme::text_muted())
-                                        .child(if is_expanded { "v" } else { ">" }),
+                                        .child(
+                                            Icon::new(if is_expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                                                .size(px(12.0))
+                                                .text_color(theme::text_muted()),
+                                        ),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(slot) = this
@@ -1514,6 +1547,18 @@ impl AppRoot {
             )
         };
         let output = matches!(sample, SampleOf::Output { .. });
+        // What a stage that cannot run says: its own parse error (one line), or which earlier stage to fix.
+        let subject = match &sample {
+            SampleOf::Input { previous: Some((id, _)) } => *id,
+            _ => stage_id,
+        };
+        let own_error = self
+            .aggregate_derived(tab_id)
+            .and_then(|derived| derived.check.stage_error(subject))
+            .map(|message| message.lines().next().unwrap_or_default().to_string());
+        let first_bad = self.aggregate_draft(tab_id).zip(self.aggregate_derived(tab_id)).and_then(|(draft, derived)| {
+            draft.enabled_stages().position(|stage| derived.check.stage_error(stage.id).is_some())
+        });
         let prefix = if output { "agg-stage" } else { "agg-focus-input" };
         let disabled = output && !enabled;
         let title = if disabled {
@@ -1541,12 +1586,13 @@ impl AppRoot {
                 )
                 .into_owned(),
                 (PreviewStatus::Failed(message), _) => crate::sessions::redact_secrets(message),
-                (PreviewStatus::Invalid, _) => t!("aggregate.stage_invalid").into_owned(),
+                (PreviewStatus::Invalid, _) => invalid_heading(own_error.as_deref(), first_bad),
                 (_, SampleOf::Output { operator }) => t!("aggregate.stage_output_loading", operator = operator).into_owned(),
                 _ => t!("aggregate.stage_loading").into_owned(),
             }
         };
-        let failed = !disabled && matches!(status, PreviewStatus::Failed(_));
+        let failed = !disabled
+            && (matches!(status, PreviewStatus::Failed(_)) || (status == PreviewStatus::Invalid && own_error.is_some()));
         let heading = div()
             .debug_selector(move || format!("{prefix}-title-{stage_id}"))
             .px(px(8.0))
@@ -1929,6 +1975,15 @@ impl AppRoot {
             .child(self.render_results(tab_id, window, cx))
             .child(self.render_result_footer(tab_id, window, cx))
             .into_any_element()
+    }
+}
+
+/// What the heading of a stage that cannot run says: its own error, else which (enabled, 0-based) stage to fix first.
+pub(in crate::app) fn invalid_heading(own_error: Option<&str>, first_bad: Option<usize>) -> String {
+    match (own_error, first_bad) {
+        (Some(message), _) => message.to_string(),
+        (None, Some(position)) => t!("aggregate.stage_fix_first", number = position + 1).into_owned(),
+        (None, None) => t!("aggregate.stage_invalid").into_owned(),
     }
 }
 

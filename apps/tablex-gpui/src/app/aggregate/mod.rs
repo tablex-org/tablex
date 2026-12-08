@@ -1111,9 +1111,18 @@ impl AppRoot {
         if !draft.preview {
             return;
         }
-        let valid = ui.derived.as_ref().is_some_and(|derived| {
-            derived.revision == draft.revision && derived.check.is_valid()
-        }) && draft.options.validate().is_ok();
+        let options_ok = draft.options.validate().is_ok();
+        let current = ui.derived.as_ref().filter(|derived| derived.revision == draft.revision);
+        let valid = options_ok && current.is_some_and(|derived| derived.check.is_valid());
+        // Stages mode: each stage previews the stages up to it, so a broken stage only hides itself and what
+        // comes after it. `bad` is the (enabled) position of the first stage with an error.
+        let bad = current.and_then(|derived| {
+            draft
+                .enabled_stages()
+                .position(|stage| derived.check.stage_error(stage.id).is_some())
+        });
+        // Stages from this position on cannot be asked for (nothing at all when the options or the analysis are not usable).
+        let runnable_below = if options_ok && current.is_some() { bad.unwrap_or(usize::MAX) } else { 0 };
         let mut jobs = Vec::new();
         match draft.mode {
             EditorMode::Text => {
@@ -1128,50 +1137,47 @@ impl AppRoot {
             }
             EditorMode::Stages => {
                 ui.main = None;
-                if valid {
-                    // Focus mode shows one stage with its input: only those two are asked for.
-                    let focus = ui.focus.and_then(|id| draft.stage_index(id).map(|_| id));
-                    let mut input = None;
-                    if let Some(id) = focus {
-                        let before = draft.enabled_index(id).or_else(|| {
-                            draft.stage_index(id).map(|at| draft.stages[..at].iter().filter(|stage| stage.enabled).count())
-                        });
-                        match before.and_then(|count| count.checked_sub(1)) {
-                            Some(previous) => input = draft.enabled_stages().nth(previous).map(|stage| stage.id),
-                            None => jobs.push(PreviewJob {
-                                key: SlotKey::Input,
-                                payload: draft.input_payload(),
-                                raw: true,
-                            }),
-                        }
+                // Focus mode shows one stage with its input: only those two are asked for.
+                let focus = ui.focus.and_then(|id| draft.stage_index(id).map(|_| id));
+                let mut input = None;
+                if let Some(id) = focus {
+                    let before = draft.enabled_index(id).or_else(|| {
+                        draft.stage_index(id).map(|at| draft.stages[..at].iter().filter(|stage| stage.enabled).count())
+                    });
+                    match before.and_then(|count| count.checked_sub(1)) {
+                        Some(previous) => input = draft.enabled_stages().nth(previous).map(|stage| stage.id),
+                        None if options_ok => jobs.push(PreviewJob {
+                            key: SlotKey::Input,
+                            payload: draft.input_payload(),
+                            raw: true,
+                        }),
+                        None => {}
                     }
-                    for stage in draft.enabled_stages() {
-                        let wanted = match focus {
-                            Some(id) => stage.id == id || input == Some(stage.id),
-                            None => !ui.collapsed.contains(&stage.id),
-                        };
-                        let Some(index) = draft.enabled_index(stage.id).filter(|_| wanted) else {
-                            continue;
-                        };
-                        jobs.push(PreviewJob {
-                            key: SlotKey::Stage(stage.id),
-                            payload: draft.preview_payload(Some(index)),
-                            raw: false,
-                        });
+                }
+                for stage in draft.enabled_stages() {
+                    let wanted = match focus {
+                        Some(id) => stage.id == id || input == Some(stage.id),
+                        None => !ui.collapsed.contains(&stage.id),
+                    };
+                    let Some(index) = draft.enabled_index(stage.id).filter(|_| wanted) else {
+                        continue;
+                    };
+                    if index >= runnable_below {
+                        // Nothing runs for it; the card says why. Old documents stay.
+                        ui.slot_mut(SlotKey::Stage(stage.id)).status = PreviewStatus::Invalid;
+                        continue;
                     }
+                    jobs.push(PreviewJob {
+                        key: SlotKey::Stage(stage.id),
+                        payload: draft.prefix_payload(index),
+                        raw: false,
+                    });
                 }
             }
         }
-        if !valid {
+        if draft.mode == EditorMode::Text && !valid {
             // Nothing runs; the editor shows the error. Old documents stay.
-            match draft.mode {
-                EditorMode::Text => ui.slot_mut(SlotKey::Main).status = PreviewStatus::Invalid,
-                EditorMode::Stages => {
-                    for stage in draft.enabled_stages() {
-                        ui.slot_mut(SlotKey::Stage(stage.id)).status = PreviewStatus::Invalid;
-                    }
-                }
-            }
+            ui.slot_mut(SlotKey::Main).status = PreviewStatus::Invalid;
             cx.notify();
             return;
         }

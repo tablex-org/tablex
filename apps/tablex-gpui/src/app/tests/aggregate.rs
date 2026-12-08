@@ -1581,6 +1581,68 @@ fn focus_mode_shows_input_editor_and_output_and_walks_the_pipeline(cx: &mut Test
     assert_eq!(focus(&app, visual), None, "Escape leaves focus mode");
 }
 
+fn agg_slot_status(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext, id: u64) -> (super::aggregate::PreviewStatus, usize) {
+    app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        let slot = this.aggregate_ui.tab(tab).unwrap().slot(super::aggregate::SlotKey::Stage(id)).unwrap();
+        (slot.status.clone(), slot.docs.len())
+    })
+}
+
+#[gpui::test]
+fn a_broken_stage_hides_only_itself_and_what_comes_after_it(cx: &mut TestAppContext) {
+    let (app, visual) = agg_stages_app(cx);
+    agg_resize(visual, 2000.0);
+    let ids = agg_stage_ids(&app, visual);
+    // A fourth stage after the one that will break.
+    agg_stage_menu(visual, ids[2], "after");
+    let fourth = agg_stage_ids(&app, visual)[3];
+    agg_flush(visual);
+    let before = agg_calls(&app, visual).len();
+    // The third stage is mid-typing.
+    let body = agg_bounds(visual, format!("agg-stage-body-{}", ids[2])).unwrap();
+    visual.simulate_click(body.center(), Default::default());
+    settle(visual);
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("x y");
+    settle(visual);
+    agg_flush(visual);
+    assert_eq!(agg_slot_status(&app, visual, ids[0]).0, super::aggregate::PreviewStatus::Ready, "stage 1 still has its output");
+    assert_eq!(agg_slot_status(&app, visual, ids[1]).0, super::aggregate::PreviewStatus::Ready, "so does stage 2");
+    assert_eq!(agg_slot_status(&app, visual, ids[2]).0, super::aggregate::PreviewStatus::Invalid);
+    assert_eq!(agg_slot_status(&app, visual, fourth).0, super::aggregate::PreviewStatus::Invalid, "what comes after is not asked for");
+    assert!(agg_slot_status(&app, visual, ids[0]).1 > 0 && agg_slot_status(&app, visual, ids[1]).1 > 0);
+    // Each earlier stage was asked for with the stages up to it only: the broken one is not sent.
+    let calls = agg_calls(&app, visual);
+    let sent: Vec<_> = calls[before..].iter().filter_map(|call| call.payload["stage_index"].as_u64().map(|at| (at, call.payload["pipeline"].as_str().unwrap().to_string()))).collect();
+    let mut at: Vec<u64> = sent.iter().map(|(at, _)| *at).collect();
+    at.sort();
+    assert_eq!(at, vec![0, 1], "{sent:?}");
+    assert!(sent.iter().all(|(_, text)| !text.contains("$limit")), "{sent:?}");
+    // The broken stage says why; the one after it says which to fix.
+    let check = agg_draft(&app, visual).check();
+    assert!(check.stage_error(ids[2]).is_some() && check.stage_error(fourth).is_none());
+    assert!(agg_bounds(visual, format!("agg-stage-title-{}", ids[2])).is_some());
+    assert_eq!(super::aggregate::view::invalid_heading(None, Some(2)), "Fix stage 3 to see this output");
+    assert_eq!(super::aggregate::view::invalid_heading(Some("Line 1, col 2: x"), Some(2)), "Line 1, col 2: x");
+    // Fixing it brings every output back.
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("3");
+    settle(visual);
+    agg_flush(visual);
+    assert_eq!(agg_slot_status(&app, visual, ids[2]).0, super::aggregate::PreviewStatus::Ready);
+    assert_eq!(agg_slot_status(&app, visual, fourth).0, super::aggregate::PreviewStatus::Ready);
+}
+
+#[test]
+fn the_output_headings_name_the_operator_without_code_quotes() {
+    let title = t!("aggregate.stage_output_title", operator = "$match", count = 20, s = "s");
+    assert_eq!(title, "Output after $match stage · sample of 20 documents");
+    let input = t!("aggregate.stage_input_title", operator = "$match", count = 1, s = "");
+    assert_eq!(input, "Input · output of $match · sample of 1 document");
+    assert!(!t!("aggregate.stage_output_loading", operator = "$match").contains('`'));
+}
+
 // ---- completion: operators and the fields of what the previous stage gives ----------------------------
 
 #[gpui::test]

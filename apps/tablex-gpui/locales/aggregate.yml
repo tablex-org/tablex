@@ -147,6 +147,9 @@ aggregate:
   stage_invalid:
     en: "Fix the stage to see its output."
     vi: "Hãy sửa giai đoạn này để xem kết quả."
+  stage_fix_first:
+    en: "Fix stage %{number} to see this output"
+    vi: "Hãy sửa giai đoạn %{number} để xem kết quả này"
   stage_empty:
     en: "No documents."
     vi: "Không có tài liệu."
@@ -394,14 +397,14 @@ aggregate:
     en: "Stage disabled"
     vi: "Giai đoạn đã tắt"
   stage_output_title:
-    en: "Output after `%{operator}` stage · sample of %{count} document%{s}"
-    vi: "Kết quả sau giai đoạn `%{operator}` · mẫu %{count} tài liệu%{s}"
+    en: "Output after %{operator} stage · sample of %{count} document%{s}"
+    vi: "Kết quả sau giai đoạn %{operator} · mẫu %{count} tài liệu%{s}"
   stage_output_loading:
-    en: "Output after `%{operator}` stage · loading…"
-    vi: "Kết quả sau giai đoạn `%{operator}` · đang tải…"
+    en: "Output after %{operator} stage · loading…"
+    vi: "Kết quả sau giai đoạn %{operator} · đang tải…"
   stage_input_title:
-    en: "Input · output of `%{operator}` · sample of %{count} document%{s}"
-    vi: "Đầu vào · kết quả của `%{operator}` · mẫu %{count} tài liệu%{s}"
+    en: "Input · output of %{operator} · sample of %{count} document%{s}"
+    vi: "Đầu vào · kết quả của %{operator} · mẫu %{count} tài liệu%{s}"
   stage_input_collection:
     en: "Input · the collection · sample of %{count} document%{s}"
     vi: "Đầu vào · collection · mẫu %{count} tài liệu%{s}"
