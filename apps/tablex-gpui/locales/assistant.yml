@@ -3,699 +3,932 @@ assistant:
   error_no_key:
     en: "No API key is set. Add one in Settings → AI."
     vi: "Chưa có khoá API. Hãy thêm trong Cài đặt → AI."
+    zh-CN: 尚未设置 API 密钥。请在 设置 → AI 中添加。
   error_key_unavailable:
     en: "The API key could not be read from the system credential store (%{why})."
     vi: "Không đọc được khoá API từ kho thông tin xác thực của hệ thống (%{why})."
+    zh-CN: 无法从系统凭据库读取 API 密钥（%{why}）。
   error_authentication:
     en: "The provider rejected the API key. Check it in Settings → AI."
     vi: "Nhà cung cấp từ chối khoá API. Hãy kiểm tra trong Cài đặt → AI."
+    zh-CN: 服务商拒绝了该 API 密钥。请在 设置 → AI 中检查。
   error_permission:
     en: "The API key is not allowed to do this."
     vi: "Khoá API không có quyền thực hiện việc này."
+    zh-CN: 此 API 密钥无权执行此操作。
   error_not_found:
     en: "The provider does not know this model or address. Check Settings → AI."
     vi: "Nhà cung cấp không biết mô hình hoặc địa chỉ này. Hãy kiểm tra Cài đặt → AI."
+    zh-CN: 服务商不认识此模型或地址。请检查 设置 → AI。
   error_bad_request:
     en: "The provider refused the request."
     vi: "Nhà cung cấp từ chối yêu cầu."
+    zh-CN: 服务商拒绝了该请求。
   error_too_large:
     en: "The conversation is too large for the provider. Start a new chat."
     vi: "Cuộc trò chuyện quá lớn so với nhà cung cấp. Hãy bắt đầu cuộc trò chuyện mới."
+    zh-CN: 对话对服务商来说太大了。请开始新对话。
   error_rate_limited:
     en: "The provider is limiting requests. Try again in a moment."
     vi: "Nhà cung cấp đang giới hạn số yêu cầu. Hãy thử lại sau giây lát."
+    zh-CN: 服务商正在限制请求。请稍后再试。
   error_overloaded:
     en: "The provider is overloaded right now. Try again in a moment."
     vi: "Nhà cung cấp đang quá tải. Hãy thử lại sau giây lát."
+    zh-CN: 服务商目前负载过高。请稍后再试。
   error_server:
     en: "The provider had an error. Try again in a moment."
     vi: "Nhà cung cấp gặp lỗi. Hãy thử lại sau giây lát."
+    zh-CN: 服务商出现了错误。请稍后再试。
   error_rejected:
     en: "The provider rejected the request."
     vi: "Nhà cung cấp từ chối yêu cầu."
+    zh-CN: 服务商拒绝了该请求。
   error_network:
     en: "Could not get an answer from the provider: %{source}."
     vi: "Không nhận được phản hồi từ nhà cung cấp: %{source}."
+    zh-CN: 无法从服务商获得回答：%{source}。
   error_protocol:
     en: "The provider's answer could not be understood. Try again."
     vi: "Không hiểu được phản hồi của nhà cung cấp. Hãy thử lại."
+    zh-CN: 无法理解服务商的回答。请重试。
   error_lost_track:
     en: "The assistant lost track of its request. Try again."
     vi: "Trợ lý mất dấu yêu cầu của nó. Hãy thử lại."
+    zh-CN: 助手丢失了它的请求。请重试。
   error_serialize:
     en: "The request could not be put together (%{why})."
     vi: "Không thể tạo yêu cầu (%{why})."
+    zh-CN: 无法组装该请求（%{why}）。
   error_cancelled:
     en: "The request was cancelled."
     vi: "Yêu cầu đã bị huỷ."
+    zh-CN: 请求已取消。
   tool_list_connections:
     en: List connections
     vi: Liệt kê kết nối
+    zh-CN: 列出连接
   tool_open_session:
     en: Open session
     vi: Mở phiên
+    zh-CN: 打开会话
   tool_close_session:
     en: Close session
     vi: Đóng phiên
+    zh-CN: 关闭会话
   tool_list_namespaces:
     en: List databases
     vi: Liệt kê cơ sở dữ liệu
+    zh-CN: 列出数据库
   tool_list_tables:
     en: List tables
     vi: Liệt kê bảng
+    zh-CN: 列出表
   tool_describe_table:
     en: Describe table
     vi: Mô tả bảng
+    zh-CN: 查看表结构
   tool_get_schema_context:
     en: Read schema
     vi: Đọc schema
+    zh-CN: 读取模式
   tool_execute_query:
     en: Run query
     vi: Chạy truy vấn
+    zh-CN: 运行查询
   tool_execute_batch:
     en: Run batch
     vi: Chạy loạt lệnh
+    zh-CN: 批量运行
   tool_explain_query:
     en: Explain query
     vi: Giải thích truy vấn
+    zh-CN: 解释查询
   tool_execute_redis_command:
     en: Run Redis command
     vi: Chạy lệnh Redis
+    zh-CN: 运行 Redis 命令
   tool_mongo_find:
     en: Find documents
     vi: Tìm tài liệu
+    zh-CN: 查找文档
   tool_mongo_aggregate:
     en: Aggregate documents
     vi: Tổng hợp tài liệu
+    zh-CN: 聚合文档
   tool_mongo_count:
     en: Count documents
     vi: Đếm tài liệu
+    zh-CN: 统计文档数
   tool_mongo_insert:
     en: Insert documents
     vi: Thêm tài liệu
+    zh-CN: 插入文档
   tool_mongo_update:
     en: Update documents
     vi: Cập nhật tài liệu
+    zh-CN: 更新文档
   tool_mongo_delete:
     en: Delete documents
     vi: Xoá tài liệu
+    zh-CN: 删除文档
   tool_list_routines:
     en: List routines
     vi: Liệt kê hàm và thủ tục
+    zh-CN: 列出例程
   tool_get_routine_source:
     en: Read routine
     vi: Đọc mã hàm hoặc thủ tục
+    zh-CN: 读取例程
   tool_begin_transaction:
     en: Begin transaction
     vi: Bắt đầu giao dịch
+    zh-CN: 开始事务
   tool_commit_transaction:
     en: Commit transaction
     vi: Xác nhận giao dịch
+    zh-CN: 提交事务
   tool_rollback_transaction:
     en: Roll back transaction
     vi: Hoàn tác giao dịch
+    zh-CN: 回滚事务
   tool_open_table:
     en: Open table
     vi: Mở bảng
+    zh-CN: 打开表
   tool_execute_and_show:
     en: Run in editor
     vi: Chạy trong trình soạn thảo
+    zh-CN: 在编辑器中运行
   tool_add_connection:
     en: Add connection
     vi: Thêm kết nối
+    zh-CN: 添加连接
   tool_duplicate_connection:
     en: Duplicate connection
     vi: Nhân bản kết nối
+    zh-CN: 创建连接副本
   tool_remove_connection:
     en: Remove connection
     vi: Xoá kết nối
+    zh-CN: 移除连接
   spelled:
     en: "%{count} invisible or direction-changing character(s) are shown as <U+XXXX>."
     vi: "%{count} ký tự vô hình hoặc đổi chiều chữ được hiển thị dưới dạng <U+XXXX>."
+    zh-CN: "%{count} 个不可见或改变方向的字符以 <U+XXXX> 显示。"
   right_to_left:
     en: "This statement has right-to-left text, which can reorder the quotes and comment marks next to it. Read it with care."
     vi: "Câu lệnh này có văn bản viết từ phải sang trái, có thể làm đảo thứ tự các dấu nháy và dấu chú thích bên cạnh. Hãy đọc kỹ."
+    zh-CN: 此语句含有从右向左的文本，可能会打乱其旁边引号和注释标记的顺序。请仔细阅读。
   reason_no_model:
     en: "Choose a model in Settings → AI"
     vi: "Hãy chọn một mô hình trong Cài đặt → AI"
+    zh-CN: 请在 设置 → AI 中选择模型
   reason_key_unavailable:
     en: "The API key could not be read (%{why}). Add your %{provider} API key in Settings → AI"
     vi: "Không đọc được khoá API (%{why}). Hãy thêm khoá API %{provider} của bạn trong Cài đặt → AI"
+    zh-CN: 无法读取 API 密钥（%{why}）。请在 设置 → AI 中添加你的 %{provider} API 密钥
   reason_no_key:
     en: "Add your %{provider} API key in Settings → AI"
     vi: "Hãy thêm khoá API %{provider} của bạn trong Cài đặt → AI"
+    zh-CN: 请在 设置 → AI 中添加你的 %{provider} API 密钥
   unknown_connection:
     en: "an unknown connection"
     vi: "một kết nối không rõ"
+    zh-CN: 未知连接
   on_connection:
     en: "on %{name}"
     vi: "trên %{name}"
+    zh-CN: 在 %{name} 上
   access_off:
     en: "Off: the assistant cannot use this connection"
     vi: "Tắt: trợ lý không dùng được kết nối này"
+    zh-CN: 关闭：助手无法使用此连接
   access_schema:
     en: "Schema only: table, column and routine definitions, no row data"
     vi: "Chỉ schema: định nghĩa bảng, cột và routine, không có dữ liệu dòng"
+    zh-CN: 仅结构：表、列和例程的定义，不含行数据
   access_read:
     en: "Read: schema and query results"
     vi: "Đọc: schema và kết quả truy vấn"
+    zh-CN: 读取：结构和查询结果
   access_read_write:
     en: "Read and write: every change asks first"
     vi: "Đọc và ghi: mọi thay đổi đều hỏi trước"
+    zh-CN: 读写：每项更改都会先询问
   level_off_description:
     en: "No AI agent can use this connection."
     vi: "Không agent AI nào dùng được kết nối này."
+    zh-CN: 没有任何 AI 智能体可以使用此连接。
   level_schema_description:
     en: "Agents see table, column and routine definitions, never rows."
     vi: "Agent thấy định nghĩa bảng, cột và routine, không bao giờ thấy các dòng dữ liệu."
+    zh-CN: 智能体只能看到表、列和例程的定义，永远看不到行。
   level_read_description:
     en: "Agents may also run statements that only read data."
     vi: "Agent còn được chạy các câu lệnh chỉ đọc dữ liệu."
+    zh-CN: 智能体还可以运行只读取数据的语句。
   level_read_write_description:
     en: "Agents may propose writes; each one is put to you for approval first."
     vi: "Agent được đề xuất thao tác ghi; mỗi thao tác đều được hỏi bạn duyệt trước."
+    zh-CN: 智能体可以提议写入；每一项都会先交给你审批。
   retry_rate_limited:
     en: "is limiting requests"
     vi: "đang giới hạn số yêu cầu"
+    zh-CN: 正在限制请求
   retry_overloaded:
     en: "is overloaded"
     vi: "đang quá tải"
+    zh-CN: 负载过高
   retry_server:
     en: "had an error"
     vi: "gặp lỗi"
+    zh-CN: 出现了错误
   retry_transport:
     en: "could not be reached"
     vi: "không kết nối được"
+    zh-CN: 无法连接
   notice_retrying:
     en: "The provider %{cause}. Retrying in %{seconds} s (attempt %{attempt})."
     vi: "Nhà cung cấp %{cause}. Thử lại sau %{seconds} giây (lần %{attempt})."
+    zh-CN: 服务商%{cause}。将在 %{seconds} 秒后重试（第 %{attempt} 次尝试）。
   notice_declined_category:
     en: "The model declined to answer (%{category}). Try asking in a different way."
     vi: "Mô hình từ chối trả lời (%{category}). Hãy thử hỏi theo cách khác."
+    zh-CN: 模型拒绝回答（%{category}）。请换一种方式提问。
   notice_declined:
     en: "The model declined to answer. Try asking in a different way."
     vi: "Mô hình từ chối trả lời. Hãy thử hỏi theo cách khác."
+    zh-CN: 模型拒绝回答。请换一种方式提问。
   notice_cut_off:
     en: "The answer was cut off by the length limit."
     vi: "Câu trả lời bị cắt vì đạt giới hạn độ dài."
+    zh-CN: 回答因长度限制而被截断。
   notice_cut_off_steps:
     en: "The answer was cut off by the length limit; %{count} requested step(s) were not run."
     vi: "Câu trả lời bị cắt vì đạt giới hạn độ dài; %{count} bước được yêu cầu đã không chạy."
+    zh-CN: 回答因长度限制而被截断；有 %{count} 个请求的步骤未执行。
   notice_fallback_model:
     en: "A fallback model answered (%{model})."
     vi: "Một mô hình dự phòng đã trả lời (%{model})."
+    zh-CN: 由备用模型回答（%{model}）。
   notice_fallback:
     en: "A fallback model answered."
     vi: "Một mô hình dự phòng đã trả lời."
+    zh-CN: 由备用模型回答。
   notice_no_schema:
     en: "Working without the schema summary: %{reason}"
     vi: "Đang làm việc mà không có tóm tắt schema: %{reason}"
+    zh-CN: 在没有模式摘要的情况下工作：%{reason}
   notice_round_limit:
     en: "Stopped after %{rounds} rounds of tool calls. Retry continues from here."
     vi: "Đã dừng sau %{rounds} vòng gọi công cụ. Bấm Thử lại để tiếp tục từ đây."
+    zh-CN: 工具调用 %{rounds} 轮后已停止。点击“重试”将从此处继续。
   notice_context_full:
     en: "This conversation no longer fits the model. Start a new chat."
     vi: "Cuộc trò chuyện này không còn vừa với mô hình. Hãy bắt đầu cuộc trò chuyện mới."
+    zh-CN: 此对话已超出模型的承载能力。请开始新对话。
   notice_stopped:
     en: "Stopped."
     vi: "Đã dừng."
+    zh-CN: 已停止。
   notice_access_lowered:
     en: "Access to this connection was lowered. This chat may hold more than the new level allows, so it ends here."
     vi: "Quyền truy cập vào kết nối này đã bị hạ thấp. Cuộc trò chuyện này có thể chứa nhiều hơn mức mới cho phép nên nó kết thúc tại đây."
+    zh-CN: 此连接的访问级别已降低。此对话可能包含超出新级别允许的内容，因此到此为止。
   notice_too_large_to_keep:
     en: "This conversation is too large to keep on this computer any more. It goes on here, but what is saved stops at the last point it fitted."
     vi: "Cuộc trò chuyện này đã quá lớn để lưu trên máy tính này. Nó vẫn tiếp tục ở đây, nhưng phần đã lưu dừng ở điểm cuối cùng còn vừa."
+    zh-CN: 此对话太大，无法再继续保存在这台电脑上。它会在这里继续，但保存的内容停止在它还能容纳的最后一处。
   notice_empty_answer_taken_back:
     en: "The model gave no answer. Retry sends your message again."
     vi: "Mô hình không trả lời. Bấm Thử lại để gửi lại tin nhắn của bạn."
+    zh-CN: 模型没有给出回答。点击“重试”会再次发送你的消息。
   notice_empty_answer:
     en: "The model gave no answer after the tool step. Retry asks it to continue."
     vi: "Mô hình không trả lời sau bước dùng công cụ. Bấm Thử lại để yêu cầu nó tiếp tục."
+    zh-CN: 模型在工具步骤之后没有给出回答。点击“重试”会请它继续。
   composer_placeholder:
     en: "Ask about this connection"
     vi: "Hỏi về kết nối này"
+    zh-CN: 询问关于此连接的问题
   code_copy:
     en: "Copy"
     vi: "Sao chép"
+    zh-CN: 复制
   code_insert:
     en: "Insert"
     vi: "Chèn"
+    zh-CN: 插入
   code_insert_tip:
     en: "Put this SQL in the editor. It is not run."
     vi: "Đưa SQL này vào trình soạn thảo. SQL không được chạy."
+    zh-CN: 把此 SQL 放入编辑器。不会运行。
   not_kept:
     en: "Not kept: the model did not get to answer this"
     vi: "Không được lưu: mô hình chưa kịp trả lời tin nhắn này"
+    zh-CN: 未保留：模型没能回答这条
   copy_answer:
     en: "Copy answer"
     vi: "Sao chép câu trả lời"
+    zh-CN: 复制回答
   copy_answer_tip:
     en: "Copy the whole answer as Markdown"
     vi: "Sao chép toàn bộ câu trả lời dạng Markdown"
+    zh-CN: 将完整回答复制为 Markdown
   thinking:
     en: "Thinking…"
     vi: "Đang suy nghĩ…"
+    zh-CN: 正在思考…
   reasoning:
     en: "Reasoning"
     vi: "Suy luận"
+    zh-CN: 推理
   step_running:
     en: "Running…"
     vi: "Đang chạy…"
+    zh-CN: 正在运行…
   step_no_details:
     en: "No details"
     vi: "Không có chi tiết"
+    zh-CN: 无详情
   step_ran:
     en: "ran"
     vi: "đã chạy"
+    zh-CN: 已运行
   step_ran_one_row:
     en: "ran: 1 row affected"
     vi: "đã chạy: 1 dòng bị ảnh hưởng"
+    zh-CN: 已运行：影响 1 行
   step_ran_rows:
     en: "ran: %{rows} rows affected"
     vi: "đã chạy: %{rows} dòng bị ảnh hưởng"
+    zh-CN: 已运行：影响 %{rows} 行
   step_not_run:
     en: "not run"
     vi: "không chạy"
+    zh-CN: 未运行
   step_not_run_declined:
     en: "not run: declined"
     vi: "không chạy: đã từ chối"
+    zh-CN: 未运行：已拒绝
   step_not_run_stopped:
     en: "not run: stopped"
     vi: "không chạy: đã dừng"
+    zh-CN: 未运行：已停止
   step_ok_bytes:
     en: "ok, %{bytes} bytes"
     vi: "ok, %{bytes} byte"
+    zh-CN: 成功，%{bytes} 字节
   new_chat:
     en: "New chat"
     vi: "Chat mới"
+    zh-CN: 新对话
   retry:
     en: "Retry"
     vi: "Thử lại"
+    zh-CN: 重试
   open_settings:
     en: "Open Settings"
     vi: "Mở Cài đặt"
+    zh-CN: 打开设置
   request_id:
     en: "Request id %{id}"
     vi: "Mã yêu cầu %{id}"
+    zh-CN: 请求 ID %{id}
   one_line:
     en: "1 line"
     vi: "1 dòng"
+    zh-CN: 1 行
   n_lines:
     en: "%{count} lines"
     vi: "%{count} dòng"
+    zh-CN: "%{count} 行"
   script_one_change:
     en: "1 change in the script, %{lines}"
     vi: "1 thay đổi trong script, %{lines}"
+    zh-CN: 脚本中有 1 处更改，%{lines}
   script_changes:
     en: "%{changes} changes in the script, %{lines}"
     vi: "%{changes} thay đổi trong script, %{lines}"
+    zh-CN: 脚本中有 %{changes} 处更改，%{lines}
   run_dangerous_title:
     en: "Run this dangerous statement?"
     vi: "Chạy câu lệnh nguy hiểm này?"
+    zh-CN: 运行这条危险的语句？
   run_script_title:
     en: "Run this script?"
     vi: "Chạy script này?"
+    zh-CN: 运行此脚本？
   run_command_title:
     en: "Run this command?"
     vi: "Chạy lệnh này?"
+    zh-CN: 运行此命令？
   run_statement_title:
     en: "Run this statement?"
     vi: "Chạy câu lệnh này?"
+    zh-CN: 运行此语句？
   below_end:
     en: "The end of the last line is below. Scroll to read it before you run this."
     vi: "Phần cuối của dòng cuối nằm bên dưới. Hãy cuộn để đọc trước khi chạy."
+    zh-CN: 最后一行的末尾在下方。运行前请滚动阅读。
   below_one:
     en: "1 more line below. Scroll to read it before you run this."
     vi: "Còn 1 dòng bên dưới. Hãy cuộn để đọc trước khi chạy."
+    zh-CN: 下方还有 1 行。运行前请滚动阅读。
   below_more:
     en: "%{count} more lines below. Scroll to read them before you run this."
     vi: "Còn %{count} dòng bên dưới. Hãy cuộn để đọc trước khi chạy."
+    zh-CN: 下方还有 %{count} 行。运行前请滚动阅读。
   card_database:
     en: "database %{name}"
     vi: "cơ sở dữ liệu %{name}"
+    zh-CN: 数据库 %{name}
   card_collection:
     en: "collection %{name}"
     vi: "collection %{name}"
+    zh-CN: 集合 %{name}
   dont_run:
     en: "Don't run"
     vi: "Không chạy"
+    zh-CN: 不运行
   run_anyway:
     en: "Run anyway"
     vi: "Vẫn chạy"
+    zh-CN: 仍然运行
   type_name_to_run:
     en: "This is a production connection. To run it, type its name: %{name}"
     vi: "Đây là kết nối production. Để chạy, hãy gõ tên kết nối: %{name}"
+    zh-CN: 这是生产连接。要运行它，请输入其名称：%{name}
   type_name_placeholder:
     en: "Connection name"
     vi: "Tên kết nối"
+    zh-CN: 连接名称
   run:
     en: "Run"
     vi: "Chạy"
+    zh-CN: 运行
   title:
     en: "Assistant"
     vi: "Trợ lý"
+    zh-CN: 助手
   waiting:
     en: "Waiting"
     vi: "Đang chờ"
+    zh-CN: 等待中
   new_chat_tip:
     en: "Start a chat about the active tab's connection"
     vi: "Bắt đầu cuộc trò chuyện về kết nối của tab đang mở"
+    zh-CN: 开始关于当前标签页连接的对话
   close_tip:
     en: "Close the assistant"
     vi: "Đóng trợ lý"
+    zh-CN: 关闭助手
   history:
     en: "History"
     vi: "Lịch sử"
+    zh-CN: 历史
   history_tip:
     en: "Conversations kept for this connection"
     vi: "Các cuộc trò chuyện được lưu cho kết nối này"
+    zh-CN: 为此连接保存的对话
   history_tip_busy:
     en: "Not while an answer is being written or a statement waits"
     vi: "Không dùng được khi câu trả lời đang được viết hoặc có câu lệnh đang chờ"
+    zh-CN: 在回答撰写期间或有语句等待时不可用
   its_connection:
     en: "its connection"
     vi: "kết nối của nó"
+    zh-CN: 其连接
   held_elsewhere:
     en: "%{why} Send starts a new chat for %{name}."
     vi: "%{why} Gửi sẽ bắt đầu cuộc trò chuyện mới cho %{name}."
+    zh-CN: "%{why}发送会为 %{name} 开始新对话。"
   no_connection:
     en: "No connection"
     vi: "Chưa có kết nối"
+    zh-CN: 没有连接
   change:
     en: "Change"
     vi: "Đổi"
+    zh-CN: 更改
   change_tip:
     en: "Choose what the assistant may do on this connection"
     vi: "Chọn việc trợ lý được làm trên kết nối này"
+    zh-CN: 选择助手在此连接上可以做什么
   scope_none:
     en: "no connection"
     vi: "chưa có kết nối"
+    zh-CN: 没有连接
   scope_about:
     en: "This chat is about %{about}."
     vi: "Cuộc trò chuyện này về %{about}."
+    zh-CN: 此对话是关于%{about}的。
   scope_new_chat:
     en: "New chat for %{name}"
     vi: "Chat mới cho %{name}"
+    zh-CN: 为 %{name} 开始新对话
   empty_title:
     en: "Ask about your data"
     vi: "Hỏi về dữ liệu của bạn"
+    zh-CN: 询问关于你的数据
   empty_body:
     en: "Write a query from a description, explain or fix one, describe a table. Generated SQL is inserted into an editor; nothing that changes data runs without your click."
     vi: "Viết truy vấn từ mô tả, giải thích hoặc sửa truy vấn, mô tả một bảng. SQL do trợ lý tạo được chèn vào trình soạn thảo; không có gì thay đổi dữ liệu mà chạy khi bạn chưa bấm."
+    zh-CN: 根据描述写查询、解释或修复查询、描述表。生成的 SQL 会插入编辑器；任何会更改数据的内容，不经你点击都不会运行。
   this_connection:
     en: "this connection"
     vi: "kết nối này"
+    zh-CN: 此连接
   disclosure_first:
     en: "Let the assistant use %{subject}?"
     vi: "Cho phép trợ lý dùng %{subject}?"
+    zh-CN: 允许助手使用 %{subject} 吗？
   disclosure_change:
     en: "What may the assistant do on %{subject}?"
     vi: "Trợ lý được làm gì trên %{subject}?"
+    zh-CN: 助手在 %{subject} 上可以做什么？
   disclosure_sends:
     en: "To answer, the assistant sends your messages and the data below to %{destination}%{model}. Choose how much it may do:"
     vi: "Để trả lời, trợ lý gửi tin nhắn của bạn và dữ liệu dưới đây tới %{destination}%{model}. Hãy chọn mức nó được làm:"
+    zh-CN: 为了回答，助手会把你的消息和下面的数据发送到 %{destination}%{model}。请选择它可以做到什么程度：
   disclosure_model:
     en: " (model %{model})"
     vi: " (mô hình %{model})"
+    zh-CN: " (模型 %{model})"
   disclosure_schema:
     en: "Schema only: the names and types of the tables and columns of this connection, and the definitions of its functions, procedures and triggers."
     vi: "Chỉ schema: tên và kiểu của các bảng và cột trong kết nối này, cùng định nghĩa của hàm, procedure và trigger."
+    zh-CN: 仅结构：此连接中表和列的名称与类型，以及其函数、存储过程和触发器的定义。
   disclosure_read:
     en: "Read: also the rows returned by read-only queries the assistant runs. It cannot change data."
     vi: "Đọc: thêm các dòng do truy vấn chỉ đọc mà trợ lý chạy trả về. Nó không thể thay đổi dữ liệu."
+    zh-CN: 读取：还包括助手运行的只读查询所返回的行。它无法更改数据。
   disclosure_write:
     en: "Read and write: the assistant may also propose statements that change data or structure. Every one waits for your click on Run before it runs; nothing runs on its own. What a statement returns is sent too."
     vi: "Đọc và ghi: trợ lý còn được đề xuất các câu lệnh thay đổi dữ liệu hoặc cấu trúc. Mỗi câu lệnh chờ bạn bấm Chạy mới chạy; không có gì tự chạy. Kết quả mà câu lệnh trả về cũng được gửi đi."
+    zh-CN: 读写：助手还可以提议更改数据或结构的语句。每一条都要等你点击“运行”才会执行；不会自行运行。语句返回的内容也会一并发送。
   disclosure_never:
     en: "Never sent: passwords, connection addresses or keys."
     vi: "Không bao giờ gửi: mật khẩu, địa chỉ kết nối hay khoá."
+    zh-CN: 绝不会发送：密码、连接地址或密钥。
   disclosure_kept:
     en: "Conversations are kept on this computer so you can reopen them from History; they can contain query results. Turn this off in Settings → AI."
     vi: "Các cuộc trò chuyện được lưu trên máy tính này để bạn mở lại từ Lịch sử; chúng có thể chứa kết quả truy vấn. Tắt tính năng này trong Cài đặt → AI."
+    zh-CN: 对话保存在这台电脑上，你可以从“历史”重新打开；其中可能包含查询结果。可在 设置 → AI 中关闭。
   disclosure_not_kept:
     en: "Conversations are not kept on this computer (Settings → AI)."
     vi: "Các cuộc trò chuyện không được lưu trên máy tính này (Cài đặt → AI)."
+    zh-CN: 对话不会保存在这台电脑上（设置 → AI）。
   disclosure_others:
     en: "The assistant can also read other connections you have allowed for it, each at its own level; its steps then say which connection they are on."
     vi: "Trợ lý còn đọc được các kết nối khác mà bạn đã cho phép, mỗi kết nối ở mức riêng; các bước của nó khi đó cho biết đang làm trên kết nối nào."
+    zh-CN: 助手还可以读取你允许它使用的其他连接，每个按其自己的级别；它的步骤会注明是在哪个连接上。
   disclosure_lowering:
     en: "Choosing less than now ends this chat (it may hold more than the new level allows). Choosing more does not."
     vi: "Chọn mức thấp hơn hiện tại sẽ kết thúc cuộc trò chuyện này (nó có thể chứa nhiều hơn mức mới cho phép). Chọn mức cao hơn thì không."
+    zh-CN: 选择比现在更低的级别会结束此对话（它可能包含超出新级别允许的内容）。选择更高的级别则不会。
   disclosure_not_allowed:
     en: "This connection's type does not allow the assistant to use it."
     vi: "Loại của kết nối này không cho phép trợ lý dùng nó."
+    zh-CN: 此连接的类型不允许助手使用它。
   not_now:
     en: "Not now"
     vi: "Để sau"
+    zh-CN: 暂不
   reason_no_connection:
     en: "Open a connection to start"
     vi: "Hãy mở một kết nối để bắt đầu"
+    zh-CN: 请先打开连接
   reason_checking_key:
     en: "Checking the API key…"
     vi: "Đang kiểm tra khoá API…"
+    zh-CN: 正在检查 API 密钥…
   reason_read_only:
     en: "This conversation ran at a higher access level than this connection has now. It is shown for reading only."
     vi: "Cuộc trò chuyện này đã chạy ở mức truy cập cao hơn mức hiện tại của kết nối. Nó chỉ hiển thị để đọc."
+    zh-CN: 此对话运行时的访问级别高于此连接现在的级别。仅供阅读。
   reason_access_changed:
     en: "Access to this connection changed. Start a new chat."
     vi: "Quyền truy cập vào kết nối này đã thay đổi. Hãy bắt đầu cuộc trò chuyện mới."
+    zh-CN: 此连接的访问权限已更改。请开始新对话。
   reason_access_off:
     en: "The assistant is off for this connection."
     vi: "Trợ lý đang tắt cho kết nối này."
+    zh-CN: 此连接已关闭助手。
   choose_access:
     en: "Choose access"
     vi: "Chọn quyền"
+    zh-CN: 选择访问权限
   asking_reason:
     en: "A statement is waiting for your answer above. Answer it, or Stop."
     vi: "Có một câu lệnh đang chờ bạn trả lời ở trên. Hãy trả lời hoặc bấm Dừng."
+    zh-CN: 上方有语句在等待你的答复。请答复，或点击“停止”。
   stop:
     en: "Stop"
     vi: "Dừng"
+    zh-CN: 停止
   stopping:
     en: "Stopping…"
     vi: "Đang dừng…"
+    zh-CN: 正在停止…
   send:
     en: "Send"
     vi: "Gửi"
+    zh-CN: 发送
   footer_schema:
     en: "Schema: %{included} of %{total} tables"
     vi: "Schema: %{included}/%{total} bảng"
+    zh-CN: 模式：%{included}/%{total} 张表
   footer_usage:
     en: "Last turn: %{input} in · %{output} out · %{cached} cached"
     vi: "Lượt gần nhất: %{input} vào · %{output} ra · %{cached} từ bộ nhớ đệm"
+    zh-CN: 上一轮：输入 %{input} · 输出 %{output} · 缓存 %{cached}
   no_saved:
     en: "No saved conversations"
     vi: "Chưa có cuộc trò chuyện nào được lưu"
+    zh-CN: 没有已保存的对话
   delete_conversation_tip:
     en: "Delete this conversation"
     vi: "Xoá cuộc trò chuyện này"
+    zh-CN: 删除此对话
   replace_title:
     en: "Replace this chat?"
     vi: "Thay cuộc trò chuyện này?"
+    zh-CN: 替换此对话？
   replace_body:
     en: "This chat has messages that are not saved anywhere. Opening another conversation discards them."
     vi: "Cuộc trò chuyện này có tin nhắn chưa được lưu ở đâu cả. Mở cuộc trò chuyện khác sẽ bỏ chúng đi."
+    zh-CN: 此对话中有未保存到任何地方的消息。打开另一个对话会丢弃它们。
   open_anyway:
     en: "Open anyway"
     vi: "Vẫn mở"
+    zh-CN: 仍然打开
   delete_all_item:
     en: "Delete all for this connection…"
     vi: "Xoá tất cả của kết nối này…"
+    zh-CN: 删除此连接的全部对话…
   delete_all_title:
     en: "Delete all saved conversations of this connection?"
     vi: "Xoá tất cả cuộc trò chuyện đã lưu của kết nối này?"
+    zh-CN: 删除此连接的所有已保存对话？
   delete_all_body:
     en: "They are removed from this computer. This cannot be undone."
     vi: "Chúng sẽ bị xoá khỏi máy tính này. Không thể hoàn tác."
+    zh-CN: 它们会从这台电脑上移除。此操作无法撤销。
   delete_all_ok:
     en: "Delete all"
     vi: "Xoá tất cả"
+    zh-CN: 全部删除
   link_title:
     en: "Open this link?"
     vi: "Mở liên kết này?"
+    zh-CN: 打开此链接？
   link_userinfo:
     en: "The address starts with “%{user}@”. That is a name given to the site, not the site: this link goes to %{site}."
     vi: "Địa chỉ bắt đầu bằng “%{user}@”. Đó là tên gán cho trang web chứ không phải trang web: liên kết này đi tới %{site}."
+    zh-CN: 该地址以“%{user}@”开头。那是赋予网站的名称，而不是网站：此链接指向 %{site}。
   link_open:
     en: "Open"
     vi: "Mở"
+    zh-CN: 打开
   link_refused_title:
     en: "This link cannot be opened"
     vi: "Không mở được liên kết này"
+    zh-CN: 无法打开此链接
   link_refused_body:
     en: "Only web and mail links open from here."
     vi: "Từ đây chỉ mở được liên kết web và email."
+    zh-CN: 这里只能打开网页和邮件链接。
   level_unavailable:
     en: "“%{level}” is not available for this connection."
     vi: "“%{level}” không dùng được cho kết nối này."
+    zh-CN: “%{level}”不适用于此连接。
   ago_now:
     en: "just now"
     vi: "vừa xong"
+    zh-CN: 刚刚
   ago_minutes:
     en: "%{count} min ago"
     vi: "%{count} phút trước"
+    zh-CN: "%{count} 分钟前"
   ago_hours:
     en: "%{count} h ago"
     vi: "%{count} giờ trước"
+    zh-CN: "%{count} 小时前"
   ago_yesterday:
     en: "yesterday"
     vi: "hôm qua"
+    zh-CN: 昨天
   ago_days:
     en: "%{count} days ago"
     vi: "%{count} ngày trước"
+    zh-CN: "%{count} 天前"
   open_no_connection:
     en: "its connection no longer exists"
     vi: "kết nối của nó không còn tồn tại"
+    zh-CN: 其连接已不存在
   open_missing:
     en: "That conversation is not there any more."
     vi: "Cuộc trò chuyện đó không còn nữa."
+    zh-CN: 该对话已不存在。
   open_failed:
     en: "That conversation could not be opened and is left out."
     vi: "Không mở được cuộc trò chuyện đó nên nó bị bỏ khỏi danh sách."
+    zh-CN: 无法打开该对话，已将其排除。
   detach_conversation_deleted:
     en: "The saved conversation was deleted. This chat will be saved again, as a new conversation, if you continue it."
     vi: "Cuộc trò chuyện đã lưu đã bị xoá. Cuộc trò chuyện này sẽ được lưu lại thành một cuộc trò chuyện mới nếu bạn tiếp tục."
+    zh-CN: 已保存的对话已被删除。如果你继续此对话，它会作为新对话重新保存。
   detach_connection_deleted:
     en: "The saved conversations of this connection were deleted. This chat will be saved again, as a new conversation, if you continue it."
     vi: "Các cuộc trò chuyện đã lưu của kết nối này đã bị xoá. Cuộc trò chuyện này sẽ được lưu lại thành một cuộc trò chuyện mới nếu bạn tiếp tục."
+    zh-CN: 此连接的已保存对话已被删除。如果你继续此对话，它会作为新对话重新保存。
   detach_connection_removed:
     en: "The connection was deleted, and so were its saved conversations. This chat is not kept any more."
     vi: "Kết nối đã bị xoá, các cuộc trò chuyện đã lưu của nó cũng vậy. Cuộc trò chuyện này không còn được lưu nữa."
+    zh-CN: 连接已被删除，其已保存的对话也一并删除。此对话不再保存。
   detach_all_deleted:
     en: "All saved conversations were deleted. This chat will be saved again, as a new conversation, if you continue it."
     vi: "Tất cả cuộc trò chuyện đã lưu đã bị xoá. Cuộc trò chuyện này sẽ được lưu lại thành một cuộc trò chuyện mới nếu bạn tiếp tục."
+    zh-CN: 所有已保存的对话都已被删除。如果你继续此对话，它会作为新对话重新保存。
   not_kept_notice:
     en: "This conversation could not be kept on this computer (%{why}). It goes on here."
     vi: "Không lưu được cuộc trò chuyện này trên máy tính (%{why}). Nó vẫn tiếp tục ở đây."
+    zh-CN: 无法把此对话保存在这台电脑上（%{why}）。它会在这里继续。
   stopped_unexpectedly:
     en: "The assistant stopped unexpectedly."
     vi: "Trợ lý đã dừng đột ngột."
+    zh-CN: 助手意外停止了。
   could_not_run:
     en: "The assistant could not run: %{error}."
     vi: "Trợ lý không chạy được: %{error}."
+    zh-CN: 助手无法运行：%{error}。
   notice_thinking_dropped:
     en: "Earlier reasoning no longer matches the conversation and was left out of it."
     vi: "Phần suy luận trước đó không còn khớp với cuộc trò chuyện nên đã bị bỏ ra."
+    zh-CN: 之前的推理与对话不再匹配，已从中排除。
   notice_thinking_blocks_dropped:
     en: "The provider dropped %{count} earlier reasoning block(s) that no longer matched the conversation; the model went on without them."
     vi: "Nhà cung cấp đã bỏ %{count} khối suy luận trước đó không còn khớp với cuộc trò chuyện; mô hình tiếp tục mà không có chúng."
+    zh-CN: 服务商丢弃了 %{count} 个与对话不再匹配的早先推理块；模型在没有它们的情况下继续。
   notice_feature_dropped:
     en: "The provider did not accept %{feature}; continuing without it."
     vi: "Nhà cung cấp không chấp nhận %{feature}; tiếp tục mà không dùng nó."
+    zh-CN: 服务商不接受%{feature}；将不使用它而继续。
   feature_thinking_binding:
     en: "the reasoning-binding option"
     vi: "tuỳ chọn gắn suy luận"
+    zh-CN: 推理绑定选项
   feature_server_fallback:
     en: "the fallback-model option"
     vi: "tuỳ chọn mô hình dự phòng"
+    zh-CN: 备用模型选项
   notice_notes_in_user_turn:
     en: "This model takes notes inside the user message; they are sent that way from now on."
     vi: "Mô hình này nhận ghi chú bên trong tin nhắn của người dùng; từ giờ chúng được gửi theo cách đó."
+    zh-CN: 此模型把笔记放在用户消息中；从现在起会这样发送。
   notice_pause_turn:
     en: "The provider paused the answer before it was complete."
     vi: "Nhà cung cấp đã tạm dừng câu trả lời trước khi nó hoàn chỉnh."
+    zh-CN: 服务商在回答完成之前暂停了回答。
   notice_unknown_reason:
     en: "The answer ended with a reason this version does not know (%{reason})."
     vi: "Câu trả lời kết thúc với một lý do mà phiên bản này không biết (%{reason})."
+    zh-CN: 回答以此版本不认识的原因结束（%{reason}）。
   layer_no_agent:
     en: "The assistant has no connections to work with."
     vi: "Trợ lý không có kết nối nào để làm việc."
+    zh-CN: 助手没有可用的连接。
   layer_audit:
     en: "The assistant needs its audit log, which could not be opened: %{error}."
     vi: "Trợ lý cần nhật ký kiểm toán của nó, nhưng không mở được: %{error}."
+    zh-CN: 助手需要它的审计日志，但无法打开：%{error}。
   layer_config:
     en: "The AI settings cannot be used: %{error}. Check Settings → AI."
     vi: "Không dùng được cài đặt AI: %{error}. Hãy kiểm tra Cài đặt → AI."
+    zh-CN: 无法使用 AI 设置：%{error}。请检查 设置 → AI。
   tab_connection:
     en: "this tab's connection"
     vi: "kết nối của tab này"
+    zh-CN: 此标签页的连接
   this_tab:
     en: "this tab"
     vi: "tab này"
+    zh-CN: 此标签页
   menu_format_sql:
     en: "Format SQL"
     vi: "Định dạng SQL"
+    zh-CN: 格式化 SQL
   menu_explain:
     en: "Assistant: Explain"
     vi: "Trợ lý: Giải thích"
+    zh-CN: 助手：解释
   menu_fix:
     en: "Assistant: Fix"
     vi: "Trợ lý: Sửa"
+    zh-CN: 助手：修复
   menu_optimise:
     en: "Assistant: Optimise"
     vi: "Trợ lý: Tối ưu"
+    zh-CN: 助手：优化
   why_asking:
     en: "a statement is waiting for your answer"
     vi: "có câu lệnh đang chờ bạn trả lời"
+    zh-CN: 有语句在等待你的答复
   why_busy:
     en: "an answer is still being written"
     vi: "câu trả lời vẫn đang được viết"
+    zh-CN: 回答仍在撰写中
   why_setup:
     en: "the assistant could not be set up"
     vi: "không thiết lập được trợ lý"
+    zh-CN: 无法设置助手
   why_no_connection:
     en: "there is no connection to ask about"
     vi: "không có kết nối nào để hỏi"
+    zh-CN: 没有可询问的连接
   why_access_off:
     en: "the assistant is off for this connection"
     vi: "trợ lý đang tắt cho kết nối này"
+    zh-CN: 此连接已关闭助手
   why_no_key:
     en: "no API key is set"
     vi: "chưa đặt khoá API"
+    zh-CN: 尚未设置 API 密钥
   why_no_model:
     en: "no model is chosen"
     vi: "chưa chọn mô hình"
+    zh-CN: 尚未选择模型
   why_checking_key:
     en: "the API key is still being checked"
     vi: "khoá API vẫn đang được kiểm tra"
+    zh-CN: 仍在检查 API 密钥
   why_key_unavailable:
     en: "the API key could not be read"
     vi: "không đọc được khoá API"
+    zh-CN: 无法读取 API 密钥
   why_access_level:
     en: "this chat cannot go on at the connection's present access level"
     vi: "cuộc trò chuyện này không thể tiếp tục ở mức truy cập hiện tại của kết nối"
+    zh-CN: 此对话无法在连接当前的访问级别下继续
   not_sent:
     en: "Not sent: %{why}. The message is in the box."
     vi: "Chưa gửi: %{why}. Tin nhắn vẫn còn trong ô nhập."
+    zh-CN: 未发送：%{why}。消息仍在输入框中。
   editor_empty:
     en: "The editor is empty: there is nothing to ask about"
     vi: "Trình soạn thảo đang trống: không có gì để hỏi"
+    zh-CN: 编辑器是空的：没有可询问的内容
   new_chat_kept:
     en: "New chat for %{new}. The previous chat, about %{old}, is in the History of %{old}."
     vi: "Cuộc trò chuyện mới cho %{new}. Cuộc trò chuyện trước, về %{old}, nằm trong Lịch sử của %{old}."
+    zh-CN: 为 %{new} 开始新对话。之前关于 %{old} 的对话在 %{old} 的历史中。
   new_chat_not_kept:
     en: "New chat for %{new}. The previous chat, about %{old}, was not kept."
     vi: "Cuộc trò chuyện mới cho %{new}. Cuộc trò chuyện trước, về %{old}, đã không được lưu."
+    zh-CN: 为 %{new} 开始新对话。之前关于 %{old} 的对话没有保留。
   block_table:
     en: "Table"
     vi: "Bảng"
+    zh-CN: 表
   block_error_left_out:
     en: "Error left out"
     vi: "Lỗi đã bị lược bỏ"
+    zh-CN: 已省略错误
   block_error:
     en: "Error"
     vi: "Lỗi"
+    zh-CN: 错误
   danger_delete:
     en: "DELETE without WHERE removes every row of the table"
     vi: "DELETE không có WHERE sẽ xoá mọi dòng của bảng"
+    zh-CN: 不带 WHERE 的 DELETE 会删除表的每一行
   danger_update:
     en: "UPDATE without WHERE changes every row of the table"
     vi: "UPDATE không có WHERE sẽ đổi mọi dòng của bảng"
+    zh-CN: 不带 WHERE 的 UPDATE 会更改表的每一行
   danger_merge:
     en: "MERGE … WHEN MATCHED THEN DELETE removes rows without a condition"
     vi: "MERGE … WHEN MATCHED THEN DELETE xoá các dòng mà không có điều kiện"
+    zh-CN: MERGE … WHEN MATCHED THEN DELETE 会无条件删除行
   danger_filter:
     en: "the filter is empty, so it applies to every document of the collection"
     vi: "bộ lọc trống nên áp dụng cho mọi document của collection"
+    zh-CN: 筛选条件为空，因此会应用于集合的每个文档
   danger_drop_index:
     en: "dropping an index makes the queries that use it slow, and it can take a long time to build again"
     vi: "xoá một index làm các truy vấn dùng nó chậm đi, và có thể mất nhiều thời gian để tạo lại"
+    zh-CN: 删除索引会让使用它的查询变慢，而且重建可能需要很长时间
   danger_drop_collection:
     en: "dropping a collection deletes all its documents and indexes"
     vi: "xoá một collection sẽ xoá mọi document và index của nó"
+    zh-CN: 删除集合会删除它的所有文档和索引
   log_error:
     en: "Assistant: %{message}"
     vi: "Trợ lý: %{message}"
+    zh-CN: 助手：%{message}
   log_not_kept:
     en: "Assistant: the conversation could not be kept (%{why})"
     vi: "Trợ lý: không lưu được cuộc trò chuyện (%{why})"
+    zh-CN: 助手：无法保存对话（%{why}）

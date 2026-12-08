@@ -3,351 +3,468 @@ app_text:
   no_connections_were_changed:
     en: "%{error}; no connections were changed"
     vi: "%{error}; không có kết nối nào bị thay đổi"
+    zh-CN: "%{error}；没有更改任何连接"
   none_of_the_selected_connections:
     en: "None of the selected connections could be imported"
     vi: "Không nhập được kết nối nào trong số đã chọn"
+    zh-CN: 所选连接都无法导入
   the_selected_connection_already_saved:
     en: "The selected connection%{p1} %{p2} already saved, nothing imported"
     vi: "Các kết nối đã chọn đã được lưu sẵn%{p1}%{p2}, không nhập gì"
+    zh-CN: 所选连接%{p1}%{p2}已保存，未导入任何内容
   import:
     en: "Import %{selected}"
     vi: "Nhập %{selected}"
+    zh-CN: 导入 %{selected}
   cancel:
     en: "Cancel"
     vi: "Huỷ"
+    zh-CN: 取消
   not_supported_by_tablex:
     en: "Not supported by tablex: %{skipped}"
     vi: "tablex không hỗ trợ: %{skipped}"
+    zh-CN: tablex 不支持：%{skipped}
   of_connections_can_be_imported:
     en: "%{supported} of %{total} connections can be imported."
     vi: "Có thể nhập %{supported} trên %{total} kết nối."
+    zh-CN: 共 %{total} 个连接，可导入 %{supported} 个。
   import_from:
     en: "Import from %{p1}"
     vi: "Nhập từ %{p1}"
+    zh-CN: 从 %{p1} 导入
   is_not_supported:
     en: "%{p1} is not supported"
     vi: "%{p1} không được hỗ trợ"
+    zh-CN: 不支持 %{p1}
   no_connections_found_in_the_selected:
     en: "No connections found in the selected DBX Config file"
     vi: "Không tìm thấy kết nối nào trong tệp cấu hình DBX đã chọn"
+    zh-CN: 所选的 DBX 配置文件中没有找到连接
   decrypt:
     en: "Decrypt"
     vi: "Giải mã"
+    zh-CN: 解密
   dbx_export_is_encrypted:
     en: "DBX export is encrypted"
     vi: "Bản xuất DBX đã được mã hoá"
+    zh-CN: DBX 导出文件已加密
   passphrase:
     en: "Passphrase"
     vi: "Cụm mật khẩu"
+    zh-CN: 口令
   no_connections_found_in_the_selected_2:
     en: "No connections found in the selected %{p1} files"
     vi: "Không tìm thấy kết nối nào trong các tệp %{p1} đã chọn"
+    zh-CN: 所选的 %{p1} 文件中没有找到连接
   import_failed:
     en: "%{p1} import failed: %{error}"
     vi: "Nhập từ %{p1} thất bại: %{error}"
+    zh-CN: "%{p1} 导入失败：%{error}"
   could_not_open_the_file_picker:
     en: "Could not open the file picker"
     vi: "Không mở được hộp chọn tệp"
+    zh-CN: 无法打开文件选择器
   run:
     en: "Run"
     vi: "Chạy"
+    zh-CN: 运行
   parameters:
     en: "Parameters"
     vi: "Tham số"
+    zh-CN: 参数
   could_not_ask_for_parameters_no:
     en: "Could not ask for parameters: no window to ask in"
     vi: "Không xin được tham số: không có cửa sổ để hỏi"
+    zh-CN: 无法询问参数：没有可用于询问的窗口
   values_are_written_into_the_statement:
     en: "Values are written into the statement as literals quoted for this database."
     vi: "Các giá trị được ghi vào câu lệnh dưới dạng literal đã đặt trong dấu nháy cho cơ sở dữ liệu này."
+    zh-CN: 这些值会作为按此数据库规则加引号的字面量写入语句。
   commit:
     en: "Commit"
     vi: "Commit"
+    zh-CN: 提交
   commit_staged_changes:
     en: "Commit %{staged} staged changes?"
     vi: "Commit %{staged} thay đổi đang chờ?"
+    zh-CN: 提交 %{staged} 项暂存的更改？
   staged:
     en: "%{staged} staged %{p1}"
     vi: "%{staged} thay đổi đang chờ%{p1}"
+    zh-CN: "%{staged} 项暂存的更改%{p1}"
   table:
     en: "Table %{p1}"
     vi: "Bảng %{p1}"
+    zh-CN: 表 %{p1}
   it_will_run_on:
     en: "It will run on %{subject}."
     vi: "Nó sẽ chạy trên %{subject}."
+    zh-CN: 将在 %{subject} 上执行。
   run_this_statement:
     en: "Run this statement?"
     vi: "Chạy câu lệnh này?"
+    zh-CN: 运行此语句？
   run_this_script:
     en: "Run this script?"
     vi: "Chạy script này?"
+    zh-CN: 运行此脚本？
   could_not_ask_for_confirmation_no:
     en: "Could not ask for confirmation: no window to ask in"
     vi: "Không xin được xác nhận: không có cửa sổ để hỏi"
+    zh-CN: 无法请求确认：没有可用于询问的窗口
   an_empty_command:
     en: "An empty command"
     vi: "Một lệnh trống"
+    zh-CN: 空命令
   editing_is:
     en: "Editing is"
     vi: "Việc sửa bị"
+    zh-CN: 编辑
   blocked_this_connection_is_read_only:
     en: "%{what} blocked: this connection is read-only (%{subject}). Change it in Settings › Query & Connections › Connection types."
     vi: "%{what} bị chặn: kết nối này ở chế độ chỉ đọc (%{subject}). Hãy đổi nó trong Cài đặt › Truy vấn & kết nối › Loại kết nối."
+    zh-CN: "%{what}被阻止：此连接为只读（%{subject}）。请在 设置 › 查询与连接 › 连接类型 中更改。"
   this_connection:
     en: "this connection"
     vi: "kết nối này"
+    zh-CN: 此连接
   deleted_rows:
     en: "deleted rows"
     vi: "dòng đã xoá"
+    zh-CN: 行已删除
   deleted_row:
     en: "deleted row"
     vi: "dòng đã xoá"
+    zh-CN: 行已删除
   inserted_rows:
     en: "inserted rows"
     vi: "dòng đã chèn"
+    zh-CN: 行已插入
   inserted_row:
     en: "inserted row"
     vi: "dòng đã chèn"
+    zh-CN: 行已插入
   cell_updates:
     en: "cell updates"
     vi: "lần cập nhật ô"
+    zh-CN: 个单元格更新
   cell_update:
     en: "cell update"
     vi: "lần cập nhật ô"
+    zh-CN: 个单元格更新
   could_not_reset_the_saved_passwords:
     en: "Could not reset the saved passwords: %{error}"
     vi: "Không đặt lại được mật khẩu đã lưu: %{error}"
+    zh-CN: 无法重置已保存的密码：%{error}
   saved_passwords_were_reset_but_older:
     en: "Saved passwords were reset, but %{p1} older item(s) in the %{p2} could not be removed (%{p3}). \\\n                     Enter the passwords again."
     vi: "Mật khẩu đã lưu đã được đặt lại, nhưng không gỡ được %{p1} mục cũ trong %{p2} (%{p3}). Hãy nhập lại mật khẩu."
+    zh-CN: 已重置已保存的密码，但 %{p2}中有 %{p1} 个旧项无法移除（%{p3}）。请重新输入密码。
   saved_passwords_were_reset_enter_the:
     en: "Saved passwords were reset. Enter the passwords again."
     vi: "Mật khẩu đã lưu đã được đặt lại. Hãy nhập lại mật khẩu."
+    zh-CN: 已重置已保存的密码。请重新输入密码。
   reset:
     en: "Reset"
     vi: "Đặt lại"
+    zh-CN: 重置
   reset_saved_passwords:
     en: "Reset saved passwords?"
     vi: "Đặt lại mật khẩu đã lưu?"
+    zh-CN: 重置已保存的密码？
   could_not_export_connection:
     en: "Could not export connection configuration: %{error}"
     vi: "Không xuất được cấu hình kết nối: %{error}"
+    zh-CN: 无法导出连接配置：%{error}
   exported_redacted_connection:
     en: "Exported redacted connection configuration"
     vi: "Đã xuất cấu hình kết nối đã ẩn thông tin nhạy cảm"
+    zh-CN: 已导出脱敏的连接配置
   could_not_open_connection_export:
     en: "Could not open connection export picker"
     vi: "Không mở được hộp xuất cấu hình kết nối"
+    zh-CN: 无法打开连接导出选择器
   choose_file:
     en: "Choose File"
     vi: "Chọn tệp"
+    zh-CN: 选择文件
   export_connections_without:
     en: "Export %{count} connections without credentials? Existing files will not be replaced."
     vi: "Xuất %{count} kết nối mà không kèm thông tin xác thực? Các tệp đã có sẽ không bị thay thế."
+    zh-CN: 导出 %{count} 个不含凭据的连接？现有文件不会被替换。
   export_connection_configurations:
     en: "Export Connection Configurations"
     vi: "Xuất cấu hình kết nối"
+    zh-CN: 导出连接配置
   saved_connection_not_found:
     en: "Saved connection not found"
     vi: "Không tìm thấy kết nối đã lưu"
+    zh-CN: 未找到已保存的连接
   could_not_read_saved_connection:
     en: "Could not read saved connection: %{error}"
     vi: "Không đọc được kết nối đã lưu: %{error}"
+    zh-CN: 无法读取已保存的连接：%{error}
   select_connections_before_exporting:
     en: "Select connections before exporting configuration"
     vi: "Hãy chọn kết nối trước khi xuất cấu hình"
+    zh-CN: 导出配置前请先选择连接
   selection_changed_retry_exporting:
     en: "Selection changed; retry exporting connection configurations"
     vi: "Vùng chọn đã đổi; hãy thử xuất lại cấu hình kết nối"
+    zh-CN: 所选内容已更改；请重新导出连接配置
   could_not_read_configuration:
     en: "Could not read configuration: %{error}"
     vi: "Không đọc được cấu hình: %{error}"
+    zh-CN: 无法读取配置：%{error}
   could_not_open_connection:
     en: "Could not open connection configuration picker"
     vi: "Không mở được hộp chọn cấu hình kết nối"
+    zh-CN: 无法打开连接配置选择器
   import_connection_configurations:
     en: "Import connection configurations"
     vi: "Nhập cấu hình kết nối"
+    zh-CN: 导入连接配置
   connection_import_failed_no:
     en: "Connection import failed; no connections were changed: %{error}"
     vi: "Nhập kết nối thất bại; không có kết nối nào bị thay đổi: %{error}"
+    zh-CN: 连接导入失败；没有更改任何连接：%{error}
   imported_connections_re_enter:
     en: "Imported %{count} connections; re-enter passwords before connecting"
     vi: "Đã nhập %{count} kết nối; hãy nhập lại mật khẩu trước khi kết nối"
+    zh-CN: 已导入 %{count} 个连接；连接前请重新输入密码
   import_2:
     en: "Import"
     vi: "Nhập"
+    zh-CN: 导入
   import_saved_connections_credentials:
     en: "Import %{p1} saved connections: %{summary}. Credentials are omitted; SSH/proxy are disabled until reconfigured."
     vi: "Nhập %{p1} kết nối đã lưu: %{summary}. Thông tin xác thực bị bỏ qua; SSH/proxy bị tắt cho đến khi cấu hình lại."
+    zh-CN: 导入 %{p1} 个已保存的连接：%{summary}。凭据已省略；在重新配置之前，SSH/代理处于停用状态。
   import_connection_configurations_2:
     en: "Import Connection Configurations"
     vi: "Nhập cấu hình kết nối"
+    zh-CN: 导入连接配置
   and_more:
     en: ", and %{p1} more"
     vi: ", và %{p1} kết nối nữa"
+    zh-CN: ，另有 %{p1} 个
   clipboard_has_no_connection:
     en: "Clipboard has no connection configuration"
     vi: "Clipboard không có cấu hình kết nối"
+    zh-CN: 剪贴板中没有连接配置
   copied_redacted_connection:
     en: "Copied redacted connection configuration; passwords were excluded"
     vi: "Đã sao chép cấu hình kết nối đã ẩn thông tin nhạy cảm; mật khẩu không được đưa vào"
+    zh-CN: 已复制脱敏的连接配置；不含密码
   could_not_encode_connection:
     en: "Could not encode connection configuration"
     vi: "Không mã hoá được cấu hình kết nối"
+    zh-CN: 无法编码连接配置
   config_export_unavailable_in_a_ui:
     en: "Config export unavailable in a UI scenario"
     vi: "Không xuất được cấu hình trong kịch bản giao diện"
+    zh-CN: UI 场景中无法导出配置
   copied_redacted_connection_2:
     en: "Copied %{p1} redacted connection configurations"
     vi: "Đã sao chép %{p1} cấu hình kết nối đã ẩn thông tin nhạy cảm"
+    zh-CN: 已复制 %{p1} 个脱敏的连接配置
   selection_changed_retry_copying:
     en: "Selection changed; retry copying connection configurations"
     vi: "Vùng chọn đã đổi; hãy thử sao chép lại cấu hình kết nối"
+    zh-CN: 所选内容已更改；请重新复制连接配置
   sidebar_placement_was_not_saved:
     en: "Sidebar placement was not saved: %{error}"
     vi: "Vị trí trên thanh bên chưa được lưu: %{error}"
+    zh-CN: 侧边栏位置未保存：%{error}
   could_not_clear_secrets_for:
     en: "Could not clear %{p1} secrets for %{id}: %{error}"
     vi: "Không xoá được bí mật %{p1} của %{id}: %{error}"
+    zh-CN: 无法清除 %{id} 的 %{p1} 个密钥：%{error}
   could_not_delete_saved_connections:
     en: "Could not delete saved connections; none were changed: %{error}"
     vi: "Không xoá được các kết nối đã lưu; không có gì thay đổi: %{error}"
+    zh-CN: 无法删除已保存的连接；没有更改任何连接：%{error}
   delete:
     en: "Delete"
     vi: "Xoá"
+    zh-CN: 删除
   delete_saved_connection:
     en: "Delete saved connection configurations: %{summary}? Databases and their data will NOT be deleted."
     vi: "Xoá cấu hình các kết nối đã lưu: %{summary}? Các cơ sở dữ liệu và dữ liệu của chúng sẽ KHÔNG bị xoá."
+    zh-CN: 删除已保存的连接配置：%{summary}？数据库及其数据不会被删除。
   delete_saved_connections:
     en: "Delete %{count} Saved Connections"
     vi: "Xoá %{count} kết nối đã lưu"
+    zh-CN: 删除 %{count} 个已保存的连接
   and_more_2:
     en: "%{names}, and %{p1} more"
     vi: "%{names}, và %{p1} nữa"
+    zh-CN: "%{names}，另有 %{p1} 个"
   mixed_sidebar_selection_cannot_use:
     en: "Mixed sidebar selection cannot use connection batch actions"
     vi: "Vùng chọn hỗn hợp trên thanh bên không dùng được thao tác hàng loạt cho kết nối"
+    zh-CN: 混合的侧边栏选择无法使用连接批量操作
   drop_target_was_removed:
     en: "Drop target was removed"
     vi: "Đích thả đã bị gỡ"
+    zh-CN: 放置目标已被移除
   drop_target_connection_missing:
     en: "Drop target connection missing"
     vi: "Thiếu kết nối đích của thao tác thả"
+    zh-CN: 放置目标连接缺失
   stale_sidebar_placements_were_removed:
     en: "Stale sidebar placements were removed in memory but not saved: %{error}"
     vi: "Các vị trí cũ trên thanh bên đã bị gỡ trong bộ nhớ nhưng chưa lưu: %{error}"
+    zh-CN: 过期的侧边栏位置已在内存中移除，但未保存：%{error}
   loading_source:
     en: "Loading source…"
     vi: "Đang tải mã nguồn…"
+    zh-CN: 正在加载源码…
   refresh:
     en: "Refresh"
     vi: "Làm mới"
+    zh-CN: 刷新
   open_in_sql_editor:
     en: "Open in SQL Editor"
     vi: "Mở trong trình soạn thảo SQL"
+    zh-CN: 在 SQL 编辑器中打开
   copy:
     en: "Copy"
     vi: "Sao chép"
+    zh-CN: 复制
   query:
     en: "Query"
     vi: "Truy vấn"
+    zh-CN: 查询
   connection_changed_while_connecting:
     en: "Connection changed while connecting; try again"
     vi: "Kết nối đã đổi trong lúc đang kết nối; hãy thử lại"
+    zh-CN: 连接时连接发生了变化；请重试
   could_not_connect_check_the:
     en: "Could not connect; check the connection status"
     vi: "Không kết nối được; hãy kiểm tra trạng thái kết nối"
+    zh-CN: 无法连接；请检查连接状态
   event:
     en: "Event"
     vi: "Event"
+    zh-CN: 事件
   type:
     en: "Type"
     vi: "Kiểu"
+    zh-CN: 类型
   trigger:
     en: "Trigger"
     vi: "Trigger"
+    zh-CN: 触发器
   sequence:
     en: "Sequence"
     vi: "Sequence"
+    zh-CN: 序列
   procedure:
     en: "Procedure"
     vi: "Procedure"
+    zh-CN: 存储过程
   function:
     en: "Function"
     vi: "Hàm"
+    zh-CN: 函数
   materialized_view:
     en: "Materialized view"
     vi: "Materialized view"
+    zh-CN: 物化视图
   package:
     en: "Package"
     vi: "Package"
+    zh-CN: 包
   the_connection_is_not_open:
     en: "The connection is not open"
     vi: "Kết nối chưa mở"
+    zh-CN: 连接未打开
   could_not_open:
     en: "Could not open %{p1}: %{error}"
     vi: "Không mở được %{p1}: %{error}"
+    zh-CN: 无法打开 %{p1}：%{error}
   could_not_open_data_file:
     en: "Could not open %{p1} data file%{p2}: %{message}"
     vi: "Không mở được %{p1} tệp dữ liệu%{p2}: %{message}"
+    zh-CN: 无法打开 %{p1} 个数据文件%{p2}：%{message}
   could_not_add_the_files_connection:
     en: "Could not add the Files connection: the saved connections could not be read"
     vi: "Không thêm được kết nối Files: không đọc được các kết nối đã lưu"
+    zh-CN: 无法添加“文件”连接：无法读取已保存的连接
   could_not_add_the_files_connection_2:
     en: "Could not add the Files connection: %{error}"
     vi: "Không thêm được kết nối Files: %{error}"
+    zh-CN: 无法添加“文件”连接：%{error}
   skipped:
     en: "%{p1} skipped: %{p2}"
     vi: "Đã bỏ qua %{p1}: %{p2}"
+    zh-CN: 已跳过 %{p1}：%{p2}
   open_data_file:
     en: "Open data file"
     vi: "Mở tệp dữ liệu"
+    zh-CN: 打开数据文件
   it_is_not_a_file:
     en: "it is not a file"
     vi: "đó không phải một tệp"
+    zh-CN: 它不是文件
   permission_denied:
     en: "permission denied"
     vi: "bị từ chối quyền"
+    zh-CN: 权限被拒绝
   the_file_does_not_exist:
     en: "the file does not exist"
     vi: "tệp không tồn tại"
+    zh-CN: 文件不存在
   current_page:
     en: "Current Page %{label}"
     vi: "Trang hiện tại %{label}"
+    zh-CN: 当前页 %{label}
   could_not_list_databases_click_the:
     en: "Could not list databases (%{error}). Click the database picker to retry."
     vi: "Không liệt kê được cơ sở dữ liệu (%{error}). Bấm vào bộ chọn cơ sở dữ liệu để thử lại."
+    zh-CN: 无法列出数据库（%{error}）。点击数据库选择器重试。
   could_not_save_default_database:
     en: "Could not save default database: %{error}"
     vi: "Không lưu được cơ sở dữ liệu mặc định: %{error}"
+    zh-CN: 无法保存默认数据库：%{error}
   could_not_save:
     en: "Could not save %{shown}: %{error}"
     vi: "Không lưu được %{shown}: %{error}"
+    zh-CN: 无法保存 %{shown}：%{error}
   saved:
     en: "Saved %{shown}"
     vi: "Đã lưu %{shown}"
+    zh-CN: 已保存 %{shown}
   opened:
     en: "Opened %{name}"
     vi: "Đã mở %{name}"
+    zh-CN: 已打开 %{name}
   the_file_is_not_utf_8_text:
     en: "The file is not UTF-8 text."
     vi: "Tệp không phải văn bản UTF-8."
+    zh-CN: 该文件不是 UTF-8 文本。
   the_file_is_larger_than_2_mb:
     en: "The file is larger than 2 MB."
     vi: "Tệp lớn hơn 2 MB."
+    zh-CN: 该文件大于 2 MB。
   could_not_read:
     en: "Could not read %{p1}: %{error}"
     vi: "Không đọc được %{p1}: %{error}"
+    zh-CN: 无法读取 %{p1}：%{error}
   open_mongodb_script:
     en: "Open MongoDB script"
     vi: "Mở script MongoDB"
+    zh-CN: 打开 MongoDB 脚本
   param_text:
     en: "Text"
     vi: "Văn bản"
+    zh-CN: 文本
   param_number:
     en: "Number"
     vi: "Số"
+    zh-CN: 数字
   param_raw_sql:
     en: "Raw SQL"
     vi: "SQL thô"
+    zh-CN: 原始 SQL

@@ -3,243 +3,323 @@ connection_dialog:
   choose_the_ca_certificate:
     en: Choose the CA certificate
     vi: Chọn chứng chỉ CA
+    zh-CN: 选择 CA 证书
   choose_the_client_certificate:
     en: Choose the client certificate
     vi: Chọn chứng chỉ máy khách
+    zh-CN: 选择客户端证书
   one_pem_file:
     en: One PEM file holding the certificate and its private key.
     vi: Một tệp PEM chứa cả chứng chỉ và khoá riêng của nó.
+    zh-CN: 一个同时包含证书及其私钥的 PEM 文件。
   choose_the_client_key:
     en: Choose the client key
     vi: Chọn khoá máy khách
+    zh-CN: 选择客户端密钥
   mongodb_checks_the_certificate:
     en: MongoDB checks the certificate against the host of the URL.
     vi: MongoDB kiểm tra chứng chỉ theo máy chủ trong URL.
+    zh-CN: MongoDB 根据 URL 中的主机校验证书。
   sql_server_has_no_client_certificates:
     en: SQL Server logins here use a user name and password; client certificates are not used.
     vi: Đăng nhập SQL Server ở đây dùng tên người dùng và mật khẩu; không dùng chứng chỉ máy khách.
+    zh-CN: 此处的 SQL Server 登录使用用户名和密码；不使用客户端证书。
   sql_server_certificate_name:
     en: Optional. The name in the server certificate when it differs from the host (hostNameInCertificate).
     vi: Không bắt buộc. Tên trong chứng chỉ máy chủ khi khác với máy chủ (hostNameInCertificate).
+    zh-CN: 可选。证书中的名称与主机不同时，填写服务器证书中的名称 (hostNameInCertificate)。
   key:
     en: Key
     vi: Khoá
+    zh-CN: 密钥
   port:
     en: Port
     vi: Cổng
+    zh-CN: 端口
   stored_tunnel_unreadable:
     en: The stored tunnel settings were unreadable and have been reset; review them. Saving writes the settings shown here.
     vi: Không đọc được cài đặt đường hầm đã lưu nên đã đặt lại; hãy xem lại. Khi lưu sẽ ghi các cài đặt đang hiện ở đây.
+    zh-CN: 已存储的隧道设置无法读取，已被重置；请检查。保存时会写入此处显示的设置。
   optional_often_admin:
     en: "Optional, often admin"
     vi: "Không bắt buộc, thường là admin"
+    zh-CN: 可选，通常为 admin
   optional_pem_file:
     en: "Optional PEM file, e.g. ~/ca.pem"
     vi: "Tệp PEM (không bắt buộc), ví dụ ~/ca.pem"
+    zh-CN: 可选的 PEM 文件，例如 ~/ca.pem
   settings:
     en: Settings
     vi: Cài đặt
+    zh-CN: 设置
   url_params:
     en: URL Params
     vi: Tham số URL
+    zh-CN: URL 参数
   testing_connection:
     en: Testing connection...
     vi: Đang thử kết nối...
+    zh-CN: 正在测试连接…
   connected_in:
     en: "Connected in %{millis} ms"
     vi: "Đã kết nối sau %{millis} ms"
+    zh-CN: 已连接，耗时 %{millis} ms
   connecting:
     en: Connecting…
     vi: Đang kết nối…
+    zh-CN: 正在连接…
   disconnected:
     en: Disconnected
     vi: Đã ngắt kết nối
+    zh-CN: 已断开
   disconnected_detail:
     en: "Disconnected — %{detail}"
     vi: "Đã ngắt kết nối — %{detail}"
+    zh-CN: 已断开 — %{detail}
   testing:
     en: Testing...
     vi: Đang kiểm tra...
+    zh-CN: 正在测试…
   delete_confirm:
     en: "Delete %{name}?"
     vi: "Xoá %{name}?"
+    zh-CN: 删除 %{name}？
   tab_connection:
     en: Connection
     vi: Kết nối
+    zh-CN: 连接
   tab_tls:
     en: TLS/SSL
     vi: TLS/SSL
+    zh-CN: TLS/SSL
   tab_tunnel:
     en: Tunnel / Proxy
     vi: Đường hầm / Proxy
+    zh-CN: 隧道 / 代理
   tab_advanced:
     en: Advanced
     vi: Nâng cao
+    zh-CN: 高级
   tab_overrides:
     en: Overrides
     vi: Ghi đè
+    zh-CN: 覆盖设置
   color_none:
     en: None
     vi: Không
+    zh-CN: 无
   color_green:
     en: Green
     vi: Xanh lá
+    zh-CN: 绿色
   color_yellow:
     en: Yellow
     vi: Vàng
+    zh-CN: 黄色
   color_orange:
     en: Orange
     vi: Cam
+    zh-CN: 橙色
   color_red:
     en: Red
     vi: Đỏ
+    zh-CN: 红色
   color_blue:
     en: Blue
     vi: Xanh dương
+    zh-CN: 蓝色
   color_purple:
     en: Purple
     vi: Tím
+    zh-CN: 紫色
   selected:
     en: "Selected: %{kind}%{status}"
     vi: "Đã chọn: %{kind}%{status}"
+    zh-CN: 已选择：%{kind}%{status}
   choose_a_database:
     en: Choose a database
     vi: Chọn một cơ sở dữ liệu
+    zh-CN: 选择数据库
   no_type:
     en: None (global settings)
     vi: Không (theo cài đặt chung)
+    zh-CN: 无（全局设置）
   enter_fields_before_url_mode:
     en: Enter connection fields before switching to URL mode.
     vi: Hãy nhập các trường kết nối trước khi chuyển sang chế độ URL.
+    zh-CN: 切换到 URL 模式之前，请先填写连接字段。
   cluster_url_keep_url_mode:
     en: This URL uses a cluster format; keep URL mode enabled.
     vi: URL này dùng định dạng cụm; hãy giữ chế độ URL.
+    zh-CN: 此 URL 使用集群格式；请保持 URL 模式开启。
   no_type_summary:
     en: "No type: the global settings apply and nothing is confirmed."
     vi: "Không có loại: áp dụng cài đặt chung và không xác nhận gì cả."
+    zh-CN: 无类型：适用全局设置，不需要任何确认。
   use_default:
     en: "Use default (%{level})"
     vi: "Dùng mặc định (%{level})"
+    zh-CN: 使用默认值（%{level}）
   agent_follows_default:
     en: "Follows the connection type's default, else the default for all connections (Settings → AI). Off unless one of them says otherwise."
     vi: "Theo mặc định của loại kết nối, nếu không thì theo mặc định cho mọi kết nối (Cài đặt → AI). Tắt trừ khi một trong hai quy định khác."
+    zh-CN: 跟随连接类型的默认值，否则使用所有连接的默认值（设置 → AI）。除非其中某一项另有规定，否则为关闭。
   agent_access_help:
     en: "How far an AI agent (the in-app assistant, MCP clients) may go on this connection. A Production type needs an explicit level here, and a read-only type caps it at Read."
     vi: "Mức mà một agent AI (trợ lý trong ứng dụng, client MCP) được làm trên kết nối này. Loại Production cần đặt mức rõ ràng ở đây, và loại chỉ đọc giới hạn ở mức Đọc."
+    zh-CN: AI 智能体（应用内助手、MCP 客户端）在此连接上可以做到什么程度。生产类型需要在此明确指定级别，只读类型则把级别限制为读取。
   resulting_level:
     en: "Resulting level: %{level}"
     vi: "Mức kết quả: %{level}"
+    zh-CN: 最终级别：%{level}
   use_global:
     en: "Use global (%{value})"
     vi: "Dùng giá trị chung (%{value})"
+    zh-CN: 使用全局值（%{value}）
   global_on:
     en: "on"
     vi: bật
+    zh-CN: 开
   global_off:
     en: "off"
     vi: tắt
+    zh-CN: 关
   error_unsupported_type:
     en: This database type is not supported by the current shell
     vi: Ứng dụng hiện tại chưa hỗ trợ loại cơ sở dữ liệu này
+    zh-CN: 当前环境不支持此数据库类型
   name_placeholder:
     en: Optional, generated when left empty
     vi: Không bắt buộc, để trống sẽ tự đặt
+    zh-CN: 可选，留空则自动生成
   error_uri_required:
     en: Connection URI is required
     vi: Cần nhập URI kết nối
+    zh-CN: 需要填写连接 URI
   error_password_required:
     en: Connection password is required
     vi: Cần nhập mật khẩu kết nối
+    zh-CN: 需要填写连接密码
   error_port_range:
     en: Port must be between 1 and 65535
     vi: Cổng phải nằm trong khoảng 1 đến 65535
+    zh-CN: 端口必须在 1 到 65535 之间
   category_relational:
     en: Relational
     vi: Quan hệ
+    zh-CN: 关系型
   category_analytics:
     en: Analytics
     vi: Phân tích
+    zh-CN: 分析型
   category_lightweight:
     en: Lightweight
     vi: Nhẹ
+    zh-CN: 轻量级
   category_docs_cache_search:
     en: Docs/Cache/Search
     vi: Tài liệu/Cache/Tìm kiếm
+    zh-CN: 文档/缓存/搜索
   category_graph_vector:
     en: Graph/Vector
     vi: Đồ thị/Vector
+    zh-CN: 图/向量
   category_time_series:
     en: Time series
     vi: Chuỗi thời gian
+    zh-CN: 时序
   category_message_queues:
     en: Message queues
     vi: Hàng đợi tin nhắn
+    zh-CN: 消息队列
   category_registry_config:
     en: Registry/Config
     vi: Registry/Cấu hình
+    zh-CN: 注册中心/配置
   optional_defaults_to_postgres:
     en: "Optional, defaults to postgres"
     vi: "Không bắt buộc, mặc định là postgres"
+    zh-CN: 可选，默认为 postgres
   optional:
     en: Optional
     vi: Không bắt buộc
+    zh-CN: 可选
   optional_defaults_to_default:
     en: "Optional, defaults to default"
     vi: "Không bắt buộc, mặc định là default"
+    zh-CN: 可选，默认为 default
   database_index_defaults_to_0:
     en: "Database index, defaults to 0"
     vi: "Chỉ số cơ sở dữ liệu, mặc định là 0"
+    zh-CN: 数据库编号，默认为 0
   loading_the_saved_password:
     en: Loading the saved password...
     vi: Đang tải mật khẩu đã lưu...
+    zh-CN: 正在加载已保存的密码…
   saved_password_unreadable:
     en: The saved password could not be read.
     vi: Không đọc được mật khẩu đã lưu.
+    zh-CN: 无法读取已保存的密码。
   show_the_password_in_the_url:
     en: Show the password in the URL
     vi: Hiện mật khẩu trong URL
+    zh-CN: 在 URL 中显示密码
   hide_the_password_in_the_url:
     en: Hide the password in the URL
     vi: Ẩn mật khẩu trong URL
+    zh-CN: 在 URL 中隐藏密码
   cluster_url_note:
     en: This URL uses a cluster format (mongodb+srv or several hosts) and is used as entered.
     vi: URL này dùng định dạng cụm (mongodb+srv hoặc nhiều máy chủ) và được dùng nguyên như đã nhập.
+    zh-CN: 此 URL 使用集群格式（mongodb+srv 或多个主机），将按输入原样使用。
   url:
     en: URL
     vi: URL
+    zh-CN: URL
   type:
     en: Type
     vi: Loại
+    zh-CN: 类型
   environment:
     en: Environment
     vi: Môi trường
+    zh-CN: 环境
   host:
     en: Host
     vi: Máy chủ
+    zh-CN: 主机
   user:
     en: User
     vi: Người dùng
+    zh-CN: 用户
   database:
     en: Database
     vi: Cơ sở dữ liệu
+    zh-CN: 数据库
   auth_db:
     en: Auth DB
     vi: CSDL xác thực
+    zh-CN: 认证数据库
   show_only_the_connection_s_database:
     en: "Show only the connection's database"
     vi: Chỉ hiện cơ sở dữ liệu của kết nối
+    zh-CN: 只显示连接所指定的数据库
   without_a_database_named_above_every_database_is:
     en: "Without a database named above, every database is listed."
     vi: "Nếu không nêu cơ sở dữ liệu ở trên, mọi cơ sở dữ liệu sẽ được liệt kê."
+    zh-CN: 上方没有指定数据库时，会列出所有数据库。
   use_https_tls:
     en: Use HTTPS (TLS)
     vi: Dùng HTTPS (TLS)
+    zh-CN: 使用 HTTPS (TLS)
   secure:
     en: Secure
     vi: Bảo mật
+    zh-CN: 安全连接
   ca_cert:
     en: CA Cert
     vi: Chứng chỉ CA
+    zh-CN: CA 证书
   redis_mode:
     en: Mode
     vi: Chế độ
@@ -273,270 +353,360 @@ connection_dialog:
   use_tls_rediss:
     en: "Use TLS (rediss://)"
     vi: "Dùng TLS (rediss://)"
+    zh-CN: 使用 TLS (rediss://)
   save_password:
     en: Save password
     vi: Lưu mật khẩu
+    zh-CN: 保存密码
   password:
     en: Password
     vi: Mật khẩu
+    zh-CN: 密码
   file_path:
     en: File Path
     vi: Đường dẫn tệp
+    zh-CN: 文件路径
   choose_a_database_file:
     en: Choose a database file
     vi: Chọn tệp cơ sở dữ liệu
+    zh-CN: 选择数据库文件
   new_database_file:
     en: New file…
     vi: Tệp mới…
+    zh-CN: 新建文件…
   create_a_new_database_file:
     en: Name a new database file; it is created when you connect
     vi: Đặt tên cho tệp cơ sở dữ liệu mới; tệp được tạo khi bạn kết nối
+    zh-CN: 为新数据库文件命名；连接时会创建它
   open_read_only:
     en: Open read-only
     vi: Mở ở chế độ chỉ đọc
+    zh-CN: 以只读方式打开
   in_memory:
     en: In memory
     vi: Trong bộ nhớ
+    zh-CN: 内存数据库
   in_memory_hint:
     en: Use a temporary database that lives only in memory (:memory:)
     vi: Dùng cơ sở dữ liệu tạm chỉ nằm trong bộ nhớ (:memory:)
+    zh-CN: 使用仅存在于内存中的临时数据库 (:memory:)
   custom_color:
     en: Custom color
     vi: Màu tuỳ chọn
+    zh-CN: 自定义颜色
   timeout:
     en: Timeout
     vi: Thời gian chờ
+    zh-CN: 超时
   seconds_empty_driver_default:
     en: seconds (empty = driver default)
     vi: giây (để trống = mặc định của driver)
+    zh-CN: 秒（留空 = 驱动默认值）
   not_applicable_to_file_databases:
     en: not applicable to file databases
     vi: không áp dụng cho cơ sở dữ liệu dạng tệp
+    zh-CN: 不适用于文件数据库
   options:
     en: Options
     vi: Tuỳ chọn
+    zh-CN: 选项
   pin_connection_in_sidebar:
     en: Pin connection in sidebar
     vi: Ghim kết nối trên thanh bên
+    zh-CN: 在侧边栏中固定连接
   read_only_confirmations_and_the_other_safety_pre:
     en: "Read-only, confirmations and the other safety presets belong to the connection type (Environment on the Connection tab). Edit the types in Settings › Query & Connections."
     vi: "Chế độ chỉ đọc, xác nhận và các thiết lập an toàn khác thuộc về loại kết nối (Môi trường ở tab Kết nối). Sửa các loại trong Cài đặt › Truy vấn & kết nối."
+    zh-CN: 只读、确认和其他安全预设属于连接类型（“连接”标签页中的环境）。请在 设置 › 查询与连接 中编辑类型。
   each_setting_follows_the_global_value_settings_u:
     en: "Each setting follows the global value (Settings) unless you uncheck \"Use global\" and give this connection its own."
     vi: "Mỗi cài đặt theo giá trị chung (Cài đặt) trừ khi bạn bỏ chọn \"Dùng giá trị chung\" và đặt giá trị riêng cho kết nối này."
+    zh-CN: 每项设置都跟随全局值（设置），除非你取消勾选“使用全局”并为此连接指定自己的值。
   no_matching_databases:
     en: No matching databases.
     vi: Không có cơ sở dữ liệu phù hợp.
+    zh-CN: 没有匹配的数据库。
   no_database_types_available_in_this_category_yet:
     en: No database types available in this category yet.
     vi: Chưa có loại cơ sở dữ liệu nào trong nhóm này.
+    zh-CN: 此分类下还没有可用的数据库类型。
   grid_view:
     en: Grid view
     vi: Dạng lưới
+    zh-CN: 网格视图
   list_view:
     en: List view
     vi: Dạng danh sách
+    zh-CN: 列表视图
   the_driver_is_not_installed_yet:
     en: The driver is not installed yet
     vi: Driver chưa được cài đặt
+    zh-CN: 尚未安装驱动
   download_the_driver:
     en: The driver is not installed yet. Click to download it
     vi: Driver chưa được cài đặt. Bấm để tải về
+    zh-CN: 尚未安装驱动。点击下载
   downloading_the_driver:
     en: "Downloading the driver… %{percent}%"
     vi: "Đang tải driver… %{percent}%"
+    zh-CN: 正在下载驱动… %{percent}%
   driver_download_failed:
     en: "Download failed: %{message}. Click to retry"
     vi: "Tải về thất bại: %{message}. Bấm để thử lại"
+    zh-CN: 下载失败：%{message}。点击重试
   driver_not_in_catalog:
     en: No driver for this platform in the catalog yet
     vi: Danh sách driver chưa có driver cho nền tảng này
+    zh-CN: 目录中暂时没有适用于此平台的驱动
   not_supported_yet:
     en: Not supported yet
     vi: Chưa được hỗ trợ
+    zh-CN: 暂不支持
   the_ssh_server_bastion_opens_the_connection_to_t:
     en: "The SSH server (bastion) opens the connection to the database for you: the database host and port are reached from the SSH server, optionally through jump hosts and a proxy. Each database session of the connection gets its own tunnel."
     vi: "Máy chủ SSH (bastion) mở kết nối đến cơ sở dữ liệu giúp bạn: máy chủ và cổng cơ sở dữ liệu được truy cập từ máy chủ SSH, có thể qua các máy chủ trung gian và proxy. Mỗi phiên cơ sở dữ liệu của kết nối có đường hầm riêng."
+    zh-CN: SSH 服务器（堡垒机）会替你打开到数据库的连接：数据库的主机和端口由 SSH 服务器访问，可选择经过跳板机和代理。连接的每个数据库会话都有自己的隧道。
   ssh_tunnel:
     en: SSH Tunnel
     vi: Đường hầm SSH
+    zh-CN: SSH 隧道
   connect_through_an_ssh_tunnel:
     en: Connect through an SSH tunnel
     vi: Kết nối qua đường hầm SSH
+    zh-CN: 通过 SSH 隧道连接
   ssh_config:
     en: SSH Config
     vi: Cấu hình SSH
+    zh-CN: SSH 配置
   use_a_ssh_config_host:
     en: Use a ~/.ssh/config host
     vi: Dùng một host trong ~/.ssh/config
+    zh-CN: 使用 ~/.ssh/config 中的主机
   search_hosts:
     en: Search hosts
     vi: Tìm host
+    zh-CN: 搜索主机
   ssh_host:
     en: SSH Host
     vi: Máy chủ SSH
+    zh-CN: SSH 主机
   ssh_user:
     en: SSH User
     vi: Người dùng SSH
+    zh-CN: SSH 用户
   auth_method:
     en: Auth Method
     vi: Phương thức xác thực
+    zh-CN: 认证方式
   private_key:
     en: Private Key
     vi: Khoá riêng
+    zh-CN: 私钥
   passphrase:
     en: Passphrase
     vi: Cụm mật khẩu
+    zh-CN: 口令
   signs_in_with_the_keys_of_your_running_ssh_agent:
     en: "Signs in with the keys of your running ssh-agent (SSH_AUTH_SOCK on macOS and Linux, the OpenSSH agent or Pageant on Windows)."
     vi: "Đăng nhập bằng các khoá của ssh-agent đang chạy (SSH_AUTH_SOCK trên macOS và Linux, OpenSSH agent hoặc Pageant trên Windows)."
+    zh-CN: 使用正在运行的 ssh-agent 中的密钥登录（macOS 和 Linux 上是 SSH_AUTH_SOCK，Windows 上是 OpenSSH 代理或 Pageant）。
   the_server_s_questions_a_one_time_code_a_second:
     en: "The server's questions (a one-time code, a second factor) are shown in a dialog when you connect. All database sessions of this connection share one tunnel, so you answer once."
     vi: "Các câu hỏi của máy chủ (mã dùng một lần, yếu tố xác thực thứ hai) hiện trong hộp thoại khi bạn kết nối. Mọi phiên cơ sở dữ liệu của kết nối này dùng chung một đường hầm nên bạn chỉ trả lời một lần."
+    zh-CN: 服务器的提问（一次性验证码、第二重验证）会在连接时显示在对话框中。此连接的所有数据库会话共用一条隧道，所以只需回答一次。
   remote_host:
     en: Remote Host
     vi: Máy chủ đích
+    zh-CN: 远程主机
   algorithms:
     en: Algorithms
     vi: Thuật toán
+    zh-CN: 算法
   allow_legacy_algorithms_diffie_hellman_group14_s:
     en: "Allow legacy algorithms (diffie-hellman-group14-sha1, ssh-rsa)"
     vi: "Cho phép thuật toán cũ (diffie-hellman-group14-sha1, ssh-rsa)"
+    zh-CN: 允许旧算法 (diffie-hellman-group14-sha1, ssh-rsa)
   choose_a_private_key_file:
     en: Choose a private key file
     vi: Chọn tệp khoá riêng
+    zh-CN: 选择私钥文件
   add_jump_host:
     en: Add jump host
     vi: Thêm máy chủ trung gian
+    zh-CN: 添加跳板机
   jump_hosts:
     en: Jump hosts
     vi: Máy chủ trung gian
+    zh-CN: 跳板机
   optional_ssh_servers_to_pass_through_before_the:
     en: "Optional. SSH servers to pass through before the SSH host, in the order shown."
     vi: "Không bắt buộc. Các máy chủ SSH đi qua trước máy chủ SSH, theo thứ tự hiển thị."
+    zh-CN: 可选。在到达 SSH 主机之前要经过的 SSH 服务器，按所示顺序。
   dialled_in_this_order_then_the_ssh_host_above:
     en: "Dialled in this order, then the SSH host above."
     vi: "Kết nối theo thứ tự này, rồi đến máy chủ SSH ở trên."
+    zh-CN: 按此顺序拨号，然后连到上方的 SSH 主机。
   keys_of_your_running_ssh_agent:
     en: Keys of your running ssh-agent
     vi: Các khoá của ssh-agent đang chạy
+    zh-CN: 正在运行的 ssh-agent 中的密钥
   questions_are_asked_in_a_dialog:
     en: Questions are asked in a dialog
     vi: Câu hỏi được hỏi trong một hộp thoại
+    zh-CN: 提问显示在对话框中
   proxy:
     en: Proxy
     vi: Proxy
+    zh-CN: 代理
   connect_through_a_socks5_or_http_proxy:
     en: Connect through a SOCKS5 or HTTP proxy
     vi: Kết nối qua proxy SOCKS5 hoặc HTTP
+    zh-CN: 通过 SOCKS5 或 HTTP 代理连接
   proxy_type:
     en: Proxy Type
     vi: Loại proxy
+    zh-CN: 代理类型
   proxy_host:
     en: Proxy Host
     vi: Máy chủ proxy
+    zh-CN: 代理主机
   proxy_user:
     en: Proxy User
     vi: Người dùng proxy
+    zh-CN: 代理用户
   proxy_password:
     en: Proxy Password
     vi: Mật khẩu proxy
+    zh-CN: 代理密码
   test:
     en: Test
     vi: Kiểm tra
+    zh-CN: 测试
   tls_mode_default_prefer:
     en: Default (required on a new remote host, else TLS if offered)
     vi: Mặc định (bắt buộc với máy chủ từ xa mới, còn lại dùng TLS nếu có)
+    zh-CN: 默认（新的远程主机必须使用，否则服务器支持时使用 TLS）
   tls_mode_off:
     en: "Off"
     vi: "Tắt"
+    zh-CN: 关闭
   tls_mode_allow:
     en: Allow (clear text first)
     vi: Cho phép (ưu tiên không mã hoá)
+    zh-CN: 允许（先用明文）
   tls_mode_prefer:
     en: Prefer TLS
     vi: Ưu tiên TLS
+    zh-CN: 优先 TLS
   tls_mode_require:
     en: Require TLS
     vi: Bắt buộc TLS
+    zh-CN: 要求 TLS
   tls_mode_verify_ca:
     en: Verify the certificate
     vi: Xác minh chứng chỉ
+    zh-CN: 验证证书
   tls_mode_verify_full:
     en: Verify the certificate and host name
     vi: Xác minh chứng chỉ và tên máy chủ
+    zh-CN: 验证证书和主机名
   tls_mode_mongo_default:
     en: Default (off)
     vi: Mặc định (tắt)
+    zh-CN: 默认（关闭）
   tls_mode_mssql_default:
     en: Default (on, verified)
     vi: Mặc định (bật, có xác minh)
+    zh-CN: 默认（开启，已验证）
   tls_mode_mssql_login_only:
     en: Off (login only)
     vi: Tắt (chỉ khi đăng nhập)
+    zh-CN: 关闭（仅登录）
   tls_mode_on_verify:
     en: On (verify certificate)
     vi: Bật (xác minh chứng chỉ)
+    zh-CN: 开启（验证证书）
   tls_mode_on_skip:
     en: On (skip verification)
     vi: Bật (bỏ qua xác minh)
+    zh-CN: 开启（跳过验证）
   ssl_mode:
     en: SSL Mode
     vi: Chế độ SSL
+    zh-CN: SSL 模式
   ca_certificate:
     en: CA Certificate
     vi: Chứng chỉ CA
+    zh-CN: CA 证书
   client_cert:
     en: Client Cert
     vi: Chứng chỉ máy khách
+    zh-CN: 客户端证书
   choose_the_client_certificate_and_key_file:
     en: Choose the client certificate and key file
     vi: Chọn tệp chứng chỉ và khoá của máy khách
+    zh-CN: 选择客户端证书和密钥文件
   client_key:
     en: Client Key
     vi: Khoá máy khách
+    zh-CN: 客户端密钥
   mongodb_reads_the_key_from_the_client_certificat:
     en: MongoDB reads the key from the client certificate file.
     vi: MongoDB đọc khoá từ tệp chứng chỉ máy khách.
+    zh-CN: MongoDB 从客户端证书文件中读取密钥。
   server_name:
     en: Server Name
     vi: Tên máy chủ
+    zh-CN: 服务器名称
   postgresql_checks_the_certificate_against_the_ho:
     en: "PostgreSQL checks the certificate against the Host. To reach another address, add hostaddr to URL Params."
     vi: "PostgreSQL kiểm tra chứng chỉ theo Máy chủ. Để dùng địa chỉ khác, thêm hostaddr vào Tham số URL."
+    zh-CN: PostgreSQL 根据主机校验证书。要访问另一个地址，请在 URL 参数中添加 hostaddr。
   private_keys_must_be_unencrypted_pem_files_that:
     en: Private keys must be unencrypted PEM files that group and others cannot read (chmod 600). Key passphrases are not supported.
     vi: Khoá riêng phải là tệp PEM không mã hoá mà nhóm và người khác không đọc được (chmod 600). Không hỗ trợ cụm mật khẩu của khoá.
+    zh-CN: 私钥必须是未加密的 PEM 文件，且组和其他用户无法读取 (chmod 600)。不支持密钥口令。
   private_keys_must_be_unencrypted_pem_files_key_p:
     en: Private keys must be unencrypted PEM files. Key passphrases are not supported.
     vi: Khoá riêng phải là tệp PEM không mã hoá. Không hỗ trợ cụm mật khẩu của khoá.
+    zh-CN: 私钥必须是未加密的 PEM 文件。不支持密钥口令。
   connection_changed_while_connecting_run_again:
     en: Connection changed while connecting; run again
     vi: Kết nối đã thay đổi trong lúc đang kết nối; hãy chạy lại
+    zh-CN: 连接时连接发生了变化；请重新运行
   reconnect_to_the_database:
     en: Reconnect to the database
     vi: Kết nối lại cơ sở dữ liệu
+    zh-CN: 重新连接数据库
   reconnect:
     en: Reconnect
     vi: Kết nối lại
+    zh-CN: 重新连接
   save_connect:
     en: "Save & Connect"
     vi: "Lưu & kết nối"
+    zh-CN: 保存并连接
   next:
     en: Next
     vi: Tiếp
+    zh-CN: 下一步
   select_visible_databases:
     en: Select Visible Databases
     vi: Chọn cơ sở dữ liệu hiển thị
+    zh-CN: 选择可见的数据库
   visible_databases:
     en: Visible databases
     vi: CSDL hiển thị
+    zh-CN: 可见的数据库
   save_the_connection_first_to_choose_visible_data:
     en: Save the connection first to choose visible databases
     vi: Hãy lưu kết nối trước để chọn cơ sở dữ liệu hiển thị
+    zh-CN: 请先保存连接，再选择可见的数据库
   could_not_save_connection:
     en: Could not save connection
     vi: Không lưu được kết nối
+    zh-CN: 无法保存连接
   invalid_connection_uri:
     en: Invalid connection URI
     vi: URI kết nối không hợp lệ
+    zh-CN: 连接 URI 无效
