@@ -1219,11 +1219,11 @@ async fn the_instructions_and_tool_descriptions_say_a_write_may_be_asked_and_a_r
     let info = rig.harness.client.peer_info().expect("server info");
     let instructions = info.instructions.clone().expect("instructions");
     assert!(
-        instructions.contains("may be put to the user for approval"),
+        instructions.contains("is put to the user through your client"),
         "{instructions}"
     );
     assert!(instructions.contains("final"), "{instructions}");
-    for phrase in ["runs without a question", "Ask before every agent change", "what it does inside is not checked"] {
+    for phrase in ["runs without a question", "Ask before agent changes", "what it does inside is not checked"] {
         assert!(instructions.contains(phrase), "{phrase}: {instructions}");
     }
     assert!(

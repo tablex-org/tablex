@@ -226,7 +226,7 @@ async fn a_request_that_the_controls_would_refuse_never_reaches_the_app() {
         (json!({"connections": [{"connection": conn.id, "level": "sometimes"}]}), "not a level"),
         (json!({"connections": [{"connection": conn.id, "agent_access": "root"}]}), "not an agent access"),
         (json!({"global": {"approval_wait_minutes": 7}}), "not a choice"),
-        (json!({"global": {"ask_in": "elsewhere"}}), "not a place"),
+        (json!({"global": {"ask_in": "elsewhere"}}), "must be one of"),
         (json!({}), "nothing to change"),
     ] {
         let result = harness.call("update_agent_settings", arguments.clone()).await;
