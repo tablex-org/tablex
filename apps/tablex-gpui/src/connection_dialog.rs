@@ -3023,6 +3023,12 @@ pub(crate) fn has_download_badge(kind: ConnectionKind, drivers: &DriverAvailabil
         .is_some()
 }
 
+/// Tests: whether the picker lists the tile of `kind` under `drivers`.
+#[cfg(test)]
+pub(crate) fn picker_lists(kind: ConnectionKind, drivers: &DriverAvailability) -> bool {
+    connection_picker_catalog::entry_for_kind(kind).is_some_and(|entry| entry.is_available(drivers))
+}
+
 /// The badge of a kind whose driver is not installed yet: a download button (an arrow pointing
 /// down) that installs it through the Driver Manager's queue; it spins while the driver comes
 /// and turns into a warning mark, which retries, when the download failed. It occludes the tile

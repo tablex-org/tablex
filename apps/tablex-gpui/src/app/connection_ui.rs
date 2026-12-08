@@ -1974,6 +1974,9 @@ impl AppRoot {
                 .tab
                 .set(crate::connection_dialog::ConfigTab::Overrides);
         }
+        if existing.is_none() {
+            self.refresh_catalog_for_picker(cx);
+        }
         inputs.set_driver_availability(self.driver_availability());
         // The saved password goes into the Password field, read off the UI thread like the copy
         // of a connection URL with its password reads it (a failed read leaves the field empty).

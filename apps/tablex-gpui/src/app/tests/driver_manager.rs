@@ -1082,6 +1082,167 @@ fn a_kind_without_a_known_downloadable_driver_gets_no_download_badge() {
     assert!(!has_download_badge(mysql, &DriverAvailability::known(ids(&[]), ids(&[]))), "not in the catalog");
     assert!(!has_download_badge(mysql, &DriverAvailability::known(ids(&["mysql"]), ids(&[]))), "installed");
     assert!(has_download_badge(mysql, &DriverAvailability::known(ids(&[]), ids(&["mysql"]))));
+    // A catalog of an earlier run that does not list the driver: offered, badged.
+    assert!(has_download_badge(mysql, &DriverAvailability::known(ids(&[]), ids(&[])).with_stale_catalog(ids(&["sqlite"]))));
+    assert!(!has_download_badge(mysql, &DriverAvailability::known(ids(&[]), ids(&[])).with_stale_catalog(ids(&["mysql"]))), "listed, but not for this system");
+}
+
+// A driver the app supports that the cached catalog does not list (the catalog predates it) is
+// offered in New Connection; the catalog is read again, and a fresh one that lacks it hides it.
+
+impl DmRig<'_> {
+    /// The published catalog gains a `db2` driver whose file is not there.
+    fn publish_db2(&self) {
+        let path = self.root.join("manifest.json");
+        let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut entry = manifest["drivers"][0].clone();
+        entry["id"] = "db2".into();
+        entry["displayName"] = "IBM Db2".into();
+        entry["uriSchemes"] = serde_json::json!(["db2"]);
+        entry["artifacts"][0]["url"] = "file:///nonexistent-db2.dylib".into();
+        manifest["drivers"].as_array_mut().unwrap().push(entry);
+        std::fs::write(path, manifest.to_string()).unwrap();
+    }
+
+    /// A catalog read in an earlier run: sqlite and mysql listed, not fetched during this run, and the
+    /// network down (a read of the catalog falls back to the cache and reports the failure).
+    fn stale_catalog_offline(&mut self) {
+        self.publish("1.0.0");
+        self.open_manager();
+        self.update(|this, _| this.driver_ui.catalog_fresh = false);
+        std::fs::remove_file(self.root.join("manifest.json")).unwrap();
+    }
+
+    fn picker_wait_for_the_refresh(&mut self) {
+        self.wait("the catalog", |this| this.driver_ui.catalog_task.is_none());
+    }
+
+    fn db2_badge(&self) -> bool {
+        self.read(|this| crate::connection_dialog::has_download_badge(ConnectionKind::Db2, &this.driver_availability()))
+    }
+}
+
+#[gpui::test]
+fn a_stale_catalog_without_a_supported_driver_still_offers_its_tile(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.publish("1.0.0");
+    rig.open_manager();
+    // Fetched during this run: the catalog is the truth, Db2 has no driver here.
+    assert!(!rig.db2_badge());
+    // Read in an earlier run: it may predate Db2.
+    rig.update(|this, _| this.driver_ui.catalog_fresh = false);
+    assert!(rig.db2_badge());
+    assert!(rig.read(|this| crate::connection_dialog::picker_lists(ConnectionKind::Db2, &this.driver_availability())));
+    assert!(rig.read(|this| this.driver_availability().has_unlisted()));
+}
+
+#[gpui::test]
+fn opening_new_connection_refreshes_a_stale_catalog_and_the_dialog_follows(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.stale_catalog_offline();
+    rig.publish("1.0.0");
+    rig.open_new_connection();
+    rig.click("connection-picker-category-relational");
+    rig.picker_wait_for_the_refresh();
+    assert!(rig.read(|this| this.driver_ui.catalog_fresh), "the catalog was fetched");
+    assert!(rig.rendered("connection-picker-mysql") && rig.rendered("picker-download-mysql"));
+    assert!(!rig.rendered("connection-picker-db2"), "the fresh catalog has no Db2: the open dialog dropped the tile");
+
+    // The catalog gains Db2 while the dialog is open: the refresh turns its tile into a download tile.
+    rig.publish_db2();
+    rig.update(|this, cx| {
+        this.driver_ui.catalog_fresh = false;
+        this.refresh_driver_catalog(cx);
+    });
+    rig.picker_wait_for_the_refresh();
+    assert!(rig.rendered("connection-picker-db2") && rig.rendered("picker-download-db2"));
+    assert!(rig.db2_badge());
+}
+
+#[gpui::test]
+fn a_refresh_for_the_picker_does_not_start_while_one_runs_or_when_the_catalog_is_fresh(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.publish("1.0.0");
+    rig.open_manager();
+    let generation = |rig: &DmRig| rig.read(|this| this.driver_ui.catalog_generation);
+    let before = generation(&rig);
+    rig.update(|this, cx| this.refresh_catalog_for_picker(cx));
+    assert_eq!(generation(&rig), before, "fetched during this run: nothing to look for");
+
+    rig.update(|this, _| this.driver_ui.catalog_fresh = false);
+    rig.update(|this, cx| {
+        this.refresh_catalog_for_picker(cx);
+        this.refresh_catalog_for_picker(cx);
+        this.install_driver_from_picker("db2", cx);
+    });
+    assert_eq!(generation(&rig), before + 1, "one refresh serves them all");
+    rig.picker_wait_for_the_refresh();
+}
+
+#[gpui::test]
+fn the_badge_of_an_unlisted_driver_refreshes_the_catalog_and_installs_it_when_listed(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.stale_catalog_offline();
+    rig.open_new_connection();
+    rig.click("connection-picker-category-relational");
+    rig.picker_wait_for_the_refresh();
+    // Offline: the tile stays, its catalog is the cached one.
+    assert!(rig.rendered("picker-download-db2"));
+    assert!(!rig.read(|this| this.driver_ui.catalog_fresh));
+    rig.publish("1.0.0");
+    rig.publish_db2();
+
+    rig.click("picker-download-db2");
+    rig.wait("the install of db2", |this| this.driver_ui.queue.job("db2").is_some());
+    assert!(rig.read(|this| this.driver_ui.catalog_fresh && this.driver_ui.picker_fetches.is_empty()));
+}
+
+#[gpui::test]
+fn the_badge_of_an_unlisted_driver_the_fresh_catalog_lacks_fails_and_the_next_dialog_hides_the_tile(
+    cx: &mut TestAppContext,
+) {
+    use crate::connection_dialog::DriverDownload;
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.stale_catalog_offline();
+    rig.open_new_connection();
+    rig.click("connection-picker-category-relational");
+    rig.picker_wait_for_the_refresh();
+    assert!(rig.rendered("picker-download-db2"));
+    rig.publish("1.0.0");
+
+    // The click shows the badge as running at once, then as failed with the reason.
+    rig.update(|this, cx| this.install_driver_from_picker("db2", cx));
+    let running = rig.read(|this| this.driver_availability().download(ConnectionKind::Db2).cloned());
+    assert_eq!(running, Some(DriverDownload::Running(0.0)));
+    rig.picker_wait_for_the_refresh();
+    let failed = rig.read(|this| this.driver_availability().download(ConnectionKind::Db2).cloned());
+    assert_eq!(failed, Some(DriverDownload::Failed("No driver for this platform in the catalog yet".into())));
+    assert_eq!(rig.driver_errors(), 0);
+    settle(rig.visual);
+    assert!(rig.rendered("connection-picker-download-failed-db2"), "the open dialog shows it");
+    assert!(rig.rendered("connection-picker-db2"), "the tile stays while the dialog shows the failure");
+    assert!(rig.read(|this| this.driver_ui.queue.job("db2").is_none()), "nothing was queued");
+
+    // The next New Connection starts from the fresh catalog: no driver for this system, no tile.
+    rig.update(|this, cx| this.refresh_catalog_for_picker(cx));
+    assert!(!rig.db2_badge());
+    assert!(!rig.read(|this| crate::connection_dialog::picker_lists(ConnectionKind::Db2, &this.driver_availability())));
+}
+
+#[gpui::test]
+fn an_unlisted_driver_badge_fails_with_the_fetch_error_when_the_catalog_cannot_be_read(cx: &mut TestAppContext) {
+    use crate::connection_dialog::DriverDownload;
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.stale_catalog_offline();
+    rig.open_new_connection();
+    rig.click("connection-picker-category-relational");
+    rig.picker_wait_for_the_refresh();
+    rig.click("picker-download-db2");
+    rig.picker_wait_for_the_refresh();
+    let failed = rig.read(|this| this.driver_availability().download(ConnectionKind::Db2).cloned());
+    let Some(DriverDownload::Failed(message)) = failed else { panic!("{failed:?}") };
+    assert!(!message.is_empty() && !message.contains("No driver for this platform"), "{message}");
+    assert!(rig.rendered("connection-picker-download-failed-db2") && rig.rendered("picker-download-db2"));
 }
 
 #[gpui::test]

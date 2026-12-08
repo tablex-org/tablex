@@ -241,6 +241,7 @@ impl AppRoot {
 
     /// The catalog was (re)read, or a read of it failed: a prompt that waits for it moves on.
     pub(in crate::app) fn on_driver_catalog_settled(&mut self, cx: &mut Context<Self>) {
+        self.settle_picker_fetches(cx);
         let Some(prompt) = self
             .driver_ui
             .prompt

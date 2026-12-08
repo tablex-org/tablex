@@ -318,6 +318,9 @@ connection_dialog:
   driver_download_failed:
     en: "Download failed: %{message}. Click to retry"
     vi: "Tải về thất bại: %{message}. Bấm để thử lại"
+  driver_not_in_catalog:
+    en: No driver for this platform in the catalog yet
+    vi: Danh sách driver chưa có driver cho nền tảng này
   not_supported_yet:
     en: Not supported yet
     vi: Chưa được hỗ trợ
