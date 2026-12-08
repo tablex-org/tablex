@@ -277,6 +277,10 @@ impl AppRoot {
             self.finish_mongo_admin(&connection, &database, &op, result, done, cx);
             return;
         }
+        if let Some(command) = op.command() {
+            self.run_mongo_admin_command(connection, database, op, command, done, cx);
+            return;
+        }
         let Some(session) = self.driver_runtime.sessions.get(&connection).cloned() else {
             let result = Err(t!("app_dialogs.the_mongodb_connection_is_not").into_owned());
             self.finish_mongo_admin(&connection, &database, &op, result, done, cx);
@@ -310,6 +314,68 @@ impl AppRoot {
                     this.invalidate_driver_pages(&connection, &invalidated, None, cx);
                     affected
                 });
+                this.finish_mongo_admin(&connection, &database, &op, result, done, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// An admin operation the driver takes as a raw `runCommand` (`mongo.command`), off the UI thread.
+    /// The server's own refusal (`ok: 0`, its `errmsg`) is the failure the dialog shows.
+    fn run_mongo_admin_command(
+        &mut self,
+        connection: String,
+        database: String,
+        op: MongoAdminOp,
+        command: serde_json::Value,
+        done: AdminDone,
+        cx: &mut Context<Self>,
+    ) {
+        let supported = self
+            .driver_runtime
+            .capabilities
+            .get(&connection)
+            .is_some_and(|capabilities| capabilities.has(Capability::MongoCommand));
+        if !supported {
+            let result = Err(t!("aggregate.view_old_driver").into_owned());
+            self.finish_mongo_admin(&connection, &database, &op, result, done, cx);
+            return;
+        }
+        let prepared = match self.begin_driver_query(&connection) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.finish_mongo_admin(&connection, &database, &op, Err(error.to_string()), done, cx);
+                return;
+            }
+        };
+        let drivers::PreparedDriverQuery { runner, operation, .. } = prepared;
+        let request = serde_json::json!({
+            "operation_id": operation.operation_id.0,
+            "database": database,
+            "command": command,
+            "read_only": false,
+        });
+        let work = cx.background_executor().spawn(async move {
+            smol::unblock(move || {
+                // The operation stays registered until the driver answered.
+                let _operation = operation;
+                let text = runner.mongo_command(&request.to_string()).map_err(|error| error.to_string())?;
+                let envelope: serde_json::Value =
+                    serde_json::from_str(&text).map_err(|error| format!("bad driver reply: {error}"))?;
+                if envelope["ok"].as_bool() != Some(true) {
+                    return Err(envelope["error"]["message"].as_str().unwrap_or("the driver refused the command").to_owned());
+                }
+                let reply = &envelope["value"]["reply"];
+                if command_failed(&reply["ok"]) {
+                    return Err(reply["errmsg"].as_str().unwrap_or("the server refused the command").to_owned());
+                }
+                Ok(1u64)
+            })
+            .await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
                 this.finish_mongo_admin(&connection, &database, &op, result, done, cx);
             });
         })
@@ -457,6 +523,10 @@ impl AppRoot {
                 self.sidebar.notice =
                     Some(t!("app_dialogs.index_dropped_from", name = name, collection = collection).into_owned());
             }
+            MongoAdminOp::CreateView { name, source, .. } => {
+                self.refresh_mongo_database_node(connection, database, cx);
+                self.sidebar.notice = Some(t!("aggregate.view_created", name = name, source = source).into_owned());
+            }
             MongoAdminOp::CreateDatabase => {
                 self.sidebar.notice = Some(t!("app_dialogs.database_created", database = database).into_owned());
                 self.make_created_database_visible(connection, database, cx);
@@ -561,8 +631,20 @@ impl AppRoot {
     }
 }
 
+/// Whether the `ok` of a command reply (canonical Extended JSON: a plain number, or `{"$numberInt": "0"}`) says it failed.
+fn command_failed(ok: &serde_json::Value) -> bool {
+    let number = ok.as_f64().or_else(|| {
+        ["$numberInt", "$numberLong", "$numberDouble"]
+            .iter()
+            .find_map(|key| ok.get(key).and_then(serde_json::Value::as_str))
+            .and_then(|text| text.parse::<f64>().ok())
+    });
+    number == Some(0.0)
+}
+
 fn admin_failure_title(op: &MongoAdminOp) -> &'static str {
     match op {
+        MongoAdminOp::CreateView { .. } => tstatic!("aggregate.could_not_create_view"),
         MongoAdminOp::DropCollection { .. } => tstatic!("app_dialogs.could_not_drop_collection"),
         MongoAdminOp::RenameCollection { .. } => tstatic!("app_dialogs.could_not_rename_collection"),
         MongoAdminOp::CloneCollection { .. } => tstatic!("app_dialogs.could_not_clone_collection"),

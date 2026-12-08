@@ -762,7 +762,17 @@ fn suggest(
             mongo(MongoRole::Stage(stage.operator.as_str()), false)
         }
     };
-    let catalog = navigator_catalog(root, tab, kind, matches!(role, Role::TableFragment { .. }));
+    let mut catalog = navigator_catalog(root, tab, kind, matches!(role, Role::TableFragment { .. }));
+    // An aggregation editor offers the fields of the documents its previews already read (what the
+    // previous stage gives, or the collection's own), before the columns of a result.
+    let sampled = match role {
+        Role::Pipeline => root.aggregate_completion_fields(tab_id, None),
+        Role::Stage(id) => root.aggregate_completion_fields(tab_id, Some(id)),
+        _ => None,
+    };
+    if let Some(fields) = sampled {
+        catalog.fields = fields;
+    }
     let completions = completion::complete(&editor, text, cursor, &catalog);
     let items = to_lsp(completions, base, rope, &root.settings.editor);
     let namespaces = catalog.wanted.take();

@@ -9,6 +9,7 @@
 use super::*;
 use crate::mongo_result::MongoTreeRow;
 use gpui_component::button::ButtonGroup;
+use gpui_component::menu::PopupMenu;
 use gpui_component::select::Select;
 
 /// What one stage card needs of its stage.
@@ -16,6 +17,28 @@ struct StageView {
     id: u64,
     operator: String,
     enabled: bool,
+}
+
+/// The width of the stage list from which a card puts its editor (45 %) beside its output; narrower, above it.
+pub(in crate::app) const SIDE_BY_SIDE_WIDTH: f32 = 1100.0;
+/// Height of a card's editor and output side by side: the documents scroll inside it.
+const CARD_BODY_HEIGHT: f32 = 240.0;
+
+/// Which documents a sample shows: what a stage gives, or what it receives (the previous enabled stage's output, as
+/// `(id, operator)`, or the collection's own when it is the first).
+enum SampleOf {
+    Output { operator: String },
+    Input { previous: Option<(u64, String)> },
+}
+
+/// How the result of a Run is shown (the Mongo result's own view modes, see `set_aggregate_result_view`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::app) enum AggregateResultView {
+    /// The list of documents with the selected one as a tree.
+    List,
+    /// The selected document as JSON.
+    Json,
+    Table,
 }
 
 /// Drag payload of a stage card's grip (also its ghost).
@@ -84,6 +107,36 @@ fn menu_entry(
             .child(label)
     })
     .on_click(move |_, window, app| on_click(window, app))
+}
+
+/// The "..." menu of a stage: add before / after, duplicate, disable / enable, delete.
+pub(in crate::app) fn stage_menu(
+    menu: PopupMenu,
+    root: gpui::WeakEntity<AppRoot>,
+    tab_id: u64,
+    stage_id: u64,
+    enabled: bool,
+) -> PopupMenu {
+    let (before, after, duplicate, toggle, delete) = (root.clone(), root.clone(), root.clone(), root.clone(), root);
+    menu.item(menu_entry("agg-stage-menu-before", tstatic!("aggregate.menu_add_before"), move |window, app| {
+        let _ = before.update(app, |this, cx| this.aggregate_add_stage_before(tab_id, stage_id, window, cx));
+    }))
+    .item(menu_entry("agg-stage-menu-after", tstatic!("aggregate.menu_add_after"), move |window, app| {
+        let _ = after.update(app, |this, cx| this.aggregate_add_stage(tab_id, Some(stage_id), window, cx));
+    }))
+    .item(menu_entry("agg-stage-menu-duplicate", tstatic!("aggregate.menu_duplicate"), move |window, app| {
+        let _ = duplicate.update(app, |this, cx| this.aggregate_duplicate_stage(tab_id, stage_id, window, cx));
+    }))
+    .item(menu_entry(
+        "agg-stage-menu-toggle",
+        if enabled { tstatic!("aggregate.menu_disable") } else { tstatic!("aggregate.menu_enable") },
+        move |window, app| {
+            let _ = toggle.update(app, |this, cx| this.aggregate_toggle_stage(tab_id, stage_id, window, cx));
+        },
+    ))
+    .item(menu_entry("agg-stage-menu-delete", tstatic!("aggregate.menu_delete"), move |window, app| {
+        let _ = delete.update(app, |this, cx| this.aggregate_delete_stage(tab_id, stage_id, window, cx));
+    }))
 }
 
 fn muted(text: impl Into<gpui::SharedString>) -> gpui::Div {
@@ -216,6 +269,7 @@ impl AppRoot {
             .dropdown_menu(move |menu, _, _| {
                 let save = save_root.clone();
                 let save_as = save_root.clone();
+                let create_view = save_root.clone();
                 menu.item(menu_entry("agg-menu-save", tstatic!("aggregate.save"), move |window, app| {
                     let _ = save.update(app, |this, cx| this.save_aggregate(tab_id, window, cx));
                 }))
@@ -225,6 +279,15 @@ impl AppRoot {
                     move |window, app| {
                         let _ = save_as.update(app, |this, cx| {
                             this.open_aggregate_save_dialog(tab_id, true, window, cx)
+                        });
+                    },
+                ))
+                .item(menu_entry(
+                    "agg-menu-create-view",
+                    tstatic!("aggregate.create_view"),
+                    move |window, app| {
+                        let _ = create_view.update(app, |this, cx| {
+                            this.open_aggregate_view_dialog(tab_id, window, cx)
                         });
                     },
                 ))
@@ -907,7 +970,7 @@ impl AppRoot {
                         self.render_aggregate_json_preview(tab_id, revision, &docs, window, cx)
                     } else {
                         let rows = rows.unwrap_or_default();
-                        self.render_aggregate_tree(tab_id, SlotKey::Main, rows, "agg-preview-tree", cx)
+                        self.render_aggregate_tree(tab_id, SlotKey::Main, rows, "agg-preview-tree", false, cx)
                     }
                 }
             }
@@ -1002,18 +1065,22 @@ impl AppRoot {
             .into_any_element()
     }
 
-    /// Virtualized tree of a preview slot.
+    /// Virtualized tree of a preview slot. With `cards`, every document is drawn as a compact card
+    /// (a header row, its fields under it) instead of a bare list of keys.
+    #[allow(clippy::too_many_arguments)]
     fn render_aggregate_tree(
         &self,
         tab_id: u64,
         key: SlotKey,
         rows: Arc<Vec<MongoTreeRow>>,
         selector: &'static str,
+        cards: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = match key {
             SlotKey::Main => format!("agg-tree-main-{tab_id}"),
             SlotKey::Stage(stage) => format!("agg-tree-stage-{tab_id}-{stage}"),
+            SlotKey::Input => format!("agg-tree-input-{tab_id}"),
         };
         let expanded: HashSet<String> = self
             .aggregate_ui
@@ -1031,6 +1098,7 @@ impl AppRoot {
                         let row = rows[index].clone();
                         let path = row.path.clone();
                         let is_expanded = expanded.contains(&path);
+                        let header = cards && row.depth == 0;
                         let mut element = div()
                             .id(("agg-tree-row", index))
                             .h(px(24.0))
@@ -1043,6 +1111,18 @@ impl AppRoot {
                             .pl(px((row.depth as f32) * 18.0 + 10.0))
                             .gap(px(6.0))
                             .text_size(px(12.0));
+                        if header {
+                            element = element
+                                .pl(px(8.0))
+                                .bg(theme::chrome())
+                                .border_t_1()
+                                .border_color(theme::border());
+                        } else if cards {
+                            element = element
+                                .bg(theme::surface())
+                                .border_l_1()
+                                .border_color(theme::border());
+                        }
                         if row.container {
                             element = element
                                 .child(
@@ -1059,6 +1139,7 @@ impl AppRoot {
                                         .and_then(|ui| match key {
                                             SlotKey::Main => ui.main.as_mut(),
                                             SlotKey::Stage(id) => ui.stage_previews.get_mut(&id),
+                                            SlotKey::Input => ui.input.as_mut(),
                                         })
                                     {
                                         slot.toggle(&path);
@@ -1067,6 +1148,25 @@ impl AppRoot {
                                 }));
                         } else {
                             element = element.child(div().w(px(12.0)));
+                        }
+                        if header {
+                            // The top level of a sample is the documents: "Document 3", not the key "2".
+                            let number = row.key.parse::<usize>().map_or(0, |at| at + 1);
+                            return element
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(theme::text())
+                                        .child(t!("aggregate.document_n", number = number).into_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(theme::text_muted())
+                                        .child(row.value),
+                                )
+                                .into_any_element();
                         }
                         element
                             .when(!row.key.is_empty(), |element| {
@@ -1108,12 +1208,38 @@ impl AppRoot {
         let Some(total) = self.aggregate_draft(tab_id).map(|draft| draft.stages.len()) else {
             return div().into_any_element();
         };
+        let focus = self
+            .aggregate_ui
+            .tab(tab_id)
+            .and_then(|ui| ui.focus)
+            .filter(|id| self.aggregate_draft(tab_id).is_some_and(|draft| draft.stage_index(*id).is_some()));
+        if let Some(focus) = focus {
+            return self.render_aggregate_focus(tab_id, focus, window, cx);
+        }
+        // The list's own width decides whether a card puts its editor beside its output.
+        let width = self
+            .aggregate_ui
+            .tab(tab_id)
+            .map(|ui| ui.stages_width.clone())
+            .unwrap_or_default();
+        let wide = width.get() >= SIDE_BY_SIDE_WIDTH;
+        let probe = gpui::canvas(
+            move |bounds, window, _| {
+                let now = f32::from(bounds.size.width);
+                let before = width.replace(now);
+                if (before >= SIDE_BY_SIDE_WIDTH) != (now >= SIDE_BY_SIDE_WIDTH) {
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         let mut list = div()
             .id(("agg-stages", tab_id))
             .debug_selector(|| "agg-stages".into())
             .flex()
             .flex_col()
-            .gap(px(10.0))
             .p(px(12.0))
             .overflow_y_scroll()
             .size_full();
@@ -1121,6 +1247,7 @@ impl AppRoot {
             list = list.child(
                 div()
                     .debug_selector(|| "agg-stages-empty".into())
+                    .pb(px(10.0))
                     .child(muted(t!("aggregate.no_stages"))),
             );
         }
@@ -1139,18 +1266,22 @@ impl AppRoot {
             if stage.enabled {
                 number += 1;
             }
+            if index > 0 {
+                list = list.child(self.render_stage_insert(tab_id, stage.id, cx));
+            }
             let card = self.render_aggregate_stage_card(
                 tab_id,
                 &stage,
                 total,
                 stage.enabled.then_some(number),
+                wide,
                 window,
                 cx,
             );
             list = list.child(card);
         }
         list = list.child(
-            div().child(
+            div().pt(px(10.0)).child(
                 Button::new(("agg-add-stage", tab_id))
                     .small()
                     .debug_selector(|| "agg-add-stage".into())
@@ -1163,38 +1294,73 @@ impl AppRoot {
                     })),
             ),
         );
-        list.into_any_element()
+        div()
+            .relative()
+            .size_full()
+            .child(probe)
+            .child(list)
+            .into_any_element()
     }
 
+    /// The thin gap between two cards: a "+" shows when the pointer is over it and adds a stage in front of `before`.
+    fn render_stage_insert(&self, tab_id: u64, before: u64, cx: &mut Context<Self>) -> AnyElement {
+        let group = gpui::SharedString::from(format!("agg-gap-{before}"));
+        div()
+            .id(("agg-stage-insert", before))
+            .debug_selector(move || format!("agg-stage-insert-{before}"))
+            .group(group.clone())
+            .h(px(16.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(ts!("aggregate.insert_here")).build(window, cx))
+            .child(
+                div()
+                    .opacity(0.0)
+                    .group_hover(group, |style| style.opacity(1.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(14.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .text_color(theme::text_muted())
+                    .child(Icon::new(IconName::Plus).size(px(10.0))),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.aggregate_add_stage_before(tab_id, before, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// What a stage's header says and does, shared by the card and the focus view: the number, the operator
+    /// (a `Select` with a search box and a line on each operator), the count, the enable `Switch`, the focus
+    /// button and the "..." menu. `card` adds what only a card in the list has: the grip and the chevron.
     #[allow(clippy::too_many_arguments)]
-    fn render_aggregate_stage_card(
+    fn render_stage_controls(
         &mut self,
         tab_id: u64,
         stage: &StageView,
         total: usize,
         number: Option<usize>,
+        card: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         let stage_id = stage.id;
-        let Some((body, operator, custom)) =
-            self.aggregate_stage_editors(tab_id, stage_id, window, cx)
-        else {
-            return div().into_any_element();
-        };
-        let error = self
-            .aggregate_derived(tab_id)
-            .and_then(|derived| derived.check.stage_error(stage_id))
-            .map(str::to_string);
+        let (_, operator, custom) = self.aggregate_stage_editors(tab_id, stage_id, window, cx)?;
         let enabled = stage.enabled;
-        let (collapsed, slot_status, slot_count, slot_rows, elapsed) = {
+        let (collapsed, slot_status, slot_count, elapsed) = {
             let ui = self.aggregate_ui.tab(tab_id);
             let slot = ui.and_then(|ui| ui.slot(SlotKey::Stage(stage_id)));
             (
                 ui.is_some_and(|ui| ui.collapsed.contains(&stage_id)),
                 slot.map(|slot| slot.status.clone()).unwrap_or(PreviewStatus::Idle),
                 slot.map_or(0, |slot| slot.docs.len()),
-                slot.map(|slot| Arc::clone(&slot.rows)),
                 slot.and_then(|slot| slot.elapsed_ms),
             )
         };
@@ -1219,21 +1385,7 @@ impl AppRoot {
                     .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
             })
             .child(Icon::empty().path("icons/grip-vertical.svg").size(px(14.0)));
-        let toggle = Button::new(("agg-stage-toggle", stage_id))
-            .debug_selector(move || format!("agg-stage-toggle-{stage_id}"))
-            .icon(
-                Icon::empty()
-                    .path(if enabled { "icons/eye.svg" } else { "icons/eye-off.svg" })
-                    .size(px(14.0)),
-            )
-            .compact()
-            .ghost()
-            .tooltip(if enabled { t!("aggregate.disable_stage") } else { t!("aggregate.enable_stage") })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.aggregate_toggle_stage(tab_id, stage_id, window, cx);
-            }));
-        let is_custom = operator_choice(&stage.operator) == CUSTOM_OPERATOR;
-        let preview_toggle = Button::new(("agg-stage-preview-toggle", stage_id))
+        let chevron = Button::new(("agg-stage-preview-toggle", stage_id))
             .debug_selector(move || format!("agg-stage-preview-toggle-{stage_id}"))
             .icon(
                 Icon::new(if collapsed {
@@ -1250,123 +1402,284 @@ impl AppRoot {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.aggregate_toggle_stage_preview(tab_id, stage_id, cx);
             }));
-        let add_after = Button::new(("agg-stage-add", stage_id))
-            .debug_selector(move || format!("agg-stage-add-{stage_id}"))
-            .icon(Icon::new(IconName::Plus).size(px(14.0)))
-            .compact()
-            .ghost()
-            .tooltip(t!("aggregate.add_after"))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.aggregate_add_stage(tab_id, Some(stage_id), window, cx);
-            }));
-        let delete = Button::new(("agg-stage-delete", stage_id))
-            .debug_selector(move || format!("agg-stage-delete-{stage_id}"))
-            .icon(Icon::new(IconName::Delete).size(px(14.0)))
-            .compact()
-            .ghost()
-            .tooltip(t!("aggregate.delete_stage"))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.aggregate_delete_stage(tab_id, stage_id, window, cx);
-            }));
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(handle)
+        let is_custom = operator_choice(&stage.operator) == CUSTOM_OPERATOR;
+        let switch = div()
+            .debug_selector(move || format!("agg-stage-toggle-{stage_id}"))
+            .flex_shrink_0()
             .child(
-                div()
-                    .min_w(px(54.0))
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .debug_selector(move || format!("agg-stage-number-{stage_id}"))
-                    .child(muted(match number {
-                        Some(number) => t!("aggregate.stage_number", number = number).into_owned(),
-                        None => t!("aggregate.disabled").into_owned(),
+                Switch::new(("agg-stage-switch", stage_id))
+                    .small()
+                    .checked(enabled)
+                    .accessibility_label(if enabled { ts!("aggregate.disable_stage") } else { ts!("aggregate.enable_stage") })
+                    .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                        this.aggregate_toggle_stage(tab_id, stage_id, window, cx);
                     })),
-            )
-            .child(toggle)
-            .child(
-                div()
-                    .debug_selector(move || format!("agg-stage-operator-{stage_id}"))
-                    .w(px(170.0))
-                    .flex_shrink_0()
-                    .child(
-                        Select::new(&operator)
-                            .id(("agg-stage-operator-select", stage_id))
-                            .with_size(Size::Small)
-                            .search_placeholder(t!("aggregate.search_stages"))
-                            .menu_width(px(220.0))
-                            .placeholder(t!("aggregate.operator")),
-                    ),
-            )
-            .when(is_custom, |this| {
-                this.child(
+            );
+        let focused = self.aggregate_ui.tab(tab_id).and_then(|ui| ui.focus) == Some(stage_id);
+        let focus = Button::new(("agg-stage-focus", stage_id))
+            .debug_selector(move || format!("agg-stage-focus-{stage_id}"))
+            .icon(Icon::empty().path("icons/maximize-2.svg").size(px(13.0)))
+            .compact()
+            .ghost()
+            .tooltip(if focused { t!("aggregate.focus_leave") } else { t!("aggregate.stage_focus") })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.aggregate_focus_stage(tab_id, if focused { None } else { Some(stage_id) }, cx);
+            }));
+        let root = cx.entity().downgrade();
+        let more = Button::new(("agg-stage-more", stage_id))
+            .debug_selector(move || format!("agg-stage-more-{stage_id}"))
+            .icon(Icon::new(IconName::Ellipsis).size(px(14.0)))
+            .compact()
+            .ghost()
+            .tooltip(t!("aggregate.stage_more"))
+            .dropdown_menu(move |menu, _, _| stage_menu(menu, root.clone(), tab_id, stage_id, enabled));
+        let count = if enabled && !collapsed {
+            let label = doc_count_label_for(&slot_status, slot_count);
+            match (label.is_empty(), elapsed) {
+                (false, Some(ms)) if slot_status == PreviewStatus::Ready => format!("{label} · {ms} ms"),
+                _ => label,
+            }
+        } else {
+            String::new()
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .when(card, |this| this.child(handle).child(chevron))
+                .child(
                     div()
-                        .debug_selector(move || format!("agg-stage-custom-{stage_id}"))
-                        .w(px(150.0))
-                        .child(Input::new(&custom).appearance(true).with_size(Size::Small)),
+                        .min_w(px(54.0))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .debug_selector(move || format!("agg-stage-number-{stage_id}"))
+                        .child(muted(match number {
+                            Some(number) => t!("aggregate.stage_number", number = number).into_owned(),
+                            None => t!("aggregate.disabled").into_owned(),
+                        })),
                 )
-            })
-            .child(div().flex_1())
-            .child(
-                div()
-                    .debug_selector(move || format!("agg-stage-count-{stage_id}"))
-                    .child(muted(if enabled && !collapsed {
-                        let label = doc_count_label_for(&slot_status, slot_count);
-                        match (label.is_empty(), elapsed) {
-                            (false, Some(ms)) if slot_status == PreviewStatus::Ready => {
-                                format!("{label} · {ms} ms")
-                            }
-                            _ => label,
-                        }
-                    } else {
-                        String::new()
-                    })),
-            )
-            .child(preview_toggle)
-            .child(add_after)
-            .child(delete);
+                .child(
+                    div()
+                        .debug_selector(move || format!("agg-stage-operator-{stage_id}"))
+                        .w(px(170.0))
+                        .flex_shrink_0()
+                        .child(
+                            Select::new(&operator)
+                                .id(("agg-stage-operator-select", stage_id))
+                                .with_size(Size::Small)
+                                .search_placeholder(t!("aggregate.search_stages"))
+                                .menu_width(px(480.0))
+                                .placeholder(t!("aggregate.operator")),
+                        ),
+                )
+                .when(is_custom, |this| {
+                    this.child(
+                        div()
+                            .debug_selector(move || format!("agg-stage-custom-{stage_id}"))
+                            .w(px(150.0))
+                            .child(Input::new(&custom).appearance(true).with_size(Size::Small)),
+                    )
+                })
+                .child(div().flex_1())
+                .child(div().debug_selector(move || format!("agg-stage-count-{stage_id}")).child(muted(count)))
+                .child(switch)
+                .child(focus)
+                .child(more)
+                .into_any_element(),
+        )
+    }
 
-        let preview = (enabled && !collapsed).then(|| {
-            let body: AnyElement = match &slot_status {
-                PreviewStatus::Failed(message) => div()
-                    .debug_selector(move || format!("agg-stage-preview-error-{stage_id}"))
+    /// The documents a stage receives or gives, as cards, under a one-line heading that says which and how many (or
+    /// why there are none: the error, "stage disabled").
+    fn render_stage_sample(
+        &mut self,
+        tab_id: u64,
+        stage_id: u64,
+        sample: SampleOf,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = match &sample {
+            SampleOf::Output { .. } => SlotKey::Stage(stage_id),
+            SampleOf::Input { previous: Some((id, _)) } => SlotKey::Stage(*id),
+            SampleOf::Input { previous: None } => SlotKey::Input,
+        };
+        let (status, count, rows) = {
+            let slot = self.aggregate_ui.tab(tab_id).and_then(|ui| ui.slot(key));
+            (
+                slot.map(|slot| slot.status.clone()).unwrap_or(PreviewStatus::Idle),
+                slot.map_or(0, |slot| slot.docs.len()),
+                slot.map(|slot| Arc::clone(&slot.rows)),
+            )
+        };
+        let output = matches!(sample, SampleOf::Output { .. });
+        let prefix = if output { "agg-stage" } else { "agg-focus-input" };
+        let disabled = output && !enabled;
+        let title = if disabled {
+            t!("aggregate.stage_disabled_output").into_owned()
+        } else {
+            match (&status, &sample) {
+                (PreviewStatus::Ready, SampleOf::Output { operator }) => t!(
+                    "aggregate.stage_output_title",
+                    operator = operator,
+                    count = count,
+                    s = crate::i18n::inflect(count, "", "s")
+                )
+                .into_owned(),
+                (PreviewStatus::Ready, SampleOf::Input { previous: Some((_, operator)) }) => t!(
+                    "aggregate.stage_input_title",
+                    operator = operator,
+                    count = count,
+                    s = crate::i18n::inflect(count, "", "s")
+                )
+                .into_owned(),
+                (PreviewStatus::Ready, SampleOf::Input { previous: None }) => t!(
+                    "aggregate.stage_input_collection",
+                    count = count,
+                    s = crate::i18n::inflect(count, "", "s")
+                )
+                .into_owned(),
+                (PreviewStatus::Failed(message), _) => crate::sessions::redact_secrets(message),
+                (PreviewStatus::Invalid, _) => t!("aggregate.stage_invalid").into_owned(),
+                (_, SampleOf::Output { operator }) => t!("aggregate.stage_output_loading", operator = operator).into_owned(),
+                _ => t!("aggregate.stage_loading").into_owned(),
+            }
+        };
+        let failed = !disabled && matches!(status, PreviewStatus::Failed(_));
+        let heading = div()
+            .debug_selector(move || format!("{prefix}-title-{stage_id}"))
+            .px(px(8.0))
+            .py(px(4.0))
+            .flex_shrink_0()
+            .text_size(px(11.0))
+            .text_color(if failed { theme::danger() } else { theme::text_muted() })
+            .truncate()
+            .child(title);
+        let body: AnyElement = if disabled {
+            div().into_any_element()
+        } else {
+            match &status {
+                PreviewStatus::Ready if count == 0 => muted(t!("aggregate.stage_empty"))
                     .p(px(8.0))
-                    .text_size(px(11.0))
-                    .text_color(theme::danger())
-                    .child(crate::sessions::redact_secrets(message))
-                    .into_any_element(),
-                PreviewStatus::Invalid => muted(t!("aggregate.stage_invalid"))
-                    .p(px(8.0))
-                    .into_any_element(),
-                PreviewStatus::Ready if slot_count == 0 => muted(t!("aggregate.stage_empty"))
-                    .p(px(8.0))
-                    .debug_selector(move || format!("agg-stage-preview-empty-{stage_id}"))
+                    .debug_selector(move || format!("{prefix}-empty-{stage_id}"))
                     .into_any_element(),
                 PreviewStatus::Ready => {
-                    let rows = slot_rows.clone().unwrap_or_default();
+                    let rows = rows.unwrap_or_default();
                     div()
-                        .debug_selector(move || format!("agg-stage-preview-{stage_id}"))
-                        .size_full()
-                        .child(self.render_aggregate_tree(
-                            tab_id,
-                            SlotKey::Stage(stage_id),
-                            rows,
-                            "agg-stage-tree",
-                            cx,
-                        ))
+                        .debug_selector(move || format!("{prefix}-docs-{stage_id}"))
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_aggregate_tree(tab_id, key, rows, "agg-stage-tree", true, cx))
                         .into_any_element()
                 }
-                _ => muted(t!("aggregate.stage_loading"))
-                    .p(px(8.0))
-                    .debug_selector(move || format!("agg-stage-preview-loading-{stage_id}"))
-                    .into_any_element(),
-            };
-            div()
-                .h(px(168.0))
-                .border_t_1()
-                .border_color(theme::border())
-                .child(body)
+                _ => div().into_any_element(),
+            }
+        };
+        div()
+            .debug_selector(move || format!("{prefix}-pane-{stage_id}"))
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .min_h_0()
+            .size_full()
+            .child(heading)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// The editor of a stage and its parse error.
+    fn render_stage_editor(
+        &self,
+        stage_id: u64,
+        body: &gpui::Entity<EditorState>,
+        error: Option<String>,
+    ) -> AnyElement {
+        div()
+            .debug_selector(move || format!("agg-stage-editor-pane-{stage_id}"))
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .debug_selector(move || format!("agg-stage-body-{stage_id}"))
+                    .flex_1()
+                    .min_h(px(80.0))
+                    .font_family("Menlo")
+                    .text_size(px(12.0))
+                    .child(Editor::new(body).appearance(true).h_full()),
+            )
+            .when_some(error, |this, error| {
+                this.child(
+                    div()
+                        .debug_selector(move || format!("agg-stage-error-{stage_id}"))
+                        .text_size(px(11.0))
+                        .text_color(theme::danger())
+                        .child(error),
+                )
+            })
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_aggregate_stage_card(
+        &mut self,
+        tab_id: u64,
+        stage: &StageView,
+        total: usize,
+        number: Option<usize>,
+        wide: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let stage_id = stage.id;
+        let Some((body, _, _)) = self.aggregate_stage_editors(tab_id, stage_id, window, cx) else {
+            return div().into_any_element();
+        };
+        let Some(controls) = self.render_stage_controls(tab_id, stage, total, number, true, window, cx) else {
+            return div().into_any_element();
+        };
+        let error = self
+            .aggregate_derived(tab_id)
+            .and_then(|derived| derived.check.stage_error(stage_id))
+            .map(str::to_string);
+        let enabled = stage.enabled;
+        let collapsed = self.aggregate_ui.tab(tab_id).is_some_and(|ui| ui.collapsed.contains(&stage_id));
+        let body_row = (!collapsed).then(|| {
+            let editor = self.render_stage_editor(stage_id, &body, error);
+            let output = self.render_stage_sample(tab_id, stage_id, SampleOf::Output { operator: stage.operator.clone() }, enabled, cx);
+            if wide {
+                div()
+                    .flex()
+                    .h(px(CARD_BODY_HEIGHT))
+                    .gap(px(8.0))
+                    .child(div().w(gpui::relative(0.45)).flex_shrink_0().h_full().child(editor))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .border_l_1()
+                            .border_color(theme::border())
+                            .child(output),
+                    )
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(div().h(px(110.0)).child(editor))
+                    .child(
+                        div()
+                            .h(px(CARD_BODY_HEIGHT * 0.75))
+                            .border_t_1()
+                            .border_color(theme::border())
+                            .child(output),
+                    )
+            }
         });
 
         let target_drag_over = |style: gpui::StyleRefinement, _: &StageDrag, _: &mut Window, _: &mut gpui::App| {
@@ -1390,25 +1703,130 @@ impl AppRoot {
                     this.aggregate_move_stage(tab_id, drag.stage_id, stage_id, window, cx);
                 }
             }))
-            .child(header)
+            .child(controls)
+            .children(body_row)
+            .into_any_element()
+    }
+
+    // ---- focus mode ---------------------------------------------------------------------
+
+    /// One stage full size: the documents it receives, its editor and the documents it gives, side by side,
+    /// with Previous / Next to walk the pipeline and Back (or Escape) to return to the cards.
+    fn render_aggregate_focus(
+        &mut self,
+        tab_id: u64,
+        stage_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((index, total, stage, previous, number)) = self.aggregate_draft(tab_id).and_then(|draft| {
+            let index = draft.stage_index(stage_id)?;
+            let current = &draft.stages[index];
+            let previous = draft.stages[..index]
+                .iter()
+                .rev()
+                .find(|stage| stage.enabled)
+                .map(|stage| (stage.id, stage.operator.clone()));
+            let number = draft.stages[..=index].iter().filter(|stage| stage.enabled).count();
+            Some((
+                index,
+                draft.stages.len(),
+                StageView { id: stage_id, operator: current.operator.clone(), enabled: current.enabled },
+                previous,
+                number,
+            ))
+        }) else {
+            return div().into_any_element();
+        };
+        let Some((body, _, _)) = self.aggregate_stage_editors(tab_id, stage_id, window, cx) else {
+            return div().into_any_element();
+        };
+        let Some(controls) =
+            self.render_stage_controls(tab_id, &stage, total, stage.enabled.then_some(number), false, window, cx)
+        else {
+            return div().into_any_element();
+        };
+        let error = self
+            .aggregate_derived(tab_id)
+            .and_then(|derived| derived.check.stage_error(stage_id))
+            .map(str::to_string);
+        let step = |id: &'static str, icon: IconName, label: &'static str, delta: isize, disabled: bool, cx: &mut Context<Self>| {
+            Button::new((id, tab_id))
+                .debug_selector(move || id.to_string())
+                .small()
+                .icon(Icon::new(icon).size(px(13.0)))
+                .label(label)
+                .compact()
+                .ghost()
+                .disabled(disabled)
+                .on_click(cx.listener(move |this, _, _, cx| this.aggregate_focus_step(tab_id, delta, cx)))
+        };
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(step("agg-focus-prev", IconName::ChevronLeft, tstatic!("aggregate.focus_prev"), -1, index == 0, cx))
+            .child(step("agg-focus-next", IconName::ChevronRight, tstatic!("aggregate.focus_next"), 1, index + 1 >= total, cx))
             .child(
                 div()
-                    .debug_selector(move || format!("agg-stage-body-{stage_id}"))
-                    .h(px(92.0))
-                    .font_family("Menlo")
-                    .text_size(px(12.0))
-                    .child(Editor::new(&body).appearance(true).h_full()),
+                    .debug_selector(|| "agg-focus-position".into())
+                    .child(muted(t!("aggregate.focus_position", number = index + 1, total = total).into_owned())),
             )
-            .when_some(error, |this, error| {
-                this.child(
-                    div()
-                        .debug_selector(move || format!("agg-stage-error-{stage_id}"))
-                        .text_size(px(11.0))
-                        .text_color(theme::danger())
-                        .child(error),
-                )
-            })
-            .children(preview)
+            .child(div().flex_1())
+            .child(
+                Button::new(("agg-focus-leave", tab_id))
+                    .debug_selector(|| "agg-focus-leave".into())
+                    .small()
+                    .icon(Icon::empty().path("icons/minimize-2.svg").size(px(13.0)))
+                    .label(t!("aggregate.focus_leave"))
+                    .compact()
+                    .ghost()
+                    .on_click(cx.listener(move |this, _, _, cx| this.aggregate_focus_stage(tab_id, None, cx))),
+            );
+        let input = self.render_stage_sample(tab_id, stage_id, SampleOf::Input { previous }, true, cx);
+        let output = self.render_stage_sample(tab_id, stage_id, SampleOf::Output { operator: stage.operator.clone() }, stage.enabled, cx);
+        let editor = self.render_stage_editor(stage_id, &body, error);
+        let focus_handle = self.aggregate_ui.tab(tab_id).and_then(|ui| ui.focus_handle.clone());
+        if let Some(handle) = &focus_handle {
+            if std::mem::take(&mut self.aggregate_ui.tab_mut(tab_id).focus_pending) {
+                handle.focus(window, cx);
+            }
+        }
+        let column = |content: AnyElement, border: bool| {
+            let column = div().flex_1().min_w_0().h_full().child(content);
+            if border { column.border_l_1().border_color(theme::border()) } else { column }
+        };
+        div()
+            .debug_selector(|| "agg-focus".into())
+            .when_some(focus_handle, |this, handle| this.track_focus(&handle))
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap(px(8.0))
+            .p(px(12.0))
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.aggregate_focus_stage(tab_id, None, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(bar)
+            .child(div().when(!stage.enabled, |this| this.opacity(0.6)).child(controls))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(8.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(theme::border())
+                    .bg(theme::surface())
+                    .p(px(8.0))
+                    .child(column(input, false))
+                    .child(column(editor, true))
+                    .child(column(output, true)),
+            )
             .into_any_element()
     }
 
@@ -1424,11 +1842,54 @@ impl AppRoot {
     ) -> AnyElement {
         // The output may show in a Results tab or window while the pipeline's tab is not drawn.
         self.ensure_aggregate_derived(tab_id);
+        // The views of the result are the Mongo result's own: the document list with a tree (List), the
+        // document as JSON, and the table.
+        let current = self.workspace.runtime(tab_id).map_or(AggregateResultView::Table, |runtime| {
+            match (runtime.mongo.view, runtime.mongo.document_view) {
+                (crate::mongo_result::MongoResultView::Table, _) => AggregateResultView::Table,
+                (_, crate::mongo_result::MongoDocumentView::Tree) => AggregateResultView::List,
+                (_, crate::mongo_result::MongoDocumentView::Json) => AggregateResultView::Json,
+            }
+        });
+        let views = [
+            (AggregateResultView::List, "list", tstatic!("aggregate.view_list")),
+            (AggregateResultView::Json, "json", tstatic!("aggregate.json")),
+            (AggregateResultView::Table, "table", tstatic!("aggregate.view_table")),
+        ];
+        let root = cx.entity().downgrade();
+        let switch = div().debug_selector(|| "agg-result-view".into()).child(
+            ButtonGroup::new(("agg-result-view-group", tab_id))
+                .outline()
+                .compact()
+                .with_size(Size::XSmall)
+                .children(views.iter().enumerate().map(|(index, (view, slug, label))| {
+                    Button::new(("agg-result-view-option", index))
+                        .debug_selector({
+                            let slug = *slug;
+                            move || format!("agg-result-view-{slug}")
+                        })
+                        .label(*label)
+                        .selected(current == *view)
+                }))
+                .on_click(move |selected, _, app| {
+                    if let Some((view, _, _)) = selected.first().and_then(|index| views.get(*index)) {
+                        let view = *view;
+                        let _ = root.update(app, |this, cx| this.set_aggregate_result_view(tab_id, view, cx));
+                    }
+                }),
+        );
         let header = ui::section_header(t!("grid.results"))
             .debug_selector(|| "results-header".into())
             .justify_between()
             .pr(px(4.0))
-            .child(self.render_results_place_menu(tab_id, cx));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(switch)
+                    .child(self.render_results_place_menu(tab_id, cx)),
+            );
         // The pipeline's edit-safety is cached per draft revision; only the
         // "result has _id" part depends on the grid and is a column scan.
         let grid = self.grid(tab_id);

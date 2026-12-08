@@ -169,6 +169,107 @@ impl AppRoot {
         focus_input.update(cx, |state, cx| state.focus(window, cx));
     }
 
+    /// Create View...: asks a name, then (a write: the dialog is the confirmation) creates a view of the
+    /// tab's collection that runs the pipeline. Refused on a read-only connection, for an invalid pipeline and
+    /// for one that ends in `$out` / `$merge`, which a view cannot hold.
+    pub(in crate::app) fn open_aggregate_view_dialog(
+        &mut self,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.aggregate_draft(tab_id).cloned() else {
+            return;
+        };
+        let refusal = super::run::aggregate_run_blocker(&draft)
+            .or_else(|| self.read_only_message(tab_id, tstatic!("aggregate.views_are")))
+            .or_else(|| {
+                draft.final_write().map(|write| t!("aggregate.view_no_write", operator = write.operator).into_owned())
+            });
+        if let Some(message) = refusal {
+            self.aggregate_ui.tab_mut(tab_id).notice = Some(message);
+            cx.notify();
+            return;
+        }
+        let Ok(stages) = draft.parsed_stages() else {
+            return;
+        };
+        let Some((connection, database, collection)) = self
+            .workspace
+            .tab(tab_id)
+            .map(|tab| (tab.connection_id.clone(), tab.database.clone(), tab.collection.clone()))
+        else {
+            return;
+        };
+        let pipeline = serde_json::Value::Array(
+            stages
+                .into_iter()
+                .map(|stage| bson::Bson::Document(stage).into_canonical_extjson())
+                .collect(),
+        );
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("aggregate.view_name_placeholder"))
+                .default_value(format!("{collection}_view"))
+        });
+        let focus_input = input.clone();
+        let root = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let (input, root) = (input.clone(), root.clone());
+            let (connection, database, collection, pipeline) =
+                (connection.clone(), database.clone(), collection.clone(), pipeline.clone());
+            let hint = t!("aggregate.create_view_hint", collection = collection, database = database).into_owned();
+            dialog
+                .title(t!("aggregate.create_view_title"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(div().debug_selector(|| "agg-view-name".into()).child(Input::new(&input)))
+                        .child(div().debug_selector(|| "agg-view-warning".into()).child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(hint))),
+                )
+                .button_props(
+                    gpui_component::dialog::DialogButtonProps::default().ok_text(t!("aggregate.create_view_ok")),
+                )
+                .confirm()
+                .on_ok(move |_, window, cx| {
+                    let name = input.read(cx).value().to_string();
+                    if let Err(message) = crate::mongo_admin::validate_new_collection_name(&database, &name) {
+                        window.open_alert_dialog(cx, move |dialog, _, _| {
+                            dialog.title(t!("aggregate.invalid_name")).child(message.clone())
+                        });
+                        return false;
+                    }
+                    let (connection, database) = (connection.clone(), database.clone());
+                    let op = crate::mongo_admin::MongoAdminOp::CreateView {
+                        name,
+                        source: collection.clone(),
+                        pipeline: pipeline.clone(),
+                    };
+                    let _ = root.update(cx, |this, cx| {
+                        this.run_mongo_admin(
+                            &connection,
+                            &database,
+                            op,
+                            Box::new(move |this, result, cx| {
+                                // The server's own answer is what the header says: the view, or why not.
+                                let notice = match result {
+                                    Ok(_) => t!("aggregate.view_done").into_owned(),
+                                    Err(message) => message,
+                                };
+                                this.aggregate_ui.tab_mut(tab_id).notice = Some(notice);
+                                cx.notify();
+                            }),
+                            cx,
+                        );
+                    });
+                    true
+                })
+        });
+        focus_input.update(cx, |state, cx| state.focus(window, cx));
+    }
+
     /// Writes the tab's pipeline. `name = None` keeps the saved name.
     pub(in crate::app) fn commit_aggregate_save(
         &mut self,

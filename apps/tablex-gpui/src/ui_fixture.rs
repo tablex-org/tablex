@@ -306,6 +306,18 @@ impl MongoFixtureCatalog {
                 }
                 1
             }
+            MongoAdminOp::CreateView { name, source, .. } => {
+                crate::mongo_admin::validate_new_collection_name(database, name)?;
+                self.require_collection(database, source)?;
+                if self.require_collection(database, name).is_ok() {
+                    return Err(format!("Namespace {database}.{name} already exists"));
+                }
+                if let Some(names) = self.collections.get_mut(database) {
+                    names.push(name.clone());
+                    names.sort();
+                }
+                1
+            }
             MongoAdminOp::CreateDatabase => {
                 if self.databases.iter().any(|name| name == database) {
                     return Err(format!("Database '{database}' already exists"));

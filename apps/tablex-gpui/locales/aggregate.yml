@@ -132,12 +132,6 @@ aggregate:
   hide_output:
     en: "Hide output"
     vi: "Ẩn kết quả"
-  add_after:
-    en: "Add stage after this one"
-    vi: "Thêm giai đoạn sau giai đoạn này"
-  delete_stage:
-    en: "Delete stage"
-    vi: "Xoá giai đoạn"
   stage_number:
     en: "Stage %{number}"
     vi: "Giai đoạn %{number}"
@@ -270,3 +264,207 @@ aggregate:
   open:
     en: "Open"
     vi: "Mở"
+  op_match:
+    en: "Keep the documents that satisfy a condition"
+    vi: "Giữ các tài liệu thoả một điều kiện"
+  op_group:
+    en: "Group documents and compute totals per group"
+    vi: "Gom tài liệu thành nhóm và tính tổng cho mỗi nhóm"
+  op_project:
+    en: "Choose, drop or reshape the fields"
+    vi: "Chọn, bỏ hoặc định dạng lại các trường"
+  op_sort:
+    en: "Order the documents by one or more fields"
+    vi: "Sắp xếp tài liệu theo một hay nhiều trường"
+  op_limit:
+    en: "Keep only the first N documents"
+    vi: "Chỉ giữ N tài liệu đầu tiên"
+  op_skip:
+    en: "Drop the first N documents"
+    vi: "Bỏ N tài liệu đầu tiên"
+  op_unwind:
+    en: "Split an array into one document per item"
+    vi: "Tách mảng thành mỗi phần tử một tài liệu"
+  op_lookup:
+    en: "Join with another collection"
+    vi: "Nối với một collection khác"
+  op_addfields:
+    en: "Add fields, or replace their values"
+    vi: "Thêm trường hoặc thay giá trị của trường"
+  op_set:
+    en: "Add fields, or replace their values (same as $addFields)"
+    vi: "Thêm trường hoặc thay giá trị (giống $addFields)"
+  op_unset:
+    en: "Remove one or more fields"
+    vi: "Xoá một hay nhiều trường"
+  op_count:
+    en: "Count the documents into a single field"
+    vi: "Đếm số tài liệu vào một trường"
+  op_sample:
+    en: "Draw N random documents"
+    vi: "Lấy ngẫu nhiên N tài liệu"
+  op_replaceroot:
+    en: "Make an embedded document the whole document"
+    vi: "Biến một tài liệu lồng thành toàn bộ tài liệu"
+  op_replacewith:
+    en: "Replace each document with an expression"
+    vi: "Thay mỗi tài liệu bằng một biểu thức"
+  op_sortbycount:
+    en: "Count the documents per value, biggest first"
+    vi: "Đếm tài liệu theo giá trị, nhiều nhất trước"
+  op_bucket:
+    en: "Sort documents into ranges you define"
+    vi: "Xếp tài liệu vào các khoảng do bạn đặt"
+  op_bucketauto:
+    en: "Sort documents into a number of even ranges"
+    vi: "Xếp tài liệu vào một số khoảng đều nhau"
+  op_facet:
+    en: "Run several pipelines over the same input"
+    vi: "Chạy nhiều pipeline trên cùng một đầu vào"
+  op_unionwith:
+    en: "Add the documents of another collection"
+    vi: "Thêm tài liệu của một collection khác"
+  op_graphlookup:
+    en: "Follow links through a collection recursively"
+    vi: "Lần theo các liên kết trong collection theo đệ quy"
+  op_geonear:
+    en: "Order documents by distance from a point"
+    vi: "Sắp xếp tài liệu theo khoảng cách tới một điểm"
+  op_redact:
+    en: "Keep or prune parts of a document by a condition"
+    vi: "Giữ hoặc cắt phần của tài liệu theo điều kiện"
+  op_setwindowfields:
+    en: "Compute values over a window of neighbouring documents"
+    vi: "Tính giá trị trên một cửa sổ các tài liệu lân cận"
+  op_search:
+    en: "Full-text search through a search index"
+    vi: "Tìm toàn văn qua một chỉ mục tìm kiếm"
+  op_merge:
+    en: "Write the result into a collection (changes data)"
+    vi: "Ghi kết quả vào một collection (thay đổi dữ liệu)"
+  op_out:
+    en: "Replace a collection with the result (changes data)"
+    vi: "Thay một collection bằng kết quả (thay đổi dữ liệu)"
+  agent_write_not_run:
+    en: "The pipeline ends in %{operator}, which writes: it is open in the aggregation builder but was not run. The user can run it there."
+    vi: "Pipeline kết thúc bằng %{operator}, là giai đoạn ghi dữ liệu: pipeline đã mở trong trình dựng aggregation nhưng chưa chạy. Người dùng có thể chạy ở đó."
+  document_n:
+    en: "Document %{number}"
+    vi: "Tài liệu %{number}"
+  insert_here:
+    en: "Insert a stage here"
+    vi: "Chèn một giai đoạn vào đây"
+  stage_focus:
+    en: "Focus on this stage"
+    vi: "Tập trung vào giai đoạn này"
+  focus_leave:
+    en: "Back to all stages"
+    vi: "Quay lại mọi giai đoạn"
+  focus_prev:
+    en: "Previous stage"
+    vi: "Giai đoạn trước"
+  focus_next:
+    en: "Next stage"
+    vi: "Giai đoạn sau"
+  focus_position:
+    en: "Stage %{number} of %{total}"
+    vi: "Giai đoạn %{number} trên %{total}"
+  stage_more:
+    en: "Stage actions"
+    vi: "Thao tác giai đoạn"
+  menu_add_before:
+    en: "Add Stage Before"
+    vi: "Thêm giai đoạn phía trước"
+  menu_add_after:
+    en: "Add Stage After"
+    vi: "Thêm giai đoạn phía sau"
+  menu_duplicate:
+    en: "Duplicate"
+    vi: "Nhân bản"
+  menu_disable:
+    en: "Disable"
+    vi: "Tắt"
+  menu_enable:
+    en: "Enable"
+    vi: "Bật"
+  menu_delete:
+    en: "Delete"
+    vi: "Xoá"
+  stage_disabled_output:
+    en: "Stage disabled"
+    vi: "Giai đoạn đã tắt"
+  stage_output_title:
+    en: "Output after `%{operator}` stage · sample of %{count} document%{s}"
+    vi: "Kết quả sau giai đoạn `%{operator}` · mẫu %{count} tài liệu%{s}"
+  stage_output_loading:
+    en: "Output after `%{operator}` stage · loading…"
+    vi: "Kết quả sau giai đoạn `%{operator}` · đang tải…"
+  stage_input_title:
+    en: "Input · output of `%{operator}` · sample of %{count} document%{s}"
+    vi: "Đầu vào · kết quả của `%{operator}` · mẫu %{count} tài liệu%{s}"
+  stage_input_collection:
+    en: "Input · the collection · sample of %{count} document%{s}"
+    vi: "Đầu vào · collection · mẫu %{count} tài liệu%{s}"
+  create_view:
+    en: "Create View…"
+    vi: "Tạo view…"
+  create_view_title:
+    en: "Create View"
+    vi: "Tạo view"
+  create_view_ok:
+    en: "Create View"
+    vi: "Tạo view"
+  create_view_hint:
+    en: "This changes the database: it adds a view to %{database} that runs this pipeline on %{collection} whenever it is read."
+    vi: "Thao tác này thay đổi cơ sở dữ liệu: thêm vào %{database} một view chạy pipeline này trên %{collection} mỗi khi được đọc."
+  view_name_placeholder:
+    en: "View name"
+    vi: "Tên view"
+  views_are:
+    en: "Creating a view is"
+    vi: "Việc tạo view bị"
+  view_no_write:
+    en: "A view cannot hold a pipeline that ends in %{operator}, which writes."
+    vi: "View không thể chứa pipeline kết thúc bằng %{operator}, là giai đoạn ghi dữ liệu."
+  view_old_driver:
+    en: "This MongoDB driver cannot send the command that creates a view. Update the driver in the Driver Manager."
+    vi: "Driver MongoDB này không gửi được lệnh tạo view. Hãy cập nhật driver trong Trình quản lý driver."
+  could_not_create_view:
+    en: "Could not create the view"
+    vi: "Không thể tạo view"
+  view_created:
+    en: "View %{name} created on %{source}"
+    vi: "Đã tạo view %{name} trên %{source}"
+  view_done:
+    en: "View created."
+    vi: "Đã tạo view."
+  view_list:
+    en: "List"
+    vi: "Danh sách"
+  view_table:
+    en: "Table"
+    vi: "Bảng"
+  open_in_builder:
+    en: "Open in Aggregation Builder"
+    vi: "Mở trong trình dựng Aggregation"
+  open_in_builder_tip:
+    en: "Open this aggregate call in the aggregation builder, with its pipeline"
+    vi: "Mở lệnh aggregate này trong trình dựng aggregation cùng pipeline của nó"
+  open_in_builder_detail:
+    en: "Open the aggregate call at the caret as a pipeline in the aggregation builder"
+    vi: "Mở lệnh aggregate tại con trỏ thành pipeline trong trình dựng aggregation"
+  save_as_pipeline:
+    en: "Save as Pipeline…"
+    vi: "Lưu thành pipeline…"
+  save_as_pipeline_detail:
+    en: "Save the aggregate call at the caret as a saved pipeline"
+    vi: "Lưu lệnh aggregate tại con trỏ thành pipeline đã lưu"
+  script_not_one:
+    en: "The statement at the caret is not a single aggregate call on one collection."
+    vi: "Câu lệnh tại con trỏ không phải một lệnh aggregate duy nhất trên một collection."
+  script_no_database:
+    en: "Choose a database for this script first."
+    vi: "Hãy chọn cơ sở dữ liệu cho script này trước."
+  op_custom:
+    en: "Any other stage name"
+    vi: "Một tên giai đoạn khác"

@@ -32,34 +32,85 @@ pub const SAVED_KIND: &str = "aggregate";
 
 /// Operators offered by the stage `Select`, with the body a freshly chosen
 /// operator starts from (each is valid input for the shared parser).
+///
+/// The templates carry `//` comments that say what each part is for; the shared
+/// parser skips them, so a stage that still has its template previews and runs.
 pub const COMMON_STAGES: &[(&str, &str)] = &[
-    ("$match", "{}"),
-    ("$group", "{ _id: \"$field\", count: { $sum: 1 } }"),
-    ("$project", "{ _id: 1 }"),
-    ("$sort", "{ _id: 1 }"),
-    ("$limit", "20"),
-    ("$skip", "0"),
-    ("$unwind", "\"$field\""),
-    ("$lookup", "{ from: \"collection\", localField: \"field\", foreignField: \"field\", as: \"result\" }"),
-    ("$addFields", "{ newField: \"$field\" }"),
-    ("$set", "{ newField: \"$field\" }"),
-    ("$unset", "\"field\""),
-    ("$count", "\"count\""),
-    ("$sample", "{ size: 10 }"),
-    ("$replaceRoot", "{ newRoot: \"$field\" }"),
-    ("$replaceWith", "\"$field\""),
-    ("$sortByCount", "\"$field\""),
-    ("$bucket", "{ groupBy: \"$field\", boundaries: [0, 100], default: \"Other\" }"),
-    ("$bucketAuto", "{ groupBy: \"$field\", buckets: 5 }"),
-    ("$facet", "{ outputField: [{ $match: {} }] }"),
-    ("$unionWith", "\"collection\""),
-    ("$graphLookup", "{ from: \"collection\", startWith: \"$field\", connectFromField: \"field\", connectToField: \"field\", as: \"result\" }"),
-    ("$geoNear", "{ near: { type: \"Point\", coordinates: [0, 0] }, distanceField: \"distance\" }"),
-    ("$redact", "\"$$KEEP\""),
-    ("$setWindowFields", "{ sortBy: { field: 1 }, output: { total: { $sum: \"$field\" } } }"),
-    ("$search", "{ text: { query: \"text\", path: \"field\" } }"),
-    ("$merge", "{ into: \"collection\" }"),
-    ("$out", "\"collection\""),
+    (
+        "$match",
+        "{\n  // field: value  (keeps the documents where the field equals the value)\n  // field: { $gt: 5 }  (or compare with a query operator)\n}",
+    ),
+    (
+        "$group",
+        "{\n  // _id: what to group by; a \"$field\" reference, or null for one group\n  _id: \"$field\",\n  // every other key is an accumulator over the group\n  count: { $sum: 1 }\n}",
+    ),
+    (
+        "$project",
+        "{\n  // field: 1 keeps a field, field: 0 drops it\n  // newName: \"$field\" or an expression builds a new one\n  _id: 1\n}",
+    ),
+    (
+        "$sort",
+        "{\n  // field: 1 sorts ascending, field: -1 descending\n  _id: 1\n}",
+    ),
+    ("$limit", "// how many documents to keep\n20"),
+    ("$skip", "// how many documents to drop first\n0"),
+    ("$unwind", "// the array field to split: one document per item\n\"$field\""),
+    (
+        "$lookup",
+        "{\n  // from: the collection to join with\n  from: \"collection\",\n  // localField: the field here that is compared\n  localField: \"field\",\n  // foreignField: the field there it must equal\n  foreignField: \"field\",\n  // as: the array that receives the matches\n  as: \"result\"\n}",
+    ),
+    (
+        "$addFields",
+        "{\n  // name: expression  (adds the field, or replaces it)\n  newField: \"$field\"\n}",
+    ),
+    (
+        "$set",
+        "{\n  // name: expression  (adds the field, or replaces it)\n  newField: \"$field\"\n}",
+    ),
+    ("$unset", "// the field to remove (or a list of fields)\n\"field\""),
+    ("$count", "// the name of the field that receives the number of documents\n\"count\""),
+    ("$sample", "{\n  // size: how many random documents to draw\n  size: 10\n}"),
+    (
+        "$replaceRoot",
+        "{\n  // newRoot: the embedded document that becomes the whole document\n  newRoot: \"$field\"\n}",
+    ),
+    ("$replaceWith", "// the embedded document that becomes the whole document\n\"$field\""),
+    ("$sortByCount", "// the expression to group by; the groups come back biggest first\n\"$field\""),
+    (
+        "$bucket",
+        "{\n  // groupBy: the expression that is sorted into ranges\n  groupBy: \"$field\",\n  // boundaries: ascending range limits; each range includes its lower limit\n  boundaries: [0, 100],\n  // default: where values outside every range go\n  default: \"Other\"\n}",
+    ),
+    (
+        "$bucketAuto",
+        "{\n  // groupBy: the expression that is split into ranges\n  groupBy: \"$field\",\n  // buckets: how many ranges to make, of about equal size\n  buckets: 5\n}",
+    ),
+    (
+        "$facet",
+        "{\n  // name: [ ...stages ]  (each name runs its own pipeline over the same input)\n  outputField: [{ $match: {} }]\n}",
+    ),
+    ("$unionWith", "// the collection whose documents are added to the end\n\"collection\""),
+    (
+        "$graphLookup",
+        "{\n  // from: the collection to walk through\n  from: \"collection\",\n  // startWith: the value where the walk starts\n  startWith: \"$field\",\n  // connectFromField -> connectToField: the link followed at each step\n  connectFromField: \"field\",\n  connectToField: \"field\",\n  // as: the array that receives the documents found\n  as: \"result\"\n}",
+    ),
+    (
+        "$geoNear",
+        "{\n  // near: the point to measure from (needs a geospatial index)\n  near: { type: \"Point\", coordinates: [0, 0] },\n  // distanceField: where each distance is written\n  distanceField: \"distance\"\n}",
+    ),
+    ("$redact", "// \"$$KEEP\" keeps, \"$$PRUNE\" drops, \"$$DESCEND\" looks deeper\n\"$$KEEP\""),
+    (
+        "$setWindowFields",
+        "{\n  // sortBy: the order of the rows inside a window\n  sortBy: { field: 1 },\n  // output: name: { accumulator, window? }\n  output: { total: { $sum: \"$field\" } }\n}",
+    ),
+    (
+        "$search",
+        "{\n  // full-text search; needs a search index on the collection\n  text: { query: \"text\", path: \"field\" }\n}",
+    ),
+    (
+        "$merge",
+        "{\n  // into: the collection that receives the documents (writes when run)\n  into: \"collection\"\n}",
+    ),
+    ("$out", "// the collection that is replaced by the result (writes when run)\n\"collection\""),
 ];
 
 /// Body a new stage of `operator` starts with (`{}` for unknown operators).
@@ -69,6 +120,13 @@ pub fn stage_template(operator: &str) -> &'static str {
         .find(|(name, _)| *name == operator)
         .map(|(_, body)| *body)
         .unwrap_or("{}")
+}
+
+/// Whether `body` is still what choosing `operator` put there (or nothing at all):
+/// only then may choosing another operator replace it with that operator's template.
+pub fn body_is_untouched(operator: &str, body: &str) -> bool {
+    let body = body.trim();
+    body.is_empty() || body == stage_template(operator).trim()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -92,7 +150,11 @@ pub struct StageDraft {
 impl StageDraft {
     /// `{ $match: { a: 1 } }`.
     pub fn text(&self) -> String {
-        format!("{{ {}: {} }}", self.operator, self.body.trim())
+        let body = self.body.trim();
+        // A `//` comment runs to the end of its line: the closing brace of a body that
+        // may end in one goes on a line of its own.
+        let close = if body.contains("//") { "\n}" } else { " }" };
+        format!("{{ {}: {body}{close}", self.operator)
     }
 }
 
@@ -375,19 +437,47 @@ impl AggregateDraft {
 
     /// Adds a stage after `after` (or at the end / start). Returns its id.
     pub fn add_stage_after(&mut self, after: Option<u64>, operator: &str) -> u64 {
+        let at = after
+            .and_then(|after| self.stage_index(after))
+            .map_or(self.stages.len(), |index| index + 1);
+        self.insert_stage(at, operator, stage_template(operator), true)
+    }
+
+    /// Adds a stage in front of `before` (at the end when it is unknown). Returns its id.
+    pub fn add_stage_before(&mut self, before: u64, operator: &str) -> u64 {
+        let at = self.stage_index(before).unwrap_or(self.stages.len());
+        self.insert_stage(at, operator, stage_template(operator), true)
+    }
+
+    /// Copies stage `id` right after itself (same operator, body and enabled flag).
+    pub fn duplicate_stage(&mut self, id: u64) -> Option<u64> {
+        let index = self.stage_index(id)?;
+        let StageDraft { operator, body, enabled, .. } = self.stages[index].clone();
+        Some(self.insert_stage(index + 1, &operator, &body, enabled))
+    }
+
+    fn insert_stage(&mut self, at: usize, operator: &str, body: &str, enabled: bool) -> u64 {
         let id = self.alloc_id();
         let stage = StageDraft {
             id,
             operator: operator.to_string(),
-            body: stage_template(operator).to_string(),
-            enabled: true,
+            body: body.to_string(),
+            enabled,
         };
-        let at = after
-            .and_then(|after| self.stage_index(after))
-            .map_or(self.stages.len(), |index| index + 1);
-        self.stages.insert(at, stage);
+        self.stages.insert(at.min(self.stages.len()), stage);
         self.changed();
         id
+    }
+
+    /// The operator picked from the list: the body becomes the new operator's template
+    /// only while it is empty or still the previous operator's untouched template, so
+    /// text the user wrote is never overwritten.
+    pub fn choose_stage_operator(&mut self, id: u64, operator: &str) -> bool {
+        let Some(stage) = self.stages.iter().find(|stage| stage.id == id) else {
+            return false;
+        };
+        let reset = body_is_untouched(&stage.operator, &stage.body);
+        self.set_stage_operator(id, operator, reset)
     }
 
     pub fn delete_stage(&mut self, id: u64) -> bool {
@@ -627,6 +717,15 @@ impl AggregateDraft {
         if let Some(index) = through {
             payload["stage_index"] = index.into();
         }
+        payload
+    }
+
+    /// `mongo_aggregate` preview payload of the collection itself (an empty pipeline): the
+    /// documents the first stage receives.
+    pub fn input_payload(&self) -> serde_json::Value {
+        let mut payload = self.base_payload();
+        payload["pipeline"] = "[]".into();
+        payload["mode"] = "preview".into();
         payload
     }
 
@@ -890,17 +989,16 @@ mod tests {
         let mut draft = draft("[{ $match: {} }]");
         let first = draft.stages[0].id;
         let second = draft.add_stage_after(Some(first), "$sort");
-        assert_eq!(
-            draft.text,
-            "[\n  { $match: {} },\n  { $sort: { _id: 1 } }\n]"
-        );
+        assert_eq!(draft.stages[1].body, stage_template("$sort"), "a new stage starts from its template");
+        assert!(draft.text.starts_with("[\n  { $match: {} },\n  { $sort: {"));
+        assert!(engine::parse_and_validate(&draft.text).is_ok(), "the commented template is a valid pipeline");
         assert!(draft.set_stage_body(second, "{ name: -1 }"));
         assert!(draft.text.contains("{ $sort: { name: -1 } }"));
         assert!(!draft.set_stage_body(second, "{ name: -1 }"), "no-op is not a change");
         assert!(draft.set_stage_operator(second, "$limit", true));
-        assert!(draft.text.contains("{ $limit: 20 }"));
+        assert_eq!(draft.stages[1].body, stage_template("$limit"));
         assert!(draft.delete_stage(first));
-        assert_eq!(draft.text, "[\n  { $limit: 20 }\n]");
+        assert_eq!(draft.text, format!("[\n  {}\n]", draft.stages[0].text()));
         assert!(draft.delete_stage(second));
         assert_eq!(draft.text, "[]");
         assert!(!draft.delete_stage(999));
@@ -1245,5 +1343,82 @@ mod tests {
         stages.set_stage_body(id, "{ oops: }");
         let derived = stages.derive();
         assert!(derived.check.stage_error(id).is_some() && derived.final_write.is_none());
+    }
+
+    #[test]
+    fn every_template_explains_itself_and_parses_as_a_stage() {
+        for (operator, body) in COMMON_STAGES {
+            assert!(body.contains("//"), "{operator}: the template explains its syntax");
+            let stage = StageDraft { id: 1, operator: (*operator).into(), body: (*body).into(), enabled: true };
+            let parsed = engine::parse_stage(&stage.text()).unwrap_or_else(|error| panic!("{operator}: {error}"));
+            assert_eq!(engine::stage_operator(&parsed), Some(*operator));
+            // The pipeline of that one stage is accepted by the structure checks too (a
+            // write stage is only valid last, which it is here).
+            engine::parse_and_validate(&generate_text(&[stage])).unwrap_or_else(|error| panic!("{operator}: {error}"));
+        }
+    }
+
+    #[test]
+    fn comments_in_a_stage_body_reach_the_parser_without_swallowing_the_closing_brace() {
+        let mut draft = draft("[{ $match: {} }, { $limit: 5 }]");
+        let (first, second) = (draft.stages[0].id, draft.stages[1].id);
+        draft.set_stage_body(first, "{ a: 1 } // only the active ones");
+        draft.set_stage_body(second, "/* the cap */ 7");
+        assert!(draft.text.contains("// only the active ones\n}"), "{}", draft.text);
+        let parsed = draft.parsed_stages().expect("comments are skipped");
+        assert_eq!(parsed[0], bson::doc! { "$match": { "a": 1 } });
+        assert_eq!(parsed[1], bson::doc! { "$limit": 7 });
+        assert!(draft.check().is_valid());
+        // `//` inside a string is text, not a comment.
+        draft.set_stage_body(first, "{ url: \"http://host/x\" }");
+        assert_eq!(draft.parsed_stages().unwrap()[0], bson::doc! { "$match": { "url": "http://host/x" } });
+        // The request carries the comments; the driver's parser accepts them.
+        engine::parse_request_payload(&draft.preview_payload(Some(0))).expect("payload with comments");
+    }
+
+    #[test]
+    fn choosing_an_operator_replaces_only_an_empty_or_untouched_body() {
+        let mut draft = draft("[{ $match: { a: 1 } }]");
+        let id = draft.stages[0].id;
+        // User text stays.
+        assert!(draft.choose_stage_operator(id, "$group"));
+        assert_eq!((draft.stages[0].operator.as_str(), draft.stages[0].body.as_str()), ("$group", "{ a: 1 }"));
+        // An empty body takes the template.
+        draft.set_stage_body(id, "");
+        assert!(draft.choose_stage_operator(id, "$sort"));
+        assert_eq!(draft.stages[0].body, stage_template("$sort"));
+        // So does an untouched one, which then follows each further choice.
+        assert!(draft.choose_stage_operator(id, "$limit"));
+        assert_eq!(draft.stages[0].body, stage_template("$limit"));
+        // Edit it a little and the next choice keeps the edit.
+        draft.set_stage_body(id, "// how many documents to keep\n3");
+        assert!(draft.choose_stage_operator(id, "$skip"));
+        assert_eq!(draft.stages[0].body, "// how many documents to keep\n3");
+        assert!(!draft.choose_stage_operator(id, "$skip"), "the same operator is no change");
+        assert!(!draft.choose_stage_operator(999, "$skip"));
+    }
+
+    #[test]
+    fn stages_are_added_before_and_duplicated() {
+        let mut draft = draft("[{ $match: { a: 1 } }, { $limit: 5 }]");
+        let (first, second) = (draft.stages[0].id, draft.stages[1].id);
+        let before = draft.add_stage_before(second, "$sort");
+        assert_eq!(operators(&draft), [("$match", true), ("$sort", true), ("$limit", true)]);
+        assert_eq!(draft.stages[1].id, before);
+        let front = draft.add_stage_before(first, "$skip");
+        assert_eq!(draft.stages[0].id, front);
+        // Unknown id: at the end.
+        let end = draft.add_stage_before(999, "$count");
+        assert_eq!(draft.stages.last().unwrap().id, end);
+        // A copy keeps operator, body and the disabled flag, and sits right after.
+        draft.set_stage_enabled(second, false);
+        let copy = draft.duplicate_stage(second).expect("copy");
+        let at = draft.stage_index(second).unwrap();
+        assert_eq!(draft.stages[at + 1].id, copy);
+        assert_eq!(draft.stages[at + 1].body, draft.stages[at].body);
+        assert!(!draft.stages[at + 1].enabled);
+        assert_ne!(copy, second);
+        assert!(draft.duplicate_stage(999).is_none());
+        assert!(!draft.text.contains("$limit"), "the disabled pair is left out of the text");
     }
 }

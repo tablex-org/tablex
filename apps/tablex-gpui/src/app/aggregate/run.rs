@@ -118,6 +118,26 @@ impl AppRoot {
         self.run_aggregate_confirmed(tab_id, false, cx);
     }
 
+    /// List / JSON / Table of the result: the two document views and the table of a Mongo result.
+    pub(in crate::app) fn set_aggregate_result_view(
+        &mut self,
+        tab_id: u64,
+        view: super::view::AggregateResultView,
+        cx: &mut Context<Self>,
+    ) {
+        use super::view::AggregateResultView as Shown;
+        use crate::mongo_result::{MongoDocumentView, MongoResultView};
+        let (view, document_view) = match view {
+            Shown::Table => (MongoResultView::Table, None),
+            Shown::List => (MongoResultView::Document, Some(MongoDocumentView::Tree)),
+            Shown::Json => (MongoResultView::Document, Some(MongoDocumentView::Json)),
+        };
+        if let (Some(runtime), Some(document_view)) = (self.workspace.runtime_mut(tab_id), document_view) {
+            runtime.mongo.document_view = document_view;
+        }
+        self.set_mongo_view(tab_id, view, cx);
+    }
+
     /// Starts a run from page 1 (`confirm_write` only after the dialog).
     pub(in crate::app) fn run_aggregate_confirmed(
         &mut self,

@@ -198,7 +198,7 @@ fn the_aggregate_operator_select_filters_what_is_typed_and_picks_the_matching_op
         visual,
         &SearchableSelect {
             trigger,
-            menu_width: 220.0,
+            menu_width: 480.0,
             pitch: SELECT_ITEM_PITCH,
             // The common stages and "Custom"; the menu shows twelve rows and scrolls.
             shown: 12,

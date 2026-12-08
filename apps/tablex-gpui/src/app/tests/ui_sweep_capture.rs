@@ -379,6 +379,11 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("project-query-tab", "connection-tree", "sample", |c| sweep_project(c, "query-tab")),
     ("project-connect-error", "connection-tree", "sample", |c| sweep_project(c, "connect-error")),
     ("project-welcome", "connection-tree", "sample", |c| sweep_project(c, "welcome")),
+    ("v019-aggregate-stages-wide", "mongo-grid", "sample", sweep_v019_stages_wide),
+    ("v019-aggregate-focus", "mongo-grid", "sample", sweep_v019_focus),
+    ("v019-aggregate-completion", "mongo-grid", "sample", sweep_v019_completion),
+    ("v019-aggregate-stage-menu", "mongo-grid", "sample", sweep_v019_stage_menu),
+    ("v019-script-open-in-aggregate", "mongo-grid", "sample", sweep_v019_script_open_in_aggregate),
     ("v018-editor-menu", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, false)),
     ("v018-editor-menu-text", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, true)),
     ("v018-snippets-page", "connection-tree", "sample", |c| sweep_v018_snippets(c, false)),
@@ -3403,6 +3408,117 @@ fn sweep_v018_editor_menu(c: &mut SweepCapture, text: bool) -> Result<(), String
     }
     let name = c.name.clone();
     c.shot(&name, window)
+}
+
+// ---- v0.1.19: the aggregation builder -------------------------------------------------------------------
+
+const V019_PIPELINE: &str = "[{ $match: { active: true } }, { $project: { name: 1, count: 1 } }, { $sort: { count: -1 } }]";
+
+/// An Aggregate tab on the sweep's MongoDB connection with a three-stage pipeline in Stages mode, in a window `width` wide.
+fn sweep_v019_aggregate(c: &mut SweepCapture, width: f32) -> u64 {
+    c.cx
+        .update_window(c.handle, |_, window, app| {
+            window.resize(gpui::size(gpui::px(width), gpui::px(1000.0)));
+            window.bounds_changed(app);
+        })
+        .expect("the window is open");
+    let tab = c.with_app(|this, _, cx| {
+        let draft = crate::aggregate::AggregateDraft::restore(
+            V019_PIPELINE,
+            crate::aggregate::AggregateOptions::default(),
+            crate::aggregate::EditorMode::Stages,
+            true,
+            None,
+            None,
+        );
+        this.open_aggregate_tab(crate::ui_fixture::MONGO_ID, "fixture_db_0", "fixture_collection_00", draft, cx)
+    });
+    c.settle();
+    c.settle();
+    tab
+}
+
+fn sweep_v019_stage_id(c: &mut SweepCapture, tab: u64, index: usize) -> u64 {
+    c.with_app(|this, _, _| this.aggregate_draft(tab).map(|draft| draft.stages[index].id)).expect("the stage")
+}
+
+/// Every card with its editor on the left and the documents of its output on the right.
+fn sweep_v019_stages_wide(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_v019_aggregate(c, 1900.0);
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// One stage full size: its input, its editor and its output.
+fn sweep_v019_focus(c: &mut SweepCapture) -> Result<(), String> {
+    let tab = sweep_v019_aggregate(c, 1900.0);
+    let second = sweep_v019_stage_id(c, tab, 1);
+    c.with_app(|this, _, cx| this.aggregate_focus_stage(tab, Some(second), cx));
+    c.settle();
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The completion menu of the last stage's editor: the fields the `$project` before it gives, then the operators.
+fn sweep_v019_completion(c: &mut SweepCapture) -> Result<(), String> {
+    let tab = sweep_v019_aggregate(c, 1500.0);
+    let last = sweep_v019_stage_id(c, tab, 2);
+    c.with_app(|this, window, cx| {
+        if let Some(body) = this.aggregate_ui.tab(tab).and_then(|ui| ui.stages.get(&last)).map(|editors| editors.body.clone()) {
+            body.update(cx, |state, cx| state.focus(window, cx));
+        }
+    });
+    c.key("cmd-a");
+    c.type_text("{ ");
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The "..." menu of a stage, drawn as the real menu draws it, over the cards.
+fn sweep_v019_stage_menu(c: &mut SweepCapture) -> Result<(), String> {
+    use gpui::Focusable as _;
+    let tab = sweep_v019_aggregate(c, 1500.0);
+    let second = sweep_v019_stage_id(c, tab, 1);
+    let name = c.name.clone();
+    c.shot(&format!("{name}-cards"), c.handle)?;
+    let root = c.app.downgrade();
+    let window = c
+        .cx
+        .open_window(gpui::size(gpui::px(520.0), gpui::px(360.0)), |window, cx| {
+            let menu = gpui_component::menu::PopupMenu::build(window, cx, move |menu, _, _| {
+                crate::app::aggregate::view::stage_menu(menu, root, tab, second, true)
+            });
+            menu.focus_handle(cx).focus(window, cx);
+            let view = cx.new(|_| SweepMenuView(menu));
+            cx.new(|cx| gpui_component::Root::new(view, window, cx))
+        })
+        .map_err(|error| format!("the window does not open: {error}"))?;
+    let window: gpui::AnyWindowHandle = window.into();
+    c.settle();
+    c.shot(&name, window)
+}
+
+/// A script that is one aggregate call: the toolbar offers "Open in Aggregation Builder".
+fn sweep_v019_script_open_in_aggregate(c: &mut SweepCapture) -> Result<(), String> {
+    c.cx
+        .update_window(c.handle, |_, window, app| {
+            window.resize(gpui::size(gpui::px(1500.0), gpui::px(900.0)));
+            window.bounds_changed(app);
+        })
+        .expect("the window is open");
+    c.with_app(|this, window, cx| {
+        this.open_mongo_script_tab(crate::ui_fixture::MONGO_ID, "fixture_db_0", "fixture_collection_00");
+        let tab = this.active_id();
+        let text = "// the active ones, most first\ndb.fixture_collection_00.aggregate([\n  { $match: { active: true } },\n  { $sort: { count: -1 } }\n])";
+        this.set_script_text(tab, text.into(), window, cx);
+        this.note_script_edit(tab);
+    });
+    c.settle();
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
 }
 
 /// A snippet source of the sweep: what a project's `snippets/` folder brings.

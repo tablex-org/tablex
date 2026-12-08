@@ -23,6 +23,7 @@ use crate::mongo_aggregate as engine;
 use crate::mongo_result::{flatten_tree, MongoTreeRow};
 use gpui::Subscription;
 use gpui_component::input::InputEvent;
+use gpui_component::searchable_list::SearchableListItem;
 use gpui_component::select::{SearchableVec, SelectEvent, SelectState};
 use std::collections::VecDeque;
 
@@ -45,12 +46,18 @@ pub(super) enum PreviewStatus {
     Failed(String),
 }
 
+/// Most field names a sample offers to the completion menu.
+const MAX_SAMPLE_FIELDS: usize = 200;
+
 /// Output of one preview request plus its tree state.
 pub(super) struct PreviewSlot {
     pub(super) status: PreviewStatus,
     pub(super) docs: Arc<PreviewDocs>,
     pub(super) rows: Arc<Vec<MongoTreeRow>>,
     pub(super) expanded: HashSet<String>,
+    /// Top-level field names of the sample (first seen first), read once when it arrives;
+    /// what the completion menu offers after this stage.
+    pub(super) fields: Arc<Vec<String>>,
     /// Bumped whenever `docs` changes (cache key of the JSON viewer).
     pub(super) revision: u64,
     pub(super) elapsed_ms: Option<u64>,
@@ -63,12 +70,14 @@ impl PreviewSlot {
             docs: Arc::new(PreviewDocs { docs: Vec::new() }),
             rows: Arc::new(Vec::new()),
             expanded: HashSet::new(),
+            fields: Arc::new(Vec::new()),
             revision: 0,
             elapsed_ms: None,
         }
     }
 
     fn set_docs(&mut self, docs: PreviewDocs, elapsed_ms: Option<u64>) {
+        self.fields = Arc::new(sample_fields(&docs));
         self.docs = Arc::new(docs);
         self.status = PreviewStatus::Ready;
         self.revision += 1;
@@ -90,10 +99,27 @@ impl PreviewSlot {
     }
 }
 
+/// Top-level field names of a sample, first seen first, capped.
+fn sample_fields(docs: &PreviewDocs) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut fields = Vec::new();
+    for doc in &docs.docs {
+        let Some(object) = doc.as_object() else { continue };
+        for key in object.keys() {
+            if fields.len() < MAX_SAMPLE_FIELDS && seen.insert(key.as_str()) {
+                fields.push(key.clone());
+            }
+        }
+    }
+    fields
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum SlotKey {
     Main,
     Stage(u64),
+    /// The collection's own sample: the input of the first stage (focus mode).
+    Input,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -106,10 +132,13 @@ pub(super) enum PreviewView {
 struct PreviewJob {
     key: SlotKey,
     payload: serde_json::Value,
+    /// The pipeline of the request is empty: its sample is the collection's own.
+    raw: bool,
 }
 
 struct RunningJob {
     key: SlotKey,
+    raw: bool,
     generation: u64,
     started: Instant,
     operation: Option<DriverQueryOperation>,
@@ -118,10 +147,54 @@ struct RunningJob {
     cancelled: bool,
 }
 
+/// One entry of the operator Select: the stage operator and a one-line description of what it does.
+#[derive(Clone)]
+pub(super) struct OperatorItem {
+    name: String,
+    summary: gpui::SharedString,
+}
+
+impl SearchableListItem for OperatorItem {
+    type Value = String;
+
+    fn title(&self) -> gpui::SharedString {
+        self.name.clone().into()
+    }
+
+    fn value(&self) -> &String {
+        &self.name
+    }
+
+    /// The search box finds an operator by its name or by what the description says.
+    fn matches(&self, query: &str) -> bool {
+        let query = query.to_lowercase();
+        self.name.to_lowercase().contains(&query) || self.summary.to_lowercase().contains(&query)
+    }
+
+    fn render(&self, _: &mut Window, _: &mut gpui::App) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .min_w_0()
+            .child(div().w(px(112.0)).flex_shrink_0().child(self.name.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(11.0))
+                    .text_color(theme::text_muted())
+                    .child(self.summary.clone()),
+            )
+    }
+}
+
+type OperatorSelect = gpui::Entity<SelectState<SearchableVec<OperatorItem>>>;
+
 /// Editors of one stage card. Created lazily, dropped with the stage.
 pub(super) struct StageEditors {
     pub(super) body: gpui::Entity<EditorState>,
-    pub(super) operator: gpui::Entity<SelectState<SearchableVec<String>>>,
+    pub(super) operator: OperatorSelect,
     pub(super) custom: gpui::Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
@@ -140,9 +213,19 @@ pub(super) struct TabUi {
     text_subscription: Option<Subscription>,
     pub(super) stages: HashMap<u64, StageEditors>,
     pub(super) main: Option<PreviewSlot>,
+    pub(super) input: Option<PreviewSlot>,
     pub(super) stage_previews: HashMap<u64, PreviewSlot>,
     /// Stages whose preview is collapsed (the default is expanded).
     pub(super) collapsed: HashSet<u64>,
+    /// The stage shown full size (focus mode); only it and its input are previewed then.
+    pub(super) focus: Option<u64>,
+    /// What focus mode keeps the keyboard focus on (so Escape reaches it), and whether it still has to take it.
+    pub(super) focus_handle: Option<gpui::FocusHandle>,
+    pub(super) focus_pending: bool,
+    /// The painted width of the stage list, from which a card puts its editor beside its output or above it.
+    pub(super) stages_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Field names of the collection itself (the sample of the first preview of an empty pipeline).
+    pub(super) collection_fields: Option<Arc<Vec<String>>>,
     pub(super) json_viewer: Option<results::json_view::JsonViewer>,
     pub(super) preview_view: PreviewView,
     pub(super) generation: u64,
@@ -181,6 +264,7 @@ impl TabUi {
         match key {
             SlotKey::Main => self.main.as_ref(),
             SlotKey::Stage(id) => self.stage_previews.get(&id),
+            SlotKey::Input => self.input.as_ref(),
         }
     }
 
@@ -191,6 +275,7 @@ impl TabUi {
                 .stage_previews
                 .entry(id)
                 .or_insert_with(PreviewSlot::new),
+            SlotKey::Input => self.input.get_or_insert_with(PreviewSlot::new),
         }
     }
 }
@@ -224,18 +309,53 @@ impl AggregateUi {
 }
 
 /// `(body editor, operator Select, custom operator input)` of a stage card.
-pub(super) type StageEditorHandles = (
-    gpui::Entity<EditorState>,
-    gpui::Entity<SelectState<SearchableVec<String>>>,
-    gpui::Entity<InputState>,
-);
+pub(super) type StageEditorHandles = (gpui::Entity<EditorState>, OperatorSelect, gpui::Entity<InputState>);
 
-/// Items of the operator Select: the common stages plus "Custom…".
-fn operator_items() -> Vec<String> {
+/// What a stage operator does, in one line.
+fn operator_summary(operator: &str) -> String {
+    match operator {
+        "$match" => t!("aggregate.op_match"),
+        "$group" => t!("aggregate.op_group"),
+        "$project" => t!("aggregate.op_project"),
+        "$sort" => t!("aggregate.op_sort"),
+        "$limit" => t!("aggregate.op_limit"),
+        "$skip" => t!("aggregate.op_skip"),
+        "$unwind" => t!("aggregate.op_unwind"),
+        "$lookup" => t!("aggregate.op_lookup"),
+        "$addFields" => t!("aggregate.op_addfields"),
+        "$set" => t!("aggregate.op_set"),
+        "$unset" => t!("aggregate.op_unset"),
+        "$count" => t!("aggregate.op_count"),
+        "$sample" => t!("aggregate.op_sample"),
+        "$replaceRoot" => t!("aggregate.op_replaceroot"),
+        "$replaceWith" => t!("aggregate.op_replacewith"),
+        "$sortByCount" => t!("aggregate.op_sortbycount"),
+        "$bucket" => t!("aggregate.op_bucket"),
+        "$bucketAuto" => t!("aggregate.op_bucketauto"),
+        "$facet" => t!("aggregate.op_facet"),
+        "$unionWith" => t!("aggregate.op_unionwith"),
+        "$graphLookup" => t!("aggregate.op_graphlookup"),
+        "$geoNear" => t!("aggregate.op_geonear"),
+        "$redact" => t!("aggregate.op_redact"),
+        "$setWindowFields" => t!("aggregate.op_setwindowfields"),
+        "$search" => t!("aggregate.op_search"),
+        "$merge" => t!("aggregate.op_merge"),
+        "$out" => t!("aggregate.op_out"),
+        _ => t!("aggregate.op_custom"),
+    }
+    .into_owned()
+}
+
+/// Items of the operator Select: the common stages plus "Custom…", each with its description.
+fn operator_items() -> Vec<OperatorItem> {
     crate::aggregate::COMMON_STAGES
         .iter()
-        .map(|(name, _)| name.to_string())
-        .chain(std::iter::once(CUSTOM_OPERATOR.to_string()))
+        .map(|(name, _)| *name)
+        .chain(std::iter::once(CUSTOM_OPERATOR))
+        .map(|name| OperatorItem {
+            name: name.to_string(),
+            summary: operator_summary(name).into(),
+        })
         .collect()
 }
 
@@ -254,6 +374,31 @@ pub(super) fn operator_choice(operator: &str) -> String {
 impl AppRoot {
     pub(super) fn aggregate_draft(&self, tab_id: u64) -> Option<&AggregateDraft> {
         self.workspace.tab(tab_id)?.aggregate.as_ref()
+    }
+
+    /// The field names the completion menu offers in an aggregation editor, from samples the previews
+    /// already hold (nothing is requested): in a stage editor the fields of the documents the previous
+    /// enabled stage gives (a `$project` or `$group` before it changes them), or the collection's own for the
+    /// first stage; in the Text editor the collection's. `None` while no sample is there.
+    pub(super) fn aggregate_completion_fields(&self, tab_id: u64, stage: Option<u64>) -> Option<&[String]> {
+        let ui = self.aggregate_ui.tab(tab_id)?;
+        let sampled = |key: SlotKey| {
+            ui.slot(key)
+                .filter(|slot| slot.status == PreviewStatus::Ready)
+                .map(|slot| slot.fields.as_slice())
+                .filter(|fields| !fields.is_empty())
+        };
+        let collection = || ui.collection_fields.as_deref().map(Vec::as_slice).filter(|fields| !fields.is_empty());
+        let Some(stage) = stage else {
+            return collection().or_else(|| sampled(SlotKey::Main));
+        };
+        let draft = self.aggregate_draft(tab_id)?;
+        let at = draft.stage_index(stage)?;
+        match draft.stages[..at].iter().rev().find(|stage| stage.enabled) {
+            Some(previous) => sampled(SlotKey::Stage(previous.id)).or_else(collection),
+            // The first stage gets the collection's documents; until a sample of them is there, what it gives.
+            None => collection().or_else(|| sampled(SlotKey::Stage(stage))),
+        }
     }
 
     /// Recomputes the cached analysis when the draft changed (one parse
@@ -404,7 +549,7 @@ impl AppRoot {
         });
         let items = operator_items();
         let choice = operator_choice(&stage.operator);
-        let selected = items.iter().position(|item| *item == choice);
+        let selected = items.iter().position(|item| item.name == choice);
         let operator = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(items),
@@ -439,7 +584,7 @@ impl AppRoot {
             window,
             move |this: &mut Self,
                   _,
-                  event: &SelectEvent<SearchableVec<String>>,
+                  event: &SelectEvent<SearchableVec<OperatorItem>>,
                   window: &mut Window,
                   cx: &mut Context<Self>| {
                 if let SelectEvent::Confirm(Some(choice)) = event {
@@ -495,6 +640,12 @@ impl AppRoot {
             }
         }
         let live: HashSet<u64> = draft.stages.iter().map(|stage| stage.id).collect();
+        if ui.focus.is_some_and(|id| !live.contains(&id)) {
+            ui.focus = None;
+        }
+        if draft.mode != EditorMode::Stages {
+            ui.focus = None;
+        }
         ui.stages.retain(|id, _| live.contains(id));
         ui.stage_previews.retain(|id, _| live.contains(id));
         ui.collapsed.retain(|id| live.contains(id));
@@ -581,7 +732,8 @@ impl AppRoot {
                 _ => draft.set_stage_operator(stage_id, "$custom", false),
             }
         } else {
-            draft.set_stage_operator(stage_id, choice, true)
+            // The template replaces the body only while it is empty or untouched.
+            draft.choose_stage_operator(stage_id, choice)
         };
         if changed {
             self.push_aggregate_draft_to_editors(tab_id, window, cx);
@@ -673,6 +825,75 @@ impl AppRoot {
         draft.add_stage_after(after, "$match");
         self.push_aggregate_draft_to_editors(tab_id, window, cx);
         self.aggregate_edited(tab_id, cx);
+    }
+
+    /// Adds a stage in front of `before` (the "+" between two cards, the stage menu).
+    pub(super) fn aggregate_add_stage_before(
+        &mut self,
+        tab_id: u64,
+        before: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.aggregate_draft_mut(tab_id) else {
+            return;
+        };
+        draft.add_stage_before(before, "$match");
+        self.push_aggregate_draft_to_editors(tab_id, window, cx);
+        self.aggregate_edited(tab_id, cx);
+    }
+
+    pub(super) fn aggregate_duplicate_stage(
+        &mut self,
+        tab_id: u64,
+        stage_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.aggregate_draft_mut(tab_id) else {
+            return;
+        };
+        if draft.duplicate_stage(stage_id).is_some() {
+            self.push_aggregate_draft_to_editors(tab_id, window, cx);
+            self.aggregate_edited(tab_id, cx);
+        }
+    }
+
+    /// Opens a stage full size, or (`None`) goes back to the list of cards.
+    pub(super) fn aggregate_focus_stage(&mut self, tab_id: u64, stage: Option<u64>, cx: &mut Context<Self>) {
+        if self.aggregate_ui.tab_mut(tab_id).focus == stage {
+            return;
+        }
+        let handle = (stage.is_some() && self.aggregate_ui.tab_mut(tab_id).focus_handle.is_none()).then(|| cx.focus_handle());
+        let ui = self.aggregate_ui.tab_mut(tab_id);
+        ui.focus = stage;
+        if handle.is_some() {
+            ui.focus_handle = handle;
+        }
+        // Escape reaches the focus view only through something focused in it: the view takes the focus.
+        ui.focus_pending = stage.is_some();
+        // What is shown changed: the previews it needs start now, the others' answers are dropped.
+        ui.input = None;
+        self.schedule_aggregate_preview(tab_id, cx);
+        cx.notify();
+    }
+
+    /// Previous (`-1`) / next (`1`) stage in focus mode.
+    pub(super) fn aggregate_focus_step(&mut self, tab_id: u64, step: isize, cx: &mut Context<Self>) {
+        let Some(current) = self.aggregate_ui.tab(tab_id).and_then(|ui| ui.focus) else {
+            return;
+        };
+        let Some(draft) = self.aggregate_draft(tab_id) else {
+            return;
+        };
+        let target = draft
+            .stage_index(current)
+            .and_then(|at| at.checked_add_signed(step))
+            .and_then(|at| draft.stages.get(at))
+            .map(|stage| stage.id);
+        if let Some(target) = target {
+            self.aggregate_focus_stage(tab_id, Some(target), cx);
+        }
     }
 
     pub(super) fn aggregate_delete_stage(
@@ -901,22 +1122,41 @@ impl AppRoot {
                     jobs.push(PreviewJob {
                         key: SlotKey::Main,
                         payload: draft.preview_payload(None),
+                        raw: draft.enabled_stages().next().is_none(),
                     });
                 }
             }
             EditorMode::Stages => {
                 ui.main = None;
                 if valid {
-                    for stage in draft.enabled_stages() {
-                        if ui.collapsed.contains(&stage.id) {
-                            continue;
+                    // Focus mode shows one stage with its input: only those two are asked for.
+                    let focus = ui.focus.and_then(|id| draft.stage_index(id).map(|_| id));
+                    let mut input = None;
+                    if let Some(id) = focus {
+                        let before = draft.enabled_index(id).or_else(|| {
+                            draft.stage_index(id).map(|at| draft.stages[..at].iter().filter(|stage| stage.enabled).count())
+                        });
+                        match before.and_then(|count| count.checked_sub(1)) {
+                            Some(previous) => input = draft.enabled_stages().nth(previous).map(|stage| stage.id),
+                            None => jobs.push(PreviewJob {
+                                key: SlotKey::Input,
+                                payload: draft.input_payload(),
+                                raw: true,
+                            }),
                         }
-                        let Some(index) = draft.enabled_index(stage.id) else {
+                    }
+                    for stage in draft.enabled_stages() {
+                        let wanted = match focus {
+                            Some(id) => stage.id == id || input == Some(stage.id),
+                            None => !ui.collapsed.contains(&stage.id),
+                        };
+                        let Some(index) = draft.enabled_index(stage.id).filter(|_| wanted) else {
                             continue;
                         };
                         jobs.push(PreviewJob {
                             key: SlotKey::Stage(stage.id),
                             payload: draft.preview_payload(Some(index)),
+                            raw: false,
                         });
                     }
                 }
@@ -961,6 +1201,7 @@ impl AppRoot {
                 job_id,
                 RunningJob {
                     key: job.key,
+                    raw: job.raw,
                     generation,
                     started: Instant::now(),
                     operation: None,
@@ -1047,6 +1288,9 @@ impl AppRoot {
             match result {
                 Ok(output) => {
                     slot.set_docs(PreviewDocs::from_documents(&output.documents), elapsed);
+                    if job.raw {
+                        ui.collection_fields = Some(Arc::clone(&ui.slot_mut(job.key).fields));
+                    }
                     recovered = ui.preview_failure.take();
                 }
                 Err(message) if message.contains("operation cancelled") => {

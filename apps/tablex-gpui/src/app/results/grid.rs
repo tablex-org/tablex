@@ -2246,7 +2246,7 @@ impl AppRoot {
         self.workspace
             .tab(tab_id)
             .and_then(|tab| {
-                (tab.query_mode.is_mongo_find()).then(|| {
+                (tab.query_mode.is_mongo_find() || tab.query_mode.is_mongo_aggregate()).then(|| {
                     self.workspace
                         .runtime(tab.id)
                         .map(|runtime| runtime.mongo.view)

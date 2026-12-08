@@ -224,9 +224,27 @@ pub enum MongoAdminOp {
     DropDatabase,
     /// The database is named by the `database` the operation runs against.
     CreateDatabase,
+    /// A view `name` of `source` that runs `pipeline` (canonical Extended JSON stages) when it is read.
+    CreateView {
+        name: String,
+        source: String,
+        pipeline: serde_json::Value,
+    },
 }
 
 impl MongoAdminOp {
+    /// The server command of an operation the app sends as a raw command (`mongo.command`) instead
+    /// of a mutation: `create` with `viewOn` and `pipeline`, so the server's own refusal (a server
+    /// without views, a name in use) comes back as it is.
+    pub fn command(&self) -> Option<serde_json::Value> {
+        match self {
+            Self::CreateView { name, source, pipeline } => {
+                Some(serde_json::json!({ "create": name, "viewOn": source, "pipeline": pipeline }))
+            }
+            _ => None,
+        }
+    }
+
     /// The `MutationRequest` for the driver; `database` is always set.
     pub fn mutation(&self, database: &str, operation_id: OperationId) -> MutationRequest {
         let request =
@@ -290,6 +308,11 @@ impl MongoAdminOp {
             ),
             Self::DropDatabase => request("drop_database", None, serde_json::Value::Null),
             Self::CreateDatabase => request("create_database", None, serde_json::Value::Null),
+            Self::CreateView { name, source, pipeline } => request(
+                "create_view",
+                Some(name),
+                serde_json::json!({"viewOn": source, "pipeline": pipeline}),
+            ),
         }
     }
 }

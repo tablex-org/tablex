@@ -255,6 +255,12 @@ fn agg_click(visual: &mut gpui::VisualTestContext, selector: &str) {
     settle(visual);
 }
 
+/// Picks `entry` (`before`, `after`, `duplicate`, `toggle`, `delete`) of a stage's "..." menu through real clicks.
+fn agg_stage_menu(visual: &mut gpui::VisualTestContext, stage: u64, entry: &str) {
+    agg_click(visual, &format!("agg-stage-more-{stage}"));
+    agg_click(visual, &format!("agg-stage-menu-{entry}"));
+}
+
 const THREE_STAGES: &str = "[{ $match: { active: true } }, { $sort: { count: -1 } }, { $limit: 5 }]";
 
 /// Opens a tab, loads `THREE_STAGES` through the Text editor and switches to
@@ -263,6 +269,10 @@ fn agg_stages_app(
     cx: &mut TestAppContext,
 ) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext) {
     let (app, visual) = agg_open_tab(cx);
+    // Tall enough for every card to be on screen (a card is an editor and a sample of documents).
+    let size = visual.update(|window, _| window.viewport_size());
+    visual.simulate_resize(gpui::size(size.width, gpui::px(2400.0)));
+    settle(visual);
     agg_flush(visual);
     agg_type_pipeline(visual, THREE_STAGES);
     agg_click(visual, "agg-mode-stages");
@@ -303,7 +313,7 @@ fn stages_mode_previews_each_expanded_stage_truncated_at_that_stage(cx: &mut Tes
         let count = |id: u64| ui.slot(super::aggregate::SlotKey::Stage(id)).unwrap().docs.len();
         assert_eq!((count(ids[0]), count(ids[1]), count(ids[2])), (20, 20, 5));
     });
-    assert!(agg_bounds(visual, format!("agg-stage-preview-{}", ids[2])).is_some());
+    assert!(agg_bounds(visual, format!("agg-stage-docs-{}", ids[2])).is_some());
 }
 
 #[gpui::test]
@@ -322,12 +332,12 @@ fn stages_add_disable_delete_and_collapse_update_text_and_previews(cx: &mut Test
     assert!(calls[before..]
         .iter()
         .all(|call| call.pipeline.iter().all(|stage| stage.keys().next().unwrap() != "$sort")));
-    assert!(agg_bounds(visual, format!("agg-stage-preview-{}", ids[1])).is_none(), "disabled stage has no preview");
+    assert!(agg_bounds(visual, format!("agg-stage-docs-{}", ids[1])).is_none(), "disabled stage has no preview");
     assert_eq!(agg_draft(&app, visual).disabled_count(), 1);
 
     // Add a stage after the first one.
     let before = sent(&app, visual);
-    agg_click(visual, &format!("agg-stage-add-{}", ids[0]));
+    agg_stage_menu(visual, ids[0], "after");
     let draft = agg_draft(&app, visual);
     assert_eq!(draft.stages.len(), 4);
     assert_eq!(draft.stages[1].operator, "$match", "new stage follows the first");
@@ -339,7 +349,7 @@ fn stages_add_disable_delete_and_collapse_update_text_and_previews(cx: &mut Test
     agg_click(visual, &format!("agg-stage-preview-toggle-{last}"));
     agg_flush(visual);
     let before = sent(&app, visual);
-    agg_click(visual, &format!("agg-stage-delete-{}", agg_stage_ids(&app, visual)[1]));
+    agg_stage_menu(visual, agg_stage_ids(&app, visual)[1], "delete");
     agg_flush(visual);
     let calls = agg_calls(&app, visual);
     assert_eq!(calls.len() - before, 1, "only the first stage's preview remains requested: {calls:?}");
@@ -347,7 +357,7 @@ fn stages_add_disable_delete_and_collapse_update_text_and_previews(cx: &mut Test
     // Expanding again requests it.
     agg_click(visual, &format!("agg-stage-preview-toggle-{last}"));
     agg_flush(visual);
-    assert!(agg_bounds(visual, format!("agg-stage-preview-{last}")).is_some());
+    assert!(agg_bounds(visual, format!("agg-stage-docs-{last}")).is_some());
 }
 
 #[gpui::test]
@@ -397,8 +407,21 @@ fn operator_select_changes_the_stage_through_a_real_pick(cx: &mut TestAppContext
     settle(visual);
     let draft = agg_draft(&app, visual);
     assert_eq!(draft.stages[0].operator, "$group");
-    assert_eq!(draft.stages[0].body, crate::aggregate::stage_template("$group"));
+    assert_eq!(draft.stages[0].body, "{ active: true }", "text the user wrote is not overwritten by the template");
     assert!(draft.text.contains("$group"));
+
+    // A stage that still holds the previous operator's template follows each pick.
+    agg_stage_menu(visual, ids[0], "after");
+    let added = agg_stage_ids(&app, visual)[1];
+    assert_eq!(agg_draft(&app, visual).stages[1].body, crate::aggregate::stage_template("$match"));
+    agg_click(visual, &format!("agg-stage-operator-{added}"));
+    visual.simulate_keystrokes("down");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    let draft = agg_draft(&app, visual);
+    assert_eq!(draft.stages[1].operator, "$group");
+    assert_eq!(draft.stages[1].body, crate::aggregate::stage_template("$group"), "an untouched template is replaced");
+    assert!(draft.check().is_valid(), "the commented template previews and runs");
     // The Select shows the new choice when reopened.
     app.read_with(visual, |this, cx| {
         let tab = this.workspace.active_tab().unwrap().id;
@@ -1352,6 +1375,484 @@ fn the_header_keeps_run_reachable_and_folds_the_left_actions_into_a_menu_in_a_sh
     agg_click(visual, "agg-create-new");
     let tabs = app.read_with(visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.query_mode.is_mongo_aggregate()).count());
     assert_eq!(tabs, 2, "Create New from the menu opens a fresh pipeline");
+}
+
+#[gpui::test]
+fn commented_templates_and_comments_in_the_text_preview_and_run(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    agg_flush(visual);
+    agg_type_pipeline(visual, "[{ $match: { active: true } /* only the active ones */ }, { $limit: 4 }]");
+    agg_flush(visual);
+    let calls = agg_calls(&app, visual);
+    assert_eq!(calls.last().unwrap().pipeline, vec![bson::doc! { "$match": { "active": true } }, bson::doc! { "$limit": 4 }, bson::doc! { "$limit": 20_i64 }], "{calls:?}");
+    assert!(visual.debug_bounds("agg-text-error").is_none(), "a comment is not an error");
+
+    // Stages mode: every stage keeps its comment-carrying template and still previews.
+    agg_click(visual, "agg-mode-stages");
+    let first = agg_stage_ids(&app, visual)[0];
+    agg_stage_menu(visual, first, "after");
+    let added = agg_stage_ids(&app, visual)[1];
+    let template = crate::aggregate::stage_template("$match");
+    assert!(template.contains("//"));
+    let draft = agg_draft(&app, visual);
+    assert_eq!(draft.stages[1].body, template);
+    assert!(draft.text.contains("// field: value"), "the generated pipeline carries the comments: {}", draft.text);
+    agg_flush(visual);
+    app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        let slot = this.aggregate_ui.tab(tab).unwrap().slot(super::aggregate::SlotKey::Stage(added)).unwrap();
+        assert_eq!(slot.status, super::aggregate::PreviewStatus::Ready, "the commented template previews");
+    });
+    agg_click(visual, "agg-run");
+    let calls = agg_calls(&app, visual);
+    let run = full_calls(&calls).into_iter().last().expect("a full run");
+    assert!(run.payload["pipeline"].as_str().unwrap().contains("// field: value"), "the request carries the comments");
+    assert_eq!(agg_grid_rows(&app, visual), 4, "Run accepts the comments");
+}
+
+// ---- the stage builder: side-by-side cards, the Switch, the menu, "+", focus mode -------------------
+
+fn agg_resize(visual: &mut gpui::VisualTestContext, width: f32) {
+    visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(1000.0)));
+    settle(visual);
+    settle(visual);
+}
+
+#[gpui::test]
+fn a_stage_card_puts_its_editor_beside_its_output_when_wide_and_stacks_them_when_narrow(cx: &mut TestAppContext) {
+    let (app, visual) = agg_stages_app(cx);
+    let first = agg_stage_ids(&app, visual)[0];
+    agg_resize(visual, 2000.0);
+    let editor = agg_bounds(visual, format!("agg-stage-editor-pane-{first}")).expect("editor pane");
+    let output = agg_bounds(visual, format!("agg-stage-pane-{first}")).expect("output pane");
+    assert!(output.left() >= editor.right() - gpui::px(1.0), "side by side: {editor:?} {output:?}");
+    assert!((editor.center().y - output.center().y).abs() < gpui::px(4.0), "on one row: {editor:?} {output:?}");
+    let share = f32::from(editor.size.width) / f32::from(editor.size.width + output.size.width);
+    assert!((0.38..0.5).contains(&share), "the editor takes about 45%: {share}");
+    assert!(agg_bounds(visual, format!("agg-stage-title-{first}")).is_some(), "the output has its heading");
+    let docs = agg_bounds(visual, format!("agg-stage-docs-{first}")).expect("the sample's documents");
+    assert!(docs.size.height <= gpui::px(260.0), "a fixed card height, the documents scroll inside it: {docs:?}");
+    assert!(visual.debug_bounds("agg-tree-row").is_some(), "documents render as cards");
+    let card = agg_bounds(visual, format!("agg-stage-{first}")).unwrap();
+    assert!(output.right() <= card.right() + gpui::px(0.5), "inside the card");
+
+    agg_resize(visual, 1150.0);
+    let editor = agg_bounds(visual, format!("agg-stage-editor-pane-{first}")).expect("editor pane");
+    let output = agg_bounds(visual, format!("agg-stage-pane-{first}")).expect("output pane");
+    assert!(output.top() >= editor.bottom() - gpui::px(1.0), "below the narrow limit the output is under the editor: {editor:?} {output:?}");
+    assert!((editor.left() - output.left()).abs() < gpui::px(2.0));
+    // And wide again.
+    agg_resize(visual, 2000.0);
+    let editor = agg_bounds(visual, format!("agg-stage-editor-pane-{first}")).unwrap();
+    let output = agg_bounds(visual, format!("agg-stage-pane-{first}")).unwrap();
+    assert!(output.left() >= editor.right() - gpui::px(1.0));
+}
+
+#[gpui::test]
+fn the_switch_disables_a_stage_which_dims_and_is_skipped_by_the_preview_and_by_run(cx: &mut TestAppContext) {
+    let (app, visual) = agg_stages_app(cx);
+    agg_resize(visual, 2000.0);
+    let ids = agg_stage_ids(&app, visual);
+    agg_click(visual, &format!("agg-stage-toggle-{}", ids[1]));
+    assert!(!agg_draft(&app, visual).stages[1].enabled, "the Switch turned the stage off");
+    assert!(agg_bounds(visual, format!("agg-stage-title-{}", ids[1])).is_some(), "its output says the stage is disabled");
+    assert!(agg_bounds(visual, format!("agg-stage-docs-{}", ids[1])).is_none(), "and shows no documents");
+    let before = agg_calls(&app, visual).len();
+    agg_flush(visual);
+    let calls = agg_calls(&app, visual);
+    assert!(calls[before..].iter().all(|call| call.pipeline.iter().all(|stage| stage.keys().next().unwrap() != "$sort")), "previews skip it");
+    agg_click(visual, "agg-run");
+    let calls = agg_calls(&app, visual);
+    let run = full_calls(&calls).into_iter().last().expect("a run");
+    assert!(run.pipeline.iter().all(|stage| stage.keys().next().unwrap() != "$sort"), "Run skips it: {:?}", run.pipeline);
+    // Back on.
+    agg_click(visual, &format!("agg-stage-toggle-{}", ids[1]));
+    assert!(agg_draft(&app, visual).stages[1].enabled);
+    agg_flush(visual);
+    assert!(agg_bounds(visual, format!("agg-stage-docs-{}", ids[1])).is_some());
+}
+
+#[gpui::test]
+fn the_stage_menu_adds_before_and_after_duplicates_disables_and_deletes(cx: &mut TestAppContext) {
+    let (app, visual) = agg_stages_app(cx);
+    let ids = agg_stage_ids(&app, visual);
+    let operators = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| -> Vec<(String, bool)> {
+        agg_draft(app, visual).stages.iter().map(|stage| (stage.operator.clone(), stage.enabled)).collect()
+    };
+    agg_stage_menu(visual, ids[1], "before");
+    assert_eq!(agg_draft(&app, visual).stages.len(), 4);
+    assert_eq!(agg_draft(&app, visual).stages[1].operator, "$match", "a new stage sits in front of the one whose menu it came from");
+    assert_eq!(agg_draft(&app, visual).stages[2].id, ids[1]);
+    agg_stage_menu(visual, ids[1], "after");
+    assert_eq!(agg_draft(&app, visual).stages[3].body, crate::aggregate::stage_template("$match"));
+    assert_eq!(agg_draft(&app, visual).stages.len(), 5);
+    agg_stage_menu(visual, ids[1], "duplicate");
+    let draft = agg_draft(&app, visual);
+    assert_eq!(draft.stages.len(), 6);
+    assert_eq!((draft.stages[3].operator.as_str(), draft.stages[3].body.as_str()), ("$sort", "{ count: -1 }"), "a copy right after, same text");
+    assert_ne!(draft.stages[3].id, ids[1]);
+    agg_stage_menu(visual, ids[1], "toggle");
+    assert!(!agg_draft(&app, visual).stages[2].enabled, "Disable");
+    agg_stage_menu(visual, ids[1], "toggle");
+    assert!(agg_draft(&app, visual).stages[2].enabled, "Enable");
+    let before = operators(&app, visual);
+    agg_stage_menu(visual, ids[1], "delete");
+    let after = operators(&app, visual);
+    assert_eq!(after.len(), before.len() - 1);
+    assert!(!agg_stage_ids(&app, visual).contains(&ids[1]));
+    // The pipeline text follows.
+    assert!(agg_draft(&app, visual).text.matches("$sort").count() == 1, "only the copy is left");
+}
+
+#[gpui::test]
+fn a_plus_between_cards_and_the_add_stage_button_insert_stages(cx: &mut TestAppContext) {
+    let (app, visual) = agg_stages_app(cx);
+    let ids = agg_stage_ids(&app, visual);
+    assert!(agg_bounds(visual, format!("agg-stage-insert-{}", ids[0])).is_none(), "nothing above the first card");
+    let first = agg_bounds(visual, format!("agg-stage-{}", ids[0])).unwrap();
+    let second = agg_bounds(visual, format!("agg-stage-{}", ids[1])).unwrap();
+    let gap = agg_bounds(visual, format!("agg-stage-insert-{}", ids[1])).expect("a gap between the first two cards");
+    assert!(gap.top() >= first.bottom() - gpui::px(1.0) && gap.bottom() <= second.top() + gpui::px(1.0), "{first:?} {gap:?} {second:?}");
+    agg_click(visual, &format!("agg-stage-insert-{}", ids[1]));
+    let draft = agg_draft(&app, visual);
+    assert_eq!(draft.stages.len(), 4);
+    assert_eq!(draft.stages[1].operator, "$match", "inserted between the first and second");
+    assert_eq!(draft.stages[2].id, ids[1]);
+    agg_click(visual, "agg-add-stage");
+    let draft = agg_draft(&app, visual);
+    assert_eq!(draft.stages.len(), 5);
+    assert_eq!(draft.stages[4].operator, "$match", "the button adds at the end");
+    assert!(draft.check().is_valid());
+}
+
+#[gpui::test]
+fn focus_mode_shows_input_editor_and_output_and_walks_the_pipeline(cx: &mut TestAppContext) {
+    let (app, visual) = agg_stages_app(cx);
+    agg_resize(visual, 2000.0);
+    let ids = agg_stage_ids(&app, visual);
+    let focus = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| {
+            let tab = this.workspace.active_tab().unwrap().id;
+            this.aggregate_ui.tab(tab).unwrap().focus
+        })
+    };
+    agg_click(visual, &format!("agg-stage-focus-{}", ids[1]));
+    assert_eq!(focus(&app, visual), Some(ids[1]));
+    assert!(visual.debug_bounds("agg-focus").is_some());
+    assert!(agg_bounds(visual, format!("agg-stage-{}", ids[0])).is_none(), "the list of cards is replaced");
+    let input = agg_bounds(visual, format!("agg-focus-input-pane-{}", ids[1])).expect("input documents");
+    let editor = agg_bounds(visual, format!("agg-stage-editor-pane-{}", ids[1])).expect("editor");
+    let output = agg_bounds(visual, format!("agg-stage-pane-{}", ids[1])).expect("output documents");
+    assert!(input.right() <= editor.left() + gpui::px(1.0) && editor.right() <= output.left() + gpui::px(1.0), "input | editor | output: {input:?} {editor:?} {output:?}");
+    // The same header controls.
+    for selector in [format!("agg-stage-operator-{}", ids[1]), format!("agg-stage-toggle-{}", ids[1]), format!("agg-stage-more-{}", ids[1]), format!("agg-stage-focus-{}", ids[1])] {
+        assert!(agg_bounds(visual, selector.clone()).is_some(), "{selector}");
+    }
+    // Only the focused stage and its input are previewed.
+    let before = agg_calls(&app, visual).len();
+    agg_flush(visual);
+    let calls = agg_calls(&app, visual);
+    let stage_calls: Vec<_> = calls[before..].iter().filter_map(|call| call.payload.get("stage_index").and_then(|index| index.as_u64())).collect();
+    let mut sorted = stage_calls.clone();
+    sorted.sort();
+    assert_eq!(sorted, vec![0, 1], "stage 2 and its input (the output of stage 1): {calls:?}");
+
+    agg_click(visual, "agg-focus-next");
+    assert_eq!(focus(&app, visual), Some(ids[2]));
+    agg_click(visual, "agg-focus-prev");
+    agg_click(visual, "agg-focus-prev");
+    assert_eq!(focus(&app, visual), Some(ids[0]));
+    // The first stage's input is the collection's own sample.
+    agg_flush(visual);
+    assert!(agg_bounds(visual, format!("agg-focus-input-pane-{}", ids[0])).is_some());
+    let calls = agg_calls(&app, visual);
+    assert!(calls.iter().rev().take(3).any(|call| call.payload["pipeline"] == "[]"), "the collection sample is asked for: {calls:?}");
+    agg_click(visual, "agg-focus-prev");
+    assert_eq!(focus(&app, visual), Some(ids[0]), "no stage before the first");
+
+    // Leaving: the button, and Escape.
+    agg_click(visual, "agg-focus-leave");
+    assert_eq!(focus(&app, visual), None);
+    assert!(agg_bounds(visual, format!("agg-stage-{}", ids[0])).is_some(), "back to the cards");
+    agg_click(visual, &format!("agg-stage-focus-{}", ids[2]));
+    assert_eq!(focus(&app, visual), Some(ids[2]));
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    assert_eq!(focus(&app, visual), None, "Escape leaves focus mode");
+}
+
+// ---- completion: operators and the fields of what the previous stage gives ----------------------------
+
+#[gpui::test]
+fn a_stage_editor_completes_operators_and_the_fields_the_previous_stage_gives(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    agg_flush(visual);
+    agg_type_pipeline(visual, "[{ $project: { name: 1 } }, { $match: {} }]");
+    agg_click(visual, "agg-mode-stages");
+    agg_flush(visual);
+    let ids = agg_stage_ids(&app, visual);
+    let editor_of = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext, id: u64| {
+        app.read_with(visual, |this, _| {
+            let tab = this.workspace.active_tab().unwrap().id;
+            this.aggregate_ui.tab(tab).unwrap().stages[&id].body.clone()
+        })
+    };
+    // After the $project only what it outputs is offered as a field.
+    let body = agg_bounds(visual, format!("agg-stage-body-{}", ids[1])).unwrap();
+    visual.simulate_click(body.center(), Default::default());
+    settle(visual);
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("{ ");
+    settle(visual);
+    let (open, labels, _) = menu_state(&editor_of(&app, visual, ids[1]), visual);
+    assert!(open, "{labels:?}");
+    assert!(labels.iter().any(|label| label == "name") && labels.iter().any(|label| label == "_id"), "the project's fields: {labels:?}");
+    assert!(!labels.iter().any(|label| label == "count"), "a field the $project dropped is not offered: {labels:?}");
+    assert!(labels.iter().any(|label| label == "$and"), "and the filter's operators: {labels:?}");
+
+    // The first stage is offered the collection's own fields.
+    let body = agg_bounds(visual, format!("agg-stage-body-{}", ids[0])).unwrap();
+    visual.simulate_click(body.center(), Default::default());
+    settle(visual);
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("{ ");
+    settle(visual);
+    let (open, labels, _) = menu_state(&editor_of(&app, visual, ids[0]), visual);
+    assert!(open && labels.iter().any(|label| label == "count"), "the collection's fields reach the first stage: {labels:?}");
+    // Query operators inside a field of a stage body.
+    visual.simulate_input("count: { $");
+    settle(visual);
+    let (_, labels, _) = menu_state(&editor_of(&app, visual, ids[0]), visual);
+    assert!(labels.iter().any(|label| label == "$gt"), "{labels:?}");
+}
+
+#[gpui::test]
+fn the_text_editor_completes_the_fields_of_the_collection_from_the_first_preview(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    agg_flush(visual);
+    agg_type_pipeline(visual, "[{ $match: { ");
+    let editor = app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        this.aggregate_ui.tab(tab).and_then(|ui| ui.text_editor.clone()).expect("text editor")
+    });
+    let (open, labels, _) = menu_state(&editor, visual);
+    assert!(open, "{labels:?}");
+    assert!(labels.iter().any(|label| label == "count") && labels.iter().any(|label| label == "name"), "fields of the sampled documents: {labels:?}");
+    assert!(labels.iter().any(|label| label == "$and"), "and the filter operators: {labels:?}");
+}
+
+// ---- Create View ---------------------------------------------------------------------------------------
+
+fn agg_fixture_operations(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext) -> Vec<String> {
+    app.read_with(visual, |this, _| this.scenario_ui.service.as_ref().unwrap().fixture().mongo_admin_operations().to_vec())
+}
+
+fn agg_open_create_view(visual: &mut gpui::VisualTestContext) {
+    agg_open_dropdown(visual, "agg-save-dropdown");
+    agg_click(visual, "agg-menu-create-view");
+}
+
+#[gpui::test]
+fn create_view_asks_for_a_name_confirms_and_creates_the_view_then_refreshes_the_sidebar(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    agg_type_pipeline(visual, "[{ $match: { active: true } }, { $project: { name: 1 } }]");
+    agg_open_create_view(visual);
+    assert!(visual.debug_bounds("agg-view-name").is_some(), "the name is asked for");
+    assert!(visual.debug_bounds("agg-view-warning").is_some(), "the dialog says it changes the database");
+    assert!(agg_fixture_operations(&app, visual).is_empty(), "nothing yet");
+    // An invalid name is refused and the dialog stays.
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("bad$name");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    assert!(agg_fixture_operations(&app, visual).is_empty());
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    assert!(visual.debug_bounds("agg-view-name").is_some(), "still asking");
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("active_names");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    visual.cx.executor().advance_clock(Duration::from_millis(100));
+    settle(visual);
+    assert_eq!(agg_fixture_operations(&app, visual), vec!["create_view".to_string()]);
+    assert!(visual.debug_bounds("agg-view-name").is_none(), "the dialog closed");
+    if !sidebar_labels(&app, visual).iter().any(|label| label == "active_names") {
+        // The database node reloaded itself; open it if it came back closed.
+        expand_sidebar_row(&app, visual, "fixture_db_0");
+    }
+    assert!(sidebar_labels(&app, visual).iter().any(|label| label == "active_names"), "the sidebar lists the view: {:?}", sidebar_labels(&app, visual));
+    assert!(visual.debug_bounds("agg-notice").is_some(), "the header says it was created");
+
+    // The server's refusal (a name in use) is shown as it is.
+    agg_open_create_view(visual);
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("active_names");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    visual.cx.executor().advance_clock(Duration::from_millis(100));
+    settle(visual);
+    let notice = app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        this.aggregate_ui.tab(tab).unwrap().notice.clone()
+    });
+    assert!(notice.as_deref().is_some_and(|text| text.contains("already exists")), "{notice:?}");
+    assert_eq!(agg_fixture_operations(&app, visual).len(), 1, "no second view");
+}
+
+#[gpui::test]
+fn create_view_refuses_a_read_only_connection_a_pipeline_that_writes_and_a_broken_one(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    // A pipeline that writes cannot be a view.
+    agg_type_pipeline(visual, "[{ $match: {} }, { $out: 'copy' }]");
+    agg_open_create_view(visual);
+    assert!(visual.debug_bounds("agg-view-name").is_none(), "no dialog");
+    assert!(visual.debug_bounds("agg-notice").is_some(), "the reason is shown");
+    // A broken pipeline.
+    agg_type_pipeline(visual, "[{ $match: ");
+    agg_open_create_view(visual);
+    assert!(visual.debug_bounds("agg-view-name").is_none());
+    // A read-only connection refuses before anything is asked.
+    agg_type_pipeline(visual, "[{ $match: {} }]");
+    publish_types(&app, visual, true);
+    give_profile(&app, visual, crate::ui_fixture::MONGO_ID, typed(crate::settings::connection::PRODUCTION));
+    agg_open_create_view(visual);
+    assert!(visual.debug_bounds("agg-view-name").is_none(), "no dialog on a read-only connection");
+    let notice = app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        this.aggregate_ui.tab(tab).unwrap().notice.clone()
+    });
+    assert!(notice.as_deref().is_some_and(|text| text.contains("read-only")), "{notice:?}");
+    assert!(agg_fixture_operations(&app, visual).is_empty(), "nothing was created");
+}
+
+// ---- the views of a Run's result --------------------------------------------------------------------------
+
+#[gpui::test]
+fn a_run_result_switches_between_list_json_and_table(cx: &mut TestAppContext) {
+    let (app, visual, tab) = agg_ran_tab(cx);
+    assert!(visual.debug_bounds("agg-result-view").is_some());
+    assert!(visual.debug_bounds("grid-body-cell-0-0").is_some(), "the table is the first view");
+    let view = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| {
+            let runtime = this.workspace.runtime(tab).unwrap();
+            (runtime.mongo.view, runtime.mongo.document_view)
+        })
+    };
+    use crate::mongo_result::{MongoDocumentView as Doc, MongoResultView as Res};
+    assert_eq!(view(&app, visual).0, Res::Table);
+    agg_click(visual, "agg-result-view-list");
+    assert_eq!(view(&app, visual), (Res::Document, Doc::Tree));
+    assert!(visual.debug_bounds("mongo-document-list").is_some(), "the document list");
+    assert!(visual.debug_bounds("grid-body-cell-0-0").is_none(), "the table is gone");
+    agg_click(visual, "agg-result-view-json");
+    assert_eq!(view(&app, visual), (Res::Document, Doc::Json));
+    assert!(visual.debug_bounds("mongo-document-list").is_some());
+    agg_click(visual, "agg-result-view-table");
+    assert_eq!(view(&app, visual).0, Res::Table);
+    assert!(visual.debug_bounds("grid-body-cell-0-0").is_some(), "back to the table");
+}
+
+// ---- a MongoDB script that is one aggregate call opens in the builder ------------------------------------
+
+#[gpui::test]
+fn the_script_toolbar_offers_the_builder_only_for_one_aggregate_call_under_the_caret(cx: &mut TestAppContext) {
+    let (app, visual) = script_app(cx);
+    agg_wide(visual);
+    assert!(visual.debug_bounds("script-open-aggregate").is_none(), "an empty script has nothing to open");
+    for (text, shown) in [
+        ("db.fixture_collection_00.aggregate([{ $match: { active: true } }])", true),
+        ("db.getCollection(\"fixture_collection_00\").aggregate([{ $limit: 3 }]);", true),
+        ("db.fixture_collection_00.find({})", false),
+        ("db.a.find({});\ndb.fixture_collection_00.aggregate([{ $limit: 1 }])", true),
+        ("db.fixture_collection_00.aggregate([{ $limit: 1 }]).limit(2)", false),
+    ] {
+        script_type(visual, text);
+        agg_flush(visual);
+        assert_eq!(visual.debug_bounds("script-open-aggregate").is_some(), shown, "{text}");
+    }
+    // Two statements: the one under the caret decides. The caret is at the end (the aggregate); move it to the find.
+    script_type(visual, "db.fixture_collection_00.find({});\ndb.fixture_collection_00.aggregate([{ $limit: 1 }])");
+    agg_flush(visual);
+    assert!(visual.debug_bounds("script-open-aggregate").is_some());
+    visual.simulate_keystrokes("up");
+    agg_flush(visual);
+    assert!(visual.debug_bounds("script-open-aggregate").is_none(), "the caret is in the find");
+    visual.simulate_keystrokes("down");
+    agg_flush(visual);
+    assert!(visual.debug_bounds("script-open-aggregate").is_some(), "and back in the aggregate");
+    // The same button, narrow: the icon stays, the label goes.
+    let wide = visual.debug_bounds("script-open-aggregate").unwrap().size.width;
+    agg_resize(visual, 760.0);
+    agg_flush(visual);
+    let narrow = visual.debug_bounds("script-open-aggregate").expect("still there").size.width;
+    assert!(narrow < wide, "icon only when narrow: {narrow:?} < {wide:?}");
+    let _ = app;
+}
+
+#[gpui::test]
+fn the_script_button_opens_an_aggregate_tab_with_the_pipeline_and_its_comments(cx: &mut TestAppContext) {
+    let (app, visual) = script_app(cx);
+    agg_wide(visual);
+    let text = "db.fixture_collection_00.aggregate([ /* the active ones */ { $match: { active: true } }, { $limit: 3 } ])";
+    script_type(visual, text);
+    agg_flush(visual);
+    agg_click(visual, "script-open-aggregate");
+    app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap();
+        assert_eq!(tab.query_mode, Some(QueryMode::MongoAggregate));
+        assert_eq!((tab.database.as_str(), tab.collection.as_str()), ("fixture_db_0", "fixture_collection_00"));
+        let draft = tab.aggregate.as_ref().unwrap();
+        assert_eq!(draft.mode, crate::aggregate::EditorMode::Text);
+        assert_eq!(draft.text, "[ /* the active ones */ { $match: { active: true } }, { $limit: 3 } ]");
+        assert_eq!(draft.stages.len(), 2);
+    });
+    // The script tab is still there, unchanged.
+    app.read_with(visual, |this, _| {
+        assert!(this.workspace.tabs().iter().any(|tab| tab.query_mode == Some(QueryMode::MongoScript) && tab.sql == text));
+    });
+}
+
+#[gpui::test]
+fn save_as_pipeline_from_the_palette_writes_a_saved_pipeline(cx: &mut TestAppContext) {
+    let (app, visual) = script_app(cx);
+    agg_wide(visual);
+    // Not offered before there is an aggregate call.
+    let titles = app.update(visual, |this, _| this.palette_action_titles());
+    assert!(!titles.iter().any(|title| title == "Save as Pipeline…"), "{titles:?}");
+    script_type(visual, "db.fixture_collection_00.aggregate([{ $match: { active: true } }, { $limit: 3 }])");
+    agg_flush(visual);
+    let titles = app.update(visual, |this, _| this.palette_action_titles());
+    assert!(titles.iter().any(|title| title == "Save as Pipeline…") && titles.iter().any(|title| title == "Open in Aggregation Builder"), "{titles:?}");
+    visual.update(|window, cx| {
+        app.update(cx, |this, cx| command_palette::StaticAction::SaveScriptAsPipeline.run(this, window, cx))
+    });
+    settle(visual);
+    assert!(visual.debug_bounds("agg-save-name").is_some(), "the Save dialog of a pipeline");
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input("From the script");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    visual.cx.executor().advance_clock(Duration::from_millis(50));
+    settle(visual);
+    let rows = saved_rows(&app, visual);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].name, "From the script");
+    assert_eq!((rows[0].database.as_str(), rows[0].collection.as_str()), ("fixture_db_0", "fixture_collection_00"));
+    assert!(rows[0].pipeline_json.contains("$limit"), "{}", rows[0].pipeline_json);
+}
+
+#[test]
+fn the_script_editor_menu_adds_the_two_actions_only_for_an_aggregate_call() {
+    let editing = assistant::Editing { cut: true, copy: true, paste: true };
+    let labels = |aggregate| {
+        assistant::script_menu_rows(editing, aggregate).iter().filter(|row| row.action.is_some()).map(|row| row.label.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(labels(false), ["Cut", "Copy", "Paste", "Select All"]);
+    assert_eq!(labels(true)[4..], ["Open in Aggregation Builder", "Save as Pipeline…"]);
+    let rows = assistant::script_menu_rows(editing, true);
+    assert_eq!(rows[rows.len() - 2].action.as_ref().unwrap().name(), "tablex::OpenInAggregationBuilder");
+    assert_eq!(rows[rows.len() - 1].action.as_ref().unwrap().name(), "tablex::SaveScriptAsPipeline");
 }
 
 // ---- a preview failure is cleared by a later preview ------------------------------------------
