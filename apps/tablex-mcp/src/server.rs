@@ -10,10 +10,10 @@ use std::time::Duration;
 use engine_agent::{CallOrigin, CancelToken, ToolError, ToolLayer, ToolName, ToolOutcome, ToolSpec};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
-    Implementation, InitializeRequestParams, InitializeResult, ListResourceTemplatesResult,
-    ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, ResourceContents, ServerCapabilities, ServerConfig,
-    Tool, ToolAnnotations,
+    GetPromptRequestParams, GetPromptResponse, Implementation, InitializeRequestParams, InitializeResult,
+    ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult,
+    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    ResourceContents, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{Peer, RequestContext, RoleServer};
 use rmcp::ServerHandler;
@@ -30,9 +30,9 @@ Default agent access) and can set it per connection (connection > Overrides > Ag
 list_connections (the same list is the resource tablex://connections; tablex://<id>/schema, tablex://<id>/databases, tablex://<id>/<database>/tables and tablex://<id>/<database>/<table>/schema read a connection's schema). Query with execute_query on a SQL connection (execute_batch runs several statements in \
 one call, with the changes in it approved once), execute_redis_command on Redis, and on MongoDB \
 execute_query with a mongosh-style command such as db.orders.find({}) or db.orders.getIndexes() (or \
-mongo_find, mongo_aggregate and mongo_count; mongo_insert, mongo_update and mongo_delete change documents). A statement or command that changes data runs without a question when the connection's access is read_write (the user sets it in tablex: Settings \u{2192} AI, or per connection); it is never allowed on a connection of a production type. A dangerous change (DROP, TRUNCATE, a DELETE or UPDATE without WHERE, ...) needs dangerous=true and may be put to the user for approval, through your client, or in the tablex app (opened for you when it is not running) when your client cannot ask; so may every change, when the user turned on \"Ask before every agent change\". Creating a routine, trigger or rule whose body holds such a change is dangerous too; calling an existing routine (CALL p()) or creating a trigger on an existing function runs as a plain change, and what it does inside is not checked. A refusal or a \
+mongo_find, mongo_aggregate and mongo_count; mongo_insert, mongo_update and mongo_delete change documents). A statement or command that changes data runs without a question when the connection's access is read_write (the user sets it in tablex: Settings \u{2192} AI, or per connection); it is never allowed on a connection of a production type, nor in a database the user marked as production (production_databases in list_connections; a statement or command whose target database is in that list, or cannot be told, is refused). Which changes are put to the user is their \"Ask before agent changes\" level for the connection, which list_connections reports as approval: every (all changes), schema_and_dangerous (schema changes such as CREATE and ALTER, and dangerous ones), dangerous (the default: only dangerous ones) or never (nothing is asked; a dangerous change still needs dangerous=true, and access read_write is still needed). A change that is asked about is put to the user through your client, or in the tablex app (opened for you when it is not running) when your client cannot ask, as the user's \"Ask for agent approvals in\" setting says; when it says the client only and your client cannot ask, the change is refused. A dangerous change (DROP, TRUNCATE, a DELETE or UPDATE without WHERE, ...) always needs dangerous=true. Creating a routine, trigger or rule whose body holds such a change is dangerous too; calling an existing routine (CALL p()) or creating a trigger on an existing function runs as a plain change, and what it does inside is not checked. A refusal or a \
 decline is final for that request: do not retry the statement or reword it to get around it, \
-tell the user instead. A question nobody answers is withdrawn after the limit the user set (10 minutes unless Settings \u{2192} AI \u{2192} Longest wait for an approval says otherwise) and nothing runs: ask the user, then send it again. On a PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle or Db2 connection with read_write access, \
+tell the user instead. Changing tablex settings for the user: when they ask to be asked less or more (\"don't ask me anything for queries on testing\", \"ask me before every change on staging\", \"treat the shop database as production\"), call get_agent_settings, map their words (testing, staging, dev) to a connection type or a sidebar folder by name, prefer setting the type or the folder over many connections, tell them the plan in chat and wait for their yes, then call update_agent_settings once with all of it. A change that asks more or allows less is applied at once; one that asks less, allows more, removes a production database, asks only in the client or waits longer is put to the user in the tablex app (which must be running) and nothing changes until they approve; a decline is final. The prompt setup_agent_access walks through this. A question nobody answers is withdrawn after the limit the user set (10 minutes unless Settings \u{2192} AI \u{2192} Longest wait for an approval says otherwise) and nothing runs: ask the user, then send it again. On a PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle or Db2 connection with read_write access, \
 begin_transaction opens a transaction: its changes are not final until \
 commit_transaction (which the user approves with the list of changes, when they are asked); roll back (rollback_transaction) \
 what you do not need. execute_batch with use_transaction runs a whole script as one transaction that \
@@ -286,6 +286,11 @@ impl McpServer {
         }
     }
 
+    /// The tool is one this server lists and the user's tool list allows.
+    fn offers(&self, name: &str) -> bool {
+        self.tools.iter().any(|tool| tool.name == name) && self.layer.tool_allowed(name)
+    }
+
     fn failure(code: &str, message: String, retryable: bool) -> ToolOutcome {
         ToolOutcome::Failure(ToolError {
             code: code.to_owned(),
@@ -365,7 +370,7 @@ impl McpServer {
 
 impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().enable_prompts().build())
             .with_server_info(Implementation::new(crate::NAME, env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
     }
@@ -401,6 +406,30 @@ impl ServerHandler for McpServer {
             .cloned()
             .collect();
         Ok(ListToolsResult::with_all_items(allowed))
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, ErrorData> {
+        // The prompt works through `get_agent_settings` and `update_agent_settings`: it is offered
+        // only where the user's tool list still allows both.
+        let offered = crate::prompts::available(|name| self.offers(name));
+        Ok(ListPromptsResult::with_all_items(offered))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, ErrorData> {
+        if !crate::prompts::available(|name| self.offers(name)).iter().any(|prompt| prompt.name == request.name) {
+            return Err(ErrorData::invalid_params(format!("unknown prompt `{}`", request.name), None));
+        }
+        crate::prompts::get(&request.name, request.arguments.as_ref())
+            .map(Into::into)
+            .ok_or_else(|| ErrorData::invalid_params(format!("unknown prompt `{}`", request.name), None))
     }
 
     async fn list_resources(

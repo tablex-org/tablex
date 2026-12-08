@@ -1988,7 +1988,7 @@ async fn a_plain_change_runs_without_a_question_for_a_client_that_cannot_ask_and
             .map(|entry| entry.approval)
             .collect();
         assert!(!approvals.is_empty());
-        assert!(approvals.iter().all(|approval| approval.as_deref() == Some("not asked (access read_write)")), "{approvals:?}");
+        assert!(approvals.iter().all(|approval| approval.as_deref() == Some("auto (dangerous)")), "{approvals:?}");
         // Additive DDL and a script are plain changes too; a transaction is begun and committed.
         for statement in ["CREATE TABLE extra (a int)", "ALTER TABLE extra ADD COLUMN b int"] {
             let result = harness

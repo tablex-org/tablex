@@ -817,7 +817,7 @@ async fn approve_in_app_only_refuses_when_the_app_is_not_running_even_for_a_clie
     let result = rig.insert().await;
     assert_eq!(code(&result), "agent.write_refused");
     let message = error_message(&result);
-    assert!(message.contains("Approve agent changes only in the tablex app") && message.contains("not running"), "{message}");
+    assert!(message.contains("Ask for agent approvals in") && message.contains("not running"), "{message}");
     assert!(message.ends_with(OUTSIDE_TABLEX), "{message}");
     assert!(rig.seen.asked().is_empty(), "the client was not asked instead");
     assert_eq!(rig.written().await, 0);
@@ -828,12 +828,12 @@ async fn approve_in_app_only_refuses_when_the_app_is_not_running_even_for_a_clie
         .call("add_connection", json!({"name": name, "kind": "mysql", "host": "localhost", "user": "app"}))
         .await;
     assert_eq!(code(&added), "agent.write_refused");
-    assert!(error_message(&added).contains("Approve agent changes only in the tablex app"), "{}", error_message(&added));
+    assert!(error_message(&added).contains("Ask for agent approvals in"), "{}", error_message(&added));
     assert!(rig.seen.asked().is_empty());
     // No app known at all: the same.
     let alone = app_only_rig(None).await;
     let result = alone.insert().await;
-    assert!(error_message(&result).contains("Approve agent changes only in the tablex app"), "{}", error_message(&result));
+    assert!(error_message(&result).contains("Ask for agent approvals in"), "{}", error_message(&result));
     assert!(alone.seen.asked().is_empty());
 }
 
@@ -909,4 +909,91 @@ async fn approving_only_in_the_app_asks_about_a_plain_change_unless_the_file_say
     assert!(app.asked().is_empty() && seen.asked().is_empty(), "nobody was asked");
     harness.client.cancel().await.unwrap();
     harness.server.await.unwrap().unwrap();
+}
+
+// ---- "Ask for agent approvals in" ------------------------------------------------------------------
+
+/// A server with the app's settings file `settings` (read for each question), a fake app, and an open
+/// session on a read_write connection.
+async fn rig_in(settings: &str, app: &App, capability: bool) -> Rig {
+    let fixture = Fixture::with_notify(Some(app.client()));
+    fixture.write_settings_exact(settings);
+    let conn = fixture.typed_connection(Some("read_write"), "");
+    let asker = Asker::answering(capability, Ok(accepted(true)));
+    let seen = Arc::clone(&asker.seen);
+    let harness = Harness::start_with(fixture, asker).await;
+    let opened = harness.call("open_session", json!({"connection_id": conn.id})).await;
+    assert_eq!(code(&opened), "ok", "{}", text(&opened));
+    Rig { harness, seen, connection: conn.id }
+}
+
+const CLIENT_ONLY: &str =
+    r#"{"schema_version": 7, "ai": {"mcp_writes": true, "agent_changes": "every", "ask_every_change": true, "approvals_in": "client_only"}}"#;
+
+#[tokio::test]
+async fn only_in_the_client_asks_the_client_and_never_shows_a_card_in_the_app() {
+    let app = App::listening(Mode::Answer(true));
+    let rig = rig_in(CLIENT_ONLY, &app, true).await;
+    let result = rig.insert().await;
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    assert_eq!(rig.written().await, 1);
+    assert_eq!(rig.seen.asked().len(), 1, "the client was asked");
+    assert!(app.asked().is_empty(), "no card in the app");
+}
+
+#[tokio::test]
+async fn only_in_the_client_refuses_for_a_client_that_cannot_ask_and_nothing_runs_and_no_card_is_made() {
+    let app = App::listening(Mode::Answer(true));
+    let rig = rig_in(CLIENT_ONLY, &app, false).await;
+    let result = rig.insert().await;
+    assert_eq!(code(&result), "agent.write_refused");
+    let message = error_message(&result);
+    assert!(message.contains(&refusal(tablex_mcp::approver::REASON_CLIENT_ONLY)), "{message}");
+    assert!(message.contains("ask only in the client") && message.contains("Never"), "{message}");
+    assert_eq!(rig.written().await, 0, "nothing ran");
+    assert!(rig.seen.asked().is_empty() && app.asked().is_empty(), "nobody was asked");
+    // The same file with a level that asks about nothing here: the change runs, and still no card.
+    rig.harness
+        .fixture
+        .write_settings_exact(r#"{"schema_version": 7, "ai": {"mcp_writes": true, "approvals_in": "client_only"}}"#);
+    let result = rig.insert().await;
+    assert_eq!(code(&result), "ok", "{}", text(&result));
+    assert!(app.asked().is_empty());
+}
+
+#[tokio::test]
+async fn the_other_places_are_as_before() {
+    // The app only: the client is never asked even when it can; the app is.
+    let app = App::listening(Mode::Answer(true));
+    let rig = rig_in(
+        r#"{"schema_version": 7, "ai": {"mcp_writes": true, "agent_changes": "every", "approvals_in": "app_only"}}"#,
+        &app,
+        true,
+    )
+    .await;
+    assert_eq!(code(&rig.insert().await), "ok");
+    assert!(rig.seen.asked().is_empty());
+    assert_eq!(app.asked().len(), 1);
+    // The client, else the app (the default): a client that can ask is asked; one that cannot goes to the app.
+    for (capability, client, in_app) in [(true, 1, 0), (false, 0, 1)] {
+        let app = App::listening(Mode::Answer(true));
+        let rig = rig_in(
+            r#"{"schema_version": 7, "ai": {"mcp_writes": true, "agent_changes": "every", "approvals_in": "client_then_app"}}"#,
+            &app,
+            capability,
+        )
+        .await;
+        assert_eq!(code(&rig.insert().await), "ok", "{capability}");
+        assert_eq!((rig.seen.asked().len(), app.asked().len()), (client, in_app), "{capability}");
+    }
+    // A value nobody knows is the app only.
+    let app = App::listening(Mode::Answer(true));
+    let rig = rig_in(
+        r#"{"schema_version": 7, "ai": {"mcp_writes": true, "agent_changes": "every", "approvals_in": "later"}}"#,
+        &app,
+        true,
+    )
+    .await;
+    assert_eq!(code(&rig.insert().await), "ok");
+    assert_eq!((rig.seen.asked().len(), app.asked().len()), (0, 1));
 }

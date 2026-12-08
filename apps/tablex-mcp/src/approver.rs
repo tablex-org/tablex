@@ -1,10 +1,17 @@
 //! The write approver of `tablex-mcp`. **By default a plain change on a connection whose access is
 //! `read_write` runs without a question** ([`ApprovalDecision::NotAsked`]; the access level is the
-//! user's permission). A question is asked only for a dangerous change, for a change to the saved
-//! connections, and for every change when the user turned on "Ask before every agent change"
-//! (`ai.ask_every_change`, [`read_ask_every_change`]). The conditions 1 and 2 below still hold
-//! first, so an older app's switch that is off, an unreadable settings file and a production
-//! connection refuse a change whether or not a question would have been asked.
+//! user's permission). What is asked is the user's "Ask before agent changes" level for the
+//! connection (`every`, `schema_and_dangerous`, `dangerous` by default, `never`; its own setting,
+//! else its sidebar folder's, its type's, the global one: `engine_connect::profile`), which the tool
+//! layer resolves for each call and hands over in the request ([`WriteApproval::asks`]); a change to
+//! the saved connections is always asked. The conditions 1 and 2 below still hold first, so an
+//! older app's switch that is off, an unreadable settings file and a production connection (or a
+//! database the user marked as production) refuse a change whether or not a question would have
+//! been asked.
+//!
+//! Where a question goes is the user's "Ask for agent approvals in" ([`ApprovalRoute`], read for
+//! each question): the client, else the app (the default), only the app, or only the client (the
+//! app never shows a card; a client that cannot ask refuses the change, [`REASON_CLIENT_ONLY`]).
 //!
 //! When it is asked, a statement that changes data is put to the user through MCP
 //! **elicitation** (`elicitation/create`), and runs only when the client answers `accept` with the
@@ -107,7 +114,7 @@ use engine_agent::{
 use crate::app_launch::{AppOpener, OpenError};
 use engine_connect::app_channel::{new_request_id, AppClient, ApprovalAsk, ClientError};
 use engine_connect::profile::{
-    ask_every_change_in_effect, mcp_writes_state, read_approval_wait, read_approve_in_app_only, McpWrites,
+    mcp_writes_state, read_approval_route, read_approval_wait, ApprovalRoute, McpWrites,
 };
 use rmcp::model::{
     ClientResult, ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction,
@@ -199,10 +206,21 @@ pub const REASON_PRODUCTION: &str = "a production connection can only be changed
 /// it follows, see [`no_way_to_ask`]).
 pub const REASON_NO_ELICITATION: &str =
     "this MCP client cannot show approval questions (it does not support MCP elicitation)";
-/// Refusal: the user allows approvals only in the tablex app ("Approve agent changes only in the
-/// tablex app", Settings \u{2192} AI): the start of the reason, see [`app_only_unreachable`].
+/// Refusal: the user allows approvals only in the tablex app ("Ask for agent approvals in", "Only in
+/// the tablex app", Settings \u{2192} AI): the start of the reason, see [`app_only_unreachable`].
 pub const REASON_APP_ONLY: &str = "the user allows approving agent changes only in the tablex app, \
      which could not be asked";
+/// Refusal: the user allows approvals only in the MCP client ("Ask for agent approvals in", "Only in
+/// the MCP client") and this client cannot ask: the tablex app is never asked, so nothing ran.
+pub const REASON_CLIENT_ONLY: &str = "this change needs the user's approval, the MCP client cannot ask \
+     (it does not support MCP elicitation) and tablex is set to ask only in the client. Ask the user \
+     to allow tablex to ask (Settings \u{2192} AI \u{2192} \"Ask for agent approvals in\"), or to use a \
+     client that supports MCP elicitation; for a change of data or structure they can also set \"Ask \
+     before agent changes\" to Never for this connection or its type";
+/// Refusal: a change of the agent settings goes through the tablex app (it owns the settings and asks
+/// the user there), and the app cannot be reached.
+pub const REASON_APP_NOT_RUNNING_FOR_SETTINGS: &str = "changes to the agent settings are made by the tablex app, which \
+     asks the user there. Ask the user to open the tablex app, then send the change again";
 /// Refusal: [`MAX_DECLINES`] questions about the connection ended in a no or in no usable answer.
 pub const REASON_DECLINED_OFTEN: &str =
     "declined, or left without a usable answer, several times in this server session; changes \
@@ -817,7 +835,7 @@ pub fn app_only_unreachable(app: Option<&ClientError>) -> String {
     };
     format!(
         "{REASON_APP_ONLY}, and {why}. Ask the user to open the tablex app (or restart it) and try \
-         again, or to turn off \"Approve agent changes only in the tablex app\" in Settings \u{2192} AI"
+         again, or to change \"Ask for agent approvals in\" in Settings \u{2192} AI"
     )
 }
 
@@ -825,15 +843,20 @@ impl ElicitingApprover {
     /// Where a question goes: elicitation when the client can ask, else the tablex app when it
     /// answers, else the reason (a refusal's text, without [`OUTSIDE_TABLEX`]) it goes nowhere.
     ///
-    /// With "Approve agent changes only in the tablex app" on, the client is never asked (it may
-    /// answer for the user without showing the question): the app or nobody.
+    /// With "Ask for agent approvals in" set to the app only, the client is never asked (it may
+    /// answer for the user without showing the question): the app or nobody. Set to the client only,
+    /// the app is never asked (no card is made): the client or nobody.
     fn route(&self, cancel: &CancelToken, launch: bool) -> Result<Route, String> {
         let caller = Caller::current();
-        let app_only = read_approve_in_app_only(self.settings_path.as_deref());
+        let setting = read_approval_route(self.settings_path.as_deref());
+        let app_only = setting == ApprovalRoute::AppOnly;
         if !app_only {
             if let Some(caller) = caller.clone().filter(Caller::can_ask) {
                 return Ok(Route::Elicit(caller));
             }
+        }
+        if setting == ApprovalRoute::ClientOnly {
+            return Err(REASON_CLIENT_ONLY.to_owned());
         }
         let Some(client) = self.app.clone() else {
             return Err(if app_only { app_only_unreachable(None) } else { no_way_to_ask(None) });
@@ -952,15 +975,12 @@ impl ElicitingApprover {
         Ok(())
     }
 
-    /// Whether this write is put to the user: a dangerous one always, a plain one only when the
-    /// user asked to be asked about every change.
-    /// The commit of a transaction that held a change that was put to the user is, too.
-    fn asks(&self, request: &WriteApproval<'_>) -> bool {
-        request.dangerous.is_some()
-            || request
-                .transaction
-                .is_some_and(|transaction| transaction.commit.is_some() && transaction.asked_writes)
-            || ask_every_change_in_effect(self.settings_path.as_deref())
+    /// Whether this write is put to the user: the user's "Ask before agent changes" level for the
+    /// connection decides ([`WriteApproval::asks`]; the layer resolved it for this call from the
+    /// settings it just read). The commit of a transaction that held a change that was put to the
+    /// user is asked about too, except at `never`.
+    fn asks(request: &WriteApproval<'_>) -> bool {
+        request.asks()
     }
 
     /// The question for the app: the facts of [`message`](Self::message), as fields.
@@ -1059,7 +1079,7 @@ impl WriteApprover for ElicitingApprover {
         if let Err(reason) = self.gates(request) {
             return refuse(&reason);
         }
-        if !self.asks(request) {
+        if !Self::asks(request) {
             return ApprovalDecision::NotAsked;
         }
         let route = match self.route(cancel, true) {
@@ -1112,8 +1132,8 @@ impl WriteApprover for ElicitingApprover {
     /// The commit question lists every write, so the whole list has to pass the same review as
     /// one statement does (lines, characters, line width, hidden blanks).
     fn commit_reviewable(&self, statements: &[String], asked_writes: bool) -> Result<(), String> {
-        // Nothing is shown when nothing is asked.
-        if !asked_writes && !ask_every_change_in_effect(self.settings_path.as_deref()) {
+        // Nothing is shown when nothing is asked (`asked_writes`: the layer says the commit is).
+        if !asked_writes {
             return Ok(());
         }
         match Self::review_problem(&statements.join("\n")) {
@@ -1125,7 +1145,7 @@ impl WriteApprover for ElicitingApprover {
     /// Before a transaction is begun: the reasons a write would be refused without asking. The app
     /// is not opened for this: only a question opens it.
     fn check_writable(&self, request: &WriteApproval<'_>) -> Result<(), String> {
-        let checked = if self.asks(request) {
+        let checked = if Self::asks(request) {
             self.preflight(request, &CancelToken::new(), false).map(drop)
         } else {
             self.gates(request)
@@ -1327,6 +1347,8 @@ mod tests {
             statement,
             script: None,
             dangerous: None,
+            approval: engine_agent::ApprovalLevel::Every,
+            change: engine_agent::ChangeKind::Data,
             transaction: None,
         }
     }
@@ -2092,6 +2114,8 @@ mod tests {
             notes: None,
             project: None,
             unavailable: None,
+            approval: Default::default(),
+            production_databases: Vec::new(),
             revision: Default::default(),
         };
         assert!(approver.allows_dangerous(&connection));
@@ -2311,7 +2335,7 @@ mod tests {
         ends(&off.check_writable(&write).unwrap_err());
         ends(&off.still_allowed(&write).unwrap_err());
         let (_dir, asking) = settings_file(r#"{"schema_version": 7, "ai": {"ask_every_change": true}}"#);
-        ends(&ElicitingApprover::new(Some(asking)).commit_reviewable(&["x".repeat(MAX_CHARS + 1)], false).unwrap_err());
+        ends(&ElicitingApprover::new(Some(asking)).commit_reviewable(&["x".repeat(MAX_CHARS + 1)], true).unwrap_err());
         ends(&off.connection_change_still_allowed("remove the connection in the tablex app").unwrap_err());
         let question = ConnectionQuestion {
             message: String::new(),

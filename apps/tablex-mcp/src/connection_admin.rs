@@ -605,6 +605,18 @@ impl ConnectionAdmin for ConnectionStore {
         self.plan(change).map(|plan| Self::describe(&plan))
     }
 
+    fn agent_settings(&self) -> Result<serde_json::Value, AgentError> {
+        crate::agent_settings::read(self.connector.settings_path())
+    }
+
+    fn update_agent_settings(
+        &self,
+        request: &engine_agent::tools::UpdateAgentSettingsRequest,
+        cancel: &CancelToken,
+    ) -> Result<(engine_agent::tools::UpdateAgentSettingsResult, String), AgentError> {
+        crate::agent_settings::update(self.connector.settings_path(), self.app.as_ref(), request, cancel)
+    }
+
     fn approve(&self, change: &ConnectionChange<'_>, cancel: &CancelToken) -> ApprovalDecision {
         match self.plan(change) {
             Ok(plan) => self.approver.ask_connection_change(Self::question(&plan, change), cancel),

@@ -437,13 +437,13 @@ fn the_real_binary_applies_the_write_policy_live() {
     std::thread::sleep(Duration::from_millis(700));
     let audit = std::fs::read_to_string(app_dir.join("audit.jsonl")).unwrap_or_default();
     let entries: Vec<Value> = audit.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
-    let not_asked = entries.iter().filter(|e| e["approval"].as_str().is_some_and(|a| a.starts_with("not asked (access read_write)"))).count();
+    let not_asked = entries.iter().filter(|e| e["approval"].as_str().is_some_and(|a| a.starts_with("auto (dangerous)"))).count();
     let unasked_script = entries.iter().any(|e| {
         e["tool"] == json!("execute_batch")
-            && e["approval"].as_str().is_some_and(|a| a.starts_with("not asked (access read_write)"))
+            && e["approval"].as_str().is_some_and(|a| a.starts_with("auto (dangerous)"))
     });
     report.check(
-        "1f audit says `not asked (access read_write)` for the writes (incl. the batch)",
+        "1f audit says `auto (dangerous)` for the writes (incl. the batch)",
         not_asked >= 8 && unasked_script,
         format!("{not_asked} entries, execute_batch among them={unasked_script}; file {}", app_dir.join("audit.jsonl").display()),
     );

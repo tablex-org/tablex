@@ -5,6 +5,7 @@
 //! over a byte pipe and tears the sessions down when the client goes away. **stdout is the
 //! protocol**: in serve mode nothing but the MCP transport writes to it.
 
+pub mod agent_settings;
 pub mod app_launch;
 pub mod app_port;
 pub mod approver;
@@ -14,6 +15,7 @@ pub mod connection_admin;
 pub mod http;
 pub mod keychain;
 pub mod local_stores;
+pub mod prompts;
 pub mod resources;
 pub mod server;
 pub mod setup;

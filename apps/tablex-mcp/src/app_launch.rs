@@ -402,6 +402,8 @@ mod tests {
             statement: "UPDATE t SET x = 1",
             script: None,
             dangerous: None,
+            approval: engine_agent::ApprovalLevel::Every,
+            change: engine_agent::ChangeKind::Data,
             transaction: None,
         }
     }

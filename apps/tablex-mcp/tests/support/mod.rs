@@ -318,14 +318,22 @@ impl Fixture {
     /// [`connection`](Self::connection) of the connection type `connection_type` (`""`: none,
     /// `"production"`, ...).
     pub fn typed_connection(&self, access: Option<&str>, connection_type: &str) -> Conn {
+        self.connection_with(access, connection_type, json!({}))
+    }
+
+    /// [`typed_connection`](Self::typed_connection) with more overrides (`agent.changes`,
+    /// `agent.production_databases`, ...) merged into `agent.access`.
+    pub fn connection_with(&self, access: Option<&str>, connection_type: &str, extra: Value) -> Conn {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let id = format!("00000000-0000-4000-8000-{n:012}");
         let db_dir = self.dir.join(URI_MARKER);
         std::fs::create_dir_all(&db_dir).unwrap();
         let db_path = db_dir.join(format!("{n}.db"));
-        let overrides = access
-            .map(|level| json!({"agent.access": level}).to_string())
-            .unwrap_or_default();
+        let mut overrides = extra.as_object().cloned().unwrap_or_default();
+        if let Some(level) = access {
+            overrides.insert("agent.access".into(), json!(level));
+        }
+        let overrides = if overrides.is_empty() { String::new() } else { Value::Object(overrides).to_string() };
         upsert_connection(&SavedConnectionRecord {
             id: id.clone(),
             name: format!("fixture {n}"),
