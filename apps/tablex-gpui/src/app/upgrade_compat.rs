@@ -195,6 +195,8 @@ fn populated_settings() -> Settings {
     settings.appearance.history_detail_place = Some(crate::settings::HistoryDetailPlace::Window);
     // Since v0.1.15: ask before every agent change (`results.map_osm_tiles` is on the page, set above).
     settings.ai.ask_every_change = true;
+    // Since the release after v0.1.18: the longest wait for an approval (a choice of the AI page, kept as the minutes).
+    settings.ai.set_approval_wait(crate::settings::ApprovalWait::Thirty);
     // Since v0.1.16: the idle lock of the master password (the zone, the pattern with an offset, the MongoDB tools and the
     // partitions switch are rows of the registry, set above).
     settings.security.auto_lock_minutes = 15;
@@ -1255,6 +1257,61 @@ fn the_mcp_tool_and_database_limits_survive_the_app_saving_the_settings() {
     let written = read_json(&path);
     assert!(written["ai"].get("mcp_tools").is_none() && written["ai"].get("mcp_databases").is_none(), "{written}");
     assert_eq!(engine_connect::profile::read_mcp_tools(Some(&path)), None);
+}
+
+/// `ai.approval_wait_minutes`: no set of a release holds it yet, so every set reads as ten minutes (what `tablex-mcp` reads from
+/// the same file, which a load does not write); a choice of the user is written as minutes and read the same; a value this build does
+/// not know is read as the default and stays in the file through a load, a save and a load, until the user picks one.
+#[test]
+fn the_approval_wait_is_ten_minutes_in_every_release_and_a_value_this_build_does_not_know_is_kept() {
+    use crate::settings::ApprovalWait;
+    let ten = Some(std::time::Duration::from_secs(600));
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let path = tablex.join("settings.json");
+        let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
+        assert_eq!(loaded.settings.ai.approval_wait(), ApprovalWait::Ten, "{version}");
+        assert_eq!(loaded.settings.ai.approval_wait_minutes, None, "{version}: the file has no such key");
+        assert_eq!(engine_connect::profile::read_approval_wait(Some(&path)), ten, "{version}");
+        store::save(&path, &loaded.settings).unwrap();
+        assert!(read_json(&path)["ai"].get("approval_wait_minutes").is_none(), "{version}: nothing is written for the default");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let legacy = store::Legacy::default();
+    for (raw, shown, mcp) in [
+        (json!(5), ApprovalWait::Five, Some(300)),
+        (json!(15), ApprovalWait::Fifteen, Some(900)),
+        (json!(30), ApprovalWait::Thirty, Some(1800)),
+        (json!(0), ApprovalWait::NoLimit, None),
+        // Not a choice of this build: read as the default by the page and by `tablex-mcp`, kept as it is.
+        (json!(45), ApprovalWait::Ten, Some(600)),
+        (json!("never"), ApprovalWait::Ten, Some(600)),
+        (json!(-1), ApprovalWait::Ten, Some(600)),
+    ] {
+        let file = json!({"schema_version": crate::settings::SCHEMA_VERSION, "ai": {"approval_wait_minutes": raw}});
+        let text = serde_json::to_string_pretty(&file).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let loaded = store::load(&path, &legacy);
+        assert_eq!((loaded.notice.clone(), loaded.needs_save), (None, false), "{raw}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{raw}: loading does not write");
+        assert_eq!(loaded.settings.ai.approval_wait(), shown, "{raw}");
+        assert_eq!(engine_connect::profile::read_approval_wait(Some(&path)).map(|wait| wait.as_secs()), mcp, "{raw}");
+        store::save(&path, &loaded.settings).unwrap();
+        assert_eq!(read_json(&path)["ai"]["approval_wait_minutes"], raw, "{raw}: kept through a save");
+        let again = store::load(&path, &legacy);
+        assert_eq!((again.notice, again.needs_save), (None, false), "{raw}");
+        assert_eq!(again.settings, loaded.settings, "{raw}: save then load");
+    }
+
+    // The user's own choice replaces what was there.
+    let mut settings = store::load(&path, &legacy).settings;
+    settings.ai.set_approval_wait(ApprovalWait::Five);
+    store::save(&path, &settings).unwrap();
+    assert_eq!(read_json(&path)["ai"]["approval_wait_minutes"], 5);
+    assert_eq!(engine_connect::profile::read_approval_wait(Some(&path)).map(|wait| wait.as_secs()), Some(300));
 }
 
 /// What v0.1.12 added to `settings.json` (schema 7): the Read and write default, the one-time notice

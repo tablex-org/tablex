@@ -4,7 +4,7 @@
 //! modified markers are all driven from this list, so a new setting is one
 //! entry here (plus the code that reads it).
 
-use super::{AiProvider, Choice, FormatterChoice, LanguageChoice, Settings, ThemeChoice};
+use super::{AiProvider, ApprovalWait, Choice, FormatterChoice, LanguageChoice, Settings, ThemeChoice};
 use crate::sidebar_preferences::{ConnectionSort, TabGroupBy};
 use engine_ai::Effort;
 use engine_connect::profile::{self, AgentLevel};
@@ -1283,6 +1283,12 @@ fn build_registry() -> Vec<SettingDescriptor> {
             place!("ai.ask_every_change", Ai, "Agent access", "Ask before every agent change", "When on, every change an MCP client makes (statements, commands and transactions, not only dropping, truncating and deleting without a filter) is put to you for approval first. Off by default: with Read and write access, plain changes run without a question. Adding, copying and removing a connection are always put to you. Calling an existing routine runs as a plain change: what it does inside is not checked."),
             |s| s.ai.ask_every_change,
             |s, v| s.ai.ask_every_change = v,
+            d,
+        ),
+        choice::<ApprovalWait>(
+            place!("ai.approval_wait_minutes", Ai, "Agent access", "Longest wait for an approval", "How long an MCP client's question about a change (a statement, a MongoDB command or a commit) stays open. When nobody answers in that time the question is withdrawn, nothing runs and the agent is told to ask you and send it again; a withdrawn question does not count as a decline. A commit that was withdrawn leaves its transaction open, and the idle rollback applies to it as usual. The in-app assistant's questions are not limited. Default 10 minutes."),
+            |s| s.ai.approval_wait(),
+            |s, v| s.ai.set_approval_wait(v),
             d,
         ),
         toggle(

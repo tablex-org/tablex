@@ -1677,6 +1677,75 @@ fn the_default_agent_access_is_picked_from_its_dropdown_and_a_lowered_one_is_wri
 }
 
 #[gpui::test]
+fn the_longest_wait_for_an_approval_shows_ten_minutes_and_a_choice_is_saved_for_the_mcp_server(
+    cx: &mut TestAppContext,
+) {
+    use engine_connect::profile::read_approval_wait;
+    cx.dispatcher.allow_parking();
+    let (app, visual) = settings_app(cx);
+    let path = settings_temp_path();
+    app.update(visual, |this, _| this.settings_ui.path = Some(path.clone()));
+    open_settings_page(&app, visual);
+    settings_nav(visual, "ai");
+    assert!(rendered(visual, "setting-control-ai.approval_wait_minutes".into()));
+    // What `tablex-mcp` reads from the file, in minutes (`None`: no limit).
+    let on_disk = || read_approval_wait(Some(&path)).map(|wait| wait.as_secs() / 60);
+    let selected = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, cx| {
+            let page = this.settings_ui.page.as_ref().unwrap();
+            page.select_for_test("ai.approval_wait_minutes")
+                .read(cx)
+                .selected_value()
+                .map(|label| label.to_string())
+        })
+    };
+
+    // The choices, in the interface language, and the row says what the limit does.
+    let descriptor = crate::settings::registry::find("ai.approval_wait_minutes").unwrap();
+    let crate::settings::registry::Kind::Choice { options } = &descriptor.kind else {
+        panic!("a choice");
+    };
+    let labels: Vec<_> = options.iter().map(|(id, _)| descriptor.option_text(id).into_owned()).collect();
+    assert_eq!(labels, ["5 minutes", "10 minutes", "15 minutes", "30 minutes", "No limit"]);
+    let help = descriptor.description_text();
+    for phrase in ["withdrawn", "nothing runs", "does not count as a decline"] {
+        assert!(help.contains(phrase), "{phrase}: {help}");
+    }
+
+    // A file without the key (and the defaults) mean ten minutes.
+    assert_eq!(selected(&app, visual).as_deref(), Some("10 minutes"));
+    assert_eq!(on_disk(), Some(10));
+    assert!(applied(&app, visual).ai.approval_wait_minutes.is_none(), "nothing is written for the default");
+
+    // 10 minutes -> No limit through the dropdown, applied and saved as `0`.
+    click(visual, "setting-control-ai.approval_wait_minutes".into());
+    visual.simulate_keystrokes("down down down enter");
+    settle(visual);
+    assert_eq!(draft_of(&app, visual).ai.approval_wait(), crate::settings::ApprovalWait::NoLimit);
+    assert!(applied(&app, visual).ai.approval_wait_minutes.is_none(), "still a draft");
+    click(visual, "settings-apply".into());
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    wait_until(visual, "No limit on disk", |_| on_disk().is_none());
+    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["ai"]["approval_wait_minutes"], 0);
+
+    // Reopen on the chosen value, then pick 15 minutes.
+    assert_eq!(selected(&app, visual).as_deref(), Some("No limit"));
+    click(visual, "setting-control-ai.approval_wait_minutes".into());
+    visual.simulate_keystrokes("up up enter");
+    settle(visual);
+    click(visual, "settings-apply".into());
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    wait_until(visual, "15 minutes on disk", |_| on_disk() == Some(15));
+    assert_eq!(selected(&app, visual).as_deref(), Some("15 minutes"));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[gpui::test]
 fn the_model_and_effort_dropdowns_open_select_and_reopen_on_the_chosen_value(
     cx: &mut TestAppContext,
 ) {

@@ -254,6 +254,38 @@ impl Choice for AgentLevel {
     }
 }
 
+/// "Longest wait for an approval": how long `tablex-mcp` keeps a question about a change open
+/// before it takes it back. The file holds the minutes (`ai.approval_wait_minutes`, `0` for no
+/// limit); see [`AiSettings::approval_wait`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalWait {
+    Five,
+    Ten,
+    Fifteen,
+    Thirty,
+    NoLimit,
+}
+
+impl_choice!(ApprovalWait {
+    Five => ("5", "5 minutes"),
+    Ten => ("10", "10 minutes"),
+    Fifteen => ("15", "15 minutes"),
+    Thirty => ("30", "30 minutes"),
+    NoLimit => ("none", "No limit"),
+});
+
+impl ApprovalWait {
+    fn minutes(self) -> u32 {
+        match self {
+            Self::Five => 5,
+            Self::Ten => 10,
+            Self::Fifteen => 15,
+            Self::Thirty => 30,
+            Self::NoLimit => 0,
+        }
+    }
+}
+
 /// Who answers the assistant's questions. The API key (account = the id), the model and the
 /// address are kept for each one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -930,6 +962,13 @@ pub struct AiSettings {
     /// every change. Off by default; a file without the key reads off. `tablex-mcp` reads it from
     /// this file. The in-app assistant always asks.
     pub ask_every_change: bool,
+    /// `ai.approval_wait_minutes`, "Longest wait for an approval": the minutes (5, 10, 15 or 30;
+    /// `0` for no limit) `tablex-mcp` keeps a question about a change open. Kept as the file has it,
+    /// like [`mcp_tools`](Self::mcp_tools): a file without the key means 10 minutes, and a value this
+    /// build does not know (a newer one's choice) is read as 10 and stays in the file until the
+    /// user picks one. `tablex-mcp` reads it from this file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_wait_minutes: Option<serde_json::Value>,
     /// Set by the 6 -> 7 migration when the old switch was off: the next start tells the user, once,
     /// which connections MCP clients may now ask to change (`app/access_notice`), and clears it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -963,6 +1002,7 @@ impl Default for AiSettings {
             agent_access: AgentLevel::Off,
             approve_in_app_only: false,
             ask_every_change: false,
+            approval_wait_minutes: None,
             access_notice_pending: false,
             mcp_tools: None,
             mcp_databases: None,
@@ -972,6 +1012,22 @@ impl Default for AiSettings {
 }
 
 impl AiSettings {
+    /// The limit as the page shows it: what `tablex-mcp` applies (the choice the file has, else 10 minutes).
+    pub fn approval_wait(&self) -> ApprovalWait {
+        match engine_connect::profile::approval_wait_minutes(self.approval_wait_minutes.as_ref()) {
+            None => ApprovalWait::NoLimit,
+            Some(5) => ApprovalWait::Five,
+            Some(15) => ApprovalWait::Fifteen,
+            Some(30) => ApprovalWait::Thirty,
+            Some(_) => ApprovalWait::Ten,
+        }
+    }
+
+    /// The default (10 minutes) is no key at all, like a setting that was never changed.
+    pub fn set_approval_wait(&mut self, wait: ApprovalWait) {
+        self.approval_wait_minutes = (wait != ApprovalWait::Ten).then(|| wait.minutes().into());
+    }
+
     /// The selected provider's model and address.
     pub fn selected(&self) -> &ProviderEntry {
         self.providers.entry(self.provider)

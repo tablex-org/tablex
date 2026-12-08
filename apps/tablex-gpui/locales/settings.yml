@@ -1268,6 +1268,29 @@ settings:
         description:
           en: "When on, every change an MCP client makes (statements, commands and transactions, not only dropping, truncating and deleting without a filter) is put to you for approval first. Off by default: with Read and write access, plain changes run without a question. Adding, copying and removing a connection are always put to you. Calling an existing routine runs as a plain change: what it does inside is not checked."
           vi: "Khi bật, mọi thay đổi mà client MCP thực hiện (câu lệnh, lệnh và giao dịch, không chỉ xoá bảng, làm rỗng bảng và xoá không có bộ lọc) đều được hỏi bạn duyệt trước. Mặc định tắt: với quyền Đọc và ghi, thay đổi thông thường chạy mà không hỏi. Thêm, sao chép và xoá kết nối luôn được hỏi bạn. Gọi một thủ tục có sẵn chạy như thay đổi thông thường: việc nó làm bên trong không được kiểm tra."
+      approval_wait_minutes:
+        title:
+          en: Longest wait for an approval
+          vi: Thời gian chờ duyệt tối đa
+        description:
+          en: "How long an MCP client's question about a change (a statement, a MongoDB command or a commit) stays open. When nobody answers in that time the question is withdrawn, nothing runs and the agent is told to ask you and send it again; a withdrawn question does not count as a decline. A commit that was withdrawn leaves its transaction open, and the idle rollback applies to it as usual. The in-app assistant's questions are not limited. Default 10 minutes."
+          vi: "Câu hỏi của client MCP về một thay đổi (câu lệnh, lệnh MongoDB hoặc commit) được giữ mở trong bao lâu. Nếu không ai trả lời trong thời gian đó, câu hỏi bị rút lại, không có gì chạy và agent được báo hãy hỏi bạn rồi gửi lại; câu hỏi bị rút lại không tính là từ chối. Commit bị rút lại để giao dịch của nó mở nguyên, và quy tắc tự rollback khi nhàn rỗi vẫn áp dụng như thường. Câu hỏi của trợ lý trong ứng dụng không bị giới hạn. Mặc định 10 phút."
+        options:
+          "5":
+            en: 5 minutes
+            vi: 5 phút
+          "10":
+            en: 10 minutes
+            vi: 10 phút
+          "15":
+            en: 15 minutes
+            vi: 15 phút
+          "30":
+            en: 30 minutes
+            vi: 30 phút
+          none:
+            en: No limit
+            vi: Không giới hạn
       approve_in_app_only:
         title:
           en: Approve agent changes only in the tablex app
